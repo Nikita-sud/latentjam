@@ -32,6 +32,8 @@ case "$prefix" in
     /*) ;;
     *) prefix="$(pwd)/$prefix" ;;
 esac
+# PATH and the launcher name the folder without a slash at its end ("/" itself becomes empty).
+while [ "${prefix%/}" != "$prefix" ]; do prefix="${prefix%/}"; done
 [ -x "$here/bin/latentjam" ] || { echo "no bin/latentjam beside $0" >&2; exit 1; }
 
 share="$prefix/share"
@@ -46,8 +48,10 @@ mv -f "$prefix/bin/.latentjam.new" "$prefix/bin/latentjam"
 # The launcher, starting the program by its full path. A path the launcher's Exec key would need
 # quoting for keeps the bare name, which then has to be found in PATH.
 exe="$prefix/bin/latentjam"
+launcher_by_path=yes
 case "$exe" in
     *[!A-Za-z0-9/._+-]*)
+        launcher_by_path=no
         echo "note: $exe has characters a launcher must quote; the launcher runs 'latentjam' from PATH" >&2
         cp "$here/share/applications/latentjam.desktop" "$share/applications/latentjam.desktop" ;;
     *)
@@ -91,10 +95,15 @@ if [ -f "$share/icons/hicolor/index.theme" ] && command -v gtk-update-icon-cache
     gtk-update-icon-cache -q -t "$share/icons/hicolor" || true
 fi
 
-echo "installed into $prefix"
+echo "installed into ${prefix:-/}"
 # A terminal finds `latentjam` only when the prefix's bin folder is in PATH (on Ubuntu ~/.profile
 # adds ~/.local/bin only if it existed at login). Said, not changed: no shell profile is edited.
 case ":$PATH:" in
     *":$prefix/bin:"*|*":$prefix/bin/:"*) ;;
-    *) echo "note: $prefix/bin is not in PATH: start LatentJam from the applications menu, or as $exe" ;;
+    *)
+        if [ "$launcher_by_path" = yes ]; then
+            echo "note: $prefix/bin is not in PATH: start LatentJam from the applications menu, or as $exe"
+        else
+            echo "note: $prefix/bin is not in PATH, which the applications menu needs here: add it, or start LatentJam as $exe"
+        fi ;;
 esac

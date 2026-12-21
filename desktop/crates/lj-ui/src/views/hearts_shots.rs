@@ -396,6 +396,64 @@ fn a_partly_cleared_history_is_told() {
         "{:?}",
         a.x.snack.as_ref().map(|s| &s.text)
     );
+    // The listener is told to try again: the button takes it, though no listen is left.
+    assert!(a.can_clear_history(), "Clear cannot be pressed again");
+    std::fs::remove_dir_all(&smart).unwrap();
+    let _ = a.update(Message::X(X::ClearHistory));
+    answer_clear_history(&mut a);
+    assert!(!a.can_clear_history(), "nothing is left to clear");
+}
+
+/// Statistics whose reading began before a "Clear history" and that come after it are dropped,
+/// and the open page reads them again.
+#[test]
+fn statistics_read_before_a_clear_history_are_not_shown_after_it() {
+    let root = scratch("stats-stale");
+    one_listen(&root.join("data"), "s00");
+    let (mut a, _) = App::boot(deps(&root));
+    let _ = a.update(Message::Go(crate::app::Page::Statistics));
+    let before = a.x.stats_for;
+    a.load_stats_now();
+    let old = a.x.stats.clone().unwrap();
+    let _ = a.update(Message::X(X::ClearHistory));
+    answer_clear_history(&mut a);
+    let _ = a.update(Message::X(X::StatsReady(before, old)));
+    assert!(a.x.stats.is_none(), "the cleared history is shown again");
+    // One number drops the old reading, the next one is the new reading's.
+    assert_eq!(a.x.stats_for, before + 2, "the open page is read again");
+}
+
+/// A merge's Undo still on screen when the history is cleared: the heart times it moved are
+/// cleared too, and undoing it brings none of them back.
+#[test]
+fn undoing_a_merge_after_a_clear_history_brings_no_heart_time_back() {
+    use lj_history::types::TrackId;
+    let root = scratch("clear-then-undo-merge");
+    let data = root.join("data");
+    one_listen(&data, "s00");
+    let (mut a, _) = App::boot(deps(&root));
+    let (copy, kept) = (TrackId::new("copy"), TrackId::new("kept"));
+    a.hearts.times.update(std::slice::from_ref(&copy), &[], 100);
+    let moved = a.hearts.times.move_times(&[copy], &kept).unwrap();
+    let journal = lj_duplicates::merge::MergeJournal {
+        heart_times: vec![moved],
+        ..Default::default()
+    };
+    let _ = a.snack(
+        "merged".into(),
+        Some(crate::app::extra::Undo::Duplicates(
+            crate::app::duplicates::Undone::Merge(Box::new(journal), None),
+        )),
+    );
+    let _ = a.update(Message::X(X::ClearHistory));
+    answer_clear_history(&mut a);
+    let Some(crate::app::extra::Undo::Duplicates(crate::app::duplicates::Undone::Merge(j, _))) =
+        a.x.snack.take().and_then(|s| s.undo)
+    else {
+        panic!("the Undo stays");
+    };
+    assert!(a.hearts.times.put_back(&j.heart_times[0]));
+    assert_eq!(on_disk(&a), [], "a cleared heart time came back");
 }
 
 /// A play count read asked for before a later one (one from before a "Clear history") that

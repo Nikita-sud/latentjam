@@ -301,7 +301,7 @@ pub struct State {
     next: u64,
     pub stats: Option<Result<Arc<StatsData>, String>>,
     pub period: Period,
-    stats_for: u64,
+    pub(crate) stats_for: u64,
     pub top_tab: u8,
     pub top_more: bool,
     pub section: Section,
@@ -343,6 +343,9 @@ pub struct State {
     /// what the window shows of the history is cleared only once the player says it cleared
     /// ([`lj_player::PlayerState::history_clearing`]).
     pub clearing_history: Option<u64>,
+    /// The last "Clear history" left something behind ([`ClearOutcome::Partly`]): it can be asked
+    /// for again though the history is empty.
+    pub history_left: bool,
     /// The number of the last play count read asked for ([`App::load_plays`]): an answer of an
     /// earlier one (started before a "Clear history", say) is dropped, never shown over it.
     pub plays_asked: u64,
@@ -408,6 +411,7 @@ impl State {
             m3u_waiting: Vec::new(),
             hidden_unread_said: false,
             clearing_history: None,
+            history_left: false,
             plays_asked: 0,
             error_told: None,
             smart: Default::default(),
@@ -713,7 +717,7 @@ impl App {
         }
     }
 
-    pub(super) fn snack(&mut self, text: String, undo: Option<Undo>) -> Task<Message> {
+    pub(crate) fn snack(&mut self, text: String, undo: Option<Undo>) -> Task<Message> {
         let id = self.x.id();
         self.x.snack = Some(Snack { id, text, undo });
         blocking(
@@ -2045,11 +2049,25 @@ impl App {
         if answer.outcome == ClearOutcome::Refused {
             return self.tell(s::history_clear_failed().to_string());
         }
+        self.x.history_left = answer.outcome == ClearOutcome::Partly;
         self.hearts.times.cleared_elsewhere();
+        // The Undo of a merge still on screen holds the heart times it moved: they are cleared.
+        if let Some(Undo::Duplicates(super::duplicates::Undone::Merge(journal, _))) =
+            self.x.snack.as_mut().and_then(|s| s.undo.as_mut())
+        {
+            for moved in &mut journal.heart_times {
+                moved.forget_times();
+            }
+        }
         self.fy.forget();
         self.x.plays = Arc::new(Plays::default());
+        // Statistics being read from before the clearing are dropped when they come.
         self.x.stats = None;
-        let plays = self.load_plays();
+        self.x.stats_for += 1;
+        let mut plays = self.load_plays();
+        if self.page == Page::Statistics {
+            plays = Task::batch([plays, self.load_stats()]);
+        }
         if answer.outcome == ClearOutcome::Partly {
             return Task::batch([plays, self.tell(s::history_clear_partial().to_string())]);
         }
@@ -2081,6 +2099,11 @@ impl App {
             Some(PlayerErrorKind::Device) => self.tell(s::sound_device_failed().to_string()),
             Some(PlayerErrorKind::File) => self.tell(s::file_cannot_play().to_string()),
         }
+    }
+
+    /// Whether there is something for "Clear history" to clear.
+    pub fn can_clear_history(&self) -> bool {
+        self.x.plays.events > 0 || self.x.history_left
     }
 
     fn history_off(&mut self, c: HistoryChoice) -> Task<Message> {

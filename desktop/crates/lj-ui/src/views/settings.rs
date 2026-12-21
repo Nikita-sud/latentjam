@@ -841,7 +841,8 @@ fn privacy<'a>(app: &'a App) -> El<'a> {
                         s::clear(),
                         None,
                         36.0,
-                        (n > 0).then_some(Message::X(X::AskClearHistory))
+                        app.can_clear_history()
+                            .then_some(Message::X(X::AskClearHistory))
                     )
                 ),
             ]

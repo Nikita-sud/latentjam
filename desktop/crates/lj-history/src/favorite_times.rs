@@ -146,6 +146,19 @@ pub struct TimesMove {
     pub leaving: Vec<TimeBefore>,
 }
 
+impl TimesMove {
+    /// The listening history was cleared since the move, and the heart times with it: none of the
+    /// times held here may come back. The hearts themselves are put back as hearts without a
+    /// time, so their coming back is not stamped as a new heart either.
+    pub fn forget_times(&mut self) {
+        self.survivor_after = None;
+        self.survivor.at = None;
+        for t in &mut self.leaving {
+            t.at = None;
+        }
+    }
+}
+
 /// `FavoriteTimes`: the heart time of every favourite that has one.
 pub struct FavoriteTimes<S: LinesStore> {
     inner: Mutex<Inner<S>>,

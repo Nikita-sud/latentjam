@@ -16,18 +16,23 @@
 //! theirs, `2> file`, a console), the same bytes still go there as well: nothing is taken away.
 //! On Windows a console is left alone altogether (only debug builds have one); see `windows.rs`.
 //!
+//! What was written last is still in the pipe for a moment, and a process that ends takes the
+//! reading thread with it: [`finish`], called where the program ends, waits (within
+//! [`FINISH_BOUND`]) until everything written so far is in the file. The panic hook does the same.
+//!
 //! Files, in `<cache>/log/`: `latentjam.log` for this run, and `latentjam.previous.log`, the
-//! run before (a crash's log survives the start after it). Each run starts its file afresh, and
-//! a file stops growing at [`CAP`]; a panic is still written past it.
+//! run before (a crash's log survives the start after it). A run that cannot move those (another
+//! program holds one of them) writes `latentjam.extra.log` instead, until a start can again; that
+//! one then is the run before. Each run starts its file afresh, and a file stops growing at [`CAP`]; a panic is still written past it.
 //!
 //! Nothing here sends anything anywhere: the file stays on the machine until the person attaches
 //! it. It holds only what the program wrote to standard error before, plus the header.
 
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, PipeWriter, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[cfg(unix)]
 #[path = "unix.rs"]
@@ -45,6 +50,8 @@ pub const LOG_DIR: &str = "log";
 pub const LOG_FILE: &str = "latentjam.log";
 /// The run before.
 pub const PREVIOUS_LOG_FILE: &str = "latentjam.previous.log";
+/// This run's file while the other two cannot be moved (see [`open_rotated`]).
+pub const EXTRA_LOG_FILE: &str = "latentjam.extra.log";
 
 /// The most a file takes of the program's notes: 1 MiB. A start writes about 1 KB and a normal
 /// hour a few lines; a run with trouble (a file that cannot be played, a lost device) adds about
@@ -64,7 +71,7 @@ pub struct Header<'a> {
     pub cache: &'a Path,
 }
 
-/// Where this OS's log is, for a given cache folder.
+/// Where this OS's log is, for a given cache folder (unless it had to go to [`EXTRA_LOG_FILE`]).
 pub fn log_path(cache: &Path) -> PathBuf {
     cache.join(LOG_DIR).join(LOG_FILE)
 }
@@ -86,6 +93,108 @@ pub struct Started {
 
 static STARTED: OnceLock<()> = OnceLock::new();
 
+/// The capture of this process's standard error, once it runs.
+static CAPTURE: OnceLock<Capture> = OnceLock::new();
+
+/// The longest [`finish`] waits. The pipe holds at most 64 KiB (Linux, macOS; 4 KiB on Windows):
+/// a cache folder that takes 1 MiB/s, slow for a network share, has them in 62 ms, and this is
+/// eight times that. A reader that has not caught up by then is stuck (a share that went away, a
+/// terminal stopped with Ctrl+S), and a quit does not wait for it; half a second is little beside
+/// the five seconds Windows gives a program at the end of a session.
+pub const FINISH_BOUND: Duration = Duration::from_millis(500);
+
+/// Waits until everything written to the standard error so far is in the log (and where the
+/// standard error went before), at most [`FINISH_BOUND`]. Call it where the program ends, after
+/// its last words. Without a log, or with a console left alone, it does nothing. What is written
+/// afterwards still goes to the log, as before.
+pub fn finish() {
+    if let Some(capture) = CAPTURE.get() {
+        capture.drain(FINISH_BOUND);
+    }
+}
+
+/// What [`finish`] puts into the pipe: the pump takes it out again and writes it nowhere. One
+/// write of fewer than 512 bytes (POSIX's least `PIPE_BUF`) is never mixed with another
+/// process's; it can land between two pieces of a line another thread or process is writing, and
+/// taking it out joins them again. It begins with a byte no note holds.
+const MARK: &[u8] = b"\0\x01latentjam-log-mark\x01\0";
+
+/// How many marks the pump has met.
+#[derive(Default)]
+pub(crate) struct Marks {
+    seen: Mutex<u64>,
+    more: Condvar,
+}
+
+impl Marks {
+    fn met(&self) {
+        *self.seen.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        self.more.notify_all();
+    }
+}
+
+/// A pipe with a pump at its other end, and the marks that go through it.
+pub(crate) struct Capture {
+    writer: Arc<PipeWriter>,
+    marks: Arc<Marks>,
+    /// Marks asked for.
+    asked: Mutex<u64>,
+    /// The pump's thread, which cannot wait for itself.
+    pump: Option<std::thread::ThreadId>,
+}
+
+impl Capture {
+    pub(crate) fn new(
+        writer: PipeWriter,
+        marks: Arc<Marks>,
+        pump: Option<std::thread::ThreadId>,
+    ) -> Capture {
+        Capture {
+            writer: Arc::new(writer),
+            marks,
+            asked: Mutex::new(0),
+            pump,
+        }
+    }
+
+    /// Puts a mark into the pipe and waits until the pump met it: then everything written
+    /// before is out. `false`: not within `bound`.
+    pub(crate) fn drain(&self, bound: Duration) -> bool {
+        if self.pump == Some(std::thread::current().id()) {
+            return false;
+        }
+        // The number is taken before the mark is written: whichever marks are met first, once
+        // this many are, one of them was written after what this caller wrote.
+        let number = {
+            let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+            *asked += 1;
+            *asked
+        };
+        // On a thread of its own: a full pipe no one empties blocks the write for good.
+        let writer = Arc::clone(&self.writer);
+        let sent = std::thread::Builder::new()
+            .name("lj-log-end".into())
+            .stack_size(64 * 1024)
+            .spawn(move || {
+                let _ = (&*writer).write_all(MARK);
+            });
+        if sent.is_err() {
+            return false;
+        }
+        let seen = self
+            .marks
+            .seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (seen, _) = self
+            .marks
+            .more
+            .wait_timeout_while(seen, bound, |seen| *seen < number)
+            .unwrap_or_else(PoisonError::into_inner);
+        *seen >= number
+    }
+}
+
 /// Starts the log, once per process: moves the last run's file aside, writes the header,
 /// sends the standard error to the file and puts the panic hook in place. Call once the data
 /// folder is held (a second copy must not move the first one's file aside), after the
@@ -95,8 +204,7 @@ pub fn start(header: &Header) -> io::Result<Started> {
     if STARTED.set(()).is_err() {
         return Err(io::Error::other("the log was started already"));
     }
-    let path = log_path(header.cache);
-    let file = open_rotated(&header.cache.join(LOG_DIR))?;
+    let (file, path) = open_rotated(&header.cache.join(LOG_DIR))?;
     let mut capped = Capped::new(file.try_clone()?, CAP);
     capped.write(header_text(header, &os_description(), SystemTime::now()).as_bytes());
     let hook_file = file;
@@ -113,13 +221,19 @@ pub fn start(header: &Header) -> io::Result<Started> {
             install_panic_hook(hook_file, hook_original, false);
             // The pipe's write end is the standard error only once this thread reads it, so
             // nothing writes into a pipe no one empties.
-            let spawned = std::thread::Builder::new()
-                .name("lj-log".into())
-                .stack_size(64 * 1024)
-                .spawn(move || pump(reader, capped, original));
+            let marks = Arc::new(Marks::default());
+            let for_marks = writer.try_clone()?;
+            let spawned = {
+                let marks = Arc::clone(&marks);
+                std::thread::Builder::new()
+                    .name("lj-log".into())
+                    .stack_size(64 * 1024)
+                    .spawn(move || pump(reader, capped, original, &marks))
+            };
             match spawned {
-                Ok(_) => {
+                Ok(thread) => {
                     os::make_stderr(writer)?;
+                    let _ = CAPTURE.set(Capture::new(for_marks, marks, Some(thread.thread().id())));
                     Ok(Started {
                         path,
                         captures_stderr: true,
@@ -139,21 +253,62 @@ pub fn start(header: &Header) -> io::Result<Started> {
 }
 
 /// Makes `dir`, moves its [`LOG_FILE`] to [`PREVIOUS_LOG_FILE`] (replacing the older one), and
-/// opens a new, empty [`LOG_FILE`] for appending.
-pub(crate) fn open_rotated(dir: &Path) -> io::Result<File> {
+/// opens a new, empty [`LOG_FILE`] for appending; with the file's path.
+///
+/// When one of the two cannot be moved (on Windows a program that shows or uploads it may hold
+/// it), nothing of them is lost: this run goes to [`EXTRA_LOG_FILE`], after what earlier such runs
+/// left there. The next start that can move the files makes that one the previous log.
+pub(crate) fn open_rotated(dir: &Path) -> io::Result<(File, PathBuf)> {
     std::fs::create_dir_all(dir)?;
     let current = dir.join(LOG_FILE);
-    match std::fs::rename(&current, dir.join(PREVIOUS_LOG_FILE)) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e),
+    match rotate(dir) {
+        // A new file (the cap counts from an empty one), for appending: the panic hook writes
+        // through a second handle of the same file, and every write lands at its end.
+        Ok(()) => OpenOptions::new()
+            .create_new(true)
+            .append(true)
+            .open(&current)
+            .map(|file| (file, current)),
+        Err(refused) => {
+            let extra = dir.join(EXTRA_LOG_FILE);
+            // Full of earlier such runs: started afresh, so it stays within twice the cap.
+            let full = std::fs::metadata(&extra).is_ok_and(|m| m.len() >= CAP);
+            if full {
+                File::create(&extra)?;
+            }
+            let mut file = OpenOptions::new().create(true).append(true).open(&extra)?;
+            let dropped = if full {
+                "; the earlier runs in this file were dropped, it was full"
+            } else {
+                ""
+            };
+            let _ = file.write_all(
+                format!(
+                    "[log] {LOG_FILE} and {PREVIOUS_LOG_FILE} are older: they could not be moved \
+                     ({refused}){dropped}\n"
+                )
+                .as_bytes(),
+            );
+            Ok((file, extra))
+        }
     }
-    // A new file (the cap counts from an empty one), for appending: the panic hook writes
-    // through a second handle of the same file, and every write lands at its end.
-    OpenOptions::new()
-        .create_new(true)
-        .append(true)
-        .open(&current)
+}
+
+/// The last run's file becomes [`PREVIOUS_LOG_FILE`], and [`LOG_FILE`] is free. The last run's is
+/// [`EXTRA_LOG_FILE`] when there is one (then [`LOG_FILE`] is of an older run, and goes).
+fn rotate(dir: &Path) -> io::Result<()> {
+    let missing_is_fine = |r: io::Result<()>| match r {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        r => r,
+    };
+    let (current, previous) = (dir.join(LOG_FILE), dir.join(PREVIOUS_LOG_FILE));
+    let extra = dir.join(EXTRA_LOG_FILE);
+    if std::fs::symlink_metadata(&extra).is_ok() {
+        std::fs::rename(&extra, &previous)?;
+        missing_is_fine(std::fs::remove_file(&current))
+    } else {
+        missing_is_fine(std::fs::rename(&current, &previous))
+    }
 }
 
 /// A file that takes at most `cap` bytes; the write that would cross it is refused, and so is
@@ -201,31 +356,58 @@ pub(crate) fn full_line(cap: u64) -> String {
 }
 
 /// The pipe's reader: every chunk to the file, and to where the standard error went before (if
-/// that is somewhere a person reads). Ends when every write end is closed (never, in practice: the
-/// process holds one as its standard error until it ends).
-fn pump(mut reader: impl Read, mut log: Capped, mut original: Option<File>) {
-    let mut buf = vec![0u8; 8 * 1024];
-    loop {
-        let n = match reader.read(&mut buf) {
-            Ok(0) => return,
-            Ok(n) => n,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(_) => return,
-        };
-        log.write(&buf[..n]);
+/// that is somewhere a person reads), without the [`MARK`]s, which it only counts. Ends when every
+/// write end is closed (never, in practice: the process holds one until it ends).
+pub(crate) fn pump(
+    mut reader: impl Read,
+    mut log: Capped,
+    mut original: Option<File>,
+    marks: &Marks,
+) {
+    let mut write = |bytes: &[u8]| {
+        if bytes.is_empty() {
+            return;
+        }
+        log.write(bytes);
         if let Some(o) = original.as_mut() {
             // A pipe whose reader went away (`| head`): no longer written to.
-            if o.write_all(&buf[..n]).is_err() {
+            if o.write_all(bytes).is_err() {
                 original = None;
             }
         }
+    };
+    let mut buf = vec![0u8; 8 * 1024];
+    // Bytes at the front of `buf` kept from the last read: the beginning of a mark, perhaps.
+    let mut held = 0;
+    loop {
+        let n = match reader.read(&mut buf[held..]) {
+            Ok(0) => break,
+            Ok(n) => held + n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        };
+        let mut from = 0;
+        while let Some(at) = buf[from..n].windows(MARK.len()).position(|w| w == MARK) {
+            write(&buf[from..from + at]);
+            marks.met();
+            from += at + MARK.len();
+        }
+        // A read may end inside a mark: what could be its beginning waits for the next read.
+        held = (1..MARK.len().min(n - from + 1))
+            .rev()
+            .find(|&k| buf[from..n].ends_with(&MARK[..k]))
+            .unwrap_or(0);
+        write(&buf[from..n - held]);
+        buf.copy_within(n - held..n, 0);
     }
+    write(&buf[..held]);
 }
 
 /// The panic hook: the panic's message, place and (when `RUST_BACKTRACE` asks for it) the
 /// backtrace, straight to the file (past the cap, and not through the pipe, which no one may
 /// empty before the abort that follows in a release build) and to where the standard error went
-/// before. `chain`: the standard hook too (when the standard error was left alone).
+/// before; the lines written before the panic go first, waited for as [`finish`] waits. `chain`:
+/// the standard hook too (when the standard error was left alone).
 fn install_panic_hook(file: File, original: Option<File>, chain: bool) {
     let previous = chain.then(std::panic::take_hook);
     std::panic::set_hook(Box::new(move |info| {
@@ -248,6 +430,9 @@ fn install_panic_hook(file: File, original: Option<File>, chain: bool) {
             &backtrace,
             SystemTime::now(),
         );
+        // The lines before it first (within the bound), so that it neither cuts one in two nor
+        // leaves the last of them in the pipe of a process that aborts.
+        finish();
         // `Write` for `&File`: the hook may run on several threads at once.
         let _ = (&file).write_all(text.as_bytes());
         if let Some(o) = &original {

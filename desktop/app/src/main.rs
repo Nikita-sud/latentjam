@@ -343,6 +343,7 @@ fn main() -> std::process::ExitCode {
             player.shutdown();
             analysis.shutdown();
             smart.shutdown();
+            lj_platform::log::finish();
         });
     }
     // Signing out of Windows, restarting or shutting down stops the program without closing its
@@ -376,13 +377,16 @@ fn main() -> std::process::ExitCode {
     // Tells the analysis process to stop; what it did is saved.
     analysis.shutdown();
     smart.shutdown();
-    match result {
+    let code = match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("[app] {e}");
             std::process::ExitCode::FAILURE
         }
-    }
+    };
+    // The last lines are in the log (and the terminal) before the program ends.
+    lj_platform::log::finish();
+    code
 }
 
 #[cfg(test)]

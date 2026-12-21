@@ -16,10 +16,10 @@ fn scratch(name: &str) -> PathBuf {
 fn a_start_moves_the_last_log_aside_and_drops_the_one_before() {
     let dir = scratch("rotate");
     let log = dir.join(LOG_DIR);
-    let mut f = open_rotated(&log).unwrap();
+    let (mut f, _) = open_rotated(&log).unwrap();
     f.write_all(b"first run\n").unwrap();
     drop(f);
-    let mut f = open_rotated(&log).unwrap();
+    let (mut f, _) = open_rotated(&log).unwrap();
     f.write_all(b"second run\n").unwrap();
     drop(f);
     assert_eq!(
@@ -30,7 +30,7 @@ fn a_start_moves_the_last_log_aside_and_drops_the_one_before() {
         std::fs::read_to_string(log.join(LOG_FILE)).unwrap(),
         "second run\n"
     );
-    let f = open_rotated(&log).unwrap();
+    let (f, _) = open_rotated(&log).unwrap();
     drop(f);
     // Two generations only: the first run's file is gone, the new one is empty.
     assert_eq!(
@@ -38,6 +38,47 @@ fn a_start_moves_the_last_log_aside_and_drops_the_one_before() {
         "second run\n"
     );
     assert_eq!(std::fs::read_to_string(log.join(LOG_FILE)).unwrap(), "");
+    assert_eq!(std::fs::read_dir(&log).unwrap().count(), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The logs of earlier runs cannot be moved (here a folder stands where the older one goes; on
+/// Windows a program holds one of them open): this run is logged all the same, no earlier run's
+/// lines are touched, and once they can be moved the extra file is the previous log.
+#[test]
+fn a_run_that_cannot_move_the_older_logs_is_logged_beside_them() {
+    let dir = scratch("rotate-refused");
+    let log = dir.join(LOG_DIR);
+    let read = |name: &str| std::fs::read_to_string(log.join(name)).unwrap();
+    let start = |line: &str| {
+        let (mut f, path) = open_rotated(&log).unwrap();
+        writeln!(f, "{line}").unwrap();
+        path
+    };
+    let blocked = log.join(PREVIOUS_LOG_FILE);
+    std::fs::create_dir_all(blocked.join("busy")).unwrap();
+    std::fs::write(log.join(LOG_FILE), "first run\n").unwrap();
+    assert_eq!(start("second run"), log.join(EXTRA_LOG_FILE));
+    assert_eq!(start("third run"), log.join(EXTRA_LOG_FILE));
+    assert_eq!(read(LOG_FILE), "first run\n");
+    let extra = read(EXTRA_LOG_FILE);
+    assert!(
+        extra.contains("second run\n") && extra.ends_with("third run\n"),
+        "{extra}"
+    );
+    // Never without bound, and never emptied without a word.
+    std::fs::write(log.join(EXTRA_LOG_FILE), vec![b'x'; CAP as usize]).unwrap();
+    start("fourth run");
+    let extra = read(EXTRA_LOG_FILE);
+    assert!(
+        extra.len() < 1024 && extra.contains("were dropped"),
+        "{extra}"
+    );
+    // The files can be moved again.
+    std::fs::remove_dir_all(&blocked).unwrap();
+    assert_eq!(start("fifth run"), log.join(LOG_FILE));
+    assert_eq!(read(LOG_FILE), "fifth run\n");
+    assert_eq!(read(PREVIOUS_LOG_FILE), extra);
     assert_eq!(std::fs::read_dir(&log).unwrap().count(), 2);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -153,6 +194,7 @@ fn a_panic_is_written_with_its_place() {
 const CHILD_ENV: &str = "LJ_LOG_TEST_CHILD";
 const GRANDCHILD_ENV: &str = "LJ_LOG_TEST_GRANDCHILD";
 const CHILD_TEST: &str = "log::tests::child_process_entry";
+const EXIT_ENV: &str = "LJ_LOG_TEST_EXIT";
 const CHILD_LINE: &str = "a line of the child";
 const GRANDCHILD_LINE: &str = "a line of the child's own process";
 const PANIC_MESSAGE: &str = "the child panics on purpose";
@@ -160,7 +202,13 @@ const PANIC_MESSAGE: &str = "the child panics on purpose";
 /// Not a test of its own: the body of the processes the tests below start.
 #[test]
 fn child_process_entry() {
-    if std::env::var_os(GRANDCHILD_ENV).is_some() {
+    if let Some(what) = std::env::var_os(GRANDCHILD_ENV) {
+        if what == "many" {
+            for i in 0..OTHER_LINES {
+                eprintln!("other says line {i} of its last ones");
+            }
+            return;
+        }
         eprintln!("{GRANDCHILD_LINE}");
         return;
     }
@@ -177,6 +225,9 @@ fn child_process_entry() {
     })
     .unwrap();
     assert!(started.captures_stderr);
+    if let Some(how) = std::env::var_os(EXIT_ENV) {
+        return end_at_once(&how.to_string_lossy());
+    }
     eprintln!("{CHILD_LINE}");
     let status = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", CHILD_TEST, "--nocapture"])
@@ -263,4 +314,160 @@ fn a_second_start_in_one_process_is_refused() {
     assert!(r.is_err());
     assert!(!log_path(&dir).exists());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ----- the last lines of a process that ends -----
+
+const LAST_LINES: usize = 20;
+
+fn last_line(who: &str, i: usize) -> String {
+    format!("{who} says line {i} of its last ones")
+}
+
+/// The child's body for the tests below: its last lines, and it ends without waiting for them.
+fn end_at_once(how: &str) {
+    match how {
+        // A process of its own keeps writing while this one ends, each line in several writes.
+        "with-other" => {
+            let mut other = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", CHILD_TEST, "--nocapture"])
+                .env(GRANDCHILD_ENV, "many")
+                .env_remove(CHILD_ENV)
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap();
+            while other.try_wait().unwrap().is_none() {
+                finish();
+            }
+        }
+        "panic" => {
+            for i in 0..LAST_LINES {
+                eprintln!("{}", last_line("child", i));
+            }
+            std::panic::set_hook({
+                let hook = std::panic::take_hook();
+                // As a release build: the process ends with the hook.
+                Box::new(move |info| {
+                    hook(info);
+                    std::process::exit(3);
+                })
+            });
+            panic!("{PANIC_MESSAGE}");
+        }
+        _ => {}
+    }
+    for i in 0..LAST_LINES {
+        eprintln!("{}", last_line("child", i));
+    }
+    finish();
+    std::process::exit(3);
+}
+
+fn run_ending(name: &str, how: &str) -> (String, String) {
+    let home = scratch(name);
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", CHILD_TEST, "--nocapture"])
+        .env(CHILD_ENV, &home)
+        .env(EXIT_ENV, how)
+        .env_remove(GRANDCHILD_ENV)
+        .env_remove("RUST_BACKTRACE")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    let text = std::fs::read(log_path(&home.join("cache"))).unwrap();
+    let _ = std::fs::remove_dir_all(&home);
+    (
+        String::from_utf8(text).unwrap(),
+        String::from_utf8(out.stderr).unwrap(),
+    )
+}
+
+/// Every one of a process's last lines is in the file and in the terminal, whichever way it
+/// ends. Without the wait one run in some twenty lost its last line.
+#[test]
+fn the_last_lines_of_a_process_that_ends_are_kept() {
+    for run in 0..100 {
+        for how in ["exit", "panic"] {
+            let (file, terminal) = run_ending("last-lines", how);
+            for text in [&file, &terminal] {
+                for i in 0..LAST_LINES {
+                    let line = last_line("child", i);
+                    assert!(text.lines().any(|l| l == line), "{how} {run}: {text}");
+                }
+                assert!(!text.contains("log-mark") && !text.contains('\0'), "{text}");
+            }
+        }
+    }
+}
+
+/// Marks that go in while another process writes its lines in pieces split none of them.
+#[test]
+fn the_wait_splits_no_line_of_another_process() {
+    let (file, terminal) = run_ending("other-lines", "with-other");
+    for text in [&file, &terminal] {
+        let others: Vec<&str> = text.lines().filter(|l| l.contains("other says")).collect();
+        let expected: Vec<String> = (0..OTHER_LINES).map(|i| last_line("other", i)).collect();
+        assert_eq!(others, expected);
+        assert!(!text.contains("log-mark") && !text.contains('\0'));
+    }
+}
+
+const OTHER_LINES: usize = 2_000;
+
+/// A mark cut anywhere by the reads is taken out whole, and what only begins like one stays.
+#[test]
+fn a_mark_is_taken_out_however_the_reads_cut_it() {
+    struct Pieces(Vec<Vec<u8>>);
+    impl Read for Pieces {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.0.is_empty() {
+                return Ok(0);
+            }
+            let piece = self.0.remove(0);
+            buf[..piece.len()].copy_from_slice(&piece);
+            Ok(piece.len())
+        }
+    }
+    let dir = scratch("marks");
+    let mut stream = b"one ".to_vec();
+    stream.extend_from_slice(MARK);
+    stream.extend_from_slice(b"line\n");
+    stream.extend_from_slice(MARK);
+    stream.extend_from_slice(MARK);
+    stream.extend_from_slice(&MARK[..5]);
+    stream.extend_from_slice(b"\n");
+    stream.extend_from_slice(&MARK[..3]);
+    let mut expected = b"one line\n".to_vec();
+    expected.extend_from_slice(&MARK[..5]);
+    expected.extend_from_slice(b"\n");
+    expected.extend_from_slice(&MARK[..3]);
+    for size in 1..=stream.len() {
+        let path = dir.join(format!("{size}.log"));
+        let marks = Marks::default();
+        pump(
+            Pieces(stream.chunks(size).map(<[u8]>::to_vec).collect()),
+            Capped::new(File::create(&path).unwrap(), CAP),
+            None,
+            &marks,
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), expected, "pieces of {size}");
+        assert_eq!(*marks.seen.lock().unwrap(), 3);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A pump that is stuck, with the pipe full: the wait ends at its bound.
+#[test]
+fn a_stuck_pump_does_not_hold_the_end_up() {
+    let (reader, writer) = io::pipe().unwrap();
+    let mut filling = writer.try_clone().unwrap();
+    std::thread::spawn(move || while filling.write_all(&[b'x'; 1024]).is_ok() {});
+    std::thread::sleep(Duration::from_millis(200));
+    let capture = Capture::new(writer, Arc::default(), None);
+    let began = std::time::Instant::now();
+    assert!(!capture.drain(Duration::from_millis(100)));
+    assert!(began.elapsed() < Duration::from_secs(5));
+    drop(reader);
 }
