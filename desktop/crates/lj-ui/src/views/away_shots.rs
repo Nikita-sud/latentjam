@@ -168,6 +168,18 @@ fn a_folder_without_supported_music_is_named_with_the_formats() {
     assert!(words.contains('2'), "{words}");
     assert!(shown(&r, &a, &words));
 
+    // A song is there that the scan could not look at (a link whose drive is away; songs still in
+    // the cloud are the same to it): not "no supported music".
+    #[cfg(unix)]
+    {
+        let link = second.join("away.mp3");
+        std::os::unix::fs::symlink(root.join("nowhere.mp3"), &link).unwrap();
+        scanned(&mut a);
+        assert!(shown(&r, &a, s::library_empty()));
+        assert!(!shown(&r, &a, &hint));
+        std::fs::remove_file(link).unwrap();
+    }
+
     // A song is there but hidden by the listener: music was found.
     std::fs::write(second.join("a.mp3"), b"x").unwrap();
     scanned(&mut a);
