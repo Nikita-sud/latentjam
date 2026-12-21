@@ -26,6 +26,12 @@ pub const CHUNK_ROWS: usize = 256;
 /// `readChunk`: fills `out` (exactly `count * dim` values) with rows `start until start + count`.
 pub type ReadChunk<'a> = Box<dyn FnMut(usize, usize, &mut [f32]) + Send + 'a>;
 
+/// Writes row `row` into `out[..dim]`, from several threads at once.
+pub type WriteRow<'a> = Box<dyn Fn(usize, &mut [f32]) + Send + Sync + 'a>;
+
+/// The same, borrowed.
+pub type SharedRead<'a> = &'a (dyn Fn(usize, &mut [f32]) + Sync);
+
 /// `verify` / `verifyPopulation`.
 pub type Verify<'a> = Box<dyn FnMut() -> bool + Send + 'a>;
 
@@ -36,6 +42,8 @@ pub struct LibraryVectorRows<'a> {
     source: LibraryVectorSource,
     fingerprint: i64,
     read_chunk: ReadChunk<'a>,
+    /// The same rows one by one, when their source allows it.
+    write_row: Option<WriteRow<'a>>,
     verify: Verify<'a>,
     /// `None`: the Kotlin default, `verifyPopulation = verify`.
     verify_population: Option<Verify<'a>>,
@@ -95,16 +103,16 @@ impl<'a> LibraryVectorRows<'a> {
         verify: Verify<'a>,
         verify_population: Option<Verify<'a>>,
     ) -> LibraryVectorRows<'a> {
-        let chunk = vec![0.0f32; CHUNK_ROWS.min(track_ids.len()).max(1) * dim];
         LibraryVectorRows {
             track_ids,
             dim,
             source,
             fingerprint,
             read_chunk,
+            write_row: None,
             verify,
             verify_population,
-            chunk,
+            chunk: Vec::new(),
             chunk_start: 0,
             chunk_count: 0,
         }
@@ -155,12 +163,22 @@ impl<'a> LibraryVectorRows<'a> {
                 self.track_ids.len()
             );
             let count = CHUNK_ROWS.min(self.track_ids.len() - row);
+            if self.chunk.is_empty() {
+                self.chunk = vec![0.0; CHUNK_ROWS.min(self.track_ids.len()) * self.dim];
+            }
             (self.read_chunk)(row, count, &mut self.chunk[..count * self.dim]);
             self.chunk_start = row;
             self.chunk_count = count;
         }
         let at = (row - self.chunk_start) * self.dim;
         out[..self.dim].copy_from_slice(&self.chunk[at..at + self.dim]);
+    }
+
+    /// [`read`](Self::read) for several threads at once, without the chunk buffer; `None` when
+    /// the rows can only be read in turn. A caller that keeps the Kotlin's granularity finishes
+    /// [`CHUNK_ROWS`] rows before it starts the next ones.
+    pub fn shared(&self) -> Option<SharedRead<'_>> {
+        self.write_row.as_deref().map(|write| write as SharedRead)
     }
 
     /// `isCurrent`: whether every row read so far still matches [`fingerprint`](Self::fingerprint).
@@ -237,18 +255,17 @@ pub fn rows_from_indexes<'a>(
     let (fingerprint, source) = (planned.fingerprint(), planned.source());
     let dim = writer.dim();
 
-    let (read_audio, read_metadata, read_ids) =
-        (Arc::clone(&audio), metadata.clone(), Arc::clone(&track_ids));
+    let writer_of = || {
+        let (audio, metadata, ids) = (Arc::clone(&audio), metadata.clone(), track_ids.clone());
+        move |row: usize, out: &mut [f32]| {
+            let metadata = metadata.as_deref().map(|m| m as &dyn VectorIndex);
+            writer.write(&ids[row], &*audio, metadata, out, 0);
+        }
+    };
+    let (write_row, one) = (writer_of(), writer_of());
     let read = move |start: usize, count: usize, out: &mut [f32]| {
-        let metadata = read_metadata.as_deref().map(|m| m as &dyn VectorIndex);
-        for slot in 0..count {
-            writer.write(
-                &read_ids[start + slot],
-                &*read_audio,
-                metadata,
-                out,
-                slot * dim,
-            );
+        for (slot, out) in out.chunks_exact_mut(dim).take(count).enumerate() {
+            one(start + slot, out);
         }
     };
     let now = move |audio: &SharedIndex<'a>, metadata: &Option<SharedIndex<'a>>, ids: &[String]| {
@@ -271,7 +288,7 @@ pub fn rows_from_indexes<'a>(
         now(&audio, &metadata, &requested)
             .is_some_and(|c| c.source() == source && c.track_ids() == &*population_ids)
     };
-    Some(LibraryVectorRows::with_population(
+    let mut rows = LibraryVectorRows::with_population(
         track_ids,
         dim,
         source,
@@ -279,7 +296,9 @@ pub fn rows_from_indexes<'a>(
         read,
         verify,
         population,
-    ))
+    );
+    rows.write_row = Some(Box::new(write_row));
+    Some(rows)
 }
 
 #[cfg(test)]

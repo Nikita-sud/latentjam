@@ -28,12 +28,13 @@ use super::layout_anchor;
 use super::layout_progress::{Control, LayoutStage};
 use super::library_layout_refresh::{map_refresh_rows, ReductionCapture};
 use super::library_vector_fusion::LibraryVectorSpace;
-use super::library_vector_rows::LibraryVectorRows;
+use super::library_vector_rows::{LibraryVectorRows, SharedRead};
 use super::map_embedding_backend::{
     map_memory_budget, MapComputationUnavailable, MapEmbeddingBackend, MapEmbeddingResult,
     BARNES_HUT_VERSION, SEED,
 };
-use super::{pca, sampled_tsne};
+use super::pca;
+use super::sampled_tsne::{self, RowReader};
 
 /// `LayoutPoint`: where one track sits on the Map, in a normalized 0..1 box.
 #[derive(Clone, Debug, PartialEq)]
@@ -128,6 +129,10 @@ pub trait LayoutRowSource {
     fn keeps_population(&mut self) -> bool {
         true
     }
+    /// [`read`](Self::read) for several threads at once, when the rows allow it.
+    fn shared(&self) -> Option<SharedRead<'_>> {
+        None
+    }
 }
 
 impl LayoutRowSource for LibraryVectorRows<'_> {
@@ -137,6 +142,10 @@ impl LayoutRowSource for LibraryVectorRows<'_> {
 
     fn keeps_population(&mut self) -> bool {
         LibraryVectorRows::keeps_population(self)
+    }
+
+    fn shared(&self) -> Option<SharedRead<'_>> {
+        LibraryVectorRows::shared(self)
     }
 }
 
@@ -306,12 +315,17 @@ pub fn compute_streamed(
     }
     control.set_weights(stage_weights(backend));
     let reduced = {
-        let mut read = |row: usize, out: &mut [f32]| source.read(row, out);
-        sampled_tsne::reduce(
-            &mut read,
+        let mut read;
+        let reader = if source.shared().is_some() {
+            RowReader::Shared(source.shared().expect("checked"))
+        } else {
+            read = |row: usize, out: &mut [f32]| source.read(row, out);
+            RowReader::InTurn(&mut read)
+        };
+        sampled_tsne::reduce_rows(
+            reader,
             n,
             dim,
-            None,
             COMPONENTS,
             SEED,
             capture.as_deref_mut(),
