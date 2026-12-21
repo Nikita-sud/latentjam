@@ -16,6 +16,7 @@ pub mod coverage;
 pub mod decode;
 pub mod pcm;
 
+use std::cell::RefCell;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -288,8 +289,19 @@ impl AudioSession<'_> {
         duration_ms: Option<i64>,
         checkpoint: &mut Checkpoint<'_>,
     ) -> Result<Result<Vec<f32>, AudioError>, Stopped> {
-        let mut windows = TrackWindows::new(path, SAMPLE_RATE, WINDOW_SAMPLES);
-        let mut source = |start_ms: i64| windows.window(start_ms);
+        let windows = RefCell::new(TrackWindows::new(path, SAMPLE_RATE, WINDOW_SAMPLES));
+        self.embed_windows(&windows, duration_ms, checkpoint)
+    }
+
+    /// [`embed`](Self::embed) over windows the caller keeps a hand on: a checkpoint about to wait
+    /// for long lets the file go with [`TrackWindows::release`].
+    pub fn embed_windows(
+        &mut self,
+        windows: &RefCell<TrackWindows<'_>>,
+        duration_ms: Option<i64>,
+        checkpoint: &mut Checkpoint<'_>,
+    ) -> Result<Result<Vec<f32>, AudioError>, Stopped> {
+        let mut source = |start_ms: i64| windows.borrow_mut().window(start_ms);
         self.embed_with(&mut source, duration_ms, checkpoint)
     }
 

@@ -269,8 +269,11 @@ pub fn block_to_mono(
 /// later window exactly the samples a fresh open and the same seek give. A `true` rests on the
 /// decoder's seek rebuilding every piece of state its output depends on (see [`TrackWindows`])
 /// and on the window digests of both ways agreeing bit for bit on a synthetic library. AAC does
-/// not: after a window its seek gives other samples than after an open (in 54 of 81 windows of
-/// the synthetic set), so it is opened anew; Matroska hands its packets to the same decoders
+/// not: the noise its bands of substituted noise are filled with comes from one generator that
+/// runs on through every seek, so after a window it is other noise of the same level than after
+/// an open (every second and third window of the synthetic set; with the generator set back they
+/// are equal bit for bit), and parametric stereo keeps its last parameters too. So it is opened
+/// anew; Matroska hands its packets to the same decoders
 /// and learns cluster positions while it reads, so it is opened anew too.
 const REUSABLE: [bool; 7] = [true, true, true, true, false, false, true];
 
@@ -305,6 +308,19 @@ impl<'a> TrackWindows<'a> {
             chosen: None,
             kept: None,
         }
+    }
+
+    /// Closes the file if it is kept open for the next window, which then opens it again as if
+    /// for the first time (it may have been replaced by then).
+    pub fn release(&mut self) {
+        self.kept = None;
+        self.chosen = None;
+    }
+
+    /// Whether the file is kept open for the next window.
+    #[cfg(test)]
+    pub(crate) fn holds_the_file(&self) -> bool {
+        self.kept.is_some()
     }
 
     /// Opens the file the way [`open`] does, starting with the decoder that took it before.

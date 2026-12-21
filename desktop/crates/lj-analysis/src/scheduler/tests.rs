@@ -186,3 +186,47 @@ fn pause_holds_resume_continues_and_cancel_stops() {
     drop(library);
     assert_eq!(Library::open_dir(data.path()).counts()[0], stored);
 }
+
+#[test]
+fn a_pause_between_two_windows_closes_the_file() {
+    let dir = TempDir::new("hold");
+    let path = dir.path().join("t.wav");
+    write_wav(&path, 32_000, 2, 30 * 32_000, tone(32_000));
+    let windows = RefCell::new(TrackWindows::new(&path, SAMPLE_RATE, WINDOW_SAMPLES));
+    let (first, second) = (4_000, 10_000);
+    windows.borrow_mut().window(first).unwrap();
+    assert!(windows.borrow().holds_the_file());
+    let shared = Shared {
+        control: Mutex::new(Control {
+            paused: false,
+            playback: true,
+        }),
+        wake: Condvar::new(),
+        cancelled: AtomicBool::new(false),
+        queue: Mutex::new(VecDeque::new()),
+        progress: Mutex::new(Progress::default()),
+    };
+    let opts = Options {
+        playback_rest: Duration::from_millis(1),
+        ..Options::default()
+    };
+    // A short rest while music plays keeps it open.
+    assert!(shared.checkpoint(0, &opts, false, &mut || windows.borrow_mut().release()));
+    assert!(windows.borrow().holds_the_file());
+    lock(&shared.control).paused = true;
+    let mut held = 0;
+    let go = shared.checkpoint(0, &opts, false, &mut || {
+        windows.borrow_mut().release();
+        held += 1;
+        // Resumed while the worker lets the file go.
+        lock(&shared.control).paused = false;
+        shared.wake.notify_all();
+    });
+    assert!(go);
+    assert_eq!(held, 1);
+    assert!(!windows.borrow().holds_the_file());
+    // The next window opens the file again and is the same.
+    let again = windows.borrow_mut().window(second).unwrap();
+    let fresh = crate::audio::decode_window(&path, second, SAMPLE_RATE, WINDOW_SAMPLES).unwrap();
+    assert_eq!(again, fresh);
+}
