@@ -343,6 +343,9 @@ pub struct State {
     /// what the window shows of the history is cleared only once the player says it cleared
     /// ([`lj_player::PlayerState::history_clearing`]).
     pub clearing_history: Option<u64>,
+    /// The last "Clear history" left something behind ([`ClearOutcome::Partly`]): it can be asked
+    /// for again though the history is empty.
+    pub history_left: bool,
     /// The number of the last play count read asked for ([`App::load_plays`]): an answer of an
     /// earlier one (started before a "Clear history", say) is dropped, never shown over it.
     pub plays_asked: u64,
@@ -408,6 +411,7 @@ impl State {
             m3u_waiting: Vec::new(),
             hidden_unread_said: false,
             clearing_history: None,
+            history_left: false,
             plays_asked: 0,
             error_told: None,
             smart: Default::default(),
@@ -2045,6 +2049,7 @@ impl App {
         if answer.outcome == ClearOutcome::Refused {
             return self.tell(s::history_clear_failed().to_string());
         }
+        self.x.history_left = answer.outcome == ClearOutcome::Partly;
         self.hearts.times.cleared_elsewhere();
         self.fy.forget();
         self.x.plays = Arc::new(Plays::default());
@@ -2081,6 +2086,11 @@ impl App {
             Some(PlayerErrorKind::Device) => self.tell(s::sound_device_failed().to_string()),
             Some(PlayerErrorKind::File) => self.tell(s::file_cannot_play().to_string()),
         }
+    }
+
+    /// Whether there is something for "Clear history" to clear.
+    pub fn can_clear_history(&self) -> bool {
+        self.x.plays.events > 0 || self.x.history_left
     }
 
     fn history_off(&mut self, c: HistoryChoice) -> Task<Message> {

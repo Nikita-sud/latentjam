@@ -396,6 +396,12 @@ fn a_partly_cleared_history_is_told() {
         "{:?}",
         a.x.snack.as_ref().map(|s| &s.text)
     );
+    // The listener is told to try again: the button takes it, though no listen is left.
+    assert!(a.can_clear_history(), "Clear cannot be pressed again");
+    std::fs::remove_dir_all(&smart).unwrap();
+    let _ = a.update(Message::X(X::ClearHistory));
+    answer_clear_history(&mut a);
+    assert!(!a.can_clear_history(), "nothing is left to clear");
 }
 
 /// A play count read asked for before a later one (one from before a "Clear history") that
