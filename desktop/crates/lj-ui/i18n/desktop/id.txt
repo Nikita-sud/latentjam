@@ -867,3 +867,9 @@ id.other: Tidak ada musik yang didukung di %1$d folder musik
 ## that reads the folders again.
 en: Files LatentJam can play: %1$s. Put some there and refresh, or add another folder.
 id: File yang dapat diputar LatentJam: %1$s. Taruh file seperti itu di sana lalu perbarui, atau tambahkan folder lain.
+
+[file_chooser_missing]
+## A snackbar on Linux when Add Music Folder can open no window to choose in, because the programs
+## that show it are not installed. The names xdg-desktop-portal and zenity stay as they are.
+en: The window for choosing a folder could not be opened: this system has no program that shows it. Install xdg-desktop-portal with the backend for your desktop, or zenity, and try again.
+id: Jendela untuk memilih folder tidak dapat dibuka: sistem ini tidak memiliki program untuk menampilkannya. Pasang xdg-desktop-portal dengan backend untuk desktop Anda, atau zenity, lalu coba lagi.

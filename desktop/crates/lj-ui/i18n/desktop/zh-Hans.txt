@@ -867,3 +867,9 @@ zh-Hans.other: 在 %1$d 个音乐文件夹中未找到支持的音乐
 ## that reads the folders again.
 en: Files LatentJam can play: %1$s. Put some there and refresh, or add another folder.
 zh-Hans: LatentJam 可以播放的文件：%1$s。请将此类文件放入其中并刷新，或添加其他文件夹。
+
+[file_chooser_missing]
+## A snackbar on Linux when Add Music Folder can open no window to choose in, because the programs
+## that show it are not installed. The names xdg-desktop-portal and zenity stay as they are.
+en: The window for choosing a folder could not be opened: this system has no program that shows it. Install xdg-desktop-portal with the backend for your desktop, or zenity, and try again.
+zh-Hans: 无法打开选择文件夹的窗口：此系统中没有可显示该窗口的程序。请安装 xdg-desktop-portal 及适用于你的桌面环境的后端，或安装 zenity，然后重试。

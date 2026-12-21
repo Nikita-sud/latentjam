@@ -199,3 +199,20 @@ fn a_folder_list_that_cannot_be_saved_is_told() {
     assert!(a.scanning.is_none());
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// A Linux system with nothing to show the folder dialog: the listener is told what to install.
+#[test]
+fn a_system_without_a_folder_dialog_is_told_what_to_install() {
+    let root = scratch("no-chooser");
+    let (mut a, _) = App::boot(deps(&root));
+    a.deps.analysis.set_enabled(false);
+    let _ = a.update(Message::FolderPicked(None));
+    assert!(a.x.snack.is_none(), "cancelled: nothing to say");
+    let _ = a.update(Message::NoFileChooser);
+    let told = a.x.snack.take().expect("told").text;
+    assert!(
+        told.contains("xdg-desktop-portal") && told.contains("zenity"),
+        "{told}"
+    );
+    let _ = std::fs::remove_dir_all(root);
+}

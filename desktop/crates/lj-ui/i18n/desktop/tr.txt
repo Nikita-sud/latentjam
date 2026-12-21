@@ -874,3 +874,9 @@ tr.other: %1$d müzik klasöründe desteklenen müzik bulunamadı
 ## that reads the folders again.
 en: Files LatentJam can play: %1$s. Put some there and refresh, or add another folder.
 tr: LatentJam’in çalabildiği dosyalar: %1$s. Oraya böyle dosyalar koyup yenileyin veya başka bir klasör ekleyin.
+
+[file_chooser_missing]
+## A snackbar on Linux when Add Music Folder can open no window to choose in, because the programs
+## that show it are not installed. The names xdg-desktop-portal and zenity stay as they are.
+en: The window for choosing a folder could not be opened: this system has no program that shows it. Install xdg-desktop-portal with the backend for your desktop, or zenity, and try again.
+tr: Klasör seçme penceresi açılamadı: Bu sistemde onu gösterecek bir program yok. Masaüstünüze uygun arka uçla birlikte xdg-desktop-portal’ı veya zenity’yi yükleyip yeniden deneyin.

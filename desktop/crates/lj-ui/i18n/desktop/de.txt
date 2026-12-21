@@ -874,3 +874,9 @@ de.other: In %1$d Musikordnern wurde keine unterstützte Musik gefunden
 ## that reads the folders again.
 en: Files LatentJam can play: %1$s. Put some there and refresh, or add another folder.
 de: LatentJam kann diese Dateien abspielen: %1$s. Lege welche dort ab und aktualisiere, oder füge einen anderen Ordner hinzu.
+
+[file_chooser_missing]
+## A snackbar on Linux when Add Music Folder can open no window to choose in, because the programs
+## that show it are not installed. The names xdg-desktop-portal and zenity stay as they are.
+en: The window for choosing a folder could not be opened: this system has no program that shows it. Install xdg-desktop-portal with the backend for your desktop, or zenity, and try again.
+de: Das Fenster zur Ordnerauswahl konnte nicht geöffnet werden: Auf diesem System fehlt ein Programm dafür. Installiere xdg-desktop-portal mit dem Backend für deinen Desktop oder zenity und versuche es erneut.

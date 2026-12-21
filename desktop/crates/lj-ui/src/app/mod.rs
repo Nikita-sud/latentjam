@@ -224,6 +224,8 @@ pub enum Message {
     LibraryReady(u64, Arc<Lib>),
     AddFolder,
     FolderPicked(Option<PathBuf>),
+    /// The folder dialog could not be shown: nothing on this system shows one (Linux).
+    NoFileChooser,
     Refresh,
     Go(Page),
     /// The album at this place in the Albums page's order (the tour, which knows no keys).
