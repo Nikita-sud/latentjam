@@ -1081,6 +1081,9 @@ fn gemm_like(
         }
     }
     let lda = if trans_a { m } else { k };
+    // each batch's A and B read in place (attention's products: K <= 64, N a multiple of 8)
+    #[cfg(target_arch = "aarch64")]
+    let direct = simd && features().neon && !trans_a && !trans_b && direct_fits(n, k, bk);
     let run = |range: std::ops::Range<usize>, out: &mut [f32]| {
         let mut apanel = Vec::new();
         let mut own_bp = Vec::new();
@@ -1088,6 +1091,14 @@ fn gemm_like(
         for (i, bi) in range.enumerate() {
             let (ao, bo) = offs[bi];
             let am = &av[ao * a_mat..(ao + 1) * a_mat];
+            #[cfg(target_arch = "aarch64")]
+            if direct {
+                let bm = &bv[bo * b_mat..(bo + 1) * b_mat];
+                let o = &mut out[i * m * n..(i + 1) * m * n];
+                // SAFETY: NEON was detected at run time; bounds are asserted inside.
+                unsafe { direct_rows_neon(am, k, bm, o, m, n, k, alpha, bias_v) };
+                continue;
+            }
             let bpp: &[f32] = if b_shared {
                 bp
             } else {
@@ -1809,6 +1820,66 @@ mod tests {
                     .collect::<Vec<_>>()
             };
             assert_eq!(canon(&want), canon(&plain), "NaN plain m {m} k {k} n {n}");
+        }
+    }
+
+    #[test]
+    fn batched_matmul_matches_per_batch_tiles() {
+        use crate::ops::pool::Pool;
+        let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        for (ab, bb, m, k, n) in [
+            (vec![2usize, 3], vec![2usize, 3], 48usize, 64usize, 48usize),
+            (vec![2, 3], vec![1, 3], 48, 48, 64),
+            (vec![5], vec![5], 7, 13, 16),
+            (vec![4], vec![4], 9, 70, 8),
+        ] {
+            let nb: usize = ab.iter().product();
+            let bn: usize = bb.iter().product();
+            let mut a = rnd(nb * m * k, 11);
+            let mut b = rnd(bn * k * n, 12);
+            a[3] = f32::INFINITY;
+            a[40] = -0.0;
+            b[7] = -f32::INFINITY;
+            b[9] = 3e38;
+            let mut ash = ab.clone();
+            ash.extend([m, k]);
+            let mut bsh = bb.clone();
+            bsh.extend([k, n]);
+            let at = Tensor::from_f32(ash, a.clone()).unwrap();
+            let bt = Tensor::from_f32(bsh, b.clone()).unwrap();
+            let bk = sgemm_block_k(m, n, k, false, false, 1.0);
+            let mut want = vec![0.0f32; nb * m * n];
+            for i in 0..nb {
+                // b's batch index under broadcasting of the leading axis
+                let bi = if bn == nb { i } else { i % bn };
+                sgemm_plain(
+                    &a[i * m * k..],
+                    k,
+                    &b[bi * k * n..(bi + 1) * k * n],
+                    &mut want[i * m * n..(i + 1) * m * n],
+                    m,
+                    n,
+                    k,
+                    bk,
+                    1.0,
+                    None,
+                );
+            }
+            for threads in [1, 3] {
+                let mut pool = Pool::default();
+                let mut workers = Workers::new(threads);
+                let mut ctx = Ctx {
+                    pool: &mut pool,
+                    threads,
+                    workers: &mut workers,
+                };
+                let got = matmul(&at, &bt, 1.0, false, false, false, None, &mut ctx).unwrap();
+                assert_eq!(
+                    bits(&want),
+                    bits(got.as_f32().unwrap()),
+                    "{ab:?} m {m} k {k} n {n} threads {threads}"
+                );
+            }
         }
     }
 
