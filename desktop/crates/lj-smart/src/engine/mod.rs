@@ -889,15 +889,17 @@ impl SmartEngine {
         prune_missing: bool,
         not_shown: &HashSet<String>,
     ) -> usize {
-        self.synchronize_library_vouched(library, &|_| prune_missing, not_shown)
+        let library: Vec<&TrackDescriptor> = library.iter().collect();
+        self.synchronize_library_vouched(&library, &|_| prune_missing, not_shown)
     }
 
     /// [`synchronize_library`](Self::synchronize_library) where a track not in the library is
     /// taken as gone from the device only when `gone` says so (a scan's
     /// `lj_core::ScanReach::vouches_gone`): one in a folder away for the scan keeps its rows.
+    /// The library is lent: only a track new or changed is copied.
     pub fn synchronize_library_vouched(
         &mut self,
-        library: &[TrackDescriptor],
+        library: &[&TrackDescriptor],
         gone: &dyn Fn(&str) -> bool,
         not_shown: &HashSet<String>,
     ) -> usize {

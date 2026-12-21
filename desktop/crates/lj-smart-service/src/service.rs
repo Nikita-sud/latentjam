@@ -1079,11 +1079,11 @@ impl Worker {
         let Some(engine) = self.engine.as_mut() else {
             return;
         };
-        let visible: Vec<TrackDescriptor> = self
+        // Lent, not copied: the engine keeps its own copy of each track it did not know.
+        let visible: Vec<&TrackDescriptor> = self
             .all
             .iter()
             .filter(|t| !self.hidden.contains(&t.id))
-            .cloned()
             .collect();
         let reach = &self.reach;
         engine.synchronize_library_vouched(&visible, &|id| reach.vouches_gone(id), &self.hidden);
