@@ -451,7 +451,7 @@ fn every_file_a_table_saves_is_the_one_its_rows_as_floats_save() {
                 .map(|d| ((i * 37 + d * by) % 101) as f32 - 50.0)
                 .collect();
             table.upsert(&id, &v).unwrap();
-            if i % 4 != 0 {
+            if !i.is_multiple_of(4) {
                 ids.put(&id, &format!("file-{i}-{by}"));
             }
         };
