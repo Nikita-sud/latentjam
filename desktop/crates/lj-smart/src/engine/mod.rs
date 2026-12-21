@@ -1623,7 +1623,19 @@ impl SmartEngine {
         // guess is built once, from all of them, whichever thread asks first), so they are
         // worked out on the scan workers in chunks and put back in library order.
         let mut metas: Vec<TrackMeta> = Vec::with_capacity(count);
-        let mut sems: Vec<Option<Vec<f32>>> = Vec::with_capacity(count);
+        // Engine B's rows are read in place too: where each starts in its half table's buffer.
+        let shared_sem = self
+            .sem_text_index
+            .as_ref()
+            .and_then(VectorTable::shared_halves);
+        let sem_row = |start: Option<usize>| -> Option<AudioRow<'_>> {
+            Some(AudioRow::Shared {
+                buffer: shared_sem.as_ref()?,
+                start: start?,
+                len: TEXT_DIM,
+            })
+        };
+        let mut sems: Vec<Option<usize>> = Vec::with_capacity(count);
         {
             let guess = AlbumGuess::new(known);
             let (sem_index, sem_identities) =
@@ -1633,7 +1645,7 @@ impl SmartEngine {
                     .iter()
                     .map(|track| {
                         let sem = if want_engine_b {
-                            current_sem_text_row_of(text_state, sem_index, sem_identities, track)
+                            current_sem_text_start_of(text_state, sem_index, sem_identities, track)
                         } else {
                             None
                         };
@@ -1650,7 +1662,7 @@ impl SmartEngine {
         struct Extra {
             id: String,
             audio: Vec<f32>,
-            sem: Option<Vec<f32>>,
+            sem: Option<usize>,
         }
         let known_ids: HashSet<&str> = present.iter().map(|t| t.id.as_str()).collect();
         let mut extras: Vec<Extra> = Vec::new();
@@ -1671,7 +1683,9 @@ impl SmartEngine {
                     self.index.vector(id).unwrap_or_default()
                 },
                 sem: if want_engine_b {
-                    self.sem_text_index.as_ref().and_then(|s| s.vector(id))
+                    self.sem_text_index
+                        .as_ref()
+                        .and_then(|s| s.half_row_start(id))
                 } else {
                     None
                 },
@@ -1683,26 +1697,34 @@ impl SmartEngine {
             tracks.push(SmartTrack {
                 id: &track.id,
                 audio: match (&shared, index.half_row_start(&track.id)) {
-                    (Some(buffer), Some(start)) => AudioRow::Shared { buffer, start },
+                    (Some(buffer), Some(start)) => AudioRow::Shared {
+                        buffer,
+                        start,
+                        len: AUDIO_DIM,
+                    },
                     _ => AudioRow::Floats(&audio_rows[i * AUDIO_DIM..(i + 1) * AUDIO_DIM]),
                 },
                 text: text_of(&track.id),
                 descriptor: None,
                 energy: track.energy.unwrap_or(f32::NAN),
-                sem_text: sems[i].as_deref(),
+                sem_text: sem_row(sems[i]),
             });
         }
         for extra in &extras {
             tracks.push(SmartTrack {
                 id: &extra.id,
                 audio: match (&shared, index.half_row_start(&extra.id)) {
-                    (Some(buffer), Some(start)) => AudioRow::Shared { buffer, start },
+                    (Some(buffer), Some(start)) => AudioRow::Shared {
+                        buffer,
+                        start,
+                        len: AUDIO_DIM,
+                    },
                     _ => AudioRow::Floats(&extra.audio),
                 },
                 text: text_of(&extra.id),
                 descriptor: None,
                 energy: f32::NAN,
-                sem_text: extra.sem.as_deref(),
+                sem_text: sem_row(extra.sem),
             });
         }
         drop(_st1);
@@ -1726,17 +1748,19 @@ impl SmartEngine {
                 })
             })
         };
-        type DescriptorKey = (Option<String>, Option<String>, bool, Option<Vec<u32>>);
-        let key_of = |row: &SmartTrack<'_>| -> Option<DescriptorKey> {
+        // Lent, not copied: with the text rows' bits copied, 30,000 keys were 46 MB for a moment.
+        type DescriptorKey<'a> = (Option<&'a str>, Option<&'a str>, bool, Option<RowBits<'a>>);
+        let key_of = |row: &SmartTrack<'_>| -> Option<DescriptorKey<'_>> {
             if !is_known.contains(row.id) {
                 return None;
             }
             let track = known_of.get(row.id)?;
             Some((
-                track.artist.clone(),
-                track.artists.first().cloned(),
+                track.artist.as_deref(),
+                track.artists.first().map(String::as_str),
                 foreign(track),
-                row.text.map(|t| t.iter().map(|x| x.to_bits()).collect()),
+                // The row's own text: `row.text` is this very slice.
+                text_of(&track.id).map(RowBits),
             ))
         };
         let descriptor_of = |row: &SmartTrack<'_>| -> Option<Vec<f32>> {
@@ -1889,13 +1913,40 @@ fn joins_marked_playlist(track: &str, before: &[Vec<String>], after: &[Vec<Strin
         .any(|g| g.iter().any(|id| *id == track) && !held.contains(&g))
 }
 
-/// `currentSemTextRow(track)`: the track's Engine B row, if its text has not changed since.
-fn current_sem_text_row_of(
+/// A lent row compared by its floats' bits, as `contentHashCode`/`contentEquals` of a copy would.
+#[derive(Clone, Copy)]
+struct RowBits<'a>(&'a [f32]);
+
+impl PartialEq for RowBits<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.len() == other.0.len()
+            && self
+                .0
+                .iter()
+                .zip(other.0)
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+    }
+}
+
+impl Eq for RowBits<'_> {}
+
+impl std::hash::Hash for RowBits<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        state.write_usize(self.0.len());
+        for x in self.0 {
+            state.write_u32(x.to_bits());
+        }
+    }
+}
+
+/// `currentSemTextRow(track)`: where the track's Engine B row starts in its table's buffer, if
+/// its text has not changed since.
+fn current_sem_text_start_of(
     text_state: &EngineText,
     sem_text_index: Option<&VectorTable>,
     identities: &IdentityDigests,
     track: &TrackDescriptor,
-) -> Option<Vec<f32>> {
+) -> Option<usize> {
     let target = sem_text_index?;
     let text = text_string_of(text_state, track, false);
     if text.trim().is_empty() {
@@ -1904,5 +1955,33 @@ fn current_sem_text_row_of(
     if !identities.matches(&track.id, &semantic_text_vector_identity(&text)) {
         return None;
     }
-    target.vector(&track.id)
+    target.half_row_start(&track.id)
+}
+
+#[cfg(test)]
+mod row_bits_tests {
+    use super::RowBits;
+    use std::collections::HashSet;
+
+    #[test]
+    fn lent_rows_are_one_key_exactly_when_their_bits_are() {
+        let rows: [&[f32]; 6] = [
+            &[0.0, 1.0],
+            &[-0.0, 1.0],
+            &[0.0],
+            &[1.0, 0.0],
+            &[],
+            &[f32::NAN],
+        ];
+        for (i, a) in rows.iter().enumerate() {
+            for (j, b) in rows.iter().enumerate() {
+                assert_eq!(RowBits(a) == RowBits(b), i == j, "rows {i} and {j}");
+            }
+        }
+        // A copy elsewhere in memory is the same key.
+        let copies: Vec<Vec<f32>> = rows.iter().map(|r| r.to_vec()).collect();
+        let keys: HashSet<RowBits<'_>> = rows.into_iter().map(RowBits).collect();
+        assert_eq!(keys.len(), rows.len());
+        assert!(copies.iter().all(|c| keys.contains(&RowBits(c))));
+    }
 }
