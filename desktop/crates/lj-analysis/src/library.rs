@@ -998,6 +998,26 @@ impl RowSource for TableRows<'_> {
             identity: self.identities.token_for(id).map(std::borrow::Cow::Owned),
         }
     }
+
+    fn id(&self, index: usize) -> &str {
+        self.table
+            .slot_id(self.slots[index])
+            .expect("a live slot of a table borrowed for the save")
+    }
+
+    fn identity(&self, index: usize) -> Option<std::borrow::Cow<'_, str>> {
+        self.identities
+            .token_for(self.id(index))
+            .map(std::borrow::Cow::Owned)
+    }
+
+    fn width(&self, _index: usize) -> usize {
+        self.table.dim()
+    }
+
+    fn halves(&self, index: usize) -> Option<&[u16]> {
+        self.table.slot_halves(self.slots[index])
+    }
 }
 
 #[cfg(test)]

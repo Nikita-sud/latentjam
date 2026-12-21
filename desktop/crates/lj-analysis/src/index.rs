@@ -313,6 +313,19 @@ impl VectorTable {
         Some((id, vector))
     }
 
+    /// The id in `slot` (one of [`Self::live_slots`]).
+    pub fn slot_id(&self, slot: usize) -> Option<&str> {
+        self.slots.get(slot)?.as_deref()
+    }
+
+    /// The halves a half table holds in `slot` (one of [`Self::live_slots`]): [`Self::slot_row`]
+    /// widens exactly these; `None` in a float table.
+    pub fn slot_halves(&self, slot: usize) -> Option<&[u16]> {
+        self.slots.get(slot)?.as_ref()?;
+        self.half
+            .then(|| &self.halves[slot * self.dim..(slot + 1) * self.dim])
+    }
+
     /// The ids in order.
     pub fn ids(&self) -> Vec<String> {
         self.slots.iter().flatten().cloned().collect()

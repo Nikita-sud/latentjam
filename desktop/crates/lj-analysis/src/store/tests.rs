@@ -1723,3 +1723,94 @@ fn segments_read_on_several_threads_deliver_and_save_as_read_one_by_one() {
         }
     }
 }
+
+#[test]
+fn every_finite_half_widens_and_narrows_back_to_itself() {
+    let mut finite = 0;
+    for h in 0..=u16::MAX {
+        if segmented::widens_back(h) {
+            finite += 1;
+            assert_eq!(half::to_half(half::to_float(h)), h, "{h:#06x}");
+        }
+    }
+    // Everything but the 2 × 1,024 infinities and NaNs.
+    assert_eq!(finite, 65_536 - 2_048);
+}
+
+/// Rows held as halves, lent as halves only when `lend`.
+struct HalfRows {
+    rows: Vec<(String, Vec<u16>, Option<String>)>,
+    lend: bool,
+}
+
+impl RowSource for HalfRows {
+    fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    fn row(&self, index: usize) -> RowRef<'_> {
+        let (id, halves, identity) = &self.rows[index];
+        RowRef {
+            id,
+            vector: std::borrow::Cow::Owned(halves.iter().map(|&h| half::to_float(h)).collect()),
+            identity: identity.as_deref().map(std::borrow::Cow::Borrowed),
+        }
+    }
+
+    fn halves(&self, index: usize) -> Option<&[u16]> {
+        self.lend.then(|| self.rows[index].1.as_slice())
+    }
+}
+
+#[test]
+fn a_save_from_lent_halves_writes_the_bytes_of_a_save_from_their_floats() {
+    let root = TempDir::new("lent-halves");
+    let row = |i: u16, odd: &[u16]| {
+        let mut h: Vec<u16> = (0..8).map(|c| 0x3000 + i * 37 + c * 11).collect();
+        h[..odd.len()].copy_from_slice(odd);
+        (
+            format!("t{i}"),
+            h,
+            i.is_multiple_of(2).then(|| format!("#d1:t{i}")),
+        )
+    };
+    // Zeros, subnormals and the largest halves.
+    let specials: [&[u16]; 2] = [&[0x0000, 0x8000, 0x0001, 0x83ff], &[0x7bff, 0xfbff, 0x0400]];
+    let mut first: Vec<_> = (0..11).map(|i| row(i, &[])).collect();
+    for (k, odd) in specials.iter().enumerate() {
+        first[k * 2 + 1] = row(k as u16 * 2 + 1, odd);
+    }
+    let mut appended = first.clone();
+    appended.push(row(40, &[]));
+    let mut changed = appended.clone();
+    changed[5].1[3] ^= 1;
+    changed.remove(8);
+    // An infinity and a NaN (read from their floats): refused alike.
+    let mut infinite = changed.clone();
+    infinite[2].1[0] = 0x7c00;
+    let mut nan = changed.clone();
+    nan[6].1[1] = 0xfd01;
+    let saves = [first, appended, infinite, changed, nan];
+    let mut outcomes = Vec::new();
+    for lend in [false, true] {
+        let dir = root.path().join(if lend { "lent" } else { "floats" });
+        fs::create_dir_all(&dir).unwrap();
+        let mut store = segmented_store(&dir, 4);
+        let mut files = Vec::new();
+        for rows in &saves {
+            let source = HalfRows {
+                rows: rows.clone(),
+                lend,
+            };
+            let saved = store
+                .save_rows(VERSION, &source, &[("gone".into(), "#d1:gone".into())])
+                .map_err(|e| format!("{e:?}"));
+            files.push((saved, files_of(&dir)));
+        }
+        let reread = every_delivery(&mut segmented_store(&dir, 4));
+        outcomes.push((files, reread));
+    }
+    let oks: Vec<bool> = outcomes[0].0.iter().map(|(s, _)| s.is_ok()).collect();
+    assert_eq!(oks, [true, true, false, true, false]);
+    assert_eq!(outcomes[0], outcomes[1]);
+}

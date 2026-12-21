@@ -367,3 +367,36 @@ fn rows_outside_the_walked_folders_stay() {
     let plan = lib.plan(&all);
     assert!(plan.to_embed.is_empty());
 }
+
+#[test]
+fn a_saved_table_lends_each_rows_parts_as_its_row_holds_them() {
+    for half_table in [true, false] {
+        let mut table = crate::index::VectorTable::new(EMBEDDING_DIM, half_table);
+        let mut identities = IdentityDigests::new();
+        for i in 0..9 {
+            table.upsert(&format!("t{i}"), &unit(i)).unwrap();
+            if i % 3 != 0 {
+                identities.put(&format!("t{i}"), &format!("file-{i}"));
+            }
+        }
+        table.remove("t4");
+        let rows = TableRows::new(&table, &identities);
+        assert_eq!(rows.len(), 8);
+        for i in 0..rows.len() {
+            let r = rows.row(i);
+            assert_eq!(rows.id(i), r.id);
+            assert_eq!(rows.identity(i), r.identity);
+            assert_eq!(rows.width(i), r.vector.len());
+            match rows.halves(i) {
+                Some(h) => {
+                    assert!(half_table);
+                    let widened: Vec<u32> =
+                        h.iter().map(|&h| half::to_float(h).to_bits()).collect();
+                    let row: Vec<u32> = r.vector.iter().map(|c| c.to_bits()).collect();
+                    assert_eq!(widened, row, "{}", r.id);
+                }
+                None => assert!(!half_table),
+            }
+        }
+    }
+}

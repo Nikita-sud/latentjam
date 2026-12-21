@@ -21,8 +21,8 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{
-    check_unique_and_disjoint, file, IndexStore, LoadResult, Picked, RestoreFailure, RowRef,
-    RowSink, RowSource, SaveError, Snapshot, MAX_SNAPSHOT_BYTES,
+    check_unique_and_disjoint, file, IndexStore, LoadResult, Picked, RestoreFailure, RowSink,
+    RowSource, SaveError, Snapshot, MAX_SNAPSHOT_BYTES,
 };
 use crate::half;
 
@@ -118,6 +118,46 @@ impl DigestBuilder {
         }
     }
 
+    /// [`Self::add`] of the row whose vector is `halves` widened, read from the halves: for a
+    /// finite half `h`, `to_half(to_float(h)) == h` (a test checks every one), so the parts mixed
+    /// are the same.
+    fn add_halves(&mut self, id: &str, identity: Option<&str>, halves: &[u16]) {
+        debug_assert!(!self.floats && halves.iter().all(|&h| widens_back(h)));
+        self.rows += 1;
+        self.mix_string(id);
+        match identity {
+            None => self.mix(-1),
+            Some(i) => self.mix_string(i),
+        }
+        self.mix(halves.len() as i64);
+        for &h in halves {
+            self.mix(i64::from(h as i16));
+        }
+    }
+
+    /// Row `index` of `rows` with this id and identity, as [`Self::add`] of its row would mix it,
+    /// from the halves the source holds where they say the same; the row's width.
+    fn add_row(
+        &mut self,
+        rows: &dyn RowSource,
+        index: usize,
+        id: &str,
+        identity: Option<&str>,
+    ) -> usize {
+        if !self.floats {
+            if let Some(halves) = rows
+                .halves(index)
+                .filter(|h| h.iter().all(|&h| widens_back(h)))
+            {
+                self.add_halves(id, identity, halves);
+                return halves.len();
+            }
+        }
+        let vector = rows.row(index).vector;
+        self.add(id, identity, &vector);
+        vector.len()
+    }
+
     fn add_failures(&mut self, failed: &[(String, String)]) {
         self.mix(self.rows);
         self.mix(failed.len() as i64);
@@ -149,6 +189,11 @@ impl DigestBuilder {
         self.b = self.b.wrapping_add(part).wrapping_mul(LANE_B_MULTIPLIER);
         self.b ^= ((self.b as u64) >> 29) as i64;
     }
+}
+
+/// Whether half `h` is finite: then `to_half(to_float(h))` is `h` again.
+pub(super) fn widens_back(h: u16) -> bool {
+    h & 0x7c00 != 0x7c00
 }
 
 fn id_hash(id: &str) -> i64 {
@@ -290,24 +335,29 @@ impl Group {
         }
     }
 
-    fn full(&self, row: &RowRef<'_>, dim: usize, limits: (usize, i64, i64)) -> bool {
+    fn full(
+        &self,
+        id: &str,
+        identity: Option<&str>,
+        dim: usize,
+        limits: (usize, i64, i64),
+    ) -> bool {
         let (segment_rows, segment_bytes, component_bytes) = limits;
         self.rows.len() >= segment_rows
             || (!self.rows.is_empty()
-                && self.bytes + row_bytes(row.id, row.identity.as_deref(), dim, component_bytes)
-                    > segment_bytes)
+                && self.bytes + row_bytes(id, identity, dim, component_bytes) > segment_bytes)
     }
 
-    fn add(&mut self, index: usize, row: &RowRef<'_>, component_bytes: i64) {
+    fn add(
+        &mut self,
+        index: usize,
+        rows: &dyn RowSource,
+        (id, identity): (&str, Option<&str>),
+        component_bytes: i64,
+    ) {
         self.rows.push(index);
-        self.digest
-            .add(row.id, row.identity.as_deref(), &row.vector);
-        self.bytes += row_bytes(
-            row.id,
-            row.identity.as_deref(),
-            row.vector.len(),
-            component_bytes,
-        );
+        let width = self.digest.add_row(rows, index, id, identity);
+        self.bytes += row_bytes(id, identity, width, component_bytes);
     }
 }
 
@@ -605,8 +655,10 @@ impl SegmentedStore {
         let (floats, limits, component_bytes) =
             (self.floats, self.limits(), self.component_bytes());
         for index in 0..rows.len() {
-            let row = rows.row(index);
-            let source = old.position_of(row.id);
+            let id = rows.id(index);
+            let identity = rows.identity(index);
+            let identity = identity.as_deref();
+            let source = old.position_of(id);
             match source {
                 Some(s) => {
                     if tail || last_old.is_some_and(|l| s < l) {
@@ -619,7 +671,7 @@ impl SegmentedStore {
             let joins = match &group {
                 Some(g) => match source {
                     Some(_) => g.source == source,
-                    None => !g.full(&row, dim, limits),
+                    None => !g.full(id, identity, dim, limits),
                 },
                 None => false,
             };
@@ -632,8 +684,11 @@ impl SegmentedStore {
                     None => Group::new(None, None, version, floats),
                 });
             }
-            group.as_mut().unwrap().add(index, &row, component_bytes);
-            hashes.push(id_hash(row.id));
+            group
+                .as_mut()
+                .unwrap()
+                .add(index, rows, (id, identity), component_bytes);
+            hashes.push(id_hash(id));
             positions.push(segments.len());
         }
         if let Some(g) = group.take() {
@@ -663,10 +718,12 @@ impl SegmentedStore {
         let (floats, limits, component_bytes) =
             (self.floats, self.limits(), self.component_bytes());
         for index in 0..rows.len() {
-            let row = rows.row(index);
+            let id = rows.id(index);
+            let identity = rows.identity(index);
+            let identity = identity.as_deref();
             let starts = match &group {
                 None => true,
-                Some(g) => g.full(&row, dim, limits),
+                Some(g) => g.full(id, identity, dim, limits),
             };
             if starts {
                 if let Some(g) = group.take() {
@@ -674,8 +731,11 @@ impl SegmentedStore {
                 }
                 group = Some(Group::new(None, None, version, floats));
             }
-            group.as_mut().unwrap().add(index, &row, component_bytes);
-            hashes.push(id_hash(row.id));
+            group
+                .as_mut()
+                .unwrap()
+                .add(index, rows, (id, identity), component_bytes);
+            hashes.push(id_hash(id));
             positions.push(segments.len());
         }
         if let Some(g) = group.take() {
@@ -764,7 +824,7 @@ fn dim_of(rows: &dyn RowSource) -> usize {
     if rows.is_empty() {
         0
     } else {
-        rows.row(0).vector.len()
+        rows.width(0)
     }
 }
 
@@ -945,7 +1005,7 @@ impl IndexStore for SegmentedStore {
     ) -> Result<(), SaveError> {
         check_unique_and_disjoint(rows, failed)?;
         let dim = dim_of(rows);
-        if !(0..rows.len()).all(|i| rows.row(i).vector.len() == dim) {
+        if !(0..rows.len()).all(|i| rows.width(i) == dim) {
             return Err(SaveError::Invalid(
                 "Index vectors must share one dimension".into(),
             ));
@@ -959,8 +1019,8 @@ impl IndexStore for SegmentedStore {
                 // The single file now on disk: a later commit of segments names it as migrated.
                 let mut digest = DigestBuilder::new(version, self.floats);
                 for i in 0..rows.len() {
-                    let r = rows.row(i);
-                    digest.add(r.id, r.identity.as_deref(), &r.vector);
+                    let identity = rows.identity(i);
+                    digest.add_row(rows, i, rows.id(i), identity.as_deref());
                 }
                 digest.add_failures(failed);
                 self.pending_migration = Some(digest.build().hex());

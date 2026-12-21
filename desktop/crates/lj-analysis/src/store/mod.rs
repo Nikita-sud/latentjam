@@ -107,6 +107,27 @@ pub trait RowSource {
     fn is_empty(&self) -> bool {
         self.len() == 0
     }
+
+    /// Row `index`'s id: [`Self::row`]'s, read without its vector where the source can.
+    fn id(&self, index: usize) -> &str {
+        self.row(index).id
+    }
+
+    /// Row `index`'s identity: [`Self::row`]'s, read without its vector where the source can.
+    fn identity(&self, index: usize) -> Option<Cow<'_, str>> {
+        self.row(index).identity
+    }
+
+    /// Row `index`'s width: the length of [`Self::row`]'s vector.
+    fn width(&self, index: usize) -> usize {
+        self.row(index).vector.len()
+    }
+
+    /// Row `index`'s components as the halves a half table holds, when the source holds them:
+    /// [`Self::row`]'s vector is then these halves widened ([`crate::half::to_float`]).
+    fn halves(&self, _index: usize) -> Option<&[u16]> {
+        None
+    }
 }
 
 impl RowSource for Vec<StoredRow> {
@@ -137,6 +158,22 @@ impl RowSource for Picked<'_> {
 
     fn row(&self, index: usize) -> RowRef<'_> {
         self.source.row(self.indices[index])
+    }
+
+    fn id(&self, index: usize) -> &str {
+        self.source.id(self.indices[index])
+    }
+
+    fn identity(&self, index: usize) -> Option<Cow<'_, str>> {
+        self.source.identity(self.indices[index])
+    }
+
+    fn width(&self, index: usize) -> usize {
+        self.source.width(self.indices[index])
+    }
+
+    fn halves(&self, index: usize) -> Option<&[u16]> {
+        self.source.halves(self.indices[index])
     }
 }
 
@@ -283,7 +320,7 @@ pub(crate) fn check_unique_and_disjoint(
 ) -> Result<(), SaveError> {
     let mut ids = HashSet::with_capacity(rows.len());
     for i in 0..rows.len() {
-        let id = rows.row(i).id;
+        let id = rows.id(i);
         if !ids.insert(id) {
             return Err(SaveError::Invalid(format!("Duplicate track id {id}")));
         }
