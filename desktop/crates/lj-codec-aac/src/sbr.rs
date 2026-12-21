@@ -1421,6 +1421,10 @@ pub struct Sbr {
     header: Header,
     bands: Bands,
     header_seen: bool,
+    /// Since the last [`forget_headers`](Self::forget_headers), whatever was damaged since: a
+    /// header came; data came that could not be read for want of one.
+    header_came: bool,
+    headerless: bool,
     bands_valid: bool,
     restart: bool,
     frame_read: bool,
@@ -1452,6 +1456,8 @@ impl Sbr {
             header: Header::default(),
             bands: Bands::default(),
             header_seen: false,
+            header_came: false,
+            headerless: false,
             bands_valid: false,
             restart: false,
             frame_read: false,
@@ -1513,6 +1519,7 @@ impl Sbr {
             }
             self.header = h;
             self.header_seen = true;
+            self.header_came = true;
             if tables_change {
                 let mut fresh = Bands::default();
                 self.bands_valid = master_table(&h, self.rate, &mut fresh)
@@ -1523,6 +1530,7 @@ impl Sbr {
             }
         }
         if !self.header_seen || !self.bands_valid {
+            self.headerless = true;
             return false;
         }
 
@@ -1690,14 +1698,24 @@ impl Sbr {
         !self.header_seen
     }
 
+    /// Whether data came since the last [`forget_headers`](Self::forget_headers) and no header at
+    /// all: an earlier one may help. It does not when a header came and data was lost after it, nor
+    /// when there is no data.
+    pub fn wants_earlier_header(&self) -> bool {
+        !self.header_came && self.headerless
+    }
+
     /// Whether parametric stereo data came that no header explains (see
     /// [`ParametricStereo::waiting_for_header`]): the two channels are then equal.
     pub fn stereo_waiting_for_header(&self) -> bool {
         self.stereo.as_ref().is_some_and(|s| s.waiting_for_header())
     }
 
-    /// Forgets the parametric stereo parameters, which [`reset`](Self::reset) keeps.
-    pub fn forget_stereo(&mut self) {
+    /// Forgets which headers came and the parametric stereo parameters, which
+    /// [`reset`](Self::reset) keeps (a damaged packet resets too).
+    pub fn forget_headers(&mut self) {
+        self.header_came = false;
+        self.headerless = false;
         if let Some(s) = self.stereo.as_mut() {
             s.forget_header();
         }

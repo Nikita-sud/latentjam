@@ -1379,3 +1379,21 @@ fn streams_without_parametric_stereo_seek_alike_with_both_warm_ups() {
         }
     }
 }
+
+/// SBR data lost just before the target, or missing from a long stretch, is not brought back by
+/// an earlier header: the seek does not decode the file from its start for it.
+#[test]
+fn a_seek_behind_lost_sbr_data_does_not_go_back_to_the_start() {
+    let packets = testenc::stream(3000, 5, None);
+    let longest = packets.iter().map(Vec::len).max().unwrap() + 7;
+    // The last header before the target is in packet 2700; what came after the loss needs it.
+    for (lost, target) in [(2701..2702, 2704u64), (1000..2990, 2704)] {
+        let mut damaged = packets.clone();
+        for p in &mut damaged[lost.clone()] {
+            p.fill(0xff);
+        }
+        let file = testenc::adts(&damaged);
+        let (_, cost) = after_seek(&file, Some(SeekWarmup::Full), target * 2048);
+        assert!(cost < 40 * longest, "{lost:?}: {cost} bytes");
+    }
+}

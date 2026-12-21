@@ -1419,8 +1419,17 @@ impl FrameDecoder {
                 .any(|(s, sbr)| s.kind != Kind::Lfe && sbr.waiting_for_header())
     }
 
+    /// Whether the high band is off for want of a header that may lie before the place of the last
+    /// [`forget_headers`](Self::forget_headers). False where [`sbr_waiting_for_header`] may be true
+    /// but no earlier header helps: SBR data lost after a header, or none in the stream.
+    ///
+    /// [`sbr_waiting_for_header`]: Self::sbr_waiting_for_header
+    pub fn sbr_wants_earlier_header(&self) -> bool {
+        self.sbr_waiting_for_header() && self.sbr.iter().any(|s| s.wants_earlier_header())
+    }
+
     /// Whether parametric stereo data has come (since the start or
-    /// [`forget_stereo`](Self::forget_stereo)) but not yet the header it needs: the two channels
+    /// [`forget_headers`](Self::forget_headers)) but not yet the header it needs: the two channels
     /// are equal until it does. False for a stream without parametric stereo.
     pub fn stereo_waiting_for_header(&self) -> bool {
         self.sbr.iter().any(|s| s.stereo_waiting_for_header())
@@ -1498,11 +1507,11 @@ impl FrameDecoder {
         }
     }
 
-    /// Forgets the parametric stereo parameters too, which [`reset`](Self::reset) keeps: they
-    /// belong to the place the stream was left at.
-    pub fn forget_stereo(&mut self) {
+    /// Forgets which headers came and the parametric stereo parameters too, which
+    /// [`reset`](Self::reset) keeps: they belong to the place the stream was left at.
+    pub fn forget_headers(&mut self) {
         for s in self.sbr.iter_mut() {
-            s.forget_stereo();
+            s.forget_headers();
         }
     }
 
