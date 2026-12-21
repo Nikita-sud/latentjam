@@ -129,7 +129,7 @@ impl App {
                     return Task::none();
                 }
                 let offered = suggested_log_name(self.clock.now_ms());
-                Task::perform(
+                super::chooser::ask(
                     async move {
                         lj_platform::save_file(
                             s::smart_log_export(),

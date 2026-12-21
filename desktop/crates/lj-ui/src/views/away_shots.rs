@@ -11,7 +11,7 @@ use std::sync::Arc;
 use iced::Size;
 
 use super::sound_shots::{deps, renderer, scratch, texts};
-use crate::app::extra::{Section, X};
+use crate::app::extra::{Dialog, Section, X};
 use crate::app::library::Lib;
 use crate::app::{App, Message, Page};
 use crate::strings as s;
@@ -212,9 +212,10 @@ fn a_folder_list_that_cannot_be_saved_is_told() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// A Linux system with nothing to show the folder dialog: the listener is told what to install.
+/// A Linux system with nothing to show a file dialog: the listener is told what to install, in the
+/// tag editor when it was asked for there.
 #[test]
-fn a_system_without_a_folder_dialog_is_told_what_to_install() {
+fn a_system_without_file_dialogs_is_told_what_to_install() {
     let root = scratch("no-chooser");
     let (mut a, _) = App::boot(deps(&root));
     a.deps.analysis.set_enabled(false);
@@ -226,5 +227,18 @@ fn a_system_without_a_folder_dialog_is_told_what_to_install() {
         told.contains("xdg-desktop-portal") && told.contains("zenity"),
         "{told}"
     );
+    a.x.dialog = Some(Dialog::Tags {
+        song: 0,
+        form: None,
+        error: None,
+        saving: false,
+        discard: false,
+    });
+    let _ = a.update(Message::NoFileChooser);
+    assert!(a.x.snack.is_none(), "it would lie under the editor");
+    let Some(Dialog::Tags { error, .. }) = &a.x.dialog else {
+        panic!("the editor is gone");
+    };
+    assert_eq!(error.as_deref(), Some(told.as_str()));
     let _ = std::fs::remove_dir_all(root);
 }

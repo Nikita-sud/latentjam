@@ -484,7 +484,7 @@ impl App {
                     return Task::none();
                 }
                 let offered = suggested_file_name(self.clock.now_ms());
-                Task::perform(
+                super::chooser::ask(
                     async move {
                         lj_platform::save_file(
                             s::backup_export(),
@@ -544,7 +544,7 @@ impl App {
                 if self.transfer_busy() {
                     return Task::none();
                 }
-                Task::perform(
+                super::chooser::ask(
                     lj_platform::pick_files(s::backup_import(), s::set_backup(), &EXTENSIONS),
                     |p| bk(Bk::Picked(p)),
                 )

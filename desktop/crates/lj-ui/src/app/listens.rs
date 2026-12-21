@@ -250,7 +250,7 @@ impl App {
                 if self.transfer_busy() {
                     return Task::none();
                 }
-                Task::perform(
+                super::chooser::ask(
                     lj_platform::pick_files(
                         s::history_import_section(),
                         s::history_import_section(),

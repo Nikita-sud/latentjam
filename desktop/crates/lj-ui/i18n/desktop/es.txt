@@ -876,7 +876,8 @@ en: Files LatentJam can play: %1$s. Put some there and refresh, or add another f
 es: Archivos que LatentJam puede reproducir: %1$s. Pon alguno ahí y actualiza, o añade otra carpeta.
 
 [file_chooser_missing]
-## A snackbar on Linux when Add Music Folder can open no window to choose in, because the programs
-## that show it are not installed. The names xdg-desktop-portal and zenity stay as they are.
-en: The window for choosing a folder could not be opened: this system has no program that shows it. Install xdg-desktop-portal with the backend for your desktop, or zenity, and try again.
-es: No se ha podido abrir la ventana para elegir una carpeta: este sistema no tiene ningún programa que la muestre. Instala xdg-desktop-portal con el backend de tu escritorio, o zenity, y vuelve a intentarlo.
+## A snackbar (in the tag editor, the line for errors) on Linux when a file or folder is to be
+## chosen, to open or to save, and no window can be opened for it, because the programs that show it
+## are not installed. The names xdg-desktop-portal and zenity stay as they are.
+en: The window for choosing a file or folder could not be opened: this system has no program that shows it. Install xdg-desktop-portal with the backend for your desktop, or zenity, and try again.
+es: No se ha podido abrir la ventana para elegir un archivo o una carpeta: este sistema no tiene ningún programa que la muestre. Instala xdg-desktop-portal con el backend de tu escritorio, o zenity, y vuelve a intentarlo.

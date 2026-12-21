@@ -5,6 +5,7 @@
 //! `crate::views` draws it.
 
 pub mod backup;
+mod chooser;
 pub mod clock;
 pub mod cover_edit;
 #[cfg(test)]
@@ -224,7 +225,7 @@ pub enum Message {
     LibraryReady(u64, Arc<Lib>),
     AddFolder,
     FolderPicked(Option<PathBuf>),
-    /// The folder dialog could not be shown: nothing on this system shows one (Linux).
+    /// A file or folder dialog could not be shown: nothing on this system shows one (Linux).
     NoFileChooser,
     Refresh,
     Go(Page),
