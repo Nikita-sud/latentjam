@@ -426,6 +426,172 @@ unsafe fn dw_run_neon(
     }
 }
 
+/// x86: `P` pixels by 16 channels over all taps, generic over `super::x86`, then the
+/// requantisation of `requant::x86_eight` before the store. Taps go in pairs `(t1, t2)` (an odd
+/// last tap is paired with a zero input and a zero weight, which adds 0):
+/// * input `x - xzp` as 16-bit lanes: `cvt_u8_i16` (zero extension) minus `xzp` (`sub_i16`); both
+///   are in [0, 255], so the difference in [-255, 255] is exact;
+/// * `unpacklo_i16(d1, d2)` holds, per 128-bit half `h`, channels `8h + 0..3` of the two taps
+///   interleaved, `unpackhi_i16` channels `8h + 4..7`; the weights are interleaved the same way;
+/// * `madd_i16` of the two gives, per 32-bit lane, `d1 * w1 + d2 * w2` for one channel: products
+///   at most 255 * 32768 in size, their sum below 2^24, exact (no saturation in `vpmaddwd`);
+/// * `add_i32` accumulates modulo 2^32: the plain loop's wrapping sum (integer sums do not
+///   depend on the order).
+///
+/// The "lo" accumulator thus holds channels `[0..3 | 8..11]`, the "hi" one `[4..7 | 12..15]`; the
+/// bias is loaded in that arrangement and the sums are put back in channel order with
+/// `permute2x128` (`0x20`: both low halves, `0x31`: both high halves).
+#[cfg(any(target_arch = "x86_64", test))]
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+unsafe fn dw_run_x86_p<V: super::x86::Simd, const P: usize>(
+    dst: *mut u8,
+    px0: usize,
+    run: &DwRun,
+    w: &[i16],
+    bias: &[i32],
+    xzp: i32,
+    rq: &super::requant::Requant,
+    rc: &super::requant::X86Consts<V>,
+) {
+    let m = bias.len();
+    let m16 = m / 16 * 16;
+    let img = run.img.as_ptr();
+    let vxz = V::set1_i16(xzp as i16);
+    let zero = V::zero_i();
+    let wp = w.as_ptr().cast::<u8>();
+    let mut c0 = 0;
+    while c0 < m16 {
+        let b0 = V::loadu_i(bias.as_ptr().add(c0).cast());
+        let b1 = V::loadu_i(bias.as_ptr().add(c0 + 8).cast());
+        let mut lo = [V::permute2x128::<0x20>(b0, b1); P];
+        let mut hi = [V::permute2x128::<0x31>(b0, b1); P];
+        let d = |px: usize, rel: usize| {
+            V::sub_i16(V::cvt_u8_i16(V::loadu_h(img.add(px + rel + c0))), vxz)
+        };
+        let (pairs, odd) = run.taps.as_chunks::<2>();
+        for &[(r1, t1), (r2, t2)] in pairs {
+            let w1 = V::loadu_i(wp.add(2 * (t1 * m + c0)));
+            let w2 = V::loadu_i(wp.add(2 * (t2 * m + c0)));
+            let (wl, wh) = (V::unpacklo_i16(w1, w2), V::unpackhi_i16(w1, w2));
+            for p in 0..P {
+                let px = px0 + p * run.step;
+                let (d1, d2) = (d(px, r1), d(px, r2));
+                lo[p] = V::add_i32(lo[p], V::madd_i16(V::unpacklo_i16(d1, d2), wl));
+                hi[p] = V::add_i32(hi[p], V::madd_i16(V::unpackhi_i16(d1, d2), wh));
+            }
+        }
+        if let [(r1, t1)] = *odd {
+            let w1 = V::loadu_i(wp.add(2 * (t1 * m + c0)));
+            let (wl, wh) = (V::unpacklo_i16(w1, zero), V::unpackhi_i16(w1, zero));
+            for p in 0..P {
+                let d1 = d(px0 + p * run.step, r1);
+                lo[p] = V::add_i32(lo[p], V::madd_i16(V::unpacklo_i16(d1, zero), wl));
+                hi[p] = V::add_i32(hi[p], V::madd_i16(V::unpackhi_i16(d1, zero), wh));
+            }
+        }
+        for p in 0..P {
+            let a0 = V::permute2x128::<0x20>(lo[p], hi[p]);
+            let a1 = V::permute2x128::<0x31>(lo[p], hi[p]);
+            let e = |a, o: usize| {
+                super::requant::x86_eight::<V>(
+                    a,
+                    rq.add.as_ptr().add(o),
+                    rq.scale.as_ptr().add(o),
+                    rq.bias.as_ptr().add(o),
+                    rc,
+                )
+            };
+            super::requant::x86_bytes16::<V>(dst.add(p * m + c0), e(a0, c0), e(a1, c0 + 8));
+        }
+        c0 += 16;
+    }
+    // channels past the last 16: the plain arithmetic
+    for p in 0..P {
+        let px = px0 + p * run.step;
+        for ch in m16..m {
+            let mut a = bias[ch];
+            for &(rel, t) in run.taps {
+                let x = i32::from(*img.add(px + rel + ch)) - xzp;
+                a = a.wrapping_add(x * i32::from(w[t * m + ch]));
+            }
+            *dst.add(p * m + ch) = super::requant::one(
+                a,
+                rq.add[ch],
+                rq.mul,
+                rq.scale[ch],
+                rq.bias[ch],
+                rq.inverse,
+                rq.zp,
+            );
+        }
+    }
+}
+
+/// [`dw_run_plain`] on x86 (bounds as in `dw_run_neon`); parameters the x86 requantisation does
+/// not take ([`super::requant::x86_ok`]) and input zero points outside [0, 255] go to the plain
+/// code.
+#[cfg(any(target_arch = "x86_64", test))]
+#[inline(always)]
+unsafe fn dw_run_x86<V: super::x86::Simd>(
+    dst: &mut [u8],
+    run: DwRun,
+    w: &[i16],
+    bias: &[i32],
+    xzp: i32,
+    rq: &super::requant::Requant,
+) {
+    let m = bias.len();
+    if m == 0 {
+        return;
+    }
+    if !super::requant::x86_ok(rq) || !(0..=255).contains(&xzp) {
+        return dw_run_plain(dst, run, w, bias, xzp, rq);
+    }
+    let cnt = dst.len() / m;
+    assert_eq!(dst.len(), cnt * m);
+    assert!(rq.add.len() >= m && rq.scale.len() >= m && rq.bias.len() >= m);
+    if cnt == 0 {
+        return;
+    }
+    let last = run.base + (cnt - 1) * run.step;
+    for &(rel, t) in run.taps {
+        assert!(last + rel + m <= run.img.len() && (t + 1) * m <= w.len());
+    }
+    let rc = super::requant::x86_consts::<V>(rq);
+    let d = dst.as_mut_ptr();
+    let mut i = 0;
+    while i + 4 <= cnt {
+        let px = run.base + i * run.step;
+        dw_run_x86_p::<V, 4>(d.add(i * m), px, &run, w, bias, xzp, rq, &rc);
+        i += 4;
+    }
+    while i < cnt {
+        let px = run.base + i * run.step;
+        dw_run_x86_p::<V, 1>(d.add(i * m), px, &run, w, bias, xzp, rq, &rc);
+        i += 1;
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn dw_run_avx2(
+    dst: &mut [u8],
+    run: DwRun,
+    w: &[i16],
+    bias: &[i32],
+    xzp: i32,
+    rq: &super::requant::Requant,
+) {
+    dw_run_x86::<super::x86::Avx2>(dst, run, w, bias, xzp, rq)
+}
+
+/// Whether [`dw_run`] may take its vector kernel on this CPU.
+fn dw_simd() -> bool {
+    let f = super::simd::features();
+    (cfg!(target_arch = "aarch64") && f.neon) || (cfg!(target_arch = "x86_64") && f.avx2)
+}
+
 /// Depthwise pixels of one interior run, requantised into `dst` (`m` bytes per pixel).
 fn dw_run(
     simd: bool,
@@ -441,6 +607,13 @@ fn dw_run(
         // SAFETY: the caller passes `simd` only when NEON was detected; every read range is
         // asserted inside.
         unsafe { dw_run_neon(dst, run, w, bias, xzp, rq) };
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if simd {
+        // SAFETY: the caller passes `simd` only when AVX2 was detected; every read range is
+        // asserted inside.
+        unsafe { dw_run_avx2(dst, run, w, bias, xzp, rq) };
         return;
     }
     let _ = simd;
@@ -682,7 +855,7 @@ pub(crate) fn qlinear_conv(
                 zp: yzp,
             };
             let pix = oh * ow;
-            let simd = cfg!(target_arch = "aarch64") && super::simd::features().neon;
+            let simd = dw_simd();
             // Output columns whose taps are all inside the image horizontally: `ox * sw - pl`
             // at or past column 0 and `ox * sw - pl + (kw - 1) * dw` before column w.
             let ox_lo = pl.div_ceil(sw).min(ow);
@@ -846,10 +1019,19 @@ mod tests {
     fn depthwise_run_simd_twin_matches_plain() {
         let mut g = Rng(11);
         for m in [16usize, 48, 37, 5, 80, 33] {
-            let img: Vec<u8> = (0..m * 400).map(|_| g.next() as u8).collect();
+            let img: Vec<u8> = (0..m * 400)
+                .map(|i| match i % 13 {
+                    0 => 0,
+                    1 => 255,
+                    _ => g.next() as u8,
+                })
+                .collect();
             let mut w: Vec<i16> = (0..m * 25).map(|_| (g.next() % 511) as i16 - 255).collect();
             w[0] = -255;
             w[1] = 255;
+            let wx: Vec<i16> = (0..m * 25)
+                .map(|i| [i16::MIN, i16::MAX, -1, 0, 255][i % 5])
+                .collect();
             let bias: Vec<i32> = (0..m).map(|_| g.next() as i32 * 37 - 300_000_000).collect();
             let zeros = vec![0i32; m];
             let add: Vec<i32> = (0..m).map(|_| (g.next() as i32) >> 10).collect();
@@ -894,16 +1076,27 @@ mod tests {
                         let mut a = vec![0u8; cnt * m];
                         let mut b = vec![1u8; cnt * m];
                         dw_run_plain(&mut a, run, &w, &bias, xzp, &rq);
-                        dw_run(
-                            super::super::simd::features().neon,
-                            &mut b,
-                            run,
-                            &w,
-                            &bias,
-                            xzp,
-                            &rq,
-                        );
+                        dw_run(dw_simd(), &mut b, run, &w, &bias, xzp, &rq);
                         assert_eq!(a, b, "m {m} taps {ntaps} cnt {cnt} xzp {xzp} zp {zp}");
+                        // the x86 kernel on the lane model, with these weights and with weights
+                        // at the ends of i16 (beyond what a uint8 or int8 model can give)
+                        for wt in [&w, &wx] {
+                            let mut a = vec![0u8; cnt * m];
+                            dw_run_plain(&mut a, run, wt, &bias, xzp, &rq);
+                            let mut e = vec![3u8; cnt * m];
+                            // SAFETY: the lane model touches only the slices, as asserted inside.
+                            unsafe {
+                                dw_run_x86::<crate::ops::x86::Emu>(&mut e, run, wt, &bias, xzp, &rq)
+                            };
+                            assert_eq!(a, e, "model m {m} taps {ntaps} cnt {cnt} xzp {xzp}");
+                            #[cfg(target_arch = "x86_64")]
+                            if super::super::simd::features().avx2 {
+                                let mut h = vec![4u8; cnt * m];
+                                // SAFETY: AVX2 was detected; read ranges are asserted inside.
+                                unsafe { dw_run_avx2(&mut h, run, wt, &bias, xzp, &rq) };
+                                assert_eq!(a, h, "avx2 m {m} taps {ntaps} cnt {cnt} xzp {xzp}");
+                            }
+                        }
                         // and the per-pixel path it replaces
                         let mut acc = vec![0i32; m];
                         let mut c = vec![2u8; cnt * m];
