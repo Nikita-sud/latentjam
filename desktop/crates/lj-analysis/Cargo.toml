@@ -21,4 +21,5 @@ lj-codec-mp3 = { path = "../lj-codec-mp3" }
 lj-codec-mkv = { path = "../lj-codec-mkv" }
 
 [dev-dependencies]
+lj-codec-aac = { path = "../lj-codec-aac", features = ["testenc"] }
 lj-mkv = { path = "../lj-mkv", features = ["mux"] }

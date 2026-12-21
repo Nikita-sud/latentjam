@@ -38,7 +38,7 @@
 
 use std::path::Path;
 
-use lj_core::{Decoder, Error as CoreError};
+use lj_core::{Decoder, Error as CoreError, SeekWarmup};
 
 use super::pcm::{
     mono_from_float, mono_from_pcm16, resample_linear, to_pcm16, to_pcm16_truncating,
@@ -167,6 +167,12 @@ fn is_float_wav(path: &Path) -> bool {
         && lj_codecs::wav::open_reader(path).is_ok_and(|r| r.layout().encoding.is_float())
 }
 
+/// The warm-up of the analysis' seeks. The stored sound vectors were made with the frozen one, in
+/// which a window of an HE-AAC v2 file starts mono for up to a second (and one of HE-AAC in
+/// Matroska may start without its highs). The full one that playback has gives other samples, so
+/// other vectors: switching is this line and a new analysis of those files, together.
+pub const SEEK_WARMUP: SeekWarmup = SeekWarmup::Frozen;
+
 /// Opens `path` with the first decoder that takes it; `None` when none does.
 pub fn open(path: &Path) -> lj_core::Result<Option<(Box<dyn Decoder>, CodecKind)>> {
     Ok(open_first(path)?.map(|o| (o.decoder, o.kind)))
@@ -183,12 +189,13 @@ fn open_first(path: &Path) -> lj_core::Result<Option<Opened>> {
     for (which, &(open, not_ours, kind, refine)) in DECODERS.iter().enumerate() {
         match open(path) {
             Err(e) if not_ours(&e) => {}
-            Ok(decoder) => {
+            Ok(mut decoder) => {
+                decoder.set_seek_warmup(SEEK_WARMUP);
                 return Ok(Some(Opened {
                     decoder,
                     kind: refine(path, kind),
                     which,
-                }))
+                }));
             }
             Err(e) => return Err(e),
         }
@@ -328,7 +335,10 @@ impl<'a> TrackWindows<'a> {
         if let Some((which, kind)) = self.chosen {
             let (open, not_ours, _, _) = DECODERS[which];
             match open(self.path) {
-                Ok(d) => return Ok(Some((d, kind))),
+                Ok(mut d) => {
+                    d.set_seek_warmup(SEEK_WARMUP);
+                    return Ok(Some((d, kind)));
+                }
                 // Not the file it was a moment ago: the whole chain again.
                 Err(e) if not_ours(&e) => self.chosen = None,
                 Err(e) => return Err(e),
