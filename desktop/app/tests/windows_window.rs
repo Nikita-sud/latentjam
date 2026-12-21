@@ -915,8 +915,9 @@ impl RestartManager {
         manager
     }
 
-    /// The processes that hold the file now: number and kind (1 has a main window, 2 another
-    /// window, 0 is one it can only end by force).
+    /// The processes that hold the file, or held it when this session closed them: number and
+    /// kind (1 has a main window, 2 another window, 5 is a console program, as a debug build is,
+    /// 0 is one it can only end by force).
     fn holders(&self) -> Vec<(u32, i32)> {
         let mut list = [RM_PROCESS_INFO::default(); 16];
         let (mut needed, mut count, mut reasons) = (0u32, list.len() as u32, 0u32);
@@ -1014,7 +1015,14 @@ fn the_program_makes_way_for_an_installer() {
         "{}",
         said_in(&log)
     );
-    assert_eq!(manager.holders(), [], "the program's file is free");
+    // Asked anew: a session goes on listing the programs it closed itself (it could start them
+    // again), as this one does.
+    drop(manager);
+    assert_eq!(
+        RestartManager::for_file(EXE).holders(),
+        [],
+        "the program's file is free"
+    );
     drop(input);
     let _ = std::fs::remove_dir_all(&home);
 }
