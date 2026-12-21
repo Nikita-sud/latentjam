@@ -226,6 +226,10 @@ pub struct PlayerCore {
     history: Option<HistoryRecorder>,
     sleep: SleepTimerController<SleepHost>,
     last_error: Option<String>,
+    /// Counts the failed files told of in `last_error`, and the play (its number in the ledger)
+    /// the last one came in.
+    file_failures: u64,
+    file_failed_in: Option<i64>,
     save_path: Option<PathBuf>,
     saved_key: Option<SaveKey>,
     queue_generation: u64,
@@ -358,6 +362,8 @@ impl PlayerCore {
             history,
             sleep: SleepTimerController::new(SleepHost::default()),
             last_error: None,
+            file_failures: 0,
+            file_failed_in: None,
             save_path,
             saved_key: None,
             queue_generation: 1,
@@ -1425,14 +1431,13 @@ impl PlayerCore {
                 Err(e) => failed.push(format!("{}: {e}", path.display())),
             }
         }
-        if !failed.is_empty() {
-            self.last_error = Some(failed.join("; "));
-        }
         if !tracks.is_empty() {
             self.start_queue(tracks, 0, HashMap::new(), false);
-            if !failed.is_empty() {
-                self.last_error = Some(failed.join("; "));
-            }
+        }
+        // After the start, which clears the error of what played before.
+        if !failed.is_empty() {
+            self.last_error = Some(failed.join("; "));
+            self.file_failures += 1;
         }
     }
 
@@ -1624,7 +1629,16 @@ impl PlayerCore {
                 eprintln!("[player] {line}");
             }
             if let Some(last) = failures.last() {
-                self.last_error = Some(failure_words(last));
+                let play = s.now_playing_without_queue().playback_start;
+                let play = play.map(|p| p.sequence);
+                let words = failure_words(last);
+                // The same words in the same play are the same failure (a seek or another device
+                // had the file read again); in a later play the file failed anew.
+                if self.last_error.as_ref() != Some(&words) || self.file_failed_in != play {
+                    self.file_failures += 1;
+                }
+                self.file_failed_in = play;
+                self.last_error = Some(words);
             }
             let busy = s.is_playing() || s.status().sounding();
             if busy {
@@ -1747,6 +1761,7 @@ impl PlayerCore {
             output_route: self.route_key.clone(),
             sleep_timer: self.sleep.state(),
             last_error: self.last_error.clone(),
+            file_failures: self.file_failures,
             user_starts: self.user_starts,
             history_clearing: self.history_clearing,
         }
@@ -2032,6 +2047,7 @@ fn same_but_position(a: &PlayerState, b: &PlayerState) -> bool {
         && a.output_route == b.output_route
         && a.sleep_timer == b.sleep_timer
         && a.last_error == b.last_error
+        && a.file_failures == b.file_failures
         && a.user_starts == b.user_starts
         && a.history_clearing == b.history_clearing
 }

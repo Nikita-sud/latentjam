@@ -278,8 +278,10 @@ fn a_player_error_is_told_once_in_plain_words() {
     let device = crate::strings::sound_device_failed();
     let file = crate::strings::file_cannot_play();
     let mut state = lj_player::PlayerState::default();
+    let failures = std::cell::Cell::new(0);
     let mut report = |a: &mut App, error: Option<String>| {
         state.last_error = error;
+        state.file_failures = failures.get();
         state.position_ms += 1;
         let _ = a.update(Message::Player(Box::new(state.clone())));
         a.x.snack.take().map(|s| s.text)
@@ -308,6 +310,11 @@ fn a_player_error_is_told_once_in_plain_words() {
     assert_eq!(report(&mut a, Some(broken)), None);
     let other = "Song 4: no decoder for this file (test)".to_string();
     assert!(report(&mut a, Some(other)).is_some_and(|t| t.contains(file)));
+    // The queue went round by itself and the same file failed anew: told again, once.
+    failures.set(failures.get() + 1);
+    let again = Some("Song 4: no decoder for this file (test)".to_string());
+    assert!(report(&mut a, again.clone()).is_some_and(|t| t.contains(file)));
+    assert_eq!(report(&mut a, again), None);
     // Cleared (a track started), then the device fails again: told again.
     assert_eq!(report(&mut a, None), None);
     assert!(report(&mut a, Some(no_device)).is_some_and(|t| t.contains(device)));
