@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Where the time of the analysis goes around the model: measurement only, nothing in the crate
-//! changes. Std only (two C calls of the system library for CPU time on macOS).
+//! changes. Std only (the system's own calls for CPU time).
 //!
 //! ```text
 //! path_bench stages <folder> [reps]   one thread: per track and window, the stages of
@@ -33,28 +33,100 @@ use lj_analysis::library::{Library, Track};
 
 // ---- CPU time and allocations --------------------------------------------------------------
 
-#[cfg(target_os = "macos")]
-extern "C" {
-    fn clock_gettime_nsec_np(clock: u32) -> u64;
+#[cfg(unix)]
+mod cpu {
+    #[repr(C)]
+    struct Timespec {
+        sec: i64,
+        nsec: i64,
+    }
+    extern "C" {
+        fn clock_gettime(clock: i32, ts: *mut Timespec) -> i32;
+    }
+    #[cfg(target_os = "macos")]
+    const CLOCK_PROCESS_CPUTIME_ID: i32 = 12;
+    #[cfg(target_os = "macos")]
+    const CLOCK_THREAD_CPUTIME_ID: i32 = 16;
+    #[cfg(not(target_os = "macos"))]
+    const CLOCK_PROCESS_CPUTIME_ID: i32 = 2;
+    #[cfg(not(target_os = "macos"))]
+    const CLOCK_THREAD_CPUTIME_ID: i32 = 3;
+
+    fn ns(clock: i32) -> u64 {
+        let mut ts = Timespec { sec: 0, nsec: 0 };
+        // SAFETY: a valid out pointer to a C `struct timespec` (two 64-bit fields on 64-bit targets).
+        unsafe { clock_gettime(clock, &mut ts) };
+        ts.sec as u64 * 1_000_000_000 + ts.nsec as u64
+    }
+    pub fn thread_ns() -> u64 {
+        ns(CLOCK_THREAD_CPUTIME_ID)
+    }
+    pub fn process_ns() -> u64 {
+        ns(CLOCK_PROCESS_CPUTIME_ID)
+    }
 }
 
-/// This thread's CPU time in ns (macOS `CLOCK_THREAD_CPUTIME_ID`). Zero on other systems: the
-/// measurements were taken on macOS, and elsewhere the tool gives wall time only.
+#[cfg(windows)]
+mod cpu {
+    #[repr(C)]
+    #[derive(Default)]
+    struct FileTime {
+        low: u32,
+        high: u32,
+    }
+    type Times = unsafe extern "system" fn(
+        isize,
+        *mut FileTime,
+        *mut FileTime,
+        *mut FileTime,
+        *mut FileTime,
+    ) -> i32;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn GetCurrentThread() -> isize;
+        fn GetProcessTimes(
+            p: isize,
+            creation: *mut FileTime,
+            exit: *mut FileTime,
+            kernel: *mut FileTime,
+            user: *mut FileTime,
+        ) -> i32;
+        fn GetThreadTimes(
+            t: isize,
+            creation: *mut FileTime,
+            exit: *mut FileTime,
+            kernel: *mut FileTime,
+            user: *mut FileTime,
+        ) -> i32;
+    }
+    /// Kernel + user time in ns; the system counts it in units of 100 ns.
+    fn ns(times: Times, handle: isize) -> u64 {
+        let (mut c, mut e, mut k, mut u): (FileTime, FileTime, FileTime, FileTime) =
+            Default::default();
+        // SAFETY: valid out pointers; a pseudo handle needs no closing.
+        unsafe { times(handle, &mut c, &mut e, &mut k, &mut u) };
+        let units = |t: &FileTime| ((t.high as u64) << 32) | t.low as u64;
+        (units(&k) + units(&u)) * 100
+    }
+    pub fn thread_ns() -> u64 {
+        // SAFETY: no arguments; the pseudo handle of this thread.
+        ns(GetThreadTimes, unsafe { GetCurrentThread() })
+    }
+    pub fn process_ns() -> u64 {
+        // SAFETY: as above, of this process.
+        ns(GetProcessTimes, unsafe { GetCurrentProcess() })
+    }
+}
+
+/// This thread's CPU time in ns (user and system).
 fn thread_cpu_ns() -> u64 {
-    #[cfg(target_os = "macos")]
-    // SAFETY: a plain call of the system library with a valid clock id.
-    return unsafe { clock_gettime_nsec_np(16) };
-    #[cfg(not(target_os = "macos"))]
-    0
+    cpu::thread_ns()
 }
 
-/// The process's CPU time in ns (`CLOCK_PROCESS_CPUTIME_ID`); zero outside macOS, as above.
+/// The process's CPU time in ns (every thread).
 fn process_cpu_ns() -> u64 {
-    #[cfg(target_os = "macos")]
-    // SAFETY: as above.
-    return unsafe { clock_gettime_nsec_np(12) };
-    #[cfg(not(target_os = "macos"))]
-    0
+    cpu::process_ns()
 }
 
 struct Counting;

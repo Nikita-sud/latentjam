@@ -47,7 +47,9 @@ def peak_rss_kib():
         c.cb = ctypes.sizeof(PMC)
         k32 = ctypes.WinDLL("kernel32")
         k32.GetCurrentProcess.restype = wintypes.HANDLE
+        # Without the argument types a 64-bit handle is passed as a C int and does not fit.
         k32.K32GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(PMC), wintypes.DWORD]
+        k32.K32GetProcessMemoryInfo.restype = wintypes.BOOL
         k32.K32GetProcessMemoryInfo(k32.GetCurrentProcess(), ctypes.byref(c), c.cb)
         return c.PeakWorkingSetSize / 1024.0
     try:  # Linux: ru_maxrss keeps the forked parent's high-water mark across exec; VmHWM does not
