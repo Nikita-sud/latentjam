@@ -357,6 +357,8 @@ fn main() -> std::process::ExitCode {
             player.shutdown();
             analysis.shutdown();
             smart.shutdown();
+            // The last lines are in the log before Windows stops the process.
+            lj_platform::log::finish();
         });
     }
     let deps = lj_ui::Deps {
