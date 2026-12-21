@@ -118,7 +118,7 @@ class Runner:
     def __init__(self, a):
         self.a = a
         self.cfg = {c[0]: c for c in WARM}
-        self.out = open(os.path.join(a.out, "results.jsonl"), "a")
+        self.out = open(os.path.join(a.out, "results.jsonl"), "a", encoding="utf-8")
 
     def model_path(self, stem):
         return os.path.join(self.a.models, stem + ".onnx")
@@ -408,6 +408,8 @@ def environment(r):
 
 
 def main():
+    # Windows gives a console code page that has no arrows or dashes; the tables do.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser()
     ap.add_argument("--lj", required=True)
     ap.add_argument("--models", required=True)
@@ -452,7 +454,7 @@ def main():
         res = phase_profile(r, PROFILE, a.profile_sets)
         md += profile_tables(res)
     text = "\n".join(md) + "\n"
-    with open(os.path.join(a.out, "tables.md"), "a") as f:
+    with open(os.path.join(a.out, "tables.md"), "a", encoding="utf-8") as f:
         f.write(text)
     print(text)
     if a.summary:
