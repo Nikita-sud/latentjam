@@ -700,6 +700,39 @@ fn a_full_warm_up_reaches_the_headers_he_aac_needs() {
     }
 }
 
+/// Two seconds are missing before the target (packets and timestamps): the way back to a header
+/// leads over the hole, and the seek still lands where the timestamps say.
+#[test]
+fn a_hole_on_the_way_back_to_a_header_does_not_move_the_target() {
+    use lj_codec_aac::testenc::{stream, CONFIG, PACKET_FRAMES};
+    let packets = stream(240, 5, Some(50));
+    let full = drain(&mut open(&he_file(&packets, 100_000_000)));
+    let mut p = timed(&packets, &vec![PACKET_FRAMES as u64; packets.len()], 44100);
+    p.drain(105..148);
+    // The hole is no whole number of packets long.
+    for late in &mut p[105..] {
+        late.ts_ns += 17_000_000;
+    }
+    let mut track = MuxTrack::audio("A_AAC", CONFIG.to_vec(), 22050.0, 2);
+    track.output_rate = Some(44100.0);
+    let options = Options {
+        cluster_ns: 100_000_000,
+        ..Options::default()
+    };
+    let file = mux(&track, &p, &options);
+    // Packet 149 needs the header of packet 100; 150 brings the next one.
+    let shift = 17 * 44_100 / 1000;
+    let target = 149 * PACKET_FRAMES as u64 + 300 + shift;
+    let got = he_after_seek(&file, Some(SeekWarmup::Full), target);
+    // The first packets behind the hole overlap ones that are not there: a packet further on.
+    let got = &got[2 * PACKET_FRAMES..];
+    let from = target - shift + PACKET_FRAMES as u64;
+    // The place is known to a tick of the timestamps, 44 samples and some.
+    let error = |by: usize| relative_error(got, &full[2 * (from as usize - 60 + by)..]);
+    let nearest = (0..120).map(error).fold(f32::MAX, f32::min);
+    assert!(nearest < 1e-2, "{nearest}");
+}
+
 /// A stream whose stereo header never comes again: the seek gives up and lands all the same.
 #[test]
 fn a_seek_without_a_header_in_reach_still_lands() {

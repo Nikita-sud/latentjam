@@ -139,6 +139,9 @@ pub struct MkvDecoder<R> {
     /// position that every block timestamp seen since agrees with.
     anchor: Option<Span>,
     seek_warmup: SeekWarmup,
+    /// After a [`SeekWarmup::Full`] seek: the corrections the last block's timestamp asked for against all those
+    /// before it.
+    hole: Option<Span>,
     /// Packets decoded since the last seek.
     fed: usize,
     /// The codec was [waiting for a header](PacketCodec::waiting_for_header) when the packet that
@@ -283,6 +286,7 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
             offset: (0, 0),
             anchor: None,
             seek_warmup: SeekWarmup::default(),
+            hole: None,
             fed: 0,
             headerless: false,
             unsure: false,
@@ -394,6 +398,29 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
             .unwrap_or(guess)
     }
 
+    /// The corrections allowed after a block whose timestamp asks for the ones in `here`, none of
+    /// those in `a` that the blocks before it left. Two such blocks in a row that agree, more
+    /// than half a packet away, say that part of the stream is missing: it goes on from their
+    /// timestamps.
+    /// (`Frozen` counts on over the hole, and lands as much too late as is missing.)
+    fn over_hole(&mut self, a: Span, here: Span) -> Span {
+        let Some(h) = self.hole.and_then(|h| intersect(h, here)) else {
+            self.hole = Some(here);
+            return a;
+        };
+        // Whole packets when that fits (packets lost from a stream), else as the timestamps say.
+        let by = match nearest_on_grid(h, self.grid as i64) {
+            0 => h.0 + (h.1 - h.0) / 2,
+            packets => packets,
+        };
+        if by.unsigned_abs() <= self.codec.max_packet() / 2 {
+            return a;
+        }
+        self.hole = None;
+        self.pos = self.pos.map(|p| p.saturating_add(by));
+        (h.0 - by, h.1 - by)
+    }
+
     /// Ends the narrowing after a seek: moves the provisional position by the correction
     /// nearest zero that all timestamps seen allow.
     fn settle(&mut self) {
@@ -467,7 +494,14 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
                     let w = self.block_window(b.timestamp);
                     let here = (w.0.saturating_sub(pos), w.1.saturating_sub(pos));
                     // A timestamp that disagrees with those before is passed over.
-                    self.anchor = Some(intersect(a, here).unwrap_or(a));
+                    self.anchor = Some(match intersect(a, here) {
+                        Some(both) => {
+                            self.hole = None;
+                            both
+                        }
+                        None if self.seek_warmup == SeekWarmup::Full => self.over_hole(a, here),
+                        None => a,
+                    });
                 }
             }
             let (a, e) = kept_range(&b, i, n, self.rate);
@@ -549,6 +583,7 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
         self.pos = None;
         self.anchor = None;
         self.unsure = false;
+        self.hole = None;
         self.fed = 0;
         self.headerless = false;
         self.discard_before = target;
@@ -567,6 +602,10 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
         self.warmup_left = if from_start { 0 } else { self.codec.warmup() };
         if !from_start {
             self.anchor = Some((i64::MIN / 4, i64::MAX / 4));
+        } else if self.seek_warmup == SeekWarmup::Full {
+            // The start is where it is, but a hole may come before the target.
+            self.pos = Some(-self.delay);
+            self.anchor = Some((0, 0));
         }
         let landed = self.decode_next()?.then_some(self.pending_pos);
         Ok((landed, from_start))
