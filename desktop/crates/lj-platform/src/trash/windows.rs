@@ -784,6 +784,17 @@ mod tests {
     const CHILD_STOPS: &str = "LATENTJAM_RECYCLE_STOPS";
     const WORDS: &[u8] = b"latentjam recycle test";
 
+    /// Held by the test that switches the bin off and on, and by the one that reads whether it is
+    /// on: the setting belongs to the drive, and the tests run side by side.
+    static BIN_SETTINGS: Mutex<()> = Mutex::new(());
+
+    fn bin_settings() -> std::sync::MutexGuard<'static, ()> {
+        // A test that failed while holding it has put its setting back as it unwound.
+        BIN_SETTINGS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// What one move in its own process came to.
     #[derive(Debug)]
     struct Told {
@@ -1089,9 +1100,10 @@ mod tests {
         );
     }
 
-    /// Runs everywhere: nothing is asked of the system, so no bin and no setting is touched.
+    /// Runs everywhere: the bin's setting is read, nothing is changed and nothing is moved.
     #[test]
     fn a_file_that_cannot_be_given_a_second_name_is_refused_and_left_alone() {
+        let _settings = bin_settings();
         let dir = std::env::temp_dir().join(format!("lj-recycle-keep-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1217,6 +1229,7 @@ mod tests {
             println!("only on the machines of the automatic checks: it changes bin settings");
             return;
         }
+        let _settings = bin_settings();
         let dir = std::env::temp_dir().join(format!("lj-recycle-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
