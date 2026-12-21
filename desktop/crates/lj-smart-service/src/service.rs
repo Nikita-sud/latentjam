@@ -249,7 +249,7 @@ impl SmartService {
             ..lj_smart::parallel::Workers::for_this_machine()
         };
         lj_analysis::store::set_parallel_reads(lj_analysis::store::ParallelReads {
-            threads: workers.threads.min(4),
+            threads: workers.threads,
             on_start: workers.on_start,
         });
         lj_smart::parallel::configure(workers);

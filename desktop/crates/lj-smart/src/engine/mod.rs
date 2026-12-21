@@ -21,7 +21,7 @@ pub mod chooser;
 
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use lj_analysis::identity::{
     audio_failure_identity, audio_vector_identity, semantic_text_vector_identity,
@@ -623,30 +623,45 @@ impl SmartEngine {
 
     /// `initialize()`: restores the stored rows, energies and text rows; idempotent.
     ///
-    /// With more than one scan worker ([`crate::parallel`]) the two text tables are read on their
-    /// own threads while the audio rows are read here: each table is filled by its own store's
-    /// rows in that store's order, exactly as one after another, and the revisions move as they
-    /// would in that order.
+    /// While the process may run reading helpers ([`lj_analysis::store::spawn_helper`]) they
+    /// read the two text tables as the audio rows are read here; what no helper took is read here
+    /// afterwards. Each table is filled by its own store's rows in that store's order, exactly as
+    /// one after another, and the revisions move as they would in that order.
     pub fn initialize(&mut self) {
         if self.ready {
             return;
         }
         let _st = crate::stage::t("initialize (store load)");
-        let workers = crate::parallel::workers();
-        let text_part = match self.stores.text.as_mut() {
-            Some(store) if self.text_index.is_empty() => {
-                Some((store, &mut self.text_index, &mut self.text_identities))
-            }
-            _ => None,
-        };
-        let sem_part = match self.sem_text_index.as_mut() {
-            Some(table) if table.is_empty() => Some((
-                self.stores.sem_text.as_mut(),
-                table,
-                &mut self.sem_text_identities,
-            )),
-            _ => None,
-        };
+        let text = self
+            .stores
+            .text
+            .as_mut()
+            .filter(|_| self.text_index.is_empty())
+            .map(|store| TextRestore {
+                stage: "  text rows",
+                version: TEXT_INDEX_VERSION.to_string(),
+                store: store.as_mut(),
+                table: &mut self.text_index,
+                identities: &mut self.text_identities,
+                needs_identity: false,
+            });
+        let mut sem_restored = false;
+        let sem = self
+            .sem_text_index
+            .as_mut()
+            .filter(|table| table.is_empty())
+            .and_then(|table| {
+                let store = self.stores.sem_text.as_mut()?;
+                sem_restored = true;
+                Some(TextRestore {
+                    stage: "  sem text rows",
+                    version: sem_text_index_version(),
+                    store: store.as_mut(),
+                    table,
+                    identities: &mut self.sem_text_identities,
+                    needs_identity: true,
+                })
+            });
         let audio = AudioRestore {
             store: self.stores.audio.as_mut(),
             version: &self.config.model_version,
@@ -654,72 +669,37 @@ impl SmartEngine {
             identities: &mut self.audio_identities,
             failures: &mut self.audio_failures,
         };
-        let parallel = workers.threads > 1 && (text_part.is_some() || sem_part.is_some());
-        let (moved, sem_rows) = if parallel {
-            std::thread::scope(|scope| {
-                let lowered = move || {
-                    if let Some(f) = workers.on_start {
-                        f();
-                    }
-                };
-                let text = text_part.map(|(store, table, identities)| {
-                    scope.spawn(move || {
-                        lowered();
-                        let _s = crate::stage::t("  text rows");
-                        restore_text(store.as_mut(), table, identities);
-                    })
-                });
-                let sem = sem_part.map(|(store, table, identities)| {
-                    scope.spawn(move || {
-                        lowered();
-                        let _s = crate::stage::t("  sem text rows");
-                        restore_sem_text(
-                            store.map(|s| s.as_mut() as &mut dyn IndexStore),
-                            table,
-                            identities,
-                        )
-                    })
-                });
-                let moved = {
-                    let _s = crate::stage::t("  audio rows");
-                    audio.run()
-                };
-                if let Some(h) = text {
-                    h.join()
-                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        let texts = [Mutex::new(text), Mutex::new(sem)];
+        let restore_texts = || {
+            for text in &texts {
+                let next = text.lock().unwrap_or_else(PoisonError::into_inner).take();
+                if let Some(restore) = next {
+                    restore.run();
                 }
-                let sem_rows = sem.map(|h| {
-                    h.join()
-                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-                });
-                (moved, sem_rows)
-            })
-        } else {
+            }
+        };
+        let moved = std::thread::scope(|scope| {
+            let helpers = [(); 2].map(|()| lj_analysis::store::spawn_helper(scope, restore_texts));
             let moved = {
                 let _s = crate::stage::t("  audio rows");
                 audio.run()
             };
-            if let Some((store, table, identities)) = text_part {
-                let _s = crate::stage::t("  text rows");
-                restore_text(store.as_mut(), table, identities);
+            restore_texts();
+            for helper in helpers.into_iter().flatten() {
+                helper
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
             }
-            let sem_rows = sem_part.map(|(store, table, identities)| {
-                let _s = crate::stage::t("  sem text rows");
-                restore_sem_text(
-                    store.map(|s| s.as_mut() as &mut dyn IndexStore),
-                    table,
-                    identities,
-                )
-            });
-            (moved, sem_rows)
-        };
+            moved
+        });
+        let sem_rows = sem_restored && self.sem_text_index.as_ref().is_some_and(|t| !t.is_empty());
         // `restorePersistedIndex`'s revisions, then `restoreEnergies` and the encoder, then the
         // Engine B table's revision, as the phone orders them (the trusted text moves none).
         self.audio_revision += moved.audio_revision;
         self.index_revision += moved.index_revision;
         self.restore_energies();
         self.text_encoder_loaded = self.text_encoder.as_mut().is_some_and(|e| e.load());
-        if sem_rows == Some(true) {
+        if sem_rows {
             self.index_revision += 1;
             self.snapshot_cache = None;
         }
@@ -779,11 +759,10 @@ impl SmartEngine {
     }
 }
 
-/// [`SmartEngine::text_string`] from the engine's text state alone.
 /// `restorePersistedIndex()`'s parts: the audio store, the model version, the audio table and
 /// the identities it fills.
 struct AudioRestore<'a> {
-    store: &'a mut dyn IndexStore,
+    store: &'a mut (dyn IndexStore + Send),
     version: &'a str,
     table: &'a mut VectorTable,
     identities: &'a mut IdentityDigests,
@@ -849,49 +828,43 @@ impl AudioRestore<'_> {
     }
 }
 
-/// The trusted text rows into `table` (`textStore`'s restore); nothing stays when it fails.
-fn restore_text(
-    store: &mut dyn IndexStore,
-    table: &mut VectorTable,
-    identities: &mut IdentityDigests,
-) {
-    table.reserve(store.stored_rows(TEXT_INDEX_VERSION, table.dim()));
-    let restored = store.load_rows(TEXT_INDEX_VERSION, &mut |id, vector, identity| {
-        if table.upsert(&id, &vector).is_ok() {
-            if let Some(identity) = identity {
-                identities.put_persisted(&id, &identity);
-            }
-        }
-    });
-    if !matches!(restored, Ok(Some(_))) {
-        table.clear();
-        identities.clear();
-    }
+/// One text table's restore: the trusted rows (`textStore`) or Engine B's (`semTextStore`).
+struct TextRestore<'a> {
+    stage: &'static str,
+    version: String,
+    store: &'a mut (dyn IndexStore + Send),
+    table: &'a mut VectorTable,
+    identities: &'a mut IdentityDigests,
+    /// Engine B's rows are taken only with the identity they were made under.
+    needs_identity: bool,
 }
 
-/// Engine B's rows into `table` (`semTextStore`'s restore); whether the table then holds any.
-fn restore_sem_text(
-    store: Option<&mut dyn IndexStore>,
-    table: &mut VectorTable,
-    identities: &mut IdentityDigests,
-) -> bool {
-    if let Some(store) = store {
-        table.reserve(store.stored_rows(&sem_text_index_version(), table.dim()));
-        let restored = store.load_rows(&sem_text_index_version(), &mut |id, vector, identity| {
-            if let Some(identity) = identity {
-                if table.upsert(&id, &vector).is_ok() {
-                    identities.put_persisted(&id, &identity);
+impl TextRestore<'_> {
+    /// The stored rows into the table; nothing stays when the load fails.
+    fn run(self) {
+        let _s = crate::stage::t(self.stage);
+        let (table, identities) = (self.table, self.identities);
+        table.reserve(self.store.stored_rows(&self.version, table.dim()));
+        let restored = self
+            .store
+            .load_rows(&self.version, &mut |id, vector, identity| {
+                if self.needs_identity && identity.is_none() {
+                    return;
                 }
-            }
-        });
+                if table.upsert(&id, &vector).is_ok() {
+                    if let Some(identity) = identity {
+                        identities.put_persisted(&id, &identity);
+                    }
+                }
+            });
         if !matches!(restored, Ok(Some(_))) {
             table.clear();
             identities.clear();
         }
     }
-    !table.is_empty()
 }
 
+/// [`SmartEngine::text_string`] from the engine's text state alone.
 fn text_string_of(text: &EngineText, track: &TrackDescriptor, include_artist: bool) -> String {
     let facts = text.trusted_pack_facts(track);
     metadata_string(

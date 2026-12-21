@@ -28,6 +28,8 @@ use crate::half;
 
 /// 4,096 rows a segment.
 pub const SEGMENT_ROWS: usize = 4096;
+/// Segments a load may check ahead of the one it delivers.
+const READ_AHEAD: usize = 4;
 /// A segment is closed at about this size, half of one file's envelope.
 pub const SEGMENT_BYTES: i64 = 32 * 1024 * 1024;
 
@@ -307,8 +309,8 @@ pub struct SegmentedStore {
     floats: bool,
     /// The single file's envelope while the table still fits in it ([`Self::floats`]).
     single_limit: Option<i64>,
-    /// The segment reads of this store's loads, in place of the process-wide [`super::parallel_reads`].
-    reads: Option<super::ParallelReads>,
+    /// The helper threads of this store's loads, in place of the process-wide ones (tests).
+    helpers: Option<super::Helpers>,
 }
 
 struct Group {
@@ -400,7 +402,7 @@ impl SegmentedStore {
             stores: HashMap::new(),
             state: None,
             pending_migration: None,
-            reads: None,
+            helpers: None,
             floats: false,
             single_limit: None,
         }
@@ -461,10 +463,10 @@ impl SegmentedStore {
         Ok((self.names)()?.contains(&name))
     }
 
-    /// Loads read their segments as `reads` says, whatever the process-wide setting.
+    /// Loads read their segments with `helpers`, whatever the process-wide setting.
     #[cfg(test)]
-    pub(crate) fn reading(mut self, reads: super::ParallelReads) -> SegmentedStore {
-        self.reads = Some(reads);
+    pub(crate) fn reading(mut self, helpers: super::Helpers) -> SegmentedStore {
+        self.helpers = Some(helpers);
         self
     }
 
@@ -494,6 +496,12 @@ impl SegmentedStore {
             self.stores.insert(number, store);
         }
         self.stores.get_mut(&number).unwrap().as_mut()
+    }
+
+    /// [`Self::store`], taken out of `stores` (a helper thread reads with it).
+    fn take_store(&mut self, number: i32) -> Box<dyn IndexStore + Send> {
+        self.store(number);
+        self.stores.remove(&number).expect("opened above")
     }
 
     /// The numbers of the `X.s<n>.bin` files on disk, ascending; with `leftovers`, also of their
@@ -868,113 +876,61 @@ impl SegmentedStore {
         let mut positions = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
         let mut segments = Vec::with_capacity(manifest.segments.len());
-        let reads = self.reads.unwrap_or_else(super::parallel_reads);
-        if reads.threads <= 1 || manifest.segments.len() <= 1 {
-            for listed in &manifest.segments {
-                let store = self.store(listed.number);
-                let digest = Self::checked_digest(store, version, floats)?;
-                if digest != Some(listed.digest) {
-                    self.store(listed.number).hold_open(false);
-                    continue; // damaged: only its rows are analysed again
-                }
-                let position = segments.len();
-                let store = self.store(listed.number);
-                Self::deliver_checked(
-                    store,
-                    version,
-                    floats,
-                    listed.digest,
-                    &mut |id, vector, identity| {
-                        if !seen.contains(&id) {
-                            seen.insert(id.clone());
-                            hashes.push(id_hash(&id));
-                            positions.push(position);
-                        }
-                        row(id, vector, identity);
-                    },
-                )?;
-                self.store(listed.number).hold_open(false);
-                segments.push(*listed);
-            }
-        }
-        if reads.threads > 1 && manifest.segments.len() > 1 {
-            // The first read of each segment (its digest checked) runs on helper threads, at most
-            // `threads` segments ahead; the caller takes the segments in order exactly as the loop
-            // above does and delivers each from its second read itself, so no rows wait in
-            // memory and the rows, their order and every failure are the loop's. A segment after
-            // one whose first read fails may have been read once for nothing.
-            let all = &manifest.segments;
-            let window = reads.threads;
-            let on_start = reads.on_start;
-            let mut opened: Vec<Option<Box<dyn IndexStore + Send>>> = all
-                .iter()
-                .map(|l| {
-                    self.store(l.number);
-                    self.stores.remove(&l.number)
-                })
-                .collect();
-            let mut outcome = Ok(());
-            std::thread::scope(|scope| {
-                let mut pending = std::collections::VecDeque::new();
-                let mut next = 0;
-                for (at, listed) in all.iter().enumerate() {
-                    while outcome.is_ok() && next < all.len() && next < at + window {
-                        let mut store = opened[next].take().expect("opened above");
-                        pending.push_back(scope.spawn(move || {
-                            if let Some(f) = on_start {
-                                f();
-                            }
-                            let digest =
-                                SegmentedStore::checked_digest(store.as_mut(), version, floats);
-                            (store, digest)
-                        }));
-                        next += 1;
-                    }
-                    let Some(handle) = pending.pop_front() else {
-                        break; // nothing was started past a failure
+        // The first read of each segment (its digest checked) runs on helper threads while there
+        // are any free, a few segments ahead; the caller takes the segments in order, checks
+        // one no helper took, and delivers each from its second read itself. So no rows wait in
+        // memory, and the rows, their order and every failure are those of one segment read after
+        // another. A segment after one whose first read fails may have been read once for nothing.
+        let helpers = self.helpers.unwrap_or_else(super::Helpers::process_wide);
+        let all = &manifest.segments;
+        std::thread::scope(|scope| {
+            let mut ahead = std::collections::VecDeque::new();
+            for (at, listed) in all.iter().enumerate() {
+                let checked = ahead.pop_front();
+                while at + ahead.len() + 1 < all.len() && ahead.len() + 1 < READ_AHEAD {
+                    let number = all[at + ahead.len() + 1].number;
+                    let mut store = self.take_store(number);
+                    let Some(helper) = helpers.spawn(scope, move || {
+                        let digest = Self::checked_digest(store.as_mut(), version, floats);
+                        (store, digest)
+                    }) else {
+                        break;
                     };
-                    let (mut store, digest) = match handle.join() {
-                        Ok(read) => read,
-                        Err(panic) => std::panic::resume_unwind(panic),
-                    };
-                    if outcome.is_ok() {
-                        match digest {
-                            Err(failure) => outcome = Err(failure),
-                            Ok(digest) if digest != Some(listed.digest) => {} // damaged: skipped
-                            Ok(_) => {
-                                let position = segments.len();
-                                let delivered = Self::deliver_checked(
-                                    store.as_mut(),
-                                    version,
-                                    floats,
-                                    listed.digest,
-                                    &mut |id, vector, identity| {
-                                        if !seen.contains(&id) {
-                                            seen.insert(id.clone());
-                                            hashes.push(id_hash(&id));
-                                            positions.push(position);
-                                        }
-                                        row(id, vector, identity);
-                                    },
-                                );
-                                match delivered {
-                                    Ok(_) => segments.push(*listed),
-                                    Err(failure) => outcome = Err(failure),
-                                }
-                            }
-                        }
+                    ahead.push_back(helper);
+                }
+                let (mut store, digest) = match checked {
+                    Some(helper) => helper
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+                    None => {
+                        let mut store = self.take_store(listed.number);
+                        let digest = Self::checked_digest(store.as_mut(), version, floats);
+                        (store, digest)
                     }
-                    store.hold_open(false);
-                    opened[at] = Some(store);
-                }
-            });
-            for (l, store) in all.iter().zip(opened) {
-                if let Some(store) = store {
-                    self.stores.insert(l.number, store);
-                }
+                };
+                if digest? == Some(listed.digest) {
+                    let position = segments.len();
+                    Self::deliver_checked(
+                        store.as_mut(),
+                        version,
+                        floats,
+                        listed.digest,
+                        &mut |id, vector, identity| {
+                            if !seen.contains(&id) {
+                                seen.insert(id.clone());
+                                hashes.push(id_hash(&id));
+                                positions.push(position);
+                            }
+                            row(id, vector, identity);
+                        },
+                    )?;
+                    segments.push(*listed);
+                } // else damaged: only its rows are analysed again
+                store.hold_open(false);
+                self.stores.insert(listed.number, store);
             }
-            outcome?;
-        }
+            Ok(())
+        })?;
         let mut failed = Vec::new();
         let mut failures = None;
         if let Some(listed) = manifest.failures {

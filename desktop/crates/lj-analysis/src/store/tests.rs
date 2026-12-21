@@ -1652,6 +1652,14 @@ fn files_of(dir: &Path) -> Vec<(String, Vec<u8>)> {
     files
 }
 
+/// Helper threads of their own count, apart from the process's.
+fn helpers(threads: usize, on_start: Option<fn()>) -> Helpers {
+    Helpers {
+        reads: ParallelReads { threads, on_start },
+        running: Box::leak(Box::new(AtomicUsize::new(0))),
+    }
+}
+
 #[test]
 fn segments_read_on_several_threads_deliver_and_save_as_read_one_by_one() {
     let root = TempDir::new("parallel-reads");
@@ -1695,10 +1703,7 @@ fn segments_read_on_several_threads_deliver_and_save_as_read_one_by_one() {
                 }
                 _ => {}
             }
-            let reads = ParallelReads {
-                threads,
-                on_start: None,
-            };
+            let reads = helpers(threads, None);
             let mut store = segmented_store(&dir, 4).reading(reads);
             let delivered = every_delivery(&mut store);
             // What the load left behind decides the next save: add a row and save.
@@ -1815,6 +1820,54 @@ fn a_save_from_lent_halves_writes_the_bytes_of_a_save_from_their_floats() {
     assert_eq!(outcomes[0], outcomes[1]);
 }
 
+static STARTED: AtomicUsize = AtomicUsize::new(0);
+
+#[test]
+fn loads_together_run_no_more_helpers_than_the_count_allows() {
+    let root = TempDir::new("helper-count");
+    let rows: Vec<StoredRow> = (0..40)
+        .map(|i| row(&format!("t{i}"), &[i as f32 / 64.0; 8], None))
+        .collect();
+    segmented_store(root.path(), 2)
+        .save_snapshot(VERSION, &snap(rows.clone(), &[]))
+        .unwrap();
+    let count = helpers(
+        4,
+        Some(|| {
+            STARTED.fetch_add(1, Ordering::Relaxed);
+        }),
+    );
+    // Asked for more at once than may run: the places are what bounds them.
+    std::thread::scope(|scope| {
+        // Each helper waits until its sender is dropped.
+        let waiting: Vec<_> = (0..3)
+            .map(|_| {
+                let (hold, released) = std::sync::mpsc::channel::<()>();
+                let wait = move || released.recv().is_err();
+                (hold, count.spawn(scope, wait).expect("a place is free"))
+            })
+            .collect();
+        assert_eq!(count.running.load(Ordering::Relaxed), 3);
+        assert!(count.spawn(scope, || ()).is_none(), "a fourth beside three");
+        // A load finding no place free reads on its own thread, all the same.
+        let mut store = segmented_store(root.path(), 2).reading(count);
+        assert_eq!(every_delivery(&mut store).0, bits_of(&rows));
+        for (hold, helper) in waiting {
+            drop(hold);
+            assert!(helper.join().unwrap());
+        }
+        assert_eq!(STARTED.load(Ordering::Relaxed), 3);
+    });
+    assert_eq!(count.running.load(Ordering::Relaxed), 0, "every place back");
+    let mut store = segmented_store(root.path(), 2).reading(count);
+    assert_eq!(every_delivery(&mut store).0, bits_of(&rows));
+    assert!(STARTED.load(Ordering::Relaxed) > 3, "helpers read again");
+    assert_eq!(count.running.load(Ordering::Relaxed), 0);
+    // One thread: no helper at all.
+    let alone = helpers(1, None);
+    std::thread::scope(|scope| assert!(alone.spawn(scope, || ()).is_none()));
+}
+
 /// A file store whose file is replaced (or removed) as soon as its first read ended, as by a
 /// save of the analysis in another process.
 struct Overtaken {
@@ -1890,10 +1943,7 @@ fn a_save_landing_between_a_segments_two_reads_does_not_lose_the_table() {
                     4,
                     SEGMENT_BYTES,
                 )
-                .reading(ParallelReads {
-                    threads,
-                    on_start: None,
-                });
+                .reading(helpers(threads, None));
                 let mut delivered = Vec::new();
                 let loaded = store.load_rows(VERSION, &mut |id, v, identity| {
                     delivered.push((id, v.iter().map(|c| c.to_bits()).collect(), identity));

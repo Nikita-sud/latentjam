@@ -32,44 +32,109 @@ pub(crate) use segmented::parse_hex_u64 as segmented_parse_hex;
 pub use segmented::{NameLister, SegmentFactory, SegmentedStore, SEGMENT_BYTES, SEGMENT_ROWS};
 pub use versioned::{file_name_for, StoreFactory, VersionedStore};
 
-/// How a segmented load may spread its segment files over threads (process-wide).
+/// How loads may spread their reading over threads (process-wide).
 #[derive(Clone, Copy, Debug)]
 pub struct ParallelReads {
-    /// Segment files read at once; 1 (the default) reads them one after another on the caller.
+    /// Threads reading stores at once in the process, a thread that asked for its load included;
+    /// 1 (the default) reads everything on that thread. However many loads run together, no more
+    /// than `threads - 1` helpers run beside the threads that asked.
     pub threads: usize,
     /// Run first on every reading thread started (the app lowers the thread's priority).
     pub on_start: Option<fn()>,
 }
 
-static PARALLEL_READS: std::sync::RwLock<ParallelReads> = std::sync::RwLock::new(ParallelReads {
+static PARALLEL_READS: RwLock<ParallelReads> = RwLock::new(ParallelReads {
     threads: 1,
     on_start: None,
 });
 
-/// Sets how every later segmented load reads its segments: each segment is still read and checked
-/// twice exactly as alone, and its rows are delivered in segment order, so what a load delivers and
-/// answers does not depend on the count.
+/// The helpers running now ([`ParallelReads::threads`]).
+static HELPERS: AtomicUsize = AtomicUsize::new(0);
+
+/// Sets how every later load reads: each segment is still read and checked twice exactly as
+/// alone, and its rows are delivered in segment order, so what a load delivers and answers does
+/// not depend on the count.
 pub fn set_parallel_reads(reads: ParallelReads) {
     let mut r = PARALLEL_READS
         .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+        .unwrap_or_else(PoisonError::into_inner);
     *r = ParallelReads {
         threads: reads.threads.max(1),
         ..reads
     };
 }
 
-/// The segment reads loads use now.
+/// The threads loads read on now.
 pub fn parallel_reads() -> ParallelReads {
     *PARALLEL_READS
         .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Runs `job` on a helper thread of `scope` when the process may start one more
+/// ([`set_parallel_reads`]) and the system gives it; `None`, with `job` dropped unrun, otherwise:
+/// the caller then does the work itself.
+pub fn spawn_helper<'scope, T: Send + 'scope>(
+    scope: &'scope Scope<'scope, '_>,
+    job: impl FnOnce() -> T + Send + 'scope,
+) -> Option<ScopedJoinHandle<'scope, T>> {
+    Helpers::process_wide().spawn(scope, job)
+}
+
+/// The helper threads a load may use: the settings, and the count of those running.
+#[derive(Clone, Copy)]
+pub(crate) struct Helpers {
+    pub(crate) reads: ParallelReads,
+    pub(crate) running: &'static AtomicUsize,
+}
+
+impl Helpers {
+    pub(crate) fn process_wide() -> Helpers {
+        Helpers {
+            reads: parallel_reads(),
+            running: &HELPERS,
+        }
+    }
+
+    pub(crate) fn spawn<'scope, T: Send + 'scope>(
+        self,
+        scope: &'scope Scope<'scope, '_>,
+        job: impl FnOnce() -> T + Send + 'scope,
+    ) -> Option<ScopedJoinHandle<'scope, T>> {
+        /// One helper's place, given back when it ends (or never started).
+        struct Place(&'static AtomicUsize);
+        impl Drop for Place {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::Relaxed);
+            }
+        }
+        let most = self.reads.threads.saturating_sub(1);
+        self.running
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                (n < most).then_some(n + 1)
+            })
+            .ok()?;
+        let place = Place(self.running);
+        let on_start = self.reads.on_start;
+        std::thread::Builder::new()
+            .spawn_scoped(scope, move || {
+                let _place = place;
+                if let Some(f) = on_start {
+                    f();
+                }
+                job()
+            })
+            .ok()
+    }
 }
 
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{PoisonError, RwLock};
+use std::thread::{Scope, ScopedJoinHandle};
 
 /// One stored vector.
 #[derive(Debug, Clone, PartialEq)]
