@@ -92,3 +92,9 @@ if [ -f "$share/icons/hicolor/index.theme" ] && command -v gtk-update-icon-cache
 fi
 
 echo "installed into $prefix"
+# A terminal finds `latentjam` only when the prefix's bin folder is in PATH (on Ubuntu ~/.profile
+# adds ~/.local/bin only if it existed at login). Said, not changed: no shell profile is edited.
+case ":$PATH:" in
+    *":$prefix/bin:"*|*":$prefix/bin/:"*) ;;
+    *) echo "note: $prefix/bin is not in PATH: start LatentJam from the applications menu, or as $exe" ;;
+esac
