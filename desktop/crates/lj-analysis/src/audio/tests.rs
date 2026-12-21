@@ -231,6 +231,121 @@ fn matroska_pcm_gives_the_wav_window() {
     }
 }
 
+/// Which decoder of the chain takes a file: each tried in the chain's order, as `decode::open`
+/// does; `-name` for one that said "not ours".
+fn chain_winner(path: &Path) -> String {
+    type Open = fn(&Path) -> lj_core::Result<Box<dyn lj_core::Decoder>>;
+    type NotOurs = fn(&lj_core::Error) -> bool;
+    let chain: [(&str, Open, NotOurs); 7] = [
+        ("codecs", lj_codecs::open, lj_codecs::is_not_our_format),
+        ("alac", lj_codec_alac::open, lj_codec_alac::is_not_our_format),
+        ("vorbis", lj_codec_vorbis::open, lj_codec_vorbis::is_not_our_format),
+        ("opus", lj_codec_opus::open, lj_codec_opus::is_not_our_format),
+        ("mkv", lj_codec_mkv::open, lj_codec_mkv::is_not_our_format),
+        ("aac", lj_codec_aac::open, lj_codec_aac::is_not_our_format),
+        ("mp3", lj_codec_mp3::open, lj_codec_mp3::is_not_our_format),
+    ];
+    let mut said = String::new();
+    for (name, open, not_ours) in chain {
+        match open(path) {
+            Ok(_) => return said + name,
+            Err(e) if not_ours(&e) => said += &format!("-{name} "),
+            Err(_) => return said + name + ":error",
+        }
+    }
+    said + "none"
+}
+
+/// An Ogg page (CRC set) with one packet.
+fn ogg_page(flags: u8, serial: u32, packet: &[u8]) -> Vec<u8> {
+    let mut p = b"OggS\0".to_vec();
+    p.push(flags);
+    p.extend_from_slice(&0u64.to_le_bytes());
+    p.extend_from_slice(&serial.to_le_bytes());
+    p.extend_from_slice(&0u32.to_le_bytes());
+    p.extend_from_slice(&[0; 4]);
+    assert!(packet.len() < 255);
+    p.push(1);
+    p.push(packet.len() as u8);
+    p.extend_from_slice(packet);
+    let mut c = 0u32;
+    for &b in &p {
+        c ^= u32::from(b) << 24;
+        for _ in 0..8 {
+            c = if c & 0x8000_0000 != 0 {
+                (c << 1) ^ 0x04C1_1DB7
+            } else {
+                c << 1
+            };
+        }
+    }
+    p[22..26].copy_from_slice(&c.to_le_bytes());
+    p
+}
+
+/// Files that start with something else: the same decoder takes each as before the Ogg probes
+/// learned to look for the capture pattern a word at a time (the outcomes are those of that
+/// code). Junk before a WAV hides it from the WAV reader; an Ogg page far into a file is still
+/// found.
+#[test]
+fn prefixed_files_go_to_the_same_decoder_of_the_chain() {
+    let dir = TempDir::new("chain");
+    let wav = dir.path().join("plain.wav");
+    write_wav(&wav, 44_100, 2, 44_100, tone(44_100));
+    let wav_bytes = std::fs::read(&wav).unwrap();
+    let mut z = 0x2545_F491_4F6C_DD1Du64;
+    let mut junk = |n: usize| -> Vec<u8> {
+        (0..n)
+            .map(|_| {
+                z ^= z << 13;
+                z ^= z >> 7;
+                z ^= z << 17;
+                match z % 11 {
+                    0 => b'O',
+                    1 => b'g',
+                    _ => (z >> 32) as u8,
+                }
+            })
+            .collect()
+    };
+    let mut id3 = b"ID3\x04\0\0\0\0\x02\0".to_vec();
+    id3.resize(10 + 256, 0);
+    let mut head = b"OpusHead\x01\x02\x38\x01\x80\xbb\0\0\0\0\0".to_vec();
+    head.truncate(19);
+    let opus_page = ogg_page(2, 9, &head);
+    let other_page = ogg_page(2, 9, b"\x7fFLAC-not-really");
+    let cases: Vec<(&str, Vec<u8>)> = vec![
+        ("plain", wav_bytes.clone()),
+        ("id3", [id3.clone(), wav_bytes.clone()].concat()),
+        ("junk", [junk(5_000), wav_bytes.clone()].concat()),
+        ("ogg-at-0", [opus_page.clone(), junk(2_000)].concat()),
+        ("ogg-after-id3", [id3, opus_page.clone(), junk(2_000)].concat()),
+        ("ogg-deep", [junk(400_000), opus_page, junk(2_000)].concat()),
+        ("other-ogg", [junk(70_000), other_page, junk(2_000)].concat()),
+        ("cut-capture", [junk(262_141), b"OggS".to_vec()].concat()),
+    ];
+    let mut got = Vec::new();
+    for (name, bytes) in cases {
+        let p = dir.path().join(name);
+        std::fs::write(&p, bytes).unwrap();
+        got.push(format!("{name}: {}", chain_winner(&p)));
+    }
+    assert_eq!(
+        got,
+        [
+            "plain: codecs",
+            "id3: -codecs -alac -vorbis -opus -mkv -aac -mp3 none",
+            "junk: -codecs -alac -vorbis -opus -mkv -aac -mp3 none",
+            // An OpusHead page without the rest: Opus takes it and fails to open it.
+            "ogg-at-0: -codecs -alac -vorbis opus:error",
+            "ogg-after-id3: -codecs -alac -vorbis opus:error",
+            "ogg-deep: -codecs -alac -vorbis opus:error",
+            "other-ogg: -codecs -alac -vorbis -opus -mkv -aac -mp3 none",
+            "cut-capture: -codecs -alac -vorbis -opus -mkv -aac -mp3 none",
+        ]
+    );
+}
+
 #[test]
 fn the_source_needed_is_the_window_plus_a_tenth_of_a_second() {
     assert_eq!(

@@ -29,6 +29,36 @@ pub const FLAG_EOS: u8 = 0x04;
 /// Granule position meaning "no packet ends on this page".
 pub const NO_GRANULE: u64 = u64::MAX;
 
+/// Bytes buffered at a time while looking for a capture pattern.
+const SCAN_CHUNK: usize = 256 * 1024;
+
+/// Offset of the first "OggS" that lies wholly in `b`.
+fn find_capture(b: &[u8]) -> Option<usize> {
+    const ONES: u64 = 0x0101_0101_0101_0101;
+    const HIGHS: u64 = 0x8080_8080_8080_8080;
+    const OS: u64 = ONES * b'O' as u64;
+    let last = b.len().checked_sub(4)?;
+    let mut i = 0;
+    while i <= last {
+        // Eight candidate starts at once: skip the word when none of its bytes is an 'O'.
+        if let Some(w) = b.get(i..i + 8) {
+            let x = u64::from_le_bytes(w.try_into().unwrap_or([0; 8])) ^ OS;
+            if x.wrapping_sub(ONES) & !x & HIGHS == 0 {
+                i += 8;
+                continue;
+            }
+        }
+        let end = (i + 8).min(last + 1);
+        while i < end {
+            if b[i] == b'O' && &b[i + 1..i + 4] == b"ggS" {
+                return Some(i);
+            }
+            i += 1;
+        }
+    }
+    None
+}
+
 /// One page, with its body copied out of the file buffer.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Page {
@@ -120,12 +150,18 @@ impl<R: Read + Seek> PageReader<R> {
             }
             let b = self.src.bytes();
             if !b.starts_with(b"OggS") {
-                let skip = b
-                    .iter()
-                    .skip(1)
-                    .position(|&x| x == b'O')
-                    .map_or(b.len(), |p| p + 1);
+                // Straight to the next capture pattern in the buffer (every position before it
+                // would be skipped one 'O' at a time anyway), keeping a tail that may be the
+                // start of one cut by the buffer's end.
+                let skip = match find_capture(&b[1..]) {
+                    Some(p) => p + 1,
+                    None => b.len().saturating_sub(3).max(1),
+                };
                 self.src.consume(skip);
+                if self.src.avail() < HEADER {
+                    // Refill with a whole chunk: fewer reads over a file that is not Ogg.
+                    self.src.fill(SCAN_CHUNK)?;
+                }
                 continue;
             }
             let Some(h) = b.get(..HEADER) else {
@@ -535,6 +571,150 @@ pub(crate) mod tests {
             ]
         );
         assert_eq!(r.pages().bad_pages(), 1);
+    }
+
+    /// The page search as it was before the capture pattern was looked for a word at a time:
+    /// one 'O' at a time over the whole file in memory. Page offsets and bad pages.
+    fn pages_one_o_at_a_time(file: &[u8]) -> (Vec<u64>, u64) {
+        let mut at = 0usize;
+        let mut found = Vec::new();
+        let mut bad = 0;
+        loop {
+            let b = &file[at..];
+            if b.len() < HEADER {
+                return (found, bad);
+            }
+            if !b.starts_with(b"OggS") {
+                at += b
+                    .iter()
+                    .skip(1)
+                    .position(|&x| x == b'O')
+                    .map_or(b.len(), |p| p + 1);
+                continue;
+            }
+            if b[4] != 0 {
+                bad += 1;
+                at += 1;
+                continue;
+            }
+            let nseg = b[26] as usize;
+            if b.len() < HEADER + nseg {
+                return (found, bad);
+            }
+            let total = HEADER
+                + nseg
+                + b[HEADER..HEADER + nseg]
+                    .iter()
+                    .map(|&l| l as usize)
+                    .sum::<usize>();
+            if b.len() < total {
+                return (found, bad);
+            }
+            let stored = u32::from_le_bytes([b[22], b[23], b[24], b[25]]);
+            let mut c = crc32_update(0, &b[..22]);
+            c = crc32_update(c, &[0, 0, 0, 0]);
+            c = crc32_update(c, &b[26..total]);
+            if c != stored {
+                bad += 1;
+                at += 1;
+                continue;
+            }
+            found.push(at as u64);
+            at += total;
+        }
+    }
+
+    fn pages_of(file: &[u8]) -> (Vec<u64>, u64) {
+        let mut r = PageReader::new(Cursor::new(file.to_vec())).unwrap();
+        let mut page = Page::default();
+        let mut found = Vec::new();
+        while r.next_page(&mut page).unwrap() {
+            found.push(page.offset);
+        }
+        (found, r.bad_pages())
+    }
+
+    #[test]
+    fn the_capture_search_finds_what_a_byte_by_byte_search_finds() {
+        let mut z = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move || {
+            z ^= z << 13;
+            z ^= z >> 7;
+            z ^= z << 17;
+            z
+        };
+        let pg = |seq: u32, n: usize| page(0, 7, 3, seq, &[(&vec![b'O'; n], true)]);
+        for round in 0..60 {
+            let mut file = Vec::new();
+            let pieces = 1 + next() as usize % 12;
+            for k in 0..pieces {
+                match next() % 9 {
+                    // Junk rich in 'O' and pieces of the pattern.
+                    0 | 1 => {
+                        let n = next() as usize % 70_000;
+                        for _ in 0..n {
+                            let r = next();
+                            file.push(match r % 7 {
+                                0 => b'O',
+                                1 => b'g',
+                                2 => b'S',
+                                _ => (r >> 8) as u8,
+                            });
+                        }
+                    }
+                    2 => file.extend_from_slice(b"OggSOgg"),
+                    3 => file.extend_from_slice(b"Og"),
+                    // A page with a broken CRC, or another version.
+                    4 => {
+                        let mut p = pg(k as u32, 40);
+                        let at = 30 + next() as usize % 10;
+                        p[at] ^= 0x10;
+                        file.extend(p);
+                    }
+                    5 => {
+                        let mut p = pg(k as u32, 10);
+                        p[4] = 1;
+                        file.extend(p);
+                    }
+                    // Padding that puts the next piece across the search's 256 KiB buffer.
+                    6 => {
+                        let to = (file.len() / SCAN_CHUNK + 1) * SCAN_CHUNK - next() as usize % 40;
+                        file.resize(to.max(file.len()), 0x4F);
+                    }
+                    _ => file.extend(pg(k as u32, next() as usize % 3000)),
+                }
+            }
+            if round % 5 == 0 {
+                // A page cut by the end of the file.
+                let p = pg(99, 500);
+                file.extend_from_slice(&p[..p.len() / 2]);
+            }
+            assert_eq!(
+                pages_of(&file),
+                pages_one_o_at_a_time(&file),
+                "round {round}"
+            );
+        }
+        for &n in &[0usize, 3, 4, 26, 27, 28] {
+            let file = b"OggS".iter().cycle().take(n).copied().collect::<Vec<_>>();
+            assert_eq!(pages_of(&file), pages_one_o_at_a_time(&file));
+        }
+    }
+
+    #[test]
+    fn the_capture_pattern_is_found_anywhere_in_a_word() {
+        for len in 4..40 {
+            for at in 0..=len - 4 {
+                let mut b = vec![b'O'; len];
+                b.iter_mut().for_each(|x| *x = b'g');
+                b[at..at + 4].copy_from_slice(b"OggS");
+                assert_eq!(find_capture(&b), Some(at), "len {len} at {at}");
+                b[at + 3] = b'X';
+                assert_eq!(find_capture(&b), None, "len {len} at {at}");
+            }
+        }
+        assert_eq!(find_capture(b"OggOggS"), Some(3));
+        assert_eq!(find_capture(b"Ogg"), None);
     }
 
     #[test]

@@ -56,8 +56,10 @@ const fn tables16() -> [[u16; 256]; 8] {
     t
 }
 
-const fn table32() -> [u32; 256] {
-    let mut t = [0u32; 256];
+/// Eight tables so CRC-32 can take eight bytes per step; it runs over every byte of every Ogg
+/// page, and an Ogg file is read whole when it is opened.
+const fn tables32() -> [[u32; 256]; 8] {
+    let mut t = [[0u32; 256]; 8];
     let mut i = 0;
     while i < 256 {
         let mut c = (i as u32) << 24;
@@ -70,15 +72,25 @@ const fn table32() -> [u32; 256] {
             };
             b += 1;
         }
-        t[i] = c;
+        t[0][i] = c;
         i += 1;
+    }
+    let mut k = 1;
+    while k < 8 {
+        let mut i = 0;
+        while i < 256 {
+            let prev = t[k - 1][i];
+            t[k][i] = (prev << 8) ^ t[0][(prev >> 24) as usize];
+            i += 1;
+        }
+        k += 1;
     }
     t
 }
 
 static T8: [u8; 256] = table8();
 static T16: [[u16; 256]; 8] = tables16();
-static T32: [u32; 256] = table32();
+static T32: [[u32; 256]; 8] = tables32();
 
 pub(crate) fn crc8(data: &[u8]) -> u8 {
     data.iter().fold(0u8, |c, &b| T8[(c ^ b) as usize])
@@ -113,8 +125,24 @@ pub(crate) fn crc32(data: &[u8]) -> u32 {
 
 /// CRC-32 continued over more data, for an Ogg page whose CRC field is zeroed in place.
 pub(crate) fn crc32_update(mut c: u32, data: &[u8]) -> u32 {
-    for &b in data {
-        c = (c << 8) ^ T32[((c >> 24) as u8 ^ b) as usize];
+    let (blocks, rest) = data.as_chunks::<8>();
+    for ch in blocks {
+        // The running CRC folds into the first four bytes of the block.
+        let b0 = ch[0] ^ (c >> 24) as u8;
+        let b1 = ch[1] ^ (c >> 16) as u8;
+        let b2 = ch[2] ^ (c >> 8) as u8;
+        let b3 = ch[3] ^ c as u8;
+        c = T32[7][b0 as usize]
+            ^ T32[6][b1 as usize]
+            ^ T32[5][b2 as usize]
+            ^ T32[4][b3 as usize]
+            ^ T32[3][ch[4] as usize]
+            ^ T32[2][ch[5] as usize]
+            ^ T32[1][ch[6] as usize]
+            ^ T32[0][ch[7] as usize];
+    }
+    for &b in rest {
+        c = (c << 8) ^ T32[0][((c >> 24) as u8 ^ b) as usize];
     }
     c
 }
@@ -130,6 +158,19 @@ mod tests {
         assert_eq!(crc16(b"123456789"), 0xFEE8);
         assert_eq!(crc32(b"123456789"), 0x89A1_897F);
         assert_eq!(crc32_update(crc32(b"1234"), b"56789"), 0x89A1_897F);
+    }
+
+    #[test]
+    fn crc32_sliced_matches_bytewise() {
+        let data: Vec<u8> = (0..1000u32).map(|i| (i * 7919 % 251) as u8).collect();
+        for start in [0u32, 1, 0xDEAD_BEEF, u32::MAX] {
+            for len in 0..data.len() {
+                let slow = data[..len].iter().fold(start, |c, &b| {
+                    (c << 8) ^ T32[0][((c >> 24) as u8 ^ b) as usize]
+                });
+                assert_eq!(crc32_update(start, &data[..len]), slow, "len {len}");
+            }
+        }
     }
 
     #[test]
