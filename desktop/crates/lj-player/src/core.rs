@@ -535,6 +535,14 @@ impl PlayerCore {
         match self.build(preferred) {
             Ok(()) => {
                 self.retry_at = None;
+                // The device is there: its trouble, if there was one, is over.
+                if self
+                    .last_error
+                    .as_deref()
+                    .is_some_and(|e| e.starts_with(crate::state::DEVICE_ERROR))
+                {
+                    self.last_error = None;
+                }
                 if let Some(p) = pending {
                     self.load(p);
                 }
@@ -1562,7 +1570,8 @@ impl PlayerCore {
                 }
                 OutputEvent::DeviceLost(why) => {
                     eprintln!("[player] the sound device is gone ({why}): opening the default one");
-                    self.last_error = Some(format!("{}: {why}", crate::state::DEVICE_ERROR));
+                    // An error only if none can be opened (`ensure_session` says it): on Windows
+                    // headphones plugged in come as a lost device too, and the music goes on.
                     self.rebuild();
                 }
                 // Another device was chosen, or the chosen one is back: nothing went wrong.

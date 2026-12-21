@@ -9,15 +9,23 @@
 //! A small hidden window on a thread of its own takes the two messages here. A window closed by
 //! its cross, from the taskbar or with Alt+F4 is another matter: the toolkit sees that close and
 //! `run` returns as usual.
+//!
+//! An installer that is to replace the running program asks in the same two messages, with a mark
+//! on them (`ENDSESSION_CLOSEAPP`): the system's Restart Manager sends them. The session goes on
+//! then and nobody stops the process, so after the saving the program closes its own window.
 
 use std::sync::mpsc;
 use std::sync::{Mutex, Once, PoisonError};
 
+use windows_sys::core::BOOL;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW,
-    TranslateMessage, MSG, WM_ENDSESSION, WM_QUERYENDSESSION, WNDCLASSW, WS_OVERLAPPED,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, EnumWindows, GetMessageW,
+    GetWindowThreadProcessId, IsWindowVisible, PostMessageW, RegisterClassW, TranslateMessage,
+    ENDSESSION_CLOSEAPP, MSG, WM_CLOSE, WM_ENDSESSION, WM_QUERYENDSESSION, WNDCLASSW,
+    WS_OVERLAPPED,
 };
 
 /// The class of the hidden window, for checks that look for it from outside.
@@ -29,6 +37,9 @@ static WINDOW: Once = Once::new();
 /// Calls `handler` when Windows ends the session: signing out, restarting, shutting down. The
 /// process is stopped right after the handler returns, and Windows waits only a few seconds for
 /// it, so it saves and does nothing else.
+///
+/// Also when an installer asks the program to make way for a new version; the program's visible
+/// windows are then closed after the handler returns, as if by their cross.
 ///
 /// It is not called when the program ends by itself. A second call replaces the handler of the
 /// first.
@@ -107,13 +118,21 @@ unsafe extern "system" fn window_proc(
         // "It is ending" (or, with 0, "it is not after all": somebody else said no).
         WM_ENDSESSION => {
             if wparam != 0 {
-                eprintln!("[app] Windows is ending the session");
+                let make_way = lparam & ENDSESSION_CLOSEAPP as LPARAM != 0;
+                if make_way {
+                    eprintln!("[app] an installer asks the program to close");
+                } else {
+                    eprintln!("[app] Windows is ending the session");
+                }
                 if let Some(handler) = HANDLER
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .as_ref()
                 {
                     handler();
+                }
+                if make_way {
+                    close_visible_windows();
                 }
             }
             0
@@ -123,15 +142,31 @@ unsafe extern "system" fn window_proc(
     }
 }
 
+/// Closes this process's visible top-level windows as their cross would: the toolkit's `run`
+/// returns, and the program ends the usual way.
+fn close_visible_windows() {
+    unsafe extern "system" fn close(window: HWND, _: LPARAM) -> BOOL {
+        let mut pid = 0u32;
+        // SAFETY: a window Windows just named and a valid place for the answer; the message has
+        // no pointers in it.
+        unsafe {
+            GetWindowThreadProcessId(window, &mut pid);
+            if pid == GetCurrentProcessId() && IsWindowVisible(window) != 0 {
+                PostMessageW(window, WM_CLOSE, 0, 0);
+            }
+        }
+        1
+    }
+    // SAFETY: the callback takes nothing from the caller.
+    unsafe { EnumWindows(Some(close), 0) };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::Arc;
-    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        FindWindowExW, GetWindowThreadProcessId, SendMessageW,
-    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowExW, SendMessageW};
 
     /// This process's hidden window (another program under test may have one too).
     fn own_window() -> HWND {

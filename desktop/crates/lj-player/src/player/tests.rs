@@ -262,14 +262,14 @@ fn an_empty_player_sleeps_until_a_command_a_device_event_or_a_loudness_result() 
     let before = r.player.iterations();
     r.events
         .report(OutputEvent::DeviceLost("unplugged in the test".into()));
-    let took = wait_for(&r.player, PROMPT, "the device event", |s| {
-        s.last_error
-            .as_deref()
-            .is_some_and(|e| e.contains("unplugged in the test"))
+    let took = wait_for(&r.player, PROMPT, "the device event", |_| {
+        r.events.queue.lock().unwrap().is_empty()
     });
     assert!(took < PROMPT, "{took:?}");
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(r.player.iterations() - before, 1, "a device event");
+    // Nothing was to play, so nothing stopped: no error for the listener.
+    assert_eq!(r.player.state().last_error, None);
     assert_rests(&r.player, "after a device event");
 
     // A loudness result: the scan is started by commands, then its end wakes the thread once.
