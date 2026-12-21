@@ -4,7 +4,7 @@
 //! The player, synchronous: commands in, [`PlayerCore::tick`] to move time on, states out. The
 //! [`Player`](crate::Player) runs it on a thread of its own; tests drive it directly.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -226,10 +226,12 @@ pub struct PlayerCore {
     history: Option<HistoryRecorder>,
     sleep: SleepTimerController<SleepHost>,
     last_error: Option<String>,
-    /// Counts the failed files told of in `last_error`, and the play (its number in the ledger)
-    /// the last one came in.
+    /// Counts the failed files told of in `last_error`; the files told of already, and the play
+    /// (its number in the ledger and its track) that was on at the last look at them. See
+    /// [`note_failures`](Self::note_failures).
     file_failures: u64,
-    file_failed_in: Option<i64>,
+    failed_files: HashSet<TrackId>,
+    failed_in: Option<(i64, TrackId)>,
     save_path: Option<PathBuf>,
     saved_key: Option<SaveKey>,
     queue_generation: u64,
@@ -363,7 +365,8 @@ impl PlayerCore {
             sleep: SleepTimerController::new(SleepHost::default()),
             last_error: None,
             file_failures: 0,
-            file_failed_in: None,
+            failed_files: HashSet::new(),
+            failed_in: None,
             save_path,
             saved_key: None,
             queue_generation: 1,
@@ -1628,18 +1631,12 @@ impl PlayerCore {
             for line in failure_notes(&failures) {
                 eprintln!("[player] {line}");
             }
-            if let Some(last) = failures.last() {
-                let play = s.now_playing_without_queue().playback_start;
-                let play = play.map(|p| p.sequence);
-                let words = failure_words(last);
-                // The same words in the same play are the same failure (a seek or another device
-                // had the file read again); in a later play the file failed anew.
-                if self.last_error.as_ref() != Some(&words) || self.file_failed_in != play {
-                    self.file_failures += 1;
-                }
-                self.file_failed_in = play;
-                self.last_error = Some(words);
-            }
+            let play = s.ledger().current();
+            let play = play.map(|p| (p.sequence, p.track_id.clone()));
+            self.note_failures(&failures, play);
+            let Some(s) = self.session.as_ref() else {
+                return;
+            };
             let busy = s.is_playing() || s.status().sounding();
             if busy {
                 self.wake_output();
@@ -1667,6 +1664,33 @@ impl PlayerCore {
         if self.media_art.is_some() {
             self.publish_artwork();
         }
+    }
+
+    /// Puts files that failed into `last_error`, each once until another file has played: a file
+    /// reached again as the queue goes round failed anew, but a queue with nothing else to play
+    /// (repeat-one of a broken file, repeat-all of nothing but broken ones) goes round for ever
+    /// and would tell of it for ever. `play` is the play on now.
+    fn note_failures(&mut self, failures: &[PlaybackFailure], play: Option<(i64, TrackId)>) {
+        if self.last_error.is_none() {
+            // The listener started something since: whatever fails now is news.
+            self.failed_files.clear();
+        }
+        if self.failed_files.is_empty() && failures.is_empty() {
+            return;
+        }
+        if play.as_ref().map(|p| p.0) != self.failed_in.as_ref().map(|p| p.0) {
+            let over = std::mem::replace(&mut self.failed_in, play);
+            if over.is_some_and(|(_, track)| !self.failed_files.contains(&track)) {
+                self.failed_files.clear();
+            }
+        }
+        let new = |f: &&PlaybackFailure| !self.failed_files.contains(&f.track_id);
+        if let Some(last) = failures.iter().rev().find(new) {
+            self.last_error = Some(failure_words(last));
+            self.file_failures += 1;
+        }
+        let failed = failures.iter().map(|f| f.track_id.clone());
+        self.failed_files.extend(failed);
     }
 
     // ----- publishing -----

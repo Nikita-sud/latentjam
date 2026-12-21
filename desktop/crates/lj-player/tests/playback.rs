@@ -973,6 +973,53 @@ fn a_file_that_breaks_again_later_is_a_new_failure() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// (e) A queue with nothing but broken files that repeats: it goes round for ever, and each file
+/// is told of once, not at every round, until the listener starts something again.
+#[test]
+fn a_repeated_queue_of_broken_files_is_told_of_once() {
+    let dir = temp_dir("all-broken");
+    let mut files = Vec::new();
+    for name in ["breaks-a", "breaks-b"] {
+        let path = dir.join(format!("{name}.flac"));
+        write_flac(&path, RATE, &level(13_107, 2.0, RATE));
+        files.push(track(&path, name, 2_000));
+    }
+    for (mode, after_frames) in [
+        (RepeatMode::One, 0),
+        (RepeatMode::One, 24_000),
+        (RepeatMode::All, 0),
+        (RepeatMode::All, 24_000),
+    ] {
+        let mut rig = Rig::with_factory(
+            config(None),
+            PcmFormat {
+                sample_rate: RATE,
+                channels: 2,
+            },
+            std::sync::Arc::new(BreakingDecoders { after_frames }),
+        );
+        rig.send(Command::SetRepeat(mode));
+        let play = Command::PlayTracks {
+            tracks: files.clone(),
+            index: 0,
+        };
+        rig.send(play.clone());
+        rig.run_ms(1_500);
+        let told = state(&mut rig);
+        let most = if mode == RepeatMode::One { 1 } else { 2 };
+        assert!((1..=most).contains(&told.file_failures), "{mode:?}");
+        rig.run_ms(10_000);
+        let later = state(&mut rig);
+        assert_eq!(later.file_failures, told.file_failures, "{mode:?}");
+        assert_eq!(later.last_error, told.last_error, "{mode:?}");
+
+        rig.send(play);
+        rig.run_ms(1_500);
+        assert!(state(&mut rig).file_failures > later.file_failures);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// (e) A file that will not open and one whose decoder fails halfway are passed over with an
 /// error the window shows; a file cut short plays what it has. The queue goes on.
 #[test]

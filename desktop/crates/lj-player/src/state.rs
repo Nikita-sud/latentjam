@@ -254,7 +254,8 @@ pub struct PlayerState {
     /// is cleared when a device opens.
     pub last_error: Option<String>,
     /// Counts the files that failed: it moves on when `last_error` tells of a new failure, also
-    /// one in the very same words (a broken file reached again as the queue goes round).
+    /// one in the very same words (a broken file reached again as the queue goes round, once
+    /// another file has played).
     pub file_failures: u64,
     /// Counts the starts the listener asked for (a tapped track, a played list, a planned
     /// start, opened files, a queue row): a start that plans first reads it when tapped and
