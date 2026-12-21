@@ -97,6 +97,59 @@ unsafe fn f32_run_neon(
     f32_run_body(op, at, a_scalar, bt, b_scalar, tail);
 }
 
+/// x86 twin of [`f32_run_body`], eight lanes at a time: each lane is one IEEE `add_f`, `sub_f`,
+/// `mul_f` or `div_f`, the same operation the scalar loop performs. (With NaN in both operands
+/// which of the two comes out is not fixed: the compiler may swap the operands of a commutative
+/// operation in either form.)
+#[cfg(any(target_arch = "x86_64", test))]
+#[inline(always)]
+unsafe fn f32_run_x86<V: super::x86::Simd>(
+    op: BinOp,
+    a: &[f32],
+    a_scalar: bool,
+    b: &[f32],
+    b_scalar: bool,
+    dst: &mut [f32],
+) {
+    let n = dst.len();
+    assert!(
+        (a_scalar && !a.is_empty() || a.len() >= n) && (b_scalar && !b.is_empty() || b.len() >= n)
+    );
+    let mut i = 0;
+    let (pa, pb, pd) = (a.as_ptr(), b.as_ptr(), dst.as_mut_ptr());
+    let va = V::set1_f(a[0]);
+    let vb = V::set1_f(b[0]);
+    while i + 8 <= n {
+        let x = if a_scalar { va } else { V::loadu_f(pa.add(i)) };
+        let y = if b_scalar { vb } else { V::loadu_f(pb.add(i)) };
+        let r = match op {
+            BinOp::Add => V::add_f(x, y),
+            BinOp::Sub => V::sub_f(x, y),
+            BinOp::Mul => V::mul_f(x, y),
+            _ => V::div_f(x, y),
+        };
+        V::storeu_f(pd.add(i), r);
+        i += 8;
+    }
+    let tail = &mut dst[i..];
+    let at = if a_scalar { &a[..1] } else { &a[i..] };
+    let bt = if b_scalar { &b[..1] } else { &b[i..] };
+    f32_run_body(op, at, a_scalar, bt, b_scalar, tail);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn f32_run_avx2(
+    op: BinOp,
+    a: &[f32],
+    a_scalar: bool,
+    b: &[f32],
+    b_scalar: bool,
+    dst: &mut [f32],
+) {
+    f32_run_x86::<super::x86::Avx2>(op, a, a_scalar, b, b_scalar, dst)
+}
+
 fn f32_run(op: BinOp, a: &[f32], a_scalar: bool, b: &[f32], b_scalar: bool, dst: &mut [f32]) {
     if dst.is_empty() {
         return;
@@ -105,6 +158,12 @@ fn f32_run(op: BinOp, a: &[f32], a_scalar: bool, b: &[f32], b_scalar: bool, dst:
     if super::simd::features().neon {
         // SAFETY: NEON was detected at run time; lengths are asserted inside.
         unsafe { f32_run_neon(op, a, a_scalar, b, b_scalar, dst) };
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if super::simd::features().avx2 {
+        // SAFETY: AVX2 was detected at run time; lengths are asserted inside.
+        unsafe { f32_run_avx2(op, a, a_scalar, b, b_scalar, dst) };
         return;
     }
     f32_run_body(op, a, a_scalar, b, b_scalar, dst)
@@ -511,6 +570,64 @@ mod tests {
                     x.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
                     y.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
                 );
+            }
+        }
+    }
+
+    /// The x86 twin on the lane model (every machine; the dispatcher above runs the hardware on
+    /// x86-64): edge values, all four operations, scalar operands on either side, tails. With a
+    /// NaN in one operand the result bits are fixed; with NaN in both only NaN-ness is.
+    #[test]
+    fn x86_float_runs_match_plain() {
+        let edge = [
+            0.0f32,
+            -0.0,
+            f32::INFINITY,
+            -f32::INFINITY,
+            1e-42,
+            3e38,
+            -3e38,
+            1.0,
+        ];
+        let a: Vec<f32> = (0..45)
+            .map(|i| {
+                if i % 4 == 1 {
+                    edge[i % 8]
+                } else {
+                    (i as f32 - 18.0) * 0.37
+                }
+            })
+            .collect();
+        let mut b: Vec<f32> = (0..45)
+            .map(|i| {
+                if i % 3 == 2 {
+                    edge[(i / 3) % 8]
+                } else {
+                    1.0 / (i as f32 - 3.5)
+                }
+            })
+            .collect();
+        b[6] = f32::NAN;
+        b[20] = -f32::NAN;
+        let mut an = a.clone();
+        an[20] = f32::NAN;
+        for op in [BinOp::Add, BinOp::Sub, BinOp::Mul, BinOp::Div] {
+            for (sa, sb) in [(false, false), (false, true), (true, false), (true, true)] {
+                for len in [1usize, 7, 8, 9, 16, 45] {
+                    for (av, exact) in [(&a, true), (&an, false)] {
+                        let mut x = vec![0.0f32; len];
+                        let mut y = vec![1.0f32; len];
+                        f32_run_body(op, av, sa, &b, sb, &mut x);
+                        // SAFETY: the lane model touches only the slices, as asserted inside.
+                        unsafe { f32_run_x86::<crate::ops::x86::Emu>(op, av, sa, &b, sb, &mut y) };
+                        for (p, q) in x.iter().zip(&y) {
+                            assert!(
+                                p.to_bits() == q.to_bits() || (!exact && p.is_nan() && q.is_nan()),
+                                "{op:?} {sa} {sb} {len}"
+                            );
+                        }
+                    }
+                }
             }
         }
     }

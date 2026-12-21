@@ -156,8 +156,10 @@ pub(crate) unsafe fn x86_eight<V: super::x86::Simd>(
 
 /// Stores 16 values in [-512, 767] (lanes 0..7 in `a`, 8..15 in `b`) as bytes clamped to
 /// [0, 255]: `packus_i32` clamps to [0, 65535] per 128-bit half (giving `[a0..a3, b0..b3 |
-/// a4..a7, b4..b7]`), `permute4x64::<0b11_01_10_00>` restores the order, `packus_i16_h` clamps to
-/// [0, 255]; two clamps in a row equal the clamp to [0, 255].
+/// a4..a7, b4..b7]`; here the values become [0, 767]), `permute4x64::<0b11_01_10_00>` restores the
+/// order, `packus_i16_h` reads signed 16-bit lanes and clamps to [0, 255]. On this input range the
+/// two clamps together are the clamp to [0, 255] (a value above 32767 would read as negative in
+/// the second pack, which is why the range matters).
 #[cfg(any(target_arch = "x86_64", test))]
 #[inline(always)]
 pub(crate) unsafe fn x86_bytes16<V: super::x86::Simd>(dst: *mut u8, a: V::I, b: V::I) {
@@ -175,16 +177,19 @@ unsafe fn row_x86<V: super::x86::Simd>(acc: &[i32], p: &Requant, dst: &mut [u8])
     let c = x86_consts::<V>(p);
     let mut j = 0;
     while j + 16 <= n {
-        let e = |o: usize| {
-            x86_eight::<V>(
-                V::loadu_i(acc.as_ptr().add(o).cast()),
-                p.add.as_ptr().add(o),
-                p.scale.as_ptr().add(o),
-                p.bias.as_ptr().add(o),
-                &c,
-            )
-        };
-        x86_bytes16::<V>(dst.as_mut_ptr().add(j), e(j), e(j + 8));
+        // (a macro, not a closure: a closure would not inherit the CPU features)
+        macro_rules! e {
+            ($o:expr) => {
+                x86_eight::<V>(
+                    V::loadu_i(acc.as_ptr().add($o).cast()),
+                    p.add.as_ptr().add($o),
+                    p.scale.as_ptr().add($o),
+                    p.bias.as_ptr().add($o),
+                    &c,
+                )
+            };
+        }
+        x86_bytes16::<V>(dst.as_mut_ptr().add(j), e!(j), e!(j + 8));
         j += 16;
     }
     for jj in j..n {

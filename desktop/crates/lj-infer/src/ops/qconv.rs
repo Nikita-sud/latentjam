@@ -466,9 +466,12 @@ unsafe fn dw_run_x86_p<V: super::x86::Simd, const P: usize>(
         let b1 = V::loadu_i(bias.as_ptr().add(c0 + 8).cast());
         let mut lo = [V::permute2x128::<0x20>(b0, b1); P];
         let mut hi = [V::permute2x128::<0x31>(b0, b1); P];
-        let d = |px: usize, rel: usize| {
-            V::sub_i16(V::cvt_u8_i16(V::loadu_h(img.add(px + rel + c0))), vxz)
-        };
+        // (macros, not closures: a closure would not inherit the CPU features)
+        macro_rules! d {
+            ($px:expr, $rel:expr) => {
+                V::sub_i16(V::cvt_u8_i16(V::loadu_h(img.add($px + $rel + c0))), vxz)
+            };
+        }
         let (pairs, odd) = run.taps.as_chunks::<2>();
         for &[(r1, t1), (r2, t2)] in pairs {
             let w1 = V::loadu_i(wp.add(2 * (t1 * m + c0)));
@@ -476,7 +479,7 @@ unsafe fn dw_run_x86_p<V: super::x86::Simd, const P: usize>(
             let (wl, wh) = (V::unpacklo_i16(w1, w2), V::unpackhi_i16(w1, w2));
             for p in 0..P {
                 let px = px0 + p * run.step;
-                let (d1, d2) = (d(px, r1), d(px, r2));
+                let (d1, d2) = (d!(px, r1), d!(px, r2));
                 lo[p] = V::add_i32(lo[p], V::madd_i16(V::unpacklo_i16(d1, d2), wl));
                 hi[p] = V::add_i32(hi[p], V::madd_i16(V::unpackhi_i16(d1, d2), wh));
             }
@@ -485,7 +488,7 @@ unsafe fn dw_run_x86_p<V: super::x86::Simd, const P: usize>(
             let w1 = V::loadu_i(wp.add(2 * (t1 * m + c0)));
             let (wl, wh) = (V::unpacklo_i16(w1, zero), V::unpackhi_i16(w1, zero));
             for p in 0..P {
-                let d1 = d(px0 + p * run.step, r1);
+                let d1 = d!(px0 + p * run.step, r1);
                 lo[p] = V::add_i32(lo[p], V::madd_i16(V::unpacklo_i16(d1, zero), wl));
                 hi[p] = V::add_i32(hi[p], V::madd_i16(V::unpackhi_i16(d1, zero), wh));
             }
@@ -493,16 +496,18 @@ unsafe fn dw_run_x86_p<V: super::x86::Simd, const P: usize>(
         for p in 0..P {
             let a0 = V::permute2x128::<0x20>(lo[p], hi[p]);
             let a1 = V::permute2x128::<0x31>(lo[p], hi[p]);
-            let e = |a, o: usize| {
-                super::requant::x86_eight::<V>(
-                    a,
-                    rq.add.as_ptr().add(o),
-                    rq.scale.as_ptr().add(o),
-                    rq.bias.as_ptr().add(o),
-                    rc,
-                )
-            };
-            super::requant::x86_bytes16::<V>(dst.add(p * m + c0), e(a0, c0), e(a1, c0 + 8));
+            macro_rules! e {
+                ($a:expr, $o:expr) => {
+                    super::requant::x86_eight::<V>(
+                        $a,
+                        rq.add.as_ptr().add($o),
+                        rq.scale.as_ptr().add($o),
+                        rq.bias.as_ptr().add($o),
+                        rc,
+                    )
+                };
+            }
+            super::requant::x86_bytes16::<V>(dst.add(p * m + c0), e!(a0, c0), e!(a1, c0 + 8));
         }
         c0 += 16;
     }

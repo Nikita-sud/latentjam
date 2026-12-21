@@ -153,7 +153,86 @@ fn layer_norm_finish(
         unsafe { layer_norm_tail_neon(x, out, scale, bias, mean, denom) };
         return;
     }
+    #[cfg(target_arch = "x86_64")]
+    {
+        let f = super::simd::features();
+        if bias.is_some() && f.avx2_fma {
+            // SAFETY: AVX2 and FMA were detected at run time; lengths are checked inside.
+            unsafe { layer_norm_tail_avx2_fma(x, out, scale, bias, mean, denom) };
+            return;
+        }
+        if bias.is_none() && f.avx2 {
+            // SAFETY: AVX2 was detected at run time; lengths are checked inside.
+            unsafe { layer_norm_tail_avx2(x, out, scale, bias, mean, denom) };
+            return;
+        }
+    }
     layer_norm_tail(x, out, scale, bias, mean, denom)
+}
+
+/// x86 twin of [`layer_norm_tail`], eight lanes at a time: `t = div_f(sub_f(x, mean), denom)`
+/// (two IEEE operations in the plain order), then `fmadd_f(t, scale, bias)` (one rounding, the
+/// plain `mul_add`; needs FMA) or `mul_f(t, scale)`.
+#[cfg(any(target_arch = "x86_64", test))]
+#[inline(always)]
+unsafe fn layer_norm_tail_x86<V: super::x86::Simd>(
+    x: &[f32],
+    out: &mut [f32],
+    scale: &[f32],
+    bias: Option<&[f32]>,
+    mean: f32,
+    denom: f32,
+) {
+    let n = x.len();
+    assert!(out.len() >= n && scale.len() >= n && bias.is_none_or(|b| b.len() >= n));
+    let (vm, vd) = (V::set1_f(mean), V::set1_f(denom));
+    let mut i = 0;
+    while i + 8 <= n {
+        let t = V::div_f(V::sub_f(V::loadu_f(x.as_ptr().add(i)), vm), vd);
+        let sc = V::loadu_f(scale.as_ptr().add(i));
+        let r = match bias {
+            Some(b) => V::fmadd_f(t, sc, V::loadu_f(b.as_ptr().add(i))),
+            None => V::mul_f(t, sc),
+        };
+        V::storeu_f(out.as_mut_ptr().add(i), r);
+        i += 8;
+    }
+    layer_norm_tail(
+        &x[i..n],
+        &mut out[i..n],
+        &scale[i..n],
+        bias.map(|b| &b[i..n]),
+        mean,
+        denom,
+    );
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn layer_norm_tail_avx2_fma(
+    x: &[f32],
+    out: &mut [f32],
+    scale: &[f32],
+    bias: Option<&[f32]>,
+    mean: f32,
+    denom: f32,
+) {
+    layer_norm_tail_x86::<super::x86::Avx2>(x, out, scale, bias, mean, denom)
+}
+
+/// The same without a bias: no fused step, so AVX2 alone.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn layer_norm_tail_avx2(
+    x: &[f32],
+    out: &mut [f32],
+    scale: &[f32],
+    bias: Option<&[f32]>,
+    mean: f32,
+    denom: f32,
+) {
+    debug_assert!(bias.is_none());
+    layer_norm_tail_x86::<super::x86::Avx2>(x, out, scale, None, mean, denom)
 }
 
 /// `out = ((x - mean) / denom) * scale (+ bias, fused)`. The portable twin.
@@ -512,11 +591,59 @@ unsafe fn gelu_neon(v: &[f32], out: &mut [f32]) {
     gelu_plain(&v[i..n], &mut out[i..n]);
 }
 
+/// x86 twin of [`gelu_plain`] (FMA needed): per lane [`gelu_one`]'s steps, `mul_f(a, 1/sqrt 2)`,
+/// [`mathfn::erf_x86`], then `(0.5 * a) * (e + 1)` as two products and a sum in the scalar order
+/// (`0.5 * a * (e + 1)` groups to the left). Four vectors per step so the chains overlap.
+#[cfg(any(target_arch = "x86_64", test))]
+#[inline(always)]
+unsafe fn gelu_x86<V: super::x86::Simd>(v: &[f32], out: &mut [f32]) {
+    let n = v.len().min(out.len());
+    // (a macro, not a closure: a closure would not inherit the CPU features)
+    macro_rules! one {
+        ($a:expr) => {{
+            let a = $a;
+            let e = mathfn::erf_x86::<V>(V::mul_f(a, V::set1_f(std::f32::consts::FRAC_1_SQRT_2)));
+            V::mul_f(V::mul_f(V::set1_f(0.5), a), V::add_f(e, V::set1_f(1.0)))
+        }};
+    }
+    let mut i = 0;
+    while i + 32 <= n {
+        let p = v.as_ptr().add(i);
+        let r = [
+            one!(V::loadu_f(p)),
+            one!(V::loadu_f(p.add(8))),
+            one!(V::loadu_f(p.add(16))),
+            one!(V::loadu_f(p.add(24))),
+        ];
+        for (q, rq) in r.into_iter().enumerate() {
+            V::storeu_f(out.as_mut_ptr().add(i + 8 * q), rq);
+        }
+        i += 32;
+    }
+    while i + 8 <= n {
+        V::storeu_f(out.as_mut_ptr().add(i), one!(V::loadu_f(v.as_ptr().add(i))));
+        i += 8;
+    }
+    gelu_plain(&v[i..n], &mut out[i..n]);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn gelu_avx2(v: &[f32], out: &mut [f32]) {
+    gelu_x86::<super::x86::Avx2>(v, out)
+}
+
 fn gelu_slice(v: &[f32], out: &mut [f32]) {
     #[cfg(target_arch = "aarch64")]
     if super::simd::features().neon {
         // SAFETY: NEON was detected at run time; the loop stays inside both slices.
         unsafe { gelu_neon(v, out) };
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if super::simd::features().avx2_fma {
+        // SAFETY: AVX2 and FMA were detected at run time; the loop stays inside both slices.
+        unsafe { gelu_avx2(v, out) };
         return;
     }
     gelu_plain(v, out)
@@ -581,8 +708,128 @@ mod gelu_tests {
         let mut b = vec![0.0f32; v.len()];
         gelu_plain(&v, &mut a);
         gelu_slice(&v, &mut b);
+        // the x86 twin on the lane model, and (with the dispatcher above) on the hardware
+        let mut e = vec![0.0f32; v.len()];
+        // SAFETY: the lane model touches only the slices.
+        unsafe { gelu_x86::<crate::ops::x86::Emu>(&v, &mut e) };
+        // On x86 the vector fma and the scalar `fmaf` may return different NaNs: there NaN is
+        // compared as NaN; on Arm bit for bit.
+        let same = |p: f32, q: f32| {
+            p.to_bits() == q.to_bits() || (cfg!(target_arch = "x86_64") && p.is_nan() && q.is_nan())
+        };
         for i in 0..v.len() {
-            assert_eq!(a[i].to_bits(), b[i].to_bits(), "x = {}", v[i]);
+            assert!(same(a[i], b[i]), "x = {}", v[i]);
+            assert!(
+                a[i].to_bits() == e[i].to_bits() || (a[i].is_nan() && e[i].is_nan()),
+                "model x = {}",
+                v[i]
+            );
+        }
+    }
+
+    /// The x86 LayerNorm tail on the lane model (every machine) and on the hardware against the
+    /// plain one, with edge values in x, scale and bias and lengths around the 8-lane step.
+    #[test]
+    fn x86_layer_norm_tail_matches_plain() {
+        let edge = [
+            f32::NAN,
+            f32::INFINITY,
+            -f32::INFINITY,
+            0.0,
+            -0.0,
+            1e-42,
+            3e38,
+            -3e38,
+        ];
+        let x: Vec<f32> = (0..67)
+            .map(|i| {
+                if i % 9 == 4 {
+                    edge[i % 8]
+                } else {
+                    ((i * 7919) % 401) as f32 * 0.021 - 4.0
+                }
+            })
+            .collect();
+        let sc: Vec<f32> = (0..67)
+            .map(|i| {
+                if i % 11 == 3 {
+                    edge[i % 8]
+                } else {
+                    0.5 + i as f32 * 0.003
+                }
+            })
+            .collect();
+        let b: Vec<f32> = (0..67)
+            .map(|i| {
+                if i % 13 == 5 {
+                    edge[i % 8]
+                } else {
+                    i as f32 * -0.01
+                }
+            })
+            .collect();
+        let same = |p: &[f32], q: &[f32]| {
+            p.iter()
+                .zip(q)
+                .all(|(x, y)| x.to_bits() == y.to_bits() || (x.is_nan() && y.is_nan()))
+        };
+        for len in [0usize, 7, 8, 9, 16, 67] {
+            for (mean, denom) in [(0.37f32, 1.9f32), (-0.0, 1e-20), (1e30, 3e-38)] {
+                for bias in [Some(&b[..len]), None] {
+                    let mut want = vec![1.0f32; len];
+                    layer_norm_tail(&x[..len], &mut want, &sc[..len], bias, mean, denom);
+                    let mut got = vec![2.0f32; len];
+                    // SAFETY: the lane model touches only the slices, as asserted inside.
+                    unsafe {
+                        layer_norm_tail_x86::<crate::ops::x86::Emu>(
+                            &x[..len],
+                            &mut got,
+                            &sc[..len],
+                            bias,
+                            mean,
+                            denom,
+                        )
+                    };
+                    assert!(same(&want, &got), "model {len} {mean} {}", bias.is_some());
+                    #[cfg(target_arch = "x86_64")]
+                    {
+                        let f = super::super::simd::features();
+                        let mut h = vec![3.0f32; len];
+                        let ran = if bias.is_some() && f.avx2_fma {
+                            // SAFETY: AVX2 and FMA were detected; asserted inside.
+                            unsafe {
+                                layer_norm_tail_avx2_fma(
+                                    &x[..len],
+                                    &mut h,
+                                    &sc[..len],
+                                    bias,
+                                    mean,
+                                    denom,
+                                )
+                            };
+                            true
+                        } else if bias.is_none() && f.avx2 {
+                            // SAFETY: AVX2 was detected; asserted inside.
+                            unsafe {
+                                layer_norm_tail_avx2(
+                                    &x[..len],
+                                    &mut h,
+                                    &sc[..len],
+                                    None,
+                                    mean,
+                                    denom,
+                                )
+                            };
+                            true
+                        } else {
+                            false
+                        };
+                        if ran {
+                            assert!(same(&want, &h), "avx2 {len} {mean} {}", bias.is_some());
+                        }
+                    }
+                }
+            }
         }
     }
 }

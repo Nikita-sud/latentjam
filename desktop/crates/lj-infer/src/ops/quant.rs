@@ -198,14 +198,17 @@ unsafe fn quantize_u8_x86<V: super::x86::Simd>(v: &[f32], scale: f32, zp: u8, ou
     let lo = V::set1_f(-z as f32);
     let hi = V::set1_f((255 - z) as f32);
     let vz = V::set1_i32(z);
-    let q = |p: *const f32| {
-        let x = V::div_f(V::loadu_f(p), vs);
-        let x = V::min_f(V::max_f(x, lo), hi);
-        V::add_i32(V::cvt_f_i32(x), vz)
-    };
+    // (a macro, not a closure: a closure would not inherit the CPU features)
+    macro_rules! q {
+        ($p:expr) => {{
+            let x = V::div_f(V::loadu_f($p), vs);
+            let x = V::min_f(V::max_f(x, lo), hi);
+            V::add_i32(V::cvt_f_i32(x), vz)
+        }};
+    }
     let mut i = 0;
     while i + 16 <= n {
-        let (a, b) = (q(v.as_ptr().add(i)), q(v.as_ptr().add(i + 8)));
+        let (a, b) = (q!(v.as_ptr().add(i)), q!(v.as_ptr().add(i + 8)));
         let w = V::permute4x64::<0b11_01_10_00>(V::packus_i32(a, b));
         V::storeu_h(
             out.as_mut_ptr().add(i),
@@ -636,12 +639,75 @@ unsafe fn qladd_run_neon(q: &QlAdd, a: &[u8], b: &[u8], out: &mut [u8]) {
     qladd_run_plain(q, &a[i..n], &b[i..n], &mut out[i..n]);
 }
 
+/// x86 twin of [`QlAdd::one`], 16 elements a step (generic over `super::x86`):
+/// * `cvt_u8_i16` (zero extension) minus the zero point (`sub_i16`): `x - za` in [-255, 255],
+///   exact, then `cvt_i16_i32` (sign extension) to 32-bit lanes;
+/// * `mullo_i32` and `add_i32`: the wrapping products and sum;
+/// * `add_i32(acc, srai_i32::<31>(acc))`: the wrapping `acc + (acc >> 31)`;
+/// * the rounding shift. The scalar code computes `floor((A + 2^(s-1)) / 2^s)` on the unbounded
+///   value, with `A` the i32 above and `s` in 13..=31. Writing `A = q 2^s + rem` with
+///   `0 <= rem < 2^s`, that is `q + [rem >= 2^(s-1)]`; `q` is `A >> s` (arithmetic shift) and
+///   `[rem >= 2^(s-1)]` is bit `s - 1` of `A`, `(A >> (s - 1)) & 1`. So the lane computes
+///   `srav_i32(A, s) + and_i(srav_i32(A, s - 1), 1)`, in i32 without overflow (`|A >> s| <
+///   2^19`);
+/// * `+ zc`, then the clamp to [0, 255] with `max_i32` and `min_i32` (the result can lie outside
+///   the 16-bit range, where the packs alone would not clamp right), after which `packus_i32`,
+///   `permute4x64::<0b11_01_10_00>` and `packus_i16_h` only narrow.
+#[cfg(any(target_arch = "x86_64", test))]
+#[inline(always)]
+unsafe fn qladd_run_x86<V: super::x86::Simd>(q: &QlAdd, a: &[u8], b: &[u8], out: &mut [u8]) {
+    let n = out.len().min(a.len()).min(b.len());
+    let (za, zb) = (V::set1_i16(q.za as i16), V::set1_i16(q.zb as i16));
+    let (ma, mb) = (V::set1_i32(q.ma), V::set1_i32(q.mb));
+    let (s, s1) = (V::set1_i32(q.shift), V::set1_i32(q.shift - 1));
+    let (one, zc) = (V::set1_i32(1), V::set1_i32(q.zc));
+    let (lo, hi) = (V::zero_i(), V::set1_i32(255));
+    let mut i = 0;
+    while i + 16 <= n {
+        let dx = V::sub_i16(V::cvt_u8_i16(V::loadu_h(a.as_ptr().add(i))), za);
+        let dy = V::sub_i16(V::cvt_u8_i16(V::loadu_h(b.as_ptr().add(i))), zb);
+        // (a macro, not a closure: a closure would not inherit the CPU features)
+        macro_rules! half {
+            ($x16:expr, $y16:expr) => {{
+                let acc = V::add_i32(
+                    V::mullo_i32(V::cvt_i16_i32($x16), ma),
+                    V::mullo_i32(V::cvt_i16_i32($y16), mb),
+                );
+                let acc = V::add_i32(acc, V::srai_i32::<31>(acc));
+                let r = V::add_i32(V::srav_i32(acc, s), V::and_i(V::srav_i32(acc, s1), one));
+                V::max_i32(V::min_i32(V::add_i32(r, zc), hi), lo)
+            }};
+        }
+        let r0 = half!(V::lo_i(dx), V::lo_i(dy));
+        let r1 = half!(V::hi_i(dx), V::hi_i(dy));
+        let w = V::permute4x64::<0b11_01_10_00>(V::packus_i32(r0, r1));
+        V::storeu_h(
+            out.as_mut_ptr().add(i),
+            V::packus_i16_h(V::lo_i(w), V::hi_i(w)),
+        );
+        i += 16;
+    }
+    qladd_run_plain(q, &a[i..n], &b[i..n], &mut out[i..n]);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn qladd_run_avx2(q: &QlAdd, a: &[u8], b: &[u8], out: &mut [u8]) {
+    qladd_run_x86::<super::x86::Avx2>(q, a, b, out)
+}
+
 /// QLinearAdd of two equally shaped tensors.
 fn qladd_run(q: &QlAdd, a: &[u8], b: &[u8], out: &mut [u8]) {
     #[cfg(target_arch = "aarch64")]
     if super::simd::features().neon {
         // SAFETY: NEON was detected at run time; the loop stays inside the three slices.
         unsafe { qladd_run_neon(q, a, b, out) };
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if super::simd::features().avx2 && (13..=31).contains(&q.shift) {
+        // SAFETY: AVX2 was detected at run time; the loop stays inside the three slices.
+        unsafe { qladd_run_avx2(q, a, b, out) };
         return;
     }
     qladd_run_plain(q, a, b, out)
@@ -926,10 +992,45 @@ mod simd_tests {
                 qladd_run_plain(&q, &all_a, &all_b, &mut p);
                 qladd_run(&q, &all_a, &all_b, &mut v);
                 assert_eq!(p, v, "all pairs, ratios {ra} {rb}");
+                let mut e = vec![2u8; 65536];
+                // SAFETY: the lane model touches only the slices.
+                unsafe { qladd_run_x86::<crate::ops::x86::Emu>(&q, &all_a, &all_b, &mut e) };
+                assert_eq!(p, e, "model all pairs, ratios {ra} {rb}");
                 tried += 1;
             }
         }
         assert!(tried >= 16);
+        // the rounding shift at both ends of its range and the largest multipliers, every pair
+        let all_a: Vec<u8> = (0..65536u32 + 5).map(|i| (i >> 8) as u8).collect();
+        let all_b: Vec<u8> = (0..65536u32 + 5).map(|i| i as u8).collect();
+        for shift in [13, 14, 20, 30, 31] {
+            for (ma, mb) in [
+                (0x3f_ffff, 0x3f_ffff),
+                (0x20_0000, 1),
+                (1, 0x3f_ffff),
+                (0x25_1234, 0x30_0001),
+            ] {
+                for (za, zb, zc) in [(0, 0, 0), (255, 255, 255), (128, 3, 77), (0, 255, 128)] {
+                    let q = QlAdd {
+                        za,
+                        zb,
+                        zc,
+                        ma,
+                        mb,
+                        shift,
+                    };
+                    let mut p = vec![0u8; all_a.len()];
+                    qladd_run_plain(&q, &all_a, &all_b, &mut p);
+                    let mut e = vec![2u8; all_a.len()];
+                    // SAFETY: the lane model touches only the slices.
+                    unsafe { qladd_run_x86::<crate::ops::x86::Emu>(&q, &all_a, &all_b, &mut e) };
+                    assert_eq!(p, e, "model shift {shift} ma {ma} mb {mb}");
+                    let mut v = vec![1u8; all_a.len()];
+                    qladd_run(&q, &all_a, &all_b, &mut v);
+                    assert_eq!(p, v, "dispatch shift {shift} ma {ma} mb {mb}");
+                }
+            }
+        }
         // the two shift instructions on their own, every shift the parameters allow, the ends of
         // the 32-bit range included: SSRA #31 then SRSHL by -shift against the i64 formula
         #[cfg(target_arch = "aarch64")]

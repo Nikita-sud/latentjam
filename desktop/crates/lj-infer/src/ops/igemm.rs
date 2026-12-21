@@ -162,13 +162,16 @@ unsafe fn pack_u8_dot4_x86<V: super::x86::Simd>(
         for b in 0..k16 {
             let d = dst.as_mut_ptr().add(p0 * kp + b * 4 * P * 4).cast::<u8>();
             for h in 0..2 {
-                let ld = |q: usize| {
-                    V::xor_h(
-                        V::loadu_h(src.as_ptr().add((p0 + 4 * h + q) * lda + 16 * b)),
-                        flip,
-                    )
-                };
-                let (x0, x1, x2, x3) = (ld(0), ld(1), ld(2), ld(3));
+                // (macros, not closures: a closure would not inherit the CPU features)
+                macro_rules! ld {
+                    ($q:expr) => {
+                        V::xor_h(
+                            V::loadu_h(src.as_ptr().add((p0 + 4 * h + $q) * lda + 16 * b)),
+                            flip,
+                        )
+                    };
+                }
+                let (x0, x1, x2, x3) = (ld!(0), ld!(1), ld!(2), ld!(3));
                 // t0 = [r0g0 r1g0 r0g1 r1g1], t1 = [r2g0 r3g0 r2g1 r3g1], t2/t3 the same for g2, g3
                 let t0 = V::unpacklo_i32_h(x0, x1);
                 let t1 = V::unpacklo_i32_h(x2, x3);

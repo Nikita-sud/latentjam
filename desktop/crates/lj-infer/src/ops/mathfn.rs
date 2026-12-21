@@ -183,6 +183,67 @@ pub unsafe fn erf_neon(x: std::arch::aarch64::float32x4_t) -> std::arch::aarch64
     vreinterpretq_f32_u32(vorrq_u32(vreinterpretq_u32_f32(res), sign))
 }
 
+/// Eight lanes of [`erf`] on x86 (generic over `super::x86`; FMA needed), bit-identical to it
+/// for every non-NaN input: both branches are computed and the lane's branch selected. Step by
+/// step against the scalar code:
+/// * `|x|` and the sign by bit masks (`and_i`), exactly as the scalar `to_bits` masks;
+/// * `vmin(UPPER, v)` = `min_f(UPPER, v)`: `min_f(p, q)` is `if p < q { p } else { q }`, which
+///   also returns `q` when `q` is NaN, the scalar `vmin`'s NaN rule;
+/// * every `fma(p, q, c)` is `fmadd_f(p, q, c)` (one rounding; the order of the two factors does
+///   not change a product), every plain step one vector operation;
+/// * `-rb` flips the sign bit (`xor_i`), as scalar negation does; `vmax(LOWER, v)` =
+///   `max_f(LOWER, v)` by the same argument as `vmin`;
+/// * `r as i32`: `r` is integral (the `+ C - C` rounding trick) and, in the lanes that take this
+///   branch (`a` in (0.921875, 3.925]), small, so the truncating `cvtt_f_i32` equals the
+///   saturating `as` cast; lanes that take the other branch discard the value;
+/// * the branch: `cmpgt_f(a, SPLIT)` is false for NaN like the scalar `a > SPLIT`, and
+///   `blendv_f(small, big, mask)` takes `big` exactly where the mask is set.
+///
+/// For NaN inputs the result is NaN; which NaN is not guaranteed to match (see the tests).
+#[cfg(any(target_arch = "x86_64", test))]
+#[inline(always)]
+pub(crate) unsafe fn erf_x86<V: super::x86::Simd>(x: V::F) -> V::F {
+    // (a macro, not a closure: a closure would not inherit the CPU features)
+    macro_rules! c {
+        ($v:expr) => {
+            V::set1_f($v)
+        };
+    }
+    let bits = V::f_as_i(x);
+    let sign = V::and_i(bits, V::set1_i32(i32::MIN));
+    let a = V::min_f(
+        c!(ERF_UPPER),
+        V::i_as_f(V::and_i(bits, V::set1_i32(i32::MAX))),
+    );
+    let mut rb = c!(ERF_BIG[0]);
+    for &k in &ERF_BIG[1..] {
+        rb = V::fmadd_f(rb, a, c!(k));
+    }
+    rb = V::fmadd_f(rb, a, a);
+    let neg = V::i_as_f(V::xor_i(V::f_as_i(rb), V::set1_i32(i32::MIN)));
+    rb = V::max_f(c!(EXP_LOWER), neg);
+    let r = V::sub_f(V::fmadd_f(c!(EXP_LOG2E), rb, c!(EXP_C)), c!(EXP_C));
+    let mut fx = V::fmadd_f(r, c!(EXP_LOG2_HI), rb);
+    fx = V::fmadd_f(r, c!(EXP_LOG2_LO), fx);
+    let mut y = c!(ERF_EXP_P[0]);
+    for &k in &ERF_EXP_P[1..] {
+        y = V::fmadd_f(y, fx, c!(k));
+    }
+    let pow2 = V::i_as_f(V::slli_i32::<23>(V::add_i32(
+        V::cvtt_f_i32(r),
+        V::set1_i32(127),
+    )));
+    let big = V::sub_f(c!(1.0), V::mul_f(y, pow2));
+    let sq = V::mul_f(a, a);
+    let mut rs = c!(ERF_SMALL[0]);
+    for &k in &ERF_SMALL[1..] {
+        rs = V::fmadd_f(rs, sq, c!(k));
+    }
+    let small = V::fmadd_f(rs, a, a);
+    let res = V::blendv_f(small, big, V::cmpgt_f(a, c!(ERF_SPLIT)));
+    V::i_as_f(V::or_i(V::f_as_i(res), sign))
+}
+
 // ---- logistic (MLAS generic kernel) ----
 
 const LOGI_A: [f32; 5] = [
@@ -281,7 +342,101 @@ pub fn softmax_row(row: &mut [f32]) {
         unsafe { softmax_row_neon(row) };
         return;
     }
+    #[cfg(target_arch = "x86_64")]
+    if super::simd::features().avx2_fma {
+        // SAFETY: AVX2 and FMA were detected at run time; every access stays inside `row`.
+        unsafe { softmax_row_avx2(row) };
+        return;
+    }
     softmax_row_plain(row)
+}
+
+/// Eight lanes of [`sum_exp`] on x86 (FMA needed), bit-identical to it: `vmax(LOWER, v)` is
+/// `max_f(LOWER, v)` (see [`erf_x86`]), every `fma` one `fmadd_f`, `biased.to_bits() << 23` a
+/// logical shift of the same bits (`slli_i32`) and the wrapping add `add_i32`.
+#[cfg(any(target_arch = "x86_64", test))]
+#[inline(always)]
+unsafe fn sum_exp_x86<V: super::x86::Simd>(x: V::F, nm: V::F) -> V::F {
+    // (a macro, not a closure: a closure would not inherit the CPU features)
+    macro_rules! c {
+        ($v:expr) => {
+            V::set1_f($v)
+        };
+    }
+    let v = V::max_f(c!(SUMEXP_LOWER), V::add_f(x, nm));
+    let biased = V::fmadd_f(v, c!(EXP_LOG2E), c!(ROUND_BIAS));
+    let m = V::sub_f(biased, c!(ROUND_BIAS));
+    let mut v = V::fmadd_f(m, c!(EXP_LOG2_HI), v);
+    v = V::fmadd_f(m, c!(EXP_LOG2_LO), v);
+    let normal = V::add_i32(
+        V::slli_i32::<23>(V::f_as_i(biased)),
+        V::set1_i32(0x3F80_0000),
+    );
+    let mut p = c!(SUMEXP_POLY[0]);
+    for &k in &SUMEXP_POLY[1..] {
+        p = V::fmadd_f(p, v, c!(k));
+    }
+    V::mul_f(p, V::i_as_f(normal))
+}
+
+/// x86 twin of [`softmax_row_plain`]: the same four partial sums in the same order. The plain
+/// loop adds elements `i + l` and then `i + 4 + l` into partial sum `l` per step of eight; here
+/// the eight exponentials are one vector, and its low four lanes then its high four lanes are
+/// added into the four partial sums (`add_q` of `lo_f`, then of `hi_f`): the same additions in the
+/// same order. A remaining block of four and the tail go through the scalar code on the same
+/// partial sums; the final sum, the reciprocal and the scaling (`mul_f`, a product per element)
+/// are the plain ones.
+#[cfg(any(target_arch = "x86_64", test))]
+#[inline(always)]
+unsafe fn softmax_row_x86<V: super::x86::Simd>(row: &mut [f32]) {
+    let nm = -row_max(row);
+    let vnm = V::set1_f(nm);
+    let n = row.len();
+    let p = row.as_mut_ptr();
+    let mut i = 0;
+    let mut acc = 0.0f32;
+    if n >= 4 {
+        let mut lanes = V::zero_q();
+        while n - i >= 8 {
+            let e = sum_exp_x86::<V>(V::loadu_f(p.add(i)), vnm);
+            lanes = V::add_q(V::add_q(lanes, V::lo_f(e)), V::hi_f(e));
+            V::storeu_f(p.add(i), e);
+            i += 8;
+        }
+        let mut l = [0.0f32; 4];
+        V::storeu_q(l.as_mut_ptr(), lanes);
+        while n - i >= 4 {
+            for (k, lk) in l.iter_mut().enumerate() {
+                let e = sum_exp(row[i + k], nm);
+                *lk += e;
+                row[i + k] = e;
+            }
+            i += 4;
+        }
+        acc = (l[0] + l[1]) + (l[2] + l[3]);
+    }
+    while i < n {
+        let e = sum_exp(row[i], nm);
+        acc += e;
+        row[i] = e;
+        i += 1;
+    }
+    let scale = 1.0f32 / acc;
+    let vs = V::set1_f(scale);
+    let mut j = 0;
+    while j + 8 <= n {
+        V::storeu_f(p.add(j), V::mul_f(V::loadu_f(p.add(j)), vs));
+        j += 8;
+    }
+    for v in row[j..].iter_mut() {
+        *v *= scale;
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn softmax_row_avx2(row: &mut [f32]) {
+    softmax_row_x86::<super::x86::Avx2>(row)
 }
 
 /// Four lanes of [`sum_exp`], bit-identical to it.
@@ -444,7 +599,87 @@ pub fn log_slice(x: &[f32], out: &mut [f32]) {
         unsafe { log_slice_neon(x, out) };
         return;
     }
+    #[cfg(target_arch = "x86_64")]
+    if super::simd::features().avx2_fma {
+        // SAFETY: AVX2 and FMA were detected at run time; every access stays inside both slices.
+        unsafe { log_slice_avx2(x, out) };
+        return;
+    }
     log_slice_plain(x, out)
+}
+
+/// Eight lanes of [`log`] for positive normal finite inputs on x86 (FMA needed), bit-identical
+/// to it. For such inputs the scalar code skips its special cases and the subnormal scaling; then:
+/// * `e = (bits >> 23) - 126` (`srli_i32`, `sub_i32`), and `m` from the same bit masks;
+/// * `low = cmplt_f(m, SQRT_HALF)` is the scalar `m < SQRT_HALF` (all ones = -1 as an integer),
+///   so `add_i32(e, low)` is the scalar `e -= 1` on those lanes, and `blendv_f` picks
+///   `(m + m) - 1` there and `m - 1` elsewhere;
+/// * the two Horner chains as `fmadd_f`, `t * p` then the division, each one IEEE operation;
+/// * `e as f32` is `cvt_i32_f` (exact for these small integers), then `fmadd_f(e, LN_2, r)`.
+#[cfg(any(target_arch = "x86_64", test))]
+#[inline(always)]
+unsafe fn log_x86<V: super::x86::Simd>(v: V::F) -> V::F {
+    // (a macro, not a closure: a closure would not inherit the CPU features)
+    macro_rules! c {
+        ($v:expr) => {
+            V::set1_f($v)
+        };
+    }
+    let bits = V::f_as_i(v);
+    let m = V::i_as_f(V::or_i(
+        V::and_i(bits, V::set1_i32(0x007f_ffff)),
+        V::set1_i32(0x3f00_0000),
+    ));
+    let low = V::cmplt_f(m, c!(LOG_SQRT_HALF));
+    let e = V::add_i32(
+        V::sub_i32(V::srli_i32::<23>(bits), V::set1_i32(126)),
+        V::f_as_i(low),
+    );
+    let one = c!(1.0);
+    let t = V::blendv_f(V::sub_f(m, one), V::sub_f(V::add_f(m, m), one), low);
+    let p = V::fmadd_f(V::fmadd_f(c!(LOG_P2), t, one), t, one);
+    let q = V::fmadd_f(
+        V::fmadd_f(V::fmadd_f(c!(LOG_Q3), t, c!(LOG_Q2)), t, c!(1.5)),
+        t,
+        one,
+    );
+    let r = V::div_f(V::mul_f(t, p), q);
+    V::fmadd_f(V::cvt_i32_f(e), c!(std::f32::consts::LN_2), r)
+}
+
+/// x86 twin of [`log_slice_plain`]: eight lanes at a time when all eight are positive normal
+/// finite numbers (bits in [0x0080_0000, 0x7f80_0000)), [`log`] for the other groups and the
+/// tail.
+#[cfg(any(target_arch = "x86_64", test))]
+#[inline(always)]
+unsafe fn log_slice_x86<V: super::x86::Simd>(x: &[f32], out: &mut [f32]) {
+    let n = x.len().min(out.len());
+    let mut i = 0;
+    while i + 8 <= n {
+        if x[i..i + 8]
+            .iter()
+            .all(|v| (0x0080_0000..0x7f80_0000).contains(&v.to_bits()))
+        {
+            V::storeu_f(
+                out.as_mut_ptr().add(i),
+                log_x86::<V>(V::loadu_f(x.as_ptr().add(i))),
+            );
+        } else {
+            for k in i..i + 8 {
+                out[k] = log(x[k]);
+            }
+        }
+        i += 8;
+    }
+    for k in i..n {
+        out[k] = log(x[k]);
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn log_slice_avx2(x: &[f32], out: &mut [f32]) {
+    log_slice_x86::<super::x86::Avx2>(x, out)
 }
 
 /// The portable twin of [`log_slice`].
@@ -646,6 +881,196 @@ mod tests {
     }
 }
 
+/// The x86 twins of `erf`, the softmax row and `log` on the lane model (every machine) and on
+/// the hardware (x86-64 with AVX2 and FMA) against the scalar code. Non-NaN results must be equal
+/// bit for bit; a NaN result must be NaN on both sides (which NaN a fused multiply-add returns is
+/// not fixed between the scalar `fmaf` and the vector instruction).
+#[cfg(test)]
+mod x86_tests {
+    use super::*;
+    use crate::ops::x86::{Emu, Simd};
+
+    fn same(a: f32, b: f32) -> bool {
+        a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())
+    }
+
+    fn inputs() -> Vec<f32> {
+        let mut v: Vec<f32> = (0..20001).map(|i| (i as f32 - 10000.0) * 7e-4).collect();
+        v.extend([
+            f32::NAN,
+            -f32::NAN,
+            f32::INFINITY,
+            -f32::INFINITY,
+            0.0,
+            -0.0,
+            1e-30,
+            -1e-30,
+            1e-42,
+            ERF_UPPER,
+            f32::from_bits(ERF_UPPER.to_bits() + 1),
+            ERF_SPLIT,
+            f32::from_bits(ERF_SPLIT.to_bits() + 1),
+            f32::from_bits(ERF_SPLIT.to_bits() - 1),
+            -ERF_SPLIT,
+            1e30,
+            -88.5,
+            88.7,
+            std::f32::consts::FRAC_1_SQRT_2,
+            f32::from_bits(std::f32::consts::FRAC_1_SQRT_2.to_bits() - 1),
+            f32::MIN_POSITIVE,
+            f32::MAX,
+        ]);
+        let mut s = 21u32;
+        for _ in 0..20000 {
+            s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            v.push(f32::from_bits(s));
+        }
+        v
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    fn hw() -> bool {
+        crate::ops::simd::features().avx2_fma
+    }
+
+    #[test]
+    fn x86_erf_matches_scalar() {
+        let v = inputs();
+        for ch in v.as_chunks::<8>().0 {
+            // SAFETY: the lane model reads and writes local arrays only.
+            let got = unsafe {
+                let mut o = [0f32; 8];
+                Emu::storeu_f(o.as_mut_ptr(), erf_x86::<Emu>(Emu::loadu_f(ch.as_ptr())));
+                o
+            };
+            for (x, g) in ch.iter().zip(got) {
+                assert!(
+                    same(erf(*x), g),
+                    "model erf({x:e}) = {:e}, twin {g:e}",
+                    erf(*x)
+                );
+            }
+            #[cfg(target_arch = "x86_64")]
+            if hw() {
+                use crate::ops::x86::Avx2;
+                #[target_feature(enable = "avx2,fma")]
+                unsafe fn run(p: *const f32, o: *mut f32) {
+                    Avx2::storeu_f(o, erf_x86::<Avx2>(Avx2::loadu_f(p)));
+                }
+                let mut o = [0f32; 8];
+                // SAFETY: AVX2 and FMA were detected; local arrays only.
+                unsafe { run(ch.as_ptr(), o.as_mut_ptr()) };
+                for (x, g) in ch.iter().zip(o) {
+                    assert!(
+                        same(erf(*x), g),
+                        "avx2 erf({x:e}) = {:e}, twin {g:e}",
+                        erf(*x)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn x86_softmax_matches_plain() {
+        let mut s = 5u32;
+        for n in [1usize, 3, 4, 7, 8, 9, 12, 15, 16, 48, 49, 64, 301] {
+            for case in 0..7 {
+                let mut row: Vec<f32> = (0..n)
+                    .map(|_| {
+                        s = s.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                        ((s >> 8) as f32 / (1u32 << 24) as f32 - 0.5) * 60.0
+                    })
+                    .collect();
+                match case {
+                    1 => row[0] = -1e30,
+                    2 => row[n / 2] = f32::NAN,
+                    3 => row[0] = f32::NEG_INFINITY,
+                    4 => row[n - 1] = f32::INFINITY,
+                    5 => row.iter_mut().for_each(|v| *v = -3.4e38),
+                    6 => row
+                        .iter_mut()
+                        .for_each(|v| *v = if *v > 0.0 { 0.0 } else { -0.0 }),
+                    _ => {}
+                }
+                let mut want = row.clone();
+                softmax_row_plain(&mut want);
+                let mut got = row.clone();
+                // SAFETY: the lane model touches only the row.
+                unsafe { softmax_row_x86::<Emu>(&mut got) };
+                for (w, g) in want.iter().zip(&got) {
+                    assert!(same(*w, *g), "model n {n} case {case}");
+                }
+                #[cfg(target_arch = "x86_64")]
+                if hw() {
+                    let mut h = row.clone();
+                    // SAFETY: AVX2 and FMA were detected; the row only.
+                    unsafe { softmax_row_avx2(&mut h) };
+                    for (w, g) in want.iter().zip(&h) {
+                        assert!(same(*w, *g), "avx2 n {n} case {case}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Many rows of comparable exponentials, where any change in the order of the partial sums
+    /// shows up in the rounded sum.
+    #[test]
+    fn x86_softmax_keeps_the_order_of_sums() {
+        let mut s = 77u32;
+        for r in 0..3000 {
+            let n = 8 + r % 57;
+            let row: Vec<f32> = (0..n)
+                .map(|_| {
+                    s = s.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                    (s >> 8) as f32 / (1u32 << 24) as f32 * 3.0
+                })
+                .collect();
+            let mut want = row.clone();
+            softmax_row_plain(&mut want);
+            let mut got = row.clone();
+            // SAFETY: the lane model touches only the row.
+            unsafe { softmax_row_x86::<Emu>(&mut got) };
+            assert_eq!(want, got, "model row {r}");
+            #[cfg(target_arch = "x86_64")]
+            if hw() {
+                let mut h = row.clone();
+                // SAFETY: AVX2 and FMA were detected; the row only.
+                unsafe { softmax_row_avx2(&mut h) };
+                assert_eq!(want, h, "avx2 row {r}");
+            }
+        }
+    }
+
+    #[test]
+    fn x86_log_matches_scalar() {
+        let mut v = inputs();
+        v.extend((0..4000).map(|i| f32::from_bits(0x3f00_0000 + i * 977)));
+        v.extend((0..4000).map(|i| f32::from_bits(0x0080_0000 + i * 7)));
+        for start in 0..3 {
+            let x = &v[start..];
+            let mut want = vec![0f32; x.len()];
+            log_slice_plain(x, &mut want);
+            let mut got = vec![0f32; x.len()];
+            // SAFETY: the lane model touches only the slices.
+            unsafe { log_slice_x86::<Emu>(x, &mut got) };
+            for (i, (w, g)) in want.iter().zip(&got).enumerate() {
+                assert!(same(*w, *g), "model log({:e})", x[i]);
+            }
+            #[cfg(target_arch = "x86_64")]
+            if hw() {
+                let mut h = vec![0f32; x.len()];
+                // SAFETY: AVX2 and FMA were detected; the slices only.
+                unsafe { log_slice_avx2(x, &mut h) };
+                for (i, (w, g)) in want.iter().zip(&h).enumerate() {
+                    assert!(same(*w, *g), "avx2 log({:e})", x[i]);
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod row_max_tests {
     use super::*;
@@ -712,7 +1137,16 @@ mod row_max_tests {
                 softmax_row(&mut c);
                 let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
                 assert_eq!(bits(&a), bits(&b), "n {n} case {case}");
-                assert_eq!(bits(&b), bits(&c), "n {n} case {case}");
+                // on x86 the vector fma and the scalar `fmaf` may return different NaNs
+                let nan = |v: &[f32]| {
+                    v.iter()
+                        .map(|x| match x.is_nan() && cfg!(target_arch = "x86_64") {
+                            true => u32::MAX,
+                            false => x.to_bits(),
+                        })
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(nan(&b), nan(&c), "n {n} case {case}");
             }
         }
     }
