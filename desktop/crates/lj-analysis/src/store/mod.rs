@@ -32,6 +32,40 @@ pub(crate) use segmented::parse_hex_u64 as segmented_parse_hex;
 pub use segmented::{NameLister, SegmentFactory, SegmentedStore, SEGMENT_BYTES, SEGMENT_ROWS};
 pub use versioned::{file_name_for, StoreFactory, VersionedStore};
 
+/// How a segmented load may spread its segment files over threads (process-wide).
+#[derive(Clone, Copy, Debug)]
+pub struct ParallelReads {
+    /// Segment files read at once; 1 (the default) reads them one after another on the caller.
+    pub threads: usize,
+    /// Run first on every reading thread started (the app lowers the thread's priority).
+    pub on_start: Option<fn()>,
+}
+
+static PARALLEL_READS: std::sync::RwLock<ParallelReads> = std::sync::RwLock::new(ParallelReads {
+    threads: 1,
+    on_start: None,
+});
+
+/// Sets how every later segmented load reads its segments: each segment is still read and checked
+/// twice exactly as alone, and its rows are delivered in segment order, so what a load delivers and
+/// answers does not depend on the count.
+pub fn set_parallel_reads(reads: ParallelReads) {
+    let mut r = PARALLEL_READS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *r = ParallelReads {
+        threads: reads.threads.max(1),
+        ..reads
+    };
+}
+
+/// The segment reads loads use now.
+pub fn parallel_reads() -> ParallelReads {
+    *PARALLEL_READS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt;

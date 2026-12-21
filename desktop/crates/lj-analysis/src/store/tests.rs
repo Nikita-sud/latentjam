@@ -1625,3 +1625,101 @@ fn a_file_save_that_writes_other_bytes_than_it_sized_keeps_the_old_file() {
         Some(bits_of(&old))
     );
 }
+
+/// Every call a load makes, duplicates included, and how it ended.
+fn every_delivery(store: &mut dyn IndexStore) -> (Vec<Bits>, String) {
+    let mut out = Vec::new();
+    let result = store.load_rows(VERSION, &mut |id, v, identity| {
+        out.push((id, v.iter().map(|c| c.to_bits()).collect(), identity))
+    });
+    (out, format!("{result:?}"))
+}
+
+/// Every file of `dir` with its bytes, by name.
+fn files_of(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut files: Vec<(String, Vec<u8>)> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap())
+        .filter(|e| e.file_type().unwrap().is_file())
+        .map(|e| {
+            (
+                e.file_name().to_string_lossy().into_owned(),
+                fs::read(e.path()).unwrap(),
+            )
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+#[test]
+fn segments_read_on_several_threads_deliver_and_save_as_read_one_by_one() {
+    let root = TempDir::new("parallel-reads");
+    let rows: Vec<StoredRow> = (0..23)
+        .map(|i| {
+            let v: Vec<f32> = (0..8).map(|v| (i * 3 + v) as f32 / 41.0).collect();
+            row(&format!("t{i}"), &v, Some(&format!("#d1:t{i}")))
+        })
+        .collect();
+    let added = row("t99", &[0.5; 8], Some("#d1:t99"));
+    for damage in ["none", "truncated", "zeroed", "unreadable", "manifest only"] {
+        let mut outcomes = Vec::new();
+        for threads in [1, 2, 3, 4, 8] {
+            // The same folder for every count, so error messages naming it compare equal.
+            let dir = root.path().join(damage);
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            segmented_store(&dir, 4)
+                .save_snapshot(VERSION, &snap(rows.clone(), &[("gone", "#d1:gone")]))
+                .unwrap();
+            let segment = dir.join("smart_index.v.s000002.bin");
+            match damage {
+                "truncated" => {
+                    let mut b = fs::read(&segment).unwrap();
+                    b.truncate(b.len() / 2);
+                    fs::write(&segment, b).unwrap();
+                }
+                "zeroed" => {
+                    let mut b = fs::read(&segment).unwrap();
+                    b[29..35].fill(0);
+                    fs::write(&segment, b).unwrap();
+                }
+                "unreadable" => {
+                    fs::remove_file(&segment).unwrap();
+                    fs::create_dir(&segment).unwrap();
+                }
+                "manifest only" => {
+                    for n in 0..6 {
+                        let _ = fs::remove_file(dir.join(format!("smart_index.v.s{n:06}.bin")));
+                    }
+                }
+                _ => {}
+            }
+            let reads = ParallelReads {
+                threads,
+                on_start: None,
+            };
+            let mut store = segmented_store(&dir, 4).reading(reads);
+            let delivered = every_delivery(&mut store);
+            // What the load left behind decides the next save: add a row and save.
+            let mut next = rows.clone();
+            next.push(added.clone());
+            let saved = store
+                .save_snapshot(VERSION, &snap(next, &[]))
+                .map_err(|e| format!("{e:?}"));
+            let reread = every_delivery(&mut segmented_store(&dir, 4).reading(reads));
+            outcomes.push((threads, delivered, saved, reread, files_of(&dir)));
+        }
+        let (_, delivered, saved, reread, files) = &outcomes[0];
+        assert!(!delivered.0.is_empty() || damage != "none", "{damage}");
+        for (threads, d, s, r, f) in &outcomes[1..] {
+            assert_eq!(d, delivered, "{damage}, {threads} threads: the load");
+            assert_eq!(s, saved, "{damage}, {threads} threads: the save after it");
+            assert_eq!(
+                r, reread,
+                "{damage}, {threads} threads: the load after the save"
+            );
+            assert_eq!(f, files, "{damage}, {threads} threads: the files' bytes");
+        }
+    }
+}

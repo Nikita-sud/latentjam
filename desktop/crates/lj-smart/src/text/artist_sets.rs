@@ -207,8 +207,35 @@ fn is_placeholder_key(key: &str, as2: bool) -> bool {
 /// `artist_sets.normalize`, steps a–g (`ArtistSets.normalize`): NFKC, lower case, `ё` → `е`,
 /// marks dropped from Latin/Greek letters (kept on Cyrillic and later scripts), NFC, the `FOLD`
 /// letters, everything but letters, numbers and marks to spaces, a leading "the" dropped.
+///
+/// The same string comes back for the same value, so each thread keeps the last few thousand it
+/// made (a snapshot asks for every artist credit several times over).
 pub fn normalize(value: Option<&str>) -> String {
-    let s = lowercase(&normalize_unicode(value.unwrap_or(""), UnicodeForm::Nfkc)).replace('ё', "е");
+    let value = value.unwrap_or("");
+    NORMALIZED.with(|memo| {
+        let mut memo = memo.borrow_mut();
+        if let Some(known) = memo.get(value) {
+            return known.clone();
+        }
+        let made = normalize_uncached(value);
+        if memo.len() >= NORMALIZED_KEPT {
+            memo.clear();
+        }
+        memo.insert(value.to_owned(), made.clone());
+        made
+    })
+}
+
+/// Strings [`normalize`] keeps per thread before it starts again: a bound on its memory.
+const NORMALIZED_KEPT: usize = 16_384;
+
+thread_local! {
+    static NORMALIZED: std::cell::RefCell<std::collections::HashMap<String, String>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+fn normalize_uncached(value: &str) -> String {
+    let s = lowercase(&normalize_unicode(value, UnicodeForm::Nfkc)).replace('ё', "е");
     let decomposed = normalize_unicode(&s, UnicodeForm::Nfd);
     let mut kept = String::with_capacity(decomposed.len());
     let mut base: u32 = 0;
@@ -691,4 +718,40 @@ impl KnownArtists for KnownArtistTable {
 /// The distinct keys of an artist list, in order (`toSet()`).
 pub fn key_set(keys: &[i64]) -> HashSet<i64> {
     keys.iter().copied().collect()
+}
+
+#[cfg(test)]
+mod normalize_memo_tests {
+    use super::{normalize, normalize_uncached, NORMALIZED_KEPT};
+
+    #[test]
+    fn a_kept_string_is_the_one_made_afresh_before_and_after_the_memory_starts_again() {
+        let samples = [
+            "",
+            "The Beatles",
+            "  Björk ",
+            "Ёлка",
+            "Sigur Rós",
+            "ＡＢＣ",
+            "Mötley Crüe & the Band",
+            "İstanbul",
+            "東京事変",
+            "e\u{301}",
+        ];
+        for round in 0..3 {
+            for s in samples {
+                assert_eq!(
+                    normalize(Some(s)),
+                    normalize_uncached(s),
+                    "{s:?} round {round}"
+                );
+            }
+            // Past the bound, so the memory is cleared at least once between rounds.
+            for i in 0..NORMALIZED_KEPT + 7 {
+                let s = format!("Artist {i} feat. Ölaf");
+                assert_eq!(normalize(Some(&s)), normalize_uncached(&s));
+            }
+        }
+        assert_eq!(normalize(None), normalize_uncached(""));
+    }
 }

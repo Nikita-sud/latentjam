@@ -106,13 +106,13 @@ pub trait TextEncoder {
 /// The stores an engine restores from (`IndexStore`s of the Kotlin engine's bindings).
 pub struct EngineStores {
     /// The audio rows (`store`).
-    pub audio: Box<dyn IndexStore>,
+    pub audio: Box<dyn IndexStore + Send>,
     /// The trusted text rows (`textStore`).
-    pub text: Option<Box<dyn IndexStore>>,
+    pub text: Option<Box<dyn IndexStore + Send>>,
     /// The stored energy pass (`energyStore`).
-    pub energy: Option<Box<dyn IndexStore>>,
+    pub energy: Option<Box<dyn IndexStore + Send>>,
     /// Engine B's artist-free text rows (`semTextStore`).
-    pub sem_text: Option<Box<dyn IndexStore>>,
+    pub sem_text: Option<Box<dyn IndexStore + Send>>,
 }
 
 /// How the engine answered a call (the `SMART: queue=...` line it printed).
@@ -622,53 +622,106 @@ impl SmartEngine {
     }
 
     /// `initialize()`: restores the stored rows, energies and text rows; idempotent.
+    ///
+    /// With more than one scan worker ([`crate::parallel`]) the two text tables are read on their
+    /// own threads while the audio rows are read here: each table is filled by its own store's
+    /// rows in that store's order, exactly as one after another, and the revisions move as they
+    /// would in that order.
     pub fn initialize(&mut self) {
         if self.ready {
             return;
         }
         let _st = crate::stage::t("initialize (store load)");
-        self.restore_persisted_index();
+        let workers = crate::parallel::workers();
+        let text_part = match self.stores.text.as_mut() {
+            Some(store) if self.text_index.is_empty() => {
+                Some((store, &mut self.text_index, &mut self.text_identities))
+            }
+            _ => None,
+        };
+        let sem_part = match self.sem_text_index.as_mut() {
+            Some(table) if table.is_empty() => Some((
+                self.stores.sem_text.as_mut(),
+                table,
+                &mut self.sem_text_identities,
+            )),
+            _ => None,
+        };
+        let audio = AudioRestore {
+            store: self.stores.audio.as_mut(),
+            version: &self.config.model_version,
+            table: &mut self.index,
+            identities: &mut self.audio_identities,
+            failures: &mut self.audio_failures,
+        };
+        let parallel = workers.threads > 1 && (text_part.is_some() || sem_part.is_some());
+        let (moved, sem_rows) = if parallel {
+            std::thread::scope(|scope| {
+                let lowered = move || {
+                    if let Some(f) = workers.on_start {
+                        f();
+                    }
+                };
+                let text = text_part.map(|(store, table, identities)| {
+                    scope.spawn(move || {
+                        lowered();
+                        let _s = crate::stage::t("  text rows");
+                        restore_text(store.as_mut(), table, identities);
+                    })
+                });
+                let sem = sem_part.map(|(store, table, identities)| {
+                    scope.spawn(move || {
+                        lowered();
+                        let _s = crate::stage::t("  sem text rows");
+                        restore_sem_text(
+                            store.map(|s| s.as_mut() as &mut dyn IndexStore),
+                            table,
+                            identities,
+                        )
+                    })
+                });
+                let moved = {
+                    let _s = crate::stage::t("  audio rows");
+                    audio.run()
+                };
+                if let Some(h) = text {
+                    h.join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+                }
+                let sem_rows = sem.map(|h| {
+                    h.join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                });
+                (moved, sem_rows)
+            })
+        } else {
+            let moved = {
+                let _s = crate::stage::t("  audio rows");
+                audio.run()
+            };
+            if let Some((store, table, identities)) = text_part {
+                let _s = crate::stage::t("  text rows");
+                restore_text(store.as_mut(), table, identities);
+            }
+            let sem_rows = sem_part.map(|(store, table, identities)| {
+                let _s = crate::stage::t("  sem text rows");
+                restore_sem_text(
+                    store.map(|s| s.as_mut() as &mut dyn IndexStore),
+                    table,
+                    identities,
+                )
+            });
+            (moved, sem_rows)
+        };
+        // `restorePersistedIndex`'s revisions, then `restoreEnergies` and the encoder, then the
+        // Engine B table's revision, as the phone orders them (the trusted text moves none).
+        self.audio_revision += moved.audio_revision;
+        self.index_revision += moved.index_revision;
         self.restore_energies();
         self.text_encoder_loaded = self.text_encoder.as_mut().is_some_and(|e| e.load());
-        if let Some(store) = self.stores.text.as_mut() {
-            if self.text_index.is_empty() {
-                let table = &mut self.text_index;
-                let identities = &mut self.text_identities;
-                let restored = store.load_rows(TEXT_INDEX_VERSION, &mut |id, vector, identity| {
-                    if table.upsert(&id, &vector).is_ok() {
-                        if let Some(identity) = identity {
-                            identities.put_persisted(&id, &identity);
-                        }
-                    }
-                });
-                if !matches!(restored, Ok(Some(_))) {
-                    self.text_index.clear();
-                    self.text_identities.clear();
-                }
-            }
-        }
-        if let Some(table) = self.sem_text_index.as_mut() {
-            if table.is_empty() {
-                if let Some(store) = self.stores.sem_text.as_mut() {
-                    let identities = &mut self.sem_text_identities;
-                    let restored =
-                        store.load_rows(&sem_text_index_version(), &mut |id, vector, identity| {
-                            if let Some(identity) = identity {
-                                if table.upsert(&id, &vector).is_ok() {
-                                    identities.put_persisted(&id, &identity);
-                                }
-                            }
-                        });
-                    if !matches!(restored, Ok(Some(_))) {
-                        table.clear();
-                        self.sem_text_identities.clear();
-                    }
-                }
-                if !table.is_empty() {
-                    self.index_revision += 1;
-                    self.snapshot_cache = None;
-                }
-            }
+        if sem_rows == Some(true) {
+            self.index_revision += 1;
+            self.snapshot_cache = None;
         }
         // Restored row by row, the tables' buffers doubled as they grew: up to twice the rows.
         self.index.shrink_to_fit();
@@ -677,54 +730,6 @@ impl SmartEngine {
             table.shrink_to_fit();
         }
         self.ready = true;
-    }
-
-    /// `restorePersistedIndex()`: the stored audio rows and remembered failures.
-    fn restore_persisted_index(&mut self) {
-        if !self.index.is_empty() {
-            return;
-        }
-        let table = &mut self.index;
-        let identities = &mut self.audio_identities;
-        let mut adopted = 0usize;
-        let loaded =
-            self.stores
-                .audio
-                .load_rows(&self.config.model_version, &mut |id, vector, identity| {
-                    if table.contains(&id) {
-                        return;
-                    }
-                    if table.upsert(&id, &vector).is_ok() {
-                        adopted += 1;
-                        if let Some(identity) = identity {
-                            identities.put_persisted(&id, &identity);
-                        }
-                    }
-                });
-        let failed = match loaded {
-            Ok(Some(failed)) => failed,
-            _ => {
-                // No usable snapshot, or a failed read: nothing this load restored stays.
-                self.audio_revision += 1;
-                self.index.clear();
-                self.audio_identities.clear();
-                return;
-            }
-        };
-        for (id, identity) in failed {
-            if !self.index.contains(&id)
-                && !self.audio_failures.contains(&id)
-                && !identity.trim().is_empty()
-            {
-                self.audio_failures.put_persisted(&id, &identity);
-            }
-        }
-        if !self.index.is_empty() {
-            self.index_revision += 1;
-        }
-        if adopted > 0 {
-            self.audio_revision += 1;
-        }
     }
 
     /// `restoreEnergies()`: stored energies computed from the vectors the index holds now.
@@ -774,6 +779,115 @@ impl SmartEngine {
 }
 
 /// [`SmartEngine::text_string`] from the engine's text state alone.
+/// `restorePersistedIndex()`'s parts: the audio store, the model version, the audio table and
+/// the identities it fills.
+struct AudioRestore<'a> {
+    store: &'a mut dyn IndexStore,
+    version: &'a str,
+    table: &'a mut VectorTable,
+    identities: &'a mut IdentityDigests,
+    failures: &'a mut IdentityDigests,
+}
+
+/// How far `restorePersistedIndex()` moved the engine's revisions.
+#[derive(Default)]
+struct RevisionsMoved {
+    audio_revision: i64,
+    index_revision: i64,
+}
+
+impl AudioRestore<'_> {
+    /// `restorePersistedIndex()`: the stored audio rows and remembered failures.
+    fn run(self) -> RevisionsMoved {
+        let mut moved = RevisionsMoved::default();
+        if !self.table.is_empty() {
+            return moved;
+        }
+        let table = &mut *self.table;
+        let identities = &mut *self.identities;
+        let mut adopted = 0usize;
+        let loaded = self
+            .store
+            .load_rows(self.version, &mut |id, vector, identity| {
+                if table.contains(&id) {
+                    return;
+                }
+                if table.upsert(&id, &vector).is_ok() {
+                    adopted += 1;
+                    if let Some(identity) = identity {
+                        identities.put_persisted(&id, &identity);
+                    }
+                }
+            });
+        let failed = match loaded {
+            Ok(Some(failed)) => failed,
+            _ => {
+                // No usable snapshot, or a failed read: nothing this load restored stays.
+                moved.audio_revision += 1;
+                self.table.clear();
+                self.identities.clear();
+                return moved;
+            }
+        };
+        for (id, identity) in failed {
+            if !self.table.contains(&id)
+                && !self.failures.contains(&id)
+                && !identity.trim().is_empty()
+            {
+                self.failures.put_persisted(&id, &identity);
+            }
+        }
+        if !self.table.is_empty() {
+            moved.index_revision += 1;
+        }
+        if adopted > 0 {
+            moved.audio_revision += 1;
+        }
+        moved
+    }
+}
+
+/// The trusted text rows into `table` (`textStore`'s restore); nothing stays when it fails.
+fn restore_text(
+    store: &mut dyn IndexStore,
+    table: &mut VectorTable,
+    identities: &mut IdentityDigests,
+) {
+    let restored = store.load_rows(TEXT_INDEX_VERSION, &mut |id, vector, identity| {
+        if table.upsert(&id, &vector).is_ok() {
+            if let Some(identity) = identity {
+                identities.put_persisted(&id, &identity);
+            }
+        }
+    });
+    if !matches!(restored, Ok(Some(_))) {
+        table.clear();
+        identities.clear();
+    }
+}
+
+/// Engine B's rows into `table` (`semTextStore`'s restore); whether the table then holds any.
+fn restore_sem_text(
+    store: Option<&mut dyn IndexStore>,
+    table: &mut VectorTable,
+    identities: &mut IdentityDigests,
+) -> bool {
+    if let Some(store) = store {
+        let restored = store.load_rows(&sem_text_index_version(), &mut |id, vector, identity| {
+            if let Some(identity) = identity {
+                if table.upsert(&id, &vector).is_ok() {
+                    identities.put_persisted(&id, &identity);
+                }
+            }
+        });
+        if !matches!(restored, Ok(Some(_))) {
+            table.clear();
+            identities.clear();
+        }
+    }
+    !table.is_empty()
+}
+
 fn text_string_of(text: &EngineText, track: &TrackDescriptor, include_artist: bool) -> String {
     let facts = text.trusted_pack_facts(track);
     metadata_string(

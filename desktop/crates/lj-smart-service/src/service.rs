@@ -244,10 +244,15 @@ impl SmartService {
         // SMART's big scans (the hub pass, the per-row passes) spread over a bounded set of
         // threads, half the cores at most, each at a lower priority so the sound and the window
         // keep theirs. The results do not depend on the count (`lj_smart::parallel`).
-        lj_smart::parallel::configure(lj_smart::parallel::Workers {
+        let workers = lj_smart::parallel::Workers {
             on_start: Some(lj_platform::prio::lower_this_thread),
             ..lj_smart::parallel::Workers::for_this_machine()
+        };
+        lj_analysis::store::set_parallel_reads(lj_analysis::store::ParallelReads {
+            threads: workers.threads.min(4),
+            on_start: workers.on_start,
         });
+        lj_smart::parallel::configure(workers);
         let thread = std::thread::Builder::new()
             .name("smart".into())
             .spawn(move || Worker::new(config, s).run(&rx))
