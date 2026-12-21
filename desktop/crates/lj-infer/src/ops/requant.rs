@@ -21,7 +21,15 @@ pub(crate) struct Requant<'a> {
 }
 
 #[inline(always)]
-fn one(acc: i32, add: i32, mul: i32, scale: f32, bias: f32, inverse: f32, zp: i32) -> u8 {
+pub(crate) fn one(
+    acc: i32,
+    add: i32,
+    mul: i32,
+    scale: f32,
+    bias: f32,
+    inverse: f32,
+    zp: i32,
+) -> u8 {
     let t = acc.wrapping_add(add).wrapping_mul(mul);
     let v = ((t as f32 * scale + bias) * inverse).round_ties_even() as i32;
     v.saturating_add(zp).clamp(0, 255) as u8
