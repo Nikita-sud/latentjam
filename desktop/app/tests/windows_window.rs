@@ -42,6 +42,10 @@ use windows_sys::Win32::Storage::Xps::PrintWindow;
 use windows_sys::Win32::System::ProcessStatus::{
     GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
 };
+use windows_sys::Win32::System::RestartManager::{
+    RmEndSession, RmGetList, RmRegisterResources, RmShutdown, RmStartSession, CCH_RM_SESSION_KEY,
+    RM_PROCESS_INFO,
+};
 use windows_sys::Win32::System::Threading::GetProcessTimes;
 use windows_sys::Win32::UI::HiDpi::{
     GetDpiForMonitor, GetDpiForWindow, SetProcessDpiAwarenessContext,
@@ -878,6 +882,140 @@ fn the_program_saves_when_windows_ends_the_session() {
         std::thread::sleep(Duration::from_millis(100));
     };
     assert!(status.success(), "ended with {status}:\n{}", said());
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// The system's Restart Manager, which the installer (Inno Setup) uses to find the programs that
+/// hold a file it is to replace and to ask them to close.
+struct RestartManager(u32);
+
+impl RestartManager {
+    fn for_file(path: &str) -> RestartManager {
+        let mut session = 0u32;
+        let mut key = [0u16; CCH_RM_SESSION_KEY as usize + 1];
+        // SAFETY: valid places for the session's number and key.
+        let status = unsafe { RmStartSession(&mut session, 0, key.as_mut_ptr()) };
+        assert_eq!(status, 0, "RmStartSession");
+        let manager = RestartManager(session);
+        let path: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+        let files = [path.as_ptr()];
+        // SAFETY: one NUL-terminated path, alive for the call; no processes and no services.
+        let status = unsafe {
+            RmRegisterResources(
+                session,
+                1,
+                files.as_ptr(),
+                0,
+                std::ptr::null(),
+                0,
+                std::ptr::null(),
+            )
+        };
+        assert_eq!(status, 0, "RmRegisterResources");
+        manager
+    }
+
+    /// The processes that hold the file now: number and kind (1 has a main window, 2 another
+    /// window, 0 is one it can only end by force).
+    fn holders(&self) -> Vec<(u32, i32)> {
+        let mut list = [RM_PROCESS_INFO::default(); 16];
+        let (mut needed, mut count, mut reasons) = (0u32, list.len() as u32, 0u32);
+        // SAFETY: the list is as long as said; the other places are valid.
+        let status = unsafe {
+            RmGetList(
+                self.0,
+                &mut needed,
+                &mut count,
+                list.as_mut_ptr(),
+                &mut reasons,
+            )
+        };
+        assert_eq!(status, 0, "RmGetList");
+        list[..count as usize]
+            .iter()
+            .map(|p| (p.Process.dwProcessId, p.ApplicationType))
+            .collect()
+    }
+}
+
+impl Drop for RestartManager {
+    fn drop(&mut self) {
+        // SAFETY: a session of ours, ended once.
+        unsafe { RmEndSession(self.0) };
+    }
+}
+
+/// A newer version installed over the running one: the installer has the system ask the program
+/// and its analysis process to close, without force. Both save and end, so the file is free.
+#[test]
+fn the_program_makes_way_for_an_installer() {
+    let _one = one_at_a_time();
+    let home = scratch("update");
+    let log = shots_dir().join("update.log");
+    let mut running = start_on(&home, &log, &[], false);
+    window_within(&mut running, "the program to be updated", &log);
+    let build = lj_app_analysis::protocol::build_identity(Some(Path::new(EXE)));
+    let mut worker = Running(
+        Command::new(EXE)
+            .arg(lj_app_analysis::WORKER_ARG)
+            .env(lj_app_analysis::protocol::APP_BUILD_ENV, build)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("the analysis process starts"),
+    );
+    // Held open: the process is to end because it is asked, not because its input closed.
+    let input = worker.0.stdin.take();
+    let class = lj_platform::SESSION_END_WINDOW_CLASS;
+    let started = Instant::now();
+    while hidden_window_of(running.0.id(), class).is_none()
+        || hidden_window_of(worker.0.id(), class).is_none()
+    {
+        assert!(
+            running.0.try_wait().unwrap().is_none()
+                && worker.0.try_wait().unwrap().is_none()
+                && started.elapsed() < WINDOW_WAIT,
+            "one of the two is gone, or does not listen:\n{}",
+            said_in(&log)
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let manager = RestartManager::for_file(EXE);
+    let holders = manager.holders();
+    for pid in [running.0.id(), worker.0.id()] {
+        assert!(holders.iter().any(|h| h.0 == pid), "{pid}: {holders:?}");
+    }
+    let asked = Instant::now();
+    // SAFETY: a session of ours; no flags (nothing by force) and no progress callback.
+    let status = unsafe { RmShutdown(manager.0, 0, None) };
+    let took = asked.elapsed();
+    note(&format!(
+        "an installer asks: {holders:?} answered {status} after {} ms",
+        took.as_millis()
+    ));
+    assert_eq!(
+        status,
+        0,
+        "not all closed after {took:?}: {holders:?}\n{}",
+        said_in(&log)
+    );
+    for (process, what) in [(&mut running, "the program"), (&mut worker, "the worker")] {
+        let ended = process.0.try_wait().unwrap();
+        assert!(
+            ended.is_some_and(|s| s.success()),
+            "{what}: {ended:?}\n{}",
+            said_in(&log)
+        );
+    }
+    assert!(
+        said_in(&log).contains("an installer asks the program to close"),
+        "{}",
+        said_in(&log)
+    );
+    assert_eq!(manager.holders(), [], "the program's file is free");
+    drop(input);
     let _ = std::fs::remove_dir_all(&home);
 }
 

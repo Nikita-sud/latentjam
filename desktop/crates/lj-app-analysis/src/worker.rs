@@ -55,6 +55,17 @@ pub fn worker_main() -> ExitCode {
     }
     lj_platform::prio::lower_this_process();
     let (tx, rx) = mpsc::channel::<Option<ToWorker>>();
+    // This process has no window, and Windows can ask only programs with one to end: an installer
+    // replacing the program could not have it closed but by force. Asked, it ends as when its
+    // input closes; the answer is held back meanwhile, a few seconds at most.
+    #[cfg(windows)]
+    {
+        let end = tx.clone();
+        lj_platform::on_session_end(move || {
+            let _ = end.send(None);
+            std::thread::sleep(Duration::from_secs(4));
+        });
+    }
     std::thread::Builder::new()
         .name("lj-analysis-input".into())
         .spawn(move || {
