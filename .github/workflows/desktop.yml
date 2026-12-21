@@ -35,39 +35,33 @@ env:
   RUST_TOOLCHAIN: "1.98.0"
 jobs:
   test:
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
-    # About one and a half times each job's expected length. Run 49728268934 took 63.6 (Windows
-    # x64), 56.9 (Windows arm64) and 44.9 (macOS) minutes, most of it compiling the release
-    # tests as whole-program builds; run 49718597807 took 27.2 on Linux. With those tests in
-    # `ci-release` (a third of the compile time on a developer's machine: 48 s against 146 s)
-    # and the shipped binary built once on its own (71 s there), the jobs are expected to take
-    # about 54 (Windows x64), 50 (Windows arm64), 41 (macOS) and 25 (Linux) minutes. Hosted
-    # runners vary: one Windows x64 run went 1.7 times slower throughout.
-    # The tests have grown since: run 50439238566 took 61 minutes on Windows x64 and was stopped
-    # on Windows arm64 at 75 with every test passed (40 minutes of debug tests, 27.5 of release
-    # ones) and the shipped binary still building. Both Windows limits are again about one and a
-    # half times what that run needed.
-    # Run 50472363299 was stopped on Linux at 40 with every test passed (36.4 minutes) and the
-    # shipped binary, about 4.3 minutes in the two runs before, still building; Windows x64 took
-    # 75 minutes in it. Linux and Windows x64 get one and a half times those lengths.
-    timeout-minutes: ${{ matrix.timeout }}
+    name: ${{ matrix.system.name }}, ${{ matrix.part }}
+    runs-on: ${{ matrix.system.os }}
+    # Each system's checks run as two jobs side by side: "debug" (format, licence files, clippy and
+    # the tests of the debug build) and "release" (the tests of the optimised build, those without
+    # vector code, and the package). One after the other they took 88 minutes on Windows arm64, 58
+    # on Windows x64, 48 on Linux and 42 on macOS in run 50897835729: 47, 29, 28 and 25 of them
+    # for the first part. The limits are about one and a half times the longer part, with the
+    # start of a job: hosted runners vary, one Windows x64 run went 1.7 times slower throughout.
+    # A package is kept when its own job is green; only a run green in both parts is to be used.
+    timeout-minutes: ${{ matrix.system.timeout }}
     strategy:
       fail-fast: false
       matrix:
-        include:
+        part: [debug, release]
+        system:
           - name: Linux x86-64
             os: ubuntu-24.04
-            timeout: 60
+            timeout: 50
           - name: Windows x64
             os: windows-2025
-            timeout: 110
+            timeout: 70
           - name: Windows arm64
             os: windows-11-arm
-            timeout: 115
+            timeout: 80
           - name: macOS arm64
             os: macos-15
-            timeout: 60
+            timeout: 50
     defaults:
       run:
         shell: bash
@@ -117,26 +111,28 @@ jobs:
           uname -m
           if [ "$RUNNER_OS" = Linux ]; then grep -m1 "model name" /proc/cpuinfo; grep -m1 -o -w -E "avx2|avx512f|fma" /proc/cpuinfo | sort -u | tr "\n" " "; echo; fi
       - name: Format
-        if: runner.os == 'Linux'
+        if: matrix.part == 'debug' && runner.os == 'Linux'
         run: cargo fmt --all --check
       # THIRD-PARTY-LICENSES.md and THIRD-PARTY-NOTICES.txt, which the packages ship, written again
       # from Cargo.lock and the crates' published sources and compared with the committed files. Here
       # only, where Python is installed above; app/tests/third_party_notices.rs checks the files
       # against Cargo.lock on every system.
       - name: Licence files
-        if: runner.os == 'Linux'
+        if: matrix.part == 'debug' && runner.os == 'Linux'
         run: python3 tools/third_party_licenses.py --check
       - name: Clippy
+        if: matrix.part == 'debug'
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       # Which vector kernels of the inference engine the tests below run on this machine, in the
       # log of every system. On x86-64 LJ_INFER_EXPECT_AVX2 makes a test fail when they are not
       # the AVX2 and FMA ones: the tests of those kernels skip them on a processor without, and
       # would pass without having run any.
       - name: Vector code in use
-        run: cargo test --locked -p lj-infer --lib vector_code -- --nocapture
+        run: cargo test --locked ${{ matrix.part == 'release' && '--profile ci-release' || '' }} -p lj-infer --lib vector_code -- --nocapture
         env:
           LJ_INFER_EXPECT_AVX2: ${{ runner.arch == 'X64' && '1' || '0' }}
       - name: Tests, debug build
+        if: matrix.part == 'debug'
         run: cargo test --locked --workspace --no-fail-fast
         env:
           LJ_INFER_EXPECT_AVX2: ${{ runner.arch == 'X64' && '1' || '0' }}
@@ -144,6 +140,7 @@ jobs:
       # whole-program link-time optimisation (see desktop/Cargo.toml). The shipped profile is
       # built below.
       - name: Tests, release build
+        if: matrix.part == 'release'
         run: cargo test --locked --workspace --profile ci-release --no-fail-fast
         env:
           LJ_INFER_EXPECT_AVX2: ${{ runner.arch == 'X64' && '1' || '0' }}
@@ -154,16 +151,17 @@ jobs:
         if: always() && runner.os == 'Windows'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: window-${{ runner.arch }}
+          name: window-${{ runner.arch }}-${{ matrix.part }}
           path: desktop/target/tmp/window-shots
           if-no-files-found: warn
           retention-days: 7
       - name: Tests without vector code
+        if: matrix.part == 'release'
         run: cargo test --locked --profile ci-release -p lj-infer --no-fail-fast
         env:
           LJ_INFER_NO_SIMD: "1"
       - name: Release binary
-        if: runner.os == 'Windows'
+        if: matrix.part == 'release' && runner.os == 'Windows'
         run: |
           cargo build --locked --release
           ls -l target/release/latentjam*
@@ -174,7 +172,7 @@ jobs:
       # newer glibc than 2.35. Only target/release is built there; the checks above and the
       # package's validation below stay on 24.04.
       - name: Release binary, built on Ubuntu 22.04
-        if: runner.os == 'Linux'
+        if: matrix.part == 'release' && runner.os == 'Linux'
         run: |
           toolchain=$(dirname "$(dirname "$(rustup which cargo)")")
           cargo_home="${CARGO_HOME:-$HOME/.cargo}"
@@ -205,7 +203,7 @@ jobs:
       # certificate here. The image is checked, opened read-only, and the app in it must carry a
       # valid signature and the licence texts.
       - name: macOS disk image
-        if: runner.os == 'macOS'
+        if: matrix.part == 'release' && runner.os == 'macOS'
         working-directory: .
         run: |
           tools/desktop/macos/package-app.sh --dmg
@@ -222,7 +220,7 @@ jobs:
       # The installer is built from the release binary, installed for the runner's user, looked at
       # and uninstalled again.
       - name: Windows installer
-        if: runner.os == 'Windows'
+        if: matrix.part == 'release' && runner.os == 'Windows'
         shell: pwsh
         working-directory: .
         run: |
@@ -237,7 +235,7 @@ jobs:
       # freedesktop.org validator, its contents listed, and it is installed into a temporary
       # prefix and uninstalled again.
       - name: Linux package
-        if: runner.os == 'Linux'
+        if: matrix.part == 'release' && runner.os == 'Linux'
         working-directory: .
         run: |
           archive=$(tools/desktop/linux/package.sh | tail -n 1)
@@ -257,6 +255,7 @@ jobs:
       # for a person to download and try. Unsigned (macOS: ad hoc). Not a release: nothing here
       # makes one or sets a tag.
       - name: Keep the package
+        if: matrix.part == 'release'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package-${{ runner.os }}-${{ runner.arch }}

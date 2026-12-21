@@ -7,6 +7,7 @@ on:
   push:
     paths:
       - "desktop/tools/infer-bench/**"
+      - "desktop/crates/lj-infer/**"
       - ".github/workflows/desktop-bench.yml"
   workflow_dispatch:
 permissions:
