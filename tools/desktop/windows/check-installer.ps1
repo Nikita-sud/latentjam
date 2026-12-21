@@ -20,6 +20,22 @@ function Check([bool]$ok, [string]$what) {
     Write-Host "ok: $what"
 }
 
+# Runs an installer or an uninstaller to its end and checks its exit code; one that hangs is ended
+# after five minutes, with the processes it started.
+function Invoke-Setup([string]$file, [string[]]$options, [string]$log, [string]$what) {
+    $process = Start-Process -PassThru -FilePath $file -ArgumentList (@("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") + $options + "/LOG=`"$log`"")
+    # Kept, or the exit code cannot be read once the process has ended.
+    $null = $process.Handle
+    $ended = $process.WaitForExit(300000)
+    if (-not $ended) { $process.Kill($true) }
+    if (-not $ended -or $process.ExitCode -ne 0) {
+        Write-Host "--- the end of $log"
+        Get-Content $log -Tail 60 -ErrorAction SilentlyContinue | Out-Host
+    }
+    Check $ended "$what comes to an end within five minutes"
+    Check ($process.ExitCode -eq 0) "$what ends with 0 (it gave $($process.ExitCode))"
+}
+
 $temp = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { $env:TEMP }
 $dir = Join-Path $temp "latentjam-install-check"
 $log = Join-Path $temp "latentjam-install-check.log"
@@ -27,10 +43,7 @@ if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
 $shortcut = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\LatentJam.lnk"
 $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{2B0E4735-CCA7-408F-AF51-F2C7E0734646}_is1"
 
-$run = Start-Process -Wait -PassThru -FilePath $Setup -ArgumentList @(
-    "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/DIR=`"$dir`"", "/LOG=`"$log`"")
-if ($run.ExitCode -ne 0) { Get-Content $log -ErrorAction SilentlyContinue | Select-Object -Last 40 }
-Check ($run.ExitCode -eq 0) "the installer ends with 0 (it gave $($run.ExitCode))"
+Invoke-Setup $Setup @("/CURRENTUSER", "/DIR=`"$dir`"") $log "the installer"
 
 foreach ($file in "latentjam.exe", "LICENSE.txt", "NOTICE.txt", "THIRD-PARTY-LICENSES.md", "THIRD-PARTY-NOTICES.txt",
         "RUST-STD-COPYRIGHT.html", "unins000.exe") {
@@ -80,25 +93,35 @@ try {
     $old = Join-Path $dir "ml\of-an-older-version.bin"
     if (-not $NoMl) { Set-Content $old "old" }
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    $update = Start-Process -Wait -PassThru -FilePath $Setup -ArgumentList @(
-        "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/DIR=`"$dir`"", "/LOG=`"$updateLog`"")
-    if ($update.ExitCode -ne 0 -or -not $program.HasExited) { Get-Content $updateLog -ErrorAction SilentlyContinue | Select-Object -Last 60 }
-    Check ($update.ExitCode -eq 0) "an update over the running program ends with 0 (it gave $($update.ExitCode) after $($clock.ElapsedMilliseconds) ms)"
+    Invoke-Setup $Setup @("/CURRENTUSER", "/DIR=`"$dir`"") $updateLog "an update over the running program"
+    Write-Host "the update took $($clock.ElapsedMilliseconds) ms"
     Check ($program.WaitForExit(5000)) "the running program has ended"
     Check ($program.ExitCode -eq 0) "it ended by itself, well (it gave $($program.ExitCode))"
     if (-not $NoMl) { Check (-not (Test-Path $old)) "a pack of the older version is gone" }
     Check ((Get-FileHash (Join-Path $dir "latentjam.exe")).Hash -eq (Get-FileHash $Exe).Hash) "the updated program is the built one, byte for byte"
 }
+catch {
+    # What a person needs to see why: what the installer and the program wrote.
+    $said = @(Get-Item $updateLog -ErrorAction SilentlyContinue) +
+        @(Get-ChildItem $programHome -Recurse -Filter *.log -ErrorAction SilentlyContinue)
+    foreach ($file in $said) {
+        Write-Host "--- the end of $($file.FullName)"
+        Get-Content $file.FullName -Tail 60 -ErrorAction SilentlyContinue | Out-Host
+    }
+    throw
+}
 finally {
-    if (-not $program.HasExited) { $program.Kill(); $program.WaitForExit() }
+    # Ended with the processes it started, whatever happened above.
+    if (-not $program.HasExited) {
+        $program.Kill($true)
+        $null = $program.WaitForExit(10000)
+    }
     Remove-Item -Recurse -Force $programHome -ErrorAction SilentlyContinue
 }
 
-$gone = Start-Process -Wait -PassThru -FilePath (Join-Path $dir "unins000.exe") -ArgumentList @(
-    "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
-Check ($gone.ExitCode -eq 0) "the uninstaller ends with 0 (it gave $($gone.ExitCode))"
-# The uninstaller finishes from a copy of itself; give it a moment to remove the last file.
-for ($i = 0; $i -lt 60 -and (Test-Path $dir); $i++) { Start-Sleep -Milliseconds 500 }
+Invoke-Setup (Join-Path $dir "unins000.exe") @() (Join-Path $temp "latentjam-install-check-uninstall.log") "the uninstaller"
+# The uninstaller finishes from a copy of itself; give it up to two minutes to remove the last.
+for ($i = 0; $i -lt 240 -and ((Test-Path $dir) -or (Test-Path $shortcut) -or (Test-Path $key)); $i++) { Start-Sleep -Milliseconds 500 }
 Check (-not (Test-Path $dir)) "the program's folder is gone"
 Check (-not (Test-Path $shortcut)) "the shortcut is gone"
 Check (-not (Test-Path $key)) "the uninstaller's registration is gone"
