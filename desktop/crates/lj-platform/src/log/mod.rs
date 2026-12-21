@@ -21,8 +21,9 @@
 //! [`FINISH_BOUND`]) until everything written so far is in the file. The panic hook does the same.
 //!
 //! Files, in `<cache>/log/`: `latentjam.log` for this run, and `latentjam.previous.log`, the
-//! run before (a crash's log survives the start after it). Each run starts its file afresh, and
-//! a file stops growing at [`CAP`]; a panic is still written past it.
+//! run before (a crash's log survives the start after it). A run that cannot move those (another
+//! program holds one of them) writes `latentjam.extra.log` instead, until a start can again; that
+//! one then is the run before. Each run starts its file afresh, and a file stops growing at [`CAP`]; a panic is still written past it.
 //!
 //! Nothing here sends anything anywhere: the file stays on the machine until the person attaches
 //! it. It holds only what the program wrote to standard error before, plus the header.
@@ -49,6 +50,8 @@ pub const LOG_DIR: &str = "log";
 pub const LOG_FILE: &str = "latentjam.log";
 /// The run before.
 pub const PREVIOUS_LOG_FILE: &str = "latentjam.previous.log";
+/// This run's file while the other two cannot be moved (see [`open_rotated`]).
+pub const EXTRA_LOG_FILE: &str = "latentjam.extra.log";
 
 /// The most a file takes of the program's notes: 1 MiB. A start writes about 1 KB and a normal
 /// hour a few lines; a run with trouble (a file that cannot be played, a lost device) adds about
@@ -68,7 +71,7 @@ pub struct Header<'a> {
     pub cache: &'a Path,
 }
 
-/// Where this OS's log is, for a given cache folder.
+/// Where this OS's log is, for a given cache folder (unless it had to go to [`EXTRA_LOG_FILE`]).
 pub fn log_path(cache: &Path) -> PathBuf {
     cache.join(LOG_DIR).join(LOG_FILE)
 }
@@ -201,8 +204,7 @@ pub fn start(header: &Header) -> io::Result<Started> {
     if STARTED.set(()).is_err() {
         return Err(io::Error::other("the log was started already"));
     }
-    let path = log_path(header.cache);
-    let file = open_rotated(&header.cache.join(LOG_DIR))?;
+    let (file, path) = open_rotated(&header.cache.join(LOG_DIR))?;
     let mut capped = Capped::new(file.try_clone()?, CAP);
     capped.write(header_text(header, &os_description(), SystemTime::now()).as_bytes());
     let hook_file = file;
@@ -251,21 +253,62 @@ pub fn start(header: &Header) -> io::Result<Started> {
 }
 
 /// Makes `dir`, moves its [`LOG_FILE`] to [`PREVIOUS_LOG_FILE`] (replacing the older one), and
-/// opens a new, empty [`LOG_FILE`] for appending.
-pub(crate) fn open_rotated(dir: &Path) -> io::Result<File> {
+/// opens a new, empty [`LOG_FILE`] for appending; with the file's path.
+///
+/// When one of the two cannot be moved (on Windows a program that shows or uploads it may hold
+/// it), nothing of them is lost: this run goes to [`EXTRA_LOG_FILE`], after what earlier such runs
+/// left there. The next start that can move the files makes that one the previous log.
+pub(crate) fn open_rotated(dir: &Path) -> io::Result<(File, PathBuf)> {
     std::fs::create_dir_all(dir)?;
     let current = dir.join(LOG_FILE);
-    match std::fs::rename(&current, dir.join(PREVIOUS_LOG_FILE)) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e),
+    match rotate(dir) {
+        // A new file (the cap counts from an empty one), for appending: the panic hook writes
+        // through a second handle of the same file, and every write lands at its end.
+        Ok(()) => OpenOptions::new()
+            .create_new(true)
+            .append(true)
+            .open(&current)
+            .map(|file| (file, current)),
+        Err(refused) => {
+            let extra = dir.join(EXTRA_LOG_FILE);
+            // Full of earlier such runs: started afresh, so it stays within twice the cap.
+            let full = std::fs::metadata(&extra).is_ok_and(|m| m.len() >= CAP);
+            if full {
+                File::create(&extra)?;
+            }
+            let mut file = OpenOptions::new().create(true).append(true).open(&extra)?;
+            let dropped = if full {
+                "; the earlier runs in this file were dropped, it was full"
+            } else {
+                ""
+            };
+            let _ = file.write_all(
+                format!(
+                    "[log] {LOG_FILE} and {PREVIOUS_LOG_FILE} are older: they could not be moved \
+                     ({refused}){dropped}\n"
+                )
+                .as_bytes(),
+            );
+            Ok((file, extra))
+        }
     }
-    // A new file (the cap counts from an empty one), for appending: the panic hook writes
-    // through a second handle of the same file, and every write lands at its end.
-    OpenOptions::new()
-        .create_new(true)
-        .append(true)
-        .open(&current)
+}
+
+/// The last run's file becomes [`PREVIOUS_LOG_FILE`], and [`LOG_FILE`] is free. The last run's is
+/// [`EXTRA_LOG_FILE`] when there is one (then [`LOG_FILE`] is of an older run, and goes).
+fn rotate(dir: &Path) -> io::Result<()> {
+    let missing_is_fine = |r: io::Result<()>| match r {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        r => r,
+    };
+    let (current, previous) = (dir.join(LOG_FILE), dir.join(PREVIOUS_LOG_FILE));
+    let extra = dir.join(EXTRA_LOG_FILE);
+    if std::fs::symlink_metadata(&extra).is_ok() {
+        std::fs::rename(&extra, &previous)?;
+        missing_is_fine(std::fs::remove_file(&current))
+    } else {
+        missing_is_fine(std::fs::rename(&current, &previous))
+    }
 }
 
 /// A file that takes at most `cap` bytes; the write that would cross it is refused, and so is

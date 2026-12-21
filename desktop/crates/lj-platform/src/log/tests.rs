@@ -16,10 +16,10 @@ fn scratch(name: &str) -> PathBuf {
 fn a_start_moves_the_last_log_aside_and_drops_the_one_before() {
     let dir = scratch("rotate");
     let log = dir.join(LOG_DIR);
-    let mut f = open_rotated(&log).unwrap();
+    let (mut f, _) = open_rotated(&log).unwrap();
     f.write_all(b"first run\n").unwrap();
     drop(f);
-    let mut f = open_rotated(&log).unwrap();
+    let (mut f, _) = open_rotated(&log).unwrap();
     f.write_all(b"second run\n").unwrap();
     drop(f);
     assert_eq!(
@@ -30,7 +30,7 @@ fn a_start_moves_the_last_log_aside_and_drops_the_one_before() {
         std::fs::read_to_string(log.join(LOG_FILE)).unwrap(),
         "second run\n"
     );
-    let f = open_rotated(&log).unwrap();
+    let (f, _) = open_rotated(&log).unwrap();
     drop(f);
     // Two generations only: the first run's file is gone, the new one is empty.
     assert_eq!(
@@ -38,6 +38,47 @@ fn a_start_moves_the_last_log_aside_and_drops_the_one_before() {
         "second run\n"
     );
     assert_eq!(std::fs::read_to_string(log.join(LOG_FILE)).unwrap(), "");
+    assert_eq!(std::fs::read_dir(&log).unwrap().count(), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The logs of earlier runs cannot be moved (here a folder stands where the older one goes; on
+/// Windows a program holds one of them open): this run is logged all the same, no earlier run's
+/// lines are touched, and once they can be moved the extra file is the previous log.
+#[test]
+fn a_run_that_cannot_move_the_older_logs_is_logged_beside_them() {
+    let dir = scratch("rotate-refused");
+    let log = dir.join(LOG_DIR);
+    let read = |name: &str| std::fs::read_to_string(log.join(name)).unwrap();
+    let start = |line: &str| {
+        let (mut f, path) = open_rotated(&log).unwrap();
+        writeln!(f, "{line}").unwrap();
+        path
+    };
+    let blocked = log.join(PREVIOUS_LOG_FILE);
+    std::fs::create_dir_all(blocked.join("busy")).unwrap();
+    std::fs::write(log.join(LOG_FILE), "first run\n").unwrap();
+    assert_eq!(start("second run"), log.join(EXTRA_LOG_FILE));
+    assert_eq!(start("third run"), log.join(EXTRA_LOG_FILE));
+    assert_eq!(read(LOG_FILE), "first run\n");
+    let extra = read(EXTRA_LOG_FILE);
+    assert!(
+        extra.contains("second run\n") && extra.ends_with("third run\n"),
+        "{extra}"
+    );
+    // Never without bound, and never emptied without a word.
+    std::fs::write(log.join(EXTRA_LOG_FILE), vec![b'x'; CAP as usize]).unwrap();
+    start("fourth run");
+    let extra = read(EXTRA_LOG_FILE);
+    assert!(
+        extra.len() < 1024 && extra.contains("were dropped"),
+        "{extra}"
+    );
+    // The files can be moved again.
+    std::fs::remove_dir_all(&blocked).unwrap();
+    assert_eq!(start("fifth run"), log.join(LOG_FILE));
+    assert_eq!(read(LOG_FILE), "fifth run\n");
+    assert_eq!(read(PREVIOUS_LOG_FILE), extra);
     assert_eq!(std::fs::read_dir(&log).unwrap().count(), 2);
     let _ = std::fs::remove_dir_all(&dir);
 }
