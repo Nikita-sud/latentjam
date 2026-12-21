@@ -1690,6 +1690,19 @@ impl Sbr {
         !self.header_seen
     }
 
+    /// Whether parametric stereo data came that no header explains (see
+    /// [`ParametricStereo::waiting_for_header`]): the two channels are then equal.
+    pub fn stereo_waiting_for_header(&self) -> bool {
+        self.stereo.as_ref().is_some_and(|s| s.waiting_for_header())
+    }
+
+    /// Forgets the parametric stereo parameters, which [`reset`](Self::reset) keeps.
+    pub fn forget_stereo(&mut self) {
+        if let Some(s) = self.stereo.as_mut() {
+            s.forget_header();
+        }
+    }
+
     /// Forgets the signal history, after a seek. The last header's values stay, but the high
     /// band waits for the next header.
     pub fn reset(&mut self) {

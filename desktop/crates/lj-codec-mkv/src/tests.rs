@@ -7,7 +7,7 @@
 
 use std::io::Cursor;
 
-use lj_core::Decoder;
+use lj_core::{Decoder, SeekWarmup};
 use lj_mkv::mux::{mux, Lacing, MuxPacket, MuxTrack, Options};
 
 use crate::{is_not_our_format, MkvDecoder};
@@ -634,6 +634,82 @@ fn aac_matches_the_adts_path_with_and_without_codec_private() {
         MkvDecoder::new(Cursor::new(f)),
         Err(lj_core::Error::Unsupported(_))
     ));
+}
+
+/// The first blocks after a seek to `target` on a fresh decoder, eight thousand frames.
+fn he_after_seek(file: &[u8], warmup: Option<SeekWarmup>, target: u64) -> Vec<f32> {
+    let mut d = open(file);
+    if let Some(w) = warmup {
+        d.set_seek_warmup(w);
+    }
+    assert_eq!(d.seek_sample(target).unwrap(), target);
+    let (mut out, mut block) = (Vec::new(), Vec::new());
+    while out.len() < 2 * 8000 {
+        assert!(d.read(&mut block).unwrap() > 0);
+        out.extend_from_slice(&block);
+    }
+    out.truncate(2 * 8000);
+    out
+}
+
+fn he_file(packets: &[Vec<u8>], cluster_ns: u64) -> Vec<u8> {
+    use lj_codec_aac::testenc::{CONFIG, PACKET_FRAMES};
+    let p = timed(packets, &vec![PACKET_FRAMES as u64; packets.len()], 44100);
+    let mut track = MuxTrack::audio("A_AAC", CONFIG.to_vec(), 22050.0, 2);
+    track.output_rate = Some(44100.0);
+    let options = Options {
+        cluster_ns,
+        ..Options::default()
+    };
+    mux(&track, &p, &options)
+}
+
+/// The error of `got` against the start of `want`, relative to `want`'s power.
+fn relative_error(got: &[f32], want: &[f32]) -> f32 {
+    let e: f32 = got.iter().zip(want).map(|(a, b)| (a - b).powi(2)).sum();
+    let p: f32 = want[..got.len()].iter().map(|b| b * b).sum();
+    e / p
+}
+
+#[test]
+fn a_full_warm_up_reaches_the_headers_he_aac_needs() {
+    use lj_codec_aac::testenc::stream;
+    // HE-AAC v2 with a stereo header every 50 packets, HE-AAC with an SBR header every 50;
+    // clusters shorter than the warm-up and longer than several headers' distance.
+    for (packets, stereo) in [
+        (stream(240, 5, Some(50)), true),
+        (stream(240, 50, None), false),
+    ] {
+        for cluster_ns in [100_000_000, 1_000_000_000, 5_000_000_000] {
+            let file = he_file(&packets, cluster_ns);
+            let full = drain(&mut open(&file));
+            let mut late = 0;
+            for packet in [40u64, 95, 130, 180, 199] {
+                let target = packet * 2048 + 700;
+                let truth = &full[2 * target as usize..];
+                let plain = he_after_seek(&file, None, target);
+                assert!(plain == he_after_seek(&file, Some(SeekWarmup::Frozen), target));
+                late += usize::from(relative_error(&plain, truth) > 1e-3);
+                let settled = he_after_seek(&file, Some(SeekWarmup::Full), target);
+                let e = relative_error(&settled, truth);
+                assert!(e < 1e-4, "stereo {stereo}, packet {packet}: {e}");
+            }
+            // What the default lacks shows wherever a cluster does not start far enough back.
+            assert!(late > 0 || cluster_ns > 1_000_000_000, "stereo {stereo}");
+        }
+    }
+}
+
+/// A stream whose stereo header never comes again: the seek gives up and lands all the same.
+#[test]
+fn a_seek_without_a_header_in_reach_still_lands() {
+    let packets = lj_codec_aac::testenc::stream(700, 5, Some(0));
+    for cluster_ns in [40_000_000, 5_000_000_000] {
+        let file = he_file(&packets, cluster_ns);
+        let v = he_after_seek(&file, Some(SeekWarmup::Full), 600 * 2048 + 9);
+        assert!(v.iter().any(|&x| x != 0.0));
+        assert!(v.chunks(2).all(|c| c[0] == c[1]));
+    }
 }
 
 // --- MPEG audio ---------------------------------------------------------------------------

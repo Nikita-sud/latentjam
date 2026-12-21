@@ -621,3 +621,40 @@ fn silence_is_invalid_short_files_are_repeated_and_a_stop_is_no_result() {
     assert_eq!(r.unwrap(), v);
     assert_eq!(calls, [10_000, 25_000, 40_000, 0]);
 }
+
+/// The windows of an HE-AAC v2 file start as they did when the stored vectors were made: mono
+/// until the stream's next stereo header, and not as playback starts there. Changing this is the
+/// decision [`decode::SEEK_WARMUP`] describes.
+#[test]
+fn windows_of_he_aac_v2_keep_the_frozen_warm_up() {
+    use lj_codec_aac::testenc;
+    use lj_core::SeekWarmup;
+    let dir = TempDir::new("he-v2");
+    let path = dir.path().join("t.aac");
+    // Fifteen seconds with a stereo header every 100 packets (4.6 s).
+    std::fs::write(&path, testenc::adts(&testenc::stream(330, 5, Some(100)))).unwrap();
+    let first = |warmup: Option<SeekWarmup>| {
+        let mut d = match warmup {
+            None => decode::open(&path).unwrap().unwrap().0,
+            Some(w) => {
+                let mut d = lj_codec_aac::open(&path).unwrap();
+                d.set_seek_warmup(w);
+                d
+            }
+        };
+        d.seek(3_000).unwrap();
+        let mut block = Vec::new();
+        d.read(&mut block).unwrap();
+        block
+    };
+    let analysis = first(None);
+    assert!(analysis.chunks(2).all(|c| c[0] == c[1]));
+    assert!(analysis == first(Some(SeekWarmup::Frozen)));
+    assert!(analysis != first(Some(SeekWarmup::Full)));
+    // The same through the windows, from either way of opening the file.
+    let mut windows = TrackWindows::new(&path, SAMPLE_RATE, WINDOW_SAMPLES);
+    let fresh = decode_window(&path, 3_000, SAMPLE_RATE, WINDOW_SAMPLES).unwrap();
+    for _ in 0..2 {
+        assert_eq!(windows.window(3_000).unwrap(), fresh);
+    }
+}

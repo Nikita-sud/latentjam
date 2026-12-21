@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use lj_core::{Decoder, PcmFormat};
+use lj_core::{Decoder, PcmFormat, SeekWarmup};
 
 use super::*;
 use crate::adaptive_crossfade::{fitted_crossfade_ms, TransitionFit, TransitionFitSource};
@@ -669,6 +669,64 @@ impl Decoder for FakeDecoder {
         self.position = (ms * RATE / 1000).min(self.frames);
         Ok(self.position * 1000 / RATE)
     }
+}
+
+/// A decoder that notes the warm-up in force at each seek.
+struct NotingDecoder {
+    inner: FakeDecoder,
+    warmup: SeekWarmup,
+    seeks: std::sync::Arc<std::sync::Mutex<Vec<SeekWarmup>>>,
+}
+
+impl Decoder for NotingDecoder {
+    fn format(&self) -> PcmFormat {
+        self.inner.format()
+    }
+    fn duration_ms(&self) -> Option<u64> {
+        self.inner.duration_ms()
+    }
+    fn read(&mut self, out: &mut Vec<f32>) -> lj_core::Result<usize> {
+        self.inner.read(out)
+    }
+    fn seek(&mut self, ms: u64) -> lj_core::Result<u64> {
+        self.seeks.lock().unwrap().push(self.warmup);
+        self.inner.seek(ms)
+    }
+    fn set_seek_warmup(&mut self, warmup: SeekWarmup) {
+        self.warmup = warmup;
+    }
+}
+
+struct NotingFactory(std::sync::Arc<std::sync::Mutex<Vec<SeekWarmup>>>);
+
+impl DecoderFactory for NotingFactory {
+    fn open(&self, _path: &Path) -> lj_core::Result<Box<dyn Decoder>> {
+        Ok(Box::new(NotingDecoder {
+            inner: FakeDecoder {
+                frames: 20_000,
+                position: 0,
+            },
+            warmup: SeekWarmup::default(),
+            seeks: self.0.clone(),
+        }))
+    }
+}
+
+#[test]
+fn playback_seeks_with_the_full_warm_up() {
+    let seeks = std::sync::Arc::default();
+    let mut opener = DecoderOpener {
+        factory: NotingFactory(std::sync::Arc::clone(&seeks)),
+        format: PcmFormat {
+            sample_rate: RATE as u32,
+            channels: 2,
+        },
+        ring_frames: 3_000,
+    };
+    let mut row = track("a");
+    row.audio_uri = Some("a".into());
+    assert_eq!(opener.open(&row, 100).unwrap().start_ms, 100);
+    assert_eq!(*seeks.lock().unwrap(), [SeekWarmup::Full]);
 }
 
 #[test]

@@ -583,6 +583,8 @@ pub struct ParametricStereo {
     stream: Stream,
     frame: Frame,
     fresh: bool,
+    /// Data came that could not be read for want of a header.
+    headerless: bool,
     wide: bool,
     hybrid_history: [[Cplx; HYBRID_DELAY]; HYBRID_QMF],
     /// The mono signal in hybrid bands; after mixing, the left channel.
@@ -615,6 +617,7 @@ impl ParametricStereo {
             stream: Stream::default(),
             frame: Frame::default(),
             fresh: false,
+            headerless: false,
             wide: false,
             hybrid_history: [[ZERO; HYBRID_DELAY]; HYBRID_QMF],
             sub: Box::new([[ZERO; SLOTS]; MAX_SUB]),
@@ -656,6 +659,7 @@ impl ParametricStereo {
             }
         }
         if !s.header_seen {
+            self.headerless = true;
             return false;
         }
         let iid_bands = BAND_COUNT[(s.iid_mode % 3) as usize];
@@ -969,6 +973,21 @@ impl ParametricStereo {
                 }
             }
         }
+    }
+
+    /// Whether data has come since the last [`forget_header`](Self::forget_header) (or since the
+    /// start) and none of it could be read yet, because no header has.
+    pub fn waiting_for_header(&self) -> bool {
+        self.headerless && !self.stream.header_seen
+    }
+
+    /// Forgets the stream's parameters: data is unreadable until the next header, and the two
+    /// channels are equal.
+    pub fn forget_header(&mut self) {
+        self.stream = Stream::default();
+        self.frame = Frame::default();
+        self.fresh = false;
+        self.headerless = false;
     }
 
     /// Forgets the signal history. The stream's parameters stay.

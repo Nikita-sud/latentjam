@@ -61,6 +61,8 @@ mod ps;
 pub mod reader;
 mod sbr;
 mod tables;
+#[cfg(any(test, feature = "testenc"))]
+pub mod testenc;
 #[cfg(test)]
 mod tests;
 
