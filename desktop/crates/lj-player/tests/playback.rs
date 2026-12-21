@@ -415,7 +415,12 @@ fn a_device_change_to_another_rate_keeps_queue_place_and_play() {
         .push_back(OutputEvent::DeviceLost("unplugged".into()));
     rig.core.tick();
     assert_eq!(rig.device.opened.lock().unwrap().len(), opened + 1);
-    assert!(state(&mut rig).playing);
+    let after = state(&mut rig);
+    assert!(after.playing);
+    assert_eq!(
+        after.last_error, None,
+        "the music goes on: nothing to tell the listener"
+    );
     rig.out.clear();
     rig.run_ms(500);
     assert_eq!(*levels(&rig.out, 1024).last().unwrap(), 0.2);
@@ -485,6 +490,7 @@ fn music_goes_on_when_the_only_device_comes_back() {
     assert_eq!(rig.device.opened.lock().unwrap().len(), opened + 1);
     let back = state(&mut rig);
     assert!(back.playing);
+    assert_eq!(back.last_error, None, "the device is back");
     assert_eq!(back.queue_index, 1);
     assert!(
         back.position_ms >= before.position_ms && back.position_ms <= before.position_ms + 3_100,
