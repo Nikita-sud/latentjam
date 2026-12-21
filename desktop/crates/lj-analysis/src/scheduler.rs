@@ -272,8 +272,12 @@ impl Shared {
     /// Called before each window. Blocks while the pass is paused; between tracks, also while
     /// this worker is beyond the playback allowance. While music plays, rests once before going
     /// on. False when the pass is cancelled, or between tracks when nothing is left to take.
-    /// `on_hold` runs once before a pause is waited out: it may last for hours, and nothing of the
-    /// track may stay open meanwhile (its drive could not be ejected).
+    /// `on_hold` runs once before either wait, so that nothing of the track stays open meanwhile.
+    /// A pause may last for hours, and the track's drive could not be ejected. A rest is short,
+    /// but on Windows a file on a stick (exFAT, FAT) or on some network shares cannot be replaced
+    /// while it is open: saving its tags tries for half a second, and with the file held through
+    /// the rests and the inference between them it would find no gap. The next window opens the
+    /// file again; while music plays the speed that costs does not matter.
     fn checkpoint(
         &self,
         worker: usize,
@@ -296,19 +300,22 @@ impl Shared {
                 if between_tracks && lock(&self.queue).is_empty() {
                     return false;
                 }
-                if !told {
-                    told = true;
-                    drop(c);
-                    on_hold();
-                    continue;
-                }
+            }
+            let rest = c.playback && !rested && !opts.playback_rest.is_zero();
+            if (held || rest) && !told {
+                told = true;
+                drop(c);
+                on_hold();
+                continue;
+            }
+            if held {
                 let _ = self
                     .wake
                     .wait_timeout(c, Duration::from_millis(500))
                     .unwrap_or_else(|p| p.into_inner());
                 continue;
             }
-            if c.playback && !rested && !opts.playback_rest.is_zero() {
+            if rest {
                 // A duty cycle while music plays: rest, then look again (a pause or a cancel may
                 // have come meanwhile). A worker mid-track when playback starts finishes its track
                 // this way, at most two more windows.

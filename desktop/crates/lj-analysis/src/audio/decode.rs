@@ -311,7 +311,8 @@ impl<'a> TrackWindows<'a> {
     }
 
     /// Closes the file if it is kept open for the next window, which then opens it again as if
-    /// for the first time (it may have been replaced by then).
+    /// for the first time (it may have been replaced by then). For a wait between two windows: a
+    /// pause, and also the short rests while music plays (the scheduler's checkpoint says why).
     pub fn release(&mut self) {
         self.kept = None;
         self.chosen = None;

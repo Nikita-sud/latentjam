@@ -188,7 +188,7 @@ fn pause_holds_resume_continues_and_cancel_stops() {
 }
 
 #[test]
-fn a_pause_between_two_windows_closes_the_file() {
+fn a_wait_between_two_windows_closes_the_file() {
     let dir = TempDir::new("hold");
     let path = dir.path().join("t.wav");
     write_wav(&path, 32_000, 2, 30 * 32_000, tone(32_000));
@@ -199,7 +199,7 @@ fn a_pause_between_two_windows_closes_the_file() {
     let shared = Shared {
         control: Mutex::new(Control {
             paused: false,
-            playback: true,
+            playback: false,
         }),
         wake: Condvar::new(),
         cancelled: AtomicBool::new(false),
@@ -210,8 +210,27 @@ fn a_pause_between_two_windows_closes_the_file() {
         playback_rest: Duration::from_millis(1),
         ..Options::default()
     };
-    // A short rest while music plays keeps it open.
+    // No wait: it stays open for the next window.
     assert!(shared.checkpoint(0, &opts, false, &mut || windows.borrow_mut().release()));
+    assert!(windows.borrow().holds_the_file());
+
+    // A rest while music plays closes it, once, before the rest begins (the length of this one
+    // is measured from there).
+    lock(&shared.control).playback = true;
+    let resting = Options {
+        playback_rest: Duration::from_millis(100),
+        ..Options::default()
+    };
+    let mut let_go = None;
+    assert!(shared.checkpoint(0, &resting, false, &mut || {
+        windows.borrow_mut().release();
+        assert!(let_go.replace(Instant::now()).is_none(), "let go twice");
+    }));
+    assert!(let_go.expect("let go").elapsed() >= Duration::from_millis(90));
+    assert!(!windows.borrow().holds_the_file());
+
+    // So does a pause; the rest that follows it does not ask again.
+    windows.borrow_mut().window(first).unwrap();
     assert!(windows.borrow().holds_the_file());
     lock(&shared.control).paused = true;
     let mut held = 0;
