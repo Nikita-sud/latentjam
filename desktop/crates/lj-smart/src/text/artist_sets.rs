@@ -221,6 +221,9 @@ pub fn normalize(value: Option<&str>) -> String {
             return known.clone();
         }
         let made = normalize_uncached(value);
+        if made.len() > NORMALIZED_LONGEST {
+            return made; // NFKC may write one character as many
+        }
         if memo.len() >= NORMALIZED_KEPT {
             memo.clear();
         }
@@ -229,8 +232,14 @@ pub fn normalize(value: Option<&str>) -> String {
     })
 }
 
-/// Strings [`normalize`] keeps per thread before it starts again, and the longest value (in
-/// bytes) it keeps one for: a tag may hold any text, so both bound its memory.
+/// Drops the strings [`normalize`] keeps for this thread, and their memory: for a thread that
+/// holds no SMART any more.
+pub fn forget_normalized() {
+    NORMALIZED.with(|memo| drop(memo.take()));
+}
+
+/// Strings [`normalize`] keeps per thread before it starts again, and the longest value and
+/// result (in bytes) it keeps: a tag may hold any text, so both bound its memory.
 const NORMALIZED_KEPT: usize = 16_384;
 const NORMALIZED_LONGEST: usize = 256;
 
@@ -768,5 +777,31 @@ mod normalize_memo_tests {
             assert_eq!(normalize(Some(&long)), normalize_uncached(&long));
         }
         assert!(NORMALIZED.with(|m| !m.borrow().contains_key(&long)));
+    }
+}
+
+#[cfg(test)]
+mod memo_tests {
+    use super::*;
+
+    fn kept() -> usize {
+        NORMALIZED.with(|memo| memo.borrow().len())
+    }
+
+    #[test]
+    fn kept_strings_are_bounded_and_can_be_dropped() {
+        forget_normalized();
+        assert_eq!(normalize(Some("The Émigrés")), "emigres");
+        assert_eq!(kept(), 1);
+        // One character of three bytes that NFKC writes as eighteen characters.
+        let long = "\u{FDFA}".repeat(80);
+        assert!(long.len() <= NORMALIZED_LONGEST);
+        let made = normalize(Some(&long));
+        assert!(made.len() > NORMALIZED_LONGEST);
+        assert_eq!(made, normalize_uncached(&long));
+        assert_eq!(kept(), 1);
+        forget_normalized();
+        assert_eq!(NORMALIZED.with(|memo| memo.borrow().capacity()), 0);
+        assert_eq!(normalize(Some("The Émigrés")), "emigres");
     }
 }

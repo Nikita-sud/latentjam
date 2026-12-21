@@ -806,6 +806,7 @@ impl Worker {
                     self.personal = None;
                     self.signature = Vec::new();
                     self.loaded_at = None;
+                    lj_smart::text::artist_sets::forget_normalized();
                     self.update_status();
                 }
                 if let Some(e) = self.engine.as_mut() {
