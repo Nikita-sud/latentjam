@@ -43,6 +43,9 @@ pub mod docs;
 /// A read-only file's bytes, mapped where the system allows it, else read.
 pub mod mapped;
 
+/// The program's log file in the cache folder: its standard error and its panics.
+pub mod log;
+
 /// One running copy per data folder: a second start hands its files to the first and ends.
 pub mod instance;
 

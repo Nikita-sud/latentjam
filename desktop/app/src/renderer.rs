@@ -55,9 +55,46 @@ pub fn settle() {
     }
 }
 
+/// What draws the window, as the log's header says it before the window opens.
+pub fn described() -> String {
+    describe(
+        std::env::var(BACKEND_ENV).ok().as_deref(),
+        std::env::var(POWER_ENV).ok().as_deref(),
+    )
+}
+
+/// [`described`] for given settings.
+pub fn describe(backend: Option<&str>, power: Option<&str>) -> String {
+    let given = |v: Option<&str>| {
+        v.map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned)
+    };
+    let what = match given(backend) {
+        Some(b) => format!("{BACKEND_ENV}={b}"),
+        None => "the graphics card (wgpu), else the processor (tiny-skia)".to_string(),
+    };
+    match given(power) {
+        Some(p) => format!("{what}; {POWER_ENV}={p}"),
+        None => what,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_log_says_what_draws() {
+        assert_eq!(
+            describe(Some("tiny-skia"), Some("low")),
+            "ICED_BACKEND=tiny-skia; WGPU_POWER_PREF=low"
+        );
+        assert_eq!(
+            describe(None, Some(" ")),
+            "the graphics card (wgpu), else the processor (tiny-skia)"
+        );
+    }
 
     #[test]
     fn a_machine_without_a_real_card_draws_with_the_processor() {

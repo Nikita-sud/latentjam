@@ -161,7 +161,9 @@ fn take_data_folder(dirs: &lj_core::AppDirs, paths: &[PathBuf], hand_over: bool)
 fn main() -> std::process::ExitCode {
     lj_platform::memory::keep_large_blocks_apart();
     // The library analysis runs in a process of its own: this program, started by itself with
-    // this switch (lj-app-analysis). It opens no window and plays nothing.
+    // this switch (lj-app-analysis). It opens no window and plays nothing. It starts no log of
+    // its own: its standard error is the one it inherits, the log's pipe (lj_platform::log), so
+    // its notes and its panics land in the app's log between the app's own lines.
     if std::env::args_os()
         .nth(1)
         .is_some_and(|a| a == lj_app_analysis::WORKER_ARG)
@@ -193,6 +195,18 @@ fn main() -> std::process::ExitCode {
     };
     // Which renderer and which graphics card: before the toolkit and before any thread.
     renderer::settle();
+    // The log file in the cache folder (lj_platform::log): from here on the standard error, this
+    // program's and the analysis process's, goes there too, and so does a panic. Only once the
+    // data folder is held: a second copy must not move the running one's log aside.
+    let renderer = renderer::described();
+    if let Err(e) = lj_platform::log::start(&lj_platform::log::Header {
+        app_version: env!("CARGO_PKG_VERSION"),
+        renderer: &renderer,
+        data: &dirs.data,
+        cache: &dirs.cache,
+    }) {
+        eprintln!("[log] no log file: {e}");
+    }
     // Files opened from Finder or the Dock arrive through the application delegate, which must be
     // in place before the window toolkit starts the run loop. They wait here for the player.
     let player_slot: Arc<Mutex<Option<Sender<Command>>>> = Arc::new(Mutex::new(None));
