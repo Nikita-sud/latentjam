@@ -65,6 +65,35 @@ opt-level = 3
 [profile.release.package.lj-analysis]
 opt-level = 3
 
+# The decoders: playback, and the analysis' three windows of every track of the library (at "s"
+# decoding them was a third of a track's analysis). At 3 a window decoded a fifth faster for MP3
+# and ALAC, a tenth for FLAC and Vorbis. The AAC decoder gained nothing and stays at "s". The
+# floats are the same at every level (see above): the decoders' reference tests and the
+# analysis' window digests agree bit for bit.
+[profile.release.package.lj-codecs]
+opt-level = 3
+
+[profile.release.package.lj-codec-mp3]
+opt-level = 3
+
+[profile.release.package.lj-codec-alac]
+opt-level = 3
+
+[profile.release.package.lj-codec-opus]
+opt-level = 3
+
+[profile.release.package.lj-codec-vorbis]
+opt-level = 3
+
+[profile.release.package.lj-codec-mkv]
+opt-level = 3
+
+[profile.release.package.lj-mp4]
+opt-level = 3
+
+[profile.release.package.lj-mkv]
+opt-level = 3
+
 # The software renderer draws every frame on the CPU when there is no GPU: at "s" it spent a
 # quarter more time scrolling a long list (15 % of a core → 11 %).
 [profile.release.package.tiny-skia]
