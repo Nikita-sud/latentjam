@@ -836,3 +836,10 @@ hi: यहाँ रखी गई फ़ोन की सेटिंग पढ�
 ## not be removed or emptied, so nothing of the history was cleared; it is all still there.
 en: The listening history could not be cleared right now because one of its files is busy. Nothing was cleared; try again in a moment.
 hi: सुनने का इतिहास अभी साफ़ नहीं हो सका, क्योंकि उसकी एक फ़ाइल व्यस्त है। कुछ भी साफ़ नहीं किया गया; थोड़ी देर में फिर कोशिश करें।
+
+[history_clear_partial]
+## A snackbar after Clear listening history: the history itself was cleared, but something that
+## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
+## listens kept back during a restore) could not be removed; it stays until asked again.
+en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
+hi: सुनने का इतिहास साफ़ हो गया, लेकिन उससे जुड़ी कुछ चीज़ें अभी हटाई नहीं जा सकीं। थोड़ी देर में इतिहास फिर से साफ़ करें।

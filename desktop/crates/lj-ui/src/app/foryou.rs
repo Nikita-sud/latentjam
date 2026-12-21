@@ -298,14 +298,11 @@ impl ForYou {
         }
     }
 
-    /// The listening history was cleared: the offers go too, and the page is built again.
+    /// The listening history was cleared (the player emptied the offers' file with it): the
+    /// offers read are dropped, the file is read again at its next use, and the page is built
+    /// again.
     pub fn forget(&mut self) {
-        let journal = self.journal.clone();
-        std::thread::spawn(move || {
-            if let Err(e) = journal.clear() {
-                eprintln!("[foryou] the offers could not be cleared: {e}");
-            }
-        });
+        self.journal.reload();
         self.reported.clear();
         self.built = None;
         self.current_since_shown = false;

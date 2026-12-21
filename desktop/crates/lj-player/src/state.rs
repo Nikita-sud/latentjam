@@ -173,9 +173,21 @@ pub enum Command {
 pub struct HistoryClearing {
     /// The number the request carried.
     pub request: u64,
-    /// `false`: the history could not be cleared (a file of it was busy) and nothing of it was
-    /// cleared; it is all still there.
-    pub cleared: bool,
+    pub outcome: ClearOutcome,
+}
+
+/// How far a "Clear history" went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClearOutcome {
+    /// The log and everything "Clear history" promises (the listens a restore holds, SMART's
+    /// impression log, the heart times, the For You offers) are gone.
+    Cleared,
+    /// Nothing was cleared (a file of the history was busy, or the log could not be read or
+    /// removed): it is all still there.
+    Refused,
+    /// The log was emptied, but something that goes with it could not be (it stays on disk;
+    /// asking again clears it).
+    Partly,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -836,3 +836,10 @@ pt-BR: Não foi possível ler as configurações do celular guardadas aqui. O ar
 ## not be removed or emptied, so nothing of the history was cleared; it is all still there.
 en: The listening history could not be cleared right now because one of its files is busy. Nothing was cleared; try again in a moment.
 pt-BR: Não foi possível limpar o histórico de reprodução agora porque um dos arquivos dele está em uso. Nada foi apagado; tente de novo em instantes.
+
+[history_clear_partial]
+## A snackbar after Clear listening history: the history itself was cleared, but something that
+## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
+## listens kept back during a restore) could not be removed; it stays until asked again.
+en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
+pt-BR: O histórico de reprodução foi limpo, mas parte do que vem com ele não pôde ser removida agora. Limpe o histórico de novo em instantes.

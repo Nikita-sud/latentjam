@@ -312,6 +312,17 @@ impl<S: LinesStore> FavoriteTimes<S> {
         inner.unread.clear();
     }
 
+    /// The file was emptied by another writer clearing the listening history (the player): the
+    /// times read, the lines kept and what a merge remembers of timeless hearts are forgotten
+    /// as [`clear`](Self::clear) forgets them, and nothing is written (the next use reads the
+    /// file as it is now).
+    pub fn cleared_elsewhere(&self) {
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        inner.times = None;
+        inner.unread.clear();
+        inner.moved_timeless.clear();
+    }
+
     /// Forgets every heart time, here and in the file (part of clearing the listening history).
     pub fn clear(&self) {
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);

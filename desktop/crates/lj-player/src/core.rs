@@ -905,15 +905,12 @@ impl PlayerCore {
             }
             Command::ClearHistory(request) => {
                 // Without a history there is nothing to clear: that is cleared.
-                let cleared = match self.history.as_mut().map(|h| h.forget()) {
-                    Some(Err(e)) => {
-                        eprintln!("[history] the history could not be cleared: {e}");
-                        false
-                    }
-                    _ => true,
-                };
-                // The window waits for this to clear what it shows of the history.
-                self.history_clearing = Some(crate::state::HistoryClearing { request, cleared });
+                let outcome = self
+                    .history
+                    .as_mut()
+                    .map_or(crate::state::ClearOutcome::Cleared, |h| h.forget());
+                // The window waits for this to read again what it shows of the history.
+                self.history_clearing = Some(crate::state::HistoryClearing { request, outcome });
             }
             Command::HoldHistory(hold) => {
                 if let Some(h) = self.history.as_mut() {

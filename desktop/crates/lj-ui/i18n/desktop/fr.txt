@@ -836,3 +836,10 @@ fr: Les paramètres du téléphone gardés ici n’ont pas pu être lus. Leur fi
 ## not be removed or emptied, so nothing of the history was cleared; it is all still there.
 en: The listening history could not be cleared right now because one of its files is busy. Nothing was cleared; try again in a moment.
 fr: L’historique d’écoute n’a pas pu être effacé pour l’instant, car l’un de ses fichiers est occupé. Rien n’a été effacé ; réessayez dans un instant.
+
+[history_clear_partial]
+## A snackbar after Clear listening history: the history itself was cleared, but something that
+## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
+## listens kept back during a restore) could not be removed; it stays until asked again.
+en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
+fr: L’historique d’écoute a été effacé, mais une partie de ce qui l’accompagne n’a pas pu être supprimée pour l’instant. Effacez de nouveau l’historique dans un instant.

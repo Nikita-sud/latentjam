@@ -848,7 +848,7 @@ fn a_refused_clear_history_is_reported_to_the_window() {
         state(&mut rig).history_clearing,
         Some(lj_player::HistoryClearing {
             request: 7,
-            cleared: false
+            outcome: lj_player::ClearOutcome::Refused
         })
     );
     assert_eq!(listens(), 1, "a refused clearing keeps the listens");
@@ -859,7 +859,7 @@ fn a_refused_clear_history_is_reported_to_the_window() {
         state(&mut rig).history_clearing,
         Some(lj_player::HistoryClearing {
             request: 8,
-            cleared: true
+            outcome: lj_player::ClearOutcome::Cleared
         })
     );
     assert_eq!(listens(), 0);

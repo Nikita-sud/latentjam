@@ -842,3 +842,10 @@ ro: Setările telefonului păstrate aici nu au putut fi citite. Fișierul lor es
 ## not be removed or emptied, so nothing of the history was cleared; it is all still there.
 en: The listening history could not be cleared right now because one of its files is busy. Nothing was cleared; try again in a moment.
 ro: Istoricul de ascultare nu a putut fi șters acum, deoarece unul dintre fișierele lui este ocupat. Nu s-a șters nimic; încearcă din nou peste câteva momente.
+
+[history_clear_partial]
+## A snackbar after Clear listening history: the history itself was cleared, but something that
+## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
+## listens kept back during a restore) could not be removed; it stays until asked again.
+en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
+ro: Istoricul de ascultare a fost șters, dar o parte din ce ține de el nu a putut fi eliminată acum. Șterge din nou istoricul peste câteva momente.

@@ -122,6 +122,18 @@ impl<S: LinesStore> ForYouImpressions<S> {
         Ok(())
     }
 
+    /// Drops the offers read: the next use reads the store as it is now (another writer cleared
+    /// it, the player clearing the listening history). Nothing is written.
+    pub fn reload(&self) {
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        inner.loaded = false;
+        inner.lines.clear();
+        inner.entries.clear();
+        inner.seen.clear();
+        inner.unread.clear();
+        inner.rewritten = false;
+    }
+
     /// Forgets every offer (part of clearing the listening history).
     pub fn clear(&self) -> io::Result<()> {
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
