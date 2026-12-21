@@ -571,9 +571,10 @@ mod tests {
         }
     }
 
-    /// The x86 twin on the lane model (every machine; the dispatcher above runs the hardware on
-    /// x86-64): edge values, all four operations, scalar operands on either side, tails. With a
-    /// NaN in one operand the result bits are fixed; with NaN in both only NaN-ness is.
+    /// The x86 twin on the lane model (every machine) and on the hardware (x86-64 with AVX2): edge
+    /// values, all four operations, scalar operands on either side and on both, an infinite scalar
+    /// too, tails. Results that are not NaN are compared bit for bit. With a NaN in one operand
+    /// the model's result bits are fixed; with NaN in both, and on x86-64, only NaN-ness is.
     #[test]
     fn x86_float_runs_match_plain() {
         let edge = [
@@ -608,20 +609,45 @@ mod tests {
         b[20] = -f32::NAN;
         let mut an = a.clone();
         an[20] = f32::NAN;
+        // infinities where a scalar operand is read: against the other operand's infinities and
+        // zeros, and with each other (inf - inf, inf * 0, inf / inf)
+        let (mut ai, mut am) = (a.clone(), a.clone());
+        ai[0] = f32::INFINITY;
+        am[0] = -f32::INFINITY;
+        let mut bi = b.clone();
+        bi[0] = f32::INFINITY;
         for op in [BinOp::Add, BinOp::Sub, BinOp::Mul, BinOp::Div] {
             for (sa, sb) in [(false, false), (false, true), (true, false), (true, true)] {
                 for len in [1usize, 7, 8, 9, 16, 45] {
-                    for (av, exact) in [(&a, true), (&an, false)] {
+                    for (av, b, exact) in [
+                        (&a, &b, true),
+                        (&an, &b, false),
+                        (&ai, &b, true),
+                        (&am, &b, true),
+                        (&a, &bi, true),
+                        (&ai, &bi, true),
+                        (&am, &bi, true),
+                    ] {
                         let mut x = vec![0.0f32; len];
                         let mut y = vec![1.0f32; len];
-                        f32_run_body(op, av, sa, &b, sb, &mut x);
+                        f32_run_body(op, av, sa, b, sb, &mut x);
                         // SAFETY: the lane model touches only the slices, as asserted inside.
-                        unsafe { f32_run_x86::<crate::ops::x86::Emu>(op, av, sa, &b, sb, &mut y) };
-                        for (p, q) in x.iter().zip(&y) {
-                            assert!(
-                                p.to_bits() == q.to_bits() || (!exact && p.is_nan() && q.is_nan()),
-                                "{op:?} {sa} {sb} {len}"
-                            );
+                        unsafe { f32_run_x86::<crate::ops::x86::Emu>(op, av, sa, b, sb, &mut y) };
+                        let same = |p: f32, q: f32, exact: bool| {
+                            p.to_bits() == q.to_bits() || (!exact && p.is_nan() && q.is_nan())
+                        };
+                        let exact = exact && !cfg!(target_arch = "x86_64");
+                        for (&p, &q) in x.iter().zip(&y) {
+                            assert!(same(p, q, exact), "model {op:?} {sa} {sb} {len}");
+                        }
+                        #[cfg(target_arch = "x86_64")]
+                        if crate::ops::simd::features().avx2 {
+                            let mut h = vec![2.0f32; len];
+                            // SAFETY: AVX2 was detected; lengths asserted inside.
+                            unsafe { f32_run_avx2(op, av, sa, b, sb, &mut h) };
+                            for (&p, &q) in x.iter().zip(&h) {
+                                assert!(same(p, q, false), "avx2 {op:?} {sa} {sb} {len}");
+                            }
                         }
                     }
                 }

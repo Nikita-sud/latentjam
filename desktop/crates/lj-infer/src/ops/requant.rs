@@ -375,7 +375,14 @@ mod tests {
             let mut got = [0u8; 16];
             // SAFETY: the lane model touches only the slices.
             unsafe { row_x86::<Emu>(&ones, &p, &mut got) };
-            assert_eq!(want, got, "zp {zp}");
+            assert_eq!(want, got, "model zp {zp}");
+            #[cfg(target_arch = "x86_64")]
+            if features().avx2 {
+                let mut h = [0u8; 16];
+                // SAFETY: AVX2 was detected; slices sized as asserted inside.
+                unsafe { row_avx2(&ones, &p, &mut h) };
+                assert_eq!(want, h, "avx2 zp {zp}");
+            }
         }
     }
 
