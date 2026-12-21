@@ -849,3 +849,21 @@ id: Tidak ada yang bisa diputar: perangkat suara tidak dapat dibuka atau terputu
 ## the player cannot read). Told once for each new failure.
 en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
 id: Sebuah lagu tidak dapat diputar. Filenya mungkin hilang, rusak, atau dalam format yang tidak didukung.
+
+[library_no_music]
+## The empty library page when the one music folder could be read but holds no file LatentJam can
+## play. %1$s is the folder's name.
+en: No supported music was found in “%1$s”
+id: Tidak ada musik yang didukung di "%1$s"
+
+[library_no_music_folders]
+## The same when there are several music folders. %1$d is how many, always more than one.
+en.one: No supported music was found in %1$d music folder
+en.other: No supported music was found in %1$d music folders
+id.other: Tidak ada musik yang didukung di %1$d folder musik
+
+[library_no_music_hint]
+## Under either. %1$s is the list of file types ("MP3, FLAC, ..."). "Refresh" is the app's button
+## that reads the folders again.
+en: Files LatentJam can play: %1$s. Put some there and refresh, or add another folder.
+id: File yang dapat diputar LatentJam: %1$s. Taruh file seperti itu di sana lalu perbarui, atau tambahkan folder lain.

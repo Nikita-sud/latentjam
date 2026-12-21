@@ -855,3 +855,22 @@ de: Es kann nichts abgespielt werden: Das Audiogerät ließ sich nicht öffnen o
 ## the player cannot read). Told once for each new failure.
 en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
 de: Ein Titel konnte nicht abgespielt werden. Seine Datei fehlt vielleicht, ist beschädigt oder hat ein nicht unterstütztes Format.
+
+[library_no_music]
+## The empty library page when the one music folder could be read but holds no file LatentJam can
+## play. %1$s is the folder's name.
+en: No supported music was found in “%1$s”
+de: In „%1$s“ wurde keine unterstützte Musik gefunden
+
+[library_no_music_folders]
+## The same when there are several music folders. %1$d is how many, always more than one.
+en.one: No supported music was found in %1$d music folder
+en.other: No supported music was found in %1$d music folders
+de.one: In %1$d Musikordner wurde keine unterstützte Musik gefunden
+de.other: In %1$d Musikordnern wurde keine unterstützte Musik gefunden
+
+[library_no_music_hint]
+## Under either. %1$s is the list of file types ("MP3, FLAC, ..."). "Refresh" is the app's button
+## that reads the folders again.
+en: Files LatentJam can play: %1$s. Put some there and refresh, or add another folder.
+de: LatentJam kann diese Dateien abspielen: %1$s. Lege welche dort ab und aktualisiere, oder füge einen anderen Ordner hinzu.

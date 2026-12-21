@@ -861,3 +861,23 @@ ru: Ничего не может играть: не удалось открыт�
 ## the player cannot read). Told once for each new failure.
 en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
 ru: Не удалось воспроизвести композицию. Возможно, её файл отсутствует, повреждён или в неподдерживаемом формате.
+
+[library_no_music]
+## The empty library page when the one music folder could be read but holds no file LatentJam can
+## play. %1$s is the folder's name.
+en: No supported music was found in “%1$s”
+ru: В папке «%1$s» не найдено музыки в поддерживаемых форматах
+
+[library_no_music_folders]
+## The same when there are several music folders. %1$d is how many, always more than one.
+en.one: No supported music was found in %1$d music folder
+en.other: No supported music was found in %1$d music folders
+ru.one: В %1$d папке с музыкой не найдено файлов в поддерживаемых форматах
+ru.few: В %1$d папках с музыкой не найдено файлов в поддерживаемых форматах
+ru.many: В %1$d папках с музыкой не найдено файлов в поддерживаемых форматах
+
+[library_no_music_hint]
+## Under either. %1$s is the list of file types ("MP3, FLAC, ..."). "Refresh" is the app's button
+## that reads the folders again.
+en: Files LatentJam can play: %1$s. Put some there and refresh, or add another folder.
+ru: LatentJam воспроизводит файлы: %1$s. Положите туда такие файлы и обновите или добавьте другую папку.

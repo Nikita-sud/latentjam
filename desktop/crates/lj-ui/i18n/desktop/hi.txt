@@ -855,3 +855,22 @@ hi: कुछ भी नहीं चल सकता: साउंड डिव
 ## the player cannot read). Told once for each new failure.
 en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
 hi: एक गाना नहीं चलाया जा सका। उसकी फ़ाइल शायद मौजूद नहीं है, खराब है या ऐसे फ़ॉर्मैट में है जो समर्थित नहीं है।
+
+[library_no_music]
+## The empty library page when the one music folder could be read but holds no file LatentJam can
+## play. %1$s is the folder's name.
+en: No supported music was found in “%1$s”
+hi: “%1$s” में कोई समर्थित संगीत नहीं मिला
+
+[library_no_music_folders]
+## The same when there are several music folders. %1$d is how many, always more than one.
+en.one: No supported music was found in %1$d music folder
+en.other: No supported music was found in %1$d music folders
+hi.one: %1$d संगीत फ़ोल्डर में कोई समर्थित संगीत नहीं मिला
+hi.other: %1$d संगीत फ़ोल्डरों में कोई समर्थित संगीत नहीं मिला
+
+[library_no_music_hint]
+## Under either. %1$s is the list of file types ("MP3, FLAC, ..."). "Refresh" is the app's button
+## that reads the folders again.
+en: Files LatentJam can play: %1$s. Put some there and refresh, or add another folder.
+hi: LatentJam ये फ़ाइलें चला सकता है: %1$s। वहाँ ऐसी फ़ाइलें रखें और रीफ़्रेश करें, या कोई दूसरा फ़ोल्डर जोड़ें।

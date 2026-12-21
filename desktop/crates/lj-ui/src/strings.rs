@@ -365,6 +365,23 @@ pub fn history_import_over_limit(n: usize) -> String {
 pub fn history_import_unreadable(n: u64) -> String {
     f(tmpl::history_import_unreadable(), &[&n])
 }
+/// The empty library page when nothing LatentJam plays is in `folders`, which were read: the one
+/// folder by its name (its whole path when it has none, such as a drive's root), several by how
+/// many they are.
+pub fn library_no_music(folders: &[std::path::PathBuf]) -> String {
+    match folders {
+        [one] => {
+            let name = one.file_name().unwrap_or(one.as_os_str());
+            f(tmpl::library_no_music(), &[&name.to_string_lossy()])
+        }
+        _ => count(tmpl::library_no_music_folders, folders.len()),
+    }
+}
+/// The line under [`library_no_music`]: what the scan picks up, from its own list.
+pub fn library_no_music_hint() -> String {
+    let kinds = lj_core::library::AUDIO_EXTENSIONS.join(", ").to_uppercase();
+    f(tmpl::library_no_music_hint(), &[&kinds])
+}
 pub fn playlist_missing(n: usize) -> String {
     count(tmpl::playlist_missing, n)
 }

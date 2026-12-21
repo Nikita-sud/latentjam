@@ -855,3 +855,22 @@ pt-PT: Não é possível reproduzir nada: o dispositivo de som não pôde ser ab
 ## the player cannot read). Told once for each new failure.
 en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
 pt-PT: Não foi possível reproduzir uma música. O ficheiro pode estar em falta, danificado ou num formato não suportado.
+
+[library_no_music]
+## The empty library page when the one music folder could be read but holds no file LatentJam can
+## play. %1$s is the folder's name.
+en: No supported music was found in “%1$s”
+pt-PT: Não foi encontrada música compatível em “%1$s”
+
+[library_no_music_folders]
+## The same when there are several music folders. %1$d is how many, always more than one.
+en.one: No supported music was found in %1$d music folder
+en.other: No supported music was found in %1$d music folders
+pt-PT.one: Não foi encontrada música compatível em %1$d pasta de música
+pt-PT.other: Não foi encontrada música compatível em %1$d pastas de música
+
+[library_no_music_hint]
+## Under either. %1$s is the list of file types ("MP3, FLAC, ..."). "Refresh" is the app's button
+## that reads the folders again.
+en: Files LatentJam can play: %1$s. Put some there and refresh, or add another folder.
+pt-PT: Ficheiros que o LatentJam consegue reproduzir: %1$s. Coloque lá alguns e atualize, ou adicione outra pasta.

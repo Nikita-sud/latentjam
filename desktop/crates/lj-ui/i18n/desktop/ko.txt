@@ -849,3 +849,21 @@ ko: 재생할 수 없습니다. 사운드 장치를 열 수 없거나 연결이 
 ## the player cannot read). Told once for each new failure.
 en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
 ko: 곡을 재생할 수 없습니다. 파일이 없거나 손상되었거나 지원되지 않는 형식일 수 있습니다.
+
+[library_no_music]
+## The empty library page when the one music folder could be read but holds no file LatentJam can
+## play. %1$s is the folder's name.
+en: No supported music was found in “%1$s”
+ko: ‘%1$s’에서 지원되는 음악을 찾지 못했습니다
+
+[library_no_music_folders]
+## The same when there are several music folders. %1$d is how many, always more than one.
+en.one: No supported music was found in %1$d music folder
+en.other: No supported music was found in %1$d music folders
+ko.other: 음악 폴더 %1$d개에서 지원되는 음악을 찾지 못했습니다
+
+[library_no_music_hint]
+## Under either. %1$s is the list of file types ("MP3, FLAC, ..."). "Refresh" is the app's button
+## that reads the folders again.
+en: Files LatentJam can play: %1$s. Put some there and refresh, or add another folder.
+ko: LatentJam에서 재생할 수 있는 파일: %1$s. 그곳에 이런 파일을 넣고 새로 고치거나 다른 폴더를 추가하세요.

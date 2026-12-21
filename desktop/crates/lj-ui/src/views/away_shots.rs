@@ -118,6 +118,64 @@ fn an_emptied_folder_is_shown_as_readable_and_its_songs_are_kept() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// Folders that were read but hold no file LatentJam plays: said so, with the folder's name (or
+/// how many there are) and the kinds of files, not shown as if no folder was added.
+#[test]
+fn a_folder_without_supported_music_is_named_with_the_formats() {
+    let root = scratch("no-music");
+    let albums = root.join("My Albums");
+    std::fs::create_dir_all(&albums).unwrap();
+    std::fs::write(albums.join("notes.txt"), b"x").unwrap();
+    let r = renderer();
+    let (mut a, _) = App::boot(deps(&root));
+    a.deps.analysis.set_enabled(false);
+    a.size = Size::new(1280.0, 2400.0);
+    let _ = a.update(Message::Go(Page::Tracks));
+    assert!(shown(&r, &a, s::library_empty()), "no folder yet");
+    assert!(!shown(&r, &a, &s::library_no_music_hint()));
+
+    let scanned = |a: &mut App| {
+        let cache = root.join("cache");
+        let scan = lj_core::library::scan(a.library.folders(), &cache, &NoTags, &mut |_| {});
+        let g = a.scan_generation;
+        let _ = a.update(Message::ScanFinished(
+            g,
+            Arc::from(scan.tracks),
+            Arc::new(scan.stats),
+            Arc::new(scan.reach),
+        ));
+        let lib = Arc::new(Lib::build(Arc::from(Vec::new())));
+        let _ = a.update(Message::LibraryReady(g, lib));
+    };
+    a.library.add_folder(albums).unwrap();
+    scanned(&mut a);
+    let words = s::library_no_music(a.library.folders());
+    assert!(words.contains("My Albums"), "{words}");
+    assert!(shown(&r, &a, &words));
+    let hint = s::library_no_music_hint();
+    for kind in lj_core::library::AUDIO_EXTENSIONS {
+        assert!(hint.contains(&kind.to_uppercase()), "{kind}: {hint}");
+    }
+    assert!(shown(&r, &a, &hint));
+    assert!(shown(&r, &a, s::add_folder()));
+    assert!(!shown(&r, &a, s::library_empty()));
+
+    let second = root.join("second");
+    std::fs::create_dir_all(&second).unwrap();
+    a.library.add_folder(second.clone()).unwrap();
+    scanned(&mut a);
+    let words = s::library_no_music(a.library.folders());
+    assert!(words.contains('2'), "{words}");
+    assert!(shown(&r, &a, &words));
+
+    // A song is there but hidden by the listener: music was found.
+    std::fs::write(second.join("a.mp3"), b"x").unwrap();
+    scanned(&mut a);
+    assert!(shown(&r, &a, s::library_empty()));
+    assert!(!shown(&r, &a, &hint));
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// The list of folders cannot be saved (here a folder stands where its file goes): the listener is
 /// told, for a folder added and for one removed, and the list stays as it was.
 #[test]

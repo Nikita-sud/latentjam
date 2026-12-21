@@ -849,3 +849,21 @@ ja: 再生できません。サウンドデバイスを開けなかったか、�
 ## the player cannot read). Told once for each new failure.
 en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
 ja: 曲を再生できませんでした。ファイルが見つからないか、壊れているか、対応していない形式の可能性があります。
+
+[library_no_music]
+## The empty library page when the one music folder could be read but holds no file LatentJam can
+## play. %1$s is the folder's name.
+en: No supported music was found in “%1$s”
+ja: 「%1$s」に対応する音楽が見つかりませんでした
+
+[library_no_music_folders]
+## The same when there are several music folders. %1$d is how many, always more than one.
+en.one: No supported music was found in %1$d music folder
+en.other: No supported music was found in %1$d music folders
+ja.other: %1$d個の音楽フォルダに対応する音楽が見つかりませんでした
+
+[library_no_music_hint]
+## Under either. %1$s is the list of file types ("MP3, FLAC, ..."). "Refresh" is the app's button
+## that reads the folders again.
+en: Files LatentJam can play: %1$s. Put some there and refresh, or add another folder.
+ja: LatentJamで再生できるファイル: %1$s。その場所にファイルを入れて更新するか、別のフォルダを追加してください。

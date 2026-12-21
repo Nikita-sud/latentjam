@@ -855,3 +855,22 @@ fr: Impossible de lire quoi que ce soit : le périphérique audio n’a pas pu �
 ## the player cannot read). Told once for each new failure.
 en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
 fr: Un morceau n’a pas pu être lu. Son fichier est peut-être absent, endommagé ou dans un format non pris en charge.
+
+[library_no_music]
+## The empty library page when the one music folder could be read but holds no file LatentJam can
+## play. %1$s is the folder's name.
+en: No supported music was found in “%1$s”
+fr: Aucune musique prise en charge n’a été trouvée dans « %1$s »
+
+[library_no_music_folders]
+## The same when there are several music folders. %1$d is how many, always more than one.
+en.one: No supported music was found in %1$d music folder
+en.other: No supported music was found in %1$d music folders
+fr.one: Aucune musique prise en charge n’a été trouvée dans %1$d dossier de musique
+fr.other: Aucune musique prise en charge n’a été trouvée dans %1$d dossiers de musique
+
+[library_no_music_hint]
+## Under either. %1$s is the list of file types ("MP3, FLAC, ..."). "Refresh" is the app's button
+## that reads the folders again.
+en: Files LatentJam can play: %1$s. Put some there and refresh, or add another folder.
+fr: Fichiers que LatentJam peut lire : %1$s. Placez-en à cet endroit et actualisez, ou ajoutez un autre dossier.

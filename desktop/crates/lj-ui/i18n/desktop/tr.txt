@@ -855,3 +855,22 @@ tr: Hiçbir şey çalınamıyor: ses aygıtı açılamadı ya da bağlantısı k
 ## the player cannot read). Told once for each new failure.
 en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
 tr: Bir şarkı çalınamadı. Dosyası eksik, bozuk ya da desteklenmeyen bir biçimde olabilir.
+
+[library_no_music]
+## The empty library page when the one music folder could be read but holds no file LatentJam can
+## play. %1$s is the folder's name.
+en: No supported music was found in “%1$s”
+tr: “%1$s” klasöründe desteklenen müzik bulunamadı
+
+[library_no_music_folders]
+## The same when there are several music folders. %1$d is how many, always more than one.
+en.one: No supported music was found in %1$d music folder
+en.other: No supported music was found in %1$d music folders
+tr.one: %1$d müzik klasöründe desteklenen müzik bulunamadı
+tr.other: %1$d müzik klasöründe desteklenen müzik bulunamadı
+
+[library_no_music_hint]
+## Under either. %1$s is the list of file types ("MP3, FLAC, ..."). "Refresh" is the app's button
+## that reads the folders again.
+en: Files LatentJam can play: %1$s. Put some there and refresh, or add another folder.
+tr: LatentJam’in çalabildiği dosyalar: %1$s. Oraya böyle dosyalar koyup yenileyin veya başka bir klasör ekleyin.
