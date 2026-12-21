@@ -19,6 +19,7 @@
 
 pub mod chooser;
 
+use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -944,8 +945,8 @@ impl SmartEngine {
     }
 
     /// `rememberTracks(tracks)`.
-    fn remember_tracks(&mut self, tracks: &[TrackDescriptor]) {
-        for track in tracks {
+    fn remember_tracks<T: Borrow<TrackDescriptor>>(&mut self, tracks: &[T]) {
+        for track in tracks.iter().map(Borrow::borrow) {
             if self.known.get(&track.id) != Some(track) {
                 self.known.set(track);
                 self.index_revision += 1;
@@ -1116,10 +1117,10 @@ impl SmartEngine {
     }
 
     /// `smartQueue(seed, library, length, history, companionGroups)`.
-    pub fn smart_queue(
+    pub fn smart_queue<T: Borrow<TrackDescriptor>>(
         &mut self,
         seed: &TrackDescriptor,
-        library: &[TrackDescriptor],
+        library: &[T],
         length: i32,
         history: &[SmartHistoryEvent],
         companion_groups: &[Vec<String>],
@@ -1139,10 +1140,10 @@ impl SmartEngine {
     /// `continueSmartQueue(seed, library, length, history, companionGroups, precedingTrackIds,
     /// personal)`.
     #[allow(clippy::too_many_arguments)]
-    pub fn continue_smart_queue(
+    pub fn continue_smart_queue<T: Borrow<TrackDescriptor>>(
         &mut self,
         seed: &TrackDescriptor,
-        library: &[TrackDescriptor],
+        library: &[T],
         length: i32,
         history: &[SmartHistoryEvent],
         companion_groups: &[Vec<String>],
@@ -1164,10 +1165,10 @@ impl SmartEngine {
     /// `planQueue`: [`Self::plan_audio_queue`] with the call's label, Engine B flag and
     /// personal-changed report.
     #[allow(clippy::too_many_arguments)]
-    fn plan_queue(
+    fn plan_queue<T: Borrow<TrackDescriptor>>(
         &mut self,
         seed: &TrackDescriptor,
-        library: &[TrackDescriptor],
+        library: &[T],
         length: i32,
         history: &[SmartHistoryEvent],
         companion_groups: &[Vec<String>],
@@ -1218,10 +1219,10 @@ impl SmartEngine {
         }
     }
 
-    fn metadata_fallback(
+    fn metadata_fallback<T: Borrow<TrackDescriptor>>(
         &self,
         seed: &TrackDescriptor,
-        library: &[TrackDescriptor],
+        library: &[T],
         length: i32,
         history: &[SmartHistoryEvent],
         companion_groups: &[Vec<String>],
@@ -1239,10 +1240,10 @@ impl SmartEngine {
 
     /// `planAudioQueue`.
     #[allow(clippy::too_many_arguments)]
-    fn plan_audio_queue(
+    fn plan_audio_queue<T: Borrow<TrackDescriptor>>(
         &mut self,
         seed: &TrackDescriptor,
-        library: &[TrackDescriptor],
+        library: &[T],
         length: i32,
         history: &[SmartHistoryEvent],
         companion_groups: &[Vec<String>],
@@ -1312,7 +1313,7 @@ impl SmartEngine {
 
         // `library.mapTo(LinkedHashSet()) { it.id }.apply { add(seed.id) }`.
         // Borrowed ids: the set is the Kotlin's, without a copy of every id per press.
-        let mut eligible: HashSet<&str> = library.iter().map(|t| t.id.as_str()).collect();
+        let mut eligible: HashSet<&str> = library.iter().map(|t| t.borrow().id.as_str()).collect();
         eligible.insert(seed.id.as_str());
         let required = required_audio_corpus(eligible.len());
         // Only whether `required` rows are indexed matters: counting stops there.

@@ -56,9 +56,9 @@ fn cosine(left: &[f32], right: &[f32]) -> f32 {
 
 /// `MetadataFallbackQueue.build(seed, library, length, textIndex, historyEvents, companionGroups)`:
 /// up to `length` ids; empty without a text index, a seed vector or any candidate vector.
-pub fn build(
+pub fn build<T: std::borrow::Borrow<TrackDescriptor>>(
     seed: &TrackDescriptor,
-    library: &[TrackDescriptor],
+    library: &[T],
     length: i32,
     text_index: Option<&dyn TextRows>,
     history_events: &[SmartHistoryEvent],
@@ -78,6 +78,7 @@ pub fn build(
     let mut seen_ids: HashSet<&str> = HashSet::new();
     let candidate_tracks: Vec<&TrackDescriptor> = library
         .iter()
+        .map(std::borrow::Borrow::borrow)
         .filter(|t| seen_ids.insert(t.id.as_str()))
         .filter(|t| t.id != seed.id)
         .collect();

@@ -450,7 +450,7 @@ impl QueuePlanner for Labelled<'_> {
     fn continue_smart_queue(
         &mut self,
         seed: &TrackDescriptor,
-        library: &[TrackDescriptor],
+        library: &[&TrackDescriptor],
         length: i32,
         history: &[SmartHistoryEvent],
         companion_groups: &[Vec<String>],
@@ -854,7 +854,7 @@ impl Worker {
         &mut self,
         seed: &TrackDescriptor,
         recent: &[String],
-        candidates: &[TrackDescriptor],
+        candidates: &[&TrackDescriptor],
         ids: &[String],
     ) {
         let Some(log) = self.smart_log.clone() else {
@@ -1134,32 +1134,47 @@ impl Worker {
             Some(&i) => self.all[i].clone(),
             None => descriptor_of_row(&r.seed),
         };
-        let wanted = |id: &str| {
-            let id = TrackId(id.to_string());
-            !r.queued.contains(&id) && !r.removed.contains(&id) && !is_temporary_track_id(&id.0)
-        };
+        // The queued and removed ids by their text: the same membership as asking the request's
+        // sets, without a new id per library track.
+        let unwanted: HashSet<&str> = r
+            .queued
+            .iter()
+            .chain(&r.removed)
+            .map(|id| id.0.as_str())
+            .collect();
+        let wanted = |id: &str| !unwanted.contains(id) && !is_temporary_track_id(id);
+        // The library's descriptors are lent to the plan, not copied: shared handles keep them
+        // while `self` is borrowed again below.
+        let all = Arc::clone(&self.all);
+        let eligible_tracks = Arc::clone(&self.eligible_tracks);
+        // Tracks of a pool the library does not know, made here and lent like the rest.
+        let mut unknown: Vec<TrackDescriptor> = Vec::new();
         // `smartTopUpCandidates(smartCandidatePool(...))`.
-        let candidates: Vec<TrackDescriptor> = match &r.pool {
+        let candidates: Vec<&TrackDescriptor> = match &r.pool {
             None => {
-                // Room for every eligible track at once: grown by doubling, the list (some 4 MB
-                // at 10,000 tracks) went through blocks of every size on each press, which the
-                // system allocator kept rather than reused.
-                let mut all = Vec::with_capacity(self.eligible_tracks.len());
-                all.extend(
-                    self.eligible_tracks
-                        .iter()
-                        .filter(|t| wanted(&t.id))
-                        .cloned(),
-                );
-                all
+                let mut c = Vec::with_capacity(eligible_tracks.len());
+                c.extend(eligible_tracks.iter().filter(|t| wanted(&t.id)));
+                c
             }
             Some(pool) => {
                 let mut seen = HashSet::new();
-                pool.iter()
+                let picked: Vec<Option<usize>> = pool
+                    .iter()
                     .filter(|row| seen.insert(row.id.clone()) && wanted(&row.id.0))
                     .map(|row| match self.by_id.get(&row.id.0) {
-                        Some(&i) => self.all[i].clone(),
-                        None => descriptor_of_row(row),
+                        Some(&i) => Some(i),
+                        None => {
+                            unknown.push(descriptor_of_row(row));
+                            None
+                        }
+                    })
+                    .collect();
+                let mut made = unknown.iter();
+                picked
+                    .into_iter()
+                    .map(|p| match p {
+                        Some(i) => &all[i],
+                        None => made.next().expect("one made per unknown row"),
                     })
                     .collect()
             }

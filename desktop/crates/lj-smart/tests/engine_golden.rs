@@ -344,7 +344,7 @@ impl QueuePlanner for Recorder<'_> {
     fn continue_smart_queue(
         &mut self,
         seed: &TrackDescriptor,
-        library: &[TrackDescriptor],
+        library: &[&TrackDescriptor],
         length: i32,
         history: &[SmartHistoryEvent],
         companion_groups: &[Vec<String>],
