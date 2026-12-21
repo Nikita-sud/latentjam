@@ -4,7 +4,9 @@
 //! CPU feature detection, done once.
 //!
 //! Every kernel that has a SIMD variant also has a plain twin with the same arithmetic; the tests
-//! compare the two bit for bit. `LJ_INFER_NO_SIMD=1` forces the plain twins at run time.
+//! compare the two bit for bit. `LJ_INFER_NO_SIMD=1` forces the plain twins at run time, and
+//! `LJ_INFER_MAX_AVX2=1` hides everything newer than AVX2 and FMA on x86-64 (AVX-512 and both
+//! forms of VNNI), so that the AVX2 kernels can be tested and measured on a newer processor.
 //!
 //! The tests skip a kernel the CPU cannot run. Where the CPU is known to have AVX2 and FMA (the
 //! x86-64 machines of CI) `LJ_INFER_EXPECT_AVX2=1` turns such a silent skip into a failed test.
@@ -26,12 +28,44 @@ pub struct Features {
     /// x86-64 AVX2 together with FMA3: the float kernels with a fused multiply-add (where the plain
     /// code computes `mul_add`).
     pub avx2_fma: bool,
+    /// x86-64 AVX-512 with its int8 dot product: F, BW, DQ, VL and VNNI together (and AVX2 with
+    /// FMA, which the kernels' tails use). The 512-bit kernels all ask for this one set: a
+    /// processor with AVX-512 but without VNNI (Skylake-X) lowers its clock most for 512-bit
+    /// multiplications and has no fast integer kernel to pay for it, so it keeps AVX2.
+    pub avx512_vnni: bool,
+    /// x86-64 AVX-VNNI: the int8 dot product on 256-bit vectors, for processors without AVX-512.
+    pub avx_vnni: bool,
+}
+
+impl Features {
+    /// The int8 matrix product these features select, for the test log.
+    #[cfg(test)]
+    pub(crate) fn int8_kernel(&self) -> &'static str {
+        if self.avx512_vnni {
+            "AVX512-VNNI (512-bit vpdpbusd)"
+        } else if self.avx_vnni {
+            "AVX-VNNI (256-bit vpdpbusd)"
+        } else if self.avx2 {
+            "AVX2 (vpmaddwd), no VNNI"
+        } else if self.i8mm {
+            "SMMLA"
+        } else if self.dotprod {
+            "SDOT"
+        } else {
+            "plain"
+        }
+    }
 }
 
 static FEATURES: OnceLock<Features> = OnceLock::new();
 
 fn simd_off() -> bool {
     std::env::var_os("LJ_INFER_NO_SIMD").is_some_and(|v| v != "0")
+}
+
+#[cfg(any(target_arch = "x86_64", test))]
+fn capped_at_avx2() -> bool {
+    std::env::var_os("LJ_INFER_MAX_AVX2").is_some_and(|v| v != "0")
 }
 
 fn detect() -> Features {
@@ -51,6 +85,14 @@ fn detect() -> Features {
         // `is_x86_feature_detected!` also checks that the OS saves the 256-bit registers.
         f.avx2 = std::arch::is_x86_feature_detected!("avx2");
         f.avx2_fma = f.avx2 && std::arch::is_x86_feature_detected!("fma");
+        if f.avx2_fma && !capped_at_avx2() {
+            f.avx512_vnni = std::arch::is_x86_feature_detected!("avx512f")
+                && std::arch::is_x86_feature_detected!("avx512bw")
+                && std::arch::is_x86_feature_detected!("avx512dq")
+                && std::arch::is_x86_feature_detected!("avx512vl")
+                && std::arch::is_x86_feature_detected!("avx512vnni");
+            f.avx_vnni = std::arch::is_x86_feature_detected!("avxvnni");
+        }
     }
     f
 }
@@ -96,6 +138,16 @@ pub fn features() -> Features {
     *FEATURES.get_or_init(detect)
 }
 
+/// Whether the AVX-512 half of a kernel's twin test can run here, told in the test's output.
+#[cfg(test)]
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+pub(crate) fn test_avx512(what: &str) -> bool {
+    let on = features().avx512_vnni;
+    let state = if on { "run" } else { "SKIPPED, not here" };
+    println!("{what}: AVX-512 kernel {state}");
+    on
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,10 +164,32 @@ mod tests {
     fn expected_vector_code_is_in_use() {
         let f = features();
         println!(
-            "lj-infer on {}: vector code {}, {f:?}",
+            "lj-infer on {}: vector code {}{}, int8 products with {}, {f:?}",
             std::env::consts::ARCH,
-            if simd_off() { "turned off" } else { "allowed" }
+            if simd_off() { "turned off" } else { "allowed" },
+            if capped_at_avx2() {
+                " (at most AVX2)"
+            } else {
+                ""
+            },
+            f.int8_kernel()
         );
+        if cfg!(target_arch = "x86_64") {
+            // `cargo test` hides what a passing test prints; CI shows this one's output
+            println!(
+                "tests on this hardware: AVX2 kernels {}, 512-bit kernels {}, \
+                 256-bit vpdpbusd {}",
+                if f.avx2_fma { "run" } else { "SKIPPED" },
+                if f.avx512_vnni { "run" } else { "SKIPPED" },
+                match (f.avx_vnni, f.avx512_vnni) {
+                    (true, true) => "run in both encodings",
+                    (true, false) => "run (VEX, the shipped form)",
+                    (false, true) => "run (EVEX form only)",
+                    (false, false) => "SKIPPED",
+                }
+            );
+        }
+        assert!(!(simd_off() || capped_at_avx2()) || !(f.avx512_vnni || f.avx_vnni));
         let expected = cfg!(target_arch = "x86_64")
             && std::env::var_os("LJ_INFER_EXPECT_AVX2").is_some_and(|v| v != "0");
         assert!(
