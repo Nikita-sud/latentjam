@@ -54,9 +54,21 @@ mod os {
         ts.sec as f64 + ts.nsec as f64 * 1e-9
     }
 
-    /// Peak resident set size in KiB. `struct rusage` on 64-bit Linux and macOS: two 16-byte
-    /// `timeval`s, then `ru_maxrss` as a `long` (KiB on Linux, bytes on macOS), then 13 more longs.
+    /// Peak resident set size in KiB. On Linux `VmHWM` of `/proc/self/status`: `ru_maxrss` there
+    /// keeps the high-water mark from before `exec`, i.e. of the forked parent (a 2 MiB process
+    /// started from a Python driver reported 10 MiB). Otherwise `getrusage`: `struct rusage` on
+    /// 64-bit Linux and macOS is two 16-byte `timeval`s, then `ru_maxrss` as a `long` (KiB on
+    /// Linux, bytes on macOS), then 13 more longs.
     pub fn peak_rss_kib() -> f64 {
+        if let Ok(s) = std::fs::read_to_string("/proc/self/status") {
+            if let Some(v) = s
+                .lines()
+                .find_map(|l| l.strip_prefix("VmHWM:"))
+                .and_then(|v| v.trim().trim_end_matches("kB").trim().parse::<f64>().ok())
+            {
+                return v;
+            }
+        }
         let mut ru = [0i64; 18];
         // SAFETY: a buffer at least as large as `struct rusage` (144 bytes) on these targets.
         unsafe { getrusage(0, &mut ru) };

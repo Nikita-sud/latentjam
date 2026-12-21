@@ -49,6 +49,13 @@ def peak_rss_kib():
         k32.GetCurrentProcess.restype = wintypes.HANDLE
         k32.K32GetProcessMemoryInfo(k32.GetCurrentProcess(), ctypes.byref(c), c.cb)
         return c.PeakWorkingSetSize / 1024.0
+    try:  # Linux: ru_maxrss keeps the forked parent's high-water mark across exec; VmHWM does not
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith("VmHWM:"):
+                    return float(line.split()[1])
+    except OSError:
+        pass
     import resource
     r = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return r / 1024.0 if sys.platform == "darwin" else float(r)
