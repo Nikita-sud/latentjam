@@ -262,7 +262,7 @@ impl App {
                 Ok(false) => Task::none(),
                 Err(e) => {
                     eprintln!("[ui] cannot save the folder list: {e}");
-                    Task::none()
+                    self.tell(crate::strings::manage_failed().to_string())
                 }
             },
             Message::Refresh => {

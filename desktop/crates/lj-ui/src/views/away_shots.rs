@@ -117,3 +117,27 @@ fn an_emptied_folder_is_shown_as_readable_and_its_songs_are_kept() {
     assert!(a.x.scan_reach.emptied_folders().is_empty());
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// The list of folders cannot be saved (here a folder stands where its file goes): the listener is
+/// told, for a folder added and for one removed, and the list stays as it was.
+#[test]
+fn a_folder_list_that_cannot_be_saved_is_told() {
+    let root = scratch("folders-unsaved");
+    let (mut a, _) = App::boot(deps(&root));
+    a.deps.analysis.set_enabled(false);
+    let kept = root.join("kept");
+    a.library.add_folder(kept.clone()).unwrap();
+    let file = root.join("data").join("folders.json");
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir_all(file.join("in the way")).unwrap();
+
+    let _ = a.update(Message::FolderPicked(Some(root.join("new"))));
+    let told = a.x.snack.take().map(|s| s.text);
+    assert_eq!(told.as_deref(), Some(s::manage_failed()));
+    let _ = a.update(Message::X(X::RemoveFolder(kept.clone())));
+    let told = a.x.snack.take().map(|s| s.text);
+    assert_eq!(told.as_deref(), Some(s::manage_failed()));
+    assert_eq!(a.library.folders(), [kept]);
+    assert!(a.scanning.is_none());
+    let _ = std::fs::remove_dir_all(root);
+}

@@ -1627,7 +1627,7 @@ impl App {
                 Ok(false) => Task::none(),
                 Err(e) => {
                     eprintln!("[ui] cannot save the folder list: {e}");
-                    Task::none()
+                    self.tell(s::manage_failed().to_string())
                 }
             },
             X::OpenDoc(i) => {
