@@ -27,6 +27,76 @@ pub struct ChainSnapshot {
     kinds: OnceLock<Vec<u16>>,
     /// The rows' ids as history ids, made once per snapshot.
     row_ids: OnceLock<Vec<TrackId>>,
+    /// The rows' title identities and artists as small numbers, made once per snapshot.
+    keys: OnceLock<ChainKeys>,
+}
+
+/// Each row's `titleArtistKey` and `artists` as numbers: two rows share a number exactly when
+/// their strings are equal, so the chain's repeat and cap bookkeeping can index vectors instead
+/// of hashing strings on every press.
+#[derive(Debug, Clone, Default)]
+pub struct ChainKeys {
+    title: Vec<u32>,
+    titles: usize,
+    artist_start: Vec<u32>,
+    artist_ids: Vec<u32>,
+    artists: usize,
+}
+
+impl ChainKeys {
+    /// No title identity.
+    pub const NONE: u32 = u32::MAX;
+
+    fn build(meta: &[TrackMeta]) -> ChainKeys {
+        use std::collections::HashMap;
+        let mut titles: HashMap<&(String, String), u32> = HashMap::new();
+        let mut artists: HashMap<&str, u32> = HashMap::new();
+        let mut keys = ChainKeys {
+            title: Vec::with_capacity(meta.len()),
+            artist_start: Vec::with_capacity(meta.len() + 1),
+            ..ChainKeys::default()
+        };
+        keys.artist_start.push(0);
+        for m in meta {
+            let title = match m.title_artist_key() {
+                None => Self::NONE,
+                Some(k) => {
+                    let next = titles.len() as u32;
+                    *titles.entry(k).or_insert(next)
+                }
+            };
+            keys.title.push(title);
+            for a in m.artists() {
+                let next = artists.len() as u32;
+                keys.artist_ids
+                    .push(*artists.entry(a.as_str()).or_insert(next));
+            }
+            keys.artist_start.push(keys.artist_ids.len() as u32);
+        }
+        keys.titles = titles.len();
+        keys.artists = artists.len();
+        keys
+    }
+
+    /// The row's title identity, [`ChainKeys::NONE`] without one.
+    pub fn title(&self, row: usize) -> u32 {
+        self.title[row]
+    }
+
+    /// How many distinct title identities there are.
+    pub fn title_count(&self) -> usize {
+        self.titles
+    }
+
+    /// The row's artists in `TrackMeta::artists` order.
+    pub fn artists(&self, row: usize) -> &[u32] {
+        &self.artist_ids[self.artist_start[row] as usize..self.artist_start[row + 1] as usize]
+    }
+
+    /// How many distinct artists there are.
+    pub fn artist_count(&self) -> usize {
+        self.artists
+    }
 }
 
 impl ChainSnapshot {
@@ -58,6 +128,7 @@ impl ChainSnapshot {
             meta,
             kinds: OnceLock::new(),
             row_ids: OnceLock::new(),
+            keys: OnceLock::new(),
         })
     }
 
@@ -80,6 +151,11 @@ impl ChainSnapshot {
                 .map(|t| TrackId::new(&t.id))
                 .collect()
         })
+    }
+
+    /// The rows' title identities and artists as numbers ([`ChainKeys`]).
+    pub fn keys(&self) -> &ChainKeys {
+        self.keys.get_or_init(|| ChainKeys::build(&self.meta))
     }
 
     /// The numeric snapshot.
@@ -114,6 +190,7 @@ impl ChainSnapshot {
             meta: self.meta.clone(),
             kinds: self.kinds.clone(),
             row_ids: self.row_ids.clone(),
+            keys: self.keys.clone(),
         })
     }
 }
