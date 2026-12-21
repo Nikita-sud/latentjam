@@ -124,6 +124,15 @@ fn start(dir: &Path, tweak: impl FnOnce(&mut MapServiceConfig)) -> (MapService, 
     (service, log)
 }
 
+/// Stretches a layout to seconds, so that a test can meddle with it on any computer: the layout
+/// asks whether music plays before every round of its work.
+fn unhurried(config: &mut MapServiceConfig) {
+    config.playing = Some(Arc::new(|| {
+        std::thread::sleep(Duration::from_millis(2));
+        true
+    }));
+}
+
 fn complete() -> AnalysisProgress {
     AnalysisProgress {
         done: 1,
@@ -405,7 +414,7 @@ fn a_newer_library_cancels_the_running_layout() {
     let Some(s) = stand(570) else { return };
     let dir = temp_dir("cancel");
     write_rows(&dir, &s.audio, &s.text);
-    let (service, log) = start(&dir, |_| {});
+    let (service, log) = start(&dir, unhurried);
     service.set_library_descriptors(s.tracks.clone(), albums(&s.tracks));
     service.set_analysis(complete());
     service.set_pages(true, false);
@@ -437,7 +446,7 @@ fn leaving_the_map_stops_its_layout() {
     let Some(s) = stand(570) else { return };
     let dir = temp_dir("leave");
     write_rows(&dir, &s.audio, &s.text);
-    let (service, _) = start(&dir, |_| {});
+    let (service, _) = start(&dir, unhurried);
     service.set_library_descriptors(s.tracks.clone(), albums(&s.tracks));
     service.set_analysis(complete());
     service.set_pages(true, false);
