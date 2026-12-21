@@ -6,6 +6,8 @@
 //! (without polling), so a caller sees every stage move at the same granularity the layout can be
 //! cancelled at. Reporting never changes a result.
 
+use super::workers::Workers;
+
 /// Which part of the layout is running.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LayoutStage {
@@ -42,6 +44,7 @@ pub struct Control<'a> {
     progress: &'a mut dyn FnMut(LayoutProgress),
     /// `(start, width)` of each stage in the overall fraction, set by the entry point.
     weights: &'static [(LayoutStage, f32, f32)],
+    workers: Workers<'a>,
 }
 
 impl<'a> Control<'a> {
@@ -54,7 +57,20 @@ impl<'a> Control<'a> {
             is_active,
             progress,
             weights: &[],
+            workers: Workers::ONE,
         }
+    }
+
+    /// Lets the layout use `workers` ([`Control::new`] keeps it on the calling thread). The
+    /// result is the same bit for bit; `is_active` and the progress sink are still called on the
+    /// calling thread only, less often when others take rows as well.
+    pub fn with_workers(self, workers: Workers<'a>) -> Control<'a> {
+        Control { workers, ..self }
+    }
+
+    /// The threads the layout may use.
+    pub(crate) fn workers(&self) -> Workers<'a> {
+        self.workers
     }
 
     /// The Kotlin `isActive()`.

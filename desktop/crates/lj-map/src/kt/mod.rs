@@ -11,6 +11,8 @@
 pub mod barnes_hut_tsne;
 /// fdlibm's `exp` and `log`: what Kotlin's `exp`/`ln` give on the JVM.
 pub mod fdlibm;
+/// Four floats at a time, each as exact as one.
+mod lanes;
 /// `LayoutAnchor.kt`: 2-D Procrustes alignment to the previous layout.
 pub mod layout_anchor;
 /// Progress reports and the cancellation callback of the layout's long work.
@@ -33,9 +35,15 @@ pub mod map_rebuild;
 pub mod map_refresh_state;
 /// `Pca.kt`: randomized subspace iteration, held and streamed.
 pub mod pca;
+/// `BarnesHutTsne.kt`'s quadtree and the repulsion read from it.
+pub mod quad_tree;
+/// Squared distances of one row to many at once.
+mod row_lanes;
 /// `SampledTsne.kt`'s reduction: the streamed layout's mean, centring and PCA.
 pub mod sampled_tsne;
 #[cfg(test)]
 mod test_support;
 /// `Tsne.kt`: exact t-SNE (packed P/Q), up to 2,000 tracks.
 pub mod tsne;
+/// The threads the layout's long stages may use.
+pub mod workers;

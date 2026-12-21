@@ -23,7 +23,8 @@
 //!
 //! Memory is linear in the number of rows; see [`working_bytes`].
 
-#![forbid(unsafe_code)]
+// Allowed only around the vector instructions in `kt::lanes`.
+#![deny(unsafe_code)]
 // The ports keep the C++ index loops so that the order of every floating-point operation can be
 // checked line by line against the original.
 #![allow(clippy::needless_range_loop)]

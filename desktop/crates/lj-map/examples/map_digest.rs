@@ -14,22 +14,28 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use lj_map::kt::barnes_hut_tsne::{self as bh, QuadTree};
+use lj_map::kt::barnes_hut_tsne as bh;
 use lj_map::kt::layout_progress::{no_progress, Control};
 use lj_map::kt::library_layout::{LayoutPoint, COMPONENTS, EXACT_MAX_TRACKS};
 use lj_map::kt::library_vector_fusion as fusion;
 use lj_map::kt::library_vector_rows::{rows_from_indexes, LibraryVectorRows, SharedIndex};
 use lj_map::kt::map_refresh_state::map_refresh_state_codec as codec;
+use lj_map::kt::quad_tree::QuadTree;
+use lj_map::kt::workers::Workers;
 use lj_map::kt::{library_layout_refresh, library_layout_store, sampled_tsne, tsne};
 
 const AUDIO: usize = 960;
 const TEXT: usize = 384;
 const SEED: i32 = 0x1A_7E27;
 
-fn on_threads<R>(_threads: usize, run: impl FnOnce(&mut Control) -> R) -> R {
+fn on_threads<R>(threads: usize, run: impl FnOnce(&mut Control) -> R) -> R {
     let mut active = || true;
     let mut progress = no_progress;
-    let mut control = Control::new(&mut active, &mut progress);
+    let mut control = Control::new(&mut active, &mut progress).with_workers(Workers {
+        most: threads,
+        now: None,
+        on_start: None,
+    });
     run(&mut control)
 }
 
@@ -358,8 +364,9 @@ fn trees(threads: usize) {
             let mut force = vec![0.0f32; n * 2];
             let mut h = fnv();
             for i in 0..n {
-                let z = tree.repel(i, &y, &mut force);
-                h = h.bytes(&z.to_bits().to_le_bytes());
+                let r = tree.repel(i);
+                (force[i * 2], force[i * 2 + 1]) = (r.x, r.y);
+                h = h.bytes(&f64::from(r.z).to_bits().to_le_bytes());
             }
             println!("tree-{n}-{name} repel {:016x}", h.floats(&force).0);
             // A ring of affinities, uneven rows.
