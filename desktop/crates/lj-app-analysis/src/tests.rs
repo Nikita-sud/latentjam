@@ -1242,3 +1242,38 @@ fn an_analysis_program_of_another_build_stops_the_analysis_once() {
         State::Stopped(OTHER_BUILD_REASON.into())
     );
 }
+
+// ----- a note after the app is gone -----
+
+const NOTE_CHILD_ENV: &str = "LJ_ANALYSIS_TEST_NOTE_CHILD";
+
+/// Not a test of its own: the process the test below starts, whose standard error is broken by
+/// the time it writes there.
+#[test]
+fn note_child_entry() {
+    if std::env::var_os(NOTE_CHILD_ENV).is_none() {
+        return;
+    }
+    // The other end is closed once the parent says so.
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line).unwrap();
+    crate::worker::note("no one takes this");
+}
+
+/// The app ended without closing the analysis process down, so the pipe its notes go to is
+/// broken: a note is lost, and the process goes on to save its work instead of panicking.
+#[test]
+fn a_note_no_one_takes_does_not_end_the_process() {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "tests::note_child_entry", "--nocapture"])
+        .env(NOTE_CHILD_ENV, "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stderr.take());
+    drop(child.stdin.take());
+    assert!(child.wait().unwrap().success());
+}

@@ -45,6 +45,13 @@ pub fn stdout_emit() -> Emit {
     })
 }
 
+/// A line on the standard error, lost when no one takes it. The standard error is the pipe of the
+/// app's log: when the app ended without closing this process down (a crash, a kill), it is
+/// broken, and `eprintln!` would panic, ending the process in the middle of saving its work.
+pub(crate) fn note(line: &str) {
+    let _ = writeln!(std::io::stderr(), "{line}");
+}
+
 /// The process's `main`: refuses to serve an app of another build (see [`refusal`]), lowers its
 /// priority, then serves jobs until standard input closes.
 pub fn worker_main() -> ExitCode {
@@ -66,7 +73,7 @@ pub fn worker_main() -> ExitCode {
                             return;
                         }
                     }
-                    None => eprintln!("[analysis] ignored input: {line}"),
+                    None => note(&format!("[analysis] ignored input: {line}")),
                 }
             }
             let _ = tx.send(None);
@@ -86,10 +93,10 @@ pub fn refusal(app: Option<&str>, exe: Option<&std::path::Path>, emit: &Emit) ->
         return None;
     }
     let app = app.unwrap_or("an older LatentJam").to_string();
-    eprintln!(
+    note(&format!(
         "[analysis] this analysis program ({own}) is not the build of the app that started it \
          ({app}): LatentJam was updated while it ran; quit it and start it again"
-    );
+    ));
     emit(&FromWorker::OtherBuild { worker: own, app });
     Some(ExitCode::from(2))
 }
