@@ -842,3 +842,22 @@ uk: Не вдалося прочитати збережені тут налаш�
 ## not be removed or emptied, so nothing of the history was cleared; it is all still there.
 en: The listening history could not be cleared right now because one of its files is busy. Nothing was cleared; try again in a moment.
 uk: Зараз не вдалося очистити історію прослуховувань: один із її файлів зайнятий. Нічого не видалено; спробуйте ще раз за мить.
+
+[history_clear_partial]
+## A snackbar after Clear listening history: the history itself was cleared, but something that
+## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
+## listens kept back during a restore) could not be removed; it stays until asked again.
+en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
+uk: Історію прослуховувань очищено, але частину пов’язаних із нею даних зараз не вдалося видалити. Очистіть історію ще раз за мить.
+
+[sound_device_failed]
+## A snackbar when playback cannot start or stops because no sound device could be opened, or
+## the one in use was disconnected. Told once until the trouble clears.
+en: Nothing can play: the sound device could not be opened or was disconnected. Check that speakers or headphones are connected.
+uk: Нічого не може грати: не вдалося відкрити звуковий пристрій або його від’єднано. Перевірте, чи під’єднано колонки або навушники.
+
+[file_cannot_play]
+## A snackbar when a song's file could not be opened or played (missing, damaged, or a format
+## the player cannot read). Told once for each new failure.
+en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
+uk: Не вдалося відтворити композицію. Можливо, її файл відсутній, пошкоджений або в непідтримуваному форматі.

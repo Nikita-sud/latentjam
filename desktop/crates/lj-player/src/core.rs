@@ -542,7 +542,7 @@ impl PlayerCore {
             }
             Err(e) => {
                 self.pending = pending;
-                self.last_error = Some(format!("Sound device: {e}"));
+                self.last_error = Some(format!("{}: {e}", crate::state::DEVICE_ERROR));
                 self.retry_at = Some(now + DEVICE_RETRY_MS);
                 false
             }
@@ -905,15 +905,12 @@ impl PlayerCore {
             }
             Command::ClearHistory(request) => {
                 // Without a history there is nothing to clear: that is cleared.
-                let cleared = match self.history.as_mut().map(|h| h.forget()) {
-                    Some(Err(e)) => {
-                        eprintln!("[history] the history could not be cleared: {e}");
-                        false
-                    }
-                    _ => true,
-                };
-                // The window waits for this to clear what it shows of the history.
-                self.history_clearing = Some(crate::state::HistoryClearing { request, cleared });
+                let outcome = self
+                    .history
+                    .as_mut()
+                    .map_or(crate::state::ClearOutcome::Cleared, |h| h.forget());
+                // The window waits for this to read again what it shows of the history.
+                self.history_clearing = Some(crate::state::HistoryClearing { request, outcome });
             }
             Command::HoldHistory(hold) => {
                 if let Some(h) = self.history.as_mut() {
@@ -1558,14 +1555,14 @@ impl PlayerCore {
                             self.rebuild();
                         }
                         Err(e) => {
-                            self.last_error = Some(format!("Sound device: {e}"));
+                            self.last_error = Some(format!("{}: {e}", crate::state::DEVICE_ERROR));
                             self.rebuild();
                         }
                     }
                 }
                 OutputEvent::DeviceLost(why) => {
                     eprintln!("[player] the sound device is gone ({why}): opening the default one");
-                    self.last_error = Some(format!("Sound device: {why}"));
+                    self.last_error = Some(format!("{}: {why}", crate::state::DEVICE_ERROR));
                     self.rebuild();
                 }
                 // Another device was chosen, or the chosen one is back: nothing went wrong.

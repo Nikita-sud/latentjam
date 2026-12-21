@@ -63,13 +63,19 @@ fn hearts_given_in_the_window_keep_their_time_while_the_history_is_kept() {
 /// Waits for the player's answer to the "Clear history" the window sent, and gives the window
 /// the report that carries it, as the player's reports reach it.
 pub(super) fn answer_clear_history(a: &mut App) {
+    let state = player_answer(a);
+    let _ = a.update(Message::Player(Box::new(state)));
+}
+
+/// Waits for the player's answer to the "Clear history" the window sent, and gives the state
+/// that carries it without handing it to the window.
+fn player_answer(a: &App) -> lj_player::PlayerState {
     let asked = a.x.clearing_history.expect("a clearing was asked for");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         let state = a.deps.player.state();
         if state.history_clearing.is_some_and(|c| c.request == asked) {
-            let _ = a.update(Message::Player(Box::new(state)));
-            return;
+            return state;
         }
         assert!(
             std::time::Instant::now() < deadline,
@@ -290,4 +296,125 @@ fn a_heart_whose_time_cannot_be_saved_is_kept_and_told_once() {
         "told again"
     );
     a.deps.player.shutdown();
+}
+
+/// One listen of `id` in the log of `data`.
+fn one_listen(data: &std::path::Path, id: &str) {
+    lj_history::history::ListeningHistory::new(lj_history::files::FileHistoryStore::in_directory(
+        data,
+    ))
+    .record(lj_history::types::ListenEvent {
+        track_id: lj_history::types::TrackId::new(id),
+        started_at_ms: 1_000,
+        played_ms: 200_000,
+        track_duration_ms: Some(200_000),
+        completed: true,
+        ..Default::default()
+    })
+    .unwrap();
+}
+
+/// The heart times and For You's offers are emptied by the player with the log, before the
+/// window hears the answer: a window that quits in between leaves neither next to the emptied
+/// log. Once it hears it, it shows what the files now hold.
+#[test]
+fn clear_history_empties_the_heart_times_and_offers_before_the_window_hears_back() {
+    let root = scratch("hearts-clear-player-side");
+    let data = root.join("data");
+    one_listen(&data, "s00");
+    let songs = tracks();
+    let (mut a, _) = App::boot(deps(&root));
+    a.set_clock(super::smart_shots::stand_clock());
+    let now = a.clock.now_ms();
+    a.x.scanned = Arc::from(songs.clone());
+    let _ = a.update(Message::LibraryReady(
+        a.scan_generation,
+        Arc::new(Lib::build(Arc::from(songs.clone()))),
+    ));
+    let core: Vec<String> = a.lib.core.iter().map(|t| t.id.0.clone()).collect();
+    let at = core.iter().position(|c| *c == songs[1].id.0).unwrap();
+    let _ = a.update(Message::X(X::Favorite(Arc::from([at]))));
+    assert_eq!(on_disk(&a), [(songs[1].id.0.clone(), now)]);
+    let offers = data.join(names::FORYOU_IMPRESSIONS);
+    std::fs::write(&offers, "v1|733030|hero|20000").unwrap();
+
+    let _ = a.update(Message::X(X::ClearHistory));
+    let answer = player_answer(&a);
+    assert_eq!(
+        answer.history_clearing.map(|c| c.outcome),
+        Some(lj_player::ClearOutcome::Cleared)
+    );
+    // The window has not heard the answer yet (it could have quit): the files are empty.
+    assert_eq!(on_disk(&a), [], "the heart times outlived the log");
+    assert_eq!(
+        std::fs::read_to_string(&offers).unwrap(),
+        "",
+        "the offers did"
+    );
+    let _ = a.update(Message::Player(Box::new(answer)));
+    assert!(a.hearts.times.all().is_empty());
+    assert_eq!(a.x.plays.events, 0);
+    assert!(a.x.stats.is_none());
+    assert!(
+        a.x.snack.is_none(),
+        "{:?}",
+        a.x.snack.as_ref().map(|s| &s.text)
+    );
+    assert!(a.x.stores.is_favorite(&songs[1].id.0), "the hearts stay");
+}
+
+/// The log is emptied but SMART's impression log cannot be (a folder stands where it is): the
+/// window shows the history as cleared and tells the listener that some of it stays, instead of
+/// saying nothing as if all were gone.
+#[test]
+fn a_partly_cleared_history_is_told() {
+    let root = scratch("hearts-clear-partly");
+    let data = root.join("data");
+    one_listen(&data, "s00");
+    let smart = data.join(names::SMART_IMPRESSIONS);
+    let _ = std::fs::remove_file(&smart);
+    std::fs::create_dir_all(smart.join("busy")).unwrap();
+    let (mut a, _) = App::boot(deps(&root));
+    a.x.plays = Arc::new(crate::app::data::Plays::read(&data));
+    assert_eq!(a.x.plays.events, 1);
+    let _ = a.update(Message::X(X::ClearHistory));
+    answer_clear_history(&mut a);
+    assert_eq!(
+        a.deps.player.state().history_clearing.map(|c| c.outcome),
+        Some(lj_player::ClearOutcome::Partly)
+    );
+    assert_eq!(
+        crate::app::data::Plays::read(&data).events,
+        0,
+        "the log is emptied"
+    );
+    assert_eq!(a.x.plays.events, 0);
+    assert!(
+        a.x.snack
+            .as_ref()
+            .is_some_and(|s| s.text.contains(crate::strings::history_clear_partial())),
+        "{:?}",
+        a.x.snack.as_ref().map(|s| &s.text)
+    );
+}
+
+/// A play count read asked for before a later one (one from before a "Clear history") that
+/// lands after it is dropped: the old counts never show over the newer ones.
+#[test]
+fn a_play_count_read_older_than_the_last_asked_is_dropped() {
+    let root = scratch("plays-stale");
+    let data = root.join("data");
+    one_listen(&data, "s00");
+    let (mut a, _) = App::boot(deps(&root));
+    let old = Arc::new(crate::app::data::Plays::read(&data));
+    assert_eq!(old.events, 1);
+    a.x.plays = Arc::new(crate::app::data::Plays::default());
+    let _ = a.load_plays();
+    let stale = a.x.plays_asked;
+    let _ = a.load_plays();
+    let latest = a.x.plays_asked;
+    let _ = a.update(Message::X(X::PlaysReady(stale, old.clone())));
+    assert_eq!(a.x.plays.events, 0, "a stale read was shown");
+    let _ = a.update(Message::X(X::PlaysReady(latest, old)));
+    assert_eq!(a.x.plays.events, 1);
 }

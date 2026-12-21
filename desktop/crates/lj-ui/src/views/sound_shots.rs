@@ -266,3 +266,49 @@ fn the_sound_section_has_normalization_and_smart_crossfade_switches_that_toggle(
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The player's errors reach the listener in plain words, once each: the sound device's (none
+/// could be opened, or the one in use went away) and a file's that would not play, never the
+/// player's own technical text; the same error at every later state is not told again, nor a
+/// device trouble whose detail changes, until it clears.
+#[test]
+fn a_player_error_is_told_once_in_plain_words() {
+    let root = scratch("player-error");
+    let (mut a, _) = App::boot(deps(&root));
+    let device = crate::strings::sound_device_failed();
+    let file = crate::strings::file_cannot_play();
+    let mut state = lj_player::PlayerState::default();
+    let mut report = |a: &mut App, error: Option<String>| {
+        state.last_error = error;
+        state.position_ms += 1;
+        let _ = a.update(Message::Player(Box::new(state.clone())));
+        a.x.snack.take().map(|s| s.text)
+    };
+    assert_eq!(report(&mut a, None), None);
+    let no_device = format!(
+        "{}: no default output device (test)",
+        lj_player::DEVICE_ERROR
+    );
+    let told = report(&mut a, Some(no_device.clone())).expect("told");
+    assert!(told.contains(device), "{told}");
+    assert!(!told.contains("no default output device"), "{told}");
+    assert_eq!(report(&mut a, Some(no_device.clone())), None, "told again");
+    let lost = format!(
+        "{}: the device was unplugged (test)",
+        lj_player::DEVICE_ERROR
+    );
+    assert_eq!(
+        report(&mut a, Some(lost)),
+        None,
+        "told again for a new detail"
+    );
+    let broken = "Song 3: the stream ended inside a frame (test)".to_string();
+    let told = report(&mut a, Some(broken.clone())).expect("told");
+    assert!(told.contains(file) && !told.contains("frame"), "{told}");
+    assert_eq!(report(&mut a, Some(broken)), None);
+    let other = "Song 4: no decoder for this file (test)".to_string();
+    assert!(report(&mut a, Some(other)).is_some_and(|t| t.contains(file)));
+    // Cleared (a track started), then the device fails again: told again.
+    assert_eq!(report(&mut a, None), None);
+    assert!(report(&mut a, Some(no_device)).is_some_and(|t| t.contains(device)));
+}

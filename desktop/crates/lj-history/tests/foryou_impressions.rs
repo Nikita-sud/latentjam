@@ -214,3 +214,30 @@ fn appends_after_the_first_rewrite_instead_of_rewriting_every_time() {
             .len()
     );
 }
+
+/// Another writer (the player clearing the listening history) empties the file: the journal
+/// keeps showing its old offers until it is told to read again, and then shows none, writing
+/// nothing itself.
+#[test]
+fn a_reload_after_another_writer_cleared_the_file_shows_no_old_offer() {
+    let dir = std::env::temp_dir().join(format!("lj-history-foryou-reload-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("foryou_impressions.txt");
+    let journal = ForYouImpressions::new(lj_history::files::LinesFile::new(path.clone()));
+    journal.record(&[impression("a", 10)]).unwrap();
+    assert_eq!(journal.last_shown_days(11).unwrap().len(), 1);
+    lj_history::files::LinesFile::new(path.clone())
+        .write(&[])
+        .unwrap();
+    journal.reload();
+    assert!(journal.last_shown_days(11).unwrap().is_empty());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
+    // A later offer starts from the emptied file.
+    journal.record(&[impression("b", 12)]).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap().trim_end(),
+        "v1|62|daypart|12"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

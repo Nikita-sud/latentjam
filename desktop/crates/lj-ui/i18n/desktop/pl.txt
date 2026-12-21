@@ -842,3 +842,22 @@ pl: Nie udało się odczytać zapisanych tu ustawień telefonu. Ich plik zachowa
 ## not be removed or emptied, so nothing of the history was cleared; it is all still there.
 en: The listening history could not be cleared right now because one of its files is busy. Nothing was cleared; try again in a moment.
 pl: Nie udało się teraz wyczyścić historii słuchania, ponieważ jeden z jej plików jest zajęty. Nic nie zostało usunięte; spróbuj ponownie za chwilę.
+
+[history_clear_partial]
+## A snackbar after Clear listening history: the history itself was cleared, but something that
+## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
+## listens kept back during a restore) could not be removed; it stays until asked again.
+en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
+pl: Historia słuchania została wyczyszczona, ale części powiązanych z nią danych nie udało się teraz usunąć. Wyczyść historię ponownie za chwilę.
+
+[sound_device_failed]
+## A snackbar when playback cannot start or stops because no sound device could be opened, or
+## the one in use was disconnected. Told once until the trouble clears.
+en: Nothing can play: the sound device could not be opened or was disconnected. Check that speakers or headphones are connected.
+pl: Nie można niczego odtworzyć: nie udało się otworzyć urządzenia dźwiękowego albo zostało ono odłączone. Sprawdź, czy głośniki lub słuchawki są podłączone.
+
+[file_cannot_play]
+## A snackbar when a song's file could not be opened or played (missing, damaged, or a format
+## the player cannot read). Told once for each new failure.
+en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
+pl: Nie udało się odtworzyć utworu. Jego pliku może brakować, może być uszkodzony lub mieć nieobsługiwany format.

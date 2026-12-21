@@ -173,10 +173,34 @@ pub enum Command {
 pub struct HistoryClearing {
     /// The number the request carried.
     pub request: u64,
-    /// `false`: the history could not be cleared (a file of it was busy) and nothing of it was
-    /// cleared; it is all still there.
-    pub cleared: bool,
+    pub outcome: ClearOutcome,
 }
+
+/// How far a "Clear history" went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClearOutcome {
+    /// The log and everything "Clear history" promises (the listens a restore holds, SMART's
+    /// impression log, the heart times, the For You offers) are gone.
+    Cleared,
+    /// Nothing was cleared (a file of the history was busy, or the log could not be read or
+    /// removed): it is all still there.
+    Refused,
+    /// The log was emptied, but something that goes with it could not be (it stays on disk;
+    /// asking again clears it).
+    Partly,
+}
+
+/// What [`PlayerState::last_error`] is about, for the window to put it in plain words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayerErrorKind {
+    /// No sound device could be opened, or the one in use went away.
+    Device,
+    /// A file could not be opened or played.
+    File,
+}
+
+/// How [`PlayerState::last_error`] begins when it is about the sound device.
+pub const DEVICE_ERROR: &str = "Sound device";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SleepRequest {
@@ -225,7 +249,7 @@ pub struct PlayerState {
     pub output_route: String,
     pub sleep_timer: SleepTimerState,
     /// The last thing that went wrong (a file that would not play, the sound device), for the
-    /// window to show. Cleared when a track starts.
+    /// window to show ([`PlayerState::last_error_kind`] says which). Cleared when a track starts.
     pub last_error: Option<String>,
     /// Counts the starts the listener asked for (a tapped track, a played list, a planned
     /// start, opened files, a queue row): a start that plans first reads it when tapped and
@@ -234,6 +258,19 @@ pub struct PlayerState {
     /// The last "Clear history" the player carried out, and whether it cleared: `None` before
     /// the first.
     pub history_clearing: Option<HistoryClearing>,
+}
+
+impl PlayerState {
+    /// What [`last_error`](Self::last_error) is about: the sound device when it begins with
+    /// [`DEVICE_ERROR`], else a file (one that would not play, or opened files that failed).
+    pub fn last_error_kind(&self) -> Option<PlayerErrorKind> {
+        let error = self.last_error.as_deref()?;
+        Some(if error.starts_with(DEVICE_ERROR) {
+            PlayerErrorKind::Device
+        } else {
+            PlayerErrorKind::File
+        })
+    }
 }
 
 impl Default for PlayerState {

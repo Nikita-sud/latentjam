@@ -16,7 +16,7 @@ use lj_library::{
     AutoPlaylist, AutoPlaylistKind, FolderNode, FolderSort, FolderTree, Playlist, PlaylistSort,
     PlaylistTrackChange, SongSortDirection,
 };
-use lj_player::Command;
+use lj_player::{ClearOutcome, Command, PlayerErrorKind};
 
 use super::data::{Plays, Stores};
 use super::library::{Lib, Sections};
@@ -198,7 +198,8 @@ pub enum X {
     AddAllFavorites(String),
     SortPlaylist(PlaylistSort),
     PlDrag(PlDrag),
-    PlaysReady(Arc<Plays>),
+    /// A play count read and the number it was asked with ([`X::plays_asked`]).
+    PlaysReady(u64, Arc<Plays>),
     FolderView(bool),
     /// Play, shuffle or SMART everything in the open folder and below it: worked out on the
     /// click, not with every frame of the page.
@@ -342,6 +343,12 @@ pub struct State {
     /// what the window shows of the history is cleared only once the player says it cleared
     /// ([`lj_player::PlayerState::history_clearing`]).
     pub clearing_history: Option<u64>,
+    /// The number of the last play count read asked for ([`App::load_plays`]): an answer of an
+    /// earlier one (started before a "Clear history", say) is dropped, never shown over it.
+    pub plays_asked: u64,
+    /// The player's error the listener was last told of ([`App::tell_player_error`]), as it
+    /// was keyed: told once, not again at every state until it changes or clears.
+    pub error_told: Option<String>,
     /// Settings → SMART's status and tools.
     pub smart: super::smart_page::SmartPage,
     /// Settings → Sound's saved equalizer presets.
@@ -401,6 +408,8 @@ impl State {
             m3u_waiting: Vec::new(),
             hidden_unread_said: false,
             clearing_history: None,
+            plays_asked: 0,
+            error_told: None,
             smart: Default::default(),
             eq_presets: Default::default(),
             delete: Default::default(),
@@ -605,11 +614,14 @@ impl App {
             .collect()
     }
 
-    pub fn load_plays(&self) -> Task<Message> {
+    /// Reads the play counts off the window's thread; only the last asked for is shown.
+    pub fn load_plays(&mut self) -> Task<Message> {
+        self.x.plays_asked += 1;
+        let asked = self.x.plays_asked;
         let dir = self.deps.dirs.data.clone();
         blocking(
             move || Arc::new(Plays::read(&dir)),
-            |p| xm(X::PlaysReady(p)),
+            move |p| xm(X::PlaysReady(asked, p)),
         )
     }
 
@@ -1389,7 +1401,12 @@ impl App {
                 Task::none()
             }
             X::PlDrag(d) => self.playlist_drag(d),
-            X::PlaysReady(p) => {
+            X::PlaysReady(asked, p) => {
+                // A read asked for before a later one (one from before a "Clear history") may
+                // land after it: its counts are older, and dropped.
+                if asked != self.x.plays_asked {
+                    return Task::none();
+                }
                 self.x.plays = p;
                 if matches!(self.page, Page::Playlists | Page::Playlist(_)) {
                     self.rebuild();
@@ -2010,10 +2027,12 @@ impl App {
     }
 
     /// The player's answer to the "Clear history" the window is waiting for, once it comes in
-    /// a report. Cleared: what the window derives from the history goes too, and the log is read
-    /// again. Refused: the history is all still on disk, so nothing here is cleared either (no
-    /// For You memory, heart times, counts or statistics shown as gone that are still there),
-    /// and the listener is told to try again.
+    /// a report. The player cleared everything the button promises on its own thread (the log,
+    /// SMART's impression log, the heart times, For You's offers), so the window only drops its
+    /// copies and reads the files again. Refused: the history is all still on disk, so nothing
+    /// here changes either (no For You memory, heart times, counts or statistics shown as gone
+    /// that are still there), and the listener is told to try again. Partly: the log is empty but
+    /// something that goes with it stays; the window shows what is on disk and says so.
     pub(super) fn history_cleared(&mut self) -> Task<Message> {
         let (Some(asked), Some(answer)) = (self.x.clearing_history, self.ps.history_clearing)
         else {
@@ -2023,19 +2042,45 @@ impl App {
             return Task::none();
         }
         self.x.clearing_history = None;
-        if !answer.cleared {
+        if answer.outcome == ClearOutcome::Refused {
             return self.tell(s::history_clear_failed().to_string());
         }
-        // When each song was hearted is listening data: it goes too (App.kt:4810).
-        self.hearts.times.clear();
+        self.hearts.times.cleared_elsewhere();
         self.fy.forget();
         self.x.plays = Arc::new(Plays::default());
         self.x.stats = None;
-        let dir = self.deps.dirs.data.clone();
-        blocking(
-            move || Arc::new(Plays::read(&dir)),
-            |p| xm(X::PlaysReady(p)),
-        )
+        let plays = self.load_plays();
+        if answer.outcome == ClearOutcome::Partly {
+            return Task::batch([plays, self.tell(s::history_clear_partial().to_string())]);
+        }
+        plays
+    }
+
+    /// Tells the listener, once, of a new error the player reports (`last_error`): in plain
+    /// words for the sound device or a file that cannot be played; the player's own text goes
+    /// to stderr only. Not told again for the same error at every state, nor for another detail of the
+    /// sound device's trouble (a retry that fails again), until it clears or changes kind. Only
+    /// a compare at each report: no work while nothing happens.
+    pub(super) fn tell_player_error(&mut self) -> Task<Message> {
+        let kind = self.ps.last_error_kind();
+        let key = match kind {
+            None => None,
+            Some(PlayerErrorKind::Device) => Some(lj_player::DEVICE_ERROR.to_string()),
+            Some(PlayerErrorKind::File) => self.ps.last_error.clone(),
+        };
+        if key == self.x.error_told {
+            return Task::none();
+        }
+        self.x.error_told = key;
+        if let Some(raw) = self.ps.last_error.as_deref() {
+            // The player's own words stay for a bug report, on stderr only.
+            eprintln!("[player] told the listener of: {raw}");
+        }
+        match kind {
+            None => Task::none(),
+            Some(PlayerErrorKind::Device) => self.tell(s::sound_device_failed().to_string()),
+            Some(PlayerErrorKind::File) => self.tell(s::file_cannot_play().to_string()),
+        }
     }
 
     fn history_off(&mut self, c: HistoryChoice) -> Task<Message> {

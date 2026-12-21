@@ -836,3 +836,22 @@ pt-BR: Não foi possível ler as configurações do celular guardadas aqui. O ar
 ## not be removed or emptied, so nothing of the history was cleared; it is all still there.
 en: The listening history could not be cleared right now because one of its files is busy. Nothing was cleared; try again in a moment.
 pt-BR: Não foi possível limpar o histórico de reprodução agora porque um dos arquivos dele está em uso. Nada foi apagado; tente de novo em instantes.
+
+[history_clear_partial]
+## A snackbar after Clear listening history: the history itself was cleared, but something that
+## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
+## listens kept back during a restore) could not be removed; it stays until asked again.
+en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
+pt-BR: O histórico de reprodução foi limpo, mas parte do que vem com ele não pôde ser removida agora. Limpe o histórico de novo em instantes.
+
+[sound_device_failed]
+## A snackbar when playback cannot start or stops because no sound device could be opened, or
+## the one in use was disconnected. Told once until the trouble clears.
+en: Nothing can play: the sound device could not be opened or was disconnected. Check that speakers or headphones are connected.
+pt-BR: Nada pode tocar: o dispositivo de som não pôde ser aberto ou foi desconectado. Verifique se os alto-falantes ou fones de ouvido estão conectados.
+
+[file_cannot_play]
+## A snackbar when a song's file could not be opened or played (missing, damaged, or a format
+## the player cannot read). Told once for each new failure.
+en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
+pt-BR: Não foi possível tocar uma música. O arquivo dela pode estar faltando, danificado ou em um formato sem suporte.
