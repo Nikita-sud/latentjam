@@ -115,6 +115,15 @@ fn quadrant(x: f32, y: f32, (mid_x, mid_y): (f32, f32)) -> usize {
     usize::from(x >= mid_x) | (usize::from(y >= mid_y) << 1)
 }
 
+/// Gives back what a buffer took when its branch was far larger: while the map turns, each of the
+/// branches is the largest at some time.
+fn trim<T>(buffer: &mut Vec<T>) {
+    let kept = buffer.len() + 64;
+    if buffer.capacity() > 4 * kept {
+        buffer.shrink_to(2 * kept);
+    }
+}
+
 /// Cells in the walk's order.
 #[derive(Default)]
 struct Cells {
@@ -247,6 +256,11 @@ impl Branch {
             }
         }
         cells.close(0);
+        points.iter_mut().for_each(trim);
+        trim(quadrants);
+        trim(&mut cells.cells);
+        trim(&mut cells.order);
+        trim(&mut cells.seat);
     }
 }
 

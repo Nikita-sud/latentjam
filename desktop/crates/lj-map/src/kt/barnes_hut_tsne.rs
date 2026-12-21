@@ -429,10 +429,10 @@ pub(crate) fn nearest_of(
     }
 }
 
-/// Rows one task takes: one on one thread, which so polls as often as the Kotlin.
+/// Rows one task takes: fewer on one thread, so that a cancelled layout ends as soon as before.
 fn rows_per_task(threads: usize) -> usize {
     if threads == 1 {
-        1
+        8
     } else {
         32
     }
