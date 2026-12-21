@@ -161,6 +161,75 @@ impl Dot for super::x86::Avx2 {
     }
 }
 
+/// `Avx2` with the EVEX form of the 256-bit `vpdpbusd`, for the tests. Processors with AVX512-VNNI
+/// but without AVX-VNNI (Ice Lake servers, Zen 4: most machines of CI) cannot run the VEX form
+/// that [`Dot`] uses on `Avx2`; the EVEX form (AVX512-VNNI with VL) is the same operation on the
+/// same registers, so there the 256-bit kernel runs on hardware through this type.
+#[cfg(all(target_arch = "x86_64", test))]
+#[derive(Clone, Copy)]
+pub(crate) struct Avx2Evex;
+
+#[cfg(all(target_arch = "x86_64", test))]
+mod evex {
+    use super::{super::x86::Avx2, Avx2Evex, Dot, Wide};
+    use std::arch::x86_64::*;
+
+    macro_rules! as_avx2 {
+        ($($name:ident($($a:ident: $t:ty),*) $(-> $r:ty)?;)*) => {
+            $(
+                #[inline(always)]
+                unsafe fn $name($($a: $t),*) $(-> $r)? {
+                    <Avx2 as Wide>::$name($($a),*)
+                }
+            )*
+        };
+    }
+
+    impl Wide for Avx2Evex {
+        const W: usize = 8;
+        type I = __m256i;
+        type F = __m256;
+
+        as_avx2! {
+            set1_i32(x: i32) -> __m256i;
+            loadu_i(p: *const u8) -> __m256i;
+            storeu_i(p: *mut u8, a: __m256i);
+            add_i32(a: __m256i, b: __m256i) -> __m256i;
+            mullo_i32(a: __m256i, b: __m256i) -> __m256i;
+            and_i(a: __m256i, b: __m256i) -> __m256i;
+            or_i(a: __m256i, b: __m256i) -> __m256i;
+            xor_i(a: __m256i, b: __m256i) -> __m256i;
+            shl23(a: __m256i) -> __m256i;
+            zero_f() -> __m256;
+            set1_f(x: f32) -> __m256;
+            loadu_f(p: *const f32) -> __m256;
+            storeu_f(p: *mut f32, a: __m256);
+            add_f(a: __m256, b: __m256) -> __m256;
+            sub_f(a: __m256, b: __m256) -> __m256;
+            mul_f(a: __m256, b: __m256) -> __m256;
+            div_f(a: __m256, b: __m256) -> __m256;
+            fmadd_f(a: __m256, b: __m256, c: __m256) -> __m256;
+            max_f(a: __m256, b: __m256) -> __m256;
+            min_f(a: __m256, b: __m256) -> __m256;
+            pick_gt_f(a: __m256, b: __m256, x: __m256, y: __m256) -> __m256;
+            cvt_i32_f(a: __m256i) -> __m256;
+            cvt_f_i32(a: __m256) -> __m256i;
+            cvtt_f_i32(a: __m256) -> __m256i;
+            f_as_i(a: __m256) -> __m256i;
+            i_as_f(a: __m256i) -> __m256;
+        }
+    }
+
+    impl Dot for Avx2Evex {
+        /// `_mm256_dpbusd_epi32(src, a: unsigned, b: signed)` (AVX512-VNNI with VL).
+        #[inline]
+        #[target_feature(enable = "avx512vnni,avx512vl")]
+        unsafe fn dpbusd(acc: __m256i, a: __m256i, b: __m256i) -> __m256i {
+            _mm256_dpbusd_epi32(acc, a, b)
+        }
+    }
+}
+
 /// 512 bits: AVX-512 F, BW, DQ, VL and VNNI (`Features::avx512_vnni`).
 #[cfg(target_arch = "x86_64")]
 #[derive(Clone, Copy)]
@@ -513,7 +582,7 @@ mod tests {
     fn hardware_methods_match_the_lane_models() {
         let f = crate::ops::simd::features();
         println!(
-            "512-bit methods {}, 256-bit vpdpbusd {}",
+            "512-bit methods {0}, 256-bit vpdpbusd: VEX form {1}, EVEX form {0}",
             if f.avx512_vnni { "compared" } else { "SKIPPED" },
             if f.avx_vnni { "compared" } else { "SKIPPED" }
         );
@@ -581,7 +650,13 @@ mod tests {
             }
             if f.avx512_vnni {
                 // SAFETY: the AVX-512 set was detected; loads and stores use local arrays.
-                unsafe { compare512(a, b, c, x, y, z, w) };
+                unsafe {
+                    compare512(a, b, c, x, y, z, w);
+                    let mut hw = [0i32; 8];
+                    dot256_evex(&a, &b, &c, &mut hw);
+                    let want: [i32; 8] = std::array::from_fn(|l| dpbusd_lane(a[l], b[l], c[l]));
+                    assert_eq!(hw, want, "EVEX form");
+                }
             }
         }
     }
@@ -593,6 +668,14 @@ mod tests {
         let ld = |v: &[i32; 16]| <Avx2 as Wide>::loadu_i(v.as_ptr().cast());
         let r = <Avx2 as Dot>::dpbusd(ld(acc), ld(a), ld(b));
         <Avx2 as Wide>::storeu_i(out.as_mut_ptr().cast(), r);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2,avx512vl,avx512vnni")]
+    unsafe fn dot256_evex(acc: &[i32; 16], a: &[i32; 16], b: &[i32; 16], out: &mut [i32; 8]) {
+        let ld = |v: &[i32; 16]| <Avx2Evex as Wide>::loadu_i(v.as_ptr().cast());
+        let r = <Avx2Evex as Dot>::dpbusd(ld(acc), ld(a), ld(b));
+        <Avx2Evex as Wide>::storeu_i(out.as_mut_ptr().cast(), r);
     }
 
     #[cfg(target_arch = "x86_64")]

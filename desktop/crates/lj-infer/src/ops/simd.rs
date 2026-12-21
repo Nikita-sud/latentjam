@@ -174,6 +174,21 @@ mod tests {
             },
             f.int8_kernel()
         );
+        if cfg!(target_arch = "x86_64") {
+            // `cargo test` hides what a passing test prints; CI shows this one's output
+            println!(
+                "tests on this hardware: AVX2 kernels {}, 512-bit kernels {}, \
+                 256-bit vpdpbusd {}",
+                if f.avx2_fma { "run" } else { "SKIPPED" },
+                if f.avx512_vnni { "run" } else { "SKIPPED" },
+                match (f.avx_vnni, f.avx512_vnni) {
+                    (true, true) => "run in both encodings",
+                    (true, false) => "run (VEX, the shipped form)",
+                    (false, true) => "run (EVEX form only)",
+                    (false, false) => "SKIPPED",
+                }
+            );
+        }
         assert!(!(simd_off() || capped_at_avx2()) || !(f.avx512_vnni || f.avx_vnni));
         let expected = cfg!(target_arch = "x86_64")
             && std::env::var_os("LJ_INFER_EXPECT_AVX2").is_some_and(|v| v != "0");

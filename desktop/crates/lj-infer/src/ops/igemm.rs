@@ -1094,6 +1094,20 @@ mod tests {
         }
     }
 
+    /// The 256-bit kernel of `gemm_avx_vnni` for a processor with AVX-512 but without AVX-VNNI.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2,avx512f,avx512bw,avx512dq,avx512vl,avx512vnni")]
+    unsafe fn gemm_vnni_256_evex(
+        a: &[i8],
+        m: usize,
+        b: &PackedB,
+        out: &mut [i32],
+        ldo: usize,
+        off: i32,
+    ) {
+        gemm_vnni_x86::<crate::ops::wide::Avx2Evex>(a, m, b, out, ldo, off)
+    }
+
     /// The `vpdpbusd` kernel on the lane models of both widths (every machine) and on the hardware
     /// (where the CPU has it; the log says which ran) against sums taken in 64 bits straight from
     /// the operands: random values, the extremes of int8 in every combination, uint8 inputs at 0
@@ -1108,7 +1122,7 @@ mod tests {
         };
         let f = features();
         println!(
-            "int8 vpdpbusd kernels on the hardware: 512-bit {}, 256-bit {}",
+            "int8 vpdpbusd kernels on the hardware: 512-bit {0}, 256-bit {1} (EVEX form {0})",
             if f.avx512_vnni { "run" } else { "SKIPPED" },
             if f.avx_vnni { "run" } else { "SKIPPED" }
         );
@@ -1187,6 +1201,12 @@ mod tests {
                                 // SAFETY: AVX2 and AVX-VNNI were detected; sizes asserted inside.
                                 unsafe { gemm_avx_vnni(&ap, m, &pb, &mut hw, ldo, off) };
                                 assert_eq!(hw, want, "avx vnni {what}");
+                            }
+                            if cols == 8 && f.avx512_vnni {
+                                let mut hw = vec![7i32; m * ldo];
+                                // SAFETY: the AVX-512 set was detected; sizes asserted inside.
+                                unsafe { gemm_vnni_256_evex(&ap, m, &pb, &mut hw, ldo, off) };
+                                assert_eq!(hw, want, "256-bit EVEX {what}");
                             }
                         }
                     }
