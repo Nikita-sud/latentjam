@@ -160,6 +160,14 @@ jobs:
         run: cargo test --locked --profile ci-release -p lj-infer --no-fail-fast
         env:
           LJ_INFER_NO_SIMD: "1"
+      # The hosted x86-64 machines have AVX-512 and would run its kernels only; most listeners'
+      # processors stop at AVX2.
+      - name: Tests with AVX2 at most
+        if: matrix.part == 'release' && runner.arch == 'X64'
+        run: cargo test --locked --profile ci-release -p lj-infer --no-fail-fast
+        env:
+          LJ_INFER_MAX_AVX2: "1"
+          LJ_INFER_EXPECT_AVX2: "1"
       - name: Release binary
         if: matrix.part == 'release' && runner.os == 'Windows'
         run: |
