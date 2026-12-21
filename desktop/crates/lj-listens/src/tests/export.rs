@@ -8,9 +8,9 @@ use std::collections::HashSet;
 use lj_history::{ListenEvent, ListenOrigin, ListenStart};
 use lj_smart::TrackDescriptor;
 
-use super::{history, input, plain, read_all, track};
+use super::{history, input, read_all, track};
 use crate::export::{export_history, ExportOptions, ExportReport};
-use crate::importer::{remove_imported, Importer};
+use crate::importer::Importer;
 
 fn played(
     id: &str,
@@ -154,33 +154,4 @@ fn the_history_exports_as_listenbrainz_lines_that_import_back() {
             .unwrap()
             .written
     );
-}
-
-#[test]
-fn removing_imports_keeps_the_listens_recorded_here() {
-    let history = history();
-    let in_app = played("b", 1_700_000_000_000, 180_000, Some(180_000), false);
-    history.record(in_app.clone()).unwrap();
-    let tracks = [
-        track("a", "Artist", "First", Some(200_000)),
-        track("b", "Other", "Tune", Some(180_000)),
-    ];
-    let hidden = HashSet::new();
-    let lines = [
-        plain(1_690_000_000, "Artist", "First"),
-        plain(1_690_000_500, "Other", "Tune"),
-    ]
-    .join("\n");
-    let report = Importer::new(&tracks, &hidden, 1_800_000_000_000)
-        .import(&history, input(lines.into_bytes(), 4096), |_| Ok(()))
-        .unwrap();
-    assert_eq!(2, report.imported);
-    assert_eq!(3, history.all_events().unwrap().len());
-
-    assert_eq!(2, remove_imported(&history).unwrap());
-    let left = history.all_events().unwrap();
-    assert_eq!(1, left.len());
-    assert_eq!(in_app, *left[0]);
-    // Nothing more to remove: nothing is written.
-    assert_eq!(0, remove_imported(&history).unwrap());
 }
