@@ -19,6 +19,8 @@ pub(crate) mod region;
 pub(crate) mod requant;
 pub(crate) mod shape;
 pub mod simd;
+#[cfg(any(target_arch = "x86_64", test))]
+pub(crate) mod x86;
 
 use std::sync::Arc;
 

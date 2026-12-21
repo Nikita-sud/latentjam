@@ -177,6 +177,104 @@ fn tile_plain(
     tile_body(ap, bp, k, bk, alpha, bias, out, ldo, mr, nr)
 }
 
+/// x86: one full `MR x NR` tile (K > 0), generic over the vector operations of `super::x86`.
+/// Four rows at a time: columns 0..7 of a row in a 256-bit accumulator, 8..11 in a 128-bit one
+/// (eight accumulators). Per element exactly [`tile_body`]'s arithmetic: inside each K block
+/// `acc = fma(a[r], b[c], acc)` from +0 over increasing K (`fmadd`: one rounding like
+/// `mul_add`; a fused product does not depend on the order of its two factors), then the block
+/// combination `acc * alpha`, `fma(acc, alpha, bias)` or `fma(acc, alpha, previous)`.
+#[cfg(any(target_arch = "x86_64", test))]
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+unsafe fn tile_full_x86<V: super::x86::Simd>(
+    ap: &[f32],
+    bp: &[f32],
+    k: usize,
+    bk: usize,
+    alpha: f32,
+    bias: Option<&[f32]>,
+    out: &mut [f32],
+    ldo: usize,
+) {
+    assert!(k > 0 && ap.len() >= k * MR && bp.len() >= k * NR && out.len() >= (MR - 1) * ldo + NR);
+    assert!(bias.is_none_or(|b| b.len() >= NR));
+    let (pa, pb, po) = (ap.as_ptr(), bp.as_ptr(), out.as_mut_ptr());
+    let (va8, va4) = (V::set1_f(alpha), V::set1_q(alpha));
+    for h in 0..2 {
+        let mut kb = 0;
+        while kb < k {
+            let ke = k.min(kb + bk);
+            let mut w = [V::zero_f(); 4];
+            let mut t = [V::zero_q(); 4];
+            for kk in kb..ke {
+                let b8 = V::loadu_f(pb.add(kk * NR));
+                let b4 = V::loadu_q(pb.add(kk * NR + 8));
+                for q in 0..4 {
+                    let x = *pa.add(kk * MR + 4 * h + q);
+                    w[q] = V::fmadd_f(V::set1_f(x), b8, w[q]);
+                    t[q] = V::fmadd_q(V::set1_q(x), b4, t[q]);
+                }
+            }
+            for q in 0..4 {
+                let row = po.add((4 * h + q) * ldo);
+                let (r8, r4) = if kb > 0 {
+                    (
+                        V::fmadd_f(w[q], va8, V::loadu_f(row)),
+                        V::fmadd_q(t[q], va4, V::loadu_q(row.add(8))),
+                    )
+                } else if let Some(b) = bias {
+                    (
+                        V::fmadd_f(w[q], va8, V::loadu_f(b.as_ptr())),
+                        V::fmadd_q(t[q], va4, V::loadu_q(b.as_ptr().add(8))),
+                    )
+                } else {
+                    (V::mul_f(w[q], va8), V::mul_q(t[q], va4))
+                };
+                V::storeu_f(row, r8);
+                V::storeu_q(row.add(8), r4);
+            }
+            kb = ke;
+        }
+    }
+}
+
+/// [`tile_full_x86`] for any tile: K = 0 by the plain loop, a partial tile through a full one in
+/// a scratch block (the panels are zero padded and padded lanes never mix with real ones, so the
+/// corner's bits are unchanged), as `tile_neon` does.
+#[cfg(any(target_arch = "x86_64", test))]
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+unsafe fn tile_x86<V: super::x86::Simd>(
+    ap: &[f32],
+    bp: &[f32],
+    k: usize,
+    bk: usize,
+    alpha: f32,
+    bias: Option<&[f32]>,
+    out: &mut [f32],
+    ldo: usize,
+    mr: usize,
+    nr: usize,
+) {
+    if k == 0 {
+        return tile_body(ap, bp, k, bk, alpha, bias, out, ldo, mr, nr);
+    }
+    if mr != MR || nr != NR {
+        let mut tmp = [0.0f32; MR * NR];
+        let mut bias_pad = [0.0f32; NR];
+        let bias_t = bias.map(|b| {
+            bias_pad[..nr].copy_from_slice(&b[..nr]);
+            &bias_pad[..]
+        });
+        tile_full_x86::<V>(ap, bp, k, bk, alpha, bias_t, &mut tmp, NR);
+        for r in 0..mr {
+            out[r * ldo..r * ldo + nr].copy_from_slice(&tmp[r * NR..r * NR + nr]);
+        }
+        return;
+    }
+    tile_full_x86::<V>(ap, bp, k, bk, alpha, bias, out, ldo)
+}
+
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
 #[allow(clippy::too_many_arguments)]
@@ -192,7 +290,7 @@ unsafe fn tile_avx2(
     mr: usize,
     nr: usize,
 ) {
-    tile_body(ap, bp, k, bk, alpha, bias, out, ldo, mr, nr)
+    tile_x86::<super::x86::Avx2>(ap, bp, k, bk, alpha, bias, out, ldo, mr, nr)
 }
 
 /// NEON: 8 x 12 accumulators in registers, `fmla` by element (one rounding, like `mul_add`).
@@ -413,7 +511,8 @@ fn sgemm_rows(
             }
             #[cfg(target_arch = "x86_64")]
             if simd && f.avx2_fma {
-                // SAFETY: the CPU has AVX2 and FMA (checked at run time).
+                // SAFETY: the CPU has AVX2 and FMA (checked at run time); slice bounds are
+                // asserted inside.
                 unsafe { tile_avx2(apanel, bpp, k, bk, alpha, bias_p, o, n, mr, nr) };
                 continue;
             }
@@ -1879,6 +1978,88 @@ mod tests {
                     bits(got.as_f32().unwrap()),
                     "{ab:?} m {m} k {k} n {n} threads {threads}"
                 );
+            }
+        }
+    }
+
+    /// The x86 tile on the lane model (every machine) and on the hardware (x86-64 with AVX2 and
+    /// FMA) against the plain tile: full and partial tiles, one and several K blocks, alpha, bias,
+    /// and edge values (±0, ±inf, subnormals, values whose products overflow). With NaN inputs only
+    /// NaN-ness is compared: which NaN an fma returns is not fixed across implementations.
+    #[test]
+    fn x86_tile_matches_plain() {
+        let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        let canon = |v: &[f32]| {
+            v.iter()
+                .map(|x| if x.is_nan() { u32::MAX } else { x.to_bits() })
+                .collect::<Vec<_>>()
+        };
+        for &(k, bk) in &[
+            (1usize, 256usize),
+            (7, 256),
+            (64, 64),
+            (300, 128),
+            (513, 256),
+        ] {
+            let mut ap = rnd(k * MR, 21 + k as u64);
+            let mut bp = rnd(k * NR, 22 + k as u64);
+            for (i, x) in [
+                f32::INFINITY,
+                -f32::INFINITY,
+                -0.0,
+                0.0,
+                1e-42,
+                -3e38,
+                3e38,
+                1e-38,
+            ]
+            .iter()
+            .enumerate()
+            {
+                ap[(i * 7919) % (k * MR)] = *x;
+                bp[(i * 104_729 + 5) % (k * NR)] = *x;
+            }
+            let bias = rnd(NR, 23);
+            for nan in [false, true] {
+                if nan {
+                    ap[3 % (k * MR)] = f32::NAN;
+                    bp[(k * NR) / 2] = -f32::NAN;
+                }
+                for &(mr, nr) in &[(MR, NR), (3, NR), (MR, 5), (1, 1), (6, 11)] {
+                    for alpha in [1.0f32, 0.125, -1.75] {
+                        for bv in [None, Some(&bias[..])] {
+                            let ldo = NR + 2;
+                            let mut want = vec![5.0f32; MR * ldo];
+                            tile_plain(&ap, &bp, k, bk, alpha, bv, &mut want, ldo, mr, nr);
+                            let mut got = vec![5.0f32; MR * ldo];
+                            // SAFETY: the lane model touches only the slices, sized as asserted.
+                            unsafe {
+                                tile_x86::<crate::ops::x86::Emu>(
+                                    &ap, &bp, k, bk, alpha, bv, &mut got, ldo, mr, nr,
+                                )
+                            };
+                            let what = format!("k {k} bk {bk} {mr}x{nr} alpha {alpha} nan {nan}");
+                            if nan {
+                                assert_eq!(canon(&want), canon(&got), "model {what}");
+                            } else {
+                                assert_eq!(bits(&want), bits(&got), "model {what}");
+                            }
+                            #[cfg(target_arch = "x86_64")]
+                            if features().avx2_fma {
+                                let mut hw = vec![5.0f32; MR * ldo];
+                                // SAFETY: AVX2 and FMA were detected; slices sized as asserted.
+                                unsafe {
+                                    tile_avx2(&ap, &bp, k, bk, alpha, bv, &mut hw, ldo, mr, nr)
+                                };
+                                if nan {
+                                    assert_eq!(canon(&want), canon(&hw), "avx2 {what}");
+                                } else {
+                                    assert_eq!(bits(&want), bits(&hw), "avx2 {what}");
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

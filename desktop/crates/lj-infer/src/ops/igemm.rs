@@ -10,7 +10,7 @@
 //!   multiplies a 2x8 by an 8x2 block into a 2x2 block of sums (twice the work of `SDOT`).
 //!
 //! Integer sums are exact in any order, so the plain loop, the `SDOT` and `SMMLA` kernels and the
-//! AVX2 build of the plain loop give identical results; tests check it.
+//! AVX2 kernel (`vpmaddwd` on operands widened to 16 bits) give identical results; tests check it.
 
 use super::simd::features;
 
@@ -296,10 +296,88 @@ pub(crate) fn gemm_plain(a: &[i8], m: usize, b: &PackedB, out: &mut [i32], ldo: 
     gemm_body(a, m, b, out, ldo)
 }
 
+/// The x86 kernel for the `dot4` layout, generic over the vector operations of `super::x86`:
+/// the hardware in [`gemm_avx2`], the lane model in the tests.
+///
+/// Per output the plain loop's arithmetic: `acc[r][c] = sum_g sum_t a[g][4r + t] * b[g][4c + t]`
+/// over the K groups `g` of 4 values (A's 32 bytes of a group hold rows 0..7 at `4 r`, B's
+/// columns 0..7 at `4 c`), every product of two int8 exact and every sum modulo 2^32, which is
+/// the plain `+=` whenever that does not overflow (and integer sums do not depend on the order).
+///
+/// Four rows at a time (eight accumulators and the operands fit the 16 registers), per group:
+/// * B's columns 0..3 and 4..7 sign-extended to 16 bits (`cvt_i8_i16`): `blo` lane `4c + t`
+///   holds `b[c][t]`, `bhi` the same for columns 4..7;
+/// * the four rows' 16 bytes sign-extended: 64-bit lane `q` holds row `q`'s four values, and
+///   `permute4x64::<q * 0x55>` copies it to all four 64-bit lanes, so lane `4c + t` is `a[q][t]`;
+/// * `madd_i16(blo, aq)` gives 32-bit lane `2c + p` = `b[c][2p] a[q][2p] + b[c][2p+1] a[q][2p+1]`.
+///   Each product is in [-16256, 16384] (operands in [-128, 127]), a pair in [-32512, 32768]:
+///   exact in the i32 lane. `vpmaddwd` does not saturate (its one wrap needs four -32768 inputs,
+///   impossible after sign extension of int8). `vpmaddubsw`, which does saturate, is not used.
+/// * after the last group, `hadd_i32(lo, hi)` adds the pair halves of each column (half 0 of the
+///   result is columns `[0, 1, 4, 5]`, half 1 `[2, 3, 6, 7]`) and `permute4x64::<0b11_01_10_00>`
+///   (64-bit lanes 0, 2, 1, 3) puts the columns in order.
+#[cfg(any(target_arch = "x86_64", test))]
+#[inline(always)]
+unsafe fn gemm_dot4_x86<V: super::x86::Simd>(
+    a: &[i8],
+    m: usize,
+    b: &PackedB,
+    out: &mut [i32],
+    ldo: usize,
+) {
+    let kp = b.kp;
+    debug_assert!(!b.layout.mmla && kp.is_multiple_of(4));
+    for ip in 0..m.div_ceil(P) {
+        let pa = a.as_ptr().add(ip * P * kp).cast::<u8>();
+        let mr = P.min(m - ip * P);
+        for jp in 0..b.n.div_ceil(P) {
+            let pb = b.data.as_ptr().add(jp * P * kp).cast::<u8>();
+            let nr = P.min(b.n - jp * P);
+            for half in 0..mr.div_ceil(4) {
+                let z = V::zero_i();
+                let (mut lo, mut hi) = ([z; 4], [z; 4]);
+                let mut o = 0;
+                while o < kp * P {
+                    let blo = V::cvt_i8_i16(V::loadu_h(pb.add(o)));
+                    let bhi = V::cvt_i8_i16(V::loadu_h(pb.add(o + 16)));
+                    let a4 = V::cvt_i8_i16(V::loadu_h(pa.add(o + 16 * half)));
+                    macro_rules! row {
+                        ($q:expr, $imm:expr) => {
+                            let aq = V::permute4x64::<$imm>(a4);
+                            lo[$q] = V::add_i32(lo[$q], V::madd_i16(blo, aq));
+                            hi[$q] = V::add_i32(hi[$q], V::madd_i16(bhi, aq));
+                        };
+                    }
+                    row!(0, 0x00);
+                    row!(1, 0x55);
+                    row!(2, 0xaa);
+                    row!(3, 0xff);
+                    o += P * 4;
+                }
+                for q in 0..4 {
+                    let r = 4 * half + q;
+                    if r >= mr {
+                        break;
+                    }
+                    let s = V::permute4x64::<0b11_01_10_00>(V::hadd_i32(lo[q], hi[q]));
+                    let o = (ip * P + r) * ldo + jp * P;
+                    if nr == P {
+                        V::storeu_i(out.as_mut_ptr().add(o).cast(), s);
+                    } else {
+                        let mut t = [0i32; P];
+                        V::storeu_i(t.as_mut_ptr().cast(), s);
+                        out[o..o + nr].copy_from_slice(&t[..nr]);
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn gemm_avx2(a: &[i8], m: usize, b: &PackedB, out: &mut [i32], ldo: usize) {
-    gemm_body(a, m, b, out, ldo)
+    gemm_dot4_x86::<super::x86::Avx2>(a, m, b, out, ldo)
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -474,8 +552,10 @@ pub(crate) fn gemm(a: &[i8], m: usize, b: &PackedB, out: &mut [i32], ldo: usize)
         return;
     }
     #[cfg(target_arch = "x86_64")]
-    if f.avx2_fma {
-        // SAFETY: the CPU has AVX2 (checked at run time).
+    if f.avx2 {
+        // SAFETY: the CPU has AVX2 (checked at run time); reads stay inside whole packed panels
+        // (A asserted above, B by construction), full 8-column stores only for rows < m and
+        // whole panels inside `n <= ldo`.
         unsafe { gemm_avx2(a, m, b, out, ldo) };
         return;
     }
@@ -554,6 +634,59 @@ mod tests {
                         assert_eq!(a[i], (src[r * lda + kk] ^ 0x80) as i8);
                         assert_eq!(b[i], a[i], "{lay:?} {cnt}x{k} r {r} kk {kk}");
                     }
+                }
+            }
+        }
+    }
+
+    /// The x86 kernel on the lane model (every machine) and on the hardware (x86-64 with AVX2)
+    /// against the plain loop: random operands, the extremes of int8 in every combination, and
+    /// shapes with partial panels, partial four-row halves and K not a multiple of 4.
+    #[test]
+    fn x86_kernel_matches_plain() {
+        let mut s = 777u32;
+        let mut rnd = || {
+            s = s.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (s >> 16) as u8 as i8
+        };
+        let lay = Layout { mmla: false };
+        for &(m, n, k) in &[
+            (1usize, 1usize, 1usize),
+            (3, 5, 7),
+            (4, 8, 4),
+            (5, 9, 13),
+            (8, 8, 16),
+            (13, 17, 47),
+            (16, 24, 256),
+            (9, 3, 1024),
+            (64, 40, 96),
+        ] {
+            for fill in 0..5 {
+                let pick = |i: usize, r: i8| match fill {
+                    0 => r,
+                    1 => -128,
+                    2 => 127,
+                    3 => [-128, 127, 0, -1][i % 4],
+                    _ => [127, -128, -128, 1, r][i % 5],
+                };
+                let a: Vec<i8> = (0..m * k).map(|i| pick(i, rnd())).collect();
+                let bt: Vec<i8> = (0..n * k).map(|i| pick(i * 7 + 1, rnd())).collect();
+                let pb = PackedB::with_layout(lay, n, k, |j, kk| bt[j * k + kk]);
+                let mut ap = vec![0i8; a_len(m, pb.kp)];
+                pack_a(&a, k, m, k, lay, pb.kp, &mut ap);
+                let ldo = n + 3;
+                let mut want = vec![7i32; m * ldo];
+                gemm_plain(&ap, m, &pb, &mut want, ldo);
+                let mut got = vec![7i32; m * ldo];
+                // SAFETY: the lane model touches only the buffers, whose sizes `gemm` asserts.
+                unsafe { gemm_dot4_x86::<crate::ops::x86::Emu>(&ap, m, &pb, &mut got, ldo) };
+                assert_eq!(got, want, "model {m}x{n}x{k} fill {fill}");
+                #[cfg(target_arch = "x86_64")]
+                if features().avx2 {
+                    let mut hw = vec![7i32; m * ldo];
+                    // SAFETY: AVX2 was detected; the buffers are sized as `gemm` asserts.
+                    unsafe { gemm_avx2(&ap, m, &pb, &mut hw, ldo) };
+                    assert_eq!(hw, want, "avx2 {m}x{n}x{k} fill {fill}");
                 }
             }
         }

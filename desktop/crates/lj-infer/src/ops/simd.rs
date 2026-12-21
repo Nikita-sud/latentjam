@@ -17,7 +17,11 @@ pub struct Features {
     pub dotprod: bool,
     /// Arm `SMMLA` (FEAT_I8MM), used through `asm!` (its intrinsics are not stable yet).
     pub i8mm: bool,
-    /// x86-64 AVX2 together with FMA3.
+    /// x86-64 AVX2 (256-bit integer vectors): the integer kernels and the float kernels without a
+    /// fused multiply-add.
+    pub avx2: bool,
+    /// x86-64 AVX2 together with FMA3: the float kernels with a fused multiply-add (where the plain
+    /// code computes `mul_add`).
     pub avx2_fma: bool,
 }
 
@@ -37,8 +41,9 @@ fn detect() -> Features {
     }
     #[cfg(target_arch = "x86_64")]
     {
-        f.avx2_fma = std::arch::is_x86_feature_detected!("avx2")
-            && std::arch::is_x86_feature_detected!("fma");
+        // `is_x86_feature_detected!` also checks that the OS saves the 256-bit registers.
+        f.avx2 = std::arch::is_x86_feature_detected!("avx2");
+        f.avx2_fma = f.avx2 && std::arch::is_x86_feature_detected!("fma");
     }
     f
 }
