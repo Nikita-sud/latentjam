@@ -250,3 +250,59 @@ impl ChainSpace for ChainSnapshot {
         self.meta.get(row).and_then(TrackMeta::era_year)
     }
 }
+
+#[cfg(test)]
+mod chain_key_tests {
+    use super::{ChainKeys, TrackMeta};
+    use crate::text::metadata::TrackMetaFields;
+
+    #[test]
+    fn rows_share_a_number_exactly_when_their_strings_are_equal() {
+        let row = |title: &str, artists: &[&str]| {
+            TrackMeta::new(TrackMetaFields {
+                title: Some(title.to_string()),
+                artist: Some(artists.join(" & ")),
+                artist_set: Some(artists.iter().map(|a| a.to_string()).collect()),
+                ..TrackMetaFields::default()
+            })
+        };
+        // Pairs that join to the same text, case twins, shared and repeated artists, no tags.
+        let meta = [
+            row("bc", &["a"]),
+            row("c", &["ab"]),
+            row("BC", &["A"]),
+            row("bc", &["a", "ab"]),
+            row("bc", &["ab", "a"]),
+            row("other", &["a", "a"]),
+            TrackMeta::new(TrackMetaFields::default()),
+            TrackMeta::new(TrackMetaFields::default()),
+        ];
+        let keys = ChainKeys::build(&meta);
+        let mut titles = std::collections::HashSet::new();
+        let mut artists = std::collections::HashSet::new();
+        for (i, a) in meta.iter().enumerate() {
+            titles.extend(a.title_artist_key());
+            artists.extend(a.artists());
+            assert_eq!(
+                keys.title(i) == ChainKeys::NONE,
+                a.title_artist_key().is_none()
+            );
+            assert_eq!(keys.artists(i).len(), a.artists().len());
+            for (j, b) in meta.iter().enumerate() {
+                assert_eq!(
+                    keys.title(i) == keys.title(j),
+                    a.title_artist_key() == b.title_artist_key(),
+                    "rows {i} and {j}"
+                );
+                for (x, name) in keys.artists(i).iter().zip(a.artists()) {
+                    for (y, other) in keys.artists(j).iter().zip(b.artists()) {
+                        assert_eq!(x == y, name == other, "{name} and {other}");
+                    }
+                }
+            }
+        }
+        assert_eq!(keys.title_count(), titles.len());
+        assert_eq!(keys.artist_count(), artists.len());
+        assert!(titles.len() > 1 && artists.len() > 1);
+    }
+}
