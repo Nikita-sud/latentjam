@@ -3,7 +3,8 @@
 
 //! The page against the phone's own builder, page for page. Ignored: run with `-- --ignored` and `LJ_FORYOU_GOLDEN` naming a
 //! folder of `<library>.txt` dumps written by a host test of the Kotlin app over the SMART golden
-//! stand libraries (found as the SMART golden tests find them).
+//! stand libraries (found as the SMART golden tests find them);
+//! `desktop/tools/phone-outputs/run.sh <dir> foryou` makes it as `<dir>/foryou`.
 //!
 //! Each dump holds the library's tracks (to check both sides read the same descriptors), the
 //! regions it handed the builder, and 14 days of pages, each built with the impressions the pages

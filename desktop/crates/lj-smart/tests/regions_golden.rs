@@ -3,7 +3,8 @@
 
 //! Region discovery, naming and identity against the Kotlin app's output on the stand libraries.
 //!
-//! `LJ_REGIONS_GOLDEN` names a folder of `<library>.json` files the Kotlin side wrote (one per
+//! `LJ_REGIONS_GOLDEN` names a folder of `<library>.json` files the Kotlin side wrote
+//! (`desktop/tools/phone-outputs/run.sh <dir> regions` makes them in `<dir>/regions`; one per
 //! stand library: the fused space's ids, source, fingerprint and row hashes; the production
 //! average-linkage worlds; k-means worlds at the recommended k; both named after the stand's
 //! playlists plus synthetic ones and the catalog's albums; region identity's first discovery,

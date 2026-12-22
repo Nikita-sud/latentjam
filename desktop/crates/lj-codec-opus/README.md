@@ -96,6 +96,8 @@ Test tooling, which is not part of the build:
 
 - `tests/make-fixtures.sh` builds the corpus with ffmpeg (libopus) and opusenc, used only as
   external programs. Its two small C reference programs link against the reference libopus.
+- `tests/ref/build.sh` builds the reference decoder (libopus, and libopusfile over it) from source
+  trees on the machine, on Linux and macOS; `LJ_OPUS_REF` names its folder.
 - `tests/oggtool.py` rewrites Ogg pages: drop, cut, shift, gain, and `.bit` export.
 - `tests/run-conformance.sh` runs the official conformance procedure and the bit-exact runs.
 - `tests/run-traces.sh` runs the SILK and CELT layer traces.

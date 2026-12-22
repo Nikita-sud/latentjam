@@ -7,8 +7,8 @@
 //! `TEXT_ORACLE_DIR` at a directory with `in/` (the inputs) and `out/` (the Kotlin outputs).
 //! They are ignored: run them with it set and `-- --ignored`.
 //!
-//! To rebuild: `python3 tests/data/text/oracle/gen_inputs.py <dir>/in <smart-golden dir>` writes
-//! the inputs (fuzz strings, credit triples, GELU inputs, Unicode sequences, the golden stand
+//! `desktop/tools/phone-outputs/run.sh <dir> text` makes both, in `<dir>/text`. By hand:
+//! `python3 tests/data/text/oracle/gen_inputs.py <dir>/in <smart-golden dir>` writes the inputs (fuzz strings, credit triples, GELU inputs, Unicode sequences, the golden stand
 //! libraries as TSV and two synthetic libraries); copy tests/data/text/oracle/TextPortOracle.kt
 //! to core/smart/src/androidHostTest/kotlin/io/github/nikitasud/latentjam/smart/ and run
 //! `TEXT_ORACLE_DIR=<dir> ./gradlew :core:smart:testAndroidHostTest --tests '*TextPortOracle*'
