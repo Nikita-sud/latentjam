@@ -424,6 +424,57 @@ fn squeezing_the_matrix_changes_no_label_even_among_ties_and_hairs() {
 }
 
 #[test]
+fn a_merged_away_cluster_still_in_the_chain_is_read_as_before() {
+    // Averages that round down lead the chain back to a cluster it already holds, which is then
+    // merged away while the chain still names it, just when the matrix is due to be squeezed.
+    // Squeezed all the same, the labels differ.
+    let base = 0.8424184848602438f64;
+    let ulps = [
+        151756622980265i64,
+        151756622980265,
+        -4,
+        151756622980265,
+        1,
+        -2968359545493973,
+        151756622980265,
+        -2,
+        -989453181831324,
+        -1808938945924752,
+        75878311490132,
+        0,
+        0,
+        0,
+        0,
+        151756622980265,
+        227634934470397,
+        227634934470397,
+        227634934470397,
+        227634934470397,
+        227634934470397,
+    ];
+    let distances = || Distances {
+        offsets: (0..7).map(|a: usize| a * a.saturating_sub(1) / 2).collect(),
+        values: ulps
+            .iter()
+            .map(|&by| f64::from_bits((base.to_bits() as i64 + by) as u64))
+            .collect(),
+    };
+    let sizes = [13, 13, 1, 13, 1, 19, 10];
+    let cut = 0.8424184848602437;
+    assert_eq!(
+        whole_matrix_link(&mut distances(), &mut sizes.clone(), 7, cut),
+        link(
+            &mut distances(),
+            &mut sizes.clone(),
+            7,
+            cut,
+            Work::from(&always)
+        )
+        .unwrap()
+    );
+}
+
+#[test]
 fn any_number_of_threads_finds_the_same_clusters() {
     let mut random = KotlinRandom::new(12);
     let (n, dim) = (700, 21);
