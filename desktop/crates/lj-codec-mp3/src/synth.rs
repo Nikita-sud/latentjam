@@ -7,6 +7,8 @@
 
 use std::sync::OnceLock;
 
+use crate::pair::{add, lanes, mul, pair, sub, Pair};
+
 /// The synthesis window D[0..=256] of 11172-3 Table B.3, in units of 2^-16 (every entry of
 /// the table is an integer multiple of 2^-16 given to nine decimals). The other half follows
 /// from the window's symmetry, see [`window`]. Lines break where the sign pattern flips: the
@@ -72,54 +74,48 @@ fn lee_factors() -> &'static [f64; 62] {
     })
 }
 
-/// The same value for `L` time slots: the transform runs on all of them at once, each lane
-/// exactly the scalar arithmetic.
-type Lanes<const L: usize> = [f64; L];
-
-#[inline(always)]
-fn add<const L: usize>(a: Lanes<L>, b: Lanes<L>) -> Lanes<L> {
-    std::array::from_fn(|i| a[i] + b[i])
-}
-
-/// `(a - b) * f`.
-#[inline(always)]
-fn sub_mul<const L: usize>(a: Lanes<L>, b: Lanes<L>, f: f64) -> Lanes<L> {
-    std::array::from_fn(|i| (a[i] - b[i]) * f)
-}
-
-#[inline(always)]
-fn dct2_2<const L: usize>(x: [Lanes<L>; 2], f: &[f64; 62]) -> [Lanes<L>; 2] {
-    [add(x[0], x[1]), sub_mul(x[0], x[1], f[30])]
-}
-
-/// One level of Lee's split: size `$n` from two transforms of size `$h`; `$at` is where the
+/// One level of Lee's split: DCT-II of size `$n` from two of size `$h`, for two time slots at
+/// once (each lane exactly the scalar arithmetic). `out[2k] = even[k]` and
+/// `out[2k + 1] = odd[k] + odd[k + 1]`, where `odd` past its end is zero; `$at` is where the
 /// level's factors start in [`lee_factors`].
 macro_rules! dct2_level {
     ($name:ident, $half:ident, $n:literal, $h:literal, $at:literal) => {
         #[inline(always)]
-        fn $name<const L: usize>(x: [Lanes<L>; $n], f: &[f64; 62]) -> [Lanes<L>; $n] {
-            let even = $half::<L>(std::array::from_fn(|i| add(x[i], x[$n - 1 - i])), f);
-            let odd = $half::<L>(
-                std::array::from_fn(|i| sub_mul(x[i], x[$n - 1 - i], f[$at + i])),
-                f,
-            );
-            std::array::from_fn(|k| match k {
-                k if k % 2 == 0 => even[k / 2],
-                k if k == $n - 1 => odd[$h - 1],
-                k => add(odd[k / 2], odd[k / 2 + 1]),
-            })
+        fn $name(x: &[Pair; $n], f: &[f64; 62]) -> [Pair; $n] {
+            let mut even = [pair(0.0, 0.0); $h];
+            let mut odd = even;
+            for i in 0..$h {
+                let (a, b) = (x[i], x[$n - 1 - i]);
+                let f = f[$at + i];
+                even[i] = add(a, b);
+                odd[i] = mul(sub(a, b), pair(f, f));
+            }
+            let even = $half(&even, f);
+            let odd = $half(&odd, f);
+            let mut out = [pair(0.0, 0.0); $n];
+            for k in 0..$h {
+                out[2 * k] = even[k];
+                out[2 * k + 1] = if k + 1 < $h {
+                    add(odd[k], odd[k + 1])
+                } else {
+                    odd[k]
+                };
+            }
+            out
         }
     };
 }
 
+#[inline(always)]
+fn dct2_1(x: &[Pair; 1], _: &[f64; 62]) -> [Pair; 1] {
+    *x
+}
+
+dct2_level!(dct2_2, dct2_1, 2, 1, 30);
 dct2_level!(dct2_4, dct2_2, 4, 2, 28);
 dct2_level!(dct2_8, dct2_4, 8, 4, 24);
 dct2_level!(dct2_16, dct2_8, 16, 8, 16);
 dct2_level!(dct2_32, dct2_16, 32, 16, 0);
-
-/// Time slots of a Layer III granule transformed at once: two `f64` are a vector on every
-/// processor (NEON, SSE2).
-const SLOTS: usize = 2;
 
 /// One channel's synthesis state.
 #[derive(Clone)]
@@ -147,8 +143,8 @@ impl Synth {
 
     /// Turns 32 subband samples into 32 PCM samples.
     pub(crate) fn run(&mut self, s: &[f64; 32], out: &mut [f64; 32]) {
-        let x = dct2_32::<1>(s.map(|v| [v]), lee_factors());
-        self.push(&x.map(|v| v[0]), out);
+        let x = dct2_32(&s.map(|v| pair(v, 0.0)), lee_factors());
+        self.push(&x.map(|v| lanes(v)[0]), out);
     }
 
     /// A Layer III granule: `xr[sb * 18 + slot]` into 18 times 32 PCM samples, the same as 18
@@ -156,16 +152,18 @@ impl Synth {
     pub(crate) fn run_granule(&mut self, xr: &[f64; 576], out: &mut [f64; 576]) {
         let f = lee_factors();
         let rows = xr.as_chunks::<18>().0;
-        for (t, out) in out
-            .as_chunks_mut::<{ 32 * SLOTS }>()
-            .0
-            .iter_mut()
-            .enumerate()
-        {
-            let s = std::array::from_fn(|sb| std::array::from_fn(|l| rows[sb][t * SLOTS + l]));
-            let x = dct2_32::<SLOTS>(s, f);
-            for (l, out) in out.as_chunks_mut::<32>().0.iter_mut().enumerate() {
-                self.push(&x.map(|v| v[l]), out);
+        for (t, out) in out.as_chunks_mut::<64>().0.iter_mut().enumerate() {
+            let mut s = [pair(0.0, 0.0); 32];
+            for (s, row) in s.iter_mut().zip(rows) {
+                let [a, b] = row.as_chunks::<2>().0[t];
+                *s = pair(a, b);
+            }
+            let mut x = [[0f64; 32]; 2];
+            for (k, v) in dct2_32(&s, f).into_iter().enumerate() {
+                [x[0][k], x[1][k]] = lanes(v);
+            }
+            for (x, out) in x.iter().zip(out.as_chunks_mut::<32>().0) {
+                self.push(x, out);
             }
         }
     }
@@ -315,7 +313,7 @@ mod tests {
 
     #[test]
     fn lanes_give_the_bits_of_the_plain_filterbank() {
-        let mut seed = 0x1234_5678_9ABC_DEFu64;
+        let mut seed = 0x0123_4567_89AB_CDEF_u64;
         let mut plain = plain::Synth {
             v: vec![0.0; 2048],
             off: 0,
