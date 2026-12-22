@@ -329,20 +329,25 @@ impl<R: Read + Seek> VorbisReader<R> {
         }
     }
 
-    #[allow(clippy::needless_range_loop)]
     fn interleave(&self, a: usize, b: usize, out: &mut Vec<f32>) {
         let ch = self.order.len();
         let pcm = &self.dec.pcm;
-        out.reserve((b - a) * ch);
         if ch == 2 {
-            for (&l, &r) in pcm[0][a..b].iter().zip(&pcm[1][a..b]) {
-                out.push(l);
-                out.push(r);
+            out.resize((b - a) * 2, 0.0);
+            for ((pair, &l), &r) in out
+                .as_chunks_mut::<2>()
+                .0
+                .iter_mut()
+                .zip(&pcm[0][a..b])
+                .zip(&pcm[1][a..b])
+            {
+                *pair = [l, r];
             }
         } else {
-            for i in a..b {
-                for &c in &self.order {
-                    out.push(pcm[c][i]);
+            out.resize((b - a) * ch, 0.0);
+            for (o, &c) in self.order.iter().enumerate() {
+                for (frame, &v) in out.chunks_exact_mut(ch).zip(&pcm[c][a..b]) {
+                    frame[o] = v;
                 }
             }
         }

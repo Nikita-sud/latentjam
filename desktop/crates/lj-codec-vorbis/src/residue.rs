@@ -94,7 +94,7 @@ impl Residue {
         })
     }
 
-    /// Decodes the vectors of one submap into `vecs` (each `n` long, zeroed here). `skip[j]`
+    /// Decodes the vectors of one submap into `vecs` (each `n` long, all zeros). `skip[j]`
     /// marks vectors not to decode. An end of packet keeps what was decoded so far.
     pub(crate) fn decode(
         &self,
@@ -105,9 +105,6 @@ impl Residue {
         n: usize,
         scratch: &mut ResidueScratch,
     ) {
-        for v in vecs.iter_mut() {
-            v.fill(0.0);
-        }
         if self.kind != 2 {
             let _ = self.decode_core(
                 br,
@@ -156,8 +153,8 @@ impl Residue {
             }
         } else {
             for (j, v) in vecs.iter_mut().enumerate() {
-                for (i, x) in v.iter_mut().enumerate().take(n) {
-                    *x = inter.get(i * ch + j).copied().unwrap_or(0.0);
+                for (x, all) in v.iter_mut().zip(inter.chunks_exact(ch)) {
+                    *x = all[j];
                 }
             }
         }
@@ -273,6 +270,13 @@ fn partition1(
     let dims = book.dims.max(1);
     if psize.is_multiple_of(dims) {
         if let Some(part) = v.get_mut(off..off + psize) {
+            match dims {
+                1 => return add_vectors::<1>(book, br, part),
+                2 => return add_vectors::<2>(book, br, part),
+                4 => return add_vectors::<4>(book, br, part),
+                8 => return add_vectors::<8>(book, br, part),
+                _ => {}
+            }
             for chunk in part.chunks_exact_mut(dims) {
                 let vals = book.decode_vq(br)?;
                 for (d, &x) in chunk.iter_mut().zip(vals) {
@@ -295,4 +299,27 @@ fn partition1(
         }
     }
     Ok(())
+}
+
+/// A partition of whole vectors of `D` values, `book`'s dimensions.
+fn add_vectors<const D: usize>(
+    book: &Codebook,
+    br: &mut BitReader,
+    part: &mut [f32],
+) -> std::result::Result<(), Eop> {
+    // A reader of our own stays in registers.
+    let mut own = br.clone();
+    let mut result = Ok(());
+    for to in part.as_chunks_mut::<D>().0 {
+        let Some(from) = book.decode_vq(&mut own).ok().and_then(|v| v.first_chunk()) else {
+            result = Err(Eop);
+            break;
+        };
+        let from: &[f32; D] = from;
+        for (d, &x) in to.iter_mut().zip(from) {
+            *d += x;
+        }
+    }
+    *br = own;
+    result
 }

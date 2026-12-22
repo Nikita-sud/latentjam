@@ -206,22 +206,7 @@ impl BlockDecoder {
                 let (lo, hi) = self.spectra.split_at_mut(m);
                 (&mut hi[0], &mut lo[a])
             };
-            for (mm, aa) in mv[..half].iter_mut().zip(av[..half].iter_mut()) {
-                let (x, y) = (*mm, *aa);
-                if x > 0.0 {
-                    if y > 0.0 {
-                        *aa = x - y;
-                    } else {
-                        *aa = x;
-                        *mm = x + y;
-                    }
-                } else if y > 0.0 {
-                    *aa = x + y;
-                } else {
-                    *aa = x;
-                    *mm = x - y;
-                }
-            }
+            uncouple(&mut mv[..half], &mut av[..half]);
         }
 
         // Floor times residue; an unused floor means silence even if coupling decoded a
@@ -242,11 +227,7 @@ impl BlockDecoder {
             }
             // Damaged data can give huge or non-finite values; past this bound the inverse
             // MDCT could overflow, so they become silence. Real spectra stay far below it.
-            for v in spec.iter_mut() {
-                if v.is_nan() || v.abs() > 1e30 {
-                    *v = 0.0;
-                }
-            }
+            keep_in_bounds(spec);
         }
 
         Outcome::Audio(self.synthesize(long, prev_flag, next_flag))
@@ -287,40 +268,79 @@ impl BlockDecoder {
             // Overlap-add: output j is the previous block's sample prev_n/2 + j plus this
             // block's sample j + n/4 - prev_n/4 (spec 4.3.8).
             if self.have_prev {
-                let ov = &self.overlap[ch];
-                let pcm = &mut self.pcm[ch];
-                let shift = n as isize / 4 - self.prev_n as isize / 4;
-                let pv = self.prev_n / 2;
-                for (j, out) in pcm[..out_len].iter_mut().enumerate() {
-                    let a = if j < pv { ov[j] } else { 0.0 };
-                    let c = j as isize + shift;
-                    let b = if c >= 0 && (c as usize) < half {
-                        t[c as usize]
-                    } else {
-                        0.0
-                    };
-                    *out = a + b;
+                let ov = &self.overlap[ch][..];
+                let pcm = &mut self.pcm[ch][..out_len];
+                let (now, before) = (n / 4, self.prev_n / 4);
+                if now >= before {
+                    // The previous block ends first.
+                    let (both, rest) = pcm.split_at_mut(2 * before);
+                    let (t, t_rest) = t[now - before..half].split_at(2 * before);
+                    add(both, ov, t);
+                    for (out, &b) in rest.iter_mut().zip(t_rest) {
+                        *out = 0.0 + b;
+                    }
+                } else {
+                    // This block starts later.
+                    let (first, both) = pcm.split_at_mut(before - now);
+                    let (ov, ov_rest) = ov.split_at(before - now);
+                    for (out, &a) in first.iter_mut().zip(ov) {
+                        *out = a + 0.0;
+                    }
+                    add(both, ov_rest, &t[..half]);
                 }
             }
             // Window the right half into the overlap for the next packet.
-            let ov = &mut self.overlap[ch];
-            for (i, o) in ov[..half].iter_mut().enumerate() {
-                let c = half + i;
-                let w = if c < rws {
-                    1.0
-                } else if c < rwe {
-                    let s = &self.slopes[rslope];
-                    s.get(s.len() - 1 - (c - rws)).copied().unwrap_or(0.0)
-                } else {
-                    0.0
-                };
-                *o = t[c] * w;
+            let ov = &mut self.overlap[ch][..half];
+            let t = &t[half..n];
+            let (from, to) = (rws - half, rwe - half);
+            ov[..from].copy_from_slice(&t[..from]);
+            for ((o, &t), &w) in ov[from..to]
+                .iter_mut()
+                .zip(&t[from..to])
+                .zip(self.slopes[rslope].iter().rev())
+            {
+                *o = t * w;
+            }
+            for (o, &t) in ov[to..].iter_mut().zip(&t[to..]) {
+                *o = t * 0.0;
             }
         }
         self.prev_n = n;
         self.have_prev = true;
         self.pcm_len = out_len;
         out_len
+    }
+}
+
+/// Magnitude and angle back to two channels (4.3.5).
+#[inline(never)]
+fn uncouple(magnitude: &mut [f32], angle: &mut [f32]) {
+    for (m, a) in magnitude.iter_mut().zip(angle) {
+        let (x, y) = (*m, *a);
+        let (sum, difference) = (x + y, x - y);
+        let (low, high) = if x > 0.0 {
+            (difference, sum)
+        } else {
+            (sum, difference)
+        };
+        *a = if y > 0.0 { low } else { x };
+        *m = if y > 0.0 { x } else { high };
+    }
+}
+
+#[inline(never)]
+fn keep_in_bounds(values: &mut [f32]) {
+    for v in values {
+        // False for a NaN, too.
+        *v = if v.abs() <= 1e30 { *v } else { 0.0 };
+    }
+}
+
+/// `out` = `a` + `b`, as long as `out`.
+#[inline(never)]
+fn add(out: &mut [f32], a: &[f32], b: &[f32]) {
+    for ((out, &a), &b) in out.iter_mut().zip(a).zip(b) {
+        *out = a + b;
     }
 }
 
@@ -448,6 +468,32 @@ mod tests {
                 let b = s[h - 1 - i] as f64;
                 assert!((a * a + b * b - 1.0).abs() < 1e-6, "n {n} i {i}");
             }
+        }
+    }
+
+    /// `uncouple` against the four cases as the spec lists them.
+    #[test]
+    fn uncoupling_keeps_the_bits_of_the_specs_cases() {
+        let some = [
+            0.0f32, -0.0, 1.0, -1.0, 0.3, -0.7, 1e-40, -1e-40, 3e29, -3e29, 1.5e-7,
+        ];
+        let (mut m, mut a): (Vec<f32>, Vec<f32>) = some
+            .iter()
+            .flat_map(|&x| some.iter().map(move |&y| (x, y)))
+            .unzip();
+        let want: Vec<(f32, f32)> = m
+            .iter()
+            .zip(&a)
+            .map(|(&x, &y)| match (x > 0.0, y > 0.0) {
+                (true, true) => (x, x - y),
+                (true, false) => (x + y, x),
+                (false, true) => (x, x + y),
+                (false, false) => (x - y, x),
+            })
+            .collect();
+        uncouple(&mut m, &mut a);
+        for ((m, a), w) in m.iter().zip(&a).zip(&want) {
+            assert_eq!((m.to_bits(), a.to_bits()), (w.0.to_bits(), w.1.to_bits()));
         }
     }
 }
