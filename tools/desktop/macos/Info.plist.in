@@ -30,9 +30,36 @@
                 <string>org.xiph.ogg-audio</string>
                 <string>org.xiph.opus</string>
                 <string>com.apple.m4a-audio</string>
+                <string>com.apple.protected-mpeg-4-audio-b</string>
                 <string>public.aac-audio</string>
                 <string>com.microsoft.waveform-audio</string>
+                <string>public.aiff-audio</string>
+                <string>public.aifc-audio</string>
+                <string>org.matroska.mka</string>
             </array>
+        </dict>
+    </array>
+    <!-- macOS has no name of its own for Matroska audio. -->
+    <key>UTImportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key><string>org.matroska.mka</string>
+            <key>UTTypeDescription</key><string>Matroska Audio</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.audio</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>mka</string>
+                </array>
+                <key>public.mime-type</key>
+                <array>
+                    <string>audio/x-matroska</string>
+                </array>
+            </dict>
         </dict>
     </array>
     <key>NSHighResolutionCapable</key><true/>
