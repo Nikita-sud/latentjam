@@ -248,8 +248,11 @@ pub enum Order {
 /// When a row is not `dim` long, `at + 4 > width`, or `out` is shorter than `dim × width`.
 pub fn interleave_4(rows: [&[f32]; 4], order: Order, out: &mut [f32], width: usize, at: usize) {
     let dim = rows[0].len();
+    // Checked: a wrapped sum or product would let the stores leave `out`.
+    let fits = at.checked_add(4).is_some_and(|end| end <= width)
+        && dim.checked_mul(width).is_some_and(|len| out.len() >= len);
     assert!(
-        rows.iter().all(|r| r.len() == dim) && at + 4 <= width && out.len() >= dim * width,
+        rows.iter().all(|r| r.len() == dim) && fits,
         "the rows differ in length or the output is too short"
     );
     #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
@@ -1447,6 +1450,17 @@ mod tests {
                 let bits = |v: [[f64; LANES]; 4]| v.map(|r| r.map(f64::to_bits));
                 assert_eq!(bits(fast), bits(slow), "{x} {y}");
             }
+        }
+    }
+
+    #[test]
+    fn a_width_that_overflows_is_refused() {
+        // 4 × 2^62 and (2^64 − 4) + 4 both wrap to 0.
+        for (width, at) in [(usize::MAX / 4 + 1, 0), (8, usize::MAX - 3)] {
+            let refused = std::panic::catch_unwind(|| {
+                interleave_4([&[0.0; 4]; 4], Order::Ascending, &mut [], width, at);
+            });
+            assert!(refused.is_err());
         }
     }
 
