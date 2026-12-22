@@ -747,6 +747,11 @@ impl HistoryRecorder {
             .map(|since| since.saturating_add(PAUSE_SETTLE_MS))
     }
 
+    /// The clock was set back to `now_ms`: a pause in progress settles from now.
+    pub fn clock_set_back(&mut self, now_ms: i64) {
+        self.paused_since = self.paused_since.map(|since| since.min(now_ms));
+    }
+
     /// The clock moved: a pause that has held for [`PAUSE_SETTLE_MS`] ends the sitting.
     pub fn tick(&mut self, now_ms: i64) {
         if let Some(since) = self.paused_since {

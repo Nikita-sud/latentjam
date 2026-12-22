@@ -409,3 +409,34 @@ fn a_place_file_that_cannot_be_replaced_does_not_lose_the_place() {
     assert_eq!(big(&data).position_ms, paused.2);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The clock set back by an hour, as when another system on the computer or the network has
+/// another idea of the time: the position goes on in the window and in the saved place, a setting
+/// is saved, and the stream is suspended at rest.
+#[test]
+fn a_clock_set_back_holds_nothing_up() {
+    use std::sync::atomic::Ordering;
+    let dir = temp_dir("place-clock");
+    let data = dir.join("data");
+    let mut rig = Rig::new(config(Some(data.clone())));
+    let tracks = songs(&dir, &["a"], 60.0);
+    rig.send(Command::PlayTracks { tracks, index: 0 });
+    rig.run_ms(5_000);
+    let back = |rig: &Rig| rig.clock.fetch_sub(3_600_000, Ordering::SeqCst);
+    back(&rig);
+    rig.run_ms(16_000);
+    let told = rig.core.state().position_ms;
+    assert!(told > 20_000, "the window says {told}");
+    assert_eq!(small(&data).position_ms, 20_000);
+    rig.send(Command::SetVolume(0.5));
+    back(&rig);
+    rig.run_ms(1_500);
+    assert_eq!(big(&data).volume, 0.5);
+    rig.send(Command::Pause);
+    rig.run_ms(300);
+    back(&rig);
+    rig.run_ms(2_000);
+    assert!(rig.device.paused.load(Ordering::SeqCst), "never at rest");
+    assert_eq!(rig.core.idle_wait_ms(), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
