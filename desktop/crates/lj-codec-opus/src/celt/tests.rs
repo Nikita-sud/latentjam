@@ -40,12 +40,11 @@ fn rd_u32(t: &[u8], p: &mut usize) -> u32 {
 /// reference decoded (end band, stream channels, frame size, the frame bytes or a loss) and
 /// what it produced (return value, final range, output samples), plus the encoder's final range
 /// from the `.bit` file. `LJ_CELT_TRACE_LIST` names a file of lines `rate channels tracefile
-/// [exact|approx|garbage]`; without the variable the test does nothing.
+/// [exact|approx|garbage]`.
 #[test]
+#[ignore = "needs LJ_CELT_TRACE_LIST, the traces tests/run-traces.sh makes with the reference libopus"]
 fn matches_reference_traces() {
-    let Some(list) = std::env::var_os("LJ_CELT_TRACE_LIST") else {
-        return;
-    };
+    let list = std::env::var_os("LJ_CELT_TRACE_LIST").expect("LJ_CELT_TRACE_LIST is not set");
     let list = std::fs::read_to_string(list).unwrap();
     let (mut runs, mut frames, mut rng_checked, mut fails) = (0, 0u64, 0u64, 0);
     let (mut max_abs, mut sq, mut nvals) = (0.0f64, 0.0f64, 0u64);

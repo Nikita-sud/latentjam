@@ -208,11 +208,9 @@ fn trace_of(bits: &[u8], rate: i32, api_ch: i32, lossmode: u32) -> Vec<i32> {
 }
 
 #[test]
+#[ignore = "needs LJ_SILK_TRACE_LIST, the traces tests/run-traces.sh makes with the reference libopus"]
 fn matches_reference_traces() {
-    let Some(list) = std::env::var_os("LJ_SILK_TRACE_LIST") else {
-        eprintln!("LJ_SILK_TRACE_LIST not set: reference comparison skipped");
-        return;
-    };
+    let list = std::env::var_os("LJ_SILK_TRACE_LIST").expect("LJ_SILK_TRACE_LIST is not set");
     let list = std::fs::read_to_string(list).expect("trace list");
     let mut runs = 0;
     let mut calls = 0usize;

@@ -1,9 +1,9 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! Tests over the corpus `make-fixtures.sh` generates. Skipped (passing) when
-//! `LJ_OPUS_FIXTURES` is not set. Run them with `--release` for speed; `-- --nocapture` prints
-//! the per-file numbers.
+//! Tests over the corpus `make-fixtures.sh` generates. Ignored unless
+//! asked for (`-- --ignored`, with `LJ_OPUS_FIXTURES`). Run them with `--release` for speed;
+//! `--nocapture` prints the per-file numbers.
 
 use std::fs;
 use std::io::Cursor;
@@ -13,8 +13,8 @@ use std::time::Instant;
 
 use lj_codec_opus::{is_not_our_format, open, output_channel_order, OpusReader, PREROLL};
 
-fn corpus() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("LJ_OPUS_FIXTURES")?))
+fn corpus() -> PathBuf {
+    PathBuf::from(std::env::var_os("LJ_OPUS_FIXTURES").expect("LJ_OPUS_FIXTURES is not set"))
 }
 
 fn opus_files(dir: &Path) -> Vec<PathBuf> {
@@ -142,10 +142,9 @@ fn diff(a: &[f32], b: &[f32]) -> (f64, f64) {
 /// (`-ffp-contract=off`, no intrinsics): bit for bit, and the same sample count, which is also
 /// opusfile's `op_pcm_total`, and the master's length where the encoder trims exactly.
 #[test]
+#[ignore = "needs LJ_OPUS_FIXTURES made with LJ_OPUS_REF, a built libopus 1.3.1 (README.md)"]
 fn matches_reference_decoder_bit_for_bit() {
-    let Some(dir) = corpus() else {
-        return;
-    };
+    let dir = corpus();
     let mut exact = 0;
     let mut files = 0;
     let mut len_checked = 0;
@@ -231,18 +230,76 @@ fn matches_reference_decoder_bit_for_bit() {
         }
     }
     eprintln!("{exact}/{files} bit-exact; {len_checked} lengths checked against the masters");
+    assert!(
+        files > 0,
+        "no reference decodes in the folder: make-fixtures.sh needs LJ_OPUS_REF for them"
+    );
     assert!(bad.is_empty(), "not bit-exact: {bad:?}");
 }
+
+/// Every whole one-stream file against the libopus inside ffmpeg, and its length against the
+/// master's. That libopus is any version, built with whatever float contraction its compiler
+/// chose, so the samples are only close.
+#[test]
+#[ignore = "needs LJ_OPUS_FIXTURES, the files make-fixtures.sh makes"]
+fn close_to_the_libopus_of_ffmpeg() {
+    let dir = corpus();
+    let mut files = 0;
+    let mut lengths = 0;
+    let mut worst = (0f64, String::new());
+    let mut bad = Vec::new();
+    for p in opus_files(&dir) {
+        let n = name(&p);
+        if n.starts_with("chain") || n.starts_with("drop_") {
+            continue;
+        }
+        let near = read_f32(&with_ext(&p, "near.f32")).unwrap_or_else(|| panic!("{n}: .near.f32"));
+        let d = decode(&p);
+        assert!(d.err.is_none(), "{n}: {:?}", d.err);
+        if let Ok(s) = fs::read_to_string(with_ext(&p, "len")) {
+            assert_eq!(d.total, s.trim().parse::<u64>().unwrap(), "{n}: length");
+            lengths += 1;
+        }
+        // Family 255 says nothing about its channels: here they stay in the stream's order, while
+        // ffmpeg moves them as it does for family 1.
+        let pcm = match d.family {
+            255 => reorder(&d.pcm, 1, d.ch),
+            _ => d.pcm,
+        };
+        let (max, rms) = diff(&pcm, &near);
+        eprintln!(
+            "{n}: {} ch, {} samples (ffmpeg {}), max {max:.3e} rms {rms:.3e}",
+            d.ch,
+            pcm.len(),
+            near.len()
+        );
+        if pcm.len() != near.len() || max > MAX_NEAR_DIFF {
+            bad.push(n.clone());
+        }
+        if max > worst.0 {
+            worst = (max, n);
+        }
+        files += 1;
+    }
+    eprintln!(
+        "{files} files, {lengths} lengths; worst max diff {:.3e} ({})",
+        worst.0, worst.1
+    );
+    assert!(files > 100, "{files} files");
+    assert!(bad.is_empty(), "not close: {bad:?}");
+}
+
+/// Four times the 1.6e-4 measured between two builds of one libopus (README.md, Bit-exactness).
+const MAX_NEAR_DIFF: f64 = 6.4e-4;
 
 /// Mapping family 255 (libopusfile does not implement it, so there is no reference): decodes to
 /// the header's channel count and length with finite output; a two-stream family 255 file of a
 /// stereo master must match the same master's family 0 encode closely is not checkable, so
 /// only shape and sanity here.
 #[test]
+#[ignore = "needs LJ_OPUS_FIXTURES, the files make-fixtures.sh makes"]
 fn family_255_decodes() {
-    let Some(dir) = corpus() else {
-        return;
-    };
+    let dir = corpus();
     for n in ["mc_255_6ch.opus", "mc_255_2ch.opus"] {
         let p = dir.join(n);
         let d = decode(&p);
@@ -263,10 +320,9 @@ fn family_255_decodes() {
 
 /// Duration against ffprobe (which prints seconds rounded to microseconds and counts pre-skip).
 #[test]
+#[ignore = "needs LJ_OPUS_FIXTURES, the files make-fixtures.sh makes"]
 fn durations_match_ffprobe() {
-    let Some(dir) = corpus() else {
-        return;
-    };
+    let dir = corpus();
     let mut checked = 0;
     for p in opus_files(&dir) {
         let n = name(&p);
@@ -300,10 +356,9 @@ fn durations_match_ffprobe() {
 /// for bit when the target lies within the pre-roll after the link start (decoding restarts
 /// from the link's start), and otherwise converges to it within the bound below.
 #[test]
+#[ignore = "needs LJ_OPUS_FIXTURES, the files make-fixtures.sh makes"]
 fn seek_lands_exactly_and_converges() {
-    let Some(dir) = corpus() else {
-        return;
-    };
+    let dir = corpus();
     let mut seeks = 0;
     let mut exact = 0;
     let mut worst = (0f64, String::new());
@@ -384,10 +439,9 @@ const MAX_SEEK_DIFF: f64 = 0.25;
 /// The `lj_core::Decoder` face: format, duration, millisecond seeks, and the not-our-format
 /// answer for other content.
 #[test]
+#[ignore = "needs LJ_OPUS_FIXTURES, the files make-fixtures.sh makes"]
 fn decoder_trait_and_sniffing() {
-    let Some(dir) = corpus() else {
-        return;
-    };
+    let dir = corpus();
     let p = dir.join("br_music_128k.opus");
     let mut d = open(&p).unwrap();
     assert_eq!(d.format().sample_rate, 48000);
@@ -400,7 +454,7 @@ fn decoder_trait_and_sniffing() {
     assert_eq!(d.read(&mut out).unwrap(), 0);
     let d = open(&dir.join("mc_71.opus")).unwrap();
     assert_eq!(d.format().channels, 8);
-    for other in ["br_music_128k.opus.f32", "br_music_128k.opus.bit"] {
+    for other in ["br_music_128k.opus.near.f32", "br_music_128k.opus.bit"] {
         match open(&dir.join(other)) {
             Err(e) => assert!(is_not_our_format(&e), "{other}: {e}"),
             Ok(_) => panic!("{other} opened"),
@@ -409,10 +463,9 @@ fn decoder_trait_and_sniffing() {
 }
 
 #[test]
+#[ignore = "needs LJ_OPUS_FIXTURES, the files make-fixtures.sh makes"]
 fn chained_links() {
-    let Some(dir) = corpus() else {
-        return;
-    };
+    let dir = corpus();
     let r = OpusReader::open(&dir.join("chain_3links_mono.opus")).unwrap();
     assert_eq!(r.links(), 3);
     assert!(r.stop_reason().is_none());
@@ -427,10 +480,9 @@ fn chained_links() {
 /// (except when the last page, which carries the end position, is gone); output before the hole
 /// is identical to the intact file's; everything is finite.
 #[test]
+#[ignore = "needs LJ_OPUS_FIXTURES, the files make-fixtures.sh makes"]
 fn lost_pages_keep_the_timeline() {
-    let Some(dir) = corpus() else {
-        return;
-    };
+    let dir = corpus();
     for p in opus_files(&dir)
         .into_iter()
         .filter(|p| name(p).starts_with("drop_"))
@@ -547,10 +599,9 @@ fn fix_crcs(d: &mut [u8]) {
 /// fix-up garbage reaches the decoder), zeroed spans, granule rewrites, dropped and repeated
 /// pages. None may panic, hang or produce non-finite output.
 #[test]
+#[ignore = "needs LJ_OPUS_FIXTURES, the files make-fixtures.sh makes"]
 fn damaged_files_never_panic() {
-    let Some(dir) = corpus() else {
-        return;
-    };
+    let dir = corpus();
     let per_file: usize = std::env::var("LJ_OPUS_DAMAGE_PER_FILE")
         .ok()
         .and_then(|s| s.parse().ok())
@@ -640,11 +691,9 @@ fn damaged_files_never_panic() {
 /// Decode speed on the 5-minute files (best of 3). Run with
 /// `cargo test --release -p lj-codec-opus --test fixtures -- --ignored --nocapture speed`.
 #[test]
-#[ignore]
+#[ignore = "speed measurement; needs LJ_OPUS_FIXTURES, the files make-fixtures.sh makes; run in release with --nocapture"]
 fn speed() {
-    let Some(dir) = corpus() else {
-        return;
-    };
+    let dir = corpus();
     for f in ["speed_music_128k.opus", "speed_speech_silk.opus"] {
         let data = fs::read(dir.join(f)).unwrap();
         let mut best = f64::MAX;

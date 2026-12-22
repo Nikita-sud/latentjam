@@ -82,12 +82,14 @@ The crate's own tests do not need any external data:
 - SILK and CELT unit tests
 - random garbage packets through `OpusDecoder` and `MultistreamDecoder` at every rate
 
-Three environment variables turn on more:
+The tests that need more are ignored; run them with `-- --ignored` and the variable that names their
+files. `desktop/tools/outside-file-tests.sh` makes the corpus and runs all of them that need no
+reference decoder.
 
 | Variable | What it enables |
 |---|---|
 | `LJ_OPUS_VECTORS=dir[:dir]` | `tests/vectors.rs`: decodes every official test vector at 48/24/16/12/8 kHz, mono and stereo, and checks the decoder's final range against the encoder's value stored in the `.bit` file on every packet. |
-| `LJ_OPUS_FIXTURES=dir` | `tests/fixtures.rs`: the generated corpus (see below). Bit-exact against libopusfile over the reference decoder; lengths, durations against ffprobe, seeking, chains, lost pages (concealment bit-exact against the reference), thousands of damaged variants (`LJ_OPUS_DAMAGE_PER_FILE`, default 40 per file), and speed (`--ignored`). |
+| `LJ_OPUS_FIXTURES=dir` | `tests/fixtures.rs`: the generated corpus (see below). Bit-exact against libopusfile over the reference decoder (only when the corpus was made with `LJ_OPUS_REF`); close to the libopus inside ffmpeg; lengths, durations against ffprobe, seeking, chains, lost pages (concealment bit-exact against the reference), thousands of damaged variants (`LJ_OPUS_DAMAGE_PER_FILE`, default 40 per file), and speed. |
 | `LJ_SILK_TRACE_LIST`, `LJ_CELT_TRACE_LIST` | Layer-by-layer comparison against traces of the reference `silk_Decode` and `celt_decode_with_ec`, written by `tests/run-traces.sh`. |
 
 Test tooling, which is not part of the build:
@@ -152,8 +154,8 @@ LJ_OPUS_REF=/tmp/ref/ref-nofma CRATE=/work/desktop/crates/lj-codec-opus \
 
 # Rust tests, release and debug
 export LJ_OPUS_VECTORS=/tmp/ref/v8251/opus_newvectors:/tmp/ref/opus_testvectors LJ_OPUS_FIXTURES=/tmp/ljopus
-cargo test --release -p lj-codec-opus
-cargo test -p lj-codec-opus
+cargo test --release -p lj-codec-opus -- --include-ignored --skip matches_reference_traces
+cargo test -p lj-codec-opus -- --include-ignored --skip matches_reference_traces
 cargo test --release -p lj-codec-opus --test fixtures -- --ignored --nocapture speed
 cargo clippy -p lj-codec-opus --all-targets -- -D warnings && cargo fmt -p lj-codec-opus -- --check
 ```

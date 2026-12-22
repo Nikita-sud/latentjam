@@ -179,7 +179,7 @@ for rate in 48000 24000 16000 12000 8000; do
     done
     echo "== rate $rate, $ch channel(s): $(wc -l < "$D/silk.list") SILK and $(wc -l < "$D/celt.list") CELT traces"
     LJ_SILK_TRACE_LIST="$D/silk.list" LJ_CELT_TRACE_LIST="$D/celt.list" \
-      cargo test --release -p lj-codec-opus --lib matches_reference_traces -- --nocapture --test-threads 2 2>&1 |
+      cargo test --release -p lj-codec-opus --lib matches_reference_traces -- --ignored --nocapture --test-threads 2 2>&1 |
       grep -E "compared|traces|differ|panicked|test result" | head -8
   done
 done

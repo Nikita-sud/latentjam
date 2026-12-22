@@ -1,8 +1,8 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! Tests over the corpus `make-fixtures.sh` generates. Skipped (passing) when `LJ_CODEC_FIXTURES`
-//! is not set. Every sample is compared bit for bit with the reference next to each file.
+//! Tests over the corpus `make-fixtures.sh` generates. Ignored unless asked for (`-- --ignored`,
+//! with `LJ_CODEC_FIXTURES`). Every sample is compared bit for bit with the reference next to each file.
 
 use std::fs;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -14,9 +14,8 @@ use lj_codecs::oggflac::OggFlacReader;
 use lj_codecs::pcm::{Encoding, PcmReader};
 use lj_codecs::{aiff, wav, Format};
 
-fn corpus() -> Option<PathBuf> {
-    let dir = std::env::var_os("LJ_CODEC_FIXTURES")?;
-    Some(PathBuf::from(dir))
+fn corpus() -> PathBuf {
+    PathBuf::from(std::env::var_os("LJ_CODEC_FIXTURES").expect("LJ_CODEC_FIXTURES is not set"))
 }
 
 fn files(dir: &Path, exts: &[&str]) -> Vec<PathBuf> {
@@ -184,11 +183,9 @@ fn check_flac_file(path: &Path) {
 }
 
 #[test]
+#[ignore = "needs LJ_CODEC_FIXTURES, the files make-fixtures.sh makes"]
 fn flac_and_ogg_flac_bit_exact_md5_and_seeking() {
-    let Some(dir) = corpus() else {
-        eprintln!("LJ_CODEC_FIXTURES not set: skipped");
-        return;
-    };
+    let dir = corpus();
     let list = files(&dir, &["flac", "oga"]);
     let list: Vec<_> = list
         .into_iter()
@@ -228,11 +225,9 @@ fn read_ref<T>(path: &Path, ext: &str, n: usize, f: impl Fn(&[u8]) -> T) -> Opti
 }
 
 #[test]
+#[ignore = "needs LJ_CODEC_FIXTURES, the files make-fixtures.sh makes"]
 fn wav_and_aiff_bit_exact_and_seeking() {
-    let Some(dir) = corpus() else {
-        eprintln!("LJ_CODEC_FIXTURES not set: skipped");
-        return;
-    };
+    let dir = corpus();
     let list = files(&dir, &["wav", "aiff", "aif", "aifc"]);
     assert!(list.len() >= 20, "corpus looks incomplete");
     for path in &list {
@@ -302,11 +297,9 @@ fn wav_and_aiff_bit_exact_and_seeking() {
 }
 
 #[test]
+#[ignore = "needs LJ_CODEC_FIXTURES, the files make-fixtures.sh makes"]
 fn decoder_trait_matches_integer_output() {
-    let Some(dir) = corpus() else {
-        eprintln!("LJ_CODEC_FIXTURES not set: skipped");
-        return;
-    };
+    let dir = corpus();
     for path in files(&dir, &["flac", "oga", "wav", "aiff"]) {
         let name = path.file_name().unwrap().to_string_lossy().to_string();
         if name.starts_with("speed_") {
@@ -342,11 +335,9 @@ fn decoder_trait_matches_integer_output() {
 }
 
 #[test]
+#[ignore = "needs LJ_CODEC_FIXTURES, the files make-fixtures.sh makes"]
 fn sniffing_ignores_the_file_name() {
-    let Some(dir) = corpus() else {
-        eprintln!("LJ_CODEC_FIXTURES not set: skipped");
-        return;
-    };
+    let dir = corpus();
     let tmp = std::env::temp_dir().join(format!("ljcodecs-sniff-{}", std::process::id()));
     fs::create_dir_all(&tmp).unwrap();
     let cases = [
@@ -426,11 +417,9 @@ fn survive(bytes: Vec<u8>, kind: &str) {
 }
 
 #[test]
+#[ignore = "needs LJ_CODEC_FIXTURES, the files make-fixtures.sh makes"]
 fn corrupted_corpus_files_never_panic() {
-    let Some(dir) = corpus() else {
-        eprintln!("LJ_CODEC_FIXTURES not set: skipped");
-        return;
-    };
+    let dir = corpus();
     let mut cases = 0;
     let mut slowest = (0f64, String::new());
     for path in files(&dir, &["flac", "oga", "wav", "aiff"]) {
@@ -481,11 +470,9 @@ fn corrupted_corpus_files_never_panic() {
 }
 
 #[test]
+#[ignore = "needs LJ_CODEC_FIXTURES, the files make-fixtures.sh makes"]
 fn damaged_flac_keeps_its_length() {
-    let Some(dir) = corpus() else {
-        eprintln!("LJ_CODEC_FIXTURES not set: skipped");
-        return;
-    };
+    let dir = corpus();
     let path = dir.join("flac_s16_44k_st_sweep_l5.flac");
     let mut data = fs::read(&path).unwrap();
     let want_len = flac_reference(&path, 16).len();
@@ -504,11 +491,9 @@ fn damaged_flac_keeps_its_length() {
 }
 
 #[test]
-#[ignore = "speed measurement; run in release with --ignored --nocapture"]
+#[ignore = "speed measurement; needs LJ_CODEC_FIXTURES, the files make-fixtures.sh makes; run in release with --nocapture"]
 fn speed_five_minute_flac() {
-    let Some(dir) = corpus() else {
-        return;
-    };
+    let dir = corpus();
     let path = dir.join("speed_5min.flac");
     let mut best = f64::MAX;
     let mut frames = 0u64;
