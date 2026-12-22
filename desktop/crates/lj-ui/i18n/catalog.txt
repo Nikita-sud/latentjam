@@ -910,7 +910,7 @@ lists_busy : Duplicates are being merged. Nothing was changed; try again in a mo
 ## since the program started), so the library shows them for now, and SMART and the analysis do
 ## not take the library until it reads. Nothing is changed; it is read again on the next change
 ## of the library and when the window comes back to the front.
-hidden_unreadable : The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
+hidden_unreadable : The list of tracks removed from LatentJam can't be read right now, so those tracks are shown for now. SMART and the analysis wait until it can be read. The song files are not affected.
 ## A snackbar: a heart was given, and is kept in the favourites, but the time it was given (a
 ## file of its own) could not be saved. Said once until such a time saves again.
 heart_time_failed : The heart is kept, but the time it was given could not be saved.
@@ -920,15 +920,15 @@ history_clear_failed : The listening history could not be cleared right now beca
 ## A snackbar after Clear listening history: the history itself was cleared, but something that
 ## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
 ## listens kept back during a restore) could not be removed; it stays until asked again.
-history_clear_partial : The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
+history_clear_partial : The listening history was cleared, but some of what goes with it could not be removed right now. Press “Clear listening history” again in a moment.
 ## A message when the program starts: Clear listening history was cut off last time (the power
 ## went, the program was stopped) and the start could not finish it (a file is busy, the disk takes
 ## no changes). It is tried again at the next change and at the next start.
-history_clear_unfinished : The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
+history_clear_unfinished : The last clearing of the listening history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press “Clear listening history” again.
 ## A message, mostly when the program starts: Clear listening history was cut off last time, and by
 ## the time it was finished some of its files had changed or been put in place from elsewhere (an
 ## older version ran, the data was copied), so they were left as they are. Not tried again.
-history_clear_kept : The last Clear history was cut off, and some of the history was kept because it may be newer. To clear it too, press Clear history again.
+history_clear_kept : The last clearing of the listening history was cut off, and some of the history was kept because it may be newer. To clear it too, press “Clear listening history” again.
 ## A snackbar when playback cannot start or stops because no sound device could be opened, or
 ## the one in use was disconnected. Told once until the trouble clears.
 sound_device_failed : Nothing can play: the sound device could not be opened or was disconnected. Check that speakers or headphones are connected.

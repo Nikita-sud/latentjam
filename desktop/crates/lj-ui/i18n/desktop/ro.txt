@@ -88,7 +88,7 @@ ro: Un dosar de muzică nu poate fi citit acum
 
 [library_away_hint]
 en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
-ro: Conectează unitatea sau partajarea de rețea pe care se află, apoi reîmprospătează. Melodiile lui și analiza lor sunt păstrate.
+ro: Conectează unitatea sau partajarea de rețea pe care se află, apoi actualizează. Melodiile lui și analiza lor sunt păstrate.
 
 [library_emptied]
 ## The empty library page when a music folder could be read but showed none of the songs that
@@ -98,7 +98,7 @@ ro: Un dosar de muzică nu conține muzică acum
 
 [library_emptied_hint]
 en: Its songs and their analysis are kept until they are back. If it is on a drive or a network share, connect it, then refresh.
-ro: Melodiile lui și analiza lor sunt păstrate până revin. Dacă se află pe o unitate sau pe un dosar partajat în rețea, conectează-l, apoi reîmprospătează.
+ro: Melodiile lui și analiza lor sunt păstrate până revin. Dacă se află pe o unitate sau pe o partajare de rețea, conecteaz-o, apoi actualizează.
 
 [refresh]
 ## Button: read the music folders again.
@@ -155,7 +155,7 @@ ro: Ce asculți și când.
 [map_hint]
 ## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
 en: Scroll to zoom, drag to move.
-ro: Derulează pentru a mări, trage pentru a muta.
+ro: Derulează pentru zoom, trage pentru a muta.
 
 [map_zoom_in]
 en: Zoom in
@@ -423,7 +423,7 @@ ro: Neconectat — se redă pe ieșirea implicită a sistemului
 ## Settings → Sound: reads the list of sound devices again (Linux, where the system does not say
 ## when a device comes or goes).
 en: Refresh
-ro: Reîmprospătează
+ro: Actualizează
 
 [gapless_note]
 ## Under the smooth transitions (crossfade) setting.
@@ -479,7 +479,7 @@ ro: Textele licențelor
 
 [doc_rust]
 en: Rust standard library notices
-ro: Notificări pentru biblioteca standard Rust
+ro: Licențe pentru biblioteca standard Rust
 
 [doc_model]
 en: Model license
@@ -648,7 +648,7 @@ ro: Închide fereastra
 
 [menu_view]
 en: View
-ro: Afișare
+ro: Vizualizare
 
 [menu_search]
 en: Search
@@ -678,7 +678,7 @@ ro: Mărește volumul
 
 [menu_volume_down]
 en: Volume Down
-ro: Reduce volumul
+ro: Redu volumul
 
 [menu_mute]
 en: Mute
@@ -716,15 +716,15 @@ ro: Găsește duplicatele
 
 [delete_track_trash]
 en: "%1$s" will be moved to the Trash.
-ro: „%1$s” va fi mutată în Coșul de gunoi.
+ro: „%1$s” va fi mutată în Coș.
 
 [delete_tracks_trash]
 en: The selected tracks (%1$d) will be moved to the Trash.
-ro: Piesele selectate (%1$d) vor fi mutate în Coșul de gunoi.
+ro: Piesele selectate (%1$d) vor fi mutate în Coș.
 
 [delete_failed_trash]
 en: Could not move the file to the Trash. Nothing was deleted.
-ro: Fișierul nu a putut fi mutat în Coșul de gunoi. Nu s-a șters nimic.
+ro: Fișierul nu a putut fi mutat în Coș. Nu s-a șters nimic.
 
 [delete_track_bin]
 en: "%1$s" will be moved to the Recycle Bin.
@@ -742,7 +742,7 @@ ro: Fișierul nu a putut fi mutat în Coșul de reciclare. Nu s-a șters nimic.
 ## Delete from device: files left where they are because another track of the library plays the
 ## same file (a link to it, or another name of it); %1$d is how many.
 en: Files kept because another track in the library plays the same file: %1$d.
-ro: Fișiere păstrate deoarece altă piesă din bibliotecă redă același fișier: %1$d.
+ro: Fișiere păstrate deoarece altă piesă din bibliotecă folosește același fișier: %1$d.
 
 [delete_in_use]
 ## After track_delete_summary, or after dup_kept_bin, on Windows: %1$d is how many of the files
@@ -758,7 +758,7 @@ ro: Alt program folosește fișierul, așa că LatentJam l-a lăsat așa cum era
 
 [dup_trash_files]
 en: Move the other files to the Trash
-ro: Mută celelalte fișiere în Coșul de gunoi
+ro: Mută celelalte fișiere în Coș
 
 [dup_bin_files]
 en: Move the other files to the Recycle Bin
@@ -768,7 +768,7 @@ ro: Mută celelalte fișiere în Coșul de reciclare
 ## After a duplicates merge with dup_trash_files (macOS, Linux): %1$d is how many copies were
 ## merged into a kept copy, %2$d how many of their files went to the Trash.
 en: Copies merged: %1$d. Files moved to the Trash: %2$d.
-ro: Copii unite: %1$d. Fișiere mutate în Coșul de gunoi: %2$d.
+ro: Copii unite: %1$d. Fișiere mutate în Coș: %2$d.
 
 [dup_result_bin]
 ## As dup_result_trash, on Windows.
@@ -779,7 +779,7 @@ ro: Copii unite: %1$d. Fișiere mutate în Coșul de reciclare: %2$d.
 ## After dup_result_trash: files the Trash did not take; their copies were hidden instead of
 ## trashed (as without dup_trash_files). %1$d is how many.
 en: Files the Trash did not take, hidden instead: %1$d.
-ro: Fișiere pe care Coșul de gunoi nu le-a acceptat, ascunse în schimb: %1$d.
+ro: Fișiere pe care Coșul nu le-a acceptat, ascunse în schimb: %1$d.
 
 [dup_kept_bin]
 ## As dup_kept_trash, on Windows.
@@ -790,7 +790,7 @@ ro: Fișiere pe care Coșul de reciclare nu le-a acceptat, ascunse în schimb: %
 ## After dup_result_trash: files kept because the kept copy or another track of the library
 ## plays the same file (a link to it, or another name of it); their copies were hidden instead.
 en: Files another track in the library also plays, hidden instead: %1$d.
-ro: Fișiere redate și de altă piesă din bibliotecă, ascunse în schimb: %1$d.
+ro: Fișiere folosite și de altă piesă din bibliotecă, ascunse în schimb: %1$d.
 
 [dup_stopped]
 ## Before dup_result_trash when the merge stopped part-way (a playlist or the hearts changed
@@ -842,7 +842,7 @@ ro: LatentJam rulează deja cu dosarul de date %1$s, așa că această copie nu 
 ## A snackbar: a heart, a playlist change, a hidden track or a SMART exclusion was asked for while
 ## the duplicates the listener merged are still being written; nothing was changed.
 en: Duplicates are being merged. Nothing was changed; try again in a moment.
-ro: Duplicatele sunt îmbinate. Nu s-a schimbat nimic; încearcă din nou peste câteva momente.
+ro: Duplicatele se unesc acum. Nu s-a schimbat nimic; încearcă din nou peste câteva momente.
 
 [m3u_exported_left_out]
 ## After "Export as M3U" wrote the file, when some of the list's tracks have no file on this
@@ -861,17 +861,17 @@ ro.other: Playlist salvat ca %1$s. %2$d de piese din el nu sunt pe acest compute
 ## were left out of the backup.
 en.one: Backup exported. %1$d line of the listening history, the playlists or the heart times didn't fit in it and was left out; it stays on this computer.
 en.other: Backup exported. %1$d lines of the listening history, the playlists or the heart times didn't fit in it and were left out; they stay on this computer.
-ro.one: Copia a fost exportată. %1$d rând din istoricul de ascultare, din playlisturi sau din momentele aprecierilor nu a încăput și a fost omis; rămâne pe acest computer.
-ro.few: Copia a fost exportată. %1$d rânduri din istoricul de ascultare, din playlisturi sau din momentele aprecierilor nu au încăput și au fost omise; rămân pe acest computer.
-ro.other: Copia a fost exportată. %1$d de rânduri din istoricul de ascultare, din playlisturi sau din momentele aprecierilor nu au încăput și au fost omise; rămân pe acest computer.
+ro.one: Copia a fost exportată. %1$d rând din istoricul de ascultare, din playlisturi sau din momentele adăugării la favorite nu a încăput și a fost omis; rămâne pe acest computer.
+ro.few: Copia a fost exportată. %1$d rânduri din istoricul de ascultare, din playlisturi sau din momentele adăugării la favorite nu au încăput și au fost omise; rămân pe acest computer.
+ro.other: Copia a fost exportată. %1$d de rânduri din istoricul de ascultare, din playlisturi sau din momentele adăugării la favorite nu au încăput și au fost omise; rămân pe acest computer.
 
 [hidden_unreadable]
 ## A snackbar: the list of tracks removed from LatentJam could not be read (and was never read
 ## since the program started), so the library shows them for now, and SMART and the analysis do
 ## not take the library until it reads. Nothing is changed; it is read again on the next change
 ## of the library and when the window comes back to the front.
-en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
-ro: Piesele eliminate din LatentJam nu pot fi citite acum, așa că deocamdată sunt afișate. SMART și analiza așteaptă până pot fi citite; nu se schimbă nimic.
+en: The list of tracks removed from LatentJam can't be read right now, so those tracks are shown for now. SMART and the analysis wait until it can be read. The song files are not affected.
+ro: Lista pieselor eliminate din LatentJam nu poate fi citită acum, așa că deocamdată aceste piese sunt afișate. SMART și analiza așteaptă până când lista poate fi citită. Fișierele pieselor nu sunt afectate.
 
 [backup_sections_kept]
 ## A line after "Backup restored" when a replace left sections as they were: the backup has
@@ -928,22 +928,22 @@ ro: Istoricul de ascultare nu a putut fi șters acum, deoarece unul dintre fiși
 ## A snackbar after Clear listening history: the history itself was cleared, but something that
 ## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
 ## listens kept back during a restore) could not be removed; it stays until asked again.
-en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
-ro: Istoricul de ascultare a fost șters, dar o parte din ce ține de el nu a putut fi eliminată acum. Șterge din nou istoricul peste câteva momente.
+en: The listening history was cleared, but some of what goes with it could not be removed right now. Press “Clear listening history” again in a moment.
+ro: Istoricul de ascultare a fost șters, dar o parte din ce ține de el nu a putut fi eliminată acum. Apasă din nou „Șterge istoricul de ascultare” peste câteva momente.
 
 [history_clear_unfinished]
 ## A message when the program starts: Clear listening history was cut off last time (the power
 ## went, the program was stopped) and the start could not finish it (a file is busy, the disk takes
 ## no changes). It is tried again at the next change and at the next start.
-en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
-ro: Ultima ștergere a istoricului de ascultare a fost întreruptă, iar o parte din istoric nu a putut fi ștearsă încă. LatentJam va încerca din nou singur sau poți șterge din nou istoricul.
+en: The last clearing of the listening history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press “Clear listening history” again.
+ro: Ultima ștergere a istoricului de ascultare a fost întreruptă, iar o parte din istoric nu a putut fi ștearsă încă. LatentJam va încerca din nou singur sau poți apăsa din nou „Șterge istoricul de ascultare”.
 
 [history_clear_kept]
 ## A message, mostly when the program starts: Clear listening history was cut off last time, and by
 ## the time it was finished some of its files had changed or been put in place from elsewhere (an
 ## older version ran, the data was copied), so they were left as they are. Not tried again.
-en: The last Clear history was cut off, and some of the history was kept because it may be newer. To clear it too, press Clear history again.
-ro: Ultima ștergere a istoricului a fost întreruptă, iar o parte din istoric a fost păstrată, pentru că ar putea fi mai nouă. Ca să o ștergi și pe ea, șterge din nou istoricul.
+en: The last clearing of the listening history was cut off, and some of the history was kept because it may be newer. To clear it too, press “Clear listening history” again.
+ro: Ultima ștergere a istoricului a fost întreruptă, iar o parte din istoric a fost păstrată, pentru că ar putea fi mai nouă. Ca să o ștergi și pe aceasta, apasă din nou „Șterge istoricul de ascultare”.
 
 [clear_history_copies]
 ## In the question before Clear listening history, on a line of its own under "Clear all listening

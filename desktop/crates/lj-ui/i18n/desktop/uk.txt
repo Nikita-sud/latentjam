@@ -88,17 +88,17 @@ uk: Теку з музикою зараз не вдається прочитат
 
 [library_away_hint]
 en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
-uk: Підключіть диск або мережеву теку, де вона розташована, і оновіть. Її треки та їхній аналіз зберігаються.
+uk: Підключіть диск або мережеву теку, де вона розташована, і оновіть бібліотеку. Її треки та їхній аналіз зберігаються.
 
 [library_emptied]
 ## The empty library page when a music folder could be read but showed none of the songs that
 ## were in it (emptied, or a drive's empty mount point).
 en: A music folder has no music in it right now
-uk: У папці з музикою зараз немає музики
+uk: У теці з музикою зараз немає музики
 
 [library_emptied_hint]
 en: Its songs and their analysis are kept until they are back. If it is on a drive or a network share, connect it, then refresh.
-uk: Її треки та їхній аналіз зберігаються, доки вони не повернуться. Якщо вона на диску чи в мережевій папці, підключіть їх і оновіть.
+uk: Її треки та їхній аналіз зберігаються, доки вони не повернуться. Якщо тека на диску чи в мережі, підключіть диск або мережеву теку й оновіть бібліотеку.
 
 [refresh]
 ## Button: read the music folders again.
@@ -214,7 +214,7 @@ uk: Цей список зараз не вдається прочитати, т�
 [m3u_not_in_library]
 ## The import report: why a line of an M3U file found no track.
 en: Not in your library
-uk: Немає у вашій медіатеці
+uk: Немає у вашій бібліотеці
 
 [m3u_ambiguous]
 en: More than one track matches
@@ -295,7 +295,7 @@ uk: На основі збереженої історії. Дні й годин�
 
 [stats_loading]
 en: Reading your listening history…
-uk: Читаємо історію прослуховування…
+uk: Читаємо історію прослуховувань…
 
 [set_appearance_sub]
 ## Settings list: what the Appearance section holds.
@@ -313,7 +313,7 @@ uk: Аналіз бібліотеки
 
 [set_smart_body]
 en: SMART builds the queue from how your tracks sound. Each track is listened to once, on this computer; nothing leaves it.
-uk: SMART будує чергу за тим, як звучать ваші треки. Кожен трек прослуховується один раз, на цьому комп’ютері, і ніщо його не залишає.
+uk: SMART будує чергу за тим, як звучать ваші треки. Кожен трек прослуховується один раз, на цьому комп’ютері, і жодні дані його не залишають.
 
 [analysis]
 ## The card about analysing the library's sound.
@@ -396,7 +396,7 @@ uk: Ліцензія і вихідний код
 [freq_note]
 ## Under the equalizer's graph.
 en: Frequency in Hz · gain in dB
-uk: Частота в Hz · підсилення в dB
+uk: Частота в Гц · підсилення в дБ
 
 [output_level_note]
 ## Under the output level slider (a pre-amplifier before the equalizer).
@@ -479,7 +479,7 @@ uk: Тексти ліцензій
 
 [doc_rust]
 en: Rust standard library notices
-uk: Повідомлення стандартної бібліотеки Rust
+uk: Ліцензії стандартної бібліотеки Rust
 
 [doc_model]
 en: Model license
@@ -504,7 +504,7 @@ uk: Показати журнал
 [log_hint]
 ## Under that button.
 en: The log can contain song titles and folder paths. Look through it before you send it to anyone.
-uk: У журналі бувають назви пісень і шляхи до папок. Перегляньте його, перш ніж комусь надсилати.
+uk: У журналі бувають назви пісень і шляхи до тек. Перегляньте його, перш ніж комусь надсилати.
 
 [log_missing]
 ## A snackbar after log_show: neither the log file nor its folder is there.
@@ -632,7 +632,7 @@ uk: Показати всі
 
 [menu_quit]
 en: Quit %1$s
-uk: Вийти з %1$s
+uk: Завершити %1$s
 
 [menu_file]
 en: File
@@ -716,15 +716,15 @@ uk: Знайти дублікати
 
 [delete_track_trash]
 en: "%1$s" will be moved to the Trash.
-uk: «%1$s» буде переміщено в Кошик.
+uk: «%1$s» буде переміщено в Смітник.
 
 [delete_tracks_trash]
 en: The selected tracks (%1$d) will be moved to the Trash.
-uk: Вибрані треки (%1$d) буде переміщено в Кошик.
+uk: Вибрані треки (%1$d) буде переміщено в Смітник.
 
 [delete_failed_trash]
 en: Could not move the file to the Trash. Nothing was deleted.
-uk: Не вдалося перемістити файл у Кошик. Нічого не видалено.
+uk: Не вдалося перемістити файл у Смітник. Нічого не видалено.
 
 [delete_track_bin]
 en: "%1$s" will be moved to the Recycle Bin.
@@ -742,7 +742,7 @@ uk: Не вдалося перемістити файл у Кошик. Нічо�
 ## Delete from device: files left where they are because another track of the library plays the
 ## same file (a link to it, or another name of it); %1$d is how many.
 en: Files kept because another track in the library plays the same file: %1$d.
-uk: Файли залишено, бо інший трек медіатеки відтворює той самий файл: %1$d.
+uk: Файли залишено, бо інший трек бібліотеки використовує той самий файл: %1$d.
 
 [delete_in_use]
 ## After track_delete_summary, or after dup_kept_bin, on Windows: %1$d is how many of the files
@@ -758,17 +758,17 @@ uk: Файл зайнятий іншою програмою, тому LatentJam 
 
 [dup_trash_files]
 en: Move the other files to the Trash
-uk: Перемістити інші файли в кошик
+uk: Перемістити інші файли в Смітник
 
 [dup_bin_files]
 en: Move the other files to the Recycle Bin
-uk: Перемістити інші файли в кошик
+uk: Перемістити інші файли в Кошик
 
 [dup_result_trash]
 ## After a duplicates merge with dup_trash_files (macOS, Linux): %1$d is how many copies were
 ## merged into a kept copy, %2$d how many of their files went to the Trash.
 en: Copies merged: %1$d. Files moved to the Trash: %2$d.
-uk: Об’єднано копій: %1$d. Переміщено файлів у Кошик: %2$d.
+uk: Об’єднано копій: %1$d. Переміщено файлів у Смітник: %2$d.
 
 [dup_result_bin]
 ## As dup_result_trash, on Windows.
@@ -779,7 +779,7 @@ uk: Об’єднано копій: %1$d. Переміщено файлів у �
 ## After dup_result_trash: files the Trash did not take; their copies were hidden instead of
 ## trashed (as without dup_trash_files). %1$d is how many.
 en: Files the Trash did not take, hidden instead: %1$d.
-uk: Файли, які Кошик не прийняв, натомість приховано: %1$d.
+uk: Файли, які Смітник не прийняв, натомість приховано: %1$d.
 
 [dup_kept_bin]
 ## As dup_kept_trash, on Windows.
@@ -790,7 +790,7 @@ uk: Файли, які Кошик не прийняв, натомість при
 ## After dup_result_trash: files kept because the kept copy or another track of the library
 ## plays the same file (a link to it, or another name of it); their copies were hidden instead.
 en: Files another track in the library also plays, hidden instead: %1$d.
-uk: Файли, які відтворює й інший трек медіатеки, натомість приховано: %1$d.
+uk: Файли, які використовує й інший трек бібліотеки, натомість приховано: %1$d.
 
 [dup_stopped]
 ## Before dup_result_trash when the merge stopped part-way (a playlist or the hearts changed
@@ -836,7 +836,7 @@ uk: Нічого не забуто: цілу копію треку не вдал
 ## Shown in a message box, before any window, by a start of the program that finds another copy
 ## of it using the same data folder; %1$s is the folder. This copy then ends.
 en: LatentJam is already running with the data folder %1$s, so this copy does not start: two copies would write over each other's changes. Close the other copy first, then start LatentJam again.
-uk: LatentJam уже запущено з папкою даних %1$s, тому ця копія не запускається: дві копії перезаписували б зміни одна одної. Спершу закрийте іншу копію, а потім знову запустіть LatentJam.
+uk: LatentJam уже запущено з текою даних %1$s, тому ця копія не запускається: дві копії перезаписували б зміни одна одної. Спершу закрийте іншу копію, а потім знову запустіть LatentJam.
 
 [lists_busy]
 ## A snackbar: a heart, a playlist change, a hidden track or a SMART exclusion was asked for while
@@ -861,17 +861,17 @@ uk.many: Плейлист збережено як %1$s. %2$d треків з н�
 ## were left out of the backup.
 en.one: Backup exported. %1$d line of the listening history, the playlists or the heart times didn't fit in it and was left out; it stays on this computer.
 en.other: Backup exported. %1$d lines of the listening history, the playlists or the heart times didn't fit in it and were left out; they stay on this computer.
-uk.one: Резервну копію експортовано. %1$d рядок історії прослуховування, плейлистів або часу позначок «подобається» не вмістився й не ввійшов у копію; він лишається на цьому комп’ютері.
-uk.few: Резервну копію експортовано. %1$d рядки історії прослуховування, плейлистів або часу позначок «подобається» не вмістилися й не ввійшли в копію; вони лишаються на цьому комп’ютері.
-uk.many: Резервну копію експортовано. %1$d рядків історії прослуховування, плейлистів або часу позначок «подобається» не вмістилися й не ввійшли в копію; вони лишаються на цьому комп’ютері.
+uk.one: Резервну копію експортовано. %1$d рядок історії прослуховувань, плейлистів або часу додавання до улюблених не вмістився й не ввійшов у копію; він лишається на цьому комп’ютері.
+uk.few: Резервну копію експортовано. %1$d рядки історії прослуховувань, плейлистів або часу додавання до улюблених не вмістилися й не ввійшли в копію; вони лишаються на цьому комп’ютері.
+uk.many: Резервну копію експортовано. %1$d рядків історії прослуховувань, плейлистів або часу додавання до улюблених не вмістилися й не ввійшли в копію; вони лишаються на цьому комп’ютері.
 
 [hidden_unreadable]
 ## A snackbar: the list of tracks removed from LatentJam could not be read (and was never read
 ## since the program started), so the library shows them for now, and SMART and the analysis do
 ## not take the library until it reads. Nothing is changed; it is read again on the next change
 ## of the library and when the window comes back to the front.
-en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
-uk: Треки, прибрані з LatentJam, зараз не вдається прочитати, тож поки що їх показано. SMART і аналіз чекають, доки їх можна буде прочитати; нічого не змінюється.
+en: The list of tracks removed from LatentJam can't be read right now, so those tracks are shown for now. SMART and the analysis wait until it can be read. The song files are not affected.
+uk: Список треків, прибраних з LatentJam, зараз не вдається прочитати, тож поки що ці треки показано. SMART і аналіз чекають, доки список не прочитається. Файли пісень не зачеплено.
 
 [backup_sections_kept]
 ## A line after "Backup restored" when a replace left sections as they were: the backup has
@@ -903,7 +903,7 @@ uk: %1$s змінився після зупинки відновлення, то
 ## A snackbar: a heart was given, and is kept in the favourites, but the time it was given (a
 ## file of its own) could not be saved. Said once until such a time saves again.
 en: The heart is kept, but the time it was given could not be saved.
-uk: Трек лишається у вибраному, але час додавання не вдалося зберегти.
+uk: Трек лишається в улюблених, але час додавання не вдалося зберегти.
 
 [backup_sections_merged]
 ## A line after "Backup restored" when a replace merged sections instead: the backup does not
@@ -928,22 +928,22 @@ uk: Зараз не вдалося очистити історію прослу�
 ## A snackbar after Clear listening history: the history itself was cleared, but something that
 ## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
 ## listens kept back during a restore) could not be removed; it stays until asked again.
-en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
-uk: Історію прослуховувань очищено, але частину пов’язаних із нею даних зараз не вдалося видалити. Очистіть історію ще раз за мить.
+en: The listening history was cleared, but some of what goes with it could not be removed right now. Press “Clear listening history” again in a moment.
+uk: Історію прослуховувань очищено, але частину пов’язаних із нею даних зараз не вдалося видалити. За мить знову натисніть «Очистити історію прослуховувань».
 
 [history_clear_unfinished]
 ## A message when the program starts: Clear listening history was cut off last time (the power
 ## went, the program was stopped) and the start could not finish it (a file is busy, the disk takes
 ## no changes). It is tried again at the next change and at the next start.
-en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
-uk: Минуле очищення історії прослуховувань перервалося, і частину історії поки не вдалося очистити. LatentJam спробує ще раз сам, або очистіть історію знову.
+en: The last clearing of the listening history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press “Clear listening history” again.
+uk: Минуле очищення історії прослуховувань перервалося, і частину історії поки не вдалося очистити. LatentJam спробує ще раз сам, або знову натисніть «Очистити історію прослуховувань».
 
 [history_clear_kept]
 ## A message, mostly when the program starts: Clear listening history was cut off last time, and by
 ## the time it was finished some of its files had changed or been put in place from elsewhere (an
 ## older version ran, the data was copied), so they were left as they are. Not tried again.
-en: The last Clear history was cut off, and some of the history was kept because it may be newer. To clear it too, press Clear history again.
-uk: Минуле очищення історії прослуховувань перервалося, і частину історії збережено, бо вона може бути новішою. Щоб видалити і її, очистьте історію ще раз.
+en: The last clearing of the listening history was cut off, and some of the history was kept because it may be newer. To clear it too, press “Clear listening history” again.
+uk: Минуле очищення історії прослуховувань перервалося, і частину історії збережено, бо вона може бути новішою. Щоб видалити і її, знову натисніть «Очистити історію прослуховувань».
 
 [clear_history_copies]
 ## In the question before Clear listening history, on a line of its own under "Clear all listening
@@ -956,18 +956,18 @@ uk: Разом з історією видаляються і її відклад
 ## A snackbar when playback cannot start or stops because no sound device could be opened, or
 ## the one in use was disconnected. Told once until the trouble clears.
 en: Nothing can play: the sound device could not be opened or was disconnected. Check that speakers or headphones are connected.
-uk: Нічого не може грати: не вдалося відкрити звуковий пристрій або його від’єднано. Перевірте, чи під’єднано колонки або навушники.
+uk: Відтворення неможливе: не вдалося відкрити звуковий пристрій або його від’єднано. Перевірте, чи під’єднано колонки або навушники.
 
 [file_cannot_play]
 ## A snackbar when a song's file could not be opened or played (missing, damaged, or a format
 ## the player cannot read). Told once for each new failure.
 en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
-uk: Не вдалося відтворити композицію. Можливо, її файл відсутній, пошкоджений або в непідтримуваному форматі.
+uk: Не вдалося відтворити трек. Можливо, його файл відсутній, пошкоджений або в непідтримуваному форматі.
 
 [files_cannot_play]
 ## The same as file_cannot_play when more than one song failed: said once for all of them.
 en: Songs could not be played. Their files may be missing, damaged or in a format that is not supported.
-uk: Не вдалося відтворити кілька композицій. Можливо, їхні файли відсутні, пошкоджені або в непідтримуваному форматі.
+uk: Не вдалося відтворити кілька треків. Можливо, їхні файли відсутні, пошкоджені або в непідтримуваному форматі.
 
 [library_no_music]
 ## The empty library page when the one music folder could be read but holds no file LatentJam can
@@ -987,7 +987,7 @@ uk.many: У %1$d теках з музикою не знайдено файлів
 ## Under either. %1$s is the list of file types ("MP3, FLAC, ..."). "Refresh" is the app's button
 ## that reads the folders again.
 en: Files LatentJam can play: %1$s. Put some there and refresh, or add another folder.
-uk: LatentJam відтворює файли: %1$s. Покладіть туди такі файли й оновіть або додайте іншу теку.
+uk: LatentJam відтворює файли: %1$s. Покладіть туди такі файли й оновіть бібліотеку або додайте іншу теку.
 
 [file_chooser_missing]
 ## A snackbar (in the tag editor, the line for errors) on Linux when a file or folder is to be

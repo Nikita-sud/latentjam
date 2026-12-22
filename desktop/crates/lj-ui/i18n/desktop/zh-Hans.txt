@@ -712,7 +712,7 @@ zh-Hans: “%1$s”将被移到废纸篓。
 
 [delete_tracks_trash]
 en: The selected tracks (%1$d) will be moved to the Trash.
-zh-Hans: 所选曲目（%1$d）将被移到废纸篓。
+zh-Hans: 所选歌曲（%1$d）将被移到废纸篓。
 
 [delete_failed_trash]
 en: Could not move the file to the Trash. Nothing was deleted.
@@ -724,7 +724,7 @@ zh-Hans: “%1$s”将被移到回收站。
 
 [delete_tracks_bin]
 en: The selected tracks (%1$d) will be moved to the Recycle Bin.
-zh-Hans: 所选曲目（%1$d）将被移到回收站。
+zh-Hans: 所选歌曲（%1$d）将被移到回收站。
 
 [delete_failed_bin]
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
@@ -734,7 +734,7 @@ zh-Hans: 无法将文件移到回收站。未删除任何内容。
 ## Delete from device: files left where they are because another track of the library plays the
 ## same file (a link to it, or another name of it); %1$d is how many.
 en: Files kept because another track in the library plays the same file: %1$d.
-zh-Hans: 因资料库中另一首曲目播放同一文件而保留的文件：%1$d 个。
+zh-Hans: 因音乐库中另一首曲目使用同一文件而保留的文件：%1$d 个。
 
 [delete_in_use]
 ## After track_delete_summary, or after dup_kept_bin, on Windows: %1$d is how many of the files
@@ -782,7 +782,7 @@ zh-Hans: 回收站未接受、改为隐藏的文件：%1$d 个。
 ## After dup_result_trash: files kept because the kept copy or another track of the library
 ## plays the same file (a link to it, or another name of it); their copies were hidden instead.
 en: Files another track in the library also plays, hidden instead: %1$d.
-zh-Hans: 资料库中另一首曲目也在播放、改为隐藏的文件：%1$d 个。
+zh-Hans: 音乐库中另一首曲目也使用、因而改为隐藏的文件：%1$d 个。
 
 [dup_stopped]
 ## Before dup_result_trash when the merge stopped part-way (a playlist or the hearts changed
@@ -812,7 +812,7 @@ zh-Hans: 拖动以调整顺序。
 ## "Forget this save?" for a file that may be damaged, asked only after Finish could not repair
 ## it. The words in “… (original)” are part of a file name and stay in English.
 en: This save stopped partway through and could not be finished. The file may be damaged and may not play. Before LatentJam stops trying, it puts a whole copy of the song beside the file, named “… (original)”. This can't be undone.
-zh-Hans: 这次保存中途停止，未能完成。文件可能已损坏，可能无法播放。在停止尝试之前，LatentJam 会在文件旁边放一份完整的歌曲副本，名为“… (original)”。此操作无法撤消。
+zh-Hans: 这次保存中途停止，未能完成。文件可能已损坏，可能无法播放。在停止尝试之前，LatentJam 会在文件旁边放一份完整的歌曲副本，名为“… (original)”。此操作无法撤销。
 
 [interrupted_forget_kept]
 ## After Forget put that copy beside the file; %1$s is the copy's file name.
@@ -851,15 +851,15 @@ zh-Hans.other: 播放列表已另存为 %1$s。其中 %2$d 首曲目不在这台
 ## were left out of the backup.
 en.one: Backup exported. %1$d line of the listening history, the playlists or the heart times didn't fit in it and was left out; it stays on this computer.
 en.other: Backup exported. %1$d lines of the listening history, the playlists or the heart times didn't fit in it and were left out; they stay on this computer.
-zh-Hans.other: 备份已导出。收听记录、播放列表或收藏时间中有 %1$d 行放不下，未包含在内；它们仍保留在这台电脑上。
+zh-Hans.other: 备份已导出。收听历史、播放列表或收藏时间中有 %1$d 行放不下，未包含在内；它们仍保留在这台电脑上。
 
 [hidden_unreadable]
 ## A snackbar: the list of tracks removed from LatentJam could not be read (and was never read
 ## since the program started), so the library shows them for now, and SMART and the analysis do
 ## not take the library until it reads. Nothing is changed; it is read again on the next change
 ## of the library and when the window comes back to the front.
-en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
-zh-Hans: 目前无法读取已从 LatentJam 移除的曲目，因此暂时会显示它们。SMART 和分析会等到能读取时再进行；不会更改任何内容。
+en: The list of tracks removed from LatentJam can't be read right now, so those tracks are shown for now. SMART and the analysis wait until it can be read. The song files are not affected.
+zh-Hans: 目前无法读取已从 LatentJam 移除的曲目列表，因此暂时会显示这些曲目。SMART 和分析会等到能读取该列表时再进行。歌曲文件不受影响。
 
 [backup_sections_kept]
 ## A line after "Backup restored" when a replace left sections as they were: the backup has
@@ -916,22 +916,22 @@ zh-Hans: 其中一个文件正被占用，暂时无法清除收听历史。未�
 ## A snackbar after Clear listening history: the history itself was cleared, but something that
 ## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
 ## listens kept back during a restore) could not be removed; it stays until asked again.
-en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
-zh-Hans: 收听历史已清除，但与之相关的部分内容暂时无法删除。请稍后再次清除历史。
+en: The listening history was cleared, but some of what goes with it could not be removed right now. Press “Clear listening history” again in a moment.
+zh-Hans: 收听历史已清除，但与之相关的部分内容暂时无法删除。请稍后再次点击“清除收听历史”。
 
 [history_clear_unfinished]
 ## A message when the program starts: Clear listening history was cut off last time (the power
 ## went, the program was stopped) and the start could not finish it (a file is busy, the disk takes
 ## no changes). It is tried again at the next change and at the next start.
-en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
-zh-Hans: 上次清除收听历史时中断，部分历史暂时未能清除。LatentJam 会自动重试，您也可以再次清除历史。
+en: The last clearing of the listening history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press “Clear listening history” again.
+zh-Hans: 上次清除收听历史时中断，部分历史暂时未能清除。LatentJam 会自动重试，你也可以再次点击“清除收听历史”。
 
 [history_clear_kept]
 ## A message, mostly when the program starts: Clear listening history was cut off last time, and by
 ## the time it was finished some of its files had changed or been put in place from elsewhere (an
 ## older version ran, the data was copied), so they were left as they are. Not tried again.
-en: The last Clear history was cut off, and some of the history was kept because it may be newer. To clear it too, press Clear history again.
-zh-Hans: 上次清除历史记录时中断，部分历史记录可能较新，因此已保留。要将其一并清除，请再次清除历史记录。
+en: The last clearing of the listening history was cut off, and some of the history was kept because it may be newer. To clear it too, press “Clear listening history” again.
+zh-Hans: 上次清除历史记录时中断，部分历史记录可能较新，因此已保留。要将其一并清除，请再次点击“清除收听历史”。
 
 [clear_history_copies]
 ## In the question before Clear listening history, on a line of its own under "Clear all listening

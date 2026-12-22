@@ -88,7 +88,7 @@ he: לא ניתן לקרוא כרגע תיקיית מוזיקה
 
 [library_away_hint]
 en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
-he: חברו את הכונן או שיתוף הרשת שהיא נמצאת בו, ואז רעננו. השירים שלה והניתוח שלהם נשמרים.
+he: יש לחבר את הכונן או את שיתוף הרשת שהיא נמצאת בו, ואז לרענן. השירים שלה והניתוח שלהם נשמרים.
 
 [library_emptied]
 ## The empty library page when a music folder could be read but showed none of the songs that
@@ -98,7 +98,7 @@ he: בתיקיית מוזיקה אין כרגע מוזיקה
 
 [library_emptied_hint]
 en: Its songs and their analysis are kept until they are back. If it is on a drive or a network share, connect it, then refresh.
-he: השירים שלה והניתוח שלהם נשמרים עד שיחזרו. אם היא נמצאת בכונן או בשיתוף רשת, חבר אותם ואז רענן.
+he: השירים שלה והניתוח שלהם נשמרים עד שיחזרו. אם היא נמצאת בכונן או בשיתוף רשת, יש לחבר אותו ואז לרענן.
 
 [refresh]
 ## Button: read the music folders again.
@@ -277,7 +277,7 @@ he: יוסר
 ## The Edit tags form could not save: the file's tags are no longer what the form was filled
 ## from (an interrupted earlier save was finished, or another program changed the file).
 en: This file's tags changed after the form was opened. Close the form and open it again to see them as they are now.
-he: התגיות של הקובץ הזה השתנו אחרי שהטופס נפתח. סגרו את הטופס ופתחו אותו שוב כדי לראות אותן כפי שהן עכשיו.
+he: התגיות של הקובץ הזה השתנו אחרי שהטופס נפתח. יש לסגור את הטופס ולפתוח אותו שוב כדי לראות אותן כפי שהן עכשיו.
 
 [tags_saved]
 ## A snack after the tags were written.
@@ -313,7 +313,7 @@ he: ניתוח הספרייה
 
 [set_smart_body]
 en: SMART builds the queue from how your tracks sound. Each track is listened to once, on this computer; nothing leaves it.
-he: מנוע SMART בונה את התור לפי הצליל של השירים. כל שיר נשמע לניתוח פעם אחת, במחשב הזה; שום דבר לא יוצא ממנו.
+he: מנוע SMART בונה את התור לפי הצליל של השירים. כל שיר מנותח פעם אחת, במחשב הזה; שום דבר לא יוצא ממנו.
 
 [analysis]
 ## The card about analysing the library's sound.
@@ -396,7 +396,7 @@ he: רישיון וקוד מקור
 [freq_note]
 ## Under the equalizer's graph.
 en: Frequency in Hz · gain in dB
-he: תדר ב־Hz · הגבר ב־dB
+he: תדר ב־Hz · הגבר בדציבלים
 
 [output_level_note]
 ## Under the output level slider (a pre-amplifier before the equalizer).
@@ -530,7 +530,7 @@ he: קוד מקור: %1$s
 [mode_tooltip]
 ## %1$s: the playback mode's name (In order, Shuffle, SMART).
 en: Playback mode: %1$s. Click to change, right-click to choose.
-he: מצב ניגון: %1$s. לחיצה לשינוי, לחיצה ימנית לבחירה.
+he: מצב השמעה: %1$s. לחיצה לשינוי, לחיצה ימנית לבחירה.
 
 [mode_smart_learning_tags]
 ## While the library is analysed: %1$d analysed of %2$d; SMART needs %3$d before it picks by sound.
@@ -716,15 +716,15 @@ he: חיפוש כפילויות
 
 [delete_track_trash]
 en: "%1$s" will be moved to the Trash.
-he: "%1$s" יועבר לאשפה.
+he: "%1$s" יועבר לפח האשפה.
 
 [delete_tracks_trash]
 en: The selected tracks (%1$d) will be moved to the Trash.
-he: הרצועות שנבחרו (%1$d) יועברו לאשפה.
+he: השירים שנבחרו (%1$d) יועברו לפח האשפה.
 
 [delete_failed_trash]
 en: Could not move the file to the Trash. Nothing was deleted.
-he: לא ניתן להעביר את הקובץ לאשפה. דבר לא נמחק.
+he: לא ניתן להעביר את הקובץ לפח האשפה. דבר לא נמחק.
 
 [delete_track_bin]
 en: "%1$s" will be moved to the Recycle Bin.
@@ -732,7 +732,7 @@ he: "%1$s" יועבר לסל המיחזור.
 
 [delete_tracks_bin]
 en: The selected tracks (%1$d) will be moved to the Recycle Bin.
-he: הרצועות שנבחרו (%1$d) יועברו לסל המיחזור.
+he: השירים שנבחרו (%1$d) יועברו לסל המיחזור.
 
 [delete_failed_bin]
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
@@ -742,7 +742,7 @@ he: לא ניתן להעביר את הקובץ לסל המיחזור. דבר ל�
 ## Delete from device: files left where they are because another track of the library plays the
 ## same file (a link to it, or another name of it); %1$d is how many.
 en: Files kept because another track in the library plays the same file: %1$d.
-he: קבצים שנשמרו כי רצועה אחרת בספרייה מנגנת את אותו הקובץ: %1$d.
+he: קבצים שנשמרו כי שיר אחר בספרייה משתמש באותו הקובץ: %1$d.
 
 [delete_in_use]
 ## After track_delete_summary, or after dup_kept_bin, on Windows: %1$d is how many of the files
@@ -754,11 +754,11 @@ he: קבצים שנמצאים בשימוש של תוכנה אחרת: %1$d.
 ## A snackbar, or the error line of the tag editor, on Windows: the file could not be read,
 ## changed or moved to the Recycle Bin because another program has it open.
 en: Another program is using the file, so LatentJam left it as it is. Close it there and try again.
-he: תוכנה אחרת משתמשת בקובץ, ולכן LatentJam השאיר אותו כפי שהוא. סגור אותו שם ונסה שוב.
+he: תוכנה אחרת משתמשת בקובץ, ולכן LatentJam השאיר אותו כפי שהוא. יש לסגור אותו שם ולנסות שוב.
 
 [dup_trash_files]
 en: Move the other files to the Trash
-he: העברת הקבצים האחרים לאשפה
+he: העברת הקבצים האחרים לפח האשפה
 
 [dup_bin_files]
 en: Move the other files to the Recycle Bin
@@ -768,7 +768,7 @@ he: העברת הקבצים האחרים לסל המיחזור
 ## After a duplicates merge with dup_trash_files (macOS, Linux): %1$d is how many copies were
 ## merged into a kept copy, %2$d how many of their files went to the Trash.
 en: Copies merged: %1$d. Files moved to the Trash: %2$d.
-he: עותקים שמוזגו: %1$d. קבצים שהועברו לאשפה: %2$d.
+he: עותקים שמוזגו: %1$d. קבצים שהועברו לפח האשפה: %2$d.
 
 [dup_result_bin]
 ## As dup_result_trash, on Windows.
@@ -779,7 +779,7 @@ he: עותקים שמוזגו: %1$d. קבצים שהועברו לסל המיחז
 ## After dup_result_trash: files the Trash did not take; their copies were hidden instead of
 ## trashed (as without dup_trash_files). %1$d is how many.
 en: Files the Trash did not take, hidden instead: %1$d.
-he: קבצים שהאשפה לא קיבלה, והוסתרו במקום זאת: %1$d.
+he: קבצים שפח האשפה לא קיבל, והוסתרו במקום זאת: %1$d.
 
 [dup_kept_bin]
 ## As dup_kept_trash, on Windows.
@@ -790,7 +790,7 @@ he: קבצים שסל המיחזור לא קיבל, והוסתרו במקום ז
 ## After dup_result_trash: files kept because the kept copy or another track of the library
 ## plays the same file (a link to it, or another name of it); their copies were hidden instead.
 en: Files another track in the library also plays, hidden instead: %1$d.
-he: קבצים שגם רצועה אחרת בספרייה מנגנת, והוסתרו במקום זאת: %1$d.
+he: קבצים שגם שיר אחר בספרייה משתמש בהם, והוסתרו במקום זאת: %1$d.
 
 [dup_stopped]
 ## Before dup_result_trash when the merge stopped part-way (a playlist or the hearts changed
@@ -803,7 +803,7 @@ he: המיזוג נעצר באמצע; מה שלא הגיע אליו נשאר ל�
 ## changed since (shown again, hearted, a backup restored), the kept track is gone, or finishing
 ## it kept failing. Said at the start, or before a new merge.
 en: A merge left part-way was not finished; what it did not reach is unchanged. You can merge those copies again in Audio duplicates.
-he: מיזוג שנעצר באמצע לא הושלם; מה שלא הגיע אליו נשאר ללא שינוי. אפשר למזג שוב את העותקים האלה ב„כפילויות שמע”.
+he: מיזוג שנעצר באמצע לא הושלם; מה שלא הגיע אליו נשאר ללא שינוי. אפשר למזג שוב את העותקים האלה ב"כפילויות שמע".
 
 [pages_sub]
 ## Settings → Pages in the list of sections: the phone's subtitle without "Visibility" (every
@@ -820,7 +820,7 @@ he: גוררים כדי לשנות את הסדר.
 ## "Forget this save?" for a file that may be damaged, asked only after Finish could not repair
 ## it. The words in “… (original)” are part of a file name and stay in English.
 en: This save stopped partway through and could not be finished. The file may be damaged and may not play. Before LatentJam stops trying, it puts a whole copy of the song beside the file, named “… (original)”. This can't be undone.
-he: השמירה הזו נעצרה באמצע ולא ניתן היה להשלים אותה. ייתכן שהקובץ פגום ושלא יתנגן. לפני ש־LatentJam מפסיק לנסות, הוא שם עותק שלם של השיר ליד הקובץ, בשם “… (original)”. אי אפשר לבטל את הפעולה.
+he: השמירה הזו נעצרה באמצע ולא ניתן היה להשלים אותה. ייתכן שהקובץ פגום ושלא יתנגן. לפני ש־LatentJam מפסיק לנסות, הוא שם עותק שלם של השיר ליד הקובץ, בשם "… (original)". אי אפשר לבטל את הפעולה.
 
 [interrupted_forget_kept]
 ## After Forget put that copy beside the file; %1$s is the copy's file name.
@@ -836,13 +836,13 @@ he: שום דבר לא נשכח: לא ניתן היה לשים עותק שלם �
 ## Shown in a message box, before any window, by a start of the program that finds another copy
 ## of it using the same data folder; %1$s is the folder. This copy then ends.
 en: LatentJam is already running with the data folder %1$s, so this copy does not start: two copies would write over each other's changes. Close the other copy first, then start LatentJam again.
-he: LatentJam כבר פועל עם תיקיית הנתונים %1$s, ולכן עותק זה לא יופעל: שני עותקים היו כותבים זה על השינויים של זה. סגור קודם את העותק השני ואז הפעל את LatentJam שוב.
+he: LatentJam כבר פועל עם תיקיית הנתונים %1$s, ולכן עותק זה לא יופעל: שני עותקים היו כותבים זה על השינויים של זה. יש לסגור קודם את העותק השני ואז להפעיל את LatentJam שוב.
 
 [lists_busy]
 ## A snackbar: a heart, a playlist change, a hidden track or a SMART exclusion was asked for while
 ## the duplicates the listener merged are still being written; nothing was changed.
 en: Duplicates are being merged. Nothing was changed; try again in a moment.
-he: מתבצע מיזוג של כפילויות. לא שונה דבר; נסה שוב בעוד רגע.
+he: מתבצע מיזוג של כפילויות. לא שונה דבר; אפשר לנסות שוב בעוד רגע.
 
 [m3u_exported_left_out]
 ## After "Export as M3U" wrote the file, when some of the list's tracks have no file on this
@@ -861,17 +861,17 @@ he.other: הפלייליסט נשמר בשם %1$s. %2$d שירים ממנו אי
 ## were left out of the backup.
 en.one: Backup exported. %1$d line of the listening history, the playlists or the heart times didn't fit in it and was left out; it stays on this computer.
 en.other: Backup exported. %1$d lines of the listening history, the playlists or the heart times didn't fit in it and were left out; they stay on this computer.
-he.one: הגיבוי יוצא. %1$d שורה מהיסטוריית ההאזנה, מהפלייליסטים או מזמני הלבבות לא נכנסה ונשארה בחוץ; היא נשארת במחשב הזה.
-he.two: הגיבוי יוצא. %1$d שורות מהיסטוריית ההאזנה, מהפלייליסטים או מזמני הלבבות לא נכנסו ונשארו בחוץ; הן נשארות במחשב הזה.
-he.other: הגיבוי יוצא. %1$d שורות מהיסטוריית ההאזנה, מהפלייליסטים או מזמני הלבבות לא נכנסו ונשארו בחוץ; הן נשארות במחשב הזה.
+he.one: הגיבוי יוצא. %1$d שורה מהיסטוריית ההאזנה, מהפלייליסטים או מזמני ההוספה למועדפים לא נכנסה ונשארה בחוץ; היא נשארת במחשב הזה.
+he.two: הגיבוי יוצא. %1$d שורות מהיסטוריית ההאזנה, מהפלייליסטים או מזמני ההוספה למועדפים לא נכנסו ונשארו בחוץ; הן נשארות במחשב הזה.
+he.other: הגיבוי יוצא. %1$d שורות מהיסטוריית ההאזנה, מהפלייליסטים או מזמני ההוספה למועדפים לא נכנסו ונשארו בחוץ; הן נשארות במחשב הזה.
 
 [hidden_unreadable]
 ## A snackbar: the list of tracks removed from LatentJam could not be read (and was never read
 ## since the program started), so the library shows them for now, and SMART and the analysis do
 ## not take the library until it reads. Nothing is changed; it is read again on the next change
 ## of the library and when the window comes back to the front.
-en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
-he: לא ניתן לקרוא כרגע את השירים שהוסרו מ־LatentJam, ולכן הם מוצגים בינתיים. SMART והניתוח ימתינו עד שאפשר יהיה לקרוא אותם; שום דבר לא משתנה.
+en: The list of tracks removed from LatentJam can't be read right now, so those tracks are shown for now. SMART and the analysis wait until it can be read. The song files are not affected.
+he: לא ניתן לקרוא כרגע את רשימת השירים שהוסרו מ־LatentJam, ולכן השירים האלה מוצגים בינתיים. SMART והניתוח ימתינו עד שאפשר יהיה לקרוא אותה. קובצי השירים לא הושפעו.
 
 [backup_sections_kept]
 ## A line after "Backup restored" when a replace left sections as they were: the backup has
@@ -903,7 +903,7 @@ he: %1$s השתנה אחרי שהשחזור נעצר, ולכן הוא נשאר �
 ## A snackbar: a heart was given, and is kept in the favourites, but the time it was given (a
 ## file of its own) could not be saved. Said once until such a time saves again.
 en: The heart is kept, but the time it was given could not be saved.
-he: הרצועה נשארת במועדפים, אבל לא ניתן לשמור את הזמן שבו היא סומנה.
+he: השיר נשאר במועדפים, אבל לא ניתן היה לשמור את הזמן שבו הוא נוסף.
 
 [backup_sections_merged]
 ## A line after "Backup restored" when a replace merged sections instead: the backup does not
@@ -922,28 +922,28 @@ he: לא ניתן לקרוא את הגדרות הטלפון שנשמרו כאן.
 ## A snackbar after Clear listening history: a file of the history was in use (busy) and could
 ## not be removed or emptied, so nothing of the history was cleared; it is all still there.
 en: The listening history could not be cleared right now because one of its files is busy. Nothing was cleared; try again in a moment.
-he: לא ניתן היה לנקות את היסטוריית ההאזנה כעת כי אחד הקבצים שלה תפוס. דבר לא נמחק; נסה שוב בעוד רגע.
+he: לא ניתן היה לנקות את היסטוריית ההאזנה כעת כי אחד הקבצים שלה תפוס. דבר לא נמחק; אפשר לנסות שוב בעוד רגע.
 
 [history_clear_partial]
 ## A snackbar after Clear listening history: the history itself was cleared, but something that
 ## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
 ## listens kept back during a restore) could not be removed; it stays until asked again.
-en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
-he: היסטוריית ההאזנה נוקתה, אך לא ניתן היה להסיר כעת חלק ממה שנלווה אליה. נסה לנקות את ההיסטוריה שוב בעוד רגע.
+en: The listening history was cleared, but some of what goes with it could not be removed right now. Press “Clear listening history” again in a moment.
+he: היסטוריית ההאזנה נוקתה, אך לא ניתן היה להסיר כעת חלק ממה שנלווה אליה. יש ללחוץ שוב על "ניקוי היסטוריית ההאזנה" בעוד רגע.
 
 [history_clear_unfinished]
 ## A message when the program starts: Clear listening history was cut off last time (the power
 ## went, the program was stopped) and the start could not finish it (a file is busy, the disk takes
 ## no changes). It is tried again at the next change and at the next start.
-en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
-he: הניקוי האחרון של היסטוריית ההאזנה נקטע, וחלק מההיסטוריה עדיין לא נוקה. LatentJam ינסה שוב מעצמו, ואפשר גם לנקות את ההיסטוריה שוב.
+en: The last clearing of the listening history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press “Clear listening history” again.
+he: הניקוי האחרון של היסטוריית ההאזנה נקטע, וחלק מההיסטוריה עדיין לא נוקה. LatentJam ינסה שוב מעצמו, ואפשר גם ללחוץ שוב על "ניקוי היסטוריית ההאזנה".
 
 [history_clear_kept]
 ## A message, mostly when the program starts: Clear listening history was cut off last time, and by
 ## the time it was finished some of its files had changed or been put in place from elsewhere (an
 ## older version ran, the data was copied), so they were left as they are. Not tried again.
-en: The last Clear history was cut off, and some of the history was kept because it may be newer. To clear it too, press Clear history again.
-he: ניקוי ההיסטוריה האחרון נקטע, וחלק מההיסטוריה נשמר כי ייתכן שהוא חדש יותר. כדי לנקות גם אותו, יש לנקות את ההיסטוריה שוב.
+en: The last clearing of the listening history was cut off, and some of the history was kept because it may be newer. To clear it too, press “Clear listening history” again.
+he: ניקוי ההיסטוריה האחרון נקטע, וחלק מההיסטוריה נשמר כי ייתכן שהוא חדש יותר. כדי לנקות גם אותו, יש ללחוץ שוב על "ניקוי היסטוריית ההאזנה".
 
 [clear_history_copies]
 ## In the question before Clear listening history, on a line of its own under "Clear all listening
@@ -956,7 +956,7 @@ he: מחיקת ההיסטוריה מוחקת גם עותקים פגומים של
 ## A snackbar when playback cannot start or stops because no sound device could be opened, or
 ## the one in use was disconnected. Told once until the trouble clears.
 en: Nothing can play: the sound device could not be opened or was disconnected. Check that speakers or headphones are connected.
-he: לא ניתן לנגן דבר: לא ניתן היה לפתוח את התקן השמע או שהוא נותק. ודא שרמקולים או אוזניות מחוברים.
+he: לא ניתן לנגן דבר: לא ניתן היה לפתוח את התקן השמע או שהוא נותק. יש לוודא שרמקולים או אוזניות מחוברים.
 
 [file_cannot_play]
 ## A snackbar when a song's file could not be opened or played (missing, damaged, or a format
@@ -981,17 +981,17 @@ en.one: No supported music was found in %1$d music folder
 en.other: No supported music was found in %1$d music folders
 he.one: לא נמצאה מוזיקה נתמכת בתיקיית המוזיקה
 he.two: לא נמצאה מוזיקה נתמכת בשתי תיקיות המוזיקה
-he.other: לא נמצאה מוזיקה נתמכת ב-%1$d תיקיות מוזיקה
+he.other: לא נמצאה מוזיקה נתמכת ב־%1$d תיקיות מוזיקה
 
 [library_no_music_hint]
 ## Under either. %1$s is the list of file types ("MP3, FLAC, ..."). "Refresh" is the app's button
 ## that reads the folders again.
 en: Files LatentJam can play: %1$s. Put some there and refresh, or add another folder.
-he: קבצים ש-LatentJam יכול לנגן: %1$s. אפשר לשים שם כאלה ולרענן, או להוסיף תיקייה אחרת.
+he: קבצים ש־LatentJam יכול לנגן: %1$s. אפשר לשים שם כאלה ולרענן, או להוסיף תיקייה אחרת.
 
 [file_chooser_missing]
 ## A snackbar (in the tag editor, the line for errors) on Linux when a file or folder is to be
 ## chosen, to open or to save, and no window can be opened for it, because the programs that show it
 ## are not installed. The names xdg-desktop-portal and zenity stay as they are.
 en: The window for choosing a file or folder could not be opened: this system has no program that shows it. Install xdg-desktop-portal with the backend for your desktop, or zenity, and try again.
-he: לא ניתן היה לפתוח את החלון לבחירת קובץ או תיקייה: במערכת הזו אין תוכנה שמציגה אותו. יש להתקין את xdg-desktop-portal עם ה-backend המתאים לשולחן העבודה שלך, או את zenity, ולנסות שוב.
+he: לא ניתן היה לפתוח את החלון לבחירת קובץ או תיקייה: במערכת הזו אין תוכנה שמציגה אותו. יש להתקין את xdg-desktop-portal עם ה־backend המתאים לשולחן העבודה שלך, או את zenity, ולנסות שוב.

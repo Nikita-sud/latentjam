@@ -155,7 +155,7 @@ pt-PT: O que ouve e quando.
 [map_hint]
 ## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
 en: Scroll to zoom, drag to move.
-pt-PT: Use a roda do rato para ampliar, arraste para mover.
+pt-PT: Use a roda do rato para o zoom, arraste para mover.
 
 [map_zoom_in]
 en: Zoom in
@@ -198,12 +198,12 @@ pt-PT: O SMART mantém juntas as faixas desta playlist.
 [m3u_files]
 ## The kind of file in the system's file chooser when importing or exporting a playlist.
 en: M3U playlists
-pt-PT: Listas M3U
+pt-PT: Playlists M3U
 
 [m3u_exported]
 ## After "Export as M3U" wrote the file; %1$s is the file's name.
 en: Playlist saved as %1$s
-pt-PT: Lista guardada como %1$s
+pt-PT: Playlist guardada como %1$s
 
 [export_list_unreadable]
 ## A snackbar: Export as M3U was asked for while the favourites (or the playlists) file could not
@@ -277,7 +277,7 @@ pt-PT: será removido
 ## The Edit tags form could not save: the file's tags are no longer what the form was filled
 ## from (an interrupted earlier save was finished, or another program changed the file).
 en: This file's tags changed after the form was opened. Close the form and open it again to see them as they are now.
-pt-PT: As etiquetas deste ficheiro mudaram depois de o formulário ser aberto. Feche o formulário e abra-o novamente para as ver como estão agora.
+pt-PT: As tags deste ficheiro mudaram depois de o formulário ser aberto. Feche o formulário e abra-o novamente para as ver como estão agora.
 
 [tags_saved]
 ## A snack after the tags were written.
@@ -456,7 +456,7 @@ pt-PT: Pode ser lida, mas as músicas não estão nela neste momento. Elas e a r
 
 [remember_searches_body]
 en: Show what you searched for before you type.
-pt-PT: Mostra o que pesquisou antes de escrever.
+pt-PT: Mostra as pesquisas anteriores antes de começar a escrever.
 
 [about_body]
 ## About: what the app is.
@@ -712,7 +712,7 @@ pt-PT: Procurar duplicados
 
 [delete_track_trash]
 en: "%1$s" will be moved to the Trash.
-pt-PT: "%1$s" será movida para o Lixo.
+pt-PT: “%1$s” será movida para o Lixo.
 
 [delete_tracks_trash]
 en: The selected tracks (%1$d) will be moved to the Trash.
@@ -724,7 +724,7 @@ pt-PT: Não foi possível mover o ficheiro para o Lixo. Nada foi eliminado.
 
 [delete_track_bin]
 en: "%1$s" will be moved to the Recycle Bin.
-pt-PT: "%1$s" será movida para a Reciclagem.
+pt-PT: “%1$s” será movida para a Reciclagem.
 
 [delete_tracks_bin]
 en: The selected tracks (%1$d) will be moved to the Recycle Bin.
@@ -738,7 +738,7 @@ pt-PT: Não foi possível mover o ficheiro para a Reciclagem. Nada foi eliminado
 ## Delete from device: files left where they are because another track of the library plays the
 ## same file (a link to it, or another name of it); %1$d is how many.
 en: Files kept because another track in the library plays the same file: %1$d.
-pt-PT: Ficheiros mantidos porque outra faixa da biblioteca reproduz o mesmo ficheiro: %1$d.
+pt-PT: Ficheiros mantidos porque outra faixa da biblioteca usa o mesmo ficheiro: %1$d.
 
 [delete_in_use]
 ## After track_delete_summary, or after dup_kept_bin, on Windows: %1$d is how many of the files
@@ -764,12 +764,12 @@ pt-PT: Mover os outros ficheiros para a Reciclagem
 ## After a duplicates merge with dup_trash_files (macOS, Linux): %1$d is how many copies were
 ## merged into a kept copy, %2$d how many of their files went to the Trash.
 en: Copies merged: %1$d. Files moved to the Trash: %2$d.
-pt-PT: Cópias unidas: %1$d. Ficheiros movidos para o Lixo: %2$d.
+pt-PT: Cópias fundidas: %1$d. Ficheiros movidos para o Lixo: %2$d.
 
 [dup_result_bin]
 ## As dup_result_trash, on Windows.
 en: Copies merged: %1$d. Files moved to the Recycle Bin: %2$d.
-pt-PT: Cópias unidas: %1$d. Ficheiros movidos para a Reciclagem: %2$d.
+pt-PT: Cópias fundidas: %1$d. Ficheiros movidos para a Reciclagem: %2$d.
 
 [dup_kept_trash]
 ## After dup_result_trash: files the Trash did not take; their copies were hidden instead of
@@ -786,13 +786,13 @@ pt-PT: Ficheiros que a Reciclagem não aceitou, ocultados em vez disso: %1$d.
 ## After dup_result_trash: files kept because the kept copy or another track of the library
 ## plays the same file (a link to it, or another name of it); their copies were hidden instead.
 en: Files another track in the library also plays, hidden instead: %1$d.
-pt-PT: Ficheiros que outra faixa da biblioteca também reproduz, ocultados em vez disso: %1$d.
+pt-PT: Ficheiros que outra faixa da biblioteca também usa, ocultados em vez disso: %1$d.
 
 [dup_stopped]
 ## Before dup_result_trash when the merge stopped part-way (a playlist or the hearts changed
 ## meanwhile, or could not be written).
 en: The merge stopped part-way; what it did not reach is unchanged.
-pt-PT: A união parou a meio; o que não alcançou ficou inalterado.
+pt-PT: A fusão parou a meio; o que não alcançou ficou inalterado.
 
 [dup_set_aside]
 ## A merge that stopped part-way earlier was given up rather than finished: the copies were
@@ -816,7 +816,7 @@ pt-PT: Arraste para reordenar.
 ## "Forget this save?" for a file that may be damaged, asked only after Finish could not repair
 ## it. The words in “… (original)” are part of a file name and stay in English.
 en: This save stopped partway through and could not be finished. The file may be damaged and may not play. Before LatentJam stops trying, it puts a whole copy of the song beside the file, named “… (original)”. This can't be undone.
-pt-PT: Esta gravação parou a meio e não foi possível concluí-la. O ficheiro pode estar danificado e pode não ser reproduzido. Antes de deixar de tentar, o LatentJam coloca uma cópia completa da música ao lado do ficheiro, com o nome “… (original)”. Não é possível anular.
+pt-PT: Esta gravação parou a meio e não foi possível concluí-la. O ficheiro pode estar danificado e pode não ser reproduzido. Antes de deixar de tentar, o LatentJam coloca uma cópia completa da música ao lado do ficheiro, com o nome “… (original)”. Isto não pode ser desfeito.
 
 [interrupted_forget_kept]
 ## After Forget put that copy beside the file; %1$s is the copy's file name.
@@ -846,8 +846,8 @@ pt-PT: Os duplicados estão a ser fundidos. Nada foi alterado; tente novamente d
 ## in it; %1$s is the file's name, %2$d how many were left out.
 en.one: Playlist saved as %1$s. %2$d of its tracks isn't on this computer and was left out.
 en.other: Playlist saved as %1$s. %2$d of its tracks aren't on this computer and were left out.
-pt-PT.one: Lista guardada como %1$s. %2$d das faixas não está neste computador e ficou de fora.
-pt-PT.other: Lista guardada como %1$s. %2$d das faixas não estão neste computador e ficaram de fora.
+pt-PT.one: Playlist guardada como %1$s. %2$d das faixas não está neste computador e ficou de fora.
+pt-PT.other: Playlist guardada como %1$s. %2$d das faixas não estão neste computador e ficaram de fora.
 
 [backup_exported_left_out]
 ## After a backup was saved, when lines of the files it carries as they are (the listening
@@ -856,16 +856,16 @@ pt-PT.other: Lista guardada como %1$s. %2$d das faixas não estão neste computa
 ## were left out of the backup.
 en.one: Backup exported. %1$d line of the listening history, the playlists or the heart times didn't fit in it and was left out; it stays on this computer.
 en.other: Backup exported. %1$d lines of the listening history, the playlists or the heart times didn't fit in it and were left out; they stay on this computer.
-pt-PT.one: Backup exportado. %1$d linha do histórico de audição, das listas ou das datas dos favoritos não coube e ficou de fora; continua neste computador.
-pt-PT.other: Backup exportado. %1$d linhas do histórico de audição, das listas ou das datas dos favoritos não couberam e ficaram de fora; continuam neste computador.
+pt-PT.one: Backup exportado. %1$d linha do histórico de reprodução, das playlists ou das datas das favoritas não coube e ficou de fora; continua neste computador.
+pt-PT.other: Backup exportado. %1$d linhas do histórico de reprodução, das playlists ou das datas das favoritas não couberam e ficaram de fora; continuam neste computador.
 
 [hidden_unreadable]
 ## A snackbar: the list of tracks removed from LatentJam could not be read (and was never read
 ## since the program started), so the library shows them for now, and SMART and the analysis do
 ## not take the library until it reads. Nothing is changed; it is read again on the next change
 ## of the library and when the window comes back to the front.
-en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
-pt-PT: As faixas removidas do LatentJam não podem ser lidas agora, por isso são mostradas por enquanto. O SMART e a análise aguardam até poderem ser lidas; nada é alterado.
+en: The list of tracks removed from LatentJam can't be read right now, so those tracks are shown for now. SMART and the analysis wait until it can be read. The song files are not affected.
+pt-PT: A lista de faixas removidas do LatentJam não pode ser lida agora, por isso essas faixas são mostradas por enquanto. O SMART e a análise aguardam até a lista poder ser lida. Os ficheiros das músicas não são afetados.
 
 [backup_sections_kept]
 ## A line after "Backup restored" when a replace left sections as they were: the backup has
@@ -897,7 +897,7 @@ pt-PT: %1$s mudou depois de o restauro parar, por isso fica como está. As outra
 ## A snackbar: a heart was given, and is kept in the favourites, but the time it was given (a
 ## file of its own) could not be saved. Said once until such a time saves again.
 en: The heart is kept, but the time it was given could not be saved.
-pt-PT: A faixa continua nos favoritos, mas não foi possível guardar quando foi marcada.
+pt-PT: A faixa continua nas favoritas, mas não foi possível guardar quando foi marcada.
 
 [backup_sections_merged]
 ## A line after "Backup restored" when a replace merged sections instead: the backup does not
@@ -916,28 +916,28 @@ pt-PT: Não foi possível ler as definições do telemóvel guardadas aqui. O fi
 ## A snackbar after Clear listening history: a file of the history was in use (busy) and could
 ## not be removed or emptied, so nothing of the history was cleared; it is all still there.
 en: The listening history could not be cleared right now because one of its files is busy. Nothing was cleared; try again in a moment.
-pt-PT: Não foi possível limpar o histórico de audição agora porque um dos seus ficheiros está ocupado. Nada foi apagado; tente novamente dentro de momentos.
+pt-PT: Não foi possível limpar o histórico de reprodução agora porque um dos seus ficheiros está ocupado. Nada foi apagado; tente novamente dentro de momentos.
 
 [history_clear_partial]
 ## A snackbar after Clear listening history: the history itself was cleared, but something that
 ## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
 ## listens kept back during a restore) could not be removed; it stays until asked again.
-en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
-pt-PT: O histórico de audição foi limpo, mas parte do que o acompanha não pôde ser removida agora. Limpe o histórico novamente dentro de momentos.
+en: The listening history was cleared, but some of what goes with it could not be removed right now. Press “Clear listening history” again in a moment.
+pt-PT: O histórico de reprodução foi limpo, mas parte do que o acompanha não pôde ser removida agora. Clique novamente em “Limpar histórico de reprodução” dentro de momentos.
 
 [history_clear_unfinished]
 ## A message when the program starts: Clear listening history was cut off last time (the power
 ## went, the program was stopped) and the start could not finish it (a file is busy, the disk takes
 ## no changes). It is tried again at the next change and at the next start.
-en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
-pt-PT: A última limpeza do histórico de audição foi interrompida e parte do histórico ainda não pôde ser limpa. O LatentJam tentará novamente por si, ou pode limpar o histórico novamente.
+en: The last clearing of the listening history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press “Clear listening history” again.
+pt-PT: A última limpeza do histórico de reprodução foi interrompida e parte do histórico ainda não pôde ser limpa. O LatentJam tentará novamente por si, ou pode clicar novamente em “Limpar histórico de reprodução”.
 
 [history_clear_kept]
 ## A message, mostly when the program starts: Clear listening history was cut off last time, and by
 ## the time it was finished some of its files had changed or been put in place from elsewhere (an
 ## older version ran, the data was copied), so they were left as they are. Not tried again.
-en: The last Clear history was cut off, and some of the history was kept because it may be newer. To clear it too, press Clear history again.
-pt-PT: A última limpeza do histórico foi interrompida, e parte do histórico foi mantida porque pode ser mais recente. Para a limpar também, limpe o histórico novamente.
+en: The last clearing of the listening history was cut off, and some of the history was kept because it may be newer. To clear it too, press “Clear listening history” again.
+pt-PT: A última limpeza do histórico foi interrompida, e parte do histórico foi mantida porque pode ser mais recente. Para a limpar também, clique novamente em “Limpar histórico de reprodução”.
 
 [clear_history_copies]
 ## In the question before Clear listening history, on a line of its own under "Clear all listening
