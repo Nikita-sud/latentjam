@@ -163,6 +163,11 @@ jobs:
           make -c:a aac -b:a 192k "$songs/aac.m4a"
           make -c:a libopus -b:a 128k "$songs/opus.opus"
           make -c:a libvorbis -q:a 5 "$songs/vorbis.ogg"
+          # No encoder for HE-AAC here: the short files of the tests, a hundred times over (4 minutes).
+          for kind in he he-v2; do
+            ffmpeg -v error -stream_loop 99 -i "desktop/crates/lj-analysis/tests/decoders/aac-$kind.m4a" \
+              -c copy "$songs/aac-$kind.m4a"
+          done
       - name: Compare
         run: |
           set -o pipefail
