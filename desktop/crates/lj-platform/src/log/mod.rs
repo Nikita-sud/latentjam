@@ -131,8 +131,16 @@ pub const FINISH_BOUND: Duration = Duration::from_millis(500);
 /// afterwards still goes to the log, as before.
 pub fn finish() {
     if let Some(capture) = CAPTURE.get() {
-        capture.drain(FINISH_BOUND);
+        capture.drain(finish_bound());
     }
+}
+
+fn finish_bound() -> Duration {
+    #[cfg(test)]
+    if let Some(longer) = tests::LONGER_BOUND.get() {
+        return *longer;
+    }
+    FINISH_BOUND
 }
 
 /// What [`finish`] puts into the pipe: the pump takes it out again and writes it nowhere. One
@@ -522,7 +530,7 @@ fn install_panic_hook(file: LogFile, original: Option<File>, chain: bool) {
         finish();
         file.write_whole(&text);
         if let Some(o) = original.clone() {
-            write_within(FINISH_BOUND, o, text);
+            write_within(finish_bound(), o, text);
         }
         if let Some(previous) = &previous {
             previous(info);

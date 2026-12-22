@@ -340,8 +340,16 @@ fn last_line(who: &str, i: usize) -> String {
     format!("{who} says line {i} of its last ones")
 }
 
+/// In a child whose last lines are all asked for: how long it waits for them. A machine busy with
+/// other tests can hold a write up for longer than [`FINISH_BOUND`], after which a program may
+/// lose them: one run in two hundred did on a hosted Windows machine.
+pub(super) static LONGER_BOUND: OnceLock<Duration> = OnceLock::new();
+
 /// The child's body for the tests below: its last lines, and it ends without waiting for them.
 fn end_at_once(how: &str) {
+    if how != "panic-unread" {
+        let _ = LONGER_BOUND.set(20 * FINISH_BOUND);
+    }
     match how {
         // A process of its own keeps writing while this one ends, each line in several writes.
         "with-other" => {
