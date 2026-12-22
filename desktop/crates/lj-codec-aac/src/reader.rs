@@ -40,7 +40,7 @@
 use std::io::{Read, Seek};
 
 use lj_core::{ChannelLayout, Decoder, Error, PcmFormat, Result, SeekWarmup};
-use lj_mp4::Mp4Demuxer;
+use lj_mp4::{Mp4Demuxer, ReadAhead};
 
 use crate::adts::{AdtsFrame, AdtsIndex};
 use crate::core::{FrameDecoder, FrameError, MAX_OUTPUT};
@@ -92,7 +92,7 @@ pub struct Frames {
 /// Where packets come from.
 pub(crate) enum Container<R> {
     Mp4(Box<Mp4Demuxer<R>>),
-    Adts { r: R, index: AdtsIndex },
+    Adts { r: ReadAhead<R>, index: AdtsIndex },
 }
 
 /// The container a track came from, for callers that want to know.
@@ -137,16 +137,13 @@ impl<R: Read + Seek> Container<R> {
             Container::Mp4(d) => d.read_packet(i, buf).map(|_| ()),
             Container::Adts { r, index } => {
                 let f = index.frames[i];
-                r.seek(std::io::SeekFrom::Start(f.offset))?;
-                buf.clear();
                 buf.resize(f.length as usize, 0);
-                r.read_exact(buf).map_err(|e| {
-                    if e.kind() == std::io::ErrorKind::UnexpectedEof {
-                        Error::Decode("lj-codec-aac: file ended inside an ADTS frame".into())
-                    } else {
-                        e.into()
-                    }
-                })
+                if r.read_at(f.offset, buf)? != buf.len() {
+                    return Err(Error::Decode(
+                        "lj-codec-aac: file ended inside an ADTS frame".into(),
+                    ));
+                }
+                Ok(())
             }
         }
     }
@@ -406,7 +403,10 @@ impl<R: Read + Seek> AacReader<R> {
     pub fn new_adts(r: R, index: AdtsIndex) -> Result<Self> {
         let asc = index.first.audio_specific_config().to_vec();
         Self::from_container(
-            Container::Adts { r, index },
+            Container::Adts {
+                r: ReadAhead::new(r),
+                index,
+            },
             ContainerKind::Adts,
             asc,
             0,
