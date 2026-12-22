@@ -508,11 +508,31 @@ pub fn album_sections(
         .collect()
 }
 
-/// Artists or genres under the letters of their names (the catalog's own order).
-pub fn name_sections(names: impl Iterator<Item = Option<String>>) -> Sections<usize> {
+/// A direction from its stored form.
+pub fn direction(descending: bool) -> SongSortDirection {
+    if descending {
+        SongSortDirection::Descending
+    } else {
+        SongSortDirection::Ascending
+    }
+}
+
+/// Artists or genres under the letters of their names: the catalog's own order, or turned
+/// round, with those that have no name to sort by last in both (GroupSortOrders.kt).
+pub fn name_sections<'a>(
+    names: impl Iterator<Item = Option<&'a str>>,
+    descending: bool,
+) -> Sections<usize> {
+    let mut lettered: Vec<(usize, String)> = names.map(bucket).enumerate().collect();
+    if descending {
+        let (mut named, unknown): (Vec<_>, Vec<_>) =
+            lettered.into_iter().partition(|(_, b)| b != "?");
+        named.reverse();
+        named.extend(unknown);
+        lettered = named;
+    }
     let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
-    for (i, n) in names.enumerate() {
-        let b = bucket(n.as_deref());
+    for (i, b) in lettered {
         match groups.last_mut() {
             Some((last, list)) if *last == b => list.push(i),
             _ => groups.push((b, vec![i])),
@@ -551,6 +571,24 @@ mod tests {
             track("Avocado", "Beta", "First", 1),
             track("Banana", "Gamma", "Second", 1),
         ]))
+    }
+
+    #[test]
+    fn names_run_z_to_a_with_the_nameless_still_last() {
+        let names = [Some("Abba"), Some("Ann"), Some("Bob"), Some("!!!"), None];
+        let shown = |descending| -> Vec<usize> {
+            (name_sections(names.into_iter(), descending).items.iter())
+                .filter_map(|it| match it {
+                    Item::Row(_, i) => Some(*i),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(shown(false), [0, 1, 2, 3, 4]);
+        assert_eq!(shown(true), [2, 1, 0, 3, 4]);
+        let letters = name_sections(names.into_iter(), true).letters;
+        let letters: Vec<&str> = letters.iter().map(|(l, _)| l.as_str()).collect();
+        assert_eq!(letters, ["B", "A", "?"]);
     }
 
     #[test]

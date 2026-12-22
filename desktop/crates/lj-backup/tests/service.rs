@@ -599,6 +599,8 @@ fn service_restores_portable_matches_and_reports_unsafe_unresolved_tracks() {
     let mut kept = source.phone_settings();
     kept.artist_album_sort = SortChoice::new(AlbumSort::Year, ASC);
     source.set_phone_settings(&kept);
+    let groups = lj_backup::settings::GroupSortOrders::strict("DESCENDING,ASCENDING,DESCENDING");
+    source.desktop.group_sort_orders = groups;
     source.desktop.track_color_mode = TrackColorMode::Smart;
     source.desktop.smart_queue_length = 40;
     source.desktop.include_novelty_mixes = true;
@@ -685,6 +687,7 @@ fn service_restores_portable_matches_and_reports_unsafe_unresolved_tracks() {
         SortChoice::new(AlbumSort::Year, ASC),
         settings.artist_album_sort
     );
+    assert_eq!(groups, destination.desktop.group_sort_orders);
     assert!(!destination.desktop.save_listening_history);
 }
 

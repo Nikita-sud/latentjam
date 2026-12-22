@@ -7,7 +7,7 @@
 use iced::widget::{button, column, container, row, text, tooltip, Space};
 use iced::{Alignment, Length, Padding};
 
-use super::pages::{hero_buttons, hero_buttons_with, list_body, main_area, sort_pill, Head};
+use super::pages::{hero_buttons_with, list_body, main_area, sort_pill, Head};
 use super::rows::{item, song_row, virtual_list};
 use super::El;
 use crate::app::extra::{FolderPlay, X};
@@ -243,30 +243,25 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     };
     let top = folder_top(app);
     let before: Option<(El<'a>, f32)> = if top > 0.0 {
-        let songs = app.page_songs();
         let node = app.x.folder.as_ref();
         let line = s::folders_line(app.list.folders.len(), node.map_or(0, |n| n.track_count));
-        let any = !songs.is_empty() || !app.list.folders.is_empty();
-        // A folder with no tracks of its own plays those below it: at the library's root that
-        // is every track, so the list is made on the click (`X::PlayFolder`), not per frame.
-        let buttons = if songs.is_empty() {
-            node.is_some_and(|n| n.track_count > 0).then(|| {
-                hero_buttons_with(
-                    app,
-                    Message::X(X::PlayFolder(FolderPlay::Shuffle)),
-                    Message::X(X::PlayFolder(FolderPlay::Play)),
-                    Message::X(X::PlayFolder(FolderPlay::Smart)),
-                )
-            })
-        } else {
-            Some(hero_buttons(app, songs))
-        };
+        // A folder plays with everything below it: at the library's root that is every track, so
+        // the list is made on the click (`X::PlayFolder`), not per frame.
+        let play = |how| Message::X(X::PlayFolder(how, None));
+        let buttons = node.is_some_and(|n| n.track_count > 0).then(|| {
+            hero_buttons_with(
+                app,
+                play(FolderPlay::Shuffle),
+                play(FolderPlay::Play),
+                play(FolderPlay::Smart),
+            )
+        });
         let actions: El<'a> = container(
             row![
                 container(label(line, BODY, p.dim)).width(Length::Fill),
                 match buttons {
-                    Some(b) if any => b,
-                    _ => Space::new().into(),
+                    Some(b) => b,
+                    None => Space::new().into(),
                 }
             ]
             .spacing(12)

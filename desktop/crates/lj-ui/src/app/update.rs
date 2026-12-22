@@ -315,6 +315,16 @@ impl App {
                         let (by, dir) = self.artist_album_sort();
                         self.set_artist_album_sort((by, dir.toggled()));
                     }
+                    Page::Artists | Page::Genres => {
+                        let st = &mut self.settings;
+                        st.group_orders_chosen = true;
+                        let desc = if self.page == Page::Artists {
+                            &mut st.artists_desc
+                        } else {
+                            &mut st.genres_desc
+                        };
+                        *desc = !*desc;
+                    }
                     Page::Albums => {
                         self.album_sort.1 = self.album_sort.1.toggled();
                         self.settings.album_desc =
@@ -910,10 +920,12 @@ impl App {
                 _ => Sections::default(),
             },
             Page::Artists => {
-                library::name_sections(lib.catalog.artists.iter().map(|a| a.name.clone()))
+                let names = lib.catalog.artists.iter().map(|a| a.name.as_deref());
+                library::name_sections(names, self.settings.artists_desc)
             }
             Page::Genres => {
-                library::name_sections(lib.catalog.genres.iter().map(|g| g.name.clone()))
+                let names = lib.catalog.genres.iter().map(|g| g.name.as_deref());
+                library::name_sections(names, self.settings.genres_desc)
             }
             Page::Albums => {
                 let groups = library::album_sections(&lib, self.album_sort.0, self.album_sort.1);

@@ -571,6 +571,7 @@ mod tests {
             song_sort: DEFAULT_SONG_SORT,
             album_sort: DEFAULT_ALBUM_SORT,
             artist_album_sort: None,
+            group_sort_orders: None,
             save_listening_history: true,
             remember_searches: true,
             album_folders: BTreeSet::from(["0:/old".to_owned()]),

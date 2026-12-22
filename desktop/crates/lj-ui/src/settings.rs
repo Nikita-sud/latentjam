@@ -58,6 +58,12 @@ pub struct Settings {
     pub album_desc: bool,
     /// An artist page's albums in the phone's words ("year:descending"); empty: never chosen.
     pub artist_album_sort: String,
+    /// Artists and Genres run Z to A.
+    pub artists_desc: bool,
+    pub genres_desc: bool,
+    /// The two above, or the Folders page's name order, were chosen: until then a backup keeps
+    /// the ones a phone's backup brought.
+    pub group_orders_chosen: bool,
     /// The player shows the time left instead of the length.
     pub time_remaining: bool,
     /// The volume before Mute.
@@ -151,6 +157,9 @@ impl Default for Settings {
             album_sort: "title".to_string(),
             album_desc: false,
             artist_album_sort: String::new(),
+            artists_desc: false,
+            genres_desc: false,
+            group_orders_chosen: false,
             time_remaining: false,
             unmuted_volume: 1.0,
             save_history: true,

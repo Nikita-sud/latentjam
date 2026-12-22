@@ -510,3 +510,73 @@ fn do_not_recommend_this_artist_turns_into_recommend_again() {
     assert_eq!(label(&mut a), s::no_rec_artist());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn artists_and_genres_run_z_to_a_and_the_backup_carries_it() {
+    let root = scratch("lib-names");
+    let r = renderer();
+    let mut a = window(&root, rock());
+    // Until chosen, a backup keeps what a phone's backup brought.
+    assert_eq!(a.backup_settings().group_sort_orders, None);
+    let _ = a.update(Message::Go(Page::Artists));
+    let first = |a: &App| match a.list.sections.items[a.list.sections.rows[0]] {
+        Item::Row(_, i) => a.lib.catalog.artists[i].name.clone(),
+        _ => None,
+    };
+    assert_eq!(first(&a).as_deref(), Some("Ann"));
+    let pill = texts(&r, &a).into_iter().find(|(t, _)| t == s::name());
+    press_at(&mut a, &r, pill.expect("the sort pill").1.center());
+    assert_ne!(first(&a).as_deref(), Some("Ann"));
+    let kept = a.backup_settings();
+    let orders = kept.group_sort_orders.unwrap();
+    assert_eq!(orders.encode(), "DESCENDING,ASCENDING,ASCENDING");
+    let mut other = window(&scratch("lib-names-2"), rock());
+    let _ = other.take_restored_settings(kept);
+    let _ = other.update(Message::Go(Page::Artists));
+    assert_eq!(first(&other), first(&a));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_folder_plays_all_below_it_and_a_date_leaves_folders_a_to_z() {
+    let root = scratch("lib-folders");
+    let mut songs = vec![
+        song("top", "Loose", &["Ann"], "One", 1, 2001),
+        song("top/b", "Old", &["Ann"], "Two", 1, 2002),
+        song("top/a", "Deep", &["Ann"], "Three", 1, 2003),
+        song("top/b", "New", &["Ann"], "Two", 2, 2002),
+    ];
+    for (i, t) in songs.iter_mut().enumerate() {
+        t.mtime_ms = 1000 + i as i64;
+    }
+    let mut a = window(&root, songs);
+    let _ = a.update(Message::Go(Page::Folders));
+    let names = |a: &App| -> Vec<String> {
+        a.list
+            .folders
+            .iter()
+            .map(|n| n.name().to_string())
+            .collect()
+    };
+    assert_eq!(names(&a), ["a", "b"]);
+    // The folder has a track of its own: Play still takes all four.
+    assert_eq!(
+        a.folder_songs(None)[..],
+        songs_of(&a, &["Loose", "Deep", "Old", "New"])[..]
+    );
+    let _ = a.update(Message::X(X::SortFolders(lj_library::FolderSort::Modified)));
+    assert!(a.settings.folder_desc, "the newest first");
+    assert_eq!(names(&a), ["a", "b"], "the folders stay");
+    let b = a.list.folders[1].key.clone();
+    assert_eq!(
+        a.folder_songs(Some(&b))[..],
+        songs_of(&a, &["New", "Old"])[..]
+    );
+    let _ = a.update(Message::Go(Page::Folder(b)));
+    assert_eq!(titles(&a), ["New", "Old"]);
+    let _ = a.update(Message::X(X::SortFolders(lj_library::FolderSort::Name)));
+    let _ = a.update(Message::ToggleSortDir);
+    let _ = a.update(Message::Go(Page::Folders));
+    assert_eq!(names(&a), ["b", "a"]);
+    let _ = std::fs::remove_dir_all(&root);
+}

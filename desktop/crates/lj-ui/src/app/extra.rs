@@ -218,7 +218,8 @@ pub enum X {
     FolderView(bool),
     /// Play, shuffle or SMART everything in the open folder and below it: worked out on the
     /// click, not with every frame of the page.
-    PlayFolder(FolderPlay),
+    /// All of a folder and below it: this one, or the open one.
+    PlayFolder(FolderPlay, Option<String>),
     SortFolders(FolderSort),
     MarkAlbum(String, bool),
     Period(Period),
@@ -862,12 +863,29 @@ impl App {
     pub fn folder_sort(&self) -> (FolderSort, SongSortDirection) {
         (
             folder_sort_of(&self.settings.folder_sort),
-            if self.settings.folder_desc {
-                SongSortDirection::Descending
-            } else {
-                SongSortDirection::Ascending
-            },
+            super::library::direction(self.settings.folder_desc),
         )
+    }
+
+    /// The order of the folders themselves: a date orders their tracks and leaves them A to Z
+    /// (`folderNamesDirection`).
+    pub fn folder_names_direction(&self) -> SongSortDirection {
+        match self.folder_sort() {
+            (FolderSort::Name, dir) => dir,
+            _ => SongSortDirection::Ascending,
+        }
+    }
+
+    /// Every song of a folder and below it, in the order the folder plays; of the open one
+    /// without a key.
+    pub fn folder_songs(&mut self, key: Option<&str>) -> Arc<[usize]> {
+        let node = match key {
+            Some(k) => self.tree().node(k).cloned(),
+            None => self.x.folder.clone(),
+        };
+        let dir = self.folder_names_direction();
+        let tracks = node.map(|n| n.all_tracks(dir)).unwrap_or_default();
+        self.lib.indices(&tracks).into()
     }
 
     fn tree(&mut self) -> Arc<FolderTree> {
@@ -957,7 +975,7 @@ impl App {
             }
             Page::Folders | Page::Folder(_) => {
                 let tree = self.tree();
-                let (_, dir) = self.folder_sort();
+                let dir = self.folder_names_direction();
                 let node = match &self.page {
                     Page::Folder(k) => tree.node(k).cloned(),
                     _ => None,
@@ -1098,14 +1116,28 @@ impl App {
             }
             Page::Folder(key) => {
                 let marked = self.settings.album_folders.contains(key);
-                let mut v = self.play_shuffle_all(songs);
-                v.truncate(2);
+                let any = self.x.folder.as_ref().is_some_and(|n| n.track_count > 0);
+                let play = |how| any.then_some(Act::X(X::PlayFolder(how, None)));
+                let mut v: Vec<Entry<Act>> = vec![
+                    MenuItem::new(
+                        s::play(),
+                        crate::ui::icons::Icon::PlayArrow,
+                        play(FolderPlay::Play),
+                    )
+                    .into(),
+                    MenuItem::new(
+                        s::shuffle(),
+                        crate::ui::icons::Icon::Shuffle,
+                        play(FolderPlay::Shuffle),
+                    )
+                    .into(),
+                ];
                 v.push(
                     MenuItem::new(
                         s::smart_from_here(),
                         crate::ui::icons::Icon::Mark,
                         self.smart_available()
-                            .then_some(Act::X(X::PlayFolder(FolderPlay::Smart))),
+                            .then_some(Act::X(X::PlayFolder(FolderPlay::Smart, None))),
                     )
                     .into(),
                 );
@@ -1218,6 +1250,7 @@ impl App {
         match &self.page {
             Page::Folders | Page::Folder(_) => {
                 self.settings.folder_desc = !self.settings.folder_desc;
+                self.settings.group_orders_chosen = true;
             }
             Page::Playlist(_) => {
                 if let Some((by, dir)) = self.playlist_sort() {
@@ -1520,12 +1553,11 @@ impl App {
                 }
                 Task::none()
             }
-            X::PlayFolder(how) => {
-                let Some(node) = self.x.folder.clone() else {
+            X::PlayFolder(how, key) => {
+                let songs = self.folder_songs(key.as_deref());
+                if songs.is_empty() {
                     return Task::none();
-                };
-                let (_, dir) = self.folder_sort();
-                let songs: Arc<[usize]> = self.lib.indices(&node.all_tracks(dir)).into();
+                }
                 Task::done(Message::Act(match how {
                     FolderPlay::Shuffle => Act::Shuffle(songs),
                     FolderPlay::Play => Act::Play(songs, 0),
@@ -1539,11 +1571,14 @@ impl App {
             }
             X::SortFolders(by) => {
                 let (cur, dir) = self.folder_sort();
-                self.settings.folder_desc = if by == cur {
-                    dir == SongSortDirection::Ascending
+                // A date starts with the newest.
+                let dir = if by == cur {
+                    dir.toggled()
                 } else {
-                    false
+                    by.default_direction()
                 };
+                self.settings.folder_desc = dir == SongSortDirection::Descending;
+                self.settings.group_orders_chosen = true;
                 self.settings.folder_sort = folder_sort_name(by).to_string();
                 self.settings.save(&self.deps.dirs.data);
                 self.rebuild();

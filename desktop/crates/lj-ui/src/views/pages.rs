@@ -224,6 +224,34 @@ pub(super) fn sort_pill<'a>(app: &'a App, field: &str, descending: bool) -> El<'
     sort_pill_dir(app, field, Some(descending))
 }
 
+/// The sort control of a list that only names order: a press turns it round.
+fn name_pill<'a>(app: &'a App, descending: bool) -> El<'a> {
+    let p = app.look.p;
+    let arrow = if descending {
+        Icon::ArrowDownward
+    } else {
+        Icon::ArrowUpward
+    };
+    let inside = row![
+        icon(Icon::Sort, 16.0, p.dim, false),
+        label(s::name(), Type::new(13.0, 18.0, MEDIUM), p.on),
+        icon(arrow, 16.0, p.on, false)
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    let press = button(container(inside).center_y(Length::Fixed(32.0)))
+        .padding(Padding::from([0.0, 12.0]))
+        .height(Length::Fixed(32.0))
+        .style(styles::row_button(app.look, p.on, false, 16.0))
+        .on_press(Message::ToggleSortDir);
+    let press = tip(press, s::reverse_order(), p, tooltip::Position::Bottom);
+    container(press)
+        .height(Length::Fixed(34.0))
+        .center_y(Length::Fixed(34.0))
+        .style(styles::outlined_box(Color::TRANSPARENT, p.line, 17.0))
+        .into()
+}
+
 /// The sort control; without a direction (`None`: Custom order) there is no arrow to press.
 pub(super) fn sort_pill_dir<'a>(app: &'a App, field: &str, descending: Option<bool>) -> El<'a> {
     let p = app.look.p;
@@ -593,23 +621,14 @@ fn groups<'a>(app: &'a App) -> El<'a> {
     } else {
         s::tab_genres()
     });
-    let p = app.look.p;
-    h.mid = Some(
-        container(
-            row![
-                icon(Icon::Sort, 16.0, p.dim, false),
-                label(s::name(), Type::new(13.0, 18.0, MEDIUM), p.on),
-                icon(Icon::ArrowUpward, 16.0, p.on, false)
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center),
-        )
-        .padding(Padding::from([0.0, 12.0]))
-        .height(Length::Fixed(34.0))
-        .center_y(Length::Fixed(34.0))
-        .style(styles::outlined_box(Color::TRANSPARENT, p.line, 17.0))
-        .into(),
-    );
+    h.mid = Some(name_pill(
+        app,
+        if artists {
+            app.settings.artists_desc
+        } else {
+            app.settings.genres_desc
+        },
+    ));
     h.count = Some(if artists {
         s::artists(app.lib.catalog.artists.len())
     } else {
