@@ -16,6 +16,7 @@ pub mod opener;
 pub mod persist;
 mod player;
 pub mod smart;
+pub mod source;
 mod state;
 
 pub use crate::core::{
@@ -23,6 +24,7 @@ pub use crate::core::{
 };
 pub use player::Player;
 pub use smart::{ChannelPlanner, SmartAnswer, SmartPlanner, SmartRequest};
+pub use source::{QueueSource, QueueSourceKind};
 pub use state::{
     ClearOutcome, Command, HistoryClearing, PlayerErrorKind, PlayerState, SleepRequest,
     DEVICE_ERROR,

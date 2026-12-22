@@ -114,7 +114,9 @@ fn no_command_at_rest_resumes_the_stream_and_play_goes_on_from_where_they_left_i
         Command::SetHistoryEnabled(true),
         Command::SetSmartQueueLength(20),
         Command::InvalidateSmartFuture,
-        Command::NextStartFrom(Some("foryou".into())),
+        Command::NextStartFrom(Some(lj_player::QueueSource::of(
+            lj_player::QueueSourceKind::ForYou,
+        ))),
         Command::NextStartFrom(None),
         Command::AddToQueue(appended.clone()),
         Command::PlayNext(next.clone()),

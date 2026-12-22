@@ -17,6 +17,7 @@ use lj_playback::adaptive_crossfade::TransitionFit;
 
 use crate::loudness::NormalizationStatus;
 use crate::smart::SmartAnswer;
+use crate::source::QueueSource;
 
 /// A request to the player. Rows are indices into the queue as [`PlayerState::queue`] shows it.
 #[derive(Clone, Debug)]
@@ -60,9 +61,9 @@ pub enum Command {
         row: Vec<TrackId>,
     },
     /// The next start the listener asks for (a played list, a planned start, opened files) comes
-    /// from this collection: its listens log it as their parent (`parentCollectionId`, "foryou"
-    /// for For You). A start without one logs no parent.
-    NextStartFrom(Option<String>),
+    /// from here: the queue's listens log it as their parent ([`QueueSource::parent_collection_id`]),
+    /// whatever is queued or added by SMART later. A start without one logs no parent.
+    NextStartFrom(Option<QueueSource>),
     /// Plays files opened from outside (the command line, Finder): they replace the queue, and a
     /// file the library does not hold plays as a temporary track (no history, not added).
     OpenFiles(Vec<PathBuf>),

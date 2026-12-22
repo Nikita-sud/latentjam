@@ -563,7 +563,7 @@ impl App {
         job.task()
     }
 
-    fn trimmed_search(&self) -> String {
+    pub(super) fn trimmed_search(&self) -> String {
         lj_library::kt::trim(&self.search).to_string()
     }
 

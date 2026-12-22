@@ -9,7 +9,7 @@ use iced::futures::channel::oneshot;
 use iced::widget::operation::{self, AbsoluteOffset};
 use iced::{window, Point, Rectangle, Size, Task};
 use lj_library::SongSortDirection;
-use lj_player::Command;
+use lj_player::{Command, QueueSource};
 
 use super::keys::{self, Action};
 use super::library::{self, Item, Sections};
@@ -1005,7 +1005,17 @@ impl App {
 
     // ----- playing -----
 
+    /// Plays `songs` of the page in front.
     pub(super) fn play(&mut self, songs: Arc<[usize]>, index: usize) {
+        self.play_from(self.page_source(), songs, index);
+    }
+
+    pub(super) fn play_from(
+        &mut self,
+        source: Option<QueueSource>,
+        songs: Arc<[usize]>,
+        index: usize,
+    ) {
         if songs.is_empty() {
             return;
         }
@@ -1016,7 +1026,7 @@ impl App {
             let q = self.search.trim().to_string();
             self.x.stores.record_search(&q);
         }
-        self.playing_from = self.source_name();
+        self.start_from(source);
         self.send(Command::PlayTracks {
             tracks: self.descriptors(&songs),
             index: index.min(songs.len() - 1),
@@ -1024,63 +1034,37 @@ impl App {
     }
 
     fn shuffle(&mut self, songs: Arc<[usize]>) {
+        self.shuffle_from(self.page_source(), songs);
+    }
+
+    pub(super) fn shuffle_from(&mut self, source: Option<QueueSource>, songs: Arc<[usize]>) {
         if songs.is_empty() {
             return;
         }
         self.send(Command::SetShuffle(true));
         let start = random_below(songs.len());
-        self.play(songs, start);
+        self.play_from(source, songs, start);
     }
 
-    fn source_name(&self) -> String {
-        use crate::strings as s;
-        match &self.page {
-            Page::Tracks => s::tab_tracks().to_string(),
-            Page::Albums => s::tab_albums().to_string(),
-            Page::Search => s::search().to_string(),
-            Page::Album(k) => self
-                .lib
-                .album_index
-                .get(k)
-                .and_then(|&i| self.lib.catalog.albums[i].title.clone())
-                .unwrap_or_else(|| s::unknown_album().to_string()),
-            Page::Artist(i) => self
-                .lib
-                .catalog
-                .artists
-                .get(*i)
-                .and_then(|a| a.name.clone())
-                .unwrap_or_else(|| s::unknown_artist().to_string()),
-            Page::Genre(i) => self
-                .lib
-                .catalog
-                .genres
-                .get(*i)
-                .and_then(|g| g.name.clone())
-                .unwrap_or_else(|| s::unknown_genre().to_string()),
-            Page::Playlist(super::extra::PlRef::User(id)) => self
-                .x
-                .stores
-                .playlist(id)
-                .map(|p| p.name.clone())
-                .unwrap_or_default(),
-            Page::Playlist(super::extra::PlRef::Auto(k)) => super::extra::auto_name(*k).to_string(),
-            Page::ForYou => s::tab_for_you().to_string(),
-            Page::Mix(_) => self
-                .fy
-                .mix
-                .as_ref()
-                .map(|m| m.1.clone())
-                .unwrap_or_else(|| s::tab_for_you().to_string()),
-            Page::Folders | Page::Folder(_) => self
-                .x
-                .folder
-                .as_ref()
-                .map(|n| n.name().to_string())
-                .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| s::tab_folders().to_string()),
-            _ => s::tab_tracks().to_string(),
-        }
+    /// "SMART from here", as the phone's Collection and Folders do it: the mode first, then the
+    /// list.
+    pub(super) fn smart_from(
+        &mut self,
+        source: Option<QueueSource>,
+        songs: Arc<[usize]>,
+        index: usize,
+    ) {
+        self.send(Command::SetShuffleMode(lj_player::ShuffleMode::Smart));
+        self.play_from(source, songs, index);
+    }
+
+    /// Names where the start sent next comes from: for "Playing from", and for the history.
+    pub(super) fn start_from(&mut self, source: Option<QueueSource>) {
+        self.playing_from = source
+            .as_ref()
+            .map(super::source::label)
+            .unwrap_or_default();
+        self.send(Command::NextStartFrom(source));
     }
 
     fn toggle(&mut self) {
@@ -1374,11 +1358,7 @@ impl App {
                 self.settings.save(&self.deps.dirs.data);
                 // `sync_smart` passes it on.
             }
-            Act::SmartFrom(songs, i) => {
-                // As the phone's Collection and Folders do: the mode first, then the list.
-                self.send(Command::SetShuffleMode(lj_player::ShuffleMode::Smart));
-                self.play(songs, i);
-            }
+            Act::SmartFrom(songs, i) => self.smart_from(self.page_source(), songs, i),
             Act::SortTracks(by) => {
                 self.track_sort = if self.track_sort.0 == by {
                     (by, self.track_sort.1.toggled())

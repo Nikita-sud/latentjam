@@ -55,7 +55,7 @@ pub struct HistoryView {
     /// The playing track's position in the SMART plan that chose it, when SMART recommended it
     /// (`smartPlanPositions[trackId]`, PlaybackHistoryRecorder.kt:230).
     pub smart_plan_position: Option<i32>,
-    /// The collection the queue was started from (`parentCollectionId`): "foryou", or none.
+    /// The collection the queue was started from (`parentCollectionId`), or none.
     pub parent_id: Option<Arc<str>>,
 }
 

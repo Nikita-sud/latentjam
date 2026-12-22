@@ -34,7 +34,7 @@ use std::time::Duration;
 
 use iced::{Point, Rectangle, Size, Task};
 use lj_history::files::{names, FileHistoryStore};
-use lj_player::{Command, TrackDescriptor as Row};
+use lj_player::{Command, QueueSource, QueueSourceKind, TrackDescriptor as Row};
 use lj_smart_service::map::{MapPhase, MapSnapshot};
 use lj_smart_service::PlannedQueue;
 
@@ -774,12 +774,11 @@ impl App {
                 let mut tracks = Vec::with_capacity(rest.len() + 1);
                 tracks.push(seed);
                 tracks.extend(rest);
-                self.playing_from = self
-                    .map
-                    .model
-                    .as_ref()
-                    .map(|m| m.name(self.map.selected()).to_string())
-                    .unwrap_or_default();
+                self.start_from(Some(QueueSource {
+                    name: (self.map.model.as_ref())
+                        .map(|m| m.name(self.map.selected()).to_string()),
+                    ..QueueSource::of(QueueSourceKind::Map)
+                }));
                 self.send(Command::PlayPlanned {
                     tracks,
                     index: 0,
@@ -925,12 +924,11 @@ impl App {
         if songs.is_empty() {
             return;
         }
-        self.send(Command::NextStartFrom(None));
+        self.start_from(Some(QueueSource::named(QueueSourceKind::Map, from)));
         self.send(Command::PlayTracks {
             tracks: self.descriptors(&songs),
             index: index.min(songs.len() - 1),
         });
-        self.playing_from = from;
     }
 
     /// `onSmartFromRegion`: SMART plans from the region's representative, then it and the plan

@@ -1,0 +1,210 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! Starts from every page of the real window, played for real into a silent output: what the
+//! history says each listen came from. Synthetic files in a temp folder only.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use lj_core::{AppDirs, Track};
+use lj_player::{Player, PlayerConfig, PlayerCore, PlayerState};
+
+use super::extra::{FolderPlay, PlRef, X};
+use super::library::Lib;
+use super::*;
+use crate::Deps;
+
+fn scratch(name: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("lj-source-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    for sub in ["data", "cache", "music/One/Two"] {
+        std::fs::create_dir_all(root.join(sub)).unwrap();
+    }
+    root
+}
+
+/// Silent MPEG frames, a minute of them.
+fn mp3() -> Vec<u8> {
+    let mut out = Vec::new();
+    for _ in 0..60 * 44_100 / 1152 {
+        out.extend_from_slice(&[0xFF, 0xFB, 0x90, 0x64]);
+        out.extend_from_slice(&[0; 413]);
+    }
+    out
+}
+
+/// Two songs in `One`, one in `One/Two`; the last without an artist, an album or a genre.
+fn tracks(root: &Path) -> Vec<Track> {
+    ["One/a.mp3", "One/b.mp3", "One/Two/c.mp3"]
+        .into_iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let path = root.join("music").join(name);
+            std::fs::write(&path, mp3()).unwrap();
+            let tagged = i < 2;
+            Track {
+                id: lj_core::track_key(&path),
+                path,
+                title: format!("Song {i}"),
+                artists: tagged.then(|| "Ann".to_string()).into_iter().collect(),
+                album: tagged.then(|| "First".to_string()),
+                album_artist: None,
+                track_number: Some(i as u32 + 1),
+                disc_number: None,
+                year: None,
+                genre: tagged.then(|| "Jazz".to_string()),
+                duration_ms: 60_000,
+                file_size: 0,
+                mtime_ms: 0,
+            }
+        })
+        .collect()
+}
+
+fn app(root: &Path) -> App {
+    let dirs = AppDirs {
+        data: root.join("data"),
+        cache: root.join("cache"),
+    };
+    let core = PlayerCore::new(
+        PlayerConfig {
+            data_dir: Some(dirs.data.clone()),
+            ..PlayerConfig::default()
+        },
+        Arc::new(lj_audio::AppDecoders),
+        Box::new(lj_audio::NullOutput::new(None)),
+    );
+    let mut config = lj_app_analysis::Config::for_app(dirs.data.clone());
+    config.models_dir = Some(root.join("models"));
+    let (mut app, _) = App::boot(Deps {
+        tag_reader: Arc::new(lj_audio::OwnTagReader),
+        player: Arc::new(Player::start(core)),
+        analysis: Arc::new(lj_app_analysis::Analysis::start(config)),
+        smart: Arc::new(lj_smart_service::SmartService::start(
+            lj_smart_service::ServiceConfig::new(dirs.data.clone()),
+        )),
+        outside: Default::default(),
+        dirs,
+    });
+    let lib = Lib::build(Arc::from(tracks(root)));
+    let _ = app.update(Message::LibraryReady(app.scan_generation, Arc::new(lib)));
+    app
+}
+
+/// Does `start`, waits until what it started sounds, and gives the window the player's state.
+fn heard(app: &mut App, what: &str, start: impl FnOnce(&mut App)) -> PlayerState {
+    let before = app.deps.player.state().user_starts;
+    start(app);
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        let s = app.deps.player.state();
+        assert!(s.last_error.is_none(), "{what}: {:?}", s.last_error);
+        if s.user_starts > before && s.playing && s.position_ms > 100 {
+            let _ = app.update(Message::Player(Box::new(s.clone())));
+            return s;
+        }
+        assert!(Instant::now() < until, "{what}: nothing plays");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The parents of the listens in the log, in their order.
+fn parents(root: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(root.join("data/listening_history.log")).unwrap();
+    text.lines()
+        .map(|line| {
+            lj_history::types::ListenEvent::parse(line)
+                .and_then(|e| e.origin)
+                .and_then(|o| o.parent_id)
+                .map_or_else(|| "-".to_string(), |p| p.to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn a_start_from_every_page_tells_the_history_its_collection() {
+    let root = scratch("parents");
+    let mut a = app(&root);
+    let ids: Vec<String> = a.lib.core.iter().map(|t| t.id.0.clone()).collect();
+    let list = (a.x.stores.create_playlist("Evening", &ids)).unwrap().id;
+    let album = a.lib.album_key(0).unwrap();
+    let mut want: Vec<String> = Vec::new();
+    let row = |a: &mut App| {
+        let _ = a.update(Message::Row(RowEvent::Double(0)));
+    };
+    let untagged = (a.lib.catalog.artists.iter())
+        .position(|g| g.name.is_none())
+        .unwrap();
+    let ann = (a.lib.catalog.artists.iter())
+        .position(|g| g.name.as_deref() == Some("Ann"))
+        .unwrap();
+    let jazz = (a.lib.catalog.genres.iter())
+        .position(|g| g.name.as_deref() == Some("Jazz"))
+        .unwrap();
+    for (page, parent) in [
+        (Page::Tracks, "-".to_string()),
+        (Page::Album(album.clone()), format!("album:{album}")),
+        (Page::Artist(ann), "artist:Ann".into()),
+        (Page::Artist(untagged), "artist:".into()),
+        (Page::Genre(jazz), "genre:Jazz".into()),
+        (
+            Page::Playlist(PlRef::User(list.clone())),
+            format!("playlist:{list}"),
+        ),
+        (
+            Page::Playlist(PlRef::Auto(
+                lj_library::auto_playlists::AutoPlaylistKind::RecentlyAdded,
+            )),
+            "auto:RECENTLY_ADDED".into(),
+        ),
+    ] {
+        let _ = a.update(Message::Go(page.clone()));
+        heard(&mut a, &format!("{page:?}"), row);
+        want.push(parent);
+    }
+
+    // Play, Shuffle and SMART of an album are its own as well.
+    let _ = a.update(Message::Go(Page::Album(album.clone())));
+    let songs = a.page_songs();
+    for act in [
+        Act::Play(songs.clone(), 0),
+        Act::Shuffle(songs.clone()),
+        Act::SmartFrom(songs.clone(), 0),
+    ] {
+        heard(&mut a, &format!("{act:?}"), |a| {
+            let _ = a.update(Message::Act(act.clone()));
+        });
+        want.push(format!("album:{album}"));
+    }
+
+    let _ = a.update(Message::Act(Act::Mode(lj_player::ShuffleMode::Off)));
+
+    // A row in a folder: the folder's own tracks. The folder's Play: all below it.
+    fn holding_two(node: &lj_library::folder_tree::FolderNode) -> Option<String> {
+        if node.tracks.len() == 2 {
+            return Some(node.key.clone());
+        }
+        node.folders.iter().find_map(|f| holding_two(f))
+    }
+    let tree = lj_library::folder_tree::FolderTree::build(&a.lib.tracks);
+    let key = holding_two(&tree.root).expect("the folder One");
+    let _ = a.update(Message::Go(Page::Folder(key.clone())));
+    assert_eq!(
+        a.x.folder.as_ref().map(|f| f.key.clone()),
+        Some(key.clone())
+    );
+    let s = heard(&mut a, "a folder's row", row);
+    assert_eq!(s.queue.len(), 2);
+    want.push(format!("foldertracks:{key}"));
+    let s = heard(&mut a, "a folder's Play", |a| {
+        let _ = a.update(Message::X(X::PlayFolder(FolderPlay::Play)));
+    });
+    assert_eq!(s.queue.len(), 3);
+    want.push(format!("foldertree:{key}"));
+
+    a.deps.player.shutdown();
+    assert_eq!(parents(&root), want);
+    let _ = std::fs::remove_dir_all(&root);
+}

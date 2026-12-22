@@ -34,10 +34,11 @@ use lj_foryou::{
 };
 use lj_history::files::{names, FileHistoryStore, LinesFile};
 use lj_history::foryou::{ForYouImpression, ForYouImpressions};
-use lj_history::personal::FOR_YOU_PARENT;
 use lj_history::LocalTimePoint;
 use lj_platform::LocalZone;
-use lj_player::{Command, ShuffleMode, TrackDescriptor as Row, TrackId};
+use lj_player::{
+    Command, QueueSource, QueueSourceKind, ShuffleMode, TrackDescriptor as Row, TrackId,
+};
 use lj_smart::cluster::regions::PlaylistIdentity;
 use lj_smart::cluster::{LibraryWorld, LibraryWorldSemanticTitle};
 use lj_smart_service::map_service::AnalysisProgress;
@@ -841,8 +842,10 @@ impl App {
         let index = index.min(rows.len() - 1);
         self.fy.launch += 1;
         let launch = self.fy.launch;
-        self.playing_from = title.unwrap_or_else(|| s::tab_for_you().to_string());
-        self.send(Command::NextStartFrom(Some(FOR_YOU_PARENT.to_string())));
+        self.start_from(Some(QueueSource {
+            name: title,
+            ..QueueSource::of(QueueSourceKind::ForYou)
+        }));
         if self.ps.shuffle_mode == ShuffleMode::Smart {
             self.send(Command::PlayInOrder {
                 tracks: rows,
@@ -915,8 +918,7 @@ impl App {
         let mut tracks = Vec::with_capacity(rest.len() + 1);
         tracks.push(p.seed);
         tracks.extend(rest);
-        self.playing_from = s::tab_for_you().to_string();
-        self.send(Command::NextStartFrom(Some(FOR_YOU_PARENT.to_string())));
+        self.start_from(Some(QueueSource::of(QueueSourceKind::ForYou)));
         self.send(Command::PlayPlanned {
             tracks,
             index: 0,
@@ -947,8 +949,7 @@ impl App {
             Some(i) => (self.descriptors(&songs), i),
             None => (vec![seed], 0),
         };
-        self.playing_from = s::tab_for_you().to_string();
-        self.send(Command::NextStartFrom(Some(FOR_YOU_PARENT.to_string())));
+        self.start_from(Some(QueueSource::of(QueueSourceKind::ForYou)));
         self.send(Command::PlayPlanned {
             tracks,
             index,

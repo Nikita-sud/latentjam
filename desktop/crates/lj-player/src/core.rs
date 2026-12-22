@@ -40,6 +40,7 @@ use crate::persist::{
     self, repeat_from_name, repeat_name, resume_position_ms, shuffle_mode_name, SavedPlayback,
 };
 use crate::smart::SmartPlanner;
+use crate::source::QueueSource;
 use crate::state::{Command, PlayerState, SleepRequest};
 
 mod smart_mode;
@@ -298,9 +299,9 @@ pub struct PlayerCore {
     user_starts: u64,
     /// [`PlayerState::history_clearing`].
     history_clearing: Option<crate::state::HistoryClearing>,
-    /// What [`Command::NextStartFrom`] named for the next start, and the parent of the queue
-    /// playing now.
-    next_parent: Option<Arc<str>>,
+    /// What [`Command::NextStartFrom`] named for the next start, and the parent the listens of the
+    /// queue playing now log.
+    next_source: Option<QueueSource>,
     queue_parent: Option<Arc<str>>,
     /// The listener's choice of output, shared with the output that opens the device.
     selection: OutputSelection,
@@ -424,7 +425,7 @@ impl PlayerCore {
             media_art: None,
             user_starts: 0,
             history_clearing: None,
-            next_parent: None,
+            next_source: None,
             queue_parent: None,
             listeners: Vec::new(),
             shut: false,
@@ -876,8 +877,8 @@ impl PlayerCore {
         if matches!(command, Command::Wake) {
             return;
         }
-        if let Command::NextStartFrom(parent) = &command {
-            self.next_parent = parent.as_deref().map(Arc::from);
+        if let Command::NextStartFrom(source) = &command {
+            self.next_source = source.clone();
             return;
         }
         if matches!(
@@ -887,8 +888,8 @@ impl PlayerCore {
                 | Command::PlayPlanned { .. }
                 | Command::OpenFiles(_)
         ) {
-            // A start that stands down takes its parent with it.
-            let parent = self.next_parent.take();
+            // A start that stands down takes its source with it.
+            let source = self.next_source.take();
             if let Command::PlayPlanned {
                 unless_started_since: Some(seen),
                 ..
@@ -898,7 +899,7 @@ impl PlayerCore {
                     return;
                 }
             }
-            self.queue_parent = parent;
+            self.set_source(source);
         }
         if matches!(
             command,
@@ -1140,6 +1141,10 @@ impl PlayerCore {
         self.publish(now, !sounding);
     }
 
+    fn set_source(&mut self, source: Option<QueueSource>) {
+        self.queue_parent = source.and_then(|s| s.parent_collection_id()).map(Arc::from);
+    }
+
     /// The curve of `settings`; the output level stays the output's own.
     fn set_curve(&mut self, settings: EqSettings) {
         self.equalizer = EqSettings {
@@ -1256,6 +1261,8 @@ impl PlayerCore {
             _ => queue.push(track.clone()),
         }
         if was_empty {
+            // A queue built by hand comes from no place.
+            self.set_source(None);
             // Nothing was current: the new row is put in place, paused (cueIfNothingCurrent).
             self.queue_generation += 1;
             self.pending = Some(Pending {
