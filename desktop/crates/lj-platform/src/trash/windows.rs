@@ -81,6 +81,8 @@ struct Seen {
     went: Option<PathBuf>,
     /// Whether the second name was removed inside the system's report, the file being in the bin.
     unlinked: bool,
+    /// The error the whole operation ended with, if it did, whatever was reported of the file.
+    failed: Option<String>,
 }
 
 /// The file's place inside the bin, or why it is still where it was; and what the system said.
@@ -615,7 +617,8 @@ fn from_wide(w: &[u16]) -> String {
 fn perform(path: &Path, keep: &Path) -> (Result<(), String>, Seen) {
     let seen = Arc::new(Mutex::new(Seen::default()));
     let result = operate(path, keep, &seen).map_err(|e| e.to_string());
-    let seen = seen.lock().map(|s| s.clone()).unwrap_or_default();
+    let mut seen = seen.lock().map(|s| s.clone()).unwrap_or_default();
+    seen.failed = result.as_ref().err().cloned();
     (result, seen)
 }
 
@@ -651,6 +654,10 @@ fn operate(path: &Path, keep: &Path, seen: &Arc<Mutex<Seen>>) -> windows::core::
         if op.GetAnyOperationsAborted()?.as_bool() {
             return Err(CANCELLED.into());
         }
+    }
+    #[cfg(test)]
+    if tests::fault(tests::AFTER_ALL) {
+        return Err(CANCELLED.into());
     }
     Ok(())
 }
@@ -766,6 +773,10 @@ impl IFileOperationProgressSink_Impl for Watch_Impl {
             seen.went = went;
             seen.unlinked = unlinked;
         }
+        #[cfg(test)]
+        if tests::fault(tests::IN_THE_REPORT) {
+            return Err(CANCELLED.into());
+        }
         Ok(())
     }
     fn PreNewItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> windows::core::Result<()> {
@@ -822,6 +833,12 @@ mod tests {
     /// Set: the moving process ends as soon as the system's call has returned, doing nothing of
     /// what the program does after it.
     const CHILD_STOPS: &str = "LATENTJAM_RECYCLE_STOPS";
+    /// Set in a moving process: where an error comes after the file is in the bin.
+    const CHILD_FAULT: &str = "LATENTJAM_RECYCLE_FAULT";
+    /// The answer to the system's report of the deletion is an error, for the system to pass on.
+    pub(super) const IN_THE_REPORT: &str = "in the report";
+    /// The whole operation ends with an error once the system has done everything.
+    pub(super) const AFTER_ALL: &str = "after all";
     const WORDS: &[u8] = b"latentjam recycle test";
 
     /// Held by the test that switches the bin off and on, and by the one that reads whether it is
@@ -845,6 +862,10 @@ mod tests {
         /// Visible windows the moving process had while it ran.
         windows: usize,
         ms: u128,
+    }
+
+    pub(super) fn fault(at: &str) -> bool {
+        std::env::var_os(CHILD_FAULT).is_some_and(|f| f == at)
     }
 
     /// The other half of [`moved`]: does nothing unless started by it.
@@ -872,11 +893,12 @@ mod tests {
         };
         let seen = format!(
             "flags before {:?}, stopped by the watch {}, the system's result {:?}, second name \
-             removed in the system's report {}",
+             removed in the system's report {}; the whole operation: {}",
             seen.before.map(|f| format!("{f:#x}")),
             seen.stopped,
             seen.result.map(|r| format!("{r:#x}")),
             seen.unlinked,
+            seen.failed.as_deref().unwrap_or("ended well"),
         );
         let line = match &result {
             Ok(went) => format!("ok\n{}\n{seen}\n", went.display()),
@@ -912,20 +934,18 @@ mod tests {
 
     /// Moves `file` in a process of its own and reports. A move that takes a minute is ended.
     fn moved(file: &Path, look: bool, dir: &Path) -> Told {
-        moved_by(file, look, dir, false)
+        moved_by(file, look, dir, None)
     }
 
-    /// As [`moved`]; with `stops` the moving process ends as soon as the system's call returned.
-    fn moved_by(file: &Path, look: bool, dir: &Path, stops: bool) -> Told {
+    /// As [`moved`], with something set for the moving process: [`CHILD_STOPS`] or
+    /// [`CHILD_FAULT`].
+    fn moved_by(file: &Path, look: bool, dir: &Path, with: Option<(&str, &str)>) -> Told {
         let says = dir.join(format!("says-{}.txt", std::process::id()));
         let _ = std::fs::remove_file(&says);
         let started = Instant::now();
         let mut command = Command::new(std::env::current_exe().unwrap());
-        if stops {
-            command.env(CHILD_STOPS, "1");
-        } else {
-            command.env_remove(CHILD_STOPS);
-        }
+        command.env_remove(CHILD_STOPS).env_remove(CHILD_FAULT);
+        command.envs(with);
         let mut child = command
             .args([
                 "--exact",
@@ -1370,14 +1390,14 @@ mod tests {
         // 1c. The program stops right after the system's call; the bin is then emptied of the
         //     file; the next move from the folder tidies up. The deleted file must not come
         //     back: its second name went inside the system's report, before the stop.
-        let told = moved_by(&file, true, &dir, true);
+        let told = moved_by(&file, true, &dir, Some((CHILD_STOPS, "1")));
         note(&said(
             "a plain file, the program stopped after the system's call",
             &told,
         ));
         let went = told.result.as_ref().expect("the bin takes the file");
         assert!(
-            told.seen.ends_with("report true"),
+            told.seen.contains("report true"),
             "the second name went inside the system's report: {}",
             told.seen
         );
@@ -1399,6 +1419,29 @@ mod tests {
         tidy_second_names(&dir);
         assert!(!file.exists(), "a deleted file does not come back");
         std::fs::write(&file, WORDS).unwrap();
+
+        // 1d. The operation fails after the system reported the file as in the bin: it is in the
+        //     bin all the same, and nothing brings it back. Whether the system turns an error
+        //     answered to its report into one of the operation is for the notes; the error after
+        //     all is certain.
+        for at in [IN_THE_REPORT, AFTER_ALL] {
+            let what = format!("a plain file, an error {at}");
+            let told = moved_by(&file, true, &dir, Some((CHILD_FAULT, at)));
+            note(&said(&what, &told));
+            let went = told.result.as_ref().expect("it is in the bin all the same");
+            assert!(told.seen.contains("report true"), "{what}: {}", told.seen);
+            assert!(
+                at == IN_THE_REPORT || !told.seen.ends_with("ended well"),
+                "{what}: {}",
+                told.seen
+            );
+            assert!(
+                !file.exists() && !keep_name(&file).exists(),
+                "{what}: neither of its names is left"
+            );
+            assert_eq!(std::fs::read(went).unwrap(), WORDS);
+            taken_out(went, &file);
+        }
 
         // The bin's settings for this drive.
         let root_w = {
