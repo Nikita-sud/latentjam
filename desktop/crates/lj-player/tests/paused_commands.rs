@@ -114,10 +114,16 @@ fn no_command_at_rest_resumes_the_stream_and_play_goes_on_from_where_they_left_i
         Command::SetHistoryEnabled(true),
         Command::SetSmartQueueLength(20),
         Command::InvalidateSmartFuture,
-        Command::NextStartFrom(Some(lj_player::QueueSource::of(
-            lj_player::QueueSourceKind::ForYou,
-        ))),
-        Command::NextStartFrom(None),
+        Command::NextStartFrom {
+            source: Some(lj_player::QueueSource::of(
+                lj_player::QueueSourceKind::ForYou,
+            )),
+            surface: None,
+        },
+        Command::NextStartFrom {
+            source: None,
+            surface: None,
+        },
         Command::AddToQueue(appended.clone()),
         Command::PlayNext(next.clone()),
         Command::MoveQueueItem { from: 2, to: 3 },

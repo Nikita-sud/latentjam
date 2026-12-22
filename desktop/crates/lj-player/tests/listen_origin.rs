@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! What a listen's line says of where it came from, by real play: the collection the queue was
-//! started from. No sound device is opened.
+//! started from, the place the listener picked it, and whether their habits changed SMART's pick.
+//! No sound device is opened.
 
 mod common;
 
@@ -10,8 +11,8 @@ use std::path::Path;
 
 use common::*;
 use lj_player::{
-    Command, QueueSource, QueueSourceKind, RepeatMode, ShuffleMode, SmartAnswer, SmartPlanner,
-    SmartRequest, TrackDescriptor,
+    Command, PickSurface, QueueSource, QueueSourceKind, RepeatMode, ShuffleMode, SmartAnswer,
+    SmartPlanner, SmartRequest, TrackDescriptor,
 };
 
 fn tracks(dir: &Path, n: usize) -> Vec<TrackDescriptor> {
@@ -34,6 +35,7 @@ impl SmartPlanner for Next {
             false => SmartAnswer {
                 track: Some(self.0.remove(0)),
                 plan_position: Some(1),
+                personal_changed: Some(self.0.len() == 1),
                 ..SmartAnswer::nothing(request.token)
             },
         };
@@ -46,7 +48,10 @@ fn playlist() -> Option<QueueSource> {
 }
 
 fn start(rig: &mut Rig, source: Option<QueueSource>, tracks: &[TrackDescriptor]) {
-    rig.send(Command::NextStartFrom(source));
+    rig.send(Command::NextStartFrom {
+        source,
+        surface: None,
+    });
     rig.send(Command::PlayTracks {
         tracks: tracks.to_vec(),
         index: 0,
@@ -136,6 +141,101 @@ fn smarts_own_tracks_keep_the_collection_the_queue_was_started_from() {
         listens(&mut rig),
         of(Some("playlist:p-7"), &["t0", "t1", "t2"])
     );
+    rig.send(Command::Shutdown);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The pick surface of each listen of the log, and what it says of SMART's pick.
+fn picks(rig: &mut Rig) -> Vec<(String, Option<PickSurface>, Option<bool>)> {
+    rig.send(Command::Pause);
+    rig.run_ms(1_200);
+    let events = rig.core.history().unwrap().history().all_events().unwrap();
+    events
+        .iter()
+        .map(|e| {
+            let origin = e.origin.clone().unwrap_or_default();
+            (
+                e.track_id.as_str().trim_start_matches("id:").to_string(),
+                origin.pick_surface,
+                origin.personal_changed,
+            )
+        })
+        .collect()
+}
+
+/// `PersonalSignals`: only a track the listener picked says where; the one that follows it by
+/// itself, and one Next went to, do not. A row of the queue is its own place, and an opened file
+/// the library holds came from outside.
+#[test]
+fn a_picked_track_says_where_it_was_picked() {
+    let dir = temp_dir("origin-surface");
+    let all = tracks(&dir, 3);
+    let mut rig = Rig::new(config(Some(dir.join("data"))));
+    rig.send(Command::NextStartFrom {
+        source: Some(QueueSource::named(QueueSourceKind::Search, "rain")),
+        surface: Some(PickSurface::Search),
+    });
+    rig.send(Command::PlayTracks {
+        tracks: all.clone(),
+        index: 0,
+    });
+    rig.run_ms(1_300);
+    rig.send(Command::Next);
+    rig.run_ms(700);
+    rig.send(Command::PlayAt(0));
+    rig.run_ms(700);
+    // A start of no known place takes none from the ones before.
+    rig.send(Command::PlayTracks {
+        tracks: all.clone(),
+        index: 1,
+    });
+    rig.run_ms(700);
+    let path = std::path::PathBuf::from(all[2].audio_uri.clone().unwrap());
+    let held = lj_core::Track::from_tags(path.clone(), Default::default(), 0, 0);
+    let held_id = held.id.0.clone();
+    rig.send(Command::SetLibrary(vec![held].into()));
+    rig.send(Command::OpenFiles(vec![path]));
+    rig.run_ms(700);
+    let want = [
+        ("t0", Some(PickSurface::Search)),
+        ("t1", None),
+        ("t2", None),
+        ("t0", Some(PickSurface::Queue)),
+        ("t1", None),
+        (held_id.as_str(), Some(PickSurface::External)),
+    ]
+    .map(|(t, s)| (t.to_string(), s, None));
+    assert_eq!(picks(&mut rig), want);
+    rig.send(Command::Shutdown);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// SMART's picks say whether the listener's habits changed them; a planned row the listener then
+/// picked in the queue is theirs, and says nothing of it.
+#[test]
+fn smarts_picks_say_whether_habits_changed_them() {
+    let dir = temp_dir("origin-changed");
+    let all = tracks(&dir, 3);
+    let mut rig = Rig::new(config(Some(dir.join("data"))));
+    let (tx, answers) = std::sync::mpsc::channel();
+    (rig.core).set_smart_planner(Box::new(Next(all[1..].to_vec(), tx)));
+    rig.send(Command::SetSmartAvailable(true));
+    rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+    start(&mut rig, playlist(), &all);
+    while let Ok(answer) = answers.try_recv() {
+        rig.send(Command::SmartAnswer(answer));
+    }
+    rig.run_ms(2_500);
+    rig.send(Command::PlayAt(1));
+    rig.run_ms(700);
+    let want = [
+        ("t0", None, None),
+        ("t1", None, Some(true)),
+        ("t2", None, Some(false)),
+        ("t1", Some(PickSurface::Queue), None),
+    ]
+    .map(|(t, s, c)| (t.to_string(), s, c));
+    assert_eq!(picks(&mut rig), want);
     rig.send(Command::Shutdown);
     let _ = std::fs::remove_dir_all(&dir);
 }

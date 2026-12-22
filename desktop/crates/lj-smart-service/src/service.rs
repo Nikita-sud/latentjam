@@ -1227,6 +1227,7 @@ impl Worker {
                 token: r.token,
                 track: Some(self.playback_track(&choice.track.id, r)),
                 plan_position: Some(choice.plan_position as i32),
+                personal_changed: Some(self.chooser.personal_changed().contains(&choice.track.id)),
                 continuation: false,
             };
         }
@@ -1249,6 +1250,7 @@ impl Worker {
                 token: r.token,
                 track: Some(self.playback_track(&t.id, r)),
                 plan_position: None,
+                personal_changed: None,
                 continuation: true,
             },
             None => SmartAnswer::nothing(r.token),

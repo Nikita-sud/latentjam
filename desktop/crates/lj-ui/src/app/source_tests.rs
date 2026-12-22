@@ -110,15 +110,19 @@ fn heard(app: &mut App, what: &str, start: impl FnOnce(&mut App)) -> PlayerState
     }
 }
 
-/// The parents of the listens in the log, in their order.
+/// The parents of the listens in the log, in their order, each with where it was picked.
 fn parents(root: &Path) -> Vec<String> {
     let text = std::fs::read_to_string(root.join("data/listening_history.log")).unwrap();
     text.lines()
         .map(|line| {
-            lj_history::types::ListenEvent::parse(line)
-                .and_then(|e| e.origin)
-                .and_then(|o| o.parent_id)
-                .map_or_else(|| "-".to_string(), |p| p.to_string())
+            let event = lj_history::types::ListenEvent::parse(line).expect("a listen");
+            let origin = event.origin.expect("its origin");
+            assert_eq!(
+                origin.pick_surface,
+                Some(lj_player::PickSurface::Collection),
+                "{line}"
+            );
+            (origin.parent_id).map_or_else(|| "-".to_string(), |p| p.to_string())
         })
         .collect()
 }

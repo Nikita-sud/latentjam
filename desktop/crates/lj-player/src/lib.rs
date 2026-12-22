@@ -30,5 +30,6 @@ pub use state::{
     DEVICE_ERROR,
 };
 
+pub use lj_history::types::PickSurface;
 pub use lj_playback::model::{RepeatMode, ShuffleMode, TrackDescriptor, TrackId};
 pub use lj_playback::sleep_timer::SleepTimerState;

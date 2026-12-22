@@ -15,6 +15,7 @@ use lj_core::{
     TagReader, Track, Wake,
 };
 use lj_dsp::EqSettings;
+use lj_history::types::PickSurface;
 use lj_playback::adaptive_crossfade::{NoTransitionFits, TransitionFitSource};
 use lj_playback::crossfade::sanitize_crossfade_seconds;
 use lj_playback::equalizer::EqualizerOutputKind;
@@ -301,7 +302,9 @@ pub struct PlayerCore {
     history_clearing: Option<crate::state::HistoryClearing>,
     /// What [`Command::NextStartFrom`] named for the next start, and the parent the listens of the
     /// queue playing now log.
-    next_source: Option<QueueSource>,
+    next_start: (Option<QueueSource>, Option<PickSurface>),
+    /// Where the listener made their latest start.
+    pick_surface: Option<PickSurface>,
     queue_parent: Option<Arc<str>>,
     /// The listener's choice of output, shared with the output that opens the device.
     selection: OutputSelection,
@@ -425,7 +428,8 @@ impl PlayerCore {
             media_art: None,
             user_starts: 0,
             history_clearing: None,
-            next_source: None,
+            next_start: (None, None),
+            pick_surface: None,
             queue_parent: None,
             listeners: Vec::new(),
             shut: false,
@@ -877,8 +881,8 @@ impl PlayerCore {
         if matches!(command, Command::Wake) {
             return;
         }
-        if let Command::NextStartFrom(source) = &command {
-            self.next_source = source.clone();
+        if let Command::NextStartFrom { source, surface } = command {
+            self.next_start = (source, surface);
             return;
         }
         if matches!(
@@ -889,7 +893,7 @@ impl PlayerCore {
                 | Command::OpenFiles(_)
         ) {
             // A start that stands down takes its source with it.
-            let source = self.next_source.take();
+            let (source, surface) = std::mem::take(&mut self.next_start);
             if let Command::PlayPlanned {
                 unless_started_since: Some(seen),
                 ..
@@ -900,6 +904,13 @@ impl PlayerCore {
                 }
             }
             self.set_source(source);
+            self.pick_surface = match command {
+                Command::OpenFiles(_) => Some(PickSurface::External),
+                _ => surface,
+            };
+        }
+        if matches!(command, Command::PlayAt(_)) {
+            self.pick_surface = Some(PickSurface::Queue);
         }
         if matches!(
             command,
@@ -1126,7 +1137,7 @@ impl PlayerCore {
                 MediaButton::Stop => Command::Stop,
                 MediaButton::SeekTo(ms) => Command::SeekTo(ms.min(i64::MAX as u64) as i64),
             }),
-            Command::Shutdown | Command::NextStartFrom(_) | Command::Wake => {}
+            Command::Shutdown | Command::NextStartFrom { .. } | Command::Wake => {}
         }
         self.smart_top_up();
         self.apply_sleep_requests();
@@ -1939,6 +1950,9 @@ impl PlayerCore {
                 .session
                 .as_ref()
                 .and_then(|s| s.now_playing_without_queue().playback_start);
+            let current = self.state.track.as_ref().map(|t| &t.id);
+            let (smart_plan_position, personal_changed) =
+                current.map_or((None, None), |id| self.smart.pick_of(id));
             let view = HistoryView {
                 track_id: self.state.track.as_ref().map(|t| t.id.clone()),
                 position_ms: self.state.position_ms,
@@ -1946,11 +1960,9 @@ impl PlayerCore {
                 playing: self.state.playing,
                 start,
                 shuffle_mode: shuffle_mode_name(self.mode),
-                smart_plan_position: self
-                    .state
-                    .track
-                    .as_ref()
-                    .and_then(|t| self.smart.plan_positions.get(&t.id).copied()),
+                smart_plan_position,
+                personal_changed,
+                pick_surface: self.pick_surface,
                 parent_id: self.queue_parent.clone(),
             };
             h.on_state(&view, &self.state.queue, now);

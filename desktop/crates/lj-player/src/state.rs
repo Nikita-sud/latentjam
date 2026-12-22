@@ -10,6 +10,7 @@ use std::sync::Arc;
 use lj_audio::{OutputChoice, OutputDevice};
 use lj_core::{MediaButton, Track};
 use lj_dsp::EqSettings;
+use lj_history::types::PickSurface;
 use lj_playback::model::{RepeatMode, ShuffleMode, TrackDescriptor, TrackId};
 use lj_playback::sleep_timer::SleepTimerState;
 
@@ -63,7 +64,12 @@ pub enum Command {
     /// The next start the listener asks for (a played list, a planned start, opened files) comes
     /// from here: the queue's listens log it as their parent ([`QueueSource::parent_collection_id`]),
     /// whatever is queued or added by SMART later. A start without one logs no parent.
-    NextStartFrom(Option<QueueSource>),
+    /// `surface` is where the listener picked it, for the picked track's own listen
+    /// (`PersonalSignals.pick`).
+    NextStartFrom {
+        source: Option<QueueSource>,
+        surface: Option<PickSurface>,
+    },
     /// Plays files opened from outside (the command line, Finder): they replace the queue, and a
     /// file the library does not hold plays as a temporary track (no history, not added).
     OpenFiles(Vec<PathBuf>),

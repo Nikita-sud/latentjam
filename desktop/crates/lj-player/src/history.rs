@@ -29,7 +29,7 @@ use std::sync::Arc;
 use lj_backup::clearing;
 use lj_history::files::{names, FileHistoryStore, LinesFile, LinesStore};
 use lj_history::smart_recorder::{SmartLogRecorder, StartSeen};
-use lj_history::types::{ListenEvent, ListenStart};
+use lj_history::types::{ListenEvent, ListenStart, PickSurface};
 use lj_history::HistoryStore;
 use lj_history::{HistorySessionTracker, ListenStartSignal, ListeningHistory, Snapshot};
 use lj_playback::model::{PlaybackStart, StartCause, TrackId};
@@ -55,6 +55,10 @@ pub struct HistoryView {
     /// The playing track's position in the SMART plan that chose it, when SMART recommended it
     /// (`smartPlanPositions[trackId]`, PlaybackHistoryRecorder.kt:230).
     pub smart_plan_position: Option<i32>,
+    /// Whether the listener's habits changed that pick (`personalChanged`), when SMART said.
+    pub personal_changed: Option<bool>,
+    /// Where the listener made the latest start of theirs, for a listen they picked.
+    pub pick_surface: Option<PickSurface>,
     /// The collection the queue was started from (`parentCollectionId`), or none.
     pub parent_id: Option<Arc<str>>,
 }
@@ -691,6 +695,7 @@ impl HistoryRecorder {
                 lj_history::types::TrackId::new(&s.track_id.0),
                 listen_start(s.cause),
             )
+            .picked_on(view.pick_surface)
         });
         let mut snapshot = Snapshot::new(
             track.as_ref(),
@@ -699,7 +704,8 @@ impl HistoryRecorder {
             Some(view.shuffle_mode),
             now_ms,
         )
-        .playing(view.playing);
+        .playing(view.playing)
+        .personal_changed(view.personal_changed);
         if let Some(position) = view.smart_plan_position {
             snapshot = snapshot.plan(position);
         }
@@ -891,6 +897,8 @@ mod tests {
             }),
             shuffle_mode: "SMART",
             smart_plan_position: Some(1),
+            personal_changed: None,
+            pick_surface: None,
             parent_id: None,
         };
         recorder.on_state(&view("a", 0, 1), &queue, 1_000);
@@ -952,6 +960,8 @@ mod tests {
             }),
             shuffle_mode: "SMART",
             smart_plan_position: Some(1),
+            personal_changed: None,
+            pick_surface: None,
             parent_id: None,
         };
         recorder.on_state(&view("a", 0, 1), &queue, 1_000);
@@ -1251,6 +1261,8 @@ mod tests {
             }),
             shuffle_mode: "SMART",
             smart_plan_position: Some(1),
+            personal_changed: None,
+            pick_surface: None,
             parent_id: None,
         };
         recorder.on_state(&view("a", 0, 1), &queue, 1_000);

@@ -56,6 +56,9 @@ pub struct SmartAnswer {
     pub track: Option<TrackDescriptor>,
     /// The chosen track's 1-based position in the plan that chose it (`SmartChoice.planPosition`).
     pub plan_position: Option<i32>,
+    /// Whether the listener's habits changed this pick of the plan (`personalChanged`); `None` for
+    /// a track of no plan.
+    pub personal_changed: Option<bool>,
     /// The track is a continuation, not a recommendation (`smartContinuationTrack`).
     pub continuation: bool,
 }
@@ -67,6 +70,7 @@ impl SmartAnswer {
             token,
             track: None,
             plan_position: None,
+            personal_changed: None,
             continuation: false,
         }
     }

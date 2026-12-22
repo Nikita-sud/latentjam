@@ -198,9 +198,10 @@ fn listens_of_a_for_you_start_log_it_as_their_parent() {
     let data = dir.join("data");
     let all = tracks(&dir, 4, 1.0);
     let mut rig = Rig::new(config(Some(data)));
-    rig.send(Command::NextStartFrom(Some(QueueSource::of(
-        QueueSourceKind::ForYou,
-    ))));
+    rig.send(Command::NextStartFrom {
+        source: Some(QueueSource::of(QueueSourceKind::ForYou)),
+        surface: None,
+    });
     rig.send(Command::PlayTracks {
         tracks: all[..2].to_vec(),
         index: 0,
@@ -209,9 +210,10 @@ fn listens_of_a_for_you_start_log_it_as_their_parent() {
     // A planned start that stood down: its parent is not the next start's.
     let seen = state(&mut rig).user_starts;
     rig.send(Command::PlayAt(1));
-    rig.send(Command::NextStartFrom(Some(QueueSource::of(
-        QueueSourceKind::ForYou,
-    ))));
+    rig.send(Command::NextStartFrom {
+        source: Some(QueueSource::of(QueueSourceKind::ForYou)),
+        surface: None,
+    });
     rig.send(planned(&all, None, Some(seen)));
     rig.send(Command::PlayTracks {
         tracks: all[3..].to_vec(),

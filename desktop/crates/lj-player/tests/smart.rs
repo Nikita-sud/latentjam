@@ -77,6 +77,7 @@ fn answer(request: &SmartRequest, track: &TrackDescriptor, position: i32) -> Com
         token: request.token,
         track: Some(track.clone()),
         plan_position: Some(position),
+        personal_changed: None,
         continuation: false,
     })
 }
@@ -426,6 +427,7 @@ fn labels_history_origins_and_the_saved_mode_follow_smart() {
             token: r.token,
             track: Some(all[2].clone()),
             plan_position: None,
+            personal_changed: None,
             continuation: true,
         }));
         let s = state(&mut rig);

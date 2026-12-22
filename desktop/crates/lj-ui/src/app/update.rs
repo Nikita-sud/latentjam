@@ -9,7 +9,7 @@ use iced::futures::channel::oneshot;
 use iced::widget::operation::{self, AbsoluteOffset};
 use iced::{window, Point, Rectangle, Size, Task};
 use lj_library::SongSortDirection;
-use lj_player::{Command, QueueSource};
+use lj_player::{Command, PickSurface, QueueSource, QueueSourceKind};
 
 use super::keys::{self, Action};
 use super::library::{self, Item, Sections};
@@ -1064,7 +1064,16 @@ impl App {
             .as_ref()
             .map(super::source::label)
             .unwrap_or_default();
-        self.send(Command::NextStartFrom(source));
+        // The page the listener picked it on (`PersonalSignals.pick`'s callers).
+        let surface = match source.as_ref().map(|s| s.kind) {
+            Some(QueueSourceKind::Search) => PickSurface::Search,
+            Some(QueueSourceKind::ForYou) => PickSurface::ForYou,
+            _ => PickSurface::Collection,
+        };
+        self.send(Command::NextStartFrom {
+            source,
+            surface: Some(surface),
+        });
     }
 
     fn toggle(&mut self) {
