@@ -21,7 +21,7 @@ use crate::core::{
 use crate::huffman::HuffTable;
 use crate::imdct::Imdct;
 use crate::reader::HEADER_REACH;
-use crate::sbr::{analyse_slot, synthesise_slots, Row, SynthesisHistory, ANALYSIS_TAPS};
+use crate::sbr::{analyse_slots, synthesise_slots, Row, SynthesisHistory, ANALYSIS_TAPS};
 use crate::tables::*;
 use crate::testenc;
 
@@ -973,7 +973,7 @@ fn qmf_analysis_then_synthesis_doubles_the_rate_of_a_low_band_signal() {
             *to = x * 32768.0;
         }
         let mut bands = Row::ZERO;
-        analyse_slot(&ah, 0, 32, &mut bands);
+        analyse_slots(&ah, 0, 32, std::slice::from_mut(&mut bands));
         let mut full = Row::ZERO;
         full.re[..32].copy_from_slice(&bands.re);
         full.im[..32].copy_from_slice(&bands.im);

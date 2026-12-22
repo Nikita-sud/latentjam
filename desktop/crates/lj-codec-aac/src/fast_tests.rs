@@ -387,7 +387,7 @@ fn the_filterbanks_keep_the_bits_of_their_sums_in_order() {
             re: [7.0; 32],
             im: [7.0; 32],
         };
-        sbr::analyse_slot(&plain_a, from, to, &mut bands);
+        sbr::analyse_slots(&plain_a, from, to, std::slice::from_mut(&mut bands));
         let folded: Vec<f32> = (0..64)
             .map(|n| {
                 (0..5).fold(0.0f32, |s, j| {

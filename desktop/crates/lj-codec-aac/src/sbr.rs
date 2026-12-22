@@ -1008,52 +1008,56 @@ fn qmf_tables() -> &'static QmfTables {
 pub(crate) const ANALYSIS_TAPS: usize = 320;
 
 widest!(
-    /// The bands `from` to `to` (both multiples of four, `to` at most 32) of one slot of 32,
-    /// 4.6.18.4.1. `history`: the slot's 32 samples and the 288 before them at the level of 16-bit
-    /// samples, the newest first.
-    pub(crate) fn analyse_slot(
-        history: &[f32; ANALYSIS_TAPS],
-        from: usize,
-        to: usize,
-        out: &mut Row<32>,
-    ) = analyse_slot_in
+    /// The bands `from` to `to` (both multiples of four, `to` at most 32) of slots of 32, at most a
+    /// frame's, 4.6.18.4.1. `samples`: the slots' samples and the 288 before them at the level of
+    /// 16-bit samples, the newest first.
+    pub(crate) fn analyse_slots(samples: &[f32], from: usize, to: usize, out: &mut [Row<32>]) =
+        analyse_slots_in
 );
 
 #[inline(always)]
-fn analyse_slot_in<V: Lanes>(
-    history: &[f32; ANALYSIS_TAPS],
-    from: usize,
-    to: usize,
-    out: &mut Row<32>,
-) {
+fn analyse_slots_in<V: Lanes>(samples: &[f32], from: usize, to: usize, out: &mut [Row<32>]) {
     let t = qmf_tables();
-    let mut folded = [0.0f32; 64];
-    let (history, window) = (history.as_chunks::<64>().0, t.window.as_chunks::<64>().0);
-    for (i, out) in V::blocks_mut(&mut folded).0.iter_mut().enumerate() {
-        let mut sum = V::splat(0.0);
-        for (h, c) in history.iter().zip(window) {
-            let (h, c) = (V::blocks(h).0, V::blocks(c).0);
-            sum = sum.add(V::load(&h[i]).mul(V::load(&c[i])));
+    let slots = out.len();
+    let samples = &samples[..32 * slots + ANALYSIS_TAPS - 32];
+    let mut folded = [[0.0f32; 64]; SLOTS];
+    let folded = &mut folded[..slots];
+    // A register's factors stay in place while it goes through all slots.
+    for i in 0..64 / V::WIDTH {
+        let at = i * V::WIDTH;
+        let factors: [V; 5] = std::array::from_fn(|j| V::at(&t.window, 64 * j + at));
+        for (s, folded) in folded.iter_mut().enumerate() {
+            let history = &samples[32 * (slots - 1 - s)..];
+            let history = history.first_chunk::<ANALYSIS_TAPS>().expect("a slot");
+            let mut sum = V::splat(0.0);
+            for (h, c) in history.as_chunks::<64>().0.iter().zip(&factors) {
+                sum = sum.add(V::at(h, at).mul(*c));
+            }
+            sum.put(folded, at);
         }
-        sum.store(out);
     }
-    let mut made = Row::ZERO;
-    let mut k = from;
-    while k < to {
-        // As many sums at a time as registers hold; not few, where each would wait for its own
-        // last addition.
-        k += match (to - k).div_ceil(4 * V::FOURS) {
-            6 => analyse_bands::<V, 6>(&folded, &t.analysis, k, &mut made),
-            5 => analyse_bands::<V, 5>(&folded, &t.analysis, k, &mut made),
-            4.. => analyse_bands::<V, 4>(&folded, &t.analysis, k, &mut made),
-            3 => analyse_bands::<V, 3>(&folded, &t.analysis, k, &mut made),
-            2 => analyse_bands::<V, 2>(&folded, &t.analysis, k, &mut made),
-            _ => analyse_bands::<V, 1>(&folded, &t.analysis, k, &mut made),
-        };
-    }
-    if from < to {
-        out.re[from..to].copy_from_slice(&made.re[from..to]);
-        out.im[from..to].copy_from_slice(&made.im[from..to]);
+    // Whether registers hold just the bands that are asked for.
+    let exact = (to.max(from) - from).is_multiple_of(V::WIDTH);
+    let mut more = Row::ZERO;
+    for (folded, out) in folded.iter().zip(out) {
+        let made = if exact { &mut *out } else { &mut more };
+        let mut k = from;
+        while k < to {
+            // As many sums at a time as registers hold; not few, where each would wait for its own
+            // last addition.
+            k += match (to - k).div_ceil(V::WIDTH) {
+                6 => analyse_bands::<V, 6>(folded, &t.analysis, k, made),
+                5 => analyse_bands::<V, 5>(folded, &t.analysis, k, made),
+                4.. => analyse_bands::<V, 4>(folded, &t.analysis, k, made),
+                3 => analyse_bands::<V, 3>(folded, &t.analysis, k, made),
+                2 => analyse_bands::<V, 2>(folded, &t.analysis, k, made),
+                _ => analyse_bands::<V, 1>(folded, &t.analysis, k, made),
+            };
+        }
+        if !exact {
+            out.re[from..to].copy_from_slice(&more.re[from..to]);
+            out.im[from..to].copy_from_slice(&more.im[from..to]);
+        }
     }
 }
 
@@ -1400,12 +1404,9 @@ impl ChannelState {
         self.sine_index = 0;
     }
 
-    /// The bands `from` to `to` of slot `s` of the frame in `samples`.
-    fn analyse_bands(&mut self, s: usize, from: usize, to: usize) {
-        let history = self.samples[32 * (SLOTS - 1 - s)..]
-            .first_chunk()
-            .expect("a slot's samples");
-        analyse_slot(history, from, to, &mut self.low[HF_GEN + s]);
+    /// The bands `from` to `to` of the slots from `first` on of the frame in `samples`.
+    fn analyse_bands(&mut self, first: usize, from: usize, to: usize) {
+        analyse_slots(&self.samples, from, to, &mut self.low[HF_GEN + first..]);
     }
 
     /// Takes a frame of the core into `low`, after the last slots of the one before. `bands`:
@@ -1424,18 +1425,14 @@ impl ChannelState {
         // A frame without a high band is heard up to the top, and it starts with slots of the
         // last one.
         if bands.is_none() && self.analysed < 32 {
-            for s in SLOTS - HF_GEN..SLOTS {
-                self.analyse_bands(s, self.analysed, 32);
-            }
+            self.analyse_bands(SLOTS - HF_GEN, self.analysed, 32);
         }
         self.low.copy_within(SLOTS..STORED, 0);
         self.samples.copy_within(..ANALYSIS_PAST, FRAME);
         for (to, &x) in self.samples[..FRAME].iter_mut().rev().zip(core) {
             *to = x * LEVEL_SCALE;
         }
-        for s in 0..SLOTS {
-            self.analyse_bands(s, 0, wanted);
-        }
+        self.analyse_bands(0, 0, wanted);
         self.analysed = wanted;
         // The low band of a frame ends where its high band began: what the core has above that
         // is not to be heard, also not when this frame, which still reads the last one's final
