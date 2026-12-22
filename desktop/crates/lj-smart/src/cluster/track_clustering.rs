@@ -9,14 +9,19 @@
 //! shared direction) and a fixed k-means++ seed (a page that regroups the library on every visit
 //! reads as broken). Pure functions over a flat row-major matrix.
 //!
-//! Floats as in the Kotlin: `f32` rows and dots (four lanes), `f64` squared norms, Kotlin's XorWow
-//! `Random(SEED)` for seeding. Cancellation (`CancellationException` in the Kotlin) is
+//! Floats as in the Kotlin: `f32` rows and dots (four sums), `f64` squared norms, Kotlin's XorWow
+//! `Random(SEED)` for seeding. Several dots run side by side (`lj_smart_kernels`) and rows are
+//! shared out to the [`Work`]'s threads; sums over rows are added up in row order. Cancellation (`CancellationException` in the Kotlin) is
 //! [`Cancelled`].
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use lj_map::kt::library_vector_fusion::LibraryVectorSpace;
 use lj_playback::random::KotlinRandom;
+use lj_smart_kernels::{add_assign, four_sum_dots_8, LANES};
+
+use super::work::Work;
 
 /// Region discovery was cancelled by its `is_active` callback (Kotlin's
 /// `CancellationException("Region discovery cancelled")`).
@@ -30,15 +35,6 @@ impl std::fmt::Display for Cancelled {
 }
 
 impl std::error::Error for Cancelled {}
-
-/// `checkActive`.
-pub(crate) fn check_active(is_active: &dyn Fn() -> bool) -> Result<(), Cancelled> {
-    if is_active() {
-        Ok(())
-    } else {
-        Err(Cancelled)
-    }
-}
 
 /// `TrackClusterMembership`: how confidently one track belongs to its cluster. `assignment_margin`
 /// is own-centroid cosine minus the closest other non-empty centroid's (2 with no rival).
@@ -159,9 +155,10 @@ pub fn cluster(
         }
     }
     let always = || true;
-    center(&mut rows, n, dim, &always).expect("never cancelled");
-    let assignment = assign(&rows, n, dim, k.min(n), iterations, &always).expect("never cancelled");
-    collect_with_evidence(&rows, n, dim, &assignment, &usable, min_size, true, &always)
+    let work = Work::from(&always);
+    center(&mut rows, n, dim, work).expect("never cancelled");
+    let assignment = assign(&rows, n, dim, k.min(n), iterations, work).expect("never cancelled");
+    collect_with_evidence(&rows, n, dim, &assignment, &usable, min_size, true, work)
         .expect("never cancelled")
 }
 
@@ -170,13 +167,14 @@ pub fn cluster(
 ///
 /// # Panics
 /// When `min_size` or `iterations` is 0, or the matrix holds a non-finite value.
-pub fn cluster_space(
+pub fn cluster_space<'a>(
     space: &mut LibraryVectorSpace,
     k: usize,
     min_size: usize,
     iterations: usize,
-    is_active: &dyn Fn() -> bool,
+    work: impl Into<Work<'a>>,
 ) -> Result<Vec<TrackCluster>, Cancelled> {
+    let work = work.into();
     assert!(
         min_size > 0,
         "Minimum cluster size must be positive, got {min_size}"
@@ -188,7 +186,7 @@ pub fn cluster_space(
     if k == 0 || space.size() < min_size {
         return Ok(Vec::new());
     }
-    check_active(is_active)?;
+    work.check()?;
     let mut rows = space.take_rows();
     assert!(
         rows.iter().all(|v| v.is_finite()),
@@ -196,8 +194,8 @@ pub fn cluster_space(
     );
     let n = space.size();
     let dim = space.dim();
-    center(&mut rows, n, dim, is_active)?;
-    let assignment = assign(&rows, n, dim, k.min(n), iterations, is_active)?;
+    center(&mut rows, n, dim, work)?;
+    let assignment = assign(&rows, n, dim, k.min(n), iterations, work)?;
     collect_with_evidence(
         &rows,
         n,
@@ -206,50 +204,56 @@ pub fn cluster_space(
         space.track_ids(),
         min_size,
         true,
-        is_active,
+        work,
     )
 }
 
 /// `center`: subtracts the corpus mean and renormalises, in place.
-pub fn center(
+pub fn center<'a>(
     rows: &mut [f32],
     n: usize,
     dim: usize,
-    is_active: &dyn Fn() -> bool,
+    work: impl Into<Work<'a>>,
 ) -> Result<(), Cancelled> {
+    let work = work.into();
     if n == 0 {
         return Ok(());
     }
     let mut mean = vec![0.0f32; dim];
-    for i in 0..n {
-        check_active(is_active)?;
-        let base = i * dim;
-        for d in 0..dim {
-            mean[d] += rows[base + d];
-        }
+    for row in rows[..n * dim].chunks_exact(dim) {
+        work.check()?;
+        add_assign(&mut mean, row);
     }
     let count = n as f32;
     for m in &mut mean {
         *m /= count;
     }
-    for i in 0..n {
-        check_active(is_active)?;
-        let base = i * dim;
-        let mut sum_sq = 0.0f64;
-        for d in 0..dim {
-            let v = rows[base + d] - mean[d];
-            rows[base + d] = v;
-            sum_sq += f64::from(v) * f64::from(v);
+    work.fill(&mut rows[..n * dim], dim, ROW_LOT, 1, |_, rows| {
+        for row in rows.chunks_exact_mut(dim) {
+            for (v, m) in row.iter_mut().zip(&mean) {
+                *v -= m;
+            }
+            normalize(row);
         }
-        let length = sum_sq.sqrt() as f32;
-        if length < 1e-12 {
-            continue;
-        }
-        for d in 0..dim {
-            rows[base + d] /= length;
-        }
+    })
+}
+
+/// Rows of one short task: a centring, a few dots.
+const ROW_LOT: usize = 64;
+
+/// Divides `row` by its length (summed in `f64`) unless that is under 1e-12.
+fn normalize(row: &mut [f32]) {
+    let mut sum_sq = 0.0f64;
+    for &v in row.iter() {
+        sum_sq += f64::from(v) * f64::from(v);
     }
-    Ok(())
+    let length = sum_sq.sqrt() as f32;
+    if length < 1e-12 {
+        return;
+    }
+    for v in row {
+        *v /= length;
+    }
 }
 
 /// `assign`: Lloyd's algorithm on the unit sphere; the centroid index of each row.
@@ -259,43 +263,41 @@ fn assign(
     dim: usize,
     k: usize,
     iterations: usize,
-    is_active: &dyn Fn() -> bool,
+    work: Work<'_>,
 ) -> Result<Vec<usize>, Cancelled> {
-    let mut centroids = seed_centroids(rows, n, dim, k, is_active)?;
+    let mut centroids = seed_centroids(rows, n, dim, k, work)?;
     let mut assignment = vec![usize::MAX; n];
     let mut sums = vec![0.0f32; k * dim];
     let mut counts = vec![0usize; k];
     for _ in 0..iterations {
-        let mut moved = false;
-        for i in 0..n {
-            check_active(is_active)?;
-            let mut best = 0;
-            let mut best_dot = f32::NEG_INFINITY;
-            for c in 0..k {
-                let dot = dot(rows, i, &centroids, c, dim);
-                if dot > best_dot {
-                    best_dot = dot;
-                    best = c;
+        let moved = AtomicBool::new(false);
+        work.fill(&mut assignment, 1, 16, 1, |first, assignment| {
+            for (i, assigned) in assignment.iter_mut().enumerate() {
+                let row = row_of(rows, first + i, dim);
+                let mut best = 0;
+                let mut best_dot = f32::NEG_INFINITY;
+                each_dot(row, &centroids, dim, |c, dot| {
+                    if dot > best_dot {
+                        best_dot = dot;
+                        best = c;
+                    }
+                });
+                if *assigned != best {
+                    *assigned = best;
+                    moved.store(true, Ordering::Relaxed);
                 }
             }
-            if assignment[i] != best {
-                assignment[i] = best;
-                moved = true;
-            }
-        }
-        if !moved {
+        })?;
+        if !moved.into_inner() {
             return Ok(assignment);
         }
         sums.fill(0.0);
         counts.fill(0);
         for i in 0..n {
-            check_active(is_active)?;
+            work.check()?;
             let c = assignment[i];
             counts[c] += 1;
-            let (from, into) = (i * dim, c * dim);
-            for d in 0..dim {
-                sums[into + d] += rows[from + d];
-            }
+            add_assign(&mut sums[c * dim..(c + 1) * dim], row_of(rows, i, dim));
         }
         let mut has_empty = false;
         for c in 0..k {
@@ -305,19 +307,11 @@ fn assign(
             }
             let base = c * dim;
             let count = counts[c] as f32;
-            let mut sum_sq = 0.0f64;
-            for d in 0..dim {
-                let v = sums[base + d] / count;
-                centroids[base + d] = v;
-                sum_sq += f64::from(v) * f64::from(v);
+            let centroid = &mut centroids[base..base + dim];
+            for (v, sum) in centroid.iter_mut().zip(&sums[base..]) {
+                *v = sum / count;
             }
-            let length = sum_sq.sqrt() as f32;
-            if length < 1e-12 {
-                continue;
-            }
-            for d in 0..dim {
-                centroids[base + d] /= length;
-            }
+            normalize(centroid);
         }
         if has_empty {
             revive_empty_centroids(rows, n, dim, k, &assignment, &mut counts, &mut centroids);
@@ -383,18 +377,20 @@ fn seed_centroids(
     n: usize,
     dim: usize,
     k: usize,
-    is_active: &dyn Fn() -> bool,
+    work: Work<'_>,
 ) -> Result<Vec<f32>, Cancelled> {
-    check_active(is_active)?;
+    work.check()?;
     let mut random = KotlinRandom::new(SEED);
     let mut centroids = vec![0.0f32; k * dim];
     let first = random.next_int_until(n as i32) as usize;
     centroids[..dim].copy_from_slice(&rows[first * dim..(first + 1) * dim]);
-    let mut nearest = Vec::with_capacity(n);
-    for i in 0..n {
-        check_active(is_active)?;
-        nearest.push(squared_distance(rows, i, &centroids, 0, dim));
-    }
+    let mut nearest = vec![0.0f32; n];
+    work.fill(&mut nearest, 1, ROW_LOT, 1, |first, nearest| {
+        let rows = &rows[first * dim..(first + nearest.len()) * dim];
+        each_dot(&centroids[..dim], rows, dim, |i, dot| {
+            nearest[i] = squared_distance(dot);
+        });
+    })?;
     for c in 1..k {
         let mut total = 0.0f64;
         for &d in &nearest {
@@ -406,7 +402,7 @@ fn seed_centroids(
             let mut target = random.next_double() * total;
             let mut chosen = n - 1;
             for i in 0..n {
-                check_active(is_active)?;
+                work.check()?;
                 target -= f64::from(nearest[i]);
                 if target <= 0.0 {
                     chosen = i;
@@ -416,13 +412,16 @@ fn seed_centroids(
             chosen
         };
         centroids[c * dim..(c + 1) * dim].copy_from_slice(&rows[pick * dim..(pick + 1) * dim]);
-        for i in 0..n {
-            check_active(is_active)?;
-            let distance = squared_distance(rows, i, &centroids, c, dim);
-            if distance < nearest[i] {
-                nearest[i] = distance;
-            }
-        }
+        let centroid = row_of(&centroids, c, dim);
+        work.fill(&mut nearest, 1, ROW_LOT, 1, |first, nearest| {
+            let rows = &rows[first * dim..(first + nearest.len()) * dim];
+            each_dot(centroid, rows, dim, |i, dot| {
+                let distance = squared_distance(dot);
+                if distance < nearest[i] {
+                    nearest[i] = distance;
+                }
+            });
+        })?;
     }
     Ok(centroids)
 }
@@ -436,9 +435,9 @@ pub fn collect_regions(
     assignment: &[usize],
     ids: &[String],
     min_size: usize,
-    is_active: &dyn Fn() -> bool,
+    work: Work<'_>,
 ) -> Result<Vec<TrackCluster>, Cancelled> {
-    collect_with_evidence(rows, n, dim, assignment, ids, min_size, false, is_active)
+    collect_with_evidence(rows, n, dim, assignment, ids, min_size, false, work)
 }
 
 /// `collectWithEvidence`.
@@ -451,9 +450,9 @@ fn collect_with_evidence(
     ids: &[String],
     min_size: usize,
     include_evidence: bool,
-    is_active: &dyn Fn() -> bool,
+    work: Work<'_>,
 ) -> Result<Vec<TrackCluster>, Cancelled> {
-    check_active(is_active)?;
+    work.check()?;
     // LinkedHashMap<label, rows>: labels in first-seen order.
     let label_count = assignment[..n].iter().max().map_or(0, |&m| m + 1);
     let mut bucket_of = vec![usize::MAX; label_count];
@@ -481,79 +480,77 @@ fn collect_with_evidence(
     let mut centroids = vec![0.0f32; centroid_count * dim];
     let mut counts = vec![0usize; centroid_count];
     for row in 0..n {
-        check_active(is_active)?;
+        work.check()?;
         let Some(cluster) = slot[assignment[row]] else {
             continue;
         };
         counts[cluster] += 1;
-        let (source, target) = (row * dim, cluster * dim);
-        for d in 0..dim {
-            centroids[target + d] += rows[source + d];
-        }
+        add_assign(
+            &mut centroids[cluster * dim..(cluster + 1) * dim],
+            row_of(rows, row, dim),
+        );
     }
     for cluster in 0..centroid_count {
         if counts[cluster] == 0 {
             continue;
         }
-        let base = cluster * dim;
         let count = counts[cluster] as f32;
-        let mut sum_sq = 0.0f64;
-        for d in 0..dim {
-            let value = centroids[base + d] / count;
-            centroids[base + d] = value;
-            sum_sq += f64::from(value) * f64::from(value);
+        let centroid = &mut centroids[cluster * dim..(cluster + 1) * dim];
+        for v in centroid.iter_mut() {
+            *v /= count;
         }
-        let length = sum_sq.sqrt() as f32;
-        if length < 1e-12 {
-            continue;
-        }
-        for d in 0..dim {
-            centroids[base + d] /= length;
-        }
+        normalize(centroid);
     }
 
-    let mut ranked_clusters: Vec<Vec<(usize, TrackClusterMembership)>> = Vec::new();
-    for rows_in_cluster in buckets.iter().filter(|b| b.len() >= min_size) {
-        let cluster = slot[assignment[rows_in_cluster[0]]].expect("kept clusters have a slot");
-        let mut ranked = Vec::with_capacity(rows_in_cluster.len());
-        for &row in rows_in_cluster {
-            check_active(is_active)?;
-            let own_similarity = dot(rows, row, &centroids, cluster, dim);
+    // Each kept row's (centroid similarity, assignment margin).
+    let mut evidence = vec![(0.0f32, 0.0f32); n];
+    let kept: Vec<bool> = buckets.iter().map(|b| b.len() >= min_size).collect();
+    work.fill(&mut evidence, 1, ROW_LOT, 1, |first, evidence| {
+        for (i, evidence) in evidence.iter_mut().enumerate() {
+            let label = assignment[first + i];
+            if !kept[bucket_of[label]] {
+                continue;
+            }
+            let cluster = slot[label].expect("kept clusters have a slot");
+            let row = row_of(rows, first + i, dim);
+            let own_similarity = dot(row, 0, &centroids, cluster, dim);
             let mut rival_similarity = f32::NEG_INFINITY;
             if include_evidence {
-                for rival in 0..centroid_count {
-                    if rival == cluster || counts[rival] == 0 {
-                        continue;
+                each_dot(row, &centroids, dim, |rival, dot| {
+                    if rival != cluster && counts[rival] != 0 {
+                        rival_similarity = kotlin_max(rival_similarity, dot);
                     }
-                    rival_similarity =
-                        kotlin_max(rival_similarity, dot(rows, row, &centroids, rival, dim));
-                }
+                });
             }
             let margin = if rival_similarity == f32::NEG_INFINITY {
                 2.0
             } else {
                 own_similarity - rival_similarity
             };
-            ranked.push((
-                row,
-                TrackClusterMembership {
-                    track_id: ids[row].clone(),
-                    centroid_similarity: own_similarity,
-                    assignment_margin: margin,
-                },
-            ));
+            *evidence = (own_similarity, margin);
         }
+    })?;
+
+    let mut ranked_clusters: Vec<Vec<usize>> = Vec::new();
+    for mut rows_in_cluster in buckets.into_iter().filter(|b| b.len() >= min_size) {
         // sortedByDescending (stable).
-        ranked.sort_by(|a, b| desc_float(a.1.centroid_similarity, b.1.centroid_similarity));
-        ranked_clusters.push(ranked);
+        rows_in_cluster.sort_by(|&a, &b| desc_float(evidence[a].0, evidence[b].0));
+        ranked_clusters.push(rows_in_cluster);
     }
-    ranked_clusters.sort_by(|a, b| b.len().cmp(&a.len()).then(a[0].0.cmp(&b[0].0)));
+    ranked_clusters.sort_by(|a, b| b.len().cmp(&a.len()).then(a[0].cmp(&b[0])));
     Ok(ranked_clusters
         .into_iter()
         .map(|ranked| {
-            let members = ranked.iter().map(|(_, m)| m.track_id.clone()).collect();
+            let members: Vec<String> = ranked.iter().map(|&row| ids[row].clone()).collect();
             let memberships = if include_evidence {
-                ranked.into_iter().map(|(_, m)| m).collect()
+                ranked
+                    .iter()
+                    .map(|&row| TrackClusterMembership {
+                        track_id: ids[row].clone(),
+                        centroid_similarity: evidence[row].0,
+                        assignment_margin: evidence[row].1,
+                    })
+                    .collect()
             } else {
                 Vec::new()
             };
@@ -615,9 +612,29 @@ pub(crate) fn dot(a: &[f32], row_a: usize, b: &[f32], row_b: usize, dim: usize) 
     sum
 }
 
+/// Row `i` of a row-major matrix.
+fn row_of(rows: &[f32], i: usize, dim: usize) -> &[f32] {
+    &rows[i * dim..(i + 1) * dim]
+}
+
+/// `each(i, dot(row, others[i]))` for every row of `others`, in order.
+fn each_dot(row: &[f32], others: &[f32], dim: usize, mut each: impl FnMut(usize, f32)) {
+    for (e, eight) in others.chunks(LANES * dim).enumerate() {
+        let held = eight.len() / dim;
+        // A short last group repeats its last row.
+        let dots = four_sum_dots_8(
+            row,
+            std::array::from_fn(|i| row_of(eight, i.min(held - 1), dim)),
+        );
+        for (i, &dot) in dots[..held].iter().enumerate() {
+            each(e * LANES + i, dot);
+        }
+    }
+}
+
 /// `squaredDistance`: `2 - 2·cos`, at least 0.
-fn squared_distance(a: &[f32], row_a: usize, b: &[f32], row_b: usize, dim: usize) -> f32 {
-    (2.0f32 - 2.0f32 * dot(a, row_a, b, row_b, dim)).max(0.0)
+fn squared_distance(cos: f32) -> f32 {
+    (2.0f32 - 2.0f32 * cos).max(0.0)
 }
 
 /// `norm`.
