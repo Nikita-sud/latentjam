@@ -971,7 +971,7 @@ impl App {
         }))
     }
 
-    fn reveal(&mut self, n: usize) -> Task<Message> {
+    pub(super) fn reveal(&mut self, n: usize) -> Task<Message> {
         let Some(&item) = self.list.sections.rows.get(n) else {
             return Task::none();
         };
@@ -1549,8 +1549,7 @@ impl App {
                     if let Some(n) = self.list.sel.cursor() {
                         let to = n as i64 + d as i64;
                         if to >= 0 && (to as usize) < self.x.pl_positions.len() {
-                            self.move_playlist_row(n, to as usize);
-                            return self.reveal(to as usize);
+                            return self.move_playlist_row(n, to as usize);
                         }
                     }
                 } else if self.panel == Some(Panel::Queue) || self.big {

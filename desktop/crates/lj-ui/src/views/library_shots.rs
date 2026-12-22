@@ -10,12 +10,14 @@ use std::sync::Arc;
 
 use iced::{Point, Rectangle, Size};
 use lj_core::{Track, TrackId};
+use lj_history::files::names;
+use lj_library::hidden_tracks::HIDDEN_TRACKS_FILE_NAME as HIDDEN;
 use lj_player::TrackDescriptor;
 
 use super::sound_shots::{click, deps, renderer, scratch, texts};
-use crate::app::extra::X;
+use crate::app::extra::{Dialog, PlDrag, PlRef, X};
 use crate::app::library::Lib;
-use crate::app::{Act, App, Message};
+use crate::app::{Act, App, Message, Page};
 use crate::strings as s;
 use crate::ui::menu::{Entry, Item};
 
@@ -178,5 +180,79 @@ fn the_queue_is_saved_as_a_playlist_in_its_order_without_opened_files() {
     let place = button(&a, &r);
     press_at(&mut a, &r, place);
     assert!(!items(&a).is_empty() && items(&a).iter().all(|i| !i.enabled()));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+const PLAYLISTS: &str = "playlists.txt";
+
+/// A file of the data folder that no write reaches: a folder with something in it is there,
+/// until [`unjam`] puts the file back.
+fn jam(root: &Path, name: &str) {
+    let file = root.join("data").join(name);
+    let _ = std::fs::rename(&file, root.join(name));
+    std::fs::create_dir_all(file.join("busy")).unwrap();
+}
+
+fn unjam(root: &Path, name: &str) {
+    std::fs::remove_dir_all(root.join("data").join(name)).unwrap();
+    std::fs::rename(root.join(name), root.join("data").join(name)).unwrap();
+}
+
+#[test]
+fn a_heart_a_hiding_or_a_playlist_that_is_not_saved_says_so() {
+    let root = scratch("lib-not-saved");
+    let r = renderer();
+    let mut a = window(&root, rock());
+    let apple = id(&a, "Apple");
+    let (p1, p2) = (at(&a, "Apple"), at(&a, "Banana"));
+    let two = songs_of(&a, &["Apple", "Banana"]);
+    let list = a.ids(&two);
+    let mine = a.x.stores.create_playlist("Mine", &list).unwrap().id;
+    let go = PlRef::User(mine.clone());
+    let _ = a.update(Message::Go(Page::Playlist(go.clone())));
+    for f in [PLAYLISTS, names::FAVORITES, HIDDEN] {
+        jam(&root, f);
+    }
+    let failing: Vec<(&str, X)> = vec![
+        ("heart", X::Favorite(Arc::from([p1]))),
+        ("hide", X::Hide(Arc::from([p1]))),
+        ("add", X::AddTo(mine.clone(), Arc::from([at(&a, "Cherry")]))),
+        ("remove", X::RemoveFromPlaylist(Arc::from([p2]))),
+        ("smart", X::ToggleSmart(mine.clone())),
+        ("hearts", X::AddAllFavorites(mine.clone())),
+        ("drag", X::PlDrag(PlDrag::Drop(0, 1))),
+        ("delete", X::DeletePlaylist(mine.clone())),
+    ];
+    for (what, m) in failing {
+        a.x.snack = None;
+        let _ = a.update(Message::X(m));
+        assert_eq!(told(&a), Some(s::manage_failed()), "{what}");
+    }
+    let pl = a.x.stores.playlist(&mine).unwrap();
+    assert_eq!(pl.track_ids, list, "nothing changed");
+    assert!(!a.x.stores.is_favorite(&apple) && a.lib.by_id.contains_key(&apple));
+    assert_eq!(a.page, Page::Playlist(go));
+
+    // New and Rename keep their dialog, the name typed in it, and say it there.
+    for open in [X::NewPlaylist(two.clone()), X::RenamePlaylist(mine.clone())] {
+        let _ = a.update(Message::X(open));
+        let _ = a.update(Message::X(X::Name("Road".into())));
+        a.x.snack = None;
+        assert!(!shows(&a, &r, s::manage_failed()));
+        let _ = a.update(Message::X(X::Submit));
+        assert!(shows(&a, &r, s::manage_failed()));
+        assert!(matches!(&a.x.dialog, Some(Dialog::Name { value, .. }) if value == "Road"));
+    }
+    // The file writable again: the same press saves.
+    unjam(&root, PLAYLISTS);
+    let _ = a.update(Message::X(X::Submit));
+    assert!(a.x.dialog.is_none());
+    assert_eq!(a.x.stores.playlist(&mine).unwrap().name, "Road");
+
+    // An Undo that is not saved says so too.
+    let _ = a.update(Message::X(X::RemoveFromPlaylist(Arc::from([p2]))));
+    jam(&root, PLAYLISTS);
+    let _ = a.update(Message::X(X::SnackAction));
+    assert_eq!(told(&a), Some(s::manage_failed()));
     let _ = std::fs::remove_dir_all(&root);
 }

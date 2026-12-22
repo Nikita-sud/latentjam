@@ -142,7 +142,7 @@ fn field<'a>(
     col.width(Length::Fill).into()
 }
 
-fn name_dialog<'a>(app: &'a App, f: &Frame, rename: bool, value: &'a str) -> El<'a> {
+fn name_dialog<'a>(app: &'a App, f: &Frame, rename: bool, value: &'a str, failed: bool) -> El<'a> {
     let look = app.look;
     let ok = !value.trim().is_empty() || !rename;
     let body = column![
@@ -158,7 +158,7 @@ fn name_dialog<'a>(app: &'a App, f: &Frame, rename: bool, value: &'a str) -> El<
             app,
             s::playlist_name(),
             value,
-            None,
+            failed.then(s::manage_failed),
             Some(DIALOG_FIELD),
             Some(Box::new(|v| x(X::Name(v)))),
             s::untitled_playlist(),
@@ -714,7 +714,12 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
     let look = app.look;
     let p = look.p;
     Some(match app.x.dialog.as_ref()? {
-        Dialog::Name { rename, value, .. } => name_dialog(app, f, rename.is_some(), value),
+        Dialog::Name {
+            rename,
+            value,
+            failed,
+            ..
+        } => name_dialog(app, f, rename.is_some(), value, *failed),
         Dialog::Info(info) => info_dialog(app, f, info),
         Dialog::Tags { discard: true, .. } | Dialog::Bulk { discard: true, .. } => {
             discard_box(app, f)

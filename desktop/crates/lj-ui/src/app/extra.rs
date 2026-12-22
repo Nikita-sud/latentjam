@@ -104,6 +104,8 @@ pub enum Dialog {
         rename: Option<String>,
         songs: Vec<String>,
         value: String,
+        /// The last try was not saved: said in the dialog, which keeps the name.
+        failed: bool,
     },
     Info(Info),
     Tags {
@@ -757,6 +759,13 @@ impl App {
         }
     }
 
+    /// A change of the listener's lists was not written: nothing changed on screen, and the
+    /// listener hears it in the phone's words (App.kt, `settings_library_manage_failed`).
+    pub(super) fn not_saved(&mut self, what: &str, e: &std::io::Error) -> Task<Message> {
+        eprintln!("[ui] {what} not saved: {e}");
+        self.tell(s::manage_failed().to_string())
+    }
+
     pub(crate) fn snack(&mut self, text: String, undo: Option<Undo>) -> Task<Message> {
         let id = self.x.id();
         self.x.snack = Some(Snack { id, text, undo });
@@ -1261,7 +1270,7 @@ impl App {
                             return self.snack(text, None);
                         }
                     }
-                    Err(e) => eprintln!("[ui] favorites not saved: {e}"),
+                    Err(e) => return self.not_saved("favorites", &e),
                 }
                 Task::none()
             }
@@ -1271,8 +1280,7 @@ impl App {
                     return Task::none();
                 }
                 if let Err(e) = self.x.stores.hide(&ids) {
-                    eprintln!("[ui] hidden tracks not saved: {e}");
-                    return Task::none();
+                    return self.not_saved("hidden tracks", &e);
                 }
                 self.list.sel.clear();
                 let n = ids.len();
@@ -1295,6 +1303,7 @@ impl App {
                     rename: None,
                     songs: self.ids(&songs),
                     value: String::new(),
+                    failed: false,
                 });
                 operation::focus(DIALOG_FIELD)
             }
@@ -1310,6 +1319,7 @@ impl App {
                     rename: Some(id),
                     songs: Vec::new(),
                     value,
+                    failed: false,
                 });
                 Task::batch([
                     operation::focus(DIALOG_FIELD),
@@ -1317,8 +1327,9 @@ impl App {
                 ])
             }
             X::Name(v) => {
-                if let Some(Dialog::Name { value, .. }) = &mut self.x.dialog {
+                if let Some(Dialog::Name { value, failed, .. }) = &mut self.x.dialog {
                     *value = v;
+                    *failed = false;
                 }
                 Task::none()
             }
@@ -1337,10 +1348,7 @@ impl App {
                         }
                         self.snack(s::added_to_playlist(&name), None)
                     }
-                    Err(e) => {
-                        eprintln!("[ui] playlist not saved: {e}");
-                        Task::none()
-                    }
+                    Err(e) => self.not_saved("playlist", &e),
                 }
             }
             X::RemoveFromPlaylist(songs) => {
@@ -1364,10 +1372,7 @@ impl App {
                         )
                     }
                     Ok(None) => Task::none(),
-                    Err(e) => {
-                        eprintln!("[ui] playlist not saved: {e}");
-                        Task::none()
-                    }
+                    Err(e) => self.not_saved("playlist", &e),
                 }
             }
             X::DeletePlaylist(id) => {
@@ -1385,15 +1390,12 @@ impl App {
                         Task::batch([go, snack])
                     }
                     Ok(None) => Task::none(),
-                    Err(e) => {
-                        eprintln!("[ui] playlist not deleted: {e}");
-                        Task::none()
-                    }
+                    Err(e) => self.not_saved("playlist", &e),
                 }
             }
             X::ToggleSmart(id) => {
                 if let Err(e) = self.x.stores.toggle_smart(&id) {
-                    eprintln!("[ui] playlist not saved: {e}");
+                    return self.not_saved("playlist", &e);
                 }
                 let on = self
                     .x
@@ -1425,10 +1427,7 @@ impl App {
                 }
                 match self.x.stores.add_favorites(&missing) {
                     Ok(added) => self.snack(s::favorites_added(added), None),
-                    Err(e) => {
-                        eprintln!("[ui] favorites not saved: {e}");
-                        Task::none()
-                    }
+                    Err(e) => self.not_saved("favorites", &e),
                 }
             }
             X::SortPlaylist(by) => {
@@ -1707,8 +1706,7 @@ impl App {
             X::RestoreHidden => {
                 let all: Vec<String> = self.x.stores.hidden_set.iter().cloned().collect();
                 if let Err(e) = self.x.stores.unhide(&all) {
-                    eprintln!("[ui] hidden tracks not saved: {e}");
-                    return Task::none();
+                    return self.not_saved("hidden tracks", &e);
                 }
                 self.rebuild_library()
             }
@@ -1968,21 +1966,23 @@ impl App {
                 match snack.undo {
                     Some(Undo::Hide(ids)) => {
                         if let Err(e) = self.x.stores.unhide(&ids) {
-                            eprintln!("[ui] hidden tracks not saved: {e}");
-                            return Task::none();
+                            return self.not_saved("hidden tracks", &e);
                         }
                         self.rebuild_library()
                     }
                     Some(Undo::Playlist(pl, at)) => {
                         if let Err(e) = self.x.stores.restore_playlist(&pl, at) {
-                            eprintln!("[ui] playlist not restored: {e}");
+                            return self.not_saved("playlist", &e);
                         }
                         self.rebuild();
                         Task::none()
                     }
                     Some(Undo::Removed(id, change)) => {
-                        if let Err(e) = self.x.stores.undo_remove(&id, &change) {
-                            eprintln!("[ui] playlist not restored: {e}");
+                        match self.x.stores.undo_remove(&id, &change) {
+                            Ok(true) => {}
+                            // Changed since: the tracks are not put back over that.
+                            Ok(false) => return self.tell(s::manage_failed().to_string()),
+                            Err(e) => return self.not_saved("playlist", &e),
                         }
                         self.rebuild();
                         Task::none()
@@ -2224,20 +2224,26 @@ impl App {
                 rename,
                 songs,
                 value,
+                ..
             }) => {
                 let name = value.trim().to_string();
+                // Not saved: the dialog stays, with the name typed, and says so (App.kt:4419).
+                let again = |rename, songs, failed| Dialog::Name {
+                    rename,
+                    songs,
+                    value,
+                    failed,
+                };
                 match rename {
                     Some(id) => {
                         if name.is_empty() {
-                            self.x.dialog = Some(Dialog::Name {
-                                rename: Some(id),
-                                songs,
-                                value,
-                            });
+                            self.x.dialog = Some(again(Some(id), songs, false));
                             return Task::none();
                         }
                         if let Err(e) = self.x.stores.rename_playlist(&id, &name) {
                             eprintln!("[ui] playlist not renamed: {e}");
+                            self.x.dialog = Some(again(Some(id), songs, true));
+                            return Task::none();
                         }
                         self.rebuild();
                         Task::none()
@@ -2251,6 +2257,7 @@ impl App {
                         }
                         Err(e) => {
                             eprintln!("[ui] playlist not created: {e}");
+                            self.x.dialog = Some(again(None, songs, true));
                             Task::none()
                         }
                     },
@@ -2366,36 +2373,32 @@ impl App {
             ),
             PlDrag::Drop(from, to) => {
                 self.x.pl_drag = None;
-                self.move_playlist_row(from, to);
-                Task::none()
+                self.move_playlist_row(from, to)
             }
         }
     }
 
     /// Moves a row of a playlist in Custom order (drag, Alt+↑/↓).
-    pub(super) fn move_playlist_row(&mut self, from: usize, to: usize) -> bool {
+    pub(super) fn move_playlist_row(&mut self, from: usize, to: usize) -> Task<Message> {
         let Page::Playlist(PlRef::User(id)) = self.page.clone() else {
-            return false;
+            return Task::none();
         };
         if from == to {
-            return false;
+            return Task::none();
         }
         let (Some(&a), Some(&b)) = (self.x.pl_positions.get(from), self.x.pl_positions.get(to))
         else {
-            return false;
+            return Task::none();
         };
         match self.x.stores.move_in_playlist(&id, a, b) {
             Ok(true) => {
                 self.rebuild();
                 self.list.sel.clear();
                 self.list.sel.move_to(to, false);
-                true
+                self.reveal(to)
             }
-            Ok(false) => false,
-            Err(e) => {
-                eprintln!("[ui] playlist not saved: {e}");
-                false
-            }
+            Ok(false) => Task::none(),
+            Err(e) => self.not_saved("playlist", &e),
         }
     }
 
