@@ -22,6 +22,7 @@ use crate::app::extra::{BulkScope, Dialog, PlDrag, PlRef, X};
 use crate::app::library::{Item, Lib};
 use crate::app::{Act, App, MenuKind, Message, Page, RowEvent};
 use crate::strings as s;
+use crate::theme::size;
 use crate::ui::menu::{Entry, Item as MenuItem};
 
 /// A song of the stand: `/music/<folder>/<title>.flac`.
@@ -578,5 +579,133 @@ fn a_folder_plays_all_below_it_and_a_date_leaves_folders_a_to_z() {
     let _ = a.update(Message::ToggleSortDir);
     let _ = a.update(Message::Go(Page::Folders));
     assert_eq!(names(&a), ["b", "a"]);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn files_that_are_gone_are_told_of_and_taken_off_a_playlist() {
+    let root = scratch("lib-gone");
+    let r = renderer();
+    let mut a = window(&root, rock());
+    let all = ["Apple", "Banana", "Cherry"].map(|t| id(&a, t));
+    let pl = a.x.stores.create_playlist("Mix", &all).unwrap();
+    let _ = a.update(Message::Go(Page::Playlist(PlRef::User(pl.id.clone()))));
+    assert!(a.x.pl_gone.is_empty());
+    // Hidden, and gone; nothing is gone before a scan of this session said so.
+    let rest = |a: &App, out: &[&str]| -> Vec<Track> {
+        (a.lib.core.iter())
+            .filter(|t| !out.contains(&t.title.as_str()))
+            .cloned()
+            .collect()
+    };
+    let left = rest(&a, &["Apple", "Banana"]);
+    a.x.stores.hide(&all[..1]).unwrap();
+    show(&mut a, left.clone());
+    assert!(a.x.pl_gone.is_empty());
+    a.x.scanned_once = true;
+    a.x.scan_reach = Arc::new(lj_core::ScanReach::everywhere());
+    show(&mut a, left.clone());
+    assert_eq!(a.x.pl_gone, all[1..2]);
+    assert!(shows(&a, &r, &s::playlist_missing(1)));
+    // A folder that is away vouches for nothing.
+    a.x.scan_reach = Arc::new(lj_core::ScanReach::nowhere());
+    show(&mut a, left.clone());
+    assert!(!shows(&a, &r, &s::playlist_missing(1)));
+    a.x.scan_reach = Arc::new(lj_core::ScanReach::everywhere());
+    show(&mut a, left);
+
+    let ids = |a: &App| a.x.stores.playlist(&pl.id).unwrap().track_ids.clone();
+    // Looked for again and found: nothing is taken off.
+    let _ = a.update(Message::X(X::GoneChecked(pl.id.clone(), Vec::new())));
+    assert_eq!(ids(&a), all);
+    assert!(a.x.pl_gone.is_empty());
+    let _ = a.update(Message::X(X::GoneChecked(
+        pl.id.clone(),
+        vec![all[1].clone()],
+    )));
+    assert_eq!(ids(&a), [all[0].clone(), all[2].clone()]);
+    assert_eq!(told(&a), Some(s::removed_from_playlist("Mix").as_str()));
+    let _ = a.update(Message::X(X::SnackAction));
+    assert_eq!(ids(&a), all);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn playlists_have_a_menu_and_are_dragged_into_a_new_order() {
+    let root = scratch("lib-pl-rows");
+    let r = renderer();
+    let mut a = window(&root, rock());
+    let apple = [id(&a, "Apple")];
+    // A new one goes first.
+    for name in ["Three", "Two", "One"] {
+        a.x.stores.create_playlist(name, &apple).unwrap();
+    }
+    let _ = a.update(Message::Go(Page::Playlists));
+    let names = |a: &App| -> Vec<String> {
+        (a.x.stores.playlist_list.iter())
+            .map(|p| p.name.clone())
+            .collect()
+    };
+    assert_eq!(names(&a), ["One", "Two", "Three"]);
+    // The rows start under "New playlist".
+    let new = texts(&r, &a)
+        .into_iter()
+        .find(|(t, _)| t == s::new_playlist());
+    let new = new.unwrap().1.center();
+    let row = |n: usize| Point::new(new.x + 60.0, new.y + size::GROUP_ROW * (n + 1) as f32);
+    for m in super::page_shots::drag(&r, &a, row(0), row(2)) {
+        let _ = a.update(m);
+    }
+    assert_eq!(a.page, Page::Playlists, "a drag does not open the playlist");
+    assert_eq!(names(&a), ["Two", "Three", "One"]);
+
+    let _ = a.update(Message::X(X::PlaylistMenu(0, row(0))));
+    let up = items(&a).into_iter().find(|i| i.label == s::move_up());
+    assert!(
+        up.is_some_and(|i| i.action.is_none()),
+        "the first has no way up"
+    );
+    choose(&mut a, s::move_down());
+    assert_eq!(names(&a), ["Three", "Two", "One"]);
+    let _ = a.update(Message::X(X::PlaylistMenu(1, row(1))));
+    choose(&mut a, s::add_all_favorites());
+    assert!(a.x.stores.is_favorite(&apple[0]));
+    let _ = a.update(Message::X(X::PlaylistMenu(1, row(1))));
+    let all = items(&a)
+        .into_iter()
+        .find(|i| i.label == s::add_all_favorites());
+    assert!(all.is_some_and(|i| i.action.is_none()), "all are favorites");
+    choose(&mut a, s::delete());
+    assert_eq!(names(&a), ["Three", "One"]);
+
+    a.menu = None;
+    press_at(&mut a, &r, row(1));
+    let one = a.x.stores.playlist_list[1].id.clone();
+    assert_eq!(a.page, Page::Playlist(PlRef::User(one)));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_folder_row_has_the_folders_menu() {
+    let root = scratch("lib-folder-row");
+    let songs = vec![
+        song("top/b", "Old", &["Ann"], "Two", 1, 2002),
+        song("top/a/deep", "Deep", &["Ann"], "Three", 1, 2003),
+    ];
+    let mut a = window(&root, songs);
+    let _ = a.update(Message::Go(Page::Folders));
+    let open = |a: &mut App, n: usize| {
+        let _ = a.update(Message::X(X::FolderMenu(n, Point::new(300.0, 300.0))));
+        let of = |label: &str| {
+            let found = items(a).into_iter().find(|i| i.label == label);
+            found.and_then(|i| i.action.clone())
+        };
+        (of(s::play()), of(s::show_as_album()))
+    };
+    // "a" only holds a folder: it plays, but is no album.
+    let (play, album) = open(&mut a, 0);
+    assert!(play.is_some() && album.is_none());
+    let (_, album) = open(&mut a, 1);
+    assert!(album.is_some());
     let _ = std::fs::remove_dir_all(&root);
 }

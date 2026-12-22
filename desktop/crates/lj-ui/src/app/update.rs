@@ -1040,7 +1040,10 @@ impl App {
 
     pub fn hero_height(&self) -> f32 {
         let narrow = self.frame().mode == crate::ui::layout::Mode::Narrow;
-        (if narrow { 132.0 } else { 200.0 }) + 24.0
+        // Narrow, the line on files that are gone does not fit beside the small cover.
+        let gone = !self.x.pl_gone.is_empty() && matches!(self.page, Page::Playlist(_));
+        let more = if narrow && gone { 56.0 } else { 0.0 };
+        (if narrow { 132.0 } else { 200.0 }) + 24.0 + more
     }
 
     // ----- playing -----

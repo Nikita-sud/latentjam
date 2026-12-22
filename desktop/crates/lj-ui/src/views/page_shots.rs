@@ -64,7 +64,7 @@ fn along(r: &iced::Renderer, a: &App, page: StartPage) -> Vec<Message> {
 }
 
 /// A press at `from`, a move past the drag threshold, a move to `to`, and the release.
-fn drag(r: &iced::Renderer, a: &App, from: Point, to: Point) -> Vec<Message> {
+pub(super) fn drag(r: &iced::Renderer, a: &App, from: Point, to: Point) -> Vec<Message> {
     let mut root = a.view();
     let mut tree = Tree::new(&root);
     let node = root

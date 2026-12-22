@@ -92,6 +92,7 @@ pub fn folder_row<'a>(app: &'a App, i: usize) -> El<'a> {
         .hover(p.hover)
         .radius(app.look.r(12.0))
         .on_press(move |_| go.clone())
+        .on_context(move |at| Message::X(X::FolderMenu(i, at)))
         .into()
 }
 

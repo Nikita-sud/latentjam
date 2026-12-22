@@ -207,6 +207,15 @@ pub enum X {
     NewPlaylist(Arc<[usize]>),
     AddTo(String, Arc<[usize]>),
     RemoveFromPlaylist(Arc<[usize]>),
+    /// Takes the open playlist's gone files off it, once they are looked for again.
+    RemoveGone,
+    /// Of this playlist, the files still not there.
+    GoneChecked(String, Vec<String>),
+    /// A playlist's place in the list.
+    MovePlaylist(String, usize),
+    /// A right click on a playlist's row, on a folder's.
+    PlaylistMenu(usize, iced::Point),
+    FolderMenu(usize, iced::Point),
     RenamePlaylist(String),
     DeletePlaylist(String),
     ToggleSmart(String),
@@ -332,8 +341,9 @@ pub struct State {
     pub pl_drag: Option<usize>,
     /// For each row of a playlist page, its place in the playlist's own order.
     pub pl_positions: Vec<usize>,
-    /// How many of the playlist's tracks are not in the library.
-    pub pl_missing: usize,
+    /// The playlist's tracks whose files are gone, as the last scan saw; not the hidden ones,
+    /// nor those of a folder that is away.
+    pub pl_gone: Vec<String>,
     pub(super) dialog_for: u64,
     /// A playlist cover being picked or stored.
     pub cover_edit: super::cover_edit::CoverState,
@@ -411,7 +421,7 @@ impl State {
             section_open: false,
             pl_drag: None,
             pl_positions: Vec::new(),
-            pl_missing: 0,
+            pl_gone: Vec::new(),
             dialog_for: 0,
             cover_edit: Default::default(),
             folder_tree: None,
@@ -876,9 +886,31 @@ impl App {
         }
     }
 
+    /// The playlist entries among `ids` that are gone from this computer
+    /// (`unavailablePlaylistEntries`): only a finished scan can say so, and only of places it
+    /// saw. A playlist keeps them, so a file that comes back returns to its place.
+    fn gone_from(&self, ids: &[String]) -> Vec<String> {
+        if !self.x.scanned_once || !self.x.stores.hidden_known || self.x.scanned.is_empty() {
+            return Vec::new();
+        }
+        let repairing: HashSet<String> = self.interrupted.repairing().into_iter().collect();
+        let mut seen = HashSet::new();
+        (ids.iter())
+            .filter(|id| !self.lib.by_id.contains_key(id.as_str()))
+            .filter(|id| !self.x.stores.hidden_set.contains(*id) && !repairing.contains(*id))
+            .filter(|id| self.x.scan_reach.vouches_gone(id) && seen.insert(id.as_str()))
+            .cloned()
+            .collect()
+    }
+
     /// Every song of a folder and below it, in the order the folder plays; of the open one
-    /// without a key.
+    /// without a key. A row of the flat list stands for the folder's own songs only.
     pub fn folder_songs(&mut self, key: Option<&str>) -> Arc<[usize]> {
+        if let (Some(k), true, Page::Folders) = (key, self.settings.folders_as_list, &self.page) {
+            let tree = self.tree();
+            let tracks = tree.node(k).map_or(&[][..], |n| &n.tracks);
+            return self.lib.indices(tracks).into();
+        }
         let node = match key {
             Some(k) => self.tree().node(k).cloned(),
             None => self.x.folder.clone(),
@@ -940,13 +972,16 @@ impl App {
                                         pos.push(k);
                                     }
                                 }
-                                self.x.pl_missing = ids.len() - tracks.len();
+                                self.x.pl_gone = self.gone_from(&pl.track_ids);
                                 (tracks, false, pos)
                             }
-                            None => (Vec::new(), false, Vec::new()),
+                            None => {
+                                self.x.pl_gone.clear();
+                                (Vec::new(), false, Vec::new())
+                            }
                         },
                         PlRef::Auto(k) => {
-                            self.x.pl_missing = 0;
+                            self.x.pl_gone.clear();
                             let t = self.auto(*k).map(|a| a.tracks.clone()).unwrap_or_default();
                             let n = t.len();
                             (t, *k == AutoPlaylistKind::Favorites, (0..n).collect())
@@ -1050,54 +1085,8 @@ impl App {
 
     pub(super) fn page_menu(&self) -> Vec<Entry<Act>> {
         let songs = self.page_songs();
-        let x = |a: X| Some(Act::X(a));
         match &self.page {
-            Page::Playlist(PlRef::User(id)) => {
-                let smart = self
-                    .x
-                    .stores
-                    .playlist(id)
-                    .is_some_and(|p| p.include_in_smart);
-                let mut v = vec![MenuItem::new(
-                    s::rename(),
-                    crate::ui::icons::Icon::Edit,
-                    x(X::RenamePlaylist(id.clone())),
-                )
-                .hint("F2")
-                .into()];
-                v.extend(self.playlist_cover_items(id));
-                v.extend([
-                    MenuItem::new(
-                        s::add_all_favorites(),
-                        crate::ui::icons::Icon::Favorite,
-                        (!songs.is_empty()).then(|| Act::X(X::AddAllFavorites(id.clone()))),
-                    )
-                    .into(),
-                    MenuItem::new(
-                        s::export_m3u(),
-                        crate::ui::icons::Icon::PlaylistPlay,
-                        Some(Act::M3u(M3::Export(Some(id.clone())))),
-                    )
-                    .into(),
-                    MenuItem::new(
-                        s::keep_together(),
-                        crate::ui::icons::Icon::QueueMusic,
-                        x(X::ToggleSmart(id.clone())),
-                    )
-                    .checked(smart)
-                    .into(),
-                    Entry::Divider,
-                    MenuItem::new(
-                        s::delete(),
-                        crate::ui::icons::Icon::Delete,
-                        x(X::DeletePlaylist(id.clone())),
-                    )
-                    .hint("Del")
-                    .danger()
-                    .into(),
-                ]);
-                v
-            }
+            Page::Playlist(PlRef::User(id)) => self.playlist_menu(id, None),
             Page::Playlist(PlRef::Auto(k)) => {
                 let mut v: Vec<Entry<Act>> = Vec::new();
                 if *k == AutoPlaylistKind::Favorites {
@@ -1114,51 +1103,100 @@ impl App {
                 v.extend(self.play_shuffle_all(songs));
                 v
             }
-            Page::Folder(key) => {
-                let marked = self.settings.album_folders.contains(key);
-                let any = self.x.folder.as_ref().is_some_and(|n| n.track_count > 0);
-                let play = |how| any.then_some(Act::X(X::PlayFolder(how, None)));
-                let mut v: Vec<Entry<Act>> = vec![
-                    MenuItem::new(
-                        s::play(),
-                        crate::ui::icons::Icon::PlayArrow,
-                        play(FolderPlay::Play),
-                    )
-                    .into(),
-                    MenuItem::new(
-                        s::shuffle(),
-                        crate::ui::icons::Icon::Shuffle,
-                        play(FolderPlay::Shuffle),
-                    )
-                    .into(),
-                ];
-                v.push(
-                    MenuItem::new(
-                        s::smart_from_here(),
-                        crate::ui::icons::Icon::Mark,
-                        self.smart_available()
-                            .then_some(Act::X(X::PlayFolder(FolderPlay::Smart, None))),
-                    )
-                    .into(),
-                );
-                v.push(Entry::Divider);
-                v.push(
-                    MenuItem::new(
-                        if marked {
-                            s::stop_as_album()
-                        } else {
-                            s::show_as_album()
-                        },
-                        crate::ui::icons::Icon::Album,
-                        x(X::MarkAlbum(key.clone(), !marked)),
-                    )
-                    .into(),
-                );
-                v
+            Page::Folder(_) => {
+                (self.x.folder.as_ref()).map_or_else(Vec::new, |n| self.folder_menu(n))
             }
             Page::Artist(_) => self.group_menu(s::edit_artist(), X::EditArtist, songs),
             _ => Vec::new(),
         }
+    }
+
+    /// A playlist's menu; `row`: its place in the list, for the menu of its row there.
+    fn playlist_menu(&self, id: &str, row: Option<usize>) -> Vec<Entry<Act>> {
+        use crate::ui::icons::Icon;
+        let Some(pl) = self.x.stores.playlist(id) else {
+            return Vec::new();
+        };
+        let x = |a: X| Some(Act::X(a));
+        let id = || pl.id.clone();
+        // The keys work on the playlist's own page.
+        let key = |k: &'static str| if row.is_none() { k } else { "" };
+        let unhearted = (pl.track_ids.iter())
+            .any(|t| self.lib.by_id.contains_key(t) && !self.x.stores.is_favorite(t));
+        let mut v = vec![
+            MenuItem::new(s::rename(), Icon::Edit, x(X::RenamePlaylist(id())))
+                .hint(key("F2"))
+                .into(),
+        ];
+        v.extend(self.playlist_cover_items(&pl.id));
+        v.extend([
+            MenuItem::new(
+                s::add_all_favorites(),
+                Icon::Favorite,
+                unhearted.then(|| Act::X(X::AddAllFavorites(id()))),
+            )
+            .into(),
+            MenuItem::new(
+                s::export_m3u(),
+                Icon::PlaylistPlay,
+                Some(Act::M3u(M3::Export(Some(id())))),
+            )
+            .into(),
+            MenuItem::new(
+                s::keep_together(),
+                Icon::QueueMusic,
+                x(X::ToggleSmart(id())),
+            )
+            .checked(pl.include_in_smart)
+            .into(),
+        ]);
+        if let Some(n) = row {
+            let last = self.x.stores.playlist_list.len().saturating_sub(1);
+            let to = |ok: bool, at: usize| ok.then(|| Act::X(X::MovePlaylist(id(), at)));
+            let up = to(n > 0, n.saturating_sub(1));
+            v.push(Entry::Divider);
+            v.push(MenuItem::new(s::move_up(), Icon::ArrowUpward, up).into());
+            let down = to(n < last, n + 1);
+            v.push(MenuItem::new(s::move_down(), Icon::ArrowDownward, down).into());
+        }
+        v.push(Entry::Divider);
+        v.push(
+            MenuItem::new(s::delete(), Icon::Delete, x(X::DeletePlaylist(id())))
+                .hint(key("Del"))
+                .danger()
+                .into(),
+        );
+        v
+    }
+
+    /// A folder's menu, of its page or its row.
+    fn folder_menu(&self, node: &FolderNode) -> Vec<Entry<Act>> {
+        use crate::ui::icons::Icon;
+        let any = node.track_count > 0;
+        let play = |how, can: bool| {
+            (any && can).then(|| Act::X(X::PlayFolder(how, Some(node.key.clone()))))
+        };
+        let marked = self.settings.album_folders.contains(&node.key);
+        // The mark is for a folder's own songs (`albumFolderKeys`).
+        let mark = (marked || !node.tracks.is_empty())
+            .then(|| Act::X(X::MarkAlbum(node.key.clone(), !marked)));
+        let mark_words = if marked {
+            s::stop_as_album()
+        } else {
+            s::show_as_album()
+        };
+        vec![
+            MenuItem::new(s::play(), Icon::PlayArrow, play(FolderPlay::Play, true)).into(),
+            MenuItem::new(s::shuffle(), Icon::Shuffle, play(FolderPlay::Shuffle, true)).into(),
+            MenuItem::new(
+                s::smart_from_here(),
+                Icon::Mark,
+                play(FolderPlay::Smart, self.smart_available()),
+            )
+            .into(),
+            Entry::Divider,
+            MenuItem::new(mark_words, Icon::Album, mark).into(),
+        ]
     }
 
     /// The editor of several files, opened for an album or an artist.
@@ -1458,24 +1496,50 @@ impl App {
                     return Task::none();
                 };
                 let ids = self.ids(&songs);
-                let name = self
-                    .x
-                    .stores
-                    .playlist(&id)
-                    .map(|p| p.name.clone())
-                    .unwrap_or_default();
-                match self.x.stores.remove_from_playlist(&id, &ids) {
-                    Ok(Some(change)) => {
-                        self.list.sel.clear();
-                        self.rebuild();
-                        self.snack(
-                            s::removed_from_playlist(&name),
-                            Some(Undo::Removed(id, Box::new(change))),
-                        )
+                self.take_off_playlist(id, &ids)
+            }
+            X::RemoveGone => {
+                let Page::Playlist(PlRef::User(id)) = self.page.clone() else {
+                    return Task::none();
+                };
+                let shown = self.x.pl_gone.clone();
+                let folders = self.library.folders().to_vec();
+                blocking(
+                    move || still_gone(shown, &folders),
+                    move |gone| xm(X::GoneChecked(id.clone(), gone)),
+                )
+            }
+            X::GoneChecked(id, gone) => {
+                if gone.is_empty() {
+                    // All came back: only the notice is out of date.
+                    if self.page == Page::Playlist(PlRef::User(id)) {
+                        self.x.pl_gone.clear();
                     }
-                    Ok(None) => Task::none(),
-                    Err(e) => self.not_saved("playlist", &e),
+                    return Task::none();
                 }
+                self.take_off_playlist(id, &gone)
+            }
+            X::MovePlaylist(id, to) => {
+                self.menu = None;
+                if let Err(e) = self.x.stores.move_playlist(&id, to) {
+                    return self.not_saved("playlist", &e);
+                }
+                self.rebuild();
+                Task::none()
+            }
+            X::PlaylistMenu(n, at) => {
+                if let Some(pl) = self.x.stores.playlist_list.get(n) {
+                    let entries = self.playlist_menu(&pl.id, Some(n));
+                    self.open_at(entries, 260.0, at);
+                }
+                Task::none()
+            }
+            X::FolderMenu(i, at) => {
+                if let Some(node) = self.folder_at(i).cloned() {
+                    let entries = self.folder_menu(&node);
+                    self.open_at(entries, 240.0, at);
+                }
+                Task::none()
             }
             X::DeletePlaylist(id) => {
                 self.menu = None;
@@ -2477,8 +2541,34 @@ impl App {
             ),
             PlDrag::Drop(from, to) => {
                 self.x.pl_drag = None;
-                self.move_playlist_row(from, to)
+                if self.page != Page::Playlists {
+                    return self.move_playlist_row(from, to);
+                }
+                match self.x.stores.playlist_list.get(from) {
+                    Some(pl) if from != to => {
+                        let id = pl.id.clone();
+                        self.update_x(X::MovePlaylist(id, to))
+                    }
+                    _ => Task::none(),
+                }
             }
+        }
+    }
+
+    /// Takes tracks off a playlist, with Undo.
+    fn take_off_playlist(&mut self, id: String, ids: &[String]) -> Task<Message> {
+        let name = (self.x.stores.playlist(&id)).map_or_else(String::new, |p| p.name.clone());
+        match self.x.stores.remove_from_playlist(&id, ids) {
+            Ok(Some(change)) => {
+                self.list.sel.clear();
+                self.rebuild();
+                self.snack(
+                    s::removed_from_playlist(&name),
+                    Some(Undo::Removed(id, Box::new(change))),
+                )
+            }
+            Ok(None) => Task::none(),
+            Err(e) => self.not_saved("playlist", &e),
         }
     }
 
@@ -2557,6 +2647,29 @@ pub fn folder_top(tree: &FolderTree) -> Arc<FolderNode> {
     node
 }
 
+/// Those of `ids` whose files still are not there, looked for now: a drive may have come or
+/// gone since the scan. As the scan has it (`lj_core::reach`), a file is gone only when the
+/// library folder it was in is there and the folder nearest to it lists something.
+fn still_gone(ids: Vec<String>, folders: &[PathBuf]) -> Vec<String> {
+    let lists = |dir: &Path| std::fs::read_dir(dir).is_ok_and(|mut d| d.any(|e| e.is_ok()));
+    let gone = |id: &String| {
+        let Some(path) = lj_core::pathcodec::decode(id) else {
+            return false;
+        };
+        let missing = std::fs::symlink_metadata(&path)
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+        let near = || path.ancestors().skip(1).find(|d| d.exists());
+        let at_home = |near: &Path| {
+            (folders.iter()).any(|f| {
+                let prefix = lj_core::reach::dir_prefix(f);
+                id.starts_with(&prefix) && lj_core::reach::dir_prefix(near).starts_with(&prefix)
+            })
+        };
+        missing && near().is_some_and(|d| at_home(d) && lists(d))
+    };
+    ids.into_iter().filter(gone).collect()
+}
+
 /// The phone's rule for the output level: steps of 0.5 dB; a raise moves 3 dB at most at once
 /// (a loud surprise is worse than a second click); -30..0 dB.
 pub fn preamp_step(current: i32, wanted: i32) -> i32 {
@@ -2588,6 +2701,27 @@ mod tests {
         assert_eq!(folder_top(&tree).path, "home/me/Music");
         let tree = FolderTree::build(&[track("/a/x"), track("/b/y")]);
         assert_eq!(folder_top(&tree).path, "");
+    }
+
+    #[test]
+    fn a_file_is_gone_only_from_a_folder_that_is_there() {
+        let dir = std::env::temp_dir().join(format!("lj-gone-{}", std::process::id()));
+        let (here, away) = (dir.join("here"), dir.join("away"));
+        std::fs::create_dir_all(here.join("empty")).unwrap();
+        std::fs::write(here.join("kept.mp3"), b"x").unwrap();
+        let id = |p: PathBuf| lj_core::pathcodec::key(&p);
+        let gone = id(here.join("was").join("a.mp3"));
+        let asked = vec![
+            gone.clone(),
+            id(here.join("kept.mp3")),
+            // A mount point left empty, a drive that is out, a place off the list, no path.
+            id(here.join("empty").join("b.mp3")),
+            id(away.join("c.mp3")),
+            id(dir.join("d.mp3")),
+            "phone:42".to_string(),
+        ];
+        assert_eq!(still_gone(asked, &[here, away]), [gone]);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

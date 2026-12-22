@@ -199,6 +199,7 @@ impl<'a, Message: 'a> From<Tracker<'a, Message>> for Element<'a, Message> {
 pub struct Row<'a, Message> {
     content: Element<'a, Message>,
     on_press: Option<Box<dyn Fn(Mods) -> Message + 'a>>,
+    on_click: Option<Message>,
     on_double: Option<Message>,
     on_context: Option<Box<dyn Fn(Point) -> Message + 'a>>,
     background: Option<Color>,
@@ -210,6 +211,7 @@ pub fn row<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Row<'a,
     Row {
         content: content.into(),
         on_press: None,
+        on_click: None,
         on_double: None,
         on_context: None,
         background: None,
@@ -221,6 +223,12 @@ pub fn row<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Row<'a,
 impl<'a, Message> Row<'a, Message> {
     pub fn on_press(mut self, f: impl Fn(Mods) -> Message + 'a) -> Self {
         self.on_press = Some(Box::new(f));
+        self
+    }
+
+    /// A click told on the release, for a row that a drag may lift first.
+    pub fn on_click(mut self, m: Message) -> Self {
+        self.on_click = Some(m);
         self
     }
 
@@ -255,6 +263,8 @@ impl<'a, Message> Row<'a, Message> {
 
 #[derive(Default)]
 struct State {
+    /// The left button went down on the row and has not come up.
+    pressed: bool,
     hovered: bool,
     last: Option<Click>,
 }
@@ -330,6 +340,12 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Row<'_, Me
                 shell.request_redraw();
             }
         }
+        let pressed = state.pressed;
+        if matches!(event, Event::Mouse(mouse::Event::ButtonPressed(_)))
+            || matches!(event, Event::Mouse(mouse::Event::ButtonReleased(_)))
+        {
+            state.pressed = false;
+        }
         self.content.as_widget_mut().update(
             &mut tree.children[0],
             event,
@@ -352,6 +368,7 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Row<'_, Me
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if !mac_ctrl_click => {
                 let click = Click::new(local, mouse::Button::Left, state.last);
                 state.last = Some(click);
+                state.pressed = true;
                 match click.kind() {
                     Kind::Double | Kind::Triple if self.on_double.is_some() => {
                         if let Some(m) = &self.on_double {
@@ -365,6 +382,12 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Row<'_, Me
                     }
                 }
                 shell.capture_event();
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if pressed => {
+                if let Some(m) = &self.on_click {
+                    shell.publish(m.clone());
+                    shell.capture_event();
+                }
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
             | Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {

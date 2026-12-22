@@ -565,6 +565,13 @@ impl Stores {
         self.after(r)
     }
 
+    /// Gives the playlist another place in the list.
+    pub fn move_playlist(&mut self, id: &str, to: usize) -> io::Result<()> {
+        let _data = self.fresh()?;
+        let r = self.playlists.move_to(id, to as i64);
+        self.after(r)
+    }
+
     pub fn toggle_smart(&mut self, id: &str) -> io::Result<bool> {
         let _data = self.fresh()?;
         let r = self.playlists.toggle_include_in_smart(id);
