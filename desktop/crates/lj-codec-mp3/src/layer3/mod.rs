@@ -680,21 +680,26 @@ impl Layer3 {
 
     /// Runs synthesis on `self.xr` (hybrid output) for granule `gr`.
     fn synthesize(&mut self, nch: usize, gr: usize, pcm: &mut [f64]) {
-        let mut s = [0f64; 32];
-        let mut out = [0f64; 32];
+        let mut out = [[0f64; 576]; 2];
         for ch in 0..nch {
-            for t in 0..18 {
-                for sb in 0..32 {
-                    s[sb] = self.xr[ch][sb * 18 + t];
-                }
-                self.synth[ch].run(&s, &mut out);
-                let base = (gr * 576 + t * 32) * nch + ch;
-                for (j, &v) in out.iter().enumerate() {
-                    if let Some(p) = pcm.get_mut(base + j * nch) {
-                        *p = v;
-                    }
-                }
+            self.synth[ch].run_granule(&self.xr[ch], &mut out[ch]);
+        }
+        let base = gr * 576 * nch;
+        let Some(pcm) = pcm.get_mut(base..base + 576 * nch) else {
+            return;
+        };
+        if nch == 2 {
+            for ((p, &l), &r) in pcm
+                .as_chunks_mut::<2>()
+                .0
+                .iter_mut()
+                .zip(&out[0])
+                .zip(&out[1])
+            {
+                *p = [l, r];
             }
+        } else {
+            pcm.copy_from_slice(&out[0]);
         }
     }
 

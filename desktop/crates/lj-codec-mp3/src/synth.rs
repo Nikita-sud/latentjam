@@ -72,44 +72,54 @@ fn lee_factors() -> &'static [f64; 62] {
     })
 }
 
-/// Offset of size `n`'s factors in [`lee_factors`].
-fn factor_offset(n: usize) -> usize {
-    match n {
-        32 => 0,
-        16 => 16,
-        8 => 24,
-        4 => 28,
-        _ => 30,
-    }
+/// The same value for `L` time slots: the transform runs on all of them at once, each lane
+/// exactly the scalar arithmetic.
+type Lanes<const L: usize> = [f64; L];
+
+#[inline(always)]
+fn add<const L: usize>(a: Lanes<L>, b: Lanes<L>) -> Lanes<L> {
+    std::array::from_fn(|i| a[i] + b[i])
 }
 
-/// DCT-II: `out[k] = sum x[i] cos(pi (2i + 1) k / 2N)`, N a power of two up to 32.
-pub(crate) fn dct2(x: &[f64], out: &mut [f64]) {
-    let n = x.len();
-    if n == 1 {
-        out[0] = x[0];
-        return;
-    }
-    let h = n / 2;
-    let f = &lee_factors()[factor_offset(n)..];
-    let mut even = [0f64; 16];
-    let mut odd = [0f64; 16];
-    for i in 0..h {
-        let a = x[i];
-        let b = x[n - 1 - i];
-        even[i] = a + b;
-        odd[i] = (a - b) * f[i];
-    }
-    let mut ge = [0f64; 16];
-    let mut go = [0f64; 16];
-    dct2(&even[..h], &mut ge[..h]);
-    dct2(&odd[..h], &mut go[..h]);
-    for k in 0..h {
-        out[2 * k] = ge[k];
-        let next = if k + 1 < h { go[k + 1] } else { 0.0 };
-        out[2 * k + 1] = go[k] + next;
-    }
+/// `(a - b) * f`.
+#[inline(always)]
+fn sub_mul<const L: usize>(a: Lanes<L>, b: Lanes<L>, f: f64) -> Lanes<L> {
+    std::array::from_fn(|i| (a[i] - b[i]) * f)
 }
+
+#[inline(always)]
+fn dct2_2<const L: usize>(x: [Lanes<L>; 2], f: &[f64; 62]) -> [Lanes<L>; 2] {
+    [add(x[0], x[1]), sub_mul(x[0], x[1], f[30])]
+}
+
+/// One level of Lee's split: size `$n` from two transforms of size `$h`; `$at` is where the
+/// level's factors start in [`lee_factors`].
+macro_rules! dct2_level {
+    ($name:ident, $half:ident, $n:literal, $h:literal, $at:literal) => {
+        #[inline(always)]
+        fn $name<const L: usize>(x: [Lanes<L>; $n], f: &[f64; 62]) -> [Lanes<L>; $n] {
+            let even = $half::<L>(std::array::from_fn(|i| add(x[i], x[$n - 1 - i])), f);
+            let odd = $half::<L>(
+                std::array::from_fn(|i| sub_mul(x[i], x[$n - 1 - i], f[$at + i])),
+                f,
+            );
+            std::array::from_fn(|k| match k {
+                k if k % 2 == 0 => even[k / 2],
+                k if k == $n - 1 => odd[$h - 1],
+                k => add(odd[k / 2], odd[k / 2 + 1]),
+            })
+        }
+    };
+}
+
+dct2_level!(dct2_4, dct2_2, 4, 2, 28);
+dct2_level!(dct2_8, dct2_4, 8, 4, 24);
+dct2_level!(dct2_16, dct2_8, 16, 8, 16);
+dct2_level!(dct2_32, dct2_16, 32, 16, 0);
+
+/// Time slots of a Layer III granule transformed at once: two `f64` are a vector on every
+/// processor (NEON, SSE2).
+const SLOTS: usize = 2;
 
 /// One channel's synthesis state.
 #[derive(Clone)]
@@ -136,9 +146,33 @@ impl Synth {
     }
 
     /// Turns 32 subband samples into 32 PCM samples.
-    pub(crate) fn run(&mut self, s: &[f64; 32], out: &mut [f64]) {
-        let mut x = [0f64; 32];
-        dct2(s, &mut x);
+    pub(crate) fn run(&mut self, s: &[f64; 32], out: &mut [f64; 32]) {
+        let x = dct2_32::<1>(s.map(|v| [v]), lee_factors());
+        self.push(&x.map(|v| v[0]), out);
+    }
+
+    /// A Layer III granule: `xr[sb * 18 + slot]` into 18 times 32 PCM samples, the same as 18
+    /// calls of [`Synth::run`].
+    pub(crate) fn run_granule(&mut self, xr: &[f64; 576], out: &mut [f64; 576]) {
+        let f = lee_factors();
+        let rows = xr.as_chunks::<18>().0;
+        for (t, out) in out
+            .as_chunks_mut::<{ 32 * SLOTS }>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            let s = std::array::from_fn(|sb| std::array::from_fn(|l| rows[sb][t * SLOTS + l]));
+            let x = dct2_32::<SLOTS>(s, f);
+            for (l, out) in out.as_chunks_mut::<32>().0.iter_mut().enumerate() {
+                self.push(&x.map(|v| v[l]), out);
+            }
+        }
+    }
+
+    /// Puts one slot's transform into the history and windows the 32 samples it completes.
+    #[inline]
+    fn push(&mut self, x: &[f64; 32], out: &mut [f64; 32]) {
         self.off = (self.off + 1024 - 64) % 1024;
         let off = self.off;
         // V[i] = sum_k cos((16 + i)(2k + 1) pi / 64) s[k] = X[16 + i], extended past 31 with
@@ -154,15 +188,22 @@ impl Synth {
         }
         self.v[off..off + 64].copy_from_slice(&nv);
         self.v[off + 1024..off + 1088].copy_from_slice(&nv);
-        let d = window();
-        let v = &self.v[off..off + 1024];
-        for (j, o) in out.iter_mut().enumerate().take(32) {
-            let mut acc = 0.0;
-            for a in 0..8 {
-                acc += v[128 * a + j] * d[64 * a + j];
-                acc += v[128 * a + 96 + j] * d[64 * a + 32 + j];
+        // Every sample is a sum of 16 products taken in the same order; eight neighbours are
+        // summed side by side.
+        let v = self.v[off..off + 1024].as_chunks::<128>().0;
+        let d = window().as_chunks::<64>().0;
+        for (j, out) in out.as_chunks_mut::<8>().0.iter_mut().enumerate() {
+            let j = j * 8;
+            let mut acc = [0f64; 8];
+            for (v, d) in v.iter().zip(d) {
+                for i in 0..8 {
+                    acc[i] += v[j + i] * d[j + i];
+                }
+                for i in 0..8 {
+                    acc[i] += v[96 + j + i] * d[32 + j + i];
+                }
             }
-            *o = acc;
+            *out = acc;
         }
     }
 }
@@ -172,12 +213,146 @@ mod tests {
     use super::*;
     use std::f64::consts::PI;
 
+    /// The filterbank written plainly: one slot, one sample, one product at a time. What the
+    /// lanes must repeat bit for bit.
+    mod plain {
+        use super::super::{lee_factors, window};
+
+        /// Offset of size `n`'s factors in [`lee_factors`].
+        fn factor_offset(n: usize) -> usize {
+            match n {
+                32 => 0,
+                16 => 16,
+                8 => 24,
+                4 => 28,
+                _ => 30,
+            }
+        }
+
+        /// DCT-II: `out[k] = sum x[i] cos(pi (2i + 1) k / 2N)`, N a power of two up to 32.
+        pub(crate) fn dct2(x: &[f64], out: &mut [f64]) {
+            let n = x.len();
+            if n == 1 {
+                out[0] = x[0];
+                return;
+            }
+            let h = n / 2;
+            let f = &lee_factors()[factor_offset(n)..];
+            let mut even = [0f64; 16];
+            let mut odd = [0f64; 16];
+            for i in 0..h {
+                let a = x[i];
+                let b = x[n - 1 - i];
+                even[i] = a + b;
+                odd[i] = (a - b) * f[i];
+            }
+            let mut ge = [0f64; 16];
+            let mut go = [0f64; 16];
+            dct2(&even[..h], &mut ge[..h]);
+            dct2(&odd[..h], &mut go[..h]);
+            for k in 0..h {
+                out[2 * k] = ge[k];
+                let next = if k + 1 < h { go[k + 1] } else { 0.0 };
+                out[2 * k + 1] = go[k] + next;
+            }
+        }
+
+        pub(crate) struct Synth {
+            pub v: Vec<f64>,
+            pub off: usize,
+        }
+
+        impl Synth {
+            pub(crate) fn run(&mut self, s: &[f64; 32], out: &mut [f64]) {
+                let mut x = [0f64; 32];
+                dct2(s, &mut x);
+                self.off = (self.off + 1024 - 64) % 1024;
+                let off = self.off;
+                // V[i] = sum_k cos((16 + i)(2k + 1) pi / 64) s[k] = X[16 + i], extended past 31 with
+                // X[32] = 0, X[64 - m] = -X[m] and X[m + 64] = -X[m].
+                let mut nv = [0f64; 64];
+                nv[..16].copy_from_slice(&x[16..32]);
+                nv[16] = 0.0;
+                for i in 17..49 {
+                    nv[i] = -x[48 - i];
+                }
+                for i in 49..64 {
+                    nv[i] = -x[i - 48];
+                }
+                self.v[off..off + 64].copy_from_slice(&nv);
+                self.v[off + 1024..off + 1088].copy_from_slice(&nv);
+                let d = window();
+                let v = &self.v[off..off + 1024];
+                for (j, o) in out.iter_mut().enumerate().take(32) {
+                    let mut acc = 0.0;
+                    for a in 0..8 {
+                        acc += v[128 * a + j] * d[64 * a + j];
+                        acc += v[128 * a + 96 + j] * d[64 * a + 32 + j];
+                    }
+                    *o = acc;
+                }
+            }
+        }
+    }
+
+    /// Random values with silence, denormals, large values and zeros of both signs mixed in.
+    fn slot(seed: &mut u64, kind: u64) -> f64 {
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 7;
+        *seed ^= *seed << 17;
+        let v = (*seed >> 11) as f64 / (1u64 << 53) as f64 - 0.5;
+        match (kind, *seed % 7) {
+            (0, _) => v,
+            (1, 0..=4) => 0.0,
+            (1, 5) => -0.0,
+            (2, 0) => v * 1e300,
+            (2, 1) => v * 1e-310,
+            (2, 2) => v * 1e9,
+            (3, _) => 0.0,
+            _ => v * 1e-3,
+        }
+    }
+
+    #[test]
+    fn lanes_give_the_bits_of_the_plain_filterbank() {
+        let mut seed = 0x1234_5678_9ABC_DEFu64;
+        let mut plain = plain::Synth {
+            v: vec![0.0; 2048],
+            off: 0,
+        };
+        let mut single = Synth::default();
+        let mut granule = Synth::default();
+        for round in 0..60 {
+            let mut xr = [0f64; 576];
+            for v in xr.iter_mut() {
+                *v = slot(&mut seed, round % 5);
+            }
+            let mut got = [0f64; 576];
+            granule.run_granule(&xr, &mut got);
+            for t in 0..18 {
+                let s: [f64; 32] = std::array::from_fn(|sb| xr[sb * 18 + t]);
+                let mut want = [0f64; 32];
+                plain.run(&s, &mut want);
+                let mut one = [0f64; 32];
+                single.run(&s, &mut one);
+                for j in 0..32 {
+                    assert_eq!(want[j].to_bits(), one[j].to_bits(), "round {round} {t} {j}");
+                    assert_eq!(
+                        want[j].to_bits(),
+                        got[t * 32 + j].to_bits(),
+                        "round {round} {t} {j}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn fast_dct_matches_definition() {
         for n in [1usize, 2, 4, 8, 16, 32] {
             let x: Vec<f64> = (0..n).map(|i| ((i * 7 + 3) % 11) as f64 - 5.0).collect();
             let mut out = vec![0.0; n];
-            dct2(&x, &mut out);
+            plain::dct2(&x, &mut out);
             for (k, &o) in out.iter().enumerate() {
                 let want: f64 = (0..n)
                     .map(|i| x[i] * (PI * (2 * i + 1) as f64 * k as f64 / (2 * n) as f64).cos())
