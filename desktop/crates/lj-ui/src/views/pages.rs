@@ -659,24 +659,11 @@ fn album_page<'a>(app: &'a App, f: &Frame, key: &str) -> El<'a> {
     let head: El<'a> = if app.list.sel.len() > 1 {
         selection_header(app)
     } else {
-        let more = anchor(
-            icon_button_under(
-                Icon::MoreVert,
-                36.0,
-                20.0,
-                p.on,
-                None,
-                true,
-                Some(Message::Nothing),
-                s::more(),
-                p,
-            ),
-            |r| Message::Menu(MenuKind::Album, r),
-        );
+        let more = more_button(app, |r| Message::Menu(MenuKind::Album, r));
         let mut h = Head::new(String::new());
         h.title = None;
         h.back = true;
-        h.right = vec![more.into()];
+        h.right = vec![more];
         header(app, h)
     };
     let narrow = f.mode == Mode::Narrow;
@@ -694,11 +681,8 @@ fn album_page<'a>(app: &'a App, f: &Frame, key: &str) -> El<'a> {
         .artist
         .clone()
         .unwrap_or_else(|| s::unknown_artist().to_string());
-    let artist_index = album
-        .artist
-        .as_ref()
-        .and_then(|n| app.lib.artist_index.get(n).copied());
-    let artist_link: El<'a> = match artist_index {
+    let artist_page = (album.artist.as_deref()).and_then(|n| app.lib.artist_named(n));
+    let artist_link: El<'a> = match artist_page {
         Some(i) => button(
             text(artist)
                 .size(14)
@@ -709,7 +693,14 @@ fn album_page<'a>(app: &'a App, f: &Frame, key: &str) -> El<'a> {
         .style(styles::bare(p.dim))
         .on_press(Message::Go(Page::Artist(i)))
         .into(),
-        None => label(artist, BODY, p.dim),
+        // "A, B" is no artist of the library: the song that says so names the two.
+        None => {
+            let says = |i: &usize| Some(app.lib.core[*i].artist_line()) == album.artist;
+            let song = (album.tracks.iter())
+                .filter_map(|t| app.lib.index_of(t))
+                .find(says);
+            super::bar::artist_link(app, artist, song, BODY, p.dim)
+        }
     };
     let mut facts = String::new();
     if let Some(y) = lj_library::catalog::release_year(&album.tracks) {
@@ -811,6 +802,24 @@ pub(super) fn hero_buttons_with<'a>(
     .into()
 }
 
+/// A page's ⋮.
+fn more_button<'a>(app: &App, menu: impl Fn(Rectangle) -> Message + 'a) -> El<'a> {
+    let p = app.look.p;
+    let nothing = Some(Message::Nothing);
+    let dots = icon_button_under(
+        Icon::MoreVert,
+        36.0,
+        20.0,
+        p.on,
+        None,
+        true,
+        nothing,
+        s::more(),
+        p,
+    );
+    anchor(dots, menu).into()
+}
+
 /// An artist's page or a genre's.
 fn group_page<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let (name, sub) = match &app.page {
@@ -853,6 +862,9 @@ fn group_page<'a>(app: &'a App, f: &Frame) -> El<'a> {
         h.back = true;
         h.count = Some(sub);
         h.shuffle = app.list.sections.count() > 0;
+        if matches!(app.page, Page::Artist(_)) {
+            h.right = vec![more_button(app, App::page_menu_message)];
+        }
         // Only a page with albums to order offers the choice.
         if chapters {
             let (by, dir) = app.artist_album_sort();

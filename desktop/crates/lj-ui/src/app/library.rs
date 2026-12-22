@@ -7,8 +7,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use lj_library::album_sorting;
 use lj_library::song_sorting::{bucket, follows_in_title_order, sort_key, SongOrders};
+use lj_library::{album_sorting, kt};
 use lj_library::{AlbumGroup, AlbumSort, LibraryCatalog, SongSort, SongSortDirection};
 
 use crate::covers::FileKey;
@@ -88,8 +88,8 @@ pub struct Lib {
     pub by_id: Ids,
     /// Album key → index in `catalog.albums`.
     pub album_index: HashMap<String, usize>,
-    /// Artist name → index in `catalog.artists`.
-    pub artist_index: HashMap<String, usize>,
+    /// Artist name in lower case, as the catalog joins them → index in `catalog.artists`.
+    artist_index: HashMap<String, usize>,
     /// lj-library's view of every song, in `core`'s order.
     pub tracks: Vec<lj_library::Track>,
     /// The folders, by name (the Folders page's default order).
@@ -217,7 +217,7 @@ impl Lib {
             .artists
             .iter()
             .enumerate()
-            .filter_map(|(i, a)| a.name.clone().map(|n| (n, i)))
+            .filter_map(|(i, a)| Some((kt::lowercase(a.name.as_deref()?), i)))
             .collect();
         let songs = core
             .iter()
@@ -276,13 +276,20 @@ impl Lib {
         tracks.iter().filter_map(|t| self.index_of(t)).collect()
     }
 
-    /// The first artist of a song that has a page.
-    pub fn artist_of(&self, song: usize) -> Option<usize> {
-        let t = self.core.get(song)?;
-        t.artists
-            .iter()
-            .find_map(|a| self.artist_index.get(a).copied())
-            .or_else(|| self.artist_index.get(&t.artist_line()).copied())
+    /// The artist's page.
+    pub fn artist_named(&self, name: &str) -> Option<usize> {
+        self.artist_index.get(&kt::lowercase(name)).copied()
+    }
+
+    /// The pages of a song's artists, in the order its tags name them.
+    pub fn artists_of(&self, song: usize) -> Vec<usize> {
+        let mut found = Vec::new();
+        for name in self.core.get(song).iter().flat_map(|t| &t.artists) {
+            if let Some(i) = self.artist_named(name).filter(|i| !found.contains(i)) {
+                found.push(i);
+            }
+        }
+        found
     }
 }
 
@@ -577,7 +584,7 @@ mod tests {
         assert_eq!(l.catalog.albums.len(), 3);
         assert_eq!(l.album_key(1), l.album_key(2));
         assert!(l.album_key(1).is_some());
-        assert!(l.artist_of(0).is_some());
+        assert_eq!(l.artists_of(0).len(), 1);
     }
 
     #[test]

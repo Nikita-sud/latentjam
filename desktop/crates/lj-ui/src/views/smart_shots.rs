@@ -338,7 +338,8 @@ fn the_window_offers_smart_in_the_bar_the_menus_the_queue_and_settings() {
     // Wide, light: Settings with a track and an artist left out of SMART.
     let mut a = app(&root, false, 1280.0, 1000.0);
     let _ = a.update(Message::X(X::ExcludeTrack(3)));
-    let _ = a.update(Message::X(X::ExcludeArtist("Vey".to_string())));
+    let vey = (a.lib.core.iter()).position(|t| t.artists == ["Vey"]);
+    let _ = a.update(Message::X(X::ExcludeArtist(vey.expect("a song by Vey"))));
     assert!(a.x.stores.track_excluded("t03"));
     assert!(a.x.stores.artist_excluded("Vey"));
     let _ = a.update(Message::Go(Page::Settings));

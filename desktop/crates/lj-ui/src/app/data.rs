@@ -218,6 +218,7 @@ impl Stores {
     }
 
     /// Whether SMART leaves the artist (a credit as shown) out.
+    #[cfg(test)]
     pub fn artist_excluded(&self, artist: &str) -> bool {
         self.exclusions.excludes_artist(Some(artist))
     }
@@ -250,19 +251,28 @@ impl Stores {
         r.map(|()| exclude)
     }
 
-    /// "Don't recommend this artist", or "Recommend this artist again" when it is shown
-    /// excluded (as [`Stores::toggle_track_exclusion`] decides). Returns whether it is excluded
-    /// now.
-    pub fn toggle_artist_exclusion(&mut self, artist: &str) -> io::Result<bool> {
-        let exclude = !self.artist_excluded(artist);
+    /// Keeps every one of these artists out of SMART, or lets them back in.
+    pub fn set_artists_excluded(&mut self, names: &[String], exclude: bool) -> io::Result<()> {
         let _data = self.fresh()?;
-        let r = if exclude {
-            self.exclusions_file.exclude_artist(artist)
-        } else {
-            self.exclusions_file.include_artist(artist)
-        };
+        let r = names.iter().try_for_each(|name| {
+            if exclude {
+                self.exclusions_file.exclude_artist(name)
+            } else {
+                self.exclusions_file.include_artist(name)
+            }
+        });
         self.exclusions_changed(r.is_ok());
-        r.map(|()| exclude)
+        r
+    }
+
+    /// The names of [`Self::exclusions`] that keep a track of this credit out of SMART: those
+    /// SMART found (`found`) that still are excluded, and the credit itself.
+    pub fn artists_hiding(&self, credit: &str, found: Vec<String>) -> Vec<String> {
+        let same = |a: &str| lj_history::kotlin::equals_ignore_case(a, credit.trim());
+        (self.exclusions.artists.iter())
+            .filter(|a| found.contains(a) || same(a))
+            .cloned()
+            .collect()
     }
 
     /// Lets one excluded track (by id) or artist back in.
@@ -955,9 +965,26 @@ mod tests {
         let mut s = Stores::open(&d);
         assert!(!s.artist_excluded("Vey"));
         restore_exclusions(&d, &[excluded_artist("vey")]);
-        assert!(s.toggle_artist_exclusion("Vey").unwrap());
+        s.set_artists_excluded(&["Vey".into()], true).unwrap();
         assert!(s.artist_excluded("Vey"));
         assert_eq!(exclusions_on_disk(&d), [excluded_artist("vey")]);
+        let _ = fs::remove_dir_all(d);
+    }
+
+    /// A song of two artists hidden by each of two names: both are let back in together.
+    #[test]
+    fn every_artist_that_hides_a_song_is_let_back_in() {
+        let d = scratch("excl-joint");
+        let mut s = Stores::open(&d);
+        let names = ["Queen", "queen, david bowie", "Vey"].map(String::from);
+        s.set_artists_excluded(&names, true).unwrap();
+        // What SMART found, less what has been let back in since.
+        let found = vec!["Queen".to_string(), "Gone".to_string()];
+        let hiding = s.artists_hiding("Queen, David Bowie", found);
+        assert_eq!(hiding, names[..2]);
+        s.set_artists_excluded(&hiding, false).unwrap();
+        assert_eq!(exclusions_on_disk(&d), [excluded_artist("Vey")]);
+        assert!(s.artists_hiding("Queen, David Bowie", hiding).is_empty());
         let _ = fs::remove_dir_all(d);
     }
 

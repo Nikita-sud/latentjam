@@ -11,7 +11,7 @@ use iced::{Alignment, Background, Border, Color, Length, Padding};
 
 use super::El;
 use crate::app::cover_edit::{Ce, PREVIEW};
-use crate::app::extra::{Dialog, HistoryChoice, DIALOG_FIELD, X};
+use crate::app::extra::{BulkScope, Dialog, HistoryChoice, DIALOG_FIELD, X};
 use crate::app::tagform::{BulkForm, CoverChoice, CoverField, Field, TagForm};
 use crate::app::{App, Message};
 use crate::strings as s;
@@ -561,7 +561,7 @@ fn bulk_dialog<'a>(
     app: &'a App,
     f: &Frame,
     count: usize,
-    album: bool,
+    scope: BulkScope,
     form: Option<&'a BulkForm>,
     error: Option<&'a str>,
     saving: bool,
@@ -571,10 +571,10 @@ fn bulk_dialog<'a>(
     let mut body = column![
         title(
             app,
-            if album {
-                s::edit_album()
-            } else {
-                s::edit_tags()
+            match scope {
+                BulkScope::Album => s::edit_album(),
+                BulkScope::Artist => s::edit_artist(),
+                BulkScope::Tracks => s::edit_tags(),
             }
         ),
         label(s::bulk_files(count), SECONDARY, p.dim)
@@ -608,7 +608,7 @@ fn bulk_dialog<'a>(
                 .spacing(16)
                 .align_y(Alignment::Center),
             );
-            for (fl, b) in form.ordered(album) {
+            for (fl, b) in form.ordered(scope == BulkScope::Album) {
                 let fl = *fl;
                 // An emptied box keeps the value the files share, which it goes on naming.
                 let placeholder = match &b.common {
@@ -733,7 +733,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
         } => tags_dialog(app, f, *song, form.as_deref(), error.as_deref(), *saving),
         Dialog::Bulk {
             count,
-            album,
+            scope,
             form,
             error,
             saving,
@@ -742,7 +742,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
             app,
             f,
             *count,
-            *album,
+            *scope,
             form.as_deref(),
             error.as_deref(),
             *saving,

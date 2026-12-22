@@ -201,6 +201,8 @@ struct Shared {
     /// The library tracks SMART must not suggest (`hidesFromSmart`), as last worked out, and a
     /// number that changes with them.
     not_recommended: Mutex<(u64, Arc<HashSet<String>>)>,
+    /// The excluded artist names that hide each track hidden by one.
+    hiding_artists: Mutex<HashMap<String, Vec<String>>>,
 }
 
 /// The player's [`SmartPlanner`]: requests go to the service's thread.
@@ -239,6 +241,7 @@ impl SmartService {
             status: Mutex::new(SmartStatus::default()),
             revision: AtomicU64::new(1),
             not_recommended: Mutex::new((0, Arc::new(HashSet::new()))),
+            hiding_artists: Mutex::new(HashMap::new()),
         });
         let s = Arc::clone(&shared);
         // SMART's big scans (the hub pass, the per-row passes) spread over a bounded set of
@@ -395,6 +398,14 @@ impl SmartService {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         (n.0, Arc::clone(&n.1))
+    }
+
+    /// The excluded artist names that keep the track `id` out of SMART, as last worked out:
+    /// "Queen" for a song of "Queen, David Bowie" too (`artistsHiding`).
+    pub fn artists_hiding(&self, id: &str) -> Vec<String> {
+        let all = self.shared.hiding_artists.lock();
+        let all = all.unwrap_or_else(PoisonError::into_inner);
+        all.get(id).cloned().unwrap_or_default()
     }
 
     /// Changes whenever the status does.
@@ -956,6 +967,27 @@ impl Worker {
                 }
             })
             .collect();
+        // Name by name for the few tracks an artist hides, so "recommend again" lifts them all.
+        let one_by_one: Vec<_> = (text.as_ref().filter(|_| !names.is_empty()))
+            .map(|t| names.iter().map(|n| t.artist_exclusion(&[*n])).collect())
+            .unwrap_or_default();
+        let mut hiding: HashMap<String, Vec<String>> = HashMap::new();
+        for (t, _) in (self.all.iter().zip(&self.eligible))
+            .filter(|(t, e)| !names.is_empty() && !**e && !self.hidden.contains(&t.id))
+        {
+            let credit = t.artist.as_deref().map_or("", str::trim).to_lowercase();
+            let by: Vec<String> = (names.iter().enumerate())
+                .filter(|(i, n)| match one_by_one.get(*i) {
+                    Some(e) => e.hides(t),
+                    None => n.trim().to_lowercase() == credit,
+                })
+                .map(|(_, n)| n.to_string())
+                .collect();
+            if !by.is_empty() {
+                hiding.insert(t.id.clone(), by);
+            }
+        }
+        *(self.shared.hiding_artists.lock()).unwrap_or_else(PoisonError::into_inner) = hiding;
         let not_recommended: HashSet<String> = self
             .all
             .iter()

@@ -48,16 +48,11 @@ impl App {
         )
     }
 
-    /// "Don't recommend this artist", or "Recommend this artist again" when the track's credit
-    /// is excluded; disabled for a track with no artist.
+    /// "Don't recommend this artist", or "Recommend this artist again" when an excluded artist
+    /// hides the track (one of several on it, too); disabled for a track with no artist.
     fn no_rec_artist(&self, song: Option<usize>) -> Item<Act> {
-        let credit = song
-            .and_then(|s| self.lib.core.get(s))
-            .filter(|t| !t.artists.is_empty())
-            .map(|t| t.artists.join(", "));
-        let excluded = credit
-            .as_deref()
-            .is_some_and(|a| self.x.stores.artist_excluded(a));
+        let song = song.filter(|&s| self.credit_of(s).is_some());
+        let excluded = song.is_some_and(|s| !self.artists_hiding(s).is_empty());
         item(
             if excluded {
                 s::include_artist()
@@ -65,8 +60,39 @@ impl App {
                 s::no_rec_artist()
             },
             Icon::PersonOff,
-            credit.and_then(|a| x(X::ExcludeArtist(a))),
+            song.and_then(|s| x(X::ExcludeArtist(s))),
         )
+    }
+
+    /// "Go to artist": the page of the song's artist, or, for a song of several, a choice of
+    /// them (ArtistChooserSheet.kt).
+    fn go_to_artist(&self, song: Option<usize>) -> Item<Act> {
+        let artists = song.map(|s| self.lib.artists_of(s)).unwrap_or_default();
+        let one = (artists.len() == 1).then(|| Act::Artist(artists[0]));
+        let it = item(s::go_to_artist(), Icon::Person, one);
+        if artists.len() > 1 {
+            it.submenu(self.artist_choice(&artists))
+        } else {
+            it
+        }
+    }
+
+    /// Artists to choose from, with how many tracks each has.
+    fn artist_choice(&self, artists: &[usize]) -> Vec<Entry<Act>> {
+        (artists.iter())
+            .filter_map(|&i| Some((i, self.lib.catalog.artists.get(i)?)))
+            .map(|(i, a)| {
+                let name = a.name.as_deref().unwrap_or(s::unknown_artist());
+                item(name, Icon::Person, Some(Act::Artist(i)))
+                    .hint(s::map_region_size(a.tracks.len()))
+                    .into()
+            })
+            .collect()
+    }
+
+    /// The menu under a song's artist line that names several.
+    pub(super) fn artists_menu(&self, song: usize) -> Vec<Entry<Act>> {
+        self.artist_choice(&self.lib.artists_of(song))
     }
 
     /// The playback modes; SMART only when it can be chosen.
@@ -256,7 +282,6 @@ impl App {
         };
         let one: Arc<[usize]> = Arc::from([song]);
         let album = self.lib.album_key(song);
-        let artist = self.lib.artist_of(song);
         let smart_from = self
             .smart_available()
             .then(|| Act::SmartFrom(list.clone(), pos));
@@ -285,7 +310,7 @@ impl App {
         .chain(self.remove_from_playlist(&one))
         .chain([
             item(s::go_to_album(), Icon::Album, album.map(Act::Album)).into(),
-            item(s::go_to_artist(), Icon::Person, artist.map(Act::Artist)).into(),
+            self.go_to_artist(Some(song)).into(),
             item(s::show_on_map(), Icon::Map, self.show_on_map(song)).into(),
             item(s::information(), Icon::Info, x(X::Info(song)))
                 .hint("Ctrl I")
@@ -340,7 +365,6 @@ impl App {
             .get(i)
             .and_then(|t| self.lib.by_id.get(&t.id.0).copied());
         let album = song.and_then(|s| self.lib.album_key(s));
-        let artist = song.and_then(|s| self.lib.artist_of(s));
         // "Play next" in the queue moves the row to just after the playing one.
         let next_slot = if current < 0 {
             None
@@ -380,7 +404,7 @@ impl App {
             Entry::Divider,
             self.add_to_playlist(song.map(|s| Arc::from([s]))).into(),
             item(s::go_to_album(), Icon::Album, album.map(Act::Album)).into(),
-            item(s::go_to_artist(), Icon::Person, artist.map(Act::Artist)).into(),
+            self.go_to_artist(song).into(),
             item(
                 s::information(),
                 Icon::Info,
@@ -399,7 +423,6 @@ impl App {
         let song = self.playing_song();
         let one: Option<Arc<[usize]>> = song.map(|s| Arc::from([s]));
         let album = song.and_then(|s| self.lib.album_key(s));
-        let artist = song.and_then(|s| self.lib.artist_of(s));
         let has_track = self.ps.track.is_some();
         let mut sleep: Vec<Entry<Act>> = [15, 30, 45, 60]
             .into_iter()
@@ -457,7 +480,7 @@ impl App {
             },
             self.add_to_playlist(one.clone()).into(),
             item(s::go_to_album(), Icon::Album, album.map(Act::Album)).into(),
-            item(s::go_to_artist(), Icon::Person, artist.map(Act::Artist)).into(),
+            self.go_to_artist(song).into(),
             item(
                 s::show_on_map(),
                 Icon::Map,
@@ -512,11 +535,21 @@ impl App {
     }
 
     pub(super) fn album_menu(&self, songs: Arc<[usize]>) -> Vec<Entry<Act>> {
+        self.group_menu(s::edit_album(), X::EditAlbum, songs)
+    }
+
+    /// The menu of an album's page or an artist's.
+    pub(super) fn group_menu(
+        &self,
+        edit: &str,
+        how: fn(Arc<[usize]>) -> X,
+        songs: Arc<[usize]>,
+    ) -> Vec<Entry<Act>> {
         vec![
             item(
-                s::edit_album(),
+                edit,
                 Icon::Edit,
-                (!songs.is_empty()).then(|| Act::X(X::EditAlbum(songs.clone()))),
+                (!songs.is_empty()).then(|| Act::X(how(songs.clone()))),
             )
             .into(),
             Entry::Divider,

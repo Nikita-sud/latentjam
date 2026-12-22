@@ -215,6 +215,8 @@ pub enum MenuKind {
     Mode,
     /// The queue's "Add to playlist": the whole queue.
     SaveQueue,
+    /// Under an artist line that names several: which of this song's.
+    Artists(usize),
 }
 
 #[derive(Debug, Clone)]

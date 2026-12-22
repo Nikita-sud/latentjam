@@ -400,7 +400,10 @@ fn edit_album_opens_the_bulk_editor_over_the_album_with_its_fields_first_and_a_c
     }
     assert!(matches!(
         &a.x.dialog,
-        Some(Dialog::Bulk { album: true, .. })
+        Some(Dialog::Bulk {
+            scope: super::extra::BulkScope::Album,
+            ..
+        })
     ));
     let shown = texts(&r, &a);
     assert!(shown.iter().any(|(w, _)| w == s::edit_album()));

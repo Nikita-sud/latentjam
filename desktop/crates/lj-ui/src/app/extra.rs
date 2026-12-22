@@ -65,6 +65,15 @@ impl Section {
     ];
 }
 
+/// What the editor of several files was opened for: its title and the field it leads with
+/// (`BulkEditScope`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BulkScope {
+    Album,
+    Artist,
+    Tracks,
+}
+
 /// What Undo on the snackbar puts back.
 #[derive(Clone, Debug)]
 pub enum Undo {
@@ -120,7 +129,7 @@ pub enum Dialog {
     Bulk {
         count: usize,
         /// Opened as "Edit album": the album's fields lead.
-        album: bool,
+        scope: BulkScope,
         form: Option<Box<BulkForm>>,
         error: Option<String>,
         saving: bool,
@@ -243,6 +252,7 @@ pub enum X {
     EditTags(Arc<[usize]>),
     /// "Edit album": the editor over the album's tracks, the album's fields first.
     EditAlbum(Arc<[usize]>),
+    EditArtist(Arc<[usize]>),
     /// Changing a cover: the editors' and a playlist's.
     Cover(super::cover_edit::Ce),
     TagsReady(u64, Result<Box<TagForm>, String>),
@@ -267,7 +277,8 @@ pub enum X {
     /// "Don't recommend this track" / "Recommend this track again".
     ExcludeTrack(usize),
     /// "Don't recommend this artist" / "Recommend this artist again", for this credit.
-    ExcludeArtist(String),
+    /// "Don't recommend this artist" of a song, or lets back in every artist that hides it.
+    ExcludeArtist(usize),
     /// Settings' exclusions list: let this track (by id) back in.
     IncludeTrackId(String),
     /// Settings' exclusions list: let this artist back in.
@@ -783,6 +794,25 @@ impl App {
         self.x.autos = lj_library::auto_playlists::build(&self.lib.tracks, &counts, &last, &favs);
     }
 
+    /// A song's artists as shown; `None` when it names none.
+    pub(super) fn credit_of(&self, song: usize) -> Option<String> {
+        let t = self.lib.core.get(song)?;
+        Some(t.artist_line()).filter(|a| !a.trim().is_empty())
+    }
+
+    /// The excluded artists that keep this song out of SMART: "Queen" hides "Queen, David
+    /// Bowie" too, by SMART's own test.
+    pub(super) fn artists_hiding(&self, song: usize) -> Vec<String> {
+        let (Some(t), Some(credit)) = (self.lib.core.get(song), self.credit_of(song)) else {
+            return Vec::new();
+        };
+        if self.x.stores.exclusions.artists.is_empty() {
+            return Vec::new();
+        }
+        let found = self.deps.smart.artists_hiding(&t.id.0);
+        self.x.stores.artists_hiding(&credit, found)
+    }
+
     pub fn auto(&self, k: AutoPlaylistKind) -> Option<&AutoPlaylist> {
         self.x.autos.iter().find(|a| a.kind == k)
     }
@@ -1094,8 +1124,18 @@ impl App {
                 );
                 v
             }
+            Page::Artist(_) => self.group_menu(s::edit_artist(), X::EditArtist, songs),
             _ => Vec::new(),
         }
+    }
+
+    /// The editor of several files, opened for an album or an artist.
+    fn edit_group(&mut self, songs: Arc<[usize]>, of: BulkScope) -> Task<Message> {
+        let t = self.update_x(X::EditTags(songs));
+        if let Some(Dialog::Bulk { scope, .. }) = &mut self.x.dialog {
+            *scope = of;
+        }
+        t
     }
 
     fn play_shuffle_all(&self, songs: Arc<[usize]>) -> Vec<Entry<Act>> {
@@ -1797,7 +1837,7 @@ impl App {
                 }
                 self.x.dialog = Some(Dialog::Bulk {
                     count: files.len(),
-                    album: false,
+                    scope: BulkScope::Tracks,
                     form: None,
                     error: None,
                     saving: false,
@@ -1819,13 +1859,8 @@ impl App {
                     move |r| xm(X::BulkReady(g, r)),
                 )
             }
-            X::EditAlbum(songs) => {
-                let t = self.update_x(X::EditTags(songs));
-                if let Some(Dialog::Bulk { album, .. }) = &mut self.x.dialog {
-                    *album = true;
-                }
-                t
-            }
+            X::EditAlbum(songs) => self.edit_group(songs, BulkScope::Album),
+            X::EditArtist(songs) => self.edit_group(songs, BulkScope::Artist),
             X::Cover(m) => self.update_cover(m),
             X::TagsReady(g, r) => {
                 if g != self.x.dialog_for {
@@ -2034,14 +2069,24 @@ impl App {
                     }
                 }
             }
-            X::ExcludeArtist(credit) => match self.x.stores.toggle_artist_exclusion(&credit) {
-                Ok(true) => self.snack(s::artist_excluded().to_string(), None),
-                Ok(false) => self.snack(s::artist_included().to_string(), None),
-                Err(e) => {
-                    eprintln!("[ui] SMART exclusions not saved: {e}");
-                    self.snack(s::exclusion_failed().to_string(), None)
+            X::ExcludeArtist(song) => {
+                let Some(credit) = self.credit_of(song) else {
+                    return Task::none();
+                };
+                // Decided now, not when the menu opened. Letting back in one name of two that
+                // hide the song would leave it hidden (App.kt:4171).
+                let hiding = self.artists_hiding(song);
+                let exclude = hiding.is_empty();
+                let names = if exclude { vec![credit] } else { hiding };
+                match self.x.stores.set_artists_excluded(&names, exclude) {
+                    Ok(()) if exclude => self.snack(s::artist_excluded().to_string(), None),
+                    Ok(()) => self.snack(s::artist_included().to_string(), None),
+                    Err(e) => {
+                        eprintln!("[ui] SMART exclusions not saved: {e}");
+                        self.snack(s::exclusion_failed().to_string(), None)
+                    }
                 }
-            },
+            }
             X::IncludeTrackId(id) => self.include(Some(&id), None),
             X::IncludeArtist(name) => self.include(None, Some(&name)),
             X::ClearExclusions => match self.x.stores.clear_exclusions() {
@@ -2322,7 +2367,7 @@ impl App {
             }
             Some(Dialog::Bulk {
                 count,
-                album,
+                scope,
                 form: Some(form),
                 error,
                 saving: false,
@@ -2331,7 +2376,7 @@ impl App {
                 if !form.can_save() {
                     self.x.dialog = Some(Dialog::Bulk {
                         count,
-                        album,
+                        scope,
                         form: Some(form),
                         error,
                         saving: false,
@@ -2343,7 +2388,7 @@ impl App {
                 let (files, seen) = (form.files.clone(), form.seen.clone());
                 self.x.dialog = Some(Dialog::Bulk {
                     count,
-                    album,
+                    scope,
                     form: Some(form),
                     error: None,
                     saving: true,

@@ -18,9 +18,9 @@ use lj_player::TrackDescriptor;
 
 use super::sound_shots::{click, deps, renderer, scratch, texts};
 use crate::app::data::Stores;
-use crate::app::extra::{Dialog, PlDrag, PlRef, X};
+use crate::app::extra::{BulkScope, Dialog, PlDrag, PlRef, X};
 use crate::app::library::{Item, Lib};
-use crate::app::{Act, App, Message, Page};
+use crate::app::{Act, App, MenuKind, Message, Page, RowEvent};
 use crate::strings as s;
 use crate::ui::menu::{Entry, Item as MenuItem};
 
@@ -347,7 +347,7 @@ fn letters(a: &App) -> Vec<&str> {
 
 /// Opens the page of the artist `name`.
 fn artist(a: &mut App, name: &str) {
-    let i = a.lib.artist_index[name];
+    let i = a.lib.artist_named(name).unwrap();
     let _ = a.update(Message::Go(Page::Artist(i)));
 }
 
@@ -421,5 +421,92 @@ fn a_genre_and_a_playlist_shown_a_to_z_have_letters() {
     let _ = a.view();
     let _ = a.update(Message::ToggleSortDir);
     assert!(letters(&a).is_empty());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_song_of_several_artists_asks_which_one_to_go_to() {
+    let root = scratch("lib-artists");
+    let r = renderer();
+    let mut songs = rock();
+    // The tags spell one of them differently: still the same page.
+    songs.push(song("jazz", "Duet", &["bob", "Ann"], "Third", 1, 2003));
+    let mut a = window(&root, songs);
+    let (duet, apple) = (at(&a, "Duet"), at(&a, "Apple"));
+    let (ann, bob) = (a.lib.artist_named("Ann"), a.lib.artist_named("Bob"));
+    assert!(ann.is_some() && bob.is_some());
+    let row = |a: &App, i: usize| a.page_songs().iter().position(|&s| s == i).unwrap();
+    let context = |a: &mut App, i: usize| {
+        let n = row(a, i);
+        let _ = a.update(Message::Row(RowEvent::Context(n, Point::new(300.0, 200.0))));
+    };
+    context(&mut a, apple);
+    let go = items(&a).into_iter().find(|i| i.label == s::go_to_artist());
+    assert!(go.is_some_and(|i| i.action.is_some() && i.submenu.is_none()));
+    context(&mut a, duet);
+    let go = items(&a).into_iter().find(|i| i.label == s::go_to_artist());
+    let names: Vec<&str> = (go.unwrap().submenu.iter().flatten())
+        .filter_map(|e| match e {
+            Entry::Item(i) => Some(i.label.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(names, ["Bob", "Ann"]);
+    choose(&mut a, "Ann");
+    assert_eq!(Some(a.page.clone()), ann.map(Page::Artist));
+
+    // The names under the playing song's title: a click asks too.
+    let playing = a.descriptors(&[duet]);
+    a.ps.track = Some(playing[0].clone());
+    a.ps.queue = Arc::from(playing);
+    a.ps.queue_index = 0;
+    let dash = texts(&r, &a).into_iter().find(|(t, _)| t == " \u{2014} ");
+    let dash = dash.expect("the album follows the names").1;
+    press_at(&mut a, &r, Point::new(dash.x - 8.0, dash.y + 6.0));
+    let asked = items(&a).iter().any(|i| i.label == "Bob");
+    assert!(asked, "a click on the names in the player bar asks");
+    choose(&mut a, "Bob");
+    assert_eq!(Some(a.page.clone()), bob.map(Page::Artist));
+
+    // "Edit artist" opens the editor of all its songs under that name.
+    let _ = a.update(Message::Menu(
+        MenuKind::Page,
+        iced::Rectangle::new(Point::new(900.0, 20.0), Size::new(36.0, 36.0)),
+    ));
+    choose(&mut a, s::edit_artist());
+    assert!(matches!(
+        a.x.dialog,
+        Some(Dialog::Bulk {
+            scope: BulkScope::Artist,
+            count: 2,
+            ..
+        })
+    ));
+    assert!(shows(&a, &r, s::edit_artist()));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn do_not_recommend_this_artist_turns_into_recommend_again() {
+    let root = scratch("lib-exclude");
+    let mut a = window(&root, rock());
+    let apple = at(&a, "Apple");
+    let label = |a: &mut App| {
+        let _ = a.update(Message::Row(RowEvent::Context(0, Point::new(300.0, 200.0))));
+        let of = [s::no_rec_artist(), s::include_artist()];
+        let found = items(a)
+            .into_iter()
+            .find(|i| of.contains(&i.label.as_str()));
+        found.map(|i| i.label.clone()).unwrap()
+    };
+    assert_eq!(label(&mut a), s::no_rec_artist());
+    // Kept in other letters by another device: the same artist.
+    a.x.stores
+        .set_artists_excluded(&["ANN".into()], true)
+        .unwrap();
+    assert_eq!(label(&mut a), s::include_artist());
+    let _ = a.update(Message::X(X::ExcludeArtist(apple)));
+    assert_eq!(told(&a), Some(s::artist_included()));
+    assert_eq!(label(&mut a), s::no_rec_artist());
     let _ = std::fs::remove_dir_all(&root);
 }

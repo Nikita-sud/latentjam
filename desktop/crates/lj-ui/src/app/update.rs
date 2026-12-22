@@ -1325,6 +1325,10 @@ impl App {
                 let entries = self.save_queue_menu();
                 self.open_under(entries, 220.0, anchor, true);
             }
+            MenuKind::Artists(song) => {
+                let entries = self.artists_menu(song);
+                self.open_under(entries, 200.0, anchor, false);
+            }
             MenuKind::Album => {
                 let songs = self.page_songs();
                 let entries = self.album_menu(songs);

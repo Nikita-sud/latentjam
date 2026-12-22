@@ -229,6 +229,9 @@ fn smart_may_recommend_the_library_less_hidden_and_excluded_tracks() {
         *not_recommended,
         HashSet::from(["t2".to_string(), "t3".to_string()])
     );
+    // By which name: none for the track that is excluded itself.
+    assert_eq!(service.artists_hiding("t3"), ["artist 3"]);
+    assert!(service.artists_hiding("t2").is_empty());
     // A track let back in is eligible again at the next change of the exclusions.
     exclusions
         .include_track(&lj_history::types::TrackId::new("t2"))
