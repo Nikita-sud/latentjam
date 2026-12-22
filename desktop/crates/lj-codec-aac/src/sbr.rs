@@ -1008,52 +1008,56 @@ fn qmf_tables() -> &'static QmfTables {
 pub(crate) const ANALYSIS_TAPS: usize = 320;
 
 widest!(
-    /// The bands `from` to `to` (both multiples of four, `to` at most 32) of one slot of 32,
-    /// 4.6.18.4.1. `history`: the slot's 32 samples and the 288 before them at the level of 16-bit
-    /// samples, the newest first.
-    pub(crate) fn analyse_slot(
-        history: &[f32; ANALYSIS_TAPS],
-        from: usize,
-        to: usize,
-        out: &mut Row<32>,
-    ) = analyse_slot_in
+    /// The bands `from` to `to` (both multiples of four, `to` at most 32) of slots of 32, at most a
+    /// frame's, 4.6.18.4.1. `samples`: the slots' samples and the 288 before them at the level of
+    /// 16-bit samples, the newest first.
+    pub(crate) fn analyse_slots(samples: &[f32], from: usize, to: usize, out: &mut [Row<32>]) =
+        analyse_slots_in
 );
 
 #[inline(always)]
-fn analyse_slot_in<V: Lanes>(
-    history: &[f32; ANALYSIS_TAPS],
-    from: usize,
-    to: usize,
-    out: &mut Row<32>,
-) {
+fn analyse_slots_in<V: Lanes>(samples: &[f32], from: usize, to: usize, out: &mut [Row<32>]) {
     let t = qmf_tables();
-    let mut folded = [0.0f32; 64];
-    let (history, window) = (history.as_chunks::<64>().0, t.window.as_chunks::<64>().0);
-    for (i, out) in V::blocks_mut(&mut folded).0.iter_mut().enumerate() {
-        let mut sum = V::splat(0.0);
-        for (h, c) in history.iter().zip(window) {
-            let (h, c) = (V::blocks(h).0, V::blocks(c).0);
-            sum = sum.add(V::load(&h[i]).mul(V::load(&c[i])));
+    let slots = out.len();
+    let samples = &samples[..32 * slots + ANALYSIS_TAPS - 32];
+    let mut folded = [[0.0f32; 64]; SLOTS];
+    let folded = &mut folded[..slots];
+    // A register's factors stay in place while it goes through all slots.
+    for i in 0..64 / V::WIDTH {
+        let at = i * V::WIDTH;
+        let factors: [V; 5] = std::array::from_fn(|j| V::at(&t.window, 64 * j + at));
+        for (s, folded) in folded.iter_mut().enumerate() {
+            let history = &samples[32 * (slots - 1 - s)..];
+            let history = history.first_chunk::<ANALYSIS_TAPS>().expect("a slot");
+            let mut sum = V::splat(0.0);
+            for (h, c) in history.as_chunks::<64>().0.iter().zip(&factors) {
+                sum = sum.add(V::at(h, at).mul(*c));
+            }
+            sum.put(folded, at);
         }
-        sum.store(out);
     }
-    let mut made = Row::ZERO;
-    let mut k = from;
-    while k < to {
-        // As many sums at a time as registers hold; not few, where each would wait for its own
-        // last addition.
-        k += match (to - k).div_ceil(4 * V::FOURS) {
-            6 => analyse_bands::<V, 6>(&folded, &t.analysis, k, &mut made),
-            5 => analyse_bands::<V, 5>(&folded, &t.analysis, k, &mut made),
-            4.. => analyse_bands::<V, 4>(&folded, &t.analysis, k, &mut made),
-            3 => analyse_bands::<V, 3>(&folded, &t.analysis, k, &mut made),
-            2 => analyse_bands::<V, 2>(&folded, &t.analysis, k, &mut made),
-            _ => analyse_bands::<V, 1>(&folded, &t.analysis, k, &mut made),
-        };
-    }
-    if from < to {
-        out.re[from..to].copy_from_slice(&made.re[from..to]);
-        out.im[from..to].copy_from_slice(&made.im[from..to]);
+    // Whether registers hold just the bands that are asked for.
+    let exact = (to.max(from) - from).is_multiple_of(V::WIDTH);
+    let mut more = Row::ZERO;
+    for (folded, out) in folded.iter().zip(out) {
+        let made = if exact { &mut *out } else { &mut more };
+        let mut k = from;
+        while k < to {
+            // As many sums at a time as registers hold; not few, where each would wait for its own
+            // last addition.
+            k += match (to - k).div_ceil(V::WIDTH) {
+                6 => analyse_bands::<V, 6>(folded, &t.analysis, k, made),
+                5 => analyse_bands::<V, 5>(folded, &t.analysis, k, made),
+                4.. => analyse_bands::<V, 4>(folded, &t.analysis, k, made),
+                3 => analyse_bands::<V, 3>(folded, &t.analysis, k, made),
+                2 => analyse_bands::<V, 2>(folded, &t.analysis, k, made),
+                _ => analyse_bands::<V, 1>(folded, &t.analysis, k, made),
+            };
+        }
+        if !exact {
+            out.re[from..to].copy_from_slice(&more.re[from..to]);
+            out.im[from..to].copy_from_slice(&more.im[from..to]);
+        }
     }
 }
 
@@ -1089,82 +1093,104 @@ fn analyse_bands<V: Lanes, const N: usize>(
     bands
 }
 
-/// The synthesis bank's memory: ten slots of 128 values, the newest first. A new slot goes in
-/// front of the others, and they move only when the room there is used up.
+/// The synthesis bank's memory: slots of 128 values, the newest first. New slots go in front of
+/// the nine that are still wanted, which move only when the room there is used up.
 pub(crate) struct SynthesisHistory {
-    values: [f32; 1280 + 128 * SPARE_SLOTS],
+    values: [f32; PAST + 128 * SLOTS],
     /// Where the newest slot begins.
     at: usize,
 }
 
-const SPARE_SLOTS: usize = 7;
+/// Values of the slots before that a slot's sound takes.
+const PAST: usize = 9 * 128;
 
 impl SynthesisHistory {
     pub(crate) fn new() -> Self {
         SynthesisHistory {
-            values: [0.0; 1280 + 128 * SPARE_SLOTS],
+            values: [0.0; PAST + 128 * SLOTS],
             at: 0,
         }
     }
 
-    /// Drops the oldest slot and gives the ten with a new one, yet to be written, in front.
-    fn next(&mut self) -> &mut [f32; 1280] {
-        if self.at < 128 {
-            let to = 128 * SPARE_SLOTS;
-            self.values.copy_within(self.at..self.at + 1152, to + 128);
+    /// Room for `slots` new slots, at most a frame's, in front of the last nine; and these.
+    fn next(&mut self, slots: usize) -> &mut [f32] {
+        let new = 128 * slots;
+        if self.at < new {
+            let to = 128 * SLOTS;
+            self.values.copy_within(self.at..self.at + PAST, to);
             self.at = to;
-        } else {
-            self.at -= 128;
         }
-        (&mut self.values[self.at..self.at + 1280])
-            .try_into()
-            .expect("1280 values")
+        self.at -= new;
+        &mut self.values[self.at..self.at + new + PAST]
     }
 }
 
 widest!(
-    /// One slot of 64 complex bands to 64 samples, 4.6.18.4.2. The sign of a band's zero does not
-    /// matter: the sums start at +0, and what starts so never becomes -0, so that a zero of either
-    /// sign adds nothing.
-    pub(crate) fn synthesise_slot(
+    /// Slots of 64 complex bands, at most a frame's, to 64 samples each, 4.6.18.4.2. The sign of a
+    /// band's zero does not matter: the sums start at +0, and what starts so never becomes -0, so
+    /// that a zero of either sign adds nothing.
+    pub(crate) fn synthesise_slots(
         history: &mut SynthesisHistory,
-        input: &Row<64>,
+        input: &[Row<64>],
         out: &mut [f32],
-    ) = synthesise_slot_in
+    ) = synthesise_slots_in
 );
 
 #[inline(always)]
-fn synthesise_slot_in<V: Lanes>(history: &mut SynthesisHistory, input: &Row<64>, out: &mut [f32]) {
+fn synthesise_slots_in<V: Lanes>(
+    history: &mut SynthesisHistory,
+    input: &[Row<64>],
+    out: &mut [f32],
+) {
     let t = qmf_tables();
-    let history = history.next();
-    // Nor do the bands above the last one with sound.
-    let used = (0..64)
-        .rposition(|k| input.re[k] != 0.0 || input.im[k] != 0.0)
-        .map_or(0, |last| last + 1);
-    let slot = history.first_chunk_mut::<128>().expect("a slot");
+    let history = history.next(input.len());
+    let (slots, _) = history.as_chunks_mut::<128>();
+    let slots = &mut slots[..input.len()];
     if t.mirrored {
-        modulate_mirrored_in::<V>(t, input, used, slot);
+        modulate_mirrored_in::<V>(t, input, slots);
     } else {
-        modulate_in::<V>(t, input, used, slot);
+        modulate_in::<V>(t, input, slots);
     }
     let level = V::splat(1.0f32 / LEVEL_SCALE);
-    for (i, out) in V::blocks_mut(&mut out[..64]).0.iter_mut().enumerate() {
-        let mut sum = V::splat(0.0);
-        // 256 of the memory go with 128 of the window: the first 64 and the last of each.
-        for (h, c) in history
-            .as_chunks::<256>()
+    // 256 of the memory go with 128 of the window: the first 64 and the last of each. A register's
+    // factors stay in place while it goes through all slots.
+    for i in 0..64 / V::WIDTH {
+        let at = i * V::WIDTH;
+        let factors: [(V, V); 5] = std::array::from_fn(|j| {
+            let c = &SBR_QMF_C.as_chunks::<128>().0[j];
+            (V::at(&c[..64], at), V::at(&c[64..], at))
+        });
+        for (s, out) in out[..64 * input.len()]
+            .as_chunks_mut::<64>()
             .0
-            .iter()
-            .zip(SBR_QMF_C.as_chunks::<128>().0)
+            .iter_mut()
+            .enumerate()
         {
-            let (first, last) = (V::blocks(&h[..64]).0, V::blocks(&h[192..]).0);
-            let (c_first, c_last) = c.split_at(64);
-            let (c_first, c_last) = (V::blocks(c_first).0, V::blocks(c_last).0);
-            sum = sum.add(V::load(&first[i]).mul(V::load(&c_first[i])));
-            sum = sum.add(V::load(&last[i]).mul(V::load(&c_last[i])));
+            let history = &history[128 * (input.len() - 1 - s)..];
+            let history = history.first_chunk::<1280>().expect("ten slots");
+            let mut sum = V::splat(0.0);
+            for (h, c) in history.as_chunks::<256>().0.iter().zip(&factors) {
+                sum = sum.add(V::at(&h[..64], at).mul(c.0));
+                sum = sum.add(V::at(&h[192..], at).mul(c.1));
+            }
+            sum.mul(level).put(out, at);
         }
-        sum.mul(level).store(out);
     }
+}
+
+/// Bands up to the last one with sound: those above it add nothing to a synthesis.
+pub(crate) fn bands_with_sound(input: &Row<64>) -> usize {
+    (0..64)
+        .rposition(|k| input.re[k] != 0.0 || input.im[k] != 0.0)
+        .map_or(0, |last| last + 1)
+}
+
+fn all_bands_with_sound(input: &[Row<64>]) -> [usize; SLOTS] {
+    let mut used = [0; SLOTS];
+    for (used, input) in used.iter_mut().zip(input) {
+        *used = bands_with_sound(input);
+    }
+    used
 }
 
 /// Registers of synthesis sums made at a time: enough that none waits for its last addition.
@@ -1182,22 +1208,27 @@ fn factor<V: Lanes>(first: &Row<LANES>, last: &Row<LANES>, i: usize) -> (V, V) {
     )
 }
 
-/// The 128 sums of a synthesis slot over the first `used` bands.
+/// The 128 sums of each synthesis slot over its bands; the slots lie the newest first. All slots
+/// with one part of the factors, then with the next: the whole table does not fit the fastest
+/// memory of many processors.
 #[inline(always)]
-fn modulate_in<V: Lanes>(t: &QmfTables, input: &Row<64>, used: usize, slot: &mut [f32; 128]) {
-    let sums = V::blocks_mut(slot).0.as_chunks_mut::<SUMS>().0;
-    for (b, out) in sums.iter_mut().enumerate() {
+fn modulate_in<V: Lanes>(t: &QmfTables, input: &[Row<64>], slots: &mut [[f32; 128]]) {
+    let used = all_bands_with_sound(input);
+    for b in 0..128 / (SUMS * V::WIDTH) {
         let (first, last) = blocks_of_factors::<V>(t, b);
-        let mut sum = [V::splat(0.0); SUMS];
-        for k in 0..used.min(64) {
-            let (re, im) = (V::splat(input.re[k]), V::splat(input.im[k]));
-            for i in 0..SUMS {
-                let f = factor::<V>(&first[k], &last[k], i);
-                sum[i] = sum[i].add(re.mul(f.0).sub(im.mul(f.1)));
+        for ((input, &used), slot) in input.iter().zip(&used).zip(slots.iter_mut().rev()) {
+            let mut sum = [V::splat(0.0); SUMS];
+            for k in 0..used.min(64) {
+                let (re, im) = (V::splat(input.re[k]), V::splat(input.im[k]));
+                for i in 0..SUMS {
+                    let f = factor::<V>(&first[k], &last[k], i);
+                    sum[i] = sum[i].add(re.mul(f.0).sub(im.mul(f.1)));
+                }
             }
-        }
-        for i in 0..SUMS {
-            sum[i].store(&mut out[i]);
+            let out = &mut V::blocks_mut(slot).0.as_chunks_mut::<SUMS>().0[b];
+            for i in 0..SUMS {
+                sum[i].store(&mut out[i]);
+            }
         }
     }
 }
@@ -1208,38 +1239,77 @@ fn blocks_of_factors<V: Lanes>(t: &QmfTables, b: usize) -> (&[Row<LANES>; 64], &
     (&t.synthesis[first], &t.synthesis[first + V::FOURS - 1])
 }
 
+/// A band into the sums of [`modulate_mirrored_in`]; `times`: the band's parts times those of a
+/// factor.
+#[inline(always)]
+fn add_band<V: Lanes>(
+    sum: &mut [V; SUMS],
+    other: &mut [V; SUMS],
+    one: V,
+    first: &Row<LANES>,
+    last: &Row<LANES>,
+    times: impl Fn((V, V)) -> (V, V),
+) {
+    for i in 0..SUMS {
+        let (p, q) = times(factor(first, last, i));
+        sum[i] = sum[i].add(p.sub(q));
+        other[i] = other[i].add_product_of_one(p.add(q), one);
+    }
+}
+
 /// [`modulate_in`] for mirrored factors: where the sum for n adds p - q, the one for 127 - n adds
 /// -p - q. Rounding does not depend on the sign, so that sum is minus the one of p + q, but for
 /// the sign of a zero, which is + in every sum that starts at +0: hence `0.0 -`.
 #[inline(always)]
-fn modulate_mirrored_in<V: Lanes>(
-    t: &QmfTables,
-    input: &Row<64>,
-    used: usize,
-    slot: &mut [f32; 128],
-) {
-    let (front, back) = slot.split_at_mut(64);
-    let front = V::blocks_mut(front).0.as_chunks_mut::<SUMS>().0;
-    let back = V::blocks_mut(back).0.as_chunks_mut::<SUMS>().0;
+fn modulate_mirrored_in<V: Lanes>(t: &QmfTables, input: &[Row<64>], slots: &mut [[f32; 128]]) {
     let zero = V::splat(0.0);
-    for (b, (out, mirror)) in front.iter_mut().zip(back.iter_mut().rev()).enumerate() {
+    // Four additions go with two multiplications.
+    let one = V::splat(std::hint::black_box(1.0));
+    let blocks = 64 / (SUMS * V::WIDTH);
+    let used = all_bands_with_sound(input);
+    for b in 0..blocks {
         let (first, last) = blocks_of_factors::<V>(t, b);
-        let mut sum = [zero; SUMS];
-        let mut other = [zero; SUMS];
-        for k in 0..used.min(64) {
-            let (re, im) = (V::splat(input.re[k]), V::splat(input.im[k]));
-            for i in 0..SUMS {
-                let f = factor::<V>(&first[k], &last[k], i);
-                let (p, q) = (re.mul(f.0), im.mul(f.1));
-                sum[i] = sum[i].add(p.sub(q));
-                other[i] = other[i].add(p.add(q));
+        for ((input, &used), slot) in input.iter().zip(&used).zip(slots.iter_mut().rev()) {
+            let mut sum = [zero; SUMS];
+            let mut other = [zero; SUMS];
+            let used = used.min(64);
+            let (re, re_rest) = input.re[..used].as_chunks::<4>();
+            let (im, im_rest) = input.im[..used].as_chunks::<4>();
+            let (first4, first_rest) = first[..used].as_chunks::<4>();
+            let (last4, last_rest) = last[..used].as_chunks::<4>();
+            for (((re, im), first), last) in re.iter().zip(im).zip(first4).zip(last4) {
+                let (re, im) = (V::four(re), V::four(im));
+                let (sum, other) = (&mut sum, &mut other);
+                let [f0, f1, f2, f3] = first.each_ref();
+                let [l0, l1, l2, l3] = last.each_ref();
+                add_band(sum, other, one, f0, l0, |f| {
+                    (f.0.mul_by::<0>(re), f.1.mul_by::<0>(im))
+                });
+                add_band(sum, other, one, f1, l1, |f| {
+                    (f.0.mul_by::<1>(re), f.1.mul_by::<1>(im))
+                });
+                add_band(sum, other, one, f2, l2, |f| {
+                    (f.0.mul_by::<2>(re), f.1.mul_by::<2>(im))
+                });
+                add_band(sum, other, one, f3, l3, |f| {
+                    (f.0.mul_by::<3>(re), f.1.mul_by::<3>(im))
+                });
             }
-        }
-        for i in 0..SUMS {
-            sum[i].store(&mut out[i]);
-            zero.sub(other[i])
-                .reversed()
-                .store(&mut mirror[SUMS - 1 - i]);
+            let rest = re_rest.iter().zip(im_rest).zip(first_rest).zip(last_rest);
+            for (((re, im), first), last) in rest {
+                let (re, im) = (V::splat(*re), V::splat(*im));
+                let times = |f: (V, V)| (re.mul(f.0), im.mul(f.1));
+                add_band(&mut sum, &mut other, one, first, last, times);
+            }
+            let (front, back) = slot.split_at_mut(64);
+            let out = &mut V::blocks_mut(front).0.as_chunks_mut::<SUMS>().0[b];
+            let mirror = &mut V::blocks_mut(back).0.as_chunks_mut::<SUMS>().0[blocks - 1 - b];
+            for i in 0..SUMS {
+                sum[i].store(&mut out[i]);
+                zero.sub(other[i])
+                    .reversed()
+                    .store(&mut mirror[SUMS - 1 - i]);
+            }
         }
     }
 }
@@ -1260,7 +1330,8 @@ struct ChannelState {
     /// How many bands of `low` were made for the last frame: a frame with a high band takes none
     /// above it.
     analysed: usize,
-    /// The adjusted high band by frame slot; what runs past the frame waits at 32..
+    /// The adjusted high band by frame slot, and then low and high band together, as the synthesis
+    /// bank takes them; what runs past the frame waits at 32..
     high: [Row<64>; STORED],
     /// The slots at the start of the next frame the envelope of this frame still covers.
     tail_end: i32,
@@ -1333,12 +1404,9 @@ impl ChannelState {
         self.sine_index = 0;
     }
 
-    /// The bands `from` to `to` of slot `s` of the frame in `samples`.
-    fn analyse_bands(&mut self, s: usize, from: usize, to: usize) {
-        let history = self.samples[32 * (SLOTS - 1 - s)..]
-            .first_chunk()
-            .expect("a slot's samples");
-        analyse_slot(history, from, to, &mut self.low[HF_GEN + s]);
+    /// The bands `from` to `to` of the slots from `first` on of the frame in `samples`.
+    fn analyse_bands(&mut self, first: usize, from: usize, to: usize) {
+        analyse_slots(&self.samples, from, to, &mut self.low[HF_GEN + first..]);
     }
 
     /// Takes a frame of the core into `low`, after the last slots of the one before. `bands`:
@@ -1357,18 +1425,14 @@ impl ChannelState {
         // A frame without a high band is heard up to the top, and it starts with slots of the
         // last one.
         if bands.is_none() && self.analysed < 32 {
-            for s in SLOTS - HF_GEN..SLOTS {
-                self.analyse_bands(s, self.analysed, 32);
-            }
+            self.analyse_bands(SLOTS - HF_GEN, self.analysed, 32);
         }
         self.low.copy_within(SLOTS..STORED, 0);
         self.samples.copy_within(..ANALYSIS_PAST, FRAME);
         for (to, &x) in self.samples[..FRAME].iter_mut().rev().zip(core) {
             *to = x * LEVEL_SCALE;
         }
-        for s in 0..SLOTS {
-            self.analyse_bands(s, 0, wanted);
-        }
+        self.analyse_bands(0, 0, wanted);
         self.analysed = wanted;
         // The low band of a frame ends where its high band began: what the core has above that
         // is not to be heard, also not when this frame, which still reads the last one's final
@@ -2049,8 +2113,6 @@ pub struct Sbr {
     state: [Box<ChannelState>; 2],
     /// The generated high band before adjustment.
     made: Box<[Row<64>; STORED]>,
-    /// Low and high band together, as the synthesis bank takes them.
-    mixed: Box<[Row<64>; SLOTS]>,
     /// The second channel parametric stereo makes of a mono element.
     right: Box<[Row<64>; SLOTS]>,
     stereo: Option<Box<ParametricStereo>>,
@@ -2083,7 +2145,6 @@ impl Sbr {
             delta: [DeltaState::default(); 2],
             state: [ChannelState::new(), ChannelState::new()],
             made: Box::new([Row::ZERO; STORED]),
-            mixed: Box::new([Row::ZERO; SLOTS]),
             right: Box::new([Row::ZERO; SLOTS]),
             stereo: if channels == 1 && parametric_stereo {
                 Some(Box::new(ParametricStereo::new()))
@@ -2225,8 +2286,10 @@ impl Sbr {
                 // The gains of the next frame with data have nothing to be smoothed with.
                 c.smoothing_primed = false;
             }
-            for s in 0..SLOTS {
-                let low = &c.low[s + HF_ADJ];
+            for (s, (x, low)) in c.high.iter_mut().zip(&c.low[HF_ADJ..]).enumerate() {
+                if s == SLOTS {
+                    break;
+                }
                 let si = s as i32;
                 // The bands the low and the high one take of this slot.
                 let (low_end, end) = if si < c.tail_end {
@@ -2237,16 +2300,12 @@ impl Sbr {
                     (32, 32)
                 };
                 let (low_end, end) = (low_end as usize, end as usize);
-                let x = &mut self.mixed[s];
-                for (x, low, high) in [
-                    (&mut x.re, &low.re, &c.high[s].re),
-                    (&mut x.im, &low.im, &c.high[s].im),
-                ] {
+                for (x, low) in [(&mut x.re, &low.re), (&mut x.im, &low.im)] {
                     x[..low_end].copy_from_slice(&low[..low_end]);
-                    x[low_end..end].copy_from_slice(&high[low_end..end]);
                     x[end..].fill(0.0);
                 }
             }
+            let mixed = c.high.first_chunk_mut::<SLOTS>().expect("a frame");
             if active {
                 c.tail_end = (end - SLOTS as i32).max(0);
                 c.tail_kx = bands.kx;
@@ -2262,30 +2321,12 @@ impl Sbr {
                     .as_mut()
                     .expect("parametric stereo of a mono element");
                 let ahead: &[Row<32>] = &c.low[SLOTS + HF_ADJ..];
-                stereo.process(&mut self.mixed, ahead, &mut self.right);
+                stereo.process(mixed, ahead, &mut self.right);
                 let [o0, o1] = &mut *out;
-                for s in 0..SLOTS {
-                    synthesise_slot(
-                        &mut other.synthesis,
-                        &self.right[s],
-                        &mut o1[64 * s..64 * s + 64],
-                    );
-                }
-                for s in 0..SLOTS {
-                    synthesise_slot(
-                        &mut c.synthesis,
-                        &self.mixed[s],
-                        &mut o0[64 * s..64 * s + 64],
-                    );
-                }
+                synthesise_slots(&mut other.synthesis, &self.right[..], o1);
+                synthesise_slots(&mut c.synthesis, mixed, o0);
             } else {
-                for s in 0..SLOTS {
-                    synthesise_slot(
-                        &mut c.synthesis,
-                        &self.mixed[s],
-                        &mut out[ch][64 * s..64 * s + 64],
-                    );
-                }
+                synthesise_slots(&mut c.synthesis, mixed, &mut out[ch]);
             }
         }
         if self.stereo_seen {
@@ -2475,20 +2516,21 @@ impl Sbr {
 
 #[cfg(test)]
 widest!(
-    fn modulate(t: &QmfTables, input: &Row<64>, used: usize, slot: &mut [f32; 128]) = modulate_in
+    fn modulate(t: &QmfTables, input: &[Row<64>], slots: &mut [[f32; 128]]) = modulate_in
 );
 
 #[cfg(test)]
 widest!(
-    fn modulate_mirrored(t: &QmfTables, input: &Row<64>, used: usize, slot: &mut [f32; 128]) =
+    fn modulate_mirrored(t: &QmfTables, input: &[Row<64>], slots: &mut [[f32; 128]]) =
         modulate_mirrored_in
 );
 
 /// For the tests: `slots[1]` and `slots[2]` by the plain and by the mirrored modulation.
 #[cfg(test)]
-pub(crate) fn both_modulations(input: &Row<64>, used: usize, slots: &mut [[f32; 128]; 3]) {
-    modulate(qmf_tables(), input, used, &mut slots[1]);
-    modulate_mirrored(qmf_tables(), input, used, &mut slots[2]);
+pub(crate) fn both_modulations(input: &Row<64>, slots: &mut [[f32; 128]; 3]) {
+    let input = std::slice::from_ref(input);
+    modulate(qmf_tables(), input, &mut slots[1..2]);
+    modulate_mirrored(qmf_tables(), input, &mut slots[2..]);
 }
 
 #[cfg(test)]
