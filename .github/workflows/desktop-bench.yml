@@ -137,7 +137,8 @@ jobs:
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
           rustup default "$RUST_TOOLCHAIN"
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends ffmpeg python3-numpy > /dev/null
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg python3-numpy \
+            pkg-config libavformat-dev libavcodec-dev libavutil-dev > /dev/null
       - name: Both builds
         run: |
           git fetch -q --depth 1 origin "$DECODER_BASE"
@@ -146,6 +147,10 @@ jobs:
             (cd "$tree/desktop" && cargo build --locked --release -p lj-analysis \
               --example decode_digest --example path_bench)
           done
+          (cd desktop && cargo build --locked --release -p lj-analysis --example decode_speed)
+          # libavcodec as the system has it: something to compare with, in no build of the app.
+          cc -O2 desktop/tools/decoder-bench/reference.c -o "$RUNNER_TEMP/reference" \
+            $(pkg-config --cflags --libs libavformat libavcodec libavutil)
       - name: Songs
         run: |
           songs="$RUNNER_TEMP/songs"
@@ -163,4 +168,10 @@ jobs:
           set -o pipefail
           python3 -I desktop/tools/decoder-bench/compare.py "$RUNNER_TEMP/songs" \
             "$RUNNER_TEMP/base/desktop/target/release/examples" desktop/target/release/examples \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Next to libavcodec
+        run: |
+          set -o pipefail
+          python3 -I desktop/tools/decoder-bench/reference.py "$RUNNER_TEMP/songs" \
+            desktop/target/release/examples/decode_speed "$RUNNER_TEMP/reference" \
             | tee -a "$GITHUB_STEP_SUMMARY"
