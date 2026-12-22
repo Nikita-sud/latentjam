@@ -25,9 +25,9 @@ const fn table8() -> [u8; 256] {
     t
 }
 
-/// Eight tables so CRC-16 can take eight bytes per step; it runs over every byte of every frame.
-const fn tables16() -> [[u16; 256]; 8] {
-    let mut t = [[0u16; 256]; 8];
+/// Sixteen tables so CRC-16 can take sixteen bytes per step; it runs over every byte of every frame.
+const fn tables16() -> [[u16; 256]; 16] {
+    let mut t = [[0u16; 256]; 16];
     let mut i = 0;
     while i < 256 {
         let mut c = (i as u16) << 8;
@@ -44,7 +44,7 @@ const fn tables16() -> [[u16; 256]; 8] {
         i += 1;
     }
     let mut k = 1;
-    while k < 8 {
+    while k < 16 {
         let mut i = 0;
         while i < 256 {
             let prev = t[k - 1][i];
@@ -89,7 +89,7 @@ const fn tables32() -> [[u32; 256]; 8] {
 }
 
 static T8: [u8; 256] = table8();
-static T16: [[u16; 256]; 8] = tables16();
+static T16: [[u16; 256]; 16] = tables16();
 static T32: [[u32; 256]; 8] = tables32();
 
 pub(crate) fn crc8(data: &[u8]) -> u8 {
@@ -98,19 +98,16 @@ pub(crate) fn crc8(data: &[u8]) -> u8 {
 
 pub(crate) fn crc16(data: &[u8]) -> u16 {
     let mut c: u16 = 0;
-    let (blocks, rest) = data.as_chunks::<8>();
+    let (blocks, rest) = data.as_chunks::<16>();
     for ch in blocks {
         // The running CRC folds into the first two bytes of the block.
-        let b0 = ch[0] ^ (c >> 8) as u8;
-        let b1 = ch[1] ^ c as u8;
-        c = T16[7][b0 as usize]
-            ^ T16[6][b1 as usize]
-            ^ T16[5][ch[2] as usize]
-            ^ T16[4][ch[3] as usize]
-            ^ T16[3][ch[4] as usize]
-            ^ T16[2][ch[5] as usize]
-            ^ T16[1][ch[6] as usize]
-            ^ T16[0][ch[7] as usize];
+        let first =
+            T16[15][(ch[0] ^ (c >> 8) as u8) as usize] ^ T16[14][(ch[1] ^ c as u8) as usize];
+        let mut others = 0;
+        for i in 2..16 {
+            others ^= T16[15 - i][ch[i] as usize];
+        }
+        c = first ^ others;
     }
     for &b in rest {
         c = (c << 8) ^ T16[0][((c >> 8) as u8 ^ b) as usize];
