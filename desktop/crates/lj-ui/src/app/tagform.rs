@@ -5,13 +5,15 @@
 //! share, BulkTagEditorSheet.kt). What changed, what is wrong with a value, and the [`TagEdits`]
 //! a save asks lj-tags for. Saving itself goes through lj-tags' durable writer (`save`).
 
+use std::cell::Cell;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use lj_tags::tag_io::RandomAccessSource;
 use lj_tags::tag_model::{CoverEdit, TagEdits, TagNumbers};
 use lj_tags::write::{
-    DurableWriter, FileRecoveryDirectory, FileTargetFile, TagRecovery, WriteResult,
+    DurableWriter, FileRecoveryDirectory, FileTargetFile, TagRecovery, TargetFile, WriteResult,
 };
 use lj_tags::{TagRefusal, TagSnapshot};
 
@@ -439,11 +441,63 @@ pub enum Saved {
     Failed(String),
 }
 
+/// A file that remembers whether the system refused any use of it because another program has
+/// it: what reads and writes tags puts such an error into words, or takes it for the file's end.
+struct Watched<F> {
+    file: F,
+    in_use: Cell<bool>,
+}
+
+impl<F> Watched<F> {
+    fn new(file: F) -> Self {
+        Self {
+            file,
+            in_use: Cell::new(false),
+        }
+    }
+
+    fn see<T>(&self, done: io::Result<T>) -> io::Result<T> {
+        if done.as_ref().is_err_and(lj_platform::in_use::is) {
+            self.in_use.set(true);
+        }
+        done
+    }
+}
+
+impl<F: RandomAccessSource> RandomAccessSource for Watched<F> {
+    fn len(&self) -> u64 {
+        self.file.len()
+    }
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+        self.see(self.file.read_at(offset, buf))
+    }
+}
+
+impl<F: TargetFile> TargetFile for Watched<F> {
+    fn write_at(&self, offset: u64, bytes: &[u8]) -> io::Result<()> {
+        self.see(self.file.write_at(offset, bytes))
+    }
+    fn set_len(&self, length: u64) -> io::Result<()> {
+        self.see(self.file.set_len(length))
+    }
+    fn force(&self) -> io::Result<()> {
+        self.see(self.file.force())
+    }
+}
+
 /// Reads a file's tags; a Matroska or WebM file's come refused (shown, never saved).
 pub fn read(path: &Path) -> Result<TagSnapshot, String> {
-    let src = lj_tags::FileSource::open(path).map_err(|_| s::tag_unreadable().to_string())?;
+    let src = lj_tags::FileSource::open(path).map_err(|e| {
+        if lj_platform::in_use::is(&e) {
+            s::file_in_use().to_string()
+        } else {
+            s::tag_unreadable().to_string()
+        }
+    })?;
+    let src = Watched::new(src);
     match lj_tags::read_tags_to_show(&src) {
         Ok(Some(t)) => Ok(t),
+        _ if src.in_use.get() => Err(s::file_in_use().to_string()),
         Ok(None) => Err(s::tag_unsupported().to_string()),
         Err(_) => Err(s::tag_unreadable().to_string()),
     }
@@ -506,6 +560,7 @@ pub fn save(
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
             Err(Saved::Failed(s::tag_read_only().to_string()))
         }
+        Err(e) if lj_platform::in_use::is(&e) => Err(Saved::Failed(s::file_in_use().to_string())),
         Err(_) => Err(Saved::Failed(s::tag_unreadable().to_string())),
     };
     // An earlier save of this file was interrupted: it is closed first, then this one is saved on
@@ -523,10 +578,24 @@ pub fn save(
             _ => {}
         }
     }
-    let file = match open() {
-        Ok(f) => f,
-        Err(saved) => return saved,
-    };
+    match open() {
+        Ok(file) => write_into(file, &dir, path, key, edits, seen, finished_forward),
+        Err(saved) => saved,
+    }
+}
+
+/// The last part of [`save`], on the open file. `finished_forward`: an earlier save of it was
+/// just closed as done.
+fn write_into(
+    file: impl TargetFile,
+    dir: &FileRecoveryDirectory,
+    path: &Path,
+    key: &str,
+    edits: &TagEdits,
+    seen: &TagSnapshot,
+    finished_forward: bool,
+) -> Saved {
+    let file = Watched::new(file);
     if !still_shows(&file, edits, seen) {
         return Saved::Failed(s::tag_changed_since().to_string());
     }
@@ -535,7 +604,7 @@ pub fn save(
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     let writer = DurableWriter::new(
-        &dir,
+        dir,
         move || {
             n += 1;
             format!("{stamp:x}-{n}")
@@ -548,6 +617,10 @@ pub fn save(
         // The earlier save, closed as done, already holds this edit.
         WriteResult::NoChange if finished_forward => Saved::Done,
         WriteResult::NoChange => Saved::Nothing,
+        // The file is as it was: another program would not let it be read or written.
+        WriteResult::Refused(_) | WriteResult::Failed { .. } if file.in_use.get() => {
+            Saved::Failed(s::file_in_use().to_string())
+        }
         WriteResult::Refused(r) => Saved::Failed(refusal_words(r).to_string()),
         WriteResult::NotEnoughSpace => Saved::Failed(s::tag_no_space().to_string()),
         WriteResult::Failed { .. } => Saved::Failed(s::tag_failed().to_string()),

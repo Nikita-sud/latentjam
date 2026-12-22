@@ -698,6 +698,18 @@ ru: Не удалось переместить файл в Корзину. Ни�
 en: Files kept because another track in the library plays the same file: %1$d.
 ru: Файлы оставлены, потому что другой трек медиатеки воспроизводит тот же файл: %1$d.
 
+[delete_in_use]
+## After track_delete_summary, or after dup_kept_bin, on Windows: %1$d is how many of the files
+## that stayed were open in another program.
+en: Files in use by another program: %1$d.
+ru: Файлы, занятые другой программой: %1$d.
+
+[file_in_use]
+## A snackbar, or the error line of the tag editor, on Windows: the file could not be read,
+## changed or moved to the Recycle Bin because another program has it open.
+en: Another program is using the file, so LatentJam left it as it is. Close it there and try again.
+ru: Файл занят другой программой, поэтому LatentJam оставил его как есть. Закройте его там и попробуйте ещё раз.
+
 [dup_trash_files]
 en: Move the other files to the Trash
 ru: Переместить остальные файлы в корзину

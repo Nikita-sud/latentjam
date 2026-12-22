@@ -453,3 +453,155 @@ fn a_file_changed_under_an_open_form_is_not_saved_into() {
     assert_eq!(values(&retitle), now(&track(&root)));
     fs::remove_dir_all(&root).unwrap();
 }
+
+/// The track with its `at`-th (1-based) read or write refused as Windows refuses one while
+/// another program has the file.
+struct Held {
+    file: FileTargetFile,
+    at: u32,
+    uses: Rc<Cell<u32>>,
+}
+
+impl Held {
+    fn use_it(&self) -> io::Result<()> {
+        self.uses.set(self.uses.get() + 1);
+        if self.uses.get() == self.at {
+            return Err(lj_platform::in_use::error("held".into()));
+        }
+        Ok(())
+    }
+}
+
+impl RandomAccessSource for Held {
+    fn len(&self) -> u64 {
+        self.file.len()
+    }
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+        self.use_it()?;
+        self.file.read_at(offset, buf)
+    }
+}
+
+impl TargetFile for Held {
+    fn write_at(&self, offset: u64, bytes: &[u8]) -> io::Result<()> {
+        self.use_it()?;
+        self.file.write_at(offset, bytes)
+    }
+    fn set_len(&self, length: u64) -> io::Result<()> {
+        self.use_it()?;
+        self.file.set_len(length)
+    }
+    fn force(&self) -> io::Result<()> {
+        self.use_it()?;
+        self.file.force()
+    }
+}
+
+/// Whichever read or write of the track another program's use of it refuses, in a save in place
+/// and in one that rewrites the file: the save says that the file is in use and leaves it as it
+/// was, goes through, or, when the refusal falls into the copying over the track, leaves the save
+/// to be finished as any interrupted one.
+#[test]
+fn a_save_refused_because_another_program_has_the_file_says_so() {
+    for padding in [400, 0] {
+        let original = mp3(padding);
+        let edits = title("A title longer than the old one, so that it needs the room");
+        let (mut refused, mut left, mut at) = (0, 0, 0);
+        loop {
+            at += 1;
+            let root = scratch("held");
+            fs::write(track(&root), &original).unwrap();
+            fs::create_dir_all(recovery(&root)).unwrap();
+            let seen = tagform::read(&track(&root)).unwrap();
+            let uses = Rc::new(Cell::new(0));
+            let file = Held {
+                file: FileTargetFile::open(&track(&root)).unwrap(),
+                at,
+                uses: uses.clone(),
+            };
+            let dir = FileRecoveryDirectory::new(recovery(&root));
+            let saved = super::write_into(file, &dir, &track(&root), KEY, &edits, &seen, false);
+            let now = fs::read(track(&root)).unwrap();
+            // Refused while the new file was being copied over the track: the record stays, and
+            // the next look at it, the other program gone, makes the file whole.
+            let pending = saved == Saved::Failed(s::tag_recovery_pending().to_string());
+            if pending {
+                interrupted::settle_key(&recovery(&root), KEY, &track(&root));
+                let whole = tagform::read(&track(&root)).unwrap();
+                assert!(
+                    whole.title == seen.title || whole.title == edits.title,
+                    "padding {padding}, use {at}"
+                );
+                assert_eq!(
+                    interrupted::settle_key(&recovery(&root), KEY, &track(&root)),
+                    interrupted::Finished::Unchanged
+                );
+            }
+            fs::remove_dir_all(&root).unwrap();
+            match saved {
+                Saved::Done => assert_ne!(now, original),
+                Saved::Failed(_) if pending => {
+                    left += 1;
+                    println!(
+                        "padding {padding}: use {at} of the file leaves the save to be finished"
+                    );
+                }
+                Saved::Failed(words) => {
+                    assert_eq!(words, s::file_in_use(), "padding {padding}, use {at}");
+                    assert_eq!(now, original, "padding {padding}, use {at}");
+                    refused += 1;
+                }
+                Saved::Nothing => panic!("padding {padding}, use {at}: nothing to save?"),
+            }
+            if uses.get() < at {
+                break;
+            }
+        }
+        println!("padding {padding}: {refused} refused, {left} left to finish, of {at}");
+        assert!(
+            refused > 3 && left < refused,
+            "padding {padding}: {refused}, {left} of {at}"
+        );
+    }
+}
+
+/// The same from the system itself: the file held by another handle that does not share it, then
+/// one that shares it for reading only, then one that locks it. The form does not open on a file
+/// it cannot read, and a save says why.
+#[cfg(windows)]
+#[test]
+fn a_file_windows_refuses_for_another_program_is_said_to_be_in_use() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let root = scratch("held-really");
+    let path = track(&root);
+    let original = mp3(400);
+    fs::write(&path, &original).unwrap();
+    let seen = tagform::read(&path).unwrap();
+    let edits = title("New title");
+    let save = || tagform::save(&recovery(&root), &path, KEY, &edits, &seen);
+    let in_use = || s::file_in_use().to_string();
+    const SHARE_READ: u32 = 1;
+
+    let held = fs::File::options().read(true).share_mode(0).open(&path);
+    assert_eq!(tagform::read(&path), Err(in_use()), "not shared");
+    assert_eq!(save(), Saved::Failed(in_use()), "not shared");
+    drop(held.unwrap());
+
+    let held = fs::File::options()
+        .read(true)
+        .share_mode(SHARE_READ)
+        .open(&path);
+    assert!(tagform::read(&path).is_ok(), "shared for reading");
+    assert_eq!(save(), Saved::Failed(in_use()), "shared for reading");
+    drop(held.unwrap());
+
+    let held = fs::File::options().write(true).open(&path).unwrap();
+    held.lock().unwrap();
+    assert_eq!(tagform::read(&path), Err(in_use()), "locked");
+    assert_eq!(save(), Saved::Failed(in_use()), "locked");
+    drop(held);
+
+    assert_eq!(fs::read(&path).unwrap(), original, "left as it was");
+    assert_eq!(save(), Saved::Done, "let go");
+    fs::remove_dir_all(&root).unwrap();
+}

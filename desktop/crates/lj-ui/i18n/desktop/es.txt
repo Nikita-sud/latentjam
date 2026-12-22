@@ -694,6 +694,18 @@ es: No se pudo mover el archivo a la Papelera de reciclaje. No se ha eliminado n
 en: Files kept because another track in the library plays the same file: %1$d.
 es: Archivos conservados porque otra pista de la biblioteca reproduce el mismo archivo: %1$d.
 
+[delete_in_use]
+## After track_delete_summary, or after dup_kept_bin, on Windows: %1$d is how many of the files
+## that stayed were open in another program.
+en: Files in use by another program: %1$d.
+es: Archivos en uso por otro programa: %1$d.
+
+[file_in_use]
+## A snackbar, or the error line of the tag editor, on Windows: the file could not be read,
+## changed or moved to the Recycle Bin because another program has it open.
+en: Another program is using the file, so LatentJam left it as it is. Close it there and try again.
+es: Otro programa está usando el archivo, así que LatentJam lo ha dejado como estaba. Ciérralo allí y vuelve a intentarlo.
+
 [dup_trash_files]
 en: Move the other files to the Trash
 es: Mover los demás archivos a la papelera

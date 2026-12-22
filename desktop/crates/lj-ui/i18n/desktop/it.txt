@@ -694,6 +694,18 @@ it: Impossibile spostare il file nel Cestino. Non è stato eliminato nulla.
 en: Files kept because another track in the library plays the same file: %1$d.
 it: File conservati perché un altro brano della libreria riproduce lo stesso file: %1$d.
 
+[delete_in_use]
+## After track_delete_summary, or after dup_kept_bin, on Windows: %1$d is how many of the files
+## that stayed were open in another program.
+en: Files in use by another program: %1$d.
+it: File in uso da un altro programma: %1$d.
+
+[file_in_use]
+## A snackbar, or the error line of the tag editor, on Windows: the file could not be read,
+## changed or moved to the Recycle Bin because another program has it open.
+en: Another program is using the file, so LatentJam left it as it is. Close it there and try again.
+it: Un altro programma sta usando il file, quindi LatentJam lo ha lasciato com’era. Chiudilo lì e riprova.
+
 [dup_trash_files]
 en: Move the other files to the Trash
 it: Sposta gli altri file nel Cestino

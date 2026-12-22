@@ -95,6 +95,14 @@ fn recycle_with(path: &Path, look_first: bool) -> (io::Result<PathBuf>, Seen) {
             ));
             return (Err(refused), Seen::default());
         }
+        // Before the second name is made: beside a file held open it could not be removed again.
+        if held_by_another(path) {
+            let refused = crate::in_use::error(format!(
+                "{} is not moved to the Recycle Bin: it is in use by another program",
+                path.display()
+            ));
+            return (Err(refused), Seen::default());
+        }
     }
     if let Some(folder) = path.parent() {
         tidy_second_names(folder);
@@ -161,10 +169,16 @@ fn recycle_with(path: &Path, look_first: bool) -> (io::Result<PathBuf>, Seen) {
                 },
                 _ => format!("; the file as it was is kept as {}", keep.display()),
             };
-            Err(io::Error::other(format!(
+            let words = format!(
                 "the Recycle Bin did not take {}: {why}{kept}",
                 path.display()
-            )))
+            );
+            // Taken by another program since the look before.
+            Err(if in_use_now(path) {
+                crate::in_use::error(format!("{words}; it is in use by another program"))
+            } else {
+                io::Error::other(words)
+            })
         }
         (_, true, _) => {
             // Left its place and is not in the bin: the kept name becomes the file again, unless
@@ -183,6 +197,24 @@ fn recycle_with(path: &Path, look_first: bool) -> (io::Result<PathBuf>, Seen) {
         }
     };
     (result, seen)
+}
+
+/// Whether another program has the file open in a way that keeps it from being moved. One that
+/// lets it go within about half a second (an antivirus, the search indexer) does not count.
+fn held_by_another(path: &Path) -> bool {
+    for wait in [10, 20, 40, 80, 160, 200] {
+        if !in_use_now(path) {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+    }
+    in_use_now(path)
+}
+
+/// Whether the file may not be opened for a move right now because another program has it.
+fn in_use_now(path: &Path) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::DELETE;
+    open(path, DELETE).is_err_and(|e| crate::in_use::is(&e))
 }
 
 /// The second name kept beside `path` while the system works.
@@ -1220,6 +1252,63 @@ mod tests {
         assert_eq!(std::fs::read(&taken_second).unwrap(), b"old");
         assert_eq!(std::fs::read(&mine_second).unwrap(), b"m");
         read_only(&kept, false);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Opens `file` as a program does that shares it for reading only, as most players do.
+    fn hold(file: &Path) -> std::fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(file)
+            .unwrap()
+    }
+
+    /// Runs everywhere: nothing is moved.
+    #[test]
+    fn a_file_another_program_holds_is_known_and_a_short_hold_is_waited_out() {
+        let dir = scratch("held");
+        let file = dir.join("latentjam-recycle-test.txt");
+        std::fs::write(&file, WORDS).unwrap();
+        assert!(!held_by_another(&file));
+        assert!(!held_by_another(&dir.join("not there")));
+        let held = hold(&file);
+        assert!(held_by_another(&file));
+        let short = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(held);
+        });
+        assert!(!held_by_another(&file), "let go within the wait");
+        short.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_in_use_stays_whole_with_no_second_name_and_says_so() {
+        if std::env::var_os("GITHUB_ACTIONS").is_none_or(|v| v != "true") {
+            println!("only on the machines of the automatic checks: it needs the bin on");
+            return;
+        }
+        let _settings = bin_settings();
+        let dir = scratch("in-use");
+        let file = dir.join("latentjam-recycle-test.txt");
+        std::fs::write(&file, WORDS).unwrap();
+        let held = hold(&file);
+        let e = super::super::move_to_trash(&file).expect_err("held by another program");
+        assert!(crate::in_use::is(&e), "{e}");
+        assert_eq!(std::fs::read(&file).unwrap(), WORDS);
+        assert!(!keep_name(&file).exists(), "no second name was made");
+        // Not looked at first, as when it is taken between the look and the move: what the
+        // system itself says, and the same words.
+        let told = moved(&file, false, &dir);
+        note(&said("a file in use, not looked at first", &told));
+        assert_eq!(told.windows, 0, "no window of the system's shows");
+        let why = told.result.expect_err("held by another program");
+        assert!(why.contains("in use by another program"), "{why}");
+        assert_eq!(std::fs::read(&file).unwrap(), WORDS);
+        drop(held);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

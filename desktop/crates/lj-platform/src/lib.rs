@@ -55,6 +55,9 @@ pub mod instance;
 /// How much memory the program may use (physical memory, or a container's limit).
 pub mod memory;
 
+/// Whether an error says that another program has the file open.
+pub mod in_use;
+
 /// Moving a file to the system's Trash or Recycle Bin, never deleting it.
 pub mod trash;
 

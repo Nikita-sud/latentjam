@@ -690,6 +690,18 @@ zh-Hans: 无法将文件移到回收站。未删除任何内容。
 en: Files kept because another track in the library plays the same file: %1$d.
 zh-Hans: 因资料库中另一首曲目播放同一文件而保留的文件：%1$d 个。
 
+[delete_in_use]
+## After track_delete_summary, or after dup_kept_bin, on Windows: %1$d is how many of the files
+## that stayed were open in another program.
+en: Files in use by another program: %1$d.
+zh-Hans: 正被其他程序使用的文件：%1$d 个。
+
+[file_in_use]
+## A snackbar, or the error line of the tag editor, on Windows: the file could not be read,
+## changed or moved to the Recycle Bin because another program has it open.
+en: Another program is using the file, so LatentJam left it as it is. Close it there and try again.
+zh-Hans: 其他程序正在使用此文件，因此 LatentJam 未对其做任何更改。请在该程序中关闭文件，然后重试。
+
 [dup_trash_files]
 en: Move the other files to the Trash
 zh-Hans: 将其他文件移到废纸篓
