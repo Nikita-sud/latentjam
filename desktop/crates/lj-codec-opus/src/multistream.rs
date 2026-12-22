@@ -197,7 +197,10 @@ impl MultistreamDecoder {
             }
             frame_size = ret;
             let n = frame_size as usize;
-            if s < self.coupled {
+            if nch == 2 && s < self.coupled && self.mapping[..2] == [0, 1] {
+                // Plain stereo is in place already.
+                pcm[..2 * n].copy_from_slice(&buf[..2 * n]);
+            } else if s < self.coupled {
                 for which in 0..2u8 {
                     let chans: Vec<usize> = self.channels_for(s, which).collect();
                     for chan in chans {

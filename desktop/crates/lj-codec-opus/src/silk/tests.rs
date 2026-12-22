@@ -311,3 +311,84 @@ fn garbage_never_panics() {
         let _ = &mut pcm;
     }
 }
+
+/// Whole numbers of 16 bits from `rng_bytes`, with every few of them at an end of the range.
+fn rng_i16(seed: u64, n: usize) -> Vec<i16> {
+    let pairs = rng_bytes(seed, 2 * n);
+    let pairs = pairs.as_chunks::<2>().0.iter().enumerate();
+    pairs
+        .map(|(i, &b)| match i % 7 {
+            0 => i16::MIN,
+            3 => i16::MAX,
+            _ => i16::from_le_bytes(b),
+        })
+        .collect()
+}
+
+/// The filters that sum whole windows, against the reference's sums term by term.
+#[test]
+fn window_sums_keep_the_references_values() {
+    use super::decode::lpc_synthesis;
+    use super::macros::*;
+    use super::resampler::INTERPOLATION_TAPS;
+    use super::sigproc::lpc_analysis_filter;
+    use super::tables::SILK_RESAMPLER_FRAC_FIR_12 as FIR;
+
+    for seed in 1..200u64 {
+        let len = 40 + seed as usize % 57;
+        let a: [i16; 16] = rng_i16(seed, 16).try_into().unwrap();
+        let sound = rng_i16(seed + 1000, len);
+
+        for d in [6, 8, 10, 12, 14, 16] {
+            let mut got = vec![0i16; len];
+            lpc_analysis_filter(&mut got, &sound, &a[..d], len, d);
+            for i in 0..len {
+                let want = if i < d {
+                    0
+                } else {
+                    let sum = (0..d).fold(0i32, |s, j| {
+                        s.wrapping_add(smulbb(sound[i - 1 - j] as i32, a[j] as i32))
+                    });
+                    let left = lshift(sound[i] as i32, 12).wrapping_sub(sum);
+                    sat16(rshift_round(left, 12)) as i16
+                };
+                assert_eq!(got[i], want, "seed {seed} order {d} at {i}");
+            }
+        }
+
+        let wide = |seed| -> Vec<i32> {
+            let (hi, lo) = (rng_i16(seed, len + 16), rng_i16(seed + 7, len + 16));
+            let both = hi.iter().zip(&lo);
+            both.map(|(&h, &l)| ((h as i32) << 16) | (l as u16 as i32))
+                .collect()
+        };
+        let (start, res) = (wide(seed + 2000), wide(seed + 3000));
+        let gain = wide(seed + 4000)[1] >> 6;
+        for order in [10usize, 16] {
+            let (mut state, mut got) = (start.clone(), vec![0i16; len]);
+            if order == 10 {
+                lpc_synthesis::<10>(&mut state, &res, &a, gain, &mut got);
+            } else {
+                lpc_synthesis::<16>(&mut state, &res, &a, gain, &mut got);
+            }
+            let mut plain = start.clone();
+            for i in 0..len {
+                let mut p = (order >> 1) as i32;
+                for j in 0..order {
+                    p = smlawb(p, plain[16 + i - j - 1], a[j] as i32);
+                }
+                plain[16 + i] = add_sat32(res[i], lshift_sat32(p, 4));
+                let want = sat16(rshift_round(smulww(plain[16 + i], gain), 8)) as i16;
+                assert_eq!(got[i], want, "seed {seed} order {order} at {i}");
+            }
+            assert_eq!(state, plain);
+        }
+    }
+
+    for (row, taps) in INTERPOLATION_TAPS.iter().enumerate() {
+        for c in 0..4 {
+            assert_eq!(taps[c], FIR[row * 4 + c]);
+            assert_eq!(taps[4 + c], FIR[(11 - row) * 4 + 3 - c]);
+        }
+    }
+}

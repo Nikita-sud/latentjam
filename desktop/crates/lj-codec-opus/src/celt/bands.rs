@@ -142,11 +142,11 @@ fn stereo_merge(buf: &mut [f32], x: usize, y: usize, mid: f32, n: usize) {
     }
     let lgain = celt_rsqrt(el);
     let rgain = celt_rsqrt(er);
-    for j in 0..n {
-        let l = mid * buf[x + j];
-        let r = buf[y + j];
-        buf[x + j] = lgain * (l - r);
-        buf[y + j] = rgain * (l + r);
+    let (before, after) = buf.split_at_mut(y);
+    for (x, y) in before[x..x + n].iter_mut().zip(&mut after[..n]) {
+        let (l, r) = (mid * *x, *y);
+        *x = lgain * (l - r);
+        *y = rgain * (l + r);
     }
 }
 

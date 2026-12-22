@@ -103,15 +103,19 @@ pub fn insertion_sort_increasing_all_values_i16(a: &mut [i16]) {
 /// `silk_LPC_analysis_filter`: out[d..len] = in filtered by 1 - B(z); out[..d] = 0.
 pub fn lpc_analysis_filter(out: &mut [i16], inp: &[i16], b: &[i16], len: usize, d: usize) {
     debug_assert!(d >= 6 && d.is_multiple_of(2) && d <= len);
-    for ix in d..len {
-        // in_ptr = &in[ix - 1]
-        let p = ix - 1;
-        let mut acc = smulbb(inp[p] as i32, b[0] as i32);
-        for j in 1..d {
-            acc = acc.wrapping_add(smulbb(inp[p - j] as i32, b[j] as i32));
-        }
-        acc = lshift(inp[p + 1] as i32, 12).wrapping_sub(acc);
-        out[ix] = sat16(rshift_round(acc, 12)) as i16;
+    let mut oldest_first = [0i16; 16];
+    let taps = &mut oldest_first[..d];
+    for (to, &b) in taps.iter_mut().rev().zip(b) {
+        *to = b;
+    }
+    for (out, line) in out[d..len].iter_mut().zip(inp[..len].windows(d + 1)) {
+        let (before, now) = (&line[..d], line[d]);
+        let predicted = before
+            .iter()
+            .zip(&*taps)
+            .fold(0i32, |acc, (&x, &b)| acc.wrapping_add(x as i32 * b as i32));
+        let left = lshift(now as i32, 12).wrapping_sub(predicted);
+        *out = sat16(rshift_round(left, 12)) as i16;
     }
     for o in out.iter_mut().take(d) {
         *o = 0;

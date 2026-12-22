@@ -330,13 +330,14 @@ impl CeltDecoder {
             let x1 = MEM_STRIDE + DECODE_BUFFER_SIZE - n;
             let mut m0 = self.preemph_mem_d[0];
             let mut m1 = self.preemph_mem_d[1];
-            for j in 0..n {
-                let tmp0 = self.decode_mem[x0 + j] + VERY_SMALL + m0;
-                let tmp1 = self.decode_mem[x1 + j] + VERY_SMALL + m1;
+            let (left, right) = (&self.decode_mem[x0..x0 + n], &self.decode_mem[x1..x1 + n]);
+            let frames = pcm[..2 * n].as_chunks_mut::<2>().0;
+            for ((frame, &l), &r) in frames.iter_mut().zip(left).zip(right) {
+                let tmp0 = l + VERY_SMALL + m0;
+                let tmp1 = r + VERY_SMALL + m1;
                 m0 = coef0 * tmp0;
                 m1 = coef0 * tmp1;
-                pcm[2 * j] = tmp0 * scale;
-                pcm[2 * j + 1] = tmp1 * scale;
+                *frame = [tmp0 * scale, tmp1 * scale];
             }
             self.preemph_mem_d = [m0, m1];
             return;

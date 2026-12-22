@@ -67,8 +67,8 @@ pub fn celt_exp2(x: f32) -> f32 {
 #[inline]
 pub fn celt_inner_prod(x: &[f32], y: &[f32], n: usize) -> f32 {
     let mut xy = 0.0f32;
-    for i in 0..n {
-        xy += x[i] * y[i];
+    for (&x, &y) in x[..n].iter().zip(&y[..n]) {
+        xy += x * y;
     }
     xy
 }
@@ -78,9 +78,9 @@ pub fn celt_inner_prod(x: &[f32], y: &[f32], n: usize) -> f32 {
 pub fn dual_inner_prod(x: &[f32], y01: &[f32], y02: &[f32], n: usize) -> (f32, f32) {
     let mut xy01 = 0.0f32;
     let mut xy02 = 0.0f32;
-    for i in 0..n {
-        xy01 += x[i] * y01[i];
-        xy02 += x[i] * y02[i];
+    for ((&x, &y01), &y02) in x[..n].iter().zip(&y01[..n]).zip(&y02[..n]) {
+        xy01 += x * y01;
+        xy02 += x * y02;
     }
     (xy01, xy02)
 }

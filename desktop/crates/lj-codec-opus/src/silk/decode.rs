@@ -421,6 +421,32 @@ pub(crate) fn decode_parameters(d: &mut ChannelState, ctrl: &mut DecoderControl,
     }
 }
 
+/// The short-term prediction of a subframe: each value of `state`, after the
+/// [`MAX_LPC_ORDER`] before it, is `res` plus the `ORDER` values before it weighted by `a_q12`
+/// (nearest first). The products are whole numbers: their sum may be made in any order.
+pub(crate) fn lpc_synthesis<const ORDER: usize>(
+    state: &mut [i32],
+    res: &[i32],
+    a_q12: &[i16; MAX_LPC_ORDER],
+    gain_q10: i32,
+    xq: &mut [i16],
+) {
+    let mut oldest_first = [0i32; ORDER];
+    for (to, &a) in oldest_first.iter_mut().rev().zip(a_q12) {
+        *to = a as i32;
+    }
+    for (i, (xq, &res)) in xq.iter_mut().zip(res).enumerate() {
+        let at = MAX_LPC_ORDER + i;
+        let p = state[at - ORDER..at]
+            .iter()
+            .zip(&oldest_first)
+            .fold((ORDER >> 1) as i32, |p, (&s, &a)| smlawb(p, s, a));
+        let now = add_sat32(res, lshift_sat32(p, 4));
+        state[at] = now;
+        *xq = sat16(rshift_round(smulww(now, gain_q10), 8)) as i16;
+    }
+}
+
 /// `silk_decode_core`: excitation, long- and short-term synthesis into `xq`.
 pub(crate) fn decode_core(
     d: &mut ChannelState,
@@ -436,6 +462,7 @@ pub(crate) fn decode_core(
     let mut s_ltp_q15 = vec![0i32; ltp_mem + frame_len];
     let mut res_q14 = vec![0i32; subfr_len];
     let mut s_lpc_q14 = vec![0i32; subfr_len + MAX_LPC_ORDER];
+    // The order is 10 or 16 (see `decoder_set_fs`); at 16 all of these are used.
     let mut a_q12_tmp = [0i16; MAX_LPC_ORDER];
 
     let offset_q10 = SILK_QUANTIZATION_OFFSETS_Q10[(d.indices.signal_type >> 1) as usize]
@@ -542,21 +569,15 @@ pub(crate) fn decode_core(
                 s_ltp_buf_idx += 1;
             }
         }
-        for i in 0..subfr_len {
-            let mut p = (order >> 1) as i32;
-            for j in 0..order {
-                p = smlawb(p, s_lpc_q14[MAX_LPC_ORDER + i - j - 1], a_q12_tmp[j] as i32);
-            }
-            let res = if voiced {
-                res_q14[i]
-            } else {
-                d.exc_q14[pexc + i]
-            };
-            s_lpc_q14[MAX_LPC_ORDER + i] = add_sat32(res, lshift_sat32(p, 4));
-            xq[pxq + i] = sat16(rshift_round(
-                smulww(s_lpc_q14[MAX_LPC_ORDER + i], gain_q10),
-                8,
-            )) as i16;
+        let res = if voiced {
+            &res_q14[..]
+        } else {
+            &d.exc_q14[pexc..pexc + subfr_len]
+        };
+        let xq = &mut xq[pxq..pxq + subfr_len];
+        match order {
+            10 => lpc_synthesis::<10>(&mut s_lpc_q14, res, &a_q12_tmp, gain_q10, xq),
+            _ => lpc_synthesis::<MAX_LPC_ORDER>(&mut s_lpc_q14, res, &a_q12_tmp, gain_q10, xq),
         }
         s_lpc_q14.copy_within(subfr_len..subfr_len + MAX_LPC_ORDER, 0);
         pexc += subfr_len;
