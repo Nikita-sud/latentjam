@@ -46,6 +46,8 @@ use crate::adts::{AdtsFrame, AdtsIndex};
 use crate::core::{FrameDecoder, FrameError, MAX_OUTPUT};
 
 #[cfg(test)]
+mod he_seek_tests;
+#[cfg(test)]
 mod noise_seek_tests;
 
 /// No access unit is larger: 6,144 bits a channel by the standard, 8,191 bytes by the ADTS
@@ -243,6 +245,9 @@ pub struct AacReader<R> {
     /// The sound of a frame of several access units.
     block: Vec<f32>,
     pcm: Vec<f32>,
+    /// What the packets of a seek start from, by packet: see `he_seek_tests`.
+    #[cfg(test)]
+    carried: Option<he_seek_tests::Straight>,
 }
 
 impl<R: Read + Seek> AacReader<R> {
@@ -375,6 +380,8 @@ impl<R: Read + Seek> AacReader<R> {
             pkt,
             block,
             pcm,
+            #[cfg(test)]
+            carried: None,
         })
     }
 
@@ -644,6 +651,8 @@ impl<R: Read + Seek> AacReader<R> {
             }
             want = (want * 2).max(1);
         }
+        #[cfg(test)]
+        self.carry(k);
         self.next = k;
         Ok(target)
     }
@@ -656,6 +665,8 @@ impl<R: Read + Seek> AacReader<R> {
         }
         self.src.read_packet(i, &mut self.pkt)?;
         let adts = adts_frame(&self.src, i);
+        #[cfg(test)]
+        self.carry(i);
         decode_packet(
             &mut self.dec,
             &self.pkt,

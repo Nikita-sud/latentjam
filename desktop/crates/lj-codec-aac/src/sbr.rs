@@ -1828,6 +1828,60 @@ fn shape(out: &mut [f32], src: &[f32], gain: &[f32], level: &[f32], noise: &[f32
     }
 }
 
+/// For the tests of a seek, by channel: what a straight decode has in a packet and a decoder that
+/// starts later does not. The noise and the sinusoids stand elsewhere in their tables, and the
+/// predictor's strength still remembers its start; so do sinusoids, for a frame.
+#[cfg(test)]
+#[derive(Clone)]
+pub(crate) struct Carried {
+    noise: Places,
+    memory: [Memory; 2],
+    stereo: Option<Box<ParametricStereo>>,
+}
+
+/// Of each channel, the place in the noise table and that in a sinusoid's turn.
+#[cfg(test)]
+type Places = [(usize, usize); 2];
+
+/// The predictor's strength and the modes it follows, and the bands with a sinusoid.
+#[cfg(test)]
+type Memory = ([f32; MAX_NOISE_BANDS], [i32; MAX_NOISE_BANDS], [bool; 64]);
+
+#[cfg(test)]
+impl Sbr {
+    pub(crate) fn to_carry(&self) -> Carried {
+        let c = [&self.state[0], &self.state[1]];
+        Carried {
+            noise: c.map(|c| (c.noise_index, c.sine_index)),
+            memory: c.map(|c| (c.chirp, c.inverse_filtering, c.sine)),
+            stereo: self.stereo.clone(),
+        }
+    }
+
+    /// Has the next frame start from the places in the noise and in the sinusoids of `from`, and
+    /// with `all` from its memory too: the predictor's, the sinusoids' and the decorrelator's.
+    /// Nothing the stream says is carried over.
+    pub(crate) fn carry(&mut self, from: &Carried, all: bool) {
+        self.carried = Some((from.noise, all.then_some(from.memory)));
+        if let (true, Some(to), Some(from)) = (all, &mut self.stereo, &from.stereo) {
+            to.carry_history(from);
+        }
+    }
+
+    /// After the restart a header may bring.
+    fn take_carried(&mut self) {
+        let Some((noise, memory)) = self.carried.take() else {
+            return;
+        };
+        for (ch, c) in self.state.iter_mut().enumerate() {
+            (c.noise_index, c.sine_index) = noise[ch];
+            if let Some(memory) = memory {
+                (c.chirp, c.inverse_filtering, c.sine) = memory[ch];
+            }
+        }
+    }
+}
+
 // -------------------------------------------------------------------------------- the tool
 
 /// Spectral band replication with parametric stereo, for one channel element (`ljaac::Sbr`).
@@ -1857,6 +1911,8 @@ pub struct Sbr {
     right: Box<[Row<64>; SLOTS]>,
     stereo: Option<Box<ParametricStereo>>,
     stereo_seen: bool,
+    #[cfg(test)]
+    carried: Option<(Places, Option<[Memory; 2]>)>,
 }
 
 impl Sbr {
@@ -1891,6 +1947,8 @@ impl Sbr {
                 None
             },
             stereo_seen: false,
+            #[cfg(test)]
+            carried: None,
         })
     }
 
@@ -1990,6 +2048,8 @@ impl Sbr {
             }
             self.restart = false;
         }
+        #[cfg(test)]
+        self.take_carried();
         // After a frame without usable data the deltas of the following frames have nothing to
         // build on: the high band stays off until the stream's next header.
         if !active {

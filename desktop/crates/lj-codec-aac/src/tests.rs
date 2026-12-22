@@ -1259,6 +1259,18 @@ fn every_packet_of_the_test_writer_is_sound() {
     let sum = |c: usize| (0..2048).map(|i| out[2 * i + c].powi(2)).sum::<f32>();
     let (l, r) = (sum(0), sum(1));
     assert!(l > 0.0 && (l / r).max(r / l) > 4.0, "not panned: {l} {r}");
+    let mut d = configured(&testenc::CONFIG);
+    for (n, p) in testenc::rich_stream(60, 21, Some(10)).iter().enumerate() {
+        assert_eq!(d.decode(p, &mut out), Ok(2048), "rich packet {n}");
+        assert!(!d.sbr_waiting_for_header(), "rich packet {n}: its SBR data");
+        assert!(
+            !d.stereo_waiting_for_header(),
+            "rich packet {n}: its stereo"
+        );
+        assert!(out[..4096].chunks(2).any(|c| c[0] != c[1]), "mono at {n}");
+        let loudest = out[..4096].iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        assert!((0.01..1.0).contains(&loudest), "rich packet {n}: {loudest}");
+    }
 }
 
 /// Counts the bytes read, so that a test sees how far back a seek started.

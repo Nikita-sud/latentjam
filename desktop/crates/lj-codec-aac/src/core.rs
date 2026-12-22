@@ -1278,7 +1278,7 @@ pub struct FrameDecoder {
     short_transform: Imdct,
     /// One SBR tool per channel element (LFE included: it passes the core through the same
     /// filterbanks, so that every channel keeps the same delay), when the core's rate allows SBR.
-    sbr: Vec<Sbr>,
+    pub(crate) sbr: Vec<Sbr>,
     pub(crate) noise_seed: u32,
     ms_used: Box<[u8; 8 * MAX_SFB]>,
     quantised: Box<[i32; FRAME]>,
