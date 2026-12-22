@@ -7,12 +7,15 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
+use iced::futures::StreamExt as _;
 use iced::widget::operation;
 use iced::{Rectangle, Task};
 use lj_backup::clearing::LeftClearing;
 use lj_dsp::EqSettings;
+use lj_history::favorites::FavoritesChange;
 use lj_library::playlist_orders::favorites_sorts;
 use lj_library::{
     AutoPlaylist, AutoPlaylistKind, FolderNode, FolderSort, FolderTree, Playlist, PlaylistSort,
@@ -24,7 +27,7 @@ use super::data::{Plays, Stores};
 use super::library::{Lib, Sections};
 use super::m3u::M3;
 use super::stats::{Period, StatsData};
-use super::tagform::{self, BulkForm, Field, Saved, TagForm};
+use super::tagform::{self, BulkForm, BulkResult, Field, Saved, TagForm};
 use super::{Act, App, Message, Page};
 use crate::strings as s;
 use crate::ui::menu::{Entry, Item as MenuItem};
@@ -80,6 +83,12 @@ pub enum Undo {
     Hide(Vec<String>),
     Playlist(Box<Playlist>, usize),
     Removed(String, Box<PlaylistTrackChange>),
+    /// Several hearts given or taken at once.
+    Favorites(Box<FavoritesChange>),
+    /// A track (by id) kept from SMART (`true`) or let back in.
+    ExcludedTrack(String, bool),
+    /// The same for artists, by name.
+    ExcludedArtists(Vec<String>, bool),
     /// A duplicate merge or a "Not duplicates".
     Duplicates(super::duplicates::Undone),
 }
@@ -173,7 +182,7 @@ impl Dialog {
                 form: Some(f),
                 saving: false,
                 ..
-            } => f.changed_count() > 0,
+            } => f.result.is_none() && f.changed_count() > 0,
             _ => false,
         }
     }
@@ -278,6 +287,10 @@ pub enum X {
     Discard,
     KeepEditing,
     Saved(u64, Vec<Saved>),
+    /// How many files of a save of several are done.
+    BulkProgress(u64, usize),
+    /// Ends a save of several files after the one being written.
+    BulkStop,
     SnackAction,
     SnackGone(u64),
     /// The analysis' status changed.
@@ -1397,19 +1410,14 @@ impl App {
             X::Favorite(songs) => {
                 let ids = self.ids(&songs);
                 match self.x.stores.toggle_favorites(&ids) {
-                    Ok((added, removed)) => {
+                    Ok(change) => {
                         if self.page == Page::Playlist(PlRef::Auto(AutoPlaylistKind::Favorites))
                             || self.page == Page::Playlists
                         {
                             self.rebuild();
                         }
-                        let text = if removed > 0 {
-                            s::favorites_removed(removed)
-                        } else {
-                            s::favorites_added(added)
-                        };
                         if songs.len() > 1 {
-                            return self.snack(text, None);
+                            return self.favorites_told(&ids, change);
                         }
                     }
                     Err(e) => return self.not_saved("favorites", &e),
@@ -1579,22 +1587,15 @@ impl App {
                 let Some(pl) = self.x.stores.playlist(&id) else {
                     return Task::none();
                 };
-                let ids: Vec<lj_history::types::TrackId> = pl
-                    .track_ids
-                    .iter()
-                    .filter(|t| self.lib.by_id.contains_key(t))
-                    .map(lj_history::types::TrackId::new)
+                let ids: Vec<String> = (pl.track_ids.iter().map(|t| t.as_str()))
+                    .filter(|&t| self.lib.by_id.contains_key(t))
+                    .map(str::to_string)
                     .collect();
-                let missing: Vec<String> = ids
-                    .iter()
-                    .map(|t| t.as_str().to_string())
-                    .filter(|t| !self.x.stores.is_favorite(t))
-                    .collect();
-                if missing.is_empty() {
+                if ids.iter().all(|t| self.x.stores.is_favorite(t)) {
                     return Task::none();
                 }
-                match self.x.stores.add_favorites(&missing) {
-                    Ok(added) => self.snack(s::favorites_added(added), None),
+                match self.x.stores.add_favorites(&ids) {
+                    Ok(change) => self.favorites_told(&ids, change),
                     Err(e) => self.not_saved("favorites", &e),
                 }
             }
@@ -1946,11 +1947,15 @@ impl App {
                 });
                 blocking(
                     move || {
-                        let read: Vec<_> = files
-                            .into_iter()
-                            .filter_map(|(p, id)| tagform::read(&p).ok().map(|s| (p, id, s)))
-                            .collect();
-                        let form = BulkForm::new(read);
+                        let (mut read, mut unread) = (Vec::new(), Vec::new());
+                        for (p, id) in files {
+                            match tagform::read(&p) {
+                                Ok(s) => read.push((p, id, s)),
+                                Err(why) => unread.push((id, why)),
+                            }
+                        }
+                        let mut form = BulkForm::new(read);
+                        form.left_out.extend(unread);
                         if form.files.is_empty() {
                             Err(s::bulk_nothing().to_string())
                         } else {
@@ -2088,23 +2093,27 @@ impl App {
                     return saves;
                 }
                 let done = results.iter().filter(|r| **r == Saved::Done).count();
-                let failed: Vec<&String> = results
-                    .iter()
+                let failed: Vec<String> = (results.iter())
                     .filter_map(|r| match r {
-                        Saved::Failed(w) => Some(w),
+                        Saved::Failed(w) => Some(w.clone()),
                         _ => None,
                     })
                     .collect();
+                let bulk = match &self.x.dialog {
+                    Some(Dialog::Bulk { form: Some(f), .. }) => Some(f),
+                    _ => None,
+                };
+                let result = bulk.map_or_else(BulkResult::default, |f| f.result_of(&results));
                 let rescan = if done > 0 && !self.library.folders().is_empty() {
                     // The scan reads again only the files whose size or time changed.
                     self.start_scan()
                 } else {
                     Task::none()
                 };
-                if failed.is_empty() {
+                if failed.is_empty() && result.not_changed.is_empty() {
                     self.x.dialog = None;
                     let text = if results.len() > 1 {
-                        s::bulk_result(done, results.len())
+                        s::bulk_result(result.saved, results.len())
                     } else {
                         s::tags_saved().to_string()
                     };
@@ -2115,20 +2124,27 @@ impl App {
                     };
                     return Task::batch([rescan, snack, saves]);
                 }
-                let words = if results.len() > 1 {
-                    format!("{} {}", s::bulk_result(done, results.len()), failed[0])
-                } else {
-                    failed[0].clone()
-                };
                 match &mut self.x.dialog {
-                    Some(Dialog::Tags { error, saving, .. })
-                    | Some(Dialog::Bulk { error, saving, .. }) => {
-                        *error = Some(words);
-                        *saving = false;
-                    }
+                    Some(Dialog::Tags { error, .. }) => *error = failed.first().cloned(),
+                    // The editor becomes the list of what was not changed, and why.
+                    Some(Dialog::Bulk { form: Some(f), .. }) => f.result = Some(result),
                     _ => {}
                 }
                 Task::batch([rescan, saves])
+            }
+            X::BulkProgress(g, n) => {
+                if g == self.x.dialog_for {
+                    if let Some(Dialog::Bulk { form: Some(f), .. }) = &mut self.x.dialog {
+                        f.done = n;
+                    }
+                }
+                Task::none()
+            }
+            X::BulkStop => {
+                if let Some(Dialog::Bulk { form: Some(f), .. }) = &mut self.x.dialog {
+                    f.stop.store(true, Ordering::Relaxed);
+                }
+                Task::none()
             }
             X::SnackAction => {
                 let Some(snack) = self.x.snack.take() else {
@@ -2159,6 +2175,23 @@ impl App {
                         Task::none()
                     }
                     Some(Undo::Duplicates(undone)) => self.undo_duplicates(undone),
+                    Some(Undo::Favorites(change)) => {
+                        match self.x.stores.undo_favorites(&change) {
+                            Ok(true) => {}
+                            Ok(false) => return self.tell(s::manage_failed().to_string()),
+                            Err(e) => return self.not_saved("favorites", &e),
+                        }
+                        self.rebuild();
+                        Task::none()
+                    }
+                    Some(Undo::ExcludedTrack(id, out)) => {
+                        let r = self.x.stores.set_tracks_excluded(&[id], !out);
+                        self.exclusions_saved(r)
+                    }
+                    Some(Undo::ExcludedArtists(names, out)) => {
+                        let r = self.x.stores.set_artists_excluded(&names, !out);
+                        self.exclusions_saved(r)
+                    }
                     None => Task::none(),
                 }
             }
@@ -2172,9 +2205,19 @@ impl App {
                 let Some(id) = self.lib.core.get(song).map(|t| t.id.0.to_string()) else {
                     return Task::none();
                 };
-                match self.x.stores.toggle_track_exclusion(&[id]) {
-                    Ok(true) => self.snack(s::track_excluded().to_string(), None),
-                    Ok(false) => self.snack(s::track_included().to_string(), None),
+                match self
+                    .x
+                    .stores
+                    .toggle_track_exclusion(std::slice::from_ref(&id))
+                {
+                    Ok(out) => {
+                        let text = if out {
+                            s::track_excluded()
+                        } else {
+                            s::track_included()
+                        };
+                        self.snack(text.to_string(), Some(Undo::ExcludedTrack(id, out)))
+                    }
                     Err(e) => {
                         eprintln!("[ui] SMART exclusions not saved: {e}");
                         self.snack(s::exclusion_failed().to_string(), None)
@@ -2191,8 +2234,15 @@ impl App {
                 let exclude = hiding.is_empty();
                 let names = if exclude { vec![credit] } else { hiding };
                 match self.x.stores.set_artists_excluded(&names, exclude) {
-                    Ok(()) if exclude => self.snack(s::artist_excluded().to_string(), None),
-                    Ok(()) => self.snack(s::artist_included().to_string(), None),
+                    Ok(()) => {
+                        let text = if exclude {
+                            s::artist_excluded()
+                        } else {
+                            s::artist_included()
+                        };
+                        let undo = Undo::ExcludedArtists(names, exclude);
+                        self.snack(text.to_string(), Some(undo))
+                    }
                     Err(e) => {
                         eprintln!("[ui] SMART exclusions not saved: {e}");
                         self.snack(s::exclusion_failed().to_string(), None)
@@ -2245,13 +2295,8 @@ impl App {
 
     /// Lets one excluded track or artist back in, from Settings' list.
     fn include(&mut self, track: Option<&str>, artist: Option<&str>) -> Task<Message> {
-        match self.x.stores.include(track, artist) {
-            Ok(()) => Task::none(),
-            Err(e) => {
-                eprintln!("[ui] SMART exclusions not saved: {e}");
-                self.snack(s::exclusion_failed().to_string(), None)
-            }
-        }
+        let r = self.x.stores.include(track, artist);
+        self.exclusions_saved(r)
     }
 
     fn go_to(&mut self, page: Page) -> Task<Message> {
@@ -2480,7 +2525,7 @@ impl App {
             Some(Dialog::Bulk {
                 count,
                 scope,
-                form: Some(form),
+                form: Some(mut form),
                 error,
                 saving: false,
                 discard,
@@ -2498,6 +2543,9 @@ impl App {
                 }
                 let edits = form.edits();
                 let (files, seen) = (form.files.clone(), form.seen.clone());
+                form.done = 0;
+                form.stop = Arc::default();
+                let stop = Arc::clone(&form.stop);
                 self.x.dialog = Some(Dialog::Bulk {
                     count,
                     scope,
@@ -2508,16 +2556,27 @@ impl App {
                 });
                 let g = self.x.dialog_for;
                 let recovery = self.deps.dirs.data.join("tag-recovery");
-                blocking(
+                let (tx, rx) = iced::futures::channel::mpsc::unbounded();
+                let save = blocking(
                     move || {
-                        files
-                            .iter()
-                            .zip(&seen)
-                            .map(|((p, id), seen)| tagform::save(&recovery, p, id, &edits, seen))
-                            .collect()
+                        let mut results = Vec::with_capacity(files.len());
+                        for ((p, id), seen) in files.iter().zip(&seen) {
+                            // Between two files only: the one being written is always finished.
+                            if stop.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            results.push(tagform::save(&recovery, p, id, &edits, seen));
+                            let _ = tx.unbounded_send(results.len());
+                        }
+                        results
                     },
                     move |r| xm(X::Saved(g, r)),
-                )
+                );
+                // Small files are saved faster than the window draws: the newest count only.
+                let counted = Task::run(rx.ready_chunks(256), move |n| {
+                    xm(X::BulkProgress(g, n.last().copied().unwrap_or(0)))
+                });
+                Task::batch([save, counted])
             }
             Some(Dialog::HistoryOff) => {
                 self.x.dialog = Some(Dialog::HistoryOff);
@@ -2564,6 +2623,41 @@ impl App {
                     }
                     _ => Task::none(),
                 }
+            }
+        }
+    }
+
+    /// Says how many of `ids` a change of several hearts gave or took, with Undo.
+    pub(super) fn favorites_told(
+        &mut self,
+        ids: &[String],
+        change: FavoritesChange,
+    ) -> Task<Message> {
+        let removed = change.removed_count();
+        let text = if removed > 0 {
+            s::favorites_removed(removed)
+        } else {
+            let asked: HashSet<&str> = ids.iter().map(String::as_str).collect();
+            let already = (change.before.iter())
+                .filter(|t| asked.contains(t.as_str()))
+                .count();
+            let added = s::favorites_added(change.added_count());
+            if already > 0 {
+                format!("{added} \u{b7} {}", s::favorites_already(already))
+            } else {
+                added
+            }
+        };
+        let undo = change.changed().then(|| Undo::Favorites(Box::new(change)));
+        self.snack(text, undo)
+    }
+
+    fn exclusions_saved(&mut self, r: std::io::Result<()>) -> Task<Message> {
+        match r {
+            Ok(()) => Task::none(),
+            Err(e) => {
+                eprintln!("[ui] SMART exclusions not saved: {e}");
+                self.snack(s::exclusion_failed().to_string(), None)
             }
         }
     }

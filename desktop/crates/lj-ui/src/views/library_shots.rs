@@ -17,6 +17,7 @@ use lj_library::{AlbumSort, AutoPlaylistKind, PlaylistSort, SongSortDirection};
 use lj_player::TrackDescriptor;
 
 use super::sound_shots::{click, deps, renderer, scratch, texts};
+use super::transfer_shots::finish;
 use crate::app::data::Stores;
 use crate::app::extra::{BulkScope, Dialog, PlDrag, PlRef, X};
 use crate::app::library::{Item, Lib};
@@ -737,5 +738,145 @@ fn long_lyrics_leave_the_editors_buttons_in_view() {
     let save = texts(&r, &a).into_iter().find(|(t, _)| t == s::save());
     let save = save.expect("the Save button").1;
     assert!(save.y + save.height < a.size.height);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn several_hearts_and_a_smart_choice_are_taken_back_by_undo() {
+    let root = scratch("lib-undo");
+    let mut a = window(&root, rock());
+    let (apple, other) = (id(&a, "Apple"), id(&a, "Banana"));
+    let _ = a.update(Message::X(X::Favorite(songs_of(&a, &["Apple"]))));
+    let all: Arc<[usize]> = (0..a.lib.core.len()).collect();
+    let _ = a.update(Message::X(X::Favorite(Arc::clone(&all))));
+    let said = format!(
+        "{} \u{b7} {}",
+        s::favorites_added(all.len() - 1),
+        s::favorites_already(1)
+    );
+    assert_eq!(told(&a), Some(said.as_str()));
+    let _ = a.update(Message::X(X::SnackAction));
+    assert_eq!(a.x.stores.favorite_list, std::slice::from_ref(&apple));
+
+    // A heart given after the change is not lost to its Undo: that is refused, and says so.
+    let _ = a.update(Message::X(X::Favorite(songs_of(&a, &["Apple", "Banana"]))));
+    let undo = a.x.snack.take();
+    let _ = a.update(Message::X(X::Favorite(songs_of(&a, &["Apple"]))));
+    a.x.snack = undo;
+    let _ = a.update(Message::X(X::SnackAction));
+    assert_eq!(told(&a), Some(s::manage_failed()));
+    assert_eq!(a.x.stores.favorite_list, [other]);
+
+    let song = at(&a, "Apple");
+    let _ = a.update(Message::X(X::ExcludeTrack(song)));
+    assert!(a.x.stores.track_excluded(&apple));
+    let _ = a.update(Message::X(X::SnackAction));
+    assert!(!a.x.stores.track_excluded(&apple));
+    let _ = a.update(Message::X(X::ExcludeArtist(song)));
+    assert!(a.x.stores.artist_excluded("Ann"));
+    let _ = a.update(Message::X(X::SnackAction));
+    assert!(!a.x.stores.artist_excluded("Ann"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// `n` small MP3 files in `root`, titled "Song 00"…, and the window that lists them.
+fn on_disk(root: &Path, n: usize) -> App {
+    let dir = root.join("music");
+    std::fs::create_dir_all(&dir).unwrap();
+    let songs = (0..n).map(|i| {
+        let title = format!("Song {i:02}");
+        let mut t = song("", &title, &["Ann"], "One", i as u32 + 1, 2001);
+        t.path = dir.join(format!("{i:02}.mp3"));
+        t.id = TrackId(t.path.to_string_lossy().into_owned());
+        let mut bytes = b"ID3\x03\x00\x00\0\0\0".to_vec();
+        bytes.push(10 + 1 + title.len() as u8);
+        bytes.extend_from_slice(b"TIT2\0\0\0");
+        bytes.push(1 + title.len() as u8);
+        bytes.extend_from_slice(b"\0\0\0");
+        bytes.extend_from_slice(title.as_bytes());
+        for _ in 0..4 {
+            bytes.extend_from_slice(&[0xff, 0xfb, 0x90, 0x64]);
+            bytes.resize(bytes.len() + 413, 0);
+        }
+        std::fs::write(&t.path, bytes).unwrap();
+        t
+    });
+    window(root, songs.collect())
+}
+
+/// Opens the editor of every song and gives them a genre.
+fn all_to_jazz(a: &mut App) {
+    use crate::app::tagform::Field;
+    let all: Arc<[usize]> = (0..a.lib.core.len()).collect();
+    let read = a.update(Message::X(X::EditTags(all)));
+    for m in finish(read) {
+        let _ = a.update(m);
+    }
+    let _ = a.update(Message::X(X::Input(Field::Genre, "Jazz".into())));
+}
+
+fn is_jazz(a: &App, i: usize) -> bool {
+    let tags = crate::app::tagform::read(&a.lib.core[i].path);
+    tags.is_ok_and(|t| t.genre.as_deref() == Some("Jazz"))
+}
+
+#[test]
+fn a_bulk_edit_names_each_file_it_did_not_change_and_why() {
+    let root = scratch("lib-bulk");
+    let r = renderer();
+    let mut a = on_disk(&root, 4);
+    let path = |a: &App, i: usize| a.lib.core[i].path.clone();
+    std::fs::write(path(&a, 2), b"no music at all").unwrap();
+    all_to_jazz(&mut a);
+    // One that cannot be edited is named before anything is saved.
+    let line = s::bulk_file_reason("Song 02", s::tag_unsupported());
+    assert!(shows(&a, &r, &line), "{:?}", texts(&r, &a));
+    std::fs::remove_file(path(&a, 1)).unwrap();
+    let save = a.update(Message::X(X::Submit));
+    assert!(shows(&a, &r, &s::bulk_saving(0, 3)) && shows(&a, &r, s::bulk_stop()));
+    let messages = finish(save);
+    let last = messages.iter().rev().find_map(|m| match m {
+        Message::X(X::BulkProgress(_, n)) => Some(*n),
+        _ => None,
+    });
+    assert_eq!(last, Some(3));
+    for m in messages {
+        let _ = a.update(m);
+    }
+    assert!(is_jazz(&a, 0) && is_jazz(&a, 3));
+    assert!(shows(&a, &r, &s::bulk_result(2, 3)));
+    assert!(shows(&a, &r, &s::bulk_not_changed(1)));
+    assert!(shows(
+        &a,
+        &r,
+        &s::bulk_file_reason("Song 01", s::tag_missing())
+    ));
+    // Nothing is left to discard: Done (or Esc) closes it at once.
+    let done = texts(&r, &a).into_iter().find(|(t, _)| t == s::done());
+    press_at(&mut a, &r, done.expect("Done").1.center());
+    assert!(a.x.dialog.is_none());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn stop_ends_a_bulk_edit_between_two_files() {
+    let root = scratch("lib-bulk-stop");
+    let mut a = on_disk(&root, 60);
+    all_to_jazz(&mut a);
+    let save = a.update(Message::X(X::Submit));
+    let _ = a.update(Message::X(X::BulkStop));
+    for m in finish(save) {
+        let _ = a.update(m);
+    }
+    let left: Vec<(String, String)> = match &a.x.dialog {
+        Some(Dialog::Bulk { form: Some(f), .. }) => f.result.clone().unwrap().not_changed,
+        // The files were all saved before the press.
+        _ => Vec::new(),
+    };
+    assert!(left.iter().all(|(_, why)| why == s::tag_stopped()));
+    for i in 0..60 {
+        let stopped = left.iter().any(|(id, _)| *id == a.lib.core[i].id.0);
+        assert_ne!(is_jazz(&a, i), stopped, "song {i}");
+    }
     let _ = std::fs::remove_dir_all(&root);
 }

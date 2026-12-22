@@ -584,13 +584,6 @@ ro.one: %1$d piesă din acest playlist nu este pe acest computer.
 ro.few: %1$d piese din acest playlist nu sunt pe acest computer.
 ro.other: %1$d de piese din acest playlist nu sunt pe acest computer.
 
-[bulk_refused]
-en.one: %1$d file can't be edited and is left as it is.
-en.other: %1$d files can't be edited and are left as they are.
-ro.one: %1$d fișier nu poate fi editat și rămâne neschimbat.
-ro.few: %1$d fișiere nu pot fi editate și rămân neschimbate.
-ro.other: %1$d de fișiere nu pot fi editate și rămân neschimbate.
-
 [language_system]
 ## The choice that follows the computer's own language list.
 en: System default

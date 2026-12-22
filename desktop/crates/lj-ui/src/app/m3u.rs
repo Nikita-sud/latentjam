@@ -386,18 +386,11 @@ impl App {
                 let Some(Dialog::M3u(offer)) = self.x.dialog.take() else {
                     return Task::none();
                 };
-                let missing: Vec<String> = offer
-                    .matched()
-                    .into_iter()
-                    .filter(|t| !self.x.stores.is_favorite(t))
-                    .collect();
-                if missing.is_empty() {
-                    return self.show_snack(s::favorites_added(0));
-                }
-                match self.x.stores.add_favorites(&missing) {
-                    Ok(added) => {
+                let matched = offer.matched();
+                match self.x.stores.add_favorites(&matched) {
+                    Ok(change) => {
                         self.rebuild();
-                        self.show_snack(s::favorites_added(added))
+                        self.favorites_told(&matched, change)
                     }
                     Err(e) => {
                         eprintln!("[m3u] favorites not saved: {e}");

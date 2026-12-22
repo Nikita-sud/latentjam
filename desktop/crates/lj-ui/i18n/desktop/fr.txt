@@ -581,12 +581,6 @@ en.other: %1$d tracks in this playlist are not on this computer.
 fr.one: %1$d morceau de cette playlist n’est pas sur cet ordinateur.
 fr.other: %1$d morceaux de cette playlist ne sont pas sur cet ordinateur.
 
-[bulk_refused]
-en.one: %1$d file can't be edited and is left as it is.
-en.other: %1$d files can't be edited and are left as they are.
-fr.one: %1$d fichier ne peut pas être modifié et reste tel quel.
-fr.other: %1$d fichiers ne peuvent pas être modifiés et restent tels quels.
-
 [language_system]
 ## The choice that follows the computer's own language list.
 en: System default

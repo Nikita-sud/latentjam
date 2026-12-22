@@ -584,13 +584,6 @@ uk.one: %1$d трек із цього плейлиста відсутній на
 uk.few: %1$d треки з цього плейлиста відсутні на цьому комп’ютері.
 uk.many: %1$d треків з цього плейлиста відсутні на цьому комп’ютері.
 
-[bulk_refused]
-en.one: %1$d file can't be edited and is left as it is.
-en.other: %1$d files can't be edited and are left as they are.
-uk.one: %1$d файл не можна змінити, він залишиться як є.
-uk.few: %1$d файли не можна змінити, вони залишаться як є.
-uk.many: %1$d файлів не можна змінити, вони залишаться як є.
-
 [language_system]
 ## The choice that follows the computer's own language list.
 en: System default

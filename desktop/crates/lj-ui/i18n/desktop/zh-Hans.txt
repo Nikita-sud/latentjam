@@ -578,11 +578,6 @@ en.one: %1$d track in this playlist is not on this computer.
 en.other: %1$d tracks in this playlist are not on this computer.
 zh-Hans.other: 此播放列表中有 %1$d 首曲目不在这台电脑上。
 
-[bulk_refused]
-en.one: %1$d file can't be edited and is left as it is.
-en.other: %1$d files can't be edited and are left as they are.
-zh-Hans.other: %1$d 个文件无法编辑，将保持原样。
-
 [language_system]
 ## The choice that follows the computer's own language list.
 en: System default

@@ -581,12 +581,6 @@ en.other: %1$d tracks in this playlist are not on this computer.
 tr.one: Bu çalma listesindeki %1$d parça bu bilgisayarda yok.
 tr.other: Bu çalma listesindeki %1$d parça bu bilgisayarda yok.
 
-[bulk_refused]
-en.one: %1$d file can't be edited and is left as it is.
-en.other: %1$d files can't be edited and are left as they are.
-tr.one: %1$d dosya düzenlenemiyor ve olduğu gibi bırakıldı.
-tr.other: %1$d dosya düzenlenemiyor ve olduğu gibi bırakıldı.
-
 [language_system]
 ## The choice that follows the computer's own language list.
 en: System default

@@ -8,6 +8,7 @@
 use std::cell::Cell;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use iced::widget::text_editor::{Action, Content, Edit};
@@ -366,12 +367,28 @@ impl BulkField {
     }
 }
 
+/// How a save of several files ended (BulkTagForm.kt `BulkResult`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BulkResult {
+    /// The files that hold the edit now; one that already did counts.
+    pub saved: usize,
+    pub total: usize,
+    /// The other files (id, why).
+    pub not_changed: Vec<(String, String)>,
+}
+
 #[derive(Clone, Debug)]
 pub struct BulkForm {
     pub files: Vec<(PathBuf, String)>,
     pub fields: Vec<(Field, BulkField)>,
-    /// Files whose tags cannot be edited; left out of the save.
-    pub refused: usize,
+    /// Files whose tags cannot be read or edited (id, why); left out of the save.
+    pub left_out: Vec<(String, String)>,
+    /// How many files the save under way has gone through.
+    pub done: usize,
+    /// Asks the save under way to stop before its next file.
+    pub stop: Arc<AtomicBool>,
+    /// The save ended without some of the files: what the editor shows from then on.
+    pub result: Option<BulkResult>,
     pub cover: CoverField,
     /// The tags each of `files` was filled from, in the same order (`save`).
     pub seen: Vec<TagSnapshot>,
@@ -389,7 +406,12 @@ fn leading_year(value: &str) -> Option<&str> {
 
 impl BulkForm {
     pub fn new(files: Vec<(PathBuf, String, TagSnapshot)>) -> BulkForm {
-        let refused = files.iter().filter(|f| !f.2.editable()).count();
+        let left_out = (files.iter().filter(|f| !f.2.editable()))
+            .map(|f| {
+                let why = f.2.refusal.map_or(s::tag_failed(), refusal_words);
+                (f.1.clone(), why.to_string())
+            })
+            .collect();
         let ok: Vec<&(PathBuf, String, TagSnapshot)> =
             files.iter().filter(|f| f.2.editable()).collect();
         let fields = Field::BULK
@@ -419,12 +441,31 @@ impl BulkForm {
             files: ok.iter().map(|x| (x.0.clone(), x.1.clone())).collect(),
             seen: ok.iter().map(|x| x.2.clone()).collect(),
             fields,
-            refused,
+            left_out,
+            done: 0,
+            stop: Arc::default(),
+            result: None,
             cover: CoverField {
                 can_remove: ok.iter().any(|x| x.2.cover.is_some()),
                 ..CoverField::default()
             },
         }
+    }
+
+    /// The files' results in their order; a file past the last one was not come to (Stop).
+    pub fn result_of(&self, results: &[Saved]) -> BulkResult {
+        let mut out = BulkResult {
+            total: self.files.len(),
+            ..BulkResult::default()
+        };
+        for (i, (_, id)) in self.files.iter().enumerate() {
+            match results.get(i) {
+                Some(Saved::Done | Saved::Nothing) => out.saved += 1,
+                Some(Saved::Failed(why)) => out.not_changed.push((id.clone(), why.clone())),
+                None => (out.not_changed).push((id.clone(), s::tag_stopped().to_string())),
+            }
+        }
+        out
     }
 
     pub fn field_mut(&mut self, f: Field) -> Option<&mut BulkField> {
@@ -841,7 +882,10 @@ mod tests {
             ("/c".into(), "c".into(), bad),
         ]);
         assert_eq!(form.files.len(), 2);
-        assert_eq!(form.refused, 1);
+        assert_eq!(
+            form.left_out,
+            [("c".to_string(), s::tag_damaged().to_string())]
+        );
         let artist = form.fields.iter().find(|x| x.0 == Field::Artist).unwrap();
         assert_eq!(artist.1.common, None);
         assert_eq!(form.changed_count(), 0);

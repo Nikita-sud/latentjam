@@ -584,13 +584,6 @@ he.one: %1$d שיר בפלייליסט הזה לא נמצא במחשב הזה.
 he.two: %1$d שירים בפלייליסט הזה לא נמצאים במחשב הזה.
 he.other: %1$d שירים בפלייליסט הזה לא נמצאים במחשב הזה.
 
-[bulk_refused]
-en.one: %1$d file can't be edited and is left as it is.
-en.other: %1$d files can't be edited and are left as they are.
-he.one: אי אפשר לערוך %1$d קובץ, והוא נשאר כפי שהוא.
-he.two: אי אפשר לערוך %1$d קבצים, והם נשארים כפי שהם.
-he.other: אי אפשר לערוך %1$d קבצים, והם נשארים כפי שהם.
-
 [language_system]
 ## The choice that follows the computer's own language list.
 en: System default
