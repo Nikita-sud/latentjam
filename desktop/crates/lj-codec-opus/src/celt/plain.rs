@@ -590,3 +590,28 @@ pub fn opus_fft_impl(st: &FftState, fout: &mut [f32]) {
         m = m2;
     }
 }
+
+/// `bits2pulses` for a row of the pulse cache.
+pub fn bits2pulses(cache: &[u8], bits: i32) -> i32 {
+    let mut lo = 0;
+    let mut hi = cache[0] as i32;
+    let bits = bits - 1;
+    for _ in 0..6 {
+        let mid = (lo + hi + 1) >> 1;
+        if cache[mid as usize] as i32 >= bits {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    let low = if lo == 0 {
+        -1
+    } else {
+        cache[lo as usize] as i32
+    };
+    if bits - low <= cache[hi as usize] as i32 - bits {
+        lo
+    } else {
+        hi
+    }
+}

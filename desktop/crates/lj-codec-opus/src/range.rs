@@ -203,15 +203,23 @@ impl<'a> RangeDecoder<'a> {
 
     /// `ec_dec_bits`: raw bits from the end of the buffer.
     pub fn bits(&mut self, bits: u32) -> u32 {
+        debug_assert!(bits <= 25);
         let mut window = self.end_window;
         let mut available = self.nend_bits;
         if (available as u32) < bits {
-            loop {
+            let end = self.storage.saturating_sub(self.end_offs) as usize;
+            if let Some(last) = self.buf.get(..end).and_then(|b| b.last_chunk()) {
+                // Whole bytes until the window has more than 24 bits, all at once.
+                let bytes = (EC_WINDOW_SIZE - available) as u32 / EC_SYM_BITS;
+                let new = u32::from_be_bytes(*last)
+                    & (u32::MAX >> (EC_WINDOW_SIZE as u32 - EC_SYM_BITS * bytes));
+                window |= new << available;
+                available += (EC_SYM_BITS * bytes) as i32;
+                self.end_offs += bytes;
+            }
+            while available <= EC_WINDOW_SIZE - EC_SYM_BITS as i32 {
                 window |= (self.read_byte_from_end() as u32) << available;
                 available += EC_SYM_BITS as i32;
-                if available > EC_WINDOW_SIZE - EC_SYM_BITS as i32 {
-                    break;
-                }
             }
         }
         let ret = window & ((1u64 << bits) - 1) as u32;

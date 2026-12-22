@@ -2,8 +2,9 @@
 
 Opus decoder for the LatentJam desktop app. It is a Rust port of the libopus reference decoder
 (RFC 6716 with the RFC 8251 updates), plus an Ogg Opus reader (RFC 7845) written for this
-crate. There is no C in the build, no `unsafe` (`#![forbid(unsafe_code)]`), and it depends only
-on `std`, `lj-core` and `lj-codecs`.
+crate. There is no C in the build, and it depends only on `std`, `lj-core` and `lj-codecs`. Its
+own code has no `unsafe` (`#![deny(unsafe_code)]`); the one kind there is comes from the macro
+`lj_codecs::widest!`, which calls loops compiled for AVX2 after asking the processor for it.
 
 ## Source of the port
 

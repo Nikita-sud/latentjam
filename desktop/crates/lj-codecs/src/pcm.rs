@@ -7,7 +7,7 @@ use std::io::{Read, Seek};
 
 use lj_core::{ChannelLayout, Decoder, Error, PcmFormat, Result};
 
-use crate::source::Source;
+use crate::source::{Source, CHUNK};
 use crate::{landed_ms, ms_to_frame};
 
 /// Frames handed out per `Decoder::read`.
@@ -126,13 +126,18 @@ impl<R: Read + Seek> PcmReader<R> {
         self.frame
     }
 
-    /// Reads up to `max_frames` raw frames into `self.raw`; returns the frame count.
-    fn read_raw(&mut self, max_frames: usize) -> Result<usize> {
+    /// The bytes of up to `max_frames` frames, as far as the header knows of frames.
+    fn bytes_of(&self, max_frames: usize) -> usize {
         let mut frames = max_frames as u64;
         if let Some(total) = self.layout.frames {
             frames = frames.min(total.saturating_sub(self.frame));
         }
-        let want = frames as usize * self.frame_bytes;
+        frames as usize * self.frame_bytes
+    }
+
+    /// Reads up to `max_frames` raw frames into `self.raw`; returns the frame count.
+    fn read_raw(&mut self, max_frames: usize) -> Result<usize> {
+        let want = self.bytes_of(max_frames);
         self.raw.resize(want, 0);
         let got = self.src.read_into(&mut self.raw)?;
         // A trailing partial frame (cut file) is dropped.
@@ -186,8 +191,20 @@ impl<R: Read + Seek> PcmReader<R> {
     /// Reads up to `max_frames` frames scaled to -1.0..1.0 (float data passes through, with
     /// NaN and infinities replaced by silence so they cannot reach the sound device).
     pub fn read_f32(&mut self, out: &mut Vec<f32>, max_frames: usize) -> Result<usize> {
-        let n = self.read_raw(max_frames)?;
-        samples_to_f32(&self.raw, self.layout.encoding, out);
+        let want = self.bytes_of(max_frames);
+        if want > CHUNK {
+            let n = self.read_raw(max_frames)?;
+            samples_to_f32(&self.raw, self.layout.encoding, out);
+            return Ok(n);
+        }
+        // So few bytes are turned into samples where they were read to.
+        let got = self.src.fill(want)?.min(want);
+        // A trailing partial frame (cut file) is dropped.
+        let n = got / self.frame_bytes;
+        let raw = &self.src.bytes()[..n * self.frame_bytes];
+        samples_to_f32(raw, self.layout.encoding, out);
+        self.src.consume(got);
+        self.frame += n as u64;
         Ok(n)
     }
 
@@ -209,6 +226,26 @@ impl<R: Read + Seek> PcmReader<R> {
 /// NaN and infinities made silence. A trailing partial sample is ignored. For containers that
 /// hand PCM out in blocks (Matroska).
 pub fn samples_to_f32(raw: &[u8], enc: Encoding, out: &mut Vec<f32>) {
+    // The usual kinds have loops of their own, which overwrite what `out` holds.
+    let usual = match enc {
+        Encoding::Int {
+            bytes,
+            big_endian: false,
+            unsigned: false,
+        } => match bytes {
+            2 => Some(from_i16 as fn(&mut [f32], &[u8])),
+            3 => Some(from_i24 as _),
+            4 => Some(from_i32 as _),
+            _ => None,
+        },
+        Encoding::F32 { big_endian: false } => Some(from_f32 as _),
+        _ => None,
+    };
+    if let Some(convert) = usual {
+        out.resize(raw.len() / enc.bytes(), 0.0);
+        convert(out, raw);
+        return;
+    }
     out.clear();
     match enc {
         Encoding::F32 { big_endian } => {
@@ -228,6 +265,73 @@ pub fn samples_to_f32(raw: &[u8], enc: Encoding, out: &mut Vec<f32>) {
     }
 }
 
+crate::widest! {
+    /// Samples of two bytes, the low one first.
+    #[inline(never)]
+    fn from_i16(out: &mut [f32], raw: &[u8]) = from_i16_any
+}
+
+#[inline(always)]
+fn from_i16_any(out: &mut [f32], raw: &[u8]) {
+    for (out, &c) in out.iter_mut().zip(raw.as_chunks::<2>().0) {
+        *out = f32::from(i16::from_le_bytes(c)) * (1.0 / 32768.0);
+    }
+}
+
+crate::widest! {
+    /// Samples of three bytes, the low one first.
+    #[inline(never)]
+    fn from_i24(out: &mut [f32], raw: &[u8]) = from_i24_any
+}
+
+#[inline(always)]
+fn from_i24_any(out: &mut [f32], raw: &[u8]) {
+    let of = |top: u32| (top as i32 >> 8) as f32 * (1.0 / 8_388_608.0);
+    // Four samples are three words, from which shifts take them.
+    let (fours, last) = out.as_chunks_mut::<4>();
+    let (words, rest) = raw.as_chunks::<12>();
+    for (out, c) in fours.iter_mut().zip(words) {
+        let word = |i: usize| u32::from_le_bytes([c[i], c[i + 1], c[i + 2], c[i + 3]]);
+        let (a, b, c) = (word(0), word(4), word(8));
+        *out = [
+            of(a << 8),
+            of(a >> 16 & 0xFF00 | b << 16),
+            of(b >> 8 & 0xFF_FF00 | c << 24),
+            of(c),
+        ];
+    }
+    for (out, &[a, b, c]) in last.iter_mut().zip(rest.as_chunks::<3>().0) {
+        *out = of(u32::from_le_bytes([0, a, b, c]));
+    }
+}
+
+crate::widest! {
+    /// Samples of four bytes, the low one first.
+    #[inline(never)]
+    fn from_i32(out: &mut [f32], raw: &[u8]) = from_i32_any
+}
+
+#[inline(always)]
+fn from_i32_any(out: &mut [f32], raw: &[u8]) {
+    for (out, &c) in out.iter_mut().zip(raw.as_chunks::<4>().0) {
+        *out = i32::from_le_bytes(c) as f32 * (1.0 / 2_147_483_648.0);
+    }
+}
+
+crate::widest! {
+    /// Floats, the low byte first.
+    #[inline(never)]
+    fn from_f32(out: &mut [f32], raw: &[u8]) = from_f32_any
+}
+
+#[inline(always)]
+fn from_f32_any(out: &mut [f32], raw: &[u8]) {
+    for (out, &c) in out.iter_mut().zip(raw.as_chunks::<4>().0) {
+        *out = finite(f32::from_le_bytes(c));
+    }
+}
+
+#[inline(always)]
 fn finite(v: f32) -> f32 {
     if v.is_finite() {
         v
@@ -402,6 +506,66 @@ mod tests {
         };
         decode_ints(&[0, 0, 0, 0x80], le32, &mut out);
         assert_eq!(out, [i32::MIN]);
+    }
+
+    /// The usual kinds' loops, at both widths, against the integers divided one by one.
+    #[test]
+    fn usual_kinds_are_the_plain_division() {
+        let mut seed = 11u64;
+        let raw: Vec<u8> = (0..3000)
+            .map(|i| {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                // Extremes too: every byte of some samples is the same.
+                match i / 12 % 9 {
+                    0 => 0,
+                    1 => 0xFF,
+                    2 => [0, 0x80, 0, 0x7F][i % 4],
+                    _ => (seed >> 40) as u8,
+                }
+            })
+            .collect();
+        type Loop = fn(&mut [f32], &[u8]);
+        let loops: [(u8, Loop, Loop); 3] = [
+            (2, from_i16, from_i16_any),
+            (3, from_i24, from_i24_any),
+            (4, from_i32, from_i32_any),
+        ];
+        let bits = |v: &[f32]| v.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+        for (bytes, wide, plain) in loops {
+            let enc = Encoding::Int {
+                bytes,
+                big_endian: false,
+                unsigned: false,
+            };
+            for len in (0..200).chain([2999, 3000]) {
+                let raw = &raw[..len];
+                let mut ints = Vec::new();
+                decode_ints(raw, enc, &mut ints);
+                let one = (1u64 << (8 * bytes - 1)) as f32;
+                let want: Vec<f32> = ints.iter().map(|&v| v as f32 / one).collect();
+                // What was in `out` before is gone.
+                let mut out = vec![7.0; 60];
+                samples_to_f32(raw, enc, &mut out);
+                assert_eq!(bits(&out), bits(&want), "{bytes} {len}");
+                for convert in [wide, plain] {
+                    out.fill(7.0);
+                    convert(&mut out, raw);
+                    assert_eq!(bits(&out), bits(&want), "{bytes} {len}");
+                }
+            }
+        }
+        let mut out = Vec::new();
+        let floats = [
+            1.5f32,
+            f32::NAN,
+            f32::INFINITY,
+            -0.0,
+            f32::NEG_INFINITY,
+            1e-40,
+        ];
+        let raw: Vec<u8> = floats.iter().flat_map(|v| v.to_le_bytes()).collect();
+        samples_to_f32(&raw, Encoding::F32 { big_endian: false }, &mut out);
+        assert_eq!(bits(&out), bits(&[1.5, 0.0, 0.0, -0.0, 0.0, 1e-40]));
     }
 
     #[test]

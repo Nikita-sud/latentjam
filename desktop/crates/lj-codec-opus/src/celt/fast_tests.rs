@@ -4,13 +4,16 @@
 //! The fast forms of the reference's loops against the loops themselves (`plain`): equal bit for
 //! bit, over every size in use, odd lengths and extreme values.
 
-use super::cwrs::{cwrsi, pvq_v};
+use super::cwrs::{cwrsi, most_pulses, pvq_v};
 use super::decoder::comb_filter;
 use super::mathops::isqrt32;
 use super::mdct::clt_mdct_backward;
 use super::plain;
-use super::tables::WINDOW120;
+use super::rate::{bits2pulses, cache_row, get_pulses};
+use super::tables::{EBAND5MS, WINDOW120};
 use super::vq::exp_rotation1;
+use super::NB_EBANDS;
+use crate::range::RangeDecoder;
 
 /// xorshift64*
 struct Rng(u64);
@@ -106,6 +109,10 @@ fn a_codeword_gives_the_references_pulses() {
             if (n.min(k) > 13 && bits > 31.0) || (n.min(k) > 14) {
                 continue;
             }
+            // The table's rows end where the cache asks for no more.
+            if k >= most_pulses(n as usize) as i32 {
+                continue;
+            }
             let count = pvq_v(n, k);
             if count < 2 {
                 continue;
@@ -123,6 +130,65 @@ fn a_codeword_gives_the_references_pulses() {
                 let y = plain::cwrsi(n, k, i, &mut b[..n as usize]);
                 assert_eq!(x.to_bits(), y.to_bits(), "{n} {k} {i}");
                 assert_eq!(a, b, "{n} {k} {i}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_pulse_cache_asks_for_no_codeword_outside_the_table() {
+    let mut largest = 0;
+    for band in 0..NB_EBANDS {
+        let width = (EBAND5MS[band + 1] - EBAND5MS[band]) as usize;
+        for lm in -1..=3 {
+            // Halves of a band only come from splits, which a band of one value has none of.
+            let n = if lm < 0 { width / 2 } else { width << lm };
+            if n < 2 {
+                continue;
+            }
+            let k = get_pulses(i32::from(cache_row(band, lm)[0])) as usize;
+            // U(n, k + 1) is looked at too.
+            assert!(k < most_pulses(n), "{n} {k}");
+            largest = largest.max(k);
+        }
+    }
+    assert_eq!(largest, 128);
+}
+
+#[test]
+fn the_looked_up_pulses_are_the_searched_ones() {
+    for lm in -1..=3 {
+        for band in 0..NB_EBANDS {
+            let row = cache_row(band, lm);
+            for bits in -300..2000 {
+                let want = plain::bits2pulses(row, bits);
+                assert_eq!(bits2pulses(band, lm, bits), want, "{lm} {band} {bits}");
+            }
+        }
+    }
+}
+
+#[test]
+fn raw_bits_are_those_from_the_buffers_end() {
+    let mut r = Rng(9);
+    for size in 0..40usize {
+        let data: Vec<u8> = (0..size).map(|_| r.next() as u8).collect();
+        for _ in 0..50 {
+            let mut dec = RangeDecoder::new(&data);
+            // The storage may be cut, as it is for redundancy.
+            let storage = r.below(size + 1);
+            dec.set_storage(storage as u32);
+            let mut at = 0;
+            while at < 8 * storage + 60 {
+                let count = r.below(26);
+                let want = (0..count).fold(0, |all, i| {
+                    let bit = at + i;
+                    // Zeros where the data has ended.
+                    let byte = (storage.checked_sub(bit / 8 + 1)).map_or(0, |i| data[i]);
+                    all | u32::from(byte >> (bit % 8) & 1) << i
+                });
+                assert_eq!(dec.bits(count as u32), want, "{storage} {at} {count}");
+                at += count;
             }
         }
     }

@@ -170,7 +170,13 @@ impl BlockDecoder {
         }
         for ch in 0..self.channels {
             self.no_residue[ch] = !self.used[ch];
-            self.spectra[ch][..half].fill(0.0);
+            // The residues write whole spectra; with no floor they are not decoded, but then
+            // no spectrum is used.
+            let sub = map.mux.get(ch).copied().unwrap_or(0) as usize;
+            let residue = map.submap_residue.get(sub);
+            if residue.is_none_or(|&r| setup.residues.get(r as usize).is_none()) {
+                self.spectra[ch][..half].fill(0.0);
+            }
         }
         // A coupled pair is decoded if either side is (4.3.3).
         for &(m, a) in &map.coupling {
@@ -276,9 +282,7 @@ impl BlockDecoder {
             imdct.inverse(&self.spectra[ch][..half], t);
             // Window the left half in place.
             t[..lws].fill(0.0);
-            for (v, w) in t[lws..lwe].iter_mut().zip(&self.slopes[lslope]) {
-                *v *= w;
-            }
+            scale(&mut t[lws..lwe], &self.slopes[lslope]);
             // Overlap-add: output j is the previous block's sample prev_n/2 + j plus this
             // block's sample j + n/4 - prev_n/4 (spec 4.3.8).
             if self.have_prev {
@@ -308,13 +312,8 @@ impl BlockDecoder {
             let t = &t[half..n];
             let (from, to) = (rws - half, rwe - half);
             ov[..from].copy_from_slice(&t[..from]);
-            for ((o, &t), &w) in ov[from..to]
-                .iter_mut()
-                .zip(&t[from..to])
-                .zip(self.slopes[rslope].iter().rev())
-            {
-                *o = t * w;
-            }
+            let fall = &self.slopes[rslope];
+            scale_backwards(&mut ov[from..to], &t[from..to], fall);
             for (o, &t) in ov[to..].iter_mut().zip(&t[to..]) {
                 *o = t * 0.0;
             }
@@ -326,9 +325,14 @@ impl BlockDecoder {
     }
 }
 
-/// Magnitude and angle back to two channels (4.3.5).
-#[inline(never)]
-fn uncouple(magnitude: &mut [f32], angle: &mut [f32]) {
+lj_codecs::widest! {
+    /// Magnitude and angle back to two channels (4.3.5).
+    #[inline(never)]
+    fn uncouple(magnitude: &mut [f32], angle: &mut [f32]) = uncouple_any
+}
+
+#[inline(always)]
+fn uncouple_any(magnitude: &mut [f32], angle: &mut [f32]) {
     for (m, a) in magnitude.iter_mut().zip(angle) {
         let (x, y) = (*m, *a);
         let (sum, difference) = (x + y, x - y);
@@ -342,19 +346,80 @@ fn uncouple(magnitude: &mut [f32], angle: &mut [f32]) {
     }
 }
 
-#[inline(never)]
-fn keep_in_bounds(values: &mut [f32]) {
+lj_codecs::widest! {
+    #[inline(never)]
+    fn keep_in_bounds(values: &mut [f32]) = keep_in_bounds_any
+}
+
+#[inline(always)]
+fn keep_in_bounds_any(values: &mut [f32]) {
     for v in values {
         // False for a NaN, too.
         *v = if v.abs() <= 1e30 { *v } else { 0.0 };
     }
 }
 
-/// `out` = `a` + `b`, as long as `out`.
-#[inline(never)]
-fn add(out: &mut [f32], a: &[f32], b: &[f32]) {
+lj_codecs::widest! {
+    /// `out` = `a` + `b`, as long as `out`.
+    #[inline(never)]
+    fn add(out: &mut [f32], a: &[f32], b: &[f32]) = add_any
+}
+
+#[inline(always)]
+fn add_any(out: &mut [f32], a: &[f32], b: &[f32]) {
     for ((out, &a), &b) in out.iter_mut().zip(a).zip(b) {
         *out = a + b;
+    }
+}
+
+lj_codecs::widest! {
+    #[inline(never)]
+    fn scale(values: &mut [f32], by: &[f32]) = scale_any
+}
+
+#[inline(always)]
+fn scale_any(values: &mut [f32], by: &[f32]) {
+    for (v, by) in values.iter_mut().zip(by) {
+        *v *= by;
+    }
+}
+
+lj_codecs::widest! {
+    /// `out` = `a` times `b` from its end.
+    #[inline(never)]
+    fn scale_backwards(out: &mut [f32], a: &[f32], b: &[f32]) = scale_backwards_any
+}
+
+#[inline(always)]
+fn scale_backwards_any(out: &mut [f32], a: &[f32], b: &[f32]) {
+    for ((out, &a), &b) in out.iter_mut().zip(a).zip(b.iter().rev()) {
+        *out = a * b;
+    }
+}
+
+lj_codecs::widest! {
+    /// Pairs of the values of `a` and `b`.
+    #[inline(never)]
+    pub(crate) fn pair_up(out: &mut [f32], a: &[f32], b: &[f32]) = pair_up_any
+}
+
+#[inline(always)]
+fn pair_up_any(out: &mut [f32], a: &[f32], b: &[f32]) {
+    for ((pair, &a), &b) in out.as_chunks_mut::<2>().0.iter_mut().zip(a).zip(b) {
+        *pair = [a, b];
+    }
+}
+
+lj_codecs::widest! {
+    /// The values of `a` and `b` from pairs of them.
+    #[inline(never)]
+    pub(crate) fn part_pairs(a: &mut [f32], b: &mut [f32], pairs: &[f32]) = part_pairs_any
+}
+
+#[inline(always)]
+fn part_pairs_any(a: &mut [f32], b: &mut [f32], pairs: &[f32]) {
+    for ((pair, a), b) in pairs.as_chunks::<2>().0.iter().zip(a).zip(b) {
+        [*a, *b] = *pair;
     }
 }
 
@@ -413,6 +478,56 @@ mod tests {
                         .sum::<f64>()
             })
             .collect()
+    }
+
+    /// The kernels at the width the processor has and at the plain one.
+    #[test]
+    fn both_widths_give_the_same_bits() {
+        let mut seed = 3u64;
+        let mut values = |n: usize| -> Vec<f32> {
+            let mut next = || {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                (seed >> 32) as u32
+            };
+            (0..n)
+                .map(|_| match next() % 9 {
+                    0 => [0.0, -0.0, f32::INFINITY, -1e30, 1.1e30][next() as usize % 5],
+                    _ => (next() as i32 as f32) * 2f32.powi((next() % 60) as i32 - 60),
+                })
+                .collect()
+        };
+        let bits = |v: &[f32]| v.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+        for n in (0..70).chain([128, 1000]) {
+            let (x, y) = (values(n), values(n));
+            let two = |f: fn(&mut [f32], &mut [f32])| {
+                let (mut a, mut b) = (x.clone(), y.clone());
+                f(&mut a, &mut b);
+                [bits(&a), bits(&b)]
+            };
+            assert_eq!(two(uncouple), two(uncouple_any), "{n}");
+            assert_eq!(
+                two(|a, _| keep_in_bounds(a)),
+                two(|a, _| keep_in_bounds_any(a))
+            );
+            assert_eq!(two(|a, b| scale(a, b)), two(|a, b| scale_any(a, b)));
+            let three = |f: fn(&mut [f32], &[f32], &[f32])| {
+                let mut out = vec![0.0; 2 * n];
+                f(&mut out[..n], &x, &y);
+                bits(&out)
+            };
+            assert_eq!(three(add), three(add_any), "{n}");
+            assert_eq!(three(scale_backwards), three(scale_backwards_any), "{n}");
+            let pairs = |up: fn(&mut [f32], &[f32], &[f32])| {
+                let mut out = vec![0.0; 2 * n];
+                up(&mut out, &x, &y);
+                out
+            };
+            let paired = pairs(pair_up);
+            assert_eq!(bits(&paired), bits(&pairs(pair_up_any)), "{n}");
+            let (mut a, mut b) = (vec![0.0; n], vec![0.0; n]);
+            part_pairs(&mut a, &mut b, &paired);
+            assert_eq!([bits(&a), bits(&b)], [bits(&x), bits(&y)], "{n}");
+        }
     }
 
     /// Perfect reconstruction across every pair of block sizes, so every window shape and

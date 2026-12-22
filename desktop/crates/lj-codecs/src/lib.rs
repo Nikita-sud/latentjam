@@ -21,6 +21,8 @@ pub mod oggflac;
 pub mod pcm;
 mod source;
 pub mod wav;
+#[doc(hidden)]
+pub mod wide;
 
 use std::fs::File;
 use std::io::{self, Read, Seek};

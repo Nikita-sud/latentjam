@@ -7,7 +7,7 @@
 use std::io::{self, Read, Seek, SeekFrom};
 
 /// Bytes read from the file per refill when the caller asks for less.
-const CHUNK: usize = 64 * 1024;
+pub(crate) const CHUNK: usize = 64 * 1024;
 
 pub(crate) struct Source<R> {
     inner: R,

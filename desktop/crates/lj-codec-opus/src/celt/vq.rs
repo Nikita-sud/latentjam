@@ -124,7 +124,7 @@ fn extract_collapse_mask(iy: &[i32], n: usize, b: usize) -> u32 {
     mask
 }
 
-/// `alg_unquant`
+/// `alg_unquant`. `iy` is room for the pulses.
 pub fn alg_unquant(
     x: &mut [f32],
     n: usize,
@@ -133,12 +133,12 @@ pub fn alg_unquant(
     b: usize,
     dec: &mut RangeDecoder,
     gain: f32,
+    iy: &mut [i32; 176],
 ) -> u32 {
-    let mut iy = [0i32; 176];
     let ryy = decode_pulses(&mut iy[..n], n as i32, k, dec);
-    normalise_residual(&iy, x, n, ryy, gain);
+    normalise_residual(iy, x, n, ryy, gain);
     exp_rotation(x, n, -1, b, k, spread);
-    extract_collapse_mask(&iy, n, b)
+    extract_collapse_mask(iy, n, b)
 }
 
 /// `renormalise_vector`

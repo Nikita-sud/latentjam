@@ -104,17 +104,15 @@ pub fn comb_filter(
         let window = &window[i..i + count];
         let before = |t: usize| &buf[x + i - t - 2..x + i - t + 2 + count];
         let (old, new) = (Taps::of(before(t0), count), Taps::of(before(t1), count));
-        for k in 0..count {
-            let f = window[k] * window[k];
-            let one_f = 1.0f32 - f;
-            run[k] = now[k]
-                + (one_f * g00) * old.x2[k]
-                + (one_f * g01) * (old.x1[k] + old.x3[k])
-                + (one_f * g02) * (old.x0[k] + old.x4[k])
-                + (f * g10) * new.x2[k]
-                + (f * g11) * (new.x1[k] + new.x3[k])
-                + (f * g12) * (new.x0[k] + new.x4[k]);
-        }
+        comb_change(
+            run,
+            now,
+            &old,
+            &new,
+            window,
+            [g00, g01, g02],
+            [g10, g11, g12],
+        );
         buf[y + i..y + i + count].copy_from_slice(run);
         i += count;
     }
@@ -129,12 +127,7 @@ pub fn comb_filter(
         let count = (n - i).min(t1 - 2).min(COMB_RUN);
         let (now, run) = (&buf[x + i..x + i + count], &mut run[..count]);
         let taps = Taps::of(&buf[x + i - t1 - 2..x + i - t1 + 2 + count], count);
-        for k in 0..count {
-            run[k] = now[k]
-                + g10 * taps.x2[k]
-                + g11 * (taps.x1[k] + taps.x3[k])
-                + g12 * (taps.x0[k] + taps.x4[k]);
-        }
+        comb_constant(run, now, &taps, [g10, g11, g12]);
         buf[y + i..y + i + count].copy_from_slice(run);
         i += count;
     }
@@ -164,6 +157,76 @@ impl<'a> Taps<'a> {
             x3: &line[1..1 + count],
             x4: &line[..count],
         }
+    }
+
+    /// The same slices, whose length the compiler then sees to be `count`.
+    #[inline(always)]
+    fn cut(&self, count: usize) -> Self {
+        Taps {
+            x0: &self.x0[..count],
+            x1: &self.x1[..count],
+            x2: &self.x2[..count],
+            x3: &self.x3[..count],
+            x4: &self.x4[..count],
+        }
+    }
+}
+
+lj_codecs::widest! {
+    /// The comb filter while one period and gain give way to another, for one run.
+    #[inline(never)]
+    fn comb_change(
+        run: &mut [f32],
+        now: &[f32],
+        old: &Taps,
+        new: &Taps,
+        window: &[f32],
+        g0: [f32; 3],
+        g1: [f32; 3],
+    ) = comb_change_any
+}
+
+#[inline(always)]
+fn comb_change_any(
+    run: &mut [f32],
+    now: &[f32],
+    old: &Taps,
+    new: &Taps,
+    window: &[f32],
+    [g00, g01, g02]: [f32; 3],
+    [g10, g11, g12]: [f32; 3],
+) {
+    let count = run.len();
+    let (now, window) = (&now[..count], &window[..count]);
+    let (old, new) = (old.cut(count), new.cut(count));
+    for k in 0..count {
+        let f = window[k] * window[k];
+        let one_f = 1.0f32 - f;
+        run[k] = now[k]
+            + (one_f * g00) * old.x2[k]
+            + (one_f * g01) * (old.x1[k] + old.x3[k])
+            + (one_f * g02) * (old.x0[k] + old.x4[k])
+            + (f * g10) * new.x2[k]
+            + (f * g11) * (new.x1[k] + new.x3[k])
+            + (f * g12) * (new.x0[k] + new.x4[k]);
+    }
+}
+
+lj_codecs::widest! {
+    /// The comb filter with one period and gain, for one run.
+    #[inline(never)]
+    fn comb_constant(run: &mut [f32], now: &[f32], taps: &Taps, g: [f32; 3]) = comb_constant_any
+}
+
+#[inline(always)]
+fn comb_constant_any(run: &mut [f32], now: &[f32], taps: &Taps, [g10, g11, g12]: [f32; 3]) {
+    let count = run.len();
+    let (now, taps) = (&now[..count], taps.cut(count));
+    for k in 0..count {
+        run[k] = now[k]
+            + g10 * taps.x2[k]
+            + g11 * (taps.x1[k] + taps.x3[k])
+            + g12 * (taps.x0[k] + taps.x4[k]);
     }
 }
 

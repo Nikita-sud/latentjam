@@ -31,15 +31,85 @@ pub fn pvq_v(n: i32, k: i32) -> u32 {
     pvq_u(n, k).wrapping_add(pvq_u(n, k + 1))
 }
 
+/// The largest `k` for which `CELT_PVQ_U_DATA` has U(n, k): every one that can be asked for.
+pub(crate) const fn most_pulses(n: usize) -> usize {
+    // Row r starts with its column r and ends where the next one starts.
+    const fn last_column(r: usize) -> usize {
+        if r + 1 < CELT_PVQ_U_ROW.len() {
+            CELT_PVQ_U_ROW[r + 1] - CELT_PVQ_U_ROW[r] + r
+        } else {
+            CELT_PVQ_U_DATA.len() - 1 - CELT_PVQ_U_ROW[r]
+        }
+    }
+    if n < CELT_PVQ_U_ROW.len() {
+        return last_column(n);
+    }
+    let mut k = 0;
+    while k + 1 < CELT_PVQ_U_ROW.len() && n <= last_column(k + 1) {
+        k += 1;
+    }
+    k
+}
+
+/// Zeros in front of each line of `U_BY_N`.
+const PAD: usize = 2;
+
+/// Where in `U_BY_N` the line of each `n` starts.
+static LINES: [u16; 178] = {
+    let mut lines = [0; 178];
+    let mut n = 0;
+    while n < 177 {
+        lines[n + 1] = lines[n] + (PAD + most_pulses(n) + 1) as u16;
+        n += 1;
+    }
+    lines
+};
+
+/// The length of each line.
+static LENGTHS: [u16; 177] = {
+    let mut lengths = [0; 177];
+    let mut n = 0;
+    while n < 177 {
+        lengths[n] = LINES[n + 1] - LINES[n];
+        n += 1;
+    }
+    lengths
+};
+
+/// The same U(n, k) again, for each `n` those of all `k` side by side.
+static U_BY_N: [u32; LINES[177] as usize] = {
+    let mut u = [0; LINES[177] as usize];
+    let mut n = 0;
+    while n < 177 {
+        let mut k = 0;
+        while k <= most_pulses(n) {
+            let (r, c) = if n < k { (n, k) } else { (k, n) };
+            u[LINES[n] as usize + PAD + k] = CELT_PVQ_U_DATA[CELT_PVQ_U_ROW[r] + c];
+            k += 1;
+        }
+        n += 1;
+    }
+    u
+};
+
 /// `cwrsi`: the codeword index `i` to the pulse vector `y`, returning its squared norm (a sum of
 /// whole numbers below 2^24, exact in any order).
+///
+/// The reference looks for each place's pulses one comparison and one branch after the other, and
+/// a processor guesses the wrong way about once a place. Here up to two pulses, which nine
+/// places of ten have, are counted without a branch.
 pub(crate) fn cwrsi(mut n: i32, mut k: i32, mut i: u32, y: &mut [i32]) -> f32 {
-    let mut yy = 0.0f32;
+    let mut squares = 0i32;
     let mut yi = 0usize;
     let mut p: u32;
     let mut s: i32;
-    let mut k0: i32;
     let mut val: i16;
+    let Some(&line) = LINES.get(n as usize) else {
+        return 0.0;
+    };
+    // The place of U(n, k - 2), which is followed by those up to U(n, k + 1) and, below k = 0,
+    // preceded by zeros. It is kept rather than worked out anew, as the next place waits for it.
+    let mut at = usize::from(line) + k as usize;
     while n > 2 {
         if k <= 1 && i < 2 * n as u32 {
             // At most one pulse is left, and its place and sign follow from the index: the first
@@ -54,72 +124,41 @@ pub(crate) fn cwrsi(mut n: i32, mut k: i32, mut i: u32, y: &mut [i32]) -> f32 {
                     (2 * n as u32 - 1 - i, -1)
                 };
                 rest[at as usize] = sign;
-                yy += 1.0;
+                squares += 1;
             }
-            return yy;
+            return squares as f32;
         }
-        let q: u32;
-        if k >= n {
-            let nr = n as usize;
-            p = pvq_u_row(nr, (k + 1) as usize);
-            s = -((i >= p) as i32);
-            i = i.wrapping_sub(p & s as u32);
-            k0 = k;
-            q = pvq_u_row(nr, nr);
-            if q > i {
-                k = n;
-                loop {
-                    k -= 1;
-                    p = pvq_u_row(k as usize, nr);
-                    if p <= i {
-                        break;
-                    }
-                }
-            } else {
-                p = pvq_u_row(nr, k as usize);
-                while p > i {
-                    k -= 1;
-                    p = pvq_u_row(nr, k as usize);
-                }
+        let Some(&[u2, u1, u0, up]) = U_BY_N.get(at..).and_then(|u| u.first_chunk()) else {
+            return 0.0;
+        };
+        // The upper half of the indices is for a negative value.
+        let negative = i >= up;
+        i = i.wrapping_sub(if negative { up } else { 0 });
+        // The pulses left for the places after this one: the most with U(n, left) <= i.
+        let mut pulses = i32::from(i < u0) + i32::from(i < u1);
+        p = if i < u0 { u1 } else { u0 };
+        if i < u2 {
+            pulses = 3;
+            while pulses < k && U_BY_N[at + PAD - pulses as usize] > i {
+                pulses += 1;
             }
-            i = i.wrapping_sub(p);
-            val = ((k0 - k + s) ^ s) as i16;
-            y[yi] = val as i32;
-            yi += 1;
-            yy += (val as f32) * (val as f32);
-        } else {
-            let nr = n as usize;
-            p = pvq_u_row(k as usize, nr);
-            q = pvq_u_row((k + 1) as usize, nr);
-            if p <= i && i < q {
-                i = i.wrapping_sub(p);
-                y[yi] = 0;
-                yi += 1;
-            } else {
-                s = -((i >= q) as i32);
-                i = i.wrapping_sub(q & s as u32);
-                k0 = k;
-                loop {
-                    k -= 1;
-                    p = pvq_u_row(k as usize, nr);
-                    if p <= i {
-                        break;
-                    }
-                }
-                i = i.wrapping_sub(p);
-                val = ((k0 - k + s) ^ s) as i16;
-                y[yi] = val as i32;
-                yi += 1;
-                yy += (val as f32) * (val as f32);
-            }
+            p = U_BY_N[at + PAD - pulses as usize];
+        } else if i < u1 {
+            p = u2;
         }
+        i = i.wrapping_sub(p);
+        k -= pulses;
+        at = at - pulses as usize - usize::from(LENGTHS[n as usize - 1]);
+        y[yi] = if negative { -pulses } else { pulses };
+        yi += 1;
+        squares += pulses * pulses;
         n -= 1;
     }
     // n == 2
     p = (2 * k + 1) as u32;
     s = -((i >= p) as i32);
     i = i.wrapping_sub(p & s as u32);
-    k0 = k;
+    let k0 = k;
     k = ((i.wrapping_add(1)) >> 1) as i32;
     if k != 0 {
         i = i.wrapping_sub((2 * k - 1) as u32);
@@ -127,13 +166,13 @@ pub(crate) fn cwrsi(mut n: i32, mut k: i32, mut i: u32, y: &mut [i32]) -> f32 {
     val = ((k0 - k + s) ^ s) as i16;
     y[yi] = val as i32;
     yi += 1;
-    yy += (val as f32) * (val as f32);
+    squares += i32::from(val) * i32::from(val);
     // n == 1
     s = -(i as i32);
     val = ((k + s) ^ s) as i16;
     y[yi] = val as i32;
-    yy += (val as f32) * (val as f32);
-    yy
+    squares += i32::from(val) * i32::from(val);
+    squares as f32
 }
 
 /// `decode_pulses`

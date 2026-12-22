@@ -22,7 +22,7 @@ use lj_core::{Decoder, Error, PcmFormat, Result};
 use crate::codebook::bad;
 use crate::header::{header_type, is_ident_packet, parse_ident, parse_setup, Ident, Setup};
 use crate::oggin::{granule_of, OggIn, Pkt};
-use crate::synth::{packet_blocksize, BlockDecoder, Outcome};
+use crate::synth::{packet_blocksize, pair_up, BlockDecoder, Outcome};
 
 /// Silence inserted for audio lost to damage is capped at this many seconds.
 const MAX_GAP_SECONDS: u64 = 10;
@@ -334,15 +334,7 @@ impl<R: Read + Seek> VorbisReader<R> {
         let pcm = &self.dec.pcm;
         if ch == 2 {
             out.resize((b - a) * 2, 0.0);
-            for ((pair, &l), &r) in out
-                .as_chunks_mut::<2>()
-                .0
-                .iter_mut()
-                .zip(&pcm[0][a..b])
-                .zip(&pcm[1][a..b])
-            {
-                *pair = [l, r];
-            }
+            pair_up(out, &pcm[0][a..b], &pcm[1][a..b]);
         } else {
             out.resize((b - a) * ch, 0.0);
             for (o, &c) in self.order.iter().enumerate() {
