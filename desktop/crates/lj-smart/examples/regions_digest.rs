@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Exact-bit digests and times of the library's regions, over synthetic libraries:
-//! `regions_digest [digest] [small|1000|3000|10000|12000 ...]`.
+//! `regions_digest <threads> [digest] [small|1000|3000|10000|12000 ...]`.
 //!
 //! Standard output gets one line per case and stage (`case stage fnv64`) and nothing that depends
-//! on the machine, so two builds are compared with `diff`. Standard error gets the stages' wall
+//! on the machine or the thread count, so two builds, or two thread counts, are compared with
+//! `diff`. Standard error gets the stages' wall
 //! times. Without `digest` only a first discovery runs, as the map's first visit does (for times
 //! and, under `/usr/bin/time -l`, for the peak memory). Vectors and tags are made up from a seeded
 //! generator; no listener's library is read.
@@ -18,12 +19,13 @@ use lj_map::kt::library_vector_fusion::{
     self as fusion, LibraryVectorSource, LibraryVectorSpace, METADATA_WEIGHT,
 };
 use lj_map::kt::library_vector_rows::{rows_from_indexes, LibraryVectorRows, SharedIndex};
+use lj_map::kt::workers::Workers;
 use lj_smart::cluster::average_linkage::{self, DISTANCE_CUT, MAX_LIBRARY_TRACKS, MAX_TRACKS};
 use lj_smart::cluster::region_identity::{self as identity, RegionIdentitySnapshot};
 use lj_smart::cluster::regions::{
     refresh, PlaylistIdentity, RegionsInput, RegionsOutcome, RegionsOutput,
 };
-use lj_smart::cluster::{track_clustering, LibraryWorld, TrackCluster};
+use lj_smart::cluster::{track_clustering, LibraryWorld, TrackCluster, Work};
 use lj_smart::TrackDescriptor;
 
 const AUDIO: usize = 960;
@@ -256,11 +258,12 @@ fn worlds(w: &[LibraryWorld]) -> Fnv {
     h
 }
 
-struct Report {
+struct Report<'a> {
     case: String,
+    work: Work<'a>,
 }
 
-impl Report {
+impl Report<'_> {
     fn stage(&self, stage: &str, digest: Fnv) {
         println!("{} {stage} {:016x}", self.case, digest.0);
     }
@@ -291,7 +294,7 @@ impl Report {
 
 /// A refresh as the map's service runs it.
 fn regions(
-    out: &Report,
+    out: &Report<'_>,
     stage: &str,
     l: &Library,
     previous: Option<&RegionIdentitySnapshot>,
@@ -315,7 +318,7 @@ fn regions(
         rebuild,
     };
     let r = out
-        .timed(stage, || refresh(input, &mut || rows(l), &|| true))
+        .timed(stage, || refresh(input, &mut || rows(l), out.work))
         .expect("not cancelled");
     out.output(stage, &r);
     Some(r)
@@ -347,8 +350,11 @@ fn changed(l: &Library, step: usize) -> Library {
     }
 }
 
-fn run(case: &str, l: &Library, full: bool) {
-    let out = Report { case: case.into() };
+fn run(case: &str, l: &Library, work: Work<'_>, full: bool) {
+    let out = Report {
+        case: case.into(),
+        work,
+    };
     let Some(first) = regions(&out, "discover", l, None, false, i64::MAX) else {
         println!("{case} space none");
         return;
@@ -357,7 +363,6 @@ fn run(case: &str, l: &Library, full: bool) {
         return;
     }
     let n = l.tracks.len();
-    let always = || true;
     if n <= MAX_LIBRARY_TRACKS {
         // Small libraries on the sampled path too, down to samples of a few tracks.
         for limit in [MAX_TRACKS, 1000, 64, 7, 1] {
@@ -365,14 +370,14 @@ fn run(case: &str, l: &Library, full: bool) {
                 continue;
             }
             let c = out.timed(&format!("linkage-{limit}"), || {
-                average_linkage::cluster(&mut space(l).unwrap(), 4, &always, limit).unwrap()
+                average_linkage::cluster(&mut space(l).unwrap(), 4, work, limit).unwrap()
             });
             out.stage(&format!("linkage-{limit}"), clusters(&c));
         }
     }
     let k = lj_smart::cluster::library_worlds::recommended_k(n);
     let c = out.timed("k-means", || {
-        track_clustering::cluster_space(&mut space(l).unwrap(), k, 4, 20, &always).unwrap()
+        track_clustering::cluster_space(&mut space(l).unwrap(), k, 4, 20, work).unwrap()
     });
     out.stage("k-means", clusters(&c));
     regions(&out, "small-budget", l, None, false, 0);
@@ -395,9 +400,8 @@ fn run(case: &str, l: &Library, full: bool) {
 }
 
 /// The clustering's own edges, on matrices no fusion would give.
-fn matrices() {
+fn matrices(work: Work<'_>) {
     let mut random = Random(99);
-    let always = || true;
     for (n, dim) in [
         (1usize, 1usize),
         (2, 3),
@@ -433,6 +437,7 @@ fn matrices() {
                 .collect();
             let out = Report {
                 case: format!("matrix-{n}x{dim}-{name}"),
+                work,
             };
             let ids: Vec<String> = (0..n).map(|i| format!("row-{i}")).collect();
             let space = || {
@@ -445,11 +450,11 @@ fn matrices() {
                 )
             };
             for (min, limit) in [(1, MAX_TRACKS), (4, MAX_TRACKS), (1, 20), (2, 3), (4, 1)] {
-                let c = average_linkage::cluster(&mut space(), min, &always, limit).unwrap();
+                let c = average_linkage::cluster(&mut space(), min, work, limit).unwrap();
                 out.stage(&format!("linkage-{min}-{limit}"), clusters(&c));
             }
             for k in [1, 2, 7, 40] {
-                let c = track_clustering::cluster_space(&mut space(), k, 1, 20, &always).unwrap();
+                let c = track_clustering::cluster_space(&mut space(), k, 1, 20, work).unwrap();
                 out.stage(&format!("k-means-{k}"), clusters(&c));
             }
             let has_direction = |r: &[f32]| {
@@ -458,7 +463,7 @@ fn matrices() {
             };
             if rows.chunks(dim).all(has_direction) {
                 for cut in [0.0, 0.2, DISTANCE_CUT, 1.0, 2.0] {
-                    let labels = average_linkage::assign(&rows, n, dim, cut, &always).unwrap();
+                    let labels = average_linkage::assign(&rows, n, dim, cut, work).unwrap();
                     out.stage(
                         &format!("assign-{cut}"),
                         labels
@@ -475,15 +480,22 @@ fn main() {
     // The fused rows this tool compares are the app's.
     assert_eq!(METADATA_WEIGHT, 0.75);
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let threads: usize = args.first().and_then(|a| a.parse().ok()).unwrap_or(1);
+    let active = || true;
+    let work = Work::alone(&active).with_workers(Workers {
+        most: threads,
+        now: None,
+        on_start: None,
+    });
     let full = args.iter().any(|a| a == "digest");
-    for what in &args {
+    for what in args.iter().skip(1) {
         match what.as_str() {
             "digest" => {}
             "small" => {
-                matrices();
+                matrices(work);
                 for n in [0usize, 1, 2, 3, 4, 5, 8, 17, 61, 255, 256, 257, 600] {
                     let l = library(n, 5, Kind::Clusters);
-                    run(&format!("n{n}"), &l, full);
+                    run(&format!("n{n}"), &l, work, full);
                 }
                 for (name, kind) in [
                     ("noise", Kind::Noise),
@@ -493,7 +505,7 @@ fn main() {
                     ("audio", Kind::AudioOnly),
                 ] {
                     for n in [5usize, 300, 1100] {
-                        run(&format!("{name}{n}"), &library(n, 6, kind), full);
+                        run(&format!("{name}{n}"), &library(n, 6, kind), work, full);
                     }
                 }
             }
@@ -501,7 +513,7 @@ fn main() {
                 let n: usize = n.parse().expect("a size");
                 for seed in if full { 1..3 } else { 1..2 } {
                     let l = library(n, seed, Kind::Clusters);
-                    run(&format!("{n}/{seed}"), &l, full);
+                    run(&format!("{n}/{seed}"), &l, work, full);
                 }
             }
         }
