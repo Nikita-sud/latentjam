@@ -850,7 +850,7 @@ fn clicks_keys_and_buttons_act_on_the_regions() {
     // Play region: the region's members, in the world's order.
     let region = a.map.selected();
     let _ = a.update(mp(Mp::PlayRegion));
-    assert_eq!(a.playing_from, a.map.model.as_ref().unwrap().name(region));
+    assert_eq!(a.playing_from(), a.map.model.as_ref().unwrap().name(region));
 
     // Show the tracks opens the region as a collection.
     let _ = a.update(mp(Mp::OpenRegion));

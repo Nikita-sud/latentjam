@@ -1462,11 +1462,13 @@ impl App {
                 };
                 let (_, dir) = self.folder_sort();
                 let songs: Arc<[usize]> = self.lib.indices(&node.all_tracks(dir)).into();
-                Task::done(Message::Act(match how {
-                    FolderPlay::Shuffle => Act::Shuffle(songs),
-                    FolderPlay::Play => Act::Play(songs, 0),
-                    FolderPlay::Smart => Act::SmartFrom(songs, 0),
-                }))
+                let source = self.folder_tree_source();
+                match how {
+                    FolderPlay::Shuffle => self.shuffle_from(source, songs),
+                    FolderPlay::Play => self.play_from(source, songs, 0),
+                    FolderPlay::Smart => self.smart_from(source, songs, 0),
+                }
+                Task::none()
             }
             X::FolderView(list) => {
                 self.settings.folders_as_list = list;
@@ -1651,6 +1653,7 @@ impl App {
             X::RememberSearches(on) => {
                 self.settings.remember_searches = on;
                 self.settings.save(&self.deps.dirs.data);
+                self.send(Command::SetRememberSearches(on));
                 Task::none()
             }
             X::RemoveFolder(path) => match self.library.remove_folder(&path) {

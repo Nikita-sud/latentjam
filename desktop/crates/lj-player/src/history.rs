@@ -21,6 +21,11 @@
 //! no restore touches it; it exists only while it holds listens not yet in the log. A quit
 //! during the restore that finds that file refusing a listen puts it in a second one beside it
 //! ([`HELD_LISTENS_SPARE_FILE`]), added at the next start the same way.
+//!
+//! The listen in progress is noted every [`CHECKPOINT_INTERVAL_MS`] while it plays (the phone's
+//! ListenCheckpoint.kt) in [`CHECKPOINT_FILE`], which goes once the listen is written, dropped or
+//! over: one still there at a start is a listen a killed program never wrote, and it is written
+//! then. At rest nothing is noted: a settled pause has ended the listen.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -29,7 +34,7 @@ use std::sync::Arc;
 use lj_backup::clearing;
 use lj_history::files::{names, FileHistoryStore, LinesFile, LinesStore};
 use lj_history::smart_recorder::{SmartLogRecorder, StartSeen};
-use lj_history::types::{ListenEvent, ListenStart};
+use lj_history::types::{ListenEvent, ListenStart, PickSurface};
 use lj_history::HistoryStore;
 use lj_history::{HistorySessionTracker, ListenStartSignal, ListeningHistory, Snapshot};
 use lj_playback::model::{PlaybackStart, StartCause, TrackId};
@@ -40,7 +45,17 @@ use crate::state::ClearOutcome;
 /// A pause taken back within this is not the end of a sitting (PlaybackHistoryRecorder.kt:334).
 pub const PAUSE_SETTLE_MS: i64 = 1_000;
 
-pub use lj_backup::clearing::{CLEARED_FILES, HELD_LISTENS_FILE, HELD_LISTENS_SPARE_FILE};
+/// A listen cut off by the program's end loses at most this much of its end
+/// (`ListenCheckpoint.INTERVAL_MS`).
+pub const CHECKPOINT_INTERVAL_MS: i64 = 30_000;
+
+/// How far before the end of a listen written at the start the player may take its track up again
+/// for the part between not to be heard twice (`RETURN_WINDOW_MS`).
+const RETURN_WINDOW_MS: i64 = 30_000;
+
+pub use lj_backup::clearing::{
+    CHECKPOINT_FILE, CLEARED_FILES, HELD_LISTENS_FILE, HELD_LISTENS_SPARE_FILE,
+};
 
 /// What the history needs of one player state.
 #[derive(Clone, Debug, PartialEq)]
@@ -55,7 +70,11 @@ pub struct HistoryView {
     /// The playing track's position in the SMART plan that chose it, when SMART recommended it
     /// (`smartPlanPositions[trackId]`, PlaybackHistoryRecorder.kt:230).
     pub smart_plan_position: Option<i32>,
-    /// The collection the queue was started from (`parentCollectionId`): "foryou", or none.
+    /// Whether the listener's habits changed that pick (`personalChanged`), when SMART said.
+    pub personal_changed: Option<bool>,
+    /// Where the listener made the latest start of theirs, for a listen they picked.
+    pub pick_surface: Option<PickSurface>,
+    /// The collection the queue was started from (`parentCollectionId`), or none.
     pub parent_id: Option<Arc<str>>,
 }
 
@@ -95,6 +114,18 @@ pub struct HistoryRecorder {
     /// The queue the log last asked about, and its ids (made again only when it changes).
     smart_queue: Option<Queue>,
     smart_queue_ids: HashSet<lj_history::types::TrackId>,
+    /// The listen in progress is noted in [`CHECKPOINT_FILE`]: not in a shared folder, nor over
+    /// a listen found there that could not be written yet.
+    notes_progress: bool,
+    /// The file may be there: written in this run, or found at the start.
+    noted_on_disk: bool,
+    /// The listen the note is of (its track and start), and when it was last written, or first
+    /// seen for one not noted yet.
+    noted: Option<(lj_history::types::TrackId, i64)>,
+    noted_at_ms: i64,
+    /// The listen written from the note at the start: its track, and how far it was heard
+    /// (`countedAtLaunch`).
+    counted: Option<(TrackId, i64)>,
     /// The data folder, where the duplicate finder keeps its merges (`duplicate_merges.txt`).
     data_dir: PathBuf,
     /// Tests: the held listens' files cannot be removed (a busy file on Windows).
@@ -139,7 +170,20 @@ impl HistoryRecorder {
     ///
     /// Before all that, a "Clear history" a stop cut off is finished
     /// (`lj_backup::clearing::finish_at_start`): nothing of the history is read before it.
+    ///
+    /// Last, the listen a killed program left in [`CHECKPOINT_FILE`] is written.
     pub fn in_directory(data_dir: &Path) -> HistoryRecorder {
+        Self::open(data_dir, true)
+    }
+
+    /// As [`in_directory`](Self::in_directory), for a folder another copy of the program may be
+    /// using (it could not be locked): the listen in progress is not noted, and a note there is
+    /// left alone, for it may be of a listen going on in the other copy.
+    pub fn in_shared_directory(data_dir: &Path) -> HistoryRecorder {
+        Self::open(data_dir, false)
+    }
+
+    fn open(data_dir: &Path, notes_progress: bool) -> HistoryRecorder {
         clearing::finish_at_start(data_dir);
         let held_file = FileHistoryStore::new(data_dir.join(HELD_LISTENS_FILE));
         // One look at the folder; nothing more unless a stop left held listens.
@@ -164,6 +208,11 @@ impl HistoryRecorder {
             smart_log: Arc::new(SmartLogRecorder::in_directory(data_dir)),
             smart_queue: None,
             smart_queue_ids: HashSet::new(),
+            notes_progress,
+            noted_on_disk: std::fs::symlink_metadata(data_dir.join(CHECKPOINT_FILE)).is_ok(),
+            noted: None,
+            noted_at_ms: 0,
+            counted: None,
             data_dir: data_dir.to_path_buf(),
             #[cfg(test)]
             held_delete_fails: false,
@@ -175,7 +224,143 @@ impl HistoryRecorder {
             recorder.read_again_after_a_restore();
             recorder.add_held_listens();
         }
+        if notes_progress && recorder.noted_on_disk {
+            let _data = lj_backup::device::lock_data();
+            recorder.read_again_after_a_restore();
+            recorder.write_noted_listen();
+        }
         recorder
+    }
+
+    /// Writes the listen a killed program left noted, unless it is in the log: the program can
+    /// also end between writing a listen and removing its note. Called holding the data folder's
+    /// lock. When the log cannot take it now, it waits with the held listens.
+    fn write_noted_listen(&mut self) {
+        let path = self.data_dir.join(CHECKPOINT_FILE);
+        if clearing::is_to_be_cleared(&self.data_dir, CHECKPOINT_FILE) {
+            return;
+        }
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) => {
+                eprintln!("[history] the listen in progress noted last cannot be read: {e}");
+                self.notes_progress = false;
+                return;
+            }
+        };
+        let Some(event) = ListenEvent::parse(text.trim_end_matches(['\r', '\n'])) else {
+            if text.trim().is_empty() {
+                return self.clear_note();
+            }
+            match lj_core::atomic_file::keep_aside(&path, "history") {
+                Ok(_) => self.noted_on_disk = false,
+                Err(e) => {
+                    eprintln!("[history] the damaged note stays: {e}");
+                    self.notes_progress = false;
+                }
+            }
+            return;
+        };
+        self.counted = Some((TrackId(event.track_id.as_str().to_owned()), event.played_ms));
+        let written = self.as_written(event);
+        let same = |e: &ListenEvent| {
+            e.started_at_ms == written.started_at_ms && e.track_id == written.track_id
+        };
+        let done = if clearing::is_unfinished(&self.data_dir) {
+            Err("a clearing comes first".to_string())
+        } else {
+            match self.history.all_events() {
+                Ok(all) if all.iter().any(|e| same(e)) => Ok(()),
+                Ok(_) => (self.history.record(written.clone())).map_err(|e| e.to_string()),
+                Err(e) => Err(e.to_string()),
+            }
+        };
+        if let Err(why) = done {
+            eprintln!("[history] the listen noted last waits to be written: {why}");
+            if let Err(e) = self.held_file.append(&written.serialize()) {
+                eprintln!("[history] nor can it be held: {e}");
+                self.notes_progress = false;
+                return;
+            }
+            self.held_on_disk = true;
+        }
+        self.clear_note();
+    }
+
+    /// The note goes: its listen is in the log, or is not to be.
+    fn clear_note(&mut self) {
+        self.noted = None;
+        if !self.noted_on_disk {
+            return;
+        }
+        match self.clear_held(&self.data_dir.join(CHECKPOINT_FILE)) {
+            Ok(removed) => self.noted_on_disk = !removed,
+            Err(e) => eprintln!("[history] the note of the listen in progress stays: {e}"),
+        }
+    }
+
+    /// Notes the listen in progress, once it has gone on for [`CHECKPOINT_INTERVAL_MS`] and then
+    /// as often; with none in progress, the note goes. Called after the log has taken a listen
+    /// that ended. The phone notes a listen when its app leaves the screen as well; here that
+    /// ends nothing.
+    fn note_progress(&mut self, now_ms: i64) {
+        if !self.notes_progress {
+            return;
+        }
+        let standing = self
+            .tracker
+            .current()
+            .filter(|(id, _)| self.enabled && !is_temporary_track_id(id.as_str()));
+        let Some((track, started_at_ms)) = standing else {
+            return self.clear_note();
+        };
+        let same = (self.noted.as_ref()).is_some_and(|(t, at)| t == track && *at == started_at_ms);
+        if !same {
+            let listen = (track.clone(), started_at_ms);
+            self.clear_note();
+            self.noted = Some(listen);
+            self.noted_at_ms = now_ms;
+            return;
+        }
+        // A clock set back does not hold the note up for the length of the jump.
+        if (0..CHECKPOINT_INTERVAL_MS).contains(&now_ms.saturating_sub(self.noted_at_ms)) {
+            return;
+        }
+        self.noted_at_ms = now_ms;
+        let Some(event) = self.tracker.in_progress(Some(now_ms)) else {
+            return;
+        };
+        let path = self.data_dir.join(CHECKPOINT_FILE);
+        match lj_core::atomic_file::write(&path, (event.serialize() + "\n").as_bytes()) {
+            Ok(()) => self.noted_on_disk = true,
+            // Without it the listen is written when its track ends, as ever.
+            Err(e) => eprintln!("[history] the listen in progress is not noted: {e}"),
+        }
+    }
+
+    /// Whether `view` plays what the listen written at the start already holds
+    /// (`replaysCounted`): its track, going on and not chosen anew, from the saved place a few
+    /// seconds before that listen's end. The new listen opens where the written one stopped, so
+    /// no second counts twice. Anything else that plays ends the matter; at rest nothing is
+    /// decided.
+    fn replays_counted(&mut self, view: &HistoryView) -> bool {
+        let Some((track, until)) = &self.counted else {
+            return false;
+        };
+        if !view.playing {
+            return false;
+        }
+        let chosen_anew = (view.start.as_ref())
+            .is_some_and(|s| Some(&s.track_id) == view.track_id.as_ref() && s.cause.is_some());
+        let before = until - view.position_ms;
+        if view.track_id.as_ref() == Some(track)
+            && !chosen_anew
+            && (1..=RETURN_WINDOW_MS).contains(&before)
+        {
+            return true;
+        }
+        self.counted = None;
+        false
     }
 
     /// The track a listen of `id` is written under: itself, or the track a duplicate merge put it
@@ -223,6 +408,8 @@ impl HistoryRecorder {
         self.tracker = HistorySessionTracker::default();
         self.paused_since = None;
         self.settled = false;
+        self.counted = None;
+        self.clear_note();
         if on {
             self.ignore_play_in_progress();
         } else {
@@ -238,16 +425,18 @@ impl HistoryRecorder {
     /// written into the emptied log; the next play is recorded.
     ///
     /// Nothing that cannot be undone happens before every step that may refuse was checked:
-    /// 1. each held listens' file is opened for writing (it can then be emptied at worst), and
+    /// 1. each held listens' file, and the note of the listen in progress, is opened for
+    ///    writing (it can then be emptied at worst), and
     ///    each damaged copy is asked whether it can be removed; one that cannot refuses the
     ///    clearing, nothing touched;
     /// 2. what is about to go is noted on the disk ([`clearing::begin`]); a folder that takes no
     ///    changes refuses here, nothing touched;
     /// 3. the log is read (a log that cannot be read refuses) and removed in one step (a log
     ///    that cannot be removed refuses, nothing touched: the held files are still whole);
-    /// 4. only then the held files are removed (or emptied when busy), the impression log, the
+    /// 4. only then the held files and the listen's note are removed (or emptied when busy),
+    ///    the impression log, the
     ///    heart times and the offers are emptied, and the damaged copies are removed;
-    /// 5. the note goes.
+    /// 5. the clearing's own note goes.
     ///
     /// A hard stop (power, a killed process) anywhere between 2 and 5 leaves the note, and the
     /// next start clears the rest before anything reads the history. A note that cannot be
@@ -272,6 +461,16 @@ impl HistoryRecorder {
                     );
                     return ClearOutcome::Refused;
                 }
+            }
+        }
+        let note = self.data_dir.join(CHECKPOINT_FILE);
+        if self.noted_on_disk {
+            if let Err(e) = Self::can_be_emptied(&note) {
+                eprintln!(
+                    "[history] the note of the listen in progress can be neither removed nor \
+                     emptied ({e}); nothing is cleared"
+                );
+                return ClearOutcome::Refused;
             }
         }
         let copies = clearing::damaged_copies(&self.data_dir);
@@ -321,6 +520,17 @@ impl HistoryRecorder {
         if let Some(held) = self.held.as_mut() {
             held.clear();
         }
+        if self.noted_on_disk {
+            match self.clear_held(&note) {
+                Ok(removed) => self.noted_on_disk = !removed,
+                Err(e) => {
+                    eprintln!("[history] the note of the listen in progress stays: {e}");
+                    complete = false;
+                }
+            }
+        }
+        self.noted = None;
+        self.counted = None;
         self.tracker = HistorySessionTracker::default();
         self.ignore_play_in_progress();
         if self.stopped_after(3) {
@@ -679,6 +889,9 @@ impl HistoryRecorder {
         } else if self.paused_since.is_none() {
             self.paused_since = Some(now_ms);
         }
+        if self.replays_counted(view) {
+            return;
+        }
         // Temporary tracks are followed too (their listens are dropped at the write), so one
         // that turns into a library track keeps its listen.
         let track = view
@@ -691,6 +904,7 @@ impl HistoryRecorder {
                 lj_history::types::TrackId::new(&s.track_id.0),
                 listen_start(s.cause),
             )
+            .picked_on(view.pick_surface)
         });
         let mut snapshot = Snapshot::new(
             track.as_ref(),
@@ -699,7 +913,8 @@ impl HistoryRecorder {
             Some(view.shuffle_mode),
             now_ms,
         )
-        .playing(view.playing);
+        .playing(view.playing)
+        .personal_changed(view.personal_changed);
         if let Some(position) = view.smart_plan_position {
             snapshot = snapshot.plan(position);
         }
@@ -712,6 +927,7 @@ impl HistoryRecorder {
         if let Some(event) = self.tracker.on_snapshot(&snapshot) {
             self.write(event, false, now_ms);
         }
+        self.note_progress(now_ms);
     }
 
     /// The state as SMART's impression log takes it (`SmartLogRecorder.onNowPlaying`).
@@ -770,6 +986,7 @@ impl HistoryRecorder {
         if let Some(event) = self.tracker.flush(Some(now_ms)) {
             self.write(event, true, now_ms);
         }
+        self.note_progress(now_ms);
     }
 
     /// The track `from` (a temporary track) is the library's `to` from now on: the listen in
@@ -891,6 +1108,8 @@ mod tests {
             }),
             shuffle_mode: "SMART",
             smart_plan_position: Some(1),
+            personal_changed: None,
+            pick_surface: None,
             parent_id: None,
         };
         recorder.on_state(&view("a", 0, 1), &queue, 1_000);
@@ -952,6 +1171,8 @@ mod tests {
             }),
             shuffle_mode: "SMART",
             smart_plan_position: Some(1),
+            personal_changed: None,
+            pick_surface: None,
             parent_id: None,
         };
         recorder.on_state(&view("a", 0, 1), &queue, 1_000);
@@ -1251,6 +1472,8 @@ mod tests {
             }),
             shuffle_mode: "SMART",
             smart_plan_position: Some(1),
+            personal_changed: None,
+            pick_surface: None,
             parent_id: None,
         };
         recorder.on_state(&view("a", 0, 1), &queue, 1_000);
@@ -1531,6 +1754,7 @@ mod tests {
         recorder.write(listen("during", 3_000), false, 3_000);
         for (name, text) in [
             (HELD_LISTENS_SPARE_FILE, "spare\n"),
+            (CHECKPOINT_FILE, "in progress\n"),
             (names::SMART_IMPRESSIONS, "impression\n"),
             (names::FAVORITE_TIMES, "ft1|61|100"),
             (names::FORYOU_IMPRESSIONS, "v1|61|hero|20000"),
@@ -1542,6 +1766,7 @@ mod tests {
         ] {
             std::fs::write(dir.join(name), text).unwrap();
         }
+        recorder.noted_on_disk = true;
         (dir, recorder)
     }
 
@@ -1565,7 +1790,7 @@ mod tests {
     /// reads the history, and touches nothing else; the next listens are recorded.
     #[test]
     fn a_clearing_cut_off_after_any_step_is_finished_at_the_next_start() {
-        // 1 the note, 2 the log, 3 the held listens, 4 SMART's log, 5 the heart times, 6 the
+        // 1 the note, 2 the log, 3 the held listens and the one in progress, 4 SMART's log, 5 the heart times, 6 the
         // offers, 7 and 8 the two copies; the note is still there after each.
         for step in 1..=8 {
             let (dir, mut recorder) = full_folder(&format!("forget-stop-{step}"));
@@ -1576,7 +1801,7 @@ mod tests {
             assert!(left.contains(&clearing::MARKER_FILE.to_owned()), "{step}");
             assert_eq!(
                 left.len(),
-                10 - step - usize::from(step > 2),
+                11 - step - 2 * usize::from(step > 2),
                 "{step}: {left:?}"
             );
 

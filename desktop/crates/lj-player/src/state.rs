@@ -10,6 +10,7 @@ use std::sync::Arc;
 use lj_audio::{OutputChoice, OutputDevice};
 use lj_core::{MediaButton, Track};
 use lj_dsp::EqSettings;
+use lj_history::types::PickSurface;
 use lj_playback::model::{RepeatMode, ShuffleMode, TrackDescriptor, TrackId};
 use lj_playback::sleep_timer::SleepTimerState;
 
@@ -17,6 +18,7 @@ use lj_playback::adaptive_crossfade::TransitionFit;
 
 use crate::loudness::NormalizationStatus;
 use crate::smart::SmartAnswer;
+use crate::source::QueueSource;
 
 /// A request to the player. Rows are indices into the queue as [`PlayerState::queue`] shows it.
 #[derive(Clone, Debug)]
@@ -60,9 +62,14 @@ pub enum Command {
         row: Vec<TrackId>,
     },
     /// The next start the listener asks for (a played list, a planned start, opened files) comes
-    /// from this collection: its listens log it as their parent (`parentCollectionId`, "foryou"
-    /// for For You). A start without one logs no parent.
-    NextStartFrom(Option<String>),
+    /// from here: the queue's listens log it as their parent ([`QueueSource::parent_collection_id`]),
+    /// whatever is queued or added by SMART later. A start without one logs no parent.
+    /// `surface` is where the listener picked it, for the picked track's own listen
+    /// (`PersonalSignals.pick`).
+    NextStartFrom {
+        source: Option<QueueSource>,
+        surface: Option<PickSurface>,
+    },
     /// Plays files opened from outside (the command line, Finder): they replace the queue, and a
     /// file the library does not hold plays as a temporary track (no history, not added).
     OpenFiles(Vec<PathBuf>),
@@ -129,6 +136,13 @@ pub enum Command {
     /// PlaybackController.kt:412). The playing one goes last, as if it ended: what plays next is
     /// none of them.
     RemoveTracks(HashSet<TrackId>),
+    /// A scan of the library ended, having found `found` (the hidden ones too): the rows whose
+    /// files it saw to be gone leave the queue (`queueRetentionIds`, QueueReconciliation.kt). A
+    /// drive unplugged or a folder taken off the list proves nothing, and its rows stay.
+    Rescanned {
+        found: Arc<[lj_core::Track]>,
+        reach: Arc<lj_core::ScanReach>,
+    },
     PlayNext(TrackDescriptor),
     AddToQueue(TrackDescriptor),
     /// The equalizer's curve and the output level of the output in use.
@@ -148,6 +162,9 @@ pub enum Command {
     /// while it is not there). Kept across restarts; a playing track goes on in its place.
     SetOutputDevice(OutputChoice),
     SleepTimer(SleepRequest),
+    /// "Remember searches" in Settings: off, a search the queue was started from is not saved with
+    /// it.
+    SetRememberSearches(bool),
     /// The privacy switch for the listening history: off, no listen is written (the one in
     /// progress is dropped); on again, recording starts with the next play.
     SetHistoryEnabled(bool),
@@ -220,6 +237,9 @@ pub struct PlayerState {
     pub queue: Arc<[TrackDescriptor]>,
     /// -1: no row.
     pub queue_index: i32,
+    /// What the queue was started from ("Playing from"), when that is known; it comes back with
+    /// the queue after a restart.
+    pub source: Option<Arc<QueueSource>>,
     pub repeat: RepeatMode,
     pub shuffle_mode: ShuffleMode,
     /// SMART can be chosen as a mode.
@@ -291,6 +311,7 @@ impl Default for PlayerState {
             duration_ms: 0,
             queue: Arc::from(Vec::new()),
             queue_index: -1,
+            source: None,
             repeat: RepeatMode::Off,
             shuffle_mode: ShuffleMode::Off,
             smart_available: false,

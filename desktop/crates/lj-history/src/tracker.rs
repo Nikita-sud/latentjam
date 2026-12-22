@@ -7,7 +7,9 @@
 
 use std::sync::Arc;
 
-use crate::types::{saturating_duration_add, ListenEvent, ListenOrigin, ListenStart, TrackId};
+use crate::types::{
+    saturating_duration_add, ListenEvent, ListenOrigin, ListenStart, PickSurface, TrackId,
+};
 
 const RESTART_OPENING_WINDOW_MS: i64 = 5_000;
 const RESTART_MIN_REWIND_MS: i64 = 30_000;
@@ -24,6 +26,9 @@ pub struct ListenStartSignal {
     pub track_id: TrackId,
     /// None when the player saw the instance begin but could not tell how.
     pub start: Option<ListenStart>,
+    /// Where the listener picked the track, for a [`ListenStart::UserPick`] (desktop: the player
+    /// knows; the phone finds it by the time of the tap, `PersonalSignals`).
+    pub pick_surface: Option<PickSurface>,
 }
 
 impl ListenStartSignal {
@@ -32,7 +37,13 @@ impl ListenStartSignal {
             sequence,
             track_id,
             start,
+            pick_surface: None,
         }
+    }
+
+    pub fn picked_on(mut self, surface: Option<PickSurface>) -> Self {
+        self.pick_surface = surface;
+        self
     }
 }
 
@@ -48,6 +59,8 @@ pub struct Snapshot<'a> {
     pub is_playing: bool,
     pub start: Option<&'a ListenStartSignal>,
     pub smart_plan_position: Option<i32>,
+    /// Whether the listener's habits changed SMART's pick, when known.
+    pub personal_changed: Option<bool>,
     pub parent_id: Option<&'a str>,
 }
 
@@ -68,6 +81,7 @@ impl<'a> Snapshot<'a> {
             is_playing: true,
             start: None,
             smart_plan_position: None,
+            personal_changed: None,
             parent_id: None,
         }
     }
@@ -84,6 +98,11 @@ impl<'a> Snapshot<'a> {
 
     pub fn plan(mut self, position: i32) -> Self {
         self.smart_plan_position = Some(position);
+        self
+    }
+
+    pub fn personal_changed(mut self, changed: Option<bool>) -> Self {
+        self.personal_changed = changed;
         self
     }
 
@@ -121,6 +140,8 @@ pub struct HistorySessionTracker {
     start_bound: bool,
     last_bound_start_sequence: i64,
     smart_plan_position: Option<i32>,
+    personal_changed: Option<bool>,
+    pick_surface: Option<PickSurface>,
     parent_id: Option<Arc<str>>,
     instance_start: Option<ListenStart>,
     flushed: Option<FlushedListen>,
@@ -153,6 +174,8 @@ impl HistorySessionTracker {
             start_bound: false,
             last_bound_start_sequence: i64::MIN,
             smart_plan_position: None,
+            personal_changed: None,
+            pick_surface: None,
             parent_id: None,
             instance_start: None,
             flushed: None,
@@ -248,6 +271,12 @@ impl HistorySessionTracker {
         }
     }
 
+    /// The track of the session in progress and when it started: which listen it is.
+    pub fn current(&self) -> Option<(&TrackId, i64)> {
+        let track_id = self.current_track_id.as_ref()?;
+        Some((track_id, self.started_at_ms))
+    }
+
     /// The session in progress as it stands at [now_ms] (what [flush] would return), with nothing
     /// closed and nothing changed.
     pub fn in_progress(&self, now_ms: Option<i64>) -> Option<ListenEvent> {
@@ -292,8 +321,10 @@ impl HistorySessionTracker {
                 start: self.start,
                 smart_plan_position: self.smart_plan_position,
                 parent_id: self.parent_id.clone(),
-                pick_surface: None,
-                personal_changed: None,
+                pick_surface: self.pick_surface,
+                // Said of SMART's picks only.
+                personal_changed: (self.personal_changed)
+                    .filter(|_| self.smart_plan_position.is_some()),
             }),
         })
     }
@@ -343,6 +374,8 @@ impl HistorySessionTracker {
             .filter(|f| &f.track_id == track_id && last_position >= f.position_ms);
         // The log rejects a plan position or parent it could not reload.
         self.smart_plan_position = s.smart_plan_position.filter(|p| *p >= 1);
+        self.personal_changed = s.personal_changed;
+        self.pick_surface = None;
         self.parent_id = s.parent_id.filter(|p| !p.is_empty()).map(Arc::from);
     }
 
@@ -378,6 +411,7 @@ impl HistorySessionTracker {
         // A direct choice of a planned queue row is the listener's intent.
         if self.start == Some(ListenStart::UserPick) {
             self.smart_plan_position = None;
+            self.pick_surface = signal.pick_surface;
         }
         self.start_bound = true;
         self.last_bound_start_sequence = signal.sequence;

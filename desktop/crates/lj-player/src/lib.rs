@@ -16,6 +16,7 @@ pub mod opener;
 pub mod persist;
 mod player;
 pub mod smart;
+pub mod source;
 mod state;
 
 pub use crate::core::{
@@ -23,10 +24,12 @@ pub use crate::core::{
 };
 pub use player::Player;
 pub use smart::{ChannelPlanner, SmartAnswer, SmartPlanner, SmartRequest};
+pub use source::{QueueSource, QueueSourceKind};
 pub use state::{
     ClearOutcome, Command, HistoryClearing, PlayerErrorKind, PlayerState, SleepRequest,
     DEVICE_ERROR,
 };
 
+pub use lj_history::types::PickSurface;
 pub use lj_playback::model::{RepeatMode, ShuffleMode, TrackDescriptor, TrackId};
 pub use lj_playback::sleep_timer::SleepTimerState;

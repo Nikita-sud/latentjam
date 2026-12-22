@@ -23,6 +23,7 @@ use lj_playback::smart_queue::{
     smart_resume_index_after_exhaustion,
 };
 use lj_playback::starts::{record_smart_plan_position, release_smart_provenance};
+use lj_playback::temporary::is_temporary_track_id;
 
 use super::PlayerCore;
 use crate::smart::{
@@ -46,6 +47,10 @@ pub(super) struct SmartQueue {
     pub(super) continuation_ids: HashSet<TrackId>,
     /// Each SMART-recommended track's plan position (`smartPlanPositions`).
     pub(super) plan_positions: HashMap<TrackId, i32>,
+    /// Whether the listener's habits changed SMART's pick, for the tracks of `plan_positions` SMART
+    /// said it of (`PersonalSignals.planned`). Not saved: after a restart it is unknown, as on
+    /// the phone.
+    personal_changed: HashMap<TrackId, bool>,
     /// Tracks the listener removed from this queue (`smartRemovedIds`).
     removed_ids: HashSet<TrackId>,
     /// The last row of a start that keeps its order in SMART (`curatedTailId`).
@@ -79,6 +84,7 @@ impl SmartQueue {
             lookahead: DEFAULT_SMART_LOOKAHEAD,
             continuation_ids: HashSet::new(),
             plan_positions: HashMap::new(),
+            personal_changed: HashMap::new(),
             removed_ids: HashSet::new(),
             curated_tail_id: None,
             eligible: None,
@@ -100,6 +106,14 @@ impl SmartQueue {
         self.continuation_ids.retain(|id| id == current);
         self.plan_positions.retain(|id, _| id == current);
         self.continuations_dirty = true;
+    }
+
+    /// SMART's plan position of `id`, and whether the listener's habits changed that pick.
+    pub(super) fn pick_of(&self, id: &TrackId) -> (Option<i32>, Option<bool>) {
+        match self.plan_positions.get(id) {
+            Some(&position) => (Some(position), self.personal_changed.get(id).copied()),
+            None => (None, None),
+        }
     }
 
     /// The continuation rows, sorted, for the state (rebuilt only after a change).
@@ -137,6 +151,7 @@ impl SmartQueue {
 
     /// `id` is the plan's row `position` (an appended continuation).
     pub(super) fn set_plan_position(&mut self, id: TrackId, position: i32) {
+        self.personal_changed.remove(&id);
         self.plan_positions.insert(id, position);
         self.continuations_dirty = true;
     }
@@ -290,6 +305,7 @@ impl PlayerCore {
         self.smart.continuation_ids.clear();
         let plan = is_smart_plan(&tracks, index, &positions);
         self.smart.plan_positions = positions;
+        self.smart.personal_changed.clear();
         self.smart.removed_ids.clear();
         self.smart.continuations_dirty = true;
         self.smart.curated_tail_id = if keep_order {
@@ -446,8 +462,10 @@ impl PlayerCore {
             return;
         }
         let tail_index = queue.len() - 1;
+        // A file opened from outside the library is no listening SMART may learn from either.
         let recent_ids: Vec<TrackId> = queue[tail_index.saturating_sub(RECENT_WINDOW)..tail_index]
             .iter()
+            .filter(|t| !is_temporary_track_id(&t.id.0))
             .map(|t| t.id.clone())
             .collect();
         let queued: HashSet<TrackId> = queue.iter().map(|t| t.id.clone()).collect();
@@ -521,6 +539,10 @@ impl PlayerCore {
             track,
             plan_position: answer.plan_position,
         });
+        match answer.personal_changed {
+            Some(changed) => self.smart.personal_changed.insert(id.clone(), changed),
+            None => self.smart.personal_changed.remove(&id),
+        };
         record_smart_plan_position(&mut self.smart.plan_positions, id, choice.as_ref());
         let Some(s) = self.session.as_mut() else {
             return;

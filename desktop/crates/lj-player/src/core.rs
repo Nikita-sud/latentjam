@@ -15,6 +15,7 @@ use lj_core::{
     TagReader, Track, Wake,
 };
 use lj_dsp::EqSettings;
+use lj_history::types::PickSurface;
 use lj_playback::adaptive_crossfade::{NoTransitionFits, TransitionFitSource};
 use lj_playback::crossfade::sanitize_crossfade_seconds;
 use lj_playback::equalizer::EqualizerOutputKind;
@@ -40,6 +41,7 @@ use crate::persist::{
     self, repeat_from_name, repeat_name, resume_position_ms, shuffle_mode_name, SavedPlayback,
 };
 use crate::smart::SmartPlanner;
+use crate::source::QueueSource;
 use crate::state::{Command, PlayerState, SleepRequest};
 
 mod smart_mode;
@@ -87,6 +89,9 @@ const SAVE_RETRY_MS: i64 = 10_000;
 pub struct PlayerConfig {
     /// Where the saved queue and the listening history live; `None` writes nothing.
     pub data_dir: Option<PathBuf>,
+    /// Another copy of the program may be using `data_dir` (it could not be locked): the listen
+    /// in progress is neither noted there nor taken up from there.
+    pub data_dir_is_shared: bool,
     /// The format asked of the device before any track tells a better one.
     pub preferred_format: PcmFormat,
     pub max_block_frames: usize,
@@ -101,6 +106,7 @@ impl Default for PlayerConfig {
     fn default() -> Self {
         PlayerConfig {
             data_dir: None,
+            data_dir_is_shared: false,
             preferred_format: PcmFormat {
                 sample_rate: 48_000,
                 channels: 2,
@@ -152,6 +158,7 @@ struct SaveKey {
     equalizer: EqSettings,
     output_device: String,
     output_levels: Option<String>,
+    source: Option<QueueSource>,
 }
 
 /// What is on the disk of the saved state (`persist`), and what waits to go there.
@@ -298,10 +305,15 @@ pub struct PlayerCore {
     user_starts: u64,
     /// [`PlayerState::history_clearing`].
     history_clearing: Option<crate::state::HistoryClearing>,
-    /// What [`Command::NextStartFrom`] named for the next start, and the parent of the queue
-    /// playing now.
-    next_parent: Option<Arc<str>>,
+    /// What [`Command::NextStartFrom`] named for the next start, and the parent the listens of the
+    /// queue playing now log.
+    next_start: (Option<QueueSource>, Option<PickSurface>),
+    /// Where the listener made their latest start.
+    pick_surface: Option<PickSurface>,
+    queue_source: Option<Arc<QueueSource>>,
     queue_parent: Option<Arc<str>>,
+    /// [`Command::SetRememberSearches`].
+    remember_searches: bool,
     /// The listener's choice of output, shared with the output that opens the device.
     selection: OutputSelection,
     /// The [`OutputSelection::version`] last looked at.
@@ -372,7 +384,10 @@ impl PlayerCore {
         let history = config
             .data_dir
             .as_ref()
-            .map(|d| HistoryRecorder::in_directory(d));
+            .map(|d| match config.data_dir_is_shared {
+                false => HistoryRecorder::in_directory(d),
+                true => HistoryRecorder::in_shared_directory(d),
+            });
         let normalizer = Normalizer::new(factory.clone(), config.data_dir.as_deref());
         let mut core = PlayerCore {
             config,
@@ -424,8 +439,11 @@ impl PlayerCore {
             media_art: None,
             user_starts: 0,
             history_clearing: None,
-            next_parent: None,
+            next_start: (None, None),
+            pick_surface: None,
+            queue_source: None,
             queue_parent: None,
+            remember_searches: true,
             listeners: Vec::new(),
             shut: false,
             selection: OutputSelection::default(),
@@ -615,6 +633,7 @@ impl PlayerCore {
         }
         self.source_queue = saved.source_tracks();
         if let Some((index, position_ms)) = saved.start() {
+            self.set_source(saved.source());
             let queue = saved.tracks();
             if self.source_queue.is_empty() {
                 self.source_queue = queue.clone();
@@ -876,8 +895,8 @@ impl PlayerCore {
         if matches!(command, Command::Wake) {
             return;
         }
-        if let Command::NextStartFrom(parent) = &command {
-            self.next_parent = parent.as_deref().map(Arc::from);
+        if let Command::NextStartFrom { source, surface } = command {
+            self.next_start = (source, surface);
             return;
         }
         if matches!(
@@ -887,8 +906,8 @@ impl PlayerCore {
                 | Command::PlayPlanned { .. }
                 | Command::OpenFiles(_)
         ) {
-            // A start that stands down takes its parent with it.
-            let parent = self.next_parent.take();
+            // A start that stands down takes its source with it.
+            let (source, surface) = std::mem::take(&mut self.next_start);
             if let Command::PlayPlanned {
                 unless_started_since: Some(seen),
                 ..
@@ -898,7 +917,14 @@ impl PlayerCore {
                     return;
                 }
             }
-            self.queue_parent = parent;
+            self.set_source(source);
+            self.pick_surface = match command {
+                Command::OpenFiles(_) => Some(PickSurface::External),
+                _ => surface,
+            };
+        }
+        if matches!(command, Command::PlayAt(_)) {
+            self.pick_surface = Some(PickSurface::Queue);
         }
         if matches!(
             command,
@@ -1050,6 +1076,7 @@ impl PlayerCore {
                     s.set_volume(self.volume);
                 }
             }
+            Command::SetRememberSearches(on) => self.remember_searches = on,
             Command::SetHistoryEnabled(on) => {
                 if let Some(h) = self.history.as_mut() {
                     h.set_enabled(on);
@@ -1098,6 +1125,7 @@ impl PlayerCore {
             Command::MoveQueueItem { from, to } => self.move_row(from, to),
             Command::RemoveQueueItem(row) => self.remove_row(row),
             Command::RemoveTracks(ids) => self.remove_tracks(&ids),
+            Command::Rescanned { found, reach } => self.remove_gone(&found, &reach),
             Command::PlayNext(track) => self.insert(track, SourceQueueInsertion::PlayNext),
             Command::AddToQueue(track) => self.insert(track, SourceQueueInsertion::Append),
             Command::SetEqualizer(settings) => {
@@ -1125,7 +1153,7 @@ impl PlayerCore {
                 MediaButton::Stop => Command::Stop,
                 MediaButton::SeekTo(ms) => Command::SeekTo(ms.min(i64::MAX as u64) as i64),
             }),
-            Command::Shutdown | Command::NextStartFrom(_) | Command::Wake => {}
+            Command::Shutdown | Command::NextStartFrom { .. } | Command::Wake => {}
         }
         self.smart_top_up();
         self.apply_sleep_requests();
@@ -1138,6 +1166,14 @@ impl PlayerCore {
         // At rest no tick follows to publish a moved position later (a seek within half a second
         // of the last state would otherwise stay unseen): the command's result goes out whole.
         self.publish(now, !sounding);
+    }
+
+    fn set_source(&mut self, source: Option<QueueSource>) {
+        self.queue_parent = source
+            .as_ref()
+            .and_then(QueueSource::parent_collection_id)
+            .map(Arc::from);
+        self.queue_source = source.map(Arc::new);
     }
 
     /// The curve of `settings`; the output level stays the output's own.
@@ -1256,6 +1292,8 @@ impl PlayerCore {
             _ => queue.push(track.clone()),
         }
         if was_empty {
+            // A queue built by hand comes from no place.
+            self.set_source(None);
             // Nothing was current: the new row is put in place, paused (cueIfNothingCurrent).
             self.queue_generation += 1;
             self.pending = Some(Pending {
@@ -1401,6 +1439,26 @@ impl PlayerCore {
             s.play_row(target, None, play);
         } else if let Some(p) = self.pending.as_mut() {
             p.position_ms = 0;
+        }
+    }
+
+    /// [`Command::Rescanned`]. Files opened from outside the library are in no scan, and stay.
+    fn remove_gone(&mut self, found: &[lj_core::Track], reach: &lj_core::ScanReach) {
+        let (queue, _) = self.queue_and_index();
+        let mut gone: std::collections::HashSet<TrackId> = (queue.iter())
+            .chain(self.source_queue.iter())
+            .map(|t| &t.id)
+            .filter(|id| !is_temporary_track_id(&id.0) && reach.vouches_gone(&id.0))
+            .cloned()
+            .collect();
+        for track in found {
+            if gone.is_empty() {
+                break;
+            }
+            gone.remove(&track.id);
+        }
+        if !gone.is_empty() {
+            self.remove_tracks(&gone);
         }
     }
 
@@ -1898,6 +1956,7 @@ impl PlayerCore {
             duration_ms: np.duration_ms,
             queue: self.queue_arc.clone(),
             queue_index: np.queue_index,
+            source: self.queue_source.clone(),
             repeat: self.repeat,
             shuffle_mode: self.mode,
             smart_available: self.smart.available,
@@ -1938,6 +1997,9 @@ impl PlayerCore {
                 .session
                 .as_ref()
                 .and_then(|s| s.now_playing_without_queue().playback_start);
+            let current = self.state.track.as_ref().map(|t| &t.id);
+            let (smart_plan_position, personal_changed) =
+                current.map_or((None, None), |id| self.smart.pick_of(id));
             let view = HistoryView {
                 track_id: self.state.track.as_ref().map(|t| t.id.clone()),
                 position_ms: self.state.position_ms,
@@ -1945,11 +2007,9 @@ impl PlayerCore {
                 playing: self.state.playing,
                 start,
                 shuffle_mode: shuffle_mode_name(self.mode),
-                smart_plan_position: self
-                    .state
-                    .track
-                    .as_ref()
-                    .and_then(|t| self.smart.plan_positions.get(&t.id).copied()),
+                smart_plan_position,
+                personal_changed,
+                pick_surface: self.pick_surface,
                 parent_id: self.queue_parent.clone(),
             };
             h.on_state(&view, &self.state.queue, now);
@@ -2110,6 +2170,7 @@ impl PlayerCore {
             equalizer: self.equalizer,
             output_device: self.selection.choice().to_stored(),
             output_levels: self.levels.text(),
+            source: (self.queue_source.as_ref()).map(|s| s.saved(self.remember_searches)),
         }
     }
 
@@ -2252,6 +2313,9 @@ impl PlayerCore {
             equalizer: (&self.equalizer).into(),
             output_device: key.output_device.clone(),
             output_levels: key.output_levels.clone(),
+            source_kind: key.source.as_ref().map(|s| s.kind.name().into()),
+            source_name: key.source.as_ref().and_then(|s| s.name.clone()),
+            source_reference: key.source.as_ref().and_then(|s| s.reference.clone()),
             stamp: persist::new_stamp(),
             ..SavedPlayback::default()
         };
@@ -2275,6 +2339,7 @@ fn same_but_position(a: &PlayerState, b: &PlayerState) -> bool {
         && a.duration_ms == b.duration_ms
         && Arc::ptr_eq(&a.queue, &b.queue)
         && a.queue_index == b.queue_index
+        && a.source == b.source
         && a.repeat == b.repeat
         && a.shuffle_mode == b.shuffle_mode
         && a.smart_available == b.smart_available

@@ -317,6 +317,11 @@ fn rows_the_analysis_wrote_are_read_once_it_stops() {
     let a = ask(&service, &rx, request(2, "t5", &["t5"]));
     assert!(a.track.is_some());
     assert_eq!(a.plan_position, Some(1));
+    assert_eq!(
+        a.personal_changed,
+        Some(false),
+        "no habits to change it yet"
+    );
     assert_eq!(service.status().last_label, Some(QueueLabel::AudioGeometry));
     let _ = std::fs::remove_dir_all(&dir);
 }
