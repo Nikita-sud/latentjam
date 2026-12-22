@@ -843,9 +843,9 @@ pub(crate) fn qlinear_conv(
             if t <= 1 || m == 0 {
                 work(0, &mut out);
             } else {
-                let per = total.div_ceil(t).div_ceil(CHUNK) * CHUNK;
+                let per = super::units_per_task(total.div_ceil(CHUNK), t) * CHUNK;
                 ctx.workers
-                    .for_chunks(&mut out, per * m, &|ci, ch| work(ci * per, ch));
+                    .for_chunks(t, &mut out, per * m, &|ci, ch| work(ci * per, ch));
             }
         }
         Layout::Depthwise { w: wd } => {
@@ -946,9 +946,9 @@ pub(crate) fn qlinear_conv(
             if t <= 1 || m == 0 {
                 work(0, &mut out);
             } else {
-                let per = total.div_ceil(t);
+                let per = super::units_per_task(total.div_ceil(DW_CHUNK), t) * DW_CHUNK;
                 ctx.workers
-                    .for_chunks(&mut out, per * m, &|ci, ch| work(ci * per, ch));
+                    .for_chunks(t, &mut out, per * m, &|ci, ch| work(ci * per, ch));
             }
         }
         Layout::General { w: wg } => {

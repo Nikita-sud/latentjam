@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use crate::contraction::Contraction;
 use crate::error::{Error, Result};
+use crate::ops::chain::{self, Chain};
 use crate::ops::pool::Pool;
 use crate::ops::{BinOp, Ctx, Op, UnOp};
 pub use crate::proto::Dim;
@@ -39,6 +40,12 @@ pub(crate) struct Node {
     pub outputs: Vec<Option<usize>>,
     /// The outputs depend only on constants and input shapes: computed once per shape signature.
     pub shape_only: bool,
+    /// The chain the node is part of (see [`crate::ops::chain`]).
+    pub chain: Option<usize>,
+    /// Values the node's chain reads that are no inputs of its nodes; kept as long as inputs.
+    pub holds: Vec<usize>,
+    /// A `DynamicQuantizeLinear` whose quantised output only a chain reads, which makes it itself.
+    pub defers: bool,
 }
 
 /// A loaded, checked and prepared model. Immutable; any number of sessions can share it.
@@ -47,6 +54,8 @@ pub struct Model {
     pub(crate) names: Vec<String>,
     pub(crate) consts: Vec<Option<Arc<Tensor>>>,
     pub(crate) nodes: Vec<Node>,
+    /// Neighbouring nodes that run as one job.
+    pub(crate) chains: Vec<Chain>,
     pub(crate) inputs: Vec<(usize, ValueInfo)>,
     pub(crate) outputs: Vec<(usize, ValueInfo)>,
     /// Index of the last node reading each value; `usize::MAX` for graph outputs (never freed).
@@ -237,6 +246,9 @@ impl Model {
                 inputs: ins,
                 outputs: outs,
                 shape_only: false,
+                chain: None,
+                holds: Vec::new(),
+                defers: false,
             });
         }
         let original_nodes = g.nodes.len();
@@ -279,6 +291,7 @@ impl Model {
             names,
             consts,
             nodes,
+            chains: Vec::new(),
             inputs,
             outputs,
             last_use: Vec::new(),
@@ -294,6 +307,9 @@ impl Model {
         m.remove_dead();
         m.prepare()?;
         m.plan();
+        let outputs: Vec<usize> = m.outputs.iter().map(|(v, _)| *v).collect();
+        m.chains = chain::find(&mut m.nodes, m.names.len(), &outputs);
+        m.plan(); // the nodes have moved
         Ok(m)
     }
 
@@ -550,6 +566,9 @@ impl Model {
                         inputs: ins,
                         outputs: outs,
                         shape_only: false,
+                        chain: None,
+                        holds: Vec::new(),
+                        defers: false,
                     };
                     alive[ci] = false;
                     alive[mi] = false;
@@ -627,6 +646,9 @@ impl Model {
                         inputs: vec![Some(x)],
                         outputs: outs,
                         shape_only: false,
+                        chain: None,
+                        holds: Vec::new(),
+                        defers: false,
                     };
                     alive[ei] = false;
                     alive[ai] = false;
@@ -676,6 +698,9 @@ impl Model {
                         inputs: ins,
                         outputs: outs,
                         shape_only: false,
+                        chain: None,
+                        holds: Vec::new(),
+                        defers: false,
                     };
                     alive[ai] = false;
                 }
@@ -1004,6 +1029,9 @@ impl Model {
                 inputs,
                 outputs,
                 shape_only: false,
+                chain: None,
+                holds: Vec::new(),
+                defers: false,
             };
             for &j in &members {
                 alive[j] = false;
@@ -1085,7 +1113,7 @@ impl Model {
             }
         }
         for (i, n) in self.nodes.iter().enumerate() {
-            for v in n.inputs.iter().flatten() {
+            for v in n.inputs.iter().flatten().chain(&n.holds) {
                 last[*v] = i;
             }
         }

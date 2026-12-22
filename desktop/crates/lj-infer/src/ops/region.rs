@@ -309,7 +309,7 @@ impl Region {
             let mut d: Vec<&mut [f32]> = outs.iter_mut().map(|v| &mut v[..]).collect();
             work(0, outer, &mut d);
         } else {
-            let per = outer.div_ceil(t);
+            let per = super::units_per_task(outer, t);
             let span = per * nres * inner;
             let width = if self.concat_axis.is_some() {
                 span
@@ -317,7 +317,7 @@ impl Region {
                 per * inner
             };
             ctx.workers
-                .for_chunks(&mut outs[0], width, &|ci, ch: &mut [f32]| {
+                .for_chunks(t, &mut outs[0], width, &|ci, ch: &mut [f32]| {
                     let o0 = ci * per;
                     let o1 = (o0 + per).min(outer);
                     work(o0, o1, &mut [ch]);

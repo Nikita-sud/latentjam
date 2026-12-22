@@ -1105,8 +1105,8 @@ fn sgemm_direct(
         unsafe { direct_rows(a, k, b, out, m, n, k, alpha, bias) };
         return;
     }
-    let rows = m.div_ceil(t).div_ceil(MR) * MR;
-    workers.for_chunks(out, rows * n, &|ci, chunk| {
+    let rows = super::units_per_task(m.div_ceil(MR), t) * MR;
+    workers.for_chunks(t, out, rows * n, &|ci, chunk| {
         let r0 = ci * rows;
         let mr = chunk.len() / n;
         unsafe { direct_rows(&a[r0 * k..], k, b, chunk, mr, n, k, alpha, bias) };
@@ -1159,8 +1159,8 @@ fn sgemm_packed_mt(
         );
         return;
     }
-    let rows = m.div_ceil(t).div_ceil(MR) * MR;
-    workers.for_chunks(out, rows * n, &|ci, chunk| {
+    let rows = super::units_per_task(m.div_ceil(MR), t) * MR;
+    workers.for_chunks(t, out, rows * n, &|ci, chunk| {
         let r0 = ci * rows;
         let mr = chunk.len() / n;
         sgemm_rows(
@@ -1667,17 +1667,71 @@ fn gemm_like(
     if t <= 1 || m * n == 0 {
         run(0..nb, &mut out);
     } else {
-        let per = nb.div_ceil(t);
-        ctx.workers.for_chunks(&mut out, per * m * n, &|ci, chunk| {
-            let start = ci * per;
-            let cnt = chunk.len() / (m * n);
-            run(start..start + cnt, chunk)
-        });
+        let per = super::units_per_task(nb, t);
+        ctx.workers
+            .for_chunks(t, &mut out, per * m * n, &|ci, chunk| {
+                let start = ci * per;
+                let cnt = chunk.len() / (m * n);
+                run(start..start + cnt, chunk)
+            });
     }
     Ok(Tensor {
         shape,
         data: Data::F32(out),
     })
+}
+
+/// Buffers a [`MatKernel`] reuses from one product to the next.
+#[derive(Default)]
+pub(crate) struct Panels {
+    a: Vec<f32>,
+    b: Vec<f32>,
+}
+
+/// One `m x k` by `k x n` float product as [`matmul`] computes each matrix of a batch (neither
+/// side constant or transposed, alpha 1).
+pub(crate) struct MatKernel {
+    m: usize,
+    n: usize,
+    k: usize,
+    bk: usize,
+    simd: bool,
+    direct: bool,
+}
+
+impl MatKernel {
+    pub(crate) fn new(m: usize, n: usize, k: usize) -> MatKernel {
+        let bk = sgemm_block_k(m, n, k, false, false, 1.0);
+        let simd = simd_on();
+        #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+        let direct = simd && direct_on() && direct_fits(n, k, bk);
+        #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+        let direct = false;
+        MatKernel {
+            m,
+            n,
+            k,
+            bk,
+            simd,
+            direct,
+        }
+    }
+
+    /// `out = a * b`, A with row stride `lda`.
+    pub(crate) fn run(&self, a: &[f32], lda: usize, b: &[f32], out: &mut [f32], p: &mut Panels) {
+        let &MatKernel { m, n, k, bk, .. } = self;
+        #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+        if self.direct {
+            // SAFETY: `direct_on` was checked; bounds are asserted inside.
+            unsafe { direct_rows(a, lda, b, out, m, n, k, 1.0, None) };
+            return;
+        }
+        pack_b(b, k, n, &mut p.b);
+        let simd = self.simd;
+        sgemm_rows(
+            a, lda, false, &p.b, out, m, n, k, bk, 1.0, None, simd, &mut p.a,
+        );
+    }
 }
 
 /// Integer operand values as i32.
@@ -1743,6 +1797,41 @@ impl IntB {
         let pb = PackedB::new(n, k, |j, kk| cent[kk * n + j]);
         Some(IntB { pb, colsum })
     }
+
+    pub(crate) fn k(&self) -> usize {
+        self.pb.k
+    }
+
+    pub(crate) fn n(&self) -> usize {
+        self.pb.n
+    }
+
+    /// The padded K of the packed rows.
+    pub(crate) fn packed_k(&self) -> usize {
+        self.pb.kp
+    }
+
+    /// Whether rows packed for one matrix fit the other.
+    pub(crate) fn same_packing(&self, o: &IntB) -> bool {
+        (self.pb.k, self.pb.kp, self.pb.layout) == (o.pb.k, o.pb.kp, o.pb.layout)
+    }
+
+    /// Packs `r` rows of uint8 values, for [`IntB::multiply_rows`] with an offset of 128 less
+    /// their zero point.
+    pub(crate) fn pack_rows(&self, rows: &[u8], r: usize, packed: &mut [i8]) {
+        let k = self.pb.k;
+        igemm::pack_u8(rows, k, r, k, self.pb.layout, self.pb.kp, packed);
+    }
+
+    /// `acc = sum_k (a + off) * b` for `r` packed rows.
+    pub(crate) fn multiply_rows(&self, packed: &[i8], r: usize, off: i32, acc: &mut [i32]) {
+        let n = self.pb.n;
+        if !igemm::gemm_with_offset(packed, r, &self.pb, acc, n, off) && off != 0 {
+            for row in acc.chunks_mut(n) {
+                add_scaled(row, off, &self.colsum);
+            }
+        }
+    }
 }
 
 /// Exact `sum_k (a - za)(b - zb)` with a prepared B.
@@ -1783,15 +1872,11 @@ fn int_gemm_packed(
     let part = |r0: usize, pk: &mut [i8], acc: &mut [i32]| {
         let r = acc.len() / n.max(1);
         match &a.data {
-            Data::U8(v) => igemm::pack_u8(&v[r0 * k..], k, r, k, lay, kp, pk),
+            Data::U8(v) => ib.pack_rows(&v[r0 * k..], r, pk),
             Data::I8(v) => igemm::pack_a(&v[r0 * k..(r0 + r) * k], k, r, k, lay, kp, pk),
             _ => unreachable!("checked above"),
         }
-        if !igemm::gemm_with_offset(pk, r, &ib.pb, acc, n, off) && off != 0 {
-            for row in acc.chunks_mut(n) {
-                add_scaled(row, off, &ib.colsum);
-            }
-        }
+        ib.multiply_rows(pk, r, off, acc);
     };
     // scratch from the pool: a fresh allocation per product costs page faults on some systems
     let mut packed = ctx.pool.i8_dirty(igemm::a_len(m, kp));
@@ -1807,10 +1892,10 @@ fn int_gemm_packed(
     } else if t <= 1 {
         part(0, &mut packed, &mut out);
     } else {
-        let rows = m.div_ceil(igemm::P).div_ceil(t) * igemm::P;
+        let rows = super::units_per_task(m.div_ceil(igemm::P), t) * igemm::P;
         let pks = crate::workers::chunks(&mut packed, rows * kp);
         let outs = crate::workers::chunks(&mut out, rows * n);
-        ctx.workers.run(outs.len(), &|i| {
+        ctx.workers.run(t, outs.len(), &|i| {
             let mut pk = pks[i].lock().unwrap_or_else(|e| e.into_inner());
             let mut o = outs[i].lock().unwrap_or_else(|e| e.into_inner());
             part(i * rows, &mut pk, &mut o)
@@ -2108,6 +2193,24 @@ pub(crate) fn matmul_integer(
     })
 }
 
+/// `out = float(acc) * s (+ bias)`, rows of `n`.
+pub(crate) fn scale_rows(
+    acc: &[i32],
+    n: usize,
+    s: f32,
+    bias: Option<&[f32]>,
+    epilogue: Rounding,
+    out: &mut [f32],
+) {
+    for (o, a) in out.chunks_mut(n).zip(acc.chunks(n)) {
+        if epilogue == Rounding::Fused {
+            scale_row::<true>(a, s, bias, o);
+        } else {
+            scale_row::<false>(a, s, bias, o);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn matmul_integer_to_float(
     a: &Tensor,
@@ -2138,14 +2241,7 @@ pub(crate) fn matmul_integer_to_float(
         let nn = n.max(1);
         // row by row, rows split over the threads
         let rows = |r0: usize, o: &mut [f32]| {
-            let a = &acc[r0 * nn..r0 * nn + o.len()];
-            for (row_o, row_a) in o.chunks_mut(nn).zip(a.chunks(nn)) {
-                if epilogue == Rounding::Fused {
-                    scale_row::<true>(row_a, s, bias_v, row_o);
-                } else {
-                    scale_row::<false>(row_a, s, bias_v, row_o);
-                }
-            }
+            scale_rows(&acc[r0 * nn..r0 * nn + o.len()], nn, s, bias_v, epilogue, o)
         };
         super::par_rows(
             ctx,

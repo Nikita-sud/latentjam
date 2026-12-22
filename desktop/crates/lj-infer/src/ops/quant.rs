@@ -252,7 +252,7 @@ unsafe fn quantize_u8_avx512(v: &[f32], scale: f32, zp: u8, out: &mut [u8]) {
     quantize_u8_wide::<super::wide::Avx512>(v, scale, zp, out)
 }
 
-fn quantize_u8(v: &[f32], scale: f32, zp: u8, out: &mut [u8]) {
+pub(crate) fn quantize_u8(v: &[f32], scale: f32, zp: u8, out: &mut [u8]) {
     #[cfg(target_arch = "aarch64")]
     if super::simd::features().neon {
         // SAFETY: NEON was detected at run time; the loop stays inside both slices.
@@ -361,7 +361,7 @@ unsafe fn min_max_avx512(v: &[f32]) -> (f32, f32) {
     min_max_x86::<super::wide::Avx512>(v)
 }
 
-fn min_max(v: &[f32]) -> (f32, f32) {
+pub(crate) fn min_max(v: &[f32]) -> (f32, f32) {
     #[cfg(target_arch = "aarch64")]
     if super::simd::features().neon {
         // SAFETY: NEON was detected at run time; the loop stays inside the slice.
@@ -400,18 +400,20 @@ fn par_min_max(v: &[f32], ctx: &mut Ctx) -> (f32, f32) {
     }
     #[cfg(test)]
     super::SPLITS.with(|s| s.set(s.get() + 1));
-    let per = pieces.div_ceil(t) * PIECE;
-    let mut parts = vec![(f32::MAX, f32::MIN); v.len().div_ceil(per)];
-    ctx.workers.for_chunks(&mut parts, 1, &|i, p| {
+    let per = super::units_per_task(pieces, t) * PIECE;
+    let mut parts = vec![NO_RANGE; v.len().div_ceil(per)];
+    ctx.workers.for_chunks(t, &mut parts, 1, &|i, p| {
         p[0] = min_max(&v[i * per..v.len().min((i + 1) * per)])
     });
     combine_min_max(&parts)
 }
 
+/// The range of nothing: what every range starts from.
+pub(crate) const NO_RANGE: (f32, f32) = (f32::MAX, f32::MIN);
+
 /// The partial results of [`par_min_max`], in order.
-fn combine_min_max(parts: &[(f32, f32)]) -> (f32, f32) {
-    let mut mn = f32::MAX;
-    let mut mx = f32::MIN;
+pub(crate) fn combine_min_max(parts: &[(f32, f32)]) -> (f32, f32) {
+    let (mut mn, mut mx) = NO_RANGE;
     for &(a, b) in parts {
         mn = if a < mn { a } else { mn };
         mx = if b > mx { b } else { mx };
@@ -444,19 +446,35 @@ fn params_from((mn, mx): (f32, f32)) -> (f32, u8) {
 }
 
 pub(crate) fn dynamic_quantize_linear(x: &Tensor, ctx: &mut Ctx) -> Result<Vec<Tensor>> {
+    dynamic_quantize(x, None, false, ctx)
+}
+
+/// `DynamicQuantizeLinear`; `range` is the input's smallest and largest value if they are known
+/// already. With `defer` the first output is left empty (length 0): its reader quantises the input
+/// itself, or calls [`quantize_with`].
+pub(crate) fn dynamic_quantize(
+    x: &Tensor,
+    range: Option<(f32, f32)>,
+    defer: bool,
+    ctx: &mut Ctx,
+) -> Result<Vec<Tensor>> {
     let Data::F32(v) = &x.data else {
         return rt("DynamicQuantizeLinear needs float input");
     };
-    let (scale, zp) = params_from(par_min_max(v, ctx));
-    let mut out = ctx.pool.u8_dirty(v.len());
-    super::par_rows(ctx, &mut out, v.len(), 1, 64, super::COST_DIV, &|i0, o| {
-        quantize_u8(&v[i0..i0 + o.len()], scale, zp, o)
+    let (scale, zp) = params_from(match range {
+        Some(r) => r,
+        None => par_min_max(v, ctx),
     });
-    Ok(vec![
+    let quantized = if defer {
         Tensor {
-            shape: x.shape.clone(),
-            data: Data::U8(out),
-        },
+            shape: vec![0],
+            data: Data::U8(Vec::new()),
+        }
+    } else {
+        quantize_with(x, scale, zp, ctx)?
+    };
+    Ok(vec![
+        quantized,
         Tensor {
             shape: vec![],
             data: Data::F32(vec![scale]),
@@ -466,6 +484,21 @@ pub(crate) fn dynamic_quantize_linear(x: &Tensor, ctx: &mut Ctx) -> Result<Vec<T
             data: Data::U8(vec![zp]),
         },
     ])
+}
+
+/// The first output of [`dynamic_quantize`].
+pub(crate) fn quantize_with(x: &Tensor, scale: f32, zp: u8, ctx: &mut Ctx) -> Result<Tensor> {
+    let Data::F32(v) = &x.data else {
+        return rt("DynamicQuantizeLinear needs float input");
+    };
+    let mut out = ctx.pool.u8_dirty(v.len());
+    super::par_rows(ctx, &mut out, v.len(), 1, 64, super::COST_DIV, &|i0, o| {
+        quantize_u8(&v[i0..i0 + o.len()], scale, zp, o)
+    });
+    Ok(Tensor {
+        shape: x.shape.clone(),
+        data: Data::U8(out),
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

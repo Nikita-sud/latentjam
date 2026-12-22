@@ -351,6 +351,26 @@ unsafe fn layer_norm_tail_neon(
     );
 }
 
+/// `LayerNormalization` over rows of `scale.len()` elements.
+pub(crate) struct RowNorm<'a> {
+    pub scale: &'a [f32],
+    pub bias: Option<&'a [f32]>,
+    pub eps: f32,
+    pub squares: Rounding,
+}
+
+impl RowNorm<'_> {
+    /// Whole rows, eight at a time and the rest one by one (each row's sums are its own).
+    pub(crate) fn rows(&self, x: &[f32], out: &mut [f32]) {
+        let n = self.scale.len();
+        if self.squares == Rounding::Fused {
+            layer_norm_rows::<true>(x, out, n, self.scale, self.bias, self.eps);
+        } else {
+            layer_norm_rows::<false>(x, out, n, self.scale, self.bias, self.eps);
+        }
+    }
+}
+
 pub(crate) fn layer_norm(
     x: &Tensor,
     scale: &Tensor,
@@ -375,18 +395,15 @@ pub(crate) fn layer_norm(
     }
     let mut out = ctx.pool.f32_dirty(v.len());
     if let Some(nrows) = v.len().checked_div(n) {
-        let fused = squares == Rounding::Fused;
-        let (sv, bv) = (&sv[..], bv.as_deref());
+        let norm = RowNorm {
+            scale: &sv,
+            bias: bv.as_deref(),
+            eps,
+            squares,
+        };
         // whole rows, eight at a time; pieces of a multiple of eight rows, so the rows go through
         // the same kernels whatever the thread count (each row's sums are its own either way)
-        let rows = |r0: usize, o: &mut [f32]| {
-            let x = &v[r0 * n..r0 * n + o.len()];
-            if fused {
-                layer_norm_rows::<true>(x, o, n, sv, bv, eps);
-            } else {
-                layer_norm_rows::<false>(x, o, n, sv, bv, eps);
-            }
-        };
+        let rows = |r0: usize, o: &mut [f32]| norm.rows(&v[r0 * n..r0 * n + o.len()], o);
         super::par_rows(ctx, &mut out, nrows, n, 8, super::COST_DIV, &rows);
     }
     Ok(Tensor {
@@ -696,7 +713,7 @@ unsafe fn gelu_avx2(v: &[f32], out: &mut [f32]) {
     gelu_x86::<super::x86::Avx2>(v, out)
 }
 
-fn gelu_slice(v: &[f32], out: &mut [f32]) {
+pub(crate) fn gelu_slice(v: &[f32], out: &mut [f32]) {
     #[cfg(target_arch = "aarch64")]
     if super::simd::features().neon {
         // SAFETY: NEON was detected at run time; the loop stays inside both slices.

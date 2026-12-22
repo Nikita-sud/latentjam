@@ -110,6 +110,143 @@ fn model_bytes(op_node: Vec<u8>, initializers: &[Vec<u8>]) -> Vec<u8> {
     m
 }
 
+fn ints_attr(name: &str, v: &[u64]) -> Vec<u8> {
+    let mut a = Vec::new();
+    field_bytes(&mut a, 1, name.as_bytes());
+    for &x in v {
+        field_varint(&mut a, 8, x);
+    }
+    field_varint(&mut a, 20, 7); // INTS
+    a
+}
+
+fn uint8_initializer(name: &str, dims: &[u64], raw: &[u8]) -> Vec<u8> {
+    let mut t = Vec::new();
+    for &d in dims {
+        field_varint(&mut t, 1, d);
+    }
+    field_varint(&mut t, 2, 2); // UINT8
+    field_bytes(&mut t, 8, name.as_bytes());
+    field_bytes(&mut t, 9, raw);
+    t
+}
+
+/// A model of several nodes; inputs and outputs are float.
+fn graph_bytes(
+    nodes: &[Vec<u8>],
+    initializers: &[Vec<u8>],
+    inputs: &[(&str, &[u64])],
+    outputs: &[(&str, &[u64])],
+) -> Vec<u8> {
+    let mut g = Vec::new();
+    for n in nodes {
+        field_bytes(&mut g, 1, n);
+    }
+    field_bytes(&mut g, 2, b"g");
+    for t in initializers {
+        field_bytes(&mut g, 5, t);
+    }
+    for (name, dims) in inputs {
+        field_bytes(&mut g, 11, &value_info(name, dims));
+    }
+    for (name, dims) in outputs {
+        field_bytes(&mut g, 12, &value_info(name, dims));
+    }
+    let mut opset = Vec::new();
+    field_bytes(&mut opset, 1, b"");
+    field_varint(&mut opset, 2, 17);
+    let mut m = Vec::new();
+    field_varint(&mut m, 1, 8);
+    field_bytes(&mut m, 8, &opset);
+    field_bytes(&mut m, 7, &g);
+    m
+}
+
+/// Two dense layers whose products run in the other order than their quantisations: each is a
+/// chain of its own, and both have to run as one (a traced run goes node by node).
+#[test]
+fn dense_layers_in_crossed_order_run() {
+    let quantize = |x: &str, i: usize| {
+        let o = ["q", "s", "z"].map(|n| format!("{n}{i}"));
+        node("DynamicQuantizeLinear", &[x], &[&o[0], &o[1], &o[2]], &[])
+    };
+    let layer = |i: usize| {
+        let v = |n: &str| format!("{n}{i}");
+        let (q, z, s) = (v("q"), v("z"), v("s"));
+        let (p, f, y) = (v("p"), v("f"), v("y"));
+        [
+            node("MatMulInteger", &[&q, "w", &z, "zw"], &[&p], &[]),
+            node("Cast", &[&p], &[&f], &[int_attr("to", 1)]),
+            node("Mul", &[&f, &s], &[&y], &[]),
+        ]
+    };
+    let mut nodes = vec![quantize("a", 1), quantize("b", 2)];
+    nodes.extend(layer(2));
+    nodes.extend(layer(1));
+    let w = uint8_initializer("w", &[4, 3], &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    let zw = uint8_initializer("zw", &[], &[6]);
+    let bytes = graph_bytes(
+        &nodes,
+        &[w, zw],
+        &[("a", &[2, 4]), ("b", &[2, 4])],
+        &[("y1", &[2, 3]), ("y2", &[2, 3])],
+    );
+    let model = Model::from_bytes(&bytes).expect("model");
+    let a = [0.5, -1.0, 2.0, 0.25, 1.0, -0.75, 0.0, 3.0];
+    let b = [-4.0, 1.5, 0.125, 2.0, -0.5, 6.0, 1.0, -1.0];
+    let inputs = [
+        ("a", TensorView::f32(&[2, 4], &a)),
+        ("b", TensorView::f32(&[2, 4], &b)),
+    ];
+    let mut s = Session::new(&model, Options::default());
+    let want = s.run_traced(&inputs, &mut |_| {}).expect("traced run");
+    let got = s.run(&inputs).expect("run");
+    for ((name, g), (_, w)) in got.iter().zip(&want) {
+        assert_eq!(g.shape, w.shape, "{name}");
+        assert_eq!(g.as_f32().unwrap(), w.as_f32().unwrap(), "{name}");
+    }
+}
+
+/// A one-element factor of rank 5 makes attention's scores rank 5, which the last `Transpose`
+/// refuses, whether the operators run together or one by one.
+#[test]
+fn attention_with_a_factor_of_higher_rank_fails_the_same_way() {
+    let perm = |p: &[u64]| [ints_attr("perm", p)];
+    let nodes = [
+        node("Transpose", &["q"], &["tq"], &perm(&[0, 2, 1, 3])),
+        node("Transpose", &["k"], &["tk"], &perm(&[0, 2, 3, 1])),
+        node("MatMul", &["tq", "tk"], &["dots"], &[]),
+        node("Mul", &["dots", "factor"], &["scores"], &[]),
+        node("Softmax", &["scores"], &["p"], &[int_attr("axis", 3)]),
+        node("Transpose", &["v"], &["tv"], &perm(&[0, 2, 1, 3])),
+        node("MatMul", &["p", "tv"], &["heads"], &[]),
+        node("Transpose", &["heads"], &["y"], &perm(&[0, 2, 1, 3])),
+    ];
+    let x: Vec<f32> = (0..8).map(|i| i as f32 * 0.25 - 1.0).collect();
+    let dims: &[u64] = &[1, 2, 2, 2];
+    let mut results = Vec::new();
+    for factor in [&[1, 1, 1, 1][..], &[1, 1, 1, 1, 1]] {
+        let bytes = graph_bytes(
+            &nodes,
+            &[float_initializer("factor", factor, &0.5f32.to_le_bytes())],
+            &[("q", dims), ("k", dims), ("v", dims)],
+            &[("y", dims)],
+        );
+        let model = Model::from_bytes(&bytes).expect("model");
+        let inputs = ["q", "k", "v"].map(|n| (n, TensorView::f32(&[1, 2, 2, 2], &x)));
+        let mut s = Session::new(&model, Options::default());
+        let bits = |r: lj_infer::Result<lj_infer::Outputs>| {
+            r.map(|o| o[0].1.as_f32().unwrap().to_vec())
+                .map_err(|e| e.to_string())
+        };
+        let want = bits(s.run_traced(&inputs, &mut |_| {}));
+        assert_eq!(bits(s.run(&inputs)), want, "factor of shape {factor:?}");
+        results.push(want.is_ok());
+    }
+    // (axis 3 is not the last one of rank 5 either)
+    assert_eq!(results, [true, false]);
+}
+
 #[test]
 fn hand_made_graph_runs() {
     let model = Model::from_bytes(&model_bytes(node("Relu", &["x"], &["y"], &[]), &[]))

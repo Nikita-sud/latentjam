@@ -4,6 +4,7 @@
 //! Operators: attribute parsing and validation at load time, and the kernels.
 
 pub(crate) mod broadcast;
+pub(crate) mod chain;
 pub(crate) mod elementwise;
 pub(crate) mod igemm;
 #[cfg(test)]
@@ -38,9 +39,25 @@ pub(crate) const FLOAT_WORK_PER_THREAD: usize = 1 << 19;
 /// The same for int8 dot-product work, which runs about four times faster.
 pub(crate) const INT_WORK_PER_THREAD: usize = 1 << 22;
 
-/// How many threads to use for `work` multiply-adds split into `units` independent parts.
+/// How many threads to use for `work` multiply-adds split into `units` independent parts. With few
+/// units, no more than it takes to do them in as many rounds: three threads finish six equal units
+/// as soon as four do.
 pub(crate) fn threads_for(threads: usize, units: usize, work: usize, per_thread: usize) -> usize {
-    threads.min(units).min(work / per_thread.max(1)).max(1)
+    let t = threads.min(units).min(work / per_thread.max(1)).max(1);
+    units.div_ceil(units.div_ceil(t).max(1)).max(1)
+}
+
+/// Rows per unit when rows are cut between threads: a panel of the int8 and of the float product.
+pub(crate) const SPLIT_ALIGN: usize = 8;
+
+/// Tasks per thread, see [`units_per_task`].
+const TASKS_PER_THREAD: usize = 4;
+
+/// How many of `units` independent parts one task takes when `t` threads share them: a few tasks
+/// per thread, so that a thread that wakes late or runs on a slower core takes fewer of them and
+/// the others do not wait for it.
+pub(crate) fn units_per_task(units: usize, t: usize) -> usize {
+    units.div_ceil(t.max(1) * TASKS_PER_THREAD).max(1)
 }
 
 /// Work units (on the scale of [`FLOAT_WORK_PER_THREAD`], about 1/64 ns of one core each) one
@@ -51,6 +68,8 @@ pub(crate) fn threads_for(threads: usize, units: usize, work: usize, per_thread:
 pub(crate) const COST_MOVE: usize = 8;
 pub(crate) const COST_DIV: usize = 16;
 pub(crate) const COST_POLY: usize = 64;
+/// Multiply-adds of the int8 product in one work unit (about 200 per ns with `SMMLA`).
+pub(crate) const INT_PER_COST: usize = 3;
 
 /// Splits `out` (`rows` independent rows of `row_len` elements) into contiguous pieces of whole
 /// rows, a multiple of `align` rows each but the last, and runs `f(first_row, piece)` for each on
@@ -79,9 +98,9 @@ pub(crate) fn par_rows<T: Send>(
     #[cfg(test)]
     SPLITS.with(|s| s.set(s.get() + 1));
     let align = align.max(1);
-    let per = rows.div_ceil(t).div_ceil(align) * align;
+    let per = units_per_task(rows.div_ceil(align), t) * align;
     ctx.workers
-        .for_chunks(&mut out[..rows * row_len], per * row_len, &|ci, ch| {
+        .for_chunks(t, &mut out[..rows * row_len], per * row_len, &|ci, ch| {
             f(ci * per, ch)
         });
 }
