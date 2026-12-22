@@ -163,7 +163,14 @@ unsafe fn f32_run_avx2(
     f32_run_x86::<super::x86::Avx2>(op, a, a_scalar, b, b_scalar, dst)
 }
 
-fn f32_run(op: BinOp, a: &[f32], a_scalar: bool, b: &[f32], b_scalar: bool, dst: &mut [f32]) {
+pub(crate) fn f32_run(
+    op: BinOp,
+    a: &[f32],
+    a_scalar: bool,
+    b: &[f32],
+    b_scalar: bool,
+    dst: &mut [f32],
+) {
     if dst.is_empty() {
         return;
     }

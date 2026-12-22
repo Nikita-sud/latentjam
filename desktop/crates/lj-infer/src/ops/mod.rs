@@ -4,6 +4,7 @@
 //! Operators: attribute parsing and validation at load time, and the kernels.
 
 pub(crate) mod broadcast;
+pub(crate) mod chain;
 pub(crate) mod elementwise;
 pub(crate) mod igemm;
 #[cfg(test)]
@@ -46,6 +47,9 @@ pub(crate) fn threads_for(threads: usize, units: usize, work: usize, per_thread:
     units.div_ceil(units.div_ceil(t).max(1)).max(1)
 }
 
+/// Rows per unit when rows are cut between threads: a panel of the int8 and of the float product.
+pub(crate) const SPLIT_ALIGN: usize = 8;
+
 /// Tasks per thread, see [`units_per_task`].
 const TASKS_PER_THREAD: usize = 4;
 
@@ -64,6 +68,8 @@ pub(crate) fn units_per_task(units: usize, t: usize) -> usize {
 pub(crate) const COST_MOVE: usize = 8;
 pub(crate) const COST_DIV: usize = 16;
 pub(crate) const COST_POLY: usize = 64;
+/// Multiply-adds of the int8 product in one work unit (about 200 per ns with `SMMLA`).
+pub(crate) const INT_PER_COST: usize = 3;
 
 /// Splits `out` (`rows` independent rows of `row_len` elements) into contiguous pieces of whole
 /// rows, a multiple of `align` rows each but the last, and runs `f(first_row, piece)` for each on

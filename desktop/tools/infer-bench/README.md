@@ -47,6 +47,9 @@ python desktop/tools/infer-bench/driver.py --lj desktop/target/release/examples/
   script start → first output and `InferenceSession()` → first output (ORT, i.e. without the interpreter's start).
 - **profile**: time per operator type and per node, averaged over many runs, next to the untraced median of the
   same process (the tracing overhead); `--profile-sets` processes per engine (3), the tables show the medians.
+  lj-infer's traced runs go node by node; its plain runs take neighbouring nodes together
+  (`desktop/crates/lj-infer/src/ops/chain.rs`), so for the text encoder the sum of the node times is above the
+  untraced median, most of all with several threads.
   Nodes are also matched by name across the engines (ORT keeps the graph's node names for most nodes), which gives
   the per-node gaps. ORT's profiler costs about 2 µs per node, so its per-node times of the small batch-1 runs
   are inflated (compare its sum of node times with its untraced median). Operator types are grouped into comparable work, since ORT fuses

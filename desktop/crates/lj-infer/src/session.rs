@@ -9,8 +9,8 @@ use std::time::Instant;
 use crate::error::{Error, Result};
 use crate::model::{Dim, Model};
 use crate::ops::pool::Pool;
-use crate::ops::{shape, Ctx, Op};
-use crate::tensor::{numel, Tensor, TensorView};
+use crate::ops::{quant, shape, Ctx, Op};
+use crate::tensor::{numel, Data, Tensor, TensorView};
 use crate::workers::Workers;
 
 /// Session settings.
@@ -87,7 +87,9 @@ impl<'m> Session<'m> {
         r
     }
 
-    /// Runs the model and calls `hook` after every node with its outputs (the debug trace).
+    /// Runs the model and calls `hook` after every node with its outputs (the debug trace). The
+    /// nodes run one by one here; [`Session::run`] takes neighbouring ones together, with the same
+    /// results.
     pub fn run_traced(
         &mut self,
         inputs: &[(&str, TensorView)],
@@ -239,7 +241,40 @@ impl<'m> Session<'m> {
             record = Some(Vec::new());
         }
         let threads = self.opts.threads;
+        // smallest and largest value of what a `DynamicQuantizeLinear` reads, where a chain found
+        // them on its way
+        let mut ranges: Vec<(usize, (f32, f32))> = Vec::new();
+        let mut chains = m.chains.iter().peekable();
+        let mut skip = 0usize;
         for (ni, node) in m.nodes.iter().enumerate() {
+            // a trace shows every node's output: no chains then
+            if hook.is_none() {
+                if ni < skip {
+                    self.free_inputs(ni, node);
+                    continue;
+                }
+                if let Some(chain) = chains.next_if(|c| c.first == ni) {
+                    let done = {
+                        let slots = &self.slots;
+                        let mut ctx = Ctx {
+                            pool: &mut self.pool,
+                            threads,
+                            workers: &mut self.workers,
+                        };
+                        chain.run(&m.nodes, &|v| value(m, slots, v), &mut ctx)
+                    };
+                    if let Some(done) = done {
+                        for (v, t) in done.outputs {
+                            self.slots[v] = Slot::Own(t);
+                        }
+                        ranges.extend(done.range);
+                        skip = ni + chain.len;
+                        self.free_inputs(ni, node);
+                        continue;
+                    }
+                    self.quantize_deferred(node)?;
+                }
+            }
             if node.shape_only && hit.is_some() {
                 if let Some(h) = hook.as_deref_mut() {
                     let outs: Vec<(&str, &Tensor)> = node
@@ -268,13 +303,7 @@ impl<'m> Session<'m> {
                     let args: Vec<Option<&Tensor>> = node
                         .inputs
                         .iter()
-                        .map(|i| {
-                            i.and_then(|v| match &self.slots[v] {
-                                Slot::Own(t) => Some(t),
-                                Slot::Shared(t) => Some(&**t),
-                                Slot::Empty => m.consts[v].as_deref(),
-                            })
-                        })
+                        .map(|i| i.and_then(|v| value(m, &self.slots, v)))
                         .collect();
                     if let Some((k, _)) = node
                         .inputs
@@ -293,16 +322,23 @@ impl<'m> Session<'m> {
                         threads,
                         workers: &mut self.workers,
                     };
-                    node.op
-                        .exec(&args, node.outputs.len(), &mut ctx)
-                        .map_err(|e| match e {
-                            Error::Runtime(s) => Error::Runtime(format!(
-                                "node {:?} ({}): {s}",
-                                node.name,
-                                node.op.name()
-                            )),
-                            other => other,
-                        })?
+                    let out = match (&node.op, args.first()) {
+                        (Op::DynamicQuantizeLinear, Some(Some(x))) => {
+                            let v = node.inputs[0];
+                            let known = ranges.iter().find(|(r, _)| Some(*r) == v);
+                            let defer = node.defers && hook.is_none();
+                            quant::dynamic_quantize(x, known.map(|(_, r)| *r), defer, &mut ctx)
+                        }
+                        _ => node.op.exec(&args, node.outputs.len(), &mut ctx),
+                    };
+                    out.map_err(|e| match e {
+                        Error::Runtime(s) => Error::Runtime(format!(
+                            "node {:?} ({}): {s}",
+                            node.name,
+                            node.op.name()
+                        )),
+                        other => other,
+                    })?
                 }
             };
             let micros = start
@@ -438,9 +474,38 @@ impl<'m> Session<'m> {
         Ok(Some(t))
     }
 
+    /// The chain that starts at `node` does not run as one: makes the quantised input it would have
+    /// made, for its nodes to run one by one.
+    fn quantize_deferred(&mut self, node: &crate::model::Node) -> Result<()> {
+        let (Some(Some(q)), Some(Some(zp)), [x, scale]) =
+            (node.inputs.first(), node.inputs.get(2), &node.holds[..])
+        else {
+            return Ok(());
+        };
+        let get = |v: usize| value(self.model, &self.slots, v);
+        let (Some(x), Some(Data::F32(s)), Some(Data::U8(z))) = (
+            get(*x),
+            get(*scale).map(|t| &t.data),
+            get(*zp).map(|t| &t.data),
+        ) else {
+            return Err(Error::Runtime(format!(
+                "node {:?}: its quantised input has no source",
+                node.name
+            )));
+        };
+        let mut ctx = Ctx {
+            pool: &mut self.pool,
+            threads: self.opts.threads,
+            workers: &mut self.workers,
+        };
+        let t = quant::quantize_with(x, s[0], z[0], &mut ctx)?;
+        self.slots[*q] = Slot::Own(t);
+        Ok(())
+    }
+
     fn free_inputs(&mut self, ni: usize, node: &crate::model::Node) {
         let m = self.model;
-        for v in node.inputs.iter().flatten() {
+        for v in node.inputs.iter().flatten().chain(&node.holds) {
             if m.last_use[*v] == ni {
                 if let Slot::Own(t) = std::mem::replace(&mut self.slots[*v], Slot::Empty) {
                     self.pool.recycle(t.data);
@@ -458,9 +523,18 @@ impl<'m> Session<'m> {
     }
 }
 
+/// A value of the running graph, or a constant.
+fn value<'a>(m: &'a Model, slots: &'a [Slot], v: usize) -> Option<&'a Tensor> {
+    match &slots[v] {
+        Slot::Own(t) => Some(t),
+        Slot::Shared(t) => Some(&**t),
+        Slot::Empty => m.consts[v].as_deref(),
+    }
+}
+
 /// Copies an input into a pooled buffer.
 fn input_tensor(pool: &mut Pool, v: &TensorView) -> Tensor {
-    use crate::tensor::{Data, ViewData};
+    use crate::tensor::ViewData;
     let data = match v.data {
         ViewData::F32(d) => {
             let mut b = pool.f32_dirty(d.len());

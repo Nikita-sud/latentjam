@@ -448,7 +448,7 @@ pub(crate) fn flatten(x: &Tensor, axis: i64, ctx: &mut Ctx) -> Result<Tensor> {
 }
 
 /// `dst[j * r + i] = src[i * c + j]` (an `r` x `c` matrix transposed).
-fn transpose_tiles<T: Copy>(src: &[T], r: usize, c: usize, dst: &mut [T]) {
+pub(crate) fn transpose_tiles<T: Copy>(src: &[T], r: usize, c: usize, dst: &mut [T]) {
     // four source rows at a time: each column gives four neighbouring destination elements
     let mut i = 0;
     while i + 4 <= r {
