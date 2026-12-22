@@ -1313,7 +1313,8 @@ struct ChannelState {
     /// How many bands of `low` were made for the last frame: a frame with a high band takes none
     /// above it.
     analysed: usize,
-    /// The adjusted high band by frame slot; what runs past the frame waits at 32..
+    /// The adjusted high band by frame slot, and then low and high band together, as the synthesis
+    /// bank takes them; what runs past the frame waits at 32..
     high: [Row<64>; STORED],
     /// The slots at the start of the next frame the envelope of this frame still covers.
     tail_end: i32,
@@ -2102,8 +2103,6 @@ pub struct Sbr {
     state: [Box<ChannelState>; 2],
     /// The generated high band before adjustment.
     made: Box<[Row<64>; STORED]>,
-    /// Low and high band together, as the synthesis bank takes them.
-    mixed: Box<[Row<64>; SLOTS]>,
     /// The second channel parametric stereo makes of a mono element.
     right: Box<[Row<64>; SLOTS]>,
     stereo: Option<Box<ParametricStereo>>,
@@ -2136,7 +2135,6 @@ impl Sbr {
             delta: [DeltaState::default(); 2],
             state: [ChannelState::new(), ChannelState::new()],
             made: Box::new([Row::ZERO; STORED]),
-            mixed: Box::new([Row::ZERO; SLOTS]),
             right: Box::new([Row::ZERO; SLOTS]),
             stereo: if channels == 1 && parametric_stereo {
                 Some(Box::new(ParametricStereo::new()))
@@ -2278,8 +2276,10 @@ impl Sbr {
                 // The gains of the next frame with data have nothing to be smoothed with.
                 c.smoothing_primed = false;
             }
-            for s in 0..SLOTS {
-                let low = &c.low[s + HF_ADJ];
+            for (s, (x, low)) in c.high.iter_mut().zip(&c.low[HF_ADJ..]).enumerate() {
+                if s == SLOTS {
+                    break;
+                }
                 let si = s as i32;
                 // The bands the low and the high one take of this slot.
                 let (low_end, end) = if si < c.tail_end {
@@ -2290,16 +2290,12 @@ impl Sbr {
                     (32, 32)
                 };
                 let (low_end, end) = (low_end as usize, end as usize);
-                let x = &mut self.mixed[s];
-                for (x, low, high) in [
-                    (&mut x.re, &low.re, &c.high[s].re),
-                    (&mut x.im, &low.im, &c.high[s].im),
-                ] {
+                for (x, low) in [(&mut x.re, &low.re), (&mut x.im, &low.im)] {
                     x[..low_end].copy_from_slice(&low[..low_end]);
-                    x[low_end..end].copy_from_slice(&high[low_end..end]);
                     x[end..].fill(0.0);
                 }
             }
+            let mixed = c.high.first_chunk_mut::<SLOTS>().expect("a frame");
             if active {
                 c.tail_end = (end - SLOTS as i32).max(0);
                 c.tail_kx = bands.kx;
@@ -2315,12 +2311,12 @@ impl Sbr {
                     .as_mut()
                     .expect("parametric stereo of a mono element");
                 let ahead: &[Row<32>] = &c.low[SLOTS + HF_ADJ..];
-                stereo.process(&mut self.mixed, ahead, &mut self.right);
+                stereo.process(mixed, ahead, &mut self.right);
                 let [o0, o1] = &mut *out;
                 synthesise_slots(&mut other.synthesis, &self.right[..], o1);
-                synthesise_slots(&mut c.synthesis, &self.mixed[..], o0);
+                synthesise_slots(&mut c.synthesis, mixed, o0);
             } else {
-                synthesise_slots(&mut c.synthesis, &self.mixed[..], &mut out[ch]);
+                synthesise_slots(&mut c.synthesis, mixed, &mut out[ch]);
             }
         }
         if self.stereo_seen {
