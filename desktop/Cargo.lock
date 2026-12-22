@@ -1540,6 +1540,7 @@ dependencies = [
  "lj-core",
  "lj-history",
  "lj-library",
+ "lj-platform",
 ]
 
 [[package]]

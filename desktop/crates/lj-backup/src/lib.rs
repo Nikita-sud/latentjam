@@ -23,6 +23,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod clearing;
 pub mod codec;
 pub mod device;
 pub mod dismissals;
@@ -207,6 +208,8 @@ pub fn export_text<L: BackupLibrary + ?Sized>(
 ) -> Result<Exported, BackupError> {
     // A restore a stop interrupted is finished first: the backup is of one state, never a mix.
     device::recover(data_dir)?;
+    // And a "Clear history" still to be finished: the backup carries nothing that was to go.
+    drop(device::lock_data());
     let mut settings_kept_aside = None;
     for _ in 0..MAX_RESTORE_ATTEMPTS {
         let files = device::read_files(data_dir)?;
@@ -282,6 +285,8 @@ pub fn restore_snapshot<L: BackupLibrary + ?Sized>(
     // Until its last commit: an import of listens writes nothing meanwhile.
     let _under_way = device::RestoreUnderWay::begin(data_dir);
     device::recover(data_dir)?;
+    // And a "Clear history" still to be finished: what was to be cleared is not merged in.
+    drop(device::lock_data());
     for _ in 0..MAX_RESTORE_ATTEMPTS {
         let files = device::read_files(data_dir)?;
         let plan = engine::plan_restore(snapshot, mode, sections, &files, library, desktop)?;

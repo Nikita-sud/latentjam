@@ -79,10 +79,12 @@ fn lock(m: &'static Mutex<()>) -> MutexGuard<'static, ()> {
 ///
 /// A restore this program left half-way (its note unfinished) is finished first, under the
 /// lock, when it can be now: the write then reads the files again ([`restore_generation`] moved)
-/// and goes to a folder that is all new or all previous.
+/// and goes to a folder that is all new or all previous. So is a "Clear history" that could not
+/// be finished ([`crate::clearing`]).
 pub fn lock_data() -> MutexGuard<'static, ()> {
     let data = lock(&DATA);
     settle_left();
+    crate::clearing::settle_left();
     data
 }
 
@@ -242,13 +244,13 @@ fn sync_dir(dir: &Path) {
 /// A file's length and 64-bit FNV-1a hash: enough to tell a file's new bytes from its previous
 /// ones (not a guard against anyone forging a file).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Digest {
-    len: u64,
+pub(crate) struct Digest {
+    pub(crate) len: u64,
     hash: u64,
 }
 
 impl Digest {
-    fn of(bytes: &[u8]) -> Digest {
+    pub(crate) fn of(bytes: &[u8]) -> Digest {
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
         for &b in bytes {
             hash ^= u64::from(b);
@@ -264,11 +266,11 @@ impl Digest {
         Ok(current(path)?.map(|b| Digest::of(&b)))
     }
 
-    fn encode(&self) -> String {
+    pub(crate) fn encode(&self) -> String {
         format!("{}:{:016x}", self.len, self.hash)
     }
 
-    fn decode(text: &str) -> Option<Digest> {
+    pub(crate) fn decode(text: &str) -> Option<Digest> {
         let (len, hash) = text.split_once(':')?;
         Some(Digest {
             len: len.parse().ok()?,
@@ -902,8 +904,17 @@ fn commit_with(
         .iter()
         .filter(|(name, bytes)| read.get(name).and_then(Option::as_ref) != Some(bytes))
         .collect();
+    let written: Vec<&str> = writes.iter().map(|(name, _)| *name).collect();
     if changes.is_empty() {
-        return Ok(());
+        // The files are as the restore wants them already: only a "Clear history" still to be
+        // finished must not take them.
+        let _data = lock(&DATA);
+        for name in &written {
+            if current(&dir.join(name))?.as_ref() != read.get(name).and_then(Option::as_ref) {
+                return Err(CommitError::Changed);
+            }
+        }
+        return Ok(crate::clearing::restored(dir, &written)?);
     }
     let _commits = lock(&COMMITS);
     fs::create_dir_all(dir)?;
@@ -944,6 +955,13 @@ fn commit_with(
                 });
             }
         }
+    }
+    // Before the commit is decided: should it stop at any point after, no "Clear history" from
+    // before it takes a file it brings back.
+    if let Err(e) = crate::clearing::restored(dir, &written) {
+        drop(data);
+        let _ = sweep(dir);
+        return Err(e.into());
     }
     let note = encode_manifest(&entries);
     if let Err(e) = write_manifest(dir, &note) {
