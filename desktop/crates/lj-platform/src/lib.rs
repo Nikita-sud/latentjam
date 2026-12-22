@@ -58,6 +58,9 @@ pub mod memory;
 /// Whether an error says that another program has the file open.
 pub mod in_use;
 
+/// Which file an open file is, told apart from a copy put in its place.
+pub mod file_identity;
+
 /// Moving a file to the system's Trash or Recycle Bin, never deleting it.
 pub mod trash;
 
