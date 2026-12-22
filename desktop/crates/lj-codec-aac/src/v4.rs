@@ -48,6 +48,12 @@ mod imp {
             // SAFETY: see the module.
             V4(unsafe { vmulq_f32(self.0, o.0) })
         }
+        /// Every lane times lane `I` of `by`.
+        #[inline(always)]
+        pub(crate) fn mul_lane<const I: i32>(self, by: Self) -> Self {
+            // SAFETY: see the module.
+            V4(unsafe { vmulq_laneq_f32::<I>(self.0, by.0) })
+        }
         #[inline(always)]
         pub(crate) fn neg(self) -> Self {
             // SAFETY: see the module.
@@ -146,6 +152,20 @@ mod imp {
         pub(crate) fn mul(self, o: Self) -> Self {
             // SAFETY: see the module.
             V4(unsafe { _mm_mul_ps(self.0, o.0) })
+        }
+        /// Every lane times lane `I` of `by`.
+        #[inline(always)]
+        pub(crate) fn mul_lane<const I: i32>(self, by: Self) -> Self {
+            // SAFETY: see the module.
+            let by = unsafe {
+                match I {
+                    0 => _mm_shuffle_ps::<0b00_00_00_00>(by.0, by.0),
+                    1 => _mm_shuffle_ps::<0b01_01_01_01>(by.0, by.0),
+                    2 => _mm_shuffle_ps::<0b10_10_10_10>(by.0, by.0),
+                    _ => _mm_shuffle_ps::<0b11_11_11_11>(by.0, by.0),
+                }
+            };
+            self.mul(V4(by))
         }
         #[inline(always)]
         pub(crate) fn neg(self) -> Self {
@@ -246,6 +266,10 @@ mod plain {
             V4(std::array::from_fn(|i| self.0[i] * o.0[i]))
         }
         #[inline(always)]
+        pub(crate) fn mul_lane<const I: i32>(self, by: Self) -> Self {
+            V4(self.0.map(|x| x * by.0[I as usize]))
+        }
+        #[inline(always)]
         pub(crate) fn neg(self) -> Self {
             V4(self.0.map(|x| -x))
         }
@@ -337,7 +361,10 @@ fn a_lane_is_the_scalar_operation() {
             (x.zip(y), p.zip(q)),
             (x.unzip(y), p.unzip(q)),
             ((x.add(y), x.sub(y)), (p.add(q), p.sub(q))),
-            ((x.mul(y), x), (p.mul(q), p)),
+            (
+                (x.mul(y), x.mul_lane::<2>(y)),
+                (p.mul(q), p.mul_lane::<2>(q)),
+            ),
         ] {
             for (v, w) in [(v.0, w.0), (v.1, w.1)] {
                 for (v, w) in get(v).into_iter().zip(of(w)) {

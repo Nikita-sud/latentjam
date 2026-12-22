@@ -420,7 +420,7 @@ fn the_filterbanks_keep_the_bits_of_their_sums_in_order() {
             full.im[k] = r.float();
         }
         let mut out = [1.0f32; 64];
-        sbr::synthesise_slot(&mut fast_s, &full, &mut out);
+        sbr::synthesise_slots(&mut fast_s, std::slice::from_ref(&full), &mut out);
         plain_s.copy_within(0..1152, 128);
         let mut slots = [[0.0f32; 128]; 3];
         for n in 0..128 {
@@ -434,7 +434,7 @@ fn the_filterbanks_keep_the_bits_of_their_sums_in_order() {
             slots[0][n] = sum;
         }
         // The two ways the bank may take, by what the C library gives.
-        sbr::both_modulations(&full, used, &mut slots);
+        sbr::both_modulations(&full, &mut slots);
         same(&slots[1], &slots[0]);
         if sbr::factors_are_mirrored() {
             same(&slots[2], &slots[0]);

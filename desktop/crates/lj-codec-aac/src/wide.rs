@@ -80,6 +80,11 @@ pub(crate) trait Lanes: Vector {
     fn neg(self) -> Self;
     /// The lanes in the opposite order.
     fn reversed(self) -> Self;
+    /// Four values to multiply by, one at a time.
+    type Four: Copy;
+    fn four(v: &[f32; 4]) -> Self::Four;
+    /// Every lane times value `I` of the four.
+    fn mul_by<const I: i32>(self, by: Self::Four) -> Self;
     /// a0 b0 a1 b1 ...: the first half and the second.
     fn zip(self, o: Self) -> (Self, Self);
     /// The even lanes of a, then of b; and the odd ones.
@@ -201,6 +206,15 @@ impl Lanes for V4 {
     #[inline(always)]
     fn reversed(self) -> Self {
         V4::reversed(self)
+    }
+    type Four = V4;
+    #[inline(always)]
+    fn four(v: &[f32; 4]) -> V4 {
+        V4::load(v)
+    }
+    #[inline(always)]
+    fn mul_by<const I: i32>(self, by: V4) -> Self {
+        V4::mul_lane::<I>(self, by)
     }
     #[inline(always)]
     fn zip(self, o: Self) -> (Self, Self) {
@@ -428,6 +442,15 @@ mod x86 {
             V8(unsafe {
                 _mm256_permutevar8x32_ps(self.0, _mm256_setr_epi32(7, 6, 5, 4, 3, 2, 1, 0))
             })
+        }
+        type Four = [f32; 4];
+        #[inline(always)]
+        fn four(v: &[f32; 4]) -> [f32; 4] {
+            *v
+        }
+        #[inline(always)]
+        fn mul_by<const I: i32>(self, by: [f32; 4]) -> Self {
+            self.mul(V8::splat(by[I as usize]))
         }
         #[inline(always)]
         fn zip(self, o: Self) -> (Self, Self) {

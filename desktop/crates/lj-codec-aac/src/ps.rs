@@ -935,7 +935,7 @@ impl ParametricStereo {
     /// early: with them the filters that split the lowest bands further cost no delay.
     ///
     /// The sign of a zero that comes out is not looked after: the synthesis bank, which takes
-    /// what comes out, gives the same sound for either (see `synthesise_slot`).
+    /// what comes out, gives the same sound for either (see `synthesise_slots`).
     pub fn process(
         &mut self,
         mono: &mut [Row<64>; SLOTS],
