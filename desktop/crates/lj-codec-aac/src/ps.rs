@@ -15,6 +15,7 @@ use crate::huffman::HuffTable;
 use crate::sbr::{Row, SLOTS};
 use crate::tables::*;
 use crate::v4::V4;
+use crate::wide::{every, widest, Lanes, Vector};
 
 #[cfg(test)]
 #[path = "ps_plain.rs"]
@@ -255,30 +256,50 @@ fn real_filter(half: &[f32; 7]) -> HybridFilter {
     f
 }
 
-impl HybridFilter {
-    /// The first `N` bands, over the taps' stretch of a QMF band that starts at slot `n` of
-    /// `line`.
-    #[inline(always)]
-    fn bands<const N: usize>(
-        &self,
-        line: &Row<{ SLOTS + HYBRID_TAPS - 1 }>,
-        n: usize,
-        out: &mut Row<12>,
-    ) {
-        let (mut re, mut im) = ([0.0f32; N], [0.0f32; N]);
-        let newest = n + HYBRID_TAPS - 1;
-        for (j, tap) in self.tap.iter().enumerate() {
-            let (x_re, x_im) = (line.re[newest - j], line.im[newest - j]);
-            for q in 0..N {
-                re[q] += tap.re[q] * x_re - tap.im[q] * x_im;
-            }
-            for q in 0..N {
-                im[q] += tap.re[q] * x_im + tap.im[q] * x_re;
+/// The slots of a QMF band that its filters take: a frame's and those before and after it.
+type FilterLine = Row<{ SLOTS + HYBRID_TAPS - 1 }>;
+
+widest!(
+    /// The bands of `f` in every slot of the frame.
+    fn filter(f: &HybridFilter, line: &FilterLine, out: &mut [Row<12>; SLOTS]) = filter_in
+);
+
+#[inline(always)]
+fn filter_in<V: Lanes>(f: &HybridFilter, line: &FilterLine, out: &mut [Row<12>; SLOTS]) {
+    for (n, out) in out.iter_mut().enumerate() {
+        let mut done = 0;
+        while done < f.count {
+            if f.count - done > 4 {
+                filter_bands::<V>(f, line, n, done, out);
+                done += 4 * V::FOURS;
+            } else {
+                filter_bands::<V4>(f, line, n, done, out);
+                done += 4;
             }
         }
-        out.re[..N].copy_from_slice(&re);
-        out.im[..N].copy_from_slice(&im);
     }
+}
+
+/// A register of bands from `at` on, over the taps' stretch of the line that starts at slot `n`.
+#[inline(always)]
+fn filter_bands<V: Lanes>(
+    f: &HybridFilter,
+    line: &FilterLine,
+    n: usize,
+    at: usize,
+    out: &mut Row<12>,
+) {
+    let (mut re, mut im) = (V::splat(0.0), V::splat(0.0));
+    let (x_re, x_im) = (&line.re[n..n + HYBRID_TAPS], &line.im[n..n + HYBRID_TAPS]);
+    for (tap, (x_re, x_im)) in f.tap.iter().zip(x_re.iter().zip(x_im).rev()) {
+        let (x_re, x_im) = (V::splat(*x_re), V::splat(*x_im));
+        let t_re = V::load(&V::blocks(&tap.re[at..]).0[0]);
+        let t_im = V::load(&V::blocks(&tap.im[at..]).0[0]);
+        re = re.add(t_re.mul(x_re).sub(t_im.mul(x_im)));
+        im = im.add(t_re.mul(x_im).add(t_im.mul(x_re)));
+    }
+    re.store(&mut V::blocks_mut(&mut out.re[at..]).0[0]);
+    im.store(&mut V::blocks_mut(&mut out.im[at..]).0[0]);
 }
 
 /// The factors of the all-pass chains by band.
@@ -940,8 +961,8 @@ impl ParametricStereo {
         }
 
         self.split(if w == 1 { &t.wide } else { &t.narrow }, l, mono, ahead);
-        self.decorrelate(l, w);
-        self.mix(&f, l, mono, right);
+        decorrelate(self, l, w);
+        mix(self, &f, l, mono, right);
     }
 
     /// The frame in hybrid bands. The filters of the lowest QMF bands are centred on the slot
@@ -955,8 +976,9 @@ impl ParametricStereo {
     ) {
         self.sub.copy_within(SLOTS.., 0);
         let sub = &mut self.sub[LONG_DELAY..];
-        for (p, filter) in filters.iter().enumerate() {
-            let mut line = Row::<{ SLOTS + HYBRID_TAPS - 1 }>::ZERO;
+        let mut split = [Row::ZERO; SLOTS];
+        for (p, f) in filters.iter().enumerate() {
+            let mut line = FilterLine::ZERO;
             line.re[..HYBRID_DELAY].copy_from_slice(&self.hybrid_history[p].re);
             line.im[..HYBRID_DELAY].copy_from_slice(&self.hybrid_history[p].im);
             for (n, row) in mono.iter().enumerate() {
@@ -967,13 +989,8 @@ impl ParametricStereo {
                 line.re[HYBRID_DELAY + SLOTS + n] = row.re[p];
                 line.im[HYBRID_DELAY + SLOTS + n] = row.im[p];
             }
-            for (n, row) in sub.iter_mut().enumerate() {
-                let mut split = Row::ZERO;
-                match filter.count {
-                    12 => filter.bands::<12>(&line, n, &mut split),
-                    8 => filter.bands::<8>(&line, n, &mut split),
-                    _ => filter.bands::<4>(&line, n, &mut split),
-                }
+            filter(f, &line, &mut split);
+            for (split, row) in split.iter().zip(sub.iter_mut()) {
                 for (s, row) in [(&split.re, &mut row.re), (&split.im, &mut row.im)] {
                     if self.wide {
                         let base = match p {
@@ -981,7 +998,7 @@ impl ParametricStereo {
                             1 => 12,
                             _ => 20 + 4 * (p - 2),
                         };
-                        row[base..base + filter.count].copy_from_slice(&s[..filter.count]);
+                        row[base..base + f.count].copy_from_slice(&s[..f.count]);
                     } else if p == 0 {
                         // Eight bands become six: the two at negative frequencies first, the
                         // upper ones in pairs.
@@ -1058,132 +1075,6 @@ impl ParametricStereo {
         for age in 0..2 {
             move_bands(&mut self.ipd_before[age], to_wide);
             move_bands(&mut self.opd_before[age], to_wide);
-        }
-    }
-
-    /// The decorrelated copy of `sub` into `side`, 8.6.4.5: all-pass chains, attenuated where a
-    /// transient is. Slot by slot, the bands side by side: they have nothing to do with each
-    /// other but for the attenuation.
-    fn decorrelate(&mut self, l: &Layout, w: usize) {
-        let power = self.power(l);
-        let chains = &tables().chains[w];
-        for (n, power) in power.iter().enumerate() {
-            let (pass, steady) = self.pass(power);
-            self.link(chains, n, l.allpass.div_ceil(4));
-            let side = &mut self.side[n];
-            for (bands, lag) in [
-                (l.allpass..l.short_delay, LONG_DELAY),
-                (l.short_delay..l.sub, 1),
-            ] {
-                let late = &self.sub[LONG_DELAY + n - lag];
-                side.re[bands.clone()].copy_from_slice(&late.re[bands.clone()]);
-                side.im[bands.clone()].copy_from_slice(&late.im[bands]);
-            }
-            // Times 1 changes nothing.
-            if !steady {
-                for ((re, im), &b) in side.re.iter_mut().zip(&mut side.im).zip(&l.parameter) {
-                    *re *= pass[b];
-                    *im *= pass[b];
-                }
-            }
-        }
-    }
-
-    /// The power of each stereo band in each slot: the sum over its bands in their order, for
-    /// four slots side by side.
-    #[inline(never)]
-    fn power(&self, l: &Layout) -> [[f32; PARAMETERS]; SLOTS] {
-        let mut power = [[0.0f32; PARAMETERS]; SLOTS];
-        let (sub, _) = self.sub[LONG_DELAY..].as_chunks::<4>();
-        for (rows, power) in sub.iter().zip(power.as_chunks_mut::<4>().0) {
-            let mut sum = [V4::splat(0.0); PARAMETERS];
-            for (block, parameter) in l.parameter.as_chunks::<4>().0[..l.sub.div_ceil(4)]
-                .iter()
-                .enumerate()
-            {
-                let energy = V4::transposed(rows.each_ref().map(|row| {
-                    let re = V4::load(&row.re.as_chunks::<4>().0[block]);
-                    let im = V4::load(&row.im.as_chunks::<4>().0[block]);
-                    re.mul(re).add(im.mul(im))
-                }));
-                for (&b, energy) in parameter.iter().zip(energy) {
-                    sum[b] = sum[b].add(energy);
-                }
-            }
-            for (block, sum) in sum.as_chunks::<4>().0.iter().enumerate() {
-                for (row, v) in power.iter_mut().zip(V4::transposed(*sum)) {
-                    v.store(&mut row.as_chunks_mut::<4>().0[block]);
-                }
-            }
-        }
-        power
-    }
-
-    /// How much of the decorrelated signal each stereo band lets through in a slot of this power,
-    /// and whether that is all of it in every band.
-    #[inline(never)]
-    fn pass(&mut self, power: &[f32; PARAMETERS]) -> ([f32; PARAMETERS], bool) {
-        let mut pass = [1.0f32; PARAMETERS];
-        let mut transients = 0u32;
-        for b in 0..PARAMETERS {
-            let now = power[b];
-            let peak = cmax(0.76592833836465f32 * self.peak[b], now);
-            let smooth = self.smooth[b] + 0.25f32 * (now - self.smooth[b]);
-            let smooth_diff = self.smooth_diff[b] + 0.25f32 * (peak - now - self.smooth_diff[b]);
-            let transient = 1.5f32 * smooth_diff;
-            let is_transient = transient > smooth;
-            pass[b] = if is_transient {
-                smooth / transient
-            } else {
-                1.0
-            };
-            transients |= is_transient as u32;
-            self.peak[b] = peak;
-            self.smooth[b] = smooth;
-            self.smooth_diff[b] = smooth_diff;
-        }
-        (pass, transients == 0)
-    }
-
-    /// Slot `n` of the all-pass chains, four times `blocks` bands: two slots of delay and a phase
-    /// turn, then link after link y(n) = -a x(n) + q x(n - d) + a q y(n - d), with a the decayed
-    /// gain and q the phase turn.
-    #[inline(never)]
-    fn link(&mut self, factors: &ChainFactors, n: usize, blocks: usize) {
-        fn at<const N: usize>(row: &Row<N>, block: usize) -> (V4, V4) {
-            (
-                V4::load(&row.re.as_chunks::<4>().0[block]),
-                V4::load(&row.im.as_chunks::<4>().0[block]),
-            )
-        }
-        fn put<const N: usize>(row: &mut Row<N>, block: usize, v: (V4, V4)) {
-            v.0.store(&mut row.re.as_chunks_mut::<4>().0[block]);
-            v.1.store(&mut row.im.as_chunks_mut::<4>().0[block]);
-        }
-        let entry = &self.sub[LONG_DELAY + n - 2];
-        let slot = n % KEPT;
-        for block in 0..blocks.min(CHAINS / 4) {
-            let (x, q) = (at(entry, block), at(&factors.entry, block));
-            let mut x = (
-                x.0.mul(q.0).sub(x.1.mul(q.1)),
-                x.0.mul(q.1).add(x.1.mul(q.0)),
-            );
-            put(&mut self.chain[0][slot], block, x);
-            for (m, (q, a)) in factors.link.iter().enumerate() {
-                let late = (n + KEPT - LINK_DELAY[m]) % KEPT;
-                let (input, output) = (
-                    at(&self.chain[m][late], block),
-                    at(&self.chain[m + 1][late], block),
-                );
-                let (q, a) = (at(q, block), V4::load(&a.as_chunks::<4>().0[block]));
-                let sum = (input.0.add(a.mul(output.0)), input.1.add(a.mul(output.1)));
-                x = (
-                    q.0.mul(sum.0).sub(q.1.mul(sum.1)).sub(a.mul(x.0)),
-                    q.0.mul(sum.1).add(q.1.mul(sum.0)).sub(a.mul(x.1)),
-                );
-                put(&mut self.chain[m + 1][slot], block, x);
-            }
-            put(&mut self.side[n], block, x);
         }
     }
 
@@ -1281,42 +1172,213 @@ impl ParametricStereo {
             };
         }
     }
+}
 
+widest!(
+    /// The decorrelated copy of `sub` into `side`, 8.6.4.5: all-pass chains, attenuated where a
+    /// transient is. Slot by slot, the bands side by side: they have nothing to do with each
+    /// other but for the attenuation.
+    fn decorrelate(ps: &mut ParametricStereo, l: &Layout, w: usize) = decorrelate_in
+);
+
+#[inline(always)]
+fn decorrelate_in<V: Lanes>(ps: &mut ParametricStereo, l: &Layout, w: usize) {
+    let slots = ps.sub.last_chunk::<SLOTS>().expect("a frame");
+    let mut power = [[0.0f32; PARAMETERS]; SLOTS];
+    powers::<V>(slots, l, &mut power);
+    let chains = &tables().chains[w];
+    for (n, power) in power.iter().enumerate() {
+        let mut pass = [1.0f32; PARAMETERS];
+        let steady = attenuate::<V>(ps, power, &mut pass);
+        link::<V>(ps, chains, n, l.allpass.div_ceil(4));
+        let side = &mut ps.side[n];
+        for (bands, lag) in [
+            (l.allpass..l.short_delay, LONG_DELAY),
+            (l.short_delay..l.sub, 1),
+        ] {
+            let late = &ps.sub[LONG_DELAY + n - lag];
+            side.re[bands.clone()].copy_from_slice(&late.re[bands.clone()]);
+            side.im[bands.clone()].copy_from_slice(&late.im[bands]);
+        }
+        // Times 1 changes nothing.
+        if !steady {
+            for ((re, im), &b) in side.re.iter_mut().zip(&mut side.im).zip(&l.parameter) {
+                *re *= pass[b];
+                *im *= pass[b];
+            }
+        }
+    }
+}
+
+widest!(
     /// `sub` and `side` become left and right, with matrices that move in a line from envelope
     /// to envelope, and the split bands of each QMF band are summed.
     fn mix(
-        &mut self,
+        ps: &mut ParametricStereo,
         f: &Frame,
         l: &Layout,
         left: &mut [Row<64>; SLOTS],
         right: &mut [Row<64>; SLOTS],
-    ) {
-        let mut from: i32 = -1;
-        for e in 0..f.envelopes {
-            let mut target = Mix::default();
-            let envelope = f.envelope[e];
-            self.matrices(f, l, &envelope, &mut target);
-            let to = f.border[e];
-            let span = (to - from) as f32;
-            let turned = self.mix.has_phases() || target.has_phases();
-            let lines = Lines::new(&self.mix, &target, l);
-            for n in from + 1..=to {
-                let x = (n - from) as f32 / span;
-                let n = n as usize;
-                let (mut a, mut b) = (Row::ZERO, Row::ZERO);
-                let (sub, side) = (&self.sub[LONG_DELAY + n], &self.side[n]);
-                if turned {
-                    lines.turn(x, sub, side, &mut a, &mut b);
-                } else {
-                    lines.pan(x, sub, side, &mut a, &mut b);
-                }
-                l.join(&a, &mut left[n]);
-                l.join(&b, &mut right[n]);
+    ) = mix_in
+);
+
+#[inline(always)]
+fn mix_in<V: Lanes>(
+    ps: &mut ParametricStereo,
+    f: &Frame,
+    l: &Layout,
+    left: &mut [Row<64>; SLOTS],
+    right: &mut [Row<64>; SLOTS],
+) {
+    let mut from: i32 = -1;
+    for e in 0..f.envelopes {
+        let mut target = Mix::default();
+        let envelope = f.envelope[e];
+        ps.matrices(f, l, &envelope, &mut target);
+        let to = f.border[e];
+        let span = (to - from) as f32;
+        let turned = ps.mix.has_phases() || target.has_phases();
+        let lines = Lines::new(&ps.mix, &target, l);
+        for n in from + 1..=to {
+            let x = (n - from) as f32 / span;
+            let n = n as usize;
+            let (mut a, mut b) = (Row::ZERO, Row::ZERO);
+            let (sub, side) = (&ps.sub[LONG_DELAY + n], &ps.side[n]);
+            if turned {
+                turn::<V>(&lines, x, sub, side, &mut a, &mut b);
+            } else {
+                pan::<V>(&lines, x, sub, side, &mut a, &mut b);
             }
-            self.mix = target;
-            from = to;
+            l.join(&a, &mut left[n]);
+            l.join(&b, &mut right[n]);
+        }
+        ps.mix = target;
+        from = to;
+    }
+}
+
+/// The power of each stereo band in each slot: the sum over its bands in their order, for as
+/// many slots side by side as a register has lanes.
+/// The energy of four bands in slot `n` of `rows`, and in the one four slots later.
+#[inline(always)]
+fn energy_of_four<V: Lanes>(rows: &[Row<SUB>], n: usize, block: usize) -> V {
+    let re = V::gather(|i| &rows[n + 4 * i].re.as_chunks::<4>().0[block]);
+    let im = V::gather(|i| &rows[n + 4 * i].im.as_chunks::<4>().0[block]);
+    re.mul(re).add(im.mul(im))
+}
+
+#[inline(always)]
+fn powers<V: Lanes>(slots: &[Row<SUB>; SLOTS], l: &Layout, power: &mut [[f32; PARAMETERS]; SLOTS]) {
+    let parameters = &l.parameter.as_chunks::<4>().0[..l.sub.div_ceil(4)];
+    for first in (0..SLOTS).step_by(4 * V::FOURS) {
+        let rows = &slots[first..first + 4 * V::FOURS];
+        let mut sum = [V::splat(0.0); PARAMETERS];
+        for (block, parameter) in parameters.iter().enumerate() {
+            let energy = V::transposed([
+                energy_of_four::<V>(rows, 0, block),
+                energy_of_four::<V>(rows, 1, block),
+                energy_of_four::<V>(rows, 2, block),
+                energy_of_four::<V>(rows, 3, block),
+            ]);
+            for (&b, energy) in parameter.iter().zip(energy) {
+                sum[b] = sum[b].add(energy);
+            }
+        }
+        let (early, late) = power[first..].split_at_mut(4 * (V::FOURS - 1));
+        let late = &mut late[..4];
+        for (block, sum) in sum.as_chunks::<4>().0.iter().enumerate() {
+            for (n, v) in V::transposed(*sum).into_iter().enumerate() {
+                let late = &mut late[n].as_chunks_mut::<4>().0[block];
+                match early.get_mut(n) {
+                    Some(early) => v.scatter(&mut early.as_chunks_mut::<4>().0[block], late),
+                    None => v.scatter(late, &mut [0.0; 4]),
+                }
+            }
         }
     }
+}
+
+/// How much of the decorrelated signal each stereo band lets through in a slot of this power;
+/// whether that is all of it in every band.
+#[inline(always)]
+fn attenuate<V: Lanes>(
+    ps: &mut ParametricStereo,
+    power: &[f32; PARAMETERS],
+    pass: &mut [f32; PARAMETERS],
+) -> bool {
+    let mut transients = 0u32;
+    for b in 0..PARAMETERS {
+        let now = power[b];
+        let peak = cmax(0.76592833836465f32 * ps.peak[b], now);
+        let smooth = ps.smooth[b] + 0.25f32 * (now - ps.smooth[b]);
+        let smooth_diff = ps.smooth_diff[b] + 0.25f32 * (peak - now - ps.smooth_diff[b]);
+        let transient = 1.5f32 * smooth_diff;
+        let is_transient = transient > smooth;
+        pass[b] = if is_transient {
+            smooth / transient
+        } else {
+            1.0
+        };
+        transients |= is_transient as u32;
+        ps.peak[b] = peak;
+        ps.smooth[b] = smooth;
+        ps.smooth_diff[b] = smooth_diff;
+    }
+    transients == 0
+}
+
+/// Slot `n` of the all-pass chains, four times `blocks` bands: two slots of delay and a phase
+/// turn, then link after link y(n) = -a x(n) + q x(n - d) + a q y(n - d), with a the decayed
+/// gain and q the phase turn.
+#[inline(always)]
+fn link<V: Lanes>(ps: &mut ParametricStereo, factors: &ChainFactors, n: usize, blocks: usize) {
+    let blocks = blocks.min(CHAINS / 4);
+    for block in 0..blocks / V::FOURS {
+        link_block::<V>(ps, factors, n, block);
+    }
+    for block in blocks / V::FOURS * V::FOURS..blocks {
+        link_block::<V4>(ps, factors, n, block);
+    }
+}
+
+#[inline(always)]
+fn block_of<V: Lanes, const N: usize>(row: &Row<N>, block: usize) -> (V, V) {
+    (
+        V::load(&V::blocks(&row.re).0[block]),
+        V::load(&V::blocks(&row.im).0[block]),
+    )
+}
+
+#[inline(always)]
+fn put_block<V: Lanes, const N: usize>(row: &mut Row<N>, block: usize, v: (V, V)) {
+    v.0.store(&mut V::blocks_mut(&mut row.re).0[block]);
+    v.1.store(&mut V::blocks_mut(&mut row.im).0[block]);
+}
+
+#[inline(always)]
+fn link_block<V: Lanes>(ps: &mut ParametricStereo, factors: &ChainFactors, n: usize, block: usize) {
+    let slot = n % KEPT;
+    let x: (V, V) = block_of(&ps.sub[LONG_DELAY + n - 2], block);
+    let q: (V, V) = block_of(&factors.entry, block);
+    let mut x = (
+        x.0.mul(q.0).sub(x.1.mul(q.1)),
+        x.0.mul(q.1).add(x.1.mul(q.0)),
+    );
+    put_block(&mut ps.chain[0][slot], block, x);
+    for (m, (q, a)) in factors.link.iter().enumerate() {
+        let late = (n + KEPT - LINK_DELAY[m]) % KEPT;
+        let input: (V, V) = block_of(&ps.chain[m][late], block);
+        let output: (V, V) = block_of(&ps.chain[m + 1][late], block);
+        let q: (V, V) = block_of(q, block);
+        let a = V::load(&V::blocks(a).0[block]);
+        let sum = (input.0.add(a.mul(output.0)), input.1.add(a.mul(output.1)));
+        x = (
+            q.0.mul(sum.0).sub(q.1.mul(sum.1)).sub(a.mul(x.0)),
+            q.0.mul(sum.1).add(q.1.mul(sum.0)).sub(a.mul(x.1)),
+        );
+        put_block(&mut ps.chain[m + 1][slot], block, x);
+    }
+    put_block(&mut ps.side[n], block, x);
 }
 
 impl Mix {
@@ -1384,49 +1446,91 @@ impl Lines {
             h22: line(&from.h22, &to.h22),
         }
     }
+}
 
-    /// One slot, `x` of the way through the envelope.
-    #[inline(never)]
-    fn turn(
-        &self,
-        x: f32,
-        sub: &Row<SUB>,
-        side: &Row<SUB>,
-        left: &mut Row<SUB>,
-        right: &mut Row<SUB>,
-    ) {
-        for (h1, h2, out) in [(&self.h11, &self.h21, left), (&self.h12, &self.h22, right)] {
-            for k in 0..SUB {
-                let h1_re = h1.start.re[k] + x * h1.step.re[k];
-                let h1_im = h1.start.im[k] + x * h1.step.im[k];
-                let h2_re = h2.start.re[k] + x * h2.step.re[k];
-                let h2_im = h2.start.im[k] + x * h2.step.im[k];
-                let (s_re, s_im) = (sub.re[k], sub.im[k]);
-                let (d_re, d_im) = (side.re[k], side.im[k]);
-                out.re[k] = h1_re * s_re - h1_im * s_im + h2_re * d_re - h2_im * d_im;
-                out.im[k] = h1_re * s_im + h1_im * s_re + h2_re * d_im + h2_im * d_re;
-            }
-        }
+/// One slot, `x` of the way through the envelope.
+#[inline(always)]
+fn turn<V: Lanes>(
+    lines: &Lines,
+    x: f32,
+    sub: &Row<SUB>,
+    side: &Row<SUB>,
+    left: &mut Row<SUB>,
+    right: &mut Row<SUB>,
+) {
+    for (h1, h2, out) in [
+        (&lines.h11, &lines.h21, left),
+        (&lines.h12, &lines.h22, right),
+    ] {
+        every!(V, SUB, turn_at(x, h1, h2, sub, side, out));
     }
+}
 
-    /// [`turn`](Self::turn) for matrices without imaginary parts, whose products are zeros:
-    /// leaving them out can change the sign of a zero, no more.
-    #[inline(never)]
-    fn pan(
-        &self,
-        x: f32,
-        sub: &Row<SUB>,
-        side: &Row<SUB>,
-        left: &mut Row<SUB>,
-        right: &mut Row<SUB>,
-    ) {
-        for (h1, h2, out) in [(&self.h11, &self.h21, left), (&self.h12, &self.h22, right)] {
-            for k in 0..SUB {
-                let h1 = h1.start.re[k] + x * h1.step.re[k];
-                let h2 = h2.start.re[k] + x * h2.step.re[k];
-                out.re[k] = h1 * sub.re[k] + h2 * side.re[k];
-                out.im[k] = h1 * sub.im[k] + h2 * side.im[k];
-            }
-        }
+/// [`turn`] for matrices without imaginary parts, whose products are zeros: leaving them out
+/// can change the sign of a zero, no more.
+#[inline(always)]
+fn pan<V: Lanes>(
+    lines: &Lines,
+    x: f32,
+    sub: &Row<SUB>,
+    side: &Row<SUB>,
+    left: &mut Row<SUB>,
+    right: &mut Row<SUB>,
+) {
+    for (h1, h2, out) in [
+        (&lines.h11, &lines.h21, left),
+        (&lines.h12, &lines.h22, right),
+    ] {
+        every!(V, SUB, pan_at(x, h1, h2, sub, side, out));
     }
+}
+
+/// Values from `k` on of a line, `x` of the way.
+#[inline(always)]
+fn on_line<V: Vector>(start: &[f32], x: f32, step: &[f32], k: usize) -> V {
+    V::at(start, k).add(V::splat(x).mul(V::at(step, k)))
+}
+
+#[inline(always)]
+fn turn_at<V: Vector>(
+    k: usize,
+    x: f32,
+    h1: &Line,
+    h2: &Line,
+    sub: &Row<SUB>,
+    side: &Row<SUB>,
+    out: &mut Row<SUB>,
+) {
+    let h1_re = on_line::<V>(&h1.start.re, x, &h1.step.re, k);
+    let h1_im = on_line::<V>(&h1.start.im, x, &h1.step.im, k);
+    let h2_re = on_line::<V>(&h2.start.re, x, &h2.step.re, k);
+    let h2_im = on_line::<V>(&h2.start.im, x, &h2.step.im, k);
+    let (s_re, s_im) = (V::at(&sub.re, k), V::at(&sub.im, k));
+    let (d_re, d_im) = (V::at(&side.re, k), V::at(&side.im, k));
+    let re = h1_re.mul(s_re).sub(h1_im.mul(s_im));
+    re.add(h2_re.mul(d_re))
+        .sub(h2_im.mul(d_im))
+        .put(&mut out.re, k);
+    let im = h1_re.mul(s_im).add(h1_im.mul(s_re));
+    im.add(h2_re.mul(d_im))
+        .add(h2_im.mul(d_re))
+        .put(&mut out.im, k);
+}
+
+#[inline(always)]
+fn pan_at<V: Vector>(
+    k: usize,
+    x: f32,
+    h1: &Line,
+    h2: &Line,
+    sub: &Row<SUB>,
+    side: &Row<SUB>,
+    out: &mut Row<SUB>,
+) {
+    let h1 = on_line::<V>(&h1.start.re, x, &h1.step.re, k);
+    let h2 = on_line::<V>(&h2.start.re, x, &h2.step.re, k);
+    let re = h1.mul(V::at(&sub.re, k));
+    re.add(h2.mul(V::at(&side.re, k))).put(&mut out.re, k);
+    let im = h1.mul(V::at(&sub.im, k));
+    im.add(h2.mul(V::at(&side.im, k))).put(&mut out.im, k);
 }
