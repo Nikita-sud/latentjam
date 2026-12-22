@@ -9,7 +9,7 @@ use iced::{Alignment, Background, Length, Padding};
 use super::rows::{track_row, RowKind, RowSpec};
 use super::El;
 use crate::app::lyrics::{Timeline, END_ROOM, LYRICS_NOW};
-use crate::app::{App, Message, Panel, QueueEvent, QUEUE_LIST};
+use crate::app::{App, MenuKind, Message, Panel, QueueEvent, QUEUE_LIST};
 use crate::strings as s;
 use crate::theme::{size, styles, Type, BODY, MEDIUM, REGULAR, SEMIBOLD};
 use crate::ui::components::{icon_button_under, label};
@@ -18,6 +18,7 @@ use crate::ui::layout::Frame;
 use crate::ui::vlist;
 use crate::ui::widgets::hand::hand;
 use crate::ui::widgets::reorder::reorder;
+use crate::ui::widgets::row::anchor;
 
 pub fn view<'a>(app: &'a App, which: Panel, f: &Frame) -> El<'a> {
     let p = app.look.p;
@@ -58,17 +59,23 @@ pub fn queue_head<'a>(app: &'a App, close: bool) -> El<'a> {
         row![container(label(title, Type::new(14.0, 20.0, MEDIUM), p.on)).width(Length::Fill)]
             .spacing(4)
             .align_y(Alignment::Center);
-    r = r.push(icon_button_under(
-        Icon::LibraryAdd,
-        32.0,
-        18.0,
-        p.dim,
-        None,
-        true,
-        None::<Message>,
-        s::add_to_playlist_soon(),
-        p,
-    ));
+    // Nothing to save, no button (NowPlayingScreen.kt:1936).
+    if n > 0 {
+        r = r.push(anchor(
+            icon_button_under(
+                Icon::LibraryAdd,
+                32.0,
+                18.0,
+                p.dim,
+                None,
+                true,
+                Some(Message::Nothing),
+                s::add_to_playlist(),
+                p,
+            ),
+            |r| Message::Menu(MenuKind::SaveQueue, r),
+        ));
+    }
     if close {
         r = r.push(icon_button_under(
             Icon::Close,

@@ -128,10 +128,6 @@ uk: Зворотний порядок
 en: Reading your music…
 uk: Читаємо вашу музику…
 
-[add_to_playlist_soon]
-en: Playlists are not in the desktop app yet
-uk: Плейлистів поки немає в застосунку для комп’ютера
-
 [close_queue]
 en: Close queue
 uk: Закрити чергу

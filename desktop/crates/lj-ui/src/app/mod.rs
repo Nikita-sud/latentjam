@@ -211,6 +211,8 @@ pub enum MenuKind {
     Page,
     /// The mode button's own menu (a right-click: the phone's hold).
     Mode,
+    /// The queue's "Add to playlist": the whole queue.
+    SaveQueue,
 }
 
 #[derive(Debug, Clone)]

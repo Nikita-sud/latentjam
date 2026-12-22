@@ -122,26 +122,36 @@ impl App {
         let Some(songs) = songs.filter(|s| !s.is_empty()) else {
             return item(s::add_to_playlist(), Icon::PlaylistAdd, None);
         };
-        let mut sub: Vec<Entry<Act>> = vec![item(
+        item(s::add_to_playlist(), Icon::PlaylistAdd, None).submenu(self.playlist_targets(&songs))
+    }
+
+    /// Where `songs` can go: a new playlist, then the listener's playlists; all disabled when
+    /// there is no song to add.
+    fn playlist_targets(&self, songs: &Arc<[usize]>) -> Vec<Entry<Act>> {
+        let add = |a: X| x(a).filter(|_| !songs.is_empty());
+        let mut to: Vec<Entry<Act>> = vec![item(
             s::new_playlist(),
             Icon::PlaylistAdd,
-            x(X::NewPlaylist(songs.clone())),
+            add(X::NewPlaylist(songs.clone())),
         )
         .into()];
         if !self.x.stores.playlist_list.is_empty() {
-            sub.push(Entry::Divider);
+            to.push(Entry::Divider);
         }
         for pl in &self.x.stores.playlist_list {
-            sub.push(
-                item(
-                    &pl.name,
-                    Icon::QueueMusic,
-                    x(X::AddTo(pl.id.clone(), songs.clone())),
-                )
-                .into(),
-            );
+            let act = add(X::AddTo(pl.id.clone(), songs.clone()));
+            to.push(item(&pl.name, Icon::QueueMusic, act).into());
         }
-        item(s::add_to_playlist(), Icon::PlaylistAdd, None).submenu(sub)
+        to
+    }
+
+    /// The queue's "Add to playlist": its songs in the queue's order. A file opened from
+    /// outside is in no library a playlist names, so it is left out (App.kt:3939).
+    pub(super) fn save_queue_menu(&self) -> Vec<Entry<Act>> {
+        let songs: Arc<[usize]> = (self.ps.queue.iter())
+            .filter_map(|t| self.lib.by_id.get(&t.id.0).copied())
+            .collect();
+        self.playlist_targets(&songs)
     }
 
     /// Favorite / Unfavorite for these songs (the phone's rule: Unfavorite when all are).

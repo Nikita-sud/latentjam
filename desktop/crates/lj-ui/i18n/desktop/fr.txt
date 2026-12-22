@@ -128,10 +128,6 @@ fr: Inverser l’ordre
 en: Reading your music…
 fr: Lecture de votre musique…
 
-[add_to_playlist_soon]
-en: Playlists are not in the desktop app yet
-fr: Les playlists ne sont pas encore dans la version de bureau
-
 [close_queue]
 en: Close queue
 fr: Fermer la file d’attente

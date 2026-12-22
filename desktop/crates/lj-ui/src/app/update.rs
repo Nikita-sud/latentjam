@@ -235,6 +235,8 @@ impl App {
                 }
                 // The scanned files less the hidden ones (`rebuild_library`).
                 self.send(Command::SetLibrary(lib.core.clone()));
+                // An open menu names its songs by their places in the library that goes now.
+                self.menu = None;
                 let old = std::mem::replace(&mut self.lib, lib);
                 let tree = self.x.folder_tree.take();
                 let folder = self.x.folder.take();
@@ -1291,6 +1293,10 @@ impl App {
             }
             MenuKind::Mode => {
                 let entries = self.mode_entries();
+                self.open_under(entries, 220.0, anchor, true);
+            }
+            MenuKind::SaveQueue => {
+                let entries = self.save_queue_menu();
                 self.open_under(entries, 220.0, anchor, true);
             }
             MenuKind::Album => {

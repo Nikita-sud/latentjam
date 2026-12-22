@@ -98,10 +98,11 @@ pub enum FolderPlay {
 }
 
 pub enum Dialog {
-    /// New playlist (with these songs) or Rename (that playlist).
+    /// New playlist (with these songs, by id: a scan may move them while the name is typed) or
+    /// Rename (that playlist).
     Name {
         rename: Option<String>,
-        songs: Arc<[usize]>,
+        songs: Vec<String>,
         value: String,
     },
     Info(Info),
@@ -1292,7 +1293,7 @@ impl App {
                 self.menu = None;
                 self.x.dialog = Some(Dialog::Name {
                     rename: None,
-                    songs,
+                    songs: self.ids(&songs),
                     value: String::new(),
                 });
                 operation::focus(DIALOG_FIELD)
@@ -1307,7 +1308,7 @@ impl App {
                     .unwrap_or_default();
                 self.x.dialog = Some(Dialog::Name {
                     rename: Some(id),
-                    songs: Arc::from([]),
+                    songs: Vec::new(),
                     value,
                 });
                 Task::batch([
@@ -2241,21 +2242,18 @@ impl App {
                         self.rebuild();
                         Task::none()
                     }
-                    None => {
-                        let ids = self.ids(&songs);
-                        match self.x.stores.create_playlist(&name, &ids) {
-                            Ok(pl) => {
-                                if self.page == Page::Playlists {
-                                    self.rebuild();
-                                }
-                                self.snack(s::playlist_created(&pl.name), None)
+                    None => match self.x.stores.create_playlist(&name, &songs) {
+                        Ok(pl) => {
+                            if self.page == Page::Playlists {
+                                self.rebuild();
                             }
-                            Err(e) => {
-                                eprintln!("[ui] playlist not created: {e}");
-                                Task::none()
-                            }
+                            self.snack(s::playlist_created(&pl.name), None)
                         }
-                    }
+                        Err(e) => {
+                            eprintln!("[ui] playlist not created: {e}");
+                            Task::none()
+                        }
+                    },
                 }
             }
             Some(Dialog::Tags {

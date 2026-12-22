@@ -128,10 +128,6 @@ pl: Odwrotna kolejność
 en: Reading your music…
 pl: Odczytywanie Twojej muzyki…
 
-[add_to_playlist_soon]
-en: Playlists are not in the desktop app yet
-pl: Playlisty nie są jeszcze dostępne w aplikacji na komputer
-
 [close_queue]
 en: Close queue
 pl: Zamknij kolejkę

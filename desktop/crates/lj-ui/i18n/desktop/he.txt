@@ -128,10 +128,6 @@ he: סדר הפוך
 en: Reading your music…
 he: המוזיקה שלך נקראת…
 
-[add_to_playlist_soon]
-en: Playlists are not in the desktop app yet
-he: פלייליסטים עדיין לא זמינים באפליקציה למחשב
-
 [close_queue]
 en: Close queue
 he: סגירת התור
