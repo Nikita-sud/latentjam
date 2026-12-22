@@ -430,8 +430,19 @@ fn stable_component(value: Option<&str>) -> String {
     }
 }
 
-/// Kotlin's `normalizedKey()`: zero-width formatting dropped, trimmed, runs of ASCII whitespace
-/// (`Regex("\\s+")` on the JVM) made one space, lowercased; `None` when nothing is left.
+/// Tab, line feed, vertical tab, form feed, carriage return, and Unicode's separators (Zs, Zl,
+/// Zp), as the phone reads an album's title since 0.9.9 (`isKeySpace`): one spaced with a no-break
+/// space is the same album.
+fn is_key_space(c: char) -> bool {
+    matches!(
+        c,
+        '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200A}' | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
+    )
+}
+
+/// Kotlin's `normalizedKey()`: zero-width formatting dropped, trimmed, runs of [`is_key_space`]
+/// made one space, lowercased; `None` when nothing is left.
 fn normalized_key(value: Option<&str>) -> Option<String> {
     let value = value?;
     let filtered: String = value
@@ -442,7 +453,7 @@ fn normalized_key(value: Option<&str>) -> Option<String> {
     let mut spaced = String::with_capacity(trimmed.len());
     let mut in_run = false;
     for c in trimmed.chars() {
-        if matches!(c, ' ' | '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r') {
+        if is_key_space(c) {
             if !in_run {
                 spaced.push(' ');
                 in_run = true;

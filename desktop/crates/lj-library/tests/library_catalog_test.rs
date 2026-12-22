@@ -840,3 +840,24 @@ fn coverless_albums_in_root_folders_or_on_another_volume_stay_separate_from_a_co
     ]);
     assert_eq!(2, cross_volume.albums.len());
 }
+
+// Kotlin: AlbumTitleSpacesTest.kt (0.9.9)
+#[test]
+fn a_title_with_a_no_break_space_is_the_same_album_as_with_a_plain_space() {
+    let of = |id: &str, album: &str| base(id, Some(id), Some("The Beatles"), Some(album));
+    let one = build(&[
+        of("1", "Abbey Road"),
+        of("2", "Abbey\u{A0}Road"),
+        of("3", "Abbey\u{202F}Road"),
+        of("4", "Abbey\u{2007}Road"),
+        of("5", "Abbey \u{A0} Road"),
+    ]);
+    assert_eq!(album_members(&one).len(), 1);
+    assert_eq!(album_members(&one)[0].len(), 5);
+    let apart = build(&[
+        of("1", "Abbey Road"),
+        of("2", "Abbey\u{A0}Roads"),
+        of("3", "AbbeyRoad"),
+    ]);
+    assert_eq!(apart.albums.len(), 3);
+}
