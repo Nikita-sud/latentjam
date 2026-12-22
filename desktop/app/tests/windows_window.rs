@@ -27,8 +27,12 @@
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Mutex, MutexGuard, Once};
+use std::sync::{Arc, Mutex, MutexGuard, Once};
 use std::time::{Duration, Instant};
+
+use lj_app_analysis::backend::{Backend, ChildBackend, Sink, WorkerEvent, WorkerHandle};
+use lj_app_analysis::protocol::FromWorker;
+use lj_app_analysis::{Analysis, Config};
 
 use windows_sys::Win32::Foundation::{FILETIME, HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
@@ -1027,6 +1031,240 @@ fn the_program_makes_way_for_an_installer() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// What the analysis process said, as the app's scheduler heard it.
+#[derive(Default)]
+struct Heard {
+    /// How many processes were started.
+    started: usize,
+    said: Vec<WorkerEvent>,
+}
+
+impl Heard {
+    /// The songs started, in order.
+    fn songs(&self) -> impl DoubleEndedIterator<Item = &str> {
+        self.said.iter().filter_map(|e| match e {
+            WorkerEvent::Message(FromWorker::Started { id }) => Some(id.as_str()),
+            _ => None,
+        })
+    }
+
+    /// The song under way: the last one started, if its end was not heard yet.
+    fn under_way(&self) -> Option<&str> {
+        self.songs().next_back().filter(|s| !self.finished(s))
+    }
+
+    /// Also said of a song that is given up in the middle because the process is to end.
+    fn finished(&self, song: &str) -> bool {
+        self.said
+            .iter()
+            .any(|e| matches!(e, WorkerEvent::Message(FromWorker::Finished { id }) if id == song))
+    }
+
+    fn finished_count(&self) -> usize {
+        self.said
+            .iter()
+            .filter(|e| matches!(e, WorkerEvent::Message(FromWorker::Finished { .. })))
+            .count()
+    }
+
+    /// Analysed before this process, still to do, remembered as failed.
+    fn planned(&self) -> Option<(usize, usize, Vec<String>)> {
+        self.said.iter().find_map(|e| match e {
+            WorkerEvent::Message(FromWorker::Planned {
+                analysed,
+                to_do,
+                failed,
+                ..
+            }) => Some((*analysed, *to_do, failed.clone())),
+            _ => None,
+        })
+    }
+
+    fn ended(&self) -> Option<bool> {
+        self.said.iter().find_map(|e| match e {
+            WorkerEvent::Exited { clean } => Some(*clean),
+            _ => None,
+        })
+    }
+}
+
+/// The app's own way of starting the analysis process, listened to.
+struct Listening {
+    program: ChildBackend,
+    heard: Arc<Mutex<Heard>>,
+}
+
+impl Backend for Listening {
+    fn spawn(&mut self, mut sink: Sink) -> std::io::Result<Box<dyn WorkerHandle>> {
+        self.heard.lock().unwrap().started += 1;
+        let heard = Arc::clone(&self.heard);
+        self.program.spawn(Box::new(move |event| {
+            heard.lock().unwrap().said.push(event.clone());
+            sink(event);
+        }))
+    }
+}
+
+/// The app's analysis scheduler with the real program as its analysis process, on `songs`. One
+/// worker, so one song at a time; nothing is saved until the process ends, so what is found
+/// saved afterwards was saved because it was asked to end.
+fn analyse(data: &Path, songs: &Arc<[lj_core::Track]>) -> (Analysis, Arc<Mutex<Heard>>) {
+    let build = lj_app_analysis::protocol::build_identity(Some(Path::new(EXE)));
+    let heard = Arc::new(Mutex::new(Heard::default()));
+    let analysis = Analysis::start(Config {
+        data_dir: data.to_path_buf(),
+        models_dir: Some(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../androidApp/src/main/assets/ml"),
+        ),
+        backend: Box::new(Listening {
+            program: ChildBackend::new(
+                EXE.into(),
+                vec![lj_app_analysis::WORKER_ARG.into()],
+                vec![(lj_app_analysis::protocol::APP_BUILD_ENV.into(), build)],
+            ),
+            heard: Arc::clone(&heard),
+        }),
+        workers: 1,
+        memory: None,
+        power: Box::new(|| None),
+        power_every: Duration::from_secs(30),
+        linger: Duration::from_secs(60),
+        restart_delay: Duration::from_millis(200),
+        save_every_ms: Some(3_600_000),
+    });
+    // A pause of an earlier start is remembered.
+    analysis.set_paused(false);
+    analysis.set_library(Arc::clone(songs), [], true);
+    (analysis, heard)
+}
+
+/// Waits for `found` in what was heard, as long as for a window.
+fn hear<T>(heard: &Mutex<Heard>, what: &str, found: impl Fn(&Heard) -> Option<T>) -> T {
+    let started = Instant::now();
+    loop {
+        let now = heard.lock().unwrap();
+        if let Some(found) = found(&now) {
+            return found;
+        }
+        assert!(started.elapsed() < WINDOW_WAIT, "{what}: {:?}", now.said);
+        drop(now);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// A newer version installed while long songs are being analysed: the analysis process ends when
+/// the system asks it to, in the time the system gives; what it had done is saved; the song it
+/// was in the middle of is neither lost nor held against the file, and is analysed next time.
+///
+/// Asked twice: at full speed, wherever the work happens to be, and with the work surely between
+/// two windows of one song. The app's side is its scheduler, here in the test, which is told
+/// nothing: to it the process ends out of the blue, as when it is closed before the app is.
+#[test]
+fn an_installer_in_the_middle_of_a_song_costs_only_that_song() {
+    let _one = one_at_a_time();
+    let home = scratch("update-song");
+    let (data, music) = (home.join("data"), home.join("music"));
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::create_dir_all(&music).unwrap();
+
+    // Twenty minutes of noise (silence would have no sound to describe), under many names: more
+    // songs than are analysed by the time the installer is answered.
+    const MINUTES: u32 = 20;
+    const SONGS: usize = 150;
+    let mut wav = silence(MINUTES * 60);
+    let mut noise = 0x9E37_79B9u32;
+    for sample in wav[44..].as_chunks_mut::<2>().0 {
+        noise ^= noise << 13;
+        noise ^= noise >> 17;
+        noise ^= noise << 5;
+        *sample = ((noise as i16) / 8).to_le_bytes();
+    }
+    let first = music.join("Long 000.wav");
+    std::fs::write(&first, &wav).unwrap();
+    let songs: Arc<[lj_core::Track]> = (0..SONGS)
+        .map(|n| {
+            let path = music.join(format!("Long {n:03}.wav"));
+            if n > 0 {
+                std::fs::hard_link(&first, &path).unwrap();
+            }
+            let tags = lj_core::TagInfo {
+                duration_ms: u64::from(MINUTES) * 60_000,
+                ..Default::default()
+            };
+            lj_core::Track::from_tags(path, tags, wav.len() as u64, 1)
+        })
+        .collect();
+    drop(wav);
+
+    // Has the system ask, as the installer does, and checks what is true however the work stood.
+    let install = |analysis: &Analysis, heard: &Mutex<Heard>, when: &str| {
+        let manager = RestartManager::for_file(EXE);
+        let holders = manager.holders();
+        assert_eq!(holders.len(), 1, "{when}: the analysis process alone");
+        let asked = Instant::now();
+        // SAFETY: a session of ours; no flags (nothing by force) and no progress callback.
+        let status = unsafe { RmShutdown(manager.0, 0, None) };
+        note(&format!(
+            "an installer asks {when}: {holders:?} answered {status} after {} ms",
+            asked.elapsed().as_millis()
+        ));
+        assert_eq!(status, 0, "{when}: it did not end in time");
+        assert!(hear(heard, "its end", Heard::ended), "{when}: ended badly");
+        // Well past the pause before a crashed process is started again: none is, or it would
+        // hold the file the installer is replacing.
+        std::thread::sleep(Duration::from_secs(1));
+        assert_eq!(heard.lock().unwrap().started, 1, "{when}: started again");
+        drop(manager);
+        assert_eq!(RestartManager::for_file(EXE).holders(), [], "{when}");
+        analysis.shutdown();
+        assert_eq!(analysis.status().failures, [], "{when}");
+        let state = std::fs::read_to_string(data.join("analysis_desktop.json")).unwrap();
+        assert!(state.contains(r#""strikes":{}"#), "{when}: {state}");
+    };
+
+    // At full speed.
+    let (analysis, heard) = analyse(&data, &songs);
+    let done = hear(&heard, "two songs", |h| {
+        Some(h.finished_count()).filter(|&n| n >= 2)
+    });
+    install(&analysis, &heard, "at full speed");
+
+    // The next start finds the finished songs analysed and all others still to do.
+    let (analysis, heard) = analyse(&data, &songs);
+    let (saved, to_do, failed) = hear(&heard, "the plan", Heard::planned);
+    assert!(saved >= done, "{saved} songs saved of {done} finished");
+    assert!(to_do > 0, "every song was done before the installer asked");
+    assert_eq!((saved + to_do, failed), (SONGS, vec![]));
+
+    // Between two windows of one song: the pass is paused while a song is under way. A song that
+    // was in its last window ends all the same; then the next one is tried.
+    let halved = loop {
+        let song = hear(&heard, "a song under way", |h| {
+            h.under_way().map(str::to_owned)
+        });
+        analysis.set_paused(true);
+        // Far longer than one window takes.
+        std::thread::sleep(Duration::from_secs(2));
+        if !heard.lock().unwrap().finished(&song) {
+            break song;
+        }
+        analysis.set_paused(false);
+    };
+    let done = saved + heard.lock().unwrap().finished_count();
+    install(&analysis, &heard, "in the middle of a song");
+
+    let (analysis, heard) = analyse(&data, &songs);
+    let (saved, to_do, failed) = hear(&heard, "the plan", Heard::planned);
+    assert_eq!((saved, to_do, failed), (done, SONGS - done, vec![]));
+    // The song it was in the middle of comes first, and now to its end.
+    let next = hear(&heard, "a song", |h| h.songs().next().map(str::to_owned));
+    assert_eq!(next, halved);
+    hear(&heard, "its end", |h| h.finished(&halved).then_some(()));
+    analysis.shutdown();
+    assert_eq!(analysis.status().failures, []);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// A line for `instance.log` beside the pictures, and for the test's own output.
 fn note_instance(text: &str) {
     use std::io::Write;
@@ -1489,7 +1727,14 @@ fn measure(
         said()
     );
     let at_end = cost_of(&running.0);
-    let graphics = graphics_memory_of(running.0.id());
+    // Asking takes over twenty seconds on GitHub's arm64 runners: only where the answer is
+    // written down. The other starts get a moment for their last lines to be written.
+    let graphics = if table {
+        graphics_memory_of(running.0.id())
+    } else {
+        std::thread::sleep(Duration::from_millis(500));
+        String::new()
+    };
     let text = said();
     let card_line = text.lines().find(|l| l.starts_with("[graphics] card:"));
     let card = card_line.unwrap_or("[graphics] no card taken: the processor draws (tiny-skia)");
@@ -1678,7 +1923,7 @@ fn what_drawing_costs_is_written_down() {
     // down, and the next start goes by that.
     if let Some(real) = real {
         std::fs::write(&memory, word(!real)).unwrap();
-        let wrong = measure("a wrong kept answer", None, &home, None, SETTLE, false);
+        let wrong = measure("a wrong kept answer", None, &home, None, AT_REST, false);
         assert_eq!(
             wrong.card, !real,
             "the start with a wrong kept answer goes by it"
