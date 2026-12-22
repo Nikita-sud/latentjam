@@ -271,6 +271,12 @@ impl HistorySessionTracker {
         }
     }
 
+    /// The track of the session in progress and when it started: which listen it is.
+    pub fn current(&self) -> Option<(&TrackId, i64)> {
+        let track_id = self.current_track_id.as_ref()?;
+        Some((track_id, self.started_at_ms))
+    }
+
     /// The session in progress as it stands at [now_ms] (what [flush] would return), with nothing
     /// closed and nothing changed.
     pub fn in_progress(&self, now_ms: Option<i64>) -> Option<ListenEvent> {

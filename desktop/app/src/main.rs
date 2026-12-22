@@ -259,6 +259,7 @@ fn main() -> std::process::ExitCode {
     }
     let config = PlayerConfig {
         data_dir: Some(dirs.data.clone()),
+        data_dir_is_shared: _data_lock.is_none(),
         ..PlayerConfig::default()
     };
     let tag_reader = Arc::new(lj_audio::OwnTagReader);

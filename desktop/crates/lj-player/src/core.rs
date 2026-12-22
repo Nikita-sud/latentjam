@@ -89,6 +89,9 @@ const SAVE_RETRY_MS: i64 = 10_000;
 pub struct PlayerConfig {
     /// Where the saved queue and the listening history live; `None` writes nothing.
     pub data_dir: Option<PathBuf>,
+    /// Another copy of the program may be using `data_dir` (it could not be locked): the listen
+    /// in progress is neither noted there nor taken up from there.
+    pub data_dir_is_shared: bool,
     /// The format asked of the device before any track tells a better one.
     pub preferred_format: PcmFormat,
     pub max_block_frames: usize,
@@ -103,6 +106,7 @@ impl Default for PlayerConfig {
     fn default() -> Self {
         PlayerConfig {
             data_dir: None,
+            data_dir_is_shared: false,
             preferred_format: PcmFormat {
                 sample_rate: 48_000,
                 channels: 2,
@@ -380,7 +384,10 @@ impl PlayerCore {
         let history = config
             .data_dir
             .as_ref()
-            .map(|d| HistoryRecorder::in_directory(d));
+            .map(|d| match config.data_dir_is_shared {
+                false => HistoryRecorder::in_directory(d),
+                true => HistoryRecorder::in_shared_directory(d),
+            });
         let normalizer = Normalizer::new(factory.clone(), config.data_dir.as_deref());
         let mut core = PlayerCore {
             config,

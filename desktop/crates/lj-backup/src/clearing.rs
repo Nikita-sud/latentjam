@@ -51,12 +51,18 @@ pub const HELD_LISTENS_FILE: &str = "listening_history.held.log";
 /// the log the restore is replacing. Added to the log with that file's, after them.
 pub const HELD_LISTENS_SPARE_FILE: &str = "listening_history.held.spare.log";
 
+/// The listen in progress, noted now and then while it plays, for a program that does not live to
+/// write it (the phone's `ListenCheckpoint`): one line of the log's own format. There only from a
+/// listen's first half minute to its end. In no backup, as [`HELD_LISTENS_FILE`].
+pub const CHECKPOINT_FILE: &str = "listening_history.now.log";
+
 /// The files of the data folder that "Clear history" removes or empties. Their damaged copies
 /// ([`damaged_copies`]) go with them.
-pub const CLEARED_FILES: [&str; 6] = [
+pub const CLEARED_FILES: [&str; 7] = [
     names::LISTENING_HISTORY,
     HELD_LISTENS_FILE,
     HELD_LISTENS_SPARE_FILE,
+    CHECKPOINT_FILE,
     names::SMART_IMPRESSIONS,
     names::FAVORITE_TIMES,
     names::FORYOU_IMPRESSIONS,
@@ -580,6 +586,15 @@ pub fn take_left(dir: &Path) -> Option<LeftClearing> {
 /// what is to be cleared, so none of them may be emptied into another.
 pub fn is_unfinished(dir: &Path) -> bool {
     unfinished().iter().any(|left| left.dir == dir)
+}
+
+/// Whether what is in the file `name` of `dir` is still to be cleared: an unfinished clearing's
+/// note names it (or cannot be read).
+pub fn is_to_be_cleared(dir: &Path, name: &str) -> bool {
+    match note(dir) {
+        Ok(entries) => entries.unwrap_or_default().iter().any(|e| e.name == name),
+        Err(_) => true,
+    }
 }
 
 /// At the program's start, after [`crate::device::recover`] and before anything reads or writes
