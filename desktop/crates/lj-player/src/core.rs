@@ -42,7 +42,7 @@ use crate::persist::{
 };
 use crate::smart::SmartPlanner;
 use crate::source::QueueSource;
-use crate::state::{Command, PlayerState, SleepRequest};
+use crate::state::{Command, FailedFile, PlayerState, SleepRequest};
 
 mod smart_mode;
 use smart_mode::SmartQueue;
@@ -157,7 +157,7 @@ struct SaveKey {
     adaptive: bool,
     equalizer: EqSettings,
     output_device: String,
-    output_levels: Option<String>,
+    output_levels: Option<Arc<str>>,
     source: Option<QueueSource>,
 }
 
@@ -185,19 +185,21 @@ type SaveLevels = Box<dyn FnMut(&str) + Send>;
 struct OutputLevels {
     table: PreampRouteTable<LoadLevels, SaveLevels>,
     /// What the table last wrote, or what the saved file held: the text the table reads.
-    text: Arc<Mutex<Option<String>>>,
+    text: Arc<Mutex<Option<Arc<str>>>>,
 }
 
 impl OutputLevels {
     fn new() -> OutputLevels {
-        let text: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let text: Arc<Mutex<Option<Arc<str>>>> = Arc::new(Mutex::new(None));
         let (load, save) = (text.clone(), text.clone());
         OutputLevels {
             table: PreampRouteTable::new(
-                Box::new(move || load.lock().unwrap_or_else(PoisonError::into_inner).clone()),
+                Box::new(move || {
+                    let text = load.lock().unwrap_or_else(PoisonError::into_inner);
+                    text.as_deref().map(String::from)
+                }),
                 Box::new(move |encoded: &str| {
-                    *save.lock().unwrap_or_else(PoisonError::into_inner) =
-                        Some(encoded.to_string());
+                    *save.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::from(encoded));
                 }),
             ),
             text,
@@ -206,12 +208,12 @@ impl OutputLevels {
 
     /// The saved table, read again.
     fn restore(&mut self, saved: Option<String>) {
-        *self.text.lock().unwrap_or_else(PoisonError::into_inner) = saved;
+        *self.text.lock().unwrap_or_else(PoisonError::into_inner) = saved.map(Arc::from);
         self.table.reload();
     }
 
     /// The table's text as it is to be saved.
-    fn text(&self) -> Option<String> {
+    fn text(&self) -> Option<Arc<str>> {
         self.text
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -266,6 +268,8 @@ pub struct PlayerCore {
     history: Option<HistoryRecorder>,
     sleep: SleepTimerController<SleepHost>,
     last_error: Option<String>,
+    /// The file `last_error` told of last.
+    failed_file: Option<FailedFile>,
     /// Counts the failed files told of in `last_error`; the files told of already, and the play
     /// (its number in the ledger and its track) that was on at the last look at them. See
     /// [`note_failures`](Self::note_failures).
@@ -320,6 +324,8 @@ pub struct PlayerCore {
     selection_seen: Option<u64>,
     output_device: Option<OutputDevice>,
     output_fell_back: bool,
+    /// The rate the open session works at.
+    stream_rate: u32,
     /// The output levels of every output, and the key of the one in use.
     levels: OutputLevels,
     route_key: String,
@@ -338,6 +344,17 @@ fn system_clock() -> i64 {
 const FAILURES_NAMED: usize = 10;
 
 /// A file that would not play, in words.
+fn device_error(error: &str) -> bool {
+    error.starts_with(crate::state::DEVICE_ERROR)
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
 fn failure_words(failure: &PlaybackFailure) -> String {
     let name = failure.title.as_ref().unwrap_or(&failure.track_id.0);
     let why = failure.message.as_deref().unwrap_or("cannot be played");
@@ -417,6 +434,7 @@ impl PlayerCore {
             history,
             sleep: SleepTimerController::new(SleepHost::default()),
             last_error: None,
+            failed_file: None,
             file_failures: 0,
             failed_songs: 0,
             failed_files: HashSet::new(),
@@ -450,6 +468,7 @@ impl PlayerCore {
             selection_seen: None,
             output_device: None,
             output_fell_back: false,
+            stream_rate: 0,
             levels: OutputLevels::new(),
             route_key: EqualizerPreampRoutes::DEFAULT_KEY.to_string(),
             wake: None,
@@ -693,6 +712,7 @@ impl PlayerCore {
 
     fn build(&mut self, preferred: PcmFormat) -> lj_core::Result<()> {
         let format = self.output.open(preferred)?;
+        self.stream_rate = format.sample_rate;
         // The level of the device just opened, before anything sounds on it.
         self.follow_output();
         let ring_frames = (format.sample_rate as usize * self.config.ring_seconds.max(1) as usize)
@@ -1142,6 +1162,14 @@ impl PlayerCore {
                     self.apply_output_level(level_in_range(level));
                 }
             }
+            // A restore only ever lowers: the output in use takes a lower level at once
+            // (`restoreOutputLevels`, Equalizer.android.kt).
+            Command::RestoreOutputLevels(levels) => {
+                self.levels.table.merge_lowest(Some(&levels));
+                let kind = self.output_device.as_ref().and_then(route_kind);
+                let level = level_in_range(self.levels.table.enter(kind, &self.route_key));
+                self.apply_output_level(level.min(self.equalizer.preamp));
+            }
             Command::SetOutputDevice(choice) => self.selection.set_choice(choice),
             Command::SleepTimer(request) => self.sleep_timer(request),
             Command::Media(button) => self.handle(match button {
@@ -1588,6 +1616,7 @@ impl PlayerCore {
         self.media_details_key = None;
         let mut tracks = Vec::new();
         let mut failed = Vec::new();
+        let mut unread = None;
         for path in &paths {
             let id = track_key(path);
             if let Some(track) = self.library_track(&id) {
@@ -1596,7 +1625,13 @@ impl PlayerCore {
             }
             match self.temporary_track(path) {
                 Ok(track) => tracks.push(track),
-                Err(e) => failed.push(format!("{}: {e}", path.display())),
+                Err(e) => {
+                    failed.push(format!("{}: {e}", path.display()));
+                    unread = Some(FailedFile {
+                        title: file_name(path),
+                        unsupported: false,
+                    });
+                }
             }
         }
         let starts = !tracks.is_empty();
@@ -1606,6 +1641,7 @@ impl PlayerCore {
         // After the start, which clears the error of what played before.
         if !failed.is_empty() {
             self.last_error = Some(failed.join("; "));
+            self.failed_file = unread;
             self.file_failures += 1;
             self.failed_songs = failed.len();
             if starts {
@@ -1873,6 +1909,11 @@ impl PlayerCore {
         let new = |f: &&PlaybackFailure| !self.failed_files.contains(&f.track_id);
         if let Some(last) = failures.iter().rev().find(new) {
             self.last_error = Some(failure_words(last));
+            self.failed_file = Some(FailedFile {
+                title: (last.title.clone().filter(|t| !t.trim().is_empty()))
+                    .unwrap_or_else(|| file_name(Path::new(&last.track_id.0))),
+                unsupported: last.unsupported_format,
+            });
             self.file_failures += 1;
         }
         for failure in failures {
@@ -1969,12 +2010,16 @@ impl PlayerCore {
             normalization: self.normalizer.status(),
             adaptive_crossfade: self.adaptive_crossfade,
             equalizer: self.equalizer,
+            stream_rate: self.session.as_ref().map(|_| self.stream_rate),
             output_choice: self.selection.choice(),
             output_device: self.output_device.clone(),
             output_fell_back: self.output_fell_back,
             output_route: self.route_key.clone(),
+            output_levels: self.levels.text(),
             sleep_timer: self.sleep.state(),
             last_error: self.last_error.clone(),
+            failed_file: (self.failed_file.clone())
+                .filter(|_| (self.last_error.as_deref()).is_some_and(|e| !device_error(e))),
             file_failures: self.file_failures,
             failed_songs: self.failed_songs,
             user_starts: self.user_starts,
@@ -2312,7 +2357,7 @@ impl PlayerCore {
             adaptive_crossfade: self.adaptive_crossfade,
             equalizer: (&self.equalizer).into(),
             output_device: key.output_device.clone(),
-            output_levels: key.output_levels.clone(),
+            output_levels: key.output_levels.as_deref().map(String::from),
             source_kind: key.source.as_ref().map(|s| s.kind.name().into()),
             source_name: key.source.as_ref().and_then(|s| s.name.clone()),
             source_reference: key.source.as_ref().and_then(|s| s.reference.clone()),
@@ -2351,12 +2396,15 @@ fn same_but_position(a: &PlayerState, b: &PlayerState) -> bool {
         && a.normalization == b.normalization
         && a.adaptive_crossfade == b.adaptive_crossfade
         && a.equalizer == b.equalizer
+        && a.stream_rate == b.stream_rate
         && a.output_choice == b.output_choice
         && a.output_device == b.output_device
         && a.output_fell_back == b.output_fell_back
         && a.output_route == b.output_route
+        && a.output_levels == b.output_levels
         && a.sleep_timer == b.sleep_timer
         && a.last_error == b.last_error
+        && a.failed_file == b.failed_file
         && a.file_failures == b.file_failures
         && a.user_starts == b.user_starts
         && a.history_clearing == b.history_clearing

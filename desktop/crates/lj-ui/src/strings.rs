@@ -19,6 +19,9 @@ pub const MAP_ZOOM_IN_GLYPH: &str = "+";
 pub const MAP_ZOOM_OUT_GLYPH: &str = "\u{2212}";
 /// Where the source code is.
 pub const SOURCE_URL: &str = "github.com/Nikita-sud/latentjam";
+/// The pages About opens.
+pub const SOURCE_PAGE: &str = "https://github.com/Nikita-sud/latentjam";
+pub const ISSUES_PAGE: &str = "https://github.com/Nikita-sud/latentjam/issues";
 
 fn f(template: &str, args: &[&dyn Display]) -> String {
     fmt(template, args)
@@ -212,6 +215,7 @@ pub fn analysis_stop_reason(why: lj_app_analysis::StopReason) -> &'static str {
         R::Models => analysis_stopped_models(),
         R::NotStarted => analysis_stopped_start(),
         R::Crashes => analysis_stopped_crashes(),
+        R::NoAnswer => analysis_stopped_no_answer(),
     }
 }
 
@@ -220,6 +224,7 @@ pub fn analysis_failure_reason(why: lj_app_analysis::FailureReason) -> &'static 
     use lj_app_analysis::FailureReason as R;
     match why {
         R::Skipped => analysis_file_skipped(),
+        R::TooLong => analysis_file_too_long(),
         R::Earlier => analysis_file_earlier(),
         R::Unreadable => analysis_file_unreadable(),
         R::Unusable => analysis_file_unusable(),
@@ -517,6 +522,62 @@ pub fn days_ago(n: i64) -> String {
         n => count(tmpl::days_ago, n.max(0) as usize),
     }
 }
+pub fn stats_months_ago(n: i64) -> String {
+    count(tmpl::stats_months_ago, n.max(0) as usize)
+}
+pub fn stats_years_ago(n: i64) -> String {
+    count(tmpl::stats_years_ago, n.max(0) as usize)
+}
+pub fn stats_calendar_days(n: usize) -> String {
+    count(tmpl::stats_calendar_days, n)
+}
+pub fn stats_last_months(n: usize) -> String {
+    count(tmpl::stats_last_months, n)
+}
+pub fn stats_days_of_music(n: i64) -> String {
+    count(tmpl::stats_days_of_music, n.max(0) as usize)
+}
+pub fn stats_of_100(n: u32) -> String {
+    f(tmpl::stats_of_100(), &[&n])
+}
+pub fn stats_sessions(n: i32) -> String {
+    count(tmpl::stats_sessions, n.max(0) as usize)
+}
+/// "312 of 5,000".
+pub fn stats_x_of_y(x: i32, y: i32) -> String {
+    let n = |n: i32| i18n::count(n.max(0) as u64);
+    f(tmpl::stats_x_of_y(), &[&n(x), &n(y)])
+}
+pub fn stats_decade(year: i32) -> String {
+    f(tmpl::stats_decade(), &[&year])
+}
+pub fn stats_locked_plays(n: i32) -> String {
+    count(tmpl::stats_locked_plays, n.max(0) as usize)
+}
+/// "12 new tracks · 3 new artists".
+pub fn stats_new_counts(tracks: i32, artists: i32) -> String {
+    let t = count(tmpl::stats_new_tracks_count, tracks.max(0) as usize);
+    let a = count(tmpl::stats_new_artists_count, artists.max(0) as usize);
+    format!("{t} \u{b7} {a}")
+}
+pub fn stats_new_previous(days: i32, percent: u32) -> String {
+    let share = i18n::percent(percent as i32);
+    f(tmpl::stats_new_previous(), &[&days, &share])
+}
+pub fn stats_log_age(days: i32) -> String {
+    count(tmpl::stats_log_age, days.max(0) as usize)
+}
+/// "3 days ago: 12 listens · 41 min": one bar of the chart.
+pub fn stats_bar_summary(when: &str, plays: i32, played_ms: i64) -> String {
+    f(
+        tmpl::stats_bar_summary(),
+        &[
+            &when,
+            &listens(plays.max(0) as usize),
+            &duration_words(played_ms),
+        ],
+    )
+}
 pub fn listened_caption(period: &str) -> String {
     format!("{} \u{b7} {}", listened(), i18n::upper(period))
 }
@@ -527,6 +588,34 @@ pub fn level_reserve(db: f32) -> String {
 /// "−3 dB", "+1.5 dB", "0 dB".
 pub fn db_words(db: f32) -> String {
     f(tmpl::db_value(), &[&db_number(db)])
+}
+/// The rate the equalizer's graph is drawn for: "48 kHz", or "Preview at 48 kHz" with none open.
+pub fn eq_rate(rate: Option<u32>, drawn: i32) -> String {
+    let khz = trim_khz(drawn as f32);
+    match rate {
+        Some(_) => format!("{khz} kHz"),
+        None => f(tmpl::freq_preview(), &[&khz]),
+    }
+}
+/// Hertz as kilohertz, with no trailing ".0": "44.1", "48".
+pub fn trim_khz(hz: f32) -> String {
+    trim_num(hz / 1000.0)
+}
+/// Why one song did not play, by its title.
+pub fn song_cannot_play(file: &lj_player::FailedFile) -> String {
+    let title = match file.title.trim() {
+        "" => untitled(),
+        title => title,
+    };
+    let form = match file.unsupported {
+        true => tmpl::song_unsupported(),
+        false => tmpl::song_unreadable(),
+    };
+    f(form, &[&title])
+}
+/// "Next: Title — Artist".
+pub fn next_up(title: &str, artist: &str) -> String {
+    f(tmpl::next_up(), &[&format!("{title} \u{2014} {artist}")])
 }
 /// "Output: DacMagic": the output the level is for.
 pub fn output_route(name: &str) -> String {

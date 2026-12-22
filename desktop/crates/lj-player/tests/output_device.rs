@@ -375,3 +375,56 @@ fn the_one_level_of_an_older_file_goes_to_the_first_output_that_is_not_the_speak
     assert_eq!(state(&mut r).equalizer.preamp, -900);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A backup's levels: each output takes the lower of the two, the one in use at once, and none is
+/// ever raised.
+#[test]
+fn a_restored_backup_only_lowers_the_output_levels() {
+    let dir = temp_dir("output-restore");
+    let (mut r, room, _) = rig(with_level(Some(dir.clone())));
+    r.send(Command::PlayTracks {
+        tracks: vec![steady_track(&dir)],
+        index: 0,
+    });
+    r.run_ms(500);
+    r.send(Command::SetOutputLevel {
+        millibels: -600,
+        route: None,
+    });
+    let levels = |r: &mut Rig| {
+        let s = state(r);
+        lj_player::levels::for_backup(s.output_levels.as_deref())
+    };
+    let speaker = "737065616b6572";
+    assert_eq!(levels(&mut r), Some(format!("{speaker}:-600")));
+
+    // "usb:dacmagic", which this computer has not met, and a louder speaker.
+    let dac_key = "7573623a6461636d61676963";
+    let backup = format!("{dac_key}:-1800,{speaker}:-100");
+    let before = state(&mut r).output_levels;
+    assert!(!lj_player::levels::holds(before.as_deref(), &backup));
+    r.send(Command::RestoreOutputLevels(backup.clone()));
+    let s = state(&mut r);
+    assert_eq!(s.equalizer.preamp, -600, "never louder");
+    assert!(lj_player::levels::holds(
+        s.output_levels.as_deref(),
+        &backup
+    ));
+    assert_eq!(
+        levels(&mut r),
+        Some(format!("{dac_key}:-1800,{speaker}:-600"))
+    );
+
+    // A lower one is taken by the output in use at once.
+    r.send(Command::RestoreOutputLevels(format!("{speaker}:-1200")));
+    assert_eq!(state(&mut r).equalizer.preamp, -1200);
+
+    // The other output plays at the backup's level the first time it is met.
+    room.set(&[&speakers(), &dac()]);
+    r.send(choose(&dac()));
+    let s = state(&mut r);
+    assert_eq!(s.output_device, Some(dac()));
+    assert_eq!(s.equalizer.preamp, -1800);
+    drop(r);
+    let _ = std::fs::remove_dir_all(&dir);
+}

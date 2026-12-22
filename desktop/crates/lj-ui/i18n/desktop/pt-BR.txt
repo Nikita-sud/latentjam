@@ -450,10 +450,6 @@ pt-BR: Não é possível ler agora. As músicas e a análise delas são mantidas
 en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
 pt-BR: Pode ser lida, mas as músicas dela não estão nela agora. Elas e a análise delas são mantidas até que voltem.
 
-[remember_searches_body]
-en: Show what you searched for before you type.
-pt-BR: Mostra suas buscas anteriores antes de você digitar.
-
 [about_body]
 ## About: what the app is.
 en: An on-device music player. Free software under the Apache License 2.0.
@@ -978,3 +974,21 @@ pt-BR: Arquivos que o LatentJam consegue reproduzir: %1$s. Coloque alguns lá e 
 ## are not installed. The names xdg-desktop-portal and zenity stay as they are.
 en: The window for choosing a file or folder could not be opened: this system has no program that shows it. Install xdg-desktop-portal with the backend for your desktop, or zenity, and try again.
 pt-BR: Não foi possível abrir a janela para escolher um arquivo ou uma pasta: este sistema não tem um programa que a mostre. Instale o xdg-desktop-portal com o backend do seu ambiente de trabalho, ou o zenity, e tente de novo.
+
+[analysis_retry_all]
+## Button under the list of files the analysis could not read: try every one of them again (each
+## has "Try again" of its own, retry).
+en: Try all again
+pt-BR: Tentar todos novamente
+
+[analysis_file_too_long]
+## The list of files the analysis could not read (analysis_problems): under each file, why.
+## Reading or decoding it took minutes, so it was given up.
+en: This file took too long to analyse. It is skipped until it changes.
+pt-BR: A análise deste arquivo demorou demais. O arquivo é ignorado até mudar.
+
+[analysis_stopped_no_answer]
+## Settings and the Map page, under "Analysis stopped" (analysis_stopped): why. Three files in a
+## row took so long that the analysis gave them up. A "Try again" button is beside it.
+en: Several files in a row took too long to read. The drive with your music may not be responding.
+pt-BR: Vários arquivos seguidos demoraram demais para ser lidos. A unidade com sua música pode não estar respondendo.

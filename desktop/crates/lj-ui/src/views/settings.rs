@@ -18,7 +18,7 @@ use crate::app::{App, Message};
 use crate::settings::ThemePref;
 use crate::strings as s;
 use crate::theme::styles::{self, Kind};
-use crate::theme::{alpha, Shape, Type, BODY, CAPTION, MEDIUM, SECONDARY, SEMIBOLD};
+use crate::theme::{alpha, Pal, Shape, Type, BODY, CAPTION, MEDIUM, SECONDARY, SEMIBOLD};
 use crate::ui::components::{
     chip, icon_button, kind_button, label, para, switch, switch_maybe, tip,
 };
@@ -227,14 +227,40 @@ fn language<'a>(app: &'a App) -> El<'a> {
 }
 
 thread_local! {
-    static CURVE: RefCell<Option<(CurveKey, image::Handle, f32)>> = const { RefCell::new(None) };
+    static CURVE: RefCell<Option<(CurveKey, image::Handle, f32, f32)>> = const { RefCell::new(None) };
 }
 
-type CurveKey = ([i32; 10], i32, bool, u32, u32, [u8; 4]);
+type CurveKey = ([i32; 10], i32, bool, u32, u32, [u8; 4], i32);
+
+/// The curve over the frequencies the graph spans at `rate`: 20 Hz to 20 kHz, or as far as the
+/// stream reaches; and the level reserve in dB.
+fn response(eq: &lj_dsp::EqSettings, rate: i32) -> (Vec<f32>, f32) {
+    const N: usize = 96;
+    let span = curve_top(rate) / 20.0;
+    let freqs: Vec<f32> = (0..N)
+        .map(|i| 20.0 * span.powf(i as f32 / (N - 1) as f32))
+        .collect();
+    let mut db = vec![0.0f32; N];
+    let headroom =
+        lj_dsp::frequency_response(rate, eq.enabled, &eq.levels, eq.bass, &freqs, &mut db);
+    (db, headroom)
+}
+
+fn curve_top(rate: i32) -> f32 {
+    (rate as f32 * 0.49).min(20_000.0)
+}
 
 /// The equalizer's frequency response drawn into a picture (iced here has no canvas), and the
-/// level reserve in dB. Drawn again only when the curve or its size changes.
-fn curve(eq: &lj_dsp::EqSettings, w: u32, h: u32, ink: Color, line: Color) -> (image::Handle, f32) {
+/// level reserve in dB. Drawn again only when the curve or its size changes. `held` is the graph's
+/// scale (`eq_scale`), which grows here with the curve.
+fn curve(
+    eq: &lj_dsp::EqSettings,
+    rate: i32,
+    held: &std::cell::Cell<f32>,
+    (w, h): (u32, u32),
+    ink: Color,
+    line: Color,
+) -> (image::Handle, f32) {
     let rgba = |c: Color| {
         [
             (c.r * 255.0) as u8,
@@ -243,24 +269,22 @@ fn curve(eq: &lj_dsp::EqSettings, w: u32, h: u32, ink: Color, line: Color) -> (i
             (c.a * 255.0) as u8,
         ]
     };
-    let key: CurveKey = (eq.levels, eq.bass, eq.enabled, w, h, rgba(ink));
+    let key: CurveKey = (eq.levels, eq.bass, eq.enabled, w, h, rgba(ink), rate);
     if let Some(hit) = CURVE.with(|c| {
         c.borrow()
             .as_ref()
-            .filter(|(k, _, _)| *k == key)
-            .map(|(_, img, hr)| (img.clone(), *hr))
+            .filter(|(k, ..)| *k == key)
+            .filter(|(_, _, _, scale)| *scale == held.get())
+            .map(|(_, img, hr, _)| (img.clone(), *hr))
     }) {
         return hit;
     }
-    const N: usize = 96;
-    let freqs: Vec<f32> = (0..N)
-        .map(|i| 20.0 * (1000.0f32).powf(i as f32 / (N - 1) as f32))
-        .collect();
-    let mut db = vec![0.0f32; N];
-    let headroom =
-        lj_dsp::frequency_response(48_000, eq.enabled, &eq.levels, eq.bass, &freqs, &mut db);
+    let (db, headroom) = response(eq, rate);
+    let peak = db.iter().fold(0.0f32, |m, d| m.max(d.abs()));
+    let scale = crate::app::extra::eq_scale(held.get(), peak);
+    held.set(scale);
     let mut pix = tiny_skia::Pixmap::new(w.max(1), h.max(1)).expect("size");
-    let y = |d: f32| h as f32 / 2.0 - d.clamp(-15.0, 15.0) / 15.0 * (h as f32 / 2.0 - 6.0);
+    let y = |d: f32| h as f32 / 2.0 - (d / scale).clamp(-1.0, 1.0) * (h as f32 / 2.0 - 6.0);
     let mut paint = tiny_skia::Paint {
         anti_alias: true,
         ..Default::default()
@@ -286,7 +310,7 @@ fn curve(eq: &lj_dsp::EqSettings, w: u32, h: u32, ink: Color, line: Color) -> (i
     paint.set_color_rgba8(c[0], c[1], c[2], c[3]);
     let mut pb = tiny_skia::PathBuilder::new();
     for (i, d) in db.iter().enumerate() {
-        let x = i as f32 / (N - 1) as f32 * (w as f32 - 4.0) + 2.0;
+        let x = i as f32 / (db.len() - 1) as f32 * (w as f32 - 4.0) + 2.0;
         if i == 0 {
             pb.move_to(x, y(*d));
         } else {
@@ -318,7 +342,7 @@ fn curve(eq: &lj_dsp::EqSettings, w: u32, h: u32, ink: Color, line: Color) -> (i
         }
     }
     let img = image::Handle::from_rgba(w.max(1), h.max(1), bytes);
-    CURVE.with(|c| *c.borrow_mut() = Some((key, img.clone(), headroom)));
+    CURVE.with(|c| *c.borrow_mut() = Some((key, img.clone(), headroom, scale)));
     (img, headroom)
 }
 
@@ -349,7 +373,7 @@ fn trim(v: f32) -> String {
 /// Where the music goes (the phone's output chooser, AudioOutputChooser.android.kt): the system
 /// default first, named after the device it is now, then every device; a note when the chosen
 /// device is not there; a Refresh button where the system does not say when devices come or go.
-fn output_device<'a>(app: &'a App) -> El<'a> {
+pub(super) fn output_device<'a>(app: &'a App) -> El<'a> {
     use crate::app::outputs::Out;
     use lj_audio::OutputChoice;
     let p = app.look.p;
@@ -386,6 +410,81 @@ fn output_device<'a>(app: &'a App) -> El<'a> {
     }
     card(app, s::output_title(), col.into())
 }
+
+/// A slider's look on this page; `on` says it does something now.
+fn handle(p: Pal, on: bool) -> impl Fn(&iced::Theme, slider::Status) -> slider::Style {
+    move |_: &iced::Theme, _| slider::Style {
+        rail: slider::Rail {
+            backgrounds: (
+                Background::Color(if on { p.on } else { p.dim }),
+                Background::Color(alpha(p.on, 0.22)),
+            ),
+            width: 4.0,
+            border: styles::border(Color::TRANSPARENT, 0.0, 2.0),
+        },
+        handle: slider::Handle {
+            shape: slider::HandleShape::Circle { radius: 8.0 },
+            background: Background::Color(if on { p.on } else { p.dim }),
+            border_width: 0.0,
+            border_color: Color::TRANSPARENT,
+        },
+    }
+}
+
+/// The level of the output in use, which is that output's own.
+pub(super) fn output_level<'a>(app: &'a App) -> El<'a> {
+    let p = app.look.p;
+    let look = app.look;
+    let pre = app.ps.equalizer.preamp;
+    // The level is the output's own: say which output it is for.
+    let mut level_words = column![para(s::output_level_note(), SECONDARY, p.dim)]
+        .spacing(4)
+        .width(Length::Fill);
+    if let Some(d) = &app.ps.output_device {
+        level_words = level_words.push(para(s::output_route(&d.name), CAPTION, p.dim));
+    }
+    card(
+        app,
+        s::output_level(),
+        column![
+            row![
+                level_words,
+                label(s::db_words(pre as f32 / 100.0), BODY.weight(SEMIBOLD), p.on)
+            ]
+            .spacing(12),
+            row![
+                kind_button(
+                    look,
+                    Kind::Tonal,
+                    "\u{2212}0.5",
+                    None,
+                    32.0,
+                    (pre > -3000).then_some(Message::X(X::Preamp(pre - 50)))
+                ),
+                slider(-3000.0..=0.0, pre as f32, |x: f32| Message::X(X::Preamp(
+                    x as i32
+                )))
+                .step(50.0_f32)
+                .style(handle(p, true)),
+                kind_button(
+                    look,
+                    Kind::Tonal,
+                    "+0.5",
+                    None,
+                    32.0,
+                    (pre < 0).then_some(Message::X(X::Preamp(pre + 50)))
+                ),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center)
+        ]
+        .spacing(12)
+        .into(),
+    )
+}
+
+/// The height of the equalizer's graph.
+const CURVE_H: f32 = 90.0;
 
 fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
     let p = app.look.p;
@@ -449,12 +548,21 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
         }
         r
     };
-    let curve_w = (width - 36.0).clamp(200.0, 620.0);
+    const SCALE_W: f32 = 44.0;
+    let curve_w = (width - 36.0).clamp(200.0, 620.0) - SCALE_W;
+    // The curve as the stream in use gets it; before one is open, as most do.
+    let rate = app
+        .ps
+        .stream_rate
+        .and_then(|r| i32::try_from(r).ok())
+        .filter(|r| *r > 0)
+        .unwrap_or(48_000);
     let scale = crate::ui::icons::scale().max(1.0);
     let (img, headroom) = curve(
         &eq,
-        (curve_w * scale) as u32,
-        (90.0 * scale) as u32,
+        rate,
+        &app.x.eq_scale,
+        ((curve_w * scale) as u32, (CURVE_H * scale) as u32),
         if eq.enabled { p.on } else { p.dim },
         p.line,
     );
@@ -473,37 +581,26 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
     .padding(18)
     .width(Length::Fill)
     .style(styles::rounded(p.chip, app.look.r(16.0)));
-    let handle = move |on: bool| {
-        move |_: &iced::Theme, _| slider::Style {
-            rail: slider::Rail {
-                backgrounds: (
-                    Background::Color(if on { p.on } else { p.dim }),
-                    Background::Color(alpha(p.on, 0.22)),
-                ),
-                width: 4.0,
-                border: styles::border(Color::TRANSPARENT, 0.0, 2.0),
-            },
-            handle: slider::Handle {
-                shape: slider::HandleShape::Circle { radius: 8.0 },
-                background: Background::Color(if on { p.on } else { p.dim }),
-                border_width: 0.0,
-                border_color: Color::TRANSPARENT,
-            },
-        }
-    };
     let mut bands = row![].spacing(4).align_y(Alignment::Center);
     for (i, hz) in lj_dsp::equalizer::BAND_FREQUENCIES.iter().enumerate() {
         let v = eq.levels[i];
+        // Out of this stream's range: the saved level stays, and can be moved again at a higher
+        // rate.
+        let live = (*hz as f32) < rate as f32 * 0.45;
         bands = bands.push(
             column![
                 label(gain_words(v), CAPTION, p.dim),
                 vertical_slider(-1500.0..=1500.0, v as f32, move |x: f32| {
-                    Message::X(X::EqBand(i, ((x / 50.0).round() * 50.0) as i32))
+                    if live {
+                        Message::X(X::EqBand(i, ((x / 50.0).round() * 50.0) as i32))
+                    } else {
+                        Message::Nothing
+                    }
                 })
                 .step(50.0_f32)
                 .height(Length::Fixed(150.0))
                 .width(24.0)
-                .style(handle(eq.enabled)),
+                .style(handle(p, eq.enabled && live)),
                 label(band_label(*hz), CAPTION, p.dim),
             ]
             .spacing(6)
@@ -521,9 +618,35 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
             Message::X(X::EqBass(((x / 10.0).round() * 10.0) as i32))
         })
         .step(10.0_f32)
-        .style(handle(eq.enabled))
+        .style(handle(p, eq.enabled))
     ]
     .spacing(6);
+    let end = app.x.eq_scale.get() as i32;
+    let mark = |words: String| label(words, CAPTION, p.dim);
+    let graph = column![
+        row![
+            column![
+                mark(format!("+{end}")),
+                Space::new().height(Length::Fill),
+                mark(s::db_words(0.0)),
+                Space::new().height(Length::Fill),
+                mark(format!("\u{2212}{end}")),
+            ]
+            .width(Length::Fixed(SCALE_W))
+            .height(Length::Fixed(CURVE_H)),
+            image(img)
+                .width(Length::Fixed(curve_w))
+                .height(Length::Fixed(CURVE_H)),
+        ],
+        row![
+            Space::new().width(Length::Fixed(SCALE_W)),
+            mark("20 Hz".into()),
+            container(mark(s::eq_rate(app.ps.stream_rate, rate))).center_x(Length::Fill),
+            mark(format!("{} kHz", s::trim_khz(curve_top(rate)))),
+        ]
+        .width(Length::Fixed(SCALE_W + curve_w)),
+    ]
+    .spacing(2);
     let presets_card = card(
         app,
         s::presets(),
@@ -535,9 +658,7 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
                 Space::new().width(Length::Fill),
                 label(s::level_reserve(-headroom), SECONDARY, p.dim)
             ],
-            image(img)
-                .width(Length::Fixed(curve_w))
-                .height(Length::Fixed(90.0)),
+            graph,
             bands,
             para(s::freq_note(), CAPTION, p.dim),
             bass,
@@ -545,52 +666,7 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
         .spacing(12)
         .into(),
     );
-    let pre = eq.preamp;
-    // The level is the output's own: say which output it is for.
-    let mut level_words = column![para(s::output_level_note(), SECONDARY, p.dim)]
-        .spacing(4)
-        .width(Length::Fill);
-    if let Some(d) = &app.ps.output_device {
-        level_words = level_words.push(para(s::output_route(&d.name), CAPTION, p.dim));
-    }
-    let level = card(
-        app,
-        s::output_level(),
-        column![
-            row![
-                level_words,
-                label(s::db_words(pre as f32 / 100.0), BODY.weight(SEMIBOLD), p.on)
-            ]
-            .spacing(12),
-            row![
-                kind_button(
-                    look,
-                    Kind::Tonal,
-                    "\u{2212}0.5",
-                    None,
-                    32.0,
-                    (pre > -3000).then_some(Message::X(X::Preamp(pre - 50)))
-                ),
-                slider(-3000.0..=0.0, pre as f32, |x: f32| Message::X(X::Preamp(
-                    x as i32
-                )))
-                .step(50.0_f32)
-                .style(handle(true)),
-                kind_button(
-                    look,
-                    Kind::Tonal,
-                    "+0.5",
-                    None,
-                    32.0,
-                    (pre < 0).then_some(Message::X(X::Preamp(pre + 50)))
-                ),
-            ]
-            .spacing(12)
-            .align_y(Alignment::Center)
-        ]
-        .spacing(12)
-        .into(),
-    );
+    let level = output_level(app);
     // The phone's normalization card: the switch, and with it on, what it did to the playing
     // track (EqualizerSettings.kt).
     let normalize = app.ps.normalize_volume;
@@ -639,7 +715,7 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
                 Message::X(X::Crossfade(x.round() as i32))
             })
             .step(1.0_f32)
-            .style(handle(true)),
+            .style(handle(p, true)),
             setting_row(
                 app,
                 s::adaptive_crossfade(),
@@ -760,15 +836,8 @@ fn library<'a>(app: &'a App) -> El<'a> {
                     BODY,
                     p.on
                 ),
-                kind_button(
-                    look,
-                    Kind::Tonal,
-                    s::restore_hidden(),
-                    Some(Icon::VisibilityOff),
-                    36.0,
-                    (hidden > 0).then_some(Message::X(X::RestoreHidden))
-                ),
             ]
+            .push((hidden > 0).then(|| hidden_list(app)))
             .spacing(12)
             .into()
         ),
@@ -800,10 +869,55 @@ fn library<'a>(app: &'a App) -> El<'a> {
     .into()
 }
 
+/// The hidden tracks, each with Restore, and Restore all under them (`HiddenTracksSettings`).
+fn hidden_list<'a>(app: &'a App) -> El<'a> {
+    let p = app.look.p;
+    let rows = &app.x.hidden_rows;
+    let mut list = column![].spacing(4);
+    for r in rows.iter().take(app.x.hidden_shown) {
+        let mut words = column![clip(r.title.clone(), BODY).color(p.on)].width(Length::Fill);
+        if !r.artist.is_empty() {
+            words = words.push(clip(r.artist.clone(), SECONDARY).color(p.dim));
+        }
+        list = list.push(
+            row![
+                words,
+                kind_button(
+                    app.look,
+                    Kind::Text,
+                    s::restore(),
+                    None,
+                    32.0,
+                    Some(Message::X(X::RestoreTrack(r.id.clone())))
+                )
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center),
+        );
+    }
+    let more = rows.len().saturating_sub(app.x.hidden_shown);
+    let mut tools = row![kind_button(
+        app.look,
+        Kind::Tonal,
+        s::restore_all(),
+        Some(Icon::VisibilityOff),
+        36.0,
+        Some(Message::X(X::AskRestoreHidden))
+    )]
+    .spacing(8);
+    if more > 0 {
+        let words = format!("+ {}", crate::i18n::count(more as u64));
+        let press = Some(Message::X(X::HiddenMore));
+        tools = tools.push(kind_button(app.look, Kind::Text, &words, None, 36.0, press));
+    }
+    column![list, tools].spacing(12).into()
+}
+
 fn privacy<'a>(app: &'a App) -> El<'a> {
     let p = app.look.p;
     let look = app.look;
     let n = app.x.plays.events;
+    let searches = app.x.stores.recent_total;
     column![
         card(
             app,
@@ -854,16 +968,39 @@ fn privacy<'a>(app: &'a App) -> El<'a> {
         card(
             app,
             s::remember_searches(),
-            setting_row(
-                app,
-                s::remember_searches(),
-                s::remember_searches_body(),
-                switch(
-                    look,
-                    app.settings.remember_searches,
-                    Message::X(X::RememberSearches(!app.settings.remember_searches))
-                )
-            )
+            column![
+                setting_row(
+                    app,
+                    s::remember_searches(),
+                    s::remember_searches_body(),
+                    switch(
+                        look,
+                        app.settings.remember_searches,
+                        Message::X(X::RememberSearches(!app.settings.remember_searches))
+                    )
+                ),
+                setting_row(
+                    app,
+                    s::clear_searches(),
+                    s::clear_searches_body(),
+                    row![
+                        label(crate::i18n::count(searches as u64), SECONDARY, p.dim),
+                        kind_button(
+                            look,
+                            Kind::Text,
+                            s::clear(),
+                            None,
+                            36.0,
+                            (searches > 0).then_some(Message::X(X::AskClearSearches))
+                        )
+                    ]
+                    .spacing(4)
+                    .align_y(Alignment::Center)
+                    .into()
+                ),
+            ]
+            .spacing(10)
+            .into()
         ),
     ]
     .spacing(12)
@@ -890,6 +1027,24 @@ fn about<'a>(app: &'a App) -> El<'a> {
                 Some(Message::X(X::ShowLog)),
             )]),
             para(s::log_hint(), SECONDARY, p.dim),
+            chips_row(vec![
+                kind_button(
+                    app.look,
+                    Kind::Tonal,
+                    s::source_code(),
+                    None,
+                    36.0,
+                    Some(Message::X(X::OpenWeb(s::SOURCE_PAGE))),
+                ),
+                kind_button(
+                    app.look,
+                    Kind::Tonal,
+                    s::report_problem(),
+                    None,
+                    36.0,
+                    Some(Message::X(X::OpenWeb(s::ISSUES_PAGE))),
+                ),
+            ]),
             text(s::source()).size(13).color(p.dim),
         ]
         .spacing(10)
@@ -1244,14 +1399,17 @@ fn analysis<'a>(app: &'a App) -> El<'a> {
     let control = match st.state {
         A::Syncing | A::Loading | A::Running | A::Finishing | A::WaitingBattery => Some((
             s::analysis_pause(),
-            Icon::Pause,
+            Some(Icon::Pause),
             Message::X(X::AnalysisPause(true)),
         )),
         A::Paused => Some((
             s::analysis_continue(),
-            Icon::PlayArrow,
+            Some(Icon::PlayArrow),
             Message::X(X::AnalysisPause(false)),
         )),
+        A::Stopped(why) if why.can_retry() => {
+            Some((s::retry(), None, Message::X(X::AnalysisAgain)))
+        }
         _ => None,
     };
     let mut words = column![label(line, BODY, p.on)].spacing(4);
@@ -1262,7 +1420,7 @@ fn analysis<'a>(app: &'a App) -> El<'a> {
         .spacing(16)
         .align_y(Alignment::Center);
     if let Some((t, ic, m)) = control {
-        head = head.push(kind_button(look, Kind::Tonal, t, Some(ic), 36.0, Some(m)));
+        head = head.push(kind_button(look, Kind::Tonal, t, ic, 36.0, Some(m)));
     }
     let mut col = column![head].spacing(12);
     let shows_bar = total > 0

@@ -450,10 +450,6 @@ ru: Сейчас не читается. Её треки и их анализ с�
 en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
 ru: Читается, но её треков сейчас в ней нет. Они и их анализ сохраняются, пока не вернутся.
 
-[remember_searches_body]
-en: Show what you searched for before you type.
-ru: Показывать прежние запросы, пока вы не начали вводить.
-
 [about_body]
 ## About: what the app is.
 en: An on-device music player. Free software under the Apache License 2.0.
@@ -984,3 +980,21 @@ ru: LatentJam воспроизводит файлы: %1$s. Положите ту
 ## are not installed. The names xdg-desktop-portal and zenity stay as they are.
 en: The window for choosing a file or folder could not be opened: this system has no program that shows it. Install xdg-desktop-portal with the backend for your desktop, or zenity, and try again.
 ru: Не удалось открыть окно выбора файла или папки: в системе нет программы, которая его показывает. Установите xdg-desktop-portal с бэкендом для вашего рабочего стола или zenity и повторите попытку.
+
+[analysis_retry_all]
+## Button under the list of files the analysis could not read: try every one of them again (each
+## has "Try again" of its own, retry).
+en: Try all again
+ru: Повторить для всех
+
+[analysis_file_too_long]
+## The list of files the analysis could not read (analysis_problems): under each file, why.
+## Reading or decoding it took minutes, so it was given up.
+en: This file took too long to analyse. It is skipped until it changes.
+ru: Анализ этого файла занял слишком много времени. Файл пропускается, пока не изменится.
+
+[analysis_stopped_no_answer]
+## Settings and the Map page, under "Analysis stopped" (analysis_stopped): why. Three files in a
+## row took so long that the analysis gave them up. A "Try again" button is beside it.
+en: Several files in a row took too long to read. The drive with your music may not be responding.
+ru: Чтение нескольких файлов подряд заняло слишком много времени. Возможно, диск с музыкой не отвечает.

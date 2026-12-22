@@ -147,7 +147,7 @@ fn renderer() -> iced::Renderer {
 }
 
 /// Draws the window and, when asked, writes it to `<LATENTJAM_SMART_SHOTS>/<name>.png`.
-fn draw(renderer: &mut iced::Renderer, app: &App, name: &str) {
+pub(super) fn draw(renderer: &mut iced::Renderer, app: &App, name: &str) {
     let _ = draw_hovering(renderer, app, name, None);
 }
 

@@ -11,6 +11,7 @@
 pub mod chain;
 mod core;
 pub mod history;
+pub mod levels;
 pub mod loudness;
 pub mod opener;
 pub mod persist;
@@ -26,7 +27,7 @@ pub use player::Player;
 pub use smart::{ChannelPlanner, SmartAnswer, SmartPlanner, SmartRequest};
 pub use source::{QueueSource, QueueSourceKind};
 pub use state::{
-    ClearOutcome, Command, HistoryClearing, PlayerErrorKind, PlayerState, SleepRequest,
+    ClearOutcome, Command, FailedFile, HistoryClearing, PlayerErrorKind, PlayerState, SleepRequest,
     DEVICE_ERROR,
 };
 

@@ -450,10 +450,6 @@ ko: 지금은 읽을 수 없습니다. 다시 연결될 때까지 곡과 분석�
 en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
 ko: 읽을 수는 있지만 지금 곡이 들어 있지 않습니다. 곡과 분석은 다시 돌아올 때까지 보관됩니다.
 
-[remember_searches_body]
-en: Show what you searched for before you type.
-ko: 입력하기 전에 이전 검색어를 표시합니다.
-
 [about_body]
 ## About: what the app is.
 en: An on-device music player. Free software under the Apache License 2.0.
@@ -972,3 +968,21 @@ ko: LatentJam에서 재생할 수 있는 파일: %1$s. 그곳에 이런 파일�
 ## are not installed. The names xdg-desktop-portal and zenity stay as they are.
 en: The window for choosing a file or folder could not be opened: this system has no program that shows it. Install xdg-desktop-portal with the backend for your desktop, or zenity, and try again.
 ko: 파일 또는 폴더 선택 창을 열 수 없습니다. 이 시스템에는 창을 표시할 프로그램이 없습니다. 사용 중인 데스크톱용 백엔드와 함께 xdg-desktop-portal을 설치하거나 zenity를 설치한 다음 다시 시도하세요.
+
+[analysis_retry_all]
+## Button under the list of files the analysis could not read: try every one of them again (each
+## has "Try again" of its own, retry).
+en: Try all again
+ko: 모두 다시 시도
+
+[analysis_file_too_long]
+## The list of files the analysis could not read (analysis_problems): under each file, why.
+## Reading or decoding it took minutes, so it was given up.
+en: This file took too long to analyse. It is skipped until it changes.
+ko: 이 파일을 분석하는 데 너무 오래 걸렸습니다. 파일이 바뀔 때까지 건너뜁니다.
+
+[analysis_stopped_no_answer]
+## Settings and the Map page, under "Analysis stopped" (analysis_stopped): why. Three files in a
+## row took so long that the analysis gave them up. A "Try again" button is beside it.
+en: Several files in a row took too long to read. The drive with your music may not be responding.
+ko: 여러 파일을 연달아 읽는 데 너무 오래 걸렸습니다. 음악이 있는 드라이브가 응답하지 않을 수 있습니다.

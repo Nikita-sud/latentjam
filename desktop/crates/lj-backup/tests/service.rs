@@ -413,9 +413,43 @@ fn saved_equalizer_presets_survive_backup_restore_without_a_new_format_version()
     );
 }
 
+/// The computer's own levels go into its backup beside the ones a phone's backup brought for
+/// other outputs; a restore gives the player the file's, and lowers what the next backup says.
+#[test]
+fn a_backup_carries_the_computers_levels_and_keeps_the_phones_other_outputs() {
+    let (usb, speaker, wired) = ("7573623a63783331393933", "737065616b6572", "7769726564");
+    let mut device = device(Vec::new());
+    device.desktop.output_levels = Some(format!("{speaker}:-200,{wired}:-900"));
+    let mut phone = empty_snapshot();
+    phone.settings.output_levels = Some(format!("{usb}:-1800,{speaker}:-600,{wired}:-100"));
+    let phone = codec::encode(&phone).unwrap();
+
+    for mode in [REPLACE, MERGE] {
+        device.desktop.output_levels = Some(format!("{speaker}:-200,{wired}:-900"));
+        let report = device.import(&phone, mode);
+        assert_eq!(
+            report.settings.unwrap().output_levels,
+            Some(format!("{usb}:-1800,{speaker}:-600,{wired}:-100")),
+            "{mode:?}: what the player folds in"
+        );
+        assert_eq!(
+            device.settings().output_levels,
+            Some(format!("{usb}:-1800,{speaker}:-600,{wired}:-900")),
+            "{mode:?}"
+        );
+        // Raised by hand since: the next backup says so, and still knows the phone's own output.
+        device.desktop.output_levels = Some(format!("{speaker}:0"));
+        let next = codec::decode(&device.export()).unwrap().settings;
+        assert_eq!(
+            next.output_levels,
+            Some(format!("{usb}:-1800,{wired}:-900,{speaker}:0"))
+        );
+    }
+}
+
 #[test]
 fn the_output_levels_travel_in_a_backup_without_a_new_format_version() {
-    // The desktop sets no per-output level: it keeps the phone's line for the next backup.
+    // A computer with no level of its own keeps the phone's line for the next backup.
     let levels = "7573623a63783331393933:-1800,737065616b6572:0";
     let mut source = device(Vec::new());
     let mut kept = source.phone_settings();

@@ -380,8 +380,21 @@ fn the_analysis_reasons_are_said_in_every_language() {
     use lj_app_analysis::{FailureReason as F, StopReason as R};
     let said = |l: Lang| -> Vec<&'static str> {
         set(l);
-        let stopped = [R::Updated, R::Models, R::NotStarted, R::Crashes];
-        let failed = [F::Skipped, F::Earlier, F::Unreadable, F::Unusable, F::Other];
+        let stopped = [
+            R::Updated,
+            R::Models,
+            R::NotStarted,
+            R::Crashes,
+            R::NoAnswer,
+        ];
+        let failed = [
+            F::Skipped,
+            F::TooLong,
+            F::Earlier,
+            F::Unreadable,
+            F::Unusable,
+            F::Other,
+        ];
         (stopped.map(s::analysis_stop_reason).into_iter())
             .chain(failed.map(s::analysis_failure_reason))
             .chain([s::file_cannot_play(), s::files_cannot_play()])

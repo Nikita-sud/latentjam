@@ -123,6 +123,7 @@ enum Input {
         length: i32,
         reply: Sender<Option<PlannedQueue>>,
     },
+    Habits(Sender<Option<Arc<PersonalModel>>>),
     Semantic {
         query: String,
         limit: usize,
@@ -300,6 +301,15 @@ impl SmartService {
             reply,
         });
         answer.recv().unwrap_or_default()
+    }
+
+    /// The listener's habits as SMART counts them over its library (`AppGraph.personalModel`), for
+    /// the Statistics page. `None` with SMART off, no library yet, or no memory for them. Waits
+    /// for the service's thread: call it off the window's.
+    pub fn personal_model(&self) -> Option<Arc<PersonalModel>> {
+        let (reply, answer) = mpsc::channel();
+        self.send(Input::Habits(reply));
+        answer.recv().ok().flatten()
     }
 
     /// Where answers and SMART's library go: the player's commands.
@@ -752,6 +762,21 @@ impl Worker {
                 reply,
             } => {
                 let _ = reply.send(self.plan_queue(&seed, length));
+            }
+            Input::Habits(reply) => {
+                if self.library_known && self.settings.enabled {
+                    self.ensure_engine();
+                }
+                let model = match (&self.history, self.personal.as_mut()) {
+                    (Some(history), Some(cache)) if self.settings.enabled => cache
+                        .model(history, &self.eligible_tracks, true)
+                        .unwrap_or_else(|e| {
+                            eprintln!("[smart] the habits could not be read: {e}");
+                            None
+                        }),
+                    _ => None,
+                };
+                let _ = reply.send(model);
             }
             Input::Semantic {
                 query,

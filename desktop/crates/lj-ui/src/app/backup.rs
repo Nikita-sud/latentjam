@@ -361,6 +361,7 @@ impl App {
             custom_equalizer_presets: lj_backup::eq_presets::decode(
                 &self.settings.equalizer_presets,
             ),
+            output_levels: lj_player::levels::for_backup(self.ps.output_levels.as_deref()),
             track_color_mode: self.track_color_mode(),
             custom_accent: self.settings.custom_accent,
             pure_black: self.settings.pure_black,
@@ -438,6 +439,9 @@ impl App {
         self.send(Command::SetRememberSearches(d.remember_searches));
         if history_was != d.save_listening_history {
             self.send(Command::SetHistoryEnabled(d.save_listening_history));
+        }
+        if let Some(levels) = &d.output_levels {
+            self.send(Command::RestoreOutputLevels(levels.clone()));
         }
         self.ps.crossfade_seconds = d.crossfade_seconds;
         self.send(Command::SetCrossfadeSeconds(d.crossfade_seconds));
@@ -685,7 +689,7 @@ impl App {
     }
 }
 
-/// Whether the player holds `d`'s crossfade, normalization and Smart crossfade, waited for as it
+/// Whether the player holds `d`'s crossfade, normalization, Smart crossfade and output levels, waited for as it
 /// takes the commands. A player that never shows them in half a minute is taken as not holding
 /// them (the note then stays for the next start).
 fn player_holds(player: &lj_player::Player, d: &DesktopSettings) -> bool {
@@ -694,13 +698,18 @@ fn player_holds(player: &lj_player::Player, d: &DesktopSettings) -> bool {
         d.normalize_volume,
         d.adaptive_crossfade,
     );
+    let levels = d.output_levels.clone();
     let holds = move |s: &lj_player::PlayerState| {
         (
             s.crossfade_seconds,
             s.normalize_volume,
             s.adaptive_crossfade,
         ) == want
+            && levels
+                .as_deref()
+                .is_none_or(|l| lj_player::levels::holds(s.output_levels.as_deref(), l))
     };
+    let now = holds.clone();
     let (tx, rx) = std::sync::mpsc::channel();
     let mut tx = Some(tx);
     player.subscribe(Box::new(move |s| {
@@ -709,7 +718,7 @@ fn player_holds(player: &lj_player::Player, d: &DesktopSettings) -> bool {
             tx = None;
         }
     }));
-    if holds(&player.state()) {
+    if now(&player.state()) {
         return true;
     }
     loop {
@@ -733,6 +742,7 @@ fn player_saved(player: &lj_player::Player, data: &Path) -> bool {
             s.crossfade_seconds == held.crossfade_seconds
                 && s.normalize_volume == held.normalize_volume
                 && s.adaptive_crossfade == held.adaptive_crossfade
+                && s.output_levels.as_deref() == held.output_levels.as_deref()
         }) {
             return true;
         }

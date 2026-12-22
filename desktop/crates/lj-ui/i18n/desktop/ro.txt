@@ -450,10 +450,6 @@ ro: Nu poate fi citit acum. Melodiile lui și analiza lor sunt păstrate până 
 en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
 ro: Poate fi citit, dar melodiile lui nu sunt în el acum. Ele și analiza lor sunt păstrate până revin.
 
-[remember_searches_body]
-en: Show what you searched for before you type.
-ro: Arată ce ai căutat înainte, până să tastezi.
-
 [about_body]
 ## About: what the app is.
 en: An on-device music player. Free software under the Apache License 2.0.
@@ -984,3 +980,21 @@ ro: Fișiere pe care LatentJam le poate reda: %1$s. Pune câteva acolo și actua
 ## are not installed. The names xdg-desktop-portal and zenity stay as they are.
 en: The window for choosing a file or folder could not be opened: this system has no program that shows it. Install xdg-desktop-portal with the backend for your desktop, or zenity, and try again.
 ro: Fereastra pentru alegerea unui fișier sau dosar nu a putut fi deschisă: pe acest sistem lipsește un program care să o afișeze. Instalează xdg-desktop-portal cu backendul pentru mediul tău desktop sau zenity, apoi încearcă din nou.
+
+[analysis_retry_all]
+## Button under the list of files the analysis could not read: try every one of them again (each
+## has "Try again" of its own, retry).
+en: Try all again
+ro: Încearcă din nou toate
+
+[analysis_file_too_long]
+## The list of files the analysis could not read (analysis_problems): under each file, why.
+## Reading or decoding it took minutes, so it was given up.
+en: This file took too long to analyse. It is skipped until it changes.
+ro: Analiza acestui fișier a durat prea mult. Fișierul este omis până când se modifică.
+
+[analysis_stopped_no_answer]
+## Settings and the Map page, under "Analysis stopped" (analysis_stopped): why. Three files in a
+## row took so long that the analysis gave them up. A "Try again" button is beside it.
+en: Several files in a row took too long to read. The drive with your music may not be responding.
+ro: Citirea mai multor fișiere la rând a durat prea mult. Este posibil ca unitatea cu muzica ta să nu răspundă.

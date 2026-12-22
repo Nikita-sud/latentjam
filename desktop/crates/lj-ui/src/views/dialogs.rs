@@ -832,6 +832,31 @@ fn bulk_dialog<'a>(
     modal(app, f, 640.0, body.into())
 }
 
+/// A question: its words and its answers, in the order shown.
+fn question<'a>(
+    app: &'a App,
+    f: &Frame,
+    head: &str,
+    body: impl Into<String>,
+    answers: Vec<(Kind, &'static str, X)>,
+) -> El<'a> {
+    let body: String = body.into();
+    let answers = answers
+        .into_iter()
+        .map(|(kind, words, m)| kind_button(app.look, kind, words, None, 40.0, Some(x(m))))
+        .collect();
+    modal(
+        app,
+        f,
+        440.0,
+        column![title(app, head)]
+            .push((!body.is_empty()).then(|| para(body, BODY, app.look.p.dim)))
+            .push(buttons(answers))
+            .spacing(20)
+            .into(),
+    )
+}
+
 pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
     let look = app.look;
     let p = look.p;
@@ -906,7 +931,64 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
             .spacing(20)
             .into(),
         ),
+        Dialog::SearchesOff => question(
+            app,
+            f,
+            s::remember_searches(),
+            s::searches_off_body(),
+            vec![
+                (Kind::Text, s::cancel(), X::Cancel),
+                (
+                    Kind::Text,
+                    s::delete_existing(),
+                    X::SearchesChoice(HistoryChoice::Delete),
+                ),
+                (
+                    Kind::Filled,
+                    s::keep_existing(),
+                    X::SearchesChoice(HistoryChoice::Keep),
+                ),
+            ],
+        ),
+        Dialog::Output => output_dialog(app, f),
+        Dialog::RestoreHidden => question(
+            app,
+            f,
+            s::restore_all(),
+            s::restore_all_body(),
+            vec![
+                (Kind::Text, s::cancel(), X::Cancel),
+                (Kind::Filled, s::restore(), X::RestoreHidden),
+            ],
+        ),
+        Dialog::ClearSearches => question(
+            app,
+            f,
+            s::clear_searches(),
+            s::clear_searches_confirm(),
+            vec![
+                (Kind::Text, s::cancel(), X::Cancel),
+                (Kind::Filled, s::clear(), X::ClearSearches),
+            ],
+        ),
         Dialog::AnalysisFailures => failures_dialog(app, f),
+        Dialog::AnalysisRetry(id) => {
+            let answer = |go_on| X::AnalysisRetryPaused {
+                id: id.clone(),
+                go_on,
+            };
+            question(
+                app,
+                f,
+                s::analysis_retry_continue_title(),
+                "",
+                vec![
+                    (Kind::Text, s::cancel(), X::AnalysisFailures),
+                    (Kind::Text, s::analysis_retry_continue_no(), answer(false)),
+                    (Kind::Filled, s::analysis_retry_continue_yes(), answer(true)),
+                ],
+            )
+        }
         Dialog::M3u(offer) => m3u_dialog(app, f, offer),
         Dialog::Backup(ask) => backup_dialog(app, f, ask),
         Dialog::HistoryImported(summary) => history_imported_dialog(app, f, summary),
@@ -1284,19 +1366,42 @@ fn history_imported_dialog<'a>(
     modal(app, f, 480.0, body.into())
 }
 
-/// The tracks the analysis could not analyse: each file and why.
+/// How many files the list of failures shows at once: a drive unplugged fails every file it had,
+/// and each row has buttons. The rest follow as the first ones are dealt with.
+const FAILURES_SHOWN: usize = 200;
+
+/// The tracks the analysis could not analyse: each file, why, and what can be done about it.
 fn failures_dialog<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let p = app.look.p;
     let look = app.look;
     let mut rows = column![].spacing(12);
-    for fl in &app.x.analysis.failures {
+    let st = &app.x.analysis;
+    // Another program is on the disk: nothing is tried before a restart.
+    let can_retry = !matches!(st.state, lj_app_analysis::State::Stopped(why) if !why.can_retry());
+    let small = |words, m: Option<X>| kind_button(look, Kind::Text, words, None, 32.0, m.map(x));
+    for fl in st.failures.iter().take(FAILURES_SHOWN) {
         rows = rows.push(
             column![
                 text(fl.path.clone()).size(14).color(p.on),
                 para(s::analysis_failure_reason(fl.reason), SECONDARY, p.dim),
+                buttons(vec![
+                    small(
+                        s::retry(),
+                        can_retry.then(|| X::AnalysisRetry(Some(fl.id.clone())))
+                    ),
+                    small(s::remove_from_app(), Some(X::AnalysisRemove(fl.id.clone()))),
+                ]),
             ]
             .spacing(2),
         );
+    }
+    let more = st.failures.len().saturating_sub(FAILURES_SHOWN);
+    if more > 0 {
+        rows = rows.push(label(
+            format!("+ {}", crate::i18n::count(more as u64)),
+            BODY,
+            p.dim,
+        ));
     }
     let body = column![
         title(app, s::analysis_problems()),
@@ -1312,8 +1417,45 @@ fn failures_dialog<'a>(app: &'a App, f: &Frame) -> El<'a> {
             .height(Length::Shrink),
         )
         .max_height(fields_room(f, 48.0)),
+        buttons(vec![
+            kind_button(
+                look,
+                Kind::Text,
+                s::analysis_retry_all(),
+                None,
+                40.0,
+                can_retry.then(|| x(X::AnalysisRetry(None)))
+            ),
+            kind_button(
+                look,
+                Kind::Filled,
+                s::close(),
+                None,
+                40.0,
+                Some(x(X::Cancel))
+            )
+        ]),
+    ]
+    .spacing(20);
+    modal(app, f, 560.0, body.into())
+}
+
+/// The player's output chooser: what Settings → Sound has for the output, over the window.
+fn output_dialog<'a>(app: &'a App, f: &Frame) -> El<'a> {
+    let cards = column![
+        super::settings::output_device(app),
+        super::settings::output_level(app)
+    ]
+    .spacing(12);
+    let body = column![
+        container(
+            scrollable(cards)
+                .style(styles::scrollbar(app.look.p))
+                .height(Length::Shrink)
+        )
+        .max_height(fields_room(f, 0.0)),
         buttons(vec![kind_button(
-            look,
+            app.look,
             Kind::Filled,
             s::close(),
             None,
@@ -1322,7 +1464,7 @@ fn failures_dialog<'a>(app: &'a App, f: &Frame) -> El<'a> {
         )]),
     ]
     .spacing(20);
-    modal(app, f, 560.0, body.into())
+    modal(app, f, 520.0, body.into())
 }
 
 /// The snackbar: bottom centre, above the player bar, with Undo when there is one.

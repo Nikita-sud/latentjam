@@ -5,7 +5,7 @@
 //! settings, recent searches, and the Information / Edit tags dialogs. Its state lives in
 //! [`State`] (`App::x`), its messages in [`X`].
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -147,6 +147,15 @@ pub enum Dialog {
     /// Turning the history off: keep or delete what is there.
     HistoryOff,
     ClearHistory,
+    /// A failed file (or all) to try again while the listener's pause holds.
+    AnalysisRetry(Option<String>),
+    /// Where the music goes, and how loud there (the player's output button).
+    Output,
+    /// "Restore all" hidden tracks?
+    RestoreHidden,
+    /// Turning "Recent searches" off: keep or delete the ones there.
+    SearchesOff,
+    ClearSearches,
     /// The tracks the analysis could not analyse.
     AnalysisFailures,
     /// "Rebuild SMART analysis?"
@@ -244,6 +253,10 @@ pub enum X {
     StatsReady(u64, Result<Arc<StatsData>, String>),
     TopTab(u8),
     TopMore,
+    /// A bar of the listening chart: its numbers under the chart, or none again.
+    StatsBar(i64),
+    /// Plays these songs of the page from the given one.
+    StatsPlay(Arc<[usize]>, usize),
     Section(Section),
     SectionBack,
     EqEnabled(bool),
@@ -261,8 +274,21 @@ pub enum X {
     AskClearHistory,
     ClearHistory,
     RememberSearches(bool),
+    SearchesChoice(HistoryChoice),
+    AskClearSearches,
+    ClearSearches,
     RemoveFolder(PathBuf),
+    /// Asks before every hidden track comes back.
+    AskRestoreHidden,
     RestoreHidden,
+    /// Brings one hidden track back.
+    RestoreTrack(String),
+    HiddenMore,
+    /// Opens the source code's page, or the one for reporting a problem.
+    OpenWeb(&'static str),
+    /// The big player's "Next" line: the queue, in the window behind it.
+    OpenQueue,
+    WebFailed(&'static str),
     RecentPick(String),
     RecentForget(String),
     RecentClear,
@@ -296,6 +322,17 @@ pub enum X {
     /// The analysis' status changed.
     Analysis(Box<lj_app_analysis::Status>),
     AnalysisPause(bool),
+    /// Go on after a stop.
+    AnalysisAgain,
+    /// Try a failed file again, or all.
+    AnalysisRetry(Option<String>),
+    /// The same, once asked whether the pause ends too.
+    AnalysisRetryPaused {
+        id: Option<String>,
+        go_on: bool,
+    },
+    /// A failed file is removed from LatentJam (hidden), from the list of those.
+    AnalysisRemove(String),
     AnalysisFailures,
     /// Settings, at the analysis.
     OpenAnalysis,
@@ -337,6 +374,11 @@ pub struct State {
     pub stores: Stores,
     /// Every scanned file, hidden ones too.
     pub scanned: Arc<[lj_core::Track]>,
+    /// The hidden tracks as Settings lists them, and how many of them it shows.
+    pub hidden_rows: Vec<HiddenRow>,
+    pub hidden_shown: usize,
+    /// The scale of the equalizer's graph while its page is open (`eq_scale`).
+    pub eq_scale: std::cell::Cell<f32>,
     pub plays: Arc<Plays>,
     pub autos: Vec<AutoPlaylist>,
     pub dialog: Option<Dialog>,
@@ -350,6 +392,8 @@ pub struct State {
     pub(crate) stats_for: u64,
     pub top_tab: u8,
     pub top_more: bool,
+    /// The chart's bar whose numbers are shown.
+    pub stats_bar: Option<i64>,
     pub section: Section,
     /// In a narrow window: a section is open (else the list of sections).
     pub section_open: bool,
@@ -401,6 +445,8 @@ pub struct State {
     /// The player's error the listener was last told of ([`App::tell_player_error`]), as it
     /// was keyed: told once, not again at every state until it changes or clears.
     pub error_told: Option<String>,
+    /// The line last said of a single song that failed.
+    file_told: Option<String>,
     /// Settings → SMART's status and tools.
     pub smart: super::smart_page::SmartPage,
     /// Settings → Sound's saved equalizer presets.
@@ -420,6 +466,9 @@ impl State {
         State {
             stores,
             scanned: Arc::from(Vec::new()),
+            hidden_rows: Vec::new(),
+            hidden_shown: HIDDEN_STEP,
+            eq_scale: std::cell::Cell::new(EQ_SCALE_MIN),
             plays: Arc::new(Plays::default()),
             autos: Vec::new(),
             dialog: None,
@@ -432,6 +481,7 @@ impl State {
             stats_for: 0,
             top_tab: 0,
             top_more: false,
+            stats_bar: None,
             section: Section::Appearance,
             section_open: false,
             pl_drag: None,
@@ -464,6 +514,7 @@ impl State {
             history_left: false,
             plays_asked: 0,
             error_told: None,
+            file_told: None,
             smart: Default::default(),
             eq_presets: Default::default(),
             delete: Default::default(),
@@ -502,6 +553,59 @@ pub fn playlist_sort_label(p: PlaylistSort) -> &'static str {
         PlaylistSort::Duration => s::sort_duration(),
         PlaylistSort::Plays => s::sort_plays(),
     }
+}
+
+/// A hidden track in Settings' list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HiddenRow {
+    pub id: String,
+    pub title: String,
+    /// Empty where it is not known: the file is away, or carries no artist.
+    pub artist: String,
+}
+
+/// How many hidden tracks the list shows at first, and more at each "Show more".
+pub const HIDDEN_STEP: usize = 100;
+
+/// The hidden tracks by title; one whose file the last scan did not see, by its file's name.
+fn hidden_rows(scanned: &[lj_core::Track], hidden: &BTreeSet<String>) -> Vec<HiddenRow> {
+    if hidden.is_empty() {
+        return Vec::new();
+    }
+    let known: HashMap<&str, &lj_core::Track> = (scanned.iter())
+        .filter(|t| hidden.contains(&t.id.0))
+        .map(|t| (t.id.0.as_str(), t))
+        .collect();
+    let mut rows: Vec<HiddenRow> = (hidden.iter())
+        .map(|id| match known.get(id.as_str()) {
+            Some(t) => HiddenRow {
+                id: id.clone(),
+                title: t.title.clone(),
+                artist: t.artist_line(),
+            },
+            None => HiddenRow {
+                id: id.clone(),
+                title: (std::path::Path::new(id).file_name())
+                    .map_or_else(|| id.clone(), |n| n.to_string_lossy().into_owned()),
+                artist: String::new(),
+            },
+        })
+        .collect();
+    rows.sort_by_cached_key(|r| r.title.to_lowercase());
+    rows
+}
+
+/// The equalizer graph's smallest scale and its steps, in dB either way (`BandCurve`).
+pub const EQ_SCALE_MIN: f32 = 12.0;
+const EQ_SCALE_STEP: f32 = 6.0;
+
+/// The scale for a curve reaching `peak` dB: it steps up as the curve grows and stays there,
+/// never shrinking under the pointer that moves a slider back; a flat curve starts it over.
+pub fn eq_scale(held: f32, peak: f32) -> f32 {
+    if peak < 0.05 {
+        return EQ_SCALE_MIN;
+    }
+    held.max((peak / EQ_SCALE_STEP).ceil() * EQ_SCALE_STEP)
 }
 
 pub fn auto_name(k: AutoPlaylistKind) -> &'static str {
@@ -717,6 +821,7 @@ impl App {
             self.show_snack(s::hidden_unreadable().to_string())
         };
         let scanned = self.x.scanned.clone();
+        self.x.hidden_rows = hidden_rows(&self.x.scanned, &self.x.stores.hidden_set);
         let mut hidden = self.x.stores.hidden_set.clone();
         // A file caught mid-replace is not played until it is finished (`withoutFilesUnderRepair`).
         hidden.extend(self.interrupted.repairing());
@@ -1075,26 +1180,31 @@ impl App {
     /// Reads the statistics for the period here and now (the tests).
     #[cfg(test)]
     pub fn load_stats_now(&mut self) {
-        let r = super::stats::load(
-            &self.deps.dirs.data,
-            &self.lib.core,
-            self.x.period,
-            &self.clock,
-        )
-        .map(Arc::new);
+        let r = super::stats::load(&self.stats_input()).map(Arc::new);
         self.x.stats = Some(r);
+    }
+
+    fn stats_input(&self) -> super::stats::Load {
+        super::stats::Load {
+            data: self.deps.dirs.data.clone(),
+            lib: self.lib.clone(),
+            smart: self.deps.smart.clone(),
+            playlists: super::stats::stats_playlists(
+                &self.x.stores.playlist_list,
+                &self.x.stores.favorite_list,
+            ),
+            period: self.x.period,
+            clock: self.clock.clone(),
+        }
     }
 
     /// Starts reading the statistics for the period.
     pub(super) fn load_stats(&mut self) -> Task<Message> {
         self.x.stats_for += 1;
         let g = self.x.stats_for;
-        let dir = self.deps.dirs.data.clone();
-        let core = self.lib.core.clone();
-        let period = self.x.period;
-        let clock = self.clock.clone();
+        let input = self.stats_input();
         blocking(
-            move || super::stats::load(&dir, &core, period, &clock).map(Arc::new),
+            move || super::stats::load(&input).map(Arc::new),
             move |r| xm(X::StatsReady(g, r)),
         )
     }
@@ -1668,6 +1778,7 @@ impl App {
             }
             X::Period(p) => {
                 self.x.period = p;
+                self.x.stats_bar = None;
                 self.load_stats()
             }
             X::StatsReady(g, r) => {
@@ -1678,6 +1789,15 @@ impl App {
             }
             X::TopTab(t) => {
                 self.x.top_tab = t;
+                Task::none()
+            }
+            X::StatsBar(key) => {
+                self.x.stats_bar = Some(key).filter(|k| self.x.stats_bar != Some(*k));
+                Task::none()
+            }
+            X::StatsPlay(songs, index) => {
+                // A hand-picked set of this page has no one source to name (as on the phone).
+                self.play_from(None, songs, index);
                 Task::none()
             }
             X::TopMore => {
@@ -1698,6 +1818,37 @@ impl App {
                 self.deps.analysis.set_paused(on);
                 Task::none()
             }
+            X::AnalysisAgain => {
+                self.deps.analysis.try_again();
+                Task::none()
+            }
+            X::AnalysisRetry(id) => {
+                // As the phone: under the listener's own pause a retry asks whether to go on.
+                if self.x.analysis.state == lj_app_analysis::State::Paused {
+                    self.x.dialog = Some(Dialog::AnalysisRetry(id));
+                } else {
+                    self.deps.analysis.retry_failed(id.map(|id| vec![id]));
+                }
+                Task::none()
+            }
+            X::AnalysisRetryPaused { id, go_on } => {
+                self.deps.analysis.retry_failed(id.map(|id| vec![id]));
+                if go_on {
+                    self.deps.analysis.set_paused(false);
+                }
+                self.x.dialog = Some(Dialog::AnalysisFailures);
+                Task::none()
+            }
+            X::AnalysisRemove(id) => {
+                let ids = vec![id];
+                if let Err(e) = self.x.stores.hide(&ids) {
+                    eprintln!("[ui] hidden tracks not saved: {e}");
+                    return self.snack(s::manage_failed().to_string(), None);
+                }
+                self.list.sel.clear();
+                let rebuild = self.rebuild_library();
+                Task::batch([rebuild, self.snack(s::hidden(1), Some(Undo::Hide(ids)))])
+            }
             X::AnalysisFailures => {
                 self.menu = None;
                 self.x.dialog = Some(Dialog::AnalysisFailures);
@@ -1712,6 +1863,8 @@ impl App {
                 self.x.section = sec;
                 self.x.section_open = true;
                 if sec == Section::Library {
+                    self.x.hidden_shown = HIDDEN_STEP;
+                    self.x.hidden_rows = hidden_rows(&self.x.scanned, &self.x.stores.hidden_set);
                     let plays = self.load_plays();
                     let saves = self.update_interrupted(super::interrupted::Is::Refresh);
                     return Task::batch([plays, saves]);
@@ -1819,11 +1972,30 @@ impl App {
                 self.send(Command::ClearHistory(request));
                 Task::none()
             }
-            X::RememberSearches(on) => {
-                self.settings.remember_searches = on;
-                self.settings.save(&self.deps.dirs.data);
-                self.send(Command::SetRememberSearches(on));
+            // The phone asks what happens to the queries there are (SettingsScreens.kt:3615).
+            X::RememberSearches(false) if self.x.stores.recent_total > 0 => {
+                self.x.dialog = Some(Dialog::SearchesOff);
                 Task::none()
+            }
+            X::RememberSearches(on) => {
+                self.remember_searches(on);
+                Task::none()
+            }
+            X::SearchesChoice(c) => {
+                self.x.dialog = None;
+                self.remember_searches(false);
+                match c {
+                    HistoryChoice::Keep => Task::none(),
+                    HistoryChoice::Delete => self.clear_searches(),
+                }
+            }
+            X::AskClearSearches => {
+                self.x.dialog = Some(Dialog::ClearSearches);
+                Task::none()
+            }
+            X::ClearSearches => {
+                self.x.dialog = None;
+                self.clear_searches()
             }
             X::RemoveFolder(path) => match self.library.remove_folder(&path) {
                 Ok(true) => {
@@ -1875,22 +2047,43 @@ impl App {
             X::LogNotShown(why) => self.snack(why.words(), None),
             X::Smart(p) => self.update_smart(p),
             X::EqPresets(e) => self.update_eq_presets(e),
-            X::RestoreHidden => {
-                let all: Vec<String> = self.x.stores.hidden_set.iter().cloned().collect();
-                if let Err(e) = self.x.stores.unhide(&all) {
-                    return self.not_saved("hidden tracks", &e);
-                }
-                self.rebuild_library()
+            X::AskRestoreHidden => {
+                self.x.dialog = Some(Dialog::RestoreHidden);
+                Task::none()
             }
+            X::RestoreHidden => {
+                self.x.dialog = None;
+                let all: Vec<String> = self.x.stores.hidden_set.iter().cloned().collect();
+                self.restore_hidden(&all)
+            }
+            X::RestoreTrack(id) => self.restore_hidden(&[id]),
+            X::HiddenMore => {
+                self.x.hidden_shown += HIDDEN_STEP;
+                Task::none()
+            }
+            X::OpenWeb(address) => blocking(
+                move || lj_platform::docs::open_web_page(address).is_ok(),
+                move |ok| {
+                    if ok {
+                        Message::Nothing
+                    } else {
+                        xm(X::WebFailed(address))
+                    }
+                },
+            ),
+            X::OpenQueue => {
+                let closed = self.update(Message::BigPlayer(false));
+                self.panel = Some(super::Panel::Queue);
+                Task::batch([closed, self.reveal_playing_in_queue()])
+            }
+            // The address, to be typed in by hand.
+            X::WebFailed(address) => self.snack(format!("{}\n{address}", s::manage_failed()), None),
             X::RecentPick(q) => self.update(Message::SearchInput(q)),
             X::RecentForget(q) => {
                 self.x.stores.forget_search(&q);
                 Task::none()
             }
-            X::RecentClear => {
-                self.x.stores.clear_searches();
-                Task::none()
-            }
+            X::RecentClear => self.clear_searches(),
             X::Info(song) => {
                 self.menu = None;
                 let Some(t) = self.lib.core.get(song).cloned() else {
@@ -2412,27 +2605,39 @@ impl App {
         }
     }
 
-    /// One song could not be played, or `several`. The words for several take the place of those
-    /// for one still on screen (its next in the queue failed a moment later), and stand for every
-    /// one that fails while they are shown.
+    /// One song could not be played (it is named, with why), or `several`: the words for several
+    /// take the place of those for one still on screen (its next in the queue failed a moment
+    /// later), and stand for every one that fails while they are shown. Another single failure
+    /// takes the place of the one before it.
     fn tell_files_failed(&mut self, several: bool) -> Task<Message> {
-        let (one, more) = (s::file_cannot_play(), s::files_cannot_play());
-        let showing = |a: &App, words: &str| {
-            let snack = a.x.snack.as_ref();
-            snack.is_some_and(|n| n.text.lines().any(|l| l == words))
-        };
-        if showing(self, more) {
-            return Task::none();
-        }
-        if several && showing(self, one) {
-            if let Some(snack) = self.x.snack.take() {
+        let more = s::files_cannot_play().to_string();
+        let one = (self.ps.failed_file.as_ref())
+            .map_or_else(|| s::file_cannot_play().to_string(), s::song_cannot_play);
+        let before = self.x.file_told.replace(one.clone());
+        let words = if several { more.clone() } else { one };
+        if let Some(snack) = self.x.snack.take() {
+            let showing = |words: &str| snack.text.lines().any(|l| l == words);
+            let old = before.filter(|b| *b != words && showing(b));
+            if let Some(old) = old.filter(|_| !showing(&more)) {
                 let lines: Vec<&str> = (snack.text.lines())
-                    .map(|l| if l == one { more } else { l })
+                    .map(|l| if l == old { words.as_str() } else { l })
                     .collect();
                 return self.snack(lines.join("\n"), snack.undo);
             }
+            let covered = showing(&more);
+            self.x.snack = Some(snack);
+            if covered {
+                return Task::none();
+            }
         }
-        self.tell(if several { more } else { one }.to_string())
+        self.tell(words)
+    }
+
+    fn restore_hidden(&mut self, ids: &[String]) -> Task<Message> {
+        if let Err(e) = self.x.stores.unhide(ids) {
+            return self.not_saved("hidden tracks", &e);
+        }
+        self.rebuild_library()
     }
 
     /// Whether there is something for "Clear history" to clear.
@@ -2448,6 +2653,20 @@ impl App {
             return self.update_x(X::ClearHistory);
         }
         Task::none()
+    }
+
+    fn remember_searches(&mut self, on: bool) {
+        self.settings.remember_searches = on;
+        self.settings.save(&self.deps.dirs.data);
+        self.send(Command::SetRememberSearches(on));
+    }
+
+    fn clear_searches(&mut self) -> Task<Message> {
+        if self.x.stores.clear_searches() {
+            Task::none()
+        } else {
+            self.tell(s::privacy_clear_failed().to_string())
+        }
     }
 
     fn submit(&mut self) -> Task<Message> {
@@ -2589,6 +2808,7 @@ impl App {
                 Task::none()
             }
             Some(Dialog::ClearHistory) => self.update_x(X::ClearHistory),
+            Some(Dialog::ClearSearches) => self.update_x(X::ClearSearches),
             Some(Dialog::RebuildSmart) => self.update_smart(super::smart_page::Sp::Rebuild),
             Some(d @ Dialog::EqPreset(_)) => {
                 self.x.dialog = Some(d);

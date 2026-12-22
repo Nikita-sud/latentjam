@@ -28,6 +28,7 @@ use crate::codec::{self, BackupListen, BackupPlaylist, Snapshot, TrackReference}
 use crate::dismissals;
 use crate::eq_presets;
 use crate::merges::{self, DUPLICATE_MERGES_FILE};
+use crate::output_levels;
 use crate::resolve::Resolver;
 use crate::settings::{
     sanitize_artist_variety, sanitize_smart_queue_length, song_sort_in_backup_form, BackupSettings,
@@ -190,6 +191,9 @@ pub struct DesktopSettings {
     pub include_novelty_mixes: bool,
     /// The equalizer curves saved under names of their own (`customEqualizerPresets`).
     pub custom_equalizer_presets: Vec<eq_presets::CustomEqualizerPreset>,
+    /// The output levels set by hand here ([`output_levels`]). In what a restore returns: the
+    /// file's, for the player to fold into its own (per output the lower of the two).
+    pub output_levels: Option<String>,
     /// Player colors (`trackColorMode`).
     pub track_color_mode: TrackColorMode,
     /// The look's custom colour (one of [`crate::settings::CUSTOM_ACCENT_PALETTE`]), Pure black,
@@ -244,6 +248,11 @@ pub fn with_desktop(mut settings: BackupSettings, desktop: &DesktopSettings) -> 
     settings.include_novelty_mixes = desktop.include_novelty_mixes;
     // As the phone's export: always the list, an empty one too (LocalBackup.kt:1249).
     settings.custom_equalizer_presets = Some(desktop.custom_equalizer_presets.clone());
+    // An output of another device keeps the level a restored backup brought for it.
+    settings.output_levels = output_levels::over(
+        desktop.output_levels.as_deref(),
+        settings.output_levels.as_deref(),
+    );
     settings
 }
 
@@ -321,6 +330,7 @@ pub fn pending_settings_of(bytes: &[u8]) -> Option<DesktopSettings> {
         adaptive_crossfade: s.adaptive_crossfade?,
         include_novelty_mixes: s.include_novelty_mixes,
         custom_equalizer_presets: s.custom_equalizer_presets?,
+        output_levels: s.output_levels,
         track_color_mode: s.track_color_mode,
         custom_accent: s.appearance.custom_accent,
         pure_black: s.appearance.pure_black,
@@ -1583,11 +1593,11 @@ fn restored_settings(
             RestoreMode::Replace => restored.clone(),
         };
     }
-    // The phone hands these to its player, which only ever lowers a level with them; the desktop
-    // sets no per-output level, so it keeps the file's for the next backup.
-    if let Some(levels) = &file.output_levels {
-        kept.output_levels = Some(levels.clone());
-    }
+    // In both modes the lower level wins per output: a restore never makes an output louder. The
+    // player folds the file's in (LocalBackup.kt:1483-1485).
+    applied.output_levels = file.output_levels.clone();
+    let levels =
+        output_levels::lowest(kept.output_levels.as_deref(), file.output_levels.as_deref());
     // A list the listener built, as the marked folders: a merge keeps the desktop's and adds the
     // file's other names, a replace takes the file's; a file from 0.9.7 or older says nothing
     // (LocalBackup.kt:1486-1496).
@@ -1600,6 +1610,7 @@ fn restored_settings(
     if let Some(smart) = file.smart_enabled {
         applied.smart_enabled = smart;
     }
-    let kept = with_desktop(kept, &applied);
+    let mut kept = with_desktop(kept, &applied);
+    kept.output_levels = levels;
     (kept, applied)
 }

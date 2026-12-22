@@ -409,6 +409,34 @@ stats_artists_on_repeat = stats_artists_on_repeat
 stats_playlist = stats_playlist_row
 stats_more_appears = stats_more_appears
 stats_unlock_on_repeat = stats_unlock_on_repeat
+stats_unlock_slipping = stats_unlock_slipping
+stats_over_time = stats_section_over_time
+stats_slipping_away = stats_slipping_away
+stats_slipping_note = stats_slipping_note
+stats_year_ago = stats_year_ago
+stats_patterns = stats_patterns
+stats_same_artist = stats_same_artist_picks
+stats_same_artist_note = stats_same_artist_note
+stats_heard_next = stats_heard_next
+stats_heard_next_note = stats_heard_next_note
+stats_smart_placed = stats_link_smart_placed
+stats_library = stats_library
+stats_played_once = stats_played_once
+stats_decades = stats_decades
+stats_new_and_familiar = stats_new_and_familiar
+stats_familiar = stats_familiar
+stats_new_tracks = stats_new_tracks
+stats_stuck = stats_stuck_artists
+stats_stuck_recent = stats_stuck_artists_recent
+stats_new_note = stats_new_note
+stats_activity_over_time = stats_activity_over_time
+stats_activity_years = stats_activity_years
+stats_this_month = stats_this_month
+stats_this_year = stats_this_year
+stats_recent_empty = stats_recent_empty
+stats_playlists_note = stats_playlists_note
+stats_smart_detail = stats_smart_detail
+stats_locked_sessions = stats_locked_sessions
 set_preferences = settings_section_preferences upper
 set_music = settings_section_music upper
 set_data = settings_section_data_support upper
@@ -439,15 +467,26 @@ analysis_stopped_models : The analysis models could not be loaded. Quit LatentJa
 analysis_stopped_start : The analysis could not be started. Quit LatentJam and start it again.
 ## The same place: the part of the program that analyses ended by itself, three times.
 analysis_stopped_crashes : The analysis stopped unexpectedly several times. It is tried again the next time you start LatentJam.
+## The same place: three files in a row took so long that the analysis gave them up. The drive with
+## the music is likely gone or very slow. A "Try again" button is beside it.
+analysis_stopped_no_answer : Several files in a row took too long to read. The drive with your music may not be responding.
 analysis_pause = analysis_action_pause
 analysis_continue = analysis_action_continue
 ## Button: show the list of tracks the analysis could not read.
 analysis_show : Show
 analysis_problems = intelligence_problems
 analysis_problems_body = intelligence_problems_body
+## Button under the list of files the analysis could not read: try every one of them again (each
+## has "Try again" of its own, retry).
+analysis_retry_all : Try all again
+analysis_retry_continue_title = analysis_retry_continue_title
+analysis_retry_continue_yes = analysis_retry_continue_yes
+analysis_retry_continue_no = analysis_retry_continue_no
 ## The list of files the analysis could not read (analysis_problems): under each file, why.
 ## Here the program that analyses crashed on it twice.
 analysis_file_skipped : The analysis stopped on this file twice. The file is skipped until it changes.
+## The same place: reading or decoding it took minutes, so it was given up.
+analysis_file_too_long : This file took too long to analyse. It is skipped until it changes.
 ## The same place: it failed in an earlier run, and why is not known any more.
 analysis_file_earlier : Could not be analysed when it was last tried.
 analysis_file_unreadable : The file could not be read. It may be missing, or LatentJam may not be allowed to read it.
@@ -482,6 +521,7 @@ equalizer = settings_equalizer
 eq_note = equalizer_hint
 presets = equalizer_presets
 freq_response = equalizer_response
+freq_preview = equalizer_response_preview
 ## Under the equalizer's graph.
 freq_note : Frequency in Hz · gain in dB
 bass = equalizer_preset_bass
@@ -530,7 +570,9 @@ folder_emptied : Can be read, but its songs are not in it now. They and their an
 hidden_tracks = settings_hidden_tracks
 hidden_tracks_body = settings_hidden_tracks_body
 hidden_tracks_empty = settings_hidden_tracks_empty
-restore_hidden = action_restore_hidden_tracks
+restore = settings_restore
+restore_all = settings_restore_all
+restore_all_body = settings_library_restore_body
 interrupted_saves = settings_interrupted_saves
 interrupted_saves_body = settings_interrupted_saves_body
 interrupted_finish = settings_interrupted_finish
@@ -562,7 +604,12 @@ clear_history_confirm = privacy_clear_history_confirm
 clear_history_copies : Deleting the history also deletes any damaged copies of it that were set aside.
 history_empty = privacy_history_empty
 remember_searches = privacy_recent_searches
-remember_searches_body : Show what you searched for before you type.
+remember_searches_body = privacy_remember_searches_body
+searches_off_body = privacy_disable_searches_body
+clear_searches = privacy_clear_searches
+clear_searches_body = privacy_clear_searches_body
+clear_searches_confirm = privacy_clear_searches_confirm
+privacy_clear_failed = privacy_data_clear_failed
 on_device = settings_section_privacy
 on_device_body = privacy_local_body
 ## Settings → Local backup: the phone's backup page (export and restore) and its import of a
@@ -616,6 +663,8 @@ doc_open_failed : Could not open the file.
 ## Finder). "Log" is the technical record of what the program did, for a problem report; not the
 ## listening history.
 log_show : Show log
+source_code = settings_open_source
+report_problem = settings_report_issue
 ## Under that button.
 log_hint : The log can contain song titles and folder paths. Look through it before you send it to anyone.
 ## A snackbar after log_show: neither the log file nor its folder is there.
@@ -706,6 +755,21 @@ on_days = stats_on_days
 week_days = stats_week_days
 yesterday = stats_yesterday
 days_ago = stats_days_ago
+stats_months_ago = stats_months_ago
+stats_years_ago = stats_years_ago
+stats_calendar_days = stats_calendar_days
+stats_last_months = stats_activity_last_months
+stats_days_of_music = stats_days_of_music
+stats_of_100 = stats_of_100_picks
+stats_sessions = stats_link_sessions
+stats_x_of_y = stats_x_of_y
+stats_decade = stats_decade
+stats_locked_plays = stats_locked_plays
+stats_new_tracks_count = stats_new_tracks_count
+stats_new_artists_count = stats_new_artists_count
+stats_new_previous = stats_new_previous
+stats_log_age = stats_log_age
+stats_bar_summary = stats_chart_day_summary
 listened = stats_time_listened upper
 level_reserve = equalizer_response_headroom
 db_value = equalizer_preamp_value
@@ -934,6 +998,10 @@ sound_device_failed : Nothing can play: the sound device could not be opened or 
 file_cannot_play : A song could not be played. Its file may be missing, damaged or in a format that is not supported.
 ## The same as file_cannot_play when more than one song failed: said once for all of them.
 files_cannot_play : Songs could not be played. Their files may be missing, damaged or in a format that is not supported.
+## One song that did not play, by its title %1$s (the phone's words).
+song_unsupported = playback_failed_unsupported
+song_unreadable = playback_failed_unreadable
+next_up = now_playing_next
 ## A snackbar (in the tag editor, the line for errors) on Linux when a file or folder is to be
 ## chosen, to open or to save, and no window can be opened for it, because the programs that show it
 ## are not installed. The names xdg-desktop-portal and zenity stay as they are.

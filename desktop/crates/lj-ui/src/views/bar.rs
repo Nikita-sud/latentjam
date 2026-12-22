@@ -420,6 +420,22 @@ pub fn volume<'a>(app: &'a App, ink: Ink, width: f32) -> El<'a> {
     .into()
 }
 
+/// The output in use, in words, and the way to choose another: the bar's icon alone, its words
+/// in the tooltip.
+fn output_button<'a>(app: &'a App, on: Color) -> El<'a> {
+    icon_button(
+        Icon::OutputDevice,
+        36.0,
+        20.0,
+        on,
+        None,
+        true,
+        Some(Message::Output(crate::app::outputs::Out::Open)),
+        &format!("{}\n{}", s::output_title(), app.output_words()),
+        app.look.p,
+    )
+}
+
 /// Title, and "Artist — Album" with each a link.
 pub fn titles<'a>(
     app: &'a App,
@@ -489,6 +505,9 @@ pub(super) fn artist_link<'a>(
         _ => line.into(),
     }
 }
+
+/// The least width of the transport and the seek line under it.
+const CENTER_MIN: f32 = 240.0;
 
 pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let p = app.look.p;
@@ -567,6 +586,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
                 s::next(),
                 p
             ),
+            output_button(app, ink.on),
             queue_b,
         ]
         .spacing(2)
@@ -594,9 +614,16 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     }
     let wide = f.mode == Mode::Wide;
     let inner = f.width - 28.0 - 32.0;
-    let right_need = 32.0 + 6.0 + if wide { 84.0 } else { 64.0 } + 36.0 * 4.0 + 2.0 * 4.0;
+    // The heart, the output, the queue and ⋮, and the lyrics when there are some.
+    let buttons = if app.lyrics_button() { 5.0 } else { 4.0 };
+    let fixed = 32.0 + 6.0 + (36.0 + 2.0) * buttons;
+    // The volume line gives way first, so the transport keeps its place and room.
+    let volume_w = ((inner - CENTER_MIN) / 2.0 - fixed)
+        .min(if wide { 84.0 } else { 64.0 })
+        .max(32.0);
+    let right_need = fixed + volume_w;
     let cap = if wide { 520.0 } else { 400.0 };
-    let center_w = (inner - 2.0 * right_need).clamp(240.0, cap);
+    let center_w = (inner - 2.0 * right_need).clamp(CENTER_MIN, cap);
     let side_w = ((inner - center_w) / 2.0).max(0.0);
     let left = row![
         cover_button,
@@ -626,10 +653,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         ),
         |r| Message::Menu(MenuKind::Player, r),
     );
-    let mut right = row![
-        Space::new().width(Length::Fill),
-        volume(app, ink, if wide { 84.0 } else { 64.0 }),
-    ];
+    let mut right = row![Space::new().width(Length::Fill), volume(app, ink, volume_w),];
     if app.lyrics_button() {
         right = right.push(icon_button(
             Icon::Lyrics,
@@ -645,6 +669,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     }
     let right = right
         .push(app.heart(36.0, 20.0, ink.on))
+        .push(output_button(app, ink.on))
         .push(queue_b)
         .push(more)
         .spacing(2)
@@ -745,7 +770,14 @@ fn empty<'a>(app: &'a App, f: &Frame) -> El<'a> {
             row![
                 left,
                 transport(app, ink, 44.0, 6.0),
-                row![Space::new().width(Length::Fill), volume(app, live, 84.0)].width(Length::Fill),
+                row![
+                    Space::new().width(Length::Fill),
+                    volume(app, live, 84.0),
+                    output_button(app, live.on)
+                ]
+                .spacing(2)
+                .align_y(Alignment::Center)
+                .width(Length::Fill),
             ]
             .spacing(16)
             .align_y(Alignment::Center),

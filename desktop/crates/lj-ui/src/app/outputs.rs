@@ -14,6 +14,7 @@ use lj_player::Command;
 
 use super::extra::{self, Section};
 use super::{App, Message, Page};
+use crate::strings as s;
 
 /// Lists the devices; `true` also tells the output that the list may have changed (where the
 /// system does not tell it, a chosen device that came back is then taken again).
@@ -87,6 +88,8 @@ impl Outputs {
 
 #[derive(Debug, Clone)]
 pub enum Out {
+    /// The player's output button: the chooser over the window.
+    Open,
     /// Settings or its Sound section was opened.
     Shown,
     /// The system said a device came, went or became the default.
@@ -100,9 +103,26 @@ pub enum Out {
 }
 
 impl App {
-    /// Whether Settings → Sound is what the window shows.
+    /// Whether the devices are on screen: Settings → Sound, or the player's chooser.
     fn sound_shown(&self) -> bool {
-        self.page == Page::Settings && self.x.section == Section::Sound
+        matches!(self.x.dialog, Some(extra::Dialog::Output))
+            || self.page == Page::Settings && self.x.section == Section::Sound
+    }
+
+    /// The output in use and its level when that is lowered: "DacMagic · −6 dB"
+    /// (`AudioOutputStatus`). Before a device is open, the one that will be.
+    pub fn output_words(&self) -> String {
+        let chosen = |id| self.outputs.devices.iter().find(|d| Some(&d.id) == id);
+        let device = (self.ps.output_device.as_ref())
+            .or_else(|| chosen(self.ps.output_choice.device()))
+            .or_else(|| self.outputs.default_device());
+        let name = device.map_or_else(|| s::output_system_default().into(), |d| d.name.clone());
+        match self.ps.equalizer.preamp {
+            level if level < 0 => {
+                format!("{name} \u{b7} {}", s::db_words(level as f32 / 100.0))
+            }
+            _ => name,
+        }
     }
 
     /// Reads the devices on a thread of their own.
@@ -119,7 +139,14 @@ impl App {
 
     pub fn update_output(&mut self, o: Out) -> Task<Message> {
         match o {
+            Out::Open => {
+                self.menu = None;
+                self.x.dialog = Some(extra::Dialog::Output);
+                self.update_output(Out::Shown)
+            }
             Out::Shown if self.sound_shown() => {
+                // The page opened anew: the equalizer's graph starts at its smallest scale.
+                self.x.eq_scale.set(extra::EQ_SCALE_MIN);
                 // Where the system says nothing, a device may have come or gone unseen.
                 if !self.outputs.source.watched {
                     self.list_outputs(true)

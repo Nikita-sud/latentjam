@@ -7,7 +7,7 @@
 //! exit. The app's own memory and start-up do not change: the models live in the other process,
 //! which starts only when a scan has finished and ends a while after its work is done.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::backend::{Backend, WorkerEvent, WorkerHandle};
 use crate::eta::Eta;
+use crate::limit::{OVERDUE_IN_A_ROW, TRACK_LIMIT};
 use crate::protocol::{FromWorker, Job, JobTrack, ToWorker};
 
 /// The file the scheduler keeps beside the analysis files.
@@ -83,6 +84,15 @@ pub enum StopReason {
     NotStarted,
     /// The analysis process ended unexpectedly again and again.
     Crashes,
+    /// Several files in a row took longer than any file should: the drive does not answer.
+    NoAnswer,
+}
+
+impl StopReason {
+    /// Whether [`Analysis::try_again`] can help without a restart of the program.
+    pub fn can_retry(self) -> bool {
+        self != StopReason::Updated
+    }
 }
 
 /// Why a track could not be analysed, for the window to say. The details go to the log and to
@@ -91,6 +101,8 @@ pub enum StopReason {
 pub enum FailureReason {
     /// The analysis process ended on it twice: skipped until the file changes.
     Skipped,
+    /// It took longer than any file should (a decoder or a drive that hangs).
+    TooLong,
     /// It failed in an earlier run, and why was not kept.
     Earlier,
     /// The file could not be read.
@@ -102,12 +114,13 @@ pub enum FailureReason {
 }
 
 impl FailureReason {
-    /// Of a reason as [`STATE_FILE`] keeps it: [`GAVE_UP_REASON`], or an
+    /// Of a reason as [`STATE_FILE`] keeps it: [`GAVE_UP_REASON`], [`TOO_LONG_REASON`], or an
     /// [`AudioError`](lj_analysis::audio::AudioError) in its words.
     pub(crate) fn of(kept: Option<&str>) -> FailureReason {
         match kept {
             None => FailureReason::Earlier,
             Some(GAVE_UP_REASON) => FailureReason::Skipped,
+            Some(TOO_LONG_REASON) => FailureReason::TooLong,
             Some(words) if words.starts_with("unavailable: ") => FailureReason::Unreadable,
             Some(words) if words.starts_with("invalid audio: ") => FailureReason::Unusable,
             Some(_) => FailureReason::Other,
@@ -222,6 +235,8 @@ pub struct Config {
     pub restart_delay: Duration,
     /// Passed to the process (tests save often).
     pub save_every_ms: Option<u64>,
+    /// How long one window of a track may run ([`crate::limit`]).
+    pub track_limit: Duration,
 }
 
 /// Where the models are: `LJ_INFER_MODELS` (development), else the folder installed with the
@@ -255,6 +270,7 @@ impl Config {
             linger: Duration::from_secs(60),
             restart_delay: Duration::from_secs(1),
             save_every_ms: None,
+            track_limit: TRACK_LIMIT,
         }
     }
 }
@@ -279,6 +295,12 @@ struct Persisted {
     reasons: BTreeMap<String, String>,
     /// The last pass that ran to its end.
     last: Option<LastPass>,
+    /// Tracks that ran past their limit, until the store has them as failed.
+    #[serde(default)]
+    overdue: BTreeSet<String>,
+    /// Failed tracks to try again, until a pass has them.
+    #[serde(default)]
+    retry: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -314,6 +336,9 @@ impl Persisted {
 const GAVE_UP_REASON: &str =
     "The analysis stopped on this file twice; it is skipped until the file changes";
 
+/// The same of a file that ran past its limit.
+const TOO_LONG_REASON: &str = "The analysis of this file took too long";
+
 /// How many files that could not be analysed one pass names in the log. A drive unplugged under
 /// it fails every file left, and a line for each would fill the log to its cap.
 const FAILURES_NAMED: usize = 100;
@@ -327,6 +352,10 @@ enum Input {
     Pause(bool),
     Playing(bool),
     Enabled(bool),
+    /// Try these failed tracks again (`None`: all of them).
+    Retry(Option<Vec<String>>),
+    /// Go on after a stop.
+    TryAgain,
     /// Rebuild SMART analysis; told when the files are deleted.
     Rebuild(Sender<std::io::Result<()>>),
     Worker(u64, WorkerEvent),
@@ -423,6 +452,18 @@ impl Analysis {
     /// library last given (the phone's `setSmartEnabled`). On at start.
     pub fn set_enabled(&self, on: bool) {
         self.send(Input::Enabled(on));
+    }
+
+    /// Tries failed tracks again: `ids`, or all of them. Under a pause they wait for its end.
+    pub fn retry_failed(&self, ids: Option<Vec<String>>) {
+        self.send(Input::Retry(ids));
+    }
+
+    /// Goes on after [`State::Stopped`], as a new start of the program would, with the library
+    /// last given. After [`StopReason::Updated`] it does not help: the program on disk is another
+    /// one until this one is started again.
+    pub fn try_again(&self) {
+        self.send(Input::TryAgain);
     }
 
     /// Music plays or not. Cheap: only a change is passed on (called with every player state).
@@ -532,13 +573,19 @@ struct Scheduler {
     generation: u64,
     jobs_sent: u64,
     jobs_done: u64,
-    give_up_sent: Vec<String>,
+    give_up_sent: Vec<(String, String)>,
+    retry_sent: Vec<String>,
     in_flight: HashSet<String>,
     /// "Use SMART" is on.
     enabled: bool,
     /// The process was told to save and end ("Use SMART" off, a rebuild); nothing starts until
     /// it has.
     stopping: bool,
+    /// The process was ended for a track past its limit; the next one starts when it is gone, or
+    /// at this time (a process stuck in a read of a dead drive cannot even be ended).
+    replace_at: Option<Instant>,
+    /// Tracks past their limit since one was done.
+    overdue_in_a_row: u32,
     /// Rebuilds waiting for the process to end, and when it is ended if it has not by then.
     rebuilds: Vec<Sender<std::io::Result<()>>>,
     rebuild_kill_at: Option<Instant>,
@@ -597,9 +644,12 @@ impl Scheduler {
             jobs_sent: 0,
             jobs_done: 0,
             give_up_sent: Vec::new(),
+            retry_sent: Vec::new(),
             in_flight: HashSet::new(),
             enabled: true,
             stopping: false,
+            replace_at: None,
+            overdue_in_a_row: 0,
             rebuilds: Vec::new(),
             rebuild_kill_at: None,
             playing: false,
@@ -638,9 +688,14 @@ impl Scheduler {
                 input
             } else {
                 let mut wake = now + Duration::from_secs(1);
-                for at in [self.linger_until, self.restart_at, Some(self.next_power)]
-                    .into_iter()
-                    .flatten()
+                for at in [
+                    self.linger_until,
+                    self.restart_at,
+                    self.replace_at,
+                    Some(self.next_power),
+                ]
+                .into_iter()
+                .flatten()
                 {
                     wake = wake.min(at);
                 }
@@ -676,6 +731,7 @@ impl Scheduler {
             && self.linger_until.is_none()
             && self.restart_at.is_none()
             && self.rebuild_kill_at.is_none()
+            && self.replace_at.is_none()
     }
 
     fn handle(&mut self, input: Input) {
@@ -692,6 +748,32 @@ impl Scheduler {
                 });
                 self.bare_crashes = 0;
                 self.start_job();
+            }
+            Input::Retry(ids) => {
+                let mut again = Vec::new();
+                self.failed_ids.retain(|id| {
+                    let keep = ids.as_ref().is_some_and(|ids| !ids.contains(id));
+                    if !keep {
+                        again.push(id.clone());
+                    }
+                    keep
+                });
+                if again.is_empty() {
+                    return;
+                }
+                for id in again {
+                    self.persisted.strikes.remove(&id);
+                    self.persisted.overdue.remove(&id);
+                    self.persisted.reasons.remove(&id);
+                    self.persisted.retry.insert(id);
+                }
+                self.persisted.save(&self.cfg.data_dir);
+                self.go_on();
+            }
+            Input::TryAgain => {
+                if matches!(self.state, State::Stopped(_)) {
+                    self.go_on();
+                }
             }
             Input::Pause(on) => {
                 if on && !self.job_running() {
@@ -755,6 +837,14 @@ impl Scheduler {
         }
     }
 
+    /// Starts the pass again after what stopped it.
+    fn go_on(&mut self) {
+        self.bare_crashes = 0;
+        self.models_failed = false;
+        self.overdue_in_a_row = 0;
+        self.start_job();
+    }
+
     /// A digest of what a pass depends on: the tracks as sent, the switch, the models' versions.
     fn fingerprint_of(
         &self,
@@ -808,6 +898,11 @@ impl Scheduler {
         if self.stopping {
             return;
         }
+        if self.replace_at.is_some() {
+            // Started once the ended process is gone.
+            self.state = State::Syncing;
+            return;
+        }
         if self.models_failed {
             self.state = State::Stopped(StopReason::Models);
             return;
@@ -826,7 +921,11 @@ impl Scheduler {
         };
         self.restart_at = None;
         // The same library as the last pass that ran to its end: nothing to do, and no process.
-        if !self.job_running() && self.persisted.strikes.is_empty() {
+        if !self.job_running()
+            && self.persisted.strikes.is_empty()
+            && self.persisted.overdue.is_empty()
+            && self.persisted.retry.is_empty()
+        {
             if let (Some(last), Some(fp)) = (&self.persisted.last, &self.fingerprint) {
                 if &last.fingerprint == fp && self.store_exists() {
                     self.total = last.total;
@@ -870,8 +969,16 @@ impl Scheduler {
             .strikes
             .iter()
             .filter(|(_, &n)| n >= GIVE_UP_AFTER)
-            .map(|(id, _)| (id.clone(), GAVE_UP_REASON.to_string()))
+            .map(|(id, _)| (id.clone(), GAVE_UP_REASON))
+            .chain(
+                self.persisted
+                    .overdue
+                    .iter()
+                    .map(|id| (id.clone(), TOO_LONG_REASON)),
+            )
+            .map(|(id, why)| (id, why.to_string()))
             .collect();
+        let retry: Vec<String> = self.persisted.retry.iter().cloned().collect();
         let (paused, throttled) = self.wanted_controls();
         let workers =
             lj_analysis::scheduler::workers_within(self.cfg.workers, self.cfg.memory, tracks.len());
@@ -893,10 +1000,12 @@ impl Scheduler {
             prune: (*reach).clone(),
             alone,
             give_up: give_up.clone(),
+            retry: retry.clone(),
             workers,
             paused,
             throttled,
             save_every_ms: self.cfg.save_every_ms,
+            track_limit_ms: self.cfg.track_limit.as_millis() as u64,
         };
         let sent = self
             .worker
@@ -907,7 +1016,8 @@ impl Scheduler {
             return;
         }
         self.jobs_sent += 1;
-        self.give_up_sent = give_up.into_iter().map(|(id, _)| id).collect();
+        self.give_up_sent = give_up;
+        self.retry_sent = retry;
         self.sent = Some((paused, throttled));
         self.linger_until = None;
         self.in_flight.clear();
@@ -960,6 +1070,10 @@ impl Scheduler {
 
     fn on_worker(&mut self, event: WorkerEvent) {
         let now = Instant::now();
+        if self.replace_at.is_some() && matches!(event, WorkerEvent::Message(_)) {
+            // Of a process already ended.
+            return;
+        }
         match event {
             WorkerEvent::Message(m) => match m {
                 FromWorker::Planned {
@@ -987,11 +1101,13 @@ impl Scheduler {
                         // A job sent paused waits from its start.
                         self.wait_since = Some(since.max(now));
                     }
-                    for id in std::mem::take(&mut self.give_up_sent) {
+                    for (id, why) in std::mem::take(&mut self.give_up_sent) {
                         self.persisted.strikes.remove(&id);
-                        self.persisted
-                            .reasons
-                            .insert(id, GAVE_UP_REASON.to_string());
+                        self.persisted.overdue.remove(&id);
+                        self.persisted.reasons.insert(id, why);
+                    }
+                    for id in std::mem::take(&mut self.retry_sent) {
+                        self.persisted.retry.remove(&id);
                     }
                     let keep: HashSet<&String> = self.failed_ids.iter().collect();
                     // A failed file in a folder away for the scan keeps its reason, as its
@@ -1019,10 +1135,12 @@ impl Scheduler {
                 }
                 FromWorker::Finished { id } => {
                     self.in_flight.remove(&id);
+                    self.overdue_in_a_row = 0;
                     if self.persisted.strikes.remove(&id).is_some() {
                         self.persisted.save(&self.cfg.data_dir);
                     }
                 }
+                FromWorker::Overdue { id } => self.end_overdue(id, now),
                 FromWorker::Progress {
                     indexed,
                     failed,
@@ -1108,6 +1226,7 @@ impl Scheduler {
             },
             WorkerEvent::Exited { clean } => {
                 self.worker = None;
+                let replaced = self.replace_at.take().is_some();
                 if std::mem::take(&mut self.stopping) {
                     // Ended because SMART was switched off or for a rebuild: nothing to charge.
                     // Switched on again meanwhile: the pass goes on.
@@ -1128,6 +1247,15 @@ impl Scheduler {
                     self.jobs_sent = 0;
                     self.jobs_done = 0;
                     self.restart_at = None;
+                    return;
+                }
+                if replaced {
+                    self.jobs_sent = 0;
+                    self.jobs_done = 0;
+                    self.linger_until = None;
+                    if self.library.is_some() && !matches!(self.state, State::Stopped(_)) {
+                        self.start_job();
+                    }
                     return;
                 }
                 let interrupted = self.job_running() || !clean;
@@ -1163,6 +1291,35 @@ impl Scheduler {
         }
     }
 
+    /// A track ran past its limit: it counts as failed, and the process goes, for nothing else
+    /// ends a decoder that hangs. The other tracks under way are not to blame: they are analysed
+    /// again. Too many such tracks in a row and the analysis stops.
+    fn end_overdue(&mut self, id: String, now: Instant) {
+        if self.replace_at.is_some() || self.stopping {
+            return;
+        }
+        eprintln!("[analysis] {id} took too long: it is skipped, and the analysis process is started again");
+        if !self.failed_ids.contains(&id) {
+            self.failed_ids.push(id.clone());
+        }
+        self.persisted.strikes.remove(&id);
+        self.persisted
+            .reasons
+            .insert(id.clone(), TOO_LONG_REASON.to_string());
+        self.persisted.overdue.insert(id);
+        self.persisted.save(&self.cfg.data_dir);
+        self.in_flight.clear();
+        self.overdue_in_a_row += 1;
+        if self.overdue_in_a_row >= OVERDUE_IN_A_ROW {
+            eprintln!("[analysis] {OVERDUE_IN_A_ROW} files in a row took too long: stopped");
+            self.state = State::Stopped(StopReason::NoAnswer);
+        }
+        self.replace_at = Some(now + SHUTDOWN_WAIT);
+        if let Some(w) = self.worker.as_mut() {
+            w.kill();
+        }
+    }
+
     /// The process has ended (or there was none): the stored analysis is deleted, what the
     /// scheduler remembered of it goes (`analysisRetries.prune`, the pause, the stop reason), and
     /// the pass starts again for the whole library.
@@ -1179,12 +1336,16 @@ impl Scheduler {
         }
         self.persisted.strikes.clear();
         self.persisted.reasons.clear();
+        self.persisted.overdue.clear();
+        self.persisted.retry.clear();
         self.persisted.last = None;
         self.persisted.paused = false;
         self.persisted.save(&self.cfg.data_dir);
         self.user_paused = false;
         self.failed_ids.clear();
         self.give_up_sent.clear();
+        self.retry_sent.clear();
+        self.overdue_in_a_row = 0;
         self.paths.clear();
         self.bare_crashes = 0;
         self.analysed = 0;
@@ -1260,6 +1421,12 @@ impl Scheduler {
                 eprintln!("[analysis] the analysis process did not end in time; ending it");
                 w.kill();
             }
+        }
+        if self.replace_at.is_some_and(|at| now >= at) {
+            eprintln!("[analysis] the ended analysis process is still there; going on without it");
+            // Whatever it still says is of an earlier generation from here on.
+            self.generation += 1;
+            self.on_worker(WorkerEvent::Exited { clean: false });
         }
         if self.restart_at.is_some_and(|at| now >= at) {
             self.restart_at = None;

@@ -71,6 +71,8 @@ fn backup_file(root: &Path) -> PathBuf {
     s.crossfade_seconds = 6;
     s.normalize_volume = true;
     s.adaptive_crossfade = Some(true);
+    // "speaker" at -6 dB.
+    s.output_levels = Some("737065616b6572:-600".to_owned());
     s.track_color_mode = TrackColorMode::Custom;
     s.appearance.custom_accent = CUSTOM_ACCENT_PALETTE[2];
     s.appearance.pure_black = true;
@@ -164,6 +166,9 @@ fn a_restore_the_program_was_stopped_in_gives_the_settings_an_uninterrupted_one_
         ),
         (6, true, true)
     );
+    let levels = lj_player::levels::for_backup(saved.output_levels.as_deref());
+    assert_eq!(levels.as_deref(), Some("737065616b6572:-600"));
+    assert_eq!(a.backup_settings().output_levels, None, "not told yet");
     a.deps.player.shutdown();
     drop(a);
     let expected = on_disk(&whole);

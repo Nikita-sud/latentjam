@@ -64,6 +64,8 @@ pub struct Stores {
     pub playlist_list: Vec<Playlist>,
     pub hidden_set: BTreeSet<String>,
     pub recent_list: Vec<String>,
+    /// How many queries are kept, the ones past the shown included.
+    pub recent_total: usize,
 }
 
 impl Stores {
@@ -94,6 +96,7 @@ impl Stores {
             playlist_list: Vec::new(),
             hidden_set: BTreeSet::new(),
             recent_list: Vec::new(),
+            recent_total: 0,
         };
         s.reload();
         s
@@ -337,8 +340,12 @@ impl Stores {
     }
 
     fn reload_recent(&mut self) {
-        match self.recent.recent(RECENT_SHOWN) {
-            Ok(r) => self.recent_list = r,
+        match self.recent.recent(usize::MAX) {
+            Ok(mut r) => {
+                self.recent_total = r.len();
+                r.truncate(RECENT_SHOWN);
+                self.recent_list = r;
+            }
             Err(e) => eprintln!("[stores] recent searches: {e}"),
         }
     }
@@ -613,12 +620,15 @@ impl Stores {
         self.reload_recent();
     }
 
-    pub fn clear_searches(&mut self) {
+    /// Forgets every query; whether it did.
+    pub fn clear_searches(&mut self) -> bool {
         let _data = self.fresh_searches();
-        if let Err(e) = self.recent.clear() {
+        let cleared = self.recent.clear();
+        if let Err(e) = &cleared {
             eprintln!("[stores] recent searches: {e}");
         }
         self.reload_recent();
+        cleared.is_ok()
     }
 }
 
@@ -1079,7 +1089,9 @@ mod tests {
         assert_eq!(s.recent_list, ["weeknd", "yellow"]);
         s.forget_search("yellow");
         assert_eq!(Stores::open(&d).recent_list, ["weeknd"]);
-        s.clear_searches();
+        assert_eq!(s.recent_total, 1);
+        assert!(s.clear_searches());
+        assert_eq!(s.recent_total, 0);
         assert!(s.recent_list.is_empty());
         let _ = fs::remove_dir_all(d);
     }

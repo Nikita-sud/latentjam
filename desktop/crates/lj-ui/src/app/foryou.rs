@@ -142,6 +142,7 @@ fn descriptor(t: &lj_core::Track) -> lj_smart::TrackDescriptor {
         album_artist: t.album_artist.clone(),
         genre: t.genre.clone(),
         year: t.year,
+        original_year: t.original_year,
         duration_ms: i64::try_from(t.duration_ms).ok(),
         track_number: t.track_number.and_then(|n| i32::try_from(n).ok()),
         disc_number: t.disc_number.and_then(|n| i32::try_from(n).ok()),

@@ -94,6 +94,8 @@ pub struct Job {
     pub alone: Vec<String>,
     /// Tracks given up on (id, reason): remembered as failed until their file changes.
     pub give_up: Vec<(String, String)>,
+    /// Failed tracks to try again: their remembered failure is forgotten.
+    pub retry: Vec<String>,
     /// Worker threads.
     pub workers: usize,
     /// Start paused.
@@ -102,6 +104,9 @@ pub struct Job {
     pub throttled: bool,
     /// Save at least this often (ms); `None`: lj-analysis' default.
     pub save_every_ms: Option<u64>,
+    /// How long a window of a track may run (ms), beside what the file's size adds
+    /// ([`crate::limit`]).
+    pub track_limit_ms: u64,
 }
 
 /// From the app to the analysis process.
@@ -138,6 +143,9 @@ pub enum FromWorker {
     Started { id: String },
     /// A worker is done with this track.
     Finished { id: String },
+    /// This track runs past its limit; what is done is saved. The process cannot end a decoder
+    /// that hangs: the app ends the process.
+    Overdue { id: String },
     /// Counts of the pass so far.
     Progress {
         indexed: usize,
@@ -238,10 +246,12 @@ mod tests {
             prune: true.into(),
             alone: vec!["k".into()],
             give_up: vec![("x".into(), "why".into())],
+            retry: vec!["y".into()],
             workers: 2,
             paused: false,
             throttled: true,
             save_every_ms: None,
+            track_limit_ms: 90_000,
         };
         let line = encode(&ToWorker::Job(Box::new(job.clone())));
         assert!(!line.contains('\n'));

@@ -1361,7 +1361,12 @@ fn a_running_analysis_shows_how_far_it_has_got() {
 fn a_pass_that_stopped_before_the_metadata_phase_offers_a_retry() {
     assert_eq!(
         indexing_help(&status(State::Stopped(StopReason::Models), 0, 3)),
-        IndexingHelp::Stopped(crate::strings::analysis_stopped_models())
+        IndexingHelp::Stopped(crate::strings::analysis_stopped_models(), true)
+    );
+    // Another program is on the disk: only a restart helps, and the words say so.
+    assert_eq!(
+        indexing_help(&status(State::Stopped(StopReason::Updated), 0, 3)),
+        IndexingHelp::Stopped(crate::strings::analysis_stopped_updated(), false)
     );
 }
 
@@ -1369,7 +1374,7 @@ fn a_pass_that_stopped_before_the_metadata_phase_offers_a_retry() {
 fn a_failed_engine_offers_a_retry_whatever_the_pass_says() {
     assert!(matches!(
         indexing_help(&status(State::NoModels, 2, 3)),
-        IndexingHelp::Stopped(_)
+        IndexingHelp::Stopped(_, false)
     ));
 }
 

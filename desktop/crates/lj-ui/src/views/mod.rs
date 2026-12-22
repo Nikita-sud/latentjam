@@ -4,6 +4,8 @@
 //! Drawing the window: layout A of the boards (sidebar, page, right panel, player bar), the big
 //! player over it, and menus over everything.
 
+#[cfg(test)]
+mod analysis_shots;
 mod appearance;
 #[cfg(test)]
 mod away_shots;
@@ -44,8 +46,12 @@ mod page_shots;
 mod pages;
 mod panel;
 mod playlists;
+#[cfg(test)]
+mod privacy_shots;
 mod rows;
 mod settings;
+#[cfg(test)]
+mod settings_shots;
 mod sidebar;
 #[cfg(test)]
 mod smart_page_shots;
@@ -54,6 +60,8 @@ mod smart_shots;
 #[cfg(test)]
 mod sound_shots;
 mod stats;
+#[cfg(test)]
+mod stats_shots;
 #[cfg(test)]
 mod transfer_shots;
 

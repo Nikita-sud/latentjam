@@ -158,6 +158,9 @@ pub enum Command {
         millibels: i32,
         route: Option<String>,
     },
+    /// Folds the output levels of a backup into the player's: per output the lower of the two,
+    /// so a restore never makes one louder.
+    RestoreOutputLevels(String),
     /// Where the music goes: the system default, or a device (the system default standing in
     /// while it is not there). Kept across restarts; a playing track goes on in its place.
     SetOutputDevice(OutputChoice),
@@ -226,6 +229,15 @@ pub enum SleepRequest {
     Cancel,
 }
 
+/// A file that would not play.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FailedFile {
+    /// Its song's title, or the file's name.
+    pub title: String,
+    /// The file was read, but nothing here plays its format; else it could not be read.
+    pub unsupported: bool,
+}
+
 /// What the window shows.
 #[derive(Clone, Debug)]
 pub struct PlayerState {
@@ -257,6 +269,8 @@ pub struct PlayerState {
     pub adaptive_crossfade: bool,
     /// The equalizer; its `preamp` is the output level of the output in use.
     pub equalizer: EqSettings,
+    /// The rate the equalizer works at (Hz): the open sound device's. `None` before it opens.
+    pub stream_rate: Option<u32>,
     /// Where the listener wants the music to go.
     pub output_choice: OutputChoice,
     /// The device the music goes to now (`None` before the device first opens, and for an
@@ -267,12 +281,17 @@ pub struct PlayerState {
     /// The output the level belongs to (`EqualizerPreampRoutes.keyFor`), for
     /// [`Command::SetOutputLevel`].
     pub output_route: String,
+    /// The level of every output met, as the saved file holds them ([`crate::levels`] reads it).
+    pub output_levels: Option<Arc<str>>,
     pub sleep_timer: SleepTimerState,
     /// The last thing that went wrong (a file that would not play, the sound device), for the
     /// window to show ([`PlayerState::last_error_kind`] says which). A file's stays while the queue
     /// moves on by itself, and is cleared when the listener starts something; the sound device's
     /// is cleared when a device opens.
     pub last_error: Option<String>,
+    /// The file `last_error` last told of, for the window to name; `None` while it is about the
+    /// sound device or nothing.
+    pub failed_file: Option<FailedFile>,
     /// Counts the files that failed: it moves on when `last_error` tells of a new failure, also
     /// one in the very same words (a broken file reached again as the queue goes round, once
     /// another file has played).
@@ -323,13 +342,16 @@ impl Default for PlayerState {
             normalization: NormalizationStatus::default(),
             adaptive_crossfade: false,
             equalizer: EqSettings::default(),
+            stream_rate: None,
             output_choice: OutputChoice::SystemDefault,
             output_device: None,
             output_fell_back: false,
             output_route: lj_playback::preamp_routes::EqualizerPreampRoutes::DEFAULT_KEY
                 .to_string(),
+            output_levels: None,
             sleep_timer: SleepTimerState::Off,
             last_error: None,
+            failed_file: None,
             file_failures: 0,
             failed_songs: 0,
             user_starts: 0,

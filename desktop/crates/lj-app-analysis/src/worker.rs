@@ -13,13 +13,14 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use lj_analysis::audio::AudioError;
 use lj_analysis::library::{Library, Track, TrackOutcome};
 use lj_analysis::scheduler::{Observer, Options, Progress, TrackEvent};
 
 use crate::engine::{Engine, ModelEngine};
+use crate::limit::{limit_for, Clocks};
 use crate::order::analysis_order;
 use crate::protocol::{self, FromWorker, Job, ToWorker};
 
@@ -226,10 +227,11 @@ pub fn run_job(
                 let _ = lib.install(t, Err(AudioError::Invalid(reason.clone())));
             }
         }
-        if !job.give_up.is_empty() {
+        let retried = lib.retry_failed(&job.retry);
+        if !job.give_up.is_empty() || retried > 0 {
             if let Err(e) = lib.persist() {
                 emit(&FromWorker::Note {
-                    text: format!("saving the files given up failed: {e}"),
+                    text: format!("saving the files given up or tried again failed: {e}"),
                 });
             }
         }
@@ -289,12 +291,26 @@ pub fn run_job(
         return JobEnd::Finished;
     }
 
+    let clocks = Arc::new(Mutex::new(Clocks::default()));
     let observer = {
-        let emit = Arc::clone(emit);
+        let (emit, clocks) = (Arc::clone(emit), Arc::clone(&clocks));
         Observer(Arc::new(move |e: TrackEvent<'_>| match e {
-            TrackEvent::Started(id) => emit(&FromWorker::Started { id: id.into() }),
-            TrackEvent::Finished(id) => emit(&FromWorker::Finished { id: id.into() }),
+            TrackEvent::Started(id) => {
+                emit(&FromWorker::Started { id: id.into() });
+                lock(&clocks).begin(id);
+            }
+            TrackEvent::Resting(id) => lock(&clocks).rest(id),
+            TrackEvent::Working(id) => lock(&clocks).begin(id),
+            TrackEvent::Finished(id) => {
+                lock(&clocks).end(id);
+                emit(&FromWorker::Finished { id: id.into() });
+            }
         }))
+    };
+    let watch = Watch {
+        job,
+        clocks,
+        library: Arc::clone(&library),
     };
     let base = Options {
         workers: job.workers.max(1),
@@ -322,11 +338,11 @@ pub fn run_job(
             ..base.clone()
         };
         let pass = engine.start(Arc::clone(&library), alone, opts);
-        drive(pass, &mut controls, input, emit, &mut reported);
+        drive(pass, &watch, &mut controls, input, emit, &mut reported);
     }
     if !controls.cancelled {
         let pass = engine.start(Arc::clone(&library), visible, base);
-        drive(pass, &mut controls, input, emit, &mut reported);
+        drive(pass, &watch, &mut controls, input, emit, &mut reported);
     }
     emit(&FromWorker::Done {
         cancelled: controls.cancelled,
@@ -373,14 +389,47 @@ impl Reported {
     }
 }
 
+/// Watches over the time the tracks of a job take.
+struct Watch<'a> {
+    job: &'a Job,
+    clocks: Arc<Mutex<Clocks>>,
+    library: Arc<Mutex<Library>>,
+}
+
+impl Watch<'_> {
+    /// `step` passed: reports the tracks over their limit, with what is done saved first (the app
+    /// ends this process then).
+    fn pass(&self, step: Duration, emit: &Emit) {
+        let base = Duration::from_millis(self.job.track_limit_ms);
+        let size = |id: &str| {
+            let t = self.job.tracks.iter().find(|t| t.id == id);
+            t.map_or(0, |t| t.size)
+        };
+        let over = lock(&self.clocks).pass(step, base, |id| limit_for(base, size(id)));
+        if over.is_empty() {
+            return;
+        }
+        if let Err(e) = lock(&self.library).persist() {
+            emit(&FromWorker::Note {
+                text: format!("a save failed: {e}"),
+            });
+        }
+        for id in over {
+            emit(&FromWorker::Overdue { id });
+        }
+    }
+}
+
 fn drive(
     pass: Box<dyn crate::engine::Pass>,
+    watch: &Watch<'_>,
     controls: &mut Controls,
     input: &Receiver<Option<ToWorker>>,
     emit: &Emit,
     reported: &mut Reported,
 ) {
     let mut applied = (false, false);
+    let mut looked = Instant::now();
     loop {
         let want = (controls.paused, controls.throttled);
         if want.0 != applied.0 {
@@ -403,6 +452,9 @@ fn drive(
         }
         reported.report(&pass.progress(), emit, false);
         controls.take(input, REPORT_EVERY);
+        let now = Instant::now();
+        watch.pass(now.saturating_duration_since(looked), emit);
+        looked = now;
     }
     let p = pass.wait();
     if let Some(e) = &p.save_error {

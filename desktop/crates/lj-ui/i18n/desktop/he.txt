@@ -450,10 +450,6 @@ he: לא ניתן לקרוא אותה כרגע. השירים שלה והניתו
 en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
 he: ניתן לקרוא אותה, אבל השירים שלה לא נמצאים בה כרגע. הם והניתוח שלהם נשמרים עד שיחזרו.
 
-[remember_searches_body]
-en: Show what you searched for before you type.
-he: הצגת החיפושים הקודמים לפני ההקלדה.
-
 [about_body]
 ## About: what the app is.
 en: An on-device music player. Free software under the Apache License 2.0.
@@ -984,3 +980,21 @@ he: קבצים ש־LatentJam יכול לנגן: %1$s. אפשר לשים שם כ�
 ## are not installed. The names xdg-desktop-portal and zenity stay as they are.
 en: The window for choosing a file or folder could not be opened: this system has no program that shows it. Install xdg-desktop-portal with the backend for your desktop, or zenity, and try again.
 he: לא ניתן היה לפתוח את החלון לבחירת קובץ או תיקייה: במערכת הזו אין תוכנה שמציגה אותו. יש להתקין את xdg-desktop-portal עם ה־backend המתאים לשולחן העבודה שלך, או את zenity, ולנסות שוב.
+
+[analysis_retry_all]
+## Button under the list of files the analysis could not read: try every one of them again (each
+## has "Try again" of its own, retry).
+en: Try all again
+he: ניסיון חוזר לכולם
+
+[analysis_file_too_long]
+## The list of files the analysis could not read (analysis_problems): under each file, why.
+## Reading or decoding it took minutes, so it was given up.
+en: This file took too long to analyse. It is skipped until it changes.
+he: ניתוח הקובץ הזה ארך זמן רב מדי. הקובץ מדולג עד שישתנה.
+
+[analysis_stopped_no_answer]
+## Settings and the Map page, under "Analysis stopped" (analysis_stopped): why. Three files in a
+## row took so long that the analysis gave them up. A "Try again" button is beside it.
+en: Several files in a row took too long to read. The drive with your music may not be responding.
+he: קריאת כמה קבצים ברצף ארכה זמן רב מדי. ייתכן שהכונן שבו המוזיקה שלך אינו מגיב.

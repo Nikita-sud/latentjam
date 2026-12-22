@@ -1251,6 +1251,7 @@ fn analyse(data: &Path, songs: &Arc<[lj_core::Track]>) -> (Analysis, Arc<Mutex<H
         linger: Duration::from_secs(60),
         restart_delay: Duration::from_millis(200),
         save_every_ms: Some(3_600_000),
+        track_limit: lj_app_analysis::limit::TRACK_LIMIT,
     });
     // A pause of an earlier start is remembered.
     analysis.set_paused(false);

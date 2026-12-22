@@ -207,6 +207,10 @@ fn click_on(r: &iced::Renderer, app: &App, words: &str) -> Vec<Message> {
         .find(|(t, _)| t == words)
         .map(|(_, b)| b.center())
         .unwrap_or_else(|| panic!("{words:?} is not on the page: {shown:?}"));
+    click_at(r, app, at)
+}
+
+fn click_at(r: &iced::Renderer, app: &App, at: iced::Point) -> Vec<Message> {
     let mut root = app.view();
     let mut tree = Tree::new(&root);
     let node = root
@@ -412,6 +416,90 @@ fn an_unwatched_system_gets_a_refresh_button() {
         let _ = a.update(m);
     }
     assert_eq!(a.outputs.generation(), shown + 2);
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The player's output button: it names the output and its level, and opens the chooser with
+/// what Settings has; it fits beside the transport at every width.
+#[test]
+fn the_player_s_output_button_opens_the_chooser_at_every_width() {
+    use crate::app::extra::Dialog;
+    let root = scratch("button");
+    let r = renderer();
+    let connected = Arc::new(Mutex::new(vec![speakers()]));
+    let mut a = window(&root, vec![speakers(), dac()], true, connected);
+    answer_listing(&mut a, false);
+    let _ = a.update(Message::Go(Page::Tracks));
+    a.ps.equalizer.preamp = -600;
+    assert_eq!(a.output_words(), "MacBook Pro Speakers \u{b7} \u{2212}6 dB");
+    a.ps.output_choice = OutputChoice::Device(dac().id);
+    assert!(a.output_words().starts_with("DacMagic"));
+    a.ps.output_device = Some(speakers());
+    assert!(a.output_words().starts_with("MacBook"), "the one in use");
+
+    let queue: Vec<TrackDescriptor> = tracks().iter().take(2).map(Into::into).collect();
+    a.ps.track = Some(queue[0].clone());
+    a.ps.queue = queue.into();
+    a.ps.queue_index = 0;
+    for width in [560.0, 819.0, 820.0, 900.0, 1099.0, 1100.0, 1280.0, 1900.0] {
+        for lyrics in [false, true] {
+            a.size = Size::new(width, 700.0);
+            a.lyrics = lyrics.then(|| {
+                let song = a.ps.track.as_ref().unwrap().id.0.clone();
+                (song, Some(lj_tags::Lyrics { lines: Vec::new() }))
+            });
+            // Every button of the bar answers in its order: none is pushed out or covered.
+            let y = 700.0 - if width < 820.0 { 36.0 } else { 44.0 };
+            let mut seen: Vec<String> = Vec::new();
+            let mut x = 0.0;
+            while x < width {
+                for m in click_at(&r, &a, iced::Point::new(x, y)) {
+                    let m = format!("{m:?}");
+                    if seen.last() != Some(&m) {
+                        seen.push(m);
+                    }
+                }
+                x += 6.0;
+            }
+            let at = |what: &str| {
+                let i = seen.iter().position(|m| m.contains(what));
+                i.unwrap_or_else(|| panic!("no {what} at {width}: {seen:?}"))
+            };
+            assert!(at("Output(Open)") < at("TogglePanel(Queue)"), "{width}");
+            if width < 820.0 {
+                assert!(at("Next") < at("Output(Open)"), "{width}");
+            } else {
+                assert!(at("Mute") < at("Output(Open)"), "{width}");
+            }
+        }
+    }
+    a.lyrics = None;
+    a.size = Size::new(560.0, 700.0);
+    super::smart_shots::draw(&mut renderer(), &a, "bar-narrow");
+    a.size = Size::new(820.0, 700.0);
+    super::smart_shots::draw(&mut renderer(), &a, "bar-mid");
+    a.big = true;
+    a.size = Size::new(620.0, 700.0);
+    super::smart_shots::draw(&mut renderer(), &a, "big-output");
+
+    // The chooser: the devices and the level, and a device that comes shows at once.
+    let _ = a.update(Message::Output(Out::Open));
+    assert!(matches!(a.x.dialog, Some(Dialog::Output)));
+    let before = a.outputs.generation();
+    let _ = a.update(Message::Output(Out::Changed));
+    assert_eq!(a.outputs.generation(), before + 1);
+    answer_listing(&mut a, false);
+    a.size = Size::new(560.0, 480.0);
+    super::smart_shots::draw(&mut renderer(), &a, "output-chooser");
+    let picked = click_on(&r, &a, "DacMagic");
+    assert!(
+        matches!(picked.as_slice(), [Message::Output(Out::Choose(_))]),
+        "{picked:?}"
+    );
+    assert!(shows(&r, &a, &s::output_level().to_uppercase()));
+    let _ = a.update(Message::X(X::Cancel));
+    assert!(a.x.dialog.is_none());
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }

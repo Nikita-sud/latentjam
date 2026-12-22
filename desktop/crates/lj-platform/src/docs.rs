@@ -175,11 +175,27 @@ pub fn find(doc: Doc, models: Option<&Path>) -> Option<PathBuf> {
 /// click in the file manager does. Waits for the system to take it, so call it off the window's
 /// thread. A file kind with no app falls back to the system's text editor where there is one.
 pub fn open_with_default_app(path: &Path) -> std::io::Result<()> {
-    os_open(path)
+    os_open(path, true)
 }
 
+/// Opens a web page of the program's own (an `https` address, never one read from a file) in the
+/// system's browser. Waits for the system to take it, as [`open_with_default_app`].
+pub fn open_web_page(address: &'static str) -> std::io::Result<()> {
+    if !is_web_address(address) {
+        return Err(std::io::Error::other("not a web address"));
+    }
+    os_open(Path::new(address), false)
+}
+
+fn is_web_address(address: &str) -> bool {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"-._/".contains(&b);
+    (address.strip_prefix("https://"))
+        .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(plain))
+}
+
+/// `editor`: a file no app claims goes to the text editor where the system has one.
 #[cfg(target_os = "macos")]
-fn os_open(path: &Path) -> std::io::Result<()> {
+fn os_open(path: &Path, editor: bool) -> std::io::Result<()> {
     use std::process::{Command, Stdio};
     let run = |args: &[&std::ffi::OsStr]| {
         Command::new("/usr/bin/open")
@@ -193,14 +209,14 @@ fn os_open(path: &Path) -> std::io::Result<()> {
         return Ok(());
     }
     // A file without an extension (LICENSE), or a kind no app claims: the text editor.
-    if run(&["-t".as_ref(), path.as_os_str()])?.success() {
+    if editor && run(&["-t".as_ref(), path.as_os_str()])?.success() {
         return Ok(());
     }
     Err(std::io::Error::other("no app opened the file"))
 }
 
 #[cfg(windows)]
-fn os_open(path: &Path) -> std::io::Result<()> {
+fn os_open(path: &Path, editor: bool) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -222,6 +238,9 @@ fn os_open(path: &Path) -> std::io::Result<()> {
     if done > 32 {
         return Ok(());
     }
+    if !editor {
+        return Err(std::io::Error::other(format!("ShellExecuteW: {done}")));
+    }
     let notepad = std::process::Command::new("notepad.exe").arg(path).spawn();
     notepad
         .map(|_| ())
@@ -229,7 +248,7 @@ fn os_open(path: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
-fn os_open(path: &Path) -> std::io::Result<()> {
+fn os_open(path: &Path, _editor: bool) -> std::io::Result<()> {
     use std::process::{Command, Stdio};
     let run = |program: &str, args: &[&std::ffi::OsStr]| {
         Command::new(program)
@@ -261,6 +280,22 @@ mod tests {
             .into_iter()
             .next()
             .expect("a place to look")
+    }
+
+    #[test]
+    fn only_a_plain_https_address_goes_to_the_browser() {
+        assert!(super::is_web_address(
+            "https://github.com/Nikita-sud/latentjam"
+        ));
+        for bad in [
+            "https://",
+            "http://a.b",
+            "file:///etc/hosts",
+            "-a",
+            "https://a b",
+        ] {
+            assert!(!super::is_web_address(bad), "{bad}");
+        }
     }
 
     #[test]
