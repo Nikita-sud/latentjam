@@ -84,6 +84,10 @@ pub enum OutputEvent {
     DeviceChanged,
     /// The device went away (unplugged, disabled). Open again on whatever is the default now.
     DeviceLost(String),
+    /// What the music played through was pulled out or switched off (headphones, a Bluetooth
+    /// speaker): pause, so that it does not go on aloud through whatever is the default now, and
+    /// open again there.
+    Unplugged,
     /// Nothing broke: the output should be opened again because of the listener's choice (another
     /// device was chosen, or the chosen device came back while the default stood in for it). Open
     /// again keeping the place and whether it plays; this is not an error to show.

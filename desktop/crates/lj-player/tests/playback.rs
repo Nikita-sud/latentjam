@@ -427,6 +427,56 @@ fn a_device_change_to_another_rate_keeps_queue_place_and_play() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Headphones pulled out: the music stops where it was, and not a sample of it reaches the device
+/// opened in their place until the listener plays on.
+#[test]
+fn headphones_pulled_out_pause_the_music() {
+    let dir = temp_dir("unplugged");
+    let tracks = three_levels(&dir, 10.0);
+    let mut rig = Rig::new(config(None));
+    rig.send(Command::PlayTracks {
+        tracks: tracks.clone(),
+        index: 1,
+    });
+    rig.run_ms(3_000);
+    let before = state(&mut rig);
+    assert!(before.playing);
+    let opened = rig.device.opened.lock().unwrap().len();
+    let pull = |rig: &mut Rig| {
+        rig.device
+            .events
+            .lock()
+            .unwrap()
+            .push_back(OutputEvent::Unplugged);
+        rig.core.tick();
+        rig.out.clear();
+        rig.run_ms(5_000);
+        assert!(rig.out.iter().all(|&s| s == 0.0));
+        state(rig)
+    };
+    let pulled = pull(&mut rig);
+    assert!(!pulled.playing);
+    assert_eq!(pulled.last_error, None);
+    assert_eq!(rig.device.opened.lock().unwrap().len(), opened + 1);
+    assert_eq!((pulled.queue.len(), pulled.queue_index), (3, 1));
+    assert!(
+        (pulled.position_ms - before.position_ms).abs() <= 50,
+        "{} → {}",
+        before.position_ms,
+        pulled.position_ms
+    );
+    // Paused already: a pull starts nothing.
+    assert!(!pull(&mut rig).playing);
+    rig.send(Command::Play);
+    rig.out.clear();
+    rig.run_ms(1_000);
+    let on = state(&mut rig);
+    assert!(on.playing);
+    assert_eq!(*levels(&rig.out, 1024).last().unwrap(), 0.2);
+    assert!((on.position_ms - before.position_ms - 1_000).abs() <= 80);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn lose_the_device(rig: &mut Rig) {
     rig.device
         .fail_open

@@ -15,6 +15,7 @@ pub mod downmix;
 mod durations;
 mod null_output;
 mod output_device;
+mod presence;
 mod tags;
 #[cfg(windows)]
 mod wasapi_watch;

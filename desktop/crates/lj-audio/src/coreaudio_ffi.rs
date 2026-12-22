@@ -94,24 +94,33 @@ unsafe extern "C" fn on_property(
     0
 }
 
-/// Listens to the device list and the default output for the life of the process (registered
+/// Listens to the device list, the default output and the built-in output's data source for the life of the process (registered
 /// once and never removed, so no notice can arrive after its target is gone). Core Audio calls
 /// `on_change` on a thread of its own, and only when something changed.
 pub(crate) fn watch_devices(on_change: fn()) -> bool {
     if ON_CHANGE.set(on_change).is_err() {
         return true;
     }
+    let listen = |object: u32, selector: u32, scope: u32| {
+        let a = address(selector, scope);
+        // SAFETY: a valid address and a listener with the signature Core Audio expects, which
+        // reads no client data.
+        unsafe {
+            AudioObjectAddPropertyListener(object, &a, on_property, std::ptr::null_mut()) == 0
+        }
+    };
+    // Where the jack and the speakers are one device (older Macs), headphones pulled out change
+    // neither the list nor the default, only what that device plays through.
+    for object in device_ids() {
+        if read_u32(object, DEVICE_TRANSPORT, SCOPE_GLOBAL) == Some(code(b"bltn"))
+            && read_u32(object, DEVICE_DATA_SOURCE, SCOPE_OUTPUT).is_some()
+        {
+            listen(object, DEVICE_DATA_SOURCE, SCOPE_OUTPUT);
+        }
+    }
     [HARDWARE_DEVICES, HARDWARE_DEFAULT_OUTPUT]
         .into_iter()
-        .all(|selector| {
-            let a = address(selector, SCOPE_GLOBAL);
-            // SAFETY: a valid address and a listener with the signature Core Audio expects, which
-            // reads no client data.
-            unsafe {
-                AudioObjectAddPropertyListener(SYSTEM_OBJECT, &a, on_property, std::ptr::null_mut())
-                    == 0
-            }
-        })
+        .all(|selector| listen(SYSTEM_OBJECT, selector, SCOPE_GLOBAL))
 }
 
 fn read_u32(object: u32, selector: u32, scope: u32) -> Option<u32> {

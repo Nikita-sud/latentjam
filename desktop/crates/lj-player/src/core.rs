@@ -1727,6 +1727,12 @@ impl PlayerCore {
                     // headphones plugged in come as a lost device too, and the music goes on.
                     self.rebuild();
                 }
+                OutputEvent::Unplugged => {
+                    eprintln!("[player] what played was pulled out: paused");
+                    // Paused first, so that not a moment of it sounds on the device opened now.
+                    self.pause();
+                    self.rebuild();
+                }
                 // Another device was chosen, or the chosen one is back: nothing went wrong.
                 OutputEvent::Reopen => {
                     eprintln!("[player] opening the sound device again for the chosen output");

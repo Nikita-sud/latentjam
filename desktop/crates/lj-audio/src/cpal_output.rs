@@ -5,13 +5,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+use std::time::Instant;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
 use lj_core::{AudioOutput, Error, OutputEvent, PcmFormat, RenderCallback, Result, Wake};
 
 use crate::device_watch;
-use crate::output_device::{describe, find_device, OutputDeviceId, OutputSelection};
+use crate::output_device::{describe, find_device, OutputDevice, OutputDeviceId, OutputSelection};
+use crate::presence::Presence;
 
 /// Samples rendered at once for a device that does not take `f32` (converted afterwards). Sized
 /// before the stream starts, so the callback never allocates; a bigger device buffer is filled in
@@ -71,6 +73,11 @@ impl RatePolicy {
 /// the player to open again ([`OutputEvent::Reopen`]). Playing on the system default, a change in
 /// the device list (the default moved elsewhere, where the system carries the stream along) also
 /// renews [`OutputSelection::playing`], so the output level follows the device that plays.
+///
+/// When the device that played is no longer there, [`AudioOutput::poll_event`] says so first
+/// ([`OutputEvent::Unplugged`], [`crate::presence`]). On Linux the default is the sound server,
+/// which is always there: headphones pulled out of it are the server's to see (WirePlumber then
+/// pauses players through MPRIS), and only a chosen device is seen to go here.
 pub struct CpalOutput {
     policy: RatePolicy,
     selection: OutputSelection,
@@ -79,6 +86,9 @@ pub struct CpalOutput {
     events: Arc<Events>,
     /// The device-list generation at which [`OutputSelection::playing`] was last read.
     seen_generation: u64,
+    presence: Presence,
+    /// The device-list generation at which the device that plays was last looked for.
+    presence_generation: u64,
 }
 
 /// The configuration [`AudioOutput::open`] chose, applied when the stream starts.
@@ -146,7 +156,31 @@ impl CpalOutput {
             stream: None,
             events: Arc::new(Events::default()),
             seen_generation: 0,
+            presence: Presence::default(),
+            presence_generation: 0,
         }
+    }
+
+    /// The device that plays now, for the settings, the output level and [`Presence`].
+    fn plays_on(&mut self, device: Option<OutputDevice>) {
+        self.presence.plays_on(device.clone(), Instant::now());
+        self.selection.set_playing(device);
+    }
+
+    /// Whether the device that played was pulled out. One atomic read unless the stream was lost
+    /// or the system said the device list changed.
+    fn pulled_out(&mut self) -> bool {
+        let generation = device_watch::generation();
+        let lost = self.events.lost.load(Ordering::Acquire);
+        if !lost && generation == self.presence_generation {
+            return false;
+        }
+        self.presence_generation = generation;
+        self.presence.pulled_out(Instant::now(), |id| {
+            find_device(id)
+                .and_then(|d| describe(&d, false))
+                .map(|d| d.kind)
+        })
     }
 
     fn stop_stream(&mut self) {
@@ -314,8 +348,7 @@ impl AudioOutput for CpalOutput {
         };
         let (config, sample_format) = choose_config(&device, preferred, self.policy)?;
         let format = format_of(&config);
-        self.selection
-            .set_playing(describe(&device, chosen.is_none()));
+        self.plays_on(describe(&device, chosen.is_none()));
         self.seen_generation = generation;
         eprintln!(
             "[audio] device {:?}: {} Hz, {} ch, {sample_format:?} (music {} Hz, {} ch)",
@@ -412,6 +445,12 @@ impl AudioOutput for CpalOutput {
     }
 
     fn poll_event(&mut self) -> Option<OutputEvent> {
+        if self.opened.is_some() && self.pulled_out() {
+            // The player opens again for this: a stream lost by the same pull is part of it.
+            self.events.lost.store(false, Ordering::Release);
+            self.events.changed.store(false, Ordering::Release);
+            return Some(OutputEvent::Unplugged);
+        }
         if self.events.lost.swap(false, Ordering::AcqRel) {
             self.events.changed.store(false, Ordering::Release);
             let why = self
@@ -450,7 +489,7 @@ impl AudioOutput for CpalOutput {
             drop(s);
             let now = default_device().ok().and_then(|d| describe(&d, true));
             if now.is_some() && now != self.selection.playing() {
-                self.selection.set_playing(now);
+                self.plays_on(now);
             }
         }
         None
