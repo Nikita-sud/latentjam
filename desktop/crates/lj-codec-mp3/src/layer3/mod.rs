@@ -9,8 +9,6 @@ pub(crate) mod huffman;
 pub(crate) mod imdct;
 pub(crate) mod tables;
 
-use std::sync::OnceLock;
-
 use crate::bits::BitReader;
 use crate::crc::frame_crc;
 use crate::header::{FrameHeader, Mode};
@@ -278,17 +276,6 @@ pub(crate) fn regions(g: &GranuleInfo, b: &Bands) -> [usize; 3] {
     [r1.min(bv), r2.min(bv), bv]
 }
 
-/// `|x|^(4/3)` for every value the Huffman data can produce (15 + 2^13 - 1).
-fn pow43() -> &'static [f64; 8207] {
-    static T: OnceLock<Box<[f64; 8207]>> = OnceLock::new();
-    T.get_or_init(|| {
-        Box::new(std::array::from_fn(|i| {
-            let x = i as f64;
-            x * x.cbrt()
-        }))
-    })
-}
-
 /// 2^(q / 4) for any integer q, exactly rounded from the four fourth-root values.
 #[inline]
 fn pow2_quarter(q: i32) -> f64 {
@@ -303,9 +290,9 @@ fn pow2_quarter(q: i32) -> f64 {
     FRAC[(q & 3) as usize] * f64::from_bits(((1023 + e) as u64) << 52)
 }
 
-/// Spectral values for one granule and channel, in Huffman order.
+/// The gains of the scalefactor bands on one granule and channel, `xr` being |q|^(4/3) with q's
+/// sign, in Huffman order, and zeros from `nonzero` on.
 fn requantize(
-    is: &[i32; 576],
     nonzero: usize,
     g: &GranuleInfo,
     sf: &Scalefactors,
@@ -313,17 +300,16 @@ fn requantize(
     split: (usize, usize),
     xr: &mut [f64; 576],
 ) {
-    let p43 = pow43();
     let shift = 1 + g.scalefac_scale as u32;
     let base = g.global_gain - 210;
-    xr.iter_mut().for_each(|v| *v = 0.0);
-    // One band: |q|^(4/3) times the band's gain, with q's sign.
-    let band = |is: &[i32], xr: &mut [f64], exp: i32| {
+    let band = |xr: &mut [f64], exp: i32| {
         let gain = pow2_quarter(exp);
-        for (x, &q) in xr.iter_mut().zip(is) {
-            let a = p43[(q.unsigned_abs() as usize).min(8206)] * gain;
-            // `-a` for a negative q, without a branch nobody can predict.
-            *x = f64::from_bits(a.to_bits() ^ ((q as u32 >> 31) as u64) << 63);
+        let (pairs, last) = xr.as_chunks_mut::<2>();
+        for x in pairs {
+            Pair::read(x).mul(Pair::splat(gain)).write(x);
+        }
+        for x in last {
+            *x *= gain;
         }
     };
     let short = g.window_switching && g.block_type == 2;
@@ -344,8 +330,7 @@ fn requantize(
             s += PRETAB[sfb] as i32;
         }
         let exp = base - (s << shift);
-        let filled = i..end.min(nonzero);
-        band(&is[filled.clone()], &mut xr[filled], exp);
+        band(&mut xr[i..end.min(nonzero)], exp);
         i = end;
         sfb += 1;
     }
@@ -363,8 +348,7 @@ fn requantize(
             }
             let exp = base - 8 * g.subblock_gain[w] - ((sf.short[sfb][w] as i32) << shift);
             let end = (i + width).min(576);
-            let filled = i..end.min(nonzero);
-            band(&is[filled.clone()], &mut xr[filled], exp);
+            band(&mut xr[i..end.min(nonzero)], exp);
             i = end;
         }
     }
@@ -589,7 +573,8 @@ pub(crate) struct Layer3 {
     synth: [Synth; 2],
     prev_sf: [Scalefactors; 2],
     xr: Box<[[f64; 576]; 2]>,
-    is: Box<[[i32; 576]; 2]>,
+    /// A granule's samples per channel.
+    out: Box<[[[f32; 32]; 18]; 2]>,
 }
 
 impl Default for Layer3 {
@@ -601,7 +586,7 @@ impl Default for Layer3 {
             synth: [Synth::default(), Synth::default()],
             prev_sf: [Scalefactors::default(); 2],
             xr: Box::new([[0.0; 576]; 2]),
-            is: Box::new([[0; 576]; 2]),
+            out: Box::new([[[0.0; 32]; 18]; 2]),
         }
     }
 }
@@ -628,7 +613,7 @@ impl Layer3 {
     pub(crate) fn decode(&mut self, h: &FrameHeader, frame: &[u8], pcm: &mut Vec<f32>) -> Outcome {
         let nch = h.channels();
         let spf = h.samples_per_frame();
-        pcm.clear();
+        // Every granule below writes its samples, damaged or not.
         pcm.resize(spf * nch, 0.0);
         let side_start = h.data_start();
         let side_len = h.side_info_len();
@@ -698,7 +683,7 @@ impl Layer3 {
 
     /// Runs synthesis on `self.xr` (hybrid output) for granule `gr`.
     fn synthesize(&mut self, nch: usize, gr: usize, pcm: &mut [f32]) {
-        let mut out = [[[0f32; 32]; 18]; 2];
+        let out = &mut self.out;
         for ch in 0..nch {
             self.synth[ch].run_granule(&self.xr[ch], &mut out[ch]);
         }
@@ -707,7 +692,7 @@ impl Layer3 {
             return;
         };
         if nch == 2 {
-            let [l, r] = &out;
+            let [l, r] = &**out;
             let l = l.as_flattened().as_chunks().0;
             let r = r.as_flattened().as_chunks().0;
             for ((pcm, l), r) in pcm.as_chunks_mut().0.iter_mut().zip(l).zip(r) {
@@ -766,7 +751,7 @@ impl Layer3 {
                             g.table_select,
                             regs,
                             g.count1_table_b,
-                            &mut self.is[ch],
+                            &mut self.xr[ch],
                         ) {
                             nonzero[ch] = n;
                             good = true;
@@ -775,19 +760,11 @@ impl Layer3 {
                 }
                 if !good {
                     all_ok = false;
-                    self.is[ch].iter_mut().for_each(|v| *v = 0);
+                    self.xr[ch].fill(0.0);
                     nonzero[ch] = 0;
                 }
                 self.prev_sf[ch] = sfs[ch];
-                requantize(
-                    &self.is[ch],
-                    nonzero[ch],
-                    g,
-                    &sfs[ch],
-                    b,
-                    split,
-                    &mut self.xr[ch],
-                );
+                requantize(nonzero[ch], g, &sfs[ch], b, split, &mut self.xr[ch]);
             }
             if nch == 2 && h.mode == Mode::JointStereo && h.mode_extension != 0 {
                 stereo(
@@ -849,15 +826,6 @@ mod tests {
         }
         assert_eq!(pow2_quarter(0), 1.0);
         assert_eq!(pow2_quarter(-8), 0.25);
-    }
-
-    #[test]
-    fn pow43_table() {
-        let t = pow43();
-        assert_eq!(t[0], 0.0);
-        assert_eq!(t[1], 1.0);
-        assert!((t[8] - 16.0).abs() < 1e-12);
-        assert!((t[8206] - 8206f64.powf(4.0 / 3.0)).abs() / t[8206] < 1e-15);
     }
 
     #[test]
