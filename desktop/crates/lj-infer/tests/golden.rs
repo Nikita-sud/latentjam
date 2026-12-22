@@ -67,6 +67,7 @@ const OUTPUT_BOUND: [(&str, f64); 3] = [
 ];
 
 #[test]
+#[ignore = "needs LJ_INFER_GOLDEN, the ONNX Runtime tensors desktop/tools/infer-golden/run.sh makes"]
 fn outputs_match_onnx_runtime() {
     let Some(root) = common::golden_root("outputs_match_onnx_runtime") else {
         return;
@@ -216,6 +217,7 @@ fn print_table(title: &str, table: &BTreeMap<String, OpStat>) {
 }
 
 #[test]
+#[ignore = "needs LJ_INFER_GOLDEN, the ONNX Runtime tensors desktop/tools/infer-golden/run.sh makes"]
 fn node_outputs_per_operator() {
     let Some(root) = common::golden_root("node_outputs_per_operator") else {
         return;
@@ -303,6 +305,7 @@ fn node_outputs_per_operator() {
 }
 
 #[test]
+#[ignore = "needs LJ_INFER_GOLDEN, the ONNX Runtime tensors desktop/tools/infer-golden/run.sh makes"]
 fn thread_count_does_not_change_results() {
     let Some(root) = common::golden_root("thread_count_does_not_change_results") else {
         return;
@@ -349,6 +352,7 @@ fn time_case(m: &Model, case: &Case, threads: usize, iters: usize) -> f64 {
 }
 
 #[test]
+#[ignore = "needs LJ_INFER_GOLDEN, the ONNX Runtime tensors desktop/tools/infer-golden/run.sh makes"]
 fn speed_report() {
     let Some(root) = common::golden_root("speed_report") else {
         return;

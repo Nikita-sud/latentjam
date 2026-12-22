@@ -13,6 +13,8 @@
 #            examples/opus_demo.rs)
 # Per NAME.opus:
 #   NAME.opus.f32   reference decode (ofref)              NAME.opus.ref  "total=.. pcm_total=.."
+#   NAME.opus.near.f32  decode by the libopus inside ffmpeg (any version and build, so only close
+#                   to the reference; in ffmpeg's channel order, which is this crate's too)
 #   NAME.opus.bit   packets in opus_demo's .bit format (one-stream files only)
 #   NAME.opus.len   frames (48 kHz) of the master the file was encoded from (when exact)
 #   NAME.opus.probe ffprobe's duration                    NAME.opus.opusinfo  opusinfo's report
@@ -20,12 +22,16 @@
 # first link), cut_* (cut mid-page), drop_* (pages dropped; NAME.opus.full is the intact file),
 # shift_* (stream starts mid-way), gain_* (non-zero output gain), speed_* (5 min, timing only).
 # Needs: apt-get install ffmpeg opus-tools libopusfile-dev python3 gcc
+# Without LJ_OPUS_REF the same files are made with no reference decode (.f32, .ref, .plcref.f32):
+# every test of tests/fixtures.rs but the bit-for-bit comparison still runs.
+# Without opusenc ffmpeg's libopus encodes its files, with the nearest options (no DTX, and rates
+# libopus does not take go through ffmpeg's resampler, so those files have no .len).
 # Run inside the container:
 #   LJ_OPUS_FIXTURES=/tmp/ljopus LJ_OPUS_REF=/tmp/ref/ref-nofma bash make-fixtures.sh
 set -eu
 
 OUT=${LJ_OPUS_FIXTURES:?set LJ_OPUS_FIXTURES to the output directory}
-REF=${LJ_OPUS_REF:?set LJ_OPUS_REF to a built libopus 1.3.1 tree}
+REF=${LJ_OPUS_REF:-}
 HERE=$(cd "$(dirname "$0")" && pwd)
 TOOL="python3 -I $HERE/oggtool.py"
 mkdir -p "$OUT/.tools" "$OUT/.wav"
@@ -85,8 +91,12 @@ int main(int argc, char **argv){
   fclose(fout); if(fr)fclose(fr); return failed;
 }
 EOF
-gcc -O2 -I/usr/include/opus -o .tools/ofref .tools/ofref.c -lopusfile -lopus
-gcc -O2 -I"$REF/include" -o .tools/refdemo .tools/refdemo.c "$REF/.libs/libopus.a" -lm
+if [ -n "$REF" ]; then
+    gcc -O2 -I/usr/include/opus -o .tools/ofref .tools/ofref.c -lopusfile -lopus
+    gcc -O2 -I"$REF/include" -o .tools/refdemo .tools/refdemo.c "$REF/.libs/libopus.a" -lm
+else
+    echo "LJ_OPUS_REF is not set: no reference decodes"
+fi
 
 # Test signals (lavfi), D seconds. "speech": a voiced buzz with a gliding pitch and moving
 # formants, cut into syllables with pauses; "music": chords, tremolo, a sweep and clicks.
@@ -129,9 +139,12 @@ frames48() {
 refs() {
     f=$1
     # libopusfile does not implement mapping family 255: such files get no f32 reference.
-    LD_LIBRARY_PATH="$REF/.libs" .tools/ofref "$f" "$f.f32" > "$f.ref" 2>/dev/null || rm -f "$f.f32" "$f.ref"
+    if [ -n "$REF" ]; then
+        LD_LIBRARY_PATH="$REF/.libs" .tools/ofref "$f" "$f.f32" > "$f.ref" 2>/dev/null || rm -f "$f.f32" "$f.ref"
+    fi
+    $FF -c:a libopus -request_sample_fmt flt -i "$f" -f f32le "$f.near.f32"
     ffprobe -v error -show_entries format=duration -of csv=p=0 "$f" > "$f.probe" || true
-    opusinfo "$f" > "$f.opusinfo" 2>&1 || true
+    if command -v opusinfo > /dev/null; then opusinfo "$f" > "$f.opusinfo" 2>&1 || true; fi
     read -r ch _pre _gain fam _g _n <<< "$($TOOL info "$f")"
     if [ "$fam" = 0 ]; then $TOOL bit "$f" "$f.bit"; fi
 }
@@ -144,9 +157,31 @@ ff() {
     refs "$name.opus"
 }
 
+# oe_ffmpeg NAME MASTER [opusenc args]: oe for a machine without opusenc.
+oe_ffmpeg() {
+    name=$1 m=$2; shift 2
+    args=()
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --bitrate) args+=(-b:a "${2}k"); shift ;;
+            --framesize) args+=(-frame_duration "$2"); shift ;;
+            --comp) args+=(-compression_level "$2"); shift ;;
+            --expect-loss) args+=(-packet_loss "$2"); shift ;;
+            --hard-cbr) args+=(-vbr off) ;;
+            --cvbr) args+=(-vbr constrained) ;;
+            --set-ctl-int) if [ "$2" = 4012=1 ]; then args+=(-fec 1); fi; shift ;;
+            *) echo "oe_ffmpeg: unknown option $1" >&2; return 1 ;;
+        esac
+        shift
+    done
+    ff "$name" "$m" "${args[@]}"
+    case "$m" in *_22050_* | *_32000_* | *_44100_* | *_96000_*) rm -f "$name.opus.len" ;; esac
+}
+
 # oe NAME MASTER [opusenc args]
 oe() {
     name=$1 m=$2; shift 2
+    if ! command -v opusenc > /dev/null; then oe_ffmpeg "$name" "$m" "$@"; return; fi
     opusenc --quiet "$@" ".wav/$m" "$name.opus"
     l=$(frames48 ".wav/$m"); [ -n "$l" ] && echo "$l" > "$name.opus.len"
     refs "$name.opus"
@@ -249,7 +284,9 @@ cat br_music_64k.opus app_voip_speech_2.opus > chain_2links.opus; refs chain_2li
 cat silk_speech_16k_1.opus fec_speech_16k.opus oe_rate_speech_8000.opus > chain_3links_mono.opus; refs chain_3links_mono.opus
 cat br_music_64k.opus br_music_64k.opus > chain_same.opus; refs chain_same.opus
 cat br_music_64k.opus silk_speech_16k_1.opus > chainch_stereo_mono.opus
-cp br_music_64k.opus.f32 chainch_stereo_mono.opus.f32; cp br_music_64k.opus.ref chainch_stereo_mono.opus.ref
+if [ -n "$REF" ]; then
+    cp br_music_64k.opus.f32 chainch_stereo_mono.opus.f32; cp br_music_64k.opus.ref chainch_stereo_mono.opus.ref
+fi
 # Lost pages (the intact file is kept as NAME.opus.full; no reference decode: opusfile does not
 # conceal holes).
 # Small pages (ffmpeg -page_duration, in microseconds) make holes of one or a few packets.
@@ -268,6 +305,7 @@ done
 # pre-skip removed, and the last packet is never decoded, as in opus_demo).
 for spec in "drop_music_one pg_music_40ms 7 2" "drop_music_run pg_music_40ms 20,21,22,23 2" \
             "drop_speech_fec pg_speech_fec_20ms 10,30,31,77 1" "drop_hybrid_fec pg_hybrid_fec_20ms 12,50,51,52 1"; do
+    [ -n "$REF" ] || break
     set -- $spec
     $TOOL bitdrop "$2.opus" "$1.opus.lost.bit" "$3"
     .tools/refdemo -d 48000 "$4" -f32 -inbandfec "$1.opus.lost.bit" "$1.opus.plcref.f32"

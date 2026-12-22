@@ -1,8 +1,9 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! The official Opus test vectors (RFC 6716 / RFC 8251 `.bit` files). Skipped (passing) when
-//! `LJ_OPUS_VECTORS` is not set; it may list several directories separated by `:`.
+//! The official Opus test vectors (RFC 6716 / RFC 8251 `.bit` files). Ignored unless
+//! asked for (`-- --ignored`): `LJ_OPUS_VECTORS` names their directory, or several separated by
+//! `:`.
 //!
 //! Every packet is decoded at 48/24/16/12/8 kHz into mono and stereo, and the decoder's final
 //! range (`OPUS_GET_FINAL_RANGE`) must equal the encoder's value stored in the `.bit` file
@@ -17,8 +18,10 @@ use lj_codec_opus::decoder::OpusDecoder;
 
 fn dirs() -> Vec<PathBuf> {
     std::env::var("LJ_OPUS_VECTORS")
-        .map(|s| s.split(':').map(PathBuf::from).collect())
-        .unwrap_or_default()
+        .expect("LJ_OPUS_VECTORS is not set")
+        .split(':')
+        .map(PathBuf::from)
+        .collect()
 }
 
 /// (payload, encoder final range) per packet.
@@ -39,6 +42,7 @@ fn packets(data: &[u8]) -> Vec<(Vec<u8>, u32)> {
 }
 
 #[test]
+#[ignore = "needs LJ_OPUS_VECTORS, the official Opus test vectors (README.md)"]
 fn final_range_matches_encoder_on_every_packet() {
     let mut files = 0;
     let mut checked = 0u64;

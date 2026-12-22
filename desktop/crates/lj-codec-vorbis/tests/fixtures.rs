@@ -1,9 +1,9 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! Tests over the corpus `make-fixtures.sh` generates. Skipped (passing) when
-//! `LJ_VORBIS_FIXTURES` is not set. Run them with `--release` for speed; `-- --nocapture` prints
-//! the per-file numbers.
+//! Tests over the corpus `make-fixtures.sh` generates. Ignored unless
+//! asked for (`-- --ignored`, with `LJ_VORBIS_FIXTURES`). Run them with `--release` for speed;
+//! `--nocapture` prints the per-file numbers.
 
 use std::fs;
 use std::io::Cursor;
@@ -13,9 +13,8 @@ use std::time::Instant;
 
 use lj_codec_vorbis::{is_not_our_format, open, output_channel_order, VorbisReader};
 
-fn corpus() -> Option<PathBuf> {
-    let dir = std::env::var_os("LJ_VORBIS_FIXTURES")?;
-    Some(PathBuf::from(dir))
+fn corpus() -> PathBuf {
+    PathBuf::from(std::env::var_os("LJ_VORBIS_FIXTURES").expect("LJ_VORBIS_FIXTURES is not set"))
 }
 
 fn ogg_files(dir: &Path) -> Vec<PathBuf> {
@@ -110,11 +109,9 @@ const MAX_LIMIT: f64 = 1.0 / 16384.0; // 2^-14
 /// Every file against both references: ffmpeg's float decoder (sample values, conventional
 /// channel order) and oggdec/libvorbis (exact sample count; values within 16-bit rounding).
 #[test]
+#[ignore = "needs LJ_VORBIS_FIXTURES, the files make-fixtures.sh makes"]
 fn accuracy_and_sample_counts() {
-    let Some(dir) = corpus() else {
-        eprintln!("LJ_VORBIS_FIXTURES not set; skipped");
-        return;
-    };
+    let dir = corpus();
     let mut worst_rms = (0f64, String::new());
     let mut worst_max = (0f64, String::new());
     let mut checked = 0;
@@ -243,10 +240,9 @@ fn accuracy_and_sample_counts() {
 
 /// After a seek the samples are bit for bit those of a straight decode, at many positions.
 #[test]
+#[ignore = "needs LJ_VORBIS_FIXTURES, the files make-fixtures.sh makes"]
 fn seek_matches_straight_decode() {
-    let Some(dir) = corpus() else {
-        return;
-    };
+    let dir = corpus();
     let mut seeks = 0;
     for p in ogg_files(&dir) {
         let n = name(&p);
@@ -296,10 +292,9 @@ fn seek_matches_straight_decode() {
 /// The `lj_core::Decoder` face: format, duration, millisecond seeks, and the
 /// not-our-format answer for other content.
 #[test]
+#[ignore = "needs LJ_VORBIS_FIXTURES, the files make-fixtures.sh makes"]
 fn decoder_trait_and_sniffing() {
-    let Some(dir) = corpus() else {
-        return;
-    };
+    let dir = corpus();
     let p = dir.join("oe_long40_q5.ogg");
     let mut d = open(&p).unwrap();
     assert_eq!(d.format().sample_rate, 44100);
@@ -321,10 +316,9 @@ fn decoder_trait_and_sniffing() {
 /// The chained file plays its three links; the multiplexed files play their first Vorbis
 /// stream (checked by `accuracy_and_sample_counts` against separately encoded references).
 #[test]
+#[ignore = "needs LJ_VORBIS_FIXTURES, the files make-fixtures.sh makes"]
 fn chained_and_multiplexed() {
-    let Some(dir) = corpus() else {
-        return;
-    };
+    let dir = corpus();
     let r = VorbisReader::open(&dir.join("chain_same_three.ogg")).unwrap();
     assert_eq!(r.links(), 3);
     assert!(r.stop_reason().is_none());
@@ -361,10 +355,9 @@ fn survive(data: Vec<u8>, limit: usize) -> bool {
 /// with no CRC fix-up (pages get dropped) and with CRCs recomputed (garbage reaches the
 /// decoder).
 #[test]
+#[ignore = "needs LJ_VORBIS_FIXTURES, the files make-fixtures.sh makes"]
 fn damaged_files_never_panic() {
-    let Some(dir) = corpus() else {
-        return;
-    };
+    let dir = corpus();
     let mut variants = 0;
     let mut failed = Vec::new();
     for p in ogg_files(&dir) {
@@ -402,10 +395,9 @@ fn damaged_files_never_panic() {
 /// Lost pages: the timeline keeps its length (silence fills the hole) and the audio around
 /// the hole is the clean decode's.
 #[test]
+#[ignore = "needs LJ_VORBIS_FIXTURES, the files make-fixtures.sh makes"]
 fn lost_pages_keep_the_timeline() {
-    let Some(dir) = corpus() else {
-        return;
-    };
+    let dir = corpus();
     for f in ["oe_long40_q5.ogg", "oe_music_6ch.ogg", "oe_clicks_q5.ogg"] {
         let p = dir.join(f);
         let data = fs::read(&p).unwrap();
@@ -504,11 +496,9 @@ fn fix_crcs(d: &mut [u8]) {
 /// Decode speed on the 5-minute 44.1 kHz stereo q5 file (best of 5). Run with
 /// `cargo test --release -p lj-codec-vorbis --test fixtures -- --ignored --nocapture speed`.
 #[test]
-#[ignore]
+#[ignore = "speed measurement; needs LJ_VORBIS_FIXTURES, the files make-fixtures.sh makes; run in release with --nocapture"]
 fn speed() {
-    let Some(dir) = corpus() else {
-        return;
-    };
+    let dir = corpus();
     let data = fs::read(dir.join("speed_5min_q5.ogg")).unwrap();
     let mut best = f64::MAX;
     let mut frames = 0;

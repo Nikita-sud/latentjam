@@ -13,15 +13,53 @@
 # uncut file's reference), mux_* (multiplexed; references are the first Vorbis stream's),
 # shift_* (re-paged with a negative or positive start; references from ffmpeg/oggdec as usual),
 # nonconf_* (granules moved against the spec's rules; only a hand-made .f32 reference).
-# Install the tools in the container first:  apt-get install vorbis-tools
-# Run inside the linux-check container:  LJ_VORBIS_FIXTURES=/tmp/ljvorbis sh make-fixtures.sh
+# Without vorbis-tools, tests/vorbisref.c does their part over the system's libvorbisenc and
+# libvorbisfile (needs a C compiler, pkg-config and the libvorbis headers).
+#   LJ_VORBIS_FIXTURES=/tmp/ljvorbis sh make-fixtures.sh
 set -eu
 
 OUT=${LJ_VORBIS_FIXTURES:?set LJ_VORBIS_FIXTURES to the output directory}
+HERE=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$OUT"
 cd "$OUT"
 FF="ffmpeg -hide_banner -loglevel error -y"
 D=4   # seconds per clip
+
+if ! command -v oggenc >/dev/null || ! command -v oggdec >/dev/null; then
+    echo "== no vorbis-tools: vorbisref over libvorbis $(pkg-config --modversion vorbis)"
+    # shellcheck disable=SC2046
+    cc -O2 -o .vorbisref "$HERE/vorbisref.c" $(pkg-config --cflags --libs vorbisenc vorbisfile vorbis ogg) -lm
+    # The options this script uses: -Q -q -b -m -M --managed --resample --downmix -o.
+    oggenc() {
+        q=3 min=-1 nom=-1 max=-1 conv="" oe_out="" oe_in=""
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                -Q | --managed) ;;
+                -q) q=$2; shift ;;
+                -b) nom=$(($2 * 1000)); shift ;;
+                -m) min=$(($2 * 1000)); shift ;;
+                -M) max=$(($2 * 1000)); shift ;;
+                --resample) conv="$conv -ar $2"; shift ;;
+                --downmix) conv="$conv -ac 1" ;;
+                -o) oe_out=$2; shift ;;
+                -*) echo "oggenc stand-in: unknown option $1" >&2; return 1 ;;
+                *) oe_in=$1 ;;
+            esac
+            shift
+        done
+        if [ -n "$conv" ]; then
+            # shellcheck disable=SC2086
+            $FF -i "$oe_in" $conv -c:a pcm_s16le m_conv.wav
+            oe_in=m_conv.wav
+        fi
+        if [ "$min$nom$max" = "-1-1-1" ]; then
+            ./.vorbisref enc "$oe_in" "$oe_out" quality "$q"
+        else
+            ./.vorbisref enc "$oe_in" "$oe_out" managed "$min" "$nom" "$max"
+        fi
+    }
+    oggdec() { ./.vorbisref dec "$5" "$4"; } # oggdec -Q -R -o OUT IN
+fi
 
 # Test signals (lavfi). "music": chords, a tremolo, a sweep, castanet-like clicks (they force
 # short blocks), a quiet noise floor and a silent gap.
@@ -150,7 +188,7 @@ cat link_a.ogg oe_pink_q6.ogg > chain_rate_change.ogg
 cp link_a.ogg.f32 chain_rate_change.ogg.f32
 cp link_a.ogg.s16 chain_rate_change.ogg.s16
 for f in oe_music_q5 oe_long40_q5; do
-    size=$(stat -c %s $f.ogg)
+    size=$(($(wc -c < $f.ogg)))
     head -c $((size * 61 / 100)) $f.ogg > cut_$f.ogg
     cp $f.ogg.f32 cut_$f.ogg.full.f32
 done
@@ -286,5 +324,5 @@ $FF -f lavfi -i "$(sig music | sed "s/d=$D/d=300/")" -ar 44100 -c:a pcm_s16le sp
 oggenc -Q -q 5 -o speed_5min_q5.ogg speed_master.wav
 rm -f speed_master.wav link_a.ogg link_b.ogg link_*.f32 link_*.s16
 
-rm -f m_*.wav
+rm -f m_*.wav .vorbisref
 echo "done: $(ls *.ogg | wc -l) Ogg files in $OUT"

@@ -21,7 +21,8 @@ if [ -n "$(git -C "$REPO" status --porcelain -- core/ort-ops androidApp/src/main
   REV="$REV+dirty"
 fi
 
-docker build -t "$IMAGE" "$HERE"
+# REUSE_IMAGE=1 takes the image as it is, so nothing is fetched.
+[ -n "${REUSE_IMAGE:-}" ] || docker build -t "$IMAGE" "$HERE"
 docker rm -f ljgold-run >/dev/null 2>&1 || true
 docker run --rm --name ljgold-run \
   -v "$REPO:/repo:ro" -v "$OUT:/out" \
