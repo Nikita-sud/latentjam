@@ -74,6 +74,38 @@ mod imp {
             // SAFETY: see the module.
             unsafe { (V4(vuzp1q_f32(self.0, o.0)), V4(vuzp2q_f32(self.0, o.0))) }
         }
+        /// The four as `f64`.
+        #[inline(always)]
+        pub(crate) fn widened(self) -> D4 {
+            // SAFETY: see the module.
+            unsafe {
+                D4(
+                    vcvt_f64_f32(vget_low_f32(self.0)),
+                    vcvt_high_f64_f32(self.0),
+                )
+            }
+        }
+    }
+
+    /// Four `f64`.
+    #[derive(Clone, Copy)]
+    pub(crate) struct D4(float64x2_t, float64x2_t);
+
+    impl D4 {
+        #[inline(always)]
+        pub(crate) fn add(self, o: Self) -> Self {
+            // SAFETY: see the module.
+            unsafe { D4(vaddq_f64(self.0, o.0), vaddq_f64(self.1, o.1)) }
+        }
+        #[inline(always)]
+        pub(crate) fn store(self, to: &mut [f64; 4]) {
+            let (low, high) = to.split_at_mut(2);
+            // SAFETY: two values each, see the module.
+            unsafe {
+                vst1q_f64(low.as_mut_ptr(), self.0);
+                vst1q_f64(high.as_mut_ptr(), self.1);
+            }
+        }
     }
 }
 
@@ -148,6 +180,38 @@ mod imp {
                 )
             }
         }
+        /// The four as `f64`.
+        #[inline(always)]
+        pub(crate) fn widened(self) -> D4 {
+            // SAFETY: see the module.
+            unsafe {
+                D4(
+                    _mm_cvtps_pd(self.0),
+                    _mm_cvtps_pd(_mm_movehl_ps(self.0, self.0)),
+                )
+            }
+        }
+    }
+
+    /// Four `f64`.
+    #[derive(Clone, Copy)]
+    pub(crate) struct D4(__m128d, __m128d);
+
+    impl D4 {
+        #[inline(always)]
+        pub(crate) fn add(self, o: Self) -> Self {
+            // SAFETY: see the module.
+            unsafe { D4(_mm_add_pd(self.0, o.0), _mm_add_pd(self.1, o.1)) }
+        }
+        #[inline(always)]
+        pub(crate) fn store(self, to: &mut [f64; 4]) {
+            let (low, high) = to.split_at_mut(2);
+            // SAFETY: two values each, see the module.
+            unsafe {
+                _mm_storeu_pd(low.as_mut_ptr(), self.0);
+                _mm_storeu_pd(high.as_mut_ptr(), self.1);
+            }
+        }
     }
 }
 
@@ -200,13 +264,31 @@ mod plain {
             let (a, b) = (self.0, o.0);
             (V4([a[0], a[2], b[0], b[2]]), V4([a[1], a[3], b[1], b[3]]))
         }
+        #[inline(always)]
+        pub(crate) fn widened(self) -> D4 {
+            D4(self.0.map(f64::from))
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    pub(crate) struct D4([f64; 4]);
+
+    impl D4 {
+        #[inline(always)]
+        pub(crate) fn add(self, o: Self) -> Self {
+            D4(std::array::from_fn(|i| self.0[i] + o.0[i]))
+        }
+        #[inline(always)]
+        pub(crate) fn store(self, to: &mut [f64; 4]) {
+            *to = self.0;
+        }
     }
 }
 
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
-pub(crate) use imp::V4;
+pub(crate) use imp::{D4, V4};
 #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
-pub(crate) use plain::V4;
+pub(crate) use plain::{D4, V4};
 
 impl V4 {
     /// The transposed square: vector i holds lane i of each.
@@ -263,6 +345,12 @@ fn a_lane_is_the_scalar_operation() {
                     assert!(v == w || f32::from_bits(v).is_nan() && f32::from_bits(w).is_nan());
                 }
             }
+        }
+        let (mut wide, mut want) = ([0.0; 4], [0.0; 4]);
+        x.widened().add(y.widened()).store(&mut wide);
+        p.widened().add(q.widened()).store(&mut want);
+        for (v, w) in wide.into_iter().zip(want) {
+            assert!(v.to_bits() == w.to_bits() || v.is_nan() && w.is_nan());
         }
         let t = V4::transposed([x, y, y, x]).map(get);
         for (i, row) in t.iter().enumerate() {

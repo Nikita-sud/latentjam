@@ -12,21 +12,27 @@ use std::sync::OnceLock;
 use crate::bits::BitReader;
 use crate::core::{cmin, FRAME};
 use crate::huffman::HuffTable;
-use crate::ps::ParametricStereo;
+use crate::ps::{ParametricStereo, HYBRID_QMF};
 use crate::tables::*;
+use crate::v4::{D4, V4};
 
 #[cfg(test)]
 #[path = "sbr_plain.rs"]
 mod plain;
 
-/// One sample of one QMF band.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Cplx {
-    pub re: f32,
-    pub im: f32,
+/// One slot of `N` QMF bands: the real parts side by side, then the imaginary ones.
+#[derive(Clone, Copy, Debug)]
+pub struct Row<const N: usize> {
+    pub re: [f32; N],
+    pub im: [f32; N],
 }
 
-const ZERO: Cplx = Cplx { re: 0.0, im: 0.0 };
+impl<const N: usize> Row<N> {
+    pub(crate) const ZERO: Self = Row {
+        re: [0.0; N],
+        im: [0.0; N],
+    };
+}
 
 pub(crate) const SLOTS: usize = 32; // QMF slots of a frame: 16 time slots of 2 QMF samples
 const HF_GEN: usize = 8; // slots of low band the generator keeps from the frame before
@@ -941,45 +947,36 @@ fn dequantise_coupled(
 
 // ------------------------------------------------------------------------------- QMF bank
 
-/// Outputs a filterbank sum is made for at a time.
+/// Outputs a synthesis sum is made for at a time.
 const LANES: usize = 16;
 
 /// The factors of the two filterbanks. Every output is a sum over the inputs in their order; the
-/// factors lie so that [`LANES`] of these sums run side by side: [block of outputs][input].
+/// factors lie so that the sums of many outputs run side by side.
 struct QmfTables {
-    /// 2 exp(i pi/64 (k + 1/2)(2n - 1/2)), [block of k][n][k in the block].
-    analysis: Vec<[Factors; 64]>,
+    /// Every other of the prototype's values, as the analysis takes them.
+    window: [f32; 320],
+    /// 2 exp(i pi/64 (k + 1/2)(2n - 1/2)), [n][k].
+    analysis: Box<[Row<32>; 64]>,
     /// 1/64 exp(i pi/128 (k + 1/2)(2n - 255)), [block of n][k][n in the block].
-    synthesis: Vec<[Factors; 64]>,
+    synthesis: Vec<[Row<LANES>; 64]>,
     /// The synthesis factors of output 127 - n are those of n with the real part negated, bit
     /// for bit, as they are in exact arithmetic: whether they also are here is up to the C
     /// library's sine and cosine.
     mirrored: bool,
 }
 
-#[derive(Clone, Copy)]
-struct Factors {
-    re: [f32; LANES],
-    im: [f32; LANES],
-}
-
 fn qmf_tables() -> &'static QmfTables {
     static T: OnceLock<QmfTables> = OnceLock::new();
     T.get_or_init(|| {
-        const NONE: [Factors; 64] = [Factors {
-            re: [0.0; LANES],
-            im: [0.0; LANES],
-        }; 64];
-        let mut analysis = vec![NONE; 32 / LANES];
-        for k in 0..32 {
-            for n in 0..64 {
+        let mut analysis = Box::new([Row::ZERO; 64]);
+        for (n, row) in analysis.iter_mut().enumerate() {
+            for k in 0..32 {
                 let angle = PI / 64.0 * (k as f64 + 0.5) * ((2 * n) as f64 - 0.5);
-                let f = &mut analysis[k / LANES][n];
-                f.re[k % LANES] = (2.0 * angle.cos()) as f32;
-                f.im[k % LANES] = (2.0 * angle.sin()) as f32;
+                row.re[k] = (2.0 * angle.cos()) as f32;
+                row.im[k] = (2.0 * angle.sin()) as f32;
             }
         }
-        let mut synthesis = vec![NONE; 128 / LANES];
+        let mut synthesis = vec![[Row::ZERO; 64]; 128 / LANES];
         for n in 0..128 {
             for k in 0..64 {
                 let angle = PI / 128.0 * (k as f64 + 0.5) * (2 * n as i32 - 255) as f64;
@@ -998,6 +995,7 @@ fn qmf_tables() -> &'static QmfTables {
             })
         });
         QmfTables {
+            window: std::array::from_fn(|n| SBR_QMF_C[2 * n]),
             analysis,
             synthesis,
             mirrored,
@@ -1005,53 +1003,68 @@ fn qmf_tables() -> &'static QmfTables {
     })
 }
 
-/// 32 new samples to one slot of 32 complex bands, 4.6.18.4.1.
-pub(crate) fn analyse_slot(history: &mut [f32; 320], input: &[f32], out: &mut [Cplx; 32]) {
+/// Samples the analysis of a slot looks at.
+pub(crate) const ANALYSIS_TAPS: usize = 320;
+
+/// The bands `from` to `to` (both multiples of four, `to` at most 32) of one slot of 32, 4.6.18.4.1.
+/// `history`: the slot's 32 samples and the 288 before them at the level of 16-bit samples, the
+/// newest first.
+pub(crate) fn analyse_slot(
+    history: &[f32; ANALYSIS_TAPS],
+    from: usize,
+    to: usize,
+    out: &mut Row<32>,
+) {
     let t = qmf_tables();
-    history.copy_within(0..288, 32);
-    for n in 0..32 {
-        history[31 - n] = input[n] * LEVEL_SCALE;
-    }
     let mut folded = [0.0f32; 64];
-    for (h, c) in history
-        .as_chunks::<64>()
-        .0
-        .iter()
-        .zip(SBR_QMF_C.as_chunks::<128>().0)
-    {
-        for n in 0..64 {
-            folded[n] += h[n] * c[2 * n];
+    let (history, window) = (history.as_chunks::<16>().0, t.window.as_chunks::<16>().0);
+    for (i, out) in folded.as_chunks_mut::<16>().0.iter_mut().enumerate() {
+        let mut sum = [0.0f32; 16];
+        for (h, c) in history[i..].iter().zip(&window[i..]).step_by(4) {
+            for n in 0..16 {
+                sum[n] += h[n] * c[n];
+            }
         }
+        *out = sum;
     }
-    for (out, block) in out.as_chunks_mut::<LANES>().0.iter_mut().zip(&t.analysis) {
-        let mut re = [0.0f32; LANES];
-        let mut im = [0.0f32; LANES];
-        analyse_bands(&folded, block, &mut re, &mut im);
-        for ((o, re), im) in out.iter_mut().zip(re).zip(im) {
-            *o = Cplx { re, im };
-        }
+    let mut k = from;
+    while k < to {
+        // As many sums at a time as registers hold; not few, where each would wait for its own
+        // last addition.
+        k += match to - k {
+            24 => analyse_bands::<24>(&folded, &t.analysis, k, out),
+            20 => analyse_bands::<20>(&folded, &t.analysis, k, out),
+            16.. => analyse_bands::<16>(&folded, &t.analysis, k, out),
+            12.. => analyse_bands::<12>(&folded, &t.analysis, k, out),
+            8.. => analyse_bands::<8>(&folded, &t.analysis, k, out),
+            _ => analyse_bands::<4>(&folded, &t.analysis, k, out),
+        };
     }
 }
 
-/// The sums of one block of analysis bands. Not inlined: seeing the pairs its results end in,
-/// the compiler works on (re, im) pairs instead of on whole vectors of each, at twice the time.
+/// The sums of `N` analysis bands from `at` on; `N`. Not inlined: a function of its own is what
+/// the compiler makes whole vectors of.
 #[inline(never)]
-fn analyse_bands(
+fn analyse_bands<const N: usize>(
     folded: &[f32; 64],
-    factors: &[Factors; 64],
-    re: &mut [f32; LANES],
-    im: &mut [f32; LANES],
-) {
-    let (mut sum_re, mut sum_im) = ([0.0f32; LANES], [0.0f32; LANES]);
+    factors: &[Row<32>; 64],
+    at: usize,
+    out: &mut Row<32>,
+) -> usize {
+    let (mut re, mut im) = ([0.0f32; N], [0.0f32; N]);
+    assert!(at + N <= 32);
     for (&x, f) in folded.iter().zip(factors) {
-        for i in 0..LANES {
-            sum_re[i] += x * f.re[i];
+        let (fr, fi) = (&f.re[at..at + N], &f.im[at..at + N]);
+        for i in 0..N {
+            re[i] += x * fr[i];
         }
-        for i in 0..LANES {
-            sum_im[i] += x * f.im[i];
+        for i in 0..N {
+            im[i] += x * fi[i];
         }
     }
-    (*re, *im) = (sum_re, sum_im);
+    out.re[at..at + N].copy_from_slice(&re);
+    out.im[at..at + N].copy_from_slice(&im);
+    N
 }
 
 /// The synthesis bank's memory: ten slots of 128 values, the newest first. A new slot goes in
@@ -1087,46 +1100,52 @@ impl SynthesisHistory {
     }
 }
 
-/// One slot of 64 complex bands to 64 samples, 4.6.18.4.2.
-pub(crate) fn synthesise_slot(history: &mut SynthesisHistory, input: &[Cplx; 64], out: &mut [f32]) {
+/// One slot of 64 complex bands to 64 samples, 4.6.18.4.2. The sign of a band's zero does not
+/// matter: the sums start at +0, and what starts so never becomes -0, so that a zero of either
+/// sign adds nothing.
+pub(crate) fn synthesise_slot(history: &mut SynthesisHistory, input: &Row<64>, out: &mut [f32]) {
     let t = qmf_tables();
     let history = history.next();
-    // The bands above the last one with sound add a zero of either sign to each sum. The sums
-    // start at +0, and what starts so never becomes -0: adding such a zero changes nothing.
-    let used = input
-        .iter()
-        .rposition(|x| x.re != 0.0 || x.im != 0.0)
+    // Nor do the bands above the last one with sound.
+    let used = (0..64)
+        .rposition(|k| input.re[k] != 0.0 || input.im[k] != 0.0)
         .map_or(0, |last| last + 1);
     let slot = history.first_chunk_mut::<128>().expect("a slot");
     if t.mirrored {
-        modulate_mirrored(t, &input[..used], slot);
+        modulate_mirrored(t, input, used, slot);
     } else {
-        modulate(t, &input[..used], slot);
+        modulate(t, input, used, slot);
     }
-    let mut sum = [0.0f32; 64];
-    for (h, c) in history
-        .as_chunks::<256>()
-        .0
-        .iter()
-        .zip(SBR_QMF_C.as_chunks::<128>().0)
-    {
-        for k in 0..64 {
-            sum[k] += h[k] * c[k];
-            sum[k] += h[192 + k] * c[64 + k];
+    let (history, window) = (history.as_chunks::<16>().0, SBR_QMF_C.as_chunks::<16>().0);
+    for (i, out) in out[..64].as_chunks_mut::<16>().0.iter_mut().enumerate() {
+        let mut sum = [0.0f32; 16];
+        // 256 of the memory go with 128 of the window: the first 64 and the last of each.
+        for (h, c) in history
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .zip(window.as_chunks::<8>().0)
+        {
+            for n in 0..16 {
+                sum[n] += h[i][n] * c[i][n];
+            }
+            for n in 0..16 {
+                sum[n] += h[12 + i][n] * c[4 + i][n];
+            }
         }
-    }
-    for (o, s) in out[..64].iter_mut().zip(sum) {
-        *o = s * (1.0f32 / LEVEL_SCALE);
+        for (o, s) in out.iter_mut().zip(sum) {
+            *o = s * (1.0f32 / LEVEL_SCALE);
+        }
     }
 }
 
-/// The 128 sums of a synthesis slot over the bands `input`.
-fn modulate(t: &QmfTables, input: &[Cplx], slot: &mut [f32; 128]) {
+/// The 128 sums of a synthesis slot over the first `used` bands.
+fn modulate(t: &QmfTables, input: &Row<64>, used: usize, slot: &mut [f32; 128]) {
     for (out, block) in slot.as_chunks_mut::<LANES>().0.iter_mut().zip(&t.synthesis) {
         let mut sum = [0.0f32; LANES];
-        for (x, f) in input.iter().zip(block) {
+        for ((&re, &im), f) in input.re[..used].iter().zip(&input.im).zip(block) {
             for i in 0..LANES {
-                sum[i] += x.re * f.re[i] - x.im * f.im[i];
+                sum[i] += re * f.re[i] - im * f.im[i];
             }
         }
         *out = sum;
@@ -1136,7 +1155,7 @@ fn modulate(t: &QmfTables, input: &[Cplx], slot: &mut [f32; 128]) {
 /// [`modulate`] for mirrored factors: where the sum for n adds p - q, the one for 127 - n adds
 /// -p - q. Rounding does not depend on the sign, so that sum is minus the one of p + q, but for
 /// the sign of a zero, which is + in every sum that starts at +0: hence `0.0 -`.
-fn modulate_mirrored(t: &QmfTables, input: &[Cplx], slot: &mut [f32; 128]) {
+fn modulate_mirrored(t: &QmfTables, input: &Row<64>, used: usize, slot: &mut [f32; 128]) {
     let (front, back) = slot.split_at_mut(64);
     for ((out, mirror), block) in front
         .as_chunks_mut::<LANES>()
@@ -1147,10 +1166,10 @@ fn modulate_mirrored(t: &QmfTables, input: &[Cplx], slot: &mut [f32; 128]) {
     {
         let mut sum = [0.0f32; LANES];
         let mut other = [0.0f32; LANES];
-        for (x, f) in input.iter().zip(block) {
+        for ((&re, &im), f) in input.re[..used].iter().zip(&input.im).zip(block) {
             for i in 0..LANES {
-                let p = x.re * f.re[i];
-                let q = x.im * f.im[i];
+                let p = re * f.re[i];
+                let q = im * f.im[i];
                 sum[i] += p - q;
                 other[i] += p + q;
             }
@@ -1164,14 +1183,22 @@ fn modulate_mirrored(t: &QmfTables, input: &[Cplx], slot: &mut [f32; 128]) {
 
 // --------------------------------------------------------------------------- signal state
 
+/// Samples of the frames before that the analysis looks at.
+const ANALYSIS_PAST: usize = ANALYSIS_TAPS - 32;
+
 /// One channel's signal history.
 struct ChannelState {
-    analysis: [f32; 320],
+    /// The last frame of the core at the level of 16-bit samples and what came before it, the
+    /// newest sample first.
+    samples: [f32; FRAME + ANALYSIS_PAST],
     synthesis: SynthesisHistory,
     /// The low band; slot s of the frame is at s + HF_GEN.
-    low: [[Cplx; 32]; STORED],
+    low: [Row<32>; STORED],
+    /// How many bands of `low` were made for the last frame: a frame with a high band takes none
+    /// above it.
+    analysed: usize,
     /// The adjusted high band by frame slot; what runs past the frame waits at 32..
-    high: [[Cplx; 64]; STORED],
+    high: [Row<64>; STORED],
     /// The slots at the start of the next frame the envelope of this frame still covers.
     tail_end: i32,
     tail_kx: i32,
@@ -1194,10 +1221,11 @@ struct ChannelState {
 impl ChannelState {
     fn new() -> Box<Self> {
         let mut c = Box::new(ChannelState {
-            analysis: [0.0; 320],
+            samples: [0.0; FRAME + ANALYSIS_PAST],
             synthesis: SynthesisHistory::new(),
-            low: [[ZERO; 32]; STORED],
-            high: [[ZERO; 64]; STORED],
+            low: [Row::ZERO; STORED],
+            analysed: 32,
+            high: [Row::ZERO; STORED],
             tail_end: 0,
             tail_kx: 0,
             tail_m: 0,
@@ -1217,10 +1245,11 @@ impl ChannelState {
     }
 
     fn clear(&mut self) {
-        self.analysis = [0.0; 320];
+        self.samples = [0.0; FRAME + ANALYSIS_PAST];
         self.synthesis = SynthesisHistory::new();
-        self.low = [[ZERO; 32]; STORED];
-        self.high = [[ZERO; 64]; STORED];
+        self.low = [Row::ZERO; STORED];
+        self.analysed = 32;
+        self.high = [Row::ZERO; STORED];
         self.tail_end = 0;
         self.tail_kx = 0;
         self.tail_m = 0;
@@ -1240,11 +1269,72 @@ impl ChannelState {
         self.noise_index = 0;
         self.sine_index = 0;
     }
+
+    /// The bands `from` to `to` of slot `s` of the frame in `samples`.
+    fn analyse_bands(&mut self, s: usize, from: usize, to: usize) {
+        let history = self.samples[32 * (SLOTS - 1 - s)..]
+            .first_chunk()
+            .expect("a slot's samples");
+        analyse_slot(history, from, to, &mut self.low[HF_GEN + s]);
+    }
+
+    /// Takes a frame of the core into `low`, after the last slots of the one before. `bands`:
+    /// those of the frame's high band, if it has one.
+    fn analyse(&mut self, core: &[f32; FRAME], bands: Option<&Bands>) {
+        let wanted = match bands {
+            // Below the high band, what is copied up from, and what parametric stereo looks at of
+            // the slots after its frame.
+            Some(b) => (b.kx as usize)
+                .max(b.sources().end)
+                .max(HYBRID_QMF)
+                .next_multiple_of(4)
+                .max(16),
+            None => 32,
+        };
+        // A frame without a high band is heard up to the top, and it starts with slots of the
+        // last one.
+        if bands.is_none() && self.analysed < 32 {
+            for s in SLOTS - HF_GEN..SLOTS {
+                self.analyse_bands(s, self.analysed, 32);
+            }
+        }
+        self.low.copy_within(SLOTS..STORED, 0);
+        self.samples.copy_within(..ANALYSIS_PAST, FRAME);
+        for (to, &x) in self.samples[..FRAME].iter_mut().rev().zip(core) {
+            *to = x * LEVEL_SCALE;
+        }
+        for s in 0..SLOTS {
+            self.analyse_bands(s, 0, wanted);
+        }
+        self.analysed = wanted;
+        // The low band of a frame ends where its high band began: what the core has above that
+        // is not to be heard, also not when this frame, which still reads the last one's final
+        // slots, has its border higher.
+        if bands.is_some() {
+            for row in &mut self.low[..HF_GEN] {
+                row.re[self.low_bands as usize..].fill(0.0);
+                row.im[self.low_bands as usize..].fill(0.0);
+            }
+        }
+        self.low_bands = bands.map_or(32, |b| b.kx);
+    }
+}
+
+impl Bands {
+    /// The low bands the patches copy from, between the lowest and the highest.
+    fn sources(&self) -> std::ops::Range<usize> {
+        let patches = self.patch_start.iter().zip(&self.patch_bands);
+        let patches = patches.take(self.patch_count as usize);
+        let (from, to) = patches.fold((32, 0), |(from, to), (&start, &bands)| {
+            (start.min(from), (start + bands).max(to))
+        });
+        from.clamp(0, 32) as usize..to.clamp(0, 32) as usize
+    }
 }
 
 /// High band generation, 4.6.18.6: each high band is a low band, flattened by a second order
-/// predictor.
-fn generate(b: &Bands, f: &FrameData, c: &mut ChannelState, made: &mut [[Cplx; 64]; STORED]) {
+/// predictor. Of `made`, the frame's slots and the bands of its high band are written.
+fn generate(b: &Bands, f: &FrameData, c: &mut ChannelState, made: &mut [Row<64>; STORED]) {
     // The chirp factors: how much of the prediction is taken back, per noise band.
     const NEW_CHIRP: [[f32; 4]; 4] = [
         [0.0, 0.6, 0.0, 0.0],
@@ -1271,20 +1361,18 @@ fn generate(b: &Bands, f: &FrameData, c: &mut ChannelState, made: &mut [[Cplx; 6
 
     let first = 2 * f.grid.border[0] as usize;
     let end = 2 * f.grid.border[f.grid.envelopes as usize] as usize;
-    for row in made.iter_mut() {
-        *row = [ZERO; 64];
-    }
-    let cov = Covariances::of(&c.low);
+    let cov = Covariances::of(&c.low, b.sources());
+    let mut silent = [true; 64];
     let mut target = b.kx;
     for p in 0..b.patch_count as usize {
         // This patch's bands that exist at both ends, and their predictors.
-        let mut from = 64usize;
+        let mut from = 0usize;
         let mut count = 0usize;
         let mut to = 0usize;
-        let mut c0re = [0.0f32; 32];
-        let mut c0im = [0.0f32; 32];
-        let mut c1re = [0.0f32; 32];
-        let mut c1im = [0.0f32; 32];
+        let mut predictor = Predictor {
+            c0: Row::ZERO,
+            c1: Row::ZERO,
+        };
         for x in 0..b.patch_bands[p] {
             let source = b.patch_start[p] + x;
             let tgt = target;
@@ -1324,30 +1412,67 @@ fn generate(b: &Bands, f: &FrameData, c: &mut ChannelState, made: &mut [[Cplx; 6
             }
             let bw = c.chirp[q];
             let bw2 = bw * bw;
-            c0re[count] = a0re as f32 * bw;
-            c0im[count] = a0im as f32 * bw;
-            c1re[count] = a1re as f32 * bw2;
-            c1im[count] = a1im as f32 * bw2;
+            predictor.c0.re[count] = a0re as f32 * bw;
+            predictor.c0.im[count] = a0im as f32 * bw;
+            predictor.c1.re[count] = a1re as f32 * bw2;
+            predictor.c1.im[count] = a1im as f32 * bw2;
             count += 1;
         }
+        silent[to..to + count].fill(false);
         // Slot by slot: the bands of a slot lie side by side.
         for s in first..end {
-            let out = &mut made[s][to..to + count];
-            let x0 = &c.low[s + 2][from..from + count];
-            let x1 = &c.low[s + 1][from..from + count];
-            let x2 = &c.low[s][from..from + count];
-            for (i, (((o, x0), x1), x2)) in out.iter_mut().zip(x0).zip(x1).zip(x2).enumerate() {
-                let (c0re, c0im) = (c0re[i & 31], c0im[i & 31]);
-                let (c1re, c1im) = (c1re[i & 31], c1im[i & 31]);
-                o.re = x0.re + c0re * x1.re - c0im * x1.im + c1re * x2.re - c1im * x2.im;
-                o.im = x0.im + c0re * x1.im + c0im * x1.re + c1re * x2.im + c1im * x2.re;
+            let out = &mut made[s];
+            let past = c.low[s..].first_chunk().expect("three slots");
+            predictor.run(
+                past,
+                from,
+                &mut out.re[to..to + count],
+                &mut out.im[to..to + count],
+            );
+        }
+    }
+    for k in (b.kx..b.kx + b.m).map(|k| k as usize) {
+        if silent[k] {
+            for row in &mut made[first..end] {
+                (row.re[k], row.im[k]) = (0.0, 0.0);
             }
         }
     }
 }
 
-/// The covariances of every low band with itself one and two slots back, over the frame and six
-/// slots: each a sum over the slots in turn, made for all bands side by side.
+/// What a patch's bands take of their low bands one and two slots back.
+struct Predictor {
+    c0: Row<32>,
+    c1: Row<32>,
+}
+
+impl Predictor {
+    /// One slot of the patch whose first source is `from`; `past`: the low band two slots back,
+    /// one slot back and now.
+    #[inline(never)]
+    fn run(&self, past: &[Row<32>; 3], from: usize, re: &mut [f32], im: &mut [f32]) {
+        let n = re.len();
+        let im = &mut im[..n];
+        let [x2, x1, x0] = past;
+        let (x0re, x0im) = (&x0.re[from..from + n], &x0.im[from..from + n]);
+        let (x1re, x1im) = (&x1.re[from..from + n], &x1.im[from..from + n]);
+        let (x2re, x2im) = (&x2.re[from..from + n], &x2.im[from..from + n]);
+        let (c0re, c0im) = (&self.c0.re[..n], &self.c0.im[..n]);
+        let (c1re, c1im) = (&self.c1.re[..n], &self.c1.im[..n]);
+        for i in 0..n {
+            re[i] = x0re[i] + c0re[i] * x1re[i] - c0im[i] * x1im[i] + c1re[i] * x2re[i]
+                - c1im[i] * x2im[i];
+            im[i] = x0im[i]
+                + c0re[i] * x1im[i]
+                + c0im[i] * x1re[i]
+                + c1re[i] * x2im[i]
+                + c1im[i] * x2re[i];
+        }
+    }
+}
+
+/// The covariances of low bands with themselves one and two slots back, over the frame and six
+/// slots: each a sum over the slots in turn.
 struct Covariances {
     r01re: [f64; 32],
     r01im: [f64; 32],
@@ -1360,57 +1485,84 @@ struct Covariances {
 }
 
 impl Covariances {
-    fn of(low: &[[Cplx; 32]; STORED]) -> Self {
+    /// Those of `bands` (and of a few beside them).
+    fn of(low: &[Row<32>; STORED], bands: std::ops::Range<usize>) -> Self {
         const NONE: [f64; 32] = [0.0; 32];
-        let (mut r01re, mut r01im, mut r02re, mut r02im) = (NONE, NONE, NONE, NONE);
-        let (mut r11, mut r12re, mut r12im, mut r22) = (NONE, NONE, NONE, NONE);
-        for n in 0..SLOTS + 6 {
-            let (l0, l1, l2) = (&low[n + 2], &low[n + 1], &low[n]);
-            for k in 0..32 {
-                let (x0, x1) = (l0[k], l1[k]);
-                r01re[k] += (x0.re * x1.re + x0.im * x1.im) as f64;
-                r01im[k] += (x0.im * x1.re - x0.re * x1.im) as f64;
-            }
-            for k in 0..32 {
-                let (x0, x2) = (l0[k], l2[k]);
-                r02re[k] += (x0.re * x2.re + x0.im * x2.im) as f64;
-                r02im[k] += (x0.im * x2.re - x0.re * x2.im) as f64;
-            }
-            for k in 0..32 {
-                let (x1, x2) = (l1[k], l2[k]);
-                r12re[k] += (x1.re * x2.re + x1.im * x2.im) as f64;
-                r12im[k] += (x1.im * x2.re - x1.re * x2.im) as f64;
-            }
-            for k in 0..32 {
-                let (x1, x2) = (l1[k], l2[k]);
-                r11[k] += (x1.re * x1.re + x1.im * x1.im) as f64;
-                r22[k] += (x2.re * x2.re + x2.im * x2.im) as f64;
-            }
+        let mut c = Covariances {
+            r01re: NONE,
+            r01im: NONE,
+            r02re: NONE,
+            r02im: NONE,
+            r11: NONE,
+            r12re: NONE,
+            r12im: NONE,
+            r22: NONE,
+        };
+        for block in bands.start / 4..bands.end.div_ceil(4) {
+            c.four(low, block);
         }
-        Covariances {
-            r01re,
-            r01im,
-            r02re,
-            r02im,
-            r11,
-            r12re,
-            r12im,
-            r22,
+        c
+    }
+
+    /// Four bands side by side. A slot's product with the one before it counts in the sums of
+    /// both the first lag and, a slot later, of the lag between the two older slots; so does its
+    /// energy.
+    fn four(&mut self, low: &[Row<32>; STORED], block: usize) {
+        const LAST: usize = SLOTS + 6;
+        let fours = |s: usize| {
+            let row = &low[s];
+            (
+                V4::load(&row.re.as_chunks::<4>().0[block]),
+                V4::load(&row.im.as_chunks::<4>().0[block]),
+            )
+        };
+        // a times b conjugated.
+        let product = |a: (V4, V4), b: (V4, V4)| {
+            (
+                a.0.mul(b.0).add(a.1.mul(b.1)).widened(),
+                a.1.mul(b.0).sub(a.0.mul(b.1)).widened(),
+            )
+        };
+        let energy = |a: (V4, V4)| a.0.mul(a.0).add(a.1.mul(a.1)).widened();
+        let zero = V4::splat(0.0).widened();
+        let (mut r01, mut r02, mut r12) = ((zero, zero), (zero, zero), (zero, zero));
+        let (mut r11, mut r22) = (zero, zero);
+        let add = |sum: &mut (D4, D4), x: (D4, D4)| {
+            sum.0 = sum.0.add(x.0);
+            sum.1 = sum.1.add(x.1);
+        };
+        let (mut x2, mut x1) = (fours(0), fours(1));
+        // Of slots n + 1 and n, where r12 and r22 take them.
+        let (mut lag, mut power) = (product(x1, x2), energy(x2));
+        for n in 0..LAST {
+            let x0 = fours(n + 2);
+            add(&mut r12, lag);
+            r22 = r22.add(power);
+            (lag, power) = (product(x0, x1), energy(x1));
+            add(&mut r01, lag);
+            r11 = r11.add(power);
+            add(&mut r02, product(x0, x2));
+            (x2, x1) = (x1, x0);
+        }
+        for (to, sum) in [
+            (&mut self.r01re, r01.0),
+            (&mut self.r01im, r01.1),
+            (&mut self.r02re, r02.0),
+            (&mut self.r02im, r02.1),
+            (&mut self.r12re, r12.0),
+            (&mut self.r12im, r12.1),
+            (&mut self.r11, r11),
+            (&mut self.r22, r22),
+        ] {
+            sum.store(&mut to.as_chunks_mut::<4>().0[block]);
         }
     }
 }
 
 /// High band adjustment, 4.6.18.7: gains towards the transmitted envelope, plus the noise floor
 /// and sinusoids.
-fn adjust(h: &Header, b: &Bands, f: &FrameData, c: &mut ChannelState, made: &[[Cplx; 64]; STORED]) {
+fn adjust(h: &Header, b: &Bands, f: &FrameData, c: &mut ChannelState, made: &[Row<64>; STORED]) {
     const LIMITER_GAIN: [f32; 4] = [0.70795, 1.0, 1.41254, 1.0e10];
-    const SMOOTH: [f32; SMOOTHING + 1] = [
-        0.33333333333333,
-        0.30150283239582,
-        0.21816949906249,
-        0.11516383427084,
-        0.03183050093751,
-    ];
     const SINE_RE: [f32; 4] = [1.0, 0.0, -1.0, 0.0];
     const SINE_IM: [f32; 4] = [0.0, 1.0, 0.0, -1.0];
     let g = &f.grid;
@@ -1418,6 +1570,7 @@ fn adjust(h: &Header, b: &Bands, f: &FrameData, c: &mut ChannelState, made: &[[C
     let m = b.m as usize;
     let transient_before = if c.transient_at_end { 0 } else { -1 };
     let mut sine_now = [false; 64];
+    let noise = noise_table();
 
     for e in 0..g.envelopes as usize {
         let table: &[i32] = if g.high_resolution[e] != 0 {
@@ -1439,13 +1592,10 @@ fn adjust(h: &Header, b: &Bands, f: &FrameData, c: &mut ChannelState, made: &[[C
         let mut sine_level = [0.0f32; 64];
         let mut noise_level = [0.0f32; 64];
         let mut gain = [0.0f32; 64];
-        let mut sine_band = [false; 64];
         let mut sine_here = [false; 64];
 
         for i in 0..table_count {
-            for k in table[i]..table[i + 1] {
-                wanted[k as usize - kx] = f.energy[e][i];
-            }
+            wanted[table[i] as usize - kx..table[i + 1] as usize - kx].fill(f.energy[e][i]);
         }
         let noise_envelope = if g.noise_envelopes > 1 && g.border[e] >= g.noise_border[1] {
             1
@@ -1453,9 +1603,8 @@ fn adjust(h: &Header, b: &Bands, f: &FrameData, c: &mut ChannelState, made: &[[C
             0
         };
         for i in 0..b.noise_count as usize {
-            for k in b.noise[i]..b.noise[i + 1] {
-                floor_ratio[k as usize - kx] = f.noise[noise_envelope][i];
-            }
+            floor_ratio[b.noise[i] as usize - kx..b.noise[i + 1] as usize - kx]
+                .fill(f.noise[noise_envelope][i]);
         }
         // A sinusoid sits in the middle of its high resolution band; one that is new this frame
         // starts at the transient, an older one goes on from the frame's start.
@@ -1466,27 +1615,14 @@ fn adjust(h: &Header, b: &Bands, f: &FrameData, c: &mut ChannelState, made: &[[C
             let centre = ((b.high[i] + b.high[i + 1]) >> 1) as usize;
             sine_here[centre - kx] = e as i32 >= g.transient || c.sine[centre];
         }
-        for i in 0..table_count {
-            let mut any = false;
-            for k in table[i]..table[i + 1] {
-                any = any || sine_here[k as usize - kx];
-            }
-            for k in table[i]..table[i + 1] {
-                sine_band[k as usize - kx] = any;
-            }
-        }
         if e == g.envelopes as usize - 1 {
-            for k in 0..m {
-                sine_now[k + kx] = sine_here[k];
-            }
+            sine_now[kx..kx + m].copy_from_slice(&sine_here[..m]);
         }
 
         // The energy the generated high band has now.
         if h.interpol_freq != 0 {
-            for row in made.iter().take(end).skip(first) {
-                for (sum, v) in present[..m].iter_mut().zip(&row[kx..kx + m]) {
-                    *sum += v.re * v.re + v.im * v.im;
-                }
+            for row in &made[first..end] {
+                add_energy(&mut present[..m], &row.re[kx..kx + m], &row.im[kx..kx + m]);
             }
             for sum in present[..m].iter_mut() {
                 *sum /= (end - first) as f32;
@@ -1496,31 +1632,41 @@ fn adjust(h: &Header, b: &Bands, f: &FrameData, c: &mut ChannelState, made: &[[C
                 let mut sum = 0.0f32;
                 for k in table[i]..table[i + 1] {
                     for row in made.iter().take(end).skip(first) {
-                        let v = row[k as usize];
-                        sum += v.re * v.re + v.im * v.im;
+                        let (re, im) = (row.re[k as usize], row.im[k as usize]);
+                        sum += re * re + im * im;
                     }
                 }
                 sum /= ((end - first) as i32 * (table[i + 1] - table[i])) as f32;
-                for k in table[i]..table[i + 1] {
-                    present[k as usize - kx] = sum;
-                }
+                present[table[i] as usize - kx..table[i + 1] as usize - kx].fill(sum);
             }
         }
 
         for k in 0..m {
             let q = floor_ratio[k];
             noise_level[k] = (wanted[k] * q / (1.0f32 + q)).sqrt();
-            sine_level[k] = if sine_here[k] {
-                (wanted[k] / (1.0f32 + q)).sqrt()
-            } else {
-                0.0
-            };
-            if sine_band[k] {
-                gain[k] = (wanted[k] / (1.0f32 + present[k]) * q / (1.0f32 + q)).sqrt();
-            } else {
-                gain[k] = (wanted[k]
-                    / ((1.0f32 + present[k]) * (1.0f32 + if at_transient { 0.0f32 } else { q })))
-                .sqrt();
+        }
+        if at_transient {
+            for k in 0..m {
+                gain[k] = (wanted[k] / ((1.0f32 + present[k]) * (1.0f32 + 0.0f32))).sqrt();
+            }
+        } else {
+            for k in 0..m {
+                gain[k] = (wanted[k] / ((1.0f32 + present[k]) * (1.0f32 + floor_ratio[k]))).sqrt();
+            }
+        }
+        if sine_here[..m].contains(&true) {
+            for i in 0..table_count {
+                let band = table[i] as usize - kx..table[i + 1] as usize - kx;
+                if !sine_here[band.clone()].contains(&true) {
+                    continue;
+                }
+                for k in band {
+                    let q = floor_ratio[k];
+                    if sine_here[k] {
+                        sine_level[k] = (wanted[k] / (1.0f32 + q)).sqrt();
+                    }
+                    gain[k] = (wanted[k] / (1.0f32 + present[k]) * q / (1.0f32 + q)).sqrt();
+                }
             }
         }
         // The limiter keeps a gain from running far above the average of its band; what that
@@ -1557,6 +1703,14 @@ fn adjust(h: &Header, b: &Bands, f: &FrameData, c: &mut ChannelState, made: &[[C
                 sine_level[k] *= boost;
             }
         }
+        let mut sines = [(0usize, 0.0f32); 64];
+        let mut sine_count = 0;
+        for (k, &level) in sine_level[..m].iter().enumerate() {
+            if level != 0.0 {
+                sines[sine_count] = (k, level);
+                sine_count += 1;
+            }
+        }
 
         if !c.smoothing_primed {
             for n in 0..SMOOTHING {
@@ -1566,79 +1720,112 @@ fn adjust(h: &Header, b: &Bands, f: &FrameData, c: &mut ChannelState, made: &[[C
             c.smoothing_primed = true;
         }
         let smooth = h.smoothing_mode == 0 && !at_transient;
+        let (mut gain_now, mut noise_now) = (gain, noise_level);
         for s in first..end {
-            let mut gain_now = gain;
-            let mut noise_now = noise_level;
-            if smooth {
-                for k in 0..64 {
-                    let mut g = gain[k] * SMOOTH[0];
-                    let mut n = noise_level[k] * SMOOTH[0];
-                    g += SMOOTH[1] * c.gain[3][k];
-                    n += SMOOTH[1] * c.noise_level[3][k];
-                    g += SMOOTH[2] * c.gain[2][k];
-                    n += SMOOTH[2] * c.noise_level[2][k];
-                    g += SMOOTH[3] * c.gain[1][k];
-                    n += SMOOTH[3] * c.noise_level[1][k];
-                    g += SMOOTH[4] * c.gain[0][k];
-                    n += SMOOTH[4] * c.noise_level[0][k];
-                    gain_now[k] = g;
-                    noise_now[k] = n;
+            // From the fifth slot of an envelope on, the slots before are of the same one, and
+            // the smoothed gains are those of the slot before.
+            let age = s - first;
+            if smooth && age <= SMOOTHING {
+                smoothen(&gain[..m], &c.gain, &mut gain_now[..m]);
+                smoothen(&noise_level[..m], &c.noise_level, &mut noise_now[..m]);
+            }
+            if age < SMOOTHING {
+                for (rows, now) in [(&mut c.gain, &gain), (&mut c.noise_level, &noise_level)] {
+                    for n in 0..SMOOTHING - 1 {
+                        let (older, newer) = rows.split_at_mut(n + 1);
+                        older[n][..m].copy_from_slice(&newer[0][..m]);
+                    }
+                    rows[SMOOTHING - 1][..m].copy_from_slice(&now[..m]);
                 }
             }
             // The noise of this slot's bands: the next `m` of the table's 512 values, which go
             // round.
-            let mut noise = [[0.0f32; 2]; 64];
-            let (table, _) = SBR_NOISE.as_chunks::<2>();
             let from = (c.noise_index + 1) & 511;
-            let straight = m.min(512 - from);
-            noise[..straight].copy_from_slice(&table[from..from + straight]);
-            noise[straight..m].copy_from_slice(&table[..m - straight]);
             c.noise_index = (c.noise_index + m) & 511;
             // The first slots may still belong to the last frame's final envelope.
             if s as i32 >= c.tail_end {
-                let (sine_re, sine_im) = (SINE_RE[c.sine_index], SINE_IM[c.sine_index]);
-                let src = &made[s][kx..kx + m];
-                for (k, (o, src)) in c.high[s][kx..kx + m].iter_mut().zip(src).enumerate() {
-                    let k = k & 63;
-                    let (re, im) = (gain_now[k] * src.re, gain_now[k] * src.im);
+                let (src, out) = (&made[s], &mut c.high[s]);
+                for (src, noise, out) in [
+                    (&src.re, &noise.re, &mut out.re),
+                    (&src.im, &noise.im, &mut out.im),
+                ] {
+                    let (src, out) = (&src[kx..kx + m], &mut out[kx..kx + m]);
+                    if at_transient {
+                        for ((o, x), g) in out.iter_mut().zip(src).zip(&gain_now) {
+                            *o = g * x;
+                        }
+                    } else {
+                        shape(
+                            out,
+                            src,
+                            &gain_now[..m],
+                            &noise_now[..m],
+                            &noise[from..from + m],
+                        );
+                    }
+                }
+                for &(k, level) in &sines[..sine_count] {
                     let odd = if (k + kx) & 1 != 0 { -1.0f32 } else { 1.0f32 };
-                    let level = sine_level[k];
-                    let (with_sine_re, with_sine_im) =
-                        (re + level * sine_re, im + level * sine_im * odd);
-                    let (with_noise_re, with_noise_im) = if at_transient {
-                        (re, im)
-                    } else {
-                        (
-                            re + noise_now[k] * noise[k][0],
-                            im + noise_now[k] * noise[k][1],
-                        )
-                    };
-                    *o = if level != 0.0 {
-                        Cplx {
-                            re: with_sine_re,
-                            im: with_sine_im,
-                        }
-                    } else {
-                        Cplx {
-                            re: with_noise_re,
-                            im: with_noise_im,
-                        }
-                    };
+                    let (re, im) = (src.re[kx + k], src.im[kx + k]);
+                    out.re[kx + k] = gain_now[k] * re + level * SINE_RE[c.sine_index];
+                    out.im[kx + k] = gain_now[k] * im + level * SINE_IM[c.sine_index] * odd;
                 }
             }
             c.sine_index = (c.sine_index + 1) & 3;
-            for n in 0..SMOOTHING - 1 {
-                let (lo, hi) = c.gain.split_at_mut(n + 1);
-                lo[n][..m].copy_from_slice(&hi[0][..m]);
-                let (lo, hi) = c.noise_level.split_at_mut(n + 1);
-                lo[n][..m].copy_from_slice(&hi[0][..m]);
-            }
-            c.gain[SMOOTHING - 1][..m].copy_from_slice(&gain[..m]);
-            c.noise_level[SMOOTHING - 1][..m].copy_from_slice(&noise_level[..m]);
         }
     }
     c.sine = sine_now;
     c.transient_at_end = g.transient == g.envelopes;
+}
+
+/// The noise table's real and imaginary parts, with its start once more after its end.
+fn noise_table() -> &'static Row<{ 512 + 64 }> {
+    static T: OnceLock<Row<{ 512 + 64 }>> = OnceLock::new();
+    T.get_or_init(|| Row {
+        re: std::array::from_fn(|i| SBR_NOISE[2 * (i & 511)]),
+        im: std::array::from_fn(|i| SBR_NOISE[2 * (i & 511) + 1]),
+    })
+}
+
+// Functions of their own, so that the compiler knows their slices to be apart.
+
+#[inline(never)]
+fn add_energy(sum: &mut [f32], re: &[f32], im: &[f32]) {
+    for ((sum, re), im) in sum.iter_mut().zip(re).zip(im) {
+        *sum += re * re + im * im;
+    }
+}
+
+/// An envelope's gains after those of the last slots, the newest last.
+#[inline(never)]
+fn smoothen(now: &[f32], before: &[[f32; 64]; SMOOTHING], out: &mut [f32]) {
+    const SMOOTH: [f32; SMOOTHING + 1] = [
+        0.33333333333333,
+        0.30150283239582,
+        0.21816949906249,
+        0.11516383427084,
+        0.03183050093751,
+    ];
+    let m = now.len();
+    let [b0, b1, b2, b3] = before.each_ref().map(|b| &b[..m]);
+    let out = &mut out[..m];
+    for k in 0..m {
+        let mut g = now[k] * SMOOTH[0];
+        g += SMOOTH[1] * b3[k];
+        g += SMOOTH[2] * b2[k];
+        g += SMOOTH[3] * b1[k];
+        g += SMOOTH[4] * b0[k];
+        out[k] = g;
+    }
+}
+
+#[inline(never)]
+fn shape(out: &mut [f32], src: &[f32], gain: &[f32], level: &[f32], noise: &[f32]) {
+    let m = out.len();
+    let (src, gain, level, noise) = (&src[..m], &gain[..m], &level[..m], &noise[..m]);
+    for k in 0..m {
+        out[k] = gain[k] * src[k] + level[k] * noise[k];
+    }
 }
 
 // -------------------------------------------------------------------------------- the tool
@@ -1663,11 +1850,11 @@ pub struct Sbr {
     delta: [DeltaState; 2],
     state: [Box<ChannelState>; 2],
     /// The generated high band before adjustment.
-    made: Box<[[Cplx; 64]; STORED]>,
+    made: Box<[Row<64>; STORED]>,
     /// Low and high band together, as the synthesis bank takes them.
-    mixed: Box<[[Cplx; 64]; SLOTS]>,
+    mixed: Box<[Row<64>; SLOTS]>,
     /// The second channel parametric stereo makes of a mono element.
-    right: Box<[[Cplx; 64]; SLOTS]>,
+    right: Box<[Row<64>; SLOTS]>,
     stereo: Option<Box<ParametricStereo>>,
     stereo_seen: bool,
 }
@@ -1695,9 +1882,9 @@ impl Sbr {
             frame: [FrameData::default(); 2],
             delta: [DeltaState::default(); 2],
             state: [ChannelState::new(), ChannelState::new()],
-            made: Box::new([[ZERO; 64]; STORED]),
-            mixed: Box::new([[ZERO; 64]; SLOTS]),
-            right: Box::new([[ZERO; 64]; SLOTS]),
+            made: Box::new([Row::ZERO; STORED]),
+            mixed: Box::new([Row::ZERO; SLOTS]),
+            right: Box::new([Row::ZERO; SLOTS]),
             stereo: if channels == 1 && parametric_stereo {
                 Some(Box::new(ParametricStereo::new()))
             } else {
@@ -1818,28 +2005,10 @@ impl Sbr {
             } else {
                 (&mut **s1, &mut **s0)
             };
-            c.low.copy_within(SLOTS..STORED, 0);
-            for s in 0..SLOTS {
-                analyse_slot(
-                    &mut c.analysis,
-                    &core[ch][32 * s..32 * s + 32],
-                    &mut c.low[HF_GEN + s],
-                );
-            }
-            // The low band of a frame ends where its high band began: what the core has above
-            // that is not to be heard, also not when this frame, which still reads the last
-            // one's final slots, has its border higher.
-            if active {
-                for s in 0..HF_GEN {
-                    for k in c.low_bands as usize..32 {
-                        c.low[s][k] = ZERO;
-                    }
-                }
-            }
-            c.low_bands = if active { bands.kx } else { 32 };
+            c.analyse(core[ch], active.then_some(&bands));
             // What the last frame's final envelope made beyond the frame's end opens this
             // frame.
-            c.high.copy_within(SLOTS..STORED, 0);
+            c.high.copy_within(SLOTS..SLOTS + c.tail_end as usize, 0);
             let mut first = c.tail_end;
             let mut end = SLOTS as i32;
             if active {
@@ -1853,22 +2022,25 @@ impl Sbr {
                 c.smoothing_primed = false;
             }
             for s in 0..SLOTS {
-                let x = &mut self.mixed[s];
                 let low = &c.low[s + HF_ADJ];
-                *x = [ZERO; 64];
                 let si = s as i32;
-                if si < c.tail_end {
-                    let tk = c.tail_kx as usize;
-                    let tm = c.tail_m as usize;
-                    x[..tk].copy_from_slice(&low[..tk]);
-                    x[tk..tk + tm].copy_from_slice(&c.high[s][tk..tk + tm]);
+                // The bands the low and the high one take of this slot.
+                let (low_end, end) = if si < c.tail_end {
+                    (c.tail_kx, c.tail_kx + c.tail_m)
                 } else if active && si >= first && si < end {
-                    let kx = bands.kx as usize;
-                    let m = bands.m as usize;
-                    x[..kx].copy_from_slice(&low[..kx]);
-                    x[kx..kx + m].copy_from_slice(&c.high[s][kx..kx + m]);
+                    (bands.kx, bands.kx + bands.m)
                 } else {
-                    x[..32].copy_from_slice(&low[..32]);
+                    (32, 32)
+                };
+                let (low_end, end) = (low_end as usize, end as usize);
+                let x = &mut self.mixed[s];
+                for (x, low, high) in [
+                    (&mut x.re, &low.re, &c.high[s].re),
+                    (&mut x.im, &low.im, &c.high[s].im),
+                ] {
+                    x[..low_end].copy_from_slice(&low[..low_end]);
+                    x[low_end..end].copy_from_slice(&high[low_end..end]);
+                    x[end..].fill(0.0);
                 }
             }
             if active {
@@ -1885,7 +2057,7 @@ impl Sbr {
                     .stereo
                     .as_mut()
                     .expect("parametric stereo of a mono element");
-                let ahead: &[[Cplx; 32]] = &c.low[SLOTS + HF_ADJ..];
+                let ahead: &[Row<32>] = &c.low[SLOTS + HF_ADJ..];
                 stereo.process(&mut self.mixed, ahead, &mut self.right);
                 let [o0, o1] = &mut *out;
                 for s in 0..SLOTS {
@@ -2099,9 +2271,9 @@ impl Sbr {
 
 /// For the tests: `slots[1]` and `slots[2]` by the plain and by the mirrored modulation.
 #[cfg(test)]
-pub(crate) fn both_modulations(input: &[Cplx], slots: &mut [[f32; 128]; 3]) {
-    modulate(qmf_tables(), input, &mut slots[1]);
-    modulate_mirrored(qmf_tables(), input, &mut slots[2]);
+pub(crate) fn both_modulations(input: &Row<64>, used: usize, slots: &mut [[f32; 128]; 3]) {
+    modulate(qmf_tables(), input, used, &mut slots[1]);
+    modulate_mirrored(qmf_tables(), input, used, &mut slots[2]);
 }
 
 #[cfg(test)]

@@ -6,9 +6,28 @@
 
 use super::*;
 
+/// One sample of one band.
+#[derive(Clone, Copy)]
+struct Cplx {
+    re: f32,
+    im: f32,
+}
+
+impl<const N: usize> Row<N> {
+    fn at(&self, k: usize) -> Cplx {
+        Cplx {
+            re: self.re[k],
+            im: self.im[k],
+        }
+    }
+    fn put(&mut self, k: usize, x: Cplx) {
+        (self.re[k], self.im[k]) = (x.re, x.im);
+    }
+}
+
 /// High band generation, 4.6.18.6: each high band is a low band, flattened by a second order
 /// predictor.
-fn generate(b: &Bands, f: &FrameData, c: &mut ChannelState, made: &mut [[Cplx; 64]; STORED]) {
+fn generate(b: &Bands, f: &FrameData, c: &mut ChannelState, made: &mut [Row<64>; STORED]) {
     // The chirp factors: how much of the prediction is taken back, per noise band.
     const NEW_CHIRP: [[f32; 4]; 4] = [
         [0.0, 0.6, 0.0, 0.0],
@@ -36,7 +55,7 @@ fn generate(b: &Bands, f: &FrameData, c: &mut ChannelState, made: &mut [[Cplx; 6
     let first = 2 * f.grid.border[0] as usize;
     let end = 2 * f.grid.border[f.grid.envelopes as usize] as usize;
     for row in made.iter_mut() {
-        *row = [ZERO; 64];
+        *row = Row::ZERO;
     }
     let mut target = b.kx;
     for p in 0..b.patch_count as usize {
@@ -54,9 +73,9 @@ fn generate(b: &Bands, f: &FrameData, c: &mut ChannelState, made: &mut [[Cplx; 6
             let (mut r01re, mut r01im, mut r02re, mut r02im) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
             let (mut r11, mut r12re, mut r12im, mut r22) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
             for n in 0..SLOTS + 6 {
-                let x0 = c.low[n + 2][src];
-                let x1 = c.low[n + 1][src];
-                let x2 = c.low[n][src];
+                let x0 = c.low[n + 2].at(src);
+                let x1 = c.low[n + 1].at(src);
+                let x2 = c.low[n].at(src);
                 r01re += (x0.re * x1.re + x0.im * x1.im) as f64;
                 r01im += (x0.im * x1.re - x0.re * x1.im) as f64;
                 r02re += (x0.re * x2.re + x0.im * x2.im) as f64;
@@ -94,11 +113,11 @@ fn generate(b: &Bands, f: &FrameData, c: &mut ChannelState, made: &mut [[Cplx; 6
             let c1re = a1re as f32 * bw2;
             let c1im = a1im as f32 * bw2;
             for s in first..end {
-                let x0 = c.low[s + 2][src];
-                let x1 = c.low[s + 1][src];
-                let x2 = c.low[s][src];
-                made[s][tg].re = x0.re + c0re * x1.re - c0im * x1.im + c1re * x2.re - c1im * x2.im;
-                made[s][tg].im = x0.im + c0re * x1.im + c0im * x1.re + c1re * x2.im + c1im * x2.re;
+                let x0 = c.low[s + 2].at(src);
+                let x1 = c.low[s + 1].at(src);
+                let x2 = c.low[s].at(src);
+                made[s].re[tg] = x0.re + c0re * x1.re - c0im * x1.im + c1re * x2.re - c1im * x2.im;
+                made[s].im[tg] = x0.im + c0re * x1.im + c0im * x1.re + c1re * x2.im + c1im * x2.re;
             }
         }
     }
@@ -106,7 +125,7 @@ fn generate(b: &Bands, f: &FrameData, c: &mut ChannelState, made: &mut [[Cplx; 6
 
 /// High band adjustment, 4.6.18.7: gains towards the transmitted envelope, plus the noise floor
 /// and sinusoids.
-fn adjust(h: &Header, b: &Bands, f: &FrameData, c: &mut ChannelState, made: &[[Cplx; 64]; STORED]) {
+fn adjust(h: &Header, b: &Bands, f: &FrameData, c: &mut ChannelState, made: &[Row<64>; STORED]) {
     const LIMITER_GAIN: [f32; 4] = [0.70795, 1.0, 1.41254, 1.0e10];
     const SMOOTH: [f32; SMOOTHING + 1] = [
         0.33333333333333,
@@ -190,7 +209,7 @@ fn adjust(h: &Header, b: &Bands, f: &FrameData, c: &mut ChannelState, made: &[[C
             for k in 0..m {
                 let mut sum = 0.0f32;
                 for row in made.iter().take(end).skip(first) {
-                    let v = row[k + kx];
+                    let v = row.at(k + kx);
                     sum += v.re * v.re + v.im * v.im;
                 }
                 present[k] = sum / (end - first) as f32;
@@ -200,7 +219,7 @@ fn adjust(h: &Header, b: &Bands, f: &FrameData, c: &mut ChannelState, made: &[[C
                 let mut sum = 0.0f32;
                 for k in table[i]..table[i + 1] {
                     for row in made.iter().take(end).skip(first) {
-                        let v = row[k as usize];
+                        let v = row.at(k as usize);
                         sum += v.re * v.re + v.im * v.im;
                     }
                 }
@@ -283,7 +302,7 @@ fn adjust(h: &Header, b: &Bands, f: &FrameData, c: &mut ChannelState, made: &[[C
                     }
                 }
                 c.noise_index = (c.noise_index + 1) & 511;
-                let src = made[s][k + kx];
+                let src = made[s].at(k + kx);
                 let mut value = Cplx {
                     re: gain_now * src.re,
                     im: gain_now * src.im,
@@ -299,7 +318,7 @@ fn adjust(h: &Header, b: &Bands, f: &FrameData, c: &mut ChannelState, made: &[[C
                 }
                 // The first slots may still belong to the last frame's final envelope.
                 if s as i32 >= c.tail_end {
-                    c.high[s][k + kx] = value;
+                    c.high[s].put(k + kx, value);
                 }
             }
             c.sine_index = (c.sine_index + 1) & 3;
@@ -347,8 +366,12 @@ impl Rng {
     }
 }
 
-fn bits(v: &[Cplx]) -> Vec<(u32, u32)> {
-    v.iter().map(|x| (x.re.to_bits(), x.im.to_bits())).collect()
+fn bits<const N: usize>(v: &Row<N>, bands: std::ops::Range<usize>) -> Vec<(u32, u32)> {
+    let (re, im) = (&v.re[bands.clone()], &v.im[bands]);
+    re.iter()
+        .zip(im)
+        .map(|(re, im)| (re.to_bits(), im.to_bits()))
+        .collect()
 }
 
 fn row_bits(v: &[f32]) -> Vec<u32> {
@@ -414,26 +437,42 @@ fn whole_rows_keep_the_bits_of_single_bands() {
             }
             let tail = r.below(8) as i32;
             for (fast, slow) in fast.low.iter_mut().zip(&mut slow.low) {
-                for (a, b) in fast.iter_mut().zip(slow) {
-                    *a = r.cplx();
-                    *b = *a;
+                for k in 0..32 {
+                    fast.put(k, r.cplx());
                 }
+                *slow = *fast;
             }
-            let mut made = [[[ZERO; 64]; STORED]; 2];
+            let mut made = [[Row::ZERO; STORED]; 2];
             for (c, made) in [&mut fast, &mut slow].into_iter().zip(&mut made) {
                 c.tail_end = tail;
                 // Whatever the last frame made must be gone.
-                *made = [[Cplx { re: 3.0, im: 4.0 }; 64]; STORED];
+                *made = [Row {
+                    re: [3.0; 64],
+                    im: [4.0; 64],
+                }; STORED];
             }
             super::generate(&b, &f, &mut fast, &mut made[0]);
             generate(&b, &f, &mut slow, &mut made[1]);
-            for (s, (a, b)) in made[0].iter().zip(&made[1]).enumerate() {
-                assert_eq!(bits(a), bits(b), "made in slot {s} by {h:?}");
+            // Only what the adjustment takes of it is made.
+            let slots = 2 * f.grid.border[0] as usize
+                ..2 * f.grid.border[f.grid.envelopes as usize] as usize;
+            let high = b.kx as usize..(b.kx + b.m) as usize;
+            for s in slots {
+                let (a, b) = (&made[0][s], &made[1][s]);
+                assert_eq!(
+                    bits(a, high.clone()),
+                    bits(b, high.clone()),
+                    "made in slot {s} by {h:?}"
+                );
             }
             super::adjust(&h, &b, &f, &mut fast, &made[0]);
             adjust(&h, &b, &f, &mut slow, &made[1]);
             for (s, (a, b)) in fast.high.iter().zip(&slow.high).enumerate() {
-                assert_eq!(bits(a), bits(b), "adjusted slot {s} by {h:?} {f:?}");
+                assert_eq!(
+                    bits(a, 0..64),
+                    bits(b, 0..64),
+                    "adjusted slot {s} by {h:?} {f:?}"
+                );
             }
             for (a, b) in fast.gain.iter().zip(&slow.gain) {
                 assert_eq!(row_bits(a), row_bits(b));
@@ -450,4 +489,49 @@ fn whole_rows_keep_the_bits_of_single_bands() {
         }
     }
     assert!(transients > 100 && sines > 1000);
+}
+
+/// What a frame with a high band leaves out of the low one is there when a later frame looks at
+/// it.
+#[test]
+fn bands_left_out_of_the_analysis_are_made_when_wanted() {
+    let mut r = Rng(3);
+    let mut b = Bands::default();
+    let h = Header {
+        start_freq: 2,
+        stop_freq: 5,
+        freq_scale: 2,
+        alter_scale: 1,
+        noise_bands: 2,
+        limiter_bands: 2,
+        ..Header::default()
+    };
+    assert!(master_table(&h, 44100, &mut b) && derived_tables(&h, 44100, &mut b));
+    let (mut part, mut whole) = (ChannelState::new(), ChannelState::new());
+    let mut left_out = 0;
+    for frame in 0..60 {
+        let core: [f32; FRAME] = std::array::from_fn(|_| r.value(20, 0));
+        let active = r.below(3) != 0;
+        part.analyse(&core, active.then_some(&b));
+        whole.analyse(&core, None);
+        if active {
+            // As the last frame's slots are cut in `part`.
+            for (a, b) in part.low[..HF_GEN].iter().zip(&whole.low) {
+                let end = part.analysed;
+                for (a, b) in bits(a, 0..end).into_iter().zip(bits(b, 0..end)) {
+                    assert!(a == b || a == (0, 0), "frame {frame}");
+                }
+            }
+            left_out += 32 - part.analysed;
+        } else {
+            for (a, b) in part.low[..HF_GEN].iter().zip(&whole.low) {
+                assert_eq!(bits(a, 0..32), bits(b, 0..32), "frame {frame}");
+            }
+        }
+        for (a, b) in part.low[HF_GEN..].iter().zip(&whole.low[HF_GEN..]) {
+            let end = part.analysed;
+            assert_eq!(bits(a, 0..end), bits(b, 0..end), "frame {frame}");
+        }
+    }
+    assert!(left_out > 0);
 }

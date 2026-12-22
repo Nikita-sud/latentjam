@@ -21,7 +21,7 @@ use crate::core::{
 use crate::huffman::HuffTable;
 use crate::imdct::Imdct;
 use crate::reader::HEADER_REACH;
-use crate::sbr::{analyse_slot, synthesise_slot, Cplx, SynthesisHistory};
+use crate::sbr::{analyse_slot, synthesise_slot, Row, SynthesisHistory, ANALYSIS_TAPS};
 use crate::tables::*;
 use crate::testenc;
 
@@ -959,7 +959,7 @@ fn every_window_shape_and_sequence_transition_reconstructs_the_signal() {
 fn qmf_analysis_then_synthesis_doubles_the_rate_of_a_low_band_signal() {
     // 32-band analysis at the core rate, the bands into the lower half of a 64-band synthesis:
     // the same signal at twice the rate, after the bank's delay.
-    let mut ah = [0.0f32; 320];
+    let mut ah = [0.0f32; ANALYSIS_TAPS];
     let mut sh = SynthesisHistory::new();
     let f = 0.031; // cycles per input sample
     let amp = 0.5;
@@ -968,10 +968,15 @@ fn qmf_analysis_then_synthesis_doubles_the_rate_of_a_low_band_signal() {
         let input: Vec<f32> = (0..32)
             .map(|n| (amp * (2.0 * PI * f * (s * 32 + n) as f64).sin()) as f32)
             .collect();
-        let mut bands = [Cplx::default(); 32];
-        analyse_slot(&mut ah, &input, &mut bands);
-        let mut full = [Cplx::default(); 64];
-        full[..32].copy_from_slice(&bands);
+        ah.copy_within(..ANALYSIS_TAPS - 32, 32);
+        for (to, x) in ah[..32].iter_mut().rev().zip(input) {
+            *to = x * 32768.0;
+        }
+        let mut bands = Row::ZERO;
+        analyse_slot(&ah, 0, 32, &mut bands);
+        let mut full = Row::ZERO;
+        full.re[..32].copy_from_slice(&bands.re);
+        full.im[..32].copy_from_slice(&bands.im);
         let mut o = [0.0f32; 64];
         synthesise_slot(&mut sh, &full, &mut o);
         out.extend_from_slice(&o);
@@ -1021,15 +1026,15 @@ fn ps_parameters_move_between_band_counts() {
 #[test]
 fn ps_of_silence_is_silence() {
     let mut ps = crate::ps::ParametricStereo::new();
-    let mut mono = [[Cplx::default(); 64]; 32];
-    let ahead = [[Cplx::default(); 32]; 6];
-    let mut right = [[Cplx::default(); 64]; 32];
+    let mut mono = [Row::ZERO; 32];
+    let ahead = [Row::ZERO; 6];
+    let mut right = [Row::ZERO; 32];
     ps.process(&mut mono, &ahead, &mut right);
     assert!(mono
         .iter()
         .chain(right.iter())
-        .flatten()
-        .all(|c| c.re == 0.0 && c.im == 0.0));
+        .flat_map(|row| row.re.iter().chain(&row.im))
+        .all(|&x| x == 0.0));
 }
 
 #[test]
