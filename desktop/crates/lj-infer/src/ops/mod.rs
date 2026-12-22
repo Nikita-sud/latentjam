@@ -9,6 +9,7 @@ pub(crate) mod elementwise;
 pub(crate) mod igemm;
 #[cfg(test)]
 mod log_bits;
+pub(crate) mod maddubs;
 pub mod mathfn;
 pub(crate) mod matmul;
 pub(crate) mod nn;

@@ -405,6 +405,29 @@ unsafe fn sum_exp_x86<V: super::x86::Simd>(x: V::F, nm: V::F) -> V::F {
     V::mul_f(p, V::i_as_f(normal))
 }
 
+/// x86 twin of [`row_max`], 16 lanes: `max_f(m, x)` is `vmax(m, x)` when neither is NaN, and with a
+/// NaN in the row (`cmpunord_f`) the plain function runs. As there, only the sign of a zero maximum
+/// can depend on the number of lanes, and the softmax does not.
+#[cfg(any(target_arch = "x86_64", test))]
+#[inline(always)]
+unsafe fn row_max_x86<V: super::x86::Simd>(row: &[f32]) -> f32 {
+    let (chunks, rest) = row.as_chunks::<16>();
+    let mut m = [V::set1_f(f32::MIN); 2];
+    let mut nan = V::f_as_i(V::zero_f());
+    for ch in chunks {
+        let (a, b) = (V::loadu_f(ch.as_ptr()), V::loadu_f(ch.as_ptr().add(8)));
+        m = [V::max_f(m[0], a), V::max_f(m[1], b)];
+        nan = V::or_i(nan, V::f_as_i(V::cmpunord_f(a, b)));
+    }
+    let (mut lanes, mut bad) = ([0.0f32; 8], [0u32; 8]);
+    V::storeu_f(lanes.as_mut_ptr(), V::max_f(m[0], m[1]));
+    V::storeu_i(bad.as_mut_ptr().cast(), nan);
+    if bad != [0; 8] || rest.iter().any(|v| v.is_nan()) {
+        return row_max(row);
+    }
+    lanes.iter().chain(rest).fold(f32::MIN, |a, &v| vmax(a, v))
+}
+
 /// x86 twin of [`softmax_row_plain`]: the same four partial sums in the same order. The plain
 /// loop adds elements `i + l` and then `i + 4 + l` into partial sum `l` per step of eight; here
 /// the eight exponentials are one vector, and its low four lanes then its high four lanes are
@@ -415,7 +438,7 @@ unsafe fn sum_exp_x86<V: super::x86::Simd>(x: V::F, nm: V::F) -> V::F {
 #[cfg(any(target_arch = "x86_64", test))]
 #[inline(always)]
 unsafe fn softmax_row_x86<V: super::x86::Simd>(row: &mut [f32]) {
-    let nm = -row_max(row);
+    let nm = -row_max_x86::<V>(row);
     let vnm = V::set1_f(nm);
     let n = row.len();
     let p = row.as_mut_ptr();
@@ -1055,6 +1078,33 @@ mod x86_tests {
                     unsafe { softmax_row_avx2(&mut h) };
                     for (w, g) in want.iter().zip(&h) {
                         assert!(same(*w, *g), "avx2 n {n} case {case}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The maximum in 16 lanes against the plain one, a NaN and the maximum at every place.
+    #[test]
+    fn x86_row_max_matches_plain() {
+        for n in 0..50usize {
+            for at in 0..n.max(1) {
+                for special in [2.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                    let mut row: Vec<f32> = (0..n).map(|i| (i * 7 % 11) as f32 / -9.0).collect();
+                    if let Some(v) = row.get_mut(at) {
+                        *v = special;
+                    }
+                    let want = row_max(&row);
+                    // SAFETY: the lane model touches only the row.
+                    let got = unsafe { row_max_x86::<Emu>(&row) };
+                    // (`==` for the zeros of both signs)
+                    let equal = |g: f32| g == want || (g.is_nan() && want.is_nan());
+                    assert!(equal(got), "n {n} at {at} {special}: {got} {want}");
+                    #[cfg(target_arch = "x86_64")]
+                    if hw() {
+                        // SAFETY: AVX2 was detected; the row only.
+                        let got = unsafe { row_max_x86::<crate::ops::x86::Avx2>(&row) };
+                        assert!(equal(got), "avx2 n {n} at {at} {special}: {got} {want}");
                     }
                 }
             }

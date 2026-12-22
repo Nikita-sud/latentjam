@@ -113,3 +113,12 @@ jobs:
             --models androidApp/src/main/assets/ml $LJQ4_ARG \
             --out "$RUNNER_TEMP/bench" --sets 5 --thread-sets 3 --cold-samples 10 --nospin \
             --summary "$GITHUB_STEP_SUMMARY"
+      # The int8 matrix kernels for AVX2 without VNNI, taking turns in one process on the text
+      # model's weights. On a processor with VNNI too: the same AVX2 code runs there.
+      - name: Measure the AVX2 int8 kernels
+        if: steps.cpu.outputs.go == 'true'
+        working-directory: desktop
+        run: |
+          cargo run --locked --release -p lj-infer --features kernel-bench --example kernels -- \
+            ../androidApp/src/main/assets/ml/text_encoder.onnx --rounds 300 --rows 16,48 | tee "$RUNNER_TEMP/kernels.md"
+          cat "$RUNNER_TEMP/kernels.md" >> "$GITHUB_STEP_SUMMARY"

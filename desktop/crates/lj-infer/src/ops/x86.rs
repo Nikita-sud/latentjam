@@ -61,6 +61,10 @@ pub(crate) trait Simd {
     /// products and sum exact, the sum stored modulo 2^32 (it leaves the i32 range only when all
     /// four inputs are -32768). No saturation. `_mm256_madd_epi16` (AVX2, `vpmaddwd`).
     unsafe fn madd_i16(a: Self::I, b: Self::I) -> Self::I;
+    /// Unsigned bytes of `a` times signed bytes of `b`, 16-bit lanes out:
+    /// `r[j] = sat(a[2j] * b[2j] + a[2j + 1] * b[2j + 1])`, `sat` clamping to the i16 range.
+    /// `_mm256_maddubs_epi16` (AVX2, `vpmaddubsw`).
+    unsafe fn maddubs(a: Self::I, b: Self::I) -> Self::I;
     /// Per 128-bit half `h` (32-bit lanes `4h .. 4h + 3`): `[a0 + a1, a2 + a3, b0 + b1, b2 + b3]`,
     /// modulo 2^32. `_mm256_hadd_epi32` (AVX2, `vphaddd`).
     unsafe fn hadd_i32(a: Self::I, b: Self::I) -> Self::I;
@@ -73,6 +77,8 @@ pub(crate) trait Simd {
     unsafe fn cvt_u8_i16(a: Self::H) -> Self::I;
     /// Eight signed 16-bit lanes widened to 32 bits. `_mm256_cvtepi16_epi32` (AVX2).
     unsafe fn cvt_i16_i32(a: Self::H) -> Self::I;
+    /// `a[l] + b[l]`, 16-bit lanes, modulo 2^16. `_mm256_add_epi16` (AVX2).
+    unsafe fn add_i16(a: Self::I, b: Self::I) -> Self::I;
     /// `a[l] - b[l]`, 16-bit lanes, modulo 2^16. `_mm256_sub_epi16` (AVX2).
     unsafe fn sub_i16(a: Self::I, b: Self::I) -> Self::I;
     /// Every 16-bit lane `x`. `_mm256_set1_epi16` (AVX).
@@ -268,6 +274,11 @@ impl Simd for Avx2 {
     }
     #[inline]
     #[target_feature(enable = "avx2")]
+    unsafe fn maddubs(a: Self::I, b: Self::I) -> Self::I {
+        std::arch::x86_64::_mm256_maddubs_epi16(a, b)
+    }
+    #[inline]
+    #[target_feature(enable = "avx2")]
     unsafe fn hadd_i32(a: Self::I, b: Self::I) -> Self::I {
         std::arch::x86_64::_mm256_hadd_epi32(a, b)
     }
@@ -290,6 +301,11 @@ impl Simd for Avx2 {
     #[target_feature(enable = "avx2")]
     unsafe fn cvt_i16_i32(a: Self::H) -> Self::I {
         std::arch::x86_64::_mm256_cvtepi16_epi32(a)
+    }
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    unsafe fn add_i16(a: Self::I, b: Self::I) -> Self::I {
+        std::arch::x86_64::_mm256_add_epi16(a, b)
     }
     #[inline]
     #[target_feature(enable = "avx2")]
@@ -704,6 +720,12 @@ impl Simd for Emu {
             (p0 + p1) as i32
         })
     }
+    unsafe fn maddubs(a: E256, b: E256) -> E256 {
+        E256::from_i16(|j| {
+            let p = |i: usize| i32::from(a.0[i]) * i32::from(b.0[i] as i8);
+            (p(2 * j) + p(2 * j + 1)).clamp(-32768, 32767) as i16
+        })
+    }
     unsafe fn hadd_i32(a: E256, b: E256) -> E256 {
         E256::from_i32(|l| {
             let (h, p) = (l / 4, l % 4);
@@ -723,6 +745,9 @@ impl Simd for Emu {
     }
     unsafe fn cvt_i16_i32(a: E128) -> E256 {
         E256::from_i32(|l| i32::from(a.i16(l)))
+    }
+    unsafe fn add_i16(a: E256, b: E256) -> E256 {
+        E256::from_i16(|l| a.i16(l).wrapping_add(b.i16(l)))
     }
     unsafe fn sub_i16(a: E256, b: E256) -> E256 {
         E256::from_i16(|l| a.i16(l).wrapping_sub(b.i16(l)))
@@ -1090,7 +1115,9 @@ mod hardware_tests {
                 ii!(sub_i32);
                 ii!(mullo_i32);
                 ii!(madd_i16);
+                ii!(maddubs);
                 ii!(hadd_i32);
+                ii!(add_i16);
                 ii!(sub_i16);
                 ii!(unpacklo_i16);
                 ii!(unpackhi_i16);

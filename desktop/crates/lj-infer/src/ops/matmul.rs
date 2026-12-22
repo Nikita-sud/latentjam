@@ -1802,6 +1802,20 @@ impl IntB {
         Some(IntB { pb, colsum })
     }
 
+    /// From a packed B and its columns.
+    #[cfg(feature = "kernel-bench")]
+    pub(crate) fn from_packed<'a>(pb: PackedB, columns: impl Iterator<Item = &'a [i8]>) -> IntB {
+        let colsum = columns
+            .map(|c| c.iter().map(|&w| i32::from(w)).sum())
+            .collect();
+        IntB { pb, colsum }
+    }
+
+    #[cfg(feature = "kernel-bench")]
+    pub(crate) fn packed(&self) -> &PackedB {
+        &self.pb
+    }
+
     pub(crate) fn k(&self) -> usize {
         self.pb.k
     }

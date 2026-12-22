@@ -11,12 +11,14 @@
 //! - `Vnni`: A as in `dot4` but with every value `a` stored as the unsigned byte `a + 128`, B in
 //!   groups of 4 bytes with 16 or 8 columns to a panel (one 512- or 256-bit register per group),
 //!   the operands of x86's `vpdpbusd`, which multiplies unsigned by signed bytes. The surplus
-//!   `128 * sum_k b[j][k]` is taken off through the accumulators' starting value.
+//!   `128 * sum_k b[j][k]` is taken off through the accumulators' starting value;
+//! - `Blocks`: A as in `Vnni`, B as `super::maddubs` packs it, for AVX2 without `vpdpbusd`.
 //!
 //! Integer sums are exact in any order, so the plain loop, the `SDOT` and `SMMLA` kernels, the
-//! AVX2 kernel (`vpmaddwd` on operands widened to 16 bits) and the `vpdpbusd` kernels give
-//! identical results; tests check it.
+//! AVX2 kernels (`vpmaddwd` on operands widened to 16 bits here, `vpmaddubsw` in
+//! `super::maddubs`) and the `vpdpbusd` kernels give identical results; tests check it.
 
+use super::maddubs::{self, Blocks, Shape};
 use super::simd::features;
 
 /// Rows per A panel and (but for [`Layout::Vnni`]) columns per B panel.
@@ -31,6 +33,8 @@ pub(crate) enum Layout {
     Mmla,
     /// K in groups of 4, A offset to unsigned, B panels of `cols` columns (16 or 8).
     Vnni { cols: usize },
+    /// K in groups of 4, A offset to unsigned, B packed by `super::maddubs`.
+    Blocks,
 }
 
 impl Layout {
@@ -43,6 +47,8 @@ impl Layout {
             Layout::Vnni { cols: 16 }
         } else if f.avx_vnni {
             Layout::Vnni { cols: 8 }
+        } else if f.avx2 {
+            Layout::Blocks
         } else {
             Layout::Dot4
         }
@@ -70,7 +76,7 @@ impl Layout {
     #[inline(always)]
     fn a_flip(self) -> u8 {
         match self {
-            Layout::Vnni { .. } => 0x80,
+            Layout::Vnni { .. } | Layout::Blocks => 0x80,
             _ => 0,
         }
     }
@@ -144,7 +150,7 @@ pub(crate) fn pack_a(
 }
 
 /// Packs rows `0..cnt` of a row-major uint8 matrix (row stride `lda`) as the int8 values
-/// `x - 128` (`x ^ 0x80`) into `dst` (at least `a_len(cnt, kp)` long). The `Vnni` layout stores an
+/// `x - 128` (`x ^ 0x80`) into `dst` (at least `a_len(cnt, kp)` long). `Vnni` and `Blocks` store an
 /// int8 value offset by 128, which is `x` itself: its bytes are copied unchanged. The K padding and the rows past `cnt` in the last panel
 /// are left as they are: B's padding is zero and rows past `cnt` are never read, so they cannot
 /// change a result. The portable twin.
@@ -186,7 +192,7 @@ fn pack_u8_row(row: &[u8], r: usize, k0: usize, lay: Layout, kp: usize, dst: &mu
     }
 }
 
-/// x86 twin of [`pack_u8_plain`] for the `dot4` and `Vnni` layouts (128-bit operations only, generic over
+/// x86 twin of [`pack_u8_plain`] for every layout but `mmla` (128-bit operations only, generic over
 /// `super::x86`). For each whole panel of 8 rows and each 16 K values: the 8 rows' 16 bytes
 /// `x ^ flip` (`xor_h`, the plain code's xor), as four 32-bit lanes = four K groups per row, are
 /// transposed 4x4 twice with `unpack{lo,hi}_i32_h` then `unpack{lo,hi}_i64_h`, so that the 16
@@ -345,8 +351,10 @@ pub(crate) struct PackedB {
     pub kp: usize,
     pub layout: Layout,
     data: Vec<i8>,
-    /// `Vnni` only: each column's sum, zero padded to whole panels.
+    /// `Vnni` and `Blocks` only: each column's sum, zero padded to whole panels.
     sums: Vec<i32>,
+    /// `Blocks` only: B (then `data` is empty).
+    blocks: Option<Blocks>,
 }
 
 impl PackedB {
@@ -355,12 +363,17 @@ impl PackedB {
         PackedB::with_layout(Layout::current(), n, k, get)
     }
 
+    /// In the given layout; a matrix that does not suit `Blocks` becomes `Dot4` (see `layout`).
     pub(crate) fn with_layout(
         layout: Layout,
         n: usize,
         k: usize,
         get: impl Fn(usize, usize) -> i8,
     ) -> PackedB {
+        if layout == Layout::Blocks {
+            return PackedB::with_blocks(Shape::default(), n, k, &get)
+                .unwrap_or_else(|| PackedB::with_layout(Layout::Dot4, n, k, get));
+        }
         let kp = layout.kp(k);
         let cols = layout.b_cols();
         let padded = n.div_ceil(cols) * cols;
@@ -373,9 +386,7 @@ impl PackedB {
         let mut sums = Vec::new();
         if let Layout::Vnni { .. } = layout {
             sums.resize(padded, 0i32);
-            for (j, s) in sums.iter_mut().enumerate().take(n) {
-                *s = (0..k).fold(0i32, |s, kk| s.wrapping_add(i32::from(get(j, kk))));
-            }
+            column_sums(&mut sums[..n], k, get);
         }
         PackedB {
             n,
@@ -384,13 +395,54 @@ impl PackedB {
             layout,
             data,
             sums,
+            blocks: None,
         }
     }
 
+    /// In the layout `Blocks`; `None` when the matrix does not suit it.
+    pub(crate) fn with_blocks(
+        shape: Shape,
+        n: usize,
+        k: usize,
+        get: impl Fn(usize, usize) -> i8,
+    ) -> Option<PackedB> {
+        let layout = Layout::Blocks;
+        let kp = layout.kp(k);
+        let value = |j: usize, kk: usize| if kk < k { get(j, kk) } else { 0 };
+        let blocks = Blocks::pack(shape, n, kp, value)?;
+        let mut sums = vec![0i32; n.div_ceil(P) * P];
+        column_sums(&mut sums[..n], k, &get);
+        Some(PackedB {
+            n,
+            k,
+            kp,
+            layout,
+            data: Vec::new(),
+            sums,
+            blocks: Some(blocks),
+        })
+    }
+
+    /// See [`Blocks::size`].
+    #[cfg(feature = "kernel-bench")]
+    pub(crate) fn blocks_size(&self) -> Option<(usize, usize, usize)> {
+        self.blocks.as_ref().map(Blocks::size)
+    }
+
     /// Column `j`'s value at `kk`.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "kernel-bench"))]
     pub(crate) fn get(&self, j: usize, kk: usize) -> i8 {
+        if let Some(b) = &self.blocks {
+            return b.get(j, kk);
+        }
         self.data[self.layout.b_index(j, kk, self.kp)]
+    }
+}
+
+/// `sums[j]` = the sum of column `j`'s `k` values.
+fn column_sums(sums: &mut [i32], k: usize, get: impl Fn(usize, usize) -> i8) {
+    for (j, s) in sums.iter_mut().enumerate() {
+        *s = (0..k).fold(0i32, |s, kk| s.wrapping_add(i32::from(get(j, kk))));
     }
 }
 
@@ -464,6 +516,9 @@ fn gemm_body(a: &[i8], m: usize, b: &PackedB, out: &mut [i32], ldo: usize) {
 pub(crate) fn gemm_plain(a: &[i8], m: usize, b: &PackedB, out: &mut [i32], ldo: usize) {
     if let Layout::Vnni { .. } = b.layout {
         return gemm_vnni_plain(a, m, b, out, ldo, 0);
+    }
+    if let Some(blocks) = &b.blocks {
+        return maddubs::gemm_plain(a, m, blocks, &b.sums, out, ldo, 0);
     }
     gemm_body(a, m, b, out, ldo)
 }
@@ -854,12 +909,12 @@ pub(crate) fn gemm_with_offset(
     ldo: usize,
     off: i32,
 ) -> bool {
-    let takes_offset = matches!(b.layout, Layout::Vnni { .. });
+    let takes_offset = matches!(b.layout, Layout::Vnni { .. } | Layout::Blocks);
     gemm_offset(a, m, b, out, ldo, if takes_offset { off } else { 0 });
     takes_offset
 }
 
-/// `off` must be 0 unless the layout is `Vnni`.
+/// `off` must be 0 unless the layout is `Vnni` or `Blocks`.
 fn gemm_offset(a: &[i8], m: usize, b: &PackedB, out: &mut [i32], ldo: usize, off: i32) {
     assert!(a.len() >= a_len(m, b.kp), "packed A too short");
     assert!(
@@ -884,6 +939,16 @@ fn gemm_offset(a: &[i8], m: usize, b: &PackedB, out: &mut [i32], ldo: usize, off
         }
         let _ = (cols, f);
         return gemm_vnni_plain(a, m, b, out, ldo, off);
+    }
+    if let Some(blocks) = &b.blocks {
+        #[cfg(target_arch = "x86_64")]
+        if f.avx2 {
+            // SAFETY: the CPU has AVX2 (checked at run time); reads stay inside whole packed
+            // panels and stores inside the output, as asserted above and inside.
+            unsafe { maddubs::gemm_avx2(a, m, blocks, &b.sums, out, ldo, off) };
+            return;
+        }
+        return maddubs::gemm_plain(a, m, blocks, &b.sums, out, ldo, off);
     }
     debug_assert_eq!(off, 0);
     if b.layout == Layout::Mmla {

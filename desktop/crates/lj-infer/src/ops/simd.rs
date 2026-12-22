@@ -46,7 +46,7 @@ impl Features {
         } else if self.avx_vnni {
             "AVX-VNNI (256-bit vpdpbusd)"
         } else if self.avx2 {
-            "AVX2 (vpmaddwd), no VNNI"
+            "AVX2 (vpmaddubsw), no VNNI"
         } else if self.i8mm {
             "SMMLA"
         } else if self.dotprod {

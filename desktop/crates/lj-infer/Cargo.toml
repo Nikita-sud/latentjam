@@ -10,3 +10,11 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+
+[features]
+# The int8 kernels one by one, for examples/kernels.rs only; the app never turns it on.
+kernel-bench = []
+
+[[example]]
+name = "kernels"
+required-features = ["kernel-bench"]
