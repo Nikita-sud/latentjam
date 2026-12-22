@@ -401,6 +401,46 @@ fn smart_switched_off_reads_nothing_and_answers_nothing() {
 }
 
 #[test]
+fn the_habits_are_given_to_the_statistics_and_not_with_smart_off() {
+    use lj_history::types::ListenEvent;
+    let dir = temp_dir("habits");
+    let store = lj_history::files::FileHistoryStore::in_directory(&dir);
+    let history = lj_history::ListeningHistory::new(store);
+    let listens = (0..20).map(|i| ListenEvent {
+        track_id: lj_history::types::TrackId::new(format!("t{}", i % 2)),
+        started_at_ms: 1_797_336_000_000 - (20 - i / 2) * 86_400_000 + (i % 2) * 210_000,
+        played_ms: 200_000,
+        track_duration_ms: Some(200_000),
+        completed: true,
+        skipped: false,
+        shuffle_mode: Some("OFF".into()),
+        listened_ms: Some(200_000),
+        origin: None,
+    });
+    history.replace(listens.collect()).unwrap();
+    let tracks = library(100);
+    let service = SmartService::start(ServiceConfig {
+        clock: Some(Arc::new(|| 1_797_336_000_000)),
+        zone: Some(Arc::new(|_ms: i64| 0)),
+        history: Some(Arc::new(history)),
+        ..ServiceConfig::new(dir.to_path_buf())
+    });
+    assert!(service.personal_model().is_none(), "no library yet");
+    let (tx, rx) = mpsc::channel();
+    service.connect(tx);
+    service.set_library(tracks, HashSet::new(), true);
+    eligible_of(&rx);
+    let model = service.personal_model().expect("the habits");
+    assert!(model.song_count() > 0);
+    service.set_settings(SmartSettings {
+        enabled: false,
+        ..SmartSettings::default()
+    });
+    assert!(service.personal_model().is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn smart_switched_off_lets_go_of_what_it_read_and_reads_it_again_when_on() {
     let dir = temp_dir("off-later");
     let tracks = library(100);

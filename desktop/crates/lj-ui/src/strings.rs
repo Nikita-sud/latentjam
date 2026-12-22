@@ -500,6 +500,62 @@ pub fn days_ago(n: i64) -> String {
         n => count(tmpl::days_ago, n.max(0) as usize),
     }
 }
+pub fn stats_months_ago(n: i64) -> String {
+    count(tmpl::stats_months_ago, n.max(0) as usize)
+}
+pub fn stats_years_ago(n: i64) -> String {
+    count(tmpl::stats_years_ago, n.max(0) as usize)
+}
+pub fn stats_calendar_days(n: usize) -> String {
+    count(tmpl::stats_calendar_days, n)
+}
+pub fn stats_last_months(n: usize) -> String {
+    count(tmpl::stats_last_months, n)
+}
+pub fn stats_days_of_music(n: i64) -> String {
+    count(tmpl::stats_days_of_music, n.max(0) as usize)
+}
+pub fn stats_of_100(n: u32) -> String {
+    f(tmpl::stats_of_100(), &[&n])
+}
+pub fn stats_sessions(n: i32) -> String {
+    count(tmpl::stats_sessions, n.max(0) as usize)
+}
+/// "312 of 5,000".
+pub fn stats_x_of_y(x: i32, y: i32) -> String {
+    let n = |n: i32| i18n::count(n.max(0) as u64);
+    f(tmpl::stats_x_of_y(), &[&n(x), &n(y)])
+}
+pub fn stats_decade(year: i32) -> String {
+    f(tmpl::stats_decade(), &[&year])
+}
+pub fn stats_locked_plays(n: i32) -> String {
+    count(tmpl::stats_locked_plays, n.max(0) as usize)
+}
+/// "12 new tracks · 3 new artists".
+pub fn stats_new_counts(tracks: i32, artists: i32) -> String {
+    let t = count(tmpl::stats_new_tracks_count, tracks.max(0) as usize);
+    let a = count(tmpl::stats_new_artists_count, artists.max(0) as usize);
+    format!("{t} \u{b7} {a}")
+}
+pub fn stats_new_previous(days: i32, percent: u32) -> String {
+    let share = i18n::percent(percent as i32);
+    f(tmpl::stats_new_previous(), &[&days, &share])
+}
+pub fn stats_log_age(days: i32) -> String {
+    count(tmpl::stats_log_age, days.max(0) as usize)
+}
+/// "3 days ago: 12 listens · 41 min": one bar of the chart.
+pub fn stats_bar_summary(when: &str, plays: i32, played_ms: i64) -> String {
+    f(
+        tmpl::stats_bar_summary(),
+        &[
+            &when,
+            &listens(plays.max(0) as usize),
+            &duration_words(played_ms),
+        ],
+    )
+}
 pub fn listened_caption(period: &str) -> String {
     format!("{} \u{b7} {}", listened(), i18n::upper(period))
 }

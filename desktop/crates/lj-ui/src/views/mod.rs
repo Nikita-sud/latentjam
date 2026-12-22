@@ -57,6 +57,8 @@ mod smart_shots;
 mod sound_shots;
 mod stats;
 #[cfg(test)]
+mod stats_shots;
+#[cfg(test)]
 mod transfer_shots;
 
 use iced::widget::{column, container, mouse_area, pin, row, stack, Space};

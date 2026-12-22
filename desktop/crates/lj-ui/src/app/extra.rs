@@ -216,6 +216,10 @@ pub enum X {
     StatsReady(u64, Result<Arc<StatsData>, String>),
     TopTab(u8),
     TopMore,
+    /// A bar of the listening chart: its numbers under the chart, or none again.
+    StatsBar(i64),
+    /// Plays these songs of the page from the given one.
+    StatsPlay(Arc<[usize]>, usize),
     Section(Section),
     SectionBack,
     EqEnabled(bool),
@@ -328,6 +332,8 @@ pub struct State {
     pub(crate) stats_for: u64,
     pub top_tab: u8,
     pub top_more: bool,
+    /// The chart's bar whose numbers are shown.
+    pub stats_bar: Option<i64>,
     pub section: Section,
     /// In a narrow window: a section is open (else the list of sections).
     pub section_open: bool,
@@ -407,6 +413,7 @@ impl State {
             stats_for: 0,
             top_tab: 0,
             top_more: false,
+            stats_bar: None,
             section: Section::Appearance,
             section_open: false,
             pl_drag: None,
@@ -957,26 +964,31 @@ impl App {
     /// Reads the statistics for the period here and now (the tests).
     #[cfg(test)]
     pub fn load_stats_now(&mut self) {
-        let r = super::stats::load(
-            &self.deps.dirs.data,
-            &self.lib.core,
-            self.x.period,
-            &self.clock,
-        )
-        .map(Arc::new);
+        let r = super::stats::load(&self.stats_input()).map(Arc::new);
         self.x.stats = Some(r);
+    }
+
+    fn stats_input(&self) -> super::stats::Load {
+        super::stats::Load {
+            data: self.deps.dirs.data.clone(),
+            lib: self.lib.clone(),
+            smart: self.deps.smart.clone(),
+            playlists: super::stats::stats_playlists(
+                &self.x.stores.playlist_list,
+                &self.x.stores.favorite_list,
+            ),
+            period: self.x.period,
+            clock: self.clock.clone(),
+        }
     }
 
     /// Starts reading the statistics for the period.
     pub(super) fn load_stats(&mut self) -> Task<Message> {
         self.x.stats_for += 1;
         let g = self.x.stats_for;
-        let dir = self.deps.dirs.data.clone();
-        let core = self.lib.core.clone();
-        let period = self.x.period;
-        let clock = self.clock.clone();
+        let input = self.stats_input();
         blocking(
-            move || super::stats::load(&dir, &core, period, &clock).map(Arc::new),
+            move || super::stats::load(&input).map(Arc::new),
             move |r| xm(X::StatsReady(g, r)),
         )
     }
@@ -1518,6 +1530,7 @@ impl App {
             }
             X::Period(p) => {
                 self.x.period = p;
+                self.x.stats_bar = None;
                 self.load_stats()
             }
             X::StatsReady(g, r) => {
@@ -1528,6 +1541,15 @@ impl App {
             }
             X::TopTab(t) => {
                 self.x.top_tab = t;
+                Task::none()
+            }
+            X::StatsBar(key) => {
+                self.x.stats_bar = Some(key).filter(|k| self.x.stats_bar != Some(*k));
+                Task::none()
+            }
+            X::StatsPlay(songs, index) => {
+                // A hand-picked set of this page has no one source to name (as on the phone).
+                self.play_from(None, songs, index);
                 Task::none()
             }
             X::TopMore => {
