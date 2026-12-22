@@ -326,6 +326,10 @@ pub enum X {
     ShowLog,
     /// Why it was not shown.
     LogNotShown(LogTrouble),
+    /// "Show in folder": a song's file, in the system's file manager.
+    ShowInFolder(PathBuf),
+    /// Why it was not shown.
+    FileNotShown(FileTrouble),
     /// Settings → SMART's status, Rebuild and the log export.
     Smart(super::smart_page::Sp),
     /// Settings → Sound's saved equalizer presets.
@@ -565,6 +569,41 @@ fn show_log(
     show(&path).map_err(|e| {
         eprintln!("[ui] the log could not be shown: {e}");
         LogTrouble::NotOpened(path)
+    })
+}
+
+/// Why "Show in folder" showed nothing, with the song's file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FileTrouble {
+    /// Nothing is there now: deleted, moved, or its drive is away.
+    Missing(PathBuf),
+    /// The file manager could not be opened.
+    NotOpened(PathBuf),
+}
+
+impl FileTrouble {
+    pub fn words(&self) -> String {
+        use crate::i18n::tmpl;
+        let (words, path) = match self {
+            FileTrouble::Missing(path) => (tmpl::file_not_found(), path),
+            FileTrouble::NotOpened(path) => (tmpl::file_show_failed(), path),
+        };
+        crate::i18n::fmt(words, &[&path.to_string_lossy()])
+    }
+}
+
+/// Shows `path` selected in its folder through `show` (the system's file manager).
+fn show_file(
+    path: PathBuf,
+    show: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<(), FileTrouble> {
+    show(&path).map_err(|e| {
+        eprintln!("[ui] a song's file could not be shown: {e}");
+        if e.kind() == std::io::ErrorKind::NotFound && !path.exists() {
+            FileTrouble::Missing(path)
+        } else {
+            FileTrouble::NotOpened(path)
+        }
     })
 }
 
@@ -1852,6 +1891,14 @@ impl App {
                 )
             }
             X::LogNotShown(why) => self.snack(why.words(), None),
+            X::ShowInFolder(path) => blocking(
+                move || show_file(path, lj_platform::reveal::show_in_file_manager),
+                |shown| match shown {
+                    Ok(()) => Message::Nothing,
+                    Err(why) => xm(X::FileNotShown(why)),
+                },
+            ),
+            X::FileNotShown(why) => self.snack(why.words(), None),
             X::Smart(p) => self.update_smart(p),
             X::EqPresets(e) => self.update_eq_presets(e),
             X::RestoreHidden => {
@@ -2777,6 +2824,28 @@ pub fn preamp_step(current: i32, wanted: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_that_is_not_shown_says_why() {
+        let file =
+            std::env::temp_dir().join(format!("lj-show-{}, \"one\".mp3", std::process::id()));
+        let mut asked = None;
+        let show = |p: &Path| {
+            asked = Some(p.to_path_buf());
+            Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+        };
+        let why = show_file(file.clone(), show).unwrap_err();
+        assert_eq!(asked.as_ref(), Some(&file));
+        assert_eq!(why, FileTrouble::Missing(file.clone()));
+        // The file is there: what was not found is the file manager.
+        std::fs::write(&file, "x").unwrap();
+        let none = |_: &Path| Err(std::io::Error::from(std::io::ErrorKind::NotFound));
+        let why = show_file(file.clone(), none).unwrap_err();
+        assert_eq!(why, FileTrouble::NotOpened(file.clone()));
+        assert!(why.words().contains(&*file.to_string_lossy()));
+        assert_eq!(show_file(file.clone(), |_| Ok(())), Ok(()));
+        let _ = std::fs::remove_file(&file);
+    }
 
     #[test]
     fn folders_start_below_the_single_chain_from_the_root() {

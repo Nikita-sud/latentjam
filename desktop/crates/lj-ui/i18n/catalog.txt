@@ -623,6 +623,13 @@ log_missing : There is no log to show.
 ## A snackbar after log_show: the file manager could not be opened. %1$s is the place of the log
 ## file or of its folder.
 log_show_failed : Could not open the file manager. The log is here: %1$s
+## A track's menu: show its file, selected, in the system's file manager (Explorer, Finder).
+show_in_folder : Show in folder
+## A snackbar after show_in_folder: nothing is at that place now (deleted, moved, or on a drive
+## that is not connected). %1$s is the file's path.
+file_not_found : The file was not found: %1$s
+## A snackbar after show_in_folder: the file manager could not be opened. %1$s is the file's path.
+file_show_failed : Could not open the file manager. The file is here: %1$s
 
 # ----- formatted words (the functions of strings.rs) -----
 

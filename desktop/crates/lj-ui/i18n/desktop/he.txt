@@ -513,6 +513,22 @@ he: אין קובץ יומן להצגה.
 en: Could not open the file manager. The log is here: %1$s
 he: לא ניתן לפתוח את מנהל הקבצים. קובץ היומן נמצא כאן: %1$s
 
+[show_in_folder]
+## A track's menu: show its file, selected, in the system's file manager (Explorer, Finder).
+en: Show in folder
+he: הצגה בתיקייה
+
+[file_not_found]
+## A snackbar after show_in_folder: nothing is at that place now (deleted, moved, or on a drive
+## that is not connected). %1$s is the file's path.
+en: The file was not found: %1$s
+he: הקובץ לא נמצא: %1$s
+
+[file_show_failed]
+## A snackbar after show_in_folder: the file manager could not be opened. %1$s is the file's path.
+en: Could not open the file manager. The file is here: %1$s
+he: לא ניתן לפתוח את מנהל הקבצים. הקובץ נמצא כאן: %1$s
+
 [kilobytes]
 ## %1$s: a size such as 512, in kilobytes.
 en: %1$s KB

@@ -18,6 +18,8 @@ mod delete_tests;
 pub mod duplicates;
 pub mod eq_presets;
 pub mod extra;
+#[cfg(test)]
+mod file_tests;
 pub mod foryou;
 pub mod gate;
 pub mod hearts;

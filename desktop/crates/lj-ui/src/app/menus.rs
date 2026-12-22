@@ -4,10 +4,11 @@
 //! The menus of the memo, in its order. What the desktop app cannot do yet stays in the menu,
 //! disabled, so the menu reads the same as on the phone and nothing is a click that does nothing.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use lj_library::{AlbumSort, SongSort, SongSortDirection};
-use lj_player::{SleepRequest, SleepTimerState};
+use lj_player::{SleepRequest, SleepTimerState, TrackDescriptor};
 
 use super::extra::{PlRef, X};
 use super::{Act, App, Page};
@@ -17,6 +18,14 @@ use crate::ui::menu::{Entry, Item};
 
 fn item(label: &str, icon: Icon, act: Option<Act>) -> Item<Act> {
     Item::new(label, icon, act)
+}
+
+fn folder_item(path: Option<PathBuf>) -> Item<Act> {
+    item(
+        s::show_in_folder(),
+        Icon::Folder,
+        path.and_then(|p| x(X::ShowInFolder(p))),
+    )
 }
 
 fn arrow(dir: SongSortDirection) -> Icon {
@@ -363,6 +372,7 @@ impl App {
             item(s::edit_tags(), Icon::Edit, x(X::EditTags(one.clone())))
                 .hint("Ctrl E")
                 .into(),
+            folder_item(Some(self.lib.core[song].path.clone())).into(),
             Entry::Divider,
             self.no_rec_track(Some(song)).into(),
             self.no_rec_artist(Some(song)).into(),
@@ -384,6 +394,15 @@ impl App {
             .into(),
         ])
         .collect()
+    }
+
+    /// "Show in folder", for a song of the library or a file opened from outside.
+    fn show_in_folder(&self, track: Option<&TrackDescriptor>) -> Item<Act> {
+        let path = track.and_then(|t| match self.lib.by_id.get(&t.id.0) {
+            Some(&song) => Some(self.lib.core[song].path.clone()),
+            None => t.audio_uri.as_ref().map(PathBuf::from),
+        });
+        folder_item(path)
     }
 
     /// "Show on the Map": with SMART on, for a track the map has (any track before a map is
@@ -457,6 +476,7 @@ impl App {
             )
             .hint("Ctrl I")
             .into(),
+            self.show_in_folder(self.ps.queue.get(i)).into(),
             // The phone's queue row opens the track's own sheet, with these in it.
             Entry::Divider,
             self.no_rec_track(song).into(),
@@ -546,6 +566,7 @@ impl App {
             )
             .hint("Ctrl E")
             .into(),
+            self.show_in_folder(self.ps.track.as_ref()).into(),
             item(s::sleep_timer(), Icon::Bedtime, None)
                 .submenu(sleep)
                 .into(),

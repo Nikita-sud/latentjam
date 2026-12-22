@@ -74,7 +74,7 @@ pub fn key_units(units: &[u16]) -> Vec<u16> {
 
 /// `\\?\C:\x` → `C:\x`, `\\?\UNC\server\share\x` → `\\server\share\x`. Any other `\\?\…` form
 /// (a volume GUID) has no short spelling and stays.
-fn strip_verbatim(path: &mut Vec<u16>) {
+pub fn strip_verbatim(path: &mut Vec<u16>) {
     const VERBATIM: [u16; 4] = [SEP, SEP, b'?' as u16, SEP];
     if !path.starts_with(&VERBATIM) {
         return;
