@@ -662,6 +662,12 @@ mod tests {
         fs::write(d.join(name), text).unwrap();
     }
 
+    /// As every writer does it, with the data folder's lock: another test of this process that takes
+    /// it carries out what this one left, too, and two at once see each other's removals.
+    fn before_a_write() {
+        drop(device::lock_data());
+    }
+
     fn text(d: &Path, name: &str) -> Option<String> {
         fs::read_to_string(d.join(name)).ok()
     }
@@ -916,7 +922,7 @@ mod tests {
         fs::remove_file(d.join(LOG)).unwrap();
         leave(&d);
         put(&d, LOG, "new\n");
-        settle_left();
+        before_a_write();
         assert_eq!(text(&d, LOG).as_deref(), Some("new\n"));
         assert_eq!(text(&d, names::SMART_IMPRESSIONS), None);
         assert_eq!(take_left(&d), Some(LeftClearing::Finished));
@@ -924,7 +930,7 @@ mod tests {
         begin(&d).unwrap();
         fs::remove_file(d.join(LOG)).unwrap();
         leave(&d);
-        settle_left();
+        before_a_write();
         assert_eq!(take_left(&d), None);
         assert!(!noted(&d));
         fs::remove_dir_all(&d).unwrap();
