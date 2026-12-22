@@ -43,6 +43,12 @@ jobs:
     # on Windows x64, 48 on Linux and 42 on macOS in run 50897835729: 47, 29, 28 and 25 of them
     # for the first part. The limits are about one and a half times the longer part, with the
     # start of a job: hosted runners vary, one Windows x64 run went 1.7 times slower throughout.
+    # The tests have a limit of their own, within the job's: a hung test ends the step, not the
+    # job, and the log is kept. It names the test: Rust's test programs write "has been running
+    # for over 60 seconds" of one that does not end. In runs 50982702481 and 51007613551 all the
+    # tests, once built, took up to 20 minutes on Windows x64, 25 on Windows arm64 and 11 on Linux
+    # and macOS; the limits are 1.7 times that, rounded up. A machine that is lost keeps no log:
+    # then only the times of the steps are left, so building the tests is a step of its own.
     # A package is kept when its own job is green; only a run green in both parts is to be used.
     timeout-minutes: ${{ matrix.system.timeout }}
     strategy:
@@ -53,15 +59,19 @@ jobs:
           - name: Linux x86-64
             os: ubuntu-24.04
             timeout: 50
+            tests: 20
           - name: Windows x64
             os: windows-2025
             timeout: 70
+            tests: 35
           - name: Windows arm64
             os: windows-11-arm
             timeout: 80
+            tests: 45
           - name: macOS arm64
             os: macos-15
             timeout: 50
+            tests: 20
     defaults:
       run:
         shell: bash
@@ -131,8 +141,11 @@ jobs:
         run: cargo test --locked ${{ matrix.part == 'release' && '--profile ci-release' || '' }} -p lj-infer --lib vector_code -- --nocapture
         env:
           LJ_INFER_EXPECT_AVX2: ${{ runner.arch == 'X64' && '1' || '0' }}
+      - name: Build of the tests
+        run: cargo test --locked --workspace --no-run ${{ matrix.part == 'release' && '--profile ci-release' || '' }}
       - name: Tests, debug build
         if: matrix.part == 'debug'
+        timeout-minutes: ${{ matrix.system.tests }}
         run: cargo test --locked --workspace --no-fail-fast
         env:
           LJ_INFER_EXPECT_AVX2: ${{ runner.arch == 'X64' && '1' || '0' }}
@@ -141,6 +154,7 @@ jobs:
       # built below.
       - name: Tests, release build
         if: matrix.part == 'release'
+        timeout-minutes: ${{ matrix.system.tests }}
         run: cargo test --locked --workspace --profile ci-release --no-fail-fast
         env:
           LJ_INFER_EXPECT_AVX2: ${{ runner.arch == 'X64' && '1' || '0' }}

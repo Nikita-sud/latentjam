@@ -38,8 +38,9 @@ done
 
 W=$(mktemp -d "${TMPDIR:-/tmp}/lj-outside.XXXXXX") || exit 1
 trap 'rm -rf "$W"' EXIT
-mkdir "$W/log" "$W/ok" "$W/tag-out" "$W/songs"
+mkdir "$W/tmp" "$W/log" "$W/ok" "$W/tag-out" "$W/songs"
 failed=0
+export TMPDIR="$W/tmp" # what a test leaves goes with the folder
 export CARGO_NET_OFFLINE=true # also for the cargo the MP3 script runs
 
 have() { command -v "$1" > /dev/null; }

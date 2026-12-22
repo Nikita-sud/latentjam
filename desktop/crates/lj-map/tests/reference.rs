@@ -19,10 +19,26 @@ fn reference() -> PathBuf {
     PathBuf::from(std::env::var_os("LJMAP_REF").expect("LJMAP_REF is not set"))
 }
 
-fn scratch(name: &str) -> PathBuf {
+/// A test's own folder, gone when the test ends, a failed one too.
+struct Scratch(PathBuf);
+
+impl std::ops::Deref for Scratch {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn scratch(name: &str) -> Scratch {
     let dir = std::env::temp_dir().join(format!("ljmap-ref-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    dir
+    Scratch(dir)
 }
 
 fn run(bin: &Path, args: &[&str]) -> String {
