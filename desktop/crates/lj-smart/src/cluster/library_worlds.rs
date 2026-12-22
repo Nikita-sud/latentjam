@@ -19,6 +19,7 @@ use super::average_linkage;
 use super::map_memory_budget;
 use super::track_clustering::{self, kotlin_float_compare, kotlin_max, Cancelled, TrackCluster};
 use super::track_semantics::{SemanticLabel, TrackSemantics};
+use super::work::Work;
 use super::world_naming_groups::WorldNamingGroups;
 use crate::kt::strings::{equals_ignore_case, is_letter_or_digit_unit, lowercase, trim};
 use crate::text::genres;
@@ -538,13 +539,14 @@ pub fn discover_vectors_k(
 /// overload. Average linkage (75/25 audio/metadata, cut 0.75) when the space is within
 /// [`average_linkage::MAX_LIBRARY_TRACKS`] and its work fits `work_budget_bytes`
 /// (`i64::MAX` for no budget); k-means at [`recommended_k`] otherwise. Consumes the space's rows.
-pub fn discover(
+pub fn discover<'a>(
     library: &[TrackDescriptor],
     vector_space: &mut LibraryVectorSpace,
     semantics: &SemanticsById,
-    is_active: &dyn Fn() -> bool,
+    work: impl Into<Work<'a>>,
     work_budget_bytes: i64,
 ) -> Result<Vec<LibraryWorld>, Cancelled> {
+    let work = work.into();
     if library.is_empty() || vector_space.size() == 0 {
         return Ok(Vec::new());
     }
@@ -555,7 +557,7 @@ pub fn discover(
         average_linkage::cluster(
             vector_space,
             track_clustering::MIN_CLUSTER_SIZE,
-            is_active,
+            work,
             average_linkage::MAX_TRACKS,
         )?
     } else {
@@ -564,7 +566,7 @@ pub fn discover(
             recommended_k(vector_space.size()),
             track_clustering::MIN_CLUSTER_SIZE,
             track_clustering::DEFAULT_ITERATIONS,
-            is_active,
+            work,
         )?
     };
     Ok(worlds(

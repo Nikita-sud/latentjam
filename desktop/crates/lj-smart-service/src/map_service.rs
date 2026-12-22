@@ -57,7 +57,7 @@ use lj_smart::cluster::regions::{
     self, decode_identity, map_fallback_regions, map_fallback_should_apply,
     region_identity_enabled, track_tag_hash, PlaylistIdentity, RegionsInput,
 };
-use lj_smart::cluster::{Cancelled, LibraryWorld};
+use lj_smart::cluster::{Cancelled, LibraryWorld, Work};
 use lj_smart::TrackDescriptor;
 
 use crate::descriptor::smart_descriptor;
@@ -636,7 +636,7 @@ fn now_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
-/// The threads a layout may use, by the analysis' rule: its number of workers
+/// The threads the regions and a layout may use, by the analysis' rule: its number of workers
 /// ([`default_workers`]), one while music plays or the computer runs on battery.
 struct LayoutThreads {
     on_mains: Arc<dyn Fn() -> bool + Send + Sync>,
@@ -1145,6 +1145,8 @@ impl Worker {
                 lj_smart::snapshot::TEXT_DIM,
             )
         };
+        let threads = self.layout_threads();
+        let now = || threads.now();
         let out = regions::refresh(
             RegionsInput {
                 library: &lib.tracks,
@@ -1161,7 +1163,7 @@ impl Worker {
                 rebuild,
             },
             &mut rows,
-            alive,
+            Work::alone(alive).with_workers(LayoutThreads::workers(&now)),
         )?;
         eprintln!(
             "[map] {} regions ({:?}, {} tracks, rebuild={rebuild}, identity={identity_on}) in {} ms",

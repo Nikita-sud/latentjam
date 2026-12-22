@@ -249,3 +249,266 @@ fn reference(rows: &[f32], n: usize, dim: usize, cut: f64) -> Vec<usize> {
     }
     result
 }
+
+/// The Kotlin's `link` as first ported: the matrix keeps every merged-away cluster.
+fn whole_matrix_link(
+    distances: &mut Distances,
+    sizes: &mut [usize],
+    n: usize,
+    distance_cut: f64,
+) -> Vec<usize> {
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn root(parent: &mut [usize], index: usize) -> usize {
+        let mut r = index;
+        while parent[r] != r {
+            parent[r] = parent[parent[r]];
+            r = parent[r];
+        }
+        r
+    }
+    let mut chain = vec![0usize; n];
+    let mut length = 0usize;
+    for _ in 0..n.saturating_sub(1) {
+        if length == 0 {
+            // `indexOfFirst { it > 0 }` (-1 when none, which the chain never reaches).
+            chain[length] = sizes.iter().position(|&s| s > 0).unwrap_or(usize::MAX);
+            length += 1;
+        }
+        let (a, b, separation) = loop {
+            let a = chain[length - 1];
+            let mut b: Option<usize> = (length > 1).then(|| chain[length - 2]);
+            let mut separation = match b {
+                Some(b) => distances.get(a, b),
+                None => f64::INFINITY,
+            };
+            let a_off = distances.offsets[a];
+            for j in 0..a {
+                if sizes[j] == 0 {
+                    continue;
+                }
+                let d = distances.values[a_off + j];
+                if d < separation {
+                    separation = d;
+                    b = Some(j);
+                }
+            }
+            for j in a + 1..n {
+                if sizes[j] == 0 {
+                    continue;
+                }
+                let d = distances.values[distances.offsets[j] + a];
+                if d < separation {
+                    separation = d;
+                    b = Some(j);
+                }
+            }
+            let b = b.expect("a chain always has a nearest neighbour");
+            if length > 1 && b == chain[length - 2] {
+                break (a, b, separation);
+            }
+            assert!(length < n, "Nearest-neighbor chain cycle");
+            chain[length] = b;
+            length += 1;
+        };
+        length -= 2;
+        let keep = a.min(b);
+        let drop = a.max(b);
+        let keep_size = sizes[keep];
+        let drop_size = sizes[drop];
+        if separation <= distance_cut {
+            let left = root(&mut parent, keep);
+            let right = root(&mut parent, drop);
+            parent[left.max(right)] = left.min(right);
+        }
+        let total_size = keep_size + drop_size;
+        let (ks, ds, ts) = (keep_size as f64, drop_size as f64, total_size as f64);
+        let keep_off = distances.offsets[keep];
+        let drop_off = distances.offsets[drop];
+        let values = &mut distances.values;
+        for j in 0..keep {
+            if sizes[j] == 0 {
+                continue;
+            }
+            values[keep_off + j] = (ks * values[keep_off + j] + ds * values[drop_off + j]) / ts;
+        }
+        for j in keep + 1..drop {
+            if sizes[j] == 0 {
+                continue;
+            }
+            let j_off = distances.offsets[j];
+            values[j_off + keep] = (ks * values[j_off + keep] + ds * values[drop_off + j]) / ts;
+        }
+        for j in drop + 1..n {
+            if sizes[j] == 0 {
+                continue;
+            }
+            let j_off = distances.offsets[j];
+            values[j_off + keep] = (ks * values[j_off + keep] + ds * values[j_off + drop]) / ts;
+        }
+        sizes[keep] = total_size;
+        sizes[drop] = 0;
+    }
+    // LinkedHashMap<root, label>: labels by first appearance.
+    let mut compact = vec![usize::MAX; n];
+    let mut next = 0;
+    let mut labels = Vec::with_capacity(n);
+    for i in 0..n {
+        let r = root(&mut parent, i);
+        if compact[r] == usize::MAX {
+            compact[r] = next;
+            next += 1;
+        }
+        labels.push(compact[r]);
+    }
+    labels
+}
+
+#[test]
+fn squeezing_the_matrix_changes_no_label_even_among_ties_and_hairs() {
+    // Few different values, some a rounding apart: ties everywhere, and averages that round below
+    // what they average.
+    let hair = |v: f64, by: u64| f64::from_bits(v.to_bits() + by);
+    let below = |random: &mut KotlinRandom, n: usize| random.next_int() as u32 as usize % n;
+    let mut merged = 0;
+    for seed in 0..1500 {
+        let mut random = KotlinRandom::new(seed);
+        let n = 1 + below(&mut random, 60);
+        let kinds = 1 + below(&mut random, 12);
+        let base = [0.3, 0.7, 1.0 / 3.0][seed as usize % 3];
+        let matrix = |random: &mut KotlinRandom| Distances {
+            offsets: (0..n).map(|a| a * a.saturating_sub(1) / 2).collect(),
+            values: (0..n * (n - 1) / 2)
+                .map(|_| {
+                    let kind = below(random, kinds);
+                    match seed % 4 {
+                        0 => f64::from(random.next_float()),
+                        1 => kind as f64 / 8.0,
+                        _ => hair(base, kind as u64),
+                    }
+                })
+                .collect(),
+        };
+        let first = matrix(&mut random);
+        let again = || Distances {
+            offsets: first.offsets.clone(),
+            values: first.values.clone(),
+        };
+        let sizes: Vec<usize> = (0..n).map(|_| 1 + below(&mut random, 4)).collect();
+        for cut in [0.2, base, hair(base, 3), 0.9, 2.0] {
+            let expected = catch_unwind(AssertUnwindSafe(|| {
+                whole_matrix_link(&mut again(), &mut sizes.clone(), n, cut)
+            }));
+            let actual = catch_unwind(AssertUnwindSafe(|| {
+                link(
+                    &mut again(),
+                    &mut sizes.clone(),
+                    n,
+                    cut,
+                    Work::from(&always),
+                )
+                .unwrap()
+            }));
+            merged += usize::from(
+                expected
+                    .as_ref()
+                    .is_ok_and(|l| l.iter().max() < Some(&(n - 1))),
+            );
+            assert_eq!(
+                expected.ok(),
+                actual.ok(),
+                "seed {seed}, {n} clusters, cut {cut}"
+            );
+        }
+    }
+    assert!(merged > 1000, "{merged} cases merged anything");
+}
+
+#[test]
+fn a_merged_away_cluster_still_in_the_chain_is_read_as_before() {
+    // Averages that round down lead the chain back to a cluster it already holds, which is then
+    // merged away while the chain still names it, just when the matrix is due to be squeezed.
+    // Squeezed all the same, the labels differ.
+    let base = 0.8424184848602438f64;
+    let ulps = [
+        151756622980265i64,
+        151756622980265,
+        -4,
+        151756622980265,
+        1,
+        -2968359545493973,
+        151756622980265,
+        -2,
+        -989453181831324,
+        -1808938945924752,
+        75878311490132,
+        0,
+        0,
+        0,
+        0,
+        151756622980265,
+        227634934470397,
+        227634934470397,
+        227634934470397,
+        227634934470397,
+        227634934470397,
+    ];
+    let distances = || Distances {
+        offsets: (0..7).map(|a: usize| a * a.saturating_sub(1) / 2).collect(),
+        values: ulps
+            .iter()
+            .map(|&by| f64::from_bits((base.to_bits() as i64 + by) as u64))
+            .collect(),
+    };
+    let sizes = [13, 13, 1, 13, 1, 19, 10];
+    let cut = 0.8424184848602437;
+    assert_eq!(
+        whole_matrix_link(&mut distances(), &mut sizes.clone(), 7, cut),
+        link(
+            &mut distances(),
+            &mut sizes.clone(),
+            7,
+            cut,
+            Work::from(&always)
+        )
+        .unwrap()
+    );
+}
+
+#[test]
+fn any_number_of_threads_finds_the_same_clusters() {
+    let mut random = KotlinRandom::new(12);
+    let (n, dim) = (700, 21);
+    let centres: Vec<f32> = (0..9 * dim).map(|_| random.next_float() - 0.5).collect();
+    let rows: Vec<f32> = (0..n * dim)
+        .map(|at| centres[at / dim % 9 * dim + at % dim] + (random.next_float() - 0.5) * 0.6)
+        .collect();
+    let ids: Vec<String> = (0..n).map(|i| format!("t{i}")).collect();
+    let find = |most: usize, exact_limit: usize| {
+        // The number allowed changes while the work runs, as when music starts.
+        let asked = Cell::new(0);
+        let now = || {
+            asked.set(asked.get() + 1);
+            if asked.get() % 5 == 0 {
+                1
+            } else {
+                most
+            }
+        };
+        let work = Work::from(&always).with_workers(lj_map::kt::workers::Workers {
+            most,
+            now: Some(&now),
+            on_start: None,
+        });
+        cluster(&mut space(&ids, rows.clone(), dim), 3, work, exact_limit).unwrap()
+    };
+    for exact_limit in [MAX_TRACKS, 100, 9] {
+        let alone = find(1, exact_limit);
+        assert!(alone.len() > 1);
+        for most in [2, 3, 8] {
+            let members = |c: &[TrackCluster]| -> Vec<Vec<String>> {
+                c.iter().map(|c| c.members.clone()).collect()
+            };
+            assert_eq!(members(&alone), members(&find(most, exact_limit)));
+        }
+    }
+}

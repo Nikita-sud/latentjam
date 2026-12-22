@@ -20,6 +20,8 @@ pub mod regions;
 pub mod track_clustering;
 /// `TrackSemantics.kt`: the semantic head's output contract.
 pub mod track_semantics;
+/// The cancellation and the threads a discovery runs under.
+pub mod work;
 /// `WorldNamingGroups.kt`: playlists and albums a region may be named after.
 pub mod world_naming_groups;
 
@@ -28,4 +30,5 @@ pub use library_worlds::{
 };
 pub use track_clustering::{Cancelled, TrackCluster, TrackClusterMembership};
 pub use track_semantics::{SemanticLabel, TrackSemantics};
+pub use work::Work;
 pub use world_naming_groups::WorldNamingGroups;

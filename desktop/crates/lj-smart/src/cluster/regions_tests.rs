@@ -321,13 +321,20 @@ fn the_context_hash_reads_the_kotlin_text() {
         ),
         identity_context(&[p], true, true, false)
     );
-    assert_eq!(
-        "WorldTrackIdentity(id=TrackId(value=x), title=null, artist=null, album=null, genre=Pop, \
-         year=1999, originalYear=null, albumArtist=null, artists=[])",
-        world_identity(&TrackDescriptor {
+    let mut text = String::new();
+    write_world_identity(
+        &mut text,
+        &TrackDescriptor {
             genre: Some("Pop".into()),
             year: Some(1999),
+            artists: tid(&["a", "b"]),
             ..TrackDescriptor::new("x")
-        })
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        "WorldTrackIdentity(id=TrackId(value=x), title=null, artist=null, album=null, genre=Pop, \
+         year=1999, originalYear=null, albumArtist=null, artists=[a, b])",
+        text
     );
 }

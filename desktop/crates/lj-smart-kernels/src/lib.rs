@@ -1,12 +1,14 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! `lj-smart-kernels`: the vector kernels of SMART's hub pass and centred scans, with plain twins.
+//! `lj-smart-kernels`: the vector kernels of SMART's hub pass, centred scans and region clustering,
+//! with plain twins.
 //!
 //! SMART (`lj-smart`) must give the phone's floats bit for bit, so a kernel here may only change
 //! how many sums run at once, never how one sum runs: every dot product is one accumulator started
 //! at `+0.0` that adds `row[d] · anchor[d]` for `d` ascending, the product and the addition each
-//! rounded on its own (no fused multiply-add). The vector forms keep that: eight anchors (two
+//! rounded on its own (no fused multiply-add, except where the product is exact: the `f64` sums of
+//! [`wide_dots`] multiply two widened `f32`s). The vector forms keep that: eight anchors (two
 //! four-lane registers) are summed side by side, lane `l` holding anchor `l`'s sum only, so each
 //! lane is the plain loop's float. IEEE 754 multiplication and addition give the same bits in a
 //! vector lane as in a scalar register: on AArch64 both follow the same FPCR (flush-to-zero off,
@@ -194,9 +196,205 @@ pub fn centre_floats(
     plain::centre_floats(values, raw_scale, mean, centred_scale, out);
 }
 
+/// `sum[d] += row[d]`.
+///
+/// # Panics
+/// When the two differ in length.
+pub fn add_assign(sum: &mut [f32], row: &[f32]) {
+    assert_eq!(sum.len(), row.len(), "the sum and the row differ in length");
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    if vector_code() {
+        // SAFETY: the lengths were checked above; the instructions were detected at run time.
+        unsafe { simd::add_assign(sum, row) };
+        return;
+    }
+    plain::add_assign(sum, row);
+}
+
+/// Whether every value is at most `floor` (a NaN is not).
+pub fn none_above(values: &[f32; LANES], floor: f32) -> bool {
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    if vector_code() {
+        // SAFETY: the instructions were detected at run time.
+        return unsafe { simd::none_above(values, floor) };
+    }
+    plain::none_above(values, floor)
+}
+
+/// `(s0 + s1) + (s2 + s3)` and the products left over.
+#[inline(always)]
+fn finish_four_sums(s: [f32; 4], row: &[f32], other: &[f32]) -> f32 {
+    let mut sum = (s[0] + s[1]) + (s[2] + s[3]);
+    for (&a, &b) in row.iter().zip(other) {
+        sum += a * b;
+    }
+    sum
+}
+
+/// The order [`interleave_4`] puts a row's values in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Order {
+    /// `0, 1, 2, ..`: for a sum over ascending `d`.
+    Ascending,
+    /// `0, 4, 8, .., 1, 5, 9, .., 2, .., 3, ..`, then the last `dim % 4` ascending: for four sums,
+    /// one for each `d % 4`, and a tail.
+    ByFours,
+}
+
+/// Lays four rows side by side: the row `r`'s value at the place `p` of `order` goes to
+/// `out[p · width + at + r]`; the rest of `out` is left alone.
+///
+/// # Panics
+/// When a row is not `dim` long, `at + 4 > width`, or `out` is shorter than `dim × width`.
+pub fn interleave_4(rows: [&[f32]; 4], order: Order, out: &mut [f32], width: usize, at: usize) {
+    let dim = rows[0].len();
+    // Checked: a wrapped sum or product would let the stores leave `out`.
+    let fits = at.checked_add(4).is_some_and(|end| end <= width)
+        && dim.checked_mul(width).is_some_and(|len| out.len() >= len);
+    assert!(
+        rows.iter().all(|r| r.len() == dim) && fits,
+        "the rows differ in length or the output is too short"
+    );
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    if vector_code() {
+        // SAFETY: the lengths were checked above; the instructions were detected at run time.
+        unsafe { simd::interleave_4(rows, order, out, width, at) };
+        return;
+    }
+    plain::interleave_4(rows, order, out, width, at);
+}
+
+/// `acc[r][a] += Σ_p f64(rows[p · 4 + r]) · f64(anchors[p · 8 + a])`, `p` ascending: 32 running
+/// `f64` sums of four interleaved rows and [`LANES`] interleaved anchors.
+///
+/// A product of two widened `f32`s is exact in `f64` (24 + 24 bits of 53, and no exponent of it
+/// leaves the range), so a fused multiply-add rounds once where the plain loop's addition rounds
+/// once: the same bits. NEON uses it.
+///
+/// # Panics
+/// Unless `rows` holds four floats and `anchors` eight for each place.
+pub fn wide_dots(acc: &mut [[f64; LANES]; 4], rows: &[f32], anchors: &[f32]) {
+    assert!(
+        rows.len().is_multiple_of(4) && anchors.len() == rows.len() * 2,
+        "the rows and the anchors differ in length"
+    );
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    if vector_code() {
+        // SAFETY: the lengths were checked above; the instructions were detected at run time.
+        unsafe { simd::wide_dots(acc, rows, anchors) };
+        return;
+    }
+    plain::wide_dots(acc, rows, anchors);
+}
+
+/// `Σ_d row[d] · others[o][d]` for eight rows as they lie in memory: each one sum from `+0.0`,
+/// `d` ascending.
+///
+/// # Panics
+/// When the rows differ in length.
+pub fn row_dots_8(row: &[f32], others: [&[f32]; LANES]) -> [f32; LANES] {
+    assert!(
+        others.iter().all(|o| o.len() == row.len()),
+        "the rows differ in length"
+    );
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    if vector_code() {
+        // SAFETY: the lengths were checked above; the instructions were detected at run time.
+        return unsafe { simd::row_dots_8(row, others) };
+    }
+    plain::row_dots_8(row, others)
+}
+
+/// The dots of one row with eight others as the k-means takes them: four sums from `+0.0`, one for
+/// each `d % 4`, added as `(s0 + s1) + (s2 + s3)`, then the last `dim % 4` products one by one.
+///
+/// # Panics
+/// When the rows differ in length.
+pub fn four_sum_dots_8(row: &[f32], others: [&[f32]; LANES]) -> [f32; LANES] {
+    assert!(
+        others.iter().all(|o| o.len() == row.len()),
+        "the rows differ in length"
+    );
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    if vector_code() {
+        // SAFETY: the lengths were checked above; the instructions were detected at run time.
+        return unsafe { simd::four_sum_dots_8(row, others) };
+    }
+    plain::four_sum_dots_8(row, others)
+}
+
 /// The reference loops the vector kernels must equal.
 pub mod plain {
-    use super::LANES;
+    use super::{Order, LANES};
+
+    /// [`super::add_assign`], one value at a time.
+    pub fn add_assign(sum: &mut [f32], row: &[f32]) {
+        for (s, &v) in sum.iter_mut().zip(row) {
+            *s += v;
+        }
+    }
+
+    /// [`super::none_above`], one value at a time.
+    pub fn none_above(values: &[f32; LANES], floor: f32) -> bool {
+        values.iter().all(|&v| v <= floor)
+    }
+
+    /// The place of dimension `d` in `order`.
+    pub(super) fn place(order: Order, d: usize, dim: usize) -> usize {
+        let fours = dim / 4;
+        match order {
+            Order::ByFours if d < fours * 4 => d % 4 * fours + d / 4,
+            _ => d,
+        }
+    }
+
+    /// [`super::interleave_4`], one value at a time.
+    pub fn interleave_4(rows: [&[f32]; 4], order: Order, out: &mut [f32], width: usize, at: usize) {
+        for (r, row) in rows.iter().enumerate() {
+            for (d, &v) in row.iter().enumerate() {
+                out[place(order, d, row.len()) * width + at + r] = v;
+            }
+        }
+    }
+
+    /// [`super::wide_dots`], one product and one addition at a time.
+    pub fn wide_dots(acc: &mut [[f64; LANES]; 4], rows: &[f32], anchors: &[f32]) {
+        for (four, eight) in rows
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(anchors.as_chunks::<LANES>().0)
+        {
+            for (acc, &x) in acc.iter_mut().zip(four) {
+                for (sum, &a) in acc.iter_mut().zip(eight) {
+                    *sum += f64::from(x) * f64::from(a);
+                }
+            }
+        }
+    }
+
+    /// [`super::row_dots_8`], one product and one addition at a time.
+    pub fn row_dots_8(row: &[f32], others: [&[f32]; LANES]) -> [f32; LANES] {
+        others.map(|other| {
+            let mut sum = 0f32;
+            for (&a, &b) in row.iter().zip(other) {
+                sum += a * b;
+            }
+            sum
+        })
+    }
+
+    /// [`super::four_sum_dots_8`], one product and one addition at a time.
+    pub fn four_sum_dots_8(row: &[f32], others: [&[f32]; LANES]) -> [f32; LANES] {
+        others.map(|other| {
+            let mut s = [0f32; 4];
+            let fours = row.len() & !3;
+            for d in 0..fours {
+                s[d % 4] += row[d] * other[d];
+            }
+            super::finish_four_sums(s, &row[fours..], &other[fours..])
+        })
+    }
 
     /// The float `half` (IEEE binary16) represents, exactly: SMART's `half::to_float`.
     pub fn half_to_float(half: u16) -> f32 {
@@ -275,11 +473,217 @@ pub mod plain {
     }
 }
 
+/// Writes `body` out once for each value of `i`: this crate is built for size, and a loop over
+/// registers left standing keeps them in memory.
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+macro_rules! unrolled {
+    ($i:ident in $($value:literal),+ => $body:block) => {
+        $({
+            #[allow(non_upper_case_globals)]
+            const $i: usize = $value;
+            $body
+        })+
+    };
+}
+
 /// NEON (every AArch64 target: macOS, Linux, Windows on Arm).
 #[cfg(target_arch = "aarch64")]
 mod simd {
-    use super::LANES;
+    use super::{Order, LANES};
     use std::arch::aarch64::*;
+
+    /// # Safety
+    /// NEON must be available.
+    #[target_feature(enable = "neon")]
+    pub(super) unsafe fn none_above(values: &[f32; LANES], floor: f32) -> bool {
+        let v = values.as_ptr();
+        let floor = vdupq_n_f32(floor);
+        // SAFETY: two four-float loads from an eight-float array.
+        let (lo, hi) = unsafe { (vld1q_f32(v), vld1q_f32(v.add(4))) };
+        vminvq_u32(vandq_u32(vcleq_f32(lo, floor), vcleq_f32(hi, floor))) != 0
+    }
+
+    /// The columns of four rows of four.
+    #[inline(always)]
+    fn columns([a, b, c, d]: [float32x4_t; 4]) -> [float32x4_t; 4] {
+        // SAFETY: plain register arithmetic; NEON is part of every AArch64 target.
+        unsafe {
+            let (ac0, ac1) = (vzip1q_f32(a, c), vzip2q_f32(a, c));
+            let (bd0, bd1) = (vzip1q_f32(b, d), vzip2q_f32(b, d));
+            [
+                vzip1q_f32(ac0, bd0),
+                vzip2q_f32(ac0, bd0),
+                vzip1q_f32(ac1, bd1),
+                vzip2q_f32(ac1, bd1),
+            ]
+        }
+    }
+
+    /// # Safety
+    /// NEON must be available, and `sum` and `row` must have the same length: every load and store
+    /// below covers indices `< sum.len()`.
+    #[target_feature(enable = "neon")]
+    pub(super) unsafe fn add_assign(sum: &mut [f32], row: &[f32]) {
+        let n = sum.len();
+        let (s, r) = (sum.as_mut_ptr(), row.as_ptr());
+        let mut d = 0;
+        while d + 4 <= n {
+            // SAFETY: d + 4 ≤ n, the length of both slices.
+            unsafe {
+                vst1q_f32(
+                    s.add(d),
+                    vaddq_f32(vld1q_f32(s.add(d)), vld1q_f32(r.add(d))),
+                )
+            };
+            d += 4;
+        }
+        super::plain::add_assign(&mut sum[d..], &row[d..]);
+    }
+
+    /// # Safety
+    /// NEON must be available; the rows must be of one length `dim`, `at + 4 ≤ width` and `out` at
+    /// least `dim × width` long: a store at place `p < dim` covers `p · width + at ..+ 4`.
+    #[target_feature(enable = "neon")]
+    pub(super) unsafe fn interleave_4(
+        rows: [&[f32]; 4],
+        order: Order,
+        out: &mut [f32],
+        width: usize,
+        at: usize,
+    ) {
+        let dim = rows[0].len();
+        let fours = dim / 4;
+        // Places between two neighbouring columns of a block, and between two blocks.
+        let (column, block) = match order {
+            Order::Ascending => (1, 4),
+            Order::ByFours => (fours, 1),
+        };
+        let o = out.as_mut_ptr();
+        for b in 0..fours {
+            // SAFETY: b · 4 + 4 ≤ dim, the rows' length, and the places b · block + c · column are
+            // the four places of dimensions b · 4 + c, all below dim.
+            unsafe {
+                let four = columns(rows.map(|r| vld1q_f32(r.as_ptr().add(b * 4))));
+                unrolled!(c in 0, 1, 2, 3 => {
+                    vst1q_f32(o.add((b * block + c * column) * width + at), four[c]);
+                });
+            }
+        }
+        for d in fours * 4..dim {
+            for (r, row) in rows.iter().enumerate() {
+                out[d * width + at + r] = row[d];
+            }
+        }
+    }
+
+    /// # Safety
+    /// NEON must be available, and every one of `others` must be as long as `row`: every load below
+    /// covers indices `< row.len()`.
+    #[target_feature(enable = "neon")]
+    pub(super) unsafe fn row_dots_8(row: &[f32], others: [&[f32]; LANES]) -> [f32; LANES] {
+        let fours = row.len() / 4;
+        let p = row.as_ptr();
+        let o = others.map(|o| o.as_ptr());
+        let (mut a, mut b) = (vdupq_n_f32(0.0), vdupq_n_f32(0.0));
+        for f in 0..fours {
+            let d = f * 4;
+            // SAFETY: d + 4 ≤ row.len(), the length of every row.
+            let (lo, hi) = unsafe {
+                let x = vld1q_f32(p.add(d));
+                let of = |i: usize| vmulq_f32(x, vld1q_f32(o[i].add(d)));
+                (
+                    columns([of(0), of(1), of(2), of(3)]),
+                    columns([of(4), of(5), of(6), of(7)]),
+                )
+            };
+            // The four products of every row, first dimension first.
+            unrolled!(c in 0, 1, 2, 3 => {
+                a = vaddq_f32(a, lo[c]);
+                b = vaddq_f32(b, hi[c]);
+            });
+        }
+        let mut out = [0f32; LANES];
+        // SAFETY: two four-float stores into an eight-float array.
+        unsafe {
+            vst1q_f32(out.as_mut_ptr(), a);
+            vst1q_f32(out.as_mut_ptr().add(4), b);
+        }
+        for (sum, other) in out.iter_mut().zip(others) {
+            for (&a, &b) in row[fours * 4..].iter().zip(&other[fours * 4..]) {
+                *sum += a * b;
+            }
+        }
+        out
+    }
+
+    /// # Safety
+    /// As [`row_dots_8`].
+    #[target_feature(enable = "neon")]
+    pub(super) unsafe fn four_sum_dots_8(row: &[f32], others: [&[f32]; LANES]) -> [f32; LANES] {
+        let fours = row.len() & !3;
+        let p = row.as_ptr();
+        let o = others.map(|o| o.as_ptr());
+        let mut acc = [vdupq_n_f32(0.0); LANES];
+        let mut d = 0;
+        while d < fours {
+            // SAFETY: d + 4 ≤ row.len(), the length of every row.
+            unsafe {
+                let x = vld1q_f32(p.add(d));
+                unrolled!(i in 0, 1, 2, 3, 4, 5, 6, 7 => {
+                    acc[i] = vaddq_f32(acc[i], vmulq_f32(x, vld1q_f32(o[i].add(d))));
+                });
+            }
+            d += 4;
+        }
+        std::array::from_fn(|i| {
+            let mut s = [0f32; 4];
+            // SAFETY: a four-float store into a four-float array.
+            unsafe { vst1q_f32(s.as_mut_ptr(), acc[i]) };
+            super::finish_four_sums(s, &row[fours..], &others[i][fours..])
+        })
+    }
+
+    /// # Safety
+    /// NEON must be available; `rows` must hold `4 n` floats and `anchors` `8 n`: every load below
+    /// reads place `p < n` of one of them.
+    #[target_feature(enable = "neon")]
+    pub(super) unsafe fn wide_dots(acc: &mut [[f64; LANES]; 4], rows: &[f32], anchors: &[f32]) {
+        let (r, a) = (rows.as_ptr(), anchors.as_ptr());
+        // SAFETY: the loads and stores of `acc` stay inside its four arrays of eight.
+        let mut s: [[float64x2_t; 4]; 4] = unsafe {
+            std::array::from_fn(|r| std::array::from_fn(|l| vld1q_f64(acc[r].as_ptr().add(l * 2))))
+        };
+        for p in 0..rows.len() / 4 {
+            // SAFETY: p < n, see above.
+            let (x, lo, hi) = unsafe {
+                (
+                    vld1q_f32(r.add(p * 4)),
+                    vld1q_f32(a.add(p * 8)),
+                    vld1q_f32(a.add(p * 8 + 4)),
+                )
+            };
+            let (x01, x23) = (vcvt_f64_f32(vget_low_f32(x)), vcvt_high_f64_f32(x));
+            let y = [
+                vcvt_f64_f32(vget_low_f32(lo)),
+                vcvt_high_f64_f32(lo),
+                vcvt_f64_f32(vget_low_f32(hi)),
+                vcvt_high_f64_f32(hi),
+            ];
+            // Fused, and still the plain bits: the product is exact.
+            unrolled!(l in 0, 1, 2, 3 => {
+                s[0][l] = vfmaq_laneq_f64::<0>(s[0][l], y[l], x01);
+                s[1][l] = vfmaq_laneq_f64::<1>(s[1][l], y[l], x01);
+                s[2][l] = vfmaq_laneq_f64::<0>(s[2][l], y[l], x23);
+                s[3][l] = vfmaq_laneq_f64::<1>(s[3][l], y[l], x23);
+            });
+        }
+        for (acc, s) in acc.iter_mut().zip(s) {
+            for (l, v) in s.into_iter().enumerate() {
+                // SAFETY: l < 4, so the store covers l · 2 .. l · 2 + 2 of eight.
+                unsafe { vst1q_f64(acc.as_mut_ptr().add(l * 2), v) };
+            }
+        }
+    }
 
     /// `((x · rs) − m) · cs` on four lanes: three instructions, each rounding on its own.
     #[inline(always)]
@@ -449,8 +853,203 @@ mod simd {
 /// and F16C for the half conversion where the processor has it.
 #[cfg(target_arch = "x86_64")]
 mod simd {
-    use super::LANES;
+    use super::{Order, LANES};
     use std::arch::x86_64::*;
+
+    /// # Safety
+    /// SSE2 must be available.
+    #[target_feature(enable = "sse2")]
+    pub(super) unsafe fn none_above(values: &[f32; LANES], floor: f32) -> bool {
+        let v = values.as_ptr();
+        let floor = _mm_set1_ps(floor);
+        // SAFETY: two four-float loads from an eight-float array.
+        let (lo, hi) = unsafe { (_mm_loadu_ps(v), _mm_loadu_ps(v.add(4))) };
+        _mm_movemask_ps(_mm_and_ps(_mm_cmple_ps(lo, floor), _mm_cmple_ps(hi, floor))) == 0xf
+    }
+
+    /// The columns of four rows of four.
+    #[inline(always)]
+    fn columns([a, b, c, d]: [__m128; 4]) -> [__m128; 4] {
+        // SAFETY: plain register arithmetic; SSE2 is part of x86-64.
+        unsafe {
+            let (ac0, ac1) = (_mm_unpacklo_ps(a, c), _mm_unpackhi_ps(a, c));
+            let (bd0, bd1) = (_mm_unpacklo_ps(b, d), _mm_unpackhi_ps(b, d));
+            [
+                _mm_unpacklo_ps(ac0, bd0),
+                _mm_unpackhi_ps(ac0, bd0),
+                _mm_unpacklo_ps(ac1, bd1),
+                _mm_unpackhi_ps(ac1, bd1),
+            ]
+        }
+    }
+
+    /// # Safety
+    /// SSE2 must be available, and `sum` and `row` must have the same length: every load and store
+    /// below covers indices `< sum.len()`.
+    #[target_feature(enable = "sse2")]
+    pub(super) unsafe fn add_assign(sum: &mut [f32], row: &[f32]) {
+        let n = sum.len();
+        let (s, r) = (sum.as_mut_ptr(), row.as_ptr());
+        let mut d = 0;
+        while d + 4 <= n {
+            // SAFETY: d + 4 ≤ n, the length of both slices.
+            unsafe {
+                _mm_storeu_ps(
+                    s.add(d),
+                    _mm_add_ps(_mm_loadu_ps(s.add(d)), _mm_loadu_ps(r.add(d))),
+                )
+            };
+            d += 4;
+        }
+        super::plain::add_assign(&mut sum[d..], &row[d..]);
+    }
+
+    /// # Safety
+    /// SSE2 must be available; the rows must be of one length `dim`, `at + 4 ≤ width` and `out` at
+    /// least `dim × width` long: a store at place `p < dim` covers `p · width + at ..+ 4`.
+    #[target_feature(enable = "sse2")]
+    pub(super) unsafe fn interleave_4(
+        rows: [&[f32]; 4],
+        order: Order,
+        out: &mut [f32],
+        width: usize,
+        at: usize,
+    ) {
+        let dim = rows[0].len();
+        let fours = dim / 4;
+        // Places between two neighbouring columns of a block, and between two blocks.
+        let (column, block) = match order {
+            Order::Ascending => (1, 4),
+            Order::ByFours => (fours, 1),
+        };
+        let o = out.as_mut_ptr();
+        for b in 0..fours {
+            // SAFETY: b · 4 + 4 ≤ dim, the rows' length, and the places b · block + c · column are
+            // the four places of dimensions b · 4 + c, all below dim.
+            unsafe {
+                let four = columns(rows.map(|r| _mm_loadu_ps(r.as_ptr().add(b * 4))));
+                unrolled!(c in 0, 1, 2, 3 => {
+                    _mm_storeu_ps(o.add((b * block + c * column) * width + at), four[c]);
+                });
+            }
+        }
+        for d in fours * 4..dim {
+            for (r, row) in rows.iter().enumerate() {
+                out[d * width + at + r] = row[d];
+            }
+        }
+    }
+
+    /// # Safety
+    /// SSE2 must be available, and every one of `others` must be as long as `row`: every load below
+    /// covers indices `< row.len()`.
+    #[target_feature(enable = "sse2")]
+    pub(super) unsafe fn row_dots_8(row: &[f32], others: [&[f32]; LANES]) -> [f32; LANES] {
+        let fours = row.len() / 4;
+        let p = row.as_ptr();
+        let o = others.map(|o| o.as_ptr());
+        let (mut a, mut b) = (_mm_setzero_ps(), _mm_setzero_ps());
+        for f in 0..fours {
+            let d = f * 4;
+            // SAFETY: d + 4 ≤ row.len(), the length of every row.
+            let (lo, hi) = unsafe {
+                let x = _mm_loadu_ps(p.add(d));
+                let of = |i: usize| _mm_mul_ps(x, _mm_loadu_ps(o[i].add(d)));
+                (
+                    columns([of(0), of(1), of(2), of(3)]),
+                    columns([of(4), of(5), of(6), of(7)]),
+                )
+            };
+            // The four products of every row, first dimension first.
+            unrolled!(c in 0, 1, 2, 3 => {
+                a = _mm_add_ps(a, lo[c]);
+                b = _mm_add_ps(b, hi[c]);
+            });
+        }
+        let mut out = [0f32; LANES];
+        // SAFETY: two four-float stores into an eight-float array.
+        unsafe {
+            _mm_storeu_ps(out.as_mut_ptr(), a);
+            _mm_storeu_ps(out.as_mut_ptr().add(4), b);
+        }
+        for (sum, other) in out.iter_mut().zip(others) {
+            for (&a, &b) in row[fours * 4..].iter().zip(&other[fours * 4..]) {
+                *sum += a * b;
+            }
+        }
+        out
+    }
+
+    /// # Safety
+    /// As [`row_dots_8`].
+    #[target_feature(enable = "sse2")]
+    pub(super) unsafe fn four_sum_dots_8(row: &[f32], others: [&[f32]; LANES]) -> [f32; LANES] {
+        let fours = row.len() & !3;
+        let p = row.as_ptr();
+        let o = others.map(|o| o.as_ptr());
+        let mut acc = [_mm_setzero_ps(); LANES];
+        let mut d = 0;
+        while d < fours {
+            // SAFETY: d + 4 ≤ row.len(), the length of every row.
+            unsafe {
+                let x = _mm_loadu_ps(p.add(d));
+                unrolled!(i in 0, 1, 2, 3, 4, 5, 6, 7 => {
+                    acc[i] = _mm_add_ps(acc[i], _mm_mul_ps(x, _mm_loadu_ps(o[i].add(d))));
+                });
+            }
+            d += 4;
+        }
+        std::array::from_fn(|i| {
+            let mut s = [0f32; 4];
+            // SAFETY: a four-float store into a four-float array.
+            unsafe { _mm_storeu_ps(s.as_mut_ptr(), acc[i]) };
+            super::finish_four_sums(s, &row[fours..], &others[i][fours..])
+        })
+    }
+
+    /// # Safety
+    /// SSE2 must be available; `rows` must hold `4 n` floats and `anchors` `8 n`: every load below
+    /// reads place `p < n` of one of them.
+    #[target_feature(enable = "sse2")]
+    pub(super) unsafe fn wide_dots(acc: &mut [[f64; LANES]; 4], rows: &[f32], anchors: &[f32]) {
+        let (r, a) = (rows.as_ptr(), anchors.as_ptr());
+        // Four anchors at a time: eight sums, which leaves registers for the values.
+        for half in 0..2 {
+            // SAFETY: the loads and stores of `acc` stay inside its four arrays of eight.
+            let mut s: [[__m128d; 2]; 4] = unsafe {
+                std::array::from_fn(|r| {
+                    std::array::from_fn(|l| _mm_loadu_pd(acc[r].as_ptr().add(half * 4 + l * 2)))
+                })
+            };
+            for p in 0..rows.len() / 4 {
+                // SAFETY: p < n, see above.
+                let (x, y) = unsafe {
+                    (
+                        _mm_loadu_ps(r.add(p * 4)),
+                        _mm_loadu_ps(a.add(p * 8 + half * 4)),
+                    )
+                };
+                let (x01, x23) = (_mm_cvtps_pd(x), _mm_cvtps_pd(_mm_movehl_ps(x, x)));
+                let y = [_mm_cvtps_pd(y), _mm_cvtps_pd(_mm_movehl_ps(y, y))];
+                let x = [
+                    _mm_unpacklo_pd(x01, x01),
+                    _mm_unpackhi_pd(x01, x01),
+                    _mm_unpacklo_pd(x23, x23),
+                    _mm_unpackhi_pd(x23, x23),
+                ];
+                unrolled!(r in 0, 1, 2, 3 => {
+                    s[r][0] = _mm_add_pd(s[r][0], _mm_mul_pd(x[r], y[0]));
+                    s[r][1] = _mm_add_pd(s[r][1], _mm_mul_pd(x[r], y[1]));
+                });
+            }
+            for (acc, s) in acc.iter_mut().zip(s) {
+                for (l, v) in s.into_iter().enumerate() {
+                    // SAFETY: l < 2, so the store ends at half · 4 + 4 ≤ 8.
+                    unsafe { _mm_storeu_pd(acc.as_mut_ptr().add(half * 4 + l * 2), v) };
+                }
+            }
+        }
+    }
 
     /// `((x · rs) − m) · cs` on four lanes: three instructions, each rounding on its own.
     #[inline(always)]
@@ -738,6 +1337,130 @@ mod tests {
                 plain::centre_floats(&values[1..], rs, &mean, cs, &mut slow);
                 assert_eq!(bits(&fast), bits(&slow), "dim {dim} wild {wild}");
             }
+        }
+    }
+
+    #[test]
+    fn the_clusterings_kernels_give_the_plain_floats() {
+        let mut rng = Rng(0xc1a5);
+        for &dim in &[0usize, 1, 2, 3, 4, 5, 7, 16, 33, 127, 384, 1344] {
+            for wild in [false, true] {
+                let mut value = || if wild { rng.wild() } else { rng.unit() };
+                let rows: Vec<f32> = (0..12 * dim + 3).map(|_| value()).collect();
+                // Rows that start anywhere.
+                let row = |r: usize| &rows[r * dim + r % 3..(r + 1) * dim + r % 3];
+                let (one, eight) = (row(1), std::array::from_fn(|r| row(r + 4)));
+                assert_eq!(
+                    bits(&row_dots_8(one, eight)),
+                    bits(&plain::row_dots_8(one, eight)),
+                    "dim {dim} wild {wild}"
+                );
+                assert_eq!(
+                    bits(&four_sum_dots_8(one, eight)),
+                    bits(&plain::four_sum_dots_8(one, eight)),
+                    "dim {dim} wild {wild}"
+                );
+                let (mut fast, mut slow) = (row(2).to_vec(), row(2).to_vec());
+                add_assign(&mut fast, one);
+                plain::add_assign(&mut slow, one);
+                assert_eq!(bits(&fast), bits(&slow), "dim {dim} wild {wild}");
+
+                for order in [Order::Ascending, Order::ByFours] {
+                    let laid = |rows: [&[f32]; 4], width: usize, at: usize| {
+                        let mut fast = vec![0.5f32; dim * width];
+                        let mut slow = fast.clone();
+                        interleave_4(rows, order, &mut fast, width, at);
+                        plain::interleave_4(rows, order, &mut slow, width, at);
+                        assert_eq!(bits(&fast), bits(&slow), "dim {dim} {order:?} {at}");
+                        fast
+                    };
+                    let four = laid(std::array::from_fn(row), 4, 0);
+                    let mut anchors = laid(std::array::from_fn(|r| row(r + 4)), 8, 0);
+                    let high = laid(std::array::from_fn(|r| row(r + 8)), 8, 4);
+                    for (to, from) in anchors.chunks_mut(8).zip(high.chunks(8)) {
+                        to[4..].copy_from_slice(&from[4..]);
+                    }
+                    let start: [[f64; LANES]; 4] = std::array::from_fn(|r| {
+                        std::array::from_fn(|a| (r * 8 + a) as f64 * 0.3 - 2.0)
+                    });
+                    let (mut fast, mut slow, mut loops) = (start, start, start);
+                    wide_dots(&mut fast, &four, &anchors);
+                    plain::wide_dots(&mut slow, &four, &anchors);
+                    // The same sums straight from the rows, a multiply, then an addition.
+                    let mut places = vec![0; dim];
+                    (0..dim).for_each(|d| places[plain::place(order, d, dim)] = d);
+                    for (r, acc) in loops.iter_mut().enumerate() {
+                        for (a, sum) in acc.iter_mut().enumerate() {
+                            for &d in &places {
+                                *sum += f64::from(row(r)[d]) * f64::from(row(a + 4)[d]);
+                            }
+                        }
+                    }
+                    let bits = |v: [[f64; LANES]; 4]| v.map(|r| r.map(f64::to_bits));
+                    assert_eq!(bits(fast), bits(slow), "dim {dim} wild {wild} {order:?}");
+                    assert_eq!(bits(fast), bits(loops), "dim {dim} wild {wild} {order:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_value_above_the_floor_is_seen_in_every_lane() {
+        for floor in [-1.0f32, 0.0, -0.0, 2.5, f32::INFINITY, f32::NAN] {
+            for other in [
+                -0.0f32,
+                0.0,
+                2.5,
+                f32::NEG_INFINITY,
+                f32::INFINITY,
+                f32::NAN,
+            ] {
+                for lane in 0..LANES {
+                    let mut values = [-1.0f32; LANES];
+                    values[lane] = other;
+                    let plain = plain::none_above(&values, floor);
+                    assert_eq!(none_above(&values, floor), plain, "{other} {floor} {lane}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn products_of_the_largest_and_smallest_floats_are_exact_in_f64() {
+        let edges = [
+            f32::MAX,
+            f32::MIN,
+            f32::MIN_POSITIVE,
+            f32::from_bits(1),
+            f32::from_bits(0x007f_ffff),
+            1.0 + f32::EPSILON,
+            -0.0,
+            0.0,
+        ];
+        for &x in &edges {
+            for &y in &edges {
+                let mut fast = [[-0.0f64; LANES]; 4];
+                let mut slow = fast;
+                for step in [[x; 4], [y; 4]] {
+                    let mut anchors = [y; 8];
+                    anchors[3] = x;
+                    wide_dots(&mut fast, &step, &anchors);
+                    plain::wide_dots(&mut slow, &step, &anchors);
+                }
+                let bits = |v: [[f64; LANES]; 4]| v.map(|r| r.map(f64::to_bits));
+                assert_eq!(bits(fast), bits(slow), "{x} {y}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_width_that_overflows_is_refused() {
+        // 4 × 2^62 and (2^64 − 4) + 4 both wrap to 0.
+        for (width, at) in [(usize::MAX / 4 + 1, 0), (8, usize::MAX - 3)] {
+            let refused = std::panic::catch_unwind(|| {
+                interleave_4([&[0.0; 4]; 4], Order::Ascending, &mut [], width, at);
+            });
+            assert!(refused.is_err());
         }
     }
 
