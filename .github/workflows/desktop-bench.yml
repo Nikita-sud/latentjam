@@ -9,6 +9,9 @@ on:
       - "desktop/tools/infer-bench/**"
       - "desktop/tools/decoder-bench/**"
       - "desktop/crates/lj-infer/**"
+      - "desktop/crates/lj-codec*/**"
+      - "desktop/crates/lj-mp4/**"
+      - "desktop/crates/lj-mkv/**"
       - ".github/workflows/desktop-bench.yml"
   workflow_dispatch:
 permissions:
