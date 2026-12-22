@@ -685,13 +685,8 @@ fn album_page<'a>(app: &'a App, f: &Frame, key: &str) -> El<'a> {
         h.right = vec![more];
         header(app, h)
     };
-    let narrow = f.mode == Mode::Narrow;
-    let side = if narrow { 132.0 } else { HERO_COVER.0 };
     let first = album.tracks.first().and_then(|t| app.lib.index_of(t));
-    let picture = first.and_then(|song| {
-        let k = app.lib.songs[song].key;
-        app.thumb_of(k, &app.lib.core[song].path, side, HERO_COVER.1, false)
-    });
+    let picture = hero_picture(app, f, first);
     let title = album
         .title
         .clone()
@@ -726,18 +721,63 @@ fn album_page<'a>(app: &'a App, f: &Frame, key: &str) -> El<'a> {
         facts.push_str(&format!(" \u{b7} {y}"));
     }
     facts.push_str(&format!(" \u{b7} {}", s::tracks(album.tracks.len())));
-    let songs = app.page_songs();
-    let hero = container(
+    let info = column![
+        clip(title, ALBUM_TITLE).color(p.on),
+        row![artist_link, label(facts, BODY, p.dim)].align_y(Alignment::Center),
+        Space::new().height(8),
+        hero_buttons(app, app.page_songs()),
+    ];
+    let hero = hero(app, f, picture, info);
+    let offsets = app.item_offsets();
+    let list = virtual_list(app, &offsets, Some(hero), |i| {
+        item(app, i, |n, song| song_row(app, n, song, None, false))
+    });
+    main_area(
+        app,
+        head,
+        container(list).padding(Padding::from([0.0, 12.0])).into(),
+        true,
+    )
+}
+
+/// The side of the cover at the top of a page of songs.
+pub(super) fn hero_side(f: &Frame) -> f32 {
+    match f.mode {
+        Mode::Narrow => 132.0,
+        _ => HERO_COVER.0,
+    }
+}
+
+/// The picture of `song` for the top of a page.
+pub(super) fn hero_picture(
+    app: &App,
+    f: &Frame,
+    song: Option<usize>,
+) -> Option<iced::widget::image::Handle> {
+    let song = song?;
+    let k = app.lib.songs[song].key;
+    app.thumb_of(
+        k,
+        &app.lib.core[song].path,
+        hero_side(f),
+        HERO_COVER.1,
+        false,
+    )
+}
+
+/// The top of a page of songs (an album, an artist, a genre, a playlist): the cover with `info`
+/// beside it, and the height of both.
+pub(super) fn hero<'a>(
+    app: &'a App,
+    f: &Frame,
+    picture: Option<iced::widget::image::Handle>,
+    info: iced::widget::Column<'a, Message>,
+) -> (El<'a>, f32) {
+    let (p, side, height) = (app.look.p, hero_side(f), app.hero_height());
+    let block = container(
         row![
             cover(p, picture, side, app.look.r(HERO_COVER.1), 1.0),
-            column![
-                clip(title, ALBUM_TITLE).color(p.on),
-                row![artist_link, label(facts, BODY, p.dim)].align_y(Alignment::Center),
-                Space::new().height(8),
-                hero_buttons(app, songs),
-            ]
-            .spacing(6)
-            .width(Length::Fill),
+            info.spacing(6).width(Length::Fill)
         ]
         .spacing(24)
         .align_y(Alignment::End),
@@ -748,17 +788,8 @@ fn album_page<'a>(app: &'a App, f: &Frame, key: &str) -> El<'a> {
         bottom: 20.0,
         left: 12.0,
     })
-    .height(Length::Fixed(side + 24.0));
-    let offsets = app.item_offsets();
-    let list = virtual_list(app, &offsets, Some((hero.into(), side + 24.0)), |i| {
-        item(app, i, |n, song| song_row(app, n, song, None, false))
-    });
-    main_area(
-        app,
-        head,
-        container(list).padding(Padding::from([0.0, 12.0])).into(),
-        true,
-    )
+    .height(Length::Fixed(height));
+    (block.into(), height)
 }
 
 pub(super) fn hero_buttons<'a>(app: &'a App, songs: std::sync::Arc<[usize]>) -> El<'a> {
@@ -841,46 +872,35 @@ fn more_button<'a>(app: &App, menu: impl Fn(Rectangle) -> Message + 'a) -> El<'a
 
 /// An artist's page or a genre's.
 fn group_page<'a>(app: &'a App, f: &Frame) -> El<'a> {
-    let (name, sub) = match &app.page {
-        Page::Artist(i) => app
-            .lib
-            .catalog
-            .artists
-            .get(*i)
-            .map(|a| {
-                (
-                    a.name
-                        .clone()
-                        .unwrap_or_else(|| s::unknown_artist().to_string()),
-                    artist_sub(a),
-                )
-            })
-            .unwrap_or_default(),
-        Page::Genre(i) => app
-            .lib
-            .catalog
-            .genres
-            .get(*i)
-            .map(|g| {
-                (
-                    g.name
-                        .clone()
-                        .unwrap_or_else(|| s::unknown_genre().to_string()),
-                    s::tracks(g.tracks.len()),
-                )
-            })
-            .unwrap_or_default(),
-        _ => Default::default(),
+    let p = app.look.p;
+    let catalog = &app.lib.catalog;
+    let (name, tracks, albums) = match &app.page {
+        Page::Artist(i) => match catalog.artists.get(*i) {
+            Some(a) => (
+                a.name.as_deref().unwrap_or(s::unknown_artist()),
+                &a.tracks[..],
+                Some(a.album_count),
+            ),
+            None => return placeholder(app, &Page::Artists),
+        },
+        Page::Genre(i) => match catalog.genres.get(*i) {
+            Some(g) => (
+                g.name.as_deref().unwrap_or(s::unknown_genre()),
+                &g.tracks[..],
+                None,
+            ),
+            None => return placeholder(app, &Page::Genres),
+        },
+        _ => return placeholder(app, &app.page),
     };
     let items = &app.list.sections.items;
     let chapters = matches!(items.first(), Some(crate::app::library::Item::Chapter(_)));
     let head = if app.list.sel.len() > 1 {
         selection_header(app)
     } else {
-        let mut h = Head::new(name);
+        let mut h = Head::new(String::new());
+        h.title = None;
         h.back = true;
-        h.count = Some(sub);
-        h.shuffle = app.list.sections.count() > 0;
         if matches!(app.page, Page::Artist(_)) {
             h.right = vec![more_button(app, App::page_menu_message)];
         }
@@ -896,12 +916,26 @@ fn group_page<'a>(app: &'a App, f: &Frame) -> El<'a> {
         }
         header(app, h)
     };
+    // The picture of the group's row on Artists or Genres, or the next song's that has one.
+    let first = app.first_with_picture(tracks.iter().filter_map(|t| app.lib.index_of(t)));
+    let songs = app.page_songs();
+    let mut facts = vec![s::tracks(tracks.len())];
+    facts.extend(albums.map(s::albums));
+    let ms = songs.iter().map(|&i| app.lib.songs[i].duration_ms).sum();
+    facts.push(s::duration_words(ms));
+    let info = column![
+        clip(name.to_string(), ALBUM_TITLE).color(p.on),
+        clip(facts.join(" \u{2022} "), BODY).color(p.dim),
+        Space::new().height(8),
+        hero_buttons(app, songs),
+    ];
+    let hero = hero(app, f, hero_picture(app, f, first), info);
     // Letters only where the page's order has them.
     let rail = !app.list.sections.letters.is_empty();
     // The album is the title over its songs.
     let album_w = (!chapters && f.album_column(rail)).then(|| (f.list_width(rail) * 0.3).round());
     let offsets = app.item_offsets();
-    let list = virtual_list(app, &offsets, None, |i| {
+    let list = virtual_list(app, &offsets, Some(hero), |i| {
         item(app, i, |n, song| song_row(app, n, song, album_w, true))
     });
     main_area(app, head, list_body(app, list, rail, &offsets), true)

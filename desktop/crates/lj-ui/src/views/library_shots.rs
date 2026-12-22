@@ -416,9 +416,8 @@ fn an_artist_page_lists_albums_newest_first_with_their_titles_over_the_songs() {
             "Loose"
         ]
     );
-    // By year there are no letters; the header has the album count and the order.
+    // By year there are no letters; the header has the order.
     assert!(letters(&a).is_empty());
-    assert!(shows(&a, &r, "4 tracks \u{2022} 2 albums"));
     assert!(shows(&a, &r, s::sort_year()));
 
     // Oldest first, then by title; the songs without an album stay last.
@@ -439,6 +438,74 @@ fn an_artist_page_lists_albums_newest_first_with_their_titles_over_the_songs() {
     assert!(!shows(&a, &r, s::sort_title()));
     // The Tracks page's own order is untouched.
     assert_eq!(a.settings.track_sort, "title");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The top of an artist's page and a genre's, as an album's: what it is, how much of it, and the
+/// buttons that play it. The menus do not offer what the page is or has already.
+#[test]
+fn an_artist_and_a_genre_page_have_the_albums_header() {
+    let root = scratch("lib-hero");
+    let r = renderer();
+    let mut songs = rock();
+    for t in &mut songs {
+        t.duration_ms = 20 * 60_000;
+    }
+    let of = |a: &App, artist: &str| {
+        let i = a.lib.artist_named(artist).unwrap();
+        let tracks = &a.lib.catalog.artists[i].tracks;
+        a.lib.indices(tracks)
+    };
+    let mut a = window(&root, songs);
+    let ann = of(&a, "Ann");
+    let page_of = |a: &mut App| {
+        let _ = a.update(Message::Menu(
+            MenuKind::Page,
+            iced::Rectangle::new(Point::new(900.0, 20.0), Size::new(36.0, 36.0)),
+        ));
+        let labels: Vec<String> = items(a).iter().map(|i| i.label.clone()).collect();
+        labels
+    };
+    let of_row = |a: &mut App| {
+        let _ = a.update(Message::Row(RowEvent::Context(0, Point::new(300.0, 300.0))));
+        let labels: Vec<String> = items(a).iter().map(|i| i.label.clone()).collect();
+        a.menu = None;
+        labels
+    };
+    artist(&mut a, "Ann");
+    for width in [1280.0, 420.0] {
+        let _ = a.update(Message::Resized(Size::new(width, 800.0)));
+        let albums = a.lib.catalog.artists[a.lib.artist_named("Ann").unwrap()].album_count;
+        let line = format!(
+            "{} \u{2022} {} \u{2022} {}",
+            s::tracks(ann.len()),
+            s::albums(albums),
+            s::duration_words(20 * 60_000 * ann.len() as i64)
+        );
+        assert!(shows(&a, &r, "Ann"), "{width}");
+        assert!(shows(&a, &r, &line), "{line} at {width}");
+        // The first row is under it, where the pointer finds it.
+        let first = titles(&a)[0].to_string();
+        let row = texts(&r, &a)
+            .into_iter()
+            .find(|(t, _)| *t == first)
+            .unwrap();
+        assert!(row.1.y > a.hero_height(), "{:?} at {width}", row.1);
+    }
+    let _ = a.update(Message::Resized(Size::new(1280.0, 800.0)));
+    assert_eq!(page_of(&mut a), [s::edit_artist(), s::select_all()]);
+    let menu = of_row(&mut a);
+    assert!(menu.iter().any(|l| l == s::go_to_album()));
+    assert!(!menu.iter().any(|l| l == s::go_to_artist()));
+
+    let _ = a.update(Message::Go(Page::Genre(0)));
+    let line = format!("{} \u{2022} {}", s::tracks(3), s::duration_words(3_600_000));
+    assert!(shows(&a, &r, &line));
+    assert!(of_row(&mut a).iter().any(|l| l == s::go_to_artist()));
+
+    let album = a.lib.album_key(ann[0]).unwrap();
+    let _ = a.update(Message::Go(Page::Album(album)));
+    assert!(!of_row(&mut a).iter().any(|l| l == s::go_to_album()));
     let _ = std::fs::remove_dir_all(&root);
 }
 

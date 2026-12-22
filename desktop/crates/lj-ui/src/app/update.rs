@@ -1028,11 +1028,13 @@ impl App {
         }
     }
 
-    /// What scrolls above the page's rows: the album and playlist pages have the hero there, a
-    /// folder its actions.
+    /// What scrolls above the page's rows: the pages of an album, an artist, a genre and a
+    /// playlist have the hero there, a folder its actions.
     pub fn list_top(&self) -> f32 {
         match self.page {
-            Page::Album(_) | Page::Playlist(_) => self.hero_height(),
+            Page::Album(_) | Page::Artist(_) | Page::Genre(_) | Page::Playlist(_) => {
+                self.hero_height()
+            }
             Page::Folders | Page::Folder(_) => crate::views::folder_top(self),
             _ => 0.0,
         }

@@ -281,7 +281,16 @@ impl App {
             return Vec::new();
         };
         let one: Arc<[usize]> = Arc::from([song]);
-        let album = self.lib.album_key(song);
+        // Not to the page that is open.
+        let here = |p: Page| self.page == p;
+        let to_album = match self.lib.album_key(song) {
+            Some(key) if here(Page::Album(key.clone())) => None,
+            key => Some(item(s::go_to_album(), Icon::Album, key.map(Act::Album)).into()),
+        };
+        let to_artist = match self.lib.artists_of(song)[..] {
+            [only] if here(Page::Artist(only)) => None,
+            _ => Some(self.go_to_artist(Some(song)).into()),
+        };
         let smart_from = self
             .smart_available()
             .then(|| Act::SmartFrom(list.clone(), pos));
@@ -308,9 +317,9 @@ impl App {
         ]
         .into_iter()
         .chain(self.remove_from_playlist(&one))
+        .chain(to_album)
+        .chain(to_artist)
         .chain([
-            item(s::go_to_album(), Icon::Album, album.map(Act::Album)).into(),
-            self.go_to_artist(Some(song)).into(),
             item(s::show_on_map(), Icon::Map, self.show_on_map(song)).into(),
             item(s::information(), Icon::Info, x(X::Info(song)))
                 .hint("Ctrl I")
@@ -538,7 +547,7 @@ impl App {
         self.group_menu(s::edit_album(), X::EditAlbum, songs)
     }
 
-    /// The menu of an album's page or an artist's.
+    /// The menu of an album's page or an artist's. Play and Shuffle are on the page itself.
     pub(super) fn group_menu(
         &self,
         edit: &str,
@@ -549,17 +558,9 @@ impl App {
             item(
                 edit,
                 Icon::Edit,
-                (!songs.is_empty()).then(|| Act::X(how(songs.clone()))),
+                (!songs.is_empty()).then(|| Act::X(how(songs))),
             )
             .into(),
-            Entry::Divider,
-            item(
-                s::play(),
-                Icon::PlayArrow,
-                Some(Act::Play(songs.clone(), 0)),
-            )
-            .into(),
-            item(s::shuffle(), Icon::Shuffle, Some(Act::Shuffle(songs))).into(),
             item(s::select_all(), Icon::SelectAll, Some(Act::SelectAll))
                 .hint("Ctrl A")
                 .into(),
