@@ -139,7 +139,15 @@ fn recycle_with(path: &Path, look_first: bool) -> (io::Result<PathBuf>, Seen) {
         .clone()
         .filter(|w| std::fs::symlink_metadata(w).is_ok());
     let result = match (performed, gone, went) {
-        (Ok(()), true, Some(went)) => {
+        // An error after the system reported the file as in the bin (its second name was removed
+        // then, which asks that the two be one file) does not take it out again.
+        (performed, true, Some(went)) if performed.is_ok() || seen.unlinked => {
+            if let Err(e) = performed {
+                eprintln!(
+                    "[trash] {} is in the Recycle Bin all the same: {e}",
+                    path.display()
+                );
+            }
             // The bin holds the file under its own name now; ours is one name too many. It went
             // inside the system's report already, unless that could not remove it.
             let left = std::fs::symlink_metadata(&keep).is_ok();

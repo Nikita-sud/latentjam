@@ -368,7 +368,7 @@ impl Capped {
 pub(crate) fn full_line(cap: u64) -> String {
     format!(
         "\n[log] this file reached its cap of {} KiB: nothing more of this run is written to it \
-         (a panic still is)\n",
+         (a panic of the program itself still is)\n",
         cap / 1024
     )
 }
