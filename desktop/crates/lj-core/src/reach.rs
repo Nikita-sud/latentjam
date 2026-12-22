@@ -113,6 +113,11 @@ impl ScanReach {
         &self.away_folders
     }
 
+    /// The key prefixes of the folders walked.
+    pub(crate) fn roots(&self) -> &[String] {
+        &self.roots
+    }
+
     /// Whether the scan passed over something it could not look at: a folder not listed whole, a
     /// music file whose contents are not on this disk (a cloud placeholder) or that a link leads
     /// to in vain. A library without songs is then not known to have none.

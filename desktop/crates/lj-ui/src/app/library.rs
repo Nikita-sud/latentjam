@@ -169,8 +169,7 @@ pub(super) fn descriptor(
         // The window reads covers from the files themselves; the catalog only uses this to tell
         // same-named albums apart, which the album artist does as well.
         artwork_uri: None,
-        // The scanner keeps no "added" time: the file's modification time stands in for both.
-        added_at_ms: Some(t.mtime_ms),
+        added_at_ms: Some(t.added_ms),
         folder_path: t.path.parent().map(|p| p.to_string_lossy().into_owned()),
         year: t.year,
         original_year: t.original_year,
@@ -563,6 +562,7 @@ mod tests {
             duration_ms: 200_000,
             file_size: 1,
             mtime_ms: n as i64,
+            added_ms: n as i64,
         }
     }
 
@@ -703,6 +703,7 @@ mod tests {
                 ],
             };
             t.mtime_ms = next(9) as i64 - 2;
+            t.added_ms = t.mtime_ms;
             t.path = PathBuf::from(format!("/m/{}/{i}.mp3", next(5)));
             t.id = lj_core::TrackId(t.path.to_string_lossy().into_owned());
             core.push(t);

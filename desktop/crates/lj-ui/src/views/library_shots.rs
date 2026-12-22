@@ -44,6 +44,7 @@ fn song(folder: &str, title: &str, artists: &[&str], album: &str, n: u32, year: 
         duration_ms: 200_000,
         file_size: 1,
         mtime_ms: i64::from(n),
+        added_ms: i64::from(n),
     }
 }
 
@@ -331,6 +332,39 @@ fn each_playlist_keeps_an_order_of_its_own_and_favorites_show_the_newest_heart_f
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// "Date added" is the day the song was first seen, not the file's date, which an edited tag moves:
+/// on Tracks, in a folder and in "Recently added".
+#[test]
+fn date_added_is_not_the_files_date() {
+    let root = scratch("lib-added");
+    let mut songs = rock();
+    for (t, (changed, added)) in songs.iter_mut().zip([(300, 1), (200, 3), (100, 2)]) {
+        (t.mtime_ms, t.added_ms) = (changed, added);
+    }
+    let mut a = window(&root, songs);
+    let _ = a.update(Message::Go(Page::Tracks));
+    let _ = a.update(Message::Act(Act::SortTracks(lj_library::SongSort::Recent)));
+    assert_eq!(titles(&a), ["Banana", "Cherry", "Apple"]);
+    let _ = a.update(Message::Act(Act::SortTracks(
+        lj_library::SongSort::Modified,
+    )));
+    assert_eq!(titles(&a), ["Apple", "Banana", "Cherry"]);
+    let recent = PlRef::Auto(AutoPlaylistKind::RecentlyAdded);
+    let _ = a.update(Message::Go(Page::Playlist(recent)));
+    assert_eq!(titles(&a), ["Banana", "Cherry", "Apple"]);
+    let _ = a.update(Message::X(X::SortFolders(lj_library::FolderSort::Recent)));
+    let rock = (a
+        .lib
+        .tree
+        .node(&crate::app::library::folder_key(&a.lib.core[0]).unwrap()))
+    .unwrap()
+    .key
+    .clone();
+    let _ = a.update(Message::Go(Page::Folder(rock)));
+    assert_eq!(titles(&a), ["Banana", "Apple"]);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The page's lines: album titles as "= title", songs by their names.
 fn lines(a: &App) -> Vec<String> {
     (a.list.sections.items.iter())
@@ -551,6 +585,7 @@ fn a_folder_plays_all_below_it_and_a_date_leaves_folders_a_to_z() {
     ];
     for (i, t) in songs.iter_mut().enumerate() {
         t.mtime_ms = 1000 + i as i64;
+        t.added_ms = t.mtime_ms;
     }
     let mut a = window(&root, songs);
     let _ = a.update(Message::Go(Page::Folders));

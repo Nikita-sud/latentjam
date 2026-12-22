@@ -409,6 +409,7 @@ fn core_track(path: &Path, mtime_ms: i64) -> lj_core::Track {
         duration_ms: 180_000,
         file_size: 100,
         mtime_ms,
+        added_ms: mtime_ms,
     }
 }
 

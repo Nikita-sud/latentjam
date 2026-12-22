@@ -50,6 +50,7 @@ fn library(n: usize) -> Arc<[lj_core::Track]> {
             duration_ms: 180_000 + (i as u64) * 1_000,
             file_size: 3_000_000,
             mtime_ms: 1_700_000_000_000,
+            added_ms: 1_700_000_000_000,
         })
         .collect::<Vec<_>>()
         .into()

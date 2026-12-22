@@ -81,6 +81,7 @@ fn track(n: usize, title: &str, artist: &str, album: &str, year: i32, folder: &P
         duration_ms: 200_000,
         file_size: 1,
         mtime_ms: 0,
+        added_ms: 0,
     }
 }
 

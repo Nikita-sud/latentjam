@@ -93,6 +93,7 @@ fn tracks(root: &Path) -> Vec<Track> {
         duration_ms: 200_000 + n as u64 * 7_000,
         file_size: 30_000_000,
         mtime_ms: 0,
+        added_ms: 0,
     };
     let mut out = vec![
         song(0, in_music(root, "a", "song.flac"), "Echo".into()),

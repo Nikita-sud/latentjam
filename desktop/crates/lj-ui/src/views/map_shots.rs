@@ -358,6 +358,7 @@ fn core_tracks(s: &Stand) -> Vec<Track> {
             duration_ms: t.duration_ms.unwrap_or(180_000).max(0) as u64,
             file_size: 1,
             mtime_ms: 0,
+            added_ms: 0,
         })
         .collect()
 }

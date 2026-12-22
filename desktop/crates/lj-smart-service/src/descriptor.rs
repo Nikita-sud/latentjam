@@ -145,6 +145,7 @@ mod tests {
             duration_ms: 201_000,
             file_size: 4_000_000,
             mtime_ms: 1_700_000_000_000,
+            added_ms: 1_700_000_000_000,
         }
     }
 

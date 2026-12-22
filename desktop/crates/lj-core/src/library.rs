@@ -22,6 +22,11 @@ use crate::reach::{ReachBuilder, ScanReach};
 use crate::traits::{AppDirs, TagReader};
 use crate::{atomic_file, pathcodec, Error, Result};
 
+mod added;
+
+/// Milliseconds since the Unix epoch.
+type Clock = fn() -> i64;
+
 /// File extensions the scan picks up (lower case). `m4a` also covers ALAC, `m4b` is the same
 /// container under an audiobook's name; `aif`, `aiff` and
 /// `aifc` are AIFF and AIFF-C, as the phone scans them (Android `aif`/`aiff`, iOS `aifc` too);
@@ -145,10 +150,12 @@ impl Library {
     ) -> JoinHandle<()> {
         let folders = self.folders.clone();
         let cache_dir = self.cache_dir.clone();
+        let data_dir = self.data_dir.clone();
         std::thread::Builder::new()
             .name("library-scan".into())
             .spawn(move || {
-                let result = scan(&folders, &cache_dir, reader.as_ref(), &mut |p| {
+                let dates = Some((data_dir.as_path(), now_ms as Clock));
+                let result = scan_dated(&folders, dates, &cache_dir, reader.as_ref(), &mut |p| {
                     on_event(ScanEvent::Progress(p))
                 });
                 on_event(ScanEvent::Finished(Box::new(result)));
@@ -216,6 +223,16 @@ struct CacheEntry {
     /// more, and stands until that read succeeds.
     #[serde(default)]
     original_read: bool,
+    /// When the song joined the library, unless that is `mtime_ms`: a second copy of what
+    /// [`added`] keeps, for when that file is lost.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    added_ms: Option<i64>,
+}
+
+impl CacheEntry {
+    fn added(&self) -> i64 {
+        self.added_ms.unwrap_or(self.mtime_ms)
+    }
 }
 
 struct Found {
@@ -224,9 +241,22 @@ struct Found {
     mtime_ms: i64,
 }
 
-/// Scans `folders`, reusing and then rewriting the cache in `cache_dir`.
+/// Scans `folders`, reusing and then rewriting the cache in `cache_dir`. Each song's date added is
+/// what the cache has, else the file's own date.
 pub fn scan(
     folders: &[PathBuf],
+    cache_dir: &Path,
+    reader: &dyn TagReader,
+    progress: &mut dyn FnMut(ScanProgress),
+) -> ScanResult {
+    scan_dated(folders, None, cache_dir, reader, progress)
+}
+
+/// [`scan`], with the dates songs were added kept in the data folder given (see [`added`]) by the
+/// clock given.
+fn scan_dated(
+    folders: &[PathBuf],
+    dates: Option<(&Path, Clock)>,
     cache_dir: &Path,
     reader: &dyn TagReader,
     progress: &mut dyn FnMut(ScanProgress),
@@ -267,9 +297,17 @@ pub fn scan(
     let mut entries: Vec<Option<CacheEntry>> = Vec::with_capacity(found.len());
     let mut misses = Vec::new();
     let mut older = HashMap::new();
+    let mut seen_files = Vec::with_capacity(found.len());
     for (i, f) in found.iter().enumerate() {
         let key = pathcodec::encode(&f.path);
-        match cache.remove(&key) {
+        let entry = cache.remove(&key);
+        seen_files.push(added::Seen {
+            key: track_key(&f.path).0,
+            size: f.size,
+            mtime_ms: f.mtime_ms,
+            cached: entry.as_ref().map(CacheEntry::added),
+        });
+        match entry {
             Some(mut e) if e.size == f.size && e.mtime_ms == f.mtime_ms => {
                 e.key = key;
                 if e.original_read {
@@ -290,6 +328,7 @@ pub fn scan(
     // does not vouch are gone keep their entry: the tags need not be read again when the folder
     // is back.
     let mut away: Vec<CacheEntry> = Vec::new();
+    let mut away_files = Vec::new();
     for (key, mut e) in cache {
         let Some(path) = pathcodec::decode(&key) else {
             continue;
@@ -298,6 +337,12 @@ pub fn scan(
         if !reach.vouches_gone(&id.0) {
             reach.keep(&id.0);
             e.key = key;
+            away_files.push(added::Seen {
+                key: id.0,
+                size: e.size,
+                mtime_ms: e.mtime_ms,
+                cached: Some(e.added()),
+            });
             away.push(e);
         }
     }
@@ -321,6 +366,18 @@ pub fn scan(
         entries[i] = Some(entry);
     }
 
+    let added: Vec<i64> = match dates {
+        Some((data_dir, now)) => added::dates(data_dir, &seen_files, away_files, &reach, now()),
+        None => (seen_files.iter())
+            .map(|f| f.cached.unwrap_or(f.mtime_ms))
+            .collect(),
+    };
+    for (e, &at) in entries.iter_mut().zip(&added) {
+        if let Some(e) = e {
+            e.added_ms = (at != e.mtime_ms).then_some(at);
+        }
+    }
+
     // Rewrite the cache only when something changed: a pure cache start writes nothing. It is
     // written from the entries in place, before their tags move into the tracks.
     let kept = entries.iter().flatten().count();
@@ -342,9 +399,12 @@ pub fn scan(
     }
 
     let mut tracks = Vec::with_capacity(kept);
-    for (f, e) in found.into_iter().zip(entries) {
+    for ((f, e), added_ms) in found.into_iter().zip(entries).zip(added) {
         let Some(e) = e else { continue };
-        tracks.push(Track::from_tags(f.path, e.tags, f.size, f.mtime_ms));
+        tracks.push(Track {
+            added_ms,
+            ..Track::from_tags(f.path, e.tags, f.size, f.mtime_ms)
+        });
     }
     tracks.sort_by(|a, b| a.path.cmp(&b.path));
 
@@ -422,6 +482,7 @@ fn read_tags_parallel(
                     tags,
                     failed,
                     original_read: true,
+                    added_ms: None,
                 };
                 out.lock().unwrap().push((i, entry));
                 done.fetch_add(1, Ordering::Relaxed);
@@ -573,6 +634,10 @@ fn walk(dir: &Path, reach: &mut ReachBuilder, sink: &mut dyn FnMut(Found)) -> bo
         }
     }
     true
+}
+
+fn now_ms() -> i64 {
+    mtime_ms(Some(SystemTime::now()))
 }
 
 fn mtime_ms(t: Option<SystemTime>) -> i64 {

@@ -59,6 +59,7 @@ fn tracks(root: &Path) -> Vec<Track> {
                 duration_ms: 60_000,
                 file_size: 0,
                 mtime_ms: 0,
+                added_ms: 0,
             }
         })
         .collect()
