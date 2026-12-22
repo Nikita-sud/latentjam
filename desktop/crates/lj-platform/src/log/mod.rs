@@ -424,10 +424,12 @@ pub(crate) fn pump(
 /// The panic hook: the panic's message, place and (when `RUST_BACKTRACE` asks for it) the
 /// backtrace, straight to the file (past the cap, and not through the pipe, which no one may
 /// empty before the abort that follows in a release build) and to where the standard error went
-/// before; the lines written before the panic go first, waited for as [`finish`] waits. `chain`:
+/// before (waited for within [`FINISH_BOUND`] too: its reader may have stopped reading); the
+/// lines written before the panic go first, waited for as [`finish`] waits. `chain`:
 /// the standard hook too (when the standard error was left alone).
 fn install_panic_hook(file: File, original: Option<File>, chain: bool) {
     let previous = chain.then(std::panic::take_hook);
+    let original = original.map(Arc::new);
     std::panic::set_hook(Box::new(move |info| {
         let thread = std::thread::current();
         let message = info
@@ -453,13 +455,29 @@ fn install_panic_hook(file: File, original: Option<File>, chain: bool) {
         finish();
         // `Write` for `&File`: the hook may run on several threads at once.
         let _ = (&file).write_all(text.as_bytes());
-        if let Some(o) = &original {
-            let _ = (&*o).write_all(text.as_bytes());
+        if let Some(o) = original.clone() {
+            write_within(FINISH_BOUND, o, text);
         }
         if let Some(previous) = &previous {
             previous(info);
         }
     }));
+}
+
+/// Writes `text` to `to`, waiting at most `bound` for it: on a thread of its own, as a full pipe
+/// no one empties (or a terminal stopped with Ctrl+S) blocks the write for good.
+fn write_within(bound: Duration, to: Arc<File>, text: String) {
+    let (done, wait) = std::sync::mpsc::channel();
+    let writing = std::thread::Builder::new()
+        .name("lj-log-panic".into())
+        .stack_size(64 * 1024)
+        .spawn(move || {
+            let _ = (&*to).write_all(text.as_bytes());
+            let _ = done.send(());
+        });
+    if writing.is_ok() {
+        let _ = wait.recv_timeout(bound);
+    }
 }
 
 /// What the panic hook writes.
