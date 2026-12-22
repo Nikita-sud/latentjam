@@ -19,8 +19,8 @@
 //!   something was kept ([`LeftClearing::Kept`]), for it may still hold what was to go (an older
 //!   build that wrote its list anew, a data folder copied from elsewhere).
 //!
-//! A restore also takes the files it brings back out of the note before it commits
-//! ([`restored`]), those included that already hold what it would write.
+//! A restore also takes the files it brings back out of the note ([`restored`]), those included
+//! that already hold what it would write; one that is undone leaves them in it.
 //!
 //! What cannot be cleared at the start (a read-only disk, a file held by another program) keeps
 //! the note; the program runs on, the window says so once ([`take_left`]), and the clearing is
@@ -296,20 +296,14 @@ pub fn leave(dir: &Path) {
     register(dir, String::new(), settled);
 }
 
-/// The restore about to commit in `dir` brings back the files `written`: they are no longer to be
-/// cleared, whatever they hold. Called holding the data folder's lock, before the commit is
-/// decided; an error means the note still names them, and the restore must not go ahead.
-pub(crate) fn restored(dir: &Path, written: &[&str]) -> io::Result<()> {
+/// A restore in `dir` brought back the files `brought`: they are no longer to be cleared, whatever
+/// they hold. Called holding the data folder's lock. An error means the note still names them.
+pub(crate) fn restored(dir: &Path, brought: &[&str]) -> io::Result<()> {
     let Some(mut entries) = note(dir)? else {
         return Ok(());
     };
     let before = entries.len();
-    entries.retain(|e| {
-        !written.contains(&e.name.as_str())
-            // The hearts' times come with the hearts; a restore that finds them as they are to be
-            // does not write them.
-            && !(e.name == names::FAVORITE_TIMES && written.contains(&names::FAVORITES))
-    });
+    entries.retain(|e| !brought.contains(&e.name.as_str()));
     if entries.len() == before {
         return Ok(());
     }
@@ -827,6 +821,44 @@ mod tests {
             assert!(!noted(&d));
         }
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A restore that is undone brought nothing back: what was to be cleared is still cleared, or,
+    /// where the undoing put another file in its place, said to be kept.
+    #[test]
+    fn a_restore_undone_over_a_cut_off_clearing_clears_nothing_less() {
+        for fails in 0..3 {
+            let d = dir("restore-undone");
+            put(&d, LOG, "listens\n");
+            put(&d, names::FAVORITES, "a");
+            put(&d, names::FAVORITE_TIMES, "ft1|61|100");
+            begin(&d).unwrap();
+            let read = read_files(&d).unwrap();
+            let writes = [
+                (names::FAVORITES, b"b".to_vec()),
+                (LOG, b"restored\n".to_vec()),
+            ];
+            let mut calls = 0;
+            let mut rename = |a: &Path, b: &Path| {
+                calls += 1;
+                if fails < 2 && calls == fails + 1 {
+                    return Err(io::Error::other("test"));
+                }
+                fs::rename(a, b)
+            };
+            let done = commit(&d, &read, &writes, &mut rename);
+            assert_eq!(done.is_ok(), fails == 2, "{fails}");
+            finish_at_start(&d);
+            if fails == 2 {
+                assert_eq!(text(&d, LOG).as_deref(), Some("restored\n"));
+                assert!(text(&d, names::FAVORITE_TIMES).is_some());
+            } else {
+                assert_eq!(text(&d, LOG), None, "{fails}");
+                assert_eq!(text(&d, names::FAVORITE_TIMES), None, "{fails}");
+            }
+            assert_eq!(take_left(&d), None);
+            fs::remove_dir_all(&d).unwrap();
+        }
     }
 
     /// A file that changed since and stays is told, once the clearing is over, and told again at

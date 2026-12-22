@@ -46,6 +46,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use lj_history::files::names;
+
 use crate::engine::{Files, FILES};
 
 const STAGED_SUFFIX: &str = ".ljbackup-new";
@@ -311,6 +313,17 @@ fn encode_manifest(entries: &[Entry]) -> String {
         NOTES.fetch_add(1, Ordering::Relaxed)
     ));
     text
+}
+
+/// The start of the line of a commit's note, after its `end`, that names the files the restore
+/// wants as they already were.
+const AS_IT_IS: &str = "as it is";
+
+/// The files the note `note` says the restore wants as they already were.
+fn wanted_as_it_is(note: &[u8]) -> Vec<&str> {
+    let text = std::str::from_utf8(note).unwrap_or_default();
+    let line = text.lines().find_map(|l| l.strip_prefix(AS_IT_IS));
+    line.unwrap_or_default().split('\t').collect()
 }
 
 /// The note's entries; `None` for a note this build does not read whole (it then touches nothing).
@@ -625,8 +638,17 @@ fn sweep(dir: &Path) -> io::Result<()> {
 /// The commit whose note's bytes are `note` is decided (its files are all new or all previous,
 /// as `way` brought them): that is marked beside the note, then the note goes (by `remove`), then
 /// the copies and the mark.
+///
+/// First, what the restore brought back leaves the note of a "Clear history" still to be finished;
+/// a restore that was undone brought nothing back, and leaves that note as it is.
 fn finish(dir: &Path, way: Way, note: &[u8], remove: &mut Remove) -> io::Result<()> {
     sync_dir(dir);
+    if way == Way::Forward {
+        let entries = std::str::from_utf8(note).ok().and_then(decode_manifest);
+        let mut brought: Vec<&str> = entries.iter().flatten().map(|e| e.name).collect();
+        brought.extend(wanted_as_it_is(note));
+        crate::clearing::restored(dir, &brought)?;
+    }
     if let Err(e) = write_synced(&dir.join(DONE_FILE), encode_done(way, note).as_bytes()) {
         // Unmarked, a note that outlives this is finished as one cut off (no file written since
         // is replaced either way).
@@ -904,17 +926,22 @@ fn commit_with(
         .iter()
         .filter(|(name, bytes)| read.get(name).and_then(Option::as_ref) != Some(bytes))
         .collect();
-    let written: Vec<&str> = writes.iter().map(|(name, _)| *name).collect();
+    // What it wants as it is already, which only a "Clear history" still to be finished must not
+    // take: also the hearts' times, which come with the hearts and are not written when they are
+    // as they are to be.
+    let mut as_it_is: Vec<&str> = writes.iter().map(|(name, _)| *name).collect();
+    if as_it_is.contains(&names::FAVORITES) && !as_it_is.contains(&names::FAVORITE_TIMES) {
+        as_it_is.push(names::FAVORITE_TIMES);
+    }
+    as_it_is.retain(|name| !changes.iter().any(|(changed, _)| changed == name));
     if changes.is_empty() {
-        // The files are as the restore wants them already: only a "Clear history" still to be
-        // finished must not take them.
         let _data = lock(&DATA);
-        for name in &written {
+        for name in &as_it_is {
             if current(&dir.join(name))?.as_ref() != read.get(name).and_then(Option::as_ref) {
                 return Err(CommitError::Changed);
             }
         }
-        return Ok(crate::clearing::restored(dir, &written)?);
+        return Ok(crate::clearing::restored(dir, &as_it_is)?);
     }
     let _commits = lock(&COMMITS);
     fs::create_dir_all(dir)?;
@@ -956,14 +983,10 @@ fn commit_with(
             }
         }
     }
-    // Before the commit is decided: should it stop at any point after, no "Clear history" from
-    // before it takes a file it brings back.
-    if let Err(e) = crate::clearing::restored(dir, &written) {
-        drop(data);
-        let _ = sweep(dir);
-        return Err(e.into());
-    }
-    let note = encode_manifest(&entries);
+    // A "Clear history" still to be finished takes none of them once the commit is through
+    // ([`finish`]): until then they are what was to be cleared, should this restore be undone.
+    let mut note = encode_manifest(&entries);
+    note.push_str(&format!("{AS_IT_IS}\t{}\n", as_it_is.join("\t")));
     if let Err(e) = write_manifest(dir, &note) {
         drop(data);
         let _ = sweep(dir);
