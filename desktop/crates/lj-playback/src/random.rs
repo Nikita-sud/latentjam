@@ -65,10 +65,11 @@ impl KotlinRandom {
         t.wrapping_add(self.addend)
     }
 
-    /// `nextBits(bitCount)`.
+    /// `nextBits(bitCount)`. No bits are asked for where a range holds one number only: the JVM
+    /// takes a shift by 32 for one by 0, and the mask then leaves 0.
     pub fn next_bits(&mut self, bit_count: i32) -> i32 {
         let value = self.next_int();
-        (((value as u32) >> (32 - bit_count)) as i32) & ((-bit_count) >> 31)
+        ((value as u32).wrapping_shr((32 - bit_count) as u32) as i32) & ((-bit_count) >> 31)
     }
 
     /// `nextFloat()`: 24 random bits over 2^24.
@@ -195,6 +196,16 @@ mod tests {
     use super::*;
 
     // Reference values printed by kotlin-stdlib 2.3.20 on the JVM.
+    #[test]
+    fn a_range_of_one_number_gives_it_and_takes_one_step() {
+        let mut r = KotlinRandom::new(42);
+        assert_eq!(r.next_int_in(0, 1), 0);
+        assert_eq!(r.next_int_until(1), 0);
+        // The two asked the generator once each, as Kotlin does.
+        assert_eq!(r.next_int(), -408207414);
+        assert_eq!(r.next_bits(0), 0);
+    }
+
     #[test]
     fn the_sequence_is_kotlin_s() {
         let mut r = KotlinRandom::new(42);
