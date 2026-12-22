@@ -11,7 +11,7 @@ use std::sync::Arc;
 use iced::Size;
 
 use super::sound_shots::{deps, renderer, scratch, texts};
-use crate::app::extra::{Section, X};
+use crate::app::extra::{Dialog, Section, X};
 use crate::app::library::Lib;
 use crate::app::{App, Message, Page};
 use crate::strings as s;
@@ -168,6 +168,18 @@ fn a_folder_without_supported_music_is_named_with_the_formats() {
     assert!(words.contains('2'), "{words}");
     assert!(shown(&r, &a, &words));
 
+    // A song is there that the scan could not look at (a link whose drive is away; songs still in
+    // the cloud are the same to it): not "no supported music".
+    #[cfg(unix)]
+    {
+        let link = second.join("away.mp3");
+        std::os::unix::fs::symlink(root.join("nowhere.mp3"), &link).unwrap();
+        scanned(&mut a);
+        assert!(shown(&r, &a, s::library_empty()));
+        assert!(!shown(&r, &a, &hint));
+        std::fs::remove_file(link).unwrap();
+    }
+
     // A song is there but hidden by the listener: music was found.
     std::fs::write(second.join("a.mp3"), b"x").unwrap();
     scanned(&mut a);
@@ -200,9 +212,10 @@ fn a_folder_list_that_cannot_be_saved_is_told() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// A Linux system with nothing to show the folder dialog: the listener is told what to install.
+/// A Linux system with nothing to show a file dialog: the listener is told what to install, in the
+/// tag editor when it was asked for there.
 #[test]
-fn a_system_without_a_folder_dialog_is_told_what_to_install() {
+fn a_system_without_file_dialogs_is_told_what_to_install() {
     let root = scratch("no-chooser");
     let (mut a, _) = App::boot(deps(&root));
     a.deps.analysis.set_enabled(false);
@@ -214,5 +227,18 @@ fn a_system_without_a_folder_dialog_is_told_what_to_install() {
         told.contains("xdg-desktop-portal") && told.contains("zenity"),
         "{told}"
     );
+    a.x.dialog = Some(Dialog::Tags {
+        song: 0,
+        form: None,
+        error: None,
+        saving: false,
+        discard: false,
+    });
+    let _ = a.update(Message::NoFileChooser);
+    assert!(a.x.snack.is_none(), "it would lie under the editor");
+    let Some(Dialog::Tags { error, .. }) = &a.x.dialog else {
+        panic!("the editor is gone");
+    };
+    assert_eq!(error.as_deref(), Some(told.as_str()));
     let _ = std::fs::remove_dir_all(root);
 }

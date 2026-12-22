@@ -581,8 +581,9 @@ impl<R: Read + Seek> AacReader<R> {
     /// Returns where it landed. The decoder is reset and [`warmup`](Self::warmup) packets
     /// before the one that holds the frame are decoded and dropped. In an SBR stream the
     /// warm-up reaches back further, doubling, until it passes an SBR header (after a reset the
-    /// high band waits for one), or to the first packet; with [`SeekWarmup::Full`] also until it
-    /// passes the parametric stereo header, [`HEADER_REACH`] packets at most.
+    /// high band waits for one), or to the first packet; with [`SeekWarmup::Full`] not where no
+    /// earlier header helps, and also until it passes the parametric stereo header,
+    /// [`HEADER_REACH`] packets at most.
     pub fn seek_frame(&mut self, frame: u64) -> Result<u64> {
         let target = frame.min(self.total);
         let raw = target + self.start_trim;
@@ -612,12 +613,19 @@ impl<R: Read + Seek> AacReader<R> {
             }
             self.dec.reset();
             if full {
-                self.dec.forget_stereo();
+                self.dec.forget_headers();
             }
             for i in j..k {
                 self.warm(i)?;
             }
-            let high_band = self.dec.sbr_waiting_for_header() && want < self.usable;
+            // `Frozen` also goes back, to the first packet, where no earlier header helps (SBR
+            // data lost just before the target, or named by the configuration and absent):
+            // seconds in a long file.
+            let high_band = if full {
+                self.dec.sbr_wants_earlier_header()
+            } else {
+                self.dec.sbr_waiting_for_header()
+            } && want < self.usable;
             let stereo = full && self.dec.stereo_waiting_for_header() && want < HEADER_REACH;
             if j == lo || !(high_band || stereo) {
                 break;

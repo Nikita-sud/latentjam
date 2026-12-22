@@ -291,7 +291,7 @@ impl App {
 
     pub(super) fn update_m3u(&mut self, m: M3) -> Task<Message> {
         match m {
-            M3::Import => Task::perform(
+            M3::Import => super::chooser::ask(
                 lj_platform::pick_files(s::import_m3u(), s::m3u_files(), &EXTENSIONS),
                 |p| m3(M3::Picked(p)),
             ),
@@ -431,7 +431,7 @@ impl App {
                     relative: self.settings.relative_playlist_paths,
                 });
                 let offered = export.file_name.clone();
-                Task::perform(
+                super::chooser::ask(
                     async move {
                         lj_platform::save_file(
                             s::export_m3u(),

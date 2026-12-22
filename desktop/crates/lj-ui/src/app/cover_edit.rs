@@ -72,8 +72,16 @@ impl App {
     }
 
     fn cover_error(&mut self, words: Option<String>) {
-        if let Some(Dialog::Tags { error, .. } | Dialog::Bulk { error, .. }) = &mut self.x.dialog {
+        if let Some(error) = self.dialog_error() {
             *error = words;
+        }
+    }
+
+    /// The line for errors of the open tag editor, one song's or several songs'.
+    pub(super) fn dialog_error(&mut self) -> Option<&mut Option<String>> {
+        match &mut self.x.dialog {
+            Some(Dialog::Tags { error, .. } | Dialog::Bulk { error, .. }) => Some(error),
+            _ => None,
         }
     }
 
@@ -94,7 +102,7 @@ impl App {
                     return Task::none();
                 }
                 field.picking = true;
-                Task::perform(
+                super::chooser::ask(
                     lj_platform::pick_file(
                         s::info_cover(),
                         s::image_files(),
@@ -163,7 +171,7 @@ impl App {
                     return Task::none();
                 }
                 self.x.cover_edit.busy = true;
-                Task::perform(
+                super::chooser::ask(
                     lj_platform::pick_file(
                         s::change_cover(),
                         s::image_files(),
