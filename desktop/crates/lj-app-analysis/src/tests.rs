@@ -1456,7 +1456,15 @@ fn a_pause_is_not_counted_as_the_files_time() {
     let music = Scratch::new("rest-music");
     let data = Scratch::new("rest-data");
     let seen = Arc::new(Seen::default());
-    let r = limited(&data.0, &seen);
+    // Slow enough that the pause comes while there is work left, well under the limit.
+    let r = rig_limited(
+        &data.0,
+        Duration::from_millis(100),
+        true,
+        Arc::new(Mutex::new(None)),
+        Arc::clone(&seen),
+        Duration::from_millis(400),
+    );
     let names: Vec<String> = (0..60).map(|i| format!("p{i:02}.mp3")).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     r.analysis
