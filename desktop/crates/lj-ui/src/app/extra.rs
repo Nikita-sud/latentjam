@@ -268,6 +268,8 @@ pub enum X {
     TagsReady(u64, Result<Box<TagForm>, String>),
     BulkReady(u64, Result<Box<BulkForm>, String>),
     Input(Field, String),
+    /// Typing in the lyrics' box.
+    LyricsBox(iced::widget::text_editor::Action),
     BulkRemove(Field),
     BulkKeep(Field),
     Name(String),
@@ -2007,6 +2009,17 @@ impl App {
                         }
                     }
                     _ => {}
+                }
+                Task::none()
+            }
+            X::LyricsBox(action) => {
+                if let Some(Dialog::Tags {
+                    form: Some(f),
+                    saving: false,
+                    ..
+                }) = &mut self.x.dialog
+                {
+                    f.edit_lyrics(action);
                 }
                 Task::none()
             }

@@ -5,7 +5,8 @@
 //! questions) and the snackbar with Undo.
 
 use iced::widget::{
-    center, column, container, mouse_area, opaque, row, scrollable, text, text_input, Space,
+    center, column, container, mouse_area, opaque, row, scrollable, text, text_editor, text_input,
+    Space,
 };
 use iced::{Alignment, Background, Border, Color, Length, Padding};
 
@@ -16,10 +17,13 @@ use crate::app::tagform::{BulkForm, CoverChoice, CoverField, Field, TagForm};
 use crate::app::{App, Message};
 use crate::strings as s;
 use crate::theme::styles::{self, Kind};
-use crate::theme::{alpha, Type, BODY, CAPTION, MEDIUM, SECONDARY, SEMIBOLD};
+use crate::theme::{alpha, Pal, Type, BODY, CAPTION, MEDIUM, SECONDARY, SEMIBOLD};
 use crate::ui::components::{cover, kind_button, label, para};
 use crate::ui::layout::Frame;
 use crate::ui::widgets::clip::clip;
+
+/// The lyrics' box is at least and at most this high.
+const LYRICS_ROOM: (f32, f32) = (96.0, 220.0);
 
 /// A question about deleting the listening history, and that its damaged copies go too.
 fn with_copies(question: &str) -> String {
@@ -102,32 +106,7 @@ fn field<'a>(
     let mut input = text_input(placeholder, value)
         .size(15)
         .padding(Padding::from([10.0, 12.0]))
-        .style(move |_, status| {
-            let focused = matches!(status, text_input::Status::Focused { .. });
-            // Read only (a file the editor does not write, or a save under way): a fainter
-            // outline and quieter words.
-            let off = matches!(status, text_input::Status::Disabled);
-            text_input::Style {
-                background: Background::Color(if p.dark { p.cont } else { p.bg }),
-                border: Border {
-                    color: if bad {
-                        p.err
-                    } else if focused {
-                        p.on
-                    } else if off {
-                        alpha(p.outline, 0.5)
-                    } else {
-                        p.outline
-                    },
-                    width: if focused || bad { 2.0 } else { 1.0 },
-                    radius: r.into(),
-                },
-                icon: p.dim,
-                placeholder: alpha(p.dim, 0.8),
-                value: if off { p.dim } else { p.on },
-                selection: alpha(p.primary, 0.35),
-            }
-        })
+        .style(move |_, status| box_style(p, r, bad, status))
         .on_submit(x(X::Submit));
     if let Some(id) = id {
         input = input.id(id);
@@ -467,9 +446,78 @@ fn tag_fields<'a>(app: &'a App, form: &'a TagForm, saving: bool, wide: bool) -> 
             col = col.push(input(fl));
         }
     }
-    // Lyrics: several lines in the file; a line here (the phone's sheet has the same field).
-    col = col.push(input(Field::Lyrics));
+    col = col.push(lyrics_field(app, form, saving));
     col.into()
+}
+
+/// The lyrics with their lines, taller as they are until it scrolls.
+fn lyrics_field<'a>(app: &'a App, form: &'a TagForm, saving: bool) -> El<'a> {
+    let p = app.look.p;
+    let r = app.look.r(10.0);
+    let read_only = form.refused.is_some();
+    let mut editor = text_editor(&form.lyrics.content)
+        .size(15)
+        .padding(Padding::from([10.0, 12.0]))
+        .min_height(LYRICS_ROOM.0)
+        .style(move |_, status| {
+            let look = box_style(p, r, false, box_state(status));
+            text_editor::Style {
+                background: look.background,
+                border: look.border,
+                placeholder: look.placeholder,
+                value: look.value,
+                selection: look.selection,
+            }
+        });
+    // One that cannot be typed in does not scroll by itself either: it shows every line.
+    if !read_only {
+        editor = editor.max_height(LYRICS_ROOM.1);
+    }
+    if !read_only && !saving {
+        editor = editor.on_action(|a| x(X::LyricsBox(a)));
+    }
+    column![
+        label(Field::Lyrics.label().to_string(), CAPTION, p.dim),
+        editor
+    ]
+    .spacing(6)
+    .width(Length::Fill)
+    .into()
+}
+
+fn box_state(status: text_editor::Status) -> text_input::Status {
+    match status {
+        text_editor::Status::Focused { is_hovered } => text_input::Status::Focused { is_hovered },
+        text_editor::Status::Disabled => text_input::Status::Disabled,
+        _ => text_input::Status::Active,
+    }
+}
+
+/// The look of a box to type in. Read only (a file the editor does not write, or a save under
+/// way): a fainter outline and quieter words.
+fn box_style(p: Pal, r: f32, bad: bool, status: text_input::Status) -> text_input::Style {
+    let focused = matches!(status, text_input::Status::Focused { .. });
+    let off = matches!(status, text_input::Status::Disabled);
+    text_input::Style {
+        background: Background::Color(if p.dark { p.cont } else { p.bg }),
+        border: Border {
+            color: if bad {
+                p.err
+            } else if focused {
+                p.on
+            } else if off {
+                alpha(p.outline, 0.5)
+            } else {
+                p.outline
+            },
+            width: if focused || bad { 2.0 } else { 1.0 },
+            radius: r.into(),
+        },
+        icon: p.dim,
+        placeholder: alpha(p.dim, 0.8),
+        value: if off { p.dim } else { p.on },
+        selection: alpha(p.primary, 0.35),
+    }
 }
 
 fn tags_dialog<'a>(

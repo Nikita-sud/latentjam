@@ -709,3 +709,33 @@ fn a_folder_row_has_the_folders_menu() {
     assert!(album.is_some());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn long_lyrics_leave_the_editors_buttons_in_view() {
+    use crate::app::tagform::{Field, TagForm};
+    use iced::widget::text_editor::{Action, Edit};
+    let root = scratch("lib-lyrics");
+    let r = renderer();
+    let mut a = window(&root, rock());
+    let song = at(&a, "Apple");
+    let tags = lj_tags::TagSnapshot::new(lj_tags::TagFormat::Flac, "FLAC");
+    let form = TagForm::new(PathBuf::new(), id(&a, "Apple"), &tags);
+    a.x.dialog = Some(Dialog::Tags {
+        song,
+        form: Some(Box::new(form)),
+        error: None,
+        saving: false,
+        discard: false,
+    });
+    let _ = a.view();
+    let words = Arc::new("La la\n".repeat(200));
+    let _ = a.update(Message::X(X::LyricsBox(Action::Edit(Edit::Paste(words)))));
+    let Some(Dialog::Tags { form: Some(f), .. }) = &a.x.dialog else {
+        panic!("the editor stays open");
+    };
+    assert!(f.get(Field::Lyrics).lines().count() >= 200 && f.can_save());
+    let save = texts(&r, &a).into_iter().find(|(t, _)| t == s::save());
+    let save = save.expect("the Save button").1;
+    assert!(save.y + save.height < a.size.height);
+    let _ = std::fs::remove_dir_all(&root);
+}

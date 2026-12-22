@@ -209,6 +209,72 @@ fn edit_save_rescan_keeps_the_audio() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Lines pasted, typed and left alone in the lyrics' box, through the file and back.
+#[test]
+fn lyrics_keep_their_lines() {
+    use iced::widget::text_editor::{Action, Edit, Motion};
+    let root = scratch("lyrics");
+    std::fs::create_dir_all(&root).unwrap();
+    let recovery = root.join("tag-recovery");
+    for (name, file) in [
+        ("a.mp3", mp3("Title", "Artist", "Album")),
+        ("b.flac", flac("Title", "Artist")),
+    ] {
+        let path = root.join(name);
+        std::fs::write(&path, file).unwrap();
+        let form = || TagForm::new(path.clone(), "id".into(), &tagform::read(&path).unwrap());
+        let save = |f: &TagForm| {
+            assert!(f.can_save());
+            let saved = tagform::save(&recovery, &path, name, &f.edits(), &f.seen);
+            assert_eq!(saved, Saved::Done);
+        };
+        let paste = |s: &str| Action::Edit(Edit::Paste(Arc::new(s.to_string())));
+
+        let mut f = form();
+        f.edit_lyrics(paste("[00:01.00]One\r\n\r\nТри"));
+        f.edit_lyrics(Action::Edit(Edit::Enter));
+        f.edit_lyrics(Action::Edit(Edit::Insert('4')));
+        save(&f);
+        let lines = "[00:01.00]One\n\nТри\n4";
+        assert_eq!(form().get(Field::Lyrics), lines);
+
+        // Read again, moved about in, typed and taken back: nothing to save.
+        let mut f = form();
+        f.edit_lyrics(Action::Move(Motion::DocumentEnd));
+        f.edit_lyrics(Action::SelectAll);
+        assert!(!f.changed());
+        f.edit_lyrics(Action::Move(Motion::DocumentEnd));
+        f.edit_lyrics(Action::Edit(Edit::Insert('!')));
+        assert!(f.changed());
+        f.edit_lyrics(Action::Edit(Edit::Backspace));
+        assert!(!f.changed() && f.edits().lyrics.is_none());
+        // Another field saved leaves the lines as they are.
+        f.set(Field::Title, "Other".into());
+        save(&f);
+        assert_eq!(form().get(Field::Lyrics), lines);
+
+        // A file that breaks its lines the Windows way goes on doing so.
+        let mut f = form();
+        f.set(Field::Lyrics, "One\r\nTwo\r\nThree".into());
+        save(&f);
+        let mut f = form();
+        let kept = f.get(Field::Lyrics).to_string();
+        f.edit_lyrics(Action::Edit(Edit::Insert('_')));
+        assert_eq!(f.get(Field::Lyrics), format!("_{kept}"));
+        f.edit_lyrics(Action::Move(Motion::DocumentEnd));
+        f.edit_lyrics(paste("\nFour"));
+        let breaks = |s: &str| (s.matches("\r\n").count(), s.matches('\n').count());
+        let (crlf, all) = breaks(f.get(Field::Lyrics));
+        assert_eq!(all, 3);
+        assert!(
+            crlf == 3 || !kept.contains('\r'),
+            "{:?}",
+            f.get(Field::Lyrics)
+        );
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn bulk_edit_writes_every_file_and_keeps_their_own_titles() {
     let root = scratch("bulk");

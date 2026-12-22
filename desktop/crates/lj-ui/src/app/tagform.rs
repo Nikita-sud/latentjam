@@ -10,6 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use iced::widget::text_editor::{Action, Content, Edit};
 use lj_tags::tag_io::RandomAccessSource;
 use lj_tags::tag_model::{CoverEdit, TagEdits, TagNumbers};
 use lj_tags::write::{
@@ -216,6 +217,40 @@ pub fn refusal_words(r: TagRefusal) -> &'static str {
     }
 }
 
+/// The lyrics' box: several lines, as the window's text editor holds them.
+#[derive(Clone, Debug)]
+pub struct LyricsBox {
+    pub content: Content,
+    /// What the box said when it was filled: while it still says so, nothing was changed, however
+    /// the file breaks its lines.
+    filled: String,
+}
+
+impl LyricsBox {
+    fn new(lyrics: &str) -> LyricsBox {
+        let content = Content::with_text(lyrics);
+        LyricsBox {
+            filled: content.text(),
+            content,
+        }
+    }
+
+    /// Types, pastes or moves in the box. Pasted lines break as the ones already there do.
+    fn perform(&mut self, action: Action) {
+        let action = match action {
+            Action::Edit(Edit::Paste(text)) => {
+                let mut text = text.replace("\r\n", "\n").replace('\r', "\n");
+                if self.filled.contains("\r\n") {
+                    text = text.replace('\n', "\r\n");
+                }
+                Action::Edit(Edit::Paste(Arc::new(text)))
+            }
+            other => other,
+        };
+        self.content.perform(action);
+    }
+}
+
 /// One file's form.
 #[derive(Clone, Debug)]
 pub struct TagForm {
@@ -223,6 +258,7 @@ pub struct TagForm {
     pub id: String,
     pub original: [String; 11],
     pub value: [String; 11],
+    pub lyrics: LyricsBox,
     /// Why the file cannot be edited, when it cannot.
     pub refused: Option<&'static str>,
     pub cover: CoverField,
@@ -236,6 +272,7 @@ impl TagForm {
         TagForm {
             path,
             id,
+            lyrics: LyricsBox::new(&original[Field::Lyrics.index()]),
             value: original.clone(),
             original,
             refused: snap.refusal.map(refusal_words),
@@ -254,6 +291,20 @@ impl TagForm {
 
     pub fn set(&mut self, f: Field, v: String) {
         self.value[f.index()] = v;
+    }
+
+    pub fn edit_lyrics(&mut self, action: Action) {
+        let typed = action.is_edit();
+        self.lyrics.perform(action);
+        if typed {
+            let now = self.lyrics.content.text();
+            let i = Field::Lyrics.index();
+            self.value[i] = if now == self.lyrics.filled {
+                self.original[i].clone()
+            } else {
+                now
+            };
+        }
     }
 
     pub fn error(&self, f: Field) -> Option<&'static str> {
