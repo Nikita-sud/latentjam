@@ -155,6 +155,9 @@ pub enum Command {
     /// while it is not there). Kept across restarts; a playing track goes on in its place.
     SetOutputDevice(OutputChoice),
     SleepTimer(SleepRequest),
+    /// "Remember searches" in Settings: off, a search the queue was started from is not saved with
+    /// it.
+    SetRememberSearches(bool),
     /// The privacy switch for the listening history: off, no listen is written (the one in
     /// progress is dropped); on again, recording starts with the next play.
     SetHistoryEnabled(bool),
@@ -227,6 +230,9 @@ pub struct PlayerState {
     pub queue: Arc<[TrackDescriptor]>,
     /// -1: no row.
     pub queue_index: i32,
+    /// What the queue was started from ("Playing from"), when that is known; it comes back with
+    /// the queue after a restart.
+    pub source: Option<Arc<QueueSource>>,
     pub repeat: RepeatMode,
     pub shuffle_mode: ShuffleMode,
     /// SMART can be chosen as a mode.
@@ -298,6 +304,7 @@ impl Default for PlayerState {
             duration_ms: 0,
             queue: Arc::from(Vec::new()),
             queue_index: -1,
+            source: None,
             repeat: RepeatMode::Off,
             shuffle_mode: ShuffleMode::Off,
             smart_available: false,

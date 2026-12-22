@@ -212,3 +212,83 @@ fn a_start_from_every_page_tells_the_history_its_collection() {
     assert_eq!(parents(&root), want);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// "Playing from" after a restart, and where a click on it goes (`openQueueSource`): the page the
+/// queue was started on, found by its identity; the queue when it is no longer there.
+#[test]
+fn playing_from_comes_back_after_a_restart_and_opens_its_source() {
+    let root = scratch("open");
+    let mut a = app(&root);
+    let ids: Vec<String> = a.lib.core.iter().map(|t| t.id.0.clone()).collect();
+    let list = (a.x.stores.create_playlist("Evening", &ids)).unwrap().id;
+    let page = Page::Playlist(PlRef::User(list.clone()));
+    let _ = a.update(Message::Go(page.clone()));
+    heard(&mut a, "the playlist", |a| {
+        let _ = a.update(Message::Row(RowEvent::Double(0)));
+    });
+    a.deps.player.shutdown();
+    drop(a);
+
+    let mut a = app(&root);
+    a.ps = a.deps.player.state();
+    assert_eq!(a.playing_from(), "Evening");
+    a.x.stores.rename_playlist(&list, "Night").unwrap();
+    assert_eq!(
+        a.playing_from(),
+        "Night",
+        "a renamed playlist, as it is called now"
+    );
+    let _ = a.update(Message::Go(Page::Tracks));
+    a.big = true;
+    let _ = a.update(Message::OpenSource);
+    assert_eq!((&a.page, a.big), (&page, false));
+    a.x.stores.delete_playlist(&list).unwrap();
+    assert_eq!(a.playing_from(), "Evening");
+    let _ = a.update(Message::Go(Page::Tracks));
+    let _ = a.update(Message::OpenSource);
+    assert_eq!((&a.page, a.panel), (&Page::Tracks, Some(Panel::Queue)));
+
+    // A search by its words, found again.
+    let _ = a.update(Message::SearchInput("Song".into()));
+    let source = a.page_source();
+    a.ps.source = source.map(Arc::new);
+    assert_eq!(a.playing_from(), "Song");
+    let _ = a.update(Message::Go(Page::Tracks));
+    let _ = a.update(Message::OpenSource);
+    assert_eq!((&a.page, a.search.as_str()), (&Page::Search, "Song"));
+
+    // Every library group is found again by what it was named.
+    let folder = lj_library::folder_tree::FolderTree::build(&a.lib.tracks);
+    let mut pages = vec![
+        Page::Tracks,
+        Page::Map,
+        Page::ForYou,
+        Page::Album(a.lib.album_key(0).unwrap()),
+        Page::Folder(
+            folder
+                .root
+                .folders
+                .first()
+                .map_or_else(|| folder.root.key.clone(), |f| f.key.clone()),
+        ),
+        Page::Playlist(PlRef::Auto(
+            lj_library::auto_playlists::AutoPlaylistKind::MostPlayed,
+        )),
+    ];
+    pages.extend((0..a.lib.catalog.artists.len()).map(Page::Artist));
+    pages.extend((0..a.lib.catalog.genres.len()).map(Page::Genre));
+    for page in pages {
+        let _ = a.update(Message::Go(page.clone()));
+        let source = match &page {
+            Page::Folder(_) => a.folder_tree_source(),
+            _ => a.page_source(),
+        };
+        a.ps.source = source.map(Arc::new);
+        assert!(!a.playing_from().is_empty(), "{page:?}");
+        let _ = a.update(Message::Go(Page::Statistics));
+        let _ = a.update(Message::OpenSource);
+        assert_eq!(a.page, page);
+    }
+    a.deps.player.shutdown();
+    let _ = std::fs::remove_dir_all(&root);
+}

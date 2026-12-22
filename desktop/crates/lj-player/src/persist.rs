@@ -33,6 +33,8 @@ use lj_playback::crossfade::sanitize_crossfade_seconds;
 use lj_playback::model::{RepeatMode, ShuffleMode, TrackDescriptor};
 use serde::{Deserialize, Serialize};
 
+use crate::source::{QueueSource, QueueSourceKind};
+
 /// The file's name in the data folder.
 pub const FILE_NAME: &str = "playback.json";
 
@@ -179,6 +181,12 @@ pub struct SavedPlayback {
     /// The output level of each output, as the phone stores it (`EqualizerPreampRoutes`' v1
     /// text). `None` in files written before levels were kept per output.
     pub output_levels: Option<String>,
+    /// What the queue was started from ([`crate::source::QueueSource`]), as the phone saves it
+    /// (`ResumePlayback.sourceKind`...): the kind's name, the source's own name (never a search
+    /// with "Remember searches" off) and its reference. `None` in files written before.
+    pub source_kind: Option<String>,
+    pub source_name: Option<String>,
+    pub source_reference: Option<String>,
     /// Names this write of the file, for the place file ([`Place::stamp`]). Empty in files of
     /// versions before the place had a file of its own.
     pub stamp: String,
@@ -218,6 +226,9 @@ impl Default for SavedPlayback {
             equalizer: SavedEqualizer::default(),
             output_device: String::new(),
             output_levels: None,
+            source_kind: None,
+            source_name: None,
+            source_reference: None,
             stamp: String::new(),
         }
     }
@@ -259,6 +270,15 @@ impl SavedPlayback {
             _ if self.shuffle => ShuffleMode::On,
             _ => ShuffleMode::Off,
         }
+    }
+
+    /// What the queue was started from (`savedQueueSource`); a kind of another version is none.
+    pub fn source(&self) -> Option<QueueSource> {
+        Some(QueueSource {
+            kind: QueueSourceKind::from_name(self.source_kind.as_deref()?)?,
+            name: self.source_name.clone(),
+            reference: self.source_reference.clone(),
+        })
     }
 
     /// The queue as playback takes it back.

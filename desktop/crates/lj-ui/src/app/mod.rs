@@ -264,6 +264,8 @@ pub enum Message {
     TogglePanel(Panel),
     ClosePanel,
     BigPlayer(bool),
+    /// "Playing from" was clicked.
+    OpenSource,
     Covers(Vec<covers::Done>),
     Lyrics(String, Option<lj_tags::Lyrics>),
     /// A hand on the lyrics list (`true`: its scrollbar pressed) or leaving it.
@@ -397,7 +399,6 @@ pub struct App {
     pub ps: PlayerState,
     /// Where the seek line is held while it is dragged (ms).
     pub seeking: Option<f32>,
-    pub playing_from: String,
     pub panel: Option<Panel>,
     /// Which of the player's reports are drawn.
     pub gate: gate::Gate,
@@ -573,7 +574,6 @@ impl App {
             search: String::new(),
             searching: Default::default(),
             seeking: None,
-            playing_from: String::new(),
             panel: None,
             big: false,
             menu: None,
@@ -736,6 +736,7 @@ impl App {
         app.on_player_change();
         // The privacy switch reaches the player before anything plays from the window.
         app.send(Command::SetHistoryEnabled(app.settings.save_history));
+        app.send(Command::SetRememberSearches(app.settings.remember_searches));
         let plays = app.load_plays();
         // The song left from last time: its lyrics are read now, so its Lyrics button shows.
         let lyrics = app.load_lyrics();

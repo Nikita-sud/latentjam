@@ -5,7 +5,7 @@
 //! right. Esc or ⌄ goes back.
 
 use iced::widget::image::FilterMethod;
-use iced::widget::{column, container, image, row, stack, Space};
+use iced::widget::{button, column, container, image, row, stack, Space};
 use iced::{Alignment, ContentFit, Length, Padding};
 
 use super::bar::{big_clock_of, look, titles, transport, volume, Clock, Ink};
@@ -102,17 +102,23 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let picture = app.playing_thumb((thumb_side, BIG_COVER.1));
     let cover_el = cover(p, picture, side, app.look.r(BIG_COVER.1), 1.0);
     // "Playing from" the place the queue was started from, SMART or not (the phone's queue
-    // source); nothing when that is not known (a queue restored at start), as on the phone,
-    // with the line's room kept so the player does not shift.
-    let from: El<'a> = if app.playing_from.is_empty() {
+    // source), and the way back there; nothing when that is not known, with the line's room kept
+    // so the player does not shift.
+    let source = app.playing_from();
+    let from: El<'a> = if source.is_empty() {
         Space::new().height(Length::Fixed(CAPTION.line)).into()
     } else {
-        row![
-            icon(Icon::QueueMusic, 14.0, p.dim, false),
-            label(s::playing_from(&app.playing_from), CAPTION, p.dim)
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center)
+        button(
+            row![
+                icon(Icon::QueueMusic, 14.0, p.dim, false),
+                label(s::playing_from(&source), CAPTION, p.dim)
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        )
+        .padding(0)
+        .style(styles::bare(p.dim))
+        .on_press(Message::OpenSource)
         .into()
     };
     let seek_w = (left_w - 80.0).clamp(160.0, 520.0);

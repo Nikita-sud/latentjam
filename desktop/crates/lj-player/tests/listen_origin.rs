@@ -239,3 +239,67 @@ fn smarts_picks_say_whether_habits_changed_them() {
     rig.send(Command::Shutdown);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The queue comes back after a restart with what it was started from (`savedQueueSource`), so
+/// the rest of it still names its collection; a file written before says nothing, and loads.
+#[test]
+fn what_the_queue_was_started_from_survives_a_restart() {
+    let dir = temp_dir("origin-restart");
+    let data = dir.join("data");
+    let all = tracks(&dir, 2);
+    let mut rig = Rig::new(config(Some(data.clone())));
+    start(&mut rig, playlist(), &all);
+    rig.run_ms(700);
+    rig.send(Command::Shutdown);
+
+    let mut rig = Rig::new(config(Some(data.clone())));
+    let state = rig.core.publish_now().clone();
+    assert_eq!(state.source.as_deref(), playlist().as_ref());
+    rig.send(Command::Play);
+    rig.run_ms(1_400);
+    let want = of(Some("playlist:p-7"), &["t0", "t0", "t1"]);
+    assert_eq!(listens(&mut rig), want);
+    rig.send(Command::Shutdown);
+
+    let file = data.join(lj_player::persist::FILE_NAME);
+    let mut old: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    for field in ["source_kind", "source_name", "source_reference"] {
+        assert!(old.as_object_mut().unwrap().remove(field).is_some());
+    }
+    std::fs::write(&file, serde_json::to_vec(&old).unwrap()).unwrap();
+    let mut rig = Rig::new(config(Some(data)));
+    let state = rig.core.publish_now().clone();
+    assert_eq!((state.queue.len(), state.source), (2, None));
+    rig.send(Command::Shutdown);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// "Remember searches" off: the words of a search are shown while it plays, and are in no file;
+/// switched off later, they leave the file.
+#[test]
+fn a_searchs_words_are_saved_only_while_searches_are_remembered() {
+    let dir = temp_dir("origin-search");
+    let data = dir.join("data");
+    let all = tracks(&dir, 1);
+    let search = || Some(QueueSource::named(QueueSourceKind::Search, "secret words"));
+    let saved = || std::fs::read_to_string(data.join(lj_player::persist::FILE_NAME)).unwrap();
+
+    let mut rig = Rig::new(config(Some(data.clone())));
+    rig.send(Command::SetRememberSearches(false));
+    start(&mut rig, search(), &all);
+    let state = rig.core.publish_now().clone();
+    assert_eq!(state.source.as_deref(), search().as_ref());
+    assert!(!saved().contains("secret words"));
+    assert!(saved().contains("SEARCH"));
+
+    rig.send(Command::SetRememberSearches(true));
+    start(&mut rig, search(), &all);
+    assert!(saved().contains("secret words"));
+    rig.send(Command::Pause);
+    rig.send(Command::SetRememberSearches(false));
+    rig.run_ms(3_000);
+    assert!(!saved().contains("secret words"));
+    rig.send(Command::Shutdown);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -411,6 +411,7 @@ impl App {
         };
         st.start_page = d.start_page.persisted().to_string();
         st.save(&self.deps.dirs.data);
+        self.send(Command::SetRememberSearches(d.remember_searches));
         if history_was != d.save_listening_history {
             self.send(Command::SetHistoryEnabled(d.save_listening_history));
         }

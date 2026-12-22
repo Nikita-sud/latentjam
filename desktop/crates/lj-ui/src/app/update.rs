@@ -423,6 +423,7 @@ impl App {
                 self.panel = None;
                 Task::none()
             }
+            Message::OpenSource => self.open_source(),
             Message::BigPlayer(open) => {
                 self.big = open && self.ps.track.is_some();
                 // The lyrics are another list there.
@@ -780,7 +781,7 @@ impl App {
 
     // ----- pages and lists -----
 
-    fn go(&mut self, page: Page) -> Task<Message> {
+    pub(super) fn go(&mut self, page: Page) -> Task<Message> {
         self.menu = None;
         self.big = false;
         if self.frame().mode == crate::ui::layout::Mode::Narrow {
@@ -1060,10 +1061,7 @@ impl App {
 
     /// Names where the start sent next comes from: for "Playing from", and for the history.
     pub(super) fn start_from(&mut self, source: Option<QueueSource>) {
-        self.playing_from = source
-            .as_ref()
-            .map(super::source::label)
-            .unwrap_or_default();
+        self.ps.source = source.clone().map(Arc::new);
         // The page the listener picked it on (`PersonalSignals.pick`'s callers).
         let surface = match source.as_ref().map(|s| s.kind) {
             Some(QueueSourceKind::Search) => PickSurface::Search,
@@ -1201,7 +1199,7 @@ impl App {
 
     /// Scrolls the queue (panel or the big player's card) so the playing row is the second in
     /// view, with the one before it above.
-    fn reveal_playing_in_queue(&mut self) -> Task<Message> {
+    pub(super) fn reveal_playing_in_queue(&mut self) -> Task<Message> {
         let y = queue_reveal_offset(self.ps.queue_index, self.ps.queue.len());
         self.queue_scroll = y;
         operation::scroll_to(QUEUE_LIST, AbsoluteOffset { x: 0.0, y })

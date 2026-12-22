@@ -1651,6 +1651,7 @@ impl App {
             X::RememberSearches(on) => {
                 self.settings.remember_searches = on;
                 self.settings.save(&self.deps.dirs.data);
+                self.send(Command::SetRememberSearches(on));
                 Task::none()
             }
             X::RemoveFolder(path) => match self.library.remove_folder(&path) {

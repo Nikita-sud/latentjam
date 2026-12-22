@@ -118,6 +118,16 @@ impl QueueSource {
         QueueSource::group(format!("foldertracks:{key}"), name)
     }
 
+    /// As it is saved with the queue (`savedName`): with "Remember searches" off a search's words
+    /// are not written, here no more than in the recent searches.
+    pub fn saved(&self, remember_searches: bool) -> QueueSource {
+        let private = self.kind == QueueSourceKind::Search && !remember_searches;
+        QueueSource {
+            name: self.name.clone().filter(|_| !private),
+            ..self.clone()
+        }
+    }
+
     /// The history's id of the collection (`parentCollectionId`); `None` for a place with no
     /// lasting identity (the library, a search, a Map region, a mix).
     pub fn parent_collection_id(&self) -> Option<String> {

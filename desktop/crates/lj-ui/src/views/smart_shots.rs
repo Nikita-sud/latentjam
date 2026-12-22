@@ -400,12 +400,12 @@ fn the_window_offers_smart_in_the_bar_the_menus_the_queue_and_settings() {
     let _ = a.update(Message::Go(Page::Tracks));
     let all: Arc<[usize]> = (0..24).collect();
     let _ = a.update(Message::Act(crate::app::Act::SmartFrom(all, 4)));
-    assert_eq!(a.playing_from, crate::strings::tab_tracks());
+    assert_eq!(a.playing_from(), crate::strings::tab_tracks());
     let key = a.lib.album_key(0).expect("an album");
     let _ = a.update(Message::Go(Page::Album(key)));
     let album: Arc<[usize]> = (0..6).collect();
     let _ = a.update(Message::Act(crate::app::Act::SmartFrom(album, 0)));
-    assert_eq!(a.playing_from, "Album 1");
+    assert_eq!(a.playing_from(), "Album 1");
     a.big = true;
     draw(&mut r, &a, "8-big-light-smart-from-an-album");
 
@@ -743,7 +743,7 @@ fn the_for_you_page_draws_its_hero_its_rows_and_its_states() {
     draw(&mut r, &a, "fy-3-wide-dark-keys");
     // A card starts its row from itself, captioned For You.
     let _ = a.update(Message::ForYou(Fy::Card(0, 1)));
-    assert_eq!(a.playing_from, crate::strings::tab_for_you());
+    assert_eq!(a.playing_from(), crate::strings::tab_for_you());
     // A track card's menu is a track's menu.
     let _ = a.update(Message::ForYou(Fy::Context(0, 0, Point::new(300.0, 300.0))));
     assert!(labels(&a)
@@ -839,7 +839,7 @@ fn the_for_you_page_draws_its_hero_its_rows_and_its_states() {
     a.menu = None;
     // Its Play button plays the playlist, captioned with its name.
     let _ = a.update(Message::ForYou(Fy::PlayCollection(i, j)));
-    assert_eq!(a.playing_from, "Old favourites");
+    assert_eq!(a.playing_from(), "Old favourites");
     // The card opens the playlist's own page.
     let _ = a.update(Message::ForYou(Fy::Card(i, j)));
     assert!(matches!(a.page, Page::Playlist(_)), "{:?}", a.page);
@@ -1067,7 +1067,7 @@ fn a_for_you_start_keeps_only_its_newest_plan() {
     )));
     player_caught_up(&a);
     assert_eq!(queue_ids(&a.deps.player.state()), want);
-    assert_eq!(a.playing_from, crate::strings::tab_for_you());
+    assert_eq!(a.playing_from(), crate::strings::tab_for_you());
 
     // SMART switched off while the continuation plans: nothing is appended.
     let _ = a.update(Message::ForYou(Fy::Card(0, 0)));

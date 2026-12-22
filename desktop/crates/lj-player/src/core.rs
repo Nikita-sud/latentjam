@@ -154,6 +154,7 @@ struct SaveKey {
     equalizer: EqSettings,
     output_device: String,
     output_levels: Option<String>,
+    source: Option<QueueSource>,
 }
 
 /// What is on the disk of the saved state (`persist`), and what waits to go there.
@@ -305,7 +306,10 @@ pub struct PlayerCore {
     next_start: (Option<QueueSource>, Option<PickSurface>),
     /// Where the listener made their latest start.
     pick_surface: Option<PickSurface>,
+    queue_source: Option<Arc<QueueSource>>,
     queue_parent: Option<Arc<str>>,
+    /// [`Command::SetRememberSearches`].
+    remember_searches: bool,
     /// The listener's choice of output, shared with the output that opens the device.
     selection: OutputSelection,
     /// The [`OutputSelection::version`] last looked at.
@@ -430,7 +434,9 @@ impl PlayerCore {
             history_clearing: None,
             next_start: (None, None),
             pick_surface: None,
+            queue_source: None,
             queue_parent: None,
+            remember_searches: true,
             listeners: Vec::new(),
             shut: false,
             selection: OutputSelection::default(),
@@ -620,6 +626,7 @@ impl PlayerCore {
         }
         self.source_queue = saved.source_tracks();
         if let Some((index, position_ms)) = saved.start() {
+            self.set_source(saved.source());
             let queue = saved.tracks();
             if self.source_queue.is_empty() {
                 self.source_queue = queue.clone();
@@ -1062,6 +1069,7 @@ impl PlayerCore {
                     s.set_volume(self.volume);
                 }
             }
+            Command::SetRememberSearches(on) => self.remember_searches = on,
             Command::SetHistoryEnabled(on) => {
                 if let Some(h) = self.history.as_mut() {
                     h.set_enabled(on);
@@ -1153,7 +1161,11 @@ impl PlayerCore {
     }
 
     fn set_source(&mut self, source: Option<QueueSource>) {
-        self.queue_parent = source.and_then(|s| s.parent_collection_id()).map(Arc::from);
+        self.queue_parent = source
+            .as_ref()
+            .and_then(QueueSource::parent_collection_id)
+            .map(Arc::from);
+        self.queue_source = source.map(Arc::new);
     }
 
     /// The curve of `settings`; the output level stays the output's own.
@@ -1910,6 +1922,7 @@ impl PlayerCore {
             duration_ms: np.duration_ms,
             queue: self.queue_arc.clone(),
             queue_index: np.queue_index,
+            source: self.queue_source.clone(),
             repeat: self.repeat,
             shuffle_mode: self.mode,
             smart_available: self.smart.available,
@@ -2123,6 +2136,7 @@ impl PlayerCore {
             equalizer: self.equalizer,
             output_device: self.selection.choice().to_stored(),
             output_levels: self.levels.text(),
+            source: (self.queue_source.as_ref()).map(|s| s.saved(self.remember_searches)),
         }
     }
 
@@ -2265,6 +2279,9 @@ impl PlayerCore {
             equalizer: (&self.equalizer).into(),
             output_device: key.output_device.clone(),
             output_levels: key.output_levels.clone(),
+            source_kind: key.source.as_ref().map(|s| s.kind.name().into()),
+            source_name: key.source.as_ref().and_then(|s| s.name.clone()),
+            source_reference: key.source.as_ref().and_then(|s| s.reference.clone()),
             stamp: persist::new_stamp(),
             ..SavedPlayback::default()
         };
@@ -2288,6 +2305,7 @@ fn same_but_position(a: &PlayerState, b: &PlayerState) -> bool {
         && a.duration_ms == b.duration_ms
         && Arc::ptr_eq(&a.queue, &b.queue)
         && a.queue_index == b.queue_index
+        && a.source == b.source
         && a.repeat == b.repeat
         && a.shuffle_mode == b.shuffle_mode
         && a.smart_available == b.smart_available
