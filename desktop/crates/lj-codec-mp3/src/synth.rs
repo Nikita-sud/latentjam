@@ -7,7 +7,7 @@
 
 use std::sync::OnceLock;
 
-use crate::pair::{add, lanes, mul, pair, sub, Pair};
+use crate::pair::{zip, Lanes, Pair};
 
 /// The synthesis window D[0..=256] of 11172-3 Table B.3, in units of 2^-16 (every entry of
 /// the table is an integer multiple of 2^-16 given to nine decimals). The other half follows
@@ -82,21 +82,21 @@ macro_rules! dct2_level {
     ($name:ident, $half:ident, $n:literal, $h:literal, $at:literal) => {
         #[inline(always)]
         fn $name(x: &[Pair; $n], f: &[f64; 62]) -> [Pair; $n] {
-            let mut even = [pair(0.0, 0.0); $h];
+            let mut even = [Pair::splat(0.0); $h];
             let mut odd = even;
             for i in 0..$h {
                 let (a, b) = (x[i], x[$n - 1 - i]);
                 let f = f[$at + i];
-                even[i] = add(a, b);
-                odd[i] = mul(sub(a, b), pair(f, f));
+                even[i] = a.add(b);
+                odd[i] = a.sub(b).mul(Pair::splat(f));
             }
             let even = $half(&even, f);
             let odd = $half(&odd, f);
-            let mut out = [pair(0.0, 0.0); $n];
+            let mut out = [Pair::splat(0.0); $n];
             for k in 0..$h {
                 out[2 * k] = even[k];
                 out[2 * k + 1] = if k + 1 < $h {
-                    add(odd[k], odd[k + 1])
+                    odd[k].add(odd[k + 1])
                 } else {
                     odd[k]
                 };
@@ -117,91 +117,212 @@ dct2_level!(dct2_8, dct2_4, 8, 4, 24);
 dct2_level!(dct2_16, dct2_8, 16, 8, 16);
 dct2_level!(dct2_32, dct2_16, 32, 16, 0);
 
+/// Slots the history holds: the 15 older ones a sample still reaches back to, and room for two
+/// granules before those are moved to the end again.
+const ROWS: usize = 15 + 36;
+
+/// The part of one slot's transform X the window reads. The flow chart's V vector is
+/// V[i] = sum_k cos((16 + i)(2k + 1) pi / 64) s[k] = X[16 + i], extended past 31 with X[32] = 0,
+/// X[64 - m] = -X[m] and X[m + 64] = -X[m]: 64 values, but only 32 different ones and their
+/// negatives. The signs are in [`Factors`] instead: (-x) * d and x * (-d) are the same bits.
+#[derive(Clone, Copy)]
+struct Row {
+    /// X[16 + j]: V[j], and V[32 - j] negated.
+    upper: [f64; 16],
+    /// X[16 - j]: V[32 + j] and V[64 - j], both negated. X[0] is in [`Synth::first`].
+    lower: [f64; 16],
+}
+
+const SILENT: Row = Row {
+    upper: [0.0; 16],
+    lower: [0.0; 16],
+};
+
+/// The window in the order [`sums`] reads it.
+struct Factors {
+    /// Per half of the sixteen lanes j and per age of the slot: the factors of sample j and
+    /// those of sample 32 - j, which are taken with the same values of X.
+    lanes: [[[[f64; 8]; 2]; 16]; 2],
+    /// The factors of sample 16 for the odd ages (for the even ones V is X[32] = 0).
+    middle: [f64; 8],
+}
+
+fn factors() -> &'static Factors {
+    static F: OnceLock<Factors> = OnceLock::new();
+    F.get_or_init(|| {
+        let d = window();
+        let mut f = Factors {
+            lanes: [[[[0.0; 8]; 2]; 16]; 2],
+            middle: std::array::from_fn(|a| -d[64 * a + 48]),
+        };
+        for (half, ages) in f.lanes.iter_mut().enumerate() {
+            for (age, [near, far]) in ages.iter_mut().enumerate() {
+                let d = &d[32 * age..32 * age + 32];
+                for i in 0..8 {
+                    let j = half * 8 + i;
+                    near[i] = if age % 2 == 0 { d[j] } else { -d[j] };
+                    // There is no sample 32: its lane is computed and dropped.
+                    far[i] = if j == 0 { 0.0 } else { -d[32 - j] };
+                }
+            }
+        }
+        f
+    })
+}
+
+/// What a sum becomes: `f32`, or for the tests the sum itself.
+trait Sample: Copy {
+    const ZERO: Self;
+    /// The lanes of `v` into the first places of `out`.
+    fn put<L: Lanes>(v: L, out: &mut [Self]);
+}
+
+impl Sample for f32 {
+    const ZERO: f32 = 0.0;
+    #[inline(always)]
+    fn put<L: Lanes>(v: L, out: &mut [f32]) {
+        v.write_f32(out);
+    }
+}
+
+/// The 32 samples the newest slot (`rows[0]`) completes. Each is the flow chart's sum of 16
+/// products, taken in its order from the newest slot to the oldest, starting at +0; sixteen
+/// samples are summed side by side. A sum that starts at +0 never becomes -0, so it does not
+/// matter which sign a zero among the products has, nor whether it is added at all.
+#[inline(always)]
+fn sums<L: Lanes, T: Sample>(rows: &[Row; 16], first: &[f64; 16], f: &Factors, out: &mut [T; 32]) {
+    // One place more, for the lane of the sample that is none.
+    let mut samples = [T::ZERO; 33];
+    let mut middle = Pair::splat(0.0);
+    for (x, &d) in first.as_chunks::<2>().0.iter().zip(&f.middle) {
+        middle = middle.add(Pair::read(x).mul(Pair::splat(d)));
+    }
+    // The second lane, the odd ages, is sample 16; the other one goes to the place of sample 17,
+    // which comes later.
+    T::put(middle.reversed(), &mut samples[16..]);
+    for (half, ages) in f.lanes.iter().enumerate() {
+        // As many as eight lanes take.
+        let mut near = [L::splat(0.0); 4];
+        let mut far = near;
+        for (age, [near_f, far_f]) in ages.iter().enumerate() {
+            let v = match age % 2 {
+                0 => &rows[age].upper,
+                _ => &rows[age].lower,
+            };
+            for i in 0..8 / L::N {
+                let v = L::read(&v[half * 8 + i * L::N..]);
+                near[i] = near[i].add(v.mul(L::read(&near_f[i * L::N..])));
+                far[i] = far[i].add(v.mul(L::read(&far_f[i * L::N..])));
+            }
+        }
+        for i in 0..8 / L::N {
+            let j = half * 8 + i * L::N;
+            T::put(near[i], &mut samples[j..]);
+            T::put(far[i].reversed(), &mut samples[33 - L::N - j..]);
+        }
+    }
+    out.copy_from_slice(&samples[..32]);
+}
+
 /// One channel's synthesis state.
 #[derive(Clone)]
 pub(crate) struct Synth {
-    /// The V history twice over, so a 1024-value window never wraps.
-    v: Vec<f64>,
-    /// Where V[0] (the newest 64 values) sits.
+    /// The transforms of the last slots: the newest at `off`, older ones after it.
+    rows: Box<[Row; ROWS]>,
+    /// X[0] of the same slots.
+    first: [f64; ROWS],
     off: usize,
 }
 
 impl Default for Synth {
     fn default() -> Self {
         Synth {
-            v: vec![0.0; 2048],
-            off: 0,
+            rows: Box::new([SILENT; ROWS]),
+            first: [0.0; ROWS],
+            off: ROWS - 15,
         }
     }
 }
 
 impl Synth {
     pub(crate) fn reset(&mut self) {
-        self.v.iter_mut().for_each(|x| *x = 0.0);
-        self.off = 0;
+        self.rows.fill(SILENT);
+        self.first.fill(0.0);
+        self.off = ROWS - 15;
     }
 
-    /// Turns 32 subband samples into 32 PCM samples.
-    pub(crate) fn run(&mut self, s: &[f64; 32], out: &mut [f64; 32]) {
-        let x = dct2_32(&s.map(|v| pair(v, 0.0)), lee_factors());
-        self.push(&x.map(|v| lanes(v)[0]), out);
+    /// Two time slots of 32 subband samples each into 32 PCM samples each.
+    pub(crate) fn run_pair(&mut self, s: [&[f64; 32]; 2], out: &mut [[f32; 32]; 2]) {
+        self.run(out, |_| {
+            std::array::from_fn(|k| Pair::read(&[s[0][k], s[1][k]]))
+        });
     }
 
-    /// A Layer III granule: `xr[sb * 18 + slot]` into 18 times 32 PCM samples, the same as 18
-    /// calls of [`Synth::run`].
-    pub(crate) fn run_granule(&mut self, xr: &[f64; 576], out: &mut [f64; 576]) {
-        let f = lee_factors();
-        let rows = xr.as_chunks::<18>().0;
-        for (t, out) in out.as_chunks_mut::<64>().0.iter_mut().enumerate() {
-            let mut s = [pair(0.0, 0.0); 32];
-            for (s, row) in s.iter_mut().zip(rows) {
-                let [a, b] = row.as_chunks::<2>().0[t];
-                *s = pair(a, b);
-            }
-            let mut x = [[0f64; 32]; 2];
-            for (k, v) in dct2_32(&s, f).into_iter().enumerate() {
-                [x[0][k], x[1][k]] = lanes(v);
-            }
-            for (x, out) in x.iter().zip(out.as_chunks_mut::<32>().0) {
-                self.push(x, out);
-            }
-        }
+    /// A Layer III granule: `xr[sb * 18 + slot]` into 18 slots of 32 PCM samples.
+    pub(crate) fn run_granule(&mut self, xr: &[f64; 576], out: &mut [[f32; 32]; 18]) {
+        let subbands = xr.as_chunks::<18>().0;
+        self.run(out, |t| {
+            std::array::from_fn(|k| Pair::read(&subbands[k][2 * t..]))
+        });
     }
 
-    /// Puts one slot's transform into the history and windows the 32 samples it completes.
-    #[inline]
-    fn push(&mut self, x: &[f64; 32], out: &mut [f64; 32]) {
-        self.off = (self.off + 1024 - 64) % 1024;
-        let off = self.off;
-        // V[i] = sum_k cos((16 + i)(2k + 1) pi / 64) s[k] = X[16 + i], extended past 31 with
-        // X[32] = 0, X[64 - m] = -X[m] and X[m + 64] = -X[m].
-        let mut nv = [0f64; 64];
-        nv[..16].copy_from_slice(&x[16..32]);
-        nv[16] = 0.0;
-        for i in 17..49 {
-            nv[i] = -x[48 - i];
+    #[inline(always)]
+    fn run(&mut self, out: &mut [[f32; 32]], slots: impl Fn(usize) -> [Pair; 32]) {
+        #[cfg(target_arch = "x86_64")]
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: the processor has AVX2, which is all the function asks for.
+            unsafe { self.run_avx2(out, slots) };
+            return;
         }
-        for i in 49..64 {
-            nv[i] = -x[i - 48];
+        self.run_with::<Pair, f32>(out, slots);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    fn run_avx2(&mut self, out: &mut [[f32; 32]], slots: impl Fn(usize) -> [Pair; 32]) {
+        self.run_with::<crate::pair::Quad, f32>(out, slots);
+    }
+
+    /// Synthesis of `out.len()` slots, an even number up to 36: `slots(t)` gives the subband
+    /// samples of slots 2t and 2t + 1.
+    #[inline(always)]
+    fn run_with<L: Lanes, T: Sample>(
+        &mut self,
+        out: &mut [[T; 32]],
+        slots: impl Fn(usize) -> [Pair; 32],
+    ) {
+        let (lee, f) = (lee_factors(), factors());
+        let n = out.len();
+        if self.off < n {
+            let kept = self.off..self.off + 15;
+            self.rows.copy_within(kept.clone(), ROWS - 15);
+            self.first.copy_within(kept, ROWS - 15);
+            self.off = ROWS - 15;
         }
-        self.v[off..off + 64].copy_from_slice(&nv);
-        self.v[off + 1024..off + 1088].copy_from_slice(&nv);
-        // Every sample is a sum of 16 products taken in the same order; eight neighbours are
-        // summed side by side.
-        let v = self.v[off..off + 1024].as_chunks::<128>().0;
-        let d = window().as_chunks::<64>().0;
-        for (j, out) in out.as_chunks_mut::<8>().0.iter_mut().enumerate() {
-            let j = j * 8;
-            let mut acc = [0f64; 8];
-            for (v, d) in v.iter().zip(d) {
-                for i in 0..8 {
-                    acc[i] += v[j + i] * d[j + i];
-                }
-                for i in 0..8 {
-                    acc[i] += v[96 + j + i] * d[32 + j + i];
-                }
+        self.off -= n;
+        let (rows, first) = (&mut self.rows[self.off..], &mut self.first[self.off..]);
+        for t in 0..n / 2 {
+            let x = dct2_32(&slots(t), lee);
+            // The newest slot goes first.
+            let at = n - 2 - 2 * t;
+            let [newer, older] = &mut rows.as_chunks_mut::<2>().0[at / 2];
+            for j in (0..16).step_by(2) {
+                let [a, b] = zip(x[16 + j], x[17 + j]);
+                a.write(&mut older.upper[j..]);
+                b.write(&mut newer.upper[j..]);
+                let [a, b] = zip(x[16 - j], x[15 - j]);
+                a.write(&mut older.lower[j..]);
+                b.write(&mut newer.lower[j..]);
             }
-            *out = acc;
+            x[0].reversed().write(&mut first[at..]);
+        }
+        for ((out, rows), first) in out
+            .iter_mut()
+            .rev()
+            .zip(rows.array_windows::<16>())
+            .zip(first.array_windows::<16>())
+        {
+            sums::<L, T>(rows, first, f, out);
         }
     }
 }
@@ -210,6 +331,13 @@ impl Synth {
 mod tests {
     use super::*;
     use std::f64::consts::PI;
+
+    impl Sample for f64 {
+        const ZERO: f64 = 0.0;
+        fn put<L: Lanes>(v: L, out: &mut [f64]) {
+            v.write(out);
+        }
+    }
 
     /// The filterbank written plainly: one slot, one sample, one product at a time. What the
     /// lanes must repeat bit for bit.
@@ -318,29 +446,45 @@ mod tests {
             v: vec![0.0; 2048],
             off: 0,
         };
-        let mut single = Synth::default();
+        let mut pairs = Synth::default();
         let mut granule = Synth::default();
+        let mut plain_out = Synth::default();
         for round in 0..60 {
             let mut xr = [0f64; 576];
             for v in xr.iter_mut() {
                 *v = slot(&mut seed, round % 5);
             }
-            let mut got = [0f64; 576];
-            granule.run_granule(&xr, &mut got);
+            let slots: [[f64; 32]; 18] =
+                std::array::from_fn(|t| std::array::from_fn(|sb| xr[sb * 18 + t]));
+            let two = |t: usize| {
+                std::array::from_fn(|k| Pair::read(&[slots[2 * t][k], slots[2 * t + 1][k]]))
+            };
+            // The sums before they become `f32`: every bit of them (two lanes, which is also what
+            // runs where there is no AVX2).
+            let mut got = [[0f64; 32]; 18];
+            plain_out.run_with::<Pair, f64>(&mut got, two);
+            // What the decoder calls (on x86-64 with AVX2, where there is AVX2).
+            let mut samples = [[0f32; 32]; 18];
+            granule.run_granule(&xr, &mut samples);
             for t in 0..18 {
-                let s: [f64; 32] = std::array::from_fn(|sb| xr[sb * 18 + t]);
                 let mut want = [0f64; 32];
-                plain.run(&s, &mut want);
-                let mut one = [0f64; 32];
-                single.run(&s, &mut one);
+                plain.run(&slots[t], &mut want);
                 for j in 0..32 {
-                    assert_eq!(want[j].to_bits(), one[j].to_bits(), "round {round} {t} {j}");
                     assert_eq!(
                         want[j].to_bits(),
-                        got[t * 32 + j].to_bits(),
+                        got[t][j].to_bits(),
                         "round {round} {t} {j}"
                     );
+                    let want = (want[j] as f32).to_bits();
+                    assert_eq!(want, samples[t][j].to_bits(), "round {round} {t} {j}");
                 }
+            }
+            // Two slots at a time, as Layers I and II go.
+            for (t, s) in slots.as_chunks::<2>().0.iter().enumerate() {
+                let mut out = [[0f32; 32]; 2];
+                pairs.run_pair([&s[0], &s[1]], &mut out);
+                assert_eq!(out[0], samples[2 * t], "round {round} {t}");
+                assert_eq!(out[1], samples[2 * t + 1], "round {round} {t}");
             }
         }
     }
@@ -394,19 +538,22 @@ mod tests {
         let mut fast = Synth::default();
         let mut direct = Direct { v: vec![0.0; 1024] };
         let mut seed = 12345u64;
-        for _ in 0..40 {
-            let mut s = [0f64; 32];
-            for v in s.iter_mut() {
+        for _ in 0..20 {
+            let mut s = [[0f64; 32]; 2];
+            for v in s.as_flattened_mut() {
                 seed = seed
                     .wrapping_mul(6364136223846793005)
                     .wrapping_add(1442695040888963407);
                 *v = ((seed >> 33) as f64 / (1u64 << 31) as f64) - 0.5;
             }
-            let mut a = [0f64; 32];
-            fast.run(&s, &mut a);
-            let b = direct.run(&s);
-            for j in 0..32 {
-                assert!((a[j] - b[j]).abs() < 1e-12);
+            let mut a = [[0f64; 32]; 2];
+            let two = |_| std::array::from_fn(|k| Pair::read(&[s[0][k], s[1][k]]));
+            fast.run_with::<Pair, f64>(&mut a, two);
+            for (s, a) in s.iter().zip(&a) {
+                let b = direct.run(s);
+                for j in 0..32 {
+                    assert!((a[j] - b[j]).abs() < 1e-12);
+                }
             }
         }
     }
@@ -431,7 +578,10 @@ mod tests {
     fn analysis_then_synthesis_reconstructs() {
         let d = window();
         let mut x = vec![0f64; 512];
-        let mut synth = Synth::default();
+        let mut synth = plain::Synth {
+            v: vec![0.0; 2048],
+            off: 0,
+        };
         let n = 32 * 400;
         let input: Vec<f64> = (0..n)
             .map(|t| {

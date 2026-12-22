@@ -14,6 +14,7 @@ use std::sync::OnceLock;
 use crate::bits::BitReader;
 use crate::crc::frame_crc;
 use crate::header::{FrameHeader, Mode};
+use crate::pair::{interleave, Lanes, Pair};
 use crate::synth::Synth;
 use huffman::decode_spectrum;
 use tables::{bands, Bands, NR_OF_SFB, PRETAB, SLEN};
@@ -393,25 +394,29 @@ fn reorder_short(xr: &mut [f64; 576], b: &Bands, mixed: bool, split_lines: usize
     xr[start..].copy_from_slice(&tmp[start..]);
 }
 
-/// Middle and side back to left and right, every line.
-fn mid_side(xr: &mut [[f64; 576]; 2]) {
-    let inv = std::f64::consts::FRAC_1_SQRT_2;
+/// Middle and side back to left and right in the first `lines` lines; the rest are zeros, which
+/// stay zeros.
+fn mid_side(xr: &mut [[f64; 576]; 2], lines: usize) {
+    let inv = Pair::splat(std::f64::consts::FRAC_1_SQRT_2);
     let [left, right] = xr;
-    for (l, r) in left.iter_mut().zip(right) {
-        let (m, s) = (*l, *r);
-        *l = (m + s) * inv;
-        *r = (m - s) * inv;
+    let pairs = left.as_chunks_mut::<2>().0.iter_mut();
+    let pairs = pairs.zip(right.as_chunks_mut::<2>().0);
+    for (l, r) in pairs.take(lines.div_ceil(2)) {
+        let (m, s) = (Pair::read(l), Pair::read(r));
+        m.add(s).mul(inv).write(l);
+        m.sub(s).mul(inv).write(r);
     }
 }
 
-/// Per-line stereo processing of one granule (both channels in Huffman order).
+/// Per-line stereo processing of one granule (both channels in Huffman order; `nonzero` is where
+/// the zeros at each channel's end begin).
 #[allow(clippy::too_many_arguments)]
 fn stereo(
     h: &FrameHeader,
     g: &GranuleInfo,
     b: &Bands,
     sf_r: &Scalefactors,
-    nonzero_r: usize,
+    nonzero: [usize; 2],
     intensity_scale: bool,
     split: (usize, usize),
     xr: &mut [[f64; 576]; 2],
@@ -420,10 +425,11 @@ fn stereo(
     let intensity = h.mode_extension & 1 != 0;
     if !intensity {
         if ms {
-            mid_side(xr);
+            mid_side(xr, nonzero[0].max(nonzero[1]));
         }
         return;
     }
+    let nonzero_r = nonzero[1];
     let mut is_band = [false; 576];
     let mut kl = [0f64; 576];
     let mut kr = [0f64; 576];
@@ -619,7 +625,7 @@ impl Layer3 {
 
     /// Decodes one whole frame (header included) into `pcm`, interleaved by the frame's channel
     /// count, `samples_per_frame * channels` values.
-    pub(crate) fn decode(&mut self, h: &FrameHeader, frame: &[u8], pcm: &mut Vec<f64>) -> Outcome {
+    pub(crate) fn decode(&mut self, h: &FrameHeader, frame: &[u8], pcm: &mut Vec<f32>) -> Outcome {
         let nch = h.channels();
         let spf = h.samples_per_frame();
         pcm.clear();
@@ -677,7 +683,7 @@ impl Layer3 {
 
     /// Output for a frame whose spectrum is unknown: the filterbanks run on zeros, so what
     /// comes out is the decaying tail of the last good audio, never noise.
-    fn flush_silence(&mut self, h: &FrameHeader, pcm: &mut [f64]) {
+    fn flush_silence(&mut self, h: &FrameHeader, pcm: &mut [f32]) {
         let nch = h.channels();
         let ngr = if h.lsf() { 1 } else { 2 };
         for gr in 0..ngr {
@@ -691,8 +697,8 @@ impl Layer3 {
     }
 
     /// Runs synthesis on `self.xr` (hybrid output) for granule `gr`.
-    fn synthesize(&mut self, nch: usize, gr: usize, pcm: &mut [f64]) {
-        let mut out = [[0f64; 576]; 2];
+    fn synthesize(&mut self, nch: usize, gr: usize, pcm: &mut [f32]) {
+        let mut out = [[[0f32; 32]; 18]; 2];
         for ch in 0..nch {
             self.synth[ch].run_granule(&self.xr[ch], &mut out[ch]);
         }
@@ -701,23 +707,20 @@ impl Layer3 {
             return;
         };
         if nch == 2 {
-            for ((p, &l), &r) in pcm
-                .as_chunks_mut::<2>()
-                .0
-                .iter_mut()
-                .zip(&out[0])
-                .zip(&out[1])
-            {
-                *p = [l, r];
+            let [l, r] = &out;
+            let l = l.as_flattened().as_chunks().0;
+            let r = r.as_flattened().as_chunks().0;
+            for ((pcm, l), r) in pcm.as_chunks_mut().0.iter_mut().zip(l).zip(r) {
+                interleave(l, r, pcm);
             }
         } else {
-            pcm.copy_from_slice(&out[0]);
+            pcm.copy_from_slice(out[0].as_flattened());
         }
     }
 
     /// Decodes the granules from `self.main`. Returns false when any granule was unusable (it
     /// is then decoded as zeros).
-    fn decode_granules(&mut self, h: &FrameHeader, si: &SideInfo, pcm: &mut [f64]) -> bool {
+    fn decode_granules(&mut self, h: &FrameHeader, si: &SideInfo, pcm: &mut [f32]) -> bool {
         let nch = h.channels();
         let lsf = h.lsf();
         let ngr = if lsf { 1 } else { 2 };
@@ -792,7 +795,7 @@ impl Layer3 {
                     &ginfo[1],
                     b,
                     &sfs[1],
-                    nonzero[1],
+                    nonzero,
                     intensity_scale,
                     split,
                     &mut self.xr,

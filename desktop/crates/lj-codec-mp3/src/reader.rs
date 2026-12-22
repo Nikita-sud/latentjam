@@ -74,7 +74,7 @@ pub struct Mp3Reader<R> {
     l3: Layer3,
     l12: Layer12,
     frame_buf: Vec<u8>,
-    pcm: Vec<f64>,
+    pcm: Vec<f32>,
     // Decoding cursor.
     cur_no: u64,
     cur_off: u64,
@@ -328,7 +328,7 @@ impl<R: Read + Seek> Mp3Reader<R> {
     pub fn next_raw_frame(&mut self, out: &mut Vec<f32>) -> Result<Option<RawFrame>> {
         let r = self.next_raw()?;
         out.clear();
-        out.extend(self.pcm.iter().map(|&v| v as f32));
+        out.extend_from_slice(&self.pcm);
         Ok(r)
     }
 
@@ -465,7 +465,7 @@ impl<R: Read + Seek> Mp3Reader<R> {
         if hi > lo {
             let a = ((lo - f.first_sample) as usize) * nch;
             let b = ((hi - f.first_sample) as usize) * nch;
-            self.out.extend(self.pcm[a..b].iter().map(|&v| v as f32));
+            self.out.extend_from_slice(&self.pcm[a..b]);
         }
     }
 

@@ -203,7 +203,7 @@ impl Layer12 {
         h: &FrameHeader,
         frame: &[u8],
         free_base: Option<usize>,
-        pcm: &mut Vec<f64>,
+        pcm: &mut Vec<f32>,
     ) -> Outcome {
         let nch = h.channels();
         let slots = if h.layer == Layer::I { 12 } else { 36 };
@@ -227,13 +227,14 @@ impl Layer12 {
         }
         pcm.clear();
         pcm.resize(slots * 32 * nch, 0.0);
-        let mut out = [0f64; 32];
-        for t in 0..slots {
+        let mut out = [[0f32; 32]; 2];
+        // Both layers have an even number of slots.
+        let pairs = self.samples.as_chunks::<2>().0;
+        for (s, pcm) in pairs.iter().zip(pcm.chunks_exact_mut(64 * nch)) {
             for ch in 0..nch {
-                let s = self.samples[t][ch];
-                self.synth[ch].run(&s, &mut out);
-                for (j, &v) in out.iter().enumerate() {
-                    pcm[(t * 32 + j) * nch + ch] = v;
+                self.synth[ch].run_pair([&s[0][ch], &s[1][ch]], &mut out);
+                for (j, &v) in out.as_flattened().iter().enumerate() {
+                    pcm[j * nch + ch] = v;
                 }
             }
         }
