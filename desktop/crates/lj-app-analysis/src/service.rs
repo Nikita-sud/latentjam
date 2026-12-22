@@ -64,11 +64,55 @@ pub enum State {
     Finishing,
     /// Everything that can be analysed is.
     Done,
-    /// The analysis cannot go on in this session (the reason).
-    Stopped(String),
+    /// The analysis cannot go on in this session, and why.
+    Stopped(StopReason),
     /// "Use SMART" is off: nothing is analysed (the phone's master switch); what is analysed
     /// stays on disk, and switching it on goes on from there.
     Off,
+}
+
+/// Why the analysis cannot go on in this session. The window says it in the listener's language;
+/// the details (a system's or a library's error) go to the log, in English.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopReason {
+    /// The program was updated under the running app: the analysis process would be another build.
+    Updated,
+    /// The models could not be loaded.
+    Models,
+    /// The analysis process could not be started.
+    NotStarted,
+    /// The analysis process ended unexpectedly again and again.
+    Crashes,
+}
+
+/// Why a track could not be analysed, for the window to say. The details go to the log and to
+/// [`STATE_FILE`], in English.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FailureReason {
+    /// The analysis process ended on it twice: skipped until the file changes.
+    Skipped,
+    /// It failed in an earlier run, and why was not kept.
+    Earlier,
+    /// The file could not be read.
+    Unreadable,
+    /// What is in the file cannot be analysed: damaged, too short, no format we decode.
+    Unusable,
+    /// The model failed on it.
+    Other,
+}
+
+impl FailureReason {
+    /// Of a reason as [`STATE_FILE`] keeps it: [`GAVE_UP_REASON`], or an
+    /// [`AudioError`](lj_analysis::audio::AudioError) in its words.
+    pub(crate) fn of(kept: Option<&str>) -> FailureReason {
+        match kept {
+            None => FailureReason::Earlier,
+            Some(GAVE_UP_REASON) => FailureReason::Skipped,
+            Some(words) if words.starts_with("unavailable: ") => FailureReason::Unreadable,
+            Some(words) if words.starts_with("invalid audio: ") => FailureReason::Unusable,
+            Some(_) => FailureReason::Other,
+        }
+    }
 }
 
 /// A track that could not be analysed.
@@ -77,7 +121,7 @@ pub struct Failure {
     pub id: String,
     /// The file, for showing.
     pub path: String,
-    pub reason: String,
+    pub reason: FailureReason,
 }
 
 /// The analysis as the window shows it.
@@ -265,15 +309,14 @@ impl Persisted {
     }
 }
 
-/// Why the analysis stopped when the program was updated under the running app.
-pub const OTHER_BUILD_REASON: &str =
-    "LatentJam was updated while it was running: quit it and start it again to go on analysing";
-
-/// The reason shown for a file given up on after it ended the analysis process.
-pub const GAVE_UP_REASON: &str =
+/// What [`STATE_FILE`] keeps as the reason of a file given up on after it ended the analysis
+/// process. Files of earlier versions hold these words: they stay as they are.
+const GAVE_UP_REASON: &str =
     "The analysis stopped on this file twice; it is skipped until the file changes";
-/// The reason shown for a failure remembered from an earlier run without its reason.
-pub const EARLIER_REASON: &str = "Could not be analysed when it was last tried";
+
+/// How many files that could not be analysed one pass names in the log. A drive unplugged under
+/// it fails every file left, and a line for each would fill the log to its cap.
+const FAILURES_NAMED: usize = 100;
 
 enum Input {
     Library(
@@ -508,10 +551,10 @@ struct Scheduler {
     restart_at: Option<Instant>,
     next_power: Instant,
     bare_crashes: u32,
-    models_failed: Option<String>,
+    models_failed: bool,
     /// The analysis process is another build than this app (the program was updated while the
     /// app ran): no process is started again until the app is.
-    other_build: Option<String>,
+    other_build: bool,
     // The job under way.
     state: State,
     total: usize,
@@ -567,8 +610,8 @@ impl Scheduler {
             restart_at: None,
             next_power: now,
             bare_crashes: 0,
-            models_failed: None,
-            other_build: None,
+            models_failed: false,
+            other_build: false,
             total: 0,
             analysed: 0,
             to_do: 0,
@@ -765,12 +808,12 @@ impl Scheduler {
         if self.stopping {
             return;
         }
-        if let Some(error) = &self.models_failed {
-            self.state = State::Stopped(error.clone());
+        if self.models_failed {
+            self.state = State::Stopped(StopReason::Models);
             return;
         }
-        if let Some(why) = &self.other_build {
-            self.state = State::Stopped(why.clone());
+        if self.other_build {
+            self.state = State::Stopped(StopReason::Updated);
             return;
         }
         let Some(Shelf {
@@ -805,7 +848,8 @@ impl Scheduler {
             match self.cfg.backend.spawn(sink) {
                 Ok(w) => self.worker = Some(w),
                 Err(e) => {
-                    self.state = State::Stopped(format!("the analysis could not start: {e}"));
+                    eprintln!("[analysis] the analysis process could not be started: {e}");
+                    self.state = State::Stopped(StopReason::NotStarted);
                     return;
                 }
             }
@@ -990,6 +1034,15 @@ impl Scheduler {
                             if !self.failed_ids.contains(&id) {
                                 self.failed_ids.push(id.clone());
                             }
+                            match self.failed_now {
+                                n if n < FAILURES_NAMED => {
+                                    eprintln!("[analysis] {id} could not be analysed: {reason}");
+                                }
+                                FAILURES_NAMED => eprintln!(
+                                    "[analysis] more files could not be analysed; they are not named"
+                                ),
+                                _ => {}
+                            }
                             self.persisted.reasons.insert(id, reason);
                             self.failed_now += 1;
                         }
@@ -1004,17 +1057,16 @@ impl Scheduler {
                 FromWorker::Note { text } => eprintln!("[analysis] {text}"),
                 FromWorker::ModelsFailed { error } => {
                     eprintln!("[analysis] the models cannot be used: {error}");
-                    self.models_failed = Some(error.clone());
-                    self.state = State::Stopped(error);
+                    self.models_failed = true;
+                    self.state = State::Stopped(StopReason::Models);
                 }
                 FromWorker::OtherBuild { worker, app } => {
                     eprintln!(
                         "[analysis] the analysis program on disk ({worker}) is not this app's \
                          build ({app}): it was updated while the app ran"
                     );
-                    let why = OTHER_BUILD_REASON.to_string();
-                    self.other_build = Some(why.clone());
-                    self.state = State::Stopped(why);
+                    self.other_build = true;
+                    self.state = State::Stopped(StopReason::Updated);
                 }
                 FromWorker::Done { cancelled } => {
                     self.jobs_done += 1;
@@ -1023,7 +1075,7 @@ impl Scheduler {
                         return;
                     }
                     self.in_flight.clear();
-                    if self.models_failed.is_none() {
+                    if !self.models_failed {
                         if cancelled {
                             // Cancelled by the scheduler only when it stops or replaces it.
                         } else {
@@ -1070,7 +1122,7 @@ impl Scheduler {
                     }
                     return;
                 }
-                if self.other_build.is_some() {
+                if self.other_build {
                     // It refused before taking a job: nothing to charge, nothing to restart.
                     self.in_flight.clear();
                     self.jobs_sent = 0;
@@ -1099,8 +1151,11 @@ impl Scheduler {
                     );
                 }
                 if self.bare_crashes >= MAX_BARE_CRASHES {
-                    self.state =
-                        State::Stopped("the analysis process keeps stopping unexpectedly".into());
+                    eprintln!(
+                        "[analysis] the analysis process keeps ending unexpectedly: stopped until \
+                         the next start"
+                    );
+                    self.state = State::Stopped(StopReason::Crashes);
                 } else if self.library.is_some() {
                     self.restart_at = Some(now + self.cfg.restart_delay);
                 }
@@ -1267,12 +1322,7 @@ impl Scheduler {
             .map(|id| Failure {
                 id: id.clone(),
                 path: self.paths.get(id).cloned().unwrap_or_else(|| id.clone()),
-                reason: self
-                    .persisted
-                    .reasons
-                    .get(id)
-                    .cloned()
-                    .unwrap_or_else(|| EARLIER_REASON.to_string()),
+                reason: FailureReason::of(self.persisted.reasons.get(id).map(String::as_str)),
             })
             .collect();
         Status {

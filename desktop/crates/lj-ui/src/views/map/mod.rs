@@ -188,7 +188,7 @@ fn indexing<'a>(app: &'a App) -> El<'a> {
                 Some(action),
             )
         }
-        IndexingHelp::Stopped(why) => empty_state(p, s::analysis_stopped(), &why, None),
+        IndexingHelp::Stopped(why) => empty_state(p, s::analysis_stopped(), why, None),
         IndexingHelp::Waiting => empty_state(p, s::map_empty_indexing(), "", None),
     }
 }

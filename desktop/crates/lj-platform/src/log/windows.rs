@@ -16,10 +16,14 @@
 
 use std::fs::File;
 use std::io::{self, PipeReader, PipeWriter};
+use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{BorrowedHandle, FromRawHandle, IntoRawHandle};
+use std::path::Path;
 
 use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
-use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_DISK, FILE_TYPE_PIPE};
+use windows_sys::Win32::Storage::FileSystem::{
+    GetFileType, GetShortPathNameW, FILE_TYPE_DISK, FILE_TYPE_PIPE,
+};
 use windows_sys::Win32::System::Console::{
     GetConsoleMode, GetStdHandle, SetStdHandle, STD_ERROR_HANDLE,
 };
@@ -100,6 +104,21 @@ pub(super) fn windows_version() -> Option<String> {
     }
     text.push(')');
     Some(text)
+}
+
+/// The ways the programs of this system write the path `home`, added to `out`.
+pub(super) fn spellings(home: &Path, out: &mut Vec<Vec<u8>>) {
+    out.push(home.to_string_lossy().into_owned().into_bytes());
+    // `C:\Users\NICHIT~1`: how `TEMP` names the folder of a user with a long name or a space in it.
+    let long: Vec<u16> = home.as_os_str().encode_wide().chain([0]).collect();
+    let mut short = [0u16; 512];
+    // SAFETY: a NUL-terminated path, and a buffer with its length, both alive for the call.
+    let length =
+        unsafe { GetShortPathNameW(long.as_ptr(), short.as_mut_ptr(), short.len() as u32) };
+    // 0: it has none; more than the buffer: it did not fit.
+    if let Some(short) = short.get(..length as usize).filter(|s| !s.is_empty()) {
+        out.push(String::from_utf16_lossy(short).into_bytes());
+    }
 }
 
 fn wide(s: &str) -> Vec<u16> {

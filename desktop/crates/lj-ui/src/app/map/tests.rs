@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use lj_app_analysis::{State, Status};
+use lj_app_analysis::{State, Status, StopReason};
 use lj_history::library_stats::{summarize, LibraryListening, RegionListening};
 use lj_history::linked::LinkedMap;
 use lj_history::types::{TrackId as HistoryId, TrackStats};
@@ -1360,8 +1360,8 @@ fn a_running_analysis_shows_how_far_it_has_got() {
 #[test]
 fn a_pass_that_stopped_before_the_metadata_phase_offers_a_retry() {
     assert_eq!(
-        indexing_help(&status(State::Stopped("disk full".into()), 0, 3)),
-        IndexingHelp::Stopped("disk full".into())
+        indexing_help(&status(State::Stopped(StopReason::Models), 0, 3)),
+        IndexingHelp::Stopped(crate::strings::analysis_stopped_models())
     );
 }
 

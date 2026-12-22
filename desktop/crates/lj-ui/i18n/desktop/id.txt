@@ -332,10 +332,56 @@ id: Dimulai setelah pustaka selesai dibaca
 en: Add a music folder to analyse its tracks
 id: Tambahkan folder musik untuk menganalisis lagunya
 
+[analysis_stopped_updated]
+## Settings and the Map page, under "Analysis stopped" (analysis_stopped): why. Here the program was
+## replaced by an update while it was running.
+en: LatentJam was updated while it was running. Quit it and start it again to go on analysing.
+id: LatentJam diperbarui saat sedang berjalan. Tutup lalu buka lagi untuk melanjutkan analisis.
+
+[analysis_stopped_models]
+## The same place: the files the analysis works with, which came with this copy, are damaged or gone.
+en: The analysis models could not be loaded. Quit LatentJam and start it again; if that does not help, install it again.
+id: Model analisis tidak dapat dimuat. Tutup LatentJam lalu buka lagi; jika tidak membantu, pasang ulang.
+
+[analysis_stopped_start]
+## The same place: the system did not start the part of the program that analyses.
+en: The analysis could not be started. Quit LatentJam and start it again.
+id: Analisis tidak dapat dimulai. Tutup LatentJam lalu buka lagi.
+
+[analysis_stopped_crashes]
+## The same place: the part of the program that analyses ended by itself, three times.
+en: The analysis stopped unexpectedly several times. It is tried again the next time you start LatentJam.
+id: Analisis berhenti tiba-tiba beberapa kali. Analisis akan dicoba lagi saat LatentJam dibuka berikutnya.
+
 [analysis_show]
 ## Button: show the list of tracks the analysis could not read.
 en: Show
 id: Tampilkan
+
+[analysis_file_skipped]
+## The list of files the analysis could not read (analysis_problems): under each file, why.
+## Here the program that analyses crashed on it twice.
+en: The analysis stopped on this file twice. The file is skipped until it changes.
+id: Analisis berhenti dua kali pada file ini. File ini dilewati sampai berubah.
+
+[analysis_file_earlier]
+## The same place: it failed in an earlier run, and why is not known any more.
+en: Could not be analysed when it was last tried.
+id: Tidak dapat dianalisis saat terakhir dicoba.
+
+[analysis_file_unreadable]
+en: The file could not be read. It may be missing, or LatentJam may not be allowed to read it.
+id: File tidak dapat dibaca. Mungkin file hilang, atau LatentJam tidak diizinkan membacanya.
+
+[analysis_file_unusable]
+## The same place. "Its": the file's.
+en: Its sound could not be analysed. The file may be damaged, too short or in a format that is not supported.
+id: Suaranya tidak dapat dianalisis. File mungkin rusak, terlalu pendek, atau dalam format yang tidak didukung.
+
+[analysis_file_other]
+## The same place: the fault is the analysis', not the file's.
+en: The analysis failed on this file. The file itself may be fine.
+id: Analisis file ini gagal. File itu sendiri mungkin baik-baik saja.
 
 [analysis_sidebar_paused]
 ## The sidebar's short line while the analysis is paused.
@@ -884,6 +930,11 @@ id: Tidak ada yang bisa diputar: perangkat suara tidak dapat dibuka atau terputu
 ## the player cannot read). Told once for each new failure.
 en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
 id: Sebuah lagu tidak dapat diputar. Filenya mungkin hilang, rusak, atau dalam format yang tidak didukung.
+
+[files_cannot_play]
+## The same as file_cannot_play when more than one song failed: said once for all of them.
+en: Songs could not be played. Their files may be missing, damaged or in a format that is not supported.
+id: Beberapa lagu tidak dapat diputar. File-filenya mungkin hilang, rusak, atau dalam format yang tidak didukung.
 
 [library_no_music]
 ## The empty library page when the one music folder could be read but holds no file LatentJam can

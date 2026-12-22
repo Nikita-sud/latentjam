@@ -5,6 +5,13 @@ use super::*;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+fn log_file(file: File, home: &str) -> LogFile {
+    LogFile {
+        file,
+        home: Arc::new(Home::new(&[home], home::System::HERE)),
+    }
+}
+
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("lj-log-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -88,7 +95,7 @@ fn the_file_stops_at_its_cap_and_says_so_once() {
     let dir = scratch("cap");
     let path = dir.join("capped.log");
     let file = File::create(&path).unwrap();
-    let mut capped = Capped::new(file, 100);
+    let mut capped = Capped::new(log_file(file, ""), 100);
     capped.write(&[b'a'; 60]);
     capped.write(&[b'b'; 40]);
     // The cap exactly: written. One byte more: refused, and every later write too.
@@ -203,6 +210,15 @@ const PANIC_MESSAGE: &str = "the child panics on purpose";
 #[test]
 fn child_process_entry() {
     if let Some(what) = std::env::var_os(GRANDCHILD_ENV) {
+        if what == "home" {
+            // What a library prints, in as many writes as it likes.
+            let home = std::env::home_dir().unwrap();
+            let line = format!("other at {}\n", home.join("Music").display());
+            for piece in line.as_bytes().chunks(3) {
+                io::stderr().write_all(piece).unwrap();
+            }
+            return;
+        }
         if what == "many" {
             for i in 0..OTHER_LINES {
                 eprintln!("other says line {i} of its last ones");
@@ -340,6 +356,28 @@ fn end_at_once(how: &str) {
                 finish();
             }
         }
+        // The home folder in everything that gets into the log, a panic's message too.
+        "home" => {
+            let other = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", CHILD_TEST, "--nocapture"])
+                .env(GRANDCHILD_ENV, "home")
+                .env_remove(CHILD_ENV)
+                .stdout(Stdio::null())
+                .status();
+            assert!(other.unwrap().success());
+            let home = std::env::home_dir().unwrap();
+            let song = home.join("Music").join("Song.mp3");
+            eprintln!("child at {}", song.display());
+            eprintln!("child debug {song:?}");
+            std::panic::set_hook({
+                let hook = std::panic::take_hook();
+                Box::new(move |info| {
+                    hook(info);
+                    std::process::exit(3);
+                })
+            });
+            panic!("{PANIC_MESSAGE} at {}", song.display());
+        }
         "panic" => {
             for i in 0..LAST_LINES {
                 eprintln!("{}", last_line("child", i));
@@ -453,6 +491,51 @@ fn a_panic_ends_the_process_though_no_one_reads_its_standard_error() {
     assert_eq!(status.code(), Some(3));
 }
 
+/// The user's home folder is `~` in the log of a real process: in its header, in the lines of the
+/// process and of one it started, and in the panic; and in the log an older version left. Where
+/// the standard error went before, it is as it was written.
+#[test]
+fn the_home_folder_is_a_tilde_everywhere_in_the_log() {
+    let root = scratch("home");
+    let home = root.join("Ann Lee");
+    let cache = home.join("cache");
+    std::fs::create_dir_all(cache.join(LOG_DIR)).unwrap();
+    let older = format!("older {}\n", home.join("a.mp3").display());
+    std::fs::write(log_path(&cache), &older).unwrap();
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", CHILD_TEST, "--nocapture"])
+        .env(CHILD_ENV, &home)
+        .env(EXIT_ENV, "home")
+        .env("HOME", &home)
+        .env("USERPROFILE", &home)
+        .env_remove(GRANDCHILD_ENV)
+        .env_remove("RUST_BACKTRACE")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    let text = std::fs::read_to_string(log_path(&cache)).unwrap();
+    let previous = std::fs::read_to_string(previous_log_path(&cache)).unwrap();
+    let files = std::fs::read_dir(cache.join(LOG_DIR)).unwrap().count();
+    let _ = std::fs::remove_dir_all(&root);
+    let sep = std::path::MAIN_SEPARATOR;
+    for line in [
+        format!("[log] data ~{sep}data | cache ~{sep}cache\n"),
+        format!("other at ~{sep}Music\n"),
+        format!("child at ~{sep}Music{sep}Song.mp3\n"),
+        format!("child debug {:?}\n", format!("~{sep}Music{sep}Song.mp3")),
+        format!("\n{PANIC_MESSAGE} at ~{sep}Music{sep}Song.mp3\n"),
+    ] {
+        assert!(text.contains(&line), "no {line:?} in: {text}");
+    }
+    assert!(!text.contains("Ann"), "{text}");
+    assert_eq!(previous, format!("older ~{sep}a.mp3\n"));
+    assert_eq!(files, 2);
+    let terminal = String::from_utf8(out.stderr).unwrap();
+    assert!(terminal.contains(&format!("child at {}", home.display())));
+}
+
 /// Marks that go in while another process writes its lines in pieces split none of them.
 #[test]
 fn the_wait_splits_no_line_of_another_process() {
@@ -499,7 +582,7 @@ fn a_mark_is_taken_out_however_the_reads_cut_it() {
         let marks = Marks::default();
         pump(
             Pieces(stream.chunks(size).map(<[u8]>::to_vec).collect()),
-            Capped::new(File::create(&path).unwrap(), CAP),
+            Capped::new(log_file(File::create(&path).unwrap(), ""), CAP),
             None,
             &marks,
         );

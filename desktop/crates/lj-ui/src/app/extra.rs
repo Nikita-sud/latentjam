@@ -2150,8 +2150,31 @@ impl App {
         match kind {
             None => Task::none(),
             Some(PlayerErrorKind::Device) => self.tell(s::sound_device_failed().to_string()),
-            Some(PlayerErrorKind::File) => self.tell(s::file_cannot_play().to_string()),
+            Some(PlayerErrorKind::File) => self.tell_files_failed(self.ps.failed_songs > 1),
         }
+    }
+
+    /// One song could not be played, or `several`. The words for several take the place of those
+    /// for one still on screen (its next in the queue failed a moment later), and stand for every
+    /// one that fails while they are shown.
+    fn tell_files_failed(&mut self, several: bool) -> Task<Message> {
+        let (one, more) = (s::file_cannot_play(), s::files_cannot_play());
+        let showing = |a: &App, words: &str| {
+            let snack = a.x.snack.as_ref();
+            snack.is_some_and(|n| n.text.lines().any(|l| l == words))
+        };
+        if showing(self, more) {
+            return Task::none();
+        }
+        if several && showing(self, one) {
+            if let Some(snack) = self.x.snack.take() {
+                let lines: Vec<&str> = (snack.text.lines())
+                    .map(|l| if l == one { more } else { l })
+                    .collect();
+                return self.snack(lines.join("\n"), snack.undo);
+            }
+        }
+        self.tell(if several { more } else { one }.to_string())
     }
 
     /// Whether there is something for "Clear history" to clear.

@@ -1231,7 +1231,10 @@ fn analysis<'a>(app: &'a App) -> El<'a> {
         ),
         A::Done if total == 0 => (s::analysis_no_tracks().to_string(), None),
         A::Done => (s::analysis_done(done, total), None),
-        A::Stopped(why) => (s::analysis_stopped().to_string(), Some(why.clone())),
+        A::Stopped(why) => (
+            s::analysis_stopped().to_string(),
+            Some(s::analysis_stop_reason(*why).to_string()),
+        ),
         // Not shown: the card goes with the switch.
         A::Off => (s::use_smart_body().to_string(), None),
     };

@@ -26,7 +26,8 @@
 //! one then is the run before. Each run starts its file afresh, and a file stops growing at [`CAP`]; a panic is still written past it.
 //!
 //! Nothing here sends anything anywhere: the file stays on the machine until the person attaches
-//! it. It holds only what the program wrote to standard error before, plus the header.
+//! it. It holds only what the program wrote to standard error before, plus the header, with the
+//! user's home folder as `~` ([`home`]): the names of songs and folders stay, the user's does not.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, PipeWriter, Read, Write};
@@ -34,12 +35,16 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use home::{Home, Masking};
+
 #[cfg(unix)]
 #[path = "unix.rs"]
 mod os;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod os;
+
+mod home;
 
 #[cfg(test)]
 mod tests;
@@ -223,6 +228,9 @@ pub fn start(header: &Header) -> io::Result<Started> {
     }
     let (file, path) = open_rotated(&header.cache.join(LOG_DIR))?;
     let _ = THIS_RUN.set(path.clone());
+    let home = Arc::new(Home::of_this_user());
+    mask_previous(&header.cache.join(LOG_DIR), &home);
+    let file = LogFile { file, home };
     let mut capped = Capped::new(file.try_clone()?, CAP);
     capped.write(header_text(header, &os_description(), SystemTime::now()).as_bytes());
     let hook_file = file;
@@ -329,27 +337,85 @@ fn rotate(dir: &Path) -> io::Result<()> {
     }
 }
 
+/// Writes the user's home folder as `~` in the log of the run before, where it is not yet: a
+/// version of the program from before [`home`] left that one.
+fn mask_previous(dir: &Path, home: &Home) {
+    let path = dir.join(PREVIOUS_LOG_FILE);
+    let Ok(text) = std::fs::read(&path) else {
+        return;
+    };
+    if let std::borrow::Cow::Owned(masked) = home.mask(&text) {
+        // Beside it first: a full disk must not cost a crash's log.
+        let new = dir.join("latentjam.previous.log.new");
+        if std::fs::write(&new, masked)
+            .and_then(|()| std::fs::rename(&new, &path))
+            .is_err()
+        {
+            let _ = std::fs::remove_file(&new);
+        }
+    }
+}
+
+/// The log's file. What is written to it goes through here ([`write_whole`](Self::write_whole)) or
+/// through [`Capped`], and both write the user's home folder as `~`.
+pub(crate) struct LogFile {
+    file: File,
+    home: Arc<Home>,
+}
+
+impl LogFile {
+    fn try_clone(&self) -> io::Result<LogFile> {
+        Ok(LogFile {
+            file: self.file.try_clone()?,
+            home: Arc::clone(&self.home),
+        })
+    }
+
+    /// Writes a text that is complete in itself. No lock and no wait: the panic hook calls it.
+    fn write_whole(&self, text: &str) {
+        // `Write` for `&File`: the hook may run on several threads at once.
+        let _ = (&self.file).write_all(&self.home.mask(text.as_bytes()));
+    }
+}
+
 /// A file that takes at most `cap` bytes; the write that would cross it is refused, and so is
 /// every later one, and one line says so.
 pub(crate) struct Capped {
     file: File,
+    masking: Masking,
     written: u64,
     cap: u64,
     full: bool,
 }
 
 impl Capped {
-    pub(crate) fn new(file: File, cap: u64) -> Capped {
+    pub(crate) fn new(LogFile { file, home }: LogFile, cap: u64) -> Capped {
         Capped {
             file,
+            masking: Masking::new(home),
             written: 0,
             cap,
             full: false,
         }
     }
 
+    /// Writes `bytes`, which may end anywhere. An end that may be the beginning of the home folder's
+    /// path goes with the bytes after it.
     pub(crate) fn write(&mut self, bytes: &[u8]) {
-        if self.full || bytes.is_empty() {
+        self.take(|masking| masking.next(bytes));
+    }
+
+    /// Nothing more comes.
+    fn end(&mut self) {
+        self.take(|masking| masking.end());
+    }
+
+    fn take<'a>(&'a mut self, next: impl FnOnce(&'a mut Masking) -> &'a [u8]) {
+        if self.full {
+            return;
+        }
+        let bytes = next(&mut self.masking);
+        if bytes.is_empty() {
             return;
         }
         if self.written + bytes.len() as u64 > self.cap {
@@ -419,6 +485,7 @@ pub(crate) fn pump(
         buf.copy_within(n - held..n, 0);
     }
     write(&buf[..held]);
+    log.end();
 }
 
 /// The panic hook: the panic's message, place and (when `RUST_BACKTRACE` asks for it) the
@@ -427,7 +494,7 @@ pub(crate) fn pump(
 /// before (waited for within [`FINISH_BOUND`] too: its reader may have stopped reading); the
 /// lines written before the panic go first, waited for as [`finish`] waits. `chain`:
 /// the standard hook too (when the standard error was left alone).
-fn install_panic_hook(file: File, original: Option<File>, chain: bool) {
+fn install_panic_hook(file: LogFile, original: Option<File>, chain: bool) {
     let previous = chain.then(std::panic::take_hook);
     let original = original.map(Arc::new);
     std::panic::set_hook(Box::new(move |info| {
@@ -453,8 +520,7 @@ fn install_panic_hook(file: File, original: Option<File>, chain: bool) {
         // The lines before it first (within the bound), so that it neither cuts one in two nor
         // leaves the last of them in the pipe of a process that aborts.
         finish();
-        // `Write` for `&File`: the hook may run on several threads at once.
-        let _ = (&file).write_all(text.as_bytes());
+        file.write_whole(&text);
         if let Some(o) = original.clone() {
             write_within(FINISH_BOUND, o, text);
         }
