@@ -11,6 +11,7 @@ use crate::core::{
     read_spectrum, swb_long, swb_short, tables, Ics, Imdct, EIGHT_SHORT, FRAME, SHORT,
 };
 use crate::huffman::HuffTable;
+use crate::sbr::{self, Cplx};
 use crate::tables::*;
 
 /// xorshift64*
@@ -336,5 +337,80 @@ fn a_coefficient_gets_the_sign_of_its_number() {
     for bad in [8192, -8192, i32::MIN] {
         q[5] = bad;
         assert!(!reconstruct(&mut c, &mut q, &mut 1, None, None));
+    }
+}
+
+#[test]
+fn the_filterbanks_keep_the_bits_of_their_sums_in_order() {
+    let mut r = Rng(5);
+    let mut fast_a = [0.0f32; 320];
+    let mut plain_a = [0.0f32; 320];
+    let mut fast_s = sbr::SynthesisHistory::new();
+    let mut plain_s = [0.0f32; 1280];
+    for slot in 0..60 {
+        let input: Vec<f32> = (0..32).map(|_| r.float() * 1.0e-20).collect();
+        let mut bands = [Cplx::default(); 32];
+        sbr::analyse_slot(&mut fast_a, &input, &mut bands);
+        plain_a.copy_within(0..288, 32);
+        for n in 0..32 {
+            plain_a[31 - n] = input[n] * 32768.0;
+        }
+        let folded: Vec<f32> = (0..64)
+            .map(|n| {
+                (0..5).fold(0.0f32, |s, j| {
+                    s + plain_a[n + 64 * j] * SBR_QMF_C[2 * (n + 64 * j)]
+                })
+            })
+            .collect();
+        for (k, b) in bands.iter().enumerate() {
+            let (mut re, mut im) = (0.0f32, 0.0f32);
+            for (n, &x) in folded.iter().enumerate() {
+                let angle = PI / 64.0 * (k as f64 + 0.5) * ((2 * n) as f64 - 0.5);
+                re += x * (2.0 * angle.cos()) as f32;
+                im += x * (2.0 * angle.sin()) as f32;
+            }
+            same(&[b.re, b.im], &[re, im]);
+        }
+
+        // Every number of bands with sound, zeros of both signs above them.
+        let used = if slot < 4 { 0 } else { r.below(65) };
+        let mut full = [Cplx { re: 0.0, im: -0.0 }; 64];
+        for x in full[..used].iter_mut() {
+            *x = Cplx {
+                re: r.float(),
+                im: r.float(),
+            };
+        }
+        let mut out = [1.0f32; 64];
+        sbr::synthesise_slot(&mut fast_s, &full, &mut out);
+        plain_s.copy_within(0..1152, 128);
+        let mut slots = [[0.0f32; 128]; 3];
+        for n in 0..128 {
+            let mut sum = 0.0f32;
+            for (k, x) in full.iter().enumerate() {
+                let angle = PI / 128.0 * (k as f64 + 0.5) * (2 * n as i32 - 255) as f64;
+                let (c, s) = ((angle.cos() / 64.0) as f32, (angle.sin() / 64.0) as f32);
+                sum += x.re * c - x.im * s;
+            }
+            plain_s[n] = sum;
+            slots[0][n] = sum;
+        }
+        // The two ways the bank may take, by what the C library gives.
+        sbr::both_modulations(&full[..used], &mut slots);
+        same(&slots[1], &slots[0]);
+        if sbr::factors_are_mirrored() {
+            same(&slots[2], &slots[0]);
+        }
+        let plain: Vec<f32> = (0..64)
+            .map(|k| {
+                let mut sum = 0.0f32;
+                for n in 0..5 {
+                    sum += plain_s[256 * n + k] * SBR_QMF_C[128 * n + k];
+                    sum += plain_s[256 * n + 192 + k] * SBR_QMF_C[128 * n + 64 + k];
+                }
+                sum * (1.0f32 / 32768.0)
+            })
+            .collect();
+        same(&out, &plain);
     }
 }

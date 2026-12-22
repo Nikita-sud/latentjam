@@ -1063,54 +1063,69 @@ impl ParametricStereo {
             let gain = &pass[l.parameter[k]];
             if k >= l.allpass {
                 let lag = if k >= l.short_delay { 1 } else { LONG_DELAY };
-                let line = &mut self.delay[k];
-                for n in 0..SLOTS {
-                    let out = line[LONG_DELAY - lag];
-                    line.copy_within(1..LONG_DELAY, 0);
-                    line[LONG_DELAY - 1] = self.sub[k][n];
-                    self.side[k][n] = Cplx {
-                        re: out.re * gain[n],
-                        im: out.im * gain[n],
+                let mut line = [ZERO; LONG_DELAY + SLOTS];
+                line[..LONG_DELAY].copy_from_slice(&self.delay[k]);
+                line[LONG_DELAY..].copy_from_slice(&self.sub[k]);
+                self.delay[k].copy_from_slice(&line[SLOTS..]);
+                for ((side, out), &gain) in self.side[k]
+                    .iter_mut()
+                    .zip(&line[LONG_DELAY - lag..])
+                    .zip(gain)
+                {
+                    *side = Cplx {
+                        re: out.re * gain,
+                        im: out.im * gain,
                     };
                 }
                 continue;
             }
             let decay = t.decay[w][k];
             let entry_phase = t.entry_phase[w][k];
-            for n in 0..SLOTS {
-                // Two slots of delay and a phase turn lead into the chain.
-                let delayed = self.entry[k][0];
-                self.entry[k][0] = self.entry[k][1];
-                self.entry[k][1] = self.sub[k][n];
-                let mut x = Cplx {
+            // Two slots of delay and a phase turn lead into the chain.
+            let mut line = [ZERO; 2 + SLOTS];
+            line[..2].copy_from_slice(&self.entry[k]);
+            line[2..].copy_from_slice(&self.sub[k]);
+            self.entry[k].copy_from_slice(&line[SLOTS..]);
+            let mut chain = [ZERO; SLOTS];
+            for (x, delayed) in chain.iter_mut().zip(&line) {
+                *x = Cplx {
                     re: delayed.re * entry_phase[0] - delayed.im * entry_phase[1],
                     im: delayed.re * entry_phase[1] + delayed.im * entry_phase[0],
                 };
-                for m in 0..LINKS {
-                    // y(n) = -a x(n) + q x(n - d) + a q y(n - d), with a the decayed gain and q
-                    // the phase turn.
-                    let a = LINK_GAIN[m] * decay;
-                    let q = t.link_phase[w][k][m];
-                    let input = &mut self.link_in[k][m];
-                    let output = &mut self.link_out[k][m];
-                    let d = LINK_DELAY[m];
+            }
+            // Link after link, each over the whole frame: a link's output is the next one's
+            // input in the same slot, and nothing goes back.
+            for m in 0..LINKS {
+                // y(n) = -a x(n) + q x(n - d) + a q y(n - d), with a the decayed gain and q
+                // the phase turn.
+                let a = LINK_GAIN[m] * decay;
+                let q = t.link_phase[w][k][m];
+                let d = LINK_DELAY[m];
+                let mut input = [ZERO; 5 + SLOTS];
+                let mut output = [ZERO; 5 + SLOTS];
+                input[..d].copy_from_slice(&self.link_in[k][m][..d]);
+                output[..d].copy_from_slice(&self.link_out[k][m][..d]);
+                input[d..d + SLOTS].copy_from_slice(&chain);
+                for n in 0..SLOTS {
+                    let x = chain[n];
                     let sum = Cplx {
-                        re: input[0].re + a * output[0].re,
-                        im: input[0].im + a * output[0].im,
+                        re: input[n].re + a * output[n].re,
+                        im: input[n].im + a * output[n].im,
                     };
                     let y = Cplx {
                         re: q[0] * sum.re - q[1] * sum.im - a * x.re,
                         im: q[0] * sum.im + q[1] * sum.re - a * x.im,
                     };
-                    input.copy_within(1..d, 0);
-                    output.copy_within(1..d, 0);
-                    input[d - 1] = x;
-                    output[d - 1] = y;
-                    x = y;
+                    output[n + d] = y;
+                    chain[n] = y;
                 }
-                self.side[k][n] = Cplx {
-                    re: x.re * gain[n],
-                    im: x.im * gain[n],
+                self.link_in[k][m][..d].copy_from_slice(&input[SLOTS..SLOTS + d]);
+                self.link_out[k][m][..d].copy_from_slice(&output[SLOTS..SLOTS + d]);
+            }
+            for ((side, x), &gain) in self.side[k].iter_mut().zip(&chain).zip(gain) {
+                *side = Cplx {
+                    re: x.re * gain,
+                    im: x.im * gain,
                 };
             }
         }
