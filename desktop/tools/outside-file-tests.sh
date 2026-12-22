@@ -15,12 +15,17 @@
 # The phone's AAC decoder and its test files come from this repository's tag v0.9.9.
 #
 #   LJ_FREE_GB=38        stops at once when less disk space than this is free
-#   LJ_OPUS_REF=DIR      a built libopus 1.3.1 (crates/lj-codec-opus/README.md): adds the
-#                        bit-for-bit comparison with it
-#   LJ_OPUS_VECTORS, TEXT_ORACLE_DIR, LJ_REGIONS_GOLDEN, LJ_LAYOUT_GOLDEN, LJ_FORYOU_GOLDEN,
+#   LJ_PHONE_OUTPUTS=1   also makes the outputs of the phone's Kotlin code (tools/phone-outputs/
+#                        run.sh: the tag built with Gradle, offline, and the stand libraries; a
+#                        few minutes) and runs the tests that compare with them
+#   TEXT_ORACLE_DIR, LJ_REGIONS_GOLDEN, LJ_LAYOUT_GOLDEN, LJ_FORYOU_GOLDEN
+#                        such outputs made before, used instead
+#   LJ_OPUS_REF=DIR      a libopus 1.3.1 built by crates/lj-codec-opus/tests/ref/build.sh: adds
+#                        the bit-for-bit comparisons with it (whole files, SILK and CELT layers)
+#   LJ_OPUS_VECTORS=DIR[:DIR]   the official test vectors (crates/lj-codec-opus/README.md)
 #   ARTIST_PACK_PARITY, ARTIST_ADAPTER_PARITY
-#                        folders this script cannot make (outputs of the phone's code and of
-#                        Python tools, official vectors): their tests run when the variable is set
+#                        folders of the asset builders, used instead of the invented ones that
+#                        tools/phone-outputs/artist_parity.py makes (it needs numpy)
 #   CARGO_TARGET_DIR, CARGO_BUILD_JOBS   as for cargo
 #
 # The last line is "run N / skipped N / failed N"; the exit code is 1 when anything failed.
@@ -137,6 +142,20 @@ if have docker && [ -n "$(docker images -q ljgold-rig:1 2> /dev/null)" ]; then
 else
     echo "no Docker image ljgold-rig:1 (tools/infer-golden): the tensors of lj-infer are not made"
 fi
+if [ -n "${LJ_PHONE_OUTPUTS:-}" ]; then
+    parts=""
+    [ -n "${TEXT_ORACLE_DIR:-}" ] || parts="$parts text"
+    [ -n "${LJ_FORYOU_GOLDEN:-}" ] || parts="$parts foryou"
+    [ -n "${LJ_REGIONS_GOLDEN:-}" ] || parts="$parts regions"
+    [ -n "${LJ_LAYOUT_GOLDEN:-}" ] || parts="$parts layout"
+    # shellcheck disable=SC2086
+    if [ -n "$parts" ]; then make phone-out bash tools/phone-outputs/run.sh "$W/phone-out" $parts; fi
+fi
+if python3 -c 'import numpy' 2> /dev/null; then
+    make artists env PYTHONDONTWRITEBYTECODE=1 python3 tools/phone-outputs/artist_parity.py "$W/artists"
+else
+    echo "no numpy: the invented artist pack and adapter are not made"
+fi
 wait
 for name in $wanted; do
     [ -e "$W/ok/$name" ] || failed=$((failed + 1))
@@ -183,11 +202,30 @@ run() {
     fi
 }
 
+# The SILK and CELT layers against the reference's: run-traces.sh runs the two tests once for each
+# of its ten settings; each counts once, and is ok when it was ok all ten times.
+opus_traces() {
+    echo "== lj-codec-opus traces"
+    set --
+    for bits in "$W"/opus/*.opus.bit; do
+        case "$bits" in */speed_*) ;; *) set -- "$@" "$bits" ;; esac
+    done
+    CRATE="$PWD/crates/lj-codec-opus" bash crates/lj-codec-opus/tests/run-traces.sh "$W/traces" "$@" > "$W/log/traces" 2>&1
+    for layer in silk celt; do
+        times=$(grep -c "^test $layer::tests::matches_reference_traces \.\.\. ok$" "$W/log/traces")
+        if [ "$times" -eq 10 ]; then verdict=ok; else verdict=FAILED; fi
+        echo "test $layer::tests::matches_reference_traces ... $verdict ($times of 10 settings)"
+        echo "lj-codec-opus matches_reference_traces $verdict" >> "$W/results"
+    done
+    if ! grep -q 'traces: .* 0 runs differ' "$W/log/traces" || grep -q FAILED "$W/log/traces"; then tail -60 "$W/log/traces"; fi
+}
+
 if made codecs; then LJ_CODEC_FIXTURES="$W/codecs" run lj-codecs fixtures; fi
 if made vorbis; then LJ_VORBIS_FIXTURES="$W/vorbis" run lj-codec-vorbis fixtures; fi
 if made opus; then
     if [ -n "${LJ_OPUS_REF:-}" ]; then
         LJ_OPUS_FIXTURES="$W/opus" run lj-codec-opus fixtures
+        opus_traces
     else
         LJ_OPUS_FIXTURES="$W/opus" run lj-codec-opus fixtures --skip matches_reference_decoder_bit_for_bit
     fi
@@ -197,7 +235,12 @@ if made mp4; then
     LJ_ALAC_FIXTURES="$W/mp4" run lj-codec-alac fixtures
 fi
 if made alac-ref; then LJ_ALAC_APPLE_REF="$W/alac_ref" run lj-codec-alac lib apple_reference_agrees; fi
-if made mp3; then LJ_MP3_FIXTURES="$W/mp3" run lj-codec-mp3 fixtures; fi
+if made mp3; then
+    LJ_MP3_FIXTURES="$W/mp3" run lj-codec-mp3 fixtures
+    # The one that writes streams for make-fixtures.sh, which has run it already: here it counts.
+    mkdir "$W/mp3-streams"
+    LJ_MP3_GEN_OUT="$W/mp3-streams" run lj-codec-mp3 lib write_generated_streams
+fi
 if made aac; then
     LJ_AAC_FIXTURES="$W/aac" run lj-codec-aac fixtures --skip cpp_decoder --skip phone_tests_golden \
         --skip a_stream_that_does_not_name --skip a_damaged_packet_is_a_frame
@@ -222,7 +265,16 @@ if made dsp; then LJ_DSP_REF="$W/dsp/lj_dsp_ref" run lj-dsp reference; fi
 if made map; then LJMAP_REF="$W/map/ljmap_ref" run lj-map reference; fi
 if made infer; then LJ_INFER_GOLDEN="$W/infer" run lj-infer golden --test-threads 1; fi
 run lj-smart kt_strictmath_log
-# Folders only the caller can have.
+# The phone's outputs and the artist folders: the caller's, or the ones made above.
+if made phone-out; then
+    : "${TEXT_ORACLE_DIR:=$W/phone-out/text}" "${LJ_REGIONS_GOLDEN:=$W/phone-out/regions}"
+    : "${LJ_LAYOUT_GOLDEN:=$W/phone-out/layout}" "${LJ_FORYOU_GOLDEN:=$W/phone-out/foryou}"
+    export TEXT_ORACLE_DIR LJ_REGIONS_GOLDEN LJ_LAYOUT_GOLDEN LJ_FORYOU_GOLDEN
+fi
+if made artists; then
+    : "${ARTIST_PACK_PARITY:=$W/artists/pack}" "${ARTIST_ADAPTER_PARITY:=$W/artists/adapter}"
+    export ARTIST_PACK_PARITY ARTIST_ADAPTER_PARITY
+fi
 if [ -n "${LJ_OPUS_VECTORS:-}" ]; then run lj-codec-opus vectors; fi
 if [ -n "${TEXT_ORACLE_DIR:-}" ]; then run lj-smart text_oracle; fi
 if [ -n "${LJ_REGIONS_GOLDEN:-}" ]; then run lj-smart regions_golden; fi

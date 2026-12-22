@@ -3,7 +3,8 @@
 
 //! The Map layout against the Kotlin app's output on the stand libraries, bit for bit.
 //!
-//! `LJ_LAYOUT_GOLDEN` names a folder written by a Kotlin host test (one subfolder per library):
+//! `LJ_LAYOUT_GOLDEN` names a folder written by a Kotlin host test
+//! (`desktop/tools/phone-outputs/run.sh <dir> layout` makes it as `<dir>/layout`; one subfolder per library):
 //! the fused library-mix rows the engine hands the Map (`rows.f32`, `rows.ids`, `meta.txt`), the
 //! production layout (`LibraryLayoutRefresh.build` with nothing stored: `layout.xy.f32`,
 //! `layout.state` for the refreshable sizes), its IndexStore entries (`layout.store.txt`), the
