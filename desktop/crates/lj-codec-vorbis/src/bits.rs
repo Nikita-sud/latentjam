@@ -55,6 +55,12 @@ impl<'a> BitReader<'a> {
         (self.cache & ((1u64 << n) - 1)) as u32
     }
 
+    /// Whether the cache holds `n` bits.
+    #[inline(always)]
+    pub(crate) fn holds(&self, n: u32) -> bool {
+        self.bits >= n
+    }
+
     /// Takes the number of bits in the lowest six bits of `n` from the cache, which holds them.
     #[inline(always)]
     pub(crate) fn take_cached(&mut self, n: u32) {

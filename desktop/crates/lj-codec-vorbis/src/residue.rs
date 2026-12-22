@@ -319,7 +319,7 @@ fn add_vectors<const D: usize>(
     'part: {
         for look in looks {
             // Near the packet's end every codeword goes the slow way, which looks for the end.
-            let full = own.top_up();
+            let mut full = own.top_up();
             for to in look {
                 let mut known = if full {
                     book.short(own.cached(FAST_BITS))
@@ -329,6 +329,8 @@ fn add_vectors<const D: usize>(
                 if known & 63 == 0 {
                     let (reader, longer) = long_codeword(book, own, full);
                     own = reader;
+                    // The packet may not have had enough left for the rest of the look.
+                    full = full && own.holds(A_LOOK as u32 * FAST_BITS);
                     let Ok(longer) = longer else {
                         result = Err(Eop);
                         break 'part;
@@ -422,6 +424,78 @@ mod tests {
         Codebook::parse(&mut BitReader::new(&w.bytes), &mut Budget(MAX_SETUP_BYTES)).unwrap()
     }
 
+    /// Reads partitions of `psizes` values with `partition1` and bit by bit, and holds them to be
+    /// the same; the longest codeword met.
+    fn compare(
+        book: &Codebook,
+        codes: &HashMap<(u32, u8), u32>,
+        values: &[u8],
+        dims: usize,
+        data: &[u8],
+        psizes: &[usize],
+    ) -> u8 {
+        let mut longest = 0;
+        let mut br = BitReader::new(data);
+        let mut at = 0;
+        for &psize in psizes {
+            let mut got = vec![0.5f32; psize + 2];
+            let mut want = got.clone();
+            let result = partition1(book, &mut br, &mut got, 1, psize);
+            let mut ended = false;
+            'vectors: for to in want[1..=psize].chunks_exact_mut(dims) {
+                let (mut code, mut len) = (0, 0);
+                let entry = loop {
+                    let Some(byte) = data.get(at / 8) else {
+                        ended = true;
+                        break 'vectors;
+                    };
+                    code = code << 1 | u32::from(byte >> (at % 8) & 1);
+                    at += 1;
+                    len += 1;
+                    if let Some(&entry) = codes.get(&(code, len)) {
+                        break entry as usize;
+                    }
+                };
+                longest = longest.max(len);
+                for (to, &v) in to.iter_mut().zip(&values[entry * dims..]) {
+                    *to += f32::from(v) - 128.0;
+                }
+            }
+            assert_eq!(got, want, "{data:x?}");
+            assert_eq!(result.is_err(), ended, "{data:x?}");
+        }
+        longest
+    }
+
+    /// Long codewords near the packet's end leave fewer bits than the rest of a look may take.
+    #[test]
+    fn long_codewords_near_the_end_leave_no_bits_to_invent() {
+        // One codeword of each length to 31, two of 32.
+        let lengths: Vec<u8> = (1..=32).chain([32]).collect();
+        let values: Vec<u8> = (0..33).map(|v| v * 3 + 1).collect();
+        let book = book(&lengths, 1, &values);
+        let codes: HashMap<(u32, u8), u32> = (assign_codes(&lengths).unwrap().iter())
+            .map(|&(code, len, entry)| ((code, len), entry))
+            .collect();
+        let known = [0xff, 0xff, 0xbf, 0xff, 0xff, 0xdf, 0x7f, 0xff];
+        compare(&book, &codes, &values, 1, &known, &[4, 4]);
+        let mut seed = 9u64;
+        for _ in 0..200_000 {
+            let mut next = || {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                seed >> 33
+            };
+            // Nearly all ones: few and long codewords.
+            let data: Vec<u8> = (0..8 + next() % 9)
+                .map(|_| match next() % 3 {
+                    0 => !(1u8 << (next() % 8)),
+                    _ => 0xff,
+                })
+                .collect();
+            compare(&book, &codes, &values, 1, &data, &[4, 8, 5]);
+        }
+    }
+
     /// Partitions read from any bytes hold what codewords taken bit by bit give, up to the very
     /// end of the data and with codewords of every length.
     #[test]
@@ -453,36 +527,9 @@ mod tests {
                     }
                 })
                 .collect();
-            let mut br = BitReader::new(&data);
-            let mut at = 0;
-            for _ in 0..40 {
-                let psize = dims * (1 + rnd(20) as usize);
-                let mut got = vec![0.5f32; psize + 2];
-                let mut want = got.clone();
-                let result = partition1(&book, &mut br, &mut got, 1, psize);
-                let mut ended = false;
-                'vectors: for to in want[1..=psize].chunks_exact_mut(dims) {
-                    let (mut code, mut len) = (0, 0);
-                    let entry = loop {
-                        let Some(byte) = data.get(at / 8) else {
-                            ended = true;
-                            break 'vectors;
-                        };
-                        code = code << 1 | u32::from(byte >> (at % 8) & 1);
-                        at += 1;
-                        len += 1;
-                        if let Some(&entry) = codes.get(&(code, len)) {
-                            break entry as usize;
-                        }
-                    };
-                    longest = longest.max(len);
-                    for (to, &v) in to.iter_mut().zip(&values[entry * dims..]) {
-                        *to += f32::from(v) - 128.0;
-                    }
-                }
-                assert_eq!(got, want, "round {round}");
-                assert_eq!(result.is_err(), ended, "round {round}");
-            }
+            let psizes: Vec<usize> = (0..40).map(|_| dims * (1 + rnd(20) as usize)).collect();
+            let seen = compare(&book, &codes, &values, dims, &data, &psizes);
+            longest = longest.max(seen);
         }
         assert!(longest > 20, "{longest}");
     }
