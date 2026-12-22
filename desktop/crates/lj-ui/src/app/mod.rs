@@ -4,6 +4,7 @@
 //! The window's state, its messages, start-up and subscriptions. `update.rs` changes the state,
 //! `crate::views` draws it.
 
+pub mod add_file;
 pub mod backup;
 mod chooser;
 pub mod clock;

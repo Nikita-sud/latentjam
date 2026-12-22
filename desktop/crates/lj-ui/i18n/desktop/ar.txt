@@ -529,6 +529,33 @@ ar: لم يُعثر على الملف: %1$s
 en: Could not open the file manager. The file is here: %1$s
 ar: تعذّر فتح مدير الملفات. الملف هنا: %1$s
 
+[add_file_body]
+## The question of add_to_library, for a song opened from outside the library. %1$s is the
+## file's name; the folder is shown under it.
+en: A copy of “%1$s” is put into the folder below. The original file is not changed.
+ar: ستوضع نسخة من «%1$s» في المجلد أدناه. لن يتغيّر الملف الأصلي.
+
+[add_file_no_folder]
+## Instead of that question when the library has no folder that can be reached now.
+en: There is no music folder to copy the song to. Add a music folder, or connect the drive it is on, and try again.
+ar: لا يوجد مجلد موسيقى لنسخ الأغنية إليه. أضف مجلد موسيقى أو صِل محرك الأقراص الذي يوجد عليه، ثم حاول مجددًا.
+
+[already_in_library]
+## A snackbar after add_to_library: the library has this file, or another with the same content.
+en: This song is already in your library
+ar: هذه الأغنية موجودة بالفعل في مكتبتك
+
+[hidden_in_library]
+## The same when the listener removed that song from LatentJam. %1$s is the button in Settings
+## that brings such songs back (restore_hidden).
+en: This song is in your library but hidden. “%1$s” in Settings brings it back.
+ar: هذه الأغنية في مكتبتك لكنها مخفية. يعيدها الخيار «%1$s» في الإعدادات.
+
+[add_file_no_space]
+## A snackbar after add_to_library: the disk is full. %1$s is the folder.
+en: Not enough free space in %1$s. Nothing was added.
+ar: لا توجد مساحة خالية كافية في %1$s. لم يُضَف شيء.
+
 [kilobytes]
 ## %1$s: a size such as 512, in kilobytes.
 en: %1$s KB

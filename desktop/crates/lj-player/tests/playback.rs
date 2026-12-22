@@ -820,6 +820,57 @@ fn an_opened_file_turns_into_its_library_track_when_the_scan_finds_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// (d1c) The same for a file outside the library that was copied into it: its track becomes the
+/// copy's once the library holds it, and goes on playing without a break.
+#[test]
+fn an_opened_file_turns_into_the_copy_added_to_the_library() {
+    let dir = temp_dir("added");
+    let outside = dir.join("outside.flac");
+    write_flac(&outside, RATE, &level(L2, 6.0, RATE));
+    let mut rig = Rig::new(config(Some(dir.join("data"))));
+    rig.send(Command::OpenFiles(vec![outside.clone()]));
+    rig.run_ms(2_000);
+    let before = state(&mut rig);
+    let copy = dir.join("music").join("outside (2).flac");
+    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    std::fs::copy(&outside, &copy).unwrap();
+    rig.send(Command::FileAdded {
+        from: outside.clone(),
+        to: copy.clone(),
+    });
+    let s = state(&mut rig);
+    assert!(
+        s.track.as_ref().unwrap().id.0.starts_with("ext:"),
+        "not before the library has it"
+    );
+    let track = lj_core::Track::from_tags(
+        copy.clone(),
+        lj_core::TagInfo {
+            duration_ms: 6_000,
+            ..Default::default()
+        },
+        std::fs::metadata(&copy).unwrap().len(),
+        0,
+    );
+    rig.send(Command::SetLibrary(std::sync::Arc::from(vec![
+        track.clone()
+    ])));
+    let s = state(&mut rig);
+    assert_eq!(s.track.as_ref().unwrap().id, track.id, "{s:?}");
+    assert!(s.playing && s.position_ms >= before.position_ms, "{s:?}");
+    // It ends when the file ends: nothing was started over. The original is not needed.
+    std::fs::remove_file(&outside).unwrap();
+    rig.run_ms(4_600);
+    assert!(!state(&mut rig).playing);
+    rig.send(Command::Shutdown);
+    let events = rig.core.history().unwrap().history().all_events().unwrap();
+    assert_eq!(events.len(), 1, "{events:#?}");
+    assert_eq!(events[0].track_id.as_str(), track.id.0);
+    assert!(events[0].completed, "{:?}", events[0]);
+    assert!(events[0].listened_ms.unwrap() >= 5_400, "{:?}", events[0]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// (d2) The privacy switch: with history off nothing is written, not even the listen that was
 /// under way when it went off; turned on mid-track, that play is still left out and recording
 /// starts with the next one. Clearing empties the log and keeps the play under way out of it.

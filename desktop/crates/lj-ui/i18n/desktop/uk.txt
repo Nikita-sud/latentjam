@@ -529,6 +529,33 @@ uk: Файл не знайдено: %1$s
 en: Could not open the file manager. The file is here: %1$s
 uk: Не вдалося відкрити файловий менеджер. Файл розташовано тут: %1$s
 
+[add_file_body]
+## The question of add_to_library, for a song opened from outside the library. %1$s is the
+## file's name; the folder is shown under it.
+en: A copy of “%1$s” is put into the folder below. The original file is not changed.
+uk: Копію файлу «%1$s» буде збережено в теці нижче. Оригінальний файл не зміниться.
+
+[add_file_no_folder]
+## Instead of that question when the library has no folder that can be reached now.
+en: There is no music folder to copy the song to. Add a music folder, or connect the drive it is on, and try again.
+uk: Немає теки з музикою, до якої можна скопіювати трек. Додайте теку з музикою або під’єднайте диск, на якому вона лежить, і спробуйте ще раз.
+
+[already_in_library]
+## A snackbar after add_to_library: the library has this file, or another with the same content.
+en: This song is already in your library
+uk: Цей трек уже є у вашій бібліотеці
+
+[hidden_in_library]
+## The same when the listener removed that song from LatentJam. %1$s is the button in Settings
+## that brings such songs back (restore_hidden).
+en: This song is in your library but hidden. “%1$s” in Settings brings it back.
+uk: Цей трек є у вашій бібліотеці, але прихований. Повернути його можна в налаштуваннях: «%1$s».
+
+[add_file_no_space]
+## A snackbar after add_to_library: the disk is full. %1$s is the folder.
+en: Not enough free space in %1$s. Nothing was added.
+uk: Недостатньо вільного місця в %1$s. Нічого не додано.
+
 [kilobytes]
 ## %1$s: a size such as 512, in kilobytes.
 en: %1$s KB

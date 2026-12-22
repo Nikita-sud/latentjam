@@ -296,7 +296,7 @@ fn move_aside_from(path: &Path, from: &Path) -> io::Result<PathBuf> {
 }
 
 #[cfg(unix)]
-fn sync_folder_of(path: &Path) {
+pub(crate) fn sync_folder_of(path: &Path) {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         let _ = File::open(dir).and_then(|d| d.sync_all());
     }
@@ -304,7 +304,7 @@ fn sync_folder_of(path: &Path) {
 
 /// Windows has no folder handle std can open; NTFS logs the rename in order with the file.
 #[cfg(not(unix))]
-fn sync_folder_of(_path: &Path) {}
+pub(crate) fn sync_folder_of(_path: &Path) {}
 
 /// Waits between tries while another program holds the old file open: about half a second in all,
 /// short enough for the caller to block on.
@@ -359,7 +359,7 @@ static TEMPS: AtomicU64 = AtomicU64::new(0);
 
 /// A new temporary name beside `path`: `.<name>.<process>.<number>.ljtmp`, unique to this write
 /// among the writes of this process, and to this process among those running.
-fn temp_path(path: &Path) -> PathBuf {
+pub(crate) fn temp_path(path: &Path) -> PathBuf {
     let mut name = OsString::from(".");
     name.push(path.file_name().unwrap_or_default());
     name.push(format!(

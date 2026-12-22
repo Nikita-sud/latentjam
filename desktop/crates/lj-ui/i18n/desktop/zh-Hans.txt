@@ -529,6 +529,33 @@ zh-Hans: 未找到文件：%1$s
 en: Could not open the file manager. The file is here: %1$s
 zh-Hans: 无法打开文件管理器。文件位于：%1$s
 
+[add_file_body]
+## The question of add_to_library, for a song opened from outside the library. %1$s is the
+## file's name; the folder is shown under it.
+en: A copy of “%1$s” is put into the folder below. The original file is not changed.
+zh-Hans: “%1$s”的副本将放入下面的文件夹。原文件不会更改。
+
+[add_file_no_folder]
+## Instead of that question when the library has no folder that can be reached now.
+en: There is no music folder to copy the song to. Add a music folder, or connect the drive it is on, and try again.
+zh-Hans: 没有可以复制歌曲的音乐文件夹。请添加音乐文件夹，或连接其所在的驱动器，然后重试。
+
+[already_in_library]
+## A snackbar after add_to_library: the library has this file, or another with the same content.
+en: This song is already in your library
+zh-Hans: 这首歌曲已在您的音乐库中
+
+[hidden_in_library]
+## The same when the listener removed that song from LatentJam. %1$s is the button in Settings
+## that brings such songs back (restore_hidden).
+en: This song is in your library but hidden. “%1$s” in Settings brings it back.
+zh-Hans: 这首歌曲在您的音乐库中，但已隐藏。使用设置中的“%1$s”可将其恢复。
+
+[add_file_no_space]
+## A snackbar after add_to_library: the disk is full. %1$s is the folder.
+en: Not enough free space in %1$s. Nothing was added.
+zh-Hans: %1$s 中的可用空间不足。未添加任何内容。
+
 [kilobytes]
 ## %1$s: a size such as 512, in kilobytes.
 en: %1$s KB

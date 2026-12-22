@@ -292,6 +292,9 @@ pub struct PlayerCore {
     /// The artists of the files opened last that the library does not hold, by their
     /// temporary ids.
     opened_artists: HashMap<TrackId, Vec<String>>,
+    /// Files opened from outside that were copied into the library, by their address, and the
+    /// copy's id ([`Command::FileAdded`]).
+    added_files: HashMap<String, TrackId>,
     /// What [`Self::media_details`] were made from.
     media_details_key: Option<MediaDetailsKey>,
     /// The track whose cover the media controls were given (its id), and the cover being read
@@ -435,6 +438,7 @@ impl PlayerCore {
             media_details: None,
             media_details_key: None,
             opened_artists: HashMap::new(),
+            added_files: HashMap::new(),
             media_art_for: None,
             media_art: None,
             user_starts: 0,
@@ -989,6 +993,11 @@ impl PlayerCore {
                 self.media_details_key = None;
                 self.adopt_library_tracks();
             }
+            Command::FileAdded { from, to } => {
+                self.added_files
+                    .insert(from.to_string_lossy().into_owned(), track_key(&to));
+                self.adopt_library_tracks();
+            }
             Command::PlayAt(row) => {
                 if self.ensure_session() {
                     self.last_error = None;
@@ -1500,7 +1509,9 @@ impl PlayerCore {
             if found.iter().any(|(u, _)| *u == uri) {
                 continue;
             }
-            if let Some(d) = self.library_track(&lj_core::track_key(Path::new(&uri))) {
+            let own = self.library_track(&track_key(Path::new(&uri)));
+            let copy = self.added_files.get(&uri).cloned();
+            if let Some(d) = own.or_else(|| self.library_track(&copy?)) {
                 found.push((uri, d));
             }
         }

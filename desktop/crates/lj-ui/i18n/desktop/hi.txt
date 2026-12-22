@@ -529,6 +529,33 @@ hi: फ़ाइल नहीं मिली: %1$s
 en: Could not open the file manager. The file is here: %1$s
 hi: फ़ाइल मैनेजर नहीं खोला जा सका। फ़ाइल यहाँ है: %1$s
 
+[add_file_body]
+## The question of add_to_library, for a song opened from outside the library. %1$s is the
+## file's name; the folder is shown under it.
+en: A copy of “%1$s” is put into the folder below. The original file is not changed.
+hi: “%1$s” की एक कॉपी नीचे दिए फ़ोल्डर में रखी जाएगी। मूल फ़ाइल नहीं बदलेगी।
+
+[add_file_no_folder]
+## Instead of that question when the library has no folder that can be reached now.
+en: There is no music folder to copy the song to. Add a music folder, or connect the drive it is on, and try again.
+hi: गाने को कॉपी करने के लिए कोई संगीत फ़ोल्डर नहीं है। कोई संगीत फ़ोल्डर जोड़ें या वह ड्राइव कनेक्ट करें जिस पर वह है, फिर दोबारा कोशिश करें।
+
+[already_in_library]
+## A snackbar after add_to_library: the library has this file, or another with the same content.
+en: This song is already in your library
+hi: यह गाना आपकी लाइब्रेरी में पहले से है
+
+[hidden_in_library]
+## The same when the listener removed that song from LatentJam. %1$s is the button in Settings
+## that brings such songs back (restore_hidden).
+en: This song is in your library but hidden. “%1$s” in Settings brings it back.
+hi: यह गाना आपकी लाइब्रेरी में है, पर छिपा हुआ है। सेटिंग में “%1$s” इसे वापस लाता है।
+
+[add_file_no_space]
+## A snackbar after add_to_library: the disk is full. %1$s is the folder.
+en: Not enough free space in %1$s. Nothing was added.
+hi: %1$s में पर्याप्त खाली जगह नहीं है। कुछ भी नहीं जोड़ा गया।
+
 [kilobytes]
 ## %1$s: a size such as 512, in kilobytes.
 en: %1$s KB

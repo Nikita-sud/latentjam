@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use lj_library::{AlbumSort, SongSort, SongSortDirection};
+use lj_playback::temporary::TemporaryTrackIdExt as _;
 use lj_player::{SleepRequest, SleepTimerState, TrackDescriptor};
 
 use super::extra::{PlRef, X};
@@ -405,6 +406,21 @@ impl App {
         folder_item(path)
     }
 
+    /// "Add to library", only for a file opened from outside it.
+    fn add_to_library(&self, track: Option<&TrackDescriptor>) -> Vec<Entry<Act>> {
+        let file = track
+            .filter(|t| t.id.is_temporary())
+            .and_then(|t| t.audio_uri.as_ref().map(PathBuf::from));
+        let Some(file) = file else {
+            return Vec::new();
+        };
+        let add = x(X::AddFile(super::add_file::Af::Start(file)));
+        vec![
+            item(s::add_to_library(), Icon::LibraryAdd, add).into(),
+            Entry::Divider,
+        ]
+    }
+
     /// "Show on the Map": with SMART on, for a track the map has (any track before a map is
     /// known: the page then says why it has none).
     fn show_on_map(&self, song: usize) -> Option<Act> {
@@ -437,7 +453,8 @@ impl App {
             let to = if i > c { c + 1 } else { c };
             (i != c && to != i).then_some(to)
         };
-        vec![
+        let mut menu = self.add_to_library(self.ps.queue.get(i));
+        menu.extend([
             item(s::play(), Icon::PlayArrow, Some(Act::QueuePlay(i)))
                 .hint("Enter")
                 .into(),
@@ -481,7 +498,8 @@ impl App {
             Entry::Divider,
             self.no_rec_track(song).into(),
             self.no_rec_artist(song).into(),
-        ]
+        ]);
+        menu
     }
 
     pub(super) fn player_menu(&self) -> Vec<Entry<Act>> {
@@ -525,7 +543,8 @@ impl App {
             sleep.push(Entry::Divider);
             sleep.push(item(&label, Icon::Close, Some(Act::Sleep(SleepRequest::Cancel))).into());
         }
-        vec![
+        let mut menu = self.add_to_library(self.ps.track.as_ref());
+        menu.extend([
             item(
                 s::play_next(),
                 Icon::PlaylistPlay,
@@ -597,7 +616,8 @@ impl App {
             )
             .danger()
             .into(),
-        ]
+        ]);
+        menu
     }
 
     pub(super) fn album_menu(&self, songs: Arc<[usize]>) -> Vec<Entry<Act>> {

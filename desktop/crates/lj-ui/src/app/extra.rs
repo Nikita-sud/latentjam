@@ -165,6 +165,8 @@ pub enum Dialog {
     Duplicates(Box<super::duplicates::Ask>),
     /// "Delete from device": the files go to the Trash.
     Delete(Box<super::delete::Ask>),
+    /// "Add to library" for a file opened from outside, and its copy.
+    AddFile(Box<super::add_file::Ask>),
     /// "Forget this save?"
     ForgetSave(Box<super::interrupted::InterruptedSave>),
 }
@@ -330,6 +332,8 @@ pub enum X {
     ShowInFolder(PathBuf),
     /// Why it was not shown.
     FileNotShown(FileTrouble),
+    /// "Add to library" for a file opened from outside.
+    AddFile(super::add_file::Af),
     /// Settings → SMART's status, Rebuild and the log export.
     Smart(super::smart_page::Sp),
     /// Settings → Sound's saved equalizer presets.
@@ -473,7 +477,7 @@ impl State {
         }
     }
 
-    fn id(&mut self) -> u64 {
+    pub(super) fn id(&mut self) -> u64 {
         self.next += 1;
         self.next
     }
@@ -1899,6 +1903,7 @@ impl App {
                 },
             ),
             X::FileNotShown(why) => self.snack(why.words(), None),
+            X::AddFile(a) => self.update_add_file(a),
             X::Smart(p) => self.update_smart(p),
             X::EqPresets(e) => self.update_eq_presets(e),
             X::RestoreHidden => {
@@ -2095,6 +2100,12 @@ impl App {
                     },
                     Some(Dialog::Tags { saving: true, .. })
                     | Some(Dialog::Bulk { saving: true, .. }) => {}
+                    Some(Dialog::AddFile(ask)) => {
+                        if let Some(copying) = &ask.copying {
+                            copying.stop();
+                        }
+                        self.x.dialog = None;
+                    }
                     _ => self.x.dialog = None,
                 }
                 Task::none()
