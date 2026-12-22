@@ -590,6 +590,17 @@ doc_model : Model license
 ## Tooltip of such a button when the file is not there (a copy run from the source code).
 doc_missing : This copy of LatentJam was installed without this file.
 doc_open_failed : Could not open the file.
+## About: a button that shows the program's log file in the system's file manager (Explorer,
+## Finder). "Log" is the technical record of what the program did, for a problem report; not the
+## listening history.
+log_show : Show log
+## Under that button.
+log_hint : The log can contain song titles and folder paths. Look through it before you send it to anyone.
+## A snackbar after log_show: neither the log file nor its folder is there.
+log_missing : There is no log to show.
+## A snackbar after log_show: the file manager could not be opened. %1$s is the place of the log
+## file or of its folder.
+log_show_failed : Could not open the file manager. The log is here: %1$s
 
 # ----- formatted words (the functions of strings.rs) -----
 

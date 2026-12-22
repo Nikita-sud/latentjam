@@ -448,6 +448,29 @@ it: Questa copia di LatentJam è stata installata senza questo file.
 en: Could not open the file.
 it: Impossibile aprire il file.
 
+[log_show]
+## About: a button that shows the program's log file in the system's file manager (Explorer,
+## Finder). "Log" is the technical record of what the program did, for a problem report; not the
+## listening history.
+en: Show log
+it: Mostra il log
+
+[log_hint]
+## Under that button.
+en: The log can contain song titles and folder paths. Look through it before you send it to anyone.
+it: Il log può contenere titoli di brani e percorsi di cartelle. Controllalo prima di inviarlo a qualcuno.
+
+[log_missing]
+## A snackbar after log_show: neither the log file nor its folder is there.
+en: There is no log to show.
+it: Non c’è alcun log da mostrare.
+
+[log_show_failed]
+## A snackbar after log_show: the file manager could not be opened. %1$s is the place of the log
+## file or of its folder.
+en: Could not open the file manager. The log is here: %1$s
+it: Impossibile aprire il gestore di file. Il log si trova qui: %1$s
+
 [kilobytes]
 ## %1$s: a size such as 512, in kilobytes.
 en: %1$s KB

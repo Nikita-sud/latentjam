@@ -448,6 +448,29 @@ ko: 이 LatentJam 사본은 이 파일 없이 설치되었습니다.
 en: Could not open the file.
 ko: 파일을 열 수 없습니다.
 
+[log_show]
+## About: a button that shows the program's log file in the system's file manager (Explorer,
+## Finder). "Log" is the technical record of what the program did, for a problem report; not the
+## listening history.
+en: Show log
+ko: 로그 보기
+
+[log_hint]
+## Under that button.
+en: The log can contain song titles and folder paths. Look through it before you send it to anyone.
+ko: 로그에는 곡 제목과 폴더 경로가 들어 있을 수 있습니다. 다른 사람에게 보내기 전에 내용을 확인하세요.
+
+[log_missing]
+## A snackbar after log_show: neither the log file nor its folder is there.
+en: There is no log to show.
+ko: 표시할 로그가 없습니다.
+
+[log_show_failed]
+## A snackbar after log_show: the file manager could not be opened. %1$s is the place of the log
+## file or of its folder.
+en: Could not open the file manager. The log is here: %1$s
+ko: 파일 관리자를 열 수 없습니다. 로그 위치: %1$s
+
 [kilobytes]
 ## %1$s: a size such as 512, in kilobytes.
 en: %1$s KB

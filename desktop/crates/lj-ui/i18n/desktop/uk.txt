@@ -448,6 +448,29 @@ uk: Цю копію LatentJam встановлено без цього файл�
 en: Could not open the file.
 uk: Не вдалося відкрити файл.
 
+[log_show]
+## About: a button that shows the program's log file in the system's file manager (Explorer,
+## Finder). "Log" is the technical record of what the program did, for a problem report; not the
+## listening history.
+en: Show log
+uk: Показати журнал
+
+[log_hint]
+## Under that button.
+en: The log can contain song titles and folder paths. Look through it before you send it to anyone.
+uk: У журналі бувають назви пісень і шляхи до папок. Перегляньте його, перш ніж комусь надсилати.
+
+[log_missing]
+## A snackbar after log_show: neither the log file nor its folder is there.
+en: There is no log to show.
+uk: Журналу немає, показувати нічого.
+
+[log_show_failed]
+## A snackbar after log_show: the file manager could not be opened. %1$s is the place of the log
+## file or of its folder.
+en: Could not open the file manager. The log is here: %1$s
+uk: Не вдалося відкрити файловий менеджер. Журнал розташовано тут: %1$s
+
 [kilobytes]
 ## %1$s: a size such as 512, in kilobytes.
 en: %1$s KB

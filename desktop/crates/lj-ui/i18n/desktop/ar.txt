@@ -448,6 +448,29 @@ ar: ثُبِّتت هذه النسخة من LatentJam دون هذا الملف.
 en: Could not open the file.
 ar: تعذّر فتح الملف.
 
+[log_show]
+## About: a button that shows the program's log file in the system's file manager (Explorer,
+## Finder). "Log" is the technical record of what the program did, for a problem report; not the
+## listening history.
+en: Show log
+ar: إظهار ملف السجل
+
+[log_hint]
+## Under that button.
+en: The log can contain song titles and folder paths. Look through it before you send it to anyone.
+ar: قد يحتوي ملف السجل على أسماء أغانٍ ومسارات مجلدات. راجعه قبل إرساله إلى أي شخص.
+
+[log_missing]
+## A snackbar after log_show: neither the log file nor its folder is there.
+en: There is no log to show.
+ar: لا يوجد ملف سجل لإظهاره.
+
+[log_show_failed]
+## A snackbar after log_show: the file manager could not be opened. %1$s is the place of the log
+## file or of its folder.
+en: Could not open the file manager. The log is here: %1$s
+ar: تعذّر فتح مدير الملفات. ملف السجل هنا: %1$s
+
 [kilobytes]
 ## %1$s: a size such as 512, in kilobytes.
 en: %1$s KB

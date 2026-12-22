@@ -448,6 +448,29 @@ ja: このLatentJamはこのファイルなしでインストールされまし�
 en: Could not open the file.
 ja: ファイルを開けませんでした。
 
+[log_show]
+## About: a button that shows the program's log file in the system's file manager (Explorer,
+## Finder). "Log" is the technical record of what the program did, for a problem report; not the
+## listening history.
+en: Show log
+ja: ログを表示
+
+[log_hint]
+## Under that button.
+en: The log can contain song titles and folder paths. Look through it before you send it to anyone.
+ja: ログには曲名やフォルダのパスが含まれることがあります。誰かに送る前に内容を確認してください。
+
+[log_missing]
+## A snackbar after log_show: neither the log file nor its folder is there.
+en: There is no log to show.
+ja: 表示できるログがありません。
+
+[log_show_failed]
+## A snackbar after log_show: the file manager could not be opened. %1$s is the place of the log
+## file or of its folder.
+en: Could not open the file manager. The log is here: %1$s
+ja: ファイルマネージャーを開けませんでした。ログの場所: %1$s
+
 [kilobytes]
 ## %1$s: a size such as 512, in kilobytes.
 en: %1$s KB
