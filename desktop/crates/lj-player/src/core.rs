@@ -79,7 +79,7 @@ const DEVICE_RETRY_MS: i64 = 2_000;
 const SETTINGS_REST_MS: i64 = 1_000;
 /// After a failed write of the saved state (a full or read-only disk) the next try waits this
 /// long: the place moves unsaved for as long while playing anyway (`resume_position_ms`).
-/// Quitting tries in any case.
+/// At rest every command's state tries, and quitting does.
 const SAVE_RETRY_MS: i64 = 10_000;
 
 /// How the player is built.
@@ -2110,7 +2110,9 @@ impl PlayerCore {
             return;
         }
         let failed_at = self.saved.failed_at;
-        if failed_at.is_some_and(|at| (0..SAVE_RETRY_MS).contains(&(now - at))) {
+        // Only while playing, where the next state comes by itself. At rest a state is a command's
+        // (a pause, a seek): put off, it would never be written.
+        if playing && failed_at.is_some_and(|at| (0..SAVE_RETRY_MS).contains(&(now - at))) {
             return;
         }
         let written = if whole {
@@ -2120,8 +2122,11 @@ impl PlayerCore {
             self.saved.place = place;
             Ok(())
         } else {
+            // A place file that cannot be replaced (its rights, another program holding it) while
+            // the big one can: all of it then.
             persist::save_place(&path, &self.saved.stamp, place.0, place.1)
                 .map(|()| self.saved.place = place)
+                .or_else(|_| self.save_whole(&path, key, place))
         };
         self.saved.failed_at = None;
         if let Err(e) = written {

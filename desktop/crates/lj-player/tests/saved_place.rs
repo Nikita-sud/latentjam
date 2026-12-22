@@ -360,3 +360,52 @@ fn a_disk_that_refuses_writes_is_tried_again_and_catches_up() {
     assert_eq!(start(&data), paused);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A write that fails once, as when another program holds the file: what the listener does at
+/// rest right after is saved at once, not put off to a next state that never comes.
+#[cfg(unix)]
+#[test]
+fn a_pause_just_after_a_failed_write_is_saved() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = temp_dir("place-failed-once");
+    let data = dir.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let mode = |m| std::fs::set_permissions(&data, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o555);
+    if std::fs::write(data.join("probe"), b"").is_ok() {
+        // Root writes anywhere.
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
+    }
+    let mut rig = Rig::new(config(Some(data.clone())));
+    let tracks = songs(&dir, &["a"], 40.0);
+    rig.send(Command::PlayTracks { tracks, index: 0 });
+    mode(0o755);
+    rig.run_ms(3_000);
+    rig.send(Command::Pause);
+    rig.run_ms(3_000);
+    let paused = found(&mut rig);
+    assert!(paused.2 > 2_900, "{paused:?}");
+    let killed = dir.join("killed");
+    put(&killed, &files(&data));
+    assert_eq!(start(&killed), paused);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A place file that nothing can be written over (here a folder of its name): the place goes
+/// into the big file, as before there were two.
+#[test]
+fn a_place_file_that_cannot_be_replaced_does_not_lose_the_place() {
+    let dir = temp_dir("place-in-the-way");
+    let data = dir.join("data");
+    std::fs::create_dir_all(data.join(PLACE_FILE_NAME).join("in the way")).unwrap();
+    let mut rig = Rig::new(config(Some(data.clone())));
+    let tracks = songs(&dir, &["a"], 40.0);
+    rig.send(Command::PlayTracks { tracks, index: 0 });
+    rig.run_ms(12_000);
+    assert_eq!(big(&data).position_ms, 10_000);
+    rig.send(Command::Pause);
+    let paused = found(&mut rig);
+    assert_eq!(big(&data).position_ms, paused.2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
