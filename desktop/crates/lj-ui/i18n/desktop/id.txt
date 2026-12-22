@@ -931,6 +931,11 @@ id: Tidak ada yang bisa diputar: perangkat suara tidak dapat dibuka atau terputu
 en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
 id: Sebuah lagu tidak dapat diputar. Filenya mungkin hilang, rusak, atau dalam format yang tidak didukung.
 
+[files_cannot_play]
+## The same as file_cannot_play when more than one song failed: said once for all of them.
+en: Songs could not be played. Their files may be missing, damaged or in a format that is not supported.
+id: Beberapa lagu tidak dapat diputar. File-filenya mungkin hilang, rusak, atau dalam format yang tidak didukung.
+
 [library_no_music]
 ## The empty library page when the one music folder could be read but holds no file LatentJam can
 ## play. %1$s is the folder's name.

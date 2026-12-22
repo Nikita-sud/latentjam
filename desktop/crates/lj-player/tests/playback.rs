@@ -1020,6 +1020,64 @@ fn a_repeated_queue_of_broken_files_is_told_of_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// How many songs failed goes with the failure told of: a whole queue that is gone, songs
+/// that break halfway, one alone, and one again once another song has played.
+#[test]
+fn the_songs_that_failed_in_a_row_are_counted() {
+    let dir = temp_dir("failed-songs");
+    let good = three_levels(&dir, 1.0);
+    let gone = |name: &str| track(&dir.join(format!("{name}.flac")), name, 1_000);
+    let breaks = |name: &str| {
+        let path = dir.join(format!("{name}.flac"));
+        write_flac(&path, RATE, &level(13_107, 2.0, RATE));
+        track(&path, name, 2_000)
+    };
+    let after = |tracks: Vec<TrackDescriptor>| {
+        let mut rig = Rig::with_factory(
+            config(None),
+            PcmFormat {
+                sample_rate: RATE,
+                channels: 2,
+            },
+            std::sync::Arc::new(BreakingDecoders {
+                after_frames: 24_000,
+            }),
+        );
+        rig.send(Command::PlayTracks { tracks, index: 0 });
+        // Each new failure told of, with its count.
+        let mut told = Vec::new();
+        for _ in 0..400 {
+            rig.render_block();
+            let s = state(&mut rig);
+            if s.last_error.is_some() && told.len() < s.file_failures as usize {
+                told.push(s.failed_songs);
+            }
+        }
+        told
+    };
+    assert_eq!(after(vec![gone("a"), gone("b"), gone("c")]), [3]);
+    assert_eq!(after(vec![gone("a"), good[0].clone()]), [1]);
+    assert_eq!(after(vec![breaks("breaks-a"), breaks("breaks-b")]), [2]);
+    assert_eq!(
+        after(vec![
+            breaks("breaks-a"),
+            good[0].clone(),
+            good[1].clone(),
+            breaks("breaks-b"),
+        ]),
+        [1, 1]
+    );
+
+    // Files opened from outside: those that cannot be read, and with them one that will not play.
+    let mut rig = Rig::new(config(None));
+    let missing = |name: &str| dir.join(name);
+    rig.send(Command::OpenFiles(vec![missing("x.mp3")]));
+    assert_eq!(state(&mut rig).failed_songs, 1);
+    rig.send(Command::OpenFiles(vec![missing("x.mp3"), missing("y.mp3")]));
+    assert_eq!(state(&mut rig).failed_songs, 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// (e) A file that will not open and one whose decoder fails halfway are passed over with an
 /// error the window shows; a file cut short plays what it has. The queue goes on.
 #[test]

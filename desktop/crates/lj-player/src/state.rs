@@ -257,6 +257,9 @@ pub struct PlayerState {
     /// one in the very same words (a broken file reached again as the queue goes round, once
     /// another file has played).
     pub file_failures: u64,
+    /// How many songs failed when `last_error` last told of a file: that one, and those before it
+    /// since another one played.
+    pub failed_songs: usize,
     /// Counts the starts the listener asked for (a tapped track, a played list, a planned
     /// start, opened files, a queue row): a start that plans first reads it when tapped and
     /// stands down if it moved (`LaterStartWatch`).
@@ -307,6 +310,7 @@ impl Default for PlayerState {
             sleep_timer: SleepTimerState::Off,
             last_error: None,
             file_failures: 0,
+            failed_songs: 0,
             user_starts: 0,
             history_clearing: None,
         }

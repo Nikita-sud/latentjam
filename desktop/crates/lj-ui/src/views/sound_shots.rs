@@ -267,6 +267,44 @@ fn the_sound_section_has_normalization_and_smart_crossfade_switches_that_toggle(
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Several songs that fail are told of in the plural, in one line: at once, or in place of the
+/// line for the first of them; other lines of the snackbar stay.
+#[test]
+fn several_failed_songs_are_told_of_once_in_the_plural() {
+    let root = scratch("failed-songs");
+    let (mut a, _) = App::boot(deps(&root));
+    let (one, more) = (
+        crate::strings::file_cannot_play(),
+        crate::strings::files_cannot_play(),
+    );
+    let mut state = lj_player::PlayerState::default();
+    let mut fails = |a: &mut App, songs: usize| {
+        state.last_error = Some(format!("Song {songs}: gone (test)"));
+        state.file_failures += 1;
+        state.failed_songs = songs;
+        let _ = a.update(Message::Player(Box::new(state.clone())));
+        let snack = a.x.snack.as_ref().expect("told");
+        (snack.id, snack.text.clone())
+    };
+    // A whole queue at once.
+    let (first, text) = fails(&mut a, 12);
+    assert_eq!(text, more);
+    // More while that is shown: the same snackbar.
+    assert_eq!(fails(&mut a, 13), (first, more.to_string()));
+    assert_eq!(fails(&mut a, 1), (first, more.to_string()));
+    // One after another.
+    a.x.snack = None;
+    assert_eq!(fails(&mut a, 1).1, one);
+    assert_eq!(fails(&mut a, 2).1, more);
+    // Beside something else that is being said.
+    a.x.snack = None;
+    let _ = a.snack("Something else".into(), None);
+    assert_eq!(fails(&mut a, 1).1, format!("Something else\n{one}"));
+    assert_eq!(fails(&mut a, 2).1, format!("Something else\n{more}"));
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The player's errors reach the listener in plain words, once each: the sound device's (none
 /// could be opened, or the one in use went away) and a file's that would not play, never the
 /// player's own technical text; the same error at every later state is not told again, nor a

@@ -937,6 +937,11 @@ es: No se puede reproducir nada: no se ha podido abrir el dispositivo de sonido 
 en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
 es: No se ha podido reproducir una canción. Puede que su archivo falte, esté dañado o tenga un formato no compatible.
 
+[files_cannot_play]
+## The same as file_cannot_play when more than one song failed: said once for all of them.
+en: Songs could not be played. Their files may be missing, damaged or in a format that is not supported.
+es: No se han podido reproducir varias canciones. Puede que sus archivos falten, estén dañados o tengan un formato no compatible.
+
 [library_no_music]
 ## The empty library page when the one music folder could be read but holds no file LatentJam can
 ## play. %1$s is the folder's name.

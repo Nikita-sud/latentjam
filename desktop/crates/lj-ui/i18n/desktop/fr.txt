@@ -937,6 +937,11 @@ fr: Impossible de lire quoi que ce soit : le périphérique audio n’a pas pu �
 en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
 fr: Un morceau n’a pas pu être lu. Son fichier est peut-être absent, endommagé ou dans un format non pris en charge.
 
+[files_cannot_play]
+## The same as file_cannot_play when more than one song failed: said once for all of them.
+en: Songs could not be played. Their files may be missing, damaged or in a format that is not supported.
+fr: Plusieurs morceaux n’ont pas pu être lus. Leurs fichiers sont peut-être absents, endommagés ou dans un format non pris en charge.
+
 [library_no_music]
 ## The empty library page when the one music folder could be read but holds no file LatentJam can
 ## play. %1$s is the folder's name.

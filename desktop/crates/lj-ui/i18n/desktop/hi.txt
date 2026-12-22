@@ -937,6 +937,11 @@ hi: कुछ भी नहीं चल सकता: साउंड डिव
 en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
 hi: एक गाना नहीं चलाया जा सका। उसकी फ़ाइल शायद मौजूद नहीं है, खराब है या ऐसे फ़ॉर्मैट में है जो समर्थित नहीं है।
 
+[files_cannot_play]
+## The same as file_cannot_play when more than one song failed: said once for all of them.
+en: Songs could not be played. Their files may be missing, damaged or in a format that is not supported.
+hi: कई गाने नहीं चलाए जा सके। उनकी फ़ाइलें शायद मौजूद नहीं हैं, खराब हैं या ऐसे फ़ॉर्मैट में हैं जो समर्थित नहीं है।
+
 [library_no_music]
 ## The empty library page when the one music folder could be read but holds no file LatentJam can
 ## play. %1$s is the folder's name.

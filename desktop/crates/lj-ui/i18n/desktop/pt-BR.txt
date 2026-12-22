@@ -937,6 +937,11 @@ pt-BR: Nada pode tocar: o dispositivo de som não pôde ser aberto ou foi descon
 en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
 pt-BR: Não foi possível tocar uma música. O arquivo dela pode estar faltando, danificado ou em um formato sem suporte.
 
+[files_cannot_play]
+## The same as file_cannot_play when more than one song failed: said once for all of them.
+en: Songs could not be played. Their files may be missing, damaged or in a format that is not supported.
+pt-BR: Não foi possível tocar várias músicas. Os arquivos delas podem estar faltando, danificados ou em um formato sem suporte.
+
 [library_no_music]
 ## The empty library page when the one music folder could be read but holds no file LatentJam can
 ## play. %1$s is the folder's name.

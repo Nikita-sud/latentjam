@@ -931,6 +931,11 @@ ja: 再生できません。サウンドデバイスを開けなかったか、�
 en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
 ja: 曲を再生できませんでした。ファイルが見つからないか、壊れているか、対応していない形式の可能性があります。
 
+[files_cannot_play]
+## The same as file_cannot_play when more than one song failed: said once for all of them.
+en: Songs could not be played. Their files may be missing, damaged or in a format that is not supported.
+ja: 複数の曲を再生できませんでした。ファイルが見つからないか、壊れているか、対応していない形式の可能性があります。
+
 [library_no_music]
 ## The empty library page when the one music folder could be read but holds no file LatentJam can
 ## play. %1$s is the folder's name.

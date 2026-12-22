@@ -232,6 +232,9 @@ pub struct PlayerCore {
     file_failures: u64,
     failed_files: HashSet<TrackId>,
     failed_in: Option<(i64, TrackId)>,
+    /// How many files failed since another one played: those of `failed_files`, and opened files
+    /// that could not be read.
+    failed_songs: usize,
     save_path: Option<PathBuf>,
     saved_key: Option<SaveKey>,
     queue_generation: u64,
@@ -365,6 +368,7 @@ impl PlayerCore {
             sleep: SleepTimerController::new(SleepHost::default()),
             last_error: None,
             file_failures: 0,
+            failed_songs: 0,
             failed_files: HashSet::new(),
             failed_in: None,
             save_path,
@@ -1434,13 +1438,20 @@ impl PlayerCore {
                 Err(e) => failed.push(format!("{}: {e}", path.display())),
             }
         }
-        if !tracks.is_empty() {
+        let starts = !tracks.is_empty();
+        if starts {
             self.start_queue(tracks, 0, HashMap::new(), false);
         }
         // After the start, which clears the error of what played before.
         if !failed.is_empty() {
             self.last_error = Some(failed.join("; "));
             self.file_failures += 1;
+            self.failed_songs = failed.len();
+            if starts {
+                // What played before is over: it neither counts nor ends this row of failures.
+                self.failed_files.clear();
+                self.failed_in = None;
+            }
         }
     }
 
@@ -1674,14 +1685,16 @@ impl PlayerCore {
         if self.last_error.is_none() {
             // The listener started something since: whatever fails now is news.
             self.failed_files.clear();
+            self.failed_songs = 0;
         }
-        if self.failed_files.is_empty() && failures.is_empty() {
+        if self.failed_songs == 0 && failures.is_empty() {
             return;
         }
         if play.as_ref().map(|p| p.0) != self.failed_in.as_ref().map(|p| p.0) {
             let over = std::mem::replace(&mut self.failed_in, play);
             if over.is_some_and(|(_, track)| !self.failed_files.contains(&track)) {
                 self.failed_files.clear();
+                self.failed_songs = 0;
             }
         }
         let new = |f: &&PlaybackFailure| !self.failed_files.contains(&f.track_id);
@@ -1689,8 +1702,11 @@ impl PlayerCore {
             self.last_error = Some(failure_words(last));
             self.file_failures += 1;
         }
-        let failed = failures.iter().map(|f| f.track_id.clone());
-        self.failed_files.extend(failed);
+        for failure in failures {
+            if self.failed_files.insert(failure.track_id.clone()) {
+                self.failed_songs += 1;
+            }
+        }
     }
 
     // ----- publishing -----
@@ -1786,6 +1802,7 @@ impl PlayerCore {
             sleep_timer: self.sleep.state(),
             last_error: self.last_error.clone(),
             file_failures: self.file_failures,
+            failed_songs: self.failed_songs,
             user_starts: self.user_starts,
             history_clearing: self.history_clearing,
         }

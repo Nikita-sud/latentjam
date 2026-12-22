@@ -384,6 +384,7 @@ fn the_analysis_reasons_are_said_in_every_language() {
         let failed = [F::Skipped, F::Earlier, F::Unreadable, F::Unusable, F::Other];
         (stopped.map(s::analysis_stop_reason).into_iter())
             .chain(failed.map(s::analysis_failure_reason))
+            .chain([s::file_cannot_play(), s::files_cannot_play()])
             .collect()
     };
     let english = said(Lang::En);
