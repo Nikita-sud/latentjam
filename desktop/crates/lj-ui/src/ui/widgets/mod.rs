@@ -5,8 +5,11 @@
 
 pub mod bubble;
 pub mod clip;
+pub mod field;
 pub mod hand;
 pub mod hole;
+pub mod lines;
+pub mod mirror;
 pub mod reorder;
 pub mod row;
 pub mod wash;

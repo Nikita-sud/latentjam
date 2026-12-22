@@ -26,6 +26,7 @@ use crate::ui::components::{chip, cover, empty_state, kind_button, label, para, 
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::Frame;
 use crate::ui::widgets::clip::clip;
+use crate::ui::widgets::mirror::bar_at_end;
 use crate::ui::widgets::row::anchor;
 
 pub use canvas::Canvas;
@@ -237,19 +238,21 @@ fn map_body<'a>(app: &'a App, f: &Frame) -> El<'a> {
     }
     if uses_side_panel(width, height) {
         let side = side_panel_width(width, 1.0).max(300.0);
-        let panel = scrollable(
-            container(panel(app))
-                .padding(Padding {
-                    top: 4.0,
-                    right: PANEL_PAD,
-                    bottom: PANEL_PAD,
-                    left: 8.0,
-                })
-                .width(Length::Fill),
-        )
-        .style(styles::scrollbar(p))
-        .width(Length::Fixed(side))
-        .height(Length::Fill);
+        let panel = bar_at_end(
+            scrollable(
+                container(panel(app))
+                    .padding(Padding {
+                        top: 4.0,
+                        right: PANEL_PAD,
+                        bottom: PANEL_PAD,
+                        left: 8.0,
+                    })
+                    .width(Length::Fill),
+            )
+            .style(styles::scrollbar(p))
+            .width(Length::Fixed(side))
+            .height(Length::Fill),
+        );
         row![
             container(plot)
                 .padding(Padding {
@@ -266,24 +269,25 @@ fn map_body<'a>(app: &'a App, f: &Frame) -> El<'a> {
         .into()
     } else {
         let tall = portrait_plot_height(width).min((height - 2.0 * GAP).max(200.0));
-        scrollable(
-            column![
-                container(plot)
-                    .padding(Padding::from([0.0, GAP]))
-                    .width(Length::Fill)
-                    .height(Length::Fixed(tall)),
-                container(panel(app)).padding(Padding {
-                    top: PANEL_PAD,
-                    right: PANEL_PAD,
-                    bottom: PANEL_PAD,
-                    left: PANEL_PAD,
-                }),
-            ]
-            .width(Length::Fill),
+        bar_at_end(
+            scrollable(
+                column![
+                    container(plot)
+                        .padding(Padding::from([0.0, GAP]))
+                        .width(Length::Fill)
+                        .height(Length::Fixed(tall)),
+                    container(panel(app)).padding(Padding {
+                        top: PANEL_PAD,
+                        right: PANEL_PAD,
+                        bottom: PANEL_PAD,
+                        left: PANEL_PAD,
+                    }),
+                ]
+                .width(Length::Fill),
+            )
+            .style(styles::scrollbar(p))
+            .height(Length::Fill),
         )
-        .style(styles::scrollbar(p))
-        .height(Length::Fill)
-        .into()
     }
 }
 

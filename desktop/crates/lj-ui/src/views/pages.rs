@@ -23,6 +23,7 @@ use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::{Frame, Mode};
 use crate::ui::vlist::Offsets;
 use crate::ui::widgets::clip::{clip, width_of};
+use crate::ui::widgets::mirror::bar_at_end;
 use crate::ui::widgets::row::{anchor, row as row_area};
 use crate::ui::widgets::wash::wash;
 
@@ -501,7 +502,7 @@ fn album_sub(app: &App, a: usize) -> String {
         .clone()
         .unwrap_or_else(|| s::unknown_artist().to_string());
     match lj_library::catalog::album_year(&album.tracks) {
-        Some(y) => format!("{artist} \u{b7} {y}"),
+        Some(y) => crate::i18n::dots(&[artist, y.to_string()]),
         None => artist,
     }
 }
@@ -999,17 +1000,19 @@ fn search<'a>(app: &'a App, f: &Frame) -> El<'a> {
                 );
             }
         }
-        let body = scrollable(container(col).max_width(640).padding(Padding {
-            top: 4.0,
-            right: 12.0,
-            bottom: 16.0,
-            left: 24.0,
-        }))
-        .style(styles::scrollbar(p))
-        .height(Length::Fill);
+        let body = bar_at_end(
+            scrollable(container(col).max_width(640).padding(Padding {
+                top: 4.0,
+                right: 12.0,
+                bottom: 16.0,
+                left: 24.0,
+            }))
+            .style(styles::scrollbar(p))
+            .height(Length::Fill),
+        );
         // The same layers in every state: the search field in a narrow window keeps its focus
         // (and the typing) when the first letter swaps the hint for results.
-        return main_area(app, head, body.into(), true);
+        return main_area(app, head, body, true);
     }
     // While a search runs with no answer to show yet, nothing ("No matches" is only said of an
     // answer); the progress line follows once it lasts (`app::search`).

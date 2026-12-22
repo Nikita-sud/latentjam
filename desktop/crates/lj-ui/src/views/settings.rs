@@ -25,6 +25,7 @@ use crate::ui::components::{
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::{Frame, Mode};
 use crate::ui::widgets::clip::clip;
+use crate::ui::widgets::mirror::{self, bar_at_end, upright};
 
 const NAV: f32 = 300.0;
 
@@ -194,19 +195,18 @@ fn appearance<'a>(app: &'a App) -> El<'a> {
     .into()
 }
 
-/// "Language": the system's, or one of the phone's in its own name. Right-to-left languages are
-/// not offered until the window can be mirrored (see `i18n::Lang::shipped`).
+/// "Language": the system's, or one of the phone's in its own name.
 fn language<'a>(app: &'a App) -> El<'a> {
     use crate::i18n::Lang;
     let look = app.look;
-    let chosen = Lang::from_code(&app.settings.language).filter(|l| l.shipped());
+    let chosen = Lang::from_code(&app.settings.language);
     let mut chips = vec![chip(
         look,
         s::language_system(),
         chosen.is_none(),
         Message::SetLanguage(None),
     )];
-    for l in Lang::ALL.into_iter().filter(|l| l.shipped()) {
+    for l in Lang::ALL {
         chips.push(chip(
             look,
             l.native_name(),
@@ -411,6 +411,31 @@ pub(super) fn output_device<'a>(app: &'a App) -> El<'a> {
     card(app, s::output_title(), col.into())
 }
 
+/// A slider across a card: `value` between `from` and `to` in steps of `step`.
+fn amount<'a>(
+    p: Pal,
+    on: bool,
+    (from, to): (f32, f32),
+    value: f32,
+    step: f32,
+    change: impl Fn(f32) -> Message + Copy + 'a,
+) -> El<'a> {
+    mirror::slider(move |turned| {
+        let shown = if turned { from + to - value } else { value };
+        slider(from..=to, shown, change)
+            .step(step)
+            .style(move |theme: &iced::Theme, status| {
+                let mut look = handle(p, on)(theme, status);
+                if turned {
+                    let (before, after) = look.rail.backgrounds;
+                    look.rail.backgrounds = (after, before);
+                }
+                look
+            })
+            .into()
+    })
+}
+
 /// A slider's look on this page; `on` says it does something now.
 fn handle(p: Pal, on: bool) -> impl Fn(&iced::Theme, slider::Status) -> slider::Style {
     move |_: &iced::Theme, _| slider::Style {
@@ -461,11 +486,9 @@ pub(super) fn output_level<'a>(app: &'a App) -> El<'a> {
                     32.0,
                     (pre > -3000).then_some(Message::X(X::Preamp(pre - 50)))
                 ),
-                slider(-3000.0..=0.0, pre as f32, |x: f32| Message::X(X::Preamp(
-                    x as i32
-                )))
-                .step(50.0_f32)
-                .style(handle(p, true)),
+                amount(p, true, (-3000.0, 0.0), pre as f32, 50.0, |x| {
+                    Message::X(X::Preamp(x as i32))
+                }),
                 kind_button(
                     look,
                     Kind::Tonal,
@@ -614,11 +637,9 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
             Space::new().width(Length::Fill),
             label(format!("{}%", eq.bass / 10), SECONDARY, p.dim)
         ],
-        slider(0.0..=1000.0, eq.bass as f32, |x: f32| {
+        amount(p, eq.enabled, (0.0, 1000.0), eq.bass as f32, 10.0, |x| {
             Message::X(X::EqBass(((x / 10.0).round() * 10.0) as i32))
         })
-        .step(10.0_f32)
-        .style(handle(p, eq.enabled))
     ]
     .spacing(6);
     let end = app.x.eq_scale.get() as i32;
@@ -658,8 +679,9 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
                 Space::new().width(Length::Fill),
                 label(s::level_reserve(-headroom), SECONDARY, p.dim)
             ],
-            graph,
-            bands,
+            // Low to high is left to right in every language: an axis, not a line of words.
+            upright(graph),
+            upright(bands),
             para(s::freq_note(), CAPTION, p.dim),
             bass,
         ]
@@ -699,7 +721,7 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
         s::transitions(),
         column![
             row![
-                para(s::transitions_note(), SECONDARY, p.dim).width(Length::Fill),
+                container(para(s::transitions_note(), SECONDARY, p.dim)).width(Length::Fill),
                 label(
                     if xf == 0 {
                         s::transitions_off().to_string()
@@ -711,11 +733,9 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
                 )
             ]
             .spacing(12),
-            slider(0.0..=12.0, xf as f32, |x: f32| {
+            amount(p, true, (0.0, 12.0), xf as f32, 1.0, |x| {
                 Message::X(X::Crossfade(x.round() as i32))
-            })
-            .step(1.0_f32)
-            .style(handle(p, true)),
+            }),
             setting_row(
                 app,
                 s::adaptive_crossfade(),
@@ -1320,7 +1340,7 @@ fn exclusions<'a>(app: &'a App) -> El<'a> {
                 || id.as_str().to_string(),
                 |t| match t.artists.is_empty() {
                     true => t.title.clone(),
-                    false => format!("{} \u{2014} {}", t.title, t.artists.join(", ")),
+                    false => crate::i18n::join(&[&t.title, &t.artists.join(", ")], " \u{2014} "),
                 },
             );
         list = list.push(back(
@@ -1486,17 +1506,18 @@ fn section<'a>(app: &'a App, width: f32) -> El<'a> {
 }
 
 fn scroll<'a>(app: &'a App, inner: El<'a>) -> El<'a> {
-    scrollable(container(inner).padding(Padding {
-        top: 0.0,
-        right: 16.0,
-        bottom: 24.0,
-        left: 16.0,
-    }))
-    .id(crate::app::MAIN_LIST)
-    .on_scroll(Message::Scrolled)
-    .style(styles::scrollbar(app.look.p))
-    .height(Length::Fill)
-    .into()
+    bar_at_end(
+        scrollable(container(inner).padding(Padding {
+            top: 0.0,
+            right: 16.0,
+            bottom: 24.0,
+            left: 16.0,
+        }))
+        .id(crate::app::MAIN_LIST)
+        .on_scroll(Message::Scrolled)
+        .style(styles::scrollbar(app.look.p))
+        .height(Length::Fill),
+    )
 }
 
 pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
@@ -1548,8 +1569,10 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     ]
     .spacing(14);
     let body = row![
-        container(scrollable(nav(app, Length::Fixed(NAV), true)).style(styles::scrollbar(p)))
-            .height(Length::Fill),
+        container(bar_at_end(
+            scrollable(nav(app, Length::Fixed(NAV), true)).style(styles::scrollbar(p))
+        ))
+        .height(Length::Fill),
         container(Space::new())
             .width(Length::Fixed(1.0))
             .height(Length::Fill)

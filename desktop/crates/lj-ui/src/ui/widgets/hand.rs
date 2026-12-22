@@ -15,13 +15,14 @@ use iced::{Element, Event, Length, Rectangle, Size, Vector};
 
 pub struct Hand<'a, Message> {
     content: Element<'a, Message>,
-    /// The scrollbar's strip at the right edge.
+    /// The scrollbar's strip at the end of the lines (`mirror::bar_at_end`).
     bar: f32,
     on_hand: Box<dyn Fn(bool) -> Message + 'a>,
 }
 
-/// `content` (a scrollable list) telling `on_hand(true)` when its scrollbar (the right `bar`
-/// pixels) is pressed, and `on_hand(false)` when it is let go or the wheel scrolls over it.
+/// `content` (a scrollable list) telling `on_hand(true)` when its scrollbar (`bar` pixels at the
+/// end of its lines) is pressed, and `on_hand(false)` when it is let go or the wheel scrolls
+/// over it.
 pub fn hand<'a, Message: 'a>(
     bar: f32,
     on_hand: impl Fn(bool) -> Message + 'a,
@@ -102,7 +103,11 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Hand<'_, Message>
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let strip = Rectangle {
-                    x: b.x + b.width - self.bar,
+                    x: if crate::i18n::rtl() {
+                        b.x
+                    } else {
+                        b.x + b.width - self.bar
+                    },
                     width: self.bar,
                     ..b
                 };

@@ -118,9 +118,7 @@ impl App {
             .or_else(|| self.outputs.default_device());
         let name = device.map_or_else(|| s::output_system_default().into(), |d| d.name.clone());
         match self.ps.equalizer.preamp {
-            level if level < 0 => {
-                format!("{name} \u{b7} {}", s::db_words(level as f32 / 100.0))
-            }
+            level if level < 0 => crate::i18n::dots(&[name, s::db_words(level as f32 / 100.0)]),
             _ => name,
         }
     }

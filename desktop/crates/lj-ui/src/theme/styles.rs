@@ -244,8 +244,8 @@ pub fn scrollbar(p: Pal) -> impl Fn(&Theme, scrollable::Status) -> scrollable::S
 }
 
 /// A text field drawn without its own box (the box is the container around it).
-pub fn bare_input(p: Pal) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
-    move |_, _| text_input::Style {
+pub fn bare_input(p: Pal) -> impl Fn(text_input::Status) -> text_input::Style + Copy {
+    move |_| text_input::Style {
         background: Background::Color(Color::TRANSPARENT),
         border: Border::default(),
         icon: p.dim,

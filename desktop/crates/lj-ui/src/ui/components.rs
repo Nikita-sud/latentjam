@@ -7,12 +7,16 @@
 
 use std::time::Duration;
 
-use iced::widget::{button, column, container, image, row, stack, text, tooltip, Space};
-use iced::{alignment, Alignment, Background, Color, Element, Length, Padding};
+use iced::widget::{
+    button, column, container, image, progress_bar, row, stack, text, tooltip, Space,
+};
+use iced::{alignment, Alignment, Background, Border, Color, Element, Length, Padding};
 
 use super::icons::{icon, Icon};
 use super::menu::{Entry, Item};
 use super::widgets::clip::clip;
+use super::widgets::lines::centred_lines;
+use crate::i18n::{reads_rtl, rtl};
 use crate::theme::styles::{self, Kind};
 use crate::theme::{alpha, motion, size, Look, Pal, Type, CAPTION, MEDIUM, SECONDARY, SEMIBOLD};
 
@@ -24,6 +28,53 @@ pub fn label<'a, M: 'a>(s: impl text::IntoFragment<'a>, ty: Type, color: Color) 
         .font(ty.font)
         .color(color)
         .wrapping(text::Wrapping::None)
+        .into()
+}
+
+/// `t`, showing `words`, with its lines at the start of its room. iced starts a line where the
+/// line's own language does, which is the window's side for all but a name in another script:
+/// a left-to-right one in a right-to-left window.
+pub fn at_start<'a>(t: text::Text<'a>, words: &str) -> text::Text<'a> {
+    if rtl() && !reads_rtl(words) {
+        t.align_x(text::Alignment::Right)
+    } else {
+        t
+    }
+}
+
+/// Wrapped text with its lines centred.
+pub fn centred<'a, M: 'a>(words: String, ty: Type, color: Color) -> Element<'a, M> {
+    if rtl() {
+        centred_lines(words, ty, color)
+    } else {
+        para(words, ty, color)
+            .align_x(alignment::Horizontal::Center)
+            .into()
+    }
+}
+
+/// How far something is, as a thin bar that fills along the reading direction.
+pub fn progress<'a, M: 'a>(p: Pal, done: f32) -> Element<'a, M> {
+    let rest = alpha(p.primary, 0.2);
+    let girth = 4.0;
+    if rtl() {
+        // iced's own fills from the left whatever its box; two boxes in a row are mirrored.
+        let a = (done.clamp(0.0, 1.0) * 1000.0).round() as u16;
+        let part = |portion, color| {
+            container(Space::new())
+                .width(Length::FillPortion(portion))
+                .height(girth)
+                .style(styles::line(color))
+        };
+        return row![part(a.max(1), p.primary), part((1000 - a).max(1), rest)].into();
+    }
+    progress_bar(0.0..=1.0, done)
+        .girth(girth)
+        .style(move |_| progress_bar::Style {
+            background: Background::Color(rest),
+            bar: Background::Color(p.primary),
+            border: Border::default(),
+        })
         .into()
 }
 
@@ -56,7 +107,8 @@ pub fn tips_paused() -> bool {
 /// The side is the one with room that covers nothing the pointer is after: above for controls
 /// low in the window (the player bar, cards), below for the controls along the top (page and
 /// panel headers, the big player's head), where above would run into the title bar and be
-/// pushed back down over the control itself; beside for the narrow rail's icons.
+/// pushed back down over the control itself; beside for the narrow rail's icons (`Right` is
+/// the side the lines run to: the left in a right-to-left window).
 pub fn tip<'a, M: 'a>(
     content: impl Into<Element<'a, M>>,
     words: impl Into<String>,
@@ -67,6 +119,10 @@ pub fn tip<'a, M: 'a>(
     if words.is_empty() || tips_paused() {
         return content.into();
     }
+    let position = match position {
+        tooltip::Position::Right if rtl() => tooltip::Position::Left,
+        other => other,
+    };
     tooltip(
         content,
         container(label(words, CAPTION, p.on))
@@ -604,26 +660,21 @@ pub fn empty_state<'a, M: 'a>(
     sub: &str,
     action: Option<Element<'a, M>>,
 ) -> Element<'a, M> {
-    let mut col = column![para(
+    let mut col = column![centred(
         words.to_string(),
         Type::new(16.0, 24.0, crate::theme::REGULAR),
         p.on
-    )
-    .align_x(alignment::Horizontal::Center)
-    .width(Length::Shrink)]
+    )]
     .spacing(12)
     .align_x(Alignment::Center)
     .max_width(460);
     if !sub.is_empty() {
         col = col.push(
-            container(
-                para(
-                    sub.to_string(),
-                    SECONDARY.weight(crate::theme::REGULAR),
-                    p.dim,
-                )
-                .align_x(alignment::Horizontal::Center),
-            )
+            container(centred(
+                sub.to_string(),
+                SECONDARY.weight(crate::theme::REGULAR),
+                p.dim,
+            ))
             .max_width(420),
         );
     }

@@ -15,6 +15,7 @@ use crate::app::stats::{
     DAY_MS,
 };
 use crate::app::{App, Message};
+use crate::i18n::{dots, join, rtl};
 use crate::strings as s;
 use crate::theme::styles;
 use crate::theme::{alpha, Type, BODY, CAPTION, MEDIUM, SECONDARY, SEMIBOLD};
@@ -22,6 +23,7 @@ use crate::ui::components::{chip, cover, kind_button, label, para, tip};
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::{Frame, Mode};
 use crate::ui::widgets::clip::clip;
+use crate::ui::widgets::mirror::bar_at_end;
 use crate::ui::widgets::row::row as row_area;
 use lj_history::insights::{ActivityScale, RankedName, MIN_NEW_PLAYS_BASE};
 use lj_history::types::TrackId;
@@ -262,7 +264,7 @@ fn on_repeat<'a>(app: &'a App, d: &'a StatsData) -> Option<El<'a>> {
                     };
                     let (title, artist) =
                         d.names.get(track_id.as_str()).cloned().unwrap_or_default();
-                    let detail = format!("{artist} \u{b7} {}", s::on_days(*days, *plays));
+                    let detail = dots(&[artist, s::on_days(*days, *plays)]);
                     let picture = app.thumb(song, crate::app::ROW_COVER);
                     let row = pictured(app, picture, title, detail, Some(*weight / top));
                     col = col.push(songs.row(app, song, row));
@@ -777,7 +779,7 @@ fn song_card<'a, 't>(
     for (id, song, words) in rows {
         let (title, artist) = d.names.get(id.as_str()).cloned().unwrap_or_default();
         let picture = app.thumb(song, crate::app::ROW_COVER);
-        let detail = format!("{artist} \u{b7} {words}");
+        let detail = dots(&[artist, words]);
         let inner = pictured(app, picture, title, detail, None);
         col = col.push(songs.row(app, song, inner));
     }
@@ -800,6 +802,12 @@ fn year_ago<'a>(app: &'a App, d: &'a StatsData) -> Option<El<'a>> {
     let rows =
         (d.habits.year_ago.iter()).map(|t| (&t.track_id, s::listens(t.plays.max(0) as usize)));
     song_card(app, d, s::stats_year_ago(), rows, None)
+}
+
+/// "→ Title": what is heard after the song above, the arrow along the reading direction.
+fn then(title: &str) -> String {
+    let arrow = if rtl() { "\u{2190}" } else { "\u{2192}" };
+    join(&[arrow, title], " ")
 }
 
 /// "Your patterns": staying with an artist, and what often follows what.
@@ -850,7 +858,7 @@ fn patterns<'a>(app: &'a App, d: &'a StatsData) -> Option<El<'a>> {
                     row![picture(from), picture(to)].spacing(4),
                     column![
                         clip(title(&q.from), BODY).color(p.on),
-                        clip(format!("\u{2192} {}", title(&q.to)), BODY).color(p.on),
+                        clip(then(&title(&q.to)), BODY).color(p.on),
                     ]
                     .width(Length::Fill),
                     count
@@ -978,17 +986,19 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
             .into()
         }
     };
-    let body = scrollable(container(body).padding(Padding {
-        top: 0.0,
-        right: 16.0,
-        bottom: 24.0,
-        left: 16.0,
-    }))
-    .id(crate::app::MAIN_LIST)
-    .on_scroll(Message::Scrolled)
-    .style(styles::scrollbar(p))
-    .height(Length::Fill);
-    main_area(app, head, body.into(), false)
+    let body = bar_at_end(
+        scrollable(container(body).padding(Padding {
+            top: 0.0,
+            right: 16.0,
+            bottom: 24.0,
+            left: 16.0,
+        }))
+        .id(crate::app::MAIN_LIST)
+        .on_scroll(Message::Scrolled)
+        .style(styles::scrollbar(p))
+        .height(Length::Fill),
+    );
+    main_area(app, head, body, false)
 }
 
 /// A playlist's picture in a statistics row: its own cover, else its first track's that is in

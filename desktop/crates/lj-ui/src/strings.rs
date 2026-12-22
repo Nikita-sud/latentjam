@@ -615,7 +615,10 @@ pub fn song_cannot_play(file: &lj_player::FailedFile) -> String {
 }
 /// "Next: Title — Artist".
 pub fn next_up(title: &str, artist: &str) -> String {
-    f(tmpl::next_up(), &[&format!("{title} \u{2014} {artist}")])
+    f(
+        tmpl::next_up(),
+        &[&i18n::join(&[title, artist], " \u{2014} ")],
+    )
 }
 /// "Output: DacMagic": the output the level is for.
 pub fn output_route(name: &str) -> String {
@@ -654,7 +657,7 @@ pub fn seconds(n: i32) -> String {
     f(tmpl::seconds(), &[&n])
 }
 pub fn version_line(v: &str) -> String {
-    format!("{} {v}", version())
+    format!("{} {}", version(), i18n::isolate(v))
 }
 /// "34.2 MB", "512 KB".
 pub fn size_words(bytes: u64) -> String {

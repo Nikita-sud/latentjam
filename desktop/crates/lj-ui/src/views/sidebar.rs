@@ -13,6 +13,7 @@ use crate::theme::{size, styles, Type, BODY, BRAND, CAPTION, REGULAR, SEMIBOLD};
 use crate::ui::components::{icon_button_under, kbd, label, primary_key, tip};
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::{Frame, Mode};
+use crate::ui::widgets::field::field as text_field;
 
 pub fn page_icon(p: &Page) -> Icon {
     match p {
@@ -209,7 +210,9 @@ pub fn search_field(app: &App) -> El<'_> {
         .size(13)
         .line_height(iced::widget::text::LineHeight::Absolute(18.0.into()))
         .font(REGULAR)
-        .style(styles::bare_input(p));
+        .width(Length::Fill);
+    let look = styles::bare_input(p);
+    let input = text_field(input, &app.search, SEARCH, true, look);
     let tail: El<'_> = if app.search.is_empty() {
         kbd(p, &format!("{} K", primary_key()))
     } else {
@@ -226,13 +229,9 @@ pub fn search_field(app: &App) -> El<'_> {
         )
     };
     container(
-        row![
-            icon(Icon::Search, 18.0, p.dim, true),
-            input.width(Length::Fill),
-            tail
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),
+        row![icon(Icon::Search, 18.0, p.dim, true), input, tail]
+            .spacing(8)
+            .align_y(Alignment::Center),
     )
     .padding(Padding {
         top: 0.0,

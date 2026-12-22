@@ -132,7 +132,7 @@ impl Offer {
         let found = s::m3u_import_found(self.matched_count(), self.entry_count());
         match self.skipped() {
             0 => found,
-            n => format!("{found} \u{b7} {}", s::m3u_import_skipped(n)),
+            n => crate::i18n::dots(&[found, s::m3u_import_skipped(n)]),
         }
     }
 

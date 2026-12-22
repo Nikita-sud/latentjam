@@ -17,6 +17,7 @@ use crate::app::foryou::{
     HEADING_H, HERO_BLOCK, HERO_COVER, HERO_H, HERO_MAX, ROW_PAD, SECTION_H,
 };
 use crate::app::{App, Message, MAIN_LIST};
+use crate::i18n::{dots, rtl};
 use crate::strings as s;
 use crate::theme::styles::{self, Kind};
 use crate::theme::{alpha, Type, BODY, MEDIUM, SECONDARY, SEMIBOLD};
@@ -24,6 +25,7 @@ use crate::ui::components::{cover, empty_state, icon_button, kind_button, label}
 use crate::ui::icons::Icon;
 use crate::ui::layout::Frame;
 use crate::ui::widgets::clip::clip;
+use crate::ui::widgets::mirror::{bar_at_end, mirror, upright};
 use crate::ui::widgets::row::row as row_area;
 use lj_foryou::rhythm::ForYouDaypart;
 use lj_foryou::{ForYouCaption, ForYouCard, ForYouKicker, ForYouSection, ForYouSectionKind};
@@ -101,11 +103,8 @@ fn caption(card: &ForYouCard) -> String {
         (None, Some(c)) => Some(s::tracks(c.tracks.len())),
         (None, None) => None,
     };
-    [artist, reason]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" \u{b7} ")
+    let parts: Vec<String> = [artist, reason].into_iter().flatten().collect();
+    dots(&parts)
 }
 
 /// The For You page.
@@ -169,19 +168,21 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         count += section.cards.len();
     }
     col = col.push(Space::new().height(Length::Fixed(16.0)));
-    let body = scrollable(col)
-        .id(MAIN_LIST)
-        .on_scroll(Message::Scrolled)
-        .direction(scrollable::Direction::Vertical(
-            scrollable::Scrollbar::new()
-                .width(6)
-                .scroller_width(6)
-                .margin(2),
-        ))
-        .style(styles::scrollbar(p))
-        .width(Length::Fill)
-        .height(Length::Fill);
-    main_area(app, head, body.into(), true)
+    let body = bar_at_end(
+        scrollable(col)
+            .id(MAIN_LIST)
+            .on_scroll(Message::Scrolled)
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new()
+                    .width(6)
+                    .scroller_width(6)
+                    .margin(2),
+            ))
+            .style(styles::scrollbar(p))
+            .width(Length::Fill)
+            .height(Length::Fill),
+    );
+    main_area(app, head, body, true)
 }
 
 /// The hero: the accent's wash, the cover, why this one leads, and Play.
@@ -226,7 +227,9 @@ fn hero_card<'a>(
         p,
     );
     let radius = app.look.r(24.0);
-    let wash = gradient::Linear::new(Radians(std::f32::consts::FRAC_PI_2))
+    // Strongest behind the cover, whichever side it is on.
+    let quarter = std::f32::consts::FRAC_PI_2;
+    let wash = gradient::Linear::new(Radians(if rtl() { 3.0 * quarter } else { quarter }))
         .add_stop(0.0, alpha(paints.vivid, 0.22))
         .add_stop(1.0, alpha(paints.vivid, 0.05));
     let border = alpha(paints.ink, 0.16);
@@ -291,16 +294,28 @@ fn shelf<'a>(
         let selected = cursor == Some(first + j);
         cards = cards.push(card_view(app, i, j, card, shown.contains(&j), selected));
     }
-    let strip = scrollable(container(cards).padding(Padding::from([0.0, ROW_PAD])))
+    // Right to left the row starts at its right end and its offset is counted from there: the
+    // list itself stays as it is, its cards are mirrored.
+    let bar = scrollable::Scrollbar::new().width(0).scroller_width(0);
+    let bar = if rtl() {
+        bar.anchor(scrollable::Anchor::End)
+    } else {
+        bar
+    };
+    let mut cards = container(cards).padding(Padding::from([0.0, ROW_PAD]));
+    let full = row_width(section.cards.len());
+    if rtl() {
+        // A few cards start at the right too.
+        cards = cards.width(Length::Fixed(full.max(width)));
+    }
+    let cards = mirror(cards);
+    let strip = scrollable(cards)
         .id(row_id(i))
         .on_scroll(move |v| fy(Fy::RowScrolled(i, v)))
-        .direction(scrollable::Direction::Horizontal(
-            scrollable::Scrollbar::new().width(0).scroller_width(0),
-        ))
+        .direction(scrollable::Direction::Horizontal(bar))
         .width(Length::Fill)
         .height(Length::Fixed(CARDS_H));
-    let full = row_width(section.cards.len());
-    let mut layers = stack![strip];
+    let mut layers = stack![upright(strip)];
     if app.fy.hover == Some(i) {
         let arrow = |icon: Icon, words: &'static str, forward: bool| {
             container(icon_button(
@@ -321,13 +336,19 @@ fn shelf<'a>(
                 left: 8.0,
             })
         };
+        // The words name the side of the window the arrow is on.
+        let (back, on) = if rtl() {
+            (s::scroll_right(), s::scroll_left())
+        } else {
+            (s::scroll_left(), s::scroll_right())
+        };
         let mut arrows = row![].width(Length::Fill);
         if x > 0.5 {
-            arrows = arrows.push(arrow(Icon::ChevronLeft, s::scroll_left(), false));
+            arrows = arrows.push(arrow(Icon::ChevronLeft, back, false));
         }
         arrows = arrows.push(Space::new().width(Length::Fill));
         if x + width < full - 0.5 {
-            arrows = arrows.push(arrow(Icon::ChevronRight, s::scroll_right(), true));
+            arrows = arrows.push(arrow(Icon::ChevronRight, on, true));
         }
         layers = layers.push(arrows);
     }

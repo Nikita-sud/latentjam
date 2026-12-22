@@ -5,8 +5,8 @@
 //! finder's progress, then a summary with "Keep recommended copies" and a card a group, each copy
 //! with its facts and path; "Keep selected copy" asks first, as the phone does.
 
-use iced::widget::{button, column, container, progress_bar, row, scrollable, Space};
-use iced::{Alignment, Background, Border, Length, Padding};
+use iced::widget::{button, column, container, row, scrollable, Space};
+use iced::{Alignment, Border, Length, Padding};
 
 use super::dialogs::{buttons, modal, title};
 use super::pages::card;
@@ -17,11 +17,12 @@ use crate::app::{App, Message};
 use crate::i18n::{fmt, tmpl};
 use crate::strings as s;
 use crate::theme::styles::{self, Kind};
-use crate::theme::{alpha, Type, BODY, CAPTION, SECONDARY, SEMIBOLD};
-use crate::ui::components::{icon_button, kind_button, label, para};
+use crate::theme::{Type, BODY, CAPTION, SECONDARY, SEMIBOLD};
+use crate::ui::components::{icon_button, kind_button, label, para, progress};
 use crate::ui::icons::Icon;
 use crate::ui::layout::Frame;
 use crate::ui::widgets::clip::clip;
+use crate::ui::widgets::mirror::bar_at_end;
 use lj_duplicates::{DuplicateCopy, DuplicateGroup};
 
 fn dp(d: Dp) -> Message {
@@ -29,11 +30,8 @@ fn dp(d: Dp) -> Message {
 }
 
 fn dotted(parts: Vec<String>) -> String {
-    parts
-        .into_iter()
-        .filter(|p| !p.is_empty())
-        .collect::<Vec<_>>()
-        .join(" \u{b7} ")
+    let parts: Vec<String> = parts.into_iter().filter(|p| !p.is_empty()).collect();
+    crate::i18n::dots(&parts)
 }
 
 /// A radio mark (20 px): a ring, with a dot when chosen.
@@ -237,15 +235,9 @@ pub(super) fn card_view<'a>(app: &'a App) -> El<'a> {
     let enabled = !d.busy && d.scanning.is_none();
     let mut body = column![para(s::dup_body(), SECONDARY, p.dim)].spacing(12);
     if let Some(done) = d.scanning {
-        body = body.push(label(s::dup_scanning(), BODY, p.on)).push(
-            progress_bar(0.0..=1.0, done)
-                .girth(4.0)
-                .style(move |_| progress_bar::Style {
-                    background: Background::Color(alpha(p.primary, 0.2)),
-                    bar: Background::Color(p.primary),
-                    border: Border::default(),
-                }),
-        );
+        body = body
+            .push(label(s::dup_scanning(), BODY, p.on))
+            .push(progress(p, done));
     } else if d.failed {
         body = body
             .push(para(s::manage_failed(), BODY, p.on))
@@ -369,7 +361,7 @@ pub(super) fn dialog<'a>(app: &'a App, f: &Frame, ask: &'a Ask) -> El<'a> {
         460.0,
         column![
             title(app, s::dup_title()),
-            container(scrollable(words).style(styles::scrollbar(p)))
+            container(bar_at_end(scrollable(words).style(styles::scrollbar(p))))
                 .max_height((f.height - 260.0).max(120.0)),
             buttons(vec![
                 kind_button(

@@ -8,6 +8,7 @@
 use iced::keyboard::key::{Code, Named, Physical};
 use iced::keyboard::{Key, Modifiers};
 
+use crate::i18n::rtl;
 use crate::ui::selection::Step;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -159,7 +160,9 @@ fn named(n: Named, m: Modifiers, primary: bool, plain: bool, mac: bool) -> Optio
         Named::Space if plain && !m.shift() => Some(Action::Toggle),
         Named::ArrowRight if primary && !m.alt() => Some(Action::Next),
         Named::ArrowLeft if primary && !m.alt() => Some(Action::Previous),
-        Named::ArrowLeft if m.alt() && !primary => Some(Action::Back),
+        // The way the page's own back arrow points.
+        Named::ArrowLeft if m.alt() && !primary && !rtl() => Some(Action::Back),
+        Named::ArrowRight if m.alt() && !primary && rtl() => Some(Action::Back),
         Named::ArrowRight if plain => Some(Action::Seek(if m.shift() { 30 } else { 5 })),
         Named::ArrowLeft if plain => Some(Action::Seek(if m.shift() { -30 } else { -5 })),
         Named::ArrowUp if primary && !m.alt() => Some(Action::Volume(0.05)),
@@ -193,15 +196,16 @@ fn named(n: Named, m: Modifiers, primary: bool, plain: bool, mac: bool) -> Optio
 
 /// For You's own keys, taken before the table above while For You is the page in front: plain
 /// ← and → walk along a row of cards (elsewhere they seek; ↑ and ↓ go from row to row through
-/// the table's moves). The answer is the direction: `true` forward. Keys with a modifier stay the
+/// the table's moves). The answer is the direction: `true` forward, which is ← where the cards
+/// run right to left. Keys with a modifier stay the
 /// window's (Shift+arrows still seek by 30 s, ⌘/Ctrl+arrows still skip).
 pub fn foryou_key(key: &Key, m: Modifiers) -> Option<bool> {
     if m.control() || m.logo() || m.alt() || m.shift() {
         return None;
     }
     match key {
-        Key::Named(Named::ArrowLeft) => Some(false),
-        Key::Named(Named::ArrowRight) => Some(true),
+        Key::Named(Named::ArrowLeft) => Some(rtl()),
+        Key::Named(Named::ArrowRight) => Some(!rtl()),
         _ => None,
     }
 }
@@ -473,5 +477,19 @@ mod tests {
         ] {
             assert_eq!(foryou_key(&named_key(Named::ArrowRight), m), None);
         }
+    }
+
+    #[test]
+    fn right_to_left_the_arrows_follow_the_cards_and_back_but_not_time() {
+        crate::i18n::set(crate::i18n::Lang::He);
+        let key = |n, m| action(&named_key(n), m, false);
+        assert_eq!(key(Named::ArrowRight, Modifiers::ALT), Some(Action::Back));
+        assert_eq!(key(Named::ArrowLeft, Modifiers::ALT), None);
+        assert_eq!(foryou_key(&named_key(Named::ArrowLeft), NONE), Some(true));
+        assert_eq!(foryou_key(&named_key(Named::ArrowRight), NONE), Some(false));
+        // The time line and Previous/Next stay as they are drawn: left to right.
+        assert_eq!(key(Named::ArrowRight, NONE), Some(Action::Seek(5)));
+        assert_eq!(key(Named::ArrowRight, Modifiers::CTRL), Some(Action::Next));
+        crate::i18n::set(crate::i18n::Lang::En);
     }
 }

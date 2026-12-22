@@ -26,7 +26,7 @@ use crate::Deps;
 
 const ENV: &str = "LATENTJAM_LANG_SHOTS";
 
-fn scratch(name: &str) -> PathBuf {
+pub(super) fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("lj-lang-shots-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("data")).expect("data folder");
@@ -35,7 +35,7 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 /// The program's parts as `main` joins them, over a silent output and no analysis models.
-fn deps(root: &Path) -> Deps {
+pub(super) fn deps(root: &Path) -> Deps {
     let dirs = AppDirs {
         data: root.join("data"),
         cache: root.join("cache"),
@@ -68,7 +68,7 @@ fn deps(root: &Path) -> Deps {
 }
 
 /// A small library whose words come in several scripts, as a real one's do.
-fn tracks() -> Vec<Track> {
+pub(super) fn tracks() -> Vec<Track> {
     const TITLES: [(&str, &str); 8] = [
         ("Morning Light", "Ada Lumen"),
         ("夜に駆ける", "YOASOBI"),
@@ -107,7 +107,7 @@ fn tracks() -> Vec<Track> {
         .collect()
 }
 
-fn app(root: &Path, dark: bool, width: f32, height: f32) -> App {
+pub(super) fn app(root: &Path, dark: bool, width: f32, height: f32) -> App {
     let (mut app, _) = App::boot(deps(root));
     let lib = Lib::build(Arc::from(tracks()));
     let _ = app.update(Message::LibraryReady(app.scan_generation, Arc::new(lib)));
@@ -122,7 +122,7 @@ fn app(root: &Path, dark: bool, width: f32, height: f32) -> App {
 
 /// A headless renderer of this name ("tiny-skia" or "wgpu"); `None` when the computer offers
 /// no such device (a graphics card is not always there for tests).
-fn renderer(backend: &str) -> Option<iced::Renderer> {
+pub(super) fn renderer(backend: &str) -> Option<iced::Renderer> {
     iced::advanced::graphics::text::font_system()
         .write()
         .expect("font system")
@@ -137,7 +137,12 @@ fn renderer(backend: &str) -> Option<iced::Renderer> {
 /// Draws the window, the pointer resting at `at` past a tooltip's delay when given; writes the
 /// picture to `<LATENTJAM_LANG_SHOTS>/<name>.png` when asked. Answers whether an overlay (a
 /// tooltip) was drawn, and the pixels.
-fn render(r: &mut iced::Renderer, app: &App, name: &str, at: Option<Point>) -> (bool, Vec<u8>) {
+pub(super) fn render(
+    r: &mut iced::Renderer,
+    app: &App,
+    name: &str,
+    at: Option<Point>,
+) -> (bool, Vec<u8>) {
     use iced::advanced::{clipboard, Shell};
     let window = app.size;
     let viewport = Rectangle::with_size(window);
@@ -286,13 +291,12 @@ fn about_says_when_there_is_no_log_to_show() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The window in every language the phone speaks (the held-back right-to-left ones too, to see
-/// how far they are), and in the pseudo-locale whose every text is half as long again: the For
-/// You page, the Tracks page with its sidebar, Settings (Appearance with the language choice,
-/// SMART), a dialog, the Map page (before its map; the map itself is in `map_shots`) and
-/// Statistics, at the default size and at a narrow one. The pictures are for looking at; the
-/// test checks that every page of every language draws. The languages are drawn side by side,
-/// each on its own thread (each thread speaks its own language in a test).
+/// The window in every language the phone speaks, and in the pseudo-locale whose every text is
+/// half as long again: the For You page, the Tracks page with its sidebar, Settings (Appearance
+/// with the language choice, SMART), a dialog, the Map page (before its map; the map itself is
+/// in `map_shots`) and Statistics, at the default size and at a narrow one. The pictures are for
+/// looking at; the test checks that every page of every language draws. The languages are drawn
+/// side by side, each on its own thread (each thread speaks its own language in a test).
 ///
 /// Without `LATENTJAM_LANG_SHOTS` only the software renderer draws; with it, the GPU one too.
 #[test]
@@ -343,9 +347,7 @@ fn draw_languages(n: usize, langs: Vec<(String, crate::i18n::Lang, bool)>) {
         };
         for (code, l, pseudo) in &langs {
             let _ = a.update(Message::SetLanguage(Some(*l)));
-            // Held back, not offered: the setting follows the system; drawn all the same.
-            assert_eq!(i18n::lang() == *l, l.shipped(), "{code}");
-            i18n::set(*l);
+            assert_eq!(i18n::lang(), *l, "{code}");
             i18n::set_pseudo(*pseudo);
             crate::fonts::install(*l, &[]);
             for (w, h) in [(1280.0, 800.0), (900.0, 640.0)] {
@@ -403,7 +405,7 @@ fn the_chosen_language_is_kept_and_spoken_at_once() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// Every menu, in every shipped language, is wide enough for each of its items whole (the
+/// Every menu, in every language, is wide enough for each of its items whole (the
 /// phone's menus size to their content): the track and queue menus with their submenus, the
 /// player's ⋮, the mode button's, the sort menus of Tracks and Albums, an album's ⋮ and a For
 /// You card's, at the default window and a narrow one. Each item is measured as the menu draws
@@ -439,7 +441,7 @@ fn every_menu_shows_every_item_whole_in_every_language() {
     let mut widest = (0.0f32, String::new());
     // The old fixed width of the track menu, which cut the Russian "don't recommend" item.
     let mut over_old = Vec::new();
-    for l in Lang::ALL.into_iter().filter(|l| l.shipped()) {
+    for l in Lang::ALL {
         let _ = a.update(Message::SetLanguage(Some(l)));
         assert_eq!(i18n::lang(), l);
         crate::fonts::install(l, &[]);
