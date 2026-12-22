@@ -8,6 +8,7 @@
 //! out before its decoder ran ([`FromWorker::Started`]). Standard input closing (the app quit or
 //! died) cancels the job: the files are saved and the process ends.
 
+use std::collections::HashSet;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -19,10 +20,10 @@ use lj_analysis::audio::AudioError;
 use lj_analysis::library::{Library, Track, TrackOutcome};
 use lj_analysis::scheduler::{Observer, Options, Progress, TrackEvent};
 
-use crate::engine::{Engine, ModelEngine};
+use crate::engine::{Engine, ModelEngine, Pass};
 use crate::limit::{limit_for, Clocks};
 use crate::order::analysis_order;
-use crate::protocol::{self, FromWorker, Job, ToWorker};
+use crate::protocol::{self, First, FromWorker, Job, JobTrack, ToWorker};
 
 /// The command-line switch that makes the program the analysis process.
 pub const WORKER_ARG: &str = "--lj-analysis-worker";
@@ -117,16 +118,17 @@ pub fn refusal(app: Option<&str>, exe: Option<&std::path::Path>, emit: &Emit) ->
 pub fn serve(input: &Receiver<Option<ToWorker>>, engine: &mut dyn Engine, emit: &Emit) {
     let mut next: Option<Box<Job>> = None;
     loop {
-        let job = match next.take() {
-            Some(job) => job,
+        let end = match next.take() {
+            Some(job) => run_job(&job, engine, input, emit),
             None => match input.recv() {
-                Ok(Some(ToWorker::Job(job))) => job,
+                Ok(Some(ToWorker::Job(job))) => run_job(&job, engine, input, emit),
+                Ok(Some(ToWorker::First(first))) => run_first(first, engine, input, emit),
                 // Controls with no job under way mean nothing.
                 Ok(Some(_)) => continue,
                 Ok(None) | Err(_) => return,
             },
         };
-        match run_job(&job, engine, input, emit) {
+        match end {
             JobEnd::Finished => {}
             JobEnd::Replaced(job) => next = Some(job),
             JobEnd::InputClosed => return,
@@ -148,21 +150,29 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// The controls of the job under way.
+#[derive(Default)]
 struct Controls {
     paused: bool,
     throttled: bool,
     cancelled: bool,
     end: Option<JobEnd>,
+    /// The song to analyse next, whatever the other controls say.
+    first: Option<Box<First>>,
 }
 
 impl Controls {
     /// Waits at most `wait` for a control on `input` and takes it.
-    fn take(&mut self, input: &Receiver<Option<ToWorker>>, wait: Duration) {
+    fn take(&mut self, input: &Receiver<Option<ToWorker>>, wait: Duration, emit: &Emit) {
         // One control at a time, applied at once by the caller.
         match input.recv_timeout(wait) {
             Ok(Some(ToWorker::Pause { on })) => self.paused = on,
             Ok(Some(ToWorker::Throttle { on })) => self.throttled = on,
             Ok(Some(ToWorker::Cancel)) => self.cancelled = true,
+            Ok(Some(ToWorker::First(first))) => {
+                if let Some(older) = self.first.replace(first) {
+                    emit(&no_rows(older.track.id, None));
+                }
+            }
             Ok(Some(ToWorker::Job(job))) => {
                 self.cancelled = true;
                 self.end = Some(JobEnd::Replaced(job));
@@ -176,6 +186,35 @@ impl Controls {
     }
 }
 
+fn no_rows(id: String, failed: Option<String>) -> FromWorker {
+    FromWorker::First {
+        id,
+        rows: None,
+        failed,
+        counted: false,
+    }
+}
+
+/// Analyses one song with no job under way.
+fn run_first(
+    first: Box<First>,
+    engine: &mut dyn Engine,
+    input: &Receiver<Option<ToWorker>>,
+    emit: &Emit,
+) -> JobEnd {
+    let mut run = Run::new(
+        &first.data_dir,
+        &first.models_dir,
+        first.track_limit_ms,
+        engine,
+        input,
+        emit,
+    );
+    run.controls.first = Some(first);
+    run.drive(None);
+    run.controls.end.take().unwrap_or(JobEnd::Finished)
+}
+
 /// Runs one job: reconciles the store with the library, gives up the files named, and, when
 /// anything is missing, loads the models and analyses it (the suspects of an earlier crash first,
 /// one at a time).
@@ -185,8 +224,16 @@ pub fn run_job(
     input: &Receiver<Option<ToWorker>>,
     emit: &Emit,
 ) -> JobEnd {
-    let models_dir = PathBuf::from(&job.models_dir);
-    let library = Arc::new(Mutex::new(Library::open_dir(&PathBuf::from(&job.data_dir))));
+    let mut run = Run::new(
+        &job.data_dir,
+        &job.models_dir,
+        job.track_limit_ms,
+        engine,
+        input,
+        emit,
+    );
+    run.tracks = &job.tracks;
+    let library = Arc::clone(&run.library);
     let all: Vec<Track> = job.tracks.iter().map(|t| t.to_analysis()).collect();
     let mut visible: Vec<Track> = job
         .tracks
@@ -196,7 +243,7 @@ pub fn run_job(
         .map(|(_, t)| t.clone())
         .collect();
     analysis_order(&mut visible, |t| t.id.as_str());
-    let knowledge = engine.knowledge(&models_dir);
+    let knowledge = run.engine.knowledge(&run.models_dir);
 
     let (dropped, planned) = {
         let mut lib = lock(&library);
@@ -258,64 +305,46 @@ pub fn run_job(
     });
 
     // Text vectors and energies are work too, cheap but needing the models.
-    let text_missing = engine.makes_text() && {
+    let text_missing = run.engine.makes_text() && {
         let lib = lock(&library);
         visible.iter().any(|t| lib.text_vector(&t.id).is_none())
     };
     let energies_missing = {
         let c = lock(&library).counts();
-        c[3] < c[0] && engine.has_head(&models_dir)
+        c[3] < c[0] && run.engine.has_head(&run.models_dir)
     };
     if to_do == 0 && !text_missing && !energies_missing {
         emit(&FromWorker::Done { cancelled: false });
         return JobEnd::Finished;
     }
-    let mut controls = Controls {
-        paused: job.paused,
-        throttled: job.throttled,
-        cancelled: false,
-        end: None,
-    };
-    // Paused: the models are not loaded until the pause ends.
-    while controls.paused && !controls.cancelled {
-        controls.take(input, Duration::from_secs(1));
+    run.controls.paused = job.paused;
+    run.controls.throttled = job.throttled;
+    if job.paused {
+        run.waiting = planned.to_embed.iter().map(|t| t.id.clone()).collect();
     }
-    if controls.cancelled {
+    // Paused: the models are not loaded until the pause ends, or for a song asked for first.
+    while run.controls.paused && !run.controls.cancelled {
+        if run.controls.first.is_some() {
+            run.drive(None);
+        } else {
+            run.controls.take(input, Duration::from_secs(1), emit);
+        }
+    }
+    run.waiting = HashSet::new();
+    if run.controls.cancelled {
         emit(&FromWorker::Done { cancelled: true });
-        return controls.end.take().unwrap_or(JobEnd::Finished);
+        return run.controls.end.take().unwrap_or(JobEnd::Finished);
     }
     emit(&FromWorker::Loading);
-    if let Err(error) = engine.prepare(&models_dir) {
+    if let Err(error) = run.engine.prepare(&run.models_dir) {
         emit(&FromWorker::ModelsFailed { error });
         emit(&FromWorker::Done { cancelled: false });
         return JobEnd::Finished;
     }
 
-    let clocks = Arc::new(Mutex::new(Clocks::default()));
-    let observer = {
-        let (emit, clocks) = (Arc::clone(emit), Arc::clone(&clocks));
-        Observer(Arc::new(move |e: TrackEvent<'_>| match e {
-            TrackEvent::Started(id) => {
-                emit(&FromWorker::Started { id: id.into() });
-                lock(&clocks).begin(id);
-            }
-            TrackEvent::Resting(id) => lock(&clocks).rest(id),
-            TrackEvent::Working(id) => lock(&clocks).begin(id),
-            TrackEvent::Finished(id) => {
-                lock(&clocks).end(id);
-                emit(&FromWorker::Finished { id: id.into() });
-            }
-        }))
-    };
-    let watch = Watch {
-        job,
-        clocks,
-        library: Arc::clone(&library),
-    };
     let base = Options {
         workers: job.workers.max(1),
-        observer: Some(observer),
-        ..Options::default()
+        ..run.options()
     };
     let base = match job.save_every_ms {
         Some(ms) => Options {
@@ -324,7 +353,6 @@ pub fn run_job(
         },
         None => base,
     };
-    let mut reported = Reported::default();
     // The suspects of an earlier crash, one at a time.
     let alone: Vec<Track> = planned
         .to_embed
@@ -337,17 +365,23 @@ pub fn run_job(
             workers: 1,
             ..base.clone()
         };
-        let pass = engine.start(Arc::clone(&library), alone, opts);
-        drive(pass, &watch, &mut controls, input, emit, &mut reported);
+        let pass = run.engine.start(Arc::clone(&library), alone, opts);
+        run.alone = true;
+        run.drive(Some(pass));
+        run.alone = false;
     }
-    if !controls.cancelled {
-        let pass = engine.start(Arc::clone(&library), visible, base);
-        drive(pass, &watch, &mut controls, input, emit, &mut reported);
+    if !run.controls.cancelled {
+        let pass = run.engine.start(Arc::clone(&library), visible, base);
+        run.drive(Some(pass));
+    }
+    if let Some(first) = run.controls.first.take() {
+        // Asked for beside the suspects, and the job was cancelled before its turn.
+        emit(&no_rows(first.track.id, None));
     }
     emit(&FromWorker::Done {
-        cancelled: controls.cancelled,
+        cancelled: run.controls.cancelled,
     });
-    controls.end.take().unwrap_or(JobEnd::Finished)
+    run.controls.end.take().unwrap_or(JobEnd::Finished)
 }
 
 /// What was reported of the passes of one job.
@@ -355,13 +389,17 @@ pub fn run_job(
 struct Reported {
     /// Sound vectors made by the passes before this one.
     indexed_before: usize,
+    /// Tracks of the job analysed first, out of its passes.
+    firsts: usize,
+    /// …and by the pass under way, as last reported.
+    now: usize,
     failures: usize,
     sent: Option<(usize, usize, bool)>,
 }
 
 impl Reported {
     fn report(&mut self, p: &Progress, emit: &Emit, last: bool) {
-        let indexed = self.indexed_before + p.indexed;
+        let indexed = self.indexed_before + self.firsts + p.indexed;
         let finishing = matches!(p.phase, lj_analysis::scheduler::Phase::Finishing);
         let new_failures: Vec<(String, String)> = p
             .errors
@@ -375,6 +413,7 @@ impl Reported {
             return;
         }
         self.sent = Some(key);
+        self.now = p.indexed;
         self.failures = p.errors.len();
         emit(&FromWorker::Progress {
             indexed,
@@ -382,85 +421,305 @@ impl Reported {
             finishing,
         });
         if last {
-            self.indexed_before = indexed;
+            self.indexed_before += p.indexed;
+            self.now = 0;
             self.failures = 0;
             self.sent = None;
         }
     }
 }
 
-/// Watches over the time the tracks of a job take.
-struct Watch<'a> {
-    job: &'a Job,
-    clocks: Arc<Mutex<Clocks>>,
-    library: Arc<Mutex<Library>>,
+/// How often a song analysed first is looked at: someone waits for it.
+const FIRST_LOOK: Duration = Duration::from_millis(5);
+
+/// A song asked for first, analysed by a pass of its own over the job's library.
+struct FirstPass {
+    id: String,
+    size: u64,
+    pass: Box<dyn Pass>,
+    /// It was taken out of the job's work.
+    counted: bool,
+    /// Its rows, or its failure, were told.
+    told: bool,
 }
 
-impl Watch<'_> {
+/// The process at work on one library: a job, a song asked for first, or both at once. The store
+/// has one owner, `library`, whatever runs over it.
+struct Run<'a> {
+    engine: &'a mut dyn Engine,
+    input: &'a Receiver<Option<ToWorker>>,
+    emit: &'a Emit,
+    models_dir: PathBuf,
+    library: Arc<Mutex<Library>>,
+    /// The job's tracks.
+    tracks: &'a [JobTrack],
+    limit: Duration,
+    clocks: Arc<Mutex<Clocks>>,
+    controls: Controls,
+    reported: Reported,
+    first: Option<FirstPass>,
+    /// The job's tracks to do, while no pass has them (a job that starts paused).
+    waiting: HashSet<String>,
+    /// The suspects of a crash are analysed one at a time: nothing beside them.
+    alone: bool,
+}
+
+impl<'a> Run<'a> {
+    fn new(
+        data_dir: &str,
+        models_dir: &str,
+        track_limit_ms: u64,
+        engine: &'a mut dyn Engine,
+        input: &'a Receiver<Option<ToWorker>>,
+        emit: &'a Emit,
+    ) -> Run<'a> {
+        Run {
+            engine,
+            input,
+            emit,
+            models_dir: PathBuf::from(models_dir),
+            library: Arc::new(Mutex::new(Library::open_dir(&PathBuf::from(data_dir)))),
+            tracks: &[],
+            limit: Duration::from_millis(track_limit_ms),
+            clocks: Arc::default(),
+            controls: Controls::default(),
+            reported: Reported::default(),
+            first: None,
+            waiting: HashSet::new(),
+            alone: false,
+        }
+    }
+
+    /// Options that report every track a worker begins and ends.
+    fn options(&self) -> Options {
+        let (emit, clocks) = (Arc::clone(self.emit), Arc::clone(&self.clocks));
+        let observer = Observer(Arc::new(move |e: TrackEvent<'_>| match e {
+            TrackEvent::Started(id) => {
+                emit(&FromWorker::Started { id: id.into() });
+                lock(&clocks).begin(id);
+            }
+            TrackEvent::Resting(id) => lock(&clocks).rest(id),
+            TrackEvent::Working(id) => lock(&clocks).begin(id),
+            TrackEvent::Finished(id) => {
+                lock(&clocks).end(id);
+                emit(&FromWorker::Finished { id: id.into() });
+            }
+        }));
+        Options {
+            observer: Some(observer),
+            ..Options::default()
+        }
+    }
+
     /// `step` passed: reports the tracks over their limit, with what is done saved first (the app
     /// ends this process then).
-    fn pass(&self, step: Duration, emit: &Emit) {
-        let base = Duration::from_millis(self.job.track_limit_ms);
-        let size = |id: &str| {
-            let t = self.job.tracks.iter().find(|t| t.id == id);
-            t.map_or(0, |t| t.size)
+    fn watch(&self, step: Duration) {
+        let size = |id: &str| match &self.first {
+            Some(f) if f.id == id => f.size,
+            _ => {
+                let t = self.tracks.iter().find(|t| t.id == id);
+                t.map_or(0, |t| t.size)
+            }
         };
-        let over = lock(&self.clocks).pass(step, base, |id| limit_for(base, size(id)));
+        let limit = |id: &str| limit_for(self.limit, size(id));
+        let over = lock(&self.clocks).pass(step, self.limit, limit);
         if over.is_empty() {
             return;
         }
         if let Err(e) = lock(&self.library).persist() {
-            emit(&FromWorker::Note {
+            (self.emit)(&FromWorker::Note {
                 text: format!("a save failed: {e}"),
             });
         }
         for id in over {
-            emit(&FromWorker::Overdue { id });
+            (self.emit)(&FromWorker::Overdue { id });
         }
+    }
+
+    /// Runs `main` to its end under the controls, and the songs asked for first beside it; with
+    /// no `main`, those songs alone. A new job stops `main`, and waits for the song under way.
+    fn drive(&mut self, main: Option<Box<dyn Pass>>) {
+        let mut applied = (false, false);
+        let mut looked = Instant::now();
+        loop {
+            let want = (self.controls.paused, self.controls.throttled);
+            if let Some(pass) = &main {
+                if want.0 != applied.0 {
+                    if want.0 {
+                        pass.pause();
+                    } else {
+                        pass.resume();
+                    }
+                }
+                if want.1 != applied.1 {
+                    pass.set_playback_active(want.1);
+                }
+            }
+            applied = want;
+            let cancelled = self.controls.cancelled;
+            if cancelled {
+                if let Some(pass) = &main {
+                    pass.cancel();
+                }
+            }
+            self.step_first(main.as_deref());
+            let ended = cancelled || main.as_ref().is_none_or(|p| p.is_finished());
+            if ended && self.first.is_none() {
+                break;
+            }
+            if let Some(pass) = &main {
+                self.reported.report(&pass.progress(), self.emit, false);
+            }
+            let wait = if self.first.is_some() {
+                FIRST_LOOK
+            } else {
+                REPORT_EVERY
+            };
+            if cancelled {
+                // What comes after the end of this job is for the next.
+                std::thread::sleep(wait);
+            } else {
+                self.controls.take(self.input, wait, self.emit);
+            }
+            let now = Instant::now();
+            self.watch(now.saturating_duration_since(looked));
+            looked = now;
+        }
+        if let Some(pass) = main {
+            let p = pass.wait();
+            self.note_save(&p);
+            self.reported.report(&p, self.emit, true);
+        }
+    }
+
+    fn note_save(&self, p: &Progress) {
+        if let Some(e) = &p.save_error {
+            (self.emit)(&FromWorker::Note {
+                text: format!("a save failed: {e}"),
+            });
+        }
+    }
+
+    /// Looks after the song asked for first: tells its rows as soon as the library has them, lets
+    /// its pass save, then begins the next one asked for.
+    fn step_first(&mut self, main: Option<&dyn Pass>) {
+        // A new job lets the song under way end; quitting, "Use SMART" off and a rebuild do not.
+        let stop =
+            self.controls.cancelled && !matches!(self.controls.end, Some(JobEnd::Replaced(_)));
+        if let Some(mut f) = self.first.take() {
+            if stop {
+                f.pass.cancel();
+            }
+            let ended = f.pass.is_finished();
+            if !f.told && (ended || f.pass.progress().done > 0) {
+                f.told = true;
+                self.tell_first(&f);
+            }
+            if !ended {
+                self.first = Some(f);
+                return;
+            }
+            self.note_save(&f.pass.wait());
+        }
+        if self.alone {
+            return;
+        }
+        if let Some(first) = self.controls.first.take() {
+            if self.controls.cancelled {
+                (self.emit)(&no_rows(first.track.id, None));
+            } else {
+                self.begin_first(&first, main);
+            }
+        }
+    }
+
+    fn begin_first(&mut self, first: &First, main: Option<&dyn Pass>) {
+        let id = first.track.id.clone();
+        let track = first.track.to_analysis();
+        let settled = {
+            let mut lib = lock(&self.library);
+            if lib.is_outdated(&track) {
+                // As a job drops the row of a file that changed.
+                let knowledge = self.engine.knowledge(&self.models_dir);
+                let one = std::slice::from_ref(&track);
+                let _ = lib.synchronize_vouched(one, &|_| false, knowledge.as_deref());
+            }
+            let plan = lib.plan(std::slice::from_ref(&track));
+            if plan.to_embed.is_empty() {
+                let failed = match plan.settled.first() {
+                    Some((_, TrackOutcome::Failed { error, .. })) => Some(error.to_string()),
+                    _ => None,
+                };
+                Some(match rows_of(&lib, &id) {
+                    Some(rows) => FromWorker::First {
+                        id: id.clone(),
+                        rows: Some(rows),
+                        failed: None,
+                        counted: false,
+                    },
+                    None => no_rows(id.clone(), failed),
+                })
+            } else {
+                None
+            }
+        };
+        if let Some(answer) = settled {
+            (self.emit)(&answer);
+            return;
+        }
+        if let Err(error) = self.engine.prepare(&self.models_dir) {
+            (self.emit)(&FromWorker::ModelsFailed { error });
+            (self.emit)(&no_rows(id, None));
+            return;
+        }
+        let counted = match main {
+            Some(pass) => pass.take_out(&id),
+            None => self.waiting.remove(&id),
+        };
+        let opts = Options {
+            workers: 1,
+            ..self.options()
+        };
+        let pass = (self.engine).start(Arc::clone(&self.library), vec![track], opts);
+        self.first = Some(FirstPass {
+            id,
+            size: first.track.size,
+            pass,
+            counted,
+            told: false,
+        });
+    }
+
+    fn tell_first(&mut self, f: &FirstPass) {
+        let rows = rows_of(&lock(&self.library), &f.id);
+        let failed = match &rows {
+            Some(_) => None,
+            None => f.pass.progress().errors.first().map(|(_, why)| why.clone()),
+        };
+        let counted = f.counted && (rows.is_some() || failed.is_some());
+        if counted {
+            self.reported.firsts += usize::from(rows.is_some());
+            (self.emit)(&FromWorker::Progress {
+                indexed: self.reported.indexed_before + self.reported.firsts + self.reported.now,
+                failed: failed.iter().map(|w| (f.id.clone(), w.clone())).collect(),
+                finishing: false,
+            });
+        }
+        (self.emit)(&FromWorker::First {
+            id: f.id.clone(),
+            rows,
+            failed,
+            counted,
+        });
     }
 }
 
-fn drive(
-    pass: Box<dyn crate::engine::Pass>,
-    watch: &Watch<'_>,
-    controls: &mut Controls,
-    input: &Receiver<Option<ToWorker>>,
-    emit: &Emit,
-    reported: &mut Reported,
-) {
-    let mut applied = (false, false);
-    let mut looked = Instant::now();
-    loop {
-        let want = (controls.paused, controls.throttled);
-        if want.0 != applied.0 {
-            if want.0 {
-                pass.pause();
-            } else {
-                pass.resume();
-            }
-        }
-        if want.1 != applied.1 {
-            pass.set_playback_active(want.1);
-        }
-        applied = want;
-        if controls.cancelled {
-            pass.cancel();
-            break;
-        }
-        if pass.is_finished() {
-            break;
-        }
-        reported.report(&pass.progress(), emit, false);
-        controls.take(input, REPORT_EVERY);
-        let now = Instant::now();
-        watch.pass(now.saturating_duration_since(looked), emit);
-        looked = now;
-    }
-    let p = pass.wait();
-    if let Some(e) = &p.save_error {
-        emit(&FromWorker::Note {
-            text: format!("a save failed: {e}"),
-        });
-    }
-    reported.report(&p, emit, true);
+/// The rows `lib` holds for `id`, once it has its sound vector.
+fn rows_of(lib: &Library, id: &str) -> Option<protocol::Rows> {
+    let bits = |v: Vec<f32>| v.into_iter().map(f32::to_bits).collect();
+    Some(protocol::Rows {
+        audio: bits(lib.audio_vector(id)?),
+        text: lib.text_vector(id).map(bits),
+        sem_text: lib.semantic_text_vector(id).map(bits),
+    })
 }

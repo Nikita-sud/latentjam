@@ -831,7 +831,7 @@ source_line : Source code: %1$s
 mode_tooltip : Playback mode: %1$s. Click to change, right-click to choose.
 ## While the library is analysed: %1$d analysed of %2$d; SMART needs %3$d before it picks by sound.
 mode_smart_learning_tags : %1$d of %2$d tracks analysed; SMART picks by tags until %3$d are
-mode_smart_learning_mixed : %1$d of %2$d tracks analysed; SMART picks among them, and by tags from a track not analysed yet
+mode_smart_learning_mixed : %1$d of %2$d tracks analysed; SMART picks among them
 scan_looking : Looking for music files…
 scan_progress : %1$d of %2$d files read
 ## The sidebar's line while the library is analysed.

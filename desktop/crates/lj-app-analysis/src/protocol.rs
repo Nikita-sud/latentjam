@@ -109,12 +109,34 @@ pub struct Job {
     pub track_limit_ms: u64,
 }
 
+/// One song SMART waits for: analysed at once, whatever else goes on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct First {
+    /// As in [`Job`].
+    pub data_dir: String,
+    pub models_dir: String,
+    pub track: JobTrack,
+    pub track_limit_ms: u64,
+}
+
+/// The rows of one song as the tables hold them, each float as its bits: a decimal could come
+/// back as its neighbour.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Rows {
+    pub audio: Vec<u32>,
+    pub text: Option<Vec<u32>>,
+    pub sem_text: Option<Vec<u32>>,
+}
+
 /// From the app to the analysis process.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum ToWorker {
     /// Analyse this (a job under way is cancelled first).
     Job(Box<Job>),
+    /// Analyse this song now: beside a job under way, paused or not, or with none. A newer one
+    /// takes the place of one that has not begun.
+    First(Box<First>),
     /// Hold before the next 10-s window, or go on.
     Pause { on: bool },
     /// Narrow to one worker with a rest between windows, or widen again.
@@ -146,6 +168,15 @@ pub enum FromWorker {
     /// This track runs past its limit; what is done is saved. The process cannot end a decoder
     /// that hangs: the app ends the process.
     Overdue { id: String },
+    /// The song of a [`ToWorker::First`] is done: its rows, or why it failed, or neither (not
+    /// begun, or the job was cancelled). `counted`: it was one of the job's tracks to do, and the
+    /// job's [`Progress`](Self::Progress) counts it.
+    First {
+        id: String,
+        rows: Option<Rows>,
+        failed: Option<String>,
+        counted: bool,
+    },
     /// Counts of the pass so far.
     Progress {
         indexed: usize,

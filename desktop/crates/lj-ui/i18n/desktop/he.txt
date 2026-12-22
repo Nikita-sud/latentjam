@@ -573,8 +573,8 @@ en: %1$d of %2$d tracks analysed; SMART picks by tags until %3$d are
 he: נותחו %1$d מתוך %2$d שירים; מנוע SMART בוחר לפי תגיות עד שינותחו %3$d
 
 [mode_smart_learning_mixed]
-en: %1$d of %2$d tracks analysed; SMART picks among them, and by tags from a track not analysed yet
-he: נותחו %1$d מתוך %2$d שירים; מנוע SMART בוחר מתוכם, ולפי תגיות כשמתחילים משיר שעדיין לא נותח
+en: %1$d of %2$d tracks analysed; SMART picks among them
+he: נותחו %1$d מתוך %2$d שירים; מנוע SMART בוחר מתוכם
 
 [scan_looking]
 en: Looking for music files…

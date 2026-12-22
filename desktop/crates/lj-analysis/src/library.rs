@@ -621,6 +621,15 @@ impl Library {
         plan
     }
 
+    /// Whether `t` has a sound vector made from another state of its file: a pass over the whole
+    /// library drops it first ([`synchronize`](Self::synchronize)).
+    pub fn is_outdated(&self, t: &Track) -> bool {
+        self.audio.contains(&t.id)
+            && !self
+                .audio_identities
+                .matches(&t.id, &t.audio_vector_identity())
+    }
+
     fn remember_failure(&mut self, t: &Track) {
         if self.failures.put(&t.id, &t.audio_failure_identity()) {
             self.audio_dirty = true;

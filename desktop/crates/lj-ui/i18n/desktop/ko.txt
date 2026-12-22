@@ -573,8 +573,8 @@ en: %1$d of %2$d tracks analysed; SMART picks by tags until %3$d are
 ko: %2$d곡 중 %1$d곡 분석됨. %3$d곡이 분석될 때까지 SMART는 태그로 고릅니다
 
 [mode_smart_learning_mixed]
-en: %1$d of %2$d tracks analysed; SMART picks among them, and by tags from a track not analysed yet
-ko: %2$d곡 중 %1$d곡 분석됨. SMART는 분석된 곡 중에서 고르고, 아직 분석되지 않은 곡 다음에는 태그로 고릅니다
+en: %1$d of %2$d tracks analysed; SMART picks among them
+ko: %2$d곡 중 %1$d곡 분석됨. SMART는 분석된 곡 중에서 고릅니다
 
 [scan_looking]
 en: Looking for music files…

@@ -573,8 +573,8 @@ en: %1$d of %2$d tracks analysed; SMART picks by tags until %3$d are
 ja: %2$d 曲中 %1$d 曲を解析済み。%3$d 曲になるまでSMARTはタグで選曲します
 
 [mode_smart_learning_mixed]
-en: %1$d of %2$d tracks analysed; SMART picks among them, and by tags from a track not analysed yet
-ja: %2$d 曲中 %1$d 曲を解析済み。SMARTは解析済みの曲から選び、未解析の曲の次はタグで選曲します
+en: %1$d of %2$d tracks analysed; SMART picks among them
+ja: %2$d 曲中 %1$d 曲を解析済み。SMARTは解析済みの曲から選びます
 
 [scan_looking]
 en: Looking for music files…

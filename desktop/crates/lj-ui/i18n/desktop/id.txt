@@ -573,8 +573,8 @@ en: %1$d of %2$d tracks analysed; SMART picks by tags until %3$d are
 id: %1$d dari %2$d lagu dianalisis; SMART memilih berdasarkan tag sampai %3$d dianalisis
 
 [mode_smart_learning_mixed]
-en: %1$d of %2$d tracks analysed; SMART picks among them, and by tags from a track not analysed yet
-id: %1$d dari %2$d lagu dianalisis; SMART memilih di antaranya, dan berdasarkan tag setelah lagu yang belum dianalisis
+en: %1$d of %2$d tracks analysed; SMART picks among them
+id: %1$d dari %2$d lagu dianalisis; SMART memilih di antaranya
 
 [scan_looking]
 en: Looking for music files…

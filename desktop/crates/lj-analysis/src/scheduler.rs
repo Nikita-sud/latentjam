@@ -259,6 +259,8 @@ pub struct Progress {
 struct Control {
     paused: bool,
     playback: bool,
+    /// The queue holds what the pass has to analyse.
+    planned: bool,
 }
 
 struct Shared {
@@ -359,6 +361,7 @@ impl Analyzer {
             control: Mutex::new(Control {
                 paused: false,
                 playback: false,
+                planned: false,
             }),
             wake: Condvar::new(),
             cancelled: AtomicBool::new(false),
@@ -398,6 +401,25 @@ impl Analyzer {
     pub fn set_playback_active(&self, active: bool) {
         lock(&self.shared.control).playback = active;
         self.shared.wake.notify_all();
+    }
+
+    /// Takes the track `id` out of the pass before a worker has begun it (it is analysed by another
+    /// pass over the same library): whether it was still waiting. Waits for the pass to know its
+    /// tracks, which is right after its start.
+    pub fn take_out(&self, id: &str) -> bool {
+        let mut c = lock(&self.shared.control);
+        while !c.planned && !self.is_finished() {
+            c = self
+                .shared
+                .wake
+                .wait_timeout(c, Duration::from_millis(50))
+                .unwrap_or_else(|p| p.into_inner())
+                .0;
+        }
+        drop(c);
+        let mut queue = lock(&self.shared.queue);
+        let at = queue.iter().position(|t| t.id == id);
+        at.and_then(|at| queue.remove(at)).is_some()
     }
 
     /// Stops the pass: tracks in progress are dropped (neither vector nor failure), what was
@@ -471,6 +493,8 @@ fn coordinate(
         }
     }
     lock(&shared.queue).extend(plan.to_embed);
+    lock(&shared.control).planned = true;
+    shared.wake.notify_all();
 
     let (tx, rx) = mpsc::channel::<Message>();
     let workers: Vec<JoinHandle<()>> = (0..opts.workers.max(1))
@@ -498,6 +522,11 @@ fn coordinate(
             }
             let added = lock(library).index_text(chunk, &mut session, knowledge);
             lock(&shared.progress).text_added += added;
+            if added > 0 {
+                // The lock is not fair: without a gap a song asked for first beside this pass
+                // waits for the text of the whole library.
+                std::thread::sleep(Duration::from_millis(1));
+            }
         }
     }
 

@@ -573,8 +573,8 @@ en: %1$d of %2$d tracks analysed; SMART picks by tags until %3$d are
 ro: %1$d din %2$d piese analizate; SMART alege după etichete până la %3$d
 
 [mode_smart_learning_mixed]
-en: %1$d of %2$d tracks analysed; SMART picks among them, and by tags from a track not analysed yet
-ro: %1$d din %2$d piese analizate; SMART alege dintre ele, iar după o piesă încă neanalizată, după etichete
+en: %1$d of %2$d tracks analysed; SMART picks among them
+ro: %1$d din %2$d piese analizate; SMART alege dintre ele
 
 [scan_looking]
 en: Looking for music files…

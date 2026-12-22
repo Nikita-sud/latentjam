@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::backend::{Backend, WorkerEvent, WorkerHandle};
 use crate::eta::Eta;
 use crate::limit::{OVERDUE_IN_A_ROW, TRACK_LIMIT};
-use crate::protocol::{FromWorker, Job, JobTrack, ToWorker};
+use crate::protocol::{source_revision, First, FromWorker, Job, JobTrack, Rows, ToWorker};
 
 /// The file the scheduler keeps beside the analysis files.
 pub const STATE_FILE: &str = "analysis_desktop.json";
@@ -343,7 +343,43 @@ const TOO_LONG_REASON: &str = "The analysis of this file took too long";
 /// it fails every file left, and a line for each would fill the log to its cap.
 const FAILURES_NAMED: usize = 100;
 
+/// The rows of a song analysed first, as the stored tables hold them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FirstRows {
+    pub audio: Vec<f32>,
+    /// The trusted text row and the artist-free one, where the pass makes them.
+    pub text: Option<Vec<f32>>,
+    pub sem_text: Option<Vec<f32>>,
+}
+
+impl FirstRows {
+    fn of(rows: Rows) -> FirstRows {
+        let floats = |bits: Vec<u32>| bits.into_iter().map(f32::from_bits).collect();
+        FirstRows {
+            audio: floats(rows.audio),
+            text: rows.text.map(floats),
+            sem_text: rows.sem_text.map(floats),
+        }
+    }
+}
+
+/// Told once: the song's rows, or `None` when it is not analysed now. Called on the scheduler's
+/// thread, or at once on the caller's when the scheduler has ended: keep it short.
+pub type FirstReply = Box<dyn FnOnce(Option<FirstRows>) + Send>;
+
+/// A song asked for first, until it is answered.
+struct Asked {
+    id: String,
+    revision: String,
+    message: First,
+    /// Given to the process; not while the last one is ending after its idle time.
+    sent: bool,
+    reply: FirstReply,
+}
+
 enum Input {
+    /// Analyse this song now ([`Analysis::analyse_first`]).
+    First(Box<lj_core::Track>, FirstReply),
     Library(
         Arc<[lj_core::Track]>,
         HashSet<String>,
@@ -419,11 +455,25 @@ impl Analysis {
     }
 
     fn send(&self, input: Input) {
-        let _ = self
+        let sent = self
             .tx
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .send(input);
+        if let Err(mpsc::SendError(Input::First(_, reply))) = sent {
+            reply(None);
+        }
+    }
+
+    /// Analyses `track` now, for someone who waits for it (SMART started from it): ahead of a
+    /// pass under way and beside it, without a restart; under a pause, on a low battery and at
+    /// full speed while music plays, which all stay as they are for the pass; in a process
+    /// started for it when none runs. The rows are the ones a pass makes, in the same store.
+    /// `None` at once where nothing is analysed ("Use SMART" off, no models, the analysis
+    /// stopped or being replaced) and for a song that failed before, until its file changes or
+    /// the library is scanned again. A newer song takes the turn of one that has not begun.
+    pub fn analyse_first(&self, track: lj_core::Track, reply: FirstReply) {
+        self.send(Input::First(Box::new(track), reply));
     }
 
     /// The library after a scan: every scanned track, `hidden` naming those the library hides
@@ -576,6 +626,11 @@ struct Scheduler {
     give_up_sent: Vec<(String, String)>,
     retry_sent: Vec<String>,
     in_flight: HashSet<String>,
+    /// Songs asked for first, and the file revisions of those that failed since the last scan.
+    asked: Vec<Asked>,
+    first_failed: HashMap<String, String>,
+    /// The idle process was told to end.
+    closing: bool,
     /// "Use SMART" is on.
     enabled: bool,
     /// The process was told to save and end ("Use SMART" off, a rebuild); nothing starts until
@@ -611,6 +666,8 @@ struct Scheduler {
     failed_ids: Vec<String>,
     /// Failures of this job (with the sound vectors made, the work it did).
     failed_now: usize,
+    /// Those of both that were asked for first: they say nothing of the pass' pace.
+    firsts_now: usize,
     eta: Option<Eta>,
     wait_since: Option<Instant>,
     epoch: Instant,
@@ -646,6 +703,9 @@ impl Scheduler {
             give_up_sent: Vec::new(),
             retry_sent: Vec::new(),
             in_flight: HashSet::new(),
+            asked: Vec::new(),
+            first_failed: HashMap::new(),
+            closing: false,
             enabled: true,
             stopping: false,
             replace_at: None,
@@ -668,6 +728,7 @@ impl Scheduler {
             indexed: 0,
             failed_ids: Vec::new(),
             failed_now: 0,
+            firsts_now: 0,
             eta: None,
             wait_since: None,
             epoch: now,
@@ -736,7 +797,10 @@ impl Scheduler {
 
     fn handle(&mut self, input: Input) {
         match input {
+            Input::First(track, reply) => self.analyse_first(&track, reply),
             Input::Library(tracks, hidden, reach) => {
+                // A file that could not be read may be back.
+                self.first_failed.clear();
                 // Shown paths are worked out for failed files only (`publish`): a map of every
                 // file's was two more copies of each path, tens of megabytes at 100,000 files.
                 self.paths.clear();
@@ -762,6 +826,7 @@ impl Scheduler {
                     return;
                 }
                 for id in again {
+                    self.first_failed.remove(&id);
                     self.persisted.strikes.remove(&id);
                     self.persisted.overdue.remove(&id);
                     self.persisted.reasons.remove(&id);
@@ -810,6 +875,7 @@ impl Scheduler {
             }
             Input::Rebuild(reply) => {
                 self.rebuilds.push(reply);
+                self.refuse_firsts();
                 if self.worker.is_some() {
                     if !self.stopping {
                         self.restart_at = None;
@@ -937,25 +1003,9 @@ impl Scheduler {
                 }
             }
         }
-        if self.worker.is_none() {
-            self.generation += 1;
-            let generation = self.generation;
-            let tx = self.tx.clone();
-            let sink = Box::new(move |e: WorkerEvent| {
-                let _ = tx.send(Input::Worker(generation, e));
-            });
-            match self.cfg.backend.spawn(sink) {
-                Ok(w) => self.worker = Some(w),
-                Err(e) => {
-                    eprintln!("[analysis] the analysis process could not be started: {e}");
-                    self.state = State::Stopped(StopReason::NotStarted);
-                    return;
-                }
-            }
-            self.sent = None;
-            // A fresh process counts its jobs from here.
-            self.jobs_sent = 0;
-            self.jobs_done = 0;
+        if !self.have_worker() {
+            self.state = State::Stopped(StopReason::NotStarted);
+            return;
         }
         let alone: Vec<String> = self
             .persisted
@@ -1020,14 +1070,117 @@ impl Scheduler {
         self.retry_sent = retry;
         self.sent = Some((paused, throttled));
         self.linger_until = None;
-        self.in_flight.clear();
+        // A song asked for first is analysed to its end before the new job begins.
+        let asked = &self.asked;
+        self.in_flight
+            .retain(|id| asked.iter().any(|a| a.id == *id));
         self.state = State::Syncing;
         self.total = tracks.iter().filter(|t| !hidden.contains(&t.id.0)).count();
         self.indexed = 0;
         self.failed_now = 0;
+        self.firsts_now = 0;
         self.to_do = 0;
         self.eta = None;
         self.wait_since = paused.then(Instant::now);
+    }
+
+    /// Starts the analysis process when there is none; false when it cannot be.
+    fn have_worker(&mut self) -> bool {
+        if self.worker.is_some() {
+            return true;
+        }
+        self.generation += 1;
+        let generation = self.generation;
+        let tx = self.tx.clone();
+        let sink = Box::new(move |e: WorkerEvent| {
+            let _ = tx.send(Input::Worker(generation, e));
+        });
+        match self.cfg.backend.spawn(sink) {
+            Ok(w) => self.worker = Some(w),
+            Err(e) => {
+                eprintln!("[analysis] the analysis process could not be started: {e}");
+                return false;
+            }
+        }
+        self.closing = false;
+        self.sent = None;
+        // A fresh process counts its jobs from here.
+        self.jobs_sent = 0;
+        self.jobs_done = 0;
+        true
+    }
+
+    fn analyse_first(&mut self, track: &lj_core::Track, reply: FirstReply) {
+        let id = &track.id.0;
+        let revision = source_revision(track.file_size, track.mtime_ms);
+        let Some(models) = self
+            .cfg
+            .models_dir
+            .as_ref()
+            .filter(|_| self.may_analyse_first(id, &revision))
+        else {
+            reply(None);
+            return;
+        };
+        let message = First {
+            data_dir: self.cfg.data_dir.to_string_lossy().into_owned(),
+            models_dir: models.to_string_lossy().into_owned(),
+            track: JobTrack::from_track(track, false),
+            track_limit_ms: self.cfg.track_limit.as_millis() as u64,
+        };
+        self.asked.push(Asked {
+            id: id.clone(),
+            revision,
+            message,
+            sent: false,
+            reply,
+        });
+        self.send_firsts();
+    }
+
+    /// Whether a song can be analysed now, and is worth it.
+    fn may_analyse_first(&self, id: &str, revision: &str) -> bool {
+        let analysing = self.enabled
+            && !self.stopping
+            && !self.models_failed
+            && !self.other_build
+            && self.replace_at.is_none()
+            && self.restart_at.is_none()
+            && !matches!(self.state, State::Stopped(_));
+        // The suspects of a crash are analysed alone: a second one beside them would be charged
+        // to them too.
+        let suspects = self.persisted.strikes.contains_key(id)
+            || (self.job_running() && !self.persisted.strikes.is_empty());
+        let failed = self.failed_ids.iter().any(|f| f == id)
+            || self.first_failed.get(id).is_some_and(|r| r == revision);
+        analysing && !suspects && !failed
+    }
+
+    /// Gives the songs asked for to the process, started if there is none. One that is ending
+    /// takes nothing: its end sends them.
+    fn send_firsts(&mut self) {
+        if self.closing || self.asked.iter().all(|a| a.sent) {
+            return;
+        }
+        if !self.have_worker() {
+            self.refuse_firsts();
+            return;
+        }
+        self.linger_until = None;
+        for a in self.asked.iter_mut().filter(|a| !a.sent) {
+            a.sent = true;
+            if let Some(w) = self.worker.as_mut() {
+                // An error: the process is gone, and its end answers.
+                let _ = w.send(&ToWorker::First(Box::new(a.message.clone())));
+            }
+        }
+    }
+
+    /// Nobody waits any longer for a song asked for first.
+    fn refuse_firsts(&mut self) {
+        for a in std::mem::take(&mut self.asked) {
+            (a.reply)(None);
+        }
     }
 
     fn wanted_controls(&self) -> (bool, bool) {
@@ -1094,6 +1247,10 @@ impl Scheduler {
                     self.logged_at = Some(now);
                     self.total = total;
                     self.analysed = analysed;
+                    // What a job it replaced still said is in `analysed`.
+                    self.indexed = 0;
+                    self.failed_now = 0;
+                    self.firsts_now = 0;
                     self.to_do = to_do;
                     self.failed_ids = failed;
                     self.eta = Some(Eta::new(ms(self.epoch, now)));
@@ -1125,7 +1282,8 @@ impl Scheduler {
                 }
                 FromWorker::Loading => self.state = State::Loading,
                 FromWorker::Started { id } => {
-                    if let Some(eta) = self.eta.as_mut() {
+                    let first = self.asked.iter().any(|a| a.id == id);
+                    if let Some(eta) = self.eta.as_mut().filter(|_| !first) {
                         eta.work_begins(ms(self.epoch, now));
                     }
                     if matches!(self.state, State::Loading | State::Syncing) {
@@ -1141,6 +1299,31 @@ impl Scheduler {
                     }
                 }
                 FromWorker::Overdue { id } => self.end_overdue(id, now),
+                FromWorker::First {
+                    id,
+                    rows,
+                    failed,
+                    counted,
+                } => {
+                    self.firsts_now += usize::from(counted);
+                    let rows = rows.map(FirstRows::of);
+                    if let Some(why) = &failed {
+                        eprintln!("[analysis] {id}, asked for first, could not be analysed: {why}");
+                    }
+                    for a in std::mem::take(&mut self.asked) {
+                        if a.id != id {
+                            self.asked.push(a);
+                            continue;
+                        }
+                        if failed.is_some() {
+                            self.first_failed.insert(a.id, a.revision);
+                        }
+                        (a.reply)(rows.clone());
+                    }
+                    if !self.job_running() {
+                        self.linger_until = Some(now + self.cfg.linger);
+                    }
+                }
                 FromWorker::Progress {
                     indexed,
                     failed,
@@ -1226,6 +1409,9 @@ impl Scheduler {
             },
             WorkerEvent::Exited { clean } => {
                 self.worker = None;
+                if !std::mem::take(&mut self.closing) {
+                    self.refuse_firsts();
+                }
                 let replaced = self.replace_at.take().is_some();
                 if std::mem::take(&mut self.stopping) {
                     // Ended because SMART was switched off or for a rebuild: nothing to charge.
@@ -1263,14 +1449,19 @@ impl Scheduler {
                 self.jobs_done = 0;
                 self.linger_until = None;
                 if !interrupted {
+                    self.send_firsts();
                     return;
                 }
+                self.refuse_firsts();
                 let suspects: Vec<String> = self.in_flight.drain().collect();
                 if suspects.is_empty() {
                     self.bare_crashes += 1;
                 } else {
                     for id in &suspects {
-                        *self.persisted.strikes.entry(id.clone()).or_insert(0) += 1;
+                        // No pass tries a hidden song again, asked for first: it is given up.
+                        let hidden = self.library.as_ref().is_some_and(|l| l.hidden.contains(id));
+                        *self.persisted.strikes.entry(id.clone()).or_insert(0) +=
+                            if hidden { GIVE_UP_AFTER } else { 1 };
                     }
                     self.persisted.save(&self.cfg.data_dir);
                     eprintln!(
@@ -1309,6 +1500,7 @@ impl Scheduler {
         self.persisted.overdue.insert(id);
         self.persisted.save(&self.cfg.data_dir);
         self.in_flight.clear();
+        self.refuse_firsts();
         self.overdue_in_a_row += 1;
         if self.overdue_in_a_row >= OVERDUE_IN_A_ROW {
             eprintln!("[analysis] {OVERDUE_IN_A_ROW} files in a row took too long: stopped");
@@ -1334,6 +1526,7 @@ impl Scheduler {
             Some(e) => eprintln!("[analysis] rebuild: the analysis could not all be deleted: {e}"),
             None => eprintln!("[analysis] rebuild: the analysis was deleted; analysing again"),
         }
+        self.first_failed.clear();
         self.persisted.strikes.clear();
         self.persisted.reasons.clear();
         self.persisted.overdue.clear();
@@ -1370,6 +1563,7 @@ impl Scheduler {
     /// "Use SMART" went off: the pass under way is cancelled and its process told to save and
     /// end, without waiting here (its end arrives as an event); no restart is planned.
     fn switch_off(&mut self) {
+        self.refuse_firsts();
         self.restart_at = None;
         self.linger_until = None;
         self.in_flight.clear();
@@ -1408,9 +1602,10 @@ impl Scheduler {
         }
         if self.linger_until.is_some_and(|at| now >= at) {
             self.linger_until = None;
-            if !self.job_running() {
+            if !self.job_running() && self.asked.is_empty() {
                 // Idle for a while: the process ends, and its models with it.
                 if let Some(w) = self.worker.as_mut() {
+                    self.closing = true;
                     w.close();
                 }
             }
@@ -1479,7 +1674,11 @@ impl Scheduler {
         let left = self.to_do.saturating_sub(worked);
         let eta_minutes = match (&state, &self.eta) {
             (State::Running, Some(eta)) => eta
-                .remaining_ms_of_work(worked, left, ms(self.epoch, Instant::now()))
+                .remaining_ms_of_work(
+                    worked.saturating_sub(self.firsts_now),
+                    left,
+                    ms(self.epoch, Instant::now()),
+                )
                 .map(Eta::minutes_from),
             _ => None,
         };
@@ -1555,6 +1754,7 @@ impl Scheduler {
     /// Cancels the job, lets the process save and end (ends it if it takes too long), saves the
     /// scheduler's state.
     fn stop(&mut self, rx: &Receiver<Input>) {
+        self.refuse_firsts();
         if let Some(mut w) = self.worker.take() {
             let _ = w.send(&ToWorker::Cancel);
             w.close();
@@ -1572,6 +1772,7 @@ impl Scheduler {
                     Ok(Input::Shutdown(ack)) => {
                         let _ = ack.send(());
                     }
+                    Ok(Input::First(_, reply)) => reply(None),
                     Ok(_) => {}
                     Err(_) => break,
                 }

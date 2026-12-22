@@ -11,6 +11,7 @@
 //! - [`continuation`]: the track that keeps the music going when SMART abstains.
 //! - [`map`]: the Map's layout and the library's regions, as the window reads them.
 //! - [`map_service`]: the thread that finds the regions and lays the Map out.
+//! - `seeds`: the song SMART starts from, analysed first when it is not analysed yet.
 //! - [`service`]: the thread, its inputs and its status.
 
 #![forbid(unsafe_code)]
@@ -19,8 +20,10 @@ pub mod continuation;
 pub mod descriptor;
 pub mod map;
 pub mod map_service;
+mod seeds;
 pub mod service;
 
+pub use seeds::{AnalyseFirst, PLANNED_START_WAIT, SEED_WAIT};
 pub use service::{
     load_knowledge, PlannedQueue, SemanticAnswer, ServiceConfig, SmartService, SmartSettings,
     SmartStatus,

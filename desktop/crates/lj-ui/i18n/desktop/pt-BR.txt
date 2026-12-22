@@ -573,8 +573,8 @@ en: %1$d of %2$d tracks analysed; SMART picks by tags until %3$d are
 pt-BR: %1$d de %2$d faixas analisadas; o SMART escolhe por tags até haver %3$d
 
 [mode_smart_learning_mixed]
-en: %1$d of %2$d tracks analysed; SMART picks among them, and by tags from a track not analysed yet
-pt-BR: %1$d de %2$d faixas analisadas; o SMART escolhe entre elas, e por tags a partir de uma faixa ainda não analisada
+en: %1$d of %2$d tracks analysed; SMART picks among them
+pt-BR: %1$d de %2$d faixas analisadas; o SMART escolhe entre elas
 
 [scan_looking]
 en: Looking for music files…

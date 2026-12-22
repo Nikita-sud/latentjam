@@ -573,8 +573,8 @@ en: %1$d of %2$d tracks analysed; SMART picks by tags until %3$d are
 tr: %2$d parçadan %1$d tanesi analiz edildi; %3$d tanesi analiz edilene kadar SMART etiketlere göre seçer
 
 [mode_smart_learning_mixed]
-en: %1$d of %2$d tracks analysed; SMART picks among them, and by tags from a track not analysed yet
-tr: %2$d parçadan %1$d tanesi analiz edildi; SMART bunlar arasından, henüz analiz edilmemiş bir parçadan sonra ise etiketlere göre seçer
+en: %1$d of %2$d tracks analysed; SMART picks among them
+tr: %2$d parçadan %1$d tanesi analiz edildi; SMART bunlar arasından seçer
 
 [scan_looking]
 en: Looking for music files…

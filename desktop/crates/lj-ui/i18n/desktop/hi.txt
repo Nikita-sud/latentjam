@@ -573,8 +573,8 @@ en: %1$d of %2$d tracks analysed; SMART picks by tags until %3$d are
 hi: %2$d में से %1$d ट्रैक का विश्लेषण हुआ; %3$d होने तक SMART टैग के आधार पर चुनता है
 
 [mode_smart_learning_mixed]
-en: %1$d of %2$d tracks analysed; SMART picks among them, and by tags from a track not analysed yet
-hi: %2$d में से %1$d ट्रैक का विश्लेषण हुआ; SMART इन्हीं में से चुनता है, और जिस ट्रैक का विश्लेषण अभी नहीं हुआ उससे शुरू होने पर टैग के आधार पर
+en: %1$d of %2$d tracks analysed; SMART picks among them
+hi: %2$d में से %1$d ट्रैक का विश्लेषण हुआ; SMART इन्हीं में से चुनता है
 
 [scan_looking]
 en: Looking for music files…

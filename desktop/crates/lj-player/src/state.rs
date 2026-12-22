@@ -114,6 +114,10 @@ pub enum Command {
     /// A SMART setting changed (artist variety, a playlist marked "keep together"): the SMART rows
     /// ahead are planned again (`invalidateSmartFuture`).
     InvalidateSmartFuture,
+    /// SMART can now plan from the sound of this song, which its plan was made without: as
+    /// [`InvalidateSmartFuture`](Self::InvalidateSmartFuture) when SMART's rows ahead follow it (it
+    /// plays, or is the last of a curated start), else nothing.
+    ReplanSmartFrom(TrackId),
     /// SMART's answer to the player's request.
     SmartAnswer(SmartAnswer),
     /// 0..=1.

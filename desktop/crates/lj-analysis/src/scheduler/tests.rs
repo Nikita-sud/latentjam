@@ -188,6 +188,28 @@ fn pause_holds_resume_continues_and_cancel_stops() {
 }
 
 #[test]
+fn a_track_taken_out_is_left_to_whoever_took_it() {
+    let Some(models) = models() else { return };
+    let dir = TempDir::new("take-out");
+    let ts = tracks(dir.path(), 4);
+    let data = TempDir::new("take-out-data");
+    let library = Arc::new(Mutex::new(Library::open_dir(data.path())));
+    let opts = Options {
+        workers: 1,
+        ..Options::default()
+    };
+    let pass = Analyzer::start(Arc::clone(&library), models, ts.clone(), opts);
+    pass.pause();
+    // The last of the queue: the one worker cannot have begun it.
+    assert!(pass.take_out(&ts[3].id));
+    assert!(!pass.take_out(&ts[3].id), "only once");
+    assert!(!pass.take_out("unknown"));
+    pass.resume();
+    assert_eq!(pass.wait().indexed, 3);
+    assert!(lock(&library).audio_vector(&ts[3].id).is_none());
+}
+
+#[test]
 fn a_wait_between_two_windows_closes_the_file() {
     let dir = TempDir::new("hold");
     let path = dir.path().join("t.wav");
@@ -200,6 +222,7 @@ fn a_wait_between_two_windows_closes_the_file() {
         control: Mutex::new(Control {
             paused: false,
             playback: false,
+            planned: true,
         }),
         wake: Condvar::new(),
         cancelled: AtomicBool::new(false),

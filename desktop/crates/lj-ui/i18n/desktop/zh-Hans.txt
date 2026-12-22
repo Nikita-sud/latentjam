@@ -573,8 +573,8 @@ en: %1$d of %2$d tracks analysed; SMART picks by tags until %3$d are
 zh-Hans: 已分析 %2$d 首中的 %1$d 首；达到 %3$d 首之前，SMART 按标签选曲
 
 [mode_smart_learning_mixed]
-en: %1$d of %2$d tracks analysed; SMART picks among them, and by tags from a track not analysed yet
-zh-Hans: 已分析 %2$d 首中的 %1$d 首；SMART 在已分析的曲目中选曲，尚未分析的曲目之后按标签选曲
+en: %1$d of %2$d tracks analysed; SMART picks among them
+zh-Hans: 已分析 %2$d 首中的 %1$d 首；SMART 在已分析的曲目中选曲
 
 [scan_looking]
 en: Looking for music files…

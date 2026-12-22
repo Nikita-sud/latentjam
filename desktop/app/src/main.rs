@@ -327,6 +327,14 @@ fn main() -> std::process::ExitCode {
         let analysis = analysis.clone();
         player.subscribe(Box::new(move |s| analysis.set_playing(s.playing)));
     }
+    // A song SMART starts from that is not analysed yet is analysed first.
+    {
+        let analysis = Arc::downgrade(&analysis);
+        smart.connect_analysis(Arc::new(move |track, reply| match analysis.upgrade() {
+            Some(analysis) => analysis.analyse_first(track, reply),
+            None => reply(None),
+        }));
+    }
     // New analysis is read by SMART when the analysis stops (now and then while it runs).
     {
         let smart = smart.clone();

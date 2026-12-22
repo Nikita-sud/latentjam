@@ -38,7 +38,8 @@ pub mod service;
 pub mod worker;
 
 pub use service::{
-    locate_models, Analysis, Config, Failure, FailureReason, Slower, State, Status, StopReason,
+    locate_models, Analysis, Config, Failure, FailureReason, FirstReply, FirstRows, Slower, State,
+    Status, StopReason,
 };
 pub use worker::{worker_main, WORKER_ARG};
 
