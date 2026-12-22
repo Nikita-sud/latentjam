@@ -158,6 +158,9 @@ pub enum Command {
         millibels: i32,
         route: Option<String>,
     },
+    /// Folds the output levels of a backup into the player's: per output the lower of the two,
+    /// so a restore never makes one louder.
+    RestoreOutputLevels(String),
     /// Where the music goes: the system default, or a device (the system default standing in
     /// while it is not there). Kept across restarts; a playing track goes on in its place.
     SetOutputDevice(OutputChoice),
@@ -267,6 +270,8 @@ pub struct PlayerState {
     /// The output the level belongs to (`EqualizerPreampRoutes.keyFor`), for
     /// [`Command::SetOutputLevel`].
     pub output_route: String,
+    /// The level of every output met, as the saved file holds them ([`crate::levels`] reads it).
+    pub output_levels: Option<Arc<str>>,
     pub sleep_timer: SleepTimerState,
     /// The last thing that went wrong (a file that would not play, the sound device), for the
     /// window to show ([`PlayerState::last_error_kind`] says which). A file's stays while the queue
@@ -328,6 +333,7 @@ impl Default for PlayerState {
             output_fell_back: false,
             output_route: lj_playback::preamp_routes::EqualizerPreampRoutes::DEFAULT_KEY
                 .to_string(),
+            output_levels: None,
             sleep_timer: SleepTimerState::Off,
             last_error: None,
             file_failures: 0,

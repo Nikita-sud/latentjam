@@ -11,6 +11,7 @@
 pub mod chain;
 mod core;
 pub mod history;
+pub mod levels;
 pub mod loudness;
 pub mod opener;
 pub mod persist;

@@ -157,7 +157,7 @@ struct SaveKey {
     adaptive: bool,
     equalizer: EqSettings,
     output_device: String,
-    output_levels: Option<String>,
+    output_levels: Option<Arc<str>>,
     source: Option<QueueSource>,
 }
 
@@ -185,19 +185,21 @@ type SaveLevels = Box<dyn FnMut(&str) + Send>;
 struct OutputLevels {
     table: PreampRouteTable<LoadLevels, SaveLevels>,
     /// What the table last wrote, or what the saved file held: the text the table reads.
-    text: Arc<Mutex<Option<String>>>,
+    text: Arc<Mutex<Option<Arc<str>>>>,
 }
 
 impl OutputLevels {
     fn new() -> OutputLevels {
-        let text: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let text: Arc<Mutex<Option<Arc<str>>>> = Arc::new(Mutex::new(None));
         let (load, save) = (text.clone(), text.clone());
         OutputLevels {
             table: PreampRouteTable::new(
-                Box::new(move || load.lock().unwrap_or_else(PoisonError::into_inner).clone()),
+                Box::new(move || {
+                    let text = load.lock().unwrap_or_else(PoisonError::into_inner);
+                    text.as_deref().map(String::from)
+                }),
                 Box::new(move |encoded: &str| {
-                    *save.lock().unwrap_or_else(PoisonError::into_inner) =
-                        Some(encoded.to_string());
+                    *save.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::from(encoded));
                 }),
             ),
             text,
@@ -206,12 +208,12 @@ impl OutputLevels {
 
     /// The saved table, read again.
     fn restore(&mut self, saved: Option<String>) {
-        *self.text.lock().unwrap_or_else(PoisonError::into_inner) = saved;
+        *self.text.lock().unwrap_or_else(PoisonError::into_inner) = saved.map(Arc::from);
         self.table.reload();
     }
 
     /// The table's text as it is to be saved.
-    fn text(&self) -> Option<String> {
+    fn text(&self) -> Option<Arc<str>> {
         self.text
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -1142,6 +1144,14 @@ impl PlayerCore {
                     self.apply_output_level(level_in_range(level));
                 }
             }
+            // A restore only ever lowers: the output in use takes a lower level at once
+            // (`restoreOutputLevels`, Equalizer.android.kt).
+            Command::RestoreOutputLevels(levels) => {
+                self.levels.table.merge_lowest(Some(&levels));
+                let kind = self.output_device.as_ref().and_then(route_kind);
+                let level = level_in_range(self.levels.table.enter(kind, &self.route_key));
+                self.apply_output_level(level.min(self.equalizer.preamp));
+            }
             Command::SetOutputDevice(choice) => self.selection.set_choice(choice),
             Command::SleepTimer(request) => self.sleep_timer(request),
             Command::Media(button) => self.handle(match button {
@@ -1973,6 +1983,7 @@ impl PlayerCore {
             output_device: self.output_device.clone(),
             output_fell_back: self.output_fell_back,
             output_route: self.route_key.clone(),
+            output_levels: self.levels.text(),
             sleep_timer: self.sleep.state(),
             last_error: self.last_error.clone(),
             file_failures: self.file_failures,
@@ -2312,7 +2323,7 @@ impl PlayerCore {
             adaptive_crossfade: self.adaptive_crossfade,
             equalizer: (&self.equalizer).into(),
             output_device: key.output_device.clone(),
-            output_levels: key.output_levels.clone(),
+            output_levels: key.output_levels.as_deref().map(String::from),
             source_kind: key.source.as_ref().map(|s| s.kind.name().into()),
             source_name: key.source.as_ref().and_then(|s| s.name.clone()),
             source_reference: key.source.as_ref().and_then(|s| s.reference.clone()),
@@ -2355,6 +2366,7 @@ fn same_but_position(a: &PlayerState, b: &PlayerState) -> bool {
         && a.output_device == b.output_device
         && a.output_fell_back == b.output_fell_back
         && a.output_route == b.output_route
+        && a.output_levels == b.output_levels
         && a.sleep_timer == b.sleep_timer
         && a.last_error == b.last_error
         && a.file_failures == b.file_failures

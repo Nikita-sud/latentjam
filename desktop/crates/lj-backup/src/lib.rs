@@ -31,6 +31,7 @@ pub mod engine;
 pub mod eq_presets;
 pub mod kt;
 pub mod merges;
+pub mod output_levels;
 pub mod resolve;
 pub mod settings;
 
@@ -582,6 +583,7 @@ mod tests {
             adaptive_crossfade: false,
             include_novelty_mixes: false,
             custom_equalizer_presets: Vec::new(),
+            output_levels: None,
             track_color_mode: TrackColorMode::Dynamic,
             custom_accent: CUSTOM_ACCENT_PALETTE[0],
             pure_black: false,

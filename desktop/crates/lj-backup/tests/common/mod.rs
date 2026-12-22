@@ -77,6 +77,7 @@ pub fn default_desktop() -> DesktopSettings {
         normalize_volume: false,
         adaptive_crossfade: false,
         include_novelty_mixes: false,
+        output_levels: None,
         custom_equalizer_presets: Vec::new(),
         track_color_mode: TrackColorMode::Dynamic,
         custom_accent: CUSTOM_ACCENT_PALETTE[0],
@@ -352,7 +353,11 @@ impl Device {
             &sections,
         )?;
         if let Some(settings) = &report.settings {
+            // The player folds the levels into its own.
+            let own = self.desktop.output_levels.take();
             self.desktop = settings.clone();
+            self.desktop.output_levels =
+                lj_backup::output_levels::lowest(own.as_deref(), settings.output_levels.as_deref());
         }
         Ok(report)
     }
