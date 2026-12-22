@@ -712,7 +712,6 @@ mod tests {
             "listening_history.log.bad.1",
             "listening_history.log.bad.0",
             "listening_history.log.bad.02",
-            "listening_history.log.bad.",
             "listening_history.log.bad.2.txt",
             "listening_history.log.bad.old",
             "listening_history.log.bad2",
@@ -743,6 +742,8 @@ mod tests {
         for name in near {
             assert!(!may_name(name), "{name}");
         }
+        // Not among the files: Windows drops the dot, and that is the copy itself.
+        assert!(!may_name("listening_history.log.bad."));
         // Cut off before anything was removed: the start removes those, and only those.
         begin(&d).unwrap();
         finish_at_start(&d);
