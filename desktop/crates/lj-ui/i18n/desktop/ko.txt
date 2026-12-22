@@ -88,7 +88,7 @@ ko: 지금은 음악 폴더를 읽을 수 없습니다
 
 [library_away_hint]
 en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
-ko: 폴더가 있는 드라이브나 네트워크 공유를 연결한 다음 새로 고치세요. 노래와 분석은 그대로 보관됩니다.
+ko: 폴더가 있는 드라이브나 네트워크 공유를 연결한 다음 새로 고치세요. 곡과 분석은 그대로 보관됩니다.
 
 [library_emptied]
 ## The empty library page when a music folder could be read but showed none of the songs that
@@ -198,12 +198,12 @@ ko: SMART가 이 플레이리스트의 곡을 함께 유지합니다.
 [m3u_files]
 ## The kind of file in the system's file chooser when importing or exporting a playlist.
 en: M3U playlists
-ko: M3U 재생목록
+ko: M3U 플레이리스트
 
 [m3u_exported]
 ## After "Export as M3U" wrote the file; %1$s is the file's name.
 en: Playlist saved as %1$s
-ko: 재생목록을 %1$s(으)로 저장했습니다
+ko: 플레이리스트를 %1$s(으)로 저장했습니다
 
 [export_list_unreadable]
 ## A snackbar: Export as M3U was asked for while the favourites (or the playlists) file could not
@@ -214,7 +214,7 @@ ko: 지금은 이 목록을 읽을 수 없어 내보내지 않았습니다. 아�
 [m3u_not_in_library]
 ## The import report: why a line of an M3U file found no track.
 en: Not in your library
-ko: 보관함에 없음
+ko: 라이브러리에 없음
 
 [m3u_ambiguous]
 en: More than one track matches
@@ -304,7 +304,7 @@ ko: 테마, 모양 및 언어
 
 [set_library_sub]
 en: Folders, refresh and hidden tracks
-ko: 폴더, 새로고침 및 숨긴 곡
+ko: 폴더, 새로고침 및 숨긴 트랙
 
 [set_smart_sub]
 ## Settings list: what the SMART engine section holds.
@@ -446,7 +446,7 @@ ko: 폴더를 제거하면 LatentJam이 더 이상 읽지 않을 뿐, 파일은 
 ## Under a folder in Settings that could not be read in the last scan (a drive unplugged, a
 ## share not mounted).
 en: Can't be read right now. Its songs and their analysis are kept until it is back.
-ko: 지금은 읽을 수 없습니다. 다시 연결될 때까지 노래와 분석은 그대로 보관됩니다.
+ko: 지금은 읽을 수 없습니다. 다시 연결될 때까지 곡과 분석은 그대로 보관됩니다.
 
 [folder_emptied]
 ## Under a folder in Settings that could be read in the last scan but showed none of the songs
@@ -575,7 +575,7 @@ ko.other: %1$d곡을 LatentJam에서 제거했습니다
 [hidden_count]
 en.one: %1$d hidden track
 en.other: %1$d hidden tracks
-ko.other: 숨긴 곡 %1$d곡
+ko.other: 숨긴 트랙 %1$d개
 
 [playlist_missing]
 en.one: %1$d track in this playlist is not on this computer.
@@ -708,11 +708,11 @@ ko: 중복 찾기
 
 [delete_track_trash]
 en: "%1$s" will be moved to the Trash.
-ko: '%1$s' 항목이 휴지통으로 이동됩니다.
+ko: ‘%1$s’ 항목이 휴지통으로 이동됩니다.
 
 [delete_tracks_trash]
 en: The selected tracks (%1$d) will be moved to the Trash.
-ko: 선택한 트랙(%1$d개)이 휴지통으로 이동됩니다.
+ko: 선택한 곡(%1$d개)이 휴지통으로 이동됩니다.
 
 [delete_failed_trash]
 en: Could not move the file to the Trash. Nothing was deleted.
@@ -720,11 +720,11 @@ ko: 파일을 휴지통으로 이동할 수 없습니다. 삭제된 항목이 �
 
 [delete_track_bin]
 en: "%1$s" will be moved to the Recycle Bin.
-ko: '%1$s' 항목이 휴지통으로 이동됩니다.
+ko: ‘%1$s’ 항목이 휴지통으로 이동됩니다.
 
 [delete_tracks_bin]
 en: The selected tracks (%1$d) will be moved to the Recycle Bin.
-ko: 선택한 트랙(%1$d개)이 휴지통으로 이동됩니다.
+ko: 선택한 곡(%1$d개)이 휴지통으로 이동됩니다.
 
 [delete_failed_bin]
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
@@ -734,7 +734,7 @@ ko: 파일을 휴지통으로 이동할 수 없습니다. 삭제된 항목이 �
 ## Delete from device: files left where they are because another track of the library plays the
 ## same file (a link to it, or another name of it); %1$d is how many.
 en: Files kept because another track in the library plays the same file: %1$d.
-ko: 라이브러리의 다른 트랙이 같은 파일을 재생하므로 남겨 둔 파일: %1$d개
+ko: 라이브러리의 다른 곡이 같은 파일을 사용하므로 남겨 둔 파일: %1$d개
 
 [delete_in_use]
 ## After track_delete_summary, or after dup_kept_bin, on Windows: %1$d is how many of the files
@@ -782,7 +782,7 @@ ko: 휴지통으로 옮기지 못해 대신 숨긴 파일: %1$d개.
 ## After dup_result_trash: files kept because the kept copy or another track of the library
 ## plays the same file (a link to it, or another name of it); their copies were hidden instead.
 en: Files another track in the library also plays, hidden instead: %1$d.
-ko: 라이브러리의 다른 트랙도 재생하므로 대신 숨긴 파일: %1$d개.
+ko: 라이브러리의 다른 곡도 사용하므로 대신 숨긴 파일: %1$d개.
 
 [dup_stopped]
 ## Before dup_result_trash when the merge stopped part-way (a playlist or the hearts changed
@@ -795,7 +795,7 @@ ko: 병합이 도중에 멈췄습니다. 처리되지 않은 항목은 그대로
 ## changed since (shown again, hearted, a backup restored), the kept track is gone, or finishing
 ## it kept failing. Said at the start, or before a new merge.
 en: A merge left part-way was not finished; what it did not reach is unchanged. You can merge those copies again in Audio duplicates.
-ko: 도중에 멈춘 병합이 완료되지 않았습니다. 처리되지 않은 항목은 그대로입니다. "오디오 중복"에서 해당 복사본을 다시 병합할 수 있습니다.
+ko: 도중에 멈춘 병합이 완료되지 않았습니다. 처리되지 않은 항목은 그대로입니다. ‘오디오 중복’에서 해당 사본을 다시 병합할 수 있습니다.
 
 [pages_sub]
 ## Settings → Pages in the list of sections: the phone's subtitle without "Visibility" (every
@@ -822,7 +822,7 @@ ko: 곡의 온전한 사본을 파일 옆에 두었습니다: %1$s
 [interrupted_forget_refused]
 ## When Forget could not put that copy beside the file (or the file is not there).
 en: Nothing was forgotten: a whole copy of the song could not be put beside the file, so LatentJam keeps what it needs to repair it.
-ko: 아무것도 잊지 않았습니다. 곡의 온전한 사본을 파일 옆에 둘 수 없어 LatentJam이 복구에 필요한 것을 보관합니다.
+ko: 저장을 포기하지 않았습니다. 곡의 온전한 사본을 파일 옆에 둘 수 없어 LatentJam이 복구에 필요한 것을 보관합니다.
 
 [second_copy]
 ## Shown in a message box, before any window, by a start of the program that finds another copy
@@ -842,7 +842,7 @@ ko: 중복 항목을 병합하는 중입니다. 아무것도 변경되지 않았
 ## in it; %1$s is the file's name, %2$d how many were left out.
 en.one: Playlist saved as %1$s. %2$d of its tracks isn't on this computer and was left out.
 en.other: Playlist saved as %1$s. %2$d of its tracks aren't on this computer and were left out.
-ko.other: 재생목록을 %1$s(으)로 저장했습니다. 그중 %2$d곡은 이 컴퓨터에 없어 제외되었습니다.
+ko.other: 플레이리스트를 %1$s(으)로 저장했습니다. 그중 %2$d곡은 이 컴퓨터에 없어 제외되었습니다.
 
 [backup_exported_left_out]
 ## After a backup was saved, when lines of the files it carries as they are (the listening
@@ -851,7 +851,7 @@ ko.other: 재생목록을 %1$s(으)로 저장했습니다. 그중 %2$d곡은 이
 ## were left out of the backup.
 en.one: Backup exported. %1$d line of the listening history, the playlists or the heart times didn't fit in it and was left out; it stays on this computer.
 en.other: Backup exported. %1$d lines of the listening history, the playlists or the heart times didn't fit in it and were left out; they stay on this computer.
-ko.other: 백업을 내보냈습니다. 감상 기록, 재생목록 또는 좋아요 시각 중 %1$d개 줄은 들어가지 않아 제외되었습니다. 이 컴퓨터에는 그대로 남아 있습니다.
+ko.other: 백업을 내보냈습니다. 감상 기록, 플레이리스트 또는 즐겨찾기 시각 중 %1$d개 줄은 들어가지 않아 제외되었습니다. 이 컴퓨터에는 그대로 남아 있습니다.
 
 [hidden_unreadable]
 ## A snackbar: the list of tracks removed from LatentJam could not be read (and was never read
@@ -917,21 +917,21 @@ ko: 파일 중 하나가 사용 중이어서 지금은 감상 기록을 지울 �
 ## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
 ## listens kept back during a restore) could not be removed; it stays until asked again.
 en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
-ko: 감상 기록은 지워졌지만 함께 지워야 할 일부 데이터를 지금은 삭제할 수 없습니다. 잠시 후 기록 지우기를 다시 시도하세요.
+ko: 감상 기록은 지워졌지만 함께 지워야 할 일부 데이터를 지금은 삭제할 수 없습니다. 잠시 후 ‘감상 기록 삭제’를 다시 누르세요.
 
 [history_clear_unfinished]
 ## A message when the program starts: Clear listening history was cut off last time (the power
 ## went, the program was stopped) and the start could not finish it (a file is busy, the disk takes
 ## no changes). It is tried again at the next change and at the next start.
 en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
-ko: 지난번 감상 기록 지우기가 중단되어 기록 일부를 아직 지우지 못했습니다. LatentJam이 자동으로 다시 시도하며, 기록 지우기를 다시 눌러도 됩니다.
+ko: 지난번 감상 기록 지우기가 중단되어 기록 일부를 아직 지우지 못했습니다. LatentJam이 자동으로 다시 시도하며, ‘감상 기록 삭제’를 다시 눌러도 됩니다.
 
 [history_clear_kept]
 ## A message, mostly when the program starts: Clear listening history was cut off last time, and by
 ## the time it was finished some of its files had changed or been put in place from elsewhere (an
 ## older version ran, the data was copied), so they were left as they are. Not tried again.
 en: The last Clear history was cut off, and some of the history was kept because it may be newer. To clear it too, press Clear history again.
-ko: 지난번 기록 지우기가 중단되었고, 일부 기록은 더 새로운 것일 수 있어 남겨 두었습니다. 그것도 지우려면 기록을 다시 지우세요.
+ko: 지난번 기록 지우기가 중단되었고, 일부 기록은 더 새로운 것일 수 있어 남겨 두었습니다. 그것도 지우려면 ‘감상 기록 삭제’를 다시 누르세요.
 
 [clear_history_copies]
 ## In the question before Clear listening history, on a line of its own under "Clear all listening

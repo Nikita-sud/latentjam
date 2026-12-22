@@ -84,11 +84,11 @@ ja: 音楽のあるフォルダを追加してください。LatentJamはその�
 ## The empty library page when a music folder is on a drive or network share that is not there
 ## now (unplugged, not mounted, unreachable).
 en: A music folder can't be read right now
-ja: 音楽フォルダーを今は読み込めません
+ja: 音楽フォルダを今は読み込めません
 
 [library_away_hint]
 en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
-ja: フォルダーがあるドライブまたはネットワーク共有を接続してから、更新してください。曲とその分析は保持されます。
+ja: フォルダがあるドライブまたはネットワーク共有を接続してから、更新してください。曲とその解析は保持されます。
 
 [library_emptied]
 ## The empty library page when a music folder could be read but showed none of the songs that
@@ -98,7 +98,7 @@ ja: 音楽フォルダに現在音楽がありません
 
 [library_emptied_hint]
 en: Its songs and their analysis are kept until they are back. If it is on a drive or a network share, connect it, then refresh.
-ja: 曲とその分析は、曲が戻るまで保持されます。ドライブやネットワーク共有にある場合は、接続してから更新してください。
+ja: 曲とその解析は、曲が戻るまで保持されます。ドライブやネットワーク共有にある場合は、接続してから更新してください。
 
 [refresh]
 ## Button: read the music folders again.
@@ -446,13 +446,13 @@ ja: フォルダを取り除いても、LatentJamが読み込まなくなるだ�
 ## Under a folder in Settings that could not be read in the last scan (a drive unplugged, a
 ## share not mounted).
 en: Can't be read right now. Its songs and their analysis are kept until it is back.
-ja: 今は読み込めません。戻るまで、曲とその分析は保持されます。
+ja: 今は読み込めません。戻るまで、曲とその解析は保持されます。
 
 [folder_emptied]
 ## Under a folder in Settings that could be read in the last scan but showed none of the songs
 ## that were in it (emptied, or a drive's empty mount point).
 en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
-ja: 読み込めますが、曲が現在ありません。曲とその分析は、曲が戻るまで保持されます。
+ja: 読み込めますが、曲が現在ありません。曲とその解析は、曲が戻るまで保持されます。
 
 [remember_searches_body]
 en: Show what you searched for before you type.
@@ -712,7 +712,7 @@ ja: 「%1$s」はゴミ箱に移動されます。
 
 [delete_tracks_trash]
 en: The selected tracks (%1$d) will be moved to the Trash.
-ja: 選択したトラック（%1$d）はゴミ箱に移動されます。
+ja: 選択した曲（%1$d）はゴミ箱に移動されます。
 
 [delete_failed_trash]
 en: Could not move the file to the Trash. Nothing was deleted.
@@ -724,7 +724,7 @@ ja: 「%1$s」はごみ箱に移動されます。
 
 [delete_tracks_bin]
 en: The selected tracks (%1$d) will be moved to the Recycle Bin.
-ja: 選択したトラック（%1$d）はごみ箱に移動されます。
+ja: 選択した曲（%1$d）はごみ箱に移動されます。
 
 [delete_failed_bin]
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
@@ -734,7 +734,7 @@ ja: ファイルをごみ箱に移動できませんでした。何も削除さ�
 ## Delete from device: files left where they are because another track of the library plays the
 ## same file (a link to it, or another name of it); %1$d is how many.
 en: Files kept because another track in the library plays the same file: %1$d.
-ja: ライブラリの別のトラックが同じファイルを再生するため残したファイル: %1$d
+ja: ライブラリの別の曲が同じファイルを使っているため残したファイル: %1$d
 
 [delete_in_use]
 ## After track_delete_summary, or after dup_kept_bin, on Windows: %1$d is how many of the files
@@ -782,20 +782,20 @@ ja: ごみ箱に移動できず、代わりに非表示にしたファイル: %1
 ## After dup_result_trash: files kept because the kept copy or another track of the library
 ## plays the same file (a link to it, or another name of it); their copies were hidden instead.
 en: Files another track in the library also plays, hidden instead: %1$d.
-ja: ライブラリの別のトラックも再生するため、代わりに非表示にしたファイル: %1$d
+ja: ライブラリの別の曲も使っているため、代わりに非表示にしたファイル: %1$d
 
 [dup_stopped]
 ## Before dup_result_trash when the merge stopped part-way (a playlist or the hearts changed
 ## meanwhile, or could not be written).
 en: The merge stopped part-way; what it did not reach is unchanged.
-ja: 統合は途中で止まりました。届かなかったものは変更されていません。
+ja: 統合は途中で止まりました。処理されなかったものは変更されていません。
 
 [dup_set_aside]
 ## A merge that stopped part-way earlier was given up rather than finished: the copies were
 ## changed since (shown again, hearted, a backup restored), the kept track is gone, or finishing
 ## it kept failing. Said at the start, or before a new merge.
 en: A merge left part-way was not finished; what it did not reach is unchanged. You can merge those copies again in Audio duplicates.
-ja: 途中で止まった統合は完了しませんでした。届かなかったものは変更されていません。「音声の重複」でそれらのコピーをもう一度統合できます。
+ja: 途中で止まった統合は完了しませんでした。処理されなかったものは変更されていません。「音声の重複」でそれらのコピーをもう一度統合できます。
 
 [pages_sub]
 ## Settings → Pages in the list of sections: the phone's subtitle without "Visibility" (every
@@ -822,13 +822,13 @@ ja: 曲の完全なコピーをファイルの横に置きました: %1$s
 [interrupted_forget_refused]
 ## When Forget could not put that copy beside the file (or the file is not there).
 en: Nothing was forgotten: a whole copy of the song could not be put beside the file, so LatentJam keeps what it needs to repair it.
-ja: 何も削除していません。曲の完全なコピーをファイルの横に置けなかったため、LatentJam は修復に必要なものを残しています。
+ja: 保存は破棄していません。曲の完全なコピーをファイルの横に置けなかったため、LatentJam は修復に必要なものを残しています。
 
 [second_copy]
 ## Shown in a message box, before any window, by a start of the program that finds another copy
 ## of it using the same data folder; %1$s is the folder. This copy then ends.
 en: LatentJam is already running with the data folder %1$s, so this copy does not start: two copies would write over each other's changes. Close the other copy first, then start LatentJam again.
-ja: LatentJam はすでにデータフォルダー %1$s で実行中のため、このコピーは起動しません。2 つのコピーが互いの変更を上書きしてしまうためです。先にもう一方のコピーを閉じてから、LatentJam をもう一度起動してください。
+ja: LatentJam はすでにデータフォルダ %1$s で実行中のため、このコピーは起動しません。2 つのコピーが互いの変更を上書きしてしまうためです。先にもう一方のコピーを閉じてから、LatentJam をもう一度起動してください。
 
 [lists_busy]
 ## A snackbar: a heart, a playlist change, a hidden track or a SMART exclusion was asked for while
@@ -859,7 +859,7 @@ ja.other: バックアップをエクスポートしました。再生履歴・�
 ## not take the library until it reads. Nothing is changed; it is read again on the next change
 ## of the library and when the window comes back to the front.
 en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
-ja: LatentJam から取り除いた曲を今は読み込めないため、当面は表示されています。読み込めるようになるまで SMART と分析は待機します。何も変更されません。
+ja: LatentJam から取り除いた曲を今は読み込めないため、当面は表示されています。読み込めるようになるまで SMART と解析は待機します。何も変更されません。
 
 [backup_sections_kept]
 ## A line after "Backup restored" when a replace left sections as they were: the backup has
@@ -917,21 +917,21 @@ ja: ファイルの一つが使用中のため、再生履歴を今は消去で�
 ## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
 ## listens kept back during a restore) could not be removed; it stays until asked again.
 en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
-ja: 再生履歴は消去されましたが、それに伴うデータの一部を今は削除できませんでした。少し待ってからもう一度履歴を消去してください。
+ja: 再生履歴は消去されましたが、それに伴うデータの一部を今は削除できませんでした。少し待ってからもう一度「再生履歴を消去」を押してください。
 
 [history_clear_unfinished]
 ## A message when the program starts: Clear listening history was cut off last time (the power
 ## went, the program was stopped) and the start could not finish it (a file is busy, the disk takes
 ## no changes). It is tried again at the next change and at the next start.
 en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
-ja: 前回の再生履歴の消去が途中で中断され、履歴の一部をまだ消去できていません。LatentJam が自動的に再試行します。もう一度履歴を消去することもできます。
+ja: 前回の再生履歴の消去が途中で中断され、履歴の一部をまだ消去できていません。LatentJam が自動的に再試行します。もう一度「再生履歴を消去」を押すこともできます。
 
 [history_clear_kept]
 ## A message, mostly when the program starts: Clear listening history was cut off last time, and by
 ## the time it was finished some of its files had changed or been put in place from elsewhere (an
 ## older version ran, the data was copied), so they were left as they are. Not tried again.
 en: The last Clear history was cut off, and some of the history was kept because it may be newer. To clear it too, press Clear history again.
-ja: 前回の履歴の消去が途中で中断され、新しい可能性がある一部の履歴は残されました。それも消去するには、もう一度履歴を消去してください。
+ja: 前回の履歴の消去が途中で中断され、新しい可能性がある一部の履歴は残されました。それも消去するには、もう一度「再生履歴を消去」を押してください。
 
 [clear_history_copies]
 ## In the question before Clear listening history, on a line of its own under "Clear all listening
@@ -961,13 +961,13 @@ ja: 複数の曲を再生できませんでした。ファイルが見つから�
 ## The empty library page when the one music folder could be read but holds no file LatentJam can
 ## play. %1$s is the folder's name.
 en: No supported music was found in “%1$s”
-ja: 「%1$s」に対応する音楽が見つかりませんでした
+ja: 「%1$s」の中に、対応している形式の音楽が見つかりませんでした
 
 [library_no_music_folders]
 ## The same when there are several music folders. %1$d is how many, always more than one.
 en.one: No supported music was found in %1$d music folder
 en.other: No supported music was found in %1$d music folders
-ja.other: %1$d個の音楽フォルダに対応する音楽が見つかりませんでした
+ja.other: %1$d個の音楽フォルダの中に、対応している形式の音楽が見つかりませんでした
 
 [library_no_music_hint]
 ## Under either. %1$s is the list of file types ("MP3, FLAC, ..."). "Refresh" is the app's button

@@ -31,7 +31,7 @@ id: SMART sedang memilih lagu berikutnya…
 
 [mode_smart_off]
 en: SMART is off in Settings
-id: SMART dinonaktifkan di Pengaturan
+id: SMART dinonaktifkan di Setelan
 
 [mode_smart_no_models]
 ## Why SMART cannot be chosen: this copy of the app came without its analysis models.
@@ -74,7 +74,7 @@ id: Belum ada di aplikasi desktop
 [add_folder]
 ## Button: add a folder of music files to the library (title case in English).
 en: Add Music Folder
-id: Tambahkan Folder Musik
+id: Tambahkan folder musik
 
 [add_folder_hint]
 en: Add a folder with your music. LatentJam reads it where it is and changes nothing in it.
@@ -88,7 +88,7 @@ id: Folder musik tidak dapat dibaca saat ini
 
 [library_away_hint]
 en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
-id: Sambungkan drive atau folder jaringan tempat folder itu berada, lalu muat ulang. Lagu-lagunya dan analisisnya tetap disimpan.
+id: Sambungkan drive atau folder jaringan tempat folder itu berada, lalu perbarui. Lagu-lagunya dan analisisnya tetap disimpan.
 
 [library_emptied]
 ## The empty library page when a music folder could be read but showed none of the songs that
@@ -98,7 +98,7 @@ id: Sebuah folder musik tidak berisi musik saat ini
 
 [library_emptied_hint]
 en: Its songs and their analysis are kept until they are back. If it is on a drive or a network share, connect it, then refresh.
-id: Lagu-lagunya dan analisisnya disimpan sampai kembali. Jika ada di drive atau berbagi jaringan, sambungkan, lalu segarkan.
+id: Lagu-lagunya dan analisisnya disimpan sampai kembali. Jika ada di drive atau folder jaringan, sambungkan, lalu perbarui.
 
 [refresh]
 ## Button: read the music folders again.
@@ -155,7 +155,7 @@ id: Apa yang Anda dengarkan, dan kapan.
 [map_hint]
 ## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
 en: Scroll to zoom, drag to move.
-id: Gulir untuk memperbesar, seret untuk menggeser.
+id: Gulir untuk zoom, seret untuk menggeser.
 
 [map_zoom_in]
 en: Zoom in
@@ -167,7 +167,7 @@ id: Perkecil
 
 [map_smart_off]
 en: The map is drawn from SMART’s analysis. Turn on Use SMART in Settings to see it.
-id: Peta digambar dari analisis SMART. Aktifkan “Gunakan SMART” di Pengaturan untuk melihatnya.
+id: Peta digambar dari analisis SMART. Aktifkan “Gunakan SMART” di Setelan untuk melihatnya.
 
 [map_updating]
 en: Updating…
@@ -214,7 +214,7 @@ id: Daftar ini tidak dapat dibaca saat ini, jadi tidak diekspor. Tidak ada yang 
 [m3u_not_in_library]
 ## The import report: why a line of an M3U file found no track.
 en: Not in your library
-id: Tidak ada di koleksi Anda
+id: Tidak ada di pustaka Anda
 
 [m3u_ambiguous]
 en: More than one track matches
@@ -304,7 +304,7 @@ id: Tema, bentuk, dan bahasa
 
 [set_library_sub]
 en: Folders, refresh and hidden tracks
-id: Folder, pembaruan, dan lagu tersembunyi
+id: Folder, pembaruan, dan trek tersembunyi
 
 [set_smart_sub]
 ## Settings list: what the SMART engine section holds.
@@ -423,7 +423,7 @@ id: Tidak terhubung — diputar di default sistem
 ## Settings → Sound: reads the list of sound devices again (Linux, where the system does not say
 ## when a device comes or goes).
 en: Refresh
-id: Muat ulang
+id: Perbarui
 
 [gapless_note]
 ## Under the smooth transitions (crossfade) setting.
@@ -575,7 +575,7 @@ id.other: %1$d lagu dihapus dari LatentJam
 [hidden_count]
 en.one: %1$d hidden track
 en.other: %1$d hidden tracks
-id.other: %1$d lagu tersembunyi
+id.other: %1$d trek tersembunyi
 
 [playlist_missing]
 en.one: %1$d track in this playlist is not on this computer.
@@ -708,19 +708,19 @@ id: Cari duplikat
 
 [delete_track_trash]
 en: "%1$s" will be moved to the Trash.
-id: "%1$s" akan dipindahkan ke Tempat Sampah.
+id: “%1$s” akan dipindahkan ke Tong Sampah.
 
 [delete_tracks_trash]
 en: The selected tracks (%1$d) will be moved to the Trash.
-id: Lagu yang dipilih (%1$d) akan dipindahkan ke Tempat Sampah.
+id: Lagu yang dipilih (%1$d) akan dipindahkan ke Tong Sampah.
 
 [delete_failed_trash]
 en: Could not move the file to the Trash. Nothing was deleted.
-id: File tidak dapat dipindahkan ke Tempat Sampah. Tidak ada yang dihapus.
+id: File tidak dapat dipindahkan ke Tong Sampah. Tidak ada yang dihapus.
 
 [delete_track_bin]
 en: "%1$s" will be moved to the Recycle Bin.
-id: "%1$s" akan dipindahkan ke Recycle Bin.
+id: “%1$s” akan dipindahkan ke Recycle Bin.
 
 [delete_tracks_bin]
 en: The selected tracks (%1$d) will be moved to the Recycle Bin.
@@ -734,7 +734,7 @@ id: File tidak dapat dipindahkan ke Recycle Bin. Tidak ada yang dihapus.
 ## Delete from device: files left where they are because another track of the library plays the
 ## same file (a link to it, or another name of it); %1$d is how many.
 en: Files kept because another track in the library plays the same file: %1$d.
-id: File yang disimpan karena lagu lain di pustaka memutar file yang sama: %1$d.
+id: File yang disimpan karena lagu lain di pustaka memakai file yang sama: %1$d.
 
 [delete_in_use]
 ## After track_delete_summary, or after dup_kept_bin, on Windows: %1$d is how many of the files
@@ -750,7 +750,7 @@ id: Program lain sedang memakai file ini, jadi LatentJam membiarkannya seperti s
 
 [dup_trash_files]
 en: Move the other files to the Trash
-id: Pindahkan file lainnya ke Sampah
+id: Pindahkan file lainnya ke Tong Sampah
 
 [dup_bin_files]
 en: Move the other files to the Recycle Bin
@@ -760,7 +760,7 @@ id: Pindahkan file lainnya ke Recycle Bin
 ## After a duplicates merge with dup_trash_files (macOS, Linux): %1$d is how many copies were
 ## merged into a kept copy, %2$d how many of their files went to the Trash.
 en: Copies merged: %1$d. Files moved to the Trash: %2$d.
-id: Salinan digabungkan: %1$d. File dipindahkan ke Tempat Sampah: %2$d.
+id: Salinan digabungkan: %1$d. File dipindahkan ke Tong Sampah: %2$d.
 
 [dup_result_bin]
 ## As dup_result_trash, on Windows.
@@ -771,7 +771,7 @@ id: Salinan digabungkan: %1$d. File dipindahkan ke Recycle Bin: %2$d.
 ## After dup_result_trash: files the Trash did not take; their copies were hidden instead of
 ## trashed (as without dup_trash_files). %1$d is how many.
 en: Files the Trash did not take, hidden instead: %1$d.
-id: File yang tidak diterima Tempat Sampah, disembunyikan sebagai gantinya: %1$d.
+id: File yang tidak diterima Tong Sampah, disembunyikan sebagai gantinya: %1$d.
 
 [dup_kept_bin]
 ## As dup_kept_trash, on Windows.
@@ -782,7 +782,7 @@ id: File yang tidak diterima Recycle Bin, disembunyikan sebagai gantinya: %1$d.
 ## After dup_result_trash: files kept because the kept copy or another track of the library
 ## plays the same file (a link to it, or another name of it); their copies were hidden instead.
 en: Files another track in the library also plays, hidden instead: %1$d.
-id: File yang juga diputar lagu lain di pustaka, disembunyikan sebagai gantinya: %1$d.
+id: File yang juga dipakai lagu lain di pustaka, disembunyikan sebagai gantinya: %1$d.
 
 [dup_stopped]
 ## Before dup_result_trash when the merge stopped part-way (a playlist or the hearts changed
@@ -795,7 +795,7 @@ id: Penggabungan berhenti di tengah jalan; yang belum tercapai tidak berubah.
 ## changed since (shown again, hearted, a backup restored), the kept track is gone, or finishing
 ## it kept failing. Said at the start, or before a new merge.
 en: A merge left part-way was not finished; what it did not reach is unchanged. You can merge those copies again in Audio duplicates.
-id: Penggabungan yang berhenti di tengah jalan tidak diselesaikan; yang belum tercapai tidak berubah. Kamu dapat menggabungkan salinan itu lagi di Duplikat audio.
+id: Penggabungan yang berhenti di tengah jalan tidak diselesaikan; yang belum tercapai tidak berubah. Anda dapat menggabungkan salinan itu lagi di Duplikat audio.
 
 [pages_sub]
 ## Settings → Pages in the list of sections: the phone's subtitle without "Visibility" (every
@@ -917,21 +917,21 @@ id: Riwayat dengar tidak dapat dihapus sekarang karena salah satu filenya sedang
 ## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
 ## listens kept back during a restore) could not be removed; it stays until asked again.
 en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
-id: Riwayat dengar sudah dihapus, tetapi sebagian hal yang terkait dengannya tidak dapat dihapus sekarang. Hapus riwayat lagi sebentar lagi.
+id: Riwayat dengar sudah dihapus, tetapi sebagian hal yang terkait dengannya tidak dapat dihapus sekarang. Sebentar lagi, tekan “Hapus riwayat dengar” sekali lagi.
 
 [history_clear_unfinished]
 ## A message when the program starts: Clear listening history was cut off last time (the power
 ## went, the program was stopped) and the start could not finish it (a file is busy, the disk takes
 ## no changes). It is tried again at the next change and at the next start.
 en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
-id: Penghapusan riwayat dengar yang terakhir terputus, dan sebagian riwayat belum dapat dihapus. LatentJam akan mencoba lagi dengan sendirinya, atau Anda dapat menghapus riwayat lagi.
+id: Penghapusan riwayat dengar yang terakhir terputus, dan sebagian riwayat belum dapat dihapus. LatentJam akan mencoba lagi dengan sendirinya, atau Anda dapat menekan “Hapus riwayat dengar” sekali lagi.
 
 [history_clear_kept]
 ## A message, mostly when the program starts: Clear listening history was cut off last time, and by
 ## the time it was finished some of its files had changed or been put in place from elsewhere (an
 ## older version ran, the data was copied), so they were left as they are. Not tried again.
 en: The last Clear history was cut off, and some of the history was kept because it may be newer. To clear it too, press Clear history again.
-id: Penghapusan riwayat terakhir terputus, dan sebagian riwayat disimpan karena mungkin lebih baru. Untuk menghapusnya juga, hapus riwayat sekali lagi.
+id: Penghapusan riwayat terakhir terputus, dan sebagian riwayat disimpan karena mungkin lebih baru. Untuk menghapusnya juga, tekan “Hapus riwayat dengar” sekali lagi.
 
 [clear_history_copies]
 ## In the question before Clear listening history, on a line of its own under "Clear all listening
@@ -961,7 +961,7 @@ id: Beberapa lagu tidak dapat diputar. File-filenya mungkin hilang, rusak, atau 
 ## The empty library page when the one music folder could be read but holds no file LatentJam can
 ## play. %1$s is the folder's name.
 en: No supported music was found in “%1$s”
-id: Tidak ada musik yang didukung di "%1$s"
+id: Tidak ada musik yang didukung di “%1$s”
 
 [library_no_music_folders]
 ## The same when there are several music folders. %1$d is how many, always more than one.
