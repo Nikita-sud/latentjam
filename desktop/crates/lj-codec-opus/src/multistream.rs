@@ -197,8 +197,8 @@ impl MultistreamDecoder {
             }
             frame_size = ret;
             let n = frame_size as usize;
-            if nch == 2 && s < self.coupled && self.mapping[..2] == [0, 1] {
-                // Plain stereo is in place already.
+            if nch == 2 && s == 0 && self.coupled > 0 && self.mapping[..2] == [0, 1] {
+                // Plain stereo is in place already; streams after the first are not heard.
                 pcm[..2 * n].copy_from_slice(&buf[..2 * n]);
             } else if s < self.coupled {
                 for which in 0..2u8 {
@@ -258,6 +258,32 @@ mod tests {
         assert!(MultistreamDecoder::new(48000, 2, 1, 1, &[0, 2]).is_err());
         assert!(MultistreamDecoder::new(48000, 3, 2, 1, &[0, 255, 2]).is_ok());
         assert!(MultistreamDecoder::new(48000, 0, 1, 0, &[]).is_err());
+    }
+
+    #[test]
+    fn two_channels_of_the_first_of_two_coupled_streams_are_its_own() {
+        // A CELT frame of 20 ms in stereo: any bytes decode.
+        let packet = |seed: u8| -> Vec<u8> {
+            let body = (0..60u8).map(|i| i.wrapping_mul(37) ^ seed);
+            std::iter::once(0xFC).chain(body).collect()
+        };
+        let (first, second) = (packet(5), packet(99));
+        // All but the last stream's packets say how long they are.
+        let mut both = vec![first[0], 60];
+        both.extend(&first[1..]);
+        both.extend(&second);
+        let mut two = MultistreamDecoder::new(48000, 2, 2, 2, &[0, 1]).unwrap();
+        let mut one = OpusDecoder::new(48000, 2).unwrap();
+        let (mut got, mut want) = (vec![0.0f32; 1920], vec![0.0f32; 1920]);
+        for _ in 0..3 {
+            assert_eq!(
+                two.decode_float(Some(&both), &mut got, 960, false, false),
+                960
+            );
+            assert_eq!(one.decode_float(Some(&first), &mut want, 960, false), 960);
+            assert!(want.iter().any(|&v| v != 0.0));
+            assert_eq!(got, want);
+        }
     }
 
     #[test]
