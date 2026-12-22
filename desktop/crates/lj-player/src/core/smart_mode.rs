@@ -430,17 +430,41 @@ impl PlayerCore {
         self.apply_queue(kept, index);
     }
 
+    /// SMART's rows ahead were planned from `seed` before its sound was known, and now it is: they
+    /// are planned again. Nothing once the listener has moved on: the rows then follow what they
+    /// heard.
+    pub(super) fn replan_smart_from(&mut self, seed: &TrackId) {
+        if self.mode != ShuffleMode::Smart {
+            return;
+        }
+        let (queue, index) = self.queue_view();
+        let playing = usize::try_from(index).ok().and_then(|i| queue.get(i));
+        let curated_tail = self.smart.curated_tail_id.as_ref() == Some(&seed.0)
+            && queue
+                .iter()
+                .skip(index.max(0) as usize)
+                .any(|t| t.id == *seed);
+        if playing.is_some_and(|t| t.id == *seed) || curated_tail {
+            self.invalidate_smart_future();
+        }
+    }
+
     /// One pass of `appendSmartNext`: asks SMART for the track after the queue's last row when a
     /// SMART queue has fewer than its length ahead and nothing is being chosen. Cheap when there
     /// is nothing to do (it runs after every command and tick).
     pub(super) fn smart_top_up(&mut self) {
-        if self.mode != ShuffleMode::Smart
-            || self.smart.in_flight.is_some()
-            || self.planner.is_none()
-        {
+        if self.mode != ShuffleMode::Smart || self.planner.is_none() {
             return;
         }
         let generation = self.smart_generation();
+        // An answer for a queue that has changed since cannot join it: SMART may be waiting for
+        // that song's analysis, and a newer request ends the wait.
+        if let Some(f) = &self.smart.in_flight {
+            if f.guard.queue_generation == generation {
+                return;
+            }
+            self.smart.in_flight = None;
+        }
         let (queue, index) = self.queue_view();
         let size = queue.len() as i32;
         if !smart_queue_needs_top_up(size, index, self.smart.lookahead) {

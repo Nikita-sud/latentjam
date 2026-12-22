@@ -338,14 +338,16 @@ fn a_removed_track_stays_out_until_it_is_queued_by_hand() {
     rig.send(answer(&r, &all[2], 2));
     let r = requests.only();
     assert!(r.removed.contains(&id("t1")), "{r:?}");
-    // Queued by hand while SMART chooses: the answer is for another queue, and the next request
-    // no longer holds the track out.
+    // Queued by hand while SMART chooses: the answer is for another queue, and the next request,
+    // made at once, no longer holds the track out.
     rig.send(Command::AddToQueue(all[1].clone()));
-    assert!(requests.take().is_empty());
+    let next = requests.only();
+    assert_eq!(next.seed.id, id("t1"));
+    assert!(next.removed.is_empty(), "{next:?}");
+    let before = ids(&state(&mut rig));
     rig.send(answer(&r, &all[3], 3));
-    let r = requests.only();
-    assert_eq!(r.seed.id, id("t1"));
-    assert!(r.removed.is_empty(), "{r:?}");
+    assert_eq!(ids(&state(&mut rig)), before);
+    assert!(requests.take().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -548,5 +550,83 @@ fn smart_from_a_map_region_plays_in_smart_mode_and_keeps_its_plan() {
         id("t2"),
         "SMART goes on after the plan's last row"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// SMART may wait for a song's analysis: a start after it is asked for at once, and the answer to
+/// the one before changes nothing.
+#[test]
+fn a_new_start_does_not_wait_for_the_answer_to_the_one_before() {
+    let dir = temp_dir("smart-newer");
+    let all = tracks(&dir, 5, 2.0);
+    let (mut rig, requests) = smart_rig(None);
+    rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+    let play = |rig: &mut Rig, index| {
+        rig.send(Command::PlayTracks {
+            tracks: all.clone(),
+            index,
+        });
+    };
+    play(&mut rig, 0);
+    let first = requests.only();
+    assert!(state(&mut rig).playing, "the song does not wait");
+    play(&mut rig, 1);
+    let second = requests.only();
+    assert_eq!(second.seed.id, id("t1"));
+    rig.send(answer(&first, &all[4], 1));
+    assert_eq!(ids(&state(&mut rig)), vec!["id:t1"]);
+    rig.send(answer(&second, &all[3], 1));
+    assert_eq!(ids(&state(&mut rig)), vec!["id:t1", "id:t3"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The sound of the song SMART planned from became known: the rows ahead are planned again while
+/// that song plays, those queued by hand stay, and nothing changes once another song plays.
+#[test]
+fn rows_planned_without_the_seeds_sound_are_planned_again_only_while_it_plays() {
+    let dir = temp_dir("smart-replan-from");
+    let all = tracks(&dir, 8, 2.0);
+    let (mut rig, requests) = smart_rig(None);
+    rig.send(Command::SetSmartQueueLength(2));
+    rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+    rig.send(Command::PlayTracks {
+        tracks: all.clone(),
+        index: 0,
+    });
+    for pick in [1, 2] {
+        let r = requests.only();
+        rig.send(answer(&r, &all[pick], pick as i32));
+    }
+    rig.send(Command::AddToQueue(all[5].clone()));
+    rig.send(Command::ReplanSmartFrom(id("t1")));
+    assert_eq!(
+        ids(&state(&mut rig)),
+        vec!["id:t0", "id:t1", "id:t2", "id:t5"],
+        "not the song that plays"
+    );
+    rig.send(Command::ReplanSmartFrom(id("t0")));
+    assert_eq!(ids(&state(&mut rig)), vec!["id:t0", "id:t5"]);
+    let r = requests.only();
+    rig.send(answer(&r, &all[6], 1));
+    let _ = requests.take();
+    rig.send(Command::Next);
+    let _ = requests.take();
+    let before = ids(&state(&mut rig));
+    rig.send(Command::ReplanSmartFrom(id("t0")));
+    assert_eq!(ids(&state(&mut rig)), before, "it was played already");
+
+    // The last song of a curated start is what SMART goes on from.
+    rig.send(Command::SetSmartQueueLength(3));
+    let _ = requests.take();
+    rig.send(Command::PlayInOrder {
+        tracks: all[..3].to_vec(),
+        index: 0,
+    });
+    let r = requests.only();
+    rig.send(answer(&r, &all[6], 1));
+    let _ = requests.take();
+    rig.send(Command::ReplanSmartFrom(id("t2")));
+    assert_eq!(ids(&state(&mut rig)), vec!["id:t0", "id:t1", "id:t2"]);
+    assert_eq!(requests.only().seed.id, id("t2"));
     let _ = std::fs::remove_dir_all(&dir);
 }

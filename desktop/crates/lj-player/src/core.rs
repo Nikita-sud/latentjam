@@ -1085,6 +1085,7 @@ impl PlayerCore {
             Command::SetSmartQueueLength(length) => self.set_smart_queue_length(length),
             Command::SetSmartLibrary(eligible) => self.set_smart_library(eligible),
             Command::InvalidateSmartFuture => self.invalidate_smart_future(),
+            Command::ReplanSmartFrom(seed) => self.replan_smart_from(&seed),
             Command::SmartAnswer(answer) => self.on_smart_answer(answer),
             Command::SetVolume(v) => {
                 self.volume = if v.is_finite() {
