@@ -74,7 +74,7 @@ tr: Masaüstü uygulamasında henüz yok
 [add_folder]
 ## Button: add a folder of music files to the library (title case in English).
 en: Add Music Folder
-tr: Müzik Klasörü Ekle
+tr: Müzik klasörü ekle
 
 [add_folder_hint]
 en: Add a folder with your music. LatentJam reads it where it is and changes nothing in it.
@@ -155,7 +155,7 @@ tr: Ne dinlediğiniz ve ne zaman dinlediğiniz.
 [map_hint]
 ## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
 en: Scroll to zoom, drag to move.
-tr: Yakınlaştırmak için kaydırın, taşımak için sürükleyin.
+tr: Yakınlaştırıp uzaklaştırmak için kaydırın, taşımak için sürükleyin.
 
 [map_zoom_in]
 en: Zoom in
@@ -712,33 +712,33 @@ tr: Kopyaları bul
 
 [delete_track_trash]
 en: "%1$s" will be moved to the Trash.
-tr: "%1$s" Çöp Sepeti'ne taşınacak.
+tr: “%1$s” Çöp Sepeti’ne taşınacak.
 
 [delete_tracks_trash]
 en: The selected tracks (%1$d) will be moved to the Trash.
-tr: Seçilen parçalar (%1$d) Çöp Sepeti'ne taşınacak.
+tr: Seçilen parçalar (%1$d) Çöp Sepeti’ne taşınacak.
 
 [delete_failed_trash]
 en: Could not move the file to the Trash. Nothing was deleted.
-tr: Dosya Çöp Sepeti'ne taşınamadı. Hiçbir şey silinmedi.
+tr: Dosya Çöp Sepeti’ne taşınamadı. Hiçbir şey silinmedi.
 
 [delete_track_bin]
 en: "%1$s" will be moved to the Recycle Bin.
-tr: "%1$s" Geri Dönüşüm Kutusu'na taşınacak.
+tr: “%1$s” Geri Dönüşüm Kutusu’na taşınacak.
 
 [delete_tracks_bin]
 en: The selected tracks (%1$d) will be moved to the Recycle Bin.
-tr: Seçilen parçalar (%1$d) Geri Dönüşüm Kutusu'na taşınacak.
+tr: Seçilen parçalar (%1$d) Geri Dönüşüm Kutusu’na taşınacak.
 
 [delete_failed_bin]
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
-tr: Dosya Geri Dönüşüm Kutusu'na taşınamadı. Hiçbir şey silinmedi.
+tr: Dosya Geri Dönüşüm Kutusu’na taşınamadı. Hiçbir şey silinmedi.
 
 [delete_kept_same]
 ## Delete from device: files left where they are because another track of the library plays the
 ## same file (a link to it, or another name of it); %1$d is how many.
 en: Files kept because another track in the library plays the same file: %1$d.
-tr: Kitaplıktaki başka bir parça aynı dosyayı çaldığı için tutulan dosyalar: %1$d.
+tr: Kitaplıktaki başka bir parça aynı dosyayı kullandığı için tutulan dosyalar: %1$d.
 
 [delete_in_use]
 ## After track_delete_summary, or after dup_kept_bin, on Windows: %1$d is how many of the files
@@ -754,39 +754,39 @@ tr: Dosyayı başka bir program kullanıyor, bu yüzden LatentJam onu olduğu gi
 
 [dup_trash_files]
 en: Move the other files to the Trash
-tr: Diğer dosyaları Çöp Sepeti'ne taşı
+tr: Diğer dosyaları Çöp Sepeti’ne taşı
 
 [dup_bin_files]
 en: Move the other files to the Recycle Bin
-tr: Diğer dosyaları Geri Dönüşüm Kutusu'na taşı
+tr: Diğer dosyaları Geri Dönüşüm Kutusu’na taşı
 
 [dup_result_trash]
 ## After a duplicates merge with dup_trash_files (macOS, Linux): %1$d is how many copies were
 ## merged into a kept copy, %2$d how many of their files went to the Trash.
 en: Copies merged: %1$d. Files moved to the Trash: %2$d.
-tr: Birleştirilen kopyalar: %1$d. Çöp Sepeti'ne taşınan dosyalar: %2$d.
+tr: Birleştirilen kopyalar: %1$d. Çöp Sepeti’ne taşınan dosyalar: %2$d.
 
 [dup_result_bin]
 ## As dup_result_trash, on Windows.
 en: Copies merged: %1$d. Files moved to the Recycle Bin: %2$d.
-tr: Birleştirilen kopyalar: %1$d. Geri Dönüşüm Kutusu'na taşınan dosyalar: %2$d.
+tr: Birleştirilen kopyalar: %1$d. Geri Dönüşüm Kutusu’na taşınan dosyalar: %2$d.
 
 [dup_kept_trash]
 ## After dup_result_trash: files the Trash did not take; their copies were hidden instead of
 ## trashed (as without dup_trash_files). %1$d is how many.
 en: Files the Trash did not take, hidden instead: %1$d.
-tr: Çöp Sepeti'nin almadığı, bunun yerine gizlenen dosyalar: %1$d.
+tr: Çöp Sepeti’nin almadığı, bunun yerine gizlenen dosyalar: %1$d.
 
 [dup_kept_bin]
 ## As dup_kept_trash, on Windows.
 en: Files the Recycle Bin did not take, hidden instead: %1$d.
-tr: Geri Dönüşüm Kutusu'nun almadığı, bunun yerine gizlenen dosyalar: %1$d.
+tr: Geri Dönüşüm Kutusu’nun almadığı, bunun yerine gizlenen dosyalar: %1$d.
 
 [dup_kept_same]
 ## After dup_result_trash: files kept because the kept copy or another track of the library
 ## plays the same file (a link to it, or another name of it); their copies were hidden instead.
 en: Files another track in the library also plays, hidden instead: %1$d.
-tr: Kitaplıktaki başka bir parçanın da çaldığı, bunun yerine gizlenen dosyalar: %1$d.
+tr: Kitaplıktaki başka bir parçanın da kullandığı, bunun yerine gizlenen dosyalar: %1$d.
 
 [dup_stopped]
 ## Before dup_result_trash when the merge stopped part-way (a playlist or the hearts changed
@@ -799,7 +799,7 @@ tr: Birleştirme yarıda durdu; ulaşmadığı şeyler değişmedi.
 ## changed since (shown again, hearted, a backup restored), the kept track is gone, or finishing
 ## it kept failing. Said at the start, or before a new merge.
 en: A merge left part-way was not finished; what it did not reach is unchanged. You can merge those copies again in Audio duplicates.
-tr: Yarıda kalan bir birleştirme tamamlanmadı; ulaşmadığı şeyler değişmedi. Bu kopyaları Ses kopyaları bölümünde yeniden birleştirebilirsin.
+tr: Yarıda kalan bir birleştirme tamamlanmadı; ulaşmadığı şeyler değişmedi. Bu kopyaları “Ses kopyaları” bölümünde yeniden birleştirebilirsiniz.
 
 [pages_sub]
 ## Settings → Pages in the list of sections: the phone's subtitle without "Visibility" (every
@@ -923,21 +923,21 @@ tr: Dinleme geçmişi şu anda temizlenemedi, çünkü dosyalarından biri kulla
 ## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
 ## listens kept back during a restore) could not be removed; it stays until asked again.
 en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
-tr: Dinleme geçmişi temizlendi, ancak onunla birlikte gidenlerin bir kısmı şu anda kaldırılamadı. Birazdan geçmişi yeniden temizleyin.
+tr: Dinleme geçmişi temizlendi, ancak onunla birlikte gidenlerin bir kısmı şu anda kaldırılamadı. Birazdan “Dinleme geçmişini temizle” düğmesine yeniden basın.
 
 [history_clear_unfinished]
 ## A message when the program starts: Clear listening history was cut off last time (the power
 ## went, the program was stopped) and the start could not finish it (a file is busy, the disk takes
 ## no changes). It is tried again at the next change and at the next start.
 en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
-tr: Dinleme geçmişinin son temizliği yarıda kesildi ve geçmişin bir kısmı henüz temizlenemedi. LatentJam kendiliğinden yeniden deneyecek; isterseniz geçmişi yeniden temizleyebilirsiniz.
+tr: Dinleme geçmişinin son temizliği yarıda kesildi ve geçmişin bir kısmı henüz temizlenemedi. LatentJam kendiliğinden yeniden deneyecek; isterseniz “Dinleme geçmişini temizle” düğmesine yeniden basabilirsiniz.
 
 [history_clear_kept]
 ## A message, mostly when the program starts: Clear listening history was cut off last time, and by
 ## the time it was finished some of its files had changed or been put in place from elsewhere (an
 ## older version ran, the data was copied), so they were left as they are. Not tried again.
 en: The last Clear history was cut off, and some of the history was kept because it may be newer. To clear it too, press Clear history again.
-tr: Son geçmiş temizleme işlemi yarıda kesildi ve geçmişin bir kısmı daha yeni olabileceği için saklandı. Onu da temizlemek için geçmişi yeniden temizleyin.
+tr: Son geçmiş temizleme işlemi yarıda kesildi ve geçmişin bir kısmı daha yeni olabileceği için saklandı. Onu da temizlemek için “Dinleme geçmişini temizle” düğmesine yeniden basın.
 
 [clear_history_copies]
 ## In the question before Clear listening history, on a line of its own under "Clear all listening

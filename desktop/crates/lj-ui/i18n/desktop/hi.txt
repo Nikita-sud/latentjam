@@ -428,7 +428,7 @@ hi: रीफ़्रेश करें
 [gapless_note]
 ## Under the smooth transitions (crossfade) setting.
 en: With transitions off, albums made to play without gaps play without gaps.
-hi: ट्रांज़िशन बंद होने पर, बिना अंतराल के बजने के लिए बने एल्बम बिना अंतराल के बजते हैं।
+hi: सहज बदलाव बंद होने पर, बिना अंतराल के बजने के लिए बने एल्बम बिना अंतराल के बजते हैं।
 
 [folders_in_library]
 en: Music folders
@@ -666,7 +666,7 @@ hi: नियंत्रण
 
 [menu_play_pause]
 en: Play/Pause
-hi: चलाएं/रोकें
+hi: चलाएँ/रोकें
 
 [menu_volume_up]
 en: Volume Up
@@ -712,7 +712,7 @@ hi: डुप्लिकेट खोजें
 
 [delete_track_trash]
 en: "%1$s" will be moved to the Trash.
-hi: "%1$s" को ट्रैश में ले जाया जाएगा।
+hi: “%1$s” को ट्रैश में ले जाया जाएगा।
 
 [delete_tracks_trash]
 en: The selected tracks (%1$d) will be moved to the Trash.
@@ -720,11 +720,11 @@ hi: चुने गए ट्रैक (%1$d) ट्रैश में ले 
 
 [delete_failed_trash]
 en: Could not move the file to the Trash. Nothing was deleted.
-hi: फ़ाइल को ट्रैश में नहीं ले जाया जा सका। कुछ भी नहीं हटाया गया।
+hi: फ़ाइल को ट्रैश में नहीं ले जाया जा सका। कुछ भी नहीं मिटाया गया।
 
 [delete_track_bin]
 en: "%1$s" will be moved to the Recycle Bin.
-hi: "%1$s" को रीसायकल बिन में ले जाया जाएगा।
+hi: “%1$s” को रीसायकल बिन में ले जाया जाएगा।
 
 [delete_tracks_bin]
 en: The selected tracks (%1$d) will be moved to the Recycle Bin.
@@ -732,13 +732,13 @@ hi: चुने गए ट्रैक (%1$d) रीसायकल बिन �
 
 [delete_failed_bin]
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
-hi: फ़ाइल को रीसायकल बिन में नहीं ले जाया जा सका। कुछ भी नहीं हटाया गया।
+hi: फ़ाइल को रीसायकल बिन में नहीं ले जाया जा सका। कुछ भी नहीं मिटाया गया।
 
 [delete_kept_same]
 ## Delete from device: files left where they are because another track of the library plays the
 ## same file (a link to it, or another name of it); %1$d is how many.
 en: Files kept because another track in the library plays the same file: %1$d.
-hi: रखी गई फ़ाइलें, क्योंकि लाइब्रेरी का कोई दूसरा ट्रैक वही फ़ाइल चलाता है: %1$d।
+hi: रखी गई फ़ाइलें, क्योंकि लाइब्रेरी का कोई दूसरा ट्रैक उसी फ़ाइल का इस्तेमाल करता है: %1$d।
 
 [delete_in_use]
 ## After track_delete_summary, or after dup_kept_bin, on Windows: %1$d is how many of the files
@@ -750,7 +750,7 @@ hi: किसी दूसरे प्रोग्राम में इस्
 ## A snackbar, or the error line of the tag editor, on Windows: the file could not be read,
 ## changed or moved to the Recycle Bin because another program has it open.
 en: Another program is using the file, so LatentJam left it as it is. Close it there and try again.
-hi: कोई दूसरा प्रोग्राम इस फ़ाइल का इस्तेमाल कर रहा है, इसलिए LatentJam ने इसे जैसा था वैसा ही छोड़ दिया। इसे वहाँ बंद करें और फिर कोशिश करें।
+hi: कोई दूसरा प्रोग्राम इस फ़ाइल का इस्तेमाल कर रहा है, इसलिए LatentJam ने इसे जैसी थी वैसी ही छोड़ दिया। इसे वहाँ बंद करें और फिर कोशिश करें।
 
 [dup_trash_files]
 en: Move the other files to the Trash
@@ -764,12 +764,12 @@ hi: बाकी फ़ाइलें रीसायकल बिन में
 ## After a duplicates merge with dup_trash_files (macOS, Linux): %1$d is how many copies were
 ## merged into a kept copy, %2$d how many of their files went to the Trash.
 en: Copies merged: %1$d. Files moved to the Trash: %2$d.
-hi: मर्ज की गई कॉपियाँ: %1$d। ट्रैश में ले जाई गई फ़ाइलें: %2$d।
+hi: मिलाई गई कॉपियाँ: %1$d। ट्रैश में ले जाई गई फ़ाइलें: %2$d।
 
 [dup_result_bin]
 ## As dup_result_trash, on Windows.
 en: Copies merged: %1$d. Files moved to the Recycle Bin: %2$d.
-hi: मर्ज की गई कॉपियाँ: %1$d। रीसायकल बिन में ले जाई गई फ़ाइलें: %2$d।
+hi: मिलाई गई कॉपियाँ: %1$d। रीसायकल बिन में ले जाई गई फ़ाइलें: %2$d।
 
 [dup_kept_trash]
 ## After dup_result_trash: files the Trash did not take; their copies were hidden instead of
@@ -786,20 +786,20 @@ hi: जो फ़ाइलें रीसायकल बिन ने नह�
 ## After dup_result_trash: files kept because the kept copy or another track of the library
 ## plays the same file (a link to it, or another name of it); their copies were hidden instead.
 en: Files another track in the library also plays, hidden instead: %1$d.
-hi: जिन फ़ाइलों को लाइब्रेरी का कोई दूसरा ट्रैक भी चलाता है, उन्हें इसके बजाय छिपाया गया: %1$d।
+hi: जिन फ़ाइलों का इस्तेमाल लाइब्रेरी का कोई दूसरा ट्रैक भी करता है, उन्हें इसके बजाय छिपाया गया: %1$d।
 
 [dup_stopped]
 ## Before dup_result_trash when the merge stopped part-way (a playlist or the hearts changed
 ## meanwhile, or could not be written).
 en: The merge stopped part-way; what it did not reach is unchanged.
-hi: मर्ज बीच में रुक गया; जिन तक यह नहीं पहुँचा, वे जैसे थे वैसे ही हैं।
+hi: डुप्लिकेट मिलाना बीच में रुक गया; जो बाकी रह गया, वह जैसा था वैसा ही है।
 
 [dup_set_aside]
 ## A merge that stopped part-way earlier was given up rather than finished: the copies were
 ## changed since (shown again, hearted, a backup restored), the kept track is gone, or finishing
 ## it kept failing. Said at the start, or before a new merge.
 en: A merge left part-way was not finished; what it did not reach is unchanged. You can merge those copies again in Audio duplicates.
-hi: बीच में छूटा एक मर्ज पूरा नहीं हुआ; जिन तक यह नहीं पहुँचा, वे जैसे थे वैसे ही हैं। आप उन कॉपी को "ऑडियो डुप्लिकेट" में फिर से मिला सकते हैं।
+hi: डुप्लिकेट मिलाने का बीच में छूटा काम पूरा नहीं हुआ; जो बाकी रह गया, वह जैसा था वैसा ही है। आप उन कॉपियों को “ऑडियो डुप्लिकेट” में फिर से मिला सकते हैं।
 
 [pages_sub]
 ## Settings → Pages in the list of sections: the phone's subtitle without "Visibility" (every
@@ -856,8 +856,8 @@ hi.other: प्लेलिस्ट %1$s नाम से सहेजी ग�
 ## were left out of the backup.
 en.one: Backup exported. %1$d line of the listening history, the playlists or the heart times didn't fit in it and was left out; it stays on this computer.
 en.other: Backup exported. %1$d lines of the listening history, the playlists or the heart times didn't fit in it and were left out; they stay on this computer.
-hi.one: बैकअप निर्यात हो गया। सुनने के इतिहास, प्लेलिस्ट या पसंद के समय की %1$d पंक्ति इसमें नहीं समाई और छोड़ दी गई; वह इस कंप्यूटर पर बनी रहती है।
-hi.other: बैकअप निर्यात हो गया। सुनने के इतिहास, प्लेलिस्ट या पसंद के समय की %1$d पंक्तियाँ इसमें नहीं समाईं और छोड़ दी गईं; वे इस कंप्यूटर पर बनी रहती हैं।
+hi.one: बैकअप निर्यात हो गया। सुनने के इतिहास, प्लेलिस्ट या पसंदीदा में जोड़ने के समय की %1$d पंक्ति इसमें नहीं समाई और छोड़ दी गई; वह इस कंप्यूटर पर बनी रहती है।
+hi.other: बैकअप निर्यात हो गया। सुनने के इतिहास, प्लेलिस्ट या पसंदीदा में जोड़ने के समय की %1$d पंक्तियाँ इसमें नहीं समाईं और छोड़ दी गईं; वे इस कंप्यूटर पर बनी रहती हैं।
 
 [hidden_unreadable]
 ## A snackbar: the list of tracks removed from LatentJam could not be read (and was never read
@@ -916,28 +916,28 @@ hi: यहाँ रखी गई फ़ोन की सेटिंग पढ�
 ## A snackbar after Clear listening history: a file of the history was in use (busy) and could
 ## not be removed or emptied, so nothing of the history was cleared; it is all still there.
 en: The listening history could not be cleared right now because one of its files is busy. Nothing was cleared; try again in a moment.
-hi: सुनने का इतिहास अभी साफ़ नहीं हो सका, क्योंकि उसकी एक फ़ाइल व्यस्त है। कुछ भी साफ़ नहीं किया गया; थोड़ी देर में फिर कोशिश करें।
+hi: सुनने का इतिहास अभी मिटाया नहीं जा सका, क्योंकि उसकी एक फ़ाइल व्यस्त है। कुछ भी नहीं मिटाया गया; थोड़ी देर में फिर कोशिश करें।
 
 [history_clear_partial]
 ## A snackbar after Clear listening history: the history itself was cleared, but something that
 ## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
 ## listens kept back during a restore) could not be removed; it stays until asked again.
 en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
-hi: सुनने का इतिहास साफ़ हो गया, लेकिन उससे जुड़ी कुछ चीज़ें अभी हटाई नहीं जा सकीं। थोड़ी देर में इतिहास फिर से साफ़ करें।
+hi: सुनने का इतिहास मिटा दिया गया, लेकिन उससे जुड़ी कुछ चीज़ें अभी हटाई नहीं जा सकीं। थोड़ी देर में “सुनने का इतिहास मिटाएँ” फिर से दबाएँ।
 
 [history_clear_unfinished]
 ## A message when the program starts: Clear listening history was cut off last time (the power
 ## went, the program was stopped) and the start could not finish it (a file is busy, the disk takes
 ## no changes). It is tried again at the next change and at the next start.
 en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
-hi: पिछली बार सुनने का इतिहास साफ़ करना बीच में रुक गया था, और इतिहास का कुछ हिस्सा अभी साफ़ नहीं हो सका। LatentJam अपने आप फिर कोशिश करेगा, या आप इतिहास फिर से साफ़ कर सकते हैं।
+hi: पिछली बार सुनने का इतिहास मिटाना बीच में रुक गया था, और इतिहास का कुछ हिस्सा अभी तक मिटाया नहीं जा सका। LatentJam अपने आप फिर कोशिश करेगा, या आप “सुनने का इतिहास मिटाएँ” फिर से दबा सकते हैं।
 
 [history_clear_kept]
 ## A message, mostly when the program starts: Clear listening history was cut off last time, and by
 ## the time it was finished some of its files had changed or been put in place from elsewhere (an
 ## older version ran, the data was copied), so they were left as they are. Not tried again.
 en: The last Clear history was cut off, and some of the history was kept because it may be newer. To clear it too, press Clear history again.
-hi: पिछली बार इतिहास साफ़ करना बीच में रुक गया था, और इतिहास का कुछ हिस्सा रखा गया क्योंकि वह नया हो सकता है। उसे भी साफ़ करने के लिए इतिहास फिर से साफ़ करें।
+hi: पिछली बार इतिहास मिटाना बीच में रुक गया था, और इतिहास का कुछ हिस्सा रखा गया क्योंकि वह ज़्यादा नया हो सकता है। उसे भी मिटाने के लिए “सुनने का इतिहास मिटाएँ” फिर से दबाएँ।
 
 [clear_history_copies]
 ## In the question before Clear listening history, on a line of its own under "Clear all listening
