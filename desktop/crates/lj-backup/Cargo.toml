@@ -16,3 +16,5 @@ lj-library = { path = "../lj-library" }
 # The stored-file helpers: the busy-retry of a rename and the keeping aside of a file this build
 # cannot read (`atomic_file::keep_aside`).
 lj-core = { path = "../lj-core" }
+# Which file it is and when it last changed (`clearing`).
+lj-platform.workspace = true

@@ -218,21 +218,42 @@ fn kept_aside(path: &Path) -> Vec<(u64, PathBuf)> {
         .filter_map(|entry| {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            let rest = name.strip_prefix(base.as_str())?;
-            let number = if rest.is_empty() {
-                1
-            } else {
-                let digits = rest.strip_prefix('.')?;
-                if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-                    return None;
-                }
-                digits.parse().ok().filter(|n| *n >= 2)?
-            };
+            let number = aside_number(name.strip_prefix(base.as_str())?)?;
             Some((number, entry.path()))
         })
         .collect();
     found.sort();
     found
+}
+
+/// The number of a kept-aside name, from what follows its `.bad`.
+fn aside_number(rest: &str) -> Option<u64> {
+    if rest.is_empty() {
+        return Some(1);
+    }
+    let digits = rest.strip_prefix('.')?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok().filter(|n| *n >= 2)
+}
+
+/// Whether `suffix`, what follows a stored file's name, is exactly one [`keep_aside`] gives:
+/// `.bad`, `.bad.2`, `.bad.3`, ... (not `.bad.1`, `.bad.02` or `.bad.old`).
+pub fn is_kept_suffix(suffix: &str) -> bool {
+    suffix
+        .strip_prefix(".bad")
+        .is_some_and(|rest| aside_number(rest).is_some_and(|n| n == 1 || rest == format!(".{n}")))
+}
+
+/// What stands beside the stored file `path` under exactly the names [`keep_aside`] gives
+/// ([`is_kept_suffix`]), oldest first.
+pub fn kept_copies(path: &Path) -> Vec<PathBuf> {
+    let kept = kept_aside(path);
+    kept.into_iter()
+        .filter(|(n, copy)| *copy == aside_name(path, *n))
+        .map(|(_, copy)| copy)
+        .collect()
 }
 
 /// The name of kept-aside file number `n` of `path`.
@@ -929,5 +950,30 @@ mod tests {
         assert_eq!(fs::read(&p).unwrap(), b"newer");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn only_the_names_keep_aside_gives_are_kept_copies() {
+        for suffix in [".bad", ".bad.2", ".bad.10"] {
+            assert!(is_kept_suffix(suffix), "{suffix}");
+        }
+        for suffix in [
+            "",
+            ".ba",
+            ".bad.",
+            ".bad.0",
+            ".bad.1",
+            ".bad.02",
+            ".bad.x",
+            ".bad.2x",
+            ".bad.2.txt",
+            ".bad2",
+            ".Bad",
+            "x.bad",
+            ".bad.-2",
+            ".bad.99999999999999999999",
+        ] {
+            assert!(!is_kept_suffix(suffix), "{suffix}");
+        }
     }
 }

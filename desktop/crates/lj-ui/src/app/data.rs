@@ -604,7 +604,7 @@ pub struct Plays {
     pub events: usize,
     /// "Clear history" has something to clear, listens or not: one of its files holds anything
     /// (what an earlier clearing had to leave, heart times, offers, lines this version cannot
-    /// read).
+    /// read), or a damaged copy of one was set aside.
     pub to_clear: bool,
 }
 
@@ -638,7 +638,8 @@ impl Plays {
         };
         plays.to_clear = lj_player::history::CLEARED_FILES
             .iter()
-            .any(|name| std::fs::metadata(dir.join(name)).is_ok_and(|m| m.is_dir() || m.len() > 0));
+            .any(|name| std::fs::metadata(dir.join(name)).is_ok_and(|m| m.is_dir() || m.len() > 0))
+            || !lj_backup::clearing::damaged_copies(dir).is_empty();
         plays
     }
 }

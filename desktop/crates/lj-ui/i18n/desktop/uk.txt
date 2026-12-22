@@ -931,6 +931,27 @@ uk: Зараз не вдалося очистити історію прослу�
 en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
 uk: Історію прослуховувань очищено, але частину пов’язаних із нею даних зараз не вдалося видалити. Очистіть історію ще раз за мить.
 
+[history_clear_unfinished]
+## A message when the program starts: Clear listening history was cut off last time (the power
+## went, the program was stopped) and the start could not finish it (a file is busy, the disk takes
+## no changes). It is tried again at the next change and at the next start.
+en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
+uk: Минуле очищення історії прослуховувань перервалося, і частину історії поки не вдалося очистити. LatentJam спробує ще раз сам, або очистіть історію знову.
+
+[history_clear_kept]
+## A message, mostly when the program starts: Clear listening history was cut off last time, and by
+## the time it was finished some of its files had changed or been put in place from elsewhere (an
+## older version ran, the data was copied), so they were left as they are. Not tried again.
+en: The last Clear history was cut off, and some of the history was kept because it may be newer. To clear it too, press Clear history again.
+uk: Минуле очищення історії прослуховувань перервалося, і частину історії збережено, бо вона може бути новішою. Щоб видалити і її, очистьте історію ще раз.
+
+[clear_history_copies]
+## In the question before Clear listening history, on a line of its own under "Clear all listening
+## history? ...", and in the question when saving the history is switched off (keep or delete what
+## is there). A damaged copy is one LatentJam could not read and kept beside the good file.
+en: Deleting the history also deletes any damaged copies of it that were set aside.
+uk: Разом з історією видаляються і її відкладені пошкоджені копії, якщо вони є.
+
 [sound_device_failed]
 ## A snackbar when playback cannot start or stops because no sound device could be opened, or
 ## the one in use was disconnected. Told once until the trouble clears.

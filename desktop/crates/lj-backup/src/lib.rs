@@ -23,6 +23,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod clearing;
 pub mod codec;
 pub mod device;
 pub mod dismissals;
@@ -207,6 +208,8 @@ pub fn export_text<L: BackupLibrary + ?Sized>(
 ) -> Result<Exported, BackupError> {
     // A restore a stop interrupted is finished first: the backup is of one state, never a mix.
     device::recover(data_dir)?;
+    // And a "Clear history" still to be finished: the backup carries nothing that was to go.
+    drop(device::lock_data());
     let mut settings_kept_aside = None;
     for _ in 0..MAX_RESTORE_ATTEMPTS {
         let files = device::read_files(data_dir)?;
@@ -221,6 +224,8 @@ pub fn export_text<L: BackupLibrary + ?Sized>(
             }
             Aside::Changed => continue,
         }
+        // What could not be cleared yet is not carried either.
+        let files = clearing::without_cleared(data_dir, &files)?.unwrap_or(files);
         let mut snapshot = engine::capture(&files, library, desktop, now_ms)?;
         let kept_lines_left_out = codec::fit_kept(&mut snapshot);
         return Ok(Exported {
@@ -282,9 +287,14 @@ pub fn restore_snapshot<L: BackupLibrary + ?Sized>(
     // Until its last commit: an import of listens writes nothing meanwhile.
     let _under_way = device::RestoreUnderWay::begin(data_dir);
     device::recover(data_dir)?;
+    // And a "Clear history" still to be finished: what was to be cleared is not merged in.
+    drop(device::lock_data());
     for _ in 0..MAX_RESTORE_ATTEMPTS {
         let files = device::read_files(data_dir)?;
-        let plan = engine::plan_restore(snapshot, mode, sections, &files, library, desktop)?;
+        // What could not be cleared yet is not merged in either.
+        let cleared = clearing::without_cleared(data_dir, &files)?;
+        let from = cleared.as_ref().unwrap_or(&files);
+        let plan = engine::plan_restore(snapshot, mode, sections, from, library, desktop)?;
         let writes_settings = plan
             .writes
             .iter()
@@ -508,6 +518,43 @@ mod tests {
         .unwrap();
         assert!(!library.seen.is_empty() && library.seen.iter().all(|&s| s));
         assert!(!device::restore_under_way(&d));
+    }
+
+    /// A "Clear history" that cannot be finished: the backup made meanwhile does not carry what is
+    /// still to be cleared, only what was recorded since; nor does a restore merge it in.
+    #[test]
+    fn a_backup_does_not_carry_what_is_still_to_be_cleared() {
+        let d = dir("still-to-clear");
+        let log = d.join(lj_history::files::names::LISTENING_HISTORY);
+        let line = |id: &str, at: i64| {
+            let id = lj_history::types::TrackId::new(id);
+            lj_history::types::ListenEvent::new(id, at, 60_000, Some(120_000), false, false)
+                .serialize()
+                + "\n"
+        };
+        std::fs::write(&log, line("before", 1_000)).unwrap();
+        clearing::begin(&d).unwrap();
+        lj_history::files::durable_append(&log, &line("since", 2_000)).unwrap();
+        let mut library = Watching {
+            dir: d.clone(),
+            seen: Vec::new(),
+        };
+        let made = export_text(&d, &mut library, &desktop(), 5_000).unwrap();
+        let listens = &made.snapshot.listening_history;
+        assert_eq!(listens.len(), 1);
+        assert_eq!(listens[0].started_at_ms, 2_000);
+        restore_snapshot(
+            &made.snapshot,
+            &d,
+            &mut library,
+            &desktop(),
+            RestoreMode::Merge,
+            &Sections::default(),
+        )
+        .unwrap();
+        clearing::finish_at_start(&d);
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), line("since", 2_000));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     fn dir(name: &str) -> PathBuf {

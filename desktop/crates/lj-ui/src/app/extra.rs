@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use iced::widget::operation;
 use iced::{Rectangle, Task};
+use lj_backup::clearing::LeftClearing;
 use lj_dsp::EqSettings;
 use lj_library::{
     AutoPlaylist, AutoPlaylistKind, FolderNode, FolderSort, FolderTree, Playlist, PlaylistSort,
@@ -2099,7 +2100,17 @@ impl App {
         if answer.outcome == ClearOutcome::Refused {
             return self.tell(s::history_clear_failed().to_string());
         }
-        self.x.history_left = answer.outcome == ClearOutcome::Partly;
+        let plays = self.show_cleared_history(answer.outcome == ClearOutcome::Partly);
+        if answer.outcome == ClearOutcome::Partly {
+            return Task::batch([plays, self.tell(s::history_clear_partial().to_string())]);
+        }
+        plays
+    }
+
+    /// The history was cleared on the disk: the window drops its copies and reads the files
+    /// again. `left`: something of it stays.
+    fn show_cleared_history(&mut self, left: bool) -> Task<Message> {
+        self.x.history_left = left;
         self.hearts.times.cleared_elsewhere();
         // The Undo of a merge still on screen holds the heart times it moved: they are cleared.
         if let Some(Undo::Duplicates(super::duplicates::Undone::Merge(journal, _))) =
@@ -2118,10 +2129,22 @@ impl App {
         if self.page == Page::Statistics {
             plays = Task::batch([plays, self.load_stats()]);
         }
-        if answer.outcome == ClearOutcome::Partly {
-            return Task::batch([plays, self.tell(s::history_clear_partial().to_string())]);
-        }
         plays
+    }
+
+    /// A "Clear history" the last stop cut off and the start could not finish: said once, at the
+    /// start. Finished since, before a write (`lj_backup::device::lock_data`): the window shows
+    /// it at its next message. A file it kept, having changed since: said once, too.
+    pub(super) fn tell_left_clearing(&mut self) -> Task<Message> {
+        match lj_backup::clearing::take_left(&self.deps.dirs.data) {
+            None => Task::none(),
+            Some(LeftClearing::Unfinished) => self.tell(s::history_clear_unfinished().to_string()),
+            Some(LeftClearing::Finished) => self.show_cleared_history(false),
+            Some(LeftClearing::Kept) => Task::batch([
+                self.show_cleared_history(true),
+                self.tell(s::history_clear_kept().to_string()),
+            ]),
+        }
     }
 
     /// Tells the listener, once, of a new error the player reports (`last_error`): in plain
