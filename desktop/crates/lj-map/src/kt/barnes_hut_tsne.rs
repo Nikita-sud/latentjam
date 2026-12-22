@@ -11,16 +11,20 @@
 //! repulsion from a quadtree rebuilt every iteration (a cell whose side is below [`THETA`] times
 //! its distance acts as one point at its centre of mass). Memory is linear in `n`.
 
+use std::sync::{PoisonError, RwLock};
+
 use super::fdlibm::{exp_f32, ln_f32};
+use super::lanes::F4;
 use super::layout_progress::{no_progress, Control, LayoutStage};
+use super::quad_tree::{QuadTree, Repulsion, BRANCHES};
+use super::row_lanes::RowLanes;
 use super::tsne::{self, at_least};
+use super::workers::{by_rows, lots, own, team};
 
 /// `BarnesHutTsne.THETA`: the paper's accuracy/speed trade-off.
 pub const THETA: f32 = 0.5;
 /// `BarnesHutTsne.NEIGHBORS`: three times the perplexity.
 pub const NEIGHBORS: usize = 60;
-/// `BarnesHutTsne.MAX_DEPTH`: cells holding exact duplicates stop splitting here.
-const MAX_DEPTH: usize = 32;
 
 /// `BarnesHutTsne.workingBytes(n)`: upper bound on this object's own allocations for `n` rows.
 pub fn working_bytes(n: usize) -> i64 {
@@ -149,6 +153,26 @@ pub fn embed_with_neighbours(
     }
 }
 
+/// Points one task of an optimizer round takes: some thirty tasks a round at the smallest sizes
+/// this optimizer runs for, so threads of unequal speed still finish together.
+const POINTS_PER_TASK: usize = 64;
+
+/// The two rounds of an iteration.
+#[derive(Clone, Copy)]
+enum Round {
+    /// The tree's branches, then the attraction, which needs no tree: it keeps the other threads
+    /// busy while one builds the largest branch.
+    Pull,
+    /// The repulsion, in the tree's order.
+    Push,
+}
+
+/// What an iteration's tasks read.
+struct Frame<'a> {
+    y: &'a mut [f32],
+    tree: QuadTree,
+}
+
 /// `BarnesHutTsne.optimize`: the gradient descent over sparse affinities `p`, in place on `y`.
 pub fn optimize(
     p: &SparseAffinities,
@@ -162,53 +186,133 @@ pub fn optimize(
     let mut gains = vec![1.0f32; n * 2];
     let mut velocity = vec![0.0f32; n * 2];
     let mut grad = vec![0.0f32; n * 2];
-    let mut repulsion = vec![0.0f32; n * 2];
-    let mut tree = QuadTree::new(n);
+    let mut repulsion = vec![Repulsion::default(); n];
+    let mut attraction = vec![[0.0f32; 2]; n];
+    let mut walked = vec![Repulsion::default(); n];
 
-    for iteration in 0..iterations {
-        if !control.is_active() {
-            break;
-        }
-        let scale = if iteration < exaggeration_iterations {
-            tsne::EXAGGERATION
-        } else {
-            1.0
-        };
-        tree.build(y);
-        let mut normalizer = 0.0f64;
-        for i in 0..n {
-            normalizer += tree.repel(i, y, &mut repulsion);
-        }
-        let sum = if normalizer <= 0.0 {
-            1e-12f32
-        } else {
-            normalizer as f32
-        };
-        for i in 0..n {
-            let ix = y[i * 2];
-            let iy = y[i * 2 + 1];
-            let mut ax = 0.0f32;
-            let mut ay = 0.0f32;
-            for edge in p.start[i]..p.start[i + 1] {
-                let j = p.column[edge] as usize;
-                let dx = ix - y[j * 2];
-                let dy = iy - y[j * 2 + 1];
-                let force = p.value[edge] / (1.0 + dx * dx + dy * dy);
-                ax += force * dx;
-                ay += force * dy;
+    let workers = control.workers();
+    let frame = RwLock::new(Frame {
+        y,
+        tree: QuadTree::new(n),
+    });
+    let attraction = lots(&mut attraction, POINTS_PER_TASK);
+    let walked = lots(&mut walked, POINTS_PER_TASK);
+    let work = |round: Round, task: usize| {
+        let frame = frame.read().unwrap_or_else(PoisonError::into_inner);
+        match round {
+            Round::Pull if task < BRANCHES => frame.tree.grow(task),
+            Round::Pull => {
+                let lot = task - BRANCHES;
+                attract(
+                    p,
+                    frame.y,
+                    lot * POINTS_PER_TASK,
+                    &mut own(&attraction[lot]),
+                );
             }
-            grad[i * 2] = 4.0 * (scale * ax - repulsion[i * 2] / sum);
-            grad[i * 2 + 1] = 4.0 * (scale * ay - repulsion[i * 2 + 1] / sum);
+            Round::Push => frame
+                .tree
+                .repel_lot(task * POINTS_PER_TASK, &mut own(&walked[task])),
         }
-        tsne::update(
-            y,
-            n,
-            &grad,
-            &mut gains,
-            &mut velocity,
-            iteration + schedule_offset,
-        );
-        control.report(LayoutStage::Optimize, iteration + 1, iterations);
+    };
+    team(&workers, work, |team| {
+        for iteration in 0..iterations {
+            if !control.is_active() {
+                break;
+            }
+            let scale = if iteration < exaggeration_iterations {
+                tsne::EXAGGERATION
+            } else {
+                1.0
+            };
+            let threads = workers.allowed();
+            {
+                let mut frame = frame.write().unwrap_or_else(PoisonError::into_inner);
+                let Frame { y, tree } = &mut *frame;
+                tree.split(y);
+            }
+            team.all(Round::Pull, BRANCHES + attraction.len(), threads);
+            frame
+                .write()
+                .unwrap_or_else(PoisonError::into_inner)
+                .tree
+                .join();
+            team.all(Round::Push, walked.len(), threads);
+
+            let mut frame = frame.write().unwrap_or_else(PoisonError::into_inner);
+            for (lot, rows) in walked
+                .iter()
+                .zip(frame.tree.order().chunks(POINTS_PER_TASK))
+            {
+                for (pushed, &row) in own(lot).iter().zip(rows) {
+                    repulsion[row as usize] = *pushed;
+                }
+            }
+            // The normalizer adds up whole points, in row order.
+            let mut normalizer = 0.0f64;
+            for r in &repulsion {
+                normalizer += f64::from(r.z);
+            }
+            let sum = if normalizer <= 0.0 {
+                1e-12f32
+            } else {
+                normalizer as f32
+            };
+            for (lot, base) in attraction.iter().zip((0..n).step_by(POINTS_PER_TASK)) {
+                for (slot, pull) in own(lot).iter().enumerate() {
+                    let i = base + slot;
+                    grad[i * 2] = 4.0 * (scale * pull[0] - repulsion[i].x / sum);
+                    grad[i * 2 + 1] = 4.0 * (scale * pull[1] - repulsion[i].y / sum);
+                }
+            }
+            tsne::update(
+                frame.y,
+                n,
+                &grad,
+                &mut gains,
+                &mut velocity,
+                iteration + schedule_offset,
+            );
+            control.report(LayoutStage::Optimize, iteration + 1, iterations);
+        }
+    });
+}
+
+/// The attraction of the rows `first..first + out.len()`, each over its edges in order. Four
+/// edges' terms are computed side by side and added one after the other.
+fn attract(p: &SparseAffinities, y: &[f32], first: usize, out: &mut [[f32; 2]]) {
+    let (y, _) = y.as_chunks::<2>();
+    let one = F4::splat(1.0);
+    for (slot, out) in out.iter_mut().enumerate() {
+        let i = first + slot;
+        let [ix, iy] = y[i];
+        let mut ax = 0.0f32;
+        let mut ay = 0.0f32;
+        let edges = p.start[i]..p.start[i + 1];
+        let (fours, last) = p.column[edges.clone()].as_chunks::<4>();
+        let (values, last_values) = p.value[edges].as_chunks::<4>();
+        let (x4, y4) = (F4::splat(ix), F4::splat(iy));
+        for (js, &value) in fours.iter().zip(values) {
+            let to = js.map(|j| y[j as usize]);
+            let dx = x4 - F4::new(to.map(|t| t[0]));
+            let dy = y4 - F4::new(to.map(|t| t[1]));
+            let force = F4::new(value) / (one + dx * dx + dy * dy);
+            for term in (force * dx).array() {
+                ax += term;
+            }
+            for term in (force * dy).array() {
+                ay += term;
+            }
+        }
+        for (&j, &value) in last.iter().zip(last_values) {
+            let to = y[j as usize];
+            let dx = ix - to[0];
+            let dy = iy - to[1];
+            let force = value / (1.0 + dx * dx + dy * dy);
+            ax += force * dx;
+            ay += force * dy;
+        }
+        *out = [ax, ay];
     }
 }
 
@@ -262,46 +366,83 @@ fn sift_down(index: &mut [i32], distance: &mut [f32], size: usize, value: f32, c
     index[slot] = candidate;
 }
 
-/// `offer`: one candidate into row `row`'s bounded max-heap.
-#[allow(clippy::too_many_arguments)]
+/// `offer`: one candidate into a row's max-heap of at most `index.len()` entries, `count` filled.
 #[inline]
-fn offer(
-    index: &mut [i32],
-    distance: &mut [f32],
-    filled: &mut [usize],
-    k: usize,
-    row: usize,
-    candidate: i32,
-    value: f32,
-) {
-    let base = row * k;
-    let heap_index = &mut index[base..base + k];
-    let heap_distance = &mut distance[base..base + k];
-    let count = filled[row];
-    if count < k {
-        let mut slot = count;
-        filled[row] = count + 1;
+fn offer(index: &mut [i32], distance: &mut [f32], count: &mut usize, candidate: i32, value: f32) {
+    if *count < index.len() {
+        let mut slot = *count;
+        *count += 1;
         while slot > 0 {
             let parent = (slot - 1) / 2;
-            if !after(value, candidate, heap_distance[parent], heap_index[parent]) {
+            if !after(value, candidate, distance[parent], index[parent]) {
                 break;
             }
-            heap_distance[slot] = heap_distance[parent];
-            heap_index[slot] = heap_index[parent];
+            distance[slot] = distance[parent];
+            index[slot] = index[parent];
             slot = parent;
         }
-        heap_distance[slot] = value;
-        heap_index[slot] = candidate;
+        distance[slot] = value;
+        index[slot] = candidate;
         return;
     }
-    if !after(heap_distance[0], heap_index[0], value, candidate) {
+    if !after(distance[0], index[0], value, candidate) {
         return;
     }
-    sift_down(heap_index, heap_distance, k, value, candidate);
+    sift_down(index, distance, index.len(), value, candidate);
 }
 
-/// `BarnesHutTsne.nearestNeighbours`: exact `k` nearest by squared euclidean distance; each pair
-/// is measured once and offered to both rows. `None` when cancelled.
+/// The `index.len()` rows nearest to row `i` of `rows`, nearest first, ties to the lower row, into
+/// `index` and `distance`. The order of `(distance, row)` is total, so a list does not depend on
+/// how it was gathered.
+pub(crate) fn nearest_of(
+    lanes: &RowLanes,
+    rows: &[f32],
+    dim: usize,
+    i: usize,
+    index: &mut [i32],
+    distance: &mut [f32],
+) {
+    let k = index.len();
+    let mut count = 0usize;
+    lanes.distances(&rows[i * dim..(i + 1) * dim], |start, values| {
+        // Rows come in ascending order: one no nearer than the farthest kept never displaces it.
+        if count == k {
+            let farthest = distance[0];
+            let nearer = values.iter().fold(false, |any, &v| any | (v < farthest));
+            if !nearer {
+                return;
+            }
+        }
+        for (l, &value) in values.iter().enumerate() {
+            if start + l != i {
+                offer(index, distance, &mut count, (start + l) as i32, value);
+            }
+        }
+    });
+    // Pop the max-heap into ascending order.
+    for size in (1..k).rev() {
+        let value = distance[size];
+        let candidate = index[size];
+        distance[size] = distance[0];
+        index[size] = index[0];
+        sift_down(index, distance, size, value, candidate);
+    }
+}
+
+/// Rows one task takes: fewer on one thread, so that a cancelled layout ends as soon as before.
+fn rows_per_task(threads: usize) -> usize {
+    if threads == 1 {
+        8
+    } else {
+        32
+    }
+}
+
+/// `BarnesHutTsne.nearestNeighbours`: exact `k` nearest by squared euclidean distance. `None`
+/// when cancelled.
+///
+/// The Kotlin measures each pair once and offers it to both rows; here every row measures all the
+/// others, so the rows are independent of each other.
 pub fn nearest_neighbours_with(
     rows: &[f32],
     n: usize,
@@ -311,38 +452,22 @@ pub fn nearest_neighbours_with(
 ) -> Option<Neighbours> {
     let mut index = vec![0i32; n * k];
     let mut distance = vec![0.0f32; n * k];
-    let mut filled = vec![0usize; n];
-    for i in 0..n {
-        if !control.is_active() {
-            return None;
-        }
-        let a = i * dim;
-        for j in i + 1..n {
-            let b = j * dim;
-            let mut sum = 0.0f32;
-            for d in 0..dim {
-                let delta = rows[a + d] - rows[b + d];
-                sum += delta * delta;
+    let workers = control.workers();
+    let lot = rows_per_task(workers.most);
+    let alive = {
+        let lanes = RowLanes::new(rows, n, dim);
+        let index = lots(&mut index, lot * k);
+        let distance = lots(&mut distance, lot * k);
+        let work = |(), task: usize| {
+            let (mut index, mut distance) = (own(&index[task]), own(&distance[task]));
+            let lists = index.chunks_mut(k).zip(distance.chunks_mut(k));
+            for (slot, (index, distance)) in lists.enumerate() {
+                nearest_of(&lanes, rows, dim, task * lot + slot, index, distance);
             }
-            offer(&mut index, &mut distance, &mut filled, k, i, j as i32, sum);
-            offer(&mut index, &mut distance, &mut filled, k, j, i as i32, sum);
-        }
-        control.report(LayoutStage::Neighbours, i + 1, n);
-    }
-    // Pop each max-heap into ascending order, so a row never depends on how it was filled.
-    for i in 0..n {
-        let base = i * k;
-        let heap_index = &mut index[base..base + k];
-        let heap_distance = &mut distance[base..base + k];
-        for size in (1..k).rev() {
-            let value = heap_distance[size];
-            let candidate = heap_index[size];
-            heap_distance[size] = heap_distance[0];
-            heap_index[size] = heap_index[0];
-            sift_down(heap_index, heap_distance, size, value, candidate);
-        }
-    }
-    Some(Neighbours { index, distance })
+        };
+        by_rows(&workers, LayoutStage::Neighbours, n, lot, 1, control, work)
+    };
+    alive.then_some(Neighbours { index, distance })
 }
 
 /// `BarnesHutTsne.SparseAffinities`: symmetric sparse P in CSR form; every pair in both rows.
@@ -365,6 +490,47 @@ pub fn joint_probabilities(
     joint_probabilities_with(neighbours, n, k, &mut control)
 }
 
+/// One row's conditional probabilities over its neighbours' `distances`: `Tsne.affinities`'
+/// bandwidth search for the entropy `target`.
+fn bandwidth(distances: &[f32], target: f32, row: &mut [f32]) {
+    let mut low = 0.0f32;
+    let mut high = f32::MAX;
+    let mut beta = 1.0f32;
+    let mut row_sum = 1.0f32;
+    for _ in 0..tsne::PERPLEXITY_STEPS {
+        let mut sum = 0.0f32;
+        let mut entropy_sum = 0.0f32;
+        for (&distance, value_out) in distances.iter().zip(row.iter_mut()) {
+            let value = exp_f32(-distance * beta);
+            *value_out = value;
+            sum += value;
+            entropy_sum += distance * value;
+        }
+        if sum <= 0.0 {
+            sum = 1e-12;
+        }
+        row_sum = sum;
+        let error = ln_f32(sum) + beta * entropy_sum / sum - target;
+        if error > 0.0 {
+            low = beta;
+            beta = if high == f32::MAX {
+                beta * 2.0
+            } else {
+                (beta + high) / 2.0
+            };
+        } else {
+            high = beta;
+            beta = (beta + low) / 2.0;
+        }
+        if error < tsne::PERPLEXITY_TOLERANCE && error > -tsne::PERPLEXITY_TOLERANCE {
+            break;
+        }
+    }
+    for value in row.iter_mut() {
+        *value /= row_sum;
+    }
+}
+
 /// `BarnesHutTsne.jointProbabilities`: per-row bandwidths over the `k` neighbours with
 /// `Tsne.affinities`' search, then `p_ij = (p_j|i + p_i|j) / 2n`. `None` when cancelled.
 pub fn joint_probabilities_with(
@@ -376,50 +542,20 @@ pub fn joint_probabilities_with(
     let effective_perplexity = tsne::PERPLEXITY.min(2.0f32.max(k as f32 / 3.0));
     let target = ln_f32(effective_perplexity);
     let mut conditional = vec![0.0f32; n * k];
-    let mut row = vec![0.0f32; k];
-    for i in 0..n {
-        if !control.is_active() {
-            return None;
-        }
-        let base = i * k;
-        let mut low = 0.0f32;
-        let mut high = f32::MAX;
-        let mut beta = 1.0f32;
-        let mut row_sum = 1.0f32;
-        for _ in 0..tsne::PERPLEXITY_STEPS {
-            let mut sum = 0.0f32;
-            let mut entropy_sum = 0.0f32;
-            for s in 0..k {
-                let distance = neighbours.distance[base + s];
-                let value = exp_f32(-distance * beta);
-                row[s] = value;
-                sum += value;
-                entropy_sum += distance * value;
+    let workers = control.workers();
+    let lot = rows_per_task(workers.most);
+    let alive = {
+        let conditional = lots(&mut conditional, lot * k);
+        let work = |(), task: usize| {
+            for (slot, row) in own(&conditional[task]).chunks_exact_mut(k).enumerate() {
+                let base = (task * lot + slot) * k;
+                bandwidth(&neighbours.distance[base..base + k], target, row);
             }
-            if sum <= 0.0 {
-                sum = 1e-12;
-            }
-            row_sum = sum;
-            let error = ln_f32(sum) + beta * entropy_sum / sum - target;
-            if error > 0.0 {
-                low = beta;
-                beta = if high == f32::MAX {
-                    beta * 2.0
-                } else {
-                    (beta + high) / 2.0
-                };
-            } else {
-                high = beta;
-                beta = (beta + low) / 2.0;
-            }
-            if error < tsne::PERPLEXITY_TOLERANCE && error > -tsne::PERPLEXITY_TOLERANCE {
-                break;
-            }
-        }
-        for s in 0..k {
-            conditional[base + s] = row[s] / row_sum;
-        }
-        control.report(LayoutStage::Bandwidths, i + 1, n);
+        };
+        by_rows(&workers, LayoutStage::Bandwidths, n, lot, 1, control, work)
+    };
+    if !alive {
+        return None;
     }
 
     // Both directions of every neighbour edge, bucketed by row; then merge duplicates.
@@ -520,246 +656,6 @@ pub(crate) fn java_max(a: f32, b: f32) -> f32 {
     } else {
         b
     }
-}
-
-/// `BarnesHutTsne.QuadTree`: a region quadtree over the current 2-D positions in flat arrays,
-/// rebuilt in place. Each node owns a contiguous range of `order`; a node's children are four
-/// consecutive nodes.
-pub struct QuadTree {
-    n: usize,
-    order: Vec<i32>,
-    scratch: Vec<i32>,
-    min_x: Vec<f32>,
-    min_y: Vec<f32>,
-    side: Vec<f32>,
-    mass_x: Vec<f32>,
-    mass_y: Vec<f32>,
-    first: Vec<usize>,
-    last: Vec<usize>,
-    child: Vec<i32>,
-    depth: Vec<usize>,
-    nodes: usize,
-    stack: Vec<usize>,
-    pending: Vec<usize>,
-}
-
-impl QuadTree {
-    /// A tree for `n` points.
-    pub fn new(n: usize) -> QuadTree {
-        let capacity = 4 * n + 4;
-        QuadTree {
-            n,
-            order: vec![0; n],
-            scratch: vec![0; n],
-            min_x: vec![0.0; capacity],
-            min_y: vec![0.0; capacity],
-            side: vec![0.0; capacity],
-            mass_x: vec![0.0; capacity],
-            mass_y: vec![0.0; capacity],
-            first: vec![0; capacity],
-            last: vec![0; capacity],
-            child: vec![0; capacity],
-            depth: vec![0; capacity],
-            nodes: 0,
-            stack: vec![0; 4 * MAX_DEPTH + 8],
-            pending: vec![0; 4 * MAX_DEPTH + 8],
-        }
-    }
-
-    /// `build`: the tree over `y` (`n x 2`).
-    pub fn build(&mut self, y: &[f32]) {
-        let n = self.n;
-        let mut low_x = f32::MAX;
-        let mut low_y = f32::MAX;
-        let mut high_x = -f32::MAX;
-        let mut high_y = -f32::MAX;
-        for i in 0..n {
-            self.order[i] = i as i32;
-            low_x = java_min(low_x, y[i * 2]);
-            high_x = java_max(high_x, y[i * 2]);
-            low_y = java_min(low_y, y[i * 2 + 1]);
-            high_y = java_max(high_y, y[i * 2 + 1]);
-        }
-        let span = java_max(high_x - low_x, high_y - low_y);
-        self.nodes = 0;
-        let root = self.add(low_x, low_y, span * 1.0001 + 1e-6, 0, n, 0);
-        let mut top = 0usize;
-        self.pending[top] = root;
-        top += 1;
-        while top > 0 {
-            top -= 1;
-            let node = self.pending[top];
-            self.summarize(node, y);
-            if self.last[node] - self.first[node] < 2 || self.depth[node] >= MAX_DEPTH {
-                continue;
-            }
-            let half = self.side[node] / 2.0;
-            let mid_x = self.min_x[node] + half;
-            let mid_y = self.min_y[node] + half;
-            let begin = self.first[node];
-            let end = self.last[node];
-            let mut quadrant_counts = [0usize; 4];
-            let mut offsets = [0usize; 4];
-            for m in begin..end {
-                quadrant_counts[quadrant(self.order[m] as usize, y, mid_x, mid_y)] += 1;
-            }
-            offsets[0] = begin;
-            for q in 1..4 {
-                offsets[q] = offsets[q - 1] + quadrant_counts[q - 1];
-            }
-            let bounds = offsets;
-            for m in begin..end {
-                let point = self.order[m];
-                let q = quadrant(point as usize, y, mid_x, mid_y);
-                self.scratch[offsets[q]] = point;
-                offsets[q] += 1;
-            }
-            self.order[begin..end].copy_from_slice(&self.scratch[begin..end]);
-            self.ensure_capacity(self.nodes + 4);
-            let children = self.nodes;
-            for q in 0..4 {
-                let x = self.min_x[node] + if q & 1 == 1 { half } else { 0.0 };
-                let yy = self.min_y[node] + if q & 2 == 2 { half } else { 0.0 };
-                let level = self.depth[node] + 1;
-                self.add(
-                    x,
-                    yy,
-                    half,
-                    bounds[q],
-                    bounds[q] + quadrant_counts[q],
-                    level,
-                );
-            }
-            self.child[node] = children as i32;
-            // Reverse order keeps the depth-first stack bounded by 3 per level.
-            for q in (0..4).rev() {
-                if quadrant_counts[q] > 0 {
-                    self.pending[top] = children + q;
-                    top += 1;
-                }
-            }
-        }
-    }
-
-    /// `repel`: adds point `i`'s unnormalized repulsion `sum_j w_ij^2 (y_i - y_j)` into
-    /// `out[i * 2..]` and returns its share of the normalizer `sum_j w_ij`, `w = 1 / (1 + d^2)`.
-    pub fn repel(&mut self, i: usize, y: &[f32], out: &mut [f32]) -> f64 {
-        self.repel_at(y[i * 2], y[i * 2 + 1], i as i32, y, out, i)
-    }
-
-    /// `repelAt`: [`repel`](Self::repel) for a point at `(ix, iy)` that may not be in the tree;
-    /// `skip` is the tree row to leave out (-1 for none), the result goes to `out[slot * 2..]`.
-    pub fn repel_at(
-        &mut self,
-        ix: f32,
-        iy: f32,
-        skip: i32,
-        y: &[f32],
-        out: &mut [f32],
-        slot: usize,
-    ) -> f64 {
-        let mut rx = 0.0f32;
-        let mut ry = 0.0f32;
-        let mut z = 0.0f32;
-        let mut top = 0usize;
-        self.stack[top] = 0;
-        top += 1;
-        while top > 0 {
-            top -= 1;
-            let node = self.stack[top];
-            let count = self.last[node] - self.first[node];
-            if count == 0 {
-                continue;
-            }
-            if self.child[node] < 0 {
-                for m in self.first[node]..self.last[node] {
-                    let j = self.order[m];
-                    if j == skip {
-                        continue;
-                    }
-                    let j = j as usize;
-                    let dx = ix - y[j * 2];
-                    let dy = iy - y[j * 2 + 1];
-                    let w = 1.0 / (1.0 + dx * dx + dy * dy);
-                    z += w;
-                    rx += w * w * dx;
-                    ry += w * w * dy;
-                }
-                continue;
-            }
-            let dx = ix - self.mass_x[node];
-            let dy = iy - self.mass_y[node];
-            let squared = dx * dx + dy * dy;
-            // A cell containing i can never pass: its centre of mass is within side * sqrt(2).
-            if self.side[node] * self.side[node] < THETA * THETA * squared {
-                let w = 1.0 / (1.0 + squared);
-                let weight = count as f32 * w;
-                z += weight;
-                rx += weight * w * dx;
-                ry += weight * w * dy;
-            } else {
-                let children = self.child[node] as usize;
-                for q in (0..4).rev() {
-                    self.stack[top] = children + q;
-                    top += 1;
-                }
-            }
-        }
-        out[slot * 2] = rx;
-        out[slot * 2 + 1] = ry;
-        f64::from(z)
-    }
-
-    fn summarize(&mut self, node: usize, y: &[f32]) {
-        let mut sx = 0.0f64;
-        let mut sy = 0.0f64;
-        for m in self.first[node]..self.last[node] {
-            let point = self.order[m] as usize;
-            sx += f64::from(y[point * 2]);
-            sy += f64::from(y[point * 2 + 1]);
-        }
-        let count = self.last[node] - self.first[node];
-        if count > 0 {
-            self.mass_x[node] = (sx / count as f64) as f32;
-            self.mass_y[node] = (sy / count as f64) as f32;
-        }
-    }
-
-    fn add(&mut self, x: f32, y: f32, size: f32, begin: usize, end: usize, level: usize) -> usize {
-        self.ensure_capacity(self.nodes + 1);
-        let node = self.nodes;
-        self.nodes += 1;
-        self.min_x[node] = x;
-        self.min_y[node] = y;
-        self.side[node] = size;
-        self.first[node] = begin;
-        self.last[node] = end;
-        self.child[node] = -1;
-        self.depth[node] = level;
-        node
-    }
-
-    fn ensure_capacity(&mut self, required: usize) {
-        let capacity = self.min_x.len();
-        if required <= capacity {
-            return;
-        }
-        let capacity = required.max(capacity * 2);
-        self.min_x.resize(capacity, 0.0);
-        self.min_y.resize(capacity, 0.0);
-        self.side.resize(capacity, 0.0);
-        self.mass_x.resize(capacity, 0.0);
-        self.mass_y.resize(capacity, 0.0);
-        self.first.resize(capacity, 0);
-        self.last.resize(capacity, 0);
-        self.child.resize(capacity, 0);
-        self.depth.resize(capacity, 0);
-    }
-}
-
-#[inline]
-fn quadrant(point: usize, y: &[f32], mid_x: f32, mid_y: f32) -> usize {
-    (if y[point * 2] >= mid_x { 1 } else { 0 }) | (if y[point * 2 + 1] >= mid_y { 2 } else { 0 })
 }
 
 #[cfg(test)]

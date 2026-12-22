@@ -6,6 +6,7 @@
 //! its rows are copied into a temporary data folder in the analysis' own files, never written in
 //! the stand.
 
+use std::sync::atomic::AtomicUsize;
 use std::sync::OnceLock;
 
 use lj_smart::chain::engine_config::AUDIO_MODEL_VERSION;
@@ -121,6 +122,15 @@ fn start(dir: &Path, tweak: impl FnOnce(&mut MapServiceConfig)) -> (MapService, 
     let service = MapService::start(config);
     let _ = slot.set(service.reader());
     (service, log)
+}
+
+/// Stretches a layout to seconds, so that a test can meddle with it on any computer: the layout
+/// asks whether music plays before every round of its work.
+fn unhurried(config: &mut MapServiceConfig) {
+    config.playing = Some(Arc::new(|| {
+        std::thread::sleep(Duration::from_millis(2));
+        true
+    }));
 }
 
 fn complete() -> AnalysisProgress {
@@ -404,7 +414,7 @@ fn a_newer_library_cancels_the_running_layout() {
     let Some(s) = stand(570) else { return };
     let dir = temp_dir("cancel");
     write_rows(&dir, &s.audio, &s.text);
-    let (service, log) = start(&dir, |_| {});
+    let (service, log) = start(&dir, unhurried);
     service.set_library_descriptors(s.tracks.clone(), albums(&s.tracks));
     service.set_analysis(complete());
     service.set_pages(true, false);
@@ -436,7 +446,7 @@ fn leaving_the_map_stops_its_layout() {
     let Some(s) = stand(570) else { return };
     let dir = temp_dir("leave");
     write_rows(&dir, &s.audio, &s.text);
-    let (service, _) = start(&dir, |_| {});
+    let (service, _) = start(&dir, unhurried);
     service.set_library_descriptors(s.tracks.clone(), albums(&s.tracks));
     service.set_analysis(complete());
     service.set_pages(true, false);
@@ -533,4 +543,36 @@ fn a_join_that_leaves_work_is_rebuilt_when_the_computer_is_idle() {
     );
     drop(service);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_layout_takes_the_analysis_workers_and_one_thread_with_music_or_on_battery() {
+    let playing = Arc::new(AtomicBool::new(false));
+    let mains = Arc::new(AtomicBool::new(true));
+    let reads = Arc::new(AtomicUsize::new(0));
+    let threads = || LayoutThreads {
+        on_mains: {
+            let (mains, reads) = (mains.clone(), reads.clone());
+            Arc::new(move || {
+                reads.fetch_add(1, Ordering::Relaxed);
+                mains.load(Ordering::Relaxed)
+            })
+        },
+        playing: {
+            let playing = playing.clone();
+            Arc::new(move || playing.load(Ordering::Relaxed))
+        },
+        mains: Cell::new(None),
+    };
+    let layout = threads();
+    assert_eq!(layout.now(), default_workers());
+    playing.store(true, Ordering::Relaxed);
+    assert_eq!(layout.now(), 1);
+    playing.store(false, Ordering::Relaxed);
+    for _ in 0..1000 {
+        assert_eq!(layout.now(), default_workers());
+    }
+    assert_eq!(reads.load(Ordering::Relaxed), 1);
+    mains.store(false, Ordering::Relaxed);
+    assert_eq!(threads().now(), 1);
 }

@@ -538,7 +538,7 @@ impl App {
                 SongSortDirection::Ascending
             },
         );
-        let (map_service, map_updates) = start_map_service(&deps.dirs.data);
+        let (map_service, map_updates) = start_map_service(&deps.dirs.data, &deps.player);
         let mut app = App {
             ps: deps.player.state(),
             deps,
@@ -1251,16 +1251,24 @@ impl App {
 /// tellings comes in as one snapshot, the newest).
 fn start_map_service(
     data: &std::path::Path,
+    player: &lj_player::Player,
 ) -> (
     Arc<lj_smart_service::map_service::MapService>,
     Task<Message>,
 ) {
     use lj_smart_service::map_service::{MapService, MapServiceConfig};
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
     let (tx, rx) = mpsc::unbounded::<()>();
     let mut config = MapServiceConfig::new(data.to_path_buf());
     config.on_change = Some(Box::new(move || {
         let _ = tx.unbounded_send(());
     }));
+    let playing = Arc::new(AtomicBool::new(false));
+    config.playing = Some({
+        let playing = Arc::clone(&playing);
+        Arc::new(move || playing.load(Relaxed))
+    });
+    player.subscribe(Box::new(move |s| playing.store(s.playing, Relaxed)));
     let service = Arc::new(MapService::start(config));
     let reader = service.reader();
     let updates = Task::run(rx.ready_chunks(16), move |_| {

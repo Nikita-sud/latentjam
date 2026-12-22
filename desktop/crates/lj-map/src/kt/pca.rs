@@ -5,13 +5,16 @@
 //! feed t-SNE. The leading directions come from multiplying a seeded random basis through the
 //! covariance [`ITERATIONS`] times and re-orthonormalizing (modified Gram-Schmidt). Input rows must
 //! already be mean-centered. Every `f32` sum runs in the Kotlin's row and dimension order, so the
-//! held ([`reduce`]) and streamed ([`reduce_streamed`]) paths agree bit for bit.
+//! held ([`reduce`]) and streamed ([`sampled_tsne::reduce`]) paths agree bit for bit.
+//!
+//! [`sampled_tsne::reduce`]: super::sampled_tsne::reduce
 
-use super::layout_progress::{no_progress, Control, LayoutStage};
+use super::lanes::F4;
+use super::layout_progress::{no_progress, Control};
 use super::tsne::XorShift;
 
 /// `Pca.ITERATIONS`: subspace iterations.
-const ITERATIONS: usize = 4;
+pub(crate) const ITERATIONS: usize = 4;
 
 /// `Pca.ROW_POLL`: rows between extra cancellation polls.
 pub(crate) const ROW_POLL: usize = 256;
@@ -95,78 +98,65 @@ pub fn project(
     }
 }
 
-/// `Pca.reduceStreamed`: [`reduce`] over rows supplied one at a time by `read` (which must yield
-/// the values `reduce` would find in its matrix). Each subspace iteration is one fused pass; the
-/// result is bit-identical while only `n x k` is held. `basis_out` receives the final `dim x k`
-/// basis. `None` when cancelled.
-///
-/// Progress: `Reduce` rows `n * (1 + pass)` onward of `6 n` (the caller's mean pass is the first).
-///
-/// # Panics
-/// When `n` or `dim` is 0.
-#[allow(clippy::too_many_arguments)]
-pub fn reduce_streamed(
-    read: &mut dyn FnMut(usize, &mut [f32]),
-    n: usize,
-    dim: usize,
-    components: usize,
-    seed: i32,
-    control: &mut Control,
-    basis_out: Option<&mut Vec<f32>>,
-) -> Option<Vec<f32>> {
-    assert!(n > 0 && dim > 0, "Empty matrix has no principal components");
-    let k = components.min(dim).min(n);
-    let mut basis = initial_basis(dim, k, seed);
-    let mut row = vec![0.0f32; dim];
-    let mut projected = vec![0.0f32; k];
-    let total = 6 * n;
-    for iteration in 0..ITERATIONS {
-        if !control.is_active() {
-            return None;
+/// Rows of `k` values in groups of four, the last filled up with zeros: the form the streamed
+/// passes keep the basis, the projections and `rows^T * projected` in.
+pub(crate) fn groups_of(k: usize) -> usize {
+    k.div_ceil(4)
+}
+
+/// The groups of `COMPONENTS` values: kept in registers over a whole pass.
+const COMPONENT_GROUPS: usize = super::library_layout::COMPONENTS.div_ceil(4);
+
+pub(crate) fn pack(rows: &[f32], k: usize) -> Vec<F4> {
+    let padded =
+        |row: &[f32], g: usize| std::array::from_fn(|l| *row.get(g * 4 + l).unwrap_or(&0.0));
+    rows.chunks_exact(k)
+        .flat_map(|row| (0..groups_of(k)).map(move |g| F4::new(padded(row, g))))
+        .collect()
+}
+
+/// Undoes [`pack`].
+pub(crate) fn unpack(groups: &[F4], k: usize, out: &mut [f32]) {
+    for (row, out) in groups
+        .chunks_exact(groups_of(k))
+        .zip(out.chunks_exact_mut(k))
+    {
+        for (four, out) in row.iter().zip(out.chunks_mut(4)) {
+            out.copy_from_slice(&four.array()[..out.len()]);
         }
-        let mut next = vec![0.0f32; dim * k];
-        for i in 0..n {
-            if i % ROW_POLL == 0 {
-                if !control.is_active() {
-                    return None;
-                }
-                control.report(LayoutStage::Reduce, n * (1 + iteration) + i, total);
-            }
-            read(i, &mut row);
-            project(&row, dim, &basis, k, &mut projected, 0);
-            for d in 0..dim {
-                let value = row[d];
-                if value == 0.0 {
-                    continue;
-                }
-                for c in 0..k {
-                    next[d * k + c] += value * projected[c];
+    }
+}
+
+/// `sums[c] += value * terms[c]` for every `(value, terms)` in turn, skipping zero values as
+/// [`project`] does: a projection adds up a row's dimensions, and `rows^T * projected` a
+/// dimension's rows. The components are independent of each other, so they run side by side.
+pub(crate) fn add_up<'a>(sums: &mut [F4], terms: impl Iterator<Item = (f32, &'a [F4])>) {
+    let terms = terms.filter(|&(value, _)| value != 0.0);
+    match <&mut [F4; COMPONENT_GROUPS]>::try_from(&mut *sums) {
+        Ok(sums) => {
+            let mut kept = *sums;
+            for (value, terms) in terms {
+                let value = F4::splat(value);
+                let terms: &[F4; COMPONENT_GROUPS] = terms.try_into().expect("a row of groups");
+                for g in 0..COMPONENT_GROUPS {
+                    kept[g] = kept[g] + value * terms[g];
                 }
             }
+            *sums = kept;
         }
-        basis = next;
-        orthonormalize(&mut basis, dim, k);
-    }
-    if let Some(out) = basis_out {
-        out.clone_from(&basis);
-    }
-    let mut out = vec![0.0f32; n * k];
-    for i in 0..n {
-        if i % ROW_POLL == 0 {
-            if !control.is_active() {
-                return None;
+        Err(_) => {
+            for (value, terms) in terms {
+                let value = F4::splat(value);
+                for (sum, &term) in sums.iter_mut().zip(terms) {
+                    *sum = *sum + value * term;
+                }
             }
-            control.report(LayoutStage::Reduce, n * (1 + ITERATIONS) + i, total);
         }
-        read(i, &mut row);
-        project(&row, dim, &basis, k, &mut out, i * k);
     }
-    control.report(LayoutStage::Reduce, total, total);
-    Some(out)
 }
 
 /// `Pca.initialBasis`: a seeded xorshift basis, orthonormalized.
-fn initial_basis(dim: usize, k: usize, seed: i32) -> Vec<f32> {
+pub(crate) fn initial_basis(dim: usize, k: usize, seed: i32) -> Vec<f32> {
     let mut random = XorShift::new(seed);
     let mut basis: Vec<f32> = (0..dim * k).map(|_| random.next()).collect();
     orthonormalize(&mut basis, dim, k);
@@ -248,7 +238,7 @@ fn multiply(
 
 /// `Pca.orthonormalize`: modified Gram-Schmidt over the columns of a `dim x k` matrix; a collapsed
 /// column is parked on an axis.
-fn orthonormalize(basis: &mut [f32], dim: usize, k: usize) {
+pub(crate) fn orthonormalize(basis: &mut [f32], dim: usize, k: usize) {
     for c in 0..k {
         for prev in 0..c {
             let mut dot = 0.0f32;

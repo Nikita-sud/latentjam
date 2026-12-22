@@ -794,7 +794,8 @@ fn copy_normalized(vector: &[f32], output: &mut [f32], offset: usize, dim: usize
 /// `isUsable`: the right width, finite, and not (all but) zero.
 fn is_usable(vector: Option<&Vec<f32>>, dim: usize) -> bool {
     match vector {
-        Some(v) => v.len() == dim && v.iter().all(|x| x.is_finite()) && norm_squared(v) > 1e-12,
+        // One infinite or missing number makes the sum so; finite floats cannot overflow it.
+        Some(v) => v.len() == dim && matches!(norm_squared(v), n if n.is_finite() && n > 1e-12),
         None => false,
     }
 }

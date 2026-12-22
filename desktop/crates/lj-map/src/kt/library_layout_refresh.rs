@@ -10,7 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::barnes_hut_tsne::{self, Neighbours, NEIGHBORS};
+use super::barnes_hut_tsne::{self, nearest_of, Neighbours, NEIGHBORS};
 use super::layout_progress::{Control, LayoutStage};
 use super::library_layout::{
     self, compute, compute_streamed, LayoutError, LayoutPoint, EXACT_MAX_TRACKS,
@@ -19,6 +19,7 @@ use super::library_layout::{
 use super::library_vector_rows::LibraryVectorRows;
 use super::map_embedding_backend::{map_memory_budget, MapComputationUnavailable};
 use super::map_refresh_state::{MapRefreshSnapshot, MapRefreshState};
+use super::row_lanes::RowLanes;
 use super::{pca, sampled_tsne, tsne};
 
 /// `ReductionCapture`: what `SampledTsne.reduce` and `LibraryLayout.computeStreamed` collect for a
@@ -479,7 +480,7 @@ pub fn patch_neighbours<E>(
         }
         sum
     };
-    let mut full = vec![0i64; n];
+    let lanes = RowLanes::new(reduced, n, k);
     let mut merge = vec![0i64; kk + flagged_rows.len()];
     for i in 0..n {
         if i % 64 == 0 {
@@ -496,7 +497,8 @@ pub fn patch_neighbours<E>(
                 }
             }
         }
-        let sorted: &[i64] = if clean {
+        let slots = i * kk..(i + 1) * kk;
+        if clean {
             let mut m = 0usize;
             for slot in 0..kk {
                 let j = current_of[state.neighbour(s as usize, slot) as usize] as usize;
@@ -508,22 +510,14 @@ pub fn patch_neighbours<E>(
                 m += 1;
             }
             merge[..m].sort_unstable();
-            &merge[..m]
+            for (slot, &packed) in slots.zip(&merge[..m]) {
+                index[slot] = (packed & 0xFFFF_FFFF) as i32;
+                distance[slot] = f32::from_bits(((packed as u64) >> 32) as u32);
+            }
         } else {
             poll(i)?;
-            let mut m = 0usize;
-            for j in 0..n {
-                if j != i {
-                    full[m] = pack(dist(i, j), j);
-                    m += 1;
-                }
-            }
-            full[..m].sort_unstable();
-            &full[..m]
-        };
-        for slot in 0..kk {
-            index[i * kk + slot] = (sorted[slot] & 0xFFFF_FFFF) as i32;
-            distance[i * kk + slot] = f32::from_bits(((sorted[slot] as u64) >> 32) as u32);
+            let (index, distance) = (&mut index[slots.clone()], &mut distance[slots]);
+            nearest_of(&lanes, reduced, k, i, index, distance);
         }
     }
     Ok(Neighbours { index, distance })
