@@ -53,7 +53,8 @@ fn pause_and_rest(rig: &mut Rig, tracks: Vec<lj_player::TrackDescriptor>) {
 
 /// The thread's view after a command: the stream still suspended and not resumed since, nothing
 /// sounding, nothing waiting on the clock. Its loop (`Player::start`) then blocks on its channel
-/// with no timeout: one wake for the command, none after it.
+/// with no timeout: one wake for the command, none after it, except that a changed setting is
+/// saved once it has rested for a second.
 fn assert_rests(rig: &mut Rig, resumes: u64, what: &str) {
     assert_eq!(
         rig.device.resumes.load(Ordering::SeqCst),
@@ -62,7 +63,13 @@ fn assert_rests(rig: &mut Rig, resumes: u64, what: &str) {
     );
     assert!(rig.device.paused.load(Ordering::SeqCst), "{what}: running");
     assert!(rig.core.idle(), "{what}: not idle");
+    if let Some(ms) = rig.core.idle_wait_ms() {
+        assert!((1..=1_000).contains(&ms), "{what}: a timer of {ms} ms");
+        rig.clock.fetch_add(ms, Ordering::SeqCst);
+        rig.core.tick();
+    }
     assert_eq!(rig.core.idle_wait_ms(), None, "{what}: a timer is set");
+    assert!(rig.device.paused.load(Ordering::SeqCst), "{what}: running");
     assert!(!state(rig).playing, "{what}: playing");
 }
 

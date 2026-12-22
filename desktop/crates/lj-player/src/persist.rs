@@ -7,9 +7,24 @@
 //! as track ids it looks up in its library again (`ResumePlayback`, AppGraph.kt); the desktop keeps
 //! each row whole (file, title, length), so a queue plays at launch before the library is scanned,
 //! and a file opened from outside the library comes back too.
+//!
+//! Two files. [`FILE_NAME`] holds everything, the place included as it was when it was written: up
+//! to megabytes, the rows of a long queue twice. While only the row and the position move, the
+//! place alone goes to [`PLACE_FILE_NAME`], a hundred bytes. The two are bound by a stamp: every
+//! write of the big file carries a new one, and a place counts only for the file whose stamp it
+//! names. So whatever happens between two writes, and whichever of the two is older (a crash, a
+//! file put back from a copy, an older version of the program that wrote the big file without a
+//! stamp), a place never lands on a queue it was not taken from: the big file's own place is
+//! used then.
+//!
+//! An older version reads the big file only. At quit the place is written into it, so that
+//! version comes back to the right place too. After a power cut or a kill it finds the queue
+//! whole, at the place of the last write of the big file.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use lj_core::TrackId;
 use lj_dsp::equalizer::{BANDS, BAND_LEVEL_RANGE, BASS_RANGE, PREAMP_RANGE};
@@ -20,6 +35,9 @@ use serde::{Deserialize, Serialize};
 
 /// The file's name in the data folder.
 pub const FILE_NAME: &str = "playback.json";
+
+/// The name of the file beside it that holds the place alone ([`Place`]).
+pub const PLACE_FILE_NAME: &str = "playback-place.json";
 
 /// The longest queue saved, as the phone's `MAX_RESUME_QUEUE` (AppGraph.kt). A longer one is
 /// saved as nothing (the phone skips it the same way).
@@ -161,7 +179,24 @@ pub struct SavedPlayback {
     /// The output level of each output, as the phone stores it (`EqualizerPreampRoutes`' v1
     /// text). `None` in files written before levels were kept per output.
     pub output_levels: Option<String>,
+    /// Names this write of the file, for the place file ([`Place::stamp`]). Empty in files of
+    /// versions before the place had a file of its own.
+    pub stamp: String,
 }
+
+/// Where in the queue the music is: the content of [`PLACE_FILE_NAME`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Place {
+    pub version: u32,
+    /// The [`SavedPlayback::stamp`] of the file whose queue this is a place in.
+    pub stamp: String,
+    pub index: i32,
+    pub position_ms: i64,
+}
+
+/// The version of [`Place`] written and read.
+const PLACE_VERSION: u32 = 1;
 
 impl Default for SavedPlayback {
     fn default() -> Self {
@@ -183,6 +218,7 @@ impl Default for SavedPlayback {
             equalizer: SavedEqualizer::default(),
             output_device: String::new(),
             output_levels: None,
+            stamp: String::new(),
         }
     }
 }
@@ -331,6 +367,62 @@ pub fn load(path: &Path) -> Option<SavedPlayback> {
             None
         }
     }
+}
+
+/// The place file beside the saved state `path`.
+pub fn place_path(path: &Path) -> PathBuf {
+    path.with_file_name(PLACE_FILE_NAME)
+}
+
+/// The place saved apart for `saved` (the content of `path`), if there is one: a place of
+/// another stamp, of another version or outside the queue is none. A place file whose bytes do
+/// not parse is kept aside, as [`load`] keeps the big one.
+pub fn load_place(path: &Path, saved: &SavedPlayback) -> Option<(i32, i64)> {
+    let path = place_path(path);
+    let bytes = match lj_core::atomic_file::read_stored(&path) {
+        lj_core::atomic_file::Stored::Read(b) => b,
+        lj_core::atomic_file::Stored::Missing => return None,
+        lj_core::atomic_file::Stored::Unreadable(e) => {
+            eprintln!("[player] {} cannot be read: {e}", path.display());
+            return None;
+        }
+    };
+    let Ok(place) = serde_json::from_slice::<Place>(&bytes) else {
+        let _ = lj_core::atomic_file::keep_aside(&path, "player");
+        return None;
+    };
+    let row = usize::try_from(place.index).is_ok_and(|i| i < saved.queue.len());
+    (place.version == PLACE_VERSION
+        && !saved.stamp.is_empty()
+        && place.stamp == saved.stamp
+        && row
+        && place.position_ms >= 0)
+        .then_some((place.index, place.position_ms))
+}
+
+/// Writes the place alone, for the saved state `path` last written with `stamp`.
+pub fn save_place(path: &Path, stamp: &str, index: i32, position_ms: i64) -> std::io::Result<()> {
+    let place = Place {
+        version: PLACE_VERSION,
+        stamp: stamp.into(),
+        index,
+        position_ms,
+    };
+    let bytes = serde_json::to_vec(&place).map_err(std::io::Error::other)?;
+    lj_core::atomic_file::write(&place_path(path), &bytes)
+}
+
+/// A stamp no other write has: the time, this process and a count of its own.
+pub fn new_stamp() -> String {
+    static STAMPS: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    format!(
+        "{nanos:x}-{:x}-{:x}",
+        std::process::id(),
+        STAMPS.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 /// Writes the state in one piece (a crash leaves the old file or the new one, never half).

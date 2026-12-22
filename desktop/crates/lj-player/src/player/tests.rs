@@ -354,6 +354,9 @@ fn a_paused_player_sleeps_once_its_pause_has_settled() {
     assert!(took < PROMPT, "{took:?}");
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(r.player.iterations() - before, 1, "a command");
+    // Once more to save the volume, when it has rested.
+    settle(&r.player, Duration::from_millis(1_200));
+    assert_eq!(r.player.iterations() - before, 2, "a command and its save");
     assert_eq!(r.events.resumes.load(Ordering::SeqCst), resumes, "resumed");
     assert_rests(&r.player, "after a command");
     drop(r);
@@ -453,6 +456,7 @@ fn each_command_at_rest_wakes_the_thread_once_and_never_the_stream() {
         (Command::SetVolume(0.6), Box::new(|s| s.volume == 0.6)),
     ];
     let count = commands.len() as u64;
+    let commands_from = Instant::now();
     for (command, seen) in commands {
         let what = format!("{command:?}").chars().take(60).collect::<String>();
         r.player.send(command);
@@ -468,7 +472,14 @@ fn each_command_at_rest_wakes_the_thread_once_and_never_the_stream() {
     wait_for(&r.player, Duration::from_secs(20), "the last", |s| {
         s.volume == 0.7
     });
-    assert_eq!(r.player.iterations() - base, count + 1, "wakes");
+    // A changed setting waits a second for its save: the clock stands still, so a machine that
+    // took longer than that over the commands looked at it once a second.
+    let wakes = r.player.iterations() - base;
+    let looks = commands_from.elapsed().as_secs();
+    assert!(
+        (count + 1..=count + 1 + looks).contains(&wakes),
+        "{wakes} wakes for {count} commands and one, {looks} s"
+    );
     assert_eq!(r.events.resumes.load(Ordering::SeqCst), resumes);
     assert_eq!(r.events.suspends.load(Ordering::SeqCst), 1);
     assert!(!r.player.state().playing);

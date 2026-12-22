@@ -64,6 +64,13 @@ const POSITION_PUBLISH_MS: i64 = 500;
 const MEDIA_PUBLISH_MS: i64 = 1_000;
 /// After the device failed to open, the next try waits this long.
 const DEVICE_RETRY_MS: i64 = 2_000;
+/// A setting (the volume, the equalizer, ...) is written once it has not changed for this long:
+/// each write holds the whole queue, and a slider dragged across changes many times a second.
+const SETTINGS_REST_MS: i64 = 1_000;
+/// After a failed write of the saved state (a full or read-only disk) the next try waits this
+/// long: the place moves unsaved for as long while playing anyway (`resume_position_ms`).
+/// Quitting tries in any case.
+const SAVE_RETRY_MS: i64 = 10_000;
 
 /// How the player is built.
 #[derive(Clone, Debug)]
@@ -121,12 +128,11 @@ impl SleepTimerHost for SleepHost {
     }
 }
 
-/// What the saved file holds, compared before a write: equal keys, nothing to write.
+/// What the saved file holds besides the place, compared before a write: equal keys, nothing to
+/// write.
 #[derive(Clone, Debug, PartialEq)]
 struct SaveKey {
     queue_generation: u64,
-    index: i32,
-    position_ms: i64,
     repeat: RepeatMode,
     mode: ShuffleMode,
     volume: f32,
@@ -136,6 +142,23 @@ struct SaveKey {
     equalizer: EqSettings,
     output_device: String,
     output_levels: Option<String>,
+}
+
+/// What is on the disk of the saved state (`persist`), and what waits to go there.
+#[derive(Default)]
+struct Saved {
+    /// `playback.json` as last read or written: its content but the place, its place and its
+    /// stamp (empty: none a place file could name, so the next write is a whole one).
+    key: Option<SaveKey>,
+    /// `None`: there is no such file yet, or it could not be read.
+    whole_place: Option<(i32, i64)>,
+    stamp: String,
+    /// The place the next start would find, from either file.
+    place: (i32, i64),
+    /// Settings that changed and since when they have rested ([`SETTINGS_REST_MS`]).
+    resting: Option<(SaveKey, i64)>,
+    /// When a write last failed ([`SAVE_RETRY_MS`]).
+    failed_at: Option<i64>,
 }
 
 type LoadLevels = Box<dyn FnMut() -> Option<String> + Send>;
@@ -233,7 +256,7 @@ pub struct PlayerCore {
     failed_files: HashSet<TrackId>,
     failed_in: Option<(i64, TrackId)>,
     save_path: Option<PathBuf>,
-    saved_key: Option<SaveKey>,
+    saved: Saved,
     queue_generation: u64,
     queue_arc: Arc<[TrackDescriptor]>,
     queue_arc_generation: u64,
@@ -368,7 +391,7 @@ impl PlayerCore {
             failed_files: HashSet::new(),
             failed_in: None,
             save_path,
-            saved_key: None,
+            saved: Saved::default(),
             queue_generation: 1,
             queue_arc: Arc::from(Vec::new()),
             queue_arc_generation: 0,
@@ -400,7 +423,8 @@ impl PlayerCore {
         core.enter_route(None, EqualizerPreampRoutes::DEFAULT_KEY.to_string());
         core.follow_output();
         core.state = core.build_state();
-        core.saved_key = Some(core.save_key());
+        core.saved.key = Some(core.save_key());
+        core.saved.place = core.place(core.state.playing);
         core
     }
 
@@ -479,15 +503,16 @@ impl PlayerCore {
     }
 
     /// While [`idle`](Self::idle): the milliseconds until [`tick`](Self::tick) has something to
-    /// do on its own (a pause settling in the listening history, the sleep timer's countdown), 0
-    /// when it is due. `None`: nothing waits on the clock, and only a command or a wake moves the
-    /// player.
+    /// do on its own (a pause settling in the listening history, the sleep timer's countdown, a
+    /// changed setting to be saved), 0 when it is due. `None`: nothing waits on the clock, and
+    /// only a command or a wake moves the player.
     pub fn idle_wait_ms(&mut self) -> Option<i64> {
         let due = [
             self.history
                 .as_ref()
                 .and_then(HistoryRecorder::next_wake_ms),
             self.sleep.next_wake_ms(),
+            self.save_due_ms(),
         ]
         .into_iter()
         .flatten()
@@ -499,9 +524,15 @@ impl PlayerCore {
         let Some(path) = &self.save_path else {
             return;
         };
-        let Some(saved) = persist::load(path) else {
+        let Some(mut saved) = persist::load(path) else {
             return;
         };
+        self.saved.whole_place = Some((saved.index, saved.position_ms));
+        if let Some((index, position_ms)) = persist::load_place(path, &saved) {
+            saved.index = index;
+            saved.position_ms = position_ms;
+        }
+        self.saved.stamp = std::mem::take(&mut saved.stamp);
         self.repeat = repeat_from_name(&saved.repeat);
         // A saved SMART mode waits for word of whether SMART is available
         // (`Command::SetSmartAvailable`), which turns it to plain order if not.
@@ -1554,8 +1585,10 @@ impl PlayerCore {
             // Quitting during a restore: what was held stays on disk for the next start.
             h.quit();
         }
-        // Quitting while playing comes back paused at the exact place.
+        // Quitting while playing comes back paused at the exact place. The place alone first: it
+        // is there at once, should the system not wait for the queue.
         self.save(false);
+        self.save_whole_at_quit();
         if let Some(m) = self.media.as_mut() {
             m.set_now_playing(None);
         }
@@ -1660,6 +1693,9 @@ impl PlayerCore {
         }
         self.smart_top_up();
         self.publish(now, false);
+        if self.save_due_ms().is_some_and(|due| now >= due) {
+            self.save(self.state.playing);
+        }
         // A cover read for the media controls may be ready while nothing else changed (paused).
         if self.media_art.is_some() {
             self.publish_artwork();
@@ -1969,8 +2005,6 @@ impl PlayerCore {
     fn save_key(&self) -> SaveKey {
         SaveKey {
             queue_generation: self.queue_generation,
-            index: self.state.queue_index,
-            position_ms: resume_position_ms(self.state.position_ms, self.state.playing),
             repeat: self.repeat,
             mode: self.mode,
             volume: self.volume,
@@ -1983,25 +2017,105 @@ impl PlayerCore {
         }
     }
 
-    /// Writes the saved state when it changed. `playing` says how the place is rounded.
+    /// The row and the position to save. `playing` says how the position is rounded.
+    fn place(&self, playing: bool) -> (i32, i64) {
+        let position_ms = resume_position_ms(self.state.position_ms, playing);
+        (self.state.queue_index, position_ms)
+    }
+
+    /// Writes what changed of the saved state: all of it when the queue did, or a setting that
+    /// has rested; the place alone when only that moved. `playing` says how it is rounded.
     fn save(&mut self, playing: bool) {
+        // Shut down, there is no queue left to look at: what was saved then stands.
+        let Some(path) = self.save_path.clone().filter(|_| !self.shut) else {
+            return;
+        };
+        let now = (self.clock)();
+        let key = self.save_key();
+        let place = self.place(playing);
+        let mut whole = false;
+        if self.saved.key.as_ref() == Some(&key) {
+            self.saved.resting = None;
+        } else {
+            let queue_changed = self
+                .saved
+                .key
+                .as_ref()
+                .is_none_or(|k| k.queue_generation != key.queue_generation);
+            let since = match &self.saved.resting {
+                Some((resting, since)) if *resting == key => *since,
+                _ => {
+                    self.saved.resting = Some((key.clone(), now));
+                    now
+                }
+            };
+            // A clock set back does not hold it up.
+            whole = queue_changed || now < since || now - since >= SETTINGS_REST_MS;
+        }
+        // No stamp a place file could name (a first save, a file of an older version).
+        whole |= self.saved.place != place && self.saved.stamp.is_empty();
+        if !whole && self.saved.place == place {
+            return;
+        }
+        let failed_at = self.saved.failed_at;
+        if failed_at.is_some_and(|at| (0..SAVE_RETRY_MS).contains(&(now - at))) {
+            return;
+        }
+        let written = if whole {
+            self.save_whole(&path, key, place)
+        } else if self.state.queue.len() > persist::MAX_SAVED_QUEUE {
+            // Saved as no queue at all: there is no row to come back to.
+            self.saved.place = place;
+            Ok(())
+        } else {
+            persist::save_place(&path, &self.saved.stamp, place.0, place.1)
+                .map(|()| self.saved.place = place)
+        };
+        self.saved.failed_at = None;
+        if let Err(e) = written {
+            self.saved.failed_at = Some(now);
+            eprintln!("[player] cannot save the queue: {e}");
+        }
+    }
+
+    /// When a changed setting has rested and is to be written ([`tick`](Self::tick) does it).
+    /// `None`: nothing waits (or the last write failed: the next news tries again).
+    fn save_due_ms(&self) -> Option<i64> {
+        let (_, since) = self.saved.resting.as_ref()?;
+        self.save_path.as_ref()?;
+        (self.saved.failed_at.is_none()).then(|| since.saturating_add(SETTINGS_REST_MS))
+    }
+
+    /// Everything in the one file an older version of the program reads, the place too, and
+    /// whatever setting still rested.
+    fn save_whole_at_quit(&mut self) {
         let Some(path) = self.save_path.clone() else {
             return;
         };
-        let mut key = self.save_key();
-        key.position_ms = resume_position_ms(self.state.position_ms, playing);
-        if self.saved_key.as_ref() == Some(&key) {
+        let key = self.save_key();
+        let place = self.place(false);
+        let whole_place = self.saved.whole_place.unwrap_or(self.saved.place);
+        if self.saved.key.as_ref() == Some(&key) && whole_place == place {
             return;
         }
+        if let Err(e) = self.save_whole(&path, key, place) {
+            eprintln!("[player] cannot save the queue: {e}");
+        }
+    }
+
+    /// Writes `playback.json` with a new stamp. The place file, of an older stamp now, no longer
+    /// counts; the place is in this file.
+    fn save_whole(&mut self, path: &Path, key: SaveKey, place: (i32, i64)) -> std::io::Result<()> {
         let queue = &self.state.queue;
+        let queued: HashSet<&TrackId> = queue.iter().map(|t| &t.id).collect();
         let saved = SavedPlayback {
             queue: if queue.len() <= persist::MAX_SAVED_QUEUE {
                 queue.iter().map(persist::SavedTrack::from).collect()
             } else {
                 Vec::new()
             },
-            index: self.state.queue_index,
-            position_ms: key.position_ms,
+            index: place.0,
+            position_ms: place.1,
             source_queue: if self.source_queue.len() <= persist::MAX_SAVED_QUEUE {
                 self.source_queue
                     .iter()
@@ -2018,7 +2132,7 @@ impl PlayerCore {
                     .smart
                     .continuation_ids
                     .iter()
-                    .filter(|id| queue.iter().any(|t| &t.id == *id))
+                    .filter(|id| queued.contains(*id))
                     .map(|id| id.0.clone())
                     .collect();
                 ids.sort();
@@ -2028,7 +2142,7 @@ impl PlayerCore {
                 .smart
                 .plan_positions
                 .iter()
-                .filter(|(id, p)| **p >= 1 && queue.iter().any(|t| &t.id == *id))
+                .filter(|(id, p)| **p >= 1 && queued.contains(*id))
                 .map(|(id, p)| (id.0.clone(), *p))
                 .collect(),
             volume: self.volume,
@@ -2038,12 +2152,19 @@ impl PlayerCore {
             equalizer: (&self.equalizer).into(),
             output_device: key.output_device.clone(),
             output_levels: key.output_levels.clone(),
+            stamp: persist::new_stamp(),
             ..SavedPlayback::default()
         };
-        match persist::save(&path, &saved) {
-            Ok(()) => self.saved_key = Some(key),
-            Err(e) => eprintln!("[player] cannot save the queue: {e}"),
-        }
+        persist::save(path, &saved)?;
+        self.saved = Saved {
+            key: Some(key),
+            whole_place: Some(place),
+            stamp: saved.stamp,
+            place,
+            resting: None,
+            failed_at: None,
+        };
+        Ok(())
     }
 }
 
@@ -2096,6 +2217,10 @@ fn content_hash(path: &Path) -> std::io::Result<String> {
 
 impl Drop for PlayerCore {
     fn drop(&mut self) {
+        // Dropped without a shutdown: a setting that still rested is not lost.
+        if !self.shut && self.saved.resting.is_some() {
+            self.save_whole_at_quit();
+        }
         self.output.stop();
     }
 }
