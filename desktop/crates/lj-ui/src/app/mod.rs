@@ -33,6 +33,8 @@ pub mod m3u;
 pub mod map;
 mod menus;
 pub mod outputs;
+#[cfg(test)]
+mod own_use_tests;
 pub mod pace;
 pub mod page_order;
 pub mod release;
