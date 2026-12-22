@@ -230,7 +230,12 @@ impl Floor0 {
 fn render_point(x0: i64, y0: i64, x1: i64, y1: i64, x: i64) -> i64 {
     let dy = y1 - y0;
     let adx = (x1 - x0).max(1);
-    let off = dy.abs() * (x - x0) / adx;
+    let way = dy.abs() * (x - x0);
+    // Every real setup's numbers fit the short division, which is the faster one.
+    let off = match (u32::try_from(way), u32::try_from(adx)) {
+        (Ok(way), Ok(adx)) => i64::from(way / adx),
+        _ => way / adx,
+    };
     if dy < 0 {
         y0 - off
     } else {
@@ -239,76 +244,49 @@ fn render_point(x0: i64, y0: i64, x1: i64, y1: i64, x: i64) -> i64 {
 }
 
 /// `render_line` (spec 9.2.7), multiplying `out[x]` by the dB table value instead of storing
-/// the integer; positions at or past `out.len()` are dropped.
+/// the integer; positions at or past `out.len()` are dropped. `y0` and `y1` are 0 to 255.
+///
+/// The spec's steps with a rest that carries put the line at `y0` plus or minus the whole part of
+/// `|dy| i / adx` for the `i`th value. That is worked out here with 32 bits after the point, one
+/// addition a value: the slope is rounded up, by less than 2^-k, so `i` slopes are too large by
+/// less than `i / 2^k`, which reaches no whole number while `i adx <= 2^k`.
 fn render_line(x0: i32, y0: i32, x1: i32, y1: i32, out: &mut [f32]) {
     let dy = y1 - y0;
     let adx = x1 - x0;
-    if adx <= 0 {
-        return;
-    }
-    let base = dy / adx;
-    let sy = if dy < 0 { base - 1 } else { base + 1 };
-    let ady = dy.abs() - base.abs() * adx;
-    let mut y = y0;
-    let mut err = 0;
-    let end = (x1 as usize).min(out.len());
+    let end = (x1.max(0) as usize).min(out.len());
     let x = x0 as usize;
-    if x >= end {
+    if adx <= 0 || x >= end {
         return;
     }
+    let out = &mut out[x..end];
     if dy == 0 {
-        let v = db(y);
-        for out in &mut out[x..end] {
+        let v = db(y0);
+        for out in out {
             *out *= v;
         }
         return;
     }
-    let mut step = || {
-        let now = y;
-        err += ady;
-        let over = err >= adx;
-        err -= if over { adx } else { 0 };
-        y += if over { sy } else { base };
-        (now, err)
+    let (rise, run) = (dy.unsigned_abs(), adx as u32);
+    let slope = if run <= 1 << 12 && rise < 1 << 8 {
+        // k = 24: the short division, and `i` is below `run`.
+        u64::from((rise << 24).div_ceil(run)) << 8
+    } else {
+        // k = 32; a block has at most 2^12 values, and X no more than 16 bits.
+        (u64::from(rise) << 32).div_ceil(u64::from(run))
     };
-    let out = &mut out[x..end];
-    if out.len() < 3 * LANES {
-        for out in out {
-            *out *= db(step().0);
-        }
-        return;
-    }
-    // One value after the other each step waits for the last. So `LANES` lines side by side, each
-    // taking every `LANES`th value: they start at the first values' heights and rests, and their
-    // steps are `LANES` steps of the line, again with a rest that carries.
-    let (mut ys, mut rests) = ([0i32; LANES], [0i32; LANES]);
-    let mut rest = 0;
-    for (y, r) in ys.iter_mut().zip(&mut rests) {
-        *r = rest;
-        (*y, rest) = step();
-    }
-    let long = dy.abs() * LANES as i32;
-    let (down, carry) = (long / adx, long % adx);
-    let sign = dy.signum();
-    let (runs, last) = out.as_chunks_mut::<LANES>();
-    for run in runs {
-        for (out, &y) in run.iter_mut().zip(&ys) {
-            *out *= db(y);
-        }
-        for (y, r) in ys.iter_mut().zip(&mut rests) {
-            let sum = *r + carry;
-            let over = sum >= adx;
-            *r = if over { sum - adx } else { sum };
-            *y += sign * (down + over as i32);
-        }
-    }
-    for (out, &y) in last.iter_mut().zip(&ys) {
-        *out *= db(y);
+    let mut at = (y0 as u64) << 32;
+    let step = if dy > 0 {
+        slope
+    } else {
+        // Downwards the whole part of the way is taken off: start just below the next height.
+        at |= u64::from(u32::MAX);
+        slope.wrapping_neg()
+    };
+    for out in out {
+        *out *= INVERSE_DB[usize::from((at >> 32) as u8)];
+        at = at.wrapping_add(step);
     }
 }
-
-/// Values of a floor line worked out side by side.
-const LANES: usize = 8;
 
 #[inline]
 fn db(y: i32) -> f32 {
@@ -727,9 +705,11 @@ mod tests {
     }
 
     #[test]
-    fn lines_side_by_side_are_the_specs_line() {
+    fn lines_by_slope_are_the_specs_line() {
         let start: Vec<f32> = (0..4096).map(|i| (i as f32 - 2048.5) * 0.37).collect();
-        for adx in (1..=70).chain([127, 128, 129, 255, 1000, 4000, 4096, 9000]) {
+        for adx in (1..=70).chain([
+            127, 128, 129, 255, 1000, 4000, 4095, 4096, 4097, 9000, 32768,
+        ]) {
             for (y0, y1) in (0..=255)
                 .step_by(15)
                 .flat_map(|a| [0, 1, 2, 7, 90, 128, 254, 255].map(|b| (a, b)))
