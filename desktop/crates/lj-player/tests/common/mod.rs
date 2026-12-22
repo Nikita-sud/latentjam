@@ -30,7 +30,26 @@ pub fn temp_dir(name: &str) -> PathBuf {
             .as_nanos()
     ));
     std::fs::create_dir_all(&dir).unwrap();
+    gone_after_test(&dir);
     dir
+}
+
+/// Removes `dir` when this test's thread ends, passed or failed: what the test made on the disk
+/// goes with it. Programs of the test are dropped before that, so on Windows too no file of it is
+/// open any more; what cannot be removed stays.
+fn gone_after_test(dir: &std::path::Path) {
+    struct Dirs(std::cell::RefCell<Vec<std::path::PathBuf>>);
+    impl Drop for Dirs {
+        fn drop(&mut self) {
+            for dir in self.0.borrow().iter() {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+        }
+    }
+    thread_local! {
+        static DIRS: Dirs = const { Dirs(std::cell::RefCell::new(Vec::new())) };
+    }
+    DIRS.with(|d| d.0.borrow_mut().push(dir.to_path_buf()));
 }
 
 /// 16-bit stereo samples `[left, right]` per frame.

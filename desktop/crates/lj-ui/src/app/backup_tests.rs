@@ -22,6 +22,7 @@ use crate::Deps;
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("lj-ui-backup-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
+    crate::test_wait::gone_after_test(&dir);
     std::fs::create_dir_all(dir.join("data")).expect("data folder");
     std::fs::create_dir_all(dir.join("cache")).expect("cache folder");
     dir

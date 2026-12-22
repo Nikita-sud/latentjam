@@ -119,6 +119,7 @@ fn goes_to_the_trash(root: &Path, path: &Path) {
 fn scratch(name: &str) -> (PathBuf, PathBuf) {
     let root = std::env::temp_dir().join(format!("lj-own-use-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
+    crate::test_wait::gone_after_test(&root);
     std::fs::create_dir_all(root.join("music")).unwrap();
     // The bin wants the path in full and in its plain form, without the "\\?\" this adds.
     #[cfg(windows)]

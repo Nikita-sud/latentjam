@@ -19,6 +19,7 @@ use crate::Deps;
 fn scratch(name: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("lj-source-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
+    crate::test_wait::gone_after_test(&root);
     for sub in ["data", "cache", "music/One/Two"] {
         std::fs::create_dir_all(root.join(sub)).unwrap();
     }

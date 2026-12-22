@@ -1030,6 +1030,7 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("lj-ui-left-restore-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
+        crate::test_wait::gone_after_test(&root);
         std::fs::create_dir_all(root.join("data")).unwrap();
         std::fs::create_dir_all(root.join("cache")).unwrap();
         root

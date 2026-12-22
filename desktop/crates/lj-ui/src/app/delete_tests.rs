@@ -31,6 +31,7 @@ use crate::Deps;
 pub(super) fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("lj-delete-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
+    crate::test_wait::gone_after_test(&dir);
     for sub in ["data", "cache", "music", "trash", "elsewhere"] {
         std::fs::create_dir_all(dir.join(sub)).expect("a scratch folder");
     }
