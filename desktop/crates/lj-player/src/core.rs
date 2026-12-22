@@ -79,7 +79,7 @@ const DEVICE_RETRY_MS: i64 = 2_000;
 const SETTINGS_REST_MS: i64 = 1_000;
 /// After a failed write of the saved state (a full or read-only disk) the next try waits this
 /// long: the place moves unsaved for as long while playing anyway (`resume_position_ms`).
-/// Quitting tries in any case.
+/// At rest every command's state tries, and quitting does.
 const SAVE_RETRY_MS: i64 = 10_000;
 
 /// How the player is built.
@@ -274,6 +274,8 @@ pub struct PlayerCore {
     queue_arc: Arc<[TrackDescriptor]>,
     queue_arc_generation: u64,
     clock: Clock,
+    /// The clock's last time ([`Self::note_clock`]).
+    clock_seen: i64,
     state: PlayerState,
     published_at: i64,
     media: Option<Box<dyn MediaControls>>,
@@ -410,6 +412,7 @@ impl PlayerCore {
             queue_arc: Arc::from(Vec::new()),
             queue_arc_generation: 0,
             clock,
+            clock_seen: now,
             state: PlayerState::default(),
             published_at: i64::MIN / 2,
             media: None,
@@ -512,10 +515,15 @@ impl PlayerCore {
     /// crossfade is near, and at least every [`STEADY_TICK_MS`]. News from elsewhere (a command,
     /// the device, a scan, a cover) wakes the thread at once in either case.
     pub fn busy_wait_ms(&mut self) -> i64 {
+        let now = self.note_clock();
         let Some(seam_ms) = self.session.as_ref().and_then(|s| s.steady_ms()) else {
-            return BUSY_TICK_MS;
+            // To play with no device to play on: until the next try to open one.
+            let Some(at) = self.retry_at.filter(|_| self.session.is_none()) else {
+                return BUSY_TICK_MS;
+            };
+            let due = self.next_due_ms().map_or(at, |due| due.min(at));
+            return due.saturating_sub(now).clamp(BUSY_TICK_MS, DEVICE_RETRY_MS);
         };
-        let now = (self.clock)();
         let position_due = self.published_at.saturating_add(POSITION_PUBLISH_MS);
         let due = self
             .next_due_ms()
@@ -540,8 +548,9 @@ impl PlayerCore {
     /// changed setting to be saved), 0 when it is due. `None`: nothing waits on the clock, and
     /// only a command or a wake moves the player.
     pub fn idle_wait_ms(&mut self) -> Option<i64> {
+        let now = self.note_clock();
         let due = self.next_due_ms()?;
-        Some(due.saturating_sub((self.clock)()).max(0))
+        Some(due.saturating_sub(now).max(0))
     }
 
     /// The earliest moment something of the player's own waits for, music or not.
@@ -823,12 +832,41 @@ impl PlayerCore {
         self.session.as_ref().is_some_and(|s| s.is_playing())
     }
 
+    /// The clock now. Set back (by hand, by the network's time, by another system on the same
+    /// computer), what waits a while from a moment noted before begins its wait again: it would
+    /// else last until the clock is there again, for hours, with the position standing still in
+    /// the window and in the saved place.
+    fn note_clock(&mut self) -> i64 {
+        let now = (self.clock)();
+        if now < self.clock_seen {
+            self.published_at = self.published_at.min(now);
+            for at in [
+                self.quiet_since.as_mut(),
+                self.saved.failed_at.as_mut(),
+                self.saved.resting.as_mut().map(|(_, since)| since),
+                self.media_published.as_mut().map(|(_, at)| at),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                *at = now.min(*at);
+            }
+            self.retry_at = self.retry_at.map(|at| at.min(now + DEVICE_RETRY_MS));
+            if let Some(h) = self.history.as_mut() {
+                h.clock_set_back(now);
+            }
+        }
+        self.clock_seen = now;
+        now
+    }
+
     // ----- commands -----
 
     pub fn handle(&mut self, command: Command) {
         if self.shut {
             return;
         }
+        self.note_clock();
         if matches!(command, Command::Shutdown) {
             self.shutdown();
             return;
@@ -1663,7 +1701,7 @@ impl PlayerCore {
         if self.shut {
             return;
         }
-        let now = (self.clock)();
+        let now = self.note_clock();
         while let Some(event) = self.output.poll_event() {
             match event {
                 OutputEvent::DeviceChanged => {
@@ -2101,8 +2139,7 @@ impl PlayerCore {
                     now
                 }
             };
-            // A clock set back does not hold it up.
-            whole = queue_changed || now < since || now - since >= SETTINGS_REST_MS;
+            whole = queue_changed || now - since >= SETTINGS_REST_MS;
         }
         // No stamp a place file could name (a first save, a file of an older version).
         whole |= self.saved.place != place && self.saved.stamp.is_empty();
@@ -2110,7 +2147,9 @@ impl PlayerCore {
             return;
         }
         let failed_at = self.saved.failed_at;
-        if failed_at.is_some_and(|at| (0..SAVE_RETRY_MS).contains(&(now - at))) {
+        // Only while playing, where the next state comes by itself. At rest a state is a command's
+        // (a pause, a seek): put off, it would never be written.
+        if playing && failed_at.is_some_and(|at| (0..SAVE_RETRY_MS).contains(&(now - at))) {
             return;
         }
         let written = if whole {
@@ -2120,8 +2159,11 @@ impl PlayerCore {
             self.saved.place = place;
             Ok(())
         } else {
+            // A place file that cannot be replaced (its rights, another program holding it) while
+            // the big one can: all of it then.
             persist::save_place(&path, &self.saved.stamp, place.0, place.1)
                 .map(|()| self.saved.place = place)
+                .or_else(|_| self.save_whole(&path, key, place))
         };
         self.saved.failed_at = None;
         if let Err(e) = written {

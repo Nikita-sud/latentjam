@@ -360,3 +360,83 @@ fn a_disk_that_refuses_writes_is_tried_again_and_catches_up() {
     assert_eq!(start(&data), paused);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A write that fails once, as when another program holds the file: what the listener does at
+/// rest right after is saved at once, not put off to a next state that never comes.
+#[cfg(unix)]
+#[test]
+fn a_pause_just_after_a_failed_write_is_saved() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = temp_dir("place-failed-once");
+    let data = dir.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let mode = |m| std::fs::set_permissions(&data, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o555);
+    if std::fs::write(data.join("probe"), b"").is_ok() {
+        // Root writes anywhere.
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
+    }
+    let mut rig = Rig::new(config(Some(data.clone())));
+    let tracks = songs(&dir, &["a"], 40.0);
+    rig.send(Command::PlayTracks { tracks, index: 0 });
+    mode(0o755);
+    rig.run_ms(3_000);
+    rig.send(Command::Pause);
+    rig.run_ms(3_000);
+    let paused = found(&mut rig);
+    assert!(paused.2 > 2_900, "{paused:?}");
+    let killed = dir.join("killed");
+    put(&killed, &files(&data));
+    assert_eq!(start(&killed), paused);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A place file that nothing can be written over (here a folder of its name): the place goes
+/// into the big file, as before there were two.
+#[test]
+fn a_place_file_that_cannot_be_replaced_does_not_lose_the_place() {
+    let dir = temp_dir("place-in-the-way");
+    let data = dir.join("data");
+    std::fs::create_dir_all(data.join(PLACE_FILE_NAME).join("in the way")).unwrap();
+    let mut rig = Rig::new(config(Some(data.clone())));
+    let tracks = songs(&dir, &["a"], 40.0);
+    rig.send(Command::PlayTracks { tracks, index: 0 });
+    rig.run_ms(12_000);
+    assert_eq!(big(&data).position_ms, 10_000);
+    rig.send(Command::Pause);
+    let paused = found(&mut rig);
+    assert_eq!(big(&data).position_ms, paused.2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The clock set back by an hour, as when another system on the computer or the network has
+/// another idea of the time: the position goes on in the window and in the saved place, a setting
+/// is saved, and the stream is suspended at rest.
+#[test]
+fn a_clock_set_back_holds_nothing_up() {
+    use std::sync::atomic::Ordering;
+    let dir = temp_dir("place-clock");
+    let data = dir.join("data");
+    let mut rig = Rig::new(config(Some(data.clone())));
+    let tracks = songs(&dir, &["a"], 60.0);
+    rig.send(Command::PlayTracks { tracks, index: 0 });
+    rig.run_ms(5_000);
+    let back = |rig: &Rig| rig.clock.fetch_sub(3_600_000, Ordering::SeqCst);
+    back(&rig);
+    rig.run_ms(16_000);
+    let told = rig.core.state().position_ms;
+    assert!(told > 20_000, "the window says {told}");
+    assert_eq!(small(&data).position_ms, 20_000);
+    rig.send(Command::SetVolume(0.5));
+    back(&rig);
+    rig.run_ms(1_500);
+    assert_eq!(big(&data).volume, 0.5);
+    rig.send(Command::Pause);
+    rig.run_ms(300);
+    back(&rig);
+    rig.run_ms(2_000);
+    assert!(rig.device.paused.load(Ordering::SeqCst), "never at rest");
+    assert_eq!(rig.core.idle_wait_ms(), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}

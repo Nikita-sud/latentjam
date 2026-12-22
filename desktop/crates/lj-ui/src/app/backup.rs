@@ -437,7 +437,7 @@ impl App {
         run_blocking(
             move || {
                 let window = crate::settings::Settings::wait_saved(&data);
-                if !(window && player_holds(&player, &d)) {
+                if !(window && player_holds(&player, &d) && player_saved(&player, &data)) {
                     eprintln!(
                         "[backup] the restored settings are not all saved: they are taken again \
                          at the next start"
@@ -661,8 +661,7 @@ impl App {
 }
 
 /// Whether the player holds `d`'s crossfade, normalization and Smart crossfade, waited for as it
-/// takes the commands: the player saves its state before it tells of it, so a state that shows
-/// them is one on disk. A player that never shows them in half a minute is taken as not holding
+/// takes the commands. A player that never shows them in half a minute is taken as not holding
 /// them (the note then stays for the next start).
 fn player_holds(player: &lj_player::Player, d: &DesktopSettings) -> bool {
     let want = (
@@ -695,6 +694,26 @@ fn player_holds(player: &lj_player::Player, d: &DesktopSettings) -> bool {
             Err(_) => return false,
         }
     }
+}
+
+/// Whether the player's file has the settings the player holds, waited for: it writes a setting
+/// only once it has rested, after it told of it. As they are now, not as restored: the listener
+/// may have changed one since.
+fn player_saved(player: &lj_player::Player, data: &Path) -> bool {
+    let path = data.join(lj_player::persist::FILE_NAME);
+    for _ in 0..300 {
+        let held = player.state();
+        let saved = lj_player::persist::load(&path);
+        if saved.is_some_and(|s| {
+            s.crossfade_seconds == held.crossfade_seconds
+                && s.normalize_volume == held.normalize_volume
+                && s.adaptive_crossfade == held.adaptive_crossfade
+        }) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    false
 }
 
 #[cfg(test)]

@@ -153,6 +153,17 @@ fn a_restore_the_program_was_stopped_in_gives_the_settings_an_uninterrupted_one_
     until("the note goes once the settings are saved", || {
         !pending(&whole).exists()
     });
+    // Killed here, the program would find them: the player's file has them already.
+    let file = whole.join("data").join(lj_player::persist::FILE_NAME);
+    let saved = lj_player::persist::load(&file).expect("the player's file");
+    assert_eq!(
+        (
+            saved.crossfade_seconds,
+            saved.normalize_volume,
+            saved.adaptive_crossfade
+        ),
+        (6, true, true)
+    );
     a.deps.player.shutdown();
     drop(a);
     let expected = on_disk(&whole);

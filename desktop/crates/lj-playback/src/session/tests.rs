@@ -497,6 +497,229 @@ fn next_by_hand_fades_150_ms_out_and_150_ms_in() {
     );
 }
 
+/// A change by hand made so late that the track ends, or its crossfade is due, before the sound
+/// has left: the track asked for plays, not first the one behind it, and the session names it.
+#[test]
+fn a_change_by_hand_at_the_very_end_of_a_track_lands_where_it_was_asked_to() {
+    type Change = fn(&mut PlaybackSession<TestOpener>);
+    let next: Change = |s| assert!(s.skip_next());
+    let back: Change = |s| s.seek_to(200);
+    let next_then_pause: Change = |s| {
+        assert!(s.skip_next());
+        s.pause();
+        s.resume();
+    };
+    let twice: Change = |s| {
+        assert!(s.skip_next());
+        s.previous();
+        assert!(s.skip_next());
+    };
+    let tracks = ["a", "b", "c", "d"];
+    for crossfade in [0, 1] {
+        for (what, change, row) in [
+            ("next", next, 1),
+            ("a seek back", back, 0),
+            ("next, pause, play", next_then_pause, 1),
+            ("next twice", twice, 1),
+        ] {
+            for (rows, before_ms) in [(4, 30), (4, 1), (row + 1, 30)] {
+                let what = format!("{what}, {crossfade} s, {rows} rows, {before_ms} ms before");
+                let opener = tracks
+                    .iter()
+                    .enumerate()
+                    .fold(TestOpener::default(), |o, (i, id)| {
+                        o.with(id, level(144_000, 0.1 * (i + 1) as f32))
+                    });
+                let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+                session.set_crossfade_seconds(crossfade);
+                session.play(tracks[..rows].iter().map(|id| track(id)).collect(), 0);
+                // The last row has no crossfade into the next one.
+                let seam = if rows > 1 { crossfade as usize } else { 0 };
+                let until = 144_000 - seam * 48_000 - before_ms * 48;
+                run(&mut session, &mut renderer, until, 48);
+                change(&mut session);
+                let out = run(&mut session, &mut renderer, 14_400, 48);
+                // One more block than the fades need: fade out, silence, and the row asked for.
+                let heard = left(&out);
+                assert!(
+                    (heard[14_399] - 0.1 * (row + 1) as f32).abs() < 1e-6,
+                    "{what}: {}",
+                    heard[14_399]
+                );
+                let now = session.now_playing_without_queue();
+                assert!(now.is_playing, "{what}");
+                assert_eq!(
+                    (now.queue_index, now.track.map(|t| t.id.0)),
+                    (row as i32, Some(tracks[row].to_string())),
+                    "{what}"
+                );
+                let from = if row == 0 { 200 } else { 0 };
+                assert!(
+                    (from + 100..=from + 300).contains(&now.position_ms),
+                    "{what}: {}",
+                    now.position_ms
+                );
+            }
+        }
+    }
+}
+
+/// Another song chosen while paused, or while the pause still fades: it plays.
+#[test]
+fn a_song_chosen_while_paused_plays() {
+    type Choice = fn(&mut PlaybackSession<TestOpener>);
+    let choices: [(&str, Choice); 3] = [
+        ("a row", |s| s.play_at(1)),
+        ("a queue", |s| s.play(vec![track("x"), track("b")], 1)),
+        ("a row after a seek and a Next at rest", |s| {
+            s.seek_to(100);
+            assert!(s.skip_next());
+            s.play_at(1);
+        }),
+    ];
+    for (what, choose) in choices {
+        for paused_ms in [0, 40, 159, 160, 161, 1_000] {
+            for parked in [false, true] {
+                let what = format!("{what}, {paused_ms} ms after the pause, parked {parked}");
+                let opener = TestOpener::default()
+                    .with("a", level(480_000, 0.5))
+                    .with("b", level(480_000, 0.25))
+                    .with("x", level(480_000, 0.75));
+                let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+                session.play(vec![track("a"), track("b")], 0);
+                run(&mut session, &mut renderer, 48_000, 48);
+                session.pause();
+                run(&mut session, &mut renderer, paused_ms * 48, 48);
+                if parked && paused_ms > 160 {
+                    session.park();
+                }
+                choose(&mut session);
+                session.unpark();
+                let heard = left(&run(&mut session, &mut renderer, 24_000, 48));
+                // No click: from the level it had, in steps no larger than the fades'.
+                let first = if paused_ms == 0 { 0.5 } else { heard[0] };
+                assert!((heard[0] - first).abs() < 0.01, "{what}: {}", heard[0]);
+                assert!(
+                    heard.windows(2).all(|w| (w[1] - w[0]).abs() < 0.001),
+                    "{what}: a click"
+                );
+                assert_eq!(heard[23_999], 0.25, "{what}");
+                let now = session.now_playing_without_queue();
+                assert!(now.is_playing, "{what}");
+                assert_eq!(now.queue_index, 1, "{what}");
+                assert!(now.position_ms >= 300, "{what}: {}", now.position_ms);
+                let start = now.playback_start.expect("a start");
+                assert_eq!(
+                    (start.track_id.0.as_str(), start.cause),
+                    ("b", Some(StartCause::UserPick)),
+                    "{what}"
+                );
+            }
+        }
+    }
+}
+
+/// An opener during whose work the device goes on taking blocks, as with a slow disk.
+struct SlowOpener {
+    inner: TestOpener,
+    device: Arc<std::sync::Mutex<Option<SessionRenderer>>>,
+    heard: Arc<std::sync::Mutex<Vec<f32>>>,
+}
+
+impl SourceOpener for SlowOpener {
+    fn open(&mut self, track: &TrackDescriptor, start_ms: i64) -> lj_core::Result<OpenedSource> {
+        if let Some(renderer) = self.device.lock().unwrap().as_mut() {
+            let mut block = [0f32; 96];
+            for _ in 0..200 {
+                renderer.render(&mut block);
+                self.heard.lock().unwrap().extend_from_slice(&block);
+            }
+        }
+        self.inner.open(track, start_ms)
+    }
+}
+
+/// The song paused does not come back while the one chosen in its place opens.
+#[test]
+fn a_song_chosen_while_paused_opens_in_silence() {
+    let device = Arc::new(std::sync::Mutex::new(None));
+    let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let opener = SlowOpener {
+        inner: TestOpener::default()
+            .with("a", level(480_000, 0.5))
+            .with("b", level(480_000, 0.25)),
+        device: device.clone(),
+        heard: heard.clone(),
+    };
+    let (mut session, renderer) = PlaybackSession::new(opener, config(false));
+    session.play(vec![track("a"), track("b")], 0);
+    *device.lock().unwrap() = Some(renderer);
+    let render = |frames: usize| {
+        let mut out = vec![0f32; frames * 2];
+        for block in out.chunks_mut(96) {
+            device.lock().unwrap().as_mut().unwrap().render(block);
+        }
+        out
+    };
+    render(4_800);
+    session.pause();
+    render(48_000);
+    heard.lock().unwrap().clear();
+    session.play_at(1);
+    let meanwhile = heard.lock().unwrap().clone();
+    assert!(!meanwhile.is_empty());
+    assert!(
+        meanwhile.iter().all(|s| *s == 0.0),
+        "the old song came back"
+    );
+    assert_eq!(render(24_000).last(), Some(&0.25));
+}
+
+/// Pause, a change, and Play, each before the one before it has faded: the pause stays silent
+/// at the new place, and Play goes on from there.
+#[test]
+fn a_change_while_a_pause_fades_is_made_and_play_goes_on_from_it() {
+    for (next, row) in [(false, 0), (true, 1)] {
+        for wait_ms in [0, 30, 59, 60, 150, 170, 1_000] {
+            let what = format!("next {next}, Play {wait_ms} ms after");
+            let opener = TestOpener::default()
+                .with("a", level(480_000, 0.5))
+                .with("b", level(480_000, 0.25));
+            let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+            session.play(vec![track("a"), track("b")], 0);
+            run(&mut session, &mut renderer, 48_000, 48);
+            session.pause();
+            run(&mut session, &mut renderer, 20 * 48, 48);
+            if next {
+                assert!(session.skip_next());
+            } else {
+                session.seek_to(5_000);
+            }
+            let quiet = left(&run(&mut session, &mut renderer, wait_ms * 48, 48));
+            assert!(
+                quiet.windows(2).all(|w| w[1] <= w[0]),
+                "{what}: the sound came back"
+            );
+            assert!(!session.is_playing());
+            session.resume();
+            let heard = left(&run(&mut session, &mut renderer, 24_000, 48));
+            assert!(
+                heard.windows(2).all(|w| (w[1] - w[0]).abs() < 0.001),
+                "{what}: a click"
+            );
+            assert_eq!(heard[23_999], if next { 0.25 } else { 0.5 }, "{what}");
+            let now = session.now_playing_without_queue();
+            assert_eq!((now.is_playing, now.queue_index), (true, row), "{what}");
+            let from = if next { 0 } else { 5_000 };
+            assert!(
+                (from + 300..=from + 500).contains(&now.position_ms),
+                "{what}: {}",
+                now.position_ms
+            );
+        }
+    }
+}
+
 #[test]
 fn previous_restarts_after_three_seconds_and_goes_back_before() {
     let opener = TestOpener::default()
