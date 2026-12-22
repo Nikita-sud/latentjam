@@ -15,7 +15,9 @@
 //!   finish the clearing or by an older build, which does not know the note) keeps what came
 //!   after, and loses what was to be cleared;
 //! * any other file of that name (restored, copied back from elsewhere, begun anew) is not what
-//!   was to be cleared, even with the very same bytes: it is left alone.
+//!   was to be cleared, even with the very same bytes: it is left alone, and the window says that
+//!   something was kept ([`LeftClearing::Kept`]), for it may still hold what was to go (an older
+//!   build that wrote its list anew, a data folder copied from elsewhere).
 //!
 //! A restore also takes the files it brings back out of the note before it commits
 //! ([`restored`]), those included that already hold what it would write.
@@ -26,7 +28,7 @@
 //! next start.
 
 use std::fs;
-use std::io;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -136,6 +138,9 @@ fn read(path: &Path) -> io::Result<Option<(Vec<u8>, FileIdentity)>> {
     Ok(Some((bytes, identity)))
 }
 
+/// In the place of a file's number in the note: it was found not to be what was to be cleared.
+const KEPT: &str = "kept";
+
 fn encode(entries: &[Entry]) -> String {
     let mut text = format!("{HEADER}\n");
     for e in entries {
@@ -182,7 +187,7 @@ fn decode(text: &str) -> Option<Vec<Entry>> {
     None
 }
 
-/// The note in `dir`: `None` when there is none, or none this build can read.
+/// The note in `dir`: `None` when there is none, or none this build can read ([`note_there`]).
 fn note(dir: &Path) -> io::Result<Option<Vec<Entry>>> {
     let bytes = match fs::read(dir.join(MARKER_FILE)) {
         Ok(bytes) => bytes,
@@ -199,11 +204,34 @@ fn note(dir: &Path) -> io::Result<Option<Vec<Entry>>> {
     Ok(entries)
 }
 
+/// Whether a note is in `dir`, readable or not.
+fn note_there(dir: &Path) -> bool {
+    fs::symlink_metadata(dir.join(MARKER_FILE)).is_ok()
+}
+
 fn write_note(dir: &Path, entries: &[Entry]) -> io::Result<()> {
     if entries.is_empty() {
         return remove_note(dir);
     }
     atomic_file::write(&dir.join(MARKER_FILE), encode(entries).as_bytes())
+}
+
+/// [`write_note`] once some of an earlier note is done with: in the note's own place where the
+/// folder takes no changes, so the next start does not take the files for those that were to go.
+/// (Cut off there it cannot be read, and clears nothing.)
+fn rewrite_note(dir: &Path, entries: &[Entry]) -> io::Result<()> {
+    write_note(dir, entries).or_else(|error| {
+        if error.kind() != io::ErrorKind::PermissionDenied {
+            return Err(error);
+        }
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(dir.join(MARKER_FILE))
+            .map_err(|_| error)?;
+        file.write_all(encode(entries).as_bytes())?;
+        file.sync_all()
+    })
 }
 
 fn remove_note(dir: &Path) -> io::Result<()> {
@@ -234,18 +262,38 @@ pub fn begin(dir: &Path) -> io::Result<()> {
 }
 
 /// The clearing ended, with everything cleared or with nothing (refused): the note goes. One that
-/// cannot be removed names only what is gone, or what was asked to go.
+/// cannot be removed is emptied.
 pub fn end(dir: &Path) {
-    if let Err(e) = remove_note(dir) {
+    if let Err(e) = rewrite_note(dir, &[]) {
         eprintln!("[history] the note of the clearing stays: {e}");
     }
     unfinished().retain(|left| left.dir != dir);
     lock(&LEFT).retain(|(d, _)| d != dir);
 }
 
-/// The clearing left something, and the listener was told: tried again before each write.
+/// The clearing left something, and the listener was told: tried again before each write. What
+/// it did clear leaves the note, so a file begun anew is not taken for one that was kept. When
+/// the note names nothing that is left, there is nothing to try again (and nothing to call
+/// finished later): what stays is cleared when the listener asks again.
 pub fn leave(dir: &Path) {
-    register(dir, String::new());
+    let entries = match note(dir) {
+        Ok(entries) => entries.unwrap_or_default(),
+        Err(e) => {
+            eprintln!("[history] the note of the clearing cannot be read: {e}");
+            return register(dir, String::new(), Vec::new());
+        }
+    };
+    let (left, gone): (Vec<_>, Vec<_>) = entries
+        .into_iter()
+        .partition(|e| !matches!(look(dir, e), Ok(Now::Gone | Now::Other)));
+    if left.is_empty() {
+        return end(dir);
+    }
+    if let Err(e) = rewrite_note(dir, &left) {
+        eprintln!("[history] the note of the clearing stays as it was: {e}");
+    }
+    let settled = gone.into_iter().map(|e| (e.name, Did::Cleared)).collect();
+    register(dir, String::new(), settled);
 }
 
 /// The restore about to commit in `dir` brings back the files `written`: they are no longer to be
@@ -290,66 +338,157 @@ fn remove(path: &Path, wait: bool) -> io::Result<()> {
     }
 }
 
-/// Clears what is left of `entry`; whether anything changed.
-fn clear_entry(dir: &Path, entry: &Entry, wait: bool) -> io::Result<bool> {
+/// What stands now where the note's file was.
+enum Now {
+    /// No such file, or an empty one.
+    Gone,
+    /// The very file: its bytes, and where what was added since begins (`None`: nothing was).
+    Stands(Vec<u8>, Option<usize>),
+    /// Another file, or this one written over: not what was to be cleared.
+    Other,
+}
+
+fn look(dir: &Path, entry: &Entry) -> io::Result<Now> {
     let path = dir.join(&entry.name);
     let Some((bytes, identity)) = read(&path)? else {
-        return Ok(false);
+        return Ok(Now::Gone);
     };
     let held = usize::try_from(entry.held.len).unwrap_or(usize::MAX);
     let as_it_was = bytes.len() == held && identity == entry.identity;
     let grown = bytes.len() > held && identity.file == entry.identity.file;
     if !(as_it_was || grown) || Digest::of(&bytes[..held]) != entry.held {
-        if !bytes.is_empty() {
+        return Ok(if bytes.is_empty() {
+            Now::Gone
+        } else {
+            Now::Other
+        });
+    }
+    // An append to a line cut off ends that line first: the line feed is not the new line's.
+    let added = (bytes[held..].iter()).position(|b| !matches!(b, b'\n' | b'\r'));
+    Ok(Now::Stands(bytes, added.map(|at| held + at)))
+}
+
+/// What became of one of the note's files.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Did {
+    /// There was nothing to clear.
+    Nothing,
+    Cleared,
+    /// It is not what was to be cleared: it stays.
+    Kept,
+}
+
+fn clear_entry(dir: &Path, entry: &Entry, wait: bool) -> io::Result<Did> {
+    let path = dir.join(&entry.name);
+    let (bytes, added) = match look(dir, entry)? {
+        Now::Gone => return Ok(Did::Nothing),
+        Now::Other => {
             eprintln!(
                 "[history] {} is no longer what was to be cleared: it stays",
                 path.display()
             );
+            return Ok(Did::Kept);
         }
-        return Ok(false);
+        Now::Stands(bytes, added) => (bytes, added),
+    };
+    // A copy of the program on a folder whose lock the system cannot keep may have added a listen
+    // while this read the file: that one is not to go.
+    let as_read = || {
+        if fs::metadata(&path)?.len() == bytes.len() as u64 {
+            return Ok(());
+        }
+        Err(io::Error::other("another program is writing to it"))
+    };
+    match added {
+        None => {
+            as_read()?;
+            remove(&path, wait)?;
+        }
+        Some(at) => {
+            atomic_file::write_with_check(&path, |out| out.write_all(&bytes[at..]), |_| as_read())?;
+        }
     }
-    // An append to a line cut off ends that line first: the line feed is not the new line's.
-    let added = &bytes[held..];
-    let start = (added.iter()).position(|b| !matches!(b, b'\n' | b'\r'));
-    match start {
-        None => remove(&path, wait)?,
-        Some(start) => files::atomic_replace(&path, |out| out.write_all(&added[start..]))?,
-    }
-    Ok(true)
+    Ok(Did::Cleared)
 }
 
-/// Carries out the note in `dir`, holding the data folder's lock; whether there was one. An error
-/// means something is left, and so is the note.
-fn finish(dir: &Path, wait: bool) -> io::Result<bool> {
+/// How a try to carry out the note ended.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Finished {
+    /// There was no note.
+    NoNote,
+    /// Everything it named is gone.
+    Whole,
+    /// Files that are not what was to be cleared stay, or the note is none this build can read.
+    Kept,
+}
+
+/// Carries out the note in `dir`, holding the data folder's lock. An error means something is
+/// left, and so is the note, for it. `settled`: what became of the files this run is done with,
+/// which the note may still name as they were (a folder that takes no changes); it is added to.
+fn finish(dir: &Path, wait: bool, settled: &mut Vec<(String, Did)>) -> io::Result<Finished> {
     if device::restore_unfinished(dir) {
         // Its files are part new, part previous: it comes first.
         return Err(io::Error::other("an interrupted restore comes first"));
     }
     let Some(entries) = note(dir)? else {
-        return Ok(false);
+        if !note_there(dir) {
+            return Ok(Finished::NoNote);
+        }
+        let holds = |name: &&str| fs::metadata(dir.join(name)).is_ok_and(|m| m.len() > 0);
+        let left = CLEARED_FILES.iter().any(holds) || !damaged_copies(dir).is_empty();
+        return Ok(if left {
+            Finished::Kept
+        } else {
+            Finished::NoNote
+        });
     };
+    let named = entries.len();
+    let mut left = Vec::new();
     let mut changed = false;
+    let mut kept = false;
     let mut failed = None;
-    for entry in &entries {
-        match clear_entry(dir, entry, wait) {
-            Ok(c) => changed |= c,
+    for mut entry in entries {
+        let before = settled.iter().find(|(name, _)| *name == entry.name);
+        let did = match before {
+            Some((_, did)) => Ok(*did),
+            None => clear_entry(dir, &entry, wait).inspect(|did| {
+                changed |= *did == Did::Cleared;
+                settled.push((entry.name.clone(), *did));
+            }),
+        };
+        match did {
+            Ok(Did::Kept) => {
+                kept = true;
+                // Whatever is added to it from now on, it is never taken for the file that was to go.
+                entry.identity.file = KEPT.to_owned();
+                left.push(entry);
+            }
+            Ok(_) => {}
             Err(e) => {
                 let e = io::Error::new(e.kind(), format!("{}: {e}", entry.name));
                 failed.get_or_insert(e);
+                left.push(entry);
             }
         }
     }
     if changed {
         device::files_changed();
     }
+    // Only what is left is looked at again: a file begun anew is not what was kept. What was kept
+    // stays noted until the window told it ([`take_left`]): this may be the last write of a quit.
+    if left.is_empty() || left.len() < named || kept {
+        if let Err(e) = rewrite_note(dir, &left) {
+            eprintln!("[history] the note of the clearing stays as it was: {e}");
+        }
+    }
     if let Some(e) = failed {
         return Err(e);
     }
-    if let Err(e) = remove_note(dir) {
-        // It names nothing that is still there.
-        eprintln!("[history] the note of a finished clearing stays: {e}");
-    }
-    Ok(true)
+    Ok(if kept {
+        Finished::Kept
+    } else {
+        Finished::Whole
+    })
 }
 
 /// What became of a clearing a stop had cut off, for the window ([`take_left`]).
@@ -359,6 +498,9 @@ pub enum LeftClearing {
     Unfinished,
     /// A later try finished it: what the window shows of the history is gone.
     Finished,
+    /// It is over, but a file that changed since (or a note this build cannot read) stays as it
+    /// is: only another "Clear history" clears that.
+    Kept,
 }
 
 static LEFT: Mutex<Vec<(PathBuf, LeftClearing)>> = Mutex::new(Vec::new());
@@ -368,6 +510,8 @@ static LEFT: Mutex<Vec<(PathBuf, LeftClearing)>> = Mutex::new(Vec::new());
 struct Unfinished {
     dir: PathBuf,
     said: String,
+    /// The files of its note this run is done with ([`finish`]).
+    settled: Vec<(String, Did)>,
 }
 
 static UNFINISHED: Mutex<Vec<Unfinished>> = Mutex::new(Vec::new());
@@ -380,12 +524,13 @@ fn unfinished() -> MutexGuard<'static, Vec<Unfinished>> {
     lock(&UNFINISHED)
 }
 
-fn register(dir: &Path, said: String) {
+fn register(dir: &Path, said: String, settled: Vec<(String, Did)>) {
     let mut all = unfinished();
     all.retain(|left| left.dir != dir);
     all.push(Unfinished {
         dir: dir.to_path_buf(),
         said,
+        settled,
     });
 }
 
@@ -398,9 +543,21 @@ fn tell(dir: &Path, left: LeftClearing) {
 /// What became of a clearing of `dir` a stop had cut off, once: `None` when there was none (or the
 /// start finished it, before the window read anything), and after the first call.
 pub fn take_left(dir: &Path) -> Option<LeftClearing> {
-    let mut all = lock(&LEFT);
-    let at = all.iter().position(|(d, _)| d == dir)?;
-    Some(all.remove(at).1)
+    let left = {
+        let mut all = lock(&LEFT);
+        let at = all.iter().position(|(d, _)| d == dir)?;
+        all.remove(at).1
+    };
+    if left == LeftClearing::Kept {
+        // Told now. Not over the note of a clearing asked for since.
+        let _data = device::lock_data();
+        if let Ok(Some(entries)) = note(dir) {
+            if entries.iter().all(|e| e.identity.file == KEPT) {
+                end(dir);
+            }
+        }
+    }
+    Some(left)
 }
 
 /// Whether a clearing of `dir` could not be finished in this run so far: its files still hold
@@ -413,19 +570,21 @@ pub fn is_unfinished(dir: &Path) -> bool {
 /// the history: finishes the clearing a stop cut off in `dir`. One look at the folder when there
 /// is none. What cannot be cleared stays noted, for the window to tell and for later tries.
 pub fn finish_at_start(dir: &Path) {
-    if fs::symlink_metadata(dir.join(MARKER_FILE)).is_err() {
+    if !note_there(dir) {
         return;
     }
     let _data = device::lock_data();
-    match finish(dir, true) {
-        Ok(true) => eprintln!("[history] an interrupted Clear history was finished"),
-        Ok(false) => {}
+    let mut settled = Vec::new();
+    match finish(dir, true, &mut settled) {
+        Ok(Finished::Whole) => eprintln!("[history] an interrupted Clear history was finished"),
+        Ok(Finished::NoNote) => {}
+        Ok(Finished::Kept) => tell(dir, LeftClearing::Kept),
         Err(e) => {
             eprintln!(
                 "[history] an interrupted Clear history cannot be finished now; it is tried \
                  again before the next write: {e}"
             );
-            register(dir, e.to_string());
+            register(dir, e.to_string(), settled);
             tell(dir, LeftClearing::Unfinished);
         }
     }
@@ -434,20 +593,34 @@ pub fn finish_at_start(dir: &Path) {
 /// Before a write ([`crate::device::lock_data`], whose lock is held): a clearing that could not be
 /// finished is tried again, without waiting for a busy file.
 pub(crate) fn settle_left() {
-    let dirs: Vec<PathBuf> = unfinished().iter().map(|left| left.dir.clone()).collect();
-    for dir in dirs {
-        match finish(&dir, false) {
-            Ok(_) => {
+    let all: Vec<(PathBuf, Vec<(String, Did)>)> = unfinished()
+        .iter()
+        .map(|left| (left.dir.clone(), left.settled.clone()))
+        .collect();
+    for (dir, mut settled) in all {
+        match finish(&dir, false, &mut settled) {
+            Ok(finished) => {
                 eprintln!("[history] the interrupted Clear history is finished");
                 unfinished().retain(|left| left.dir != dir);
-                tell(&dir, LeftClearing::Finished);
+                let kept = finished == Finished::Kept;
+                tell(
+                    &dir,
+                    if kept {
+                        LeftClearing::Kept
+                    } else {
+                        LeftClearing::Finished
+                    },
+                );
             }
             Err(e) => {
                 let e = e.to_string();
                 let mut all = unfinished();
-                if let Some(left) = all.iter_mut().find(|l| l.dir == dir && l.said != e) {
-                    eprintln!("[history] the interrupted Clear history is still left: {e}");
-                    left.said = e;
+                if let Some(left) = all.iter_mut().find(|l| l.dir == dir) {
+                    left.settled = settled;
+                    if left.said != e {
+                        eprintln!("[history] the interrupted Clear history is still left: {e}");
+                        left.said = e;
+                    }
                 }
             }
         }
@@ -507,7 +680,7 @@ mod tests {
         put(&d, MARKER_FILE, "ljclear 2\nwhat a later build writes\n");
         finish_at_start(&d);
         assert_eq!(text(&d, LOG).as_deref(), Some("a\n"));
-        assert_eq!(take_left(&d), None);
+        assert_eq!(take_left(&d), Some(LeftClearing::Kept));
         fs::remove_dir_all(&d).unwrap();
     }
 
@@ -584,6 +757,8 @@ mod tests {
             text(&d, names::FORYOU_IMPRESSIONS).as_deref(),
             Some("newer")
         );
+        // The window has it to tell, also at the next start should this one end before it did.
+        assert_eq!(take_left(&d), Some(LeftClearing::Kept));
         assert!(!noted(&d));
         fs::remove_dir_all(&d).unwrap();
     }
@@ -615,6 +790,11 @@ mod tests {
         drop(file);
         finish_at_start(&d);
         assert_eq!(text(&d, LOG).as_deref(), Some("listens\n"));
+        // A listen added to it before the note went does not make it what was to be cleared.
+        files::durable_append(&log, "new\n").unwrap();
+        finish_at_start(&d);
+        assert_eq!(text(&d, LOG).as_deref(), Some("listens\nnew\n"));
+        assert_eq!(take_left(&d), Some(LeftClearing::Kept));
         assert!(!noted(&d));
         fs::remove_dir_all(&d).unwrap();
     }
@@ -646,6 +826,52 @@ mod tests {
             assert_eq!(text(&d, names::SMART_IMPRESSIONS), None);
             assert!(!noted(&d));
         }
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A file that changed since and stays is told, once the clearing is over, and told again at
+    /// the next start should the window not have come to it. The copied data folder: all of it.
+    #[test]
+    fn what_stays_is_told_until_the_window_took_it() {
+        let d = dir("kept");
+        put(&d, LOG, "listens\n");
+        put(&d, names::FAVORITE_TIMES, "ft1|61|100");
+        begin(&d).unwrap();
+        // An older build wrote its list anew, with one heart more.
+        files::atomic_replace_text(&d.join(names::FAVORITE_TIMES), "ft1|61|100\nft1|62|200")
+            .unwrap();
+        finish_at_start(&d);
+        assert_eq!(text(&d, LOG), None);
+        lock(&LEFT).retain(|(left, _)| *left != d);
+        finish_at_start(&d);
+        assert_eq!(take_left(&d), Some(LeftClearing::Kept));
+        assert_eq!(take_left(&d), None);
+        assert!(!noted(&d));
+        assert!(text(&d, names::FAVORITE_TIMES).is_some());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A clearing that left something notes only that: a log begun anew since is not told as kept.
+    #[test]
+    fn what_a_clearing_did_clear_is_not_told_as_kept() {
+        let d = dir("left");
+        put(&d, LOG, "listens\n");
+        put(&d, names::SMART_IMPRESSIONS, "offers\n");
+        begin(&d).unwrap();
+        fs::remove_file(d.join(LOG)).unwrap();
+        leave(&d);
+        put(&d, LOG, "new\n");
+        settle_left();
+        assert_eq!(text(&d, LOG).as_deref(), Some("new\n"));
+        assert_eq!(text(&d, names::SMART_IMPRESSIONS), None);
+        assert_eq!(take_left(&d), Some(LeftClearing::Finished));
+        // What stays was never noted (a folder in the file's place): no later try calls it finished.
+        begin(&d).unwrap();
+        fs::remove_file(d.join(LOG)).unwrap();
+        leave(&d);
+        settle_left();
+        assert_eq!(take_left(&d), None);
+        assert!(!noted(&d));
         fs::remove_dir_all(&d).unwrap();
     }
 

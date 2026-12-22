@@ -521,6 +521,37 @@ fn clear_history_can_be_pressed_for_damaged_copies_alone() {
     a.deps.player.shutdown();
 }
 
+/// A clearing the last stop cut off, over a list written anew since: the start leaves that list,
+/// and the window says once that something was kept; the button clears it too.
+#[test]
+fn a_file_an_interrupted_clearing_kept_is_told_once() {
+    let root = scratch("hearts-clear-kept");
+    let data = root.join("data");
+    one_listen(&data, "s00");
+    let times = data.join(names::FAVORITE_TIMES);
+    std::fs::write(&times, "ft1|733030|5").unwrap();
+    lj_backup::clearing::begin(&data).unwrap();
+    lj_history::files::atomic_replace_text(&times, "ft1|733030|5\nft1|733031|9").unwrap();
+    let (mut a, _) = App::boot(deps(&root));
+    let told = |a: &App| {
+        a.x.snack
+            .as_ref()
+            .is_some_and(|s| s.text.contains(crate::strings::history_clear_kept()))
+    };
+    assert!(told(&a));
+    assert!(times.exists());
+    assert_eq!(crate::app::data::Plays::read(&data).events, 0);
+    assert!(a.can_clear_history());
+    a.x.snack = None;
+    let _ = a.update(Message::Nothing);
+    assert!(!told(&a), "told again");
+    let _ = a.update(Message::X(X::ClearHistory));
+    answer_clear_history(&mut a);
+    assert_eq!(std::fs::read(&times).unwrap_or_default(), b"");
+    assert!(!data.join(lj_backup::clearing::MARKER_FILE).exists());
+    a.deps.player.shutdown();
+}
+
 /// A clearing the last stop cut off and the start cannot finish (here because a restore cut off
 /// too comes first, and cannot be finished): the window says so once, the button can be
 /// pressed, and once a later write finishes it the window shows the history gone.

@@ -2134,12 +2134,16 @@ impl App {
 
     /// A "Clear history" the last stop cut off and the start could not finish: said once, at the
     /// start. Finished since, before a write (`lj_backup::device::lock_data`): the window shows
-    /// it at its next message.
+    /// it at its next message. A file it kept, having changed since: said once, too.
     pub(super) fn tell_left_clearing(&mut self) -> Task<Message> {
         match lj_backup::clearing::take_left(&self.deps.dirs.data) {
             None => Task::none(),
             Some(LeftClearing::Unfinished) => self.tell(s::history_clear_unfinished().to_string()),
             Some(LeftClearing::Finished) => self.show_cleared_history(false),
+            Some(LeftClearing::Kept) => Task::batch([
+                self.show_cleared_history(true),
+                self.tell(s::history_clear_kept().to_string()),
+            ]),
         }
     }
 

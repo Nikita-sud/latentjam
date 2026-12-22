@@ -886,6 +886,13 @@ tr: Dinleme geçmişi temizlendi, ancak onunla birlikte gidenlerin bir kısmı �
 en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
 tr: Dinleme geçmişinin son temizliği yarıda kesildi ve geçmişin bir kısmı henüz temizlenemedi. LatentJam kendiliğinden yeniden deneyecek; isterseniz geçmişi yeniden temizleyebilirsiniz.
 
+[history_clear_kept]
+## A message, mostly when the program starts: Clear listening history was cut off last time, and by
+## the time it was finished some of its files had changed or been put in place from elsewhere (an
+## older version ran, the data was copied), so they were left as they are. Not tried again.
+en: The last Clear history was cut off, and some of the history was kept because it may be newer. To clear it too, press Clear history again.
+tr: Son geçmiş temizleme işlemi yarıda kesildi ve geçmişin bir kısmı daha yeni olabileceği için saklandı. Onu da temizlemek için geçmişi yeniden temizleyin.
+
 [clear_history_copies]
 ## In the question before Clear listening history, on a line of its own under "Clear all listening
 ## history? ...", and in the question when saving the history is switched off (keep or delete what

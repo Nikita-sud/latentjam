@@ -880,6 +880,13 @@ ko: 감상 기록은 지워졌지만 함께 지워야 할 일부 데이터를 �
 en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
 ko: 지난번 감상 기록 지우기가 중단되어 기록 일부를 아직 지우지 못했습니다. LatentJam이 자동으로 다시 시도하며, 기록 지우기를 다시 눌러도 됩니다.
 
+[history_clear_kept]
+## A message, mostly when the program starts: Clear listening history was cut off last time, and by
+## the time it was finished some of its files had changed or been put in place from elsewhere (an
+## older version ran, the data was copied), so they were left as they are. Not tried again.
+en: The last Clear history was cut off, and some of the history was kept because it may be newer. To clear it too, press Clear history again.
+ko: 지난번 기록 지우기가 중단되었고, 일부 기록은 더 새로운 것일 수 있어 남겨 두었습니다. 그것도 지우려면 기록을 다시 지우세요.
+
 [clear_history_copies]
 ## In the question before Clear listening history, on a line of its own under "Clear all listening
 ## history? ...", and in the question when saving the history is switched off (keep or delete what

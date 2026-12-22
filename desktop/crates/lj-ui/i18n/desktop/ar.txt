@@ -910,6 +910,13 @@ ar: تم مسح سجل الاستماع، لكن تعذّر الآن إزالة 
 en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
 ar: توقفت آخر عملية لمسح سجل الاستماع قبل اكتمالها، وتعذّر حتى الآن مسح جزء من السجل. سيحاول LatentJam مرة أخرى تلقائيًا، أو يمكنك مسح السجل مرة أخرى.
 
+[history_clear_kept]
+## A message, mostly when the program starts: Clear listening history was cut off last time, and by
+## the time it was finished some of its files had changed or been put in place from elsewhere (an
+## older version ran, the data was copied), so they were left as they are. Not tried again.
+en: The last Clear history was cut off, and some of the history was kept because it may be newer. To clear it too, press Clear history again.
+ar: توقّفت عملية مسح السجل الأخيرة قبل أن تكتمل، وأُبقي على جزء من السجل لأنه قد يكون أحدث. لمسحه أيضًا، امسح السجل مرة أخرى.
+
 [clear_history_copies]
 ## In the question before Clear listening history, on a line of its own under "Clear all listening
 ## history? ...", and in the question when saving the history is switched off (keep or delete what

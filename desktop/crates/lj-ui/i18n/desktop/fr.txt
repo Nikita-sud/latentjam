@@ -886,6 +886,13 @@ fr: L’historique d’écoute a été effacé, mais une partie de ce qui l’ac
 en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
 fr: Le dernier effacement de l’historique d’écoute a été interrompu, et une partie de l’historique n’a pas encore pu être effacée. LatentJam réessaiera de lui-même, ou vous pouvez effacer de nouveau l’historique.
 
+[history_clear_kept]
+## A message, mostly when the program starts: Clear listening history was cut off last time, and by
+## the time it was finished some of its files had changed or been put in place from elsewhere (an
+## older version ran, the data was copied), so they were left as they are. Not tried again.
+en: The last Clear history was cut off, and some of the history was kept because it may be newer. To clear it too, press Clear history again.
+fr: Le dernier effacement de l’historique a été interrompu, et une partie de l’historique a été conservée car elle est peut-être plus récente. Pour l’effacer aussi, effacez de nouveau l’historique.
+
 [clear_history_copies]
 ## In the question before Clear listening history, on a line of its own under "Clear all listening
 ## history? ...", and in the question when saving the history is switched off (keep or delete what

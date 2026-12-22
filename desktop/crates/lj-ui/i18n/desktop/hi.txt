@@ -886,6 +886,13 @@ hi: सुनने का इतिहास साफ़ हो गया, ल
 en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
 hi: पिछली बार सुनने का इतिहास साफ़ करना बीच में रुक गया था, और इतिहास का कुछ हिस्सा अभी साफ़ नहीं हो सका। LatentJam अपने आप फिर कोशिश करेगा, या आप इतिहास फिर से साफ़ कर सकते हैं।
 
+[history_clear_kept]
+## A message, mostly when the program starts: Clear listening history was cut off last time, and by
+## the time it was finished some of its files had changed or been put in place from elsewhere (an
+## older version ran, the data was copied), so they were left as they are. Not tried again.
+en: The last Clear history was cut off, and some of the history was kept because it may be newer. To clear it too, press Clear history again.
+hi: पिछली बार इतिहास साफ़ करना बीच में रुक गया था, और इतिहास का कुछ हिस्सा रखा गया क्योंकि वह नया हो सकता है। उसे भी साफ़ करने के लिए इतिहास फिर से साफ़ करें।
+
 [clear_history_copies]
 ## In the question before Clear listening history, on a line of its own under "Clear all listening
 ## history? ...", and in the question when saving the history is switched off (keep or delete what

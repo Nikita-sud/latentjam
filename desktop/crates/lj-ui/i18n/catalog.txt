@@ -906,6 +906,10 @@ history_clear_partial : The listening history was cleared, but some of what goes
 ## went, the program was stopped) and the start could not finish it (a file is busy, the disk takes
 ## no changes). It is tried again at the next change and at the next start.
 history_clear_unfinished : The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
+## A message, mostly when the program starts: Clear listening history was cut off last time, and by
+## the time it was finished some of its files had changed or been put in place from elsewhere (an
+## older version ran, the data was copied), so they were left as they are. Not tried again.
+history_clear_kept : The last Clear history was cut off, and some of the history was kept because it may be newer. To clear it too, press Clear history again.
 ## A snackbar when playback cannot start or stops because no sound device could be opened, or
 ## the one in use was disconnected. Told once until the trouble clears.
 sound_device_failed : Nothing can play: the sound device could not be opened or was disconnected. Check that speakers or headphones are connected.
