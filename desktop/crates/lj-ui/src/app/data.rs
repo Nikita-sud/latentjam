@@ -602,6 +602,10 @@ pub struct Plays {
     pub count: HashMap<String, i32>,
     pub last: HashMap<String, i64>,
     pub events: usize,
+    /// "Clear history" has something to clear, listens or not: one of its files holds anything
+    /// (what an earlier clearing had to leave, heart times, offers, lines this version cannot
+    /// read).
+    pub to_clear: bool,
 }
 
 impl Plays {
@@ -625,13 +629,17 @@ impl Plays {
         let history = lj_history::ListeningHistory::new(
             lj_history::files::FileHistoryStore::in_directory(dir),
         );
-        match history.all_events() {
+        let mut plays = match history.all_events() {
             Ok(ev) => Plays::of(&ev),
             Err(e) => {
                 eprintln!("[stores] listening history: {e}");
                 Plays::default()
             }
-        }
+        };
+        plays.to_clear = lj_player::history::CLEARED_FILES
+            .iter()
+            .any(|name| std::fs::metadata(dir.join(name)).is_ok_and(|m| m.is_dir() || m.len() > 0));
+        plays
     }
 }
 
