@@ -15,7 +15,9 @@ use lj_backup::codec::{self, BackupPlaylist, TrackReference};
 use lj_backup::settings::*;
 use lj_backup::{BackupError, RestoreMode, Section, Sections};
 use lj_history::{ListenOrigin, ListenStart, PickSurface};
-use lj_library::{AlbumSort, Playlist, SongSort, SongSortDirection, TrackDescriptor, TrackId};
+use lj_library::{
+    AlbumSort, Playlist, PlaylistSort, SongSort, SongSortDirection, TrackDescriptor, TrackId,
+};
 
 const ASC: SongSortDirection = SongSortDirection::Ascending;
 const DESC: SongSortDirection = SongSortDirection::Descending;
@@ -812,6 +814,73 @@ fn a_replace_restore_on_another_device_keeps_no_id_it_cannot_confirm() {
     add(&d, &own.id, &["b"]);
     d.import(&encoded, REPLACE);
     assert_eq!(ids(&["z"]), only_playlist(&d).track_ids);
+}
+
+/// The order of each playlist's page goes with the playlist, whatever id the restore gives it;
+/// a file that does not say changes none.
+#[test]
+fn the_order_of_each_playlist_survives_backup_restore_without_a_new_format_version() {
+    let title = (PlaylistSort::Title, SongSortDirection::Descending);
+    let plays = (PlaylistSort::Plays, SongSortDirection::Ascending);
+    let mut source = device(vec![track("a", "A", "Artist", "Album", 1_000)]);
+    let mix = create(&source, "Mix; \"1\"|=", &["a"]);
+    let other = create(&source, "Other", &["a"]);
+    source.desktop.playlist_orders.set_playlist(&mix.id, title);
+    source.desktop.playlist_orders.set_favorites(plays);
+    let encoded = source.export();
+    assert!(encoded.starts_with("LATENTJAM-LOCAL-BACKUP\t12\n"));
+    // What the phone reads of the look is what it was.
+    let look = look_of(&encoded);
+    assert_eq!(source.settings().appearance, Appearance::decode(&look));
+    let read = codec::decode(&encoded).unwrap().settings;
+    assert_eq!(read.album_folders, Some(BTreeSet::new()));
+    assert_eq!(
+        read.playlist_orders,
+        Some(source.desktop.playlist_orders.clone())
+    );
+
+    let tracks = || vec![track("a", "A", "Artist", "Album", 1_000)];
+    let mut replaced = device(tracks());
+    replaced.desktop.playlist_orders.set_playlist("gone", plays);
+    replaced.import(&encoded, REPLACE);
+    assert_eq!(
+        replaced.desktop.playlist_orders,
+        source.desktop.playlist_orders
+    );
+
+    // Merged by name into playlists with ids of their own.
+    let mut merged = device(tracks());
+    let mine = create(&merged, "Mix; \"1\"|=", &[]);
+    let ordered = create(&merged, "Other", &[]);
+    merged
+        .desktop
+        .playlist_orders
+        .set_playlist(&ordered.id, plays);
+    merged.import(&encoded, MERGE);
+    let orders = merged.desktop.playlist_orders.clone();
+    assert_ne!(mine.id, mix.id);
+    assert_eq!(orders.playlist(&mine.id), title);
+    assert_eq!(orders.playlist(&ordered.id), plays);
+    assert_eq!(orders.favorites(), plays);
+
+    // The device's own order stays in a merge; an older file, or a damaged value, says nothing.
+    source
+        .desktop
+        .playlist_orders
+        .set_playlist(&other.id, title);
+    source.desktop.playlist_orders.set_favorites(title);
+    merged.import(&source.export(), MERGE);
+    assert_eq!(merged.desktop.playlist_orders.favorites(), plays);
+    assert_eq!(merged.desktop.playlist_orders.playlist(&ordered.id), plays);
+    let damaged = {
+        let at = lj_backup::kt::hex(";playlist_orders=");
+        encoded.replace(&at, &format!("{at}{}", lj_backup::kt::hex("zz")))
+    };
+    for file in [older(&encoded), damaged] {
+        assert_eq!(codec::decode(&file).unwrap().settings.playlist_orders, None);
+        merged.import(&file, MERGE);
+        assert_eq!(merged.desktop.playlist_orders.playlist(&mine.id), title);
+    }
 }
 
 #[test]

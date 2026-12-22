@@ -181,7 +181,7 @@ fn a_restore_the_program_was_stopped_in_gives_the_settings_an_uninterrupted_one_
     // heard of it. The next start takes them.
     let stopped = scratch("stopped");
     let path = backup_file(&stopped);
-    let (a, _) = App::boot(deps(&stopped));
+    let (mut a, _) = App::boot(deps(&stopped));
     let job = a.backup_job();
     a.deps.player.shutdown();
     drop(a);

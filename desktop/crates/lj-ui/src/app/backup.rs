@@ -361,6 +361,7 @@ impl App {
             custom_equalizer_presets: lj_backup::eq_presets::decode(
                 &self.settings.equalizer_presets,
             ),
+            playlist_orders: self.settings.playlist_orders.clone(),
             output_levels: lj_player::levels::for_backup(self.ps.output_levels.as_deref()),
             track_color_mode: self.track_color_mode(),
             custom_accent: self.settings.custom_accent,
@@ -373,7 +374,10 @@ impl App {
     }
 
     /// What an export or a restore needs, read on the window's thread.
-    pub fn backup_job(&self) -> Job {
+    pub fn backup_job(&mut self) -> Job {
+        // An earlier version's one order for all playlists, else given out over what a restore
+        // brings.
+        self.settle_playlist_orders();
         Job {
             data: self.deps.dirs.data.clone(),
             library: KnownTracks {
@@ -423,6 +427,7 @@ impl App {
         st.learn_from_habits = d.learn_from_habits;
         st.include_novelty_mixes = d.include_novelty_mixes;
         st.equalizer_presets = lj_backup::eq_presets::encode(&d.custom_equalizer_presets);
+        st.playlist_orders = d.playlist_orders.clone();
         st.track_colors = d.track_color_mode.persisted().to_string();
         st.custom_accent = d.custom_accent;
         st.pure_black = d.pure_black;

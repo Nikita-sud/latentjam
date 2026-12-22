@@ -81,6 +81,7 @@ pub fn default_desktop() -> DesktopSettings {
         include_novelty_mixes: false,
         output_levels: None,
         custom_equalizer_presets: Vec::new(),
+        playlist_orders: Default::default(),
         track_color_mode: TrackColorMode::Dynamic,
         custom_accent: CUSTOM_ACCENT_PALETTE[0],
         pure_black: false,

@@ -191,6 +191,8 @@ pub struct DesktopSettings {
     pub include_novelty_mixes: bool,
     /// The equalizer curves saved under names of their own (`customEqualizerPresets`).
     pub custom_equalizer_presets: Vec<eq_presets::CustomEqualizerPreset>,
+    /// How the pages of the playlists and of Favorites are ordered.
+    pub playlist_orders: lj_library::PlaylistSortOrders,
     /// The output levels set by hand here ([`output_levels`]). In what a restore returns: the
     /// file's, for the player to fold into its own (per output the lower of the two).
     pub output_levels: Option<String>,
@@ -248,6 +250,7 @@ pub fn with_desktop(mut settings: BackupSettings, desktop: &DesktopSettings) -> 
     settings.include_novelty_mixes = desktop.include_novelty_mixes;
     // As the phone's export: always the list, an empty one too (LocalBackup.kt:1249).
     settings.custom_equalizer_presets = Some(desktop.custom_equalizer_presets.clone());
+    settings.playlist_orders = Some(desktop.playlist_orders.clone());
     // An output of another device keeps the level a restored backup brought for it.
     settings.output_levels = output_levels::over(
         desktop.output_levels.as_deref(),
@@ -330,6 +333,8 @@ pub fn pending_settings_of(bytes: &[u8]) -> Option<DesktopSettings> {
         adaptive_crossfade: s.adaptive_crossfade?,
         include_novelty_mixes: s.include_novelty_mixes,
         custom_equalizer_presets: s.custom_equalizer_presets?,
+        // Not said by the note of an earlier version.
+        playlist_orders: s.playlist_orders.unwrap_or_default(),
         output_levels: s.output_levels,
         track_color_mode: s.track_color_mode,
         custom_accent: s.appearance.custom_accent,
@@ -711,11 +716,12 @@ fn unclashing_id(id: &str, index: usize, used: &dyn Fn(&str) -> bool) -> String 
 
 /// `mergePlaylists`: by id first, then by a name (ignoring case) no other has taken, else new.
 /// A new one takes no id of `reserved` (those of the lines this build cannot read, which stay in
-/// the file beside the playlists).
+/// the file beside the playlists). `placed` gets the id each imported one has in the result.
 fn merge_playlists(
     existing: Vec<Playlist>,
     imported: &[Playlist],
     reserved: &HashSet<String>,
+    placed: &mut HashMap<String, String>,
 ) -> Vec<Playlist> {
     let mut result = existing;
     let stored_index_by_id: HashMap<String, usize> = result
@@ -736,6 +742,7 @@ fn merge_playlists(
         if let Some(stored) = stored {
             taken.insert(stored);
             let current = &result[stored];
+            placed.insert(playlist.id.clone(), current.id.clone());
             let membership = merge_occurrences(&current.track_ids, &playlist.track_ids);
             let added = reconcile_playlist_added_order(
                 &merge_occurrences(&current.added_track_ids, &playlist.added_track_ids),
@@ -758,6 +765,7 @@ fn merge_playlists(
                 unclashing_id(&playlist.id, index, &|id| used.contains(id))
             };
             let mut added = playlist.clone();
+            placed.insert(playlist.id.clone(), unique.clone());
             added.id = unique;
             result.push(added);
             taken.insert(result.len() - 1);
@@ -967,6 +975,9 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
     };
     let mut writes: Vec<(&'static str, Vec<u8>)> = Vec::new();
 
+    // The ids the backup's playlists have here, and whether they are all there is.
+    let mut placed: HashMap<String, String> = HashMap::new();
+    let only_restored = sections.playlists && mode_of(Section::Playlists) == RestoreMode::Replace;
     if sections.playlists {
         let imported: Vec<Playlist> = snapshot
             .playlists
@@ -1030,11 +1041,12 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
                             p.id = unclashing_id(&p.id, index, &|id| used.contains(id));
                             used.insert(p.id.clone());
                         }
+                        placed.insert(imported[index].id.clone(), p.id.clone());
                         p
                     })
                     .collect()
             }
-            RestoreMode::Merge => merge_playlists(stored, &imported, &unread_ids),
+            RestoreMode::Merge => merge_playlists(stored, &imported, &unread_ids, &mut placed),
         })?;
         let lines = playlists.with_store(|s| s.lines.clone());
         writes.push((PLAYLISTS_FILE_NAME, lines.join("\n").into_bytes()));
@@ -1226,7 +1238,16 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
     }
 
     if sections.settings {
-        let (kept, applied) = restored_settings(snapshot, mode, stored_settings(files), desktop);
+        let (mut kept, mut applied) =
+            restored_settings(snapshot, mode, stored_settings(files), desktop);
+        if let Some(orders) = snapshot.settings.playlist_orders.clone() {
+            let orders = orders.renamed(|id| placed.get(id).map_or(id, String::as_str).to_owned());
+            applied.playlist_orders = match only_restored {
+                true => orders,
+                false => desktop.playlist_orders.merged(&orders),
+            };
+            kept.playlist_orders = Some(applied.playlist_orders.clone());
+        }
         writes.push((BACKUP_SETTINGS_FILE, settings_document(&kept)?));
         // What the window applies is what the note left on disk says, byte for byte: a restore
         // finished by `recover` after a stop gives the window the same settings as this one.

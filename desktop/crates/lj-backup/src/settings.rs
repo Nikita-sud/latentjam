@@ -785,6 +785,9 @@ pub struct BackupSettings {
     pub output_levels: Option<String>,
     /// The equalizer curves saved under the listener's names; `None` when the file does not say.
     pub custom_equalizer_presets: Option<Vec<CustomEqualizerPreset>>,
+    /// How each playlist's page is ordered, by the playlist's id; `None` when the file does not
+    /// say (a phone's up to 0.9.9).
+    pub playlist_orders: Option<lj_library::PlaylistSortOrders>,
     /// The "K" record's `key=value` pairs this build does not know (a later phone's settings), as
     /// they were read: written back after the known ones, so a backup restored here and exported
     /// again gives them back. The phone skips a key it does not know.
@@ -819,6 +822,7 @@ impl BackupSettings {
             album_folders: None,
             output_levels: None,
             custom_equalizer_presets: None,
+            playlist_orders: None,
             other_look_pairs: Vec::new(),
         }
     }

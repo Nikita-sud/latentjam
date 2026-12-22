@@ -278,7 +278,12 @@ fn a_phone_backup_restored_here_gives_the_phone_back_everything_it_had() {
 
     let mut desktop = device(Vec::new());
     desktop.import(&text, RestoreMode::Replace);
-    let back = codec::decode(&desktop.export()).unwrap();
+    let mut back = codec::decode(&desktop.export()).unwrap();
+    // The desktop's own word, which the phone does not write.
+    assert_eq!(
+        back.settings.playlist_orders.take(),
+        Some(Default::default())
+    );
     assert_eq!(phone.settings, back.settings);
 }
 

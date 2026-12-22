@@ -79,6 +79,13 @@ const OUTPUT_LEVELS_KEY: &str = "output_levels";
 const EQUALIZER_PRESETS_KEY: &str = "eq_presets";
 const OUTPUT_LEVELS_CHARS: &str = "0123456789abcdef:,-";
 const MAX_OUTPUT_LEVELS_CHARS: usize = 64 * 1024;
+/// How the pages of the playlists and of Favorites are ordered: the hex of the phone's own stored
+/// line (`PlaylistSortOrders.encode`, PlaylistSortOrders.kt), whose signs would end a "K" pair.
+/// The phone's 0.9.9 does not write it and skips it, as it skips the desktop's keys below.
+const PLAYLIST_ORDERS_KEY: &str = "playlist_orders";
+/// At most this much of that line goes into a backup (some 2,000 playlists with an order of their
+/// own), an eighth of what the whole "K" field may hold once it is hex twice over.
+const MAX_PLAYLIST_ORDERS_BYTES: usize = 128 * 1024;
 /// The desktop's own keys of the "K" list: the lines of the listening log and of the playlists
 /// that this build keeps without reading them, each the hex of its UTF-8 bytes, joined by `,`.
 /// The phone skips both keys (`backupValue` asks only for the keys it knows, `decodeAppearance`
@@ -105,7 +112,7 @@ const RECORD_COUNTS_KEY: &str = "record_counts";
 /// The records [`RECORD_COUNTS_KEY`] counts, in the order it lists them.
 const COUNTED_RECORDS: [&str; 9] = ["T", "P", "H", "Q", "D", "X", "A", "F", "N"];
 /// Every key of the "K" list this build reads; any other pair is kept as it was read.
-const KNOWN_LOOK_KEYS: [&str; 21] = [
+const KNOWN_LOOK_KEYS: [&str; 22] = [
     "accent",
     "black",
     "cloud",
@@ -121,6 +128,7 @@ const KNOWN_LOOK_KEYS: [&str; 21] = [
     ALBUM_FOLDERS_KEY,
     OUTPUT_LEVELS_KEY,
     EQUALIZER_PRESETS_KEY,
+    PLAYLIST_ORDERS_KEY,
     HISTORY_KEPT_KEY,
     PLAYLISTS_KEPT_KEY,
     EXCLUSIONS_KEPT_KEY,
@@ -560,6 +568,10 @@ fn encode_look(snapshot: &Snapshot) -> String {
             eq_presets::encode(presets)
         ));
     }
+    if let Some(orders) = &settings.playlist_orders {
+        let line = orders.encode_within(MAX_PLAYLIST_ORDERS_BYTES);
+        look.push_str(&format!(";{PLAYLIST_ORDERS_KEY}={}", kt::hex(&line)));
+    }
     // The desktop's keys after every key the phone reads: the counts first, then the kept lines.
     look.push_str(&format!(
         ";{RECORD_COUNTS_KEY}={}",
@@ -941,6 +953,7 @@ struct LookRecord {
     folders: Option<std::collections::BTreeSet<String>>,
     levels: Option<String>,
     presets: Option<Vec<CustomEqualizerPreset>>,
+    orders: Option<lj_library::PlaylistSortOrders>,
     kept_history: Vec<String>,
     kept_playlists: Vec<String>,
     kept_exclusions: Vec<String>,
@@ -1185,6 +1198,9 @@ fn decode_text(text: &str) -> Result<Result<Snapshot, CutShort>, FormatError> {
                         .filter(|l| is_output_levels(l))
                         .map(str::to_owned),
                     presets,
+                    orders: look_value(&encoded, PLAYLIST_ORDERS_KEY)
+                        .and_then(kt::payload_hex_decode)
+                        .and_then(|line| lj_library::PlaylistSortOrders::read(&line)),
                     // Tolerant as well: a style from a later build is the default.
                     style: Some(PageHeaderStyle::from_persisted(record.next()?)),
                 });
@@ -1424,6 +1440,7 @@ fn decode_text(text: &str) -> Result<Result<Snapshot, CutShort>, FormatError> {
     s.album_folders = look.folders;
     s.output_levels = look.levels;
     s.custom_equalizer_presets = look.presets;
+    s.playlist_orders = look.orders;
     s.other_look_pairs = look.other;
     snapshot.settings = s;
     snapshot.kept_history_lines = look.kept_history;

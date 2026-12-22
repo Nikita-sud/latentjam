@@ -977,7 +977,7 @@ impl App {
     /// The first time a playlist opens in this run: the one order of an earlier version goes to
     /// each playlist, and the orders of playlists that are gone are forgotten (not when one is
     /// deleted: Undo finds its order as it was).
-    fn settle_playlist_orders(&mut self) {
+    pub(super) fn settle_playlist_orders(&mut self) {
         let stores = &self.x.stores;
         if self.x.orders_settled || !stores.playlists_known {
             return;

@@ -585,6 +585,7 @@ mod tests {
             adaptive_crossfade: false,
             include_novelty_mixes: false,
             custom_equalizer_presets: Vec::new(),
+            playlist_orders: Default::default(),
             output_levels: None,
             track_color_mode: TrackColorMode::Dynamic,
             custom_accent: CUSTOM_ACCENT_PALETTE[0],

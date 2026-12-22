@@ -4,8 +4,8 @@
 // Kotlin: app/PlaylistSortOrders.kt
 
 //! How each playlist's page and Favorites order their tracks. A view of the stored order only: a
-//! playlist keeps its own order whatever its page shows. Kept on this device; the phone's
-//! backups do not carry it.
+//! playlist keeps its own order whatever its page shows. The
+//! desktop's backups carry it; the phone's (0.9.9) do not.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -81,13 +81,51 @@ impl PlaylistSortOrders {
         self.playlists.len() != before
     }
 
+    /// These with the orders of `file` for the playlists, and Favorites, left as they come here (a
+    /// merge).
+    pub fn merged(&self, file: &PlaylistSortOrders) -> PlaylistSortOrders {
+        let mut playlists = file.playlists.clone();
+        playlists.extend(self.playlists.clone());
+        let favorites = match self.favorites {
+            DEFAULT_FAVORITES => file.favorites,
+            own => own,
+        };
+        PlaylistSortOrders {
+            favorites,
+            playlists,
+        }
+    }
+
+    /// These with each playlist called what `id_of` calls it.
+    pub fn renamed(self, id_of: impl Fn(&str) -> String) -> PlaylistSortOrders {
+        PlaylistSortOrders {
+            favorites: self.favorites,
+            playlists: (self.playlists.into_iter())
+                .map(|(id, order)| (id_of(&id), order))
+                .collect(),
+        }
+    }
+
+    /// [`encode`](Self::encode) with as many playlists as fit in `max` bytes.
+    pub fn encode_within(&self, max: usize) -> String {
+        self.write(max)
+    }
+
     /// `LJPS1|<favorites>|`, then `<length>:<id>=<field>:<direction>;` per playlist, the length
     /// in UTF-16 units: the phone's stored form.
     pub fn encode(&self) -> String {
+        self.write(usize::MAX)
+    }
+
+    fn write(&self, max: usize) -> String {
         let mut out = format!("{PREFIX}{}|", encode_order(self.favorites));
         for (id, order) in &self.playlists {
             let length = id.encode_utf16().count();
-            out.push_str(&format!("{length}:{id}={};", encode_order(*order)));
+            let entry = format!("{length}:{id}={};", encode_order(*order));
+            if out.len() + entry.len() > max {
+                break;
+            }
+            out.push_str(&entry);
         }
         out
     }
@@ -98,7 +136,8 @@ impl PlaylistSortOrders {
         Self::read(value).unwrap_or_default()
     }
 
-    fn read(value: &str) -> Option<PlaylistSortOrders> {
+    /// As [`decode`](Self::decode); `None` for a damaged value.
+    pub fn read(value: &str) -> Option<PlaylistSortOrders> {
         if value.len() > MAX_CHARS {
             return None;
         }
