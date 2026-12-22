@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use iced::widget::{column, container, row, scrollable, tooltip, Space};
 use iced::{Alignment, Length, Padding};
-use lj_library::{AutoPlaylistKind, PlaylistSort};
+use lj_library::AutoPlaylistKind;
 
 use super::pages::{hero_buttons, main_area, selection_header, sort_pill_dir, Head};
 use super::rows::{item, song_row, virtual_list};
@@ -220,16 +220,14 @@ pub fn page<'a>(app: &'a App, f: &Frame) -> El<'a> {
 pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
     let p = app.look.p;
     let songs = app.page_songs();
-    let (by, dir) = app.playlist_sort();
     let user = matches!(r, PlRef::User(_));
-    let sortable = user || *r == PlRef::Auto(AutoPlaylistKind::Favorites);
     let head: El<'a> = if app.list.sel.len() > 1 {
         selection_header(app)
     } else {
         let mut h = Head::new(String::new());
         h.title = None;
         h.back = true;
-        if sortable {
+        if let Some((by, dir)) = app.playlist_sort() {
             h.mid = Some(sort_pill_dir(
                 app,
                 playlist_sort_label(by),
@@ -333,7 +331,8 @@ pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
         .album_column(false)
         .then(|| (f.list_width(false) * 0.3).round());
     // Custom order of one's own playlist: rows can be dragged.
-    if user && by == PlaylistSort::Custom && !app.x.pl_positions.is_empty() {
+    // Only a playlist in its own order has places to move rows between.
+    if user && !app.x.pl_positions.is_empty() {
         let count = app.list.sections.count();
         let view_h = app.list_height().max(200.0);
         let range = vlist::uniform(

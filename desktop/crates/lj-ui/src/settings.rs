@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, PoisonError};
 
 use lj_core::atomic_file::Stored;
+use lj_library::{PlaylistSortOrders, SongSortDirection};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -23,6 +24,24 @@ pub enum ThemePref {
     Light,
     #[default]
     Dark,
+}
+
+/// The orders as one text; whatever is there reads (at worst as the defaults).
+mod playlist_orders {
+    use super::{Deserialize, PlaylistSortOrders};
+
+    pub fn serialize<S: serde::Serializer>(
+        o: &PlaylistSortOrders,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&o.encode())
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> Result<PlaylistSortOrders, D::Error> {
+        Ok(PlaylistSortOrders::decode(&String::deserialize(d)?))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -52,7 +71,11 @@ pub struct Settings {
     pub folder_desc: bool,
     /// Folders marked "show as an album" (FolderTree keys), as the phone's `album_folders`.
     pub album_folders: Vec<String>,
-    /// A playlist page's order: "custom", "recent", "title", "artist", "album", "duration", "plays".
+    /// Each playlist's own order and that of Favorites, in the phone's stored form.
+    #[serde(with = "playlist_orders")]
+    pub playlist_orders: PlaylistSortOrders,
+    /// The one order every playlist page had before [`Self::playlist_orders`]; "custom" once
+    /// it was given to each of them ([`Settings::share_out_playlist_order`]).
     pub playlist_sort: String,
     pub playlist_desc: bool,
     /// The phone's "Use SMART" (`smartEnabled`): off, there is no SMART mode.
@@ -93,6 +116,29 @@ pub struct Settings {
     pub start_page: String,
 }
 
+impl Settings {
+    /// Gives the one order all playlist pages had to each of the playlists there are and to
+    /// Favorites, so every page still looks as it was left; whether there was one to give.
+    pub fn share_out_playlist_order<'a>(&mut self, ids: impl Iterator<Item = &'a str>) -> bool {
+        use lj_library::{playlist_orders::sort_of, PlaylistSort};
+        let old = std::mem::replace(&mut self.playlist_sort, "custom".to_string());
+        let desc = std::mem::take(&mut self.playlist_desc);
+        let Some(by) = sort_of(&old).filter(|by| *by != PlaylistSort::Custom) else {
+            return old != "custom" || desc;
+        };
+        let direction = if desc {
+            SongSortDirection::Descending
+        } else {
+            SongSortDirection::Ascending
+        };
+        self.playlist_orders.set_favorites((by, direction));
+        for id in ids {
+            self.playlist_orders.set_playlist(id, (by, direction));
+        }
+        true
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {
@@ -111,6 +157,7 @@ impl Default for Settings {
             folder_desc: false,
             language: "system".to_string(),
             album_folders: Vec::new(),
+            playlist_orders: PlaylistSortOrders::default(),
             playlist_sort: "custom".to_string(),
             playlist_desc: false,
             smart_enabled: true,
@@ -396,6 +443,27 @@ mod tests {
     }
 
     #[test]
+    fn the_one_playlist_order_of_before_goes_to_every_page() {
+        use lj_library::PlaylistSort;
+        let old = r#"{"playlist_sort":"title","playlist_desc":true}"#;
+        let mut s: Settings = serde_json::from_str(old).unwrap();
+        assert!(s.share_out_playlist_order(["a", "b"].into_iter()));
+        let title = (PlaylistSort::Title, SongSortDirection::Descending);
+        assert_eq!(s.playlist_orders.favorites(), title);
+        assert_eq!(s.playlist_orders.playlist("b"), title);
+        // A playlist made later starts in its own order.
+        assert_eq!(s.playlist_orders.playlist("new").0, PlaylistSort::Custom);
+        // Once: a later start changes nothing, and the orders come back from the file.
+        assert!(!s.share_out_playlist_order(["new"].into_iter()));
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back, s);
+        // Never changed: Favorites newest first, as Custom showed them.
+        let mut s = Settings::default();
+        assert!(!s.share_out_playlist_order(["a"].into_iter()));
+        assert_eq!(s, Settings::default());
+    }
+
+    #[test]
     fn defaults_are_dark_and_round() {
         let s: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(s.theme, ThemePref::Dark);
@@ -406,7 +474,7 @@ mod tests {
         assert!(s.time_remaining);
         // A file from round 1 keeps history on (the phone's default).
         assert!(s.save_history && s.remember_searches);
-        assert_eq!(s.playlist_sort, "custom");
+        assert_eq!(s.playlist_orders, PlaylistSortOrders::default());
         // The look of a file from before Player colors: the phone's defaults (Appearance.kt:56-66,
         // AppSettings.kt:158).
         assert_eq!(s.track_colors, "dynamic");

@@ -13,6 +13,7 @@ use iced::widget::operation;
 use iced::{Rectangle, Task};
 use lj_backup::clearing::LeftClearing;
 use lj_dsp::EqSettings;
+use lj_library::playlist_orders::favorites_sorts;
 use lj_library::{
     AutoPlaylist, AutoPlaylistKind, FolderNode, FolderSort, FolderTree, Playlist, PlaylistSort,
     PlaylistTrackChange, SongSortDirection,
@@ -347,6 +348,8 @@ pub struct State {
     /// The library was last built while the hidden tracks could not be read (never read in this
     /// run): the listener was told so once (`hidden_unreadable`), not at every rebuild.
     pub hidden_unread_said: bool,
+    /// [`App::settle_playlist_orders`] ran.
+    orders_settled: bool,
     /// The "Clear history" sent to the player and not answered yet (the number it carries):
     /// what the window shows of the history is cleared only once the player says it cleared
     /// ([`lj_player::PlayerState::history_clearing`]).
@@ -418,6 +421,7 @@ impl State {
             dropped: Vec::new(),
             m3u_waiting: Vec::new(),
             hidden_unread_said: false,
+            orders_settled: false,
             clearing_history: None,
             history_left: false,
             plays_asked: 0,
@@ -450,23 +454,12 @@ pub fn folder_sort_of(name: &str) -> FolderSort {
     }
 }
 
-pub fn playlist_sort_name(p: PlaylistSort) -> &'static str {
-    match p {
-        PlaylistSort::Custom => "custom",
-        PlaylistSort::Recent => "recent",
-        PlaylistSort::Title => "title",
-        PlaylistSort::Artist => "artist",
-        PlaylistSort::Album => "album",
-        PlaylistSort::Duration => "duration",
-        PlaylistSort::Plays => "plays",
+/// The other way round.
+pub(super) fn reversed(d: SongSortDirection) -> SongSortDirection {
+    match d {
+        SongSortDirection::Ascending => SongSortDirection::Descending,
+        SongSortDirection::Descending => SongSortDirection::Ascending,
     }
-}
-
-pub fn playlist_sort_of(name: &str) -> PlaylistSort {
-    PlaylistSort::ALL
-        .into_iter()
-        .find(|p| playlist_sort_name(*p) == name)
-        .unwrap_or(PlaylistSort::Custom)
 }
 
 pub fn playlist_sort_label(p: PlaylistSort) -> &'static str {
@@ -801,16 +794,46 @@ impl App {
         self.x.autos.iter().find(|a| a.kind == k)
     }
 
-    pub fn playlist_sort(&self) -> (PlaylistSort, SongSortDirection) {
-        let by = playlist_sort_of(&self.settings.playlist_sort);
-        let dir = if !by.has_direction() {
-            SongSortDirection::Ascending
-        } else if self.settings.playlist_desc {
-            SongSortDirection::Descending
-        } else {
-            SongSortDirection::Ascending
-        };
-        (by, dir)
+    /// The order of the playlist page shown; `None` for the pages with one order only (the
+    /// automatic playlists but Favorites) and for any other page.
+    pub fn playlist_sort(&self) -> Option<(PlaylistSort, SongSortDirection)> {
+        let orders = &self.settings.playlist_orders;
+        match &self.page {
+            Page::Playlist(PlRef::User(id)) => Some(orders.playlist(id)),
+            Page::Playlist(PlRef::Auto(AutoPlaylistKind::Favorites)) => Some(orders.favorites()),
+            _ => None,
+        }
+    }
+
+    /// Remembers `order` for the playlist page shown.
+    fn set_playlist_sort(&mut self, order: (PlaylistSort, SongSortDirection)) {
+        let orders = &mut self.settings.playlist_orders;
+        match &self.page {
+            Page::Playlist(PlRef::User(id)) => orders.set_playlist(id, order),
+            Page::Playlist(PlRef::Auto(AutoPlaylistKind::Favorites)) => orders.set_favorites(order),
+            _ => return,
+        }
+        self.settings.save(&self.deps.dirs.data);
+        self.rebuild();
+    }
+
+    /// The first time a playlist opens in this run: the one order of an earlier version goes to
+    /// each playlist, and the orders of playlists that are gone are forgotten (not when one is
+    /// deleted: Undo finds its order as it was).
+    fn settle_playlist_orders(&mut self) {
+        let stores = &self.x.stores;
+        if self.x.orders_settled || !stores.playlists_known {
+            return;
+        }
+        self.x.orders_settled = true;
+        let ids = || stores.playlist_list.iter().map(|p| p.id.as_str());
+        let mut changed = self.settings.share_out_playlist_order(ids());
+        if stores.playlists_complete() {
+            changed |= self.settings.playlist_orders.retain(ids());
+        }
+        if changed {
+            self.settings.save(&self.deps.dirs.data);
+        }
     }
 
     pub fn folder_sort(&self) -> (FolderSort, SongSortDirection) {
@@ -852,7 +875,11 @@ impl App {
             }
             Page::Playlist(r) => {
                 self.refresh_autos();
-                let (by, dir) = self.playlist_sort();
+                self.settle_playlist_orders();
+                let order = self.playlist_sort();
+                let sortable = order.is_some();
+                let (by, dir) =
+                    order.unwrap_or((PlaylistSort::Custom, SongSortDirection::Ascending));
                 let plays = self.x.plays.clone();
                 let count = |id: &lj_library::TrackId| plays.count.get(&id.0).copied().unwrap_or(0);
                 let (stored, newest_first, positions): (Vec<lj_library::Track>, bool, Vec<usize>) =
@@ -885,8 +912,6 @@ impl App {
                         }
                     };
                 // Auto playlists other than Favorites keep their own order.
-                let sortable =
-                    matches!(r, PlRef::User(_)) || r == PlRef::Auto(AutoPlaylistKind::Favorites);
                 let sorted = if sortable {
                     lj_library::playlist_sorting::sort(&stored, by, dir, newest_first, &count)
                 } else {
@@ -1097,7 +1122,7 @@ impl App {
         ]
     }
 
-    pub(super) fn x_sort_menu(&self) -> Option<Vec<Entry<Act>>> {
+    pub(crate) fn x_sort_menu(&self) -> Option<Vec<Entry<Act>>> {
         let arrow = |d: SongSortDirection| match d {
             SongSortDirection::Ascending => crate::ui::icons::Icon::ArrowUpward,
             SongSortDirection::Descending => crate::ui::icons::Icon::ArrowDownward,
@@ -1123,11 +1148,12 @@ impl App {
                     .collect(),
                 )
             }
-            Page::Playlist(_) => {
-                let (cur, dir) = self.playlist_sort();
+            Page::Playlist(r) => {
+                let (cur, dir) = self.playlist_sort()?;
+                let user = matches!(r, PlRef::User(_));
                 Some(
-                    PlaylistSort::ALL
-                        .into_iter()
+                    (PlaylistSort::ALL.into_iter())
+                        .filter(|by| user || favorites_sorts().any(|f| f == *by))
                         .map(|by| {
                             let mut it = MenuItem::new(
                                 playlist_sort_label(by),
@@ -1153,10 +1179,12 @@ impl App {
                 self.settings.folder_desc = !self.settings.folder_desc;
             }
             Page::Playlist(_) => {
-                if !self.playlist_sort().0.has_direction() {
-                    return true;
+                if let Some((by, dir)) = self.playlist_sort() {
+                    if by.has_direction() {
+                        self.set_playlist_sort((by, reversed(dir)));
+                    }
                 }
-                self.settings.playlist_desc = !self.settings.playlist_desc;
+                return true;
             }
             _ => return false,
         }
@@ -1431,16 +1459,11 @@ impl App {
                 }
             }
             X::SortPlaylist(by) => {
-                let (cur, dir) = self.playlist_sort();
-                let desc = if by == cur && by.has_direction() {
-                    dir == SongSortDirection::Ascending
-                } else {
-                    by.default_direction() == SongSortDirection::Descending
+                let order = match self.playlist_sort() {
+                    Some((cur, dir)) if by == cur && by.has_direction() => (by, reversed(dir)),
+                    _ => (by, by.default_direction()),
                 };
-                self.settings.playlist_sort = playlist_sort_name(by).to_string();
-                self.settings.playlist_desc = desc;
-                self.settings.save(&self.deps.dirs.data);
-                self.rebuild();
+                self.set_playlist_sort(order);
                 Task::none()
             }
             X::PlDrag(d) => self.playlist_drag(d),
@@ -2506,9 +2529,6 @@ mod tests {
 
     #[test]
     fn sort_names_round_trip() {
-        for p in PlaylistSort::ALL {
-            assert_eq!(playlist_sort_of(playlist_sort_name(p)), p);
-        }
         for f in [FolderSort::Name, FolderSort::Recent, FolderSort::Modified] {
             assert_eq!(folder_sort_of(folder_sort_name(f)), f);
         }

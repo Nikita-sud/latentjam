@@ -494,6 +494,12 @@ impl Stores {
         self.after(r)
     }
 
+    /// Whether the list is every playlist there is: read, and none in it this version cannot
+    /// read.
+    pub fn playlists_complete(&self) -> bool {
+        self.playlists_known && !self.playlists.holds_unread_playlists().unwrap_or(true)
+    }
+
     /// The covers the playlists name, read from the store; `None` while it holds a playlist this
     /// version cannot read, which may name any of them.
     pub fn playlist_cover_refs(&self) -> Option<HashSet<String>> {

@@ -12,6 +12,7 @@ use iced::{Point, Rectangle, Size};
 use lj_core::{Track, TrackId};
 use lj_history::files::names;
 use lj_library::hidden_tracks::HIDDEN_TRACKS_FILE_NAME as HIDDEN;
+use lj_library::{AutoPlaylistKind, PlaylistSort};
 use lj_player::TrackDescriptor;
 
 use super::sound_shots::{click, deps, renderer, scratch, texts};
@@ -254,5 +255,74 @@ fn a_heart_a_hiding_or_a_playlist_that_is_not_saved_says_so() {
     jam(&root, PLAYLISTS);
     let _ = a.update(Message::X(X::SnackAction));
     assert_eq!(told(&a), Some(s::manage_failed()));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The titles on the page, in its order.
+fn titles(a: &App) -> Vec<&str> {
+    let songs = a.page_songs();
+    songs
+        .iter()
+        .map(|&i| a.lib.core[i].title.as_str())
+        .collect()
+}
+
+#[test]
+fn each_playlist_keeps_an_order_of_its_own_and_favorites_show_the_newest_heart_first() {
+    let root = scratch("lib-orders");
+    let mut a = window(&root, rock());
+    let all = songs_of(&a, &["Cherry", "Apple", "Banana"]);
+    let ids = a.ids(&all);
+    let one = a.x.stores.create_playlist("One", &ids).unwrap().id;
+    let two = a.x.stores.create_playlist("Two", &ids).unwrap().id;
+    for i in all.iter() {
+        let _ = a.update(Message::X(X::Favorite(Arc::from([*i]))));
+    }
+    let open = |a: &mut App, r: PlRef| {
+        let _ = a.update(Message::Go(Page::Playlist(r)));
+    };
+    let hearts = PlRef::Auto(AutoPlaylistKind::Favorites);
+    open(&mut a, hearts.clone());
+    assert_eq!(titles(&a), ["Banana", "Apple", "Cherry"]);
+
+    open(&mut a, PlRef::User(one.clone()));
+    assert_eq!(titles(&a), ["Cherry", "Apple", "Banana"]);
+    let _ = a.update(Message::X(X::SortPlaylist(PlaylistSort::Title)));
+    assert_eq!(titles(&a), ["Apple", "Banana", "Cherry"]);
+    let _ = a.update(Message::ToggleSortDir);
+    assert_eq!(titles(&a), ["Cherry", "Banana", "Apple"]);
+    // The others stay as they were.
+    open(&mut a, PlRef::User(two.clone()));
+    assert_eq!(titles(&a), ["Cherry", "Apple", "Banana"]);
+    open(&mut a, hearts);
+    assert_eq!(titles(&a), ["Banana", "Apple", "Cherry"]);
+    // Favorites offer no Custom order.
+    let menu = a.x_sort_menu().unwrap();
+    let labels: Vec<&str> = (menu.iter())
+        .filter_map(|e| match e {
+            Entry::Item(i) => Some(i.label.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(labels.len(), 6);
+    assert!(!labels.contains(&s::sort_custom()));
+
+    // Deleted and put back: its order too. Another start finds what was chosen.
+    let _ = a.update(Message::X(X::DeletePlaylist(one.clone())));
+    let _ = a.update(Message::X(X::SnackAction));
+    open(&mut a, PlRef::User(one.clone()));
+    assert_eq!(titles(&a), ["Cherry", "Banana", "Apple"]);
+    let _ = a.update(Message::X(X::DeletePlaylist(one.clone())));
+    drop(a);
+    let mut a = window(&root, rock());
+    assert_eq!(
+        a.settings.playlist_orders.playlist(&one).0,
+        PlaylistSort::Title
+    );
+    open(&mut a, PlRef::User(two));
+    assert_eq!(
+        a.settings.playlist_orders.playlist(&one).0,
+        PlaylistSort::Custom
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
