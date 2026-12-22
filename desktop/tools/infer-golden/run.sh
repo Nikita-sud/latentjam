@@ -24,7 +24,7 @@ fi
 # REUSE_IMAGE=1 takes the image as it is, so nothing is fetched.
 [ -n "${REUSE_IMAGE:-}" ] || docker build -t "$IMAGE" "$HERE"
 docker rm -f ljgold-run >/dev/null 2>&1 || true
-docker run --rm --name ljgold-run \
+docker run --rm ${REUSE_IMAGE:+--pull never} --name ljgold-run \
   -v "$REPO:/repo:ro" -v "$OUT:/out" \
   "$IMAGE" bash -euo pipefail -c "
     CC=clang CXX=clang++ cmake -S /repo/core/ort-ops/src/main/cpp -B /tmp/ljq4 -DCMAKE_BUILD_TYPE=Release >/dev/null

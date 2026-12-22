@@ -6,6 +6,7 @@
 # decoders are used only as external programs: lame, twolame, ffmpeg (libmp3lame, mp2) and
 # mpg123. Install the missing ones in the linux-check container as root:
 #   apt-get install -y lame twolame mpg123
+# Without twolame (a Mac has none) its Layer II files are left out and named; those of ffmpeg stay.
 # Run as the normal user from the workspace (desktop/):
 #   LJ_MP3_FIXTURES=/tmp/ljmp3 sh crates/lj-codec-mp3/tests/make-fixtures.sh
 #
@@ -157,6 +158,7 @@ echo "== Layer II, twolame and ffmpeg"
 l2() { # NAME RATE CHANNELS TWOLAME-ARGS...
     n=$1 rate=$2 ch=$3
     shift 3
+    if ! command -v twolame > /dev/null; then echo "no twolame: $n is left out"; return; fi
     m=$(master "$rate" "$ch")
     twolame --quiet "$@" "$m" "$n"
     refs "$n" mp2float
@@ -206,7 +208,7 @@ tagged() { # NAME  (stdin: the file)
 # Two tags, the second v2.4 with a footer ("3DI" copy of the header).
 { id3v2 3 0 100; id3v2 4 16 300; printf '3DI\004\000\020\000\000\002\054'; cat $base; } | tagged tag_id3v2_twice_footer.mp3
 # Junk (no 0xFF bytes, so the references cannot be fooled either) between the tag and the audio.
-{ id3v2 3 0 50; head -c 3000 /dev/urandom | tr '\377' '\000'; cat $base; } | tagged tag_junk_prefix.mp3
+{ id3v2 3 0 50; head -c 3000 /dev/urandom | LC_ALL=C tr '\377' '\000'; cat $base; } | tagged tag_junk_prefix.mp3
 # APEv2 (header + one item + footer), Lyrics3 v2 and ID3v1 at the end.
 ape_tag() {
     item='Title\000hello'

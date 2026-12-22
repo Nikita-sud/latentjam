@@ -6,6 +6,7 @@
 # decoder are used only as external programs: ffmpeg (its native `aac` encoder and decoder) and
 # fdkaac (the Fraunhofer encoder's command-line front end). Install fdkaac in the check container
 # as root:  apt-get install -y fdkaac
+# Without fdkaac (a Mac has none) its files, *fdk*, are left out and named.
 # Run from the workspace (desktop/):
 #   LJ_AAC_FIXTURES=/tmp/ljaac sh crates/lj-codec-aac/tests/make-fixtures.sh
 # Apple's encoder (afconvert, macOS only) is optional: files made on a Mac by
@@ -93,6 +94,7 @@ ffenc() { # NAME MASTER ARGS...
 
 fdk() { # NAME MASTER ARGS...
     n=$1; src=$2; shift 2
+    if ! command -v fdkaac > /dev/null; then echo "no fdkaac: $n is left out"; return; fi
     fdkaac --silent "$@" -o "$n" "$src"
     refs "$n" "$src"
 }

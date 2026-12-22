@@ -834,7 +834,7 @@ pub fn corpus() -> Vec<(&'static str, Vec<u8>)> {
 
 /// Writes [`corpus`] for `make-fixtures.sh`.
 #[test]
-#[ignore]
+#[ignore = "needs LJ_MP3_GEN_OUT, a folder to write to; tests/make-fixtures.sh runs it"]
 fn write_generated_streams() {
     let dir = std::env::var_os("LJ_MP3_GEN_OUT").expect("LJ_MP3_GEN_OUT");
     for (name, bytes) in corpus() {
