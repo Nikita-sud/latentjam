@@ -7,10 +7,9 @@
 use std::f64::consts::PI;
 
 use crate::bits::BitReader;
-use crate::core::{
-    read_spectrum, swb_long, swb_short, tables, Ics, Imdct, EIGHT_SHORT, FRAME, SHORT,
-};
+use crate::core::{read_spectrum, swb_long, swb_short, tables, Ics, EIGHT_SHORT, FRAME, SHORT};
 use crate::huffman::HuffTable;
+use crate::imdct::Imdct;
 use crate::sbr::{self, Cplx};
 use crate::tables::*;
 

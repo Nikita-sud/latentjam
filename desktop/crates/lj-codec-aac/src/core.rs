@@ -18,9 +18,11 @@ use lj_core::ChannelLayout;
 use crate::bits::BitReader;
 use crate::config::{self, StreamConfig};
 use crate::huffman::{HuffTable, SpectralTable};
+use crate::imdct::Imdct;
 use crate::program::{Kind, Program, Slot};
 use crate::sbr::Sbr;
 use crate::tables::*;
+use crate::v4::V4;
 
 pub const FRAME: usize = 1024;
 pub(crate) const SHORT: usize = 128;
@@ -162,314 +164,6 @@ impl Tables {
 pub(crate) fn tables() -> &'static Tables {
     static T: OnceLock<Tables> = OnceLock::new();
     T.get_or_init(Tables::new)
-}
-
-// ------------------------------------------------------------------------------- transform
-
-/// A complex FFT of a power-of-two size, forward (e^-i).
-///
-/// The phone's is the textbook one: reorder by bit reversal, then stages of butterflies whose
-/// distance doubles from 1. Here the same butterflies (the same two inputs, the same factor, the
-/// same operations: the same bits) are done in an order that keeps equal factors, or neighbours,
-/// together in every stage. The first stages run before the reordering: there the pairs that end
-/// up next to each other are still half the array apart, and a whole run of pairs has one
-/// factor. The later ones run after it, at a distance of sixteen or more. Two stages are done at
-/// a time where there are two, so that the arrays are gone through half as often.
-struct Fft {
-    size: usize,
-    /// The factors (cos, sin) of the early stages, two stages at a time: for each block in turn
-    /// that of its butterflies in the first, then those of its halves in the second.
-    early: [Vec<[(f32, f32); 3]>; EARLY / 2],
-    reverse: Vec<u16>,
-    /// The later stages' factors: of the single stage that an odd number of them starts with,
-    late_one: Option<Factors>,
-    /// and of each two after it: the first stage's, then the second's for the first half of its
-    /// butterflies and for the other half.
-    late: Vec<[Factors; 3]>,
-    early_re: Vec<f32>,
-    early_im: Vec<f32>,
-}
-
-/// Stages done before the reordering.
-const EARLY: usize = 4;
-
-/// The factors of neighbouring butterflies.
-struct Factors {
-    cos: Vec<f32>,
-    sin: Vec<f32>,
-}
-
-fn reverse_bits(i: usize, bits: usize) -> usize {
-    (0..bits).fold(0, |r, b| r | ((i >> b) & 1) << (bits - 1 - b))
-}
-
-impl Fft {
-    /// `size` is at least 64.
-    fn new(size: usize) -> Self {
-        let bits = size.trailing_zeros() as usize;
-        // The factor of butterfly `k` of a block in stage `s`.
-        let factor = |s: usize, k: usize| {
-            let angle = 2.0 * PI * (k * (size >> (s + 1))) as f64 / size as f64;
-            (angle.cos() as f32, angle.sin() as f32)
-        };
-        let factors = |s: usize, range: std::ops::Range<usize>| {
-            let (cos, sin) = range.map(|k| factor(s, k)).unzip();
-            Factors { cos, sin }
-        };
-        let odd = (bits - EARLY) % 2;
-        Fft {
-            size,
-            early: std::array::from_fn(|i| {
-                let s = 2 * i;
-                (0..1usize << s)
-                    .map(|block| {
-                        [
-                            factor(s, reverse_bits(block, s)),
-                            factor(s + 1, reverse_bits(2 * block, s + 1)),
-                            factor(s + 1, reverse_bits(2 * block + 1, s + 1)),
-                        ]
-                    })
-                    .collect()
-            }),
-            reverse: (0..size).map(|i| reverse_bits(i, bits) as u16).collect(),
-            late_one: (odd == 1).then(|| factors(EARLY, 0..1 << EARLY)),
-            late: (EARLY + odd..bits)
-                .step_by(2)
-                .map(|s| {
-                    let n = 1 << s;
-                    [
-                        factors(s, 0..n),
-                        factors(s + 1, 0..n),
-                        factors(s + 1, n..2 * n),
-                    ]
-                })
-                .collect(),
-            early_re: vec![0.0; size],
-            early_im: vec![0.0; size],
-        }
-    }
-
-    /// The transform of what is in `early_re` and `early_im`.
-    fn run(&mut self, re: &mut [f32], im: &mut [f32]) {
-        for (i, factors) in self.early.iter().enumerate() {
-            let block = self.size >> (2 * i);
-            let blocks = self.early_re.chunks_exact_mut(block);
-            for ((r, i), &[f, f0, f1]) in blocks
-                .zip(self.early_im.chunks_exact_mut(block))
-                .zip(factors)
-            {
-                let ((ra, rb, rc, rd), (ia, ib, ic, id)) = (quarters(r), quarters(i));
-                early_pair(ra, rb, rc, rd, ia, ib, ic, id, [f, f0, f1]);
-            }
-        }
-        for ((r, i), &from) in re.iter_mut().zip(im.iter_mut()).zip(&self.reverse) {
-            *r = self.early_re[from as usize];
-            *i = self.early_im[from as usize];
-        }
-        if let Some(f) = &self.late_one {
-            let span = f.cos.len();
-            for (r, i) in re
-                .chunks_exact_mut(2 * span)
-                .zip(im.chunks_exact_mut(2 * span))
-            {
-                let ((ra, rb), (ia, ib)) = (r.split_at_mut(span), i.split_at_mut(span));
-                late_single(ra, rb, ia, ib, f);
-            }
-        }
-        for [f, f0, f1] in &self.late {
-            let span = f.cos.len();
-            for (r, i) in re
-                .chunks_exact_mut(4 * span)
-                .zip(im.chunks_exact_mut(4 * span))
-            {
-                let ((ra, rb, rc, rd), (ia, ib, ic, id)) = (quarters(r), quarters(i));
-                late_pair(ra, rb, rc, rd, ia, ib, ic, id, [f, f0, f1]);
-            }
-        }
-    }
-}
-
-type Quarters<'a> = (&'a mut [f32], &'a mut [f32], &'a mut [f32], &'a mut [f32]);
-
-// The kernels are functions of their own, with every slice an argument of its own, so that the
-// compiler knows the slices to be apart from each other; they cut them to one length first. With
-// neither overlap nor bounds to check it makes vector loops of them.
-
-/// Two stages before the reordering: quarters 0 and 2, 1 and 3 meet in the first (factor `f`),
-/// 0 and 1 (`f0`), 2 and 3 (`f1`) in the second.
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn early_pair(
-    ra: &mut [f32],
-    rb: &mut [f32],
-    rc: &mut [f32],
-    rd: &mut [f32],
-    ia: &mut [f32],
-    ib: &mut [f32],
-    ic: &mut [f32],
-    id: &mut [f32],
-    [f, f0, f1]: [(f32, f32); 3],
-) {
-    let n = ra.len();
-    let (rb, rc, rd) = (&mut rb[..n], &mut rc[..n], &mut rd[..n]);
-    let (ia, ib) = (&mut ia[..n], &mut ib[..n]);
-    let (ic, id) = (&mut ic[..n], &mut id[..n]);
-    for k in 0..n {
-        let (ra0, rc0, ia0, ic0) = butterfly(ra[k], rc[k], ia[k], ic[k], f.0, f.1);
-        let (rb0, rd0, ib0, id0) = butterfly(rb[k], rd[k], ib[k], id[k], f.0, f.1);
-        (ra[k], rb[k], ia[k], ib[k]) = butterfly(ra0, rb0, ia0, ib0, f0.0, f0.1);
-        (rc[k], rd[k], ic[k], id[k]) = butterfly(rc0, rd0, ic0, id0, f1.0, f1.1);
-    }
-}
-
-/// One stage after the reordering.
-#[inline(never)]
-fn late_single(ra: &mut [f32], rb: &mut [f32], ia: &mut [f32], ib: &mut [f32], f: &Factors) {
-    let n = ra.len();
-    let (rb, ia, ib) = (&mut rb[..n], &mut ia[..n], &mut ib[..n]);
-    let (cos, sin) = (&f.cos[..n], &f.sin[..n]);
-    for k in 0..n {
-        (ra[k], rb[k], ia[k], ib[k]) = butterfly(ra[k], rb[k], ia[k], ib[k], cos[k], sin[k]);
-    }
-}
-
-/// Two stages after the reordering: quarters 0 and 1, 2 and 3 meet in the first (factors `f`),
-/// 0 and 2 (`f0`), 1 and 3 (`f1`) in the second.
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn late_pair(
-    ra: &mut [f32],
-    rb: &mut [f32],
-    rc: &mut [f32],
-    rd: &mut [f32],
-    ia: &mut [f32],
-    ib: &mut [f32],
-    ic: &mut [f32],
-    id: &mut [f32],
-    [f, f0, f1]: [&Factors; 3],
-) {
-    let n = ra.len();
-    let (rb, rc, rd) = (&mut rb[..n], &mut rc[..n], &mut rd[..n]);
-    let (ia, ib) = (&mut ia[..n], &mut ib[..n]);
-    let (ic, id) = (&mut ic[..n], &mut id[..n]);
-    let (c, s) = (&f.cos[..n], &f.sin[..n]);
-    let (c0, s0) = (&f0.cos[..n], &f0.sin[..n]);
-    let (c1, s1) = (&f1.cos[..n], &f1.sin[..n]);
-    for k in 0..n {
-        let (ra0, rb0, ia0, ib0) = butterfly(ra[k], rb[k], ia[k], ib[k], c[k], s[k]);
-        let (rc0, rd0, ic0, id0) = butterfly(rc[k], rd[k], ic[k], id[k], c[k], s[k]);
-        (ra[k], rc[k], ia[k], ic[k]) = butterfly(ra0, rc0, ia0, ic0, c0[k], s0[k]);
-        (rb[k], rd[k], ib[k], id[k]) = butterfly(rb0, rd0, ib0, id0, c1[k], s1[k]);
-    }
-}
-
-fn quarters(v: &mut [f32]) -> Quarters<'_> {
-    let half = v.len() / 2;
-    let (ab, cd) = v.split_at_mut(half);
-    let (a, b) = ab.split_at_mut(half / 2);
-    let (c, d) = cd.split_at_mut(half / 2);
-    (a, b, c, d)
-}
-
-/// (re a, re b, im a, im b) after one butterfly.
-#[inline(always)]
-fn butterfly(ra: f32, rb: f32, ia: f32, ib: f32, c: f32, s: f32) -> (f32, f32, f32, f32) {
-    let tr = rb * c + ib * s;
-    let ti = ib * c - rb * s;
-    (ra + tr, ra - tr, ia + ti, ia - ti)
-}
-
-/// The inverse MDCT of the standard for `half` coefficients: 2 * half samples,
-/// x[n] = scale * sum X[k] cos(pi / half * (n + 1/2 + half/2) * (k + 1/2)), through a type-IV
-/// DCT.
-pub(crate) struct Imdct {
-    half: usize,
-    fft: Fft,
-    cos: Vec<f32>,
-    sin: Vec<f32>,
-    post_cos: Vec<f32>,
-    post_sin: Vec<f32>,
-    re: Vec<f32>,
-    im: Vec<f32>,
-    dct: Vec<f32>,
-}
-
-impl Imdct {
-    pub(crate) fn new(half: usize) -> Self {
-        let q = half / 2;
-        let mut m = Imdct {
-            half,
-            fft: Fft::new(q),
-            cos: vec![0.0; q],
-            sin: vec![0.0; q],
-            post_cos: vec![0.0; q],
-            post_sin: vec![0.0; q],
-            re: vec![0.0; q],
-            im: vec![0.0; q],
-            dct: vec![0.0; half],
-        };
-        for k in 0..q {
-            let angle = PI * (4 * k + 1) as f64 / (4.0 * half as f64);
-            m.cos[k] = angle.cos() as f32;
-            m.sin[k] = angle.sin() as f32;
-            m.post_cos[k] = (PI * k as f64 / half as f64).cos() as f32;
-            m.post_sin[k] = (PI * k as f64 / half as f64).sin() as f32;
-        }
-        m
-    }
-
-    pub(crate) fn run(&mut self, input: &[f32], out: &mut [f32], scale: f32) {
-        let m = self.half;
-        let q = m / 2;
-        let (input, out) = (&input[..m], &mut out[..2 * m]);
-        // a = input[2k], b = input[m - 1 - 2k].
-        for ((a, b), pair) in self
-            .re
-            .iter_mut()
-            .zip(self.im.iter_mut().rev())
-            .zip(input.as_chunks::<2>().0)
-        {
-            [*a, *b] = *pair;
-        }
-        let factors = self.cos.iter().zip(&self.sin);
-        for ((((re, im), &a), &b), (&c, &s)) in self
-            .fft
-            .early_re
-            .iter_mut()
-            .zip(self.fft.early_im.iter_mut())
-            .zip(&self.re)
-            .zip(&self.im)
-            .zip(factors)
-        {
-            *re = a * c + b * s;
-            *im = b * c - a * s;
-        }
-        self.fft.run(&mut self.re, &mut self.im);
-        let factors = self.post_cos.iter().zip(&self.post_sin);
-        for ((re, im), (&c, &s)) in self.re.iter_mut().zip(self.im.iter_mut()).zip(factors) {
-            let (a, b) = (*re, *im);
-            *re = (a * c + b * s) * scale;
-            *im = -(b * c - a * s) * scale;
-        }
-        // The even values from the front, the odd ones from the back.
-        for ((pair, &even), &odd) in self
-            .dct
-            .as_chunks_mut::<2>()
-            .0
-            .iter_mut()
-            .zip(&self.re)
-            .zip(self.im.iter().rev())
-        {
-            *pair = [even, odd];
-        }
-        out[..q].copy_from_slice(&self.dct[q..]);
-        for (o, &d) in out[q..m + q].iter_mut().zip(self.dct.iter().rev()) {
-            *o = -d;
-        }
-        for (o, &d) in out[m + q..].iter_mut().zip(&self.dct) {
-            *o = -d;
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------------- syntax
@@ -1168,6 +862,37 @@ pub(crate) fn read_channel(
     read_spectrum(bits, ics, quantised)
 }
 
+/// Windowing and overlap-add of a long frame between long frames, from the transform's `d` (see
+/// [`Imdct::dct`]) without writing its samples out first.
+fn overlap_long(
+    d: &[f32],
+    before: &[f32],
+    now: &[f32],
+    time: &mut [f32; FRAME],
+    overlap: &mut [f32; FRAME],
+) {
+    const N: usize = FRAME / 8;
+    fn fours(v: &[f32]) -> &[[f32; 4]; 2 * N] {
+        v.as_chunks().0.try_into().expect("a frame")
+    }
+    let (d, before, now) = (fours(d), fours(before), fours(now));
+    let time: &mut [[f32; 4]; 2 * N] = time.as_chunks_mut().0.try_into().expect("a frame");
+    let overlap: &mut [[f32; 4]; 2 * N] = overlap.as_chunks_mut().0.try_into().expect("a frame");
+    for k in 0..N {
+        // Four samples from the start of the frame and four from its end; both the frame's
+        // second half and the next one's first take the values of `d` back from the middle.
+        let back = 2 * N - 1 - k;
+        let (up, down) = (V4::load(&d[N + k]), V4::load(&d[N - 1 - k]));
+        let (o0, o1) = (V4::load(&overlap[k]), V4::load(&overlap[back]));
+        let (b0, b1) = (V4::load(&before[k]), V4::load(&before[back]));
+        let (n0, n1) = (V4::load(&now[k]), V4::load(&now[back]));
+        o0.add(up.mul(b0)).store(&mut time[k]);
+        o1.add(up.reversed().neg().mul(b1)).store(&mut time[back]);
+        down.neg().mul(n1).reversed().store(&mut overlap[k]);
+        down.neg().mul(n0.reversed()).store(&mut overlap[back]);
+    }
+}
+
 /// Windowing and overlap-add of one channel's coefficients into its 1024 time samples.
 pub(crate) fn synthesise(
     c: &mut Channel,
@@ -1199,6 +924,12 @@ pub(crate) fn synthesise(
         &t.sine_short
     };
     let flat = (FRAME - SHORT) / 2; // 448
+    if ics.sequence == ONLY_LONG {
+        let d = long_transform.dct(&c.coefficient, 2.0f32 / (2 * FRAME) as f32 / 32768.0);
+        overlap_long(d, long_before, long_now, &mut c.time, &mut c.overlap);
+        c.previous_shape = ics.shape;
+        return;
+    }
     if ics.sequence == EIGHT_SHORT {
         work.fill(0.0);
         for w in 0..8 {
@@ -1245,6 +976,30 @@ pub(crate) fn synthesise(
 }
 
 // --------------------------------------------------------------------------------- decoder
+
+/// Whether every sample is one sound has (not a number is none).
+fn is_sane(v: &[f32]) -> bool {
+    v.iter().fold(true, |sane, x| sane & (x.abs() < SANE_LEVEL))
+}
+
+/// Two channels, a sample of each in turn.
+fn interleave(left: &[f32], right: &[f32], out: &mut [f32]) {
+    for (o, (&l, &r)) in out
+        .as_chunks_mut::<2>()
+        .0
+        .iter_mut()
+        .zip(left.iter().zip(right))
+    {
+        *o = [l, r];
+    }
+}
+
+/// `v` as channel `at` of the `channels` in `out`.
+fn spread(v: &[f32], out: &mut [f32], at: usize, channels: usize) {
+    for (o, &x) in out.chunks_exact_mut(channels).zip(v) {
+        o[at] = x;
+    }
+}
 
 /// Why `decode` gave no sound.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2117,28 +1872,24 @@ impl FrameDecoder {
         for cc in self.coupling.iter_mut().flatten() {
             cc.overlapping = cc.present && cc.independent;
         }
-        let mut sane = true;
-        for ch in 0..core_channels {
-            // A frame of valid syntax can still ask for a gain no sound has: its samples
-            // overflow, and would stay in every filter that feeds back.
-            for &x in self.channel[ch].time.iter() {
-                if !(x.abs() < SANE_LEVEL) {
-                    sane = false;
-                }
-            }
-        }
+        // A frame of valid syntax can still ask for a gain no sound has: its samples overflow, and
+        // would stay in every filter that feeds back.
+        let sane = self.channel[..core_channels]
+            .iter()
+            .all(|c| is_sane(&c.time));
         if !sane {
             out[..samples * channels].fill(0.0);
             self.reset();
             return Err(FrameError::Damaged);
         }
         if !self.doubled {
-            for ch in 0..core_channels {
-                let at = program.output[ch];
-                let time = &self.channel[ch].time;
-                for n in 0..FRAME {
-                    out[n * channels + at] = time[n];
-                }
+            let out = &mut out[..FRAME * channels];
+            if let ([a, b], [0, 1]) = (&self.channel[..], &program.output[..]) {
+                interleave(&a.time, &b.time, out);
+                return Ok(FRAME);
+            }
+            for (c, &at) in self.channel.iter().zip(&program.output) {
+                spread(&c.time, out, at, channels);
             }
             return Ok(FRAME);
         }
@@ -2157,38 +1908,32 @@ impl FrameDecoder {
             let wide = &self.sbr_out;
             if program.is_mono() {
                 // The mono stream's two output channels (parametric stereo, or the same twice).
-                for n in 0..2 * FRAME {
-                    if channels == 2 {
-                        out[2 * n] = wide[0][n];
-                        out[2 * n + 1] = if produced == 2 {
-                            wide[1][n]
-                        } else {
-                            wide[0][n]
-                        };
-                    } else {
-                        out[n] = if produced == 2 {
-                            0.5f32 * (wide[0][n] + wide[1][n])
-                        } else {
-                            wide[0][n]
-                        };
+                let [left, right] = &**wide;
+                let right = if produced == 2 { right } else { left };
+                if channels == 2 {
+                    interleave(left, right, &mut out[..4 * FRAME]);
+                } else if produced == 2 {
+                    for (o, (l, r)) in out.iter_mut().zip(left.iter().zip(right)) {
+                        *o = 0.5f32 * (l + r);
                     }
+                } else {
+                    out[..2 * FRAME].copy_from_slice(left);
                 }
                 continue;
             }
-            for (k, &w) in wide.iter().enumerate().take(slot.channels()) {
-                let at = program.output[first + k];
-                for n in 0..2 * FRAME {
-                    out[n * channels + at] = w[n];
-                }
+            if channels == 2 && program.output[..] == [0, 1] && slot.channels() == 2 {
+                interleave(&wide[0], &wide[1], &mut out[..4 * FRAME]);
+                continue;
+            }
+            for (k, w) in wide.iter().enumerate().take(slot.channels()) {
+                spread(w, out, program.output[first + k], channels);
             }
         }
         // The same for what SBR made of it: an envelope can ask for any gain.
-        for n in 0..2 * FRAME * channels {
-            if !(out[n].abs() < SANE_LEVEL) {
-                out[..samples * channels].fill(0.0);
-                self.reset();
-                return Err(FrameError::Damaged);
-            }
+        if !is_sane(&out[..2 * FRAME * channels]) {
+            out[..samples * channels].fill(0.0);
+            self.reset();
+            return Err(FrameError::Damaged);
         }
         Ok(2 * FRAME)
     }

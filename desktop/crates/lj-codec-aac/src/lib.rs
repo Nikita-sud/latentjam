@@ -36,7 +36,7 @@
 //! seeking lands on the exact sample. See [`reader`] for how the first packets, damaged packets
 //! and the trims are handled.
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 // The decoder is a line-by-line port of the phone's C++: its index loops, element copies and
 // float literals stay as the C++ has them, so that the two can be read side by side and give
 // the same bits. `!(x < limit)` is deliberate: NaN must fail the test.
@@ -56,6 +56,7 @@ mod core;
 #[cfg(test)]
 mod fast_tests;
 mod huffman;
+mod imdct;
 #[cfg(test)]
 mod mctests;
 mod program;
@@ -67,6 +68,8 @@ mod tables;
 pub mod testenc;
 #[cfg(test)]
 mod tests;
+#[allow(unsafe_code)]
+mod v4;
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};

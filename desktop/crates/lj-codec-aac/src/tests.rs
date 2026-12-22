@@ -15,10 +15,11 @@ use crate::adts::{id3v2_len, AdtsHeader, AdtsIndex};
 use crate::bits::BitReader;
 use crate::core::{
     apply_stereo, apply_tns, next_noise, read_ics_info, read_scalefactors, read_sections,
-    read_spectrum, read_tns, synthesise, tables, Channel, FrameDecoder, FrameError, Ics, Imdct,
+    read_spectrum, read_tns, synthesise, tables, Channel, FrameDecoder, FrameError, Ics,
     EIGHT_SHORT, FRAME, LONG_START, LONG_STOP, MAX_OUTPUT, MAX_SFB, ONLY_LONG, SHORT,
 };
 use crate::huffman::HuffTable;
+use crate::imdct::Imdct;
 use crate::reader::HEADER_REACH;
 use crate::sbr::{analyse_slot, synthesise_slot, Cplx, SynthesisHistory};
 use crate::tables::*;
