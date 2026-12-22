@@ -93,6 +93,11 @@ pub trait EmbeddingBackend {
     fn load_model(&mut self) -> Result<(), EngineError>;
     /// `embed(descriptor)`: the track's raw audio vector.
     fn embed(&mut self, track: &TrackDescriptor) -> Result<Vec<f32>, EngineError>;
+    /// The text rows made with the vector [`embed`](Self::embed) just gave (the trusted one,
+    /// Engine B's), where the backend makes them: the desktop's engine has no text encoder.
+    fn text_rows(&mut self) -> [Option<Vec<f32>>; 2] {
+        [None, None]
+    }
 }
 
 /// `TextEncoder`: the on-device metadata text encoder.
@@ -1142,6 +1147,17 @@ impl SmartEngine {
                 v
             }
         };
+        self.put_text_row(track, &metadata, &vector, semantic)
+    }
+
+    /// Stores the text vector of `metadata`, `track`'s string, in the table `semantic` names.
+    fn put_text_row(
+        &mut self,
+        track: &TrackDescriptor,
+        metadata: &str,
+        vector: &[f32],
+        semantic: bool,
+    ) -> bool {
         if vector.len() != TEXT_DIM {
             return false;
         }
@@ -1157,16 +1173,16 @@ impl SmartEngine {
             (
                 s,
                 &mut self.sem_text_identities,
-                semantic_text_vector_identity(&metadata),
+                semantic_text_vector_identity(metadata),
             )
         } else {
             (
                 &mut self.text_index,
                 &mut self.text_identities,
-                text_vector_identity(&metadata),
+                text_vector_identity(metadata),
             )
         };
-        if table.upsert(&track.id, &vector).is_err() {
+        if table.upsert(&track.id, vector).is_err() {
             return false;
         }
         identities.put(&track.id, &identity);
@@ -1401,6 +1417,17 @@ impl SmartEngine {
             };
             if !self.validate_and_upsert(seed, &vector) {
                 return self.metadata_fallback(seed, library, length, history, companion_groups);
+            }
+            for (row, semantic) in self.backend.text_rows().into_iter().zip([false, true]) {
+                let table = if semantic {
+                    self.sem_text_index.as_ref()
+                } else {
+                    Some(&self.text_index)
+                };
+                if let Some(row) = row.filter(|_| table.is_some_and(|t| !t.contains(&seed.id))) {
+                    let metadata = self.text_string(seed, !semantic);
+                    self.put_text_row(seed, &metadata, &row, semantic);
+                }
             }
         }
 

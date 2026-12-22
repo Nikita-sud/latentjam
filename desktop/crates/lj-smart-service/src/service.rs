@@ -29,9 +29,8 @@ use lj_playback::model::TrackDescriptor as PlaybackTrack;
 use lj_playback::temporary::is_temporary_track_id;
 use lj_player::{Command, SmartAnswer, SmartPlanner, SmartRequest, TrackId};
 use lj_smart::chain::engine_config::{SmartEngineConfig, ARTIST_VARIETY_PENALTIES};
-use lj_smart::chain::engine_types::EngineError;
 use lj_smart::engine::chooser::{ChooserInputs, EngineNextTrackChooser, QueuePlanner};
-use lj_smart::engine::{EmbeddingBackend, EngineStores, QueueLabel, QueuePlan, SmartEngine};
+use lj_smart::engine::{required_audio_corpus, EngineStores, QueueLabel, QueuePlan, SmartEngine};
 use lj_smart::personal::app::{
     device_local_day, smart_companion_memberships, smart_history_for, smart_history_from_recent,
     smart_personal_playlists, ArtistKeysOf, PersonalModelCache,
@@ -43,6 +42,7 @@ use lj_smart::{SmartHistoryEvent, SmartPlaylist, TrackDescriptor};
 
 use crate::continuation::Continuations;
 use crate::descriptor::{content_hash, content_key, descriptor_of_row, smart_descriptor};
+use crate::seeds::{AnalyseFirst, AnalysedElsewhere, Ends, Seeds, Waiter};
 
 /// While the analysis runs, its new rows are read at most this often.
 pub const RELOAD_EVERY: Duration = Duration::from_secs(5 * 60);
@@ -110,7 +110,7 @@ pub struct SemanticAnswer {
     pub nearest: Duration,
 }
 
-enum Input {
+pub(crate) enum Input {
     Connect(Sender<Command>),
     Request(Box<SmartRequest>),
     /// Smart crossfade asks how `outgoing` → `incoming` fits (`transitionFit`).
@@ -146,7 +146,21 @@ enum Input {
     AnalysisRunning(bool),
     /// The stored analysis was deleted (Rebuild SMART analysis).
     AnalysisCleared,
+    /// The analysis made the rows of a song after the plan from it had stopped waiting.
+    SeedReady(String),
     Shutdown,
+}
+
+impl Input {
+    /// The wait for a seed this input ends when it is sent.
+    pub(crate) fn ends(&self) -> Option<Ends> {
+        match self {
+            Input::Request(_) => Some(Ends::Queue),
+            Input::Plan { .. } | Input::AnalysisCleared | Input::Shutdown => Some(Ends::Any),
+            Input::Settings(s) if !s.enabled => Some(Ends::Any),
+            _ => None,
+        }
+    }
 }
 
 /// What the service is built with.
@@ -193,6 +207,7 @@ pub struct SmartService {
     /// The analysis' last running state passed on (0 no, 1 yes, 2 never told).
     analysis_running: std::sync::atomic::AtomicU8,
     shared: Arc<Shared>,
+    seeds: Arc<Seeds>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -207,11 +222,13 @@ struct Shared {
 }
 
 /// The player's [`SmartPlanner`]: requests go to the service's thread.
-struct Planner(Sender<Input>);
+struct Planner(Sender<Input>, Arc<Seeds>);
 
 impl SmartPlanner for Planner {
     fn plan(&mut self, request: SmartRequest) {
-        let _ = self.0.send(Input::Request(Box::new(request)));
+        let input = Input::Request(Box::new(request));
+        self.1.sending(&input);
+        let _ = self.0.send(input);
     }
 
     fn transition_fits(&self) -> Option<Box<dyn TransitionFitSource + Send>> {
@@ -245,6 +262,8 @@ impl SmartService {
             hiding_artists: Mutex::new(HashMap::new()),
         });
         let s = Arc::clone(&shared);
+        let seeds = Arc::new(Seeds::new(tx.clone()));
+        let its_seeds = Arc::clone(&seeds);
         // SMART's big scans (the hub pass, the per-row passes) spread over a bounded set of
         // threads, half the cores at most, each at a lower priority so the sound and the window
         // keep theirs. The results do not depend on the count (`lj_smart::parallel`).
@@ -259,19 +278,27 @@ impl SmartService {
         lj_smart::parallel::configure(workers);
         let thread = std::thread::Builder::new()
             .name("smart".into())
-            .spawn(move || Worker::new(config, s).run(&rx))
+            .spawn(move || Worker::new(config, s, its_seeds).run(&rx))
             .expect("the SMART thread starts");
         SmartService {
             tx,
             analysis_running: std::sync::atomic::AtomicU8::new(2),
             shared,
+            seeds,
             thread: Mutex::new(Some(thread)),
         }
     }
 
     /// The planner to give the player ([`lj_player::PlayerCore::set_smart_planner`]).
     pub fn planner(&self) -> Box<dyn SmartPlanner> {
-        Box::new(Planner(self.tx.clone()))
+        Box::new(Planner(self.tx.clone(), Arc::clone(&self.seeds)))
+    }
+
+    /// Where a song SMART starts from is analysed when it is not analysed yet
+    /// ([`lj_app_analysis::Analysis::analyse_first`]). Without it such a start is planned from the
+    /// song's tags.
+    pub fn connect_analysis(&self, analyse: AnalyseFirst) {
+        self.seeds.connect(analyse);
     }
 
     /// Plans a whole queue of `length` from the library track `seed` over the tracks SMART may
@@ -424,6 +451,7 @@ impl SmartService {
     }
 
     fn send(&self, input: Input) {
+        self.seeds.sending(&input);
         let _ = self.tx.send(input);
     }
 
@@ -444,23 +472,6 @@ impl SmartService {
 impl Drop for SmartService {
     fn drop(&mut self) {
         self.shutdown();
-    }
-}
-
-/// The desktop analyses a seed in its own process, later: a seed not analysed yet plans from its
-/// tags (`queue=metadata-seed-unanalysed`), and is not remembered as failed.
-struct AnalysedElsewhere;
-
-impl EmbeddingBackend for AnalysedElsewhere {
-    fn load_model(&mut self) -> Result<(), EngineError> {
-        Ok(())
-    }
-
-    fn embed(&mut self, _track: &TrackDescriptor) -> Result<Vec<f32>, EngineError> {
-        Err(EngineError::AudioUnavailable {
-            technical_detail: Some("analysed by the analysis process".into()),
-            track_local: false,
-        })
     }
 }
 
@@ -618,6 +629,11 @@ struct Worker {
     clock: Arc<dyn Fn() -> i64 + Send + Sync>,
     zone: Option<Arc<dyn LocalOffset>>,
     shared: Arc<Shared>,
+    seeds: Arc<Seeds>,
+    /// The seed of the queue's plan when it was planned from its tags for want of its sound.
+    planned_unheard: Option<String>,
+    /// The store changed by a song SMART already has the rows of ([`Self::reload_if_changed`]).
+    own_rows: bool,
     player: Option<Sender<Command>>,
     engine: Option<SmartEngine>,
     chooser: EngineNextTrackChooser,
@@ -662,7 +678,7 @@ struct Worker {
 }
 
 impl Worker {
-    fn new(config: ServiceConfig, shared: Arc<Shared>) -> Worker {
+    fn new(config: ServiceConfig, shared: Arc<Shared>, seeds: Arc<Seeds>) -> Worker {
         let exclusions = SmartExclusions::new(LinesFile::new(
             config
                 .data_dir
@@ -678,6 +694,9 @@ impl Worker {
             clock: config.clock.unwrap_or_else(|| Arc::new(now_ms)),
             zone: config.zone,
             shared,
+            seeds,
+            planned_unheard: None,
+            own_rows: false,
             player: None,
             engine: None,
             chooser: EngineNextTrackChooser::new(),
@@ -734,6 +753,7 @@ impl Worker {
 
     /// Handles one input; false ends the thread.
     fn handle(&mut self, input: Input) -> bool {
+        self.seeds.taking(&input);
         match input {
             Input::Shutdown => return false,
             Input::Connect(player) => {
@@ -742,6 +762,8 @@ impl Worker {
                     self.publish_eligible();
                 }
             }
+            // The player asks again only once it no longer takes the answer before.
+            Input::Request(_) if self.seeds.given_up() => {}
             Input::Request(r) => {
                 let answer = self.answer(&r);
                 if let Some(p) = &self.player {
@@ -856,7 +878,20 @@ impl Worker {
                     self.tell(Command::InvalidateSmartFuture);
                 }
             }
-            Input::AnalysisRunning(running) => self.analysis_running = running,
+            Input::AnalysisRunning(running) => {
+                self.analysis_running = running;
+                self.own_rows = false;
+            }
+            Input::SeedReady(id) => {
+                // The queue planned without it is planned again, if it is still that one: the
+                // rows ahead only (`invalidateSmartFuture`), and only while the song they were
+                // planned from plays or is still ahead.
+                if self.settings.enabled && self.planned_unheard.as_ref() == Some(&id) {
+                    self.planned_unheard = None;
+                    self.chooser = EngineNextTrackChooser::new();
+                    self.tell(Command::ReplanSmartFrom(TrackId(id)));
+                }
+            }
             Input::AnalysisCleared => {
                 // As switching SMART off drops it: read again from the emptied stores at the
                 // next catch-up; the cached plan goes with the analysis it came from.
@@ -865,6 +900,9 @@ impl Worker {
                 self.signature = Vec::new();
                 self.loaded_at = None;
                 self.chooser = EngineNextTrackChooser::new();
+                self.seeds.forget();
+                self.planned_unheard = None;
+                self.own_rows = false;
                 self.update_status();
             }
         }
@@ -1079,7 +1117,7 @@ impl Worker {
         let mut engine = SmartEngine::new(
             config,
             engine_stores,
-            Box::new(AnalysedElsewhere),
+            Box::new(AnalysedElsewhere(Arc::clone(&self.seeds))),
             None,
             knowledge,
         );
@@ -1111,12 +1149,15 @@ impl Worker {
     }
 
     /// Reads the stored analysis again when it changed: at once once the analysis has stopped,
-    /// at most every [`RELOAD_EVERY`] while it runs.
+    /// at most every [`RELOAD_EVERY`] while it runs, or when the change is one song's rows SMART
+    /// was given already: a reload drops the snapshot the queue is planned with.
     fn reload_if_changed(&mut self) {
         let Some(engine) = self.engine.as_mut() else {
             return;
         };
-        if self.analysis_running && self.loaded_at.is_some_and(|at| at.elapsed() < RELOAD_EVERY) {
+        if (self.analysis_running || self.own_rows)
+            && self.loaded_at.is_some_and(|at| at.elapsed() < RELOAD_EVERY)
+        {
             return;
         }
         let signature = stores_signature(&self.data_dir);
@@ -1124,6 +1165,7 @@ impl Worker {
             return;
         }
         engine.reload_stored_rows();
+        self.own_rows = false;
         self.signature = signature;
         self.loaded_at = Some(Instant::now());
         self.unsynced = true;
@@ -1181,6 +1223,27 @@ impl Worker {
             closeness: fit.closeness,
             energy_gap: fit.energy_gap,
         })
+    }
+
+    /// The next plan is of `seed` over `candidates` other tracks. Its sound is asked for only
+    /// when the plan would use it: below the engine's least number of sound rows the phone
+    /// analyses the seed and plans from the tags all the same.
+    fn offer_seed(&self, seed: &str, candidates: usize, waiter: Waiter) {
+        let track = (self.by_id.get(seed))
+            .and_then(|&i| self.tracks.get(i))
+            .filter(|_| {
+                let rows = self.engine.as_ref().map_or(0, |e| e.loaded_rows().0);
+                rows + 1 >= required_audio_corpus(candidates + 1)
+            });
+        self.seeds.offer(track.cloned(), waiter);
+    }
+
+    /// The store holds, or soon will, the rows a plan was just given: nothing to read again.
+    fn note_adopted(&mut self) {
+        if self.seeds.adopted() && !self.analysis_running {
+            self.own_rows = true;
+            self.loaded_at = Some(Instant::now());
+        }
     }
 
     fn answer(&mut self, r: &SmartRequest) -> SmartAnswer {
@@ -1246,6 +1309,7 @@ impl Worker {
         if candidates.is_empty() {
             return SmartAnswer::nothing(r.token);
         }
+        self.offer_seed(&seed.id, candidates.len(), Waiter::Queue);
         let recent: Vec<String> = r.recent_ids.iter().map(|id| id.0.clone()).collect();
         let Some(engine) = self.engine.as_mut() else {
             return SmartAnswer::nothing(r.token);
@@ -1269,8 +1333,16 @@ impl Worker {
             .chooser
             .choose(&mut planner, &mut inputs, &seed, &recent, &candidates);
         let Labelled { label, planned, .. } = planner;
+        self.note_adopted();
+        if self.seeds.given_up() {
+            // Planned for nobody, perhaps without the seed's sound: not to be served later.
+            self.chooser = EngineNextTrackChooser::new();
+            return SmartAnswer::nothing(r.token);
+        }
         if let Some(label) = label {
             self.last_label = Some(label);
+            self.planned_unheard =
+                (label == QueueLabel::MetadataSeedUnanalysed).then(|| seed.id.clone());
             self.update_status();
         }
         if let Some(ids) = planned {
@@ -1389,11 +1461,13 @@ impl Worker {
             }),
             None => smart_history_from_recent(&[], &id, now),
         };
+        self.offer_seed(&seed.id, self.eligible_tracks.len(), Waiter::Start);
         let engine = self.engine.as_mut()?;
         let plan = engine.smart_queue(&seed, &self.eligible_tracks, length, &history, &self.groups);
         if let Some(line) = plan.second_log_line() {
             eprintln!("[smart] {line}");
         }
+        self.note_adopted();
         self.last_label = Some(plan.label);
         self.update_status();
         let mut positions = HashMap::with_capacity(plan.ids.len());
