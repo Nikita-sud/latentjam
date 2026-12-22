@@ -563,7 +563,12 @@ clear_history_confirm = privacy_clear_history_confirm
 clear_history_copies : Deleting the history also deletes any damaged copies of it that were set aside.
 history_empty = privacy_history_empty
 remember_searches = privacy_recent_searches
-remember_searches_body : Show what you searched for before you type.
+remember_searches_body = privacy_remember_searches_body
+searches_off_body = privacy_disable_searches_body
+clear_searches = privacy_clear_searches
+clear_searches_body = privacy_clear_searches_body
+clear_searches_confirm = privacy_clear_searches_confirm
+privacy_clear_failed = privacy_data_clear_failed
 on_device = settings_section_privacy
 on_device_body = privacy_local_body
 ## Settings → Local backup: the phone's backup page (export and restore) and its import of a

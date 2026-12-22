@@ -124,6 +124,9 @@ pub enum Dialog {
     /// Turning the history off: keep or delete what is there.
     HistoryOff,
     ClearHistory,
+    /// Turning "Recent searches" off: keep or delete the ones there.
+    SearchesOff,
+    ClearSearches,
     /// The tracks the analysis could not analyse.
     AnalysisFailures,
     /// "Rebuild SMART analysis?"
@@ -228,6 +231,9 @@ pub enum X {
     AskClearHistory,
     ClearHistory,
     RememberSearches(bool),
+    SearchesChoice(HistoryChoice),
+    AskClearSearches,
+    ClearSearches,
     RemoveFolder(PathBuf),
     RestoreHidden,
     RecentPick(String),
@@ -1650,11 +1656,30 @@ impl App {
                 self.send(Command::ClearHistory(request));
                 Task::none()
             }
-            X::RememberSearches(on) => {
-                self.settings.remember_searches = on;
-                self.settings.save(&self.deps.dirs.data);
-                self.send(Command::SetRememberSearches(on));
+            // The phone asks what happens to the queries there are (SettingsScreens.kt:3615).
+            X::RememberSearches(false) if self.x.stores.recent_total > 0 => {
+                self.x.dialog = Some(Dialog::SearchesOff);
                 Task::none()
+            }
+            X::RememberSearches(on) => {
+                self.remember_searches(on);
+                Task::none()
+            }
+            X::SearchesChoice(c) => {
+                self.x.dialog = None;
+                self.remember_searches(false);
+                match c {
+                    HistoryChoice::Keep => Task::none(),
+                    HistoryChoice::Delete => self.clear_searches(),
+                }
+            }
+            X::AskClearSearches => {
+                self.x.dialog = Some(Dialog::ClearSearches);
+                Task::none()
+            }
+            X::ClearSearches => {
+                self.x.dialog = None;
+                self.clear_searches()
             }
             X::RemoveFolder(path) => match self.library.remove_folder(&path) {
                 Ok(true) => {
@@ -1719,10 +1744,7 @@ impl App {
                 self.x.stores.forget_search(&q);
                 Task::none()
             }
-            X::RecentClear => {
-                self.x.stores.clear_searches();
-                Task::none()
-            }
+            X::RecentClear => self.clear_searches(),
             X::Info(song) => {
                 self.menu = None;
                 let Some(t) = self.lib.core.get(song).cloned() else {
@@ -2220,6 +2242,20 @@ impl App {
         Task::none()
     }
 
+    fn remember_searches(&mut self, on: bool) {
+        self.settings.remember_searches = on;
+        self.settings.save(&self.deps.dirs.data);
+        self.send(Command::SetRememberSearches(on));
+    }
+
+    fn clear_searches(&mut self) -> Task<Message> {
+        if self.x.stores.clear_searches() {
+            Task::none()
+        } else {
+            self.tell(s::privacy_clear_failed().to_string())
+        }
+    }
+
     fn submit(&mut self) -> Task<Message> {
         match self.x.dialog.take() {
             Some(Dialog::Name {
@@ -2341,6 +2377,7 @@ impl App {
                 Task::none()
             }
             Some(Dialog::ClearHistory) => self.update_x(X::ClearHistory),
+            Some(Dialog::ClearSearches) => self.update_x(X::ClearSearches),
             Some(Dialog::RebuildSmart) => self.update_smart(super::smart_page::Sp::Rebuild),
             Some(d @ Dialog::EqPreset(_)) => {
                 self.x.dialog = Some(d);

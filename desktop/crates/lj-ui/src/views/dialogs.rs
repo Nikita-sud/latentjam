@@ -710,6 +710,32 @@ fn bulk_dialog<'a>(
     modal(app, f, 640.0, body.into())
 }
 
+/// A question: its words and its answers, in the order shown.
+fn question<'a>(
+    app: &'a App,
+    f: &Frame,
+    head: &str,
+    body: impl Into<String>,
+    answers: Vec<(Kind, &'static str, X)>,
+) -> El<'a> {
+    let answers = answers
+        .into_iter()
+        .map(|(kind, words, m)| kind_button(app.look, kind, words, None, 40.0, Some(x(m))))
+        .collect();
+    modal(
+        app,
+        f,
+        440.0,
+        column![
+            title(app, head),
+            para(body.into(), BODY, app.look.p.dim),
+            buttons(answers)
+        ]
+        .spacing(20)
+        .into(),
+    )
+}
+
 pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
     let look = app.look;
     let p = look.p;
@@ -778,6 +804,35 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
             ]
             .spacing(20)
             .into(),
+        ),
+        Dialog::SearchesOff => question(
+            app,
+            f,
+            s::remember_searches(),
+            s::searches_off_body(),
+            vec![
+                (Kind::Text, s::cancel(), X::Cancel),
+                (
+                    Kind::Text,
+                    s::delete_existing(),
+                    X::SearchesChoice(HistoryChoice::Delete),
+                ),
+                (
+                    Kind::Filled,
+                    s::keep_existing(),
+                    X::SearchesChoice(HistoryChoice::Keep),
+                ),
+            ],
+        ),
+        Dialog::ClearSearches => question(
+            app,
+            f,
+            s::clear_searches(),
+            s::clear_searches_confirm(),
+            vec![
+                (Kind::Text, s::cancel(), X::Cancel),
+                (Kind::Filled, s::clear(), X::ClearSearches),
+            ],
         ),
         Dialog::AnalysisFailures => failures_dialog(app, f),
         Dialog::M3u(offer) => m3u_dialog(app, f, offer),

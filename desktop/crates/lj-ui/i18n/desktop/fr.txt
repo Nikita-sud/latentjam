@@ -454,10 +454,6 @@ fr: Illisible pour le moment. Ses morceaux et leur analyse sont conservés jusqu
 en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
 fr: Peut être lu, mais ses morceaux n’y sont plus pour le moment. Eux et leur analyse sont conservés jusqu’à leur retour.
 
-[remember_searches_body]
-en: Show what you searched for before you type.
-fr: Affiche vos recherches précédentes avant que vous ne tapiez.
-
 [about_body]
 ## About: what the app is.
 en: An on-device music player. Free software under the Apache License 2.0.

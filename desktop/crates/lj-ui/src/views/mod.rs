@@ -42,6 +42,8 @@ mod page_shots;
 mod pages;
 mod panel;
 mod playlists;
+#[cfg(test)]
+mod privacy_shots;
 mod rows;
 mod settings;
 mod sidebar;

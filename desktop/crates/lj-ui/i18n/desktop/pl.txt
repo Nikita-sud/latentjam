@@ -454,10 +454,6 @@ pl: Nie można go teraz odczytać. Jego utwory i ich analiza zostają zachowane,
 en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
 pl: Można go odczytać, ale nie ma w nim teraz jego utworów. One i ich analiza są zachowane, dopóki nie wrócą.
 
-[remember_searches_body]
-en: Show what you searched for before you type.
-pl: Pokazuj wcześniejsze wyszukiwania, zanim zaczniesz pisać.
-
 [about_body]
 ## About: what the app is.
 en: An on-device music player. Free software under the Apache License 2.0.

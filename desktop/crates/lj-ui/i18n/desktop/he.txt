@@ -454,10 +454,6 @@ he: לא ניתן לקרוא אותה כרגע. השירים שלה והניתו
 en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
 he: ניתן לקרוא אותה, אבל השירים שלה לא נמצאים בה כרגע. הם והניתוח שלהם נשמרים עד שיחזרו.
 
-[remember_searches_body]
-en: Show what you searched for before you type.
-he: הצגת החיפושים הקודמים לפני ההקלדה.
-
 [about_body]
 ## About: what the app is.
 en: An on-device music player. Free software under the Apache License 2.0.

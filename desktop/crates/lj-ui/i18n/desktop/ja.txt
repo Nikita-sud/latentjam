@@ -454,10 +454,6 @@ ja: 今は読み込めません。戻るまで、曲とその解析は保持さ�
 en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
 ja: 読み込めますが、曲が現在ありません。曲とその解析は、曲が戻るまで保持されます。
 
-[remember_searches_body]
-en: Show what you searched for before you type.
-ja: 入力する前に、以前の検索内容を表示します。
-
 [about_body]
 ## About: what the app is.
 en: An on-device music player. Free software under the Apache License 2.0.

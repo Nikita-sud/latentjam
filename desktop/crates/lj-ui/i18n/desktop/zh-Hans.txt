@@ -454,10 +454,6 @@ zh-Hans: 暂时无法读取。在它恢复之前，其中的歌曲及其分析�
 en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
 zh-Hans: 可以读取，但其中的歌曲目前不在。歌曲及其分析会一直保留，直到它们回来。
 
-[remember_searches_body]
-en: Show what you searched for before you type.
-zh-Hans: 在输入前显示你以前搜索过的内容。
-
 [about_body]
 ## About: what the app is.
 en: An on-device music player. Free software under the Apache License 2.0.

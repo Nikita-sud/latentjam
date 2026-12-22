@@ -454,10 +454,6 @@ pt-PT: Não é possível ler neste momento. As músicas e a respetiva análise s
 en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
 pt-PT: Pode ser lida, mas as músicas não estão nela neste momento. Elas e a respetiva análise são mantidas até voltarem.
 
-[remember_searches_body]
-en: Show what you searched for before you type.
-pt-PT: Mostra as pesquisas anteriores antes de começar a escrever.
-
 [about_body]
 ## About: what the app is.
 en: An on-device music player. Free software under the Apache License 2.0.

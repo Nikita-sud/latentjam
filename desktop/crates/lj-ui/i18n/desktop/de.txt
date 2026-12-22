@@ -454,10 +454,6 @@ de: Kann gerade nicht gelesen werden. Seine Titel und ihre Analyse bleiben erhal
 en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
 de: Kann gelesen werden, aber seine Titel sind gerade nicht darin. Sie und ihre Analyse bleiben erhalten, bis sie wieder da sind.
 
-[remember_searches_body]
-en: Show what you searched for before you type.
-de: Zeigt, wonach du schon gesucht hast, bevor du tippst.
-
 [about_body]
 ## About: what the app is.
 en: An on-device music player. Free software under the Apache License 2.0.

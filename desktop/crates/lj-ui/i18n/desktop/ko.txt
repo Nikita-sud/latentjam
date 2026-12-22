@@ -454,10 +454,6 @@ ko: 지금은 읽을 수 없습니다. 다시 연결될 때까지 곡과 분석�
 en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
 ko: 읽을 수는 있지만 지금 곡이 들어 있지 않습니다. 곡과 분석은 다시 돌아올 때까지 보관됩니다.
 
-[remember_searches_body]
-en: Show what you searched for before you type.
-ko: 입력하기 전에 이전 검색어를 표시합니다.
-
 [about_body]
 ## About: what the app is.
 en: An on-device music player. Free software under the Apache License 2.0.

@@ -804,6 +804,7 @@ fn privacy<'a>(app: &'a App) -> El<'a> {
     let p = app.look.p;
     let look = app.look;
     let n = app.x.plays.events;
+    let searches = app.x.stores.recent_total;
     column![
         card(
             app,
@@ -854,16 +855,39 @@ fn privacy<'a>(app: &'a App) -> El<'a> {
         card(
             app,
             s::remember_searches(),
-            setting_row(
-                app,
-                s::remember_searches(),
-                s::remember_searches_body(),
-                switch(
-                    look,
-                    app.settings.remember_searches,
-                    Message::X(X::RememberSearches(!app.settings.remember_searches))
-                )
-            )
+            column![
+                setting_row(
+                    app,
+                    s::remember_searches(),
+                    s::remember_searches_body(),
+                    switch(
+                        look,
+                        app.settings.remember_searches,
+                        Message::X(X::RememberSearches(!app.settings.remember_searches))
+                    )
+                ),
+                setting_row(
+                    app,
+                    s::clear_searches(),
+                    s::clear_searches_body(),
+                    row![
+                        label(crate::i18n::count(searches as u64), SECONDARY, p.dim),
+                        kind_button(
+                            look,
+                            Kind::Text,
+                            s::clear(),
+                            None,
+                            36.0,
+                            (searches > 0).then_some(Message::X(X::AskClearSearches))
+                        )
+                    ]
+                    .spacing(4)
+                    .align_y(Alignment::Center)
+                    .into()
+                ),
+            ]
+            .spacing(10)
+            .into()
         ),
     ]
     .spacing(12)

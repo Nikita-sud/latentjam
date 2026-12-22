@@ -454,10 +454,6 @@ ar: لا يمكن قراءته الآن. أغانيه وتحليلها محفو�
 en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
 ar: يمكن قراءته، لكن أغانيه ليست فيه الآن. يتم الاحتفاظ بها وبتحليلها حتى تعود.
 
-[remember_searches_body]
-en: Show what you searched for before you type.
-ar: عرض ما بحثت عنه سابقًا قبل أن تكتب.
-
 [about_body]
 ## About: what the app is.
 en: An on-device music player. Free software under the Apache License 2.0.

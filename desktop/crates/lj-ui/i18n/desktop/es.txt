@@ -454,10 +454,6 @@ es: No se puede leer ahora mismo. Sus canciones y su análisis se conservan hast
 en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
 es: Se puede leer, pero sus canciones no están ahora en ella. Ellas y su análisis se conservan hasta que vuelvan.
 
-[remember_searches_body]
-en: Show what you searched for before you type.
-es: Muestra tus búsquedas anteriores antes de que escribas.
-
 [about_body]
 ## About: what the app is.
 en: An on-device music player. Free software under the Apache License 2.0.
