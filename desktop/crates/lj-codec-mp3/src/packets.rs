@@ -14,7 +14,7 @@ use crate::layer3::{Layer3, Outcome};
 pub struct FrameDecoder {
     l3: Layer3,
     l12: Layer12,
-    pcm: Vec<f64>,
+    pcm: Vec<f32>,
 }
 
 impl FrameDecoder {
@@ -50,7 +50,7 @@ impl FrameDecoder {
         self.pcm.resize(n, 0.0);
         // As the stream reader hands them out: whatever the layer decoder left (silence where
         // it could not decode).
-        out.extend(self.pcm.iter().map(|&v| v as f32));
+        out.extend_from_slice(&self.pcm);
         Some((h, matches!(outcome, Outcome::Ok)))
     }
 }

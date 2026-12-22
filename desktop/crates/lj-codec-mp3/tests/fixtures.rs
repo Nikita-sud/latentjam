@@ -1,8 +1,9 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! Tests over the corpus `make-fixtures.sh` generates. Skipped (passing) when `LJ_MP3_FIXTURES`
-//! is not set. See the script for how every reference was made.
+//! Tests over the corpus `make-fixtures.sh` generates. They are ignored: run them with
+//! `LJ_MP3_FIXTURES` set to its folder and `-- --ignored`. See the script for how every
+//! reference was made.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -13,8 +14,8 @@ use std::time::Instant;
 
 use lj_codec_mp3::Mp3Reader;
 
-fn corpus() -> Option<PathBuf> {
-    std::env::var_os("LJ_MP3_FIXTURES").map(PathBuf::from)
+fn corpus() -> PathBuf {
+    PathBuf::from(std::env::var_os("LJ_MP3_FIXTURES").expect("LJ_MP3_FIXTURES is not set"))
 }
 
 fn audio_files(dir: &Path) -> Vec<PathBuf> {
@@ -123,11 +124,9 @@ const MAX_LIMIT: f64 = 6.1035e-5; // 2^-14
 /// Files whose reference decoders disagree with the standard or each other in a known way are
 /// listed in the script's notes; the test reports every number.
 #[test]
+#[ignore = "needs LJ_MP3_FIXTURES, the files of tests/make-fixtures.sh"]
 fn accuracy_against_reference_decoders() {
-    let Some(dir) = corpus() else {
-        eprintln!("LJ_MP3_FIXTURES not set: skipped");
-        return;
-    };
+    let dir = corpus();
     let mut worst: BTreeMap<String, (f64, f64, String)> = BTreeMap::new();
     let mut failures = Vec::new();
     let mut checked = 0;
@@ -174,11 +173,9 @@ fn accuracy_against_reference_decoders() {
 /// Clean corpus streams must decode without a single damaged frame (CRC-protected ones
 /// included: a false CRC failure would show here).
 #[test]
+#[ignore = "needs LJ_MP3_FIXTURES, the files of tests/make-fixtures.sh"]
 fn clean_streams_have_no_damaged_frames() {
-    let Some(dir) = corpus() else {
-        eprintln!("LJ_MP3_FIXTURES not set: skipped");
-        return;
-    };
+    let dir = corpus();
     let mut bad = Vec::new();
     for path in audio_files(&dir) {
         let (_, r) = decode_raw(&path);
@@ -241,11 +238,9 @@ fn correlation(a: &[f32], b: &[f32], ch: usize, lag: isize) -> f64 {
 /// With a LAME tag the output must be the encoder's input exactly in length and aligned with
 /// it (best correlation at lag 0), and must equal mpg123's own gapless output.
 #[test]
+#[ignore = "needs LJ_MP3_FIXTURES, the files of tests/make-fixtures.sh"]
 fn gapless_output_matches_the_original() {
-    let Some(dir) = corpus() else {
-        eprintln!("LJ_MP3_FIXTURES not set: skipped");
-        return;
-    };
+    let dir = corpus();
     let mut checked = 0;
     let mut bad = Vec::new();
     let mut worst_corr = 1f64;
@@ -330,11 +325,9 @@ fn gapless_output_matches_the_original() {
 
 /// Seeking anywhere and reading on gives exactly the samples straight decoding gives there.
 #[test]
+#[ignore = "needs LJ_MP3_FIXTURES, the files of tests/make-fixtures.sh"]
 fn seek_is_sample_exact() {
-    let Some(dir) = corpus() else {
-        eprintln!("LJ_MP3_FIXTURES not set: skipped");
-        return;
-    };
+    let dir = corpus();
     let mut seeks = 0;
     let mut bad = Vec::new();
     for path in audio_files(&dir) {
@@ -438,11 +431,9 @@ fn survive(bytes: Vec<u8>) -> Result<(), String> {
 
 /// Thousands of truncated and bit-flipped variants: no panic, no hang, no absurd output.
 #[test]
+#[ignore = "needs LJ_MP3_FIXTURES, the files of tests/make-fixtures.sh"]
 fn damaged_files_never_panic() {
-    let Some(dir) = corpus() else {
-        eprintln!("LJ_MP3_FIXTURES not set: skipped");
-        return;
-    };
+    let dir = corpus();
     let picks = [
         "gen_l1_48k_joint.mp1",
         "gen_l3_44k_all_is.mp3",
@@ -519,11 +510,9 @@ fn damaged_files_never_panic() {
 /// Damage inside a stream costs only the frames it touches: the output keeps its length and
 /// frames away from the damage decode exactly as before.
 #[test]
+#[ignore = "needs LJ_MP3_FIXTURES, the files of tests/make-fixtures.sh"]
 fn a_damaged_frame_is_silence_of_the_right_length() {
-    let Some(dir) = corpus() else {
-        eprintln!("LJ_MP3_FIXTURES not set: skipped");
-        return;
-    };
+    let dir = corpus();
     for p in [
         "l3_44k_crc_cbr192.mp3",
         "l3_44k_js_cbr128.mp3",
@@ -571,12 +560,9 @@ fn a_damaged_frame_is_silence_of_the_right_length() {
 
 /// Release-mode speed on a 5-minute 320 kbit/s stereo file: `cargo test --release -- --ignored`.
 #[test]
-#[ignore]
+#[ignore = "needs LJ_MP3_FIXTURES, the files of tests/make-fixtures.sh"]
 fn speed() {
-    let Some(dir) = corpus() else {
-        eprintln!("LJ_MP3_FIXTURES not set: skipped");
-        return;
-    };
+    let dir = corpus();
     let path = dir.join("speed_5min_320.mp3");
     let bytes = fs::read(&path).unwrap();
     let mut best = f64::MAX;

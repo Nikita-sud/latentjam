@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Layer III Huffman tables (ISO/IEC 11172-3 Table B.7) and decoding of the big-values and
-//! count1 regions. Each table is listed as (codeword, length) for x = 0.., y = 0.. in row order;
+//! count1 regions, up to the values' |q|^(4/3). Each table is listed as (codeword, length) for x = 0.., y = 0.. in row order;
 //! the unit tests prove every table is a complete prefix code of the standard's size.
 
 use std::sync::OnceLock;
@@ -263,6 +263,17 @@ pub(crate) const QUAD_A: [Code; 16] = [
     (7, 4), (3, 5), (6, 5), (0, 6), (7, 5), (2, 6), (3, 6), (1, 6),
 ];
 
+/// Table B is the four values themselves, inverted.
+const QUAD_B: [Code; 16] = {
+    let mut t = [(0, 4); 16];
+    let mut i = 0;
+    while i < 16 {
+        t[i].0 = 15 - i as u16;
+        i += 1;
+    }
+    t
+};
+
 /// The codewords and edge size of each big-values table number (0..=15 and the two shared
 /// sets); `None` for table 0 (all zero) and the unused 4 and 14.
 pub(crate) fn codes(table: usize) -> Option<(&'static [Code], usize)> {
@@ -301,12 +312,15 @@ pub(crate) const LINBITS: [u32; 32] = [
 /// piece), or, with `SUB` set too, the start of a sub-table.
 pub(crate) struct Decoder {
     entries: Vec<u16>,
+    /// Whole steps, signs included, by the next `ROOT_BITS` bits: see [`Decoder::runs`].
+    runs: Box<[u32; 1 << ROOT_BITS]>,
 }
 
 const ROOT_BITS: u32 = 10;
 const SUB_BITS: u32 = 5;
 const SPECIAL: u16 = 0x8000;
 const SUB: u16 = 0xC000;
+const FOUR: u32 = 1 << 24;
 /// Longest codeword of the tables (13).
 const MAX_CODE: u32 = 19;
 
@@ -324,7 +338,8 @@ impl Decoder {
     /// Builds from codewords, which must be a complete prefix code of at most `MAX_CODE` bits.
     /// For table index i `symbol(i)` is the value it decodes to, how many sign bits follow, and
     /// whether a value is escaped.
-    fn build(codes: &[Code], symbol: impl Fn(usize) -> (u8, u32, bool)) -> Decoder {
+    /// `pairs`: the symbols are pairs of big values, not quadruples of count1.
+    fn build(codes: &[Code], pairs: bool, symbol: impl Fn(usize) -> (u8, u32, bool)) -> Decoder {
         let mut entries = vec![0u16; 1 << ROOT_BITS];
         for (i, &(code, len)) in codes.iter().enumerate() {
             let (code, mut left) = (code as usize, len as u32);
@@ -349,7 +364,46 @@ impl Decoder {
             };
             entries[first..first + (1 << (width - left))].fill(entry);
         }
-        Decoder { entries }
+        let mut decoder = Decoder {
+            entries,
+            runs: Box::new([0; 1 << ROOT_BITS]),
+        };
+        for i in 0..1 << ROOT_BITS {
+            decoder.runs[i] = decoder.run(i, pairs);
+        }
+        decoder
+    }
+
+    /// The entry of `runs` for the bits `i`: what decodes from them alone. From the low bits:
+    /// four values of five bits each, indices into [`Values::small`] (for the big values that is
+    /// one pair and zeros, or two pairs), the bits used (4), and `FOUR` when there are two pairs.
+    /// 0 when not even one step fits.
+    fn run(&self, i: usize, pairs: bool) -> u32 {
+        let mut w = (i as u64) << (64 - ROOT_BITS);
+        let (mut entry, mut used) = (0, 0);
+        for n in 0..if pairs { 2 } else { 1 } {
+            let step = self.decode(w);
+            // Codes are prefix-free: one that ends within the known bits is the right one.
+            if step.escaped || used + step.used > ROOT_BITS {
+                break;
+            }
+            w <<= step.code;
+            let values = if pairs {
+                [step.symbol >> 4, step.symbol & 15, 0, 0]
+            } else {
+                [3, 2, 1, 0].map(|b| step.symbol >> b & 1)
+            };
+            for (k, v) in values.into_iter().enumerate() {
+                if v != 0 {
+                    let negative = (w >> 63) as u32;
+                    entry |= (negative << 4 | v) << (5 * (2 * n + k));
+                    w <<= 1;
+                }
+            }
+            used += step.used;
+            entry = entry & 0xF_FFFF | used << 20 | if n == 1 { FOUR } else { 0 };
+        }
+        entry
     }
 
     /// The step at the top of `w`; its code takes at most `MAX_CODE` bits.
@@ -393,7 +447,8 @@ struct Tables {
     decoders: Vec<Decoder>,
     /// Table number to its decoder; `None` for table 0 and the unused ones.
     big: [Option<u8>; 32],
-    quad_a: Decoder,
+    /// The count1 tables A and B.
+    quads: [Decoder; 2],
 }
 
 impl Tables {
@@ -406,13 +461,14 @@ impl Tables {
 fn tables() -> &'static Tables {
     static T: OnceLock<Tables> = OnceLock::new();
     T.get_or_init(|| {
+        let quad = |i: usize| (i as u8, i.count_ones(), false);
         let mut decoders = Vec::new();
         let mut big = [None; 32];
         for t in 0..32 {
             let Some((c, edge)) = codes(t) else { continue };
             if !matches!(t, 17..=23 | 25..=31) {
                 // Tables 16 to 31 escape the value 15.
-                decoders.push(Decoder::build(c, |i| {
+                decoders.push(Decoder::build(c, true, |i| {
                     let (x, y) = (i / edge, i % edge);
                     let signs = (x != 0) as u32 + (y != 0) as u32;
                     ((x << 4 | y) as u8, signs, t >= 16 && (x == 15 || y == 15))
@@ -423,30 +479,62 @@ fn tables() -> &'static Tables {
         Tables {
             decoders,
             big,
-            quad_a: Decoder::build(&QUAD_A, |i| (i as u8, i.count_ones(), false)),
+            quads: [
+                Decoder::build(&QUAD_A, false, quad),
+                Decoder::build(&QUAD_B, false, quad),
+            ],
         }
     })
 }
 
-/// `v` with the sign `negative` (0 or 1).
-#[inline(always)]
-fn signed(v: u32, negative: u32) -> i32 {
-    (v ^ negative.wrapping_neg()).wrapping_add(negative) as i32
+/// What a decoded number stands for before its band's gain: |q|^(4/3) with q's sign.
+struct Values {
+    /// For q = 0..=15, then for 0..=-15.
+    small: [f64; 32],
+    /// For every q the Huffman data can produce (15 + 2^13 - 1).
+    all: [f64; 8207],
 }
 
-/// One value of a pair with an escape: `linbits` more bits for 15, then the sign unless the
-/// value is 0. Takes them from the top of `w` and counts them in `used`.
-fn escaped_value(mut v: u32, linbits: u32, w: &mut u64, used: &mut u32) -> i32 {
-    if v == 15 {
-        v += (*w >> (64 - linbits)) as u32;
-        *w <<= linbits;
-        *used += linbits;
+fn values() -> &'static Values {
+    static V: OnceLock<Box<Values>> = OnceLock::new();
+    V.get_or_init(|| {
+        let power = |i: usize| i as f64 * (i as f64).cbrt();
+        Box::new(Values {
+            small: std::array::from_fn(|i| if i < 16 { power(i) } else { -power(i - 16) }),
+            all: std::array::from_fn(power),
+        })
+    })
+}
+
+impl Values {
+    /// The value of `v` with the sign `negative` (0 or 1).
+    #[inline(always)]
+    fn signed(&self, v: u32, negative: u64) -> f64 {
+        let v = self.all[(v as usize).min(self.all.len() - 1)];
+        f64::from_bits(v.to_bits() ^ negative << 63)
     }
-    let coded = (v != 0) as u32;
-    let negative = (*w >> 63) as u32 & coded;
-    *w <<= coded;
-    *used += coded;
-    signed(v, negative)
+
+    /// One value of a pair: for 15 of an escaped one `linbits` more bits, then the sign unless
+    /// the value is 0. Takes them from the top of `w` and counts them in `used`.
+    #[inline(always)]
+    fn read(&self, mut v: u32, linbits: u32, w: &mut u64, used: &mut u32) -> f64 {
+        if v == 15 && linbits > 0 {
+            v += (*w >> (64 - linbits)) as u32;
+            *w <<= linbits;
+            *used += linbits;
+        }
+        let coded = (v != 0) as u32;
+        let negative = *w >> 63 & coded as u64;
+        *w <<= coded;
+        *used += coded;
+        self.signed(v, negative)
+    }
+
+    /// The four values of an entry of [`Decoder::runs`].
+    #[inline(always)]
+    fn four(&self, run: u32) -> [f64; 4] {
+        [0, 5, 10, 15].map(|at| self.small[(run >> at & 31) as usize])
+    }
 }
 
 /// Why a granule's Huffman data could not be used.
@@ -458,19 +546,23 @@ pub(crate) enum HuffError {
     Overrun,
 }
 
-/// Decodes the big-values and count1 regions of one granule into `out` (576 integers).
-/// `regions` are the big-values region ends (line indices, ascending, the last one is
-/// big_values * 2); `end_bit` is where the granule's part 2 + 3 ends in `br`. Returns the
-/// number of lines that may be nonzero (all lines from there on are zero).
+/// Decodes the big-values and count1 regions of one granule into `out`: |q|^(4/3) with q's sign
+/// for each of the 576 lines. `regions` are the big-values region ends (line indices, ascending,
+/// the last one is big_values * 2); `end_bit` is where the granule's part 2 + 3 ends in `br`.
+/// Returns the number of lines that may be nonzero (all lines from there on are zero).
 pub(crate) fn decode_spectrum(
     br: &mut BitReader,
     end_bit: usize,
     table_select: [u8; 3],
     regions: [usize; 3],
     count1_table_b: bool,
-    out: &mut [i32; 576],
+    out: &mut [f64; 576],
 ) -> Result<usize, HuffError> {
-    let t = tables();
+    /// Entries of `runs` that one window of 56 bits serves.
+    const RUNS: usize = 5;
+    // The longest pair fits one window, too.
+    const _: () = assert!(RUNS as u32 * ROOT_BITS <= 56 && MAX_CODE + 2 * (13 + 1) <= 56);
+    let (t, values) = (tables(), values());
     // A copy the compiler can keep in registers.
     let mut bits = *br;
     let mut i = 0usize;
@@ -481,7 +573,7 @@ pub(crate) fn decode_spectrum(
         }
         let sel = table_select[r] as usize;
         if sel == 0 {
-            out[i..stop].fill(0);
+            out[i..stop].fill(0.0);
             i = stop;
             continue;
         }
@@ -489,29 +581,42 @@ pub(crate) fn decode_spectrum(
             return Err(HuffError::BadTable);
         };
         let linbits = LINBITS[sel];
-        // The longest pair fits one window of 56 bits.
-        const _: () = assert!(MAX_CODE + 2 * (13 + 1) <= 56);
         while i < stop {
+            // One or two pairs per look-up while two are left.
+            let mut w = bits.window();
+            let mut used = 0;
+            let mut run = 0;
+            for _ in 0..RUNS {
+                if i + 4 > stop {
+                    break;
+                }
+                run = dec.runs[(w >> (64 - ROOT_BITS)) as usize];
+                if run == 0 {
+                    break;
+                }
+                if let Some(out) = out.get_mut(i..i + 4) {
+                    out.copy_from_slice(&values.four(run));
+                }
+                let n = run >> 20 & 15;
+                w <<= n;
+                used += n;
+                i += if run & FOUR != 0 { 4 } else { 2 };
+            }
+            bits.used(used);
+            if i >= stop || run != 0 && i + 4 <= stop {
+                continue;
+            }
+            // A pair alone, its code of any length: the region's last or one `runs` has not.
             let w = bits.window();
             let step = dec.decode(w);
-            let (x, y) = (step.symbol >> 4, step.symbol & 15);
-            let (x, y) = if step.escaped {
-                let (mut w, mut used) = (w << step.code, step.code);
-                let x = escaped_value(x, linbits, &mut w, &mut used);
-                let y = escaped_value(y, linbits, &mut w, &mut used);
-                bits.used(used);
-                (x, y)
-            } else {
-                bits.used(step.used);
-                // x's sign is the bit after the code, y's the last one used.
-                let sx = (w << step.code >> 63) as u32 & (x != 0) as u32;
-                let sy = (w << (step.used - 1) >> 63) as u32 & (y != 0) as u32;
-                (signed(x, sx), signed(y, sy))
-            };
-            out[i] = x;
-            if i + 1 < 576 {
-                out[i + 1] = y;
+            let linbits = if step.escaped { linbits } else { 0 };
+            let (mut w, mut used) = (w << step.code, step.code);
+            out[i] = values.read(step.symbol >> 4, linbits, &mut w, &mut used);
+            let y = values.read(step.symbol & 15, linbits, &mut w, &mut used);
+            if let Some(out) = out.get_mut(i + 1) {
+                *out = y;
             }
+            bits.used(used);
             i += 2;
         }
         if bits.pos() > end_bit {
@@ -520,32 +625,37 @@ pub(crate) fn decode_spectrum(
     }
     // Count1: quadruples until the granule's bits are used up. A quadruple that crosses the end
     // is not part of the data (encoders leave stuffing bits that look like one).
-    while i + 4 <= 576 && bits.pos() < end_bit {
+    let quads = &t.quads[count1_table_b as usize].runs;
+    let mut pos = bits.pos();
+    'count1: while i + 4 <= 576 && pos < end_bit {
         let mut w = bits.window();
-        let (q, code, used) = if count1_table_b {
-            let q = 15 - (w >> 60) as u32;
-            (q, 4, 4 + q.count_ones())
-        } else {
-            let step = t.quad_a.decode(w);
-            (step.symbol, step.code, step.used)
-        };
+        let mut used = 0;
+        for _ in 0..RUNS {
+            // Every code and its signs fit an entry.
+            let run = quads[(w >> (64 - ROOT_BITS)) as usize];
+            let n = run >> 20 & 15;
+            w <<= n;
+            used += n;
+            pos += n as usize;
+            if pos > end_bit {
+                bits.used(used);
+                break 'count1;
+            }
+            if let Some(out) = out.get_mut(i..i + 4) {
+                out.copy_from_slice(&values.four(run));
+            }
+            i += 4;
+            if i + 4 > 576 || pos >= end_bit {
+                break;
+            }
+        }
         bits.used(used);
-        w <<= code;
-        let mut vals = [0i32; 4];
-        for (k, v) in vals.iter_mut().enumerate() {
-            let coded = q >> (3 - k) & 1;
-            *v = signed(coded, (w >> 63) as u32 & coded);
-            w <<= coded;
-        }
-        if bits.pos() > end_bit {
-            break;
-        }
-        out[i..i + 4].copy_from_slice(&vals);
-        i += 4;
     }
     *br = bits;
     let nonzero = i;
-    out[i..].fill(0);
+    if let Some(rest) = out.get_mut(i..) {
+        rest.fill(0.0);
+    }
     Ok(nonzero)
 }
 
@@ -727,6 +837,28 @@ mod tests {
         }
     }
 
+    /// The bits of |q|^(4/3) with q's sign.
+    fn value(q: i32) -> u64 {
+        let v = q.unsigned_abs() as f64;
+        let v = v * v.cbrt();
+        (if q < 0 { -v } else { v }).to_bits()
+    }
+
+    #[test]
+    fn values_are_four_third_powers() {
+        let v = &values().all;
+        assert_eq!(v[..2], [0.0, 1.0]);
+        assert!((v[8] - 16.0).abs() < 1e-12);
+        assert!((v[8206] - 8206f64.powf(4.0 / 3.0)).abs() / v[8206] < 1e-15);
+    }
+
+    #[test]
+    fn every_quadruple_fits_an_entry() {
+        for quads in &tables().quads {
+            assert!(quads.runs.iter().all(|run| run >> 20 & 15 != 0));
+        }
+    }
+
     #[test]
     fn spectrum_agrees_with_the_plain_decoding() {
         let mut seed = 0x05EE_D0F4_u64;
@@ -757,7 +889,7 @@ mod tests {
                 regions = regions.map(|r| r / 8 * 2);
             }
             let table_b = rnd() % 2 == 0;
-            let (mut a, mut b) = ([7i32; 576], [7i32; 576]);
+            let (mut a, mut b) = ([7f64; 576], [7i32; 576]);
             let mut ra = BitReader::at(&data, start);
             let mut rb = BitReader::at(&data, start);
             let x = decode_spectrum(&mut ra, end, select, regions, table_b, &mut a);
@@ -765,7 +897,7 @@ mod tests {
             assert_eq!(x, y, "round {round}");
             if x.is_ok() {
                 assert_eq!(ra.pos(), rb.pos(), "round {round}");
-                assert_eq!(a, b, "round {round}");
+                assert_eq!(a.map(f64::to_bits), b.map(value), "round {round}");
                 good += 1;
             } else {
                 bad += 1;
@@ -889,18 +1021,22 @@ mod tests {
         let end = w.bits;
         w.put(0xFFFF, 16); // stuffing past the end
         let mut br = BitReader::new(&w.bytes);
-        let mut out = [7i32; 576];
+        let mut out = [7f64; 576];
         let n = decode_spectrum(&mut br, end, [16, 1, 0], [2, 4, 4], true, &mut out).unwrap();
-        assert_eq!(&out[..8], &[16, -3, -1, 0, 0, 1, 0, -1]);
+        let want = [16, -3, -1, 0, 0, 1, 0, -1].map(value);
+        assert_eq!(
+            out[..8].iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            want
+        );
         assert_eq!(n, 8);
-        assert!(out[8..].iter().all(|&v| v == 0));
+        assert!(out[8..].iter().all(|&v| v == 0.0));
     }
 
     #[test]
     fn lying_lengths_are_caught() {
         let data = [0xFFu8; 8];
         let mut br = BitReader::new(&data);
-        let mut out = [0i32; 576];
+        let mut out = [0f64; 576];
         // 288 pairs from 64 bits of data cannot fit.
         let r = decode_spectrum(&mut br, 64, [24, 24, 24], [200, 400, 576], false, &mut out);
         assert_eq!(r, Err(HuffError::Overrun));

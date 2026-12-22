@@ -73,8 +73,7 @@ pub struct Mp3Reader<R> {
     info: StreamInfo,
     l3: Layer3,
     l12: Layer12,
-    frame_buf: Vec<u8>,
-    pcm: Vec<f64>,
+    pcm: Vec<f32>,
     // Decoding cursor.
     cur_no: u64,
     cur_off: u64,
@@ -91,7 +90,6 @@ pub struct Mp3Reader<R> {
     skip: u64,
     total_out: Option<u64>,
     out: Vec<f32>,
-    out_at: usize,
     out_pos: u64,
     ended: bool,
     damaged: u64,
@@ -167,7 +165,6 @@ impl<R: Read + Seek> Mp3Reader<R> {
             info,
             l3: Layer3::default(),
             l12: Layer12::default(),
-            frame_buf: Vec::new(),
             pcm: Vec::new(),
             cur_no: 0,
             cur_off: first_audio,
@@ -180,7 +177,6 @@ impl<R: Read + Seek> Mp3Reader<R> {
             skip,
             total_out,
             out: Vec::new(),
-            out_at: 0,
             out_pos: 0,
             ended: false,
             damaged: 0,
@@ -328,7 +324,7 @@ impl<R: Read + Seek> Mp3Reader<R> {
     pub fn next_raw_frame(&mut self, out: &mut Vec<f32>) -> Result<Option<RawFrame>> {
         let r = self.next_raw()?;
         out.clear();
-        out.extend(self.pcm.iter().map(|&v| v as f32));
+        out.extend_from_slice(&self.pcm);
         Ok(r)
     }
 
@@ -381,16 +377,11 @@ impl<R: Read + Seek> Mp3Reader<R> {
         self.cur_no += 1;
         self.cur_off = f.offset + f.len as u64;
         let bytes = self.walker.src.window(f.offset, f.len)?;
-        self.frame_buf.clear();
-        self.frame_buf.extend_from_slice(bytes);
         let outcome = match f.header.layer {
-            Layer::III => self.l3.decode(&f.header, &self.frame_buf, &mut self.pcm),
-            _ => self.l12.decode(
-                &f.header,
-                &self.frame_buf,
-                self.walker.free_base,
-                &mut self.pcm,
-            ),
+            Layer::III => self.l3.decode(&f.header, bytes, &mut self.pcm),
+            _ => self
+                .l12
+                .decode(&f.header, bytes, self.walker.free_base, &mut self.pcm),
         };
         let damaged = matches!(outcome, Outcome::Damaged(_));
         if let Outcome::Damaged(d) = outcome {
@@ -428,10 +419,10 @@ impl<R: Read + Seek> Mp3Reader<R> {
         let nch = self.info.channels as usize;
         out.clear();
         loop {
-            if self.out_at < self.out.len() {
-                out.extend_from_slice(&self.out[self.out_at..]);
-                let n = (self.out.len() - self.out_at) / nch;
-                self.out_at = self.out.len();
+            if !self.out.is_empty() {
+                // The block changes hands; `out`'s memory, now empty, takes the next one.
+                std::mem::swap(out, &mut self.out);
+                let n = out.len() / nch;
                 self.out_pos += n as u64;
                 return Ok(n);
             }
@@ -461,11 +452,10 @@ impl<R: Read + Seek> Mp3Reader<R> {
             }
         }
         self.out.clear();
-        self.out_at = 0;
         if hi > lo {
             let a = ((lo - f.first_sample) as usize) * nch;
             let b = ((hi - f.first_sample) as usize) * nch;
-            self.out.extend(self.pcm[a..b].iter().map(|&v| v as f32));
+            self.out.extend_from_slice(&self.pcm[a..b]);
         }
     }
 
@@ -473,7 +463,6 @@ impl<R: Read + Seek> Mp3Reader<R> {
     /// returns where it landed. The audio from there is identical to decoding from the start.
     pub fn seek_sample(&mut self, target: u64) -> Result<u64> {
         self.out.clear();
-        self.out_at = 0;
         self.ended = false;
         let spf = self.info.samples_per_frame as u64;
         if let Some(total) = self.total_samples() {
@@ -527,7 +516,6 @@ impl<R: Read + Seek> Mp3Reader<R> {
 
     fn park(&mut self, at: u64) -> u64 {
         self.out.clear();
-        self.out_at = 0;
         self.ended = true;
         self.out_pos = at;
         at

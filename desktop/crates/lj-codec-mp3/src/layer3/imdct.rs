@@ -12,13 +12,21 @@
 use std::f64::consts::PI;
 use std::sync::OnceLock;
 
+use crate::pair::{zip, Lanes, Pair};
+
+/// The outputs m of the long blocks' DCT-IV in the order [`long_block`] keeps them, so that both
+/// halves of the windowed block come out of whole registers, forwards and backwards.
+const ORDER: [usize; 18] = [9, 10, 11, 12, 13, 14, 15, 16, 8, 7, 6, 5, 4, 3, 2, 1, 17, 0];
+
 struct Tables {
-    /// cos(pi/18 (m + 1/2)(k + 1/2)) as `[k][m]`: what input k adds to each output.
+    /// cos(pi/18 (m + 1/2)(k + 1/2)) as `[k][i]` with m = `ORDER[i]`: what input k adds to each
+    /// output.
     dct18: [[f64; 18]; 18],
     /// cos(pi/6 (m + 1/2)(k + 1/2)) as `[k][m]`.
     dct6: [[f64; 6]; 6],
-    /// Long windows for block types 0, 1 and 3 (index 2 unused).
-    long_win: [[f64; 36]; 4],
+    /// Long windows for block types 0, 1 and 3 (index 2 unused), for even and for odd subbands, with the signs of the DCT-IV's extension and of
+    /// the frequency inversion in the factors: what [`long_block`] multiplies by.
+    signed_win: [[[f64; 36]; 4]; 2],
     /// The short window.
     short_win: [f64; 12],
     /// Alias reduction coefficients.
@@ -30,9 +38,9 @@ fn tables() -> &'static Tables {
     static T: OnceLock<Tables> = OnceLock::new();
     T.get_or_init(|| {
         let mut dct18 = [[0f64; 18]; 18];
-        for m in 0..18 {
+        for (i, m) in ORDER.into_iter().enumerate() {
             for k in 0..18 {
-                dct18[k][m] = (PI / 18.0 * (m as f64 + 0.5) * (k as f64 + 0.5)).cos();
+                dct18[k][i] = (PI / 18.0 * (m as f64 + 0.5) * (k as f64 + 0.5)).cos();
             }
         }
         let mut dct6 = [[0f64; 6]; 6];
@@ -59,6 +67,19 @@ fn tables() -> &'static Tables {
                 _ => s36(i),
             };
         }
+        let signed_win = [0, 1].map(|odd| {
+            long_win.map(|w| {
+                std::array::from_fn(|i| {
+                    let extended = i >= 9;
+                    let inverted = odd == 1 && i % 2 == 1;
+                    if extended != inverted {
+                        -w[i]
+                    } else {
+                        w[i]
+                    }
+                })
+            })
+        });
         let mut short_win = [0f64; 12];
         for (i, w) in short_win.iter_mut().enumerate() {
             *w = s12(i);
@@ -76,7 +97,7 @@ fn tables() -> &'static Tables {
         Tables {
             dct18,
             dct6,
-            long_win,
+            signed_win,
             short_win,
             cs,
             ca,
@@ -91,50 +112,80 @@ pub(crate) fn antialias(xr: &mut [f64; 576], bounds: usize, nonzero: usize) {
     let t = tables();
     let bounds = bounds.min(32).min((nonzero + 7) / 18 + 1);
     for sb in 1..bounds {
-        let base = sb * 18;
-        let Some(pair) = xr[base - 8..].first_chunk_mut::<16>() else {
-            return;
-        };
-        let old = *pair;
-        for i in 0..8 {
-            let lo = old[7 - i];
-            let hi = old[8 + i];
-            pair[7 - i] = lo * t.cs[i] - hi * t.ca[i];
-            pair[8 + i] = hi * t.cs[i] + lo * t.ca[i];
+        let (below, above) = xr.split_at_mut(sb * 18);
+        let below = &mut below[sb * 18 - 8..];
+        for i in (0..8).step_by(2) {
+            let (cs, ca) = (Pair::read(&t.cs[i..]), Pair::read(&t.ca[i..]));
+            let lo = Pair::read(&below[6 - i..]).reversed();
+            let hi = Pair::read(&above[i..]);
+            let v = lo.mul(cs).sub(hi.mul(ca));
+            v.reversed().write(&mut below[6 - i..]);
+            hi.mul(cs).add(lo.mul(ca)).write(&mut above[i..]);
         }
     }
 }
 
-/// DCT-IV of `x` by its definition: every output is the sum of its products in the order of the
-/// inputs, all outputs side by side. The zeros at the end of `x` are left out: they would add
-/// zeros, and a sum that starts at +0 is the same with or without them (it is never -0).
+/// One subband of long blocks: the 36-point IMDCT of `x`, windowed; its first half plus the
+/// overlap replaces `x`, its second half becomes the overlap.
+///
+/// The DCT-IV goes by its definition: every output is the sum of its products in the order of
+/// the inputs, all outputs side by side, sixteen of them in registers of `L` and two in a pair.
 #[inline(always)]
-fn dct4<const N: usize>(x: &[f64; N], columns: &[[f64; N]; N]) -> [f64; N] {
-    let used = x.iter().rposition(|&v| v != 0.0).map_or(0, |k| k + 1);
-    let mut y = [0f64; N];
-    for (&v, column) in x[..used].iter().zip(columns) {
-        for m in 0..N {
-            y[m] += v * column[m];
+fn long_block<L: Lanes>(
+    x: &mut [f64; 18],
+    overlap: &mut [f64; 18],
+    columns: &[[f64; 18]; 18],
+    w: &[f64; 36],
+) {
+    // As many registers as sixteen lanes take: `half` of them for each half of the block.
+    let mut y = [L::splat(0.0); 8];
+    let half = 8 / L::N;
+    let mut ends = Pair::splat(0.0);
+    for (&v, column) in x.iter().zip(columns) {
+        let lanes = L::splat(v);
+        for i in 0..2 * half {
+            y[i] = y[i].add(lanes.mul(L::read(&column[i * L::N..])));
         }
+        ends = ends.add(Pair::splat(v).mul(Pair::read(&column[16..])));
     }
-    y
+    let [last, first] = zip(ends, ends);
+    let (rising, falling) = w.split_at(18);
+    // y[9..=16], y[17] twice, y[16..=9]: the signs are in the window.
+    for i in 0..half {
+        let (a, b) = (i * L::N, 10 + i * L::N);
+        let v = y[i].mul(L::read(&rising[a..]));
+        v.add(L::read(&overlap[a..])).write(&mut x[a..]);
+        let v = y[half - 1 - i].reversed().mul(L::read(&rising[b..]));
+        v.add(L::read(&overlap[b..])).write(&mut x[b..]);
+    }
+    let v = last.mul(Pair::read(&rising[8..]));
+    v.add(Pair::read(&overlap[8..])).write(&mut x[8..]);
+    // y[8..=1], y[0] twice, y[1..=8].
+    for i in 0..half {
+        let (a, b) = (i * L::N, 10 + i * L::N);
+        let v = y[half + i].mul(L::read(&falling[a..]));
+        v.write(&mut overlap[a..]);
+        let v = y[2 * half - 1 - i].reversed().mul(L::read(&falling[b..]));
+        v.write(&mut overlap[b..]);
+    }
+    let v = first.mul(Pair::read(&falling[8..]));
+    v.write(&mut overlap[8..]);
 }
 
-/// 36-point IMDCT of 18 coefficients, windowed for `block_type` (0, 1 or 3).
-#[inline]
-fn imdct36(x: &[f64; 18], block_type: usize, out: &mut [f64; 36]) {
-    let t = tables();
-    let y = dct4(x, &t.dct18);
-    let w = &t.long_win[block_type];
-    for i in 0..9 {
-        out[i] = y[i + 9] * w[i];
+/// The 6-point DCT-IV by its definition, like the long blocks' one.
+#[inline(always)]
+fn dct6(x: &[f64; 6], columns: &[[f64; 6]; 6]) -> [f64; 6] {
+    let mut y = [Pair::splat(0.0); 3];
+    for (&v, column) in x.iter().zip(columns) {
+        for i in 0..3 {
+            y[i] = y[i].add(Pair::splat(v).mul(Pair::read(&column[2 * i..])));
+        }
     }
-    for i in 9..27 {
-        out[i] = -y[26 - i] * w[i];
+    let mut out = [0f64; 6];
+    for i in 0..3 {
+        y[i].write(&mut out[2 * i..]);
     }
-    for i in 27..36 {
-        out[i] = -y[i - 27] * w[i];
-    }
+    out
 }
 
 /// Three 12-point IMDCTs of interleaved coefficients (`x[w * 6 + k]`), windowed and overlapped
@@ -143,7 +194,7 @@ fn imdct_short(x: &[f64; 18], out: &mut [f64; 36]) {
     let t = tables();
     *out = [0.0; 36];
     for (w, xw) in x.as_chunks::<6>().0.iter().enumerate() {
-        let y = dct4(xw, &t.dct6);
+        let y = dct6(xw, &t.dct6);
         let mut z = [0f64; 12];
         z[..3].copy_from_slice(&y[3..6]);
         for i in 3..9 {
@@ -160,10 +211,15 @@ fn imdct_short(x: &[f64; 18], out: &mut [f64; 36]) {
 }
 
 /// Runs the IMDCT over all subbands of one granule, overlap-adds with `overlap` and applies
-/// frequency inversion. `xr` holds long subbands in frequency order and short subbands
-/// reordered as `[sb * 18 + w * 6 + k]`. Subbands below `long_sbs` use long transforms
-/// (`block_type` 2 means the normal window there); `active` subbands may be nonzero, the rest
-/// only flush the overlap. The result replaces `xr`, as `[sb * 18 + slot]`.
+/// frequency inversion (every other output of the odd subbands changes its sign). `xr` holds
+/// long subbands in frequency order and short subbands reordered as `[sb * 18 + w * 6 + k]`.
+/// Subbands below `long_sbs` use long transforms (`block_type` 2 means the normal window there);
+/// `active` subbands may be nonzero, the rest only flush the overlap. The result replaces `xr`,
+/// as `[sb * 18 + slot]`.
+///
+/// `overlap` is kept already inverted, so the inversion costs nothing: -(a + b) and (-a) + (-b)
+/// are the same number. Only a zero may have the other sign than the plain formulas give it,
+/// and the synthesis gives the same samples for either (see `synth::sums`).
 pub(crate) fn hybrid(
     xr: &mut [f64; 576],
     overlap: &mut [f64; 576],
@@ -171,32 +227,58 @@ pub(crate) fn hybrid(
     long_sbs: usize,
     active: usize,
 ) {
-    let mut buf = [0f64; 36];
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: the processor has AVX2, which is all the function asks for.
+        unsafe { hybrid_avx2(xr, overlap, block_type, long_sbs, active) };
+        return;
+    }
+    hybrid_with::<Pair>(xr, overlap, block_type, long_sbs, active);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+fn hybrid_avx2(
+    xr: &mut [f64; 576],
+    overlap: &mut [f64; 576],
+    block_type: u8,
+    long_sbs: usize,
+    active: usize,
+) {
+    hybrid_with::<crate::pair::Quad>(xr, overlap, block_type, long_sbs, active);
+}
+
+#[inline(always)]
+fn hybrid_with<L: Lanes>(
+    xr: &mut [f64; 576],
+    overlap: &mut [f64; 576],
+    block_type: u8,
+    long_sbs: usize,
+    active: usize,
+) {
+    let t = tables();
+    let long_type = if block_type == 2 { 0 } else { block_type & 3 } as usize;
+    let long_sbs = if block_type == 2 { long_sbs } else { 32 };
     let subbands = xr.as_chunks_mut::<18>().0.iter_mut();
     let overlaps = overlap.as_chunks_mut::<18>().0.iter_mut();
     for (sb, (x, ov)) in subbands.zip(overlaps).enumerate() {
         if sb >= active {
             // Zero input: the output is the stored overlap and the new overlap is zero.
-            *x = std::mem::replace(ov, [0.0; 18]);
+            *x = *ov;
+            *ov = [0.0; 18];
+        } else if sb < long_sbs {
+            long_block::<L>(x, ov, &t.dct18, &t.signed_win[sb % 2][long_type]);
         } else {
-            if block_type == 2 && sb >= long_sbs {
-                imdct_short(x, &mut buf);
-            } else {
-                let bt = if block_type == 2 {
-                    0
-                } else {
-                    block_type as usize
-                };
-                imdct36(x, bt, &mut buf);
+            let mut block = [0f64; 36];
+            imdct_short(x, &mut block);
+            if sb % 2 == 1 {
+                for [_, odd] in block.as_chunks_mut::<2>().0 {
+                    *odd = -*odd;
+                }
             }
             for i in 0..18 {
-                x[i] = buf[i] + ov[i];
-                ov[i] = buf[18 + i];
-            }
-        }
-        if sb % 2 == 1 {
-            for [_, odd] in x.as_chunks_mut::<2>().0 {
-                *odd = -*odd;
+                x[i] = block[i] + ov[i];
+                ov[i] = block[18 + i];
             }
         }
     }
@@ -209,7 +291,7 @@ mod tests {
     /// The filterbank written plainly, one product after the other: what the code above must
     /// repeat bit for bit.
     mod plain {
-        use super::super::tables;
+        use super::super::{tables, ORDER};
 
         /// Alias reduction across the subband boundaries below `bounds` (1..=31 butterflies groups).
         pub(crate) fn antialias(xr: &mut [f64; 576], bounds: usize) {
@@ -225,19 +307,25 @@ mod tests {
             }
         }
 
+        /// The window without the signs [`super::super::long_block`] wants in it.
+        pub(crate) fn long_window(block_type: usize) -> [f64; 36] {
+            tables().signed_win[0][block_type].map(f64::abs)
+        }
+
         /// 36-point IMDCT of 18 coefficients, windowed for `block_type` (0, 1 or 3).
         fn imdct36(x: &[f64], block_type: usize, out: &mut [f64; 36]) {
             let t = tables();
             let mut y = [0f64; 18];
             for (m, ym) in y.iter_mut().enumerate() {
-                let row = &t.dct18.map(|c| c[m]);
+                let at = ORDER.iter().position(|&o| o == m).unwrap();
+                let row = &t.dct18.map(|c| c[at]);
                 let mut acc = 0.0;
                 for k in 0..18 {
                     acc += x[k] * row[k];
                 }
                 *ym = acc;
             }
-            let w = &t.long_win[block_type];
+            let w = &long_window(block_type);
             for i in 0..9 {
                 out[i] = y[i + 9] * w[i];
             }
@@ -327,7 +415,7 @@ mod tests {
             seed ^= seed << 17;
             seed
         };
-        let mut ov = [[0f64; 576]; 2];
+        let mut ov = [[0f64; 576]; 3];
         for round in 0..400usize {
             let used = match round % 5 {
                 0 => 576,
@@ -356,12 +444,27 @@ mod tests {
             antialias(&mut a, long_sbs, used);
             plain::antialias(&mut b, long_sbs);
             assert_eq!(a, b, "round {round}: alias reduction");
-            let [oa, ob] = &mut ov;
+            let [oa, oc, ob] = &mut ov;
+            let mut c = a;
             hybrid(&mut a, oa, bt, long_sbs, active);
+            // What `hybrid` falls back to where there is no AVX2.
+            hybrid_with::<Pair>(&mut c, oc, bt, long_sbs, active);
             plain::hybrid(&mut b, ob, bt, long_sbs, active);
-            let bits = |v: &[f64; 576]| v.map(f64::to_bits);
+            // Adding +0 makes a -0 a +0 and changes nothing else.
+            let bits = |v: &[f64; 576]| v.map(|v| (v + 0.0).to_bits());
             assert!(bits(&a) == bits(&b), "round {round}: output");
-            assert!(bits(oa) == bits(ob), "round {round}: overlap");
+            assert!(bits(&c) == bits(&b), "round {round}: output without AVX2");
+            let mut inverted = *ob;
+            for sb in inverted.as_chunks_mut::<36>().0 {
+                for [_, odd] in sb[18..].as_chunks_mut::<2>().0 {
+                    *odd = -*odd;
+                }
+            }
+            assert!(bits(oa) == bits(&inverted), "round {round}: overlap");
+            assert!(
+                bits(oc) == bits(&inverted),
+                "round {round}: overlap without AVX2"
+            );
         }
     }
 
@@ -386,11 +489,11 @@ mod tests {
         let want = imdct_direct(&x, 36);
         let t = tables();
         for bt in [0usize, 1, 3] {
-            let mut out = [0f64; 36];
-            imdct36(&x, bt, &mut out);
-            for i in 0..36 {
+            let (mut out, mut overlap) = (x, [0f64; 18]);
+            long_block::<Pair>(&mut out, &mut overlap, &t.dct18, &t.signed_win[0][bt]);
+            for (i, v) in out.iter().chain(&overlap).enumerate() {
                 assert!(
-                    (out[i] - want[i] * t.long_win[bt][i]).abs() < 1e-12,
+                    (v - want[i] * plain::long_window(bt)[i]).abs() < 1e-12,
                     "bt {bt} i {i}"
                 );
             }
@@ -420,13 +523,14 @@ mod tests {
         // Princen-Bradley: overlapping halves of consecutive windows sum to one in power, which
         // is what makes block switching transparent.
         let t = tables();
+        let [normal, start, stop] = [0, 1, 3].map(plain::long_window);
         for i in 0..18 {
-            let a = t.long_win[0][i + 18];
-            let b = t.long_win[0][i];
+            let a = normal[i + 18];
+            let b = normal[i];
             assert!((a * a + b * b - 1.0).abs() < 1e-12);
             // Start window's tail against a short window's head.
-            let s = t.long_win[1][18 + i];
-            let st = t.long_win[3][i];
+            let s = start[18 + i];
+            let st = stop[i];
             assert!((s * s + st * st - 1.0).abs() < 1e-12);
         }
         for i in 0..6 {
