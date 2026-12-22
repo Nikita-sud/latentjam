@@ -20,7 +20,7 @@ use lj_platform::power::Power;
 use crate::backend::{Backend, Sink, WorkerEvent, WorkerHandle};
 use crate::engine::{Engine, Pass};
 use crate::protocol::{FromWorker, Job, JobTrack, ToWorker};
-use crate::service::{Analysis, Config, FailureReason, State, Status, StopReason};
+use crate::service::{Analysis, Config, FailureReason, FirstRows, State, Status, StopReason};
 use crate::worker::{refusal, run_job, serve, Emit, JobEnd};
 
 // ----- a scratch folder -----
@@ -79,6 +79,8 @@ struct FakeEngine {
     delay: Duration,
     /// Ends "the process" (the backend reports it gone).
     crash: Arc<dyn Fn() + Send + Sync>,
+    /// It has ended: its thread may still be here, and must analyse and save nothing.
+    dead: Arc<AtomicBool>,
 }
 
 struct Ctl {
@@ -93,6 +95,7 @@ struct FakePassShared {
     crashed: AtomicBool,
     progress: Mutex<Progress>,
     busy: AtomicUsize,
+    queue: Mutex<VecDeque<Track>>,
 }
 
 struct FakePass {
@@ -134,27 +137,32 @@ impl Engine for FakeEngine {
         opts: Options,
     ) -> Box<dyn Pass> {
         self.seen.pass_workers.lock().unwrap().push(opts.workers);
+        let dead = self.dead.load(Ordering::SeqCst);
         let shared = Arc::new(FakePassShared {
             ctl: Mutex::new(Ctl {
                 paused: false,
                 playback: false,
             }),
             wake: Condvar::new(),
-            cancelled: AtomicBool::new(false),
-            crashed: AtomicBool::new(false),
+            cancelled: AtomicBool::new(dead),
+            crashed: AtomicBool::new(dead),
             progress: Mutex::new(Progress {
                 total: tracks.len(),
                 phase: Phase::Audio,
                 ..Progress::default()
             }),
             busy: AtomicUsize::new(0),
+            queue: Mutex::new(VecDeque::new()),
         });
+        // A song asked for first is a pass of its own: `hold_after` does not hold it.
+        let one = tracks.len() == 1;
+        let plan = library.lock().unwrap().plan(&tracks);
+        shared.queue.lock().unwrap().extend(plan.to_embed);
         let s = Arc::clone(&shared);
         let seen = Arc::clone(&self.seen);
         let delay = self.delay;
         let crash = Arc::clone(&self.crash);
         let thread = std::thread::spawn(move || {
-            let plan = library.lock().unwrap().plan(&tracks);
             {
                 let mut p = s.progress.lock().unwrap();
                 for (id, o) in &plan.settled {
@@ -167,12 +175,10 @@ impl Engine for FakeEngine {
                     }
                 }
             }
-            let queue = Arc::new(Mutex::new(VecDeque::from(plan.to_embed)));
             let workers: Vec<_> = (0..opts.workers.max(1))
                 .map(|w| {
-                    let (s, queue, library, seen, crash, opts) = (
+                    let (s, library, seen, crash, opts) = (
                         Arc::clone(&s),
-                        Arc::clone(&queue),
                         Arc::clone(&library),
                         Arc::clone(&seen),
                         Arc::clone(&crash),
@@ -186,12 +192,12 @@ impl Engine for FakeEngine {
                             let mut c = s.ctl.lock().unwrap();
                             let held = || {
                                 let n = seen.hold_after.load(Ordering::SeqCst);
-                                n > 0 && seen.started.lock().unwrap().len() >= n
+                                !one && n > 0 && seen.started.lock().unwrap().len() >= n
                             };
                             while !s.cancelled.load(Ordering::SeqCst)
                                 && (c.paused || (c.playback && w >= 1) || held())
                             {
-                                if c.playback && w >= 1 && queue.lock().unwrap().is_empty() {
+                                if c.playback && w >= 1 && s.queue.lock().unwrap().is_empty() {
                                     return;
                                 }
                                 c = s.wake.wait_timeout(c, Duration::from_millis(20)).unwrap().0;
@@ -199,7 +205,7 @@ impl Engine for FakeEngine {
                             if s.cancelled.load(Ordering::SeqCst) {
                                 return;
                             }
-                            let Some(t) = queue.lock().unwrap().pop_front() else {
+                            let Some(t) = s.queue.lock().unwrap().pop_front() else {
                                 return;
                             };
                             seen.started.lock().unwrap().push(t.id.clone());
@@ -303,6 +309,11 @@ impl Pass for FakePass {
         self.seen.cancels.fetch_add(1, Ordering::SeqCst);
         self.shared.wake.notify_all();
     }
+    fn take_out(&self, id: &str) -> bool {
+        let mut queue = self.shared.queue.lock().unwrap();
+        let at = queue.iter().position(|t| t.id == id);
+        at.and_then(|at| queue.remove(at)).is_some()
+    }
     fn progress(&self) -> Progress {
         self.shared.progress.lock().unwrap().clone()
     }
@@ -383,6 +394,7 @@ impl Backend for InProcess {
             seen: Arc::clone(&self.seen),
             delay: self.delay,
             crash,
+            dead: Arc::clone(&dead),
         };
         let (d, s, seen) = (Arc::clone(&dead), Arc::clone(&sink), Arc::clone(&self.seen));
         std::thread::spawn(move || {
@@ -557,6 +569,7 @@ fn run_one(job: &Job, seen: &Arc<Seen>) -> Vec<FromWorker> {
         seen: Arc::clone(seen),
         delay: Duration::from_millis(1),
         crash: Arc::new(|| panic!("no crash here")),
+        dead: Arc::default(),
     };
     assert!(matches!(
         run_job(job, &mut engine, &rx, &emit),
@@ -1559,4 +1572,289 @@ fn a_note_no_one_takes_does_not_end_the_process() {
     drop(child.stderr.take());
     drop(child.stdin.take());
     assert!(child.wait().unwrap().success());
+}
+
+// ----- a song asked for first -----
+
+/// Asks for `t`; the answer comes on the channel.
+fn ask_first(r: &Rig, t: &lj_core::Track) -> Receiver<Option<FirstRows>> {
+    let (tx, rx) = mpsc::channel();
+    let reply = Box::new(move |rows| drop(tx.send(rows)));
+    r.analysis.analyse_first(t.clone(), reply);
+    rx
+}
+
+fn answer_of(rx: &Receiver<Option<FirstRows>>) -> Option<FirstRows> {
+    rx.recv_timeout(SLOW_MACHINE).expect("an answer")
+}
+
+fn starts(seen: &Seen, t: &lj_core::Track) -> usize {
+    let started = seen.started.lock().unwrap();
+    started.iter().filter(|id| **id == t.id.0).count()
+}
+
+fn many(dir: &Path, n: usize) -> Vec<lj_core::Track> {
+    let names: Vec<String> = (0..n).map(|i| format!("s{i:02}.mp3")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    library(dir, &names)
+}
+
+/// The track the pass takes last.
+fn last_in_order(tracks: &[lj_core::Track]) -> lj_core::Track {
+    let mut order: Vec<&lj_core::Track> = tracks.iter().collect();
+    crate::order::analysis_order(&mut order, |t| &t.id.0);
+    (*order.last().unwrap()).clone()
+}
+
+#[test]
+fn a_song_asked_for_with_nothing_running_gets_a_process_that_ends_after_it() {
+    let music = Scratch::new("first-idle-music");
+    let data = Scratch::new("first-idle-data");
+    let mut tracks = library(&music.0, &["a.mp3", "b.mp3", "new.mp3", "next.mp3"]);
+    let next = tracks.pop().unwrap();
+    let new = tracks.pop().unwrap();
+    let r = rig(&data.0, Duration::from_millis(5));
+    r.analysis.set_library(tracks.into(), [], true);
+    wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    wait_until("the process ending", || {
+        r.seen.exits.load(Ordering::SeqCst) == 1
+    });
+    let before = r.analysis.status();
+    let rows = answer_of(&ask_first(&r, &new)).expect("rows");
+    // A warm process takes the next one.
+    assert!(answer_of(&ask_first(&r, &next)).is_some());
+    assert_eq!(r.spawned.load(Ordering::SeqCst), 2);
+    assert_eq!(r.analysis.status(), before, "the pass is what it was");
+    wait_until("the process ending again", || {
+        r.seen.exits.load(Ordering::SeqCst) == 2
+    });
+    // What was told is what is stored, and the other rows are still there.
+    let lib = Library::open_dir(&data.0);
+    assert_eq!(lib.audio_vector(&new.id.0), Some(rows.audio));
+    assert_eq!(lib.counts()[0], 4);
+    // Asked again, it is not analysed again.
+    assert!(answer_of(&ask_first(&r, &new)).is_some());
+    assert_eq!(starts(&r.seen, &new), 1);
+}
+
+#[test]
+fn a_song_asked_for_in_a_pass_goes_ahead_of_it_and_is_counted_once() {
+    let music = Scratch::new("first-pass-music");
+    let data = Scratch::new("first-pass-data");
+    let tracks = many(&music.0, 40);
+    let seen = Arc::new(Seen::default());
+    seen.hold_after.store(6, Ordering::SeqCst);
+    let r = rig_with(
+        &data.0,
+        Duration::from_millis(5),
+        true,
+        Arc::new(Mutex::new(None)),
+        Arc::clone(&seen),
+    );
+    r.analysis.set_playing(true);
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    wait_for(&r.analysis, "the pass", |s| s.done == 6);
+    let last = last_in_order(&tracks);
+    assert!(answer_of(&ask_first(&r, &last)).is_some());
+    let s = wait_for(&r.analysis, "the count", |s| s.done == 7);
+    assert_eq!((s.state, s.total), (State::Running, 40));
+    seen.hold_after.store(0, Ordering::SeqCst);
+    let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert_eq!((s.done, s.total), (40, 40));
+    assert_eq!(starts(&seen, &last), 1);
+    assert_eq!(seen.started.lock().unwrap().len(), 40);
+    assert_eq!(r.spawned.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_song_asked_for_under_a_pause_is_analysed_and_the_pause_stays() {
+    let music = Scratch::new("first-pause-music");
+    let data = Scratch::new("first-pause-data");
+    let tracks = many(&music.0, 20);
+    let r = rig(&data.0, Duration::from_millis(5));
+    let done = 4;
+    r.seen.hold_after.store(done, Ordering::SeqCst);
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    wait_for(&r.analysis, "running", |s| s.done == done);
+    r.analysis.set_paused(true);
+    wait_until("the pass pausing", || {
+        r.seen.pauses.load(Ordering::SeqCst) >= 1
+    });
+    r.seen.hold_after.store(0, Ordering::SeqCst);
+    let last = last_in_order(&tracks);
+    assert!(answer_of(&ask_first(&r, &last)).is_some());
+    let s = wait_for(&r.analysis, "the count", |s| s.done == done + 1);
+    assert_eq!(s.state, State::Paused);
+    drop(r);
+
+    // Paused from the start, before a model is loaded; a low battery is the same wait.
+    let r = rig(&data.0, Duration::from_millis(5));
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    let s = wait_for(&r.analysis, "paused again", |s| {
+        s.state == State::Paused && s.done == done + 1
+    });
+    assert_eq!(r.seen.prepared.load(Ordering::SeqCst), 0);
+    let stored = Library::open_dir(&data.0);
+    let other = tracks
+        .iter()
+        .find(|t| stored.audio_vector(&t.id.0).is_none())
+        .unwrap();
+    assert!(answer_of(&ask_first(&r, other)).is_some());
+    let s = wait_for(&r.analysis, "the count again", |n| n.done == s.done + 1);
+    assert_eq!(s.state, State::Paused);
+    r.analysis.set_paused(false);
+    let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert_eq!((s.done, s.total), (20, 20));
+    assert_eq!(starts(&r.seen, other), 1);
+}
+
+#[test]
+fn a_song_asked_for_on_a_low_battery_is_analysed_and_the_wait_stays() {
+    let music = Scratch::new("first-battery-music");
+    let data = Scratch::new("first-battery-data");
+    let tracks = many(&music.0, 5);
+    let low = Some(Power {
+        on_battery: true,
+        percent: Some(10),
+    });
+    let r = rig_with(
+        &data.0,
+        Duration::from_millis(5),
+        true,
+        Arc::new(Mutex::new(low)),
+        Arc::new(Seen::default()),
+    );
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    wait_for(&r.analysis, "the battery wait", |s| {
+        s.state == State::WaitingBattery
+    });
+    assert!(answer_of(&ask_first(&r, &tracks[0])).is_some());
+    let s = wait_for(&r.analysis, "the count", |s| s.done == 1);
+    assert_eq!(s.state, State::WaitingBattery);
+    assert_eq!(r.seen.started.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_song_that_failed_is_answered_at_once_until_its_file_changes() {
+    let music = Scratch::new("first-bad-music");
+    let data = Scratch::new("first-bad-data");
+    let mut bad = library(&music.0, &["bad.mp3"]).remove(0);
+    let r = rig(&data.0, Duration::from_millis(5));
+    assert!(answer_of(&ask_first(&r, &bad)).is_none());
+    assert_eq!(starts(&r.seen, &bad), 1);
+    assert!(answer_of(&ask_first(&r, &bad)).is_none());
+    assert_eq!(starts(&r.seen, &bad), 1, "not tried again");
+    r.seen.unhung.store(true, Ordering::SeqCst);
+    bad.mtime_ms += 1;
+    assert!(answer_of(&ask_first(&r, &bad)).is_some());
+
+    // One the pass failed on.
+    let mut listed = library(&music.0, &["bad2.mp3", "ok.mp3"]);
+    r.seen.unhung.store(false, Ordering::SeqCst);
+    r.analysis.set_library(listed.clone().into(), [], true);
+    let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert_eq!(s.failures.len(), 1);
+    let bad2 = listed.remove(0);
+    assert!(answer_of(&ask_first(&r, &bad2)).is_none());
+    assert_eq!(starts(&r.seen, &bad2), 1);
+}
+
+#[test]
+fn where_nothing_is_analysed_a_song_asked_for_is_refused_at_once() {
+    let music = Scratch::new("first-off-music");
+    let data = Scratch::new("first-off-data");
+    let track = library(&music.0, &["a.mp3"]).remove(0);
+    let power = || Arc::new(Mutex::new(None));
+    let seen = Arc::new(Seen::default());
+    let r = rig_with(&data.0, Duration::ZERO, false, power(), Arc::clone(&seen));
+    assert!(answer_of(&ask_first(&r, &track)).is_none(), "no models");
+    drop(r);
+    let r = rig_with(&data.0, Duration::ZERO, true, power(), Arc::clone(&seen));
+    r.analysis.set_enabled(false);
+    assert!(answer_of(&ask_first(&r, &track)).is_none(), "SMART is off");
+    r.analysis.set_enabled(true);
+    assert_eq!(r.spawned.load(Ordering::SeqCst), 0);
+    // The models do not load: said once, and no process is asked again.
+    seen.no_models.store(true, Ordering::SeqCst);
+    assert!(answer_of(&ask_first(&r, &track)).is_none());
+    assert_eq!(
+        r.analysis.status().state,
+        State::Stopped(StopReason::Models)
+    );
+    assert!(answer_of(&ask_first(&r, &track)).is_none());
+    assert_eq!(seen.prepared.load(Ordering::SeqCst), 1);
+    r.analysis.shutdown();
+    assert!(answer_of(&ask_first(&r, &track)).is_none(), "ended");
+}
+
+/// Off, a rebuild and quitting do not leave anyone waiting for a file that hangs.
+#[test]
+fn off_a_rebuild_and_quitting_end_the_wait_for_a_song() {
+    let music = Scratch::new("first-end-music");
+    let data = Scratch::new("first-end-data");
+    let track = library(&music.0, &["hang.mp3"]).remove(0);
+    let ends: [fn(&Analysis); 3] = [
+        |a| a.set_enabled(false),
+        |a| a.rebuild().unwrap(),
+        |a| a.shutdown(),
+    ];
+    for end in ends {
+        let r = rig(&data.0, Duration::ZERO);
+        let answer = ask_first(&r, &track);
+        wait_until("the song", || starts(&r.seen, &track) == 1);
+        assert!(answer.try_recv().is_err());
+        end(&r.analysis);
+        assert!(answer_of(&answer).is_none());
+        drop(r);
+        assert_eq!(Library::open_dir(&data.0).counts()[0], 0);
+    }
+}
+
+#[test]
+fn the_newest_song_asked_for_is_next_and_a_scan_waits_for_the_one_under_way() {
+    let music = Scratch::new("first-many-music");
+    let data = Scratch::new("first-many-data");
+    let tracks = library(&music.0, &["hang.mp3", "b.mp3", "c.mp3", "d.mp3"]);
+    let r = rig(&data.0, Duration::from_millis(5));
+    let one = ask_first(&r, &tracks[0]);
+    wait_until("the first", || starts(&r.seen, &tracks[0]) == 1);
+    let two = ask_first(&r, &tracks[1]);
+    let three = ask_first(&r, &tracks[2]);
+    assert!(answer_of(&two).is_none(), "its turn went to the newer one");
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    std::thread::sleep(Duration::from_millis(50));
+    r.seen.unhung.store(true, Ordering::SeqCst);
+    assert!(answer_of(&one).is_some());
+    // Begun, or left to the pass that takes it now.
+    let _ = answer_of(&three);
+    let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert_eq!((s.done, s.total), (4, 4));
+    assert_eq!(starts(&r.seen, &tracks[0]), 1);
+    assert_eq!(r.spawned.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_song_asked_for_that_ends_the_process_or_hangs_is_given_up() {
+    let music = Scratch::new("first-crash-music");
+    let data = Scratch::new("first-crash-data");
+    let tracks = library(&music.0, &["a.mp3", "crash.mp3", "hang.mp3"]);
+    let seen = Arc::new(Seen::default());
+    let r = limited(&data.0, &seen);
+    // Hidden: no pass takes them.
+    let hidden = [tracks[1].id.0.clone(), tracks[2].id.0.clone()];
+    r.analysis.set_library(tracks.clone().into(), hidden, true);
+    wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    for t in &tracks[1..] {
+        assert!(answer_of(&ask_first(&r, t)).is_none());
+        let again = ask_first(&r, t);
+        assert!(answer_of(&again).is_none());
+        // The pass after it gives the file up and ends as before.
+        wait_until("it given up", || {
+            Library::open_dir(&data.0).failed_ids().contains(&t.id.0)
+        });
+        let s = wait_for(&r.analysis, "done again", |s| s.state == State::Done);
+        assert_eq!((s.done, s.total), (1, 1), "{s:?}");
+        assert!(answer_of(&ask_first(&r, t)).is_none());
+        assert_eq!(starts(&seen, t), 1);
+    }
 }

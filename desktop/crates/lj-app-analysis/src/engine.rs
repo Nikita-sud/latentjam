@@ -16,6 +16,8 @@ pub trait Pass: Send {
     fn resume(&self);
     fn set_playback_active(&self, active: bool);
     fn cancel(&self);
+    /// Takes a track no worker has begun out of the pass; whether it was there.
+    fn take_out(&self, id: &str) -> bool;
     fn progress(&self) -> Progress;
     fn is_finished(&self) -> bool;
     fn wait(self: Box<Self>) -> Progress;
@@ -33,6 +35,9 @@ impl Pass for Analyzer {
     }
     fn cancel(&self) {
         Analyzer::cancel(self)
+    }
+    fn take_out(&self, id: &str) -> bool {
+        Analyzer::take_out(self, id)
     }
     fn progress(&self) -> Progress {
         Analyzer::progress(self)
