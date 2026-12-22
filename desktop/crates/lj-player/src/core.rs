@@ -262,6 +262,8 @@ pub struct PlayerCore {
     volumes_sent: bool,
     equalizer: EqSettings,
     source_queue: Vec<TrackDescriptor>,
+    /// The playing track when its file is gone: it plays to its end, then leaves the queue.
+    gone_playing: Option<TrackId>,
     random: KotlinRandom,
     library: Arc<[Track]>,
     library_index: Option<HashMap<TrackId, usize>>,
@@ -428,6 +430,7 @@ impl PlayerCore {
             volumes_sent: false,
             equalizer: EqSettings::default(),
             source_queue: Vec::new(),
+            gone_playing: None,
             random: KotlinRandom::from_long(seed),
             library: Arc::from(Vec::new()),
             library_index: None,
@@ -733,6 +736,7 @@ impl PlayerCore {
             return Err(e);
         }
         session.set_repeat_mode(self.repeat);
+        session.set_last_play_of(self.gone_playing.clone());
         session.set_crossfade_seconds(self.crossfade_seconds);
         session.set_transition_fits(self.transition_fits());
         session.set_adaptive_crossfade(self.adaptive_crossfade);
@@ -1470,7 +1474,8 @@ impl PlayerCore {
         }
     }
 
-    /// [`Command::Rescanned`]. Files opened from outside the library are in no scan, and stay.
+    /// [`Command::Rescanned`]. Files opened from outside the library are in no scan, and stay. The
+    /// playing track goes on to its end first: its file is open, or read already.
     fn remove_gone(&mut self, found: &[lj_core::Track], reach: &lj_core::ScanReach) {
         let (queue, _) = self.queue_and_index();
         let mut gone: std::collections::HashSet<TrackId> = (queue.iter())
@@ -1485,8 +1490,28 @@ impl PlayerCore {
             }
             gone.remove(&track.id);
         }
+        let playing = self.session.as_ref().and_then(|s| s.open_track());
+        self.gone_playing = playing.and_then(|id| gone.take(id));
+        if let Some(s) = self.session.as_mut() {
+            s.set_last_play_of(self.gone_playing.clone());
+        }
         if !gone.is_empty() {
             self.remove_tracks(&gone);
+        }
+    }
+
+    /// Takes the gone file off the queue once it has played.
+    fn let_go_of_gone(&mut self) {
+        let Some(gone) = &self.gone_playing else {
+            return;
+        };
+        if self.session.as_ref().and_then(|s| s.open_track()) == Some(gone) {
+            return;
+        }
+        let gone = self.gone_playing.take().into_iter().collect();
+        self.remove_tracks(&gone);
+        if let Some(s) = self.session.as_mut() {
+            s.set_last_play_of(None);
         }
     }
 
@@ -1864,6 +1889,7 @@ impl PlayerCore {
                 }
             }
         }
+        self.let_go_of_gone();
         if self.sleep.state() != SleepTimerState::Off {
             self.sleep.tick(now);
             if let Some(s) = self.session.as_ref() {

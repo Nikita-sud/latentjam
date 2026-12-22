@@ -295,6 +295,9 @@ pub struct PlaybackSession<O: SourceOpener> {
     repeat_mode: RepeatMode,
     crossfade_ms: i64,
     finishing_current_track: bool,
+    /// Plays to its end where it plays now, and nowhere again
+    /// ([`set_last_play_of`](Self::set_last_play_of)).
+    last_play_of: Option<TrackId>,
     playing: bool,
     next_seq: u64,
     current: Option<LiveDeck>,
@@ -393,6 +396,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
             repeat_mode: RepeatMode::Off,
             crossfade_ms: 0,
             finishing_current_track: false,
+            last_play_of: None,
             playing: false,
             next_seq: 1,
             current: None,
@@ -719,6 +723,21 @@ impl<O: SourceOpener> PlaybackSession<O> {
         }
     }
 
+    /// A track whose file is gone: what is open of it plays to its end, and no row of it is chosen
+    /// after that, under repeat-one either.
+    pub fn set_last_play_of(&mut self, track: Option<TrackId>) {
+        if self.last_play_of != track {
+            self.last_play_of = track;
+            self.requeue();
+        }
+    }
+
+    /// The track that sounds, or is paused within; not one the queue ended on.
+    pub fn open_track(&self) -> Option<&TrackId> {
+        let current = self.current.as_ref()?;
+        Some(&self.queue.get(current.index as usize)?.id)
+    }
+
     /// Output volume, 0..=1 (applied after the limiter, ramped over one `render` call).
     pub fn set_volume(&mut self, volume: f32) {
         let volume = if volume.is_nan() {
@@ -1040,11 +1059,13 @@ impl<O: SourceOpener> PlaybackSession<O> {
         if index < 0 || index >= size {
             return Vec::new();
         }
+        let gone = |row: i32| Some(&self.queue[row as usize].id) == self.last_play_of.as_ref();
         match self.repeat_mode {
-            RepeatMode::One => vec![(index, StartCause::Repeat)],
-            RepeatMode::All if size == 1 => vec![(index, StartCause::AutoAdvance)],
+            RepeatMode::One if !gone(index) => vec![(index, StartCause::Repeat)],
+            RepeatMode::All if size == 1 && !gone(index) => vec![(index, StartCause::AutoAdvance)],
             mode => playback_error_recovery_traversal(size, index, mode == RepeatMode::All, None)
                 .into_iter()
+                .filter(|row| !gone(*row))
                 .map(|row| (row, StartCause::AutoAdvance))
                 .collect(),
         }

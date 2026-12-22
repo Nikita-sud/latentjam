@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use common::*;
-use lj_player::{Command, TrackDescriptor};
+use lj_player::{Command, RepeatMode, TrackDescriptor};
 
 fn song(folder: &Path, title: &str) -> TrackDescriptor {
     std::fs::create_dir_all(folder).unwrap();
@@ -68,10 +68,13 @@ fn files_gone_after_a_rescan_leave_the_queue_and_an_unplugged_drive_empties_noth
     rig.send(rescan(std::slice::from_ref(&drive), &cache));
     assert_eq!(titles(&mut rig), ["a", "b", "c", "d", "outside"]);
 
-    // Deleted among files that are still there; the playing one ends and the next plays.
+    // Deleted among files that are still there: the playing one plays to its end first.
     std::fs::remove_file(disk.join("b.flac")).unwrap();
     rig.send(rescan(&folders, &cache));
     rig.run_ms(300);
+    assert_eq!(titles(&mut rig), ["a", "b", "c", "d", "outside"]);
+    assert_eq!(playing(&mut rig), (Some("b".to_string()), true));
+    rig.run_ms(2_000);
     assert_eq!(titles(&mut rig), ["a", "c", "d", "outside"]);
     let state = rig.core.publish_now().clone();
     assert_eq!(
@@ -113,5 +116,65 @@ fn an_opened_file_stays_after_a_rescan() {
     rig.send(rescan(&[disk], &dir.join("cache")));
     assert_eq!(titles(&mut rig), before);
     assert_eq!(before.len(), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn playing(rig: &mut Rig) -> (Option<String>, bool) {
+    let state = rig.core.publish_now();
+    let title = state.track.as_ref().and_then(|t| t.title.clone());
+    (title, state.playing)
+}
+
+/// The playing file is deleted: its song is heard out once, whatever repeats, and then leaves.
+#[test]
+fn a_deleted_file_that_plays_is_heard_out_once() {
+    let dir = temp_dir("gone-playing");
+    let disk = dir.join("disk");
+    let cache = dir.join("cache");
+    let folders = [disk.clone()];
+    for repeat in [RepeatMode::Off, RepeatMode::All, RepeatMode::One] {
+        let songs = [song(&disk, "a"), song(&disk, "b"), song(&disk, "c")];
+        let mut rig = Rig::new(config(None));
+        rig.send(Command::SetRepeat(repeat));
+        // Twice in the queue: its other row is not played either.
+        rig.send(Command::PlayTracks {
+            tracks: [&songs[..2], &songs[..1], &songs[2..]].concat(),
+            index: 0,
+        });
+        rig.run_ms(500);
+        std::fs::remove_file(disk.join("a.flac")).unwrap();
+        rig.send(rescan(&folders, &cache));
+        rig.run_ms(1_000);
+        assert_eq!(playing(&mut rig), (Some("a".into()), true), "{repeat:?}");
+        rig.run_ms(1_000);
+        assert_eq!(playing(&mut rig), (Some("b".into()), true), "{repeat:?}");
+        assert_eq!(titles(&mut rig), ["b", "c"], "{repeat:?}");
+        assert_eq!(rig.core.publish_now().last_error, None);
+    }
+
+    // The last song of the queue: the music ends with it.
+    let songs = [song(&disk, "a"), song(&disk, "b")];
+    let mut rig = Rig::new(config(None));
+    rig.send(Command::PlayTracks {
+        tracks: songs.to_vec(),
+        index: 1,
+    });
+    rig.run_ms(500);
+    std::fs::remove_file(disk.join("b.flac")).unwrap();
+    rig.send(rescan(&folders, &cache));
+    // Back from the trash before its end: it stays.
+    song(&disk, "b");
+    rig.send(rescan(&folders, &cache));
+    std::fs::remove_file(disk.join("a.flac")).unwrap();
+    rig.send(rescan(&folders, &cache));
+    assert_eq!(titles(&mut rig), ["b"]);
+    std::fs::remove_file(disk.join("b.flac")).unwrap();
+    song(&disk, "c");
+    rig.send(rescan(&folders, &cache));
+    rig.run_ms(1_000);
+    assert_eq!(playing(&mut rig), (Some("b".into()), true));
+    rig.run_ms(1_500);
+    assert_eq!(titles(&mut rig), Vec::<String>::new());
+    assert!(!playing(&mut rig).1);
     let _ = std::fs::remove_dir_all(&dir);
 }
