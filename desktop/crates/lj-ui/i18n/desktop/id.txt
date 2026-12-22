@@ -628,7 +628,7 @@ id: Keluar dari %1$s
 
 [menu_file]
 en: File
-id: Arsip
+id: File
 
 [menu_add_folder]
 en: Add Music Folder…
@@ -640,7 +640,7 @@ id: Tutup Jendela
 
 [menu_view]
 en: View
-id: Tampilan
+id: Lihat
 
 [menu_search]
 en: Search

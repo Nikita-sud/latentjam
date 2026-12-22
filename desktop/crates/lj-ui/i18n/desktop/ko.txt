@@ -917,7 +917,7 @@ ko: 파일 중 하나가 사용 중이어서 지금은 감상 기록을 지울 �
 ## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
 ## listens kept back during a restore) could not be removed; it stays until asked again.
 en: The listening history was cleared, but some of what goes with it could not be removed right now. Press “Clear listening history” again in a moment.
-ko: 감상 기록은 지워졌지만 함께 지워야 할 일부 데이터를 지금은 삭제할 수 없습니다. 잠시 후 ‘감상 기록 삭제’를 다시 누르세요.
+ko: 감상 기록은 지워졌지만 함께 지워야 할 일부 데이터를 지금은 삭제하지 못했습니다. 잠시 후 ‘감상 기록 삭제’를 다시 누르세요.
 
 [history_clear_unfinished]
 ## A message when the program starts: Clear listening history was cut off last time (the power
