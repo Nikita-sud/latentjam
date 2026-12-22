@@ -46,8 +46,6 @@ struct Sums([i32; P]);
 /// B panels (of 8 columns) in a strip. With two panels by four rows, the eight sums, the two
 /// vectors of B, A's four values and a product take 12 of the 16 registers.
 const STRIP: usize = 2;
-/// The widest strip the kernel knows (the benchmark tries it).
-const MAX_STRIP: usize = 3;
 /// The block lengths the packing chooses from, in K groups.
 const BLOCKS: [usize; 7] = [1, 2, 3, 4, 6, 8, 16];
 /// The largest sum of magnitudes a 16-bit lane may meet in a block.
@@ -94,27 +92,6 @@ pub(crate) struct Blocks {
     lift: Vec<i32>,
 }
 
-/// How [`Blocks::pack`] packs; the benchmark tries others than the default.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Shape {
-    /// Panels per strip, 1 to [`MAX_STRIP`].
-    pub strip: usize,
-    /// The block length of every strip; `None` picks the cheapest for each.
-    pub block: Option<usize>,
-    /// Packs a matrix that needs any number of extra vectors.
-    pub any: bool,
-}
-
-impl Default for Shape {
-    fn default() -> Shape {
-        Shape {
-            strip: STRIP,
-            block: None,
-            any: false,
-        }
-    }
-}
-
 /// The kernel's work on four rows of a strip, in instructions, the multiplications (which only one
 /// or two of a processor's ports take) counted twice. Per group: B's vectors and A's four values
 /// loaded, a product and a sum per vector and row. Per block: no sum for the first group, the
@@ -127,31 +104,33 @@ fn cost(groups: usize, panels: usize, block: usize, extras: usize) -> usize {
 impl Blocks {
     /// Packs `n` columns of `kp` values (a multiple of 4), `get(j, kk)` being column `j`'s value
     /// at `kk < kp`. `None` when that takes more than a quarter as many extra vectors as B has.
-    pub(crate) fn pack(
-        shape: Shape,
+    pub(crate) fn pack(n: usize, kp: usize, get: impl Fn(usize, usize) -> i8) -> Option<Blocks> {
+        let b = Blocks::split(n, kp, get, best_block);
+        (b.extra.len() * 4 <= n.div_ceil(P) * b.groups).then_some(b)
+    }
+
+    /// [`Blocks::pack`] however many extra vectors it takes, `block` choosing each strip's block
+    /// length from its vectors, its K groups and its panels.
+    fn split(
         n: usize,
         kp: usize,
         get: impl Fn(usize, usize) -> i8,
-    ) -> Option<Blocks> {
-        assert!(kp.is_multiple_of(4) && (1..=MAX_STRIP).contains(&shape.strip));
-        assert!(shape.block != Some(0));
+        block: impl Fn(&[Bytes], usize, usize) -> usize,
+    ) -> Blocks {
+        assert!(kp.is_multiple_of(4));
         let groups = kp / 4;
         let panels = n.div_ceil(P);
         let mut out = Blocks {
             n,
             groups,
-            strips: Vec::with_capacity(panels.div_ceil(shape.strip)),
+            strips: Vec::with_capacity(panels.div_ceil(STRIP)),
             data: Vec::new(),
             extra: Vec::new(),
             lift: vec![0; panels * P],
         };
         let mut raw: Vec<Bytes> = Vec::new();
-        let mut first = 0;
-        while first < panels {
-            let c = match panels - first {
-                4 if shape.strip == 3 => 2, // two and two rather than three and one
-                left => left.min(shape.strip),
-            };
+        for first in (0..panels).step_by(STRIP) {
+            let c = STRIP.min(panels - first);
             // the strip as it is, one vector per group and panel
             raw.clear();
             for g in 0..groups {
@@ -166,15 +145,11 @@ impl Blocks {
                     })));
                 }
             }
-            let block = shape.block.unwrap_or_else(|| best_block(&raw, groups, c));
+            let block = block(&raw, groups, c);
             out.add_strip(first, c, block, &mut raw);
-            first += c;
-        }
-        if !shape.any && out.extra.len() * 4 > panels * groups {
-            return None;
         }
         out.data.shrink_to_fit();
-        Some(out)
+        out
     }
 
     /// Splits a strip's vectors into stream and extras and appends both.
@@ -187,7 +162,7 @@ impl Blocks {
             let raw = &mut raw[g0 * panels..(g0 + len) * panels];
             // this block's extras start here: no other block has its groups
             let from = extras.len();
-            let mut bias = [Bytes([0; 32]); MAX_STRIP];
+            let mut bias = [Bytes([0; 32]); STRIP];
             for p in 0..panels {
                 let mut lanes = Lanes::of((0..len).map(|g| &raw[g * panels + p]));
                 let fix = if lanes.fits() { 0 } else { 2 * P };
@@ -256,17 +231,6 @@ impl Blocks {
         });
     }
 
-    /// Extra vectors and vectors of B, and the bytes the packed matrix takes.
-    #[cfg(any(test, feature = "kernel-bench"))]
-    pub(crate) fn size(&self) -> (usize, usize, usize) {
-        let vectors = self.n.div_ceil(P) * self.groups;
-        let bytes = std::mem::size_of_val(&self.data[..])
-            + std::mem::size_of_val(&self.extra[..])
-            + std::mem::size_of_val(&self.strips[..])
-            + std::mem::size_of_val(&self.lift[..]);
-        (self.extra.len(), vectors, bytes)
-    }
-
     /// Calls `f(j, kk, w)` for every stored weight, the extras after the stream: a weight of B is
     /// the sum of what is stored for its place.
     fn for_each(&self, mut f: impl FnMut(usize, usize, i8)) {
@@ -294,7 +258,7 @@ impl Blocks {
     }
 
     /// Column `j`'s value at `kk`.
-    #[cfg(any(test, feature = "kernel-bench"))]
+    #[cfg(test)]
     pub(crate) fn get(&self, j: usize, kk: usize) -> i8 {
         let (p, g, i) = (j / P, kk / 4, j % P * 4 + kk % 4);
         let s = self
@@ -422,7 +386,7 @@ unsafe fn tile<V: super::x86::Simd, const R: usize, const C: usize>(
     pa: *const u8,
     b: &Blocks,
     s: &Strip,
-    start: &[Sums; MAX_STRIP],
+    start: &[Sums; STRIP],
     out: *mut i32,
     ldo: usize,
     cols: usize,
@@ -527,7 +491,7 @@ unsafe fn gemm_x86<V: super::x86::Simd>(
     for s in &b.strips {
         let j0 = s.first * P;
         let cols = (s.panels * P).min(b.n - j0);
-        let mut start = [Sums([0; P]); MAX_STRIP];
+        let mut start = [Sums([0; P]); STRIP];
         let (sums, lift) = (&sums[j0..], &b.lift[j0..]);
         for (i, x) in start[..s.panels]
             .iter_mut()
@@ -545,8 +509,7 @@ unsafe fn gemm_x86<V: super::x86::Simd>(
                 ($r:literal) => {{
                     match s.panels {
                         1 => tile::<V, $r, 1>(pa, b, s, &start, po, ldo, cols),
-                        2 => tile::<V, $r, 2>(pa, b, s, &start, po, ldo, cols),
-                        _ => tile::<V, $r, 3>(pa, b, s, &start, po, ldo, cols),
+                        _ => tile::<V, $r, STRIP>(pa, b, s, &start, po, ldo, cols),
                     }
                     r += $r;
                 }};
@@ -656,8 +619,8 @@ mod tests {
     /// the portable twin, against sums taken in 64 bits straight from the operands: weights as
     /// small as a trained matrix's, random over all of int8, and at the extremes in every
     /// combination (which need an extra vector for every vector), A at 0 and 255, every block
-    /// length and strip width, offsets for every zero point and up to the ends of i32, every row
-    /// and column remainder, K not a multiple of 4 and K = 0, and guard values around the output.
+    /// length, offsets for every zero point and up to the ends of i32, every row and column
+    /// remainder, K not a multiple of 4 and K = 0, and guard values around the output.
     #[test]
     fn kernels_match_the_exact_sums() {
         println!(
@@ -733,36 +696,29 @@ mod tests {
                     }
                     let forced = [5, BLOCKS[(case + fill + o) % BLOCKS.len()], 1000];
                     for block in [None, Some(forced[o % 3])] {
-                        for strip in 1..=MAX_STRIP {
-                            let shape = Shape {
-                                strip,
-                                block,
-                                any: true,
-                            };
-                            let what = format!("{m}x{n}x{k} fill {fill} off {off} {shape:?}");
-                            let b = Blocks::pack(shape, n, kp, get).unwrap();
-                            if o < 3 {
-                                check_packing(&b, n, kp, get, &what);
-                            }
-                            let mut plain = vec![7i32; m * ldo];
-                            gemm_plain(&ap, m, &b, &sums, &mut plain, ldo, off);
-                            assert_eq!(plain, want, "plain {what}");
-                            let mut got = vec![7i32; m * ldo];
-                            // SAFETY: the lane model touches only the buffers, sizes asserted
-                            // inside.
-                            unsafe {
-                                gemm_x86::<crate::ops::x86::Emu>(
-                                    &ap, m, &b, &sums, &mut got, ldo, off,
-                                )
-                            };
-                            assert_eq!(got, want, "model {what}");
-                            #[cfg(target_arch = "x86_64")]
-                            if features().avx2 {
-                                let mut hw = vec![7i32; m * ldo];
-                                // SAFETY: AVX2 was detected; sizes asserted inside.
-                                unsafe { gemm_avx2(&ap, m, &b, &sums, &mut hw, ldo, off) };
-                                assert_eq!(hw, want, "avx2 {what}");
-                            }
+                        let what = format!("{m}x{n}x{k} fill {fill} off {off} block {block:?}");
+                        let b = Blocks::split(n, kp, get, |raw, groups, panels| {
+                            block.unwrap_or_else(|| best_block(raw, groups, panels))
+                        });
+                        if o < 3 {
+                            check_packing(&b, n, kp, get, &what);
+                        }
+                        let mut plain = vec![7i32; m * ldo];
+                        gemm_plain(&ap, m, &b, &sums, &mut plain, ldo, off);
+                        assert_eq!(plain, want, "plain {what}");
+                        let mut got = vec![7i32; m * ldo];
+                        // SAFETY: the lane model touches only the buffers, sizes asserted
+                        // inside.
+                        unsafe {
+                            gemm_x86::<crate::ops::x86::Emu>(&ap, m, &b, &sums, &mut got, ldo, off)
+                        };
+                        assert_eq!(got, want, "model {what}");
+                        #[cfg(target_arch = "x86_64")]
+                        if features().avx2 {
+                            let mut hw = vec![7i32; m * ldo];
+                            // SAFETY: AVX2 was detected; sizes asserted inside.
+                            unsafe { gemm_avx2(&ap, m, &b, &sums, &mut hw, ldo, off) };
+                            assert_eq!(hw, want, "avx2 {what}");
                         }
                     }
                 }
@@ -810,16 +766,15 @@ mod tests {
     #[test]
     fn a_hostile_matrix_falls_back() {
         for w in [-128i8, 127] {
-            assert!(Blocks::pack(Shape::default(), 24, 64, |_, _| w).is_none());
+            assert!(Blocks::pack(24, 64, |_, _| w).is_none());
             let pb = PackedB::with_layout(Layout::Blocks, 24, 63, |_, _| w);
             assert_eq!(pb.layout, Layout::Dot4);
         }
         let mut rnd = rng(1);
         let mut w = || (0..4).map(|_| i32::from(rnd() as i8)).sum::<i32>() / 10;
         let bt: Vec<i8> = (0..256 * 256).map(|_| w() as i8).collect();
-        let b = Blocks::pack(Shape::default(), 256, 256, |j, kk| bt[j * 256 + kk]).unwrap();
-        let (_, vectors, bytes) = b.size();
-        assert_eq!(vectors * 32, 256 * 256);
+        let b = Blocks::pack(256, 256, |j, kk| bt[j * 256 + kk]).unwrap();
+        let bytes = std::mem::size_of_val(&b.data[..]) + std::mem::size_of_val(&b.extra[..]);
         assert!(bytes < 256 * 256 * 3 / 2, "{bytes}");
     }
 }

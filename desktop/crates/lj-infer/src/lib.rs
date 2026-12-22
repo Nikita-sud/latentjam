@@ -27,8 +27,6 @@
 #![allow(clippy::needless_range_loop)]
 mod contraction;
 mod error;
-#[cfg(feature = "kernel-bench")]
-pub mod kernel_bench;
 mod model;
 pub mod ops;
 mod proto;

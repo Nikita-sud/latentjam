@@ -18,7 +18,7 @@
 //! AVX2 kernels (`vpmaddwd` on operands widened to 16 bits here, `vpmaddubsw` in
 //! `super::maddubs`) and the `vpdpbusd` kernels give identical results; tests check it.
 
-use super::maddubs::{self, Blocks, Shape};
+use super::maddubs::{self, Blocks};
 use super::simd::features;
 
 /// Rows per A panel and (but for [`Layout::Vnni`]) columns per B panel.
@@ -371,7 +371,7 @@ impl PackedB {
         get: impl Fn(usize, usize) -> i8,
     ) -> PackedB {
         if layout == Layout::Blocks {
-            return PackedB::with_blocks(Shape::default(), n, k, &get)
+            return PackedB::with_blocks(n, k, &get)
                 .unwrap_or_else(|| PackedB::with_layout(Layout::Dot4, n, k, get));
         }
         let kp = layout.kp(k);
@@ -400,16 +400,11 @@ impl PackedB {
     }
 
     /// In the layout `Blocks`; `None` when the matrix does not suit it.
-    pub(crate) fn with_blocks(
-        shape: Shape,
-        n: usize,
-        k: usize,
-        get: impl Fn(usize, usize) -> i8,
-    ) -> Option<PackedB> {
+    fn with_blocks(n: usize, k: usize, get: impl Fn(usize, usize) -> i8) -> Option<PackedB> {
         let layout = Layout::Blocks;
         let kp = layout.kp(k);
         let value = |j: usize, kk: usize| if kk < k { get(j, kk) } else { 0 };
-        let blocks = Blocks::pack(shape, n, kp, value)?;
+        let blocks = Blocks::pack(n, kp, value)?;
         let mut sums = vec![0i32; n.div_ceil(P) * P];
         column_sums(&mut sums[..n], k, &get);
         Some(PackedB {
@@ -423,14 +418,8 @@ impl PackedB {
         })
     }
 
-    /// See [`Blocks::size`].
-    #[cfg(feature = "kernel-bench")]
-    pub(crate) fn blocks_size(&self) -> Option<(usize, usize, usize)> {
-        self.blocks.as_ref().map(Blocks::size)
-    }
-
     /// Column `j`'s value at `kk`.
-    #[cfg(any(test, feature = "kernel-bench"))]
+    #[cfg(test)]
     pub(crate) fn get(&self, j: usize, kk: usize) -> i8 {
         if let Some(b) = &self.blocks {
             return b.get(j, kk);

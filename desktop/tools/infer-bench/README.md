@@ -11,10 +11,6 @@ only; it does not check results (the golden tests in `desktop/crates/lj-infer/te
 
 - `desktop/crates/lj-infer/examples/bench.rs`: lj-infer, one model, shape and thread count per process; one JSON
   line (warm runs, `--cold`, or `--profile N` per operator and per node).
-- `desktop/crates/lj-infer/examples/kernels.rs` (feature `kernel-bench`): the int8 matrix kernels for AVX2 without
-  VNNI against each other on the text encoder's weights, taking turns in one process; a table with the processor's
-  name. `auto` is what the app uses there, `vpmaddwd` the kernel before it and still the one for matrices that do
-  not suit `auto`.
 - `bench_ort.py`: the same for ONNX Runtime (Python), same inputs, same fields; `--profile N` uses ORT's own
   profiler (`SessionOptions.enable_profiling`).
 - `driver.py`: runs both, interleaved, and writes the tables (standard library only).
