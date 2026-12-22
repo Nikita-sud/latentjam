@@ -1148,25 +1148,28 @@ fn synthesise_slots_in<V: Lanes>(
         modulate_in::<V>(t, input, slots);
     }
     let level = V::splat(1.0f32 / LEVEL_SCALE);
-    let newest = (0..input.len()).rev().map(|s| &history[128 * s..]);
-    for (history, out) in newest.zip(out.as_chunks_mut::<64>().0) {
-        let history = history.first_chunk::<1280>().expect("ten slots");
-        for (i, out) in V::blocks_mut(out).0.iter_mut().enumerate() {
+    // 256 of the memory go with 128 of the window: the first 64 and the last of each. A register's
+    // factors stay in place while it goes through all slots.
+    for i in 0..64 / V::WIDTH {
+        let at = i * V::WIDTH;
+        let factors: [(V, V); 5] = std::array::from_fn(|j| {
+            let c = &SBR_QMF_C.as_chunks::<128>().0[j];
+            (V::at(&c[..64], at), V::at(&c[64..], at))
+        });
+        for (s, out) in out[..64 * input.len()]
+            .as_chunks_mut::<64>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            let history = &history[128 * (input.len() - 1 - s)..];
+            let history = history.first_chunk::<1280>().expect("ten slots");
             let mut sum = V::splat(0.0);
-            // 256 of the memory go with 128 of the window: the first 64 and the last of each.
-            for (h, c) in history
-                .as_chunks::<256>()
-                .0
-                .iter()
-                .zip(SBR_QMF_C.as_chunks::<128>().0)
-            {
-                let (first, last) = (V::blocks(&h[..64]).0, V::blocks(&h[192..]).0);
-                let (c_first, c_last) = c.split_at(64);
-                let (c_first, c_last) = (V::blocks(c_first).0, V::blocks(c_last).0);
-                sum = sum.add(V::load(&first[i]).mul(V::load(&c_first[i])));
-                sum = sum.add(V::load(&last[i]).mul(V::load(&c_last[i])));
+            for (h, c) in history.as_chunks::<256>().0.iter().zip(&factors) {
+                sum = sum.add(V::at(&h[..64], at).mul(c.0));
+                sum = sum.add(V::at(&h[192..], at).mul(c.1));
             }
-            sum.mul(level).store(out);
+            sum.mul(level).put(out, at);
         }
     }
 }
@@ -1176,6 +1179,14 @@ pub(crate) fn bands_with_sound(input: &Row<64>) -> usize {
     (0..64)
         .rposition(|k| input.re[k] != 0.0 || input.im[k] != 0.0)
         .map_or(0, |last| last + 1)
+}
+
+fn all_bands_with_sound(input: &[Row<64>]) -> [usize; SLOTS] {
+    let mut used = [0; SLOTS];
+    for (used, input) in used.iter_mut().zip(input) {
+        *used = bands_with_sound(input);
+    }
+    used
 }
 
 /// Registers of synthesis sums made at a time: enough that none waits for its last addition.
@@ -1198,11 +1209,12 @@ fn factor<V: Lanes>(first: &Row<LANES>, last: &Row<LANES>, i: usize) -> (V, V) {
 /// memory of many processors.
 #[inline(always)]
 fn modulate_in<V: Lanes>(t: &QmfTables, input: &[Row<64>], slots: &mut [[f32; 128]]) {
+    let used = all_bands_with_sound(input);
     for b in 0..128 / (SUMS * V::WIDTH) {
         let (first, last) = blocks_of_factors::<V>(t, b);
-        for (input, slot) in input.iter().zip(slots.iter_mut().rev()) {
+        for ((input, &used), slot) in input.iter().zip(&used).zip(slots.iter_mut().rev()) {
             let mut sum = [V::splat(0.0); SUMS];
-            for k in 0..bands_with_sound(input).min(64) {
+            for k in 0..used.min(64) {
                 let (re, im) = (V::splat(input.re[k]), V::splat(input.im[k]));
                 for i in 0..SUMS {
                     let f = factor::<V>(&first[k], &last[k], i);
@@ -1250,12 +1262,13 @@ fn modulate_mirrored_in<V: Lanes>(t: &QmfTables, input: &[Row<64>], slots: &mut 
     // Four additions go with two multiplications.
     let one = V::splat(std::hint::black_box(1.0));
     let blocks = 64 / (SUMS * V::WIDTH);
+    let used = all_bands_with_sound(input);
     for b in 0..blocks {
         let (first, last) = blocks_of_factors::<V>(t, b);
-        for (input, slot) in input.iter().zip(slots.iter_mut().rev()) {
+        for ((input, &used), slot) in input.iter().zip(&used).zip(slots.iter_mut().rev()) {
             let mut sum = [zero; SUMS];
             let mut other = [zero; SUMS];
-            let used = bands_with_sound(input).min(64);
+            let used = used.min(64);
             let (re, re_rest) = input.re[..used].as_chunks::<4>();
             let (im, im_rest) = input.im[..used].as_chunks::<4>();
             let (first4, first_rest) = first[..used].as_chunks::<4>();
