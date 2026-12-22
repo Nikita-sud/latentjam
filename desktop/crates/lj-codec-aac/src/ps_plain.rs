@@ -425,3 +425,11 @@ fn bands_side_by_side_keep_the_sound_of_single_bands() {
         assert!(turned > 10 && damped > 10, "{turned} {damped}");
     }
 }
+
+/// Where the processor has wider registers, the tests above are of the code for those.
+#[test]
+fn the_stereo_keeps_its_bits_with_four_lanes_too() {
+    crate::wide::narrow(|| {
+        bands_side_by_side_keep_the_sound_of_single_bands();
+    });
+}
