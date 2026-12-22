@@ -40,6 +40,9 @@ pub mod desktop_entry;
 /// The licence files installed with the program, and opening a file in the system's app for it.
 pub mod docs;
 
+/// Showing a file or a folder in the system's file manager.
+pub mod reveal;
+
 /// A read-only file's bytes, mapped where the system allows it, else read.
 pub mod mapped;
 
@@ -51,6 +54,9 @@ pub mod instance;
 
 /// How much memory the program may use (physical memory, or a container's limit).
 pub mod memory;
+
+/// Whether an error says that another program has the file open.
+pub mod in_use;
 
 /// Moving a file to the system's Trash or Recycle Bin, never deleting it.
 pub mod trash;
@@ -84,9 +90,13 @@ pub use os::SystemMediaControls;
 /// Whether there is a file chooser to show (built on Linux, and in tests on Unix).
 #[cfg(any(target_os = "linux", all(test, unix)))]
 mod chooser;
+
 /// The playing track's cover as a cache file, for MPRIS (built on Linux, and in tests).
 #[cfg(any(target_os = "linux", test))]
 mod cover_files;
+/// The file manager's own way to show one file (built on Linux, and in tests on Unix).
+#[cfg(any(target_os = "linux", all(test, unix)))]
+mod file_manager;
 #[cfg(target_os = "linux")]
 mod linux_mpris;
 /// MPRIS as the app's media controls see it (built on Linux, and in tests everywhere).

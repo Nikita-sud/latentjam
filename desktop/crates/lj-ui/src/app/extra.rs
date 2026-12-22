@@ -281,6 +281,10 @@ pub enum X {
     OpenDoc(usize),
     /// The system could not open it.
     DocFailed,
+    /// About: show the log in the system's file manager.
+    ShowLog,
+    /// Why it was not shown.
+    LogNotShown(LogTrouble),
     /// Settings → SMART's status, Rebuild and the log export.
     Smart(super::smart_page::Sp),
     /// Settings → Sound's saved equalizer presets.
@@ -501,6 +505,40 @@ fn blocking<T: Send + 'static>(
     Task::perform(rx, move |r| match r {
         Ok(v) => to(v),
         Err(_) => Message::Nothing,
+    })
+}
+
+/// Why "Show log" showed nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LogTrouble {
+    /// Neither a log of this run nor the folder it would be in.
+    Missing,
+    /// The file manager could not be opened; what it was to show.
+    NotOpened(PathBuf),
+}
+
+impl LogTrouble {
+    pub fn words(&self) -> String {
+        match self {
+            LogTrouble::Missing => s::log_missing().to_string(),
+            LogTrouble::NotOpened(path) => crate::i18n::fmt(
+                crate::i18n::tmpl::log_show_failed(),
+                &[&path.to_string_lossy()],
+            ),
+        }
+    }
+}
+
+/// Shows this run's log, or else the folder of the logs, through `show` (the system's file
+/// manager). The log is neither read nor changed.
+fn show_log(
+    cache: &Path,
+    show: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<(), LogTrouble> {
+    let path = lj_platform::log::to_show(cache).ok_or(LogTrouble::Missing)?;
+    show(&path).map_err(|e| {
+        eprintln!("[ui] the log could not be shown: {e}");
+        LogTrouble::NotOpened(path)
     })
 }
 
@@ -1648,6 +1686,18 @@ impl App {
                 )
             }
             X::DocFailed => self.snack(s::doc_open_failed().to_string(), None),
+            X::ShowLog => {
+                let cache = self.deps.dirs.cache.clone();
+                // The file manager may have to start first: not on the window's thread.
+                blocking(
+                    move || show_log(&cache, lj_platform::reveal::show_in_file_manager),
+                    |shown| match shown {
+                        Ok(()) => Message::Nothing,
+                        Err(why) => xm(X::LogNotShown(why)),
+                    },
+                )
+            }
+            X::LogNotShown(why) => self.snack(why.words(), None),
             X::Smart(p) => self.update_smart(p),
             X::EqPresets(e) => self.update_eq_presets(e),
             X::RestoreHidden => {

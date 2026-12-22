@@ -60,6 +60,8 @@ pub struct Report {
     pub deleted: Vec<String>,
     /// The Trash would not take them, or they were outside the library's folders.
     pub failed: usize,
+    /// How many of `failed` another program was using (Windows).
+    pub in_use: usize,
     /// The ids whose files stayed because another track of the library plays the same file
     /// ([`Kept`]).
     pub shared: Vec<String>,
@@ -76,10 +78,18 @@ impl Report {
     pub fn message(&self) -> Option<String> {
         let shared =
             (!self.shared.is_empty()).then(|| fmt(tmpl::delete_kept_same(), &[&self.shared.len()]));
-        match (self.trash_message(), shared) {
-            (Some(a), Some(b)) => Some(format!("{a} {b}")),
-            (a, b) => a.or(b),
-        }
+        // One file refused alone says it itself.
+        let in_use = (self.total() > 1).then(|| self.in_use_words()).flatten();
+        let said: Vec<String> = [self.trash_message(), in_use, shared]
+            .into_iter()
+            .flatten()
+            .collect();
+        (!said.is_empty()).then(|| said.join(" "))
+    }
+
+    /// How many of the files that stayed another program was using, when any was.
+    pub fn in_use_words(&self) -> Option<String> {
+        (self.in_use > 0).then(|| fmt(tmpl::delete_in_use(), &[&self.in_use]))
     }
 
     fn trash_message(&self) -> Option<String> {
@@ -93,6 +103,8 @@ impl Report {
                 tmpl::track_delete_summary(),
                 &[&deleted, &0usize, &self.failed, &0usize],
             )
+        } else if self.in_use > 0 {
+            s::file_in_use().to_string()
         } else if self.failed > 0 {
             failed_words().to_string()
         } else {
@@ -312,6 +324,7 @@ pub fn delete_files(
             Err(e) => {
                 eprintln!("[delete] {} not moved to the Trash: {e}", t.path.display());
                 report.failed += 1;
+                report.in_use += usize::from(lj_platform::in_use::is(&e));
                 kept.add(&t.path);
             }
         }
@@ -470,6 +483,7 @@ mod tests {
         let r = |deleted: usize, failed: usize| Report {
             deleted: (0..deleted).map(|i| i.to_string()).collect(),
             failed,
+            in_use: 0,
             shared: Vec::new(),
         };
         assert_eq!(r(0, 0).message(), None);
@@ -480,6 +494,52 @@ mod tests {
             |d: usize, f: usize| fmt(tmpl::track_delete_summary(), &[&d, &0usize, &f, &0usize]);
         assert_eq!(r(2, 1).message(), Some(summary(2, 1)));
         assert_eq!(r(0, 2).message(), Some(summary(0, 2)));
+    }
+
+    #[test]
+    fn a_file_another_program_uses_is_said_to_be_in_use() {
+        let root = std::env::temp_dir().join(format!("lj-delete-in-use-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let target = |name: &str| {
+            let path = root.join(name);
+            std::fs::write(&path, name).unwrap();
+            Target {
+                id: name.to_string(),
+                path,
+            }
+        };
+        let (held, refused, free) = (target("held"), target("refused"), target("free"));
+        let trash: Trash = Arc::new(|p: &Path| match p.file_name().and_then(|n| n.to_str()) {
+            Some("held") => Err(lj_platform::in_use::error("held".into())),
+            Some("refused") => Err(io::Error::other("no bin")),
+            _ => Ok(()),
+        });
+        let folders = [root.clone()];
+        let run = |t: &[&Target]| {
+            let t: Vec<Target> = t.iter().map(|t| (*t).clone()).collect();
+            delete_files(&t, &folders, &mut Kept::default(), &trash)
+        };
+        assert_eq!(run(&[&held]).message().as_deref(), Some(s::file_in_use()));
+        assert_eq!(run(&[&refused]).message().as_deref(), Some(failed_words()));
+        // Several: the summary, then how many of those that stayed are in use.
+        let report = run(&[&free, &refused, &held]);
+        assert_eq!(
+            (report.deleted.len(), report.failed, report.in_use),
+            (1, 2, 1)
+        );
+        assert_eq!(
+            report.message(),
+            Some(format!(
+                "{} {}",
+                fmt(
+                    tmpl::track_delete_summary(),
+                    &[&1usize, &0usize, &2usize, &0usize]
+                ),
+                fmt(tmpl::delete_in_use(), &[&1usize])
+            ))
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

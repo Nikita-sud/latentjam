@@ -471,3 +471,25 @@ fn a_stuck_pump_does_not_hold_the_end_up() {
     assert!(began.elapsed() < Duration::from_secs(5));
     drop(reader);
 }
+
+#[test]
+fn the_log_shown_is_this_runs_then_the_folder_then_nothing() {
+    let cache = scratch("to-show");
+    let dir = cache.join(LOG_DIR);
+    assert_eq!(to_show_of(None, &cache), None, "no folder");
+    // An earlier run's log is there, this run has none: the folder, not that file.
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(LOG_FILE), "an earlier run\n").unwrap();
+    assert_eq!(to_show_of(None, &cache), Some(dir.clone()));
+    // This run's own file, whichever name it had to take.
+    for name in [LOG_FILE, EXTRA_LOG_FILE] {
+        let file = dir.join(name);
+        std::fs::write(&file, "this run\n").unwrap();
+        assert_eq!(to_show_of(Some(&file), &cache), Some(file.clone()));
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(to_show_of(Some(&file), &cache), Some(dir.clone()));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(to_show_of(Some(&dir.join(LOG_FILE)), &cache), None);
+    let _ = std::fs::remove_dir_all(&cache);
+}

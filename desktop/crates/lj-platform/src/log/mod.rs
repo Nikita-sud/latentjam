@@ -81,6 +81,20 @@ pub fn previous_log_path(cache: &Path) -> PathBuf {
     cache.join(LOG_DIR).join(PREVIOUS_LOG_FILE)
 }
 
+/// What to show of the log in the file manager: this run's file; the log's folder when this run
+/// has none (it could not be opened, or was removed meanwhile), so that an earlier run's is not
+/// taken for it; `None` when there is no folder either.
+pub fn to_show(cache: &Path) -> Option<PathBuf> {
+    to_show_of(THIS_RUN.get().map(PathBuf::as_path), cache)
+}
+
+fn to_show_of(this_run: Option<&Path>, cache: &Path) -> Option<PathBuf> {
+    if let Some(file) = this_run.filter(|f| f.is_file()) {
+        return Some(file.to_path_buf());
+    }
+    Some(cache.join(LOG_DIR)).filter(|d| d.is_dir())
+}
+
 /// What [`start`] did.
 #[derive(Debug)]
 pub struct Started {
@@ -92,6 +106,9 @@ pub struct Started {
 }
 
 static STARTED: OnceLock<()> = OnceLock::new();
+
+/// The file this run's log is in, once there is one.
+static THIS_RUN: OnceLock<PathBuf> = OnceLock::new();
 
 /// The capture of this process's standard error, once it runs.
 static CAPTURE: OnceLock<Capture> = OnceLock::new();
@@ -205,6 +222,7 @@ pub fn start(header: &Header) -> io::Result<Started> {
         return Err(io::Error::other("the log was started already"));
     }
     let (file, path) = open_rotated(&header.cache.join(LOG_DIR))?;
+    let _ = THIS_RUN.set(path.clone());
     let mut capped = Capped::new(file.try_clone()?, CAP);
     capped.write(header_text(header, &os_description(), SystemTime::now()).as_bytes());
     let hook_file = file;

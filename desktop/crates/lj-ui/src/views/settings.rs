@@ -879,6 +879,15 @@ fn about<'a>(app: &'a App) -> El<'a> {
             para(s::about_body(), BODY, p.on),
             para(s::about_licenses(), SECONDARY, p.dim),
             docs(app),
+            chips_row(vec![kind_button(
+                app.look,
+                Kind::Tonal,
+                s::log_show(),
+                None,
+                36.0,
+                Some(Message::X(X::ShowLog)),
+            )]),
+            para(s::log_hint(), SECONDARY, p.dim),
             text(s::source()).size(13).color(p.dim),
         ]
         .spacing(10)

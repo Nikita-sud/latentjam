@@ -248,6 +248,42 @@ fn about_opens_the_licence_files_this_copy_has() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// About's "Show log" with nothing to show, and with a file manager that does not open: both
+/// are said. The system's file manager is not asked: this run has no log and no folder of one.
+#[test]
+fn about_says_when_there_is_no_log_to_show() {
+    use crate::app::extra::LogTrouble;
+    use crate::strings as s;
+    let root = scratch("log");
+    let mut a = app(&root, true, 1280.0, 900.0);
+    let task = a.update(Message::X(X::ShowLog));
+    let mut stream = iced_runtime::task::into_stream(task).expect("a task");
+    let told = iced::futures::executor::block_on(async {
+        use iced::futures::StreamExt;
+        while let Some(action) = stream.next().await {
+            if let iced_runtime::Action::Output(m) = action {
+                return Some(m);
+            }
+        }
+        None
+    })
+    .expect("an answer");
+    assert!(
+        matches!(told, Message::X(X::LogNotShown(LogTrouble::Missing))),
+        "{told:?}"
+    );
+    let said = |a: &App| a.x.snack.as_ref().map(|n| n.text.clone());
+    let _ = a.update(told);
+    assert_eq!(said(&a).as_deref(), Some(s::log_missing()));
+    let place = PathBuf::from("somewhere").join("latentjam.log");
+    let _ = a.update(Message::X(X::LogNotShown(LogTrouble::NotOpened(
+        place.clone(),
+    ))));
+    let words = said(&a).expect("words");
+    assert!(words.contains(&*place.to_string_lossy()), "{words}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The window in every language the phone speaks (the held-back right-to-left ones too, to see
 /// how far they are), and in the pseudo-locale whose every text is half as long again: the For
 /// You page, the Tracks page with its sidebar, Settings (Appearance with the language choice,

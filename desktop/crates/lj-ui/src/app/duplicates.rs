@@ -164,6 +164,7 @@ pub fn trash_merge_note(m: &Merged, report: &super::delete::Report) -> String {
                 tmpl::dup_kept_trash()
             };
             words.push(fmt(refused, &[&report.failed]));
+            words.extend(report.in_use_words());
         }
         if !report.shared.is_empty() {
             words.push(fmt(tmpl::dup_kept_same(), &[&report.shared.len()]));

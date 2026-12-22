@@ -448,6 +448,29 @@ fr: Cette copie de LatentJam a été installée sans ce fichier.
 en: Could not open the file.
 fr: Impossible d’ouvrir le fichier.
 
+[log_show]
+## About: a button that shows the program's log file in the system's file manager (Explorer,
+## Finder). "Log" is the technical record of what the program did, for a problem report; not the
+## listening history.
+en: Show log
+fr: Afficher le journal
+
+[log_hint]
+## Under that button.
+en: The log can contain song titles and folder paths. Look through it before you send it to anyone.
+fr: Le journal peut contenir des titres de morceaux et des chemins de dossiers. Relisez-le avant de l’envoyer à qui que ce soit.
+
+[log_missing]
+## A snackbar after log_show: neither the log file nor its folder is there.
+en: There is no log to show.
+fr: Il n’y a aucun journal à afficher.
+
+[log_show_failed]
+## A snackbar after log_show: the file manager could not be opened. %1$s is the place of the log
+## file or of its folder.
+en: Could not open the file manager. The log is here: %1$s
+fr: Impossible d’ouvrir le gestionnaire de fichiers. Le journal se trouve ici : %1$s
+
 [kilobytes]
 ## %1$s: a size such as 512, in kilobytes.
 en: %1$s KB
@@ -670,6 +693,18 @@ fr: Impossible de placer le fichier dans la Corbeille. Rien n’a été supprim�
 ## same file (a link to it, or another name of it); %1$d is how many.
 en: Files kept because another track in the library plays the same file: %1$d.
 fr: Fichiers conservés car un autre titre de la bibliothèque lit le même fichier : %1$d.
+
+[delete_in_use]
+## After track_delete_summary, or after dup_kept_bin, on Windows: %1$d is how many of the files
+## that stayed were open in another program.
+en: Files in use by another program: %1$d.
+fr: Fichiers utilisés par un autre programme : %1$d.
+
+[file_in_use]
+## A snackbar, or the error line of the tag editor, on Windows: the file could not be read,
+## changed or moved to the Recycle Bin because another program has it open.
+en: Another program is using the file, so LatentJam left it as it is. Close it there and try again.
+fr: Un autre programme utilise le fichier ; LatentJam l’a donc laissé tel quel. Fermez-le dans ce programme, puis réessayez.
 
 [dup_trash_files]
 en: Move the other files to the Trash

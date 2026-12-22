@@ -590,6 +590,17 @@ doc_model : Model license
 ## Tooltip of such a button when the file is not there (a copy run from the source code).
 doc_missing : This copy of LatentJam was installed without this file.
 doc_open_failed : Could not open the file.
+## About: a button that shows the program's log file in the system's file manager (Explorer,
+## Finder). "Log" is the technical record of what the program did, for a problem report; not the
+## listening history.
+log_show : Show log
+## Under that button.
+log_hint : The log can contain song titles and folder paths. Look through it before you send it to anyone.
+## A snackbar after log_show: neither the log file nor its folder is there.
+log_missing : There is no log to show.
+## A snackbar after log_show: the file manager could not be opened. %1$s is the place of the log
+## file or of its folder.
+log_show_failed : Could not open the file manager. The log is here: %1$s
 
 # ----- formatted words (the functions of strings.rs) -----
 
@@ -823,6 +834,12 @@ delete_failed_bin : Could not move the file to the Recycle Bin. Nothing was dele
 ## Delete from device: files left where they are because another track of the library plays the
 ## same file (a link to it, or another name of it); %1$d is how many.
 delete_kept_same : Files kept because another track in the library plays the same file: %1$d.
+## After track_delete_summary, or after dup_kept_bin, on Windows: %1$d is how many of the files
+## that stayed were open in another program.
+delete_in_use : Files in use by another program: %1$d.
+## A snackbar, or the error line of the tag editor, on Windows: the file could not be read,
+## changed or moved to the Recycle Bin because another program has it open.
+file_in_use : Another program is using the file, so LatentJam left it as it is. Close it there and try again.
 ## Duplicates' merge question: the choice to move the other copies' files to the Trash
 ## (macOS, Linux) instead of hiding them; the phone's says "Delete … from the device".
 dup_trash_files : Move the other files to the Trash

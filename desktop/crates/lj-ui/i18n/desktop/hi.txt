@@ -448,6 +448,29 @@ hi: LatentJam की यह कॉपी इस फ़ाइल के बिन
 en: Could not open the file.
 hi: फ़ाइल नहीं खोली जा सकी।
 
+[log_show]
+## About: a button that shows the program's log file in the system's file manager (Explorer,
+## Finder). "Log" is the technical record of what the program did, for a problem report; not the
+## listening history.
+en: Show log
+hi: लॉग दिखाएँ
+
+[log_hint]
+## Under that button.
+en: The log can contain song titles and folder paths. Look through it before you send it to anyone.
+hi: लॉग में गानों के नाम और फ़ोल्डर के पाथ हो सकते हैं। किसी को भेजने से पहले उसे देख लें।
+
+[log_missing]
+## A snackbar after log_show: neither the log file nor its folder is there.
+en: There is no log to show.
+hi: दिखाने के लिए कोई लॉग नहीं है।
+
+[log_show_failed]
+## A snackbar after log_show: the file manager could not be opened. %1$s is the place of the log
+## file or of its folder.
+en: Could not open the file manager. The log is here: %1$s
+hi: फ़ाइल मैनेजर नहीं खोला जा सका। लॉग यहाँ है: %1$s
+
 [kilobytes]
 ## %1$s: a size such as 512, in kilobytes.
 en: %1$s KB
@@ -670,6 +693,18 @@ hi: फ़ाइल को रीसायकल बिन में नही�
 ## same file (a link to it, or another name of it); %1$d is how many.
 en: Files kept because another track in the library plays the same file: %1$d.
 hi: रखी गई फ़ाइलें, क्योंकि लाइब्रेरी का कोई दूसरा ट्रैक वही फ़ाइल चलाता है: %1$d।
+
+[delete_in_use]
+## After track_delete_summary, or after dup_kept_bin, on Windows: %1$d is how many of the files
+## that stayed were open in another program.
+en: Files in use by another program: %1$d.
+hi: किसी दूसरे प्रोग्राम में इस्तेमाल हो रही फ़ाइलें: %1$d।
+
+[file_in_use]
+## A snackbar, or the error line of the tag editor, on Windows: the file could not be read,
+## changed or moved to the Recycle Bin because another program has it open.
+en: Another program is using the file, so LatentJam left it as it is. Close it there and try again.
+hi: कोई दूसरा प्रोग्राम इस फ़ाइल का इस्तेमाल कर रहा है, इसलिए LatentJam ने इसे जैसा था वैसा ही छोड़ दिया। इसे वहाँ बंद करें और फिर कोशिश करें।
 
 [dup_trash_files]
 en: Move the other files to the Trash

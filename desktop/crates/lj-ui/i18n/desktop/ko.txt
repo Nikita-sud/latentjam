@@ -448,6 +448,29 @@ ko: 이 LatentJam 사본은 이 파일 없이 설치되었습니다.
 en: Could not open the file.
 ko: 파일을 열 수 없습니다.
 
+[log_show]
+## About: a button that shows the program's log file in the system's file manager (Explorer,
+## Finder). "Log" is the technical record of what the program did, for a problem report; not the
+## listening history.
+en: Show log
+ko: 로그 보기
+
+[log_hint]
+## Under that button.
+en: The log can contain song titles and folder paths. Look through it before you send it to anyone.
+ko: 로그에는 곡 제목과 폴더 경로가 들어 있을 수 있습니다. 다른 사람에게 보내기 전에 내용을 확인하세요.
+
+[log_missing]
+## A snackbar after log_show: neither the log file nor its folder is there.
+en: There is no log to show.
+ko: 표시할 로그가 없습니다.
+
+[log_show_failed]
+## A snackbar after log_show: the file manager could not be opened. %1$s is the place of the log
+## file or of its folder.
+en: Could not open the file manager. The log is here: %1$s
+ko: 파일 관리자를 열 수 없습니다. 로그 위치: %1$s
+
 [kilobytes]
 ## %1$s: a size such as 512, in kilobytes.
 en: %1$s KB
@@ -666,6 +689,18 @@ ko: 파일을 휴지통으로 이동할 수 없습니다. 삭제된 항목이 �
 ## same file (a link to it, or another name of it); %1$d is how many.
 en: Files kept because another track in the library plays the same file: %1$d.
 ko: 라이브러리의 다른 트랙이 같은 파일을 재생하므로 남겨 둔 파일: %1$d개
+
+[delete_in_use]
+## After track_delete_summary, or after dup_kept_bin, on Windows: %1$d is how many of the files
+## that stayed were open in another program.
+en: Files in use by another program: %1$d.
+ko: 다른 프로그램에서 사용 중인 파일: %1$d개
+
+[file_in_use]
+## A snackbar, or the error line of the tag editor, on Windows: the file could not be read,
+## changed or moved to the Recycle Bin because another program has it open.
+en: Another program is using the file, so LatentJam left it as it is. Close it there and try again.
+ko: 다른 프로그램에서 이 파일을 사용하고 있어 LatentJam이 파일을 그대로 두었습니다. 그 프로그램에서 파일을 닫고 다시 시도하세요.
 
 [dup_trash_files]
 en: Move the other files to the Trash
