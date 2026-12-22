@@ -23,13 +23,53 @@ impl<'a> BitReader<'a> {
         }
     }
 
+    /// The next bits from the top of a word: the first 57 count, and those past the end are 0.
+    #[inline]
+    fn window(&self) -> u64 {
+        let at = self.position >> 3;
+        let word = match self.data.get(at..).and_then(|d| d.first_chunk::<8>()) {
+            Some(b) => u64::from_be_bytes(*b),
+            None => self.last_bytes(at),
+        };
+        word << (self.position & 7)
+    }
+
+    /// [`window`](Self::window) where fewer than eight bytes are left.
+    #[cold]
+    fn last_bytes(&self, at: usize) -> u64 {
+        let mut b = [0u8; 8];
+        let rest = self.data.get(at..).unwrap_or(&[]);
+        for (o, &x) in b.iter_mut().zip(rest) {
+            *o = x;
+        }
+        u64::from_be_bytes(b)
+    }
+
+    /// The next 57 bits at the top of a word, or `None` near the end of the data (within eight
+    /// bytes of it). Whoever takes them says how many with [`take`](Self::take).
+    #[inline]
+    pub fn peek(&self) -> Option<u64> {
+        let b = self
+            .data
+            .get(self.position >> 3..)
+            .and_then(|d| d.first_chunk::<8>())?;
+        Some(u64::from_be_bytes(*b) << (self.position & 7))
+    }
+
+    /// Goes past `count` bits (at most 57) that [`peek`](Self::peek) showed: they are inside
+    /// the data.
+    #[inline]
+    pub fn take(&mut self, count: u32) {
+        self.position += count as usize;
+    }
+
     /// `count` bits (at most 32) as an unsigned number.
     #[inline]
     pub fn read(&mut self, count: u32) -> u32 {
-        let mut value = 0u32;
-        for _ in 0..count {
-            value = (value << 1) | self.bit();
-        }
+        debug_assert!(count <= 32);
+        // Two shifts, so that a count of 0 is no shift by 64.
+        let value = (self.window() >> 1 >> (63 - count)) as u32;
+        self.skip(count as usize);
         value
     }
 

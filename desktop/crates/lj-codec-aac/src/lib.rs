@@ -53,6 +53,8 @@ mod bits;
 mod cctests;
 pub mod config;
 mod core;
+#[cfg(test)]
+mod fast_tests;
 mod huffman;
 #[cfg(test)]
 mod mctests;
