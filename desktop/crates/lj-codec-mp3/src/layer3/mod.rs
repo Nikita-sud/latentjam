@@ -278,15 +278,13 @@ pub(crate) fn regions(g: &GranuleInfo, b: &Bands) -> [usize; 3] {
 }
 
 /// `|x|^(4/3)` for every value the Huffman data can produce (15 + 2^13 - 1).
-fn pow43() -> &'static [f64] {
-    static T: OnceLock<Vec<f64>> = OnceLock::new();
+fn pow43() -> &'static [f64; 8207] {
+    static T: OnceLock<Box<[f64; 8207]>> = OnceLock::new();
     T.get_or_init(|| {
-        (0..8207u32)
-            .map(|i| {
-                let x = i as f64;
-                x * x.cbrt()
-            })
-            .collect()
+        Box::new(std::array::from_fn(|i| {
+            let x = i as f64;
+            x * x.cbrt()
+        }))
     })
 }
 
@@ -318,12 +316,13 @@ fn requantize(
     let shift = 1 + g.scalefac_scale as u32;
     let base = g.global_gain - 210;
     xr.iter_mut().for_each(|v| *v = 0.0);
-    let value = |q: i32, exp: i32| -> f64 {
-        let a = p43[(q.unsigned_abs() as usize).min(8206)] * pow2_quarter(exp);
-        if q < 0 {
-            -a
-        } else {
-            a
+    // One band: |q|^(4/3) times the band's gain, with q's sign.
+    let band = |is: &[i32], xr: &mut [f64], exp: i32| {
+        let gain = pow2_quarter(exp);
+        for (x, &q) in xr.iter_mut().zip(is) {
+            let a = p43[(q.unsigned_abs() as usize).min(8206)] * gain;
+            // `-a` for a negative q, without a branch nobody can predict.
+            *x = f64::from_bits(a.to_bits() ^ ((q as u32 >> 31) as u64) << 63);
         }
     };
     let short = g.window_switching && g.block_type == 2;
@@ -344,10 +343,8 @@ fn requantize(
             s += PRETAB[sfb] as i32;
         }
         let exp = base - (s << shift);
-        while i < end.min(nonzero) {
-            xr[i] = value(is[i], exp);
-            i += 1;
-        }
+        let filled = i..end.min(nonzero);
+        band(&is[filled.clone()], &mut xr[filled], exp);
         i = end;
         sfb += 1;
     }
@@ -365,10 +362,8 @@ fn requantize(
             }
             let exp = base - 8 * g.subblock_gain[w] - ((sf.short[sfb][w] as i32) << shift);
             let end = (i + width).min(576);
-            while i < end.min(nonzero) {
-                xr[i] = value(is[i], exp);
-                i += 1;
-            }
+            let filled = i..end.min(nonzero);
+            band(&is[filled.clone()], &mut xr[filled], exp);
             i = end;
         }
     }
@@ -398,6 +393,17 @@ fn reorder_short(xr: &mut [f64; 576], b: &Bands, mixed: bool, split_lines: usize
     xr[start..].copy_from_slice(&tmp[start..]);
 }
 
+/// Middle and side back to left and right, every line.
+fn mid_side(xr: &mut [[f64; 576]; 2]) {
+    let inv = std::f64::consts::FRAC_1_SQRT_2;
+    let [left, right] = xr;
+    for (l, r) in left.iter_mut().zip(right) {
+        let (m, s) = (*l, *r);
+        *l = (m + s) * inv;
+        *r = (m - s) * inv;
+    }
+}
+
 /// Per-line stereo processing of one granule (both channels in Huffman order).
 #[allow(clippy::too_many_arguments)]
 fn stereo(
@@ -412,10 +418,16 @@ fn stereo(
 ) {
     let ms = h.mode_extension & 2 != 0;
     let intensity = h.mode_extension & 1 != 0;
+    if !intensity {
+        if ms {
+            mid_side(xr);
+        }
+        return;
+    }
     let mut is_band = [false; 576];
     let mut kl = [0f64; 576];
     let mut kr = [0f64; 576];
-    if intensity {
+    {
         let lsf = h.lsf();
         // Gains for an intensity position, or None when the position is the illegal one.
         // MPEG-2 positions are all used as the formula gives them. The "largest value is
@@ -809,8 +821,8 @@ impl Layer3 {
                 if short {
                     reorder_short(xr, b, g.mixed, split.1);
                 }
-                imdct::antialias(xr, long_sbs);
                 let used = if short { 576 } else { nonzero[ch] };
+                imdct::antialias(xr, long_sbs, used);
                 // Alias reduction reaches 8 lines into the next subband.
                 let active = (used.div_ceil(18) + 1).min(32);
                 let bt = if g.window_switching { g.block_type } else { 0 };

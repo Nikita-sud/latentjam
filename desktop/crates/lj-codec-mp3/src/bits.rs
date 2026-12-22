@@ -6,6 +6,7 @@
 //! lengths come from the stream and can lie, so every region is checked once after decoding
 //! rather than on every bit.
 
+#[derive(Clone, Copy)]
 pub(crate) struct BitReader<'a> {
     data: &'a [u8],
     /// Next byte of `data` to load into the cache (may pass the end; those bytes read as zero).
@@ -13,8 +14,6 @@ pub(crate) struct BitReader<'a> {
     /// Valid bits sit at the top of the cache.
     cache: u64,
     bits: u32,
-    /// Bits consumed since the start of `data`.
-    pos: usize,
 }
 
 impl<'a> BitReader<'a> {
@@ -24,45 +23,55 @@ impl<'a> BitReader<'a> {
             next: 0,
             cache: 0,
             bits: 0,
-            pos: 0,
         }
     }
 
     /// A reader that starts `bit` bits into `data`.
     pub(crate) fn at(data: &'a [u8], bit: usize) -> Self {
         let mut r = BitReader::new(data);
-        let byte = bit / 8;
-        if byte >= data.len() {
-            // Everything from here reads as zero.
-            r.next = data.len();
-            r.pos = bit;
-            return r;
-        }
-        r.next = byte;
-        r.pos = byte * 8;
+        r.next = bit / 8;
         r.skip((bit % 8) as u32);
         r
     }
 
-    #[inline]
+    /// Tops the cache up to at least 56 bits.
+    #[inline(always)]
     fn refill(&mut self) {
-        if let Some(chunk) = self.data.get(self.next..self.next + 8) {
-            let mut w = [0u8; 8];
-            w.copy_from_slice(chunk);
-            let w = u64::from_be_bytes(w);
-            let take = (64 - self.bits) / 8;
-            // `bits` < 64 here, so the shift is in range.
-            self.cache |= w >> self.bits;
-            self.bits += take * 8;
-            self.next += take as usize;
+        if let Some(w) = self.data.get(self.next..).and_then(|d| d.first_chunk()) {
+            // Whole bytes that fit are counted (at most 63 bits, so the shift stays in range);
+            // the bits below them are the true following data and come again next time.
+            self.cache |= u64::from_be_bytes(*w) >> self.bits;
+            self.next += ((63 - self.bits) / 8) as usize;
+            self.bits |= 56;
         } else {
-            while self.bits <= 56 {
-                let b = self.data.get(self.next).copied().unwrap_or(0);
-                self.cache |= (b as u64) << (56 - self.bits);
-                self.bits += 8;
-                self.next += 1;
-            }
+            self.refill_at_end();
         }
+    }
+
+    #[cold]
+    fn refill_at_end(&mut self) {
+        while self.bits < 56 {
+            let b = self.data.get(self.next).copied().unwrap_or(0);
+            self.cache |= (b as u64) << (56 - self.bits);
+            self.bits += 8;
+            self.next += 1;
+        }
+    }
+
+    /// The next bits, at least 56 of them true, from the top down. What was used of them goes to
+    /// [`BitReader::used`].
+    #[inline(always)]
+    pub(crate) fn window(&mut self) -> u64 {
+        self.refill();
+        self.cache
+    }
+
+    /// Drops the `n` (0..=56) bits used of the last [`BitReader::window`].
+    #[inline(always)]
+    pub(crate) fn used(&mut self, n: u32) {
+        debug_assert!(n <= self.bits);
+        self.cache <<= n;
+        self.bits -= n;
     }
 
     /// The next `n` (0..=32) bits without consuming them.
@@ -88,7 +97,6 @@ impl<'a> BitReader<'a> {
         }
         self.cache <<= n;
         self.bits -= n;
-        self.pos += n as usize;
     }
 
     /// Reads `n` (0..=32) bits as an unsigned number.
@@ -107,7 +115,7 @@ impl<'a> BitReader<'a> {
     /// Bits consumed since the start of the slice.
     #[inline]
     pub(crate) fn pos(&self) -> usize {
-        self.pos
+        self.next * 8 - self.bits as usize
     }
 
     /// Bits in the slice.
