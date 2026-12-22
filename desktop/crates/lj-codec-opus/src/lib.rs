@@ -14,7 +14,8 @@
 //!
 //! Output channel order for mapping families 0 and 1 is the conventional interleave order
 //! (see [`output_channel_order`]); family 255 keeps the stream order.
-#![forbid(unsafe_code)]
+// The one exception is in `lj_codecs::widest!`: the call of a function compiled for AVX2.
+#![deny(unsafe_code)]
 
 pub mod celt;
 pub mod decoder;

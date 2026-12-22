@@ -39,16 +39,82 @@ pub fn cache_row(band: usize, lm: i32) -> &'static [u8] {
     &CACHE_BITS50[idx.max(0) as usize..]
 }
 
-/// `bits2pulses`
+/// How many different rows the pulse cache has.
+const ROWS: usize = {
+    let (mut rows, mut i) = (0, 0);
+    while i < CACHE_INDEX50.len() {
+        if first_with_row(i) == i {
+            rows += 1;
+        }
+        i += 1;
+    }
+    rows
+};
+
+/// The first place of `CACHE_INDEX50` with the row that place `i` has.
+const fn first_with_row(i: usize) -> usize {
+    let mut j = 0;
+    while row_start(j) != row_start(i) {
+        j += 1;
+    }
+    j
+}
+
+const fn row_start(i: usize) -> usize {
+    let start = CACHE_INDEX50[i];
+    if start < 0 {
+        0
+    } else {
+        start as usize
+    }
+}
+
+/// Which row each place of `CACHE_INDEX50` has, and the answers of [`search_pulses`] by row and
+/// number of bits.
+static ANSWERS: ([u8; CACHE_INDEX50.len()], [[u8; 256]; ROWS]) = {
+    let mut row_of = [0; CACHE_INDEX50.len()];
+    let mut answers = [[0; 256]; ROWS];
+    let (mut rows, mut i) = (0, 0);
+    while i < CACHE_INDEX50.len() {
+        let first = first_with_row(i);
+        if first == i {
+            row_of[i] = rows as u8;
+            let mut bits = 0;
+            while bits < 256 {
+                answers[rows][bits] = search_pulses(row_start(i), bits as i32) as u8;
+                bits += 1;
+            }
+            rows += 1;
+        } else {
+            row_of[i] = row_of[first];
+        }
+        i += 1;
+    }
+    (row_of, answers)
+};
+
+/// `bits2pulses`: most answers are looked up, as this is asked for every codeword.
+#[inline]
 pub fn bits2pulses(band: usize, lm: i32, bits: i32) -> i32 {
-    let cache = cache_row(band, lm);
+    let place = (lm + 1) as usize * NB_EBANDS + band;
+    match u8::try_from(bits) {
+        Ok(bits) => i32::from(ANSWERS.1[usize::from(ANSWERS.0[place])][usize::from(bits)]),
+        Err(_) => search_pulses(row_start(place), bits),
+    }
+}
+
+/// `bits2pulses` as the reference works it out, for the pulse cache's row at `start`.
+const fn search_pulses(start: usize, bits: i32) -> i32 {
+    let cache = CACHE_BITS50.split_at(start).1;
     let mut lo: i32 = 0;
     let mut hi: i32 = cache[0] as i32;
     let bits = bits - 1;
-    for _ in 0..LOG_MAX_PSEUDO {
+    let mut step = 0;
+    while step < LOG_MAX_PSEUDO {
         let mid = (lo + hi + 1) >> 1;
         let above = cache[mid as usize] as i32 >= bits;
         (lo, hi) = if above { (lo, mid) } else { (mid, hi) };
+        step += 1;
     }
     let lov = if lo == 0 {
         -1

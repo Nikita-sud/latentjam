@@ -50,25 +50,13 @@ pub fn denormalise_bands(
         start = 0;
         end = 0;
     }
-    let mut f = 0usize;
-    let mut xi = m * EBAND5MS[start] as usize;
-    for _ in 0..m * EBAND5MS[start] as usize {
-        freq[f] = 0.0;
-        f += 1;
-    }
+    freq[..m * EBAND5MS[start] as usize].fill(0.0);
     for i in start..end {
-        let mut j = m * EBAND5MS[i] as usize;
-        let band_end = m * EBAND5MS[i + 1] as usize;
+        let band = m * EBAND5MS[i] as usize..m * EBAND5MS[i + 1] as usize;
         let lg = band_log_e[i] + E_MEANS[i];
         let g = celt_exp2(min32(32.0f32, lg));
-        loop {
-            freq[f] = x[xi] * g;
-            f += 1;
-            xi += 1;
-            j += 1;
-            if j >= band_end {
-                break;
-            }
+        for (freq, &x) in freq[band.clone()].iter_mut().zip(&x[band]) {
+            *freq = x * g;
         }
     }
     for v in &mut freq[bound..n] {
@@ -231,6 +219,8 @@ struct BandCtx<'a, 'b> {
     remaining_bits: i32,
     seed: u32,
     disable_inv: bool,
+    /// Room for one codeword's pulses.
+    pulses: [i32; 176],
 }
 
 struct Split {
@@ -467,7 +457,16 @@ fn quant_partition(
         }
         if q != 0 {
             let k = get_pulses(q);
-            cm = alg_unquant(&mut buf[x..x + n], n, k, spread, bb as usize, ctx.ec, gain);
+            cm = alg_unquant(
+                &mut buf[x..x + n],
+                n,
+                k,
+                spread,
+                bb as usize,
+                ctx.ec,
+                gain,
+                &mut ctx.pulses,
+            );
         } else {
             let cm_mask = ((1u64 << bb) - 1) as u32;
             fill &= cm_mask as i32;
@@ -830,6 +829,7 @@ pub fn quant_all_bands(
         remaining_bits: 0,
         seed: *seed,
         disable_inv,
+        pulses: [0; 176],
     };
     for i in start..end {
         ctx.i = i;

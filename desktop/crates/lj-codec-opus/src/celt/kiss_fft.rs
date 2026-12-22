@@ -220,9 +220,14 @@ fn csub(a: Cpx, b: Cpx) -> Cpx {
     }
 }
 
-/// `kf_bfly4` for m == 1.
-#[inline(never)]
-fn first_radix4(
+lj_codecs::widest! {
+    /// `kf_bfly4` for m == 1.
+    #[inline(never)]
+    fn first_radix4(a: &mut [f32], b: &mut [f32], c: &mut [f32], d: &mut [f32], ai: &mut [f32], bi: &mut [f32], ci: &mut [f32], di: &mut [f32]) = first_radix4_any
+}
+
+#[inline(always)]
+fn first_radix4_any(
     a: &mut [f32],
     b: &mut [f32],
     c: &mut [f32],
@@ -253,9 +258,14 @@ fn first_radix4(
     }
 }
 
-/// `kf_bfly2`: the butterflies of factor `j` (e^(-i pi j / 4)).
-#[inline(never)]
-fn second_radix2(j: usize, a: &mut [f32], b: &mut [f32], ai: &mut [f32], bi: &mut [f32]) {
+lj_codecs::widest! {
+    /// `kf_bfly2`: the butterflies of factor `j` (e^(-i pi j / 4)).
+    #[inline(never)]
+    fn second_radix2(j: usize, a: &mut [f32], b: &mut [f32], ai: &mut [f32], bi: &mut [f32]) = second_radix2_any
+}
+
+#[inline(always)]
+fn second_radix2_any(j: usize, a: &mut [f32], b: &mut [f32], ai: &mut [f32], bi: &mut [f32]) {
     let n = a.len();
     let (b, ai, bi) = (&mut b[..n], &mut ai[..n], &mut bi[..n]);
     let tw: f32 = 0.7071067812;
@@ -286,9 +296,14 @@ fn second_radix2(j: usize, a: &mut [f32], b: &mut [f32], ai: &mut [f32], bi: &mu
     }
 }
 
-/// `kf_bfly3`
-#[inline(never)]
-fn radix3(
+lj_codecs::widest! {
+    /// `kf_bfly3`
+    #[inline(never)]
+    fn radix3(r0: &mut [f32], r1: &mut [f32], r2: &mut [f32], i0: &mut [f32], i1: &mut [f32], i2: &mut [f32], tw: &[f32], epi3: Cpx) = radix3_any
+}
+
+#[inline(always)]
+fn radix3_any(
     r0: &mut [f32],
     r1: &mut [f32],
     r2: &mut [f32],
@@ -330,9 +345,14 @@ fn radix3(
     }
 }
 
-/// `kf_bfly4` for m > 1.
-#[inline(never)]
-fn radix4(
+lj_codecs::widest! {
+    /// `kf_bfly4` for m > 1.
+    #[inline(never)]
+    fn radix4(r0: &mut [f32], r1: &mut [f32], r2: &mut [f32], r3: &mut [f32], i0: &mut [f32], i1: &mut [f32], i2: &mut [f32], i3: &mut [f32], tw: &[f32]) = radix4_any
+}
+
+#[inline(always)]
+fn radix4_any(
     r0: &mut [f32],
     r1: &mut [f32],
     r2: &mut [f32],
@@ -378,9 +398,14 @@ fn radix4(
     }
 }
 
-/// `kf_bfly5`
-#[inline(never)]
-fn radix5(
+lj_codecs::widest! {
+    /// `kf_bfly5`
+    #[inline(never)]
+    fn radix5(r0: &mut [f32], r1: &mut [f32], r2: &mut [f32], r3: &mut [f32], r4: &mut [f32], i0: &mut [f32], i1: &mut [f32], i2: &mut [f32], i3: &mut [f32], i4: &mut [f32], tw: &[f32], f: [Cpx; 2]) = radix5_any
+}
+
+#[inline(always)]
+fn radix5_any(
     r0: &mut [f32],
     r1: &mut [f32],
     r2: &mut [f32],
@@ -392,8 +417,9 @@ fn radix5(
     i3: &mut [f32],
     i4: &mut [f32],
     tw: &[f32],
-    [ya, yb]: [Cpx; 2],
+    f: [Cpx; 2],
 ) {
+    let [ya, yb] = f;
     let m = r0.len();
     let (r1, r2, r3, r4) = (&mut r1[..m], &mut r2[..m], &mut r3[..m], &mut r4[..m]);
     let (i0, i1, i2) = (&mut i0[..m], &mut i1[..m], &mut i2[..m]);
