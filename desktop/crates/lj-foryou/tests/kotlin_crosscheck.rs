@@ -1,9 +1,9 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! The page against the phone's own builder, page for page. Runs when `LJ_FORYOU_GOLDEN` names a
+//! The page against the phone's own builder, page for page. Ignored: run with `-- --ignored` and `LJ_FORYOU_GOLDEN` naming a
 //! folder of `<library>.txt` dumps written by a host test of the Kotlin app over the SMART golden
-//! stand libraries (found as the SMART golden tests find them); passes with a note otherwise.
+//! stand libraries (found as the SMART golden tests find them).
 //!
 //! Each dump holds the library's tracks (to check both sides read the same descriptors), the
 //! regions it handed the builder, and 14 days of pages, each built with the impressions the pages
@@ -332,11 +332,10 @@ fn run(golden: &Golden, dump_dir: &Path, name: &str, phase: bool) -> (usize, usi
 }
 
 #[test]
+#[ignore = "needs LJ_FORYOU_GOLDEN, outputs of the Kotlin app, and the stand"]
 fn the_page_matches_the_phone_builder_day_after_day() {
-    let Some(dump_dir) = std::env::var_os("LJ_FORYOU_GOLDEN").map(PathBuf::from) else {
-        eprintln!("note: LJ_FORYOU_GOLDEN is not set; skipped");
-        return;
-    };
+    let dump_dir = std::env::var_os("LJ_FORYOU_GOLDEN").expect("LJ_FORYOU_GOLDEN is not set");
+    let dump_dir = PathBuf::from(dump_dir);
     let golden = Golden::locate().expect("the SMART golden folder");
     for name in [
         "L03_hiphop-beats",

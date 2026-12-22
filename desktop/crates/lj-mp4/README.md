@@ -24,6 +24,6 @@ was used.
   table sizes are capped, and nothing panics (tests run thousands of cut and mutated files).
 
 Tests: `cargo test -p lj-mp4`; with `LJ_ALAC_FIXTURES` set to the corpus from
-`lj-codec-alac/tests/make-fixtures.sh`, `tests/fixtures.rs` also checks real ffmpeg files
+`lj-codec-alac/tests/make-fixtures.sh` and `-- --include-ignored`, `tests/fixtures.rs` also checks real ffmpeg files
 (ALAC, AAC, MP2 in MP4 / M4A / MOV, fragmented) against ffprobe's packet counts and
 AudioSpecificConfig.

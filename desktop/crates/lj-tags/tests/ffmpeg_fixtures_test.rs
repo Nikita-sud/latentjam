@@ -1,16 +1,16 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-// Not a Kotlin port: reads the files tests/make-fixtures.sh makes with ffmpeg. Skipped (passes
-// without checking) when LJ_TAG_FIXTURES is not set.
+// Not a Kotlin port: reads the files tests/make-fixtures.sh makes with ffmpeg. Ignored: run with
+// LJ_TAG_FIXTURES set and `-- --ignored`.
 
 use std::path::PathBuf;
 
 use lj_tags::{FileSource, MAX_COVER_BYTES};
 
-fn fixture(name: &str) -> Option<FileSource> {
-    let dir = PathBuf::from(std::env::var_os("LJ_TAG_FIXTURES")?);
-    Some(FileSource::open(&dir.join(name)).expect(name))
+fn fixture(name: &str) -> FileSource {
+    let dir = std::env::var_os("LJ_TAG_FIXTURES").expect("LJ_TAG_FIXTURES is not set");
+    FileSource::open(&PathBuf::from(dir).join(name)).expect(name)
 }
 
 const ALL: [&str; 7] = [
@@ -28,9 +28,10 @@ fn words(values: &[&str]) -> Vec<String> {
 }
 
 #[test]
+#[ignore = "needs LJ_TAG_FIXTURES, files made by tests/make-fixtures.sh"]
 fn facts_match_what_ffmpeg_wrote() {
     for name in ALL {
-        let Some(source) = fixture(name) else { return };
+        let source = fixture(name);
         let facts = lj_tags::read_facts(&source).expect(name);
         assert_eq!(facts.album.as_deref(), Some("血液型"), "{name}");
         assert!(facts.album_known, "{name}");
@@ -54,9 +55,10 @@ fn facts_match_what_ffmpeg_wrote() {
 }
 
 #[test]
+#[ignore = "needs LJ_TAG_FIXTURES, files made by tests/make-fixtures.sh"]
 fn tags_covers_and_lyrics_match_what_ffmpeg_wrote() {
     for name in ALL {
-        let Some(source) = fixture(name) else { return };
+        let source = fixture(name);
         let tags = lj_tags::read_tags(&source).unwrap().expect(name);
         assert_eq!(tags.refusal, None, "{name}");
         assert_eq!(tags.title.as_deref(), Some("Группа крови"), "{name}");

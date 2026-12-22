@@ -4,8 +4,8 @@
 // Kotlin: androidHostTest write/DurableWriteRealFileTest.kt
 //
 // The durable writer against ACTUAL music. Point `TAG_REAL_FILES` at a directory (searched
-// recursively, never modified) and `TAG_REAL_FILES_OUT` at a scratch directory; absent either,
-// this reports as skipped. Each file is copied to `<index>.<ext>` (with the original kept as
+// recursively, never modified) and `TAG_REAL_FILES_OUT` at a scratch directory, and
+// run it with `-- --ignored`. Each file is copied to `<index>.<ext>` (with the original kept as
 // `<index>.orig.<ext>` for an external PCM check), saved with the full edit, and verified. A file
 // that is refused or unchanged leaves no copy behind. Refusals beyond `TAG_REAL_MAX_REFUSALS`
 // (default 4) fail the run, and the store must be empty after every outcome.
@@ -57,15 +57,13 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn files() -> Option<Vec<PathBuf>> {
-    let dir = PathBuf::from(std::env::var("TAG_REAL_FILES").ok()?);
-    if !dir.is_dir() {
-        return None;
-    }
+fn files() -> Vec<PathBuf> {
+    let dir = PathBuf::from(std::env::var_os("TAG_REAL_FILES").expect("TAG_REAL_FILES is not set"));
     let mut out = Vec::new();
     walk(&dir, &mut out);
     out.sort();
-    (!out.is_empty()).then_some(out)
+    assert!(!out.is_empty(), "no music in {}", dir.display());
+    out
 }
 
 fn full_edit() -> TagEdits {
@@ -106,15 +104,11 @@ fn describe(nanos: &[u128]) -> String {
 }
 
 #[test]
+#[ignore = "needs TAG_REAL_FILES, a folder of music, and TAG_REAL_FILES_OUT, a scratch folder"]
 fn every_file_is_saved_durably() {
-    let Some(files) = files() else {
-        println!("SKIP: set TAG_REAL_FILES to a directory of music files");
-        return;
-    };
-    let Some(out) = std::env::var("TAG_REAL_FILES_OUT").ok().map(PathBuf::from) else {
-        println!("SKIP: set TAG_REAL_FILES_OUT to a scratch directory");
-        return;
-    };
+    let files = files();
+    let out = std::env::var_os("TAG_REAL_FILES_OUT").expect("TAG_REAL_FILES_OUT is not set");
+    let out = PathBuf::from(out);
     fs::create_dir_all(&out).unwrap();
     let max_refusals: usize = std::env::var("TAG_REAL_MAX_REFUSALS")
         .ok()

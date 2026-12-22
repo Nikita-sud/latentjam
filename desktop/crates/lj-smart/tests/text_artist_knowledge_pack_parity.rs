@@ -5,18 +5,16 @@
 //! the readers against the Python builders that write the assets. The fixtures are not committed:
 //! `ARTIST_PACK_PARITY` names a directory with `artist_knowledge.bin` and `cases.tsv` (artist name,
 //! comma-separated entity ids, expected vector or nothing); `ARTIST_ADAPTER_PARITY` one with
-//! `artist_adapter.bin` and `cases.tsv` (input vector, expected output). Without them the tests
-//! check nothing, as in Kotlin.
+//! `artist_adapter.bin` and `cases.tsv` (input vector, expected output). The tests are
+//! ignored: run each with its variable set and `-- --ignored`.
 
 use std::path::PathBuf;
 
 use lj_analysis::text::KnowledgePack;
 use lj_smart::text::ArtistAdapter;
 
-fn fixture(variable: &str) -> Option<PathBuf> {
-    std::env::var_os(variable)
-        .map(PathBuf::from)
-        .filter(|p| p.is_dir())
+fn fixture(variable: &str) -> PathBuf {
+    PathBuf::from(std::env::var_os(variable).unwrap_or_else(|| panic!("{variable} is not set")))
 }
 
 fn floats(field: &str) -> Vec<f32> {
@@ -35,10 +33,9 @@ fn cosine(expected: &[f32], actual: &[f32]) -> f64 {
 }
 
 #[test]
+#[ignore = "needs ARTIST_PACK_PARITY, a folder the Python builder wrote"]
 fn reader_decodes_what_the_python_builder_wrote() {
-    let Some(dir) = fixture("ARTIST_PACK_PARITY") else {
-        return;
-    };
+    let dir = fixture("ARTIST_PACK_PARITY");
     let pack = KnowledgePack::parse(std::fs::read(dir.join("artist_knowledge.bin")).expect("pack"))
         .expect("parse");
     let cases = std::fs::read_to_string(dir.join("cases.tsv")).expect("cases");
@@ -64,10 +61,9 @@ fn reader_decodes_what_the_python_builder_wrote() {
 }
 
 #[test]
+#[ignore = "needs ARTIST_ADAPTER_PARITY, a folder the Python builder wrote"]
 fn adapter_matches_the_exporters_forward_pass() {
-    let Some(dir) = fixture("ARTIST_ADAPTER_PARITY") else {
-        return;
-    };
+    let dir = fixture("ARTIST_ADAPTER_PARITY");
     let adapter =
         ArtistAdapter::parse(&std::fs::read(dir.join("artist_adapter.bin")).expect("asset"))
             .expect("parse");

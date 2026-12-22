@@ -8,8 +8,8 @@
 //! average-linkage worlds; k-means worlds at the recommended k; both named after the stand's
 //! playlists plus synthetic ones and the catalog's albums; region identity's first discovery,
 //! rediscovery and join; and the identity snapshot's bytes). The stand itself is read from
-//! `LJ_SMART_GOLDEN` or `Documents/LJ/smart-golden-2026-12-15` in the home folder. Without
-//! either the test passes without checking anything.
+//! `LJ_SMART_GOLDEN` or `Documents/LJ/smart-golden-2026-12-15` in the home folder. The
+//! test is ignored: run it with both there and `-- --ignored`.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -226,15 +226,11 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 #[test]
+#[ignore = "needs LJ_REGIONS_GOLDEN, outputs of the Kotlin app, and the stand"]
 fn regions_equal_the_kotlin_apps_on_the_stand_libraries() {
-    let Some(out) = std::env::var_os("LJ_REGIONS_GOLDEN").map(PathBuf::from) else {
-        eprintln!("note: LJ_REGIONS_GOLDEN is not set; skipped");
-        return;
-    };
-    let Some(golden) = Golden::locate() else {
-        eprintln!("note: the stand folder is absent (set LJ_SMART_GOLDEN); skipped");
-        return;
-    };
+    let out = std::env::var_os("LJ_REGIONS_GOLDEN").expect("LJ_REGIONS_GOLDEN is not set");
+    let out = PathBuf::from(out);
+    let golden = Golden::locate().expect("the stand folder (set LJ_SMART_GOLDEN)");
     let mut files: Vec<PathBuf> = std::fs::read_dir(&out)
         .unwrap()
         .map(|e| e.unwrap().path())
