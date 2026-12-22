@@ -120,6 +120,8 @@ impl App {
     pub fn update_output(&mut self, o: Out) -> Task<Message> {
         match o {
             Out::Shown if self.sound_shown() => {
+                // The page opened anew: the equalizer's graph starts at its smallest scale.
+                self.x.eq_scale.set(extra::EQ_SCALE_MIN);
                 // Where the system says nothing, a device may have come or gone unseen.
                 if !self.outputs.source.watched {
                     self.list_outputs(true)

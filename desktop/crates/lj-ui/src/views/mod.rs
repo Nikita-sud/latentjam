@@ -48,6 +48,8 @@ mod playlists;
 mod privacy_shots;
 mod rows;
 mod settings;
+#[cfg(test)]
+mod settings_shots;
 mod sidebar;
 #[cfg(test)]
 mod smart_page_shots;

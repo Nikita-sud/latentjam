@@ -227,14 +227,40 @@ fn language<'a>(app: &'a App) -> El<'a> {
 }
 
 thread_local! {
-    static CURVE: RefCell<Option<(CurveKey, image::Handle, f32)>> = const { RefCell::new(None) };
+    static CURVE: RefCell<Option<(CurveKey, image::Handle, f32, f32)>> = const { RefCell::new(None) };
 }
 
-type CurveKey = ([i32; 10], i32, bool, u32, u32, [u8; 4]);
+type CurveKey = ([i32; 10], i32, bool, u32, u32, [u8; 4], i32);
+
+/// The curve over the frequencies the graph spans at `rate`: 20 Hz to 20 kHz, or as far as the
+/// stream reaches; and the level reserve in dB.
+fn response(eq: &lj_dsp::EqSettings, rate: i32) -> (Vec<f32>, f32) {
+    const N: usize = 96;
+    let span = curve_top(rate) / 20.0;
+    let freqs: Vec<f32> = (0..N)
+        .map(|i| 20.0 * span.powf(i as f32 / (N - 1) as f32))
+        .collect();
+    let mut db = vec![0.0f32; N];
+    let headroom =
+        lj_dsp::frequency_response(rate, eq.enabled, &eq.levels, eq.bass, &freqs, &mut db);
+    (db, headroom)
+}
+
+fn curve_top(rate: i32) -> f32 {
+    (rate as f32 * 0.49).min(20_000.0)
+}
 
 /// The equalizer's frequency response drawn into a picture (iced here has no canvas), and the
-/// level reserve in dB. Drawn again only when the curve or its size changes.
-fn curve(eq: &lj_dsp::EqSettings, w: u32, h: u32, ink: Color, line: Color) -> (image::Handle, f32) {
+/// level reserve in dB. Drawn again only when the curve or its size changes. `held` is the graph's
+/// scale (`eq_scale`), which grows here with the curve.
+fn curve(
+    eq: &lj_dsp::EqSettings,
+    rate: i32,
+    held: &std::cell::Cell<f32>,
+    (w, h): (u32, u32),
+    ink: Color,
+    line: Color,
+) -> (image::Handle, f32) {
     let rgba = |c: Color| {
         [
             (c.r * 255.0) as u8,
@@ -243,24 +269,22 @@ fn curve(eq: &lj_dsp::EqSettings, w: u32, h: u32, ink: Color, line: Color) -> (i
             (c.a * 255.0) as u8,
         ]
     };
-    let key: CurveKey = (eq.levels, eq.bass, eq.enabled, w, h, rgba(ink));
+    let key: CurveKey = (eq.levels, eq.bass, eq.enabled, w, h, rgba(ink), rate);
     if let Some(hit) = CURVE.with(|c| {
         c.borrow()
             .as_ref()
-            .filter(|(k, _, _)| *k == key)
-            .map(|(_, img, hr)| (img.clone(), *hr))
+            .filter(|(k, ..)| *k == key)
+            .filter(|(_, _, _, scale)| *scale == held.get())
+            .map(|(_, img, hr, _)| (img.clone(), *hr))
     }) {
         return hit;
     }
-    const N: usize = 96;
-    let freqs: Vec<f32> = (0..N)
-        .map(|i| 20.0 * (1000.0f32).powf(i as f32 / (N - 1) as f32))
-        .collect();
-    let mut db = vec![0.0f32; N];
-    let headroom =
-        lj_dsp::frequency_response(48_000, eq.enabled, &eq.levels, eq.bass, &freqs, &mut db);
+    let (db, headroom) = response(eq, rate);
+    let peak = db.iter().fold(0.0f32, |m, d| m.max(d.abs()));
+    let scale = crate::app::extra::eq_scale(held.get(), peak);
+    held.set(scale);
     let mut pix = tiny_skia::Pixmap::new(w.max(1), h.max(1)).expect("size");
-    let y = |d: f32| h as f32 / 2.0 - d.clamp(-15.0, 15.0) / 15.0 * (h as f32 / 2.0 - 6.0);
+    let y = |d: f32| h as f32 / 2.0 - (d / scale).clamp(-1.0, 1.0) * (h as f32 / 2.0 - 6.0);
     let mut paint = tiny_skia::Paint {
         anti_alias: true,
         ..Default::default()
@@ -286,7 +310,7 @@ fn curve(eq: &lj_dsp::EqSettings, w: u32, h: u32, ink: Color, line: Color) -> (i
     paint.set_color_rgba8(c[0], c[1], c[2], c[3]);
     let mut pb = tiny_skia::PathBuilder::new();
     for (i, d) in db.iter().enumerate() {
-        let x = i as f32 / (N - 1) as f32 * (w as f32 - 4.0) + 2.0;
+        let x = i as f32 / (db.len() - 1) as f32 * (w as f32 - 4.0) + 2.0;
         if i == 0 {
             pb.move_to(x, y(*d));
         } else {
@@ -318,7 +342,7 @@ fn curve(eq: &lj_dsp::EqSettings, w: u32, h: u32, ink: Color, line: Color) -> (i
         }
     }
     let img = image::Handle::from_rgba(w.max(1), h.max(1), bytes);
-    CURVE.with(|c| *c.borrow_mut() = Some((key, img.clone(), headroom)));
+    CURVE.with(|c| *c.borrow_mut() = Some((key, img.clone(), headroom, scale)));
     (img, headroom)
 }
 
@@ -387,6 +411,9 @@ fn output_device<'a>(app: &'a App) -> El<'a> {
     card(app, s::output_title(), col.into())
 }
 
+/// The height of the equalizer's graph.
+const CURVE_H: f32 = 90.0;
+
 fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
     let p = app.look.p;
     let look = app.look;
@@ -449,12 +476,21 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
         }
         r
     };
-    let curve_w = (width - 36.0).clamp(200.0, 620.0);
+    const SCALE_W: f32 = 44.0;
+    let curve_w = (width - 36.0).clamp(200.0, 620.0) - SCALE_W;
+    // The curve as the stream in use gets it; before one is open, as most do.
+    let rate = app
+        .ps
+        .stream_rate
+        .and_then(|r| i32::try_from(r).ok())
+        .filter(|r| *r > 0)
+        .unwrap_or(48_000);
     let scale = crate::ui::icons::scale().max(1.0);
     let (img, headroom) = curve(
         &eq,
-        (curve_w * scale) as u32,
-        (90.0 * scale) as u32,
+        rate,
+        &app.x.eq_scale,
+        ((curve_w * scale) as u32, (CURVE_H * scale) as u32),
         if eq.enabled { p.on } else { p.dim },
         p.line,
     );
@@ -494,16 +530,23 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
     let mut bands = row![].spacing(4).align_y(Alignment::Center);
     for (i, hz) in lj_dsp::equalizer::BAND_FREQUENCIES.iter().enumerate() {
         let v = eq.levels[i];
+        // Out of this stream's range: the saved level stays, and can be moved again at a higher
+        // rate.
+        let live = (*hz as f32) < rate as f32 * 0.45;
         bands = bands.push(
             column![
                 label(gain_words(v), CAPTION, p.dim),
                 vertical_slider(-1500.0..=1500.0, v as f32, move |x: f32| {
-                    Message::X(X::EqBand(i, ((x / 50.0).round() * 50.0) as i32))
+                    if live {
+                        Message::X(X::EqBand(i, ((x / 50.0).round() * 50.0) as i32))
+                    } else {
+                        Message::Nothing
+                    }
                 })
                 .step(50.0_f32)
                 .height(Length::Fixed(150.0))
                 .width(24.0)
-                .style(handle(eq.enabled)),
+                .style(handle(eq.enabled && live)),
                 label(band_label(*hz), CAPTION, p.dim),
             ]
             .spacing(6)
@@ -524,6 +567,32 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
         .style(handle(eq.enabled))
     ]
     .spacing(6);
+    let end = app.x.eq_scale.get() as i32;
+    let mark = |words: String| label(words, CAPTION, p.dim);
+    let graph = column![
+        row![
+            column![
+                mark(format!("+{end}")),
+                Space::new().height(Length::Fill),
+                mark(s::db_words(0.0)),
+                Space::new().height(Length::Fill),
+                mark(format!("\u{2212}{end}")),
+            ]
+            .width(Length::Fixed(SCALE_W))
+            .height(Length::Fixed(CURVE_H)),
+            image(img)
+                .width(Length::Fixed(curve_w))
+                .height(Length::Fixed(CURVE_H)),
+        ],
+        row![
+            Space::new().width(Length::Fixed(SCALE_W)),
+            mark("20 Hz".into()),
+            container(mark(s::eq_rate(app.ps.stream_rate, rate))).center_x(Length::Fill),
+            mark(format!("{} kHz", s::trim_khz(curve_top(rate)))),
+        ]
+        .width(Length::Fixed(SCALE_W + curve_w)),
+    ]
+    .spacing(2);
     let presets_card = card(
         app,
         s::presets(),
@@ -535,9 +604,7 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
                 Space::new().width(Length::Fill),
                 label(s::level_reserve(-headroom), SECONDARY, p.dim)
             ],
-            image(img)
-                .width(Length::Fixed(curve_w))
-                .height(Length::Fixed(90.0)),
+            graph,
             bands,
             para(s::freq_note(), CAPTION, p.dim),
             bass,
@@ -760,15 +827,8 @@ fn library<'a>(app: &'a App) -> El<'a> {
                     BODY,
                     p.on
                 ),
-                kind_button(
-                    look,
-                    Kind::Tonal,
-                    s::restore_hidden(),
-                    Some(Icon::VisibilityOff),
-                    36.0,
-                    (hidden > 0).then_some(Message::X(X::RestoreHidden))
-                ),
             ]
+            .push((hidden > 0).then(|| hidden_list(app)))
             .spacing(12)
             .into()
         ),
@@ -798,6 +858,50 @@ fn library<'a>(app: &'a App) -> El<'a> {
     ]
     .spacing(12)
     .into()
+}
+
+/// The hidden tracks, each with Restore, and Restore all under them (`HiddenTracksSettings`).
+fn hidden_list<'a>(app: &'a App) -> El<'a> {
+    let p = app.look.p;
+    let rows = &app.x.hidden_rows;
+    let mut list = column![].spacing(4);
+    for r in rows.iter().take(app.x.hidden_shown) {
+        let mut words = column![clip(r.title.clone(), BODY).color(p.on)].width(Length::Fill);
+        if !r.artist.is_empty() {
+            words = words.push(clip(r.artist.clone(), SECONDARY).color(p.dim));
+        }
+        list = list.push(
+            row![
+                words,
+                kind_button(
+                    app.look,
+                    Kind::Text,
+                    s::restore(),
+                    None,
+                    32.0,
+                    Some(Message::X(X::RestoreTrack(r.id.clone())))
+                )
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center),
+        );
+    }
+    let more = rows.len().saturating_sub(app.x.hidden_shown);
+    let mut tools = row![kind_button(
+        app.look,
+        Kind::Tonal,
+        s::restore_all(),
+        Some(Icon::VisibilityOff),
+        36.0,
+        Some(Message::X(X::AskRestoreHidden))
+    )]
+    .spacing(8);
+    if more > 0 {
+        let words = format!("+ {}", crate::i18n::count(more as u64));
+        let press = Some(Message::X(X::HiddenMore));
+        tools = tools.push(kind_button(app.look, Kind::Text, &words, None, 36.0, press));
+    }
+    column![list, tools].spacing(12).into()
 }
 
 fn privacy<'a>(app: &'a App) -> El<'a> {
@@ -914,6 +1018,24 @@ fn about<'a>(app: &'a App) -> El<'a> {
                 Some(Message::X(X::ShowLog)),
             )]),
             para(s::log_hint(), SECONDARY, p.dim),
+            chips_row(vec![
+                kind_button(
+                    app.look,
+                    Kind::Tonal,
+                    s::source_code(),
+                    None,
+                    36.0,
+                    Some(Message::X(X::OpenWeb(s::SOURCE_PAGE))),
+                ),
+                kind_button(
+                    app.look,
+                    Kind::Tonal,
+                    s::report_problem(),
+                    None,
+                    36.0,
+                    Some(Message::X(X::OpenWeb(s::ISSUES_PAGE))),
+                ),
+            ]),
             text(s::source()).size(13).color(p.dim),
         ]
         .spacing(10)

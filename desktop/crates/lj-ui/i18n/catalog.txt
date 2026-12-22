@@ -522,6 +522,7 @@ equalizer = settings_equalizer
 eq_note = equalizer_hint
 presets = equalizer_presets
 freq_response = equalizer_response
+freq_preview = equalizer_response_preview
 ## Under the equalizer's graph.
 freq_note : Frequency in Hz · gain in dB
 bass = equalizer_preset_bass
@@ -570,7 +571,9 @@ folder_emptied : Can be read, but its songs are not in it now. They and their an
 hidden_tracks = settings_hidden_tracks
 hidden_tracks_body = settings_hidden_tracks_body
 hidden_tracks_empty = settings_hidden_tracks_empty
-restore_hidden = action_restore_hidden_tracks
+restore = settings_restore
+restore_all = settings_restore_all
+restore_all_body = settings_library_restore_body
 interrupted_saves = settings_interrupted_saves
 interrupted_saves_body = settings_interrupted_saves_body
 interrupted_finish = settings_interrupted_finish
@@ -661,6 +664,8 @@ doc_open_failed : Could not open the file.
 ## Finder). "Log" is the technical record of what the program did, for a problem report; not the
 ## listening history.
 log_show : Show log
+source_code = settings_open_source
+report_problem = settings_report_issue
 ## Under that button.
 log_hint : The log can contain song titles and folder paths. Look through it before you send it to anyone.
 ## A snackbar after log_show: neither the log file nor its folder is there.

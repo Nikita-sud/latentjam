@@ -823,6 +823,16 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
                 ),
             ],
         ),
+        Dialog::RestoreHidden => question(
+            app,
+            f,
+            s::restore_all(),
+            s::restore_all_body(),
+            vec![
+                (Kind::Text, s::cancel(), X::Cancel),
+                (Kind::Filled, s::restore(), X::RestoreHidden),
+            ],
+        ),
         Dialog::ClearSearches => question(
             app,
             f,

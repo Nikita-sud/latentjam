@@ -122,6 +122,9 @@ fn a_long_log_fills_every_section_and_its_songs_play() {
     ] {
         assert!(shown.contains(&words), "no {words:?} in {shown:?}");
     }
+    a.size = Size::new(1280.0, 2400.0);
+    super::smart_shots::draw(&mut renderer(), &a, "stats-wide");
+    a.size = Size::new(1280.0, 6000.0);
     // A bar of the chart: its numbers under it, once.
     let bar = chart(a.x.stats.as_ref().unwrap().as_ref().unwrap())[29];
     let line = s::stats_bar_summary(&s::days_ago(0), bar.plays, bar.played_ms);
@@ -155,6 +158,8 @@ fn a_long_log_fills_every_section_and_its_songs_play() {
     a.size = Size::new(420.0, 9000.0);
     let left = at(&r, &a, s::stats_library()).unwrap().x;
     assert_eq!(at(&r, &a, s::stats_patterns()).unwrap().x, left);
+    a.size = Size::new(420.0, 3600.0);
+    super::smart_shots::draw(&mut renderer(), &a, "stats-narrow");
     a.deps.player.shutdown();
     let _ = std::fs::remove_dir_all(&root);
 }

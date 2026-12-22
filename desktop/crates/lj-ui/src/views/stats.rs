@@ -576,7 +576,7 @@ fn when<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
                         BODY.weight(SEMIBOLD),
                         p.on
                     ),
-                    label(
+                    para(
                         format!(
                             "{} \u{b7} {}",
                             s::stats_typical(),
@@ -593,7 +593,7 @@ fn when<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
                         BODY.weight(SEMIBOLD),
                         p.on
                     ),
-                    label(
+                    para(
                         match d.longest_session_day {
                             Some(day) => {
                                 let when = s::days_ago((d.today - day).max(0));

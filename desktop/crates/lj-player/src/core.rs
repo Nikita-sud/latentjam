@@ -322,6 +322,8 @@ pub struct PlayerCore {
     selection_seen: Option<u64>,
     output_device: Option<OutputDevice>,
     output_fell_back: bool,
+    /// The rate the open session works at.
+    stream_rate: u32,
     /// The output levels of every output, and the key of the one in use.
     levels: OutputLevels,
     route_key: String,
@@ -452,6 +454,7 @@ impl PlayerCore {
             selection_seen: None,
             output_device: None,
             output_fell_back: false,
+            stream_rate: 0,
             levels: OutputLevels::new(),
             route_key: EqualizerPreampRoutes::DEFAULT_KEY.to_string(),
             wake: None,
@@ -695,6 +698,7 @@ impl PlayerCore {
 
     fn build(&mut self, preferred: PcmFormat) -> lj_core::Result<()> {
         let format = self.output.open(preferred)?;
+        self.stream_rate = format.sample_rate;
         // The level of the device just opened, before anything sounds on it.
         self.follow_output();
         let ring_frames = (format.sample_rate as usize * self.config.ring_seconds.max(1) as usize)
@@ -1979,6 +1983,7 @@ impl PlayerCore {
             normalization: self.normalizer.status(),
             adaptive_crossfade: self.adaptive_crossfade,
             equalizer: self.equalizer,
+            stream_rate: self.session.as_ref().map(|_| self.stream_rate),
             output_choice: self.selection.choice(),
             output_device: self.output_device.clone(),
             output_fell_back: self.output_fell_back,
@@ -2362,6 +2367,7 @@ fn same_but_position(a: &PlayerState, b: &PlayerState) -> bool {
         && a.normalization == b.normalization
         && a.adaptive_crossfade == b.adaptive_crossfade
         && a.equalizer == b.equalizer
+        && a.stream_rate == b.stream_rate
         && a.output_choice == b.output_choice
         && a.output_device == b.output_device
         && a.output_fell_back == b.output_fell_back

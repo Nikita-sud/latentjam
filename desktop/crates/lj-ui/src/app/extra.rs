@@ -5,7 +5,7 @@
 //! settings, recent searches, and the Information / Edit tags dialogs. Its state lives in
 //! [`State`] (`App::x`), its messages in [`X`].
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -124,9 +124,11 @@ pub enum Dialog {
     /// Turning the history off: keep or delete what is there.
     HistoryOff,
     ClearHistory,
-    /// Turning "Recent searches" off: keep or delete the ones there.
     /// A failed file (or all) to try again while the listener's pause holds.
     AnalysisRetry(Option<String>),
+    /// "Restore all" hidden tracks?
+    RestoreHidden,
+    /// Turning "Recent searches" off: keep or delete the ones there.
     SearchesOff,
     ClearSearches,
     /// The tracks the analysis could not analyse.
@@ -241,7 +243,15 @@ pub enum X {
     AskClearSearches,
     ClearSearches,
     RemoveFolder(PathBuf),
+    /// Asks before every hidden track comes back.
+    AskRestoreHidden,
     RestoreHidden,
+    /// Brings one hidden track back.
+    RestoreTrack(String),
+    HiddenMore,
+    /// Opens the source code's page, or the one for reporting a problem.
+    OpenWeb(&'static str),
+    WebFailed(&'static str),
     RecentPick(String),
     RecentForget(String),
     RecentClear,
@@ -319,6 +329,11 @@ pub struct State {
     pub stores: Stores,
     /// Every scanned file, hidden ones too.
     pub scanned: Arc<[lj_core::Track]>,
+    /// The hidden tracks as Settings lists them, and how many of them it shows.
+    pub hidden_rows: Vec<HiddenRow>,
+    pub hidden_shown: usize,
+    /// The scale of the equalizer's graph while its page is open (`eq_scale`).
+    pub eq_scale: std::cell::Cell<f32>,
     pub plays: Arc<Plays>,
     pub autos: Vec<AutoPlaylist>,
     pub dialog: Option<Dialog>,
@@ -401,6 +416,9 @@ impl State {
         State {
             stores,
             scanned: Arc::from(Vec::new()),
+            hidden_rows: Vec::new(),
+            hidden_shown: HIDDEN_STEP,
+            eq_scale: std::cell::Cell::new(EQ_SCALE_MIN),
             plays: Arc::new(Plays::default()),
             autos: Vec::new(),
             dialog: None,
@@ -502,6 +520,59 @@ pub fn playlist_sort_label(p: PlaylistSort) -> &'static str {
         PlaylistSort::Duration => s::sort_duration(),
         PlaylistSort::Plays => s::sort_plays(),
     }
+}
+
+/// A hidden track in Settings' list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HiddenRow {
+    pub id: String,
+    pub title: String,
+    /// Empty where it is not known: the file is away, or carries no artist.
+    pub artist: String,
+}
+
+/// How many hidden tracks the list shows at first, and more at each "Show more".
+pub const HIDDEN_STEP: usize = 100;
+
+/// The hidden tracks by title; one whose file the last scan did not see, by its file's name.
+fn hidden_rows(scanned: &[lj_core::Track], hidden: &BTreeSet<String>) -> Vec<HiddenRow> {
+    if hidden.is_empty() {
+        return Vec::new();
+    }
+    let known: HashMap<&str, &lj_core::Track> = (scanned.iter())
+        .filter(|t| hidden.contains(&t.id.0))
+        .map(|t| (t.id.0.as_str(), t))
+        .collect();
+    let mut rows: Vec<HiddenRow> = (hidden.iter())
+        .map(|id| match known.get(id.as_str()) {
+            Some(t) => HiddenRow {
+                id: id.clone(),
+                title: t.title.clone(),
+                artist: t.artist_line(),
+            },
+            None => HiddenRow {
+                id: id.clone(),
+                title: (std::path::Path::new(id).file_name())
+                    .map_or_else(|| id.clone(), |n| n.to_string_lossy().into_owned()),
+                artist: String::new(),
+            },
+        })
+        .collect();
+    rows.sort_by_cached_key(|r| r.title.to_lowercase());
+    rows
+}
+
+/// The equalizer graph's smallest scale and its steps, in dB either way (`BandCurve`).
+pub const EQ_SCALE_MIN: f32 = 12.0;
+const EQ_SCALE_STEP: f32 = 6.0;
+
+/// The scale for a curve reaching `peak` dB: it steps up as the curve grows and stays there,
+/// never shrinking under the pointer that moves a slider back; a flat curve starts it over.
+pub fn eq_scale(held: f32, peak: f32) -> f32 {
+    if peak < 0.05 {
+        return EQ_SCALE_MIN;
+    }
+    held.max((peak / EQ_SCALE_STEP).ceil() * EQ_SCALE_STEP)
 }
 
 pub fn auto_name(k: AutoPlaylistKind) -> &'static str {
@@ -714,6 +785,7 @@ impl App {
             self.show_snack(s::hidden_unreadable().to_string())
         };
         let scanned = self.x.scanned.clone();
+        self.x.hidden_rows = hidden_rows(&self.x.scanned, &self.x.stores.hidden_set);
         let mut hidden = self.x.stores.hidden_set.clone();
         // A file caught mid-replace is not played until it is finished (`withoutFilesUnderRepair`).
         hidden.extend(self.interrupted.repairing());
@@ -1615,6 +1687,8 @@ impl App {
                 self.x.section = sec;
                 self.x.section_open = true;
                 if sec == Section::Library {
+                    self.x.hidden_shown = HIDDEN_STEP;
+                    self.x.hidden_rows = hidden_rows(&self.x.scanned, &self.x.stores.hidden_set);
                     let plays = self.load_plays();
                     let saves = self.update_interrupted(super::interrupted::Is::Refresh);
                     return Task::batch([plays, saves]);
@@ -1797,14 +1871,32 @@ impl App {
             X::LogNotShown(why) => self.snack(why.words(), None),
             X::Smart(p) => self.update_smart(p),
             X::EqPresets(e) => self.update_eq_presets(e),
-            X::RestoreHidden => {
-                let all: Vec<String> = self.x.stores.hidden_set.iter().cloned().collect();
-                if let Err(e) = self.x.stores.unhide(&all) {
-                    eprintln!("[ui] hidden tracks not saved: {e}");
-                    return Task::none();
-                }
-                self.rebuild_library()
+            X::AskRestoreHidden => {
+                self.x.dialog = Some(Dialog::RestoreHidden);
+                Task::none()
             }
+            X::RestoreHidden => {
+                self.x.dialog = None;
+                let all: Vec<String> = self.x.stores.hidden_set.iter().cloned().collect();
+                self.restore_hidden(&all)
+            }
+            X::RestoreTrack(id) => self.restore_hidden(&[id]),
+            X::HiddenMore => {
+                self.x.hidden_shown += HIDDEN_STEP;
+                Task::none()
+            }
+            X::OpenWeb(address) => blocking(
+                move || lj_platform::docs::open_web_page(address).is_ok(),
+                move |ok| {
+                    if ok {
+                        Message::Nothing
+                    } else {
+                        xm(X::WebFailed(address))
+                    }
+                },
+            ),
+            // The address, to be typed in by hand.
+            X::WebFailed(address) => self.snack(format!("{}\n{address}", s::manage_failed()), None),
             X::RecentPick(q) => self.update(Message::SearchInput(q)),
             X::RecentForget(q) => {
                 self.x.stores.forget_search(&q);
@@ -2291,6 +2383,14 @@ impl App {
             }
         }
         self.tell(if several { more } else { one }.to_string())
+    }
+
+    fn restore_hidden(&mut self, ids: &[String]) -> Task<Message> {
+        if let Err(e) = self.x.stores.unhide(ids) {
+            eprintln!("[ui] hidden tracks not saved: {e}");
+            return self.snack(s::manage_failed().to_string(), None);
+        }
+        self.rebuild_library()
     }
 
     /// Whether there is something for "Clear history" to clear.

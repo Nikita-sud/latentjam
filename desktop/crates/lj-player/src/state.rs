@@ -260,6 +260,8 @@ pub struct PlayerState {
     pub adaptive_crossfade: bool,
     /// The equalizer; its `preamp` is the output level of the output in use.
     pub equalizer: EqSettings,
+    /// The rate the equalizer works at (Hz): the open sound device's. `None` before it opens.
+    pub stream_rate: Option<u32>,
     /// Where the listener wants the music to go.
     pub output_choice: OutputChoice,
     /// The device the music goes to now (`None` before the device first opens, and for an
@@ -328,6 +330,7 @@ impl Default for PlayerState {
             normalization: NormalizationStatus::default(),
             adaptive_crossfade: false,
             equalizer: EqSettings::default(),
+            stream_rate: None,
             output_choice: OutputChoice::SystemDefault,
             output_device: None,
             output_fell_back: false,

@@ -19,6 +19,9 @@ pub const MAP_ZOOM_IN_GLYPH: &str = "+";
 pub const MAP_ZOOM_OUT_GLYPH: &str = "\u{2212}";
 /// Where the source code is.
 pub const SOURCE_URL: &str = "github.com/Nikita-sud/latentjam";
+/// The pages About opens.
+pub const SOURCE_PAGE: &str = "https://github.com/Nikita-sud/latentjam";
+pub const ISSUES_PAGE: &str = "https://github.com/Nikita-sud/latentjam/issues";
 
 fn f(template: &str, args: &[&dyn Display]) -> String {
     fmt(template, args)
@@ -566,6 +569,18 @@ pub fn level_reserve(db: f32) -> String {
 /// "−3 dB", "+1.5 dB", "0 dB".
 pub fn db_words(db: f32) -> String {
     f(tmpl::db_value(), &[&db_number(db)])
+}
+/// The rate the equalizer's graph is drawn for: "48 kHz", or "Preview at 48 kHz" with none open.
+pub fn eq_rate(rate: Option<u32>, drawn: i32) -> String {
+    let khz = trim_khz(drawn as f32);
+    match rate {
+        Some(_) => format!("{khz} kHz"),
+        None => f(tmpl::freq_preview(), &[&khz]),
+    }
+}
+/// Hertz as kilohertz, with no trailing ".0": "44.1", "48".
+pub fn trim_khz(hz: f32) -> String {
+    trim_num(hz / 1000.0)
 }
 /// "Output: DacMagic": the output the level is for.
 pub fn output_route(name: &str) -> String {
