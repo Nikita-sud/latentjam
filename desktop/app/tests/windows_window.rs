@@ -1727,7 +1727,14 @@ fn measure(
         said()
     );
     let at_end = cost_of(&running.0);
-    let graphics = graphics_memory_of(running.0.id());
+    // Asking takes over twenty seconds on GitHub's arm64 runners: only where the answer is
+    // written down. The other starts get a moment for their last lines to be written.
+    let graphics = if table {
+        graphics_memory_of(running.0.id())
+    } else {
+        std::thread::sleep(Duration::from_millis(500));
+        String::new()
+    };
     let text = said();
     let card_line = text.lines().find(|l| l.starts_with("[graphics] card:"));
     let card = card_line.unwrap_or("[graphics] no card taken: the processor draws (tiny-skia)");
@@ -1916,7 +1923,7 @@ fn what_drawing_costs_is_written_down() {
     // down, and the next start goes by that.
     if let Some(real) = real {
         std::fs::write(&memory, word(!real)).unwrap();
-        let wrong = measure("a wrong kept answer", None, &home, None, SETTLE, false);
+        let wrong = measure("a wrong kept answer", None, &home, None, AT_REST, false);
         assert_eq!(
             wrong.card, !real,
             "the start with a wrong kept answer goes by it"
