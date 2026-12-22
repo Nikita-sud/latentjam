@@ -294,13 +294,8 @@ fn quarters(v: &mut [f32]) -> Quarters<'_> {
 // compiler knows the slices to be apart from each other; they cut them to one length first. With
 // neither overlap nor bounds to check it makes vector loops of them.
 
-lj_codecs::widest! {
-    #[inline(never)]
-    fn reorder(re: &mut [f32], im: &mut [f32], from_re: &[f32], from_im: &[f32], order: &[u16]) = reorder_any
-}
-
-#[inline(always)]
-fn reorder_any(re: &mut [f32], im: &mut [f32], from_re: &[f32], from_im: &[f32], order: &[u16]) {
+#[inline(never)]
+fn reorder(re: &mut [f32], im: &mut [f32], from_re: &[f32], from_im: &[f32], order: &[u16]) {
     let from_im = &from_im[..from_re.len()];
     for ((r, i), &from) in re.iter_mut().zip(im).zip(order) {
         *r = from_re[from as usize];
