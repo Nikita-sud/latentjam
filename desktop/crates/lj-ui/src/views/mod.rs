@@ -76,6 +76,7 @@ use crate::theme::styles;
 use crate::ui::components::menu_box;
 use crate::ui::layout::Mode;
 use crate::ui::widgets::hole::punched;
+use crate::ui::widgets::mirror::mirror;
 use crate::ui::widgets::row::tracker;
 
 pub(crate) use bar::{SEEK_HANDLE, SEEK_RAIL};
@@ -191,6 +192,9 @@ impl App {
                 }
             }
         }
-        tracker(stack(layers).width(Length::Fill).height(Length::Fill)).into()
+        tracker(mirror(
+            stack(layers).width(Length::Fill).height(Length::Fill),
+        ))
+        .into()
     }
 }

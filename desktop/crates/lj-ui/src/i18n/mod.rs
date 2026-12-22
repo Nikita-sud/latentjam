@@ -159,9 +159,26 @@ pub fn lang() -> Lang {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The direction instead of the language's own (tests only).
+    static TURNED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Lays the window out in this direction whatever its language, on this thread: the same words
+/// both ways, to compare the two layouts box by box.
+#[cfg(test)]
+pub(crate) fn set_rtl(turned: Option<bool>) {
+    TURNED.with(|t| t.set(turned));
+}
+
 /// The window reads right to left now.
 #[inline]
 pub fn rtl() -> bool {
+    #[cfg(test)]
+    if let Some(turned) = TURNED.with(std::cell::Cell::get) {
+        return turned;
+    }
     lang().right_to_left()
 }
 
@@ -392,6 +409,14 @@ pub fn join<S: AsRef<str>>(pieces: &[S], between: &str) -> String {
 /// [`join`] with the window's " · ".
 pub fn dots<S: AsRef<str>>(pieces: &[S]) -> String {
     join(pieces, " \u{b7} ")
+}
+
+/// `s` starts with a letter written right to left (its first letter that has a direction), as
+/// the bidirectional algorithm decides a paragraph's direction.
+pub fn reads_rtl(s: &str) -> bool {
+    s.chars()
+        .find(|c| c.is_alphabetic())
+        .is_some_and(|c| matches!(c as u32, 0x590..=0x8ff | 0xfb1d..=0xfdff | 0xfe70..=0xfeff))
 }
 
 /// Capitals as the window's language writes them (Turkish: i → İ).

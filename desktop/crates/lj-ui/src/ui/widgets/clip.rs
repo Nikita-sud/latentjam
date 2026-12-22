@@ -20,6 +20,7 @@ use iced::alignment;
 use iced::mouse;
 use iced::{Color, Element, Font, Length, Pixels, Rectangle, Size};
 
+use crate::i18n::{reads_rtl, rtl, FSI, PDI};
 use crate::theme::Type;
 
 pub const ELLIPSIS: char = '…';
@@ -39,6 +40,10 @@ pub fn ellipsize<'a>(
     let cuts: Vec<usize> = text.char_indices().map(|(i, _)| i).skip(1).collect();
     let candidate = |cut: usize| {
         let mut s = text[..cut].trim_end().to_string();
+        // Cut inside a piece with its own direction: the "…" belongs to the line, at its end.
+        for _ in s.matches(PDI).count()..s.matches(FSI).count() {
+            s.push(PDI);
+        }
         s.push(ELLIPSIS);
         s
     };
@@ -103,6 +108,30 @@ fn shape(text: &str, ty: Type) -> Para {
     })
 }
 
+/// [`shape`] for a line some of whose parts are marked.
+fn shape_parts(parts: &[(String, bool)], ty: Type, mark: Color) -> Para {
+    let spans: Vec<text::Span<'_, ()>> = (parts.iter())
+        .map(|(words, marked)| {
+            let span = text::Span::new(words.as_str());
+            match marked {
+                true => span.font(crate::theme::SEMIBOLD).color(mark),
+                false => span,
+            }
+        })
+        .collect();
+    Para::with_spans(text::Text {
+        content: spans.as_slice(),
+        bounds: Size::INFINITE,
+        size: Pixels(ty.size),
+        line_height: text::LineHeight::Absolute(Pixels(ty.line)),
+        font: ty.font,
+        align_x: text::Alignment::Default,
+        align_y: alignment::Vertical::Top,
+        shaping: text::Shaping::Advanced,
+        wrapping: text::Wrapping::None,
+    })
+}
+
 /// The width `text` takes on one line (shaped once, then from the cache).
 pub(crate) fn width_of(text: &str, ty: Type) -> f32 {
     line(text, ty, f32::INFINITY).min_width()
@@ -140,7 +169,10 @@ pub struct Clip {
     ty: Type,
     color: Option<Color>,
     width: Length,
-    align_right: bool,
+    /// At the end of the room instead of its start.
+    at_end: bool,
+    /// The parts of the text, some of them marked, and the marks' colour.
+    parts: Option<(Vec<(String, bool)>, Color)>,
 }
 
 pub fn clip(content: impl Into<String>, ty: Type) -> Clip {
@@ -149,7 +181,8 @@ pub fn clip(content: impl Into<String>, ty: Type) -> Clip {
         ty,
         color: None,
         width: Length::Fill,
-        align_right: false,
+        at_end: false,
+        parts: None,
     }
 }
 
@@ -165,8 +198,16 @@ impl Clip {
         self
     }
 
-    pub fn right(mut self) -> Self {
-        self.align_right = true;
+    /// At the end of its room: the right, or the left where the window reads right to left.
+    pub fn end(mut self) -> Self {
+        self.at_end = true;
+        self
+    }
+
+    /// The text as `parts`, the marked ones semibold in `mark` (the search's matches). Such a
+    /// line is not cut with "…": what does not fit is left out.
+    pub fn marked(mut self, parts: Vec<(String, bool)>, mark: Color) -> Self {
+        self.parts = Some((parts, mark));
         self
     }
 
@@ -218,7 +259,10 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Clip {
         let room_px = room.floor() as i32;
         let fresh = !matches!(&state.made, Some((c, w)) if *w == room_px && *c == self.content);
         if fresh {
-            state.paragraph = line(&self.content, self.ty, room);
+            state.paragraph = match &self.parts {
+                Some((parts, mark)) => shape_parts(parts, self.ty, *mark),
+                None => line(&self.content, self.ty, room),
+            };
             state.made = Some((self.content.clone(), room_px));
         }
         let w = match self.width {
@@ -241,11 +285,15 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Clip {
     ) {
         let state = tree.state.downcast_ref::<State>();
         let b = layout.bounds();
-        let x = if self.align_right {
-            b.x + b.width - state.paragraph.min_width()
+        let long = state.paragraph.min_width() - b.width;
+        // Too long for its room, a line shows its beginning, which is where its own language
+        // starts it.
+        let from_right = if self.parts.is_some() && long > 0.0 {
+            reads_rtl(&self.content)
         } else {
-            b.x
+            self.at_end != rtl()
         };
+        let x = if from_right { b.x - long } else { b.x };
         text::Renderer::fill_paragraph(
             renderer,
             &state.paragraph,
@@ -288,6 +336,12 @@ mod tests {
     fn trailing_space_before_the_ellipsis_is_dropped() {
         // "Bohemian " would fit in 100 with the "…"; the space goes.
         assert_eq!(ellipsize("Bohemian Rhapsody", 100.0, w), "Bohemian…");
+    }
+
+    #[test]
+    fn a_cut_piece_with_its_own_direction_is_closed_before_the_ellipsis() {
+        let s = format!("{FSI}{FSI}Kino band{PDI} x{PDI}");
+        assert_eq!(ellipsize(&s, 90.0, w), format!("{FSI}{FSI}Kino{PDI}{PDI}…"));
     }
 
     #[test]

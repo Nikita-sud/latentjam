@@ -151,7 +151,26 @@ impl Icon {
     }
 }
 
-/// The `d` attribute of the file's one path.
+/// Drawn the other way round in a right-to-left window: arrows along the reading direction,
+/// lists with their mark at one side, and the loudspeaker, as the phone does (its
+/// `Icons.AutoMirrored`). The transport's symbols, shuffle and repeat are not: they are about
+/// time, and the brand mark is a mark.
+fn turns(which: Icon) -> bool {
+    use Icon::*;
+    matches!(
+        which,
+        ArrowBack
+            | ChevronLeft
+            | ChevronRight
+            | PlaylistAdd
+            | PlaylistPlay
+            | QueueMusic
+            | Sort
+            | VolumeOff
+            | VolumeUp
+    )
+}
+
 /// The drawing's box: (left, top, side). Material Symbols files use `0 -960 960 960`; a few
 /// older ones only give `width="24" height="24"`.
 fn view_box(svg: &str) -> (f32, f32, f32) {
@@ -166,6 +185,7 @@ fn view_box(svg: &str) -> (f32, f32, f32) {
     found.unwrap_or((0.0, 0.0, 24.0))
 }
 
+/// The `d` attribute of the file's one path.
 fn path_data(svg: &str) -> &str {
     let start = svg.find(" d=\"").map_or(svg.len(), |i| i + 4);
     let end = svg[start..].find('"').map_or(svg.len(), |e| start + e);
@@ -396,7 +416,8 @@ fn draw_mark(pixmap: &mut Pixmap, side: f32) {
 }
 
 type MaskKey = (Icon, bool, u32);
-type TintKey = (Icon, bool, u32, [u8; 4]);
+/// The last: turned over, for a right-to-left window.
+type TintKey = (Icon, bool, u32, [u8; 4], bool);
 
 thread_local! {
     static SCALE: Cell<f32> = const { Cell::new(1.0) };
@@ -419,7 +440,8 @@ const TINT_LIMIT: usize = 1500;
 
 fn handle(which: Icon, filled: bool, px: u32, color: Color) -> image::Handle {
     let rgba = color.into_rgba8();
-    let key = (which, filled, px, rgba);
+    let turned = crate::i18n::rtl() && turns(which);
+    let key = (which, filled, px, rgba, turned);
     if let Some(h) = TINTED.with(|t| t.borrow().get(&key).cloned()) {
         return h;
     }
@@ -434,6 +456,9 @@ fn handle(which: Icon, filled: bool, px: u32, color: Color) -> image::Handle {
         let alpha = (a as u32 * rgba[3] as u32 + 127) / 255;
         out.extend_from_slice(&[rgba[0], rgba[1], rgba[2], alpha as u8]);
     }
+    if turned {
+        turn_over(&mut out, px);
+    }
     let h = image::Handle::from_rgba(px, px, out);
     TINTED.with(|t| {
         let mut t = t.borrow_mut();
@@ -443,6 +468,13 @@ fn handle(which: Icon, filled: bool, px: u32, color: Color) -> image::Handle {
         t.insert(key, h.clone());
     });
     h
+}
+
+/// Swaps left and right in a picture of `px` RGBA pixels a row.
+fn turn_over(rgba: &mut [u8], px: u32) {
+    for row in rgba.as_chunks_mut::<4>().0.chunks_mut(px as usize) {
+        row.reverse();
+    }
 }
 
 /// An icon of `size` logical pixels, tinted `color`.
@@ -463,6 +495,19 @@ pub fn icon<'a, Message: 'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn icons_that_point_along_the_line_turn_over_and_the_others_do_not() {
+        for which in [Icon::ArrowBack, Icon::ChevronRight, Icon::QueueMusic] {
+            assert!(turns(which), "{which:?}");
+        }
+        for which in [Icon::PlayArrow, Icon::SkipNext, Icon::Repeat, Icon::Search] {
+            assert!(!turns(which), "{which:?}");
+        }
+        let mut rgba: Vec<u8> = (0..16).collect();
+        turn_over(&mut rgba, 2);
+        assert_eq!(rgba, [4, 5, 6, 7, 0, 1, 2, 3, 12, 13, 14, 15, 8, 9, 10, 11]);
+    }
 
     #[test]
     fn every_icon_parses_and_draws() {

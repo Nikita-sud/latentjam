@@ -3,6 +3,8 @@
 
 //! Track rows (pages and queue), group rows, and the virtual list they sit in.
 
+use std::ops::Range;
+
 use iced::widget::{button, column, container, hover, row, scrollable, Space};
 use iced::{Alignment, Color, Length, Padding, Rectangle};
 
@@ -16,6 +18,7 @@ use crate::ui::components::{cover, label, letter_header, playing_bars, tip};
 use crate::ui::icons::{icon, Icon};
 use crate::ui::vlist::Offsets;
 use crate::ui::widgets::clip::clip;
+use crate::ui::widgets::mirror::bar_at_end;
 use crate::ui::widgets::row::{anchor, row as row_area};
 
 /// One line of a row with the search's matches in semibold, in `mark`; plain (with "…" where it
@@ -32,6 +35,17 @@ fn marked_line<'a>(
         .unwrap_or_default();
     if parts.is_empty() {
         return clip(text, ty).color(color).into();
+    }
+    if crate::i18n::rtl() {
+        let parts = if crate::i18n::reads_rtl(&text) {
+            whole_words(&text, &parts)
+        } else {
+            parts
+        };
+        let parts = (parts.into_iter())
+            .map(|(r, marked)| (text[r].to_string(), marked))
+            .collect();
+        return clip(text, ty).color(color).marked(parts, mark).into();
     }
     let spans: Vec<iced::advanced::text::Span<'a, ()>> = parts
         .into_iter()
@@ -54,6 +68,23 @@ fn marked_line<'a>(
     .clip(true)
     .width(Length::Fill)
     .into()
+}
+
+/// `parts` with every word that has a mark in it marked whole: Arabic letters join, and a style
+/// that changes inside a right-to-left word puts its halves in the wrong order.
+fn whole_words(text: &str, parts: &[(Range<usize>, bool)]) -> Vec<(Range<usize>, bool)> {
+    let mut words: Vec<(Range<usize>, bool)> = Vec::new();
+    let mut at = 0;
+    for word in text.split_inclusive(char::is_whitespace) {
+        let letters = at..at + word.trim_end().len();
+        let marked = (parts.iter())
+            .any(|(r, marked)| *marked && r.start < letters.end && letters.start < r.end);
+        words.push((letters.clone(), marked));
+        at += word.len();
+        words.push((letters.end..at, false));
+    }
+    words.retain(|(r, _)| !r.is_empty());
+    words
 }
 
 /// Where a track row lives: its clicks mean different things.
@@ -337,19 +368,20 @@ pub fn virtual_list<'a>(
     }
     col = col.push(Space::new().height(Length::Fixed(offsets.total() - offsets.start(range.end))));
     col = col.push(Space::new().height(Length::Fixed(8.0)));
-    scrollable(col.width(Length::Fill))
-        .id(crate::app::MAIN_LIST)
-        .on_scroll(Message::Scrolled)
-        .direction(scrollable::Direction::Vertical(
-            scrollable::Scrollbar::new()
-                .width(6)
-                .scroller_width(6)
-                .margin(2),
-        ))
-        .style(styles::scrollbar(p))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+    bar_at_end(
+        scrollable(col.width(Length::Fill))
+            .id(crate::app::MAIN_LIST)
+            .on_scroll(Message::Scrolled)
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new()
+                    .width(6)
+                    .scroller_width(6)
+                    .margin(2),
+            ))
+            .style(styles::scrollbar(p))
+            .width(Length::Fill)
+            .height(Length::Fill),
+    )
 }
 
 /// The letter the list is at (for the alphabet strip).
@@ -417,5 +449,36 @@ mod tests {
         assert!(marked_parts("abc", "x").is_empty());
         assert!(marked_parts("abc", "").is_empty());
         assert!(marked_parts("abc", "  ").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod word_tests {
+    use super::whole_words;
+
+    #[test]
+    fn a_mark_inside_a_right_to_left_word_takes_the_whole_word() {
+        let text = "בנת אלשלביה 2";
+        let inside = text.find("של").expect("there");
+        let parts = [
+            (0..6, true),
+            (6..inside, false),
+            (inside..inside + 4, true),
+            (inside + 4..text.len(), false),
+        ];
+        let words: Vec<(&str, bool)> = whole_words(text, &parts)
+            .into_iter()
+            .map(|(r, marked)| (&text[r], marked))
+            .collect();
+        assert_eq!(
+            words,
+            [
+                ("בנת", true),
+                (" ", false),
+                ("אלשלביה", true),
+                (" ", false),
+                ("2", false)
+            ]
+        );
     }
 }

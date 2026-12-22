@@ -9,6 +9,7 @@ use lj_player::RepeatMode;
 
 use super::El;
 use crate::app::{App, MenuKind, Message, Page, Panel, BAR_COVER};
+use crate::i18n::rtl;
 use crate::patch::{self, Kind, Look};
 use crate::strings as s;
 use crate::theme::accent::Paints;
@@ -20,6 +21,7 @@ use crate::ui::layout::{Frame, Mode};
 use crate::ui::widgets::bubble::bubble;
 use crate::ui::widgets::clip::clip;
 use crate::ui::widgets::hole::{hole, punched};
+use crate::ui::widgets::mirror::{self, upright};
 use crate::ui::widgets::row::anchor;
 
 /// Colours the bar's controls use.
@@ -119,7 +121,17 @@ fn smart_note(app: &App) -> Option<String> {
     }
 }
 
-/// Repeat, previous, play, next, mode.
+/// Previous and next in the order a row takes them: previous is on the left in every language,
+/// as on the phone (`TimeDirection`), so a row that will be mirrored takes them turned.
+fn along_time<'a>(previous: El<'a>, next: El<'a>) -> (El<'a>, El<'a>) {
+    if rtl() {
+        (next, previous)
+    } else {
+        (previous, next)
+    }
+}
+
+/// Repeat, previous, play, next, mode. Right to left, repeat and mode change places.
 pub fn transport<'a>(app: &'a App, ink: Ink, play: f32, gap: f32) -> El<'a> {
     let p = app.look.p;
     let live = !ink.off;
@@ -146,6 +158,29 @@ pub fn transport<'a>(app: &'a App, ink: Ink, play: f32, gap: f32) -> El<'a> {
     let (skip, skip_icon) = if big { (48.0, 32.0) } else { (40.0, 28.0) };
     let (small, small_icon) = if big { (44.0, 24.0) } else { (36.0, 20.0) };
     let off = |m: Message| live.then_some(m);
+    let previous = icon_button(
+        Icon::SkipPrevious,
+        skip,
+        skip_icon,
+        ink.on,
+        None,
+        true,
+        off(Message::Previous),
+        s::previous(),
+        p,
+    );
+    let next = icon_button(
+        Icon::SkipNext,
+        skip,
+        skip_icon,
+        ink.on,
+        None,
+        true,
+        off(Message::Next),
+        s::next(),
+        p,
+    );
+    let (first, last) = along_time(previous, next);
     row![
         icon_button(
             rep_icon,
@@ -158,29 +193,9 @@ pub fn transport<'a>(app: &'a App, ink: Ink, play: f32, gap: f32) -> El<'a> {
             rep_words,
             p
         ),
-        icon_button(
-            Icon::SkipPrevious,
-            skip,
-            skip_icon,
-            ink.on,
-            None,
-            true,
-            off(Message::Previous),
-            s::previous(),
-            p
-        ),
+        first,
         play_button(app, play, ink),
-        icon_button(
-            Icon::SkipNext,
-            skip,
-            skip_icon,
-            ink.on,
-            None,
-            true,
-            off(Message::Next),
-            s::next(),
-            p
-        ),
+        last,
         anchor(
             icon_button(
                 mode_icon,
@@ -297,7 +312,7 @@ const BUBBLE_LYRIC_WIDTH: f32 = 230.0;
 /// `row` (of `kind`) with, while the seek line is dragged, the bubble over its handle: the time
 /// there and the lyric line sung there when the song's timed lyrics are read
 /// (PlayerSeekBar.kt:126-133, 273-286, 319-379). Not on a wheel turn or at rest: only a held
-/// line shows it.
+/// line shows it. Time runs left to right in every language, so this row is never mirrored.
 pub(crate) fn with_bubble<'a>(app: &'a App, kind: Kind, row: El<'a>) -> El<'a> {
     let floating = app.seeking.map(|ms| {
         let dur = app.duration_ms().max(1) as f32;
@@ -308,10 +323,11 @@ pub(crate) fn with_bubble<'a>(app: &'a App, kind: Kind, row: El<'a>) -> El<'a> {
             .align_x(Alignment::Center);
         if let Some(line) = app.lyric_at(ms as i64) {
             words = words.push(
-                container(
-                    crate::ui::components::para(line, CAPTION, p.on)
-                        .align_x(iced::alignment::Horizontal::Center),
-                )
+                container(crate::ui::components::centred(
+                    line.to_string(),
+                    CAPTION,
+                    p.on,
+                ))
                 .max_width(BUBBLE_LYRIC_WIDTH)
                 .height(Length::Fixed(2.0 * CAPTION.line))
                 .clip(true),
@@ -323,7 +339,7 @@ pub(crate) fn with_bubble<'a>(app: &'a App, kind: Kind, row: El<'a>) -> El<'a> {
             .into();
         (ms / dur, el)
     });
-    bubble(kind, SEEK_HANDLE, floating, row).into()
+    upright(bubble(kind, SEEK_HANDLE, floating, row))
 }
 
 /// Position, seek line, length (or time left: click to switch).
@@ -407,12 +423,18 @@ pub fn volume<'a>(app: &'a App, ink: Ink, width: f32) -> El<'a> {
             if muted { s::unmute() } else { s::mute() },
             p
         ),
-        container(
-            slider(0.0..=1.0, app.ps.volume, Message::Volume)
+        container(mirror::slider(|turned| {
+            let (value, before, after) = if turned {
+                (1.0 - app.ps.volume, ink.on22, ink.on)
+            } else {
+                (app.ps.volume, ink.on, ink.on22)
+            };
+            slider(0.0..=1.0, value, Message::Volume)
                 .step(0.01_f32)
                 .height(14.0)
-                .style(styles::line_slider(ink.on, ink.on22, 4.0, 4))
-        )
+                .style(styles::line_slider(before, after, 4.0, 4))
+                .into()
+        }))
         .width(Length::Fixed(width)),
     ]
     .spacing(6)
@@ -562,35 +584,16 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
             },
             p,
         );
-        let controls = row![
-            icon_button(
-                Icon::SkipPrevious,
-                40.0,
-                26.0,
-                ink.on,
-                None,
-                true,
-                Some(Message::Previous),
-                s::previous(),
-                p
-            ),
-            pp,
-            icon_button(
-                Icon::SkipNext,
-                40.0,
-                26.0,
-                ink.on,
-                None,
-                true,
-                Some(Message::Next),
-                s::next(),
-                p
-            ),
-            output_button(app, ink.on),
-            queue_b,
-        ]
-        .spacing(2)
-        .align_y(Alignment::Center);
+        let skip = |which: Icon, m: Message, words: &str| {
+            icon_button(which, 40.0, 26.0, ink.on, None, true, Some(m), words, p)
+        };
+        let (first, last) = along_time(
+            skip(Icon::SkipPrevious, Message::Previous, s::previous()),
+            skip(Icon::SkipNext, Message::Next, s::next()),
+        );
+        let controls = row![first, pp, last, output_button(app, ink.on), queue_b,]
+            .spacing(2)
+            .align_y(Alignment::Center);
         let dur = app.duration_ms().max(1) as f32;
         let done = (app.ps.position_ms as f32 / dur).clamp(0.0, 1.0);
         let a = (done * 1000.0).round() as u16;

@@ -27,6 +27,7 @@ use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::{Frame, Mode};
 use crate::ui::vlist;
 use crate::ui::widgets::clip::clip;
+use crate::ui::widgets::mirror::bar_at_end;
 use crate::ui::widgets::reorder::reorder;
 use crate::ui::widgets::row::{anchor, row as row_area};
 
@@ -238,17 +239,19 @@ pub fn page<'a>(app: &'a App, f: &Frame) -> El<'a> {
     } else {
         col = col.extend(rows);
     }
-    let body = scrollable(container(col).padding(Padding {
-        top: 0.0,
-        right: 12.0,
-        bottom: 16.0,
-        left: 12.0,
-    }))
-    .id(MAIN_LIST)
-    .on_scroll(Message::Scrolled)
-    .style(styles::scrollbar(p))
-    .height(Length::Fill);
-    main_area(app, head, body.into(), true)
+    let body = bar_at_end(
+        scrollable(container(col).padding(Padding {
+            top: 0.0,
+            right: 12.0,
+            bottom: 16.0,
+            left: 12.0,
+        }))
+        .id(MAIN_LIST)
+        .on_scroll(Message::Scrolled)
+        .style(styles::scrollbar(p))
+        .height(Length::Fill),
+    );
+    main_area(app, head, body, true)
 }
 
 /// A playlist's page.
@@ -381,23 +384,25 @@ pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
             .filter(|&d| d < count)
             .map(|d| song_row(app, d, songs[d], album_w, true));
         let list = draggable(app, rows, range.start, count, size::ROW, ghost);
-        let body = scrollable(
-            column![hero, list, Space::new().height(8)]
-                .width(Length::Fill)
-                .padding(Padding::from([0.0, 12.0])),
-        )
-        .id(MAIN_LIST)
-        .on_scroll(Message::Scrolled)
-        .direction(scrollable::Direction::Vertical(
-            scrollable::Scrollbar::new()
-                .width(6)
-                .scroller_width(6)
-                .margin(2),
-        ))
-        .style(styles::scrollbar(p))
-        .width(Length::Fill)
-        .height(Length::Fill);
-        return main_area(app, head, body.into(), true);
+        let body = bar_at_end(
+            scrollable(
+                column![hero, list, Space::new().height(8)]
+                    .width(Length::Fill)
+                    .padding(Padding::from([0.0, 12.0])),
+            )
+            .id(MAIN_LIST)
+            .on_scroll(Message::Scrolled)
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new()
+                    .width(6)
+                    .scroller_width(6)
+                    .margin(2),
+            ))
+            .style(styles::scrollbar(p))
+            .width(Length::Fill)
+            .height(Length::Fill),
+        );
+        return main_area(app, head, body, true);
     }
     let offsets = app.item_offsets();
     let list = virtual_list(app, &offsets, Some((hero, hero_h)), |i| {

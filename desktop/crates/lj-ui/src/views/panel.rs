@@ -12,11 +12,12 @@ use crate::app::lyrics::{Timeline, END_ROOM, LYRICS_NOW};
 use crate::app::{App, MenuKind, Message, Panel, QueueEvent, QUEUE_LIST};
 use crate::strings as s;
 use crate::theme::{size, styles, Type, BODY, MEDIUM, REGULAR, SEMIBOLD};
-use crate::ui::components::{icon_button_under, label};
+use crate::ui::components::{at_start, centred, icon_button_under, label};
 use crate::ui::icons::Icon;
 use crate::ui::layout::Frame;
 use crate::ui::vlist;
 use crate::ui::widgets::hand::hand;
+use crate::ui::widgets::mirror::bar_at_end;
 use crate::ui::widgets::reorder::reorder;
 use crate::ui::widgets::row::anchor;
 
@@ -210,19 +211,20 @@ pub fn queue_list<'a>(app: &'a App, pad_x: f32, height: f32) -> El<'a> {
     )
     .ghost(ghost)
     .lift(p.highest, p.line, app.look.r(12.0));
-    scrollable(container(list).padding(Padding::from([0.0, pad_x])))
-        .id(QUEUE_LIST)
-        .on_scroll(Message::QueueScrolled)
-        .direction(scrollable::Direction::Vertical(
-            scrollable::Scrollbar::new()
-                .width(6)
-                .scroller_width(6)
-                .margin(2),
-        ))
-        .style(styles::scrollbar(p))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+    bar_at_end(
+        scrollable(container(list).padding(Padding::from([0.0, pad_x])))
+            .id(QUEUE_LIST)
+            .on_scroll(Message::QueueScrolled)
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new()
+                    .width(6)
+                    .scroller_width(6)
+                    .margin(2),
+            ))
+            .style(styles::scrollbar(p))
+            .width(Length::Fill)
+            .height(Length::Fill),
+    )
 }
 
 /// The playing track's words; with times, the lines being sung stand out
@@ -239,10 +241,14 @@ pub fn lyrics<'a>(app: &'a App, size_px: f32, pad: Padding) -> El<'a> {
         return Space::new().width(Length::Fill).height(Length::Fill).into();
     };
     let Some(l) = found else {
-        return container(text(s::lyrics_not_found()).size(14).color(p.dim).center())
-            .padding(24)
-            .center(Length::Fill)
-            .into();
+        return container(centred(
+            s::lyrics_not_found().to_string(),
+            Type::new(14.0, 18.2, REGULAR),
+            p.dim,
+        ))
+        .padding(24)
+        .center(Length::Fill)
+        .into();
     };
     let synced = l.synced();
     let lit = if synced {
@@ -266,13 +272,14 @@ pub fn lyrics<'a>(app: &'a App, size_px: f32, pad: Padding) -> El<'a> {
         } else {
             line.text.clone()
         };
-        let mut cell = container(
+        let mut cell = container(at_start(
             text(words)
                 .size(size_px)
                 .line_height(text::LineHeight::Absolute((size_px + 8.0).into()))
                 .font(font)
                 .color(color),
-        )
+            &line.text,
+        ))
         .width(Length::Fill)
         .padding(Padding {
             top: 0.0,
@@ -292,13 +299,15 @@ pub fn lyrics<'a>(app: &'a App, size_px: f32, pad: Padding) -> El<'a> {
         };
         col = col.push(cell);
     }
-    let list = scrollable(container(col.width(Length::Fill)).padding(Padding {
-        bottom: pad.bottom + if synced { END_ROOM } else { 0.0 },
-        ..pad
-    }))
-    .id(crate::app::LYRICS_LIST)
-    .style(styles::scrollbar(p))
-    .width(Length::Fill)
-    .height(Length::Fill);
+    let list = bar_at_end(
+        scrollable(container(col.width(Length::Fill)).padding(Padding {
+            bottom: pad.bottom + if synced { END_ROOM } else { 0.0 },
+            ..pad
+        }))
+        .id(crate::app::LYRICS_LIST)
+        .style(styles::scrollbar(p))
+        .width(Length::Fill)
+        .height(Length::Fill),
+    );
     hand(12.0, Message::LyricsHand, list).into()
 }

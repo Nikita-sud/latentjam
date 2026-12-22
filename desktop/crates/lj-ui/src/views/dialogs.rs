@@ -5,8 +5,8 @@
 //! questions) and the snackbar with Undo.
 
 use iced::widget::{
-    center, column, container, mouse_area, opaque, progress_bar, row, scrollable, text,
-    text_editor, text_input, Space,
+    center, column, container, mouse_area, opaque, row, scrollable, text, text_editor, text_input,
+    Space,
 };
 use iced::{Alignment, Background, Border, Color, Length, Padding};
 
@@ -17,10 +17,12 @@ use crate::app::tagform::{BulkForm, CoverChoice, CoverField, Field, TagForm};
 use crate::app::{App, Message};
 use crate::strings as s;
 use crate::theme::styles::{self, Kind};
-use crate::theme::{alpha, Pal, Type, BODY, CAPTION, MEDIUM, SECONDARY, SEMIBOLD};
-use crate::ui::components::{cover, kind_button, label, para};
+use crate::theme::{alpha, Pal, Type, BODY, CAPTION, MEDIUM, REGULAR, SECONDARY, SEMIBOLD};
+use crate::ui::components::{cover, kind_button, label, para, progress};
 use crate::ui::layout::Frame;
 use crate::ui::widgets::clip::clip;
+use crate::ui::widgets::field::field as text_field;
+use crate::ui::widgets::mirror::bar_at_end;
 
 /// The lyrics' box is at least and at most this high.
 const LYRICS_ROOM: (f32, f32) = (96.0, 220.0);
@@ -106,14 +108,19 @@ fn field<'a>(
     let mut input = text_input(placeholder, value)
         .size(15)
         .padding(Padding::from([10.0, 12.0]))
-        .style(move |_, status| box_style(p, r, bad, status))
         .on_submit(x(X::Submit));
     if let Some(id) = id {
         input = input.id(id);
     }
+    let enabled = on_input.is_some();
     if let Some(f) = on_input {
         input = input.on_input(f);
     }
+    // iced's own height for 15 px.
+    let ty = Type::new(15.0, 19.5, REGULAR);
+    let input = text_field(input, value, ty, enabled, move |status| {
+        box_style(p, r, bad, status)
+    });
     let mut col = column![label(caption.to_string(), CAPTION, p.dim), input].spacing(6);
     if let Some(e) = error {
         col = col.push(label(e.to_string(), CAPTION, p.err));
@@ -280,7 +287,7 @@ fn info_dialog<'a>(app: &'a App, f: &Frame, info: &'a crate::app::extra::Info) -
         rows = rows.push(
             row![
                 container(label(k.to_string(), SECONDARY, p.dim)).width(Length::Fixed(130.0)),
-                text(v.clone()).size(14).color(p.on).width(Length::Fill),
+                container(text(v.clone()).size(14).color(p.on)).width(Length::Fill),
             ]
             .spacing(12),
         );
@@ -288,11 +295,11 @@ fn info_dialog<'a>(app: &'a App, f: &Frame, info: &'a crate::app::extra::Info) -
     let can_edit = !info.loading;
     let body = column![
         head,
-        container(
+        container(bar_at_end(
             scrollable(rows)
                 .style(styles::scrollbar(p))
                 .height(Length::Shrink)
-        )
+        ))
         .max_height(fields_room(f, 96.0)),
         buttons(vec![
             kind_button(
@@ -567,7 +574,7 @@ fn tags_dialog<'a>(
         None => {}
         Some(form) => {
             body = body.push(
-                container(
+                container(bar_at_end(
                     scrollable(
                         container(tag_fields(app, form, saving, wide)).padding(Padding {
                             top: 0.0,
@@ -578,7 +585,7 @@ fn tags_dialog<'a>(
                     )
                     .style(styles::scrollbar(p))
                     .height(Length::Shrink),
-                )
+                ))
                 .max_height(fields_room(f, 72.0)),
             )
         }
@@ -745,7 +752,7 @@ fn bulk_dialog<'a>(
                 );
             }
             body = body.push(
-                container(
+                container(bar_at_end(
                     scrollable(container(col).padding(Padding {
                         top: 0.0,
                         right: 12.0,
@@ -754,7 +761,7 @@ fn bulk_dialog<'a>(
                     }))
                     .style(styles::scrollbar(p))
                     .height(Length::Shrink),
-                )
+                ))
                 .max_height(fields_room(f, 48.0 + if saving { 32.0 } else { 0.0 })),
             );
         }
@@ -765,19 +772,7 @@ fn bulk_dialog<'a>(
     if let (true, Some(form)) = (saving, form) {
         let done = form.done as f32 / form.files.len().max(1) as f32;
         let words = s::bulk_saving(form.done, form.files.len());
-        body = body.push(
-            column![
-                progress_bar(0.0..=1.0, done)
-                    .girth(4.0)
-                    .style(move |_| progress_bar::Style {
-                        background: Background::Color(alpha(p.primary, 0.2)),
-                        bar: Background::Color(p.primary),
-                        border: Border::default(),
-                    }),
-                label(words, SECONDARY, p.dim)
-            ]
-            .spacing(8),
-        );
+        body = body.push(column![progress(p, done), label(words, SECONDARY, p.dim)].spacing(8));
         let on = !form.stop.load(std::sync::atomic::Ordering::Relaxed);
         body = body.push(buttons(vec![kind_button(
             look,
@@ -793,11 +788,11 @@ fn bulk_dialog<'a>(
         body = body.push(label(s::bulk_result(done.saved, done.total), BODY, p.on));
         let head = s::bulk_not_changed(done.not_changed.len());
         body = body.push(
-            container(
+            container(bar_at_end(
                 scrollable(files_and_reasons(app, head, &done.not_changed))
                     .style(styles::scrollbar(p))
                     .height(Length::Shrink),
-            )
+            ))
             .max_height(fields_room(f, 80.0)),
         );
         body = body.push(buttons(vec![kind_button(
@@ -1173,7 +1168,7 @@ fn m3u_dialog<'a>(app: &'a App, f: &Frame, offer: &'a crate::app::m3u::Offer) ->
             label(offer.found_line(), BODY, p.dim),
         ]
         .spacing(4),
-        container(
+        container(bar_at_end(
             scrollable(container(rows).padding(Padding {
                 top: 0.0,
                 right: 12.0,
@@ -1181,8 +1176,8 @@ fn m3u_dialog<'a>(app: &'a App, f: &Frame, offer: &'a crate::app::m3u::Offer) ->
                 left: 0.0,
             }))
             .style(styles::scrollbar(p))
-            .height(Length::Shrink),
-        )
+            .height(Length::Shrink)
+        ),)
         .max_height(fields_room(f, 60.0)),
         buttons(vec![
             kind_button(
@@ -1270,11 +1265,11 @@ fn backup_dialog<'a>(app: &'a App, f: &Frame, ask: &'a crate::app::backup::Ask) 
     let body = column![
         title(app, s::backup_import_title()),
         para(s::backup_import_body(), BODY, p.dim),
-        container(
+        container(bar_at_end(
             scrollable(chips.wrap().vertical_spacing(8))
                 .style(styles::scrollbar(p))
-                .height(Length::Shrink),
-        )
+                .height(Length::Shrink)
+        ),)
         .max_height(fields_room(f, 80.0)),
         buttons(vec![
             kind_button(
@@ -1355,11 +1350,11 @@ fn add_file_dialog<'a>(app: &'a App, f: &Frame, ask: &'a crate::app::add_file::A
             ));
         }
         body = body.push(
-            container(
+            container(bar_at_end(
                 scrollable(chips.wrap().vertical_spacing(8))
                     .style(styles::scrollbar(p))
                     .height(Length::Shrink),
-            )
+            ))
             .max_height(fields_room(f, 160.0)),
         );
     }
@@ -1367,15 +1362,7 @@ fn add_file_dialog<'a>(app: &'a App, f: &Frame, ask: &'a crate::app::add_file::A
     let mut choices = vec![cancel];
     match copying {
         Some(copying) => {
-            body = body.push(
-                progress_bar(0.0..=1.0, copying.done)
-                    .girth(4.0)
-                    .style(move |_| progress_bar::Style {
-                        background: Background::Color(alpha(p.primary, 0.2)),
-                        bar: Background::Color(p.primary),
-                        border: Border::default(),
-                    }),
-            );
+            body = body.push(progress(p, copying.done));
         }
         None => choices.push(kind_button(
             look,
@@ -1437,11 +1424,11 @@ fn history_imported_dialog<'a>(
     };
     let body = column![
         title(app, s::history_import_section()),
-        container(
+        container(bar_at_end(
             scrollable(lines)
                 .style(styles::scrollbar(p))
-                .height(Length::Shrink),
-        )
+                .height(Length::Shrink)
+        ),)
         .max_height(fields_room(f, 48.0)),
         buttons(actions),
     ]
@@ -1489,7 +1476,7 @@ fn failures_dialog<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let body = column![
         title(app, s::analysis_problems()),
         para(s::analysis_problems_body(), BODY, p.dim),
-        container(
+        container(bar_at_end(
             scrollable(container(rows).padding(Padding {
                 top: 0.0,
                 right: 12.0,
@@ -1497,8 +1484,8 @@ fn failures_dialog<'a>(app: &'a App, f: &Frame) -> El<'a> {
                 left: 0.0,
             }))
             .style(styles::scrollbar(p))
-            .height(Length::Shrink),
-        )
+            .height(Length::Shrink)
+        ),)
         .max_height(fields_room(f, 48.0)),
         buttons(vec![
             kind_button(
@@ -1531,11 +1518,11 @@ fn output_dialog<'a>(app: &'a App, f: &Frame) -> El<'a> {
     ]
     .spacing(12);
     let body = column![
-        container(
+        container(bar_at_end(
             scrollable(cards)
                 .style(styles::scrollbar(app.look.p))
                 .height(Length::Shrink)
-        )
+        ))
         .max_height(fields_room(f, 0.0)),
         buttons(vec![kind_button(
             app.look,
@@ -1565,12 +1552,9 @@ pub fn snackbar<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
     } else {
         Color::from_rgb8(0xF4, 0xEF, 0xF4)
     };
-    let mut r = row![text(snack.text.clone())
-        .size(14)
-        .color(fg)
-        .width(Length::Fill)]
-    .spacing(12)
-    .align_y(Alignment::Center);
+    let mut r = row![container(text(snack.text.clone()).size(14).color(fg)).width(Length::Fill)]
+        .spacing(12)
+        .align_y(Alignment::Center);
     if snack.undo.is_some() {
         let action = s::undo();
         r = r.push(

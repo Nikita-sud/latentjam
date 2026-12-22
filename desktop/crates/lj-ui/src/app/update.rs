@@ -1269,12 +1269,27 @@ impl App {
         self.size
     }
 
+    /// `b`, a box as the pointer meets it, where the window lays things out before it mirrors
+    /// them: menus are placed there and turned with everything else.
+    fn before_mirror(&self, b: Rectangle) -> Rectangle {
+        if !crate::i18n::rtl() {
+            return b;
+        }
+        Rectangle {
+            x: self.window_size().width - b.x - b.width,
+            ..b
+        }
+    }
+
     pub(super) fn open_at(&mut self, entries: Vec<Entry<Act>>, width: f32, at: Point) {
         if entries.is_empty() {
             return;
         }
         let width = menu::width(&entries, width, self.window_size().width);
         let size = Size::new(width, menu::height(&entries));
+        let at = self
+            .before_mirror(Rectangle::new(at, Size::ZERO))
+            .position();
         let at = menu::place_at(at, size, self.window_size());
         self.menu = Some(OpenMenu {
             entries,
@@ -1296,6 +1311,7 @@ impl App {
         }
         let width = menu::width(&entries, width, self.window_size().width);
         let size = Size::new(width, menu::height(&entries));
+        let anchor = self.before_mirror(anchor);
         let at = menu::place_under(anchor, size, self.window_size(), end);
         self.menu = Some(OpenMenu {
             entries,
