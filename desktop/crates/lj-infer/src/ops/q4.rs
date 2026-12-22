@@ -572,7 +572,9 @@ pub(crate) fn run(
     if t <= 1 {
         f(&u, xv, m, n, &par, &mut y);
     } else {
-        let rows = super::units_per_task(m.div_ceil(CHUNK), t) * CHUNK;
+        // one part per thread: the rows of a part share the unpacked weights in the cache, and
+        // smaller parts cost the audio model 1 to 2 %
+        let rows = m.div_ceil(CHUNK).div_ceil(t) * CHUNK;
         let (u, par) = (&u, &par);
         ctx.workers.for_chunks(t, &mut y, rows * n, &|ci, chunk| {
             let r0 = ci * rows;
