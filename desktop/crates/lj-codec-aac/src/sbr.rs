@@ -1171,8 +1171,8 @@ fn synthesise_slots_in<V: Lanes>(
     }
 }
 
-/// Bands up to the last one with sound: those above it add nothing.
-fn bands_with_sound(input: &Row<64>) -> usize {
+/// Bands up to the last one with sound: those above it add nothing to a synthesis.
+pub(crate) fn bands_with_sound(input: &Row<64>) -> usize {
     (0..64)
         .rposition(|k| input.re[k] != 0.0 || input.im[k] != 0.0)
         .map_or(0, |last| last + 1)

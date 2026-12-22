@@ -356,6 +356,12 @@ fn bands_side_by_side_keep_the_sound_of_single_bands() {
             {
                 *x = level * r.value(30, 16);
             }
+            // Sound up to any band, for the bands that are left out.
+            let end = if frame % 4 == 0 { 64 } else { r.below(65) };
+            for row in &mut mono {
+                row.re[end..].fill(0.0);
+                row.im[end..].fill(-0.0);
+            }
             // One to five envelopes that end anywhere, with and without phases.
             let mut f = Frame {
                 wide,
