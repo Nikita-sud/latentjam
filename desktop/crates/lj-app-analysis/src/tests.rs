@@ -64,6 +64,9 @@ struct Seen {
     pauses: AtomicUsize,
     /// Analysis "processes" whose thread has ended and said so.
     exits: AtomicUsize,
+    /// Tracks after which nothing more starts until a cancel, 0 for all of them: a pass that is
+    /// to be stopped half way does not end first, however late the test is on a busy machine.
+    hold_after: AtomicUsize,
 }
 
 struct FakeEngine {
@@ -174,8 +177,12 @@ impl Engine for FakeEngine {
                         // pause or a cancel takes: once either has returned, nothing starts.
                         let t = {
                             let mut c = s.ctl.lock().unwrap();
+                            let held = || {
+                                let n = seen.hold_after.load(Ordering::SeqCst);
+                                n > 0 && seen.started.lock().unwrap().len() >= n
+                            };
                             while !s.cancelled.load(Ordering::SeqCst)
-                                && (c.paused || (c.playback && w >= 1))
+                                && (c.paused || (c.playback && w >= 1) || held())
                             {
                                 if c.playback && w >= 1 && queue.lock().unwrap().is_empty() {
                                     return;
@@ -717,6 +724,7 @@ fn quitting_cancels_the_pass_and_keeps_what_was_done() {
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let tracks = library(&music.0, &names);
     let r = rig(&data.0, Duration::from_millis(30));
+    r.seen.hold_after.store(20, Ordering::SeqCst);
     r.analysis.set_library(tracks.clone().into(), [], true);
     wait_for(&r.analysis, "running", |s| s.done >= 4);
     let t = Instant::now();
@@ -1035,11 +1043,13 @@ fn smart_off_stops_the_pass_keeps_its_work_and_on_goes_on() {
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let tracks = library(&music.0, &names);
     let r = rig(&data.0, Duration::from_millis(30));
+    r.seen.hold_after.store(20, Ordering::SeqCst);
     r.analysis.set_library(tracks.clone().into(), [], true);
     wait_for(&r.analysis, "running", |s| s.done >= 4);
     r.analysis.set_enabled(false);
     wait_for(&r.analysis, "off", |s| s.state == State::Off);
-    assert!(r.seen.cancels.load(Ordering::SeqCst) >= 1);
+    // The service says "off" at once; the process hears of it in its own time.
+    wait_until("the cancel", || r.seen.cancels.load(Ordering::SeqCst) >= 1);
     // The process saved what it did and ended; nothing more is analysed while off (a cancel
     // taken starts nothing more).
     wait_until("the saving of what was done", || {
@@ -1056,6 +1066,7 @@ fn smart_off_stops_the_pass_keeps_its_work_and_on_goes_on() {
     assert_eq!(r.analysis.status().state, State::Off);
     assert_eq!(r.seen.started.lock().unwrap().len(), started);
     // On: the pass goes on from what is stored.
+    r.seen.hold_after.store(0, Ordering::SeqCst);
     r.analysis.set_enabled(true);
     let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
     assert_eq!((s.done, s.total), (50, 50));
