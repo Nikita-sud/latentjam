@@ -404,6 +404,37 @@ fn smart_does_not_plan_from_a_file_opened_from_outside() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Nor does it learn from one: a library track queued after an opened file is planned from, and
+/// the file is not among what was heard before it (PlaybackController.android.kt:1481).
+#[test]
+fn an_opened_file_is_not_among_smarts_recent_tracks() {
+    let dir = temp_dir("smart-outside-recent");
+    let outside = dir.join("outside.flac");
+    write_flac(&outside, RATE, &level(L1, 1.0, RATE));
+    let all = tracks(&dir, 2, 1.0);
+    let (mut rig, requests) = smart_rig(None);
+    rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+    rig.send(Command::OpenFiles(vec![outside]));
+    rig.send(Command::AddToQueue(all[0].clone()));
+    rig.send(Command::AddToQueue(all[1].clone()));
+    rig.run_ms(300);
+    let r = requests
+        .take()
+        .pop()
+        .expect("the last library track is planned from");
+    // A request made between the two adds is answered first.
+    let r = if r.seed.id == id("t1") {
+        r
+    } else {
+        rig.send(Command::SmartAnswer(SmartAnswer::nothing(r.token)));
+        requests.only()
+    };
+    assert_eq!(r.seed.id, id("t1"));
+    assert_eq!(r.recent_ids, [id("t0")]);
+    assert_eq!(r.queued.len(), 3, "it is still in the queue");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A continuation is labelled; listens record SMART's mode and the plan position of a
 /// recommendation (the phone's v4 history origin); the mode and the labels survive a restart,
 /// and a saved SMART mode turns to plain order when SMART is not available after it.

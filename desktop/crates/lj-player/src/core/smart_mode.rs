@@ -23,6 +23,7 @@ use lj_playback::smart_queue::{
     smart_resume_index_after_exhaustion,
 };
 use lj_playback::starts::{record_smart_plan_position, release_smart_provenance};
+use lj_playback::temporary::is_temporary_track_id;
 
 use super::PlayerCore;
 use crate::smart::{
@@ -461,8 +462,10 @@ impl PlayerCore {
             return;
         }
         let tail_index = queue.len() - 1;
+        // A file opened from outside the library is no listening SMART may learn from either.
         let recent_ids: Vec<TrackId> = queue[tail_index.saturating_sub(RECENT_WINDOW)..tail_index]
             .iter()
+            .filter(|t| !is_temporary_track_id(&t.id.0))
             .map(|t| t.id.clone())
             .collect();
         let queued: HashSet<TrackId> = queue.iter().map(|t| t.id.clone()).collect();
