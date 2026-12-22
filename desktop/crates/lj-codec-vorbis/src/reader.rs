@@ -374,9 +374,14 @@ impl<R: Read + Seek> VorbisReader<R> {
             }
             return Ok(());
         }
-        let outcome = match self.unheard(&p)? {
-            Some(n) => Outcome::Audio(self.dec.skip(n)),
-            None => self.dec.decode(&self.setup, &p.data),
+        let outcome = match self.unheard(&p) {
+            Ok(Some(n)) => Outcome::Audio(self.dec.skip(n)),
+            Ok(None) => self.dec.decode(&self.setup, &p.data),
+            Err(e) => {
+                // The packet after it could not be read; this one is still to be taken.
+                self.pending.push_front(p);
+                return Err(e);
+            }
         };
         match outcome {
             Outcome::NotAudio => {}
@@ -427,6 +432,12 @@ impl<R: Read + Seek> VorbisReader<R> {
         let Some(n) = packet_blocksize(&self.setup, &self.ident, &p.data) else {
             return Ok(None);
         };
+        // At most what this packet finishes: half the largest block and its own. When that may
+        // be heard the next packet is not looked at: reading on is for whoever asks for more.
+        let own = self.ident.blocksize[1] / 4 + n / 4;
+        if start.saturating_add(own as i64) > self.emit_from {
+            return Ok(None);
+        }
         if self.pending.is_empty() {
             self.pending.extend(self.ogg.next_packet()?);
         }
@@ -436,8 +447,8 @@ impl<R: Read + Seek> VorbisReader<R> {
         let Some(m) = packet_blocksize(&self.setup, &self.ident, &next.data) else {
             return Ok(None);
         };
-        // At most what this packet finishes (half the largest block), and what the next does.
-        let frames = self.ident.blocksize[1] / 4 + n / 4 + n / 4 + m / 4;
+        // And what the next one does.
+        let frames = own + n / 4 + m / 4;
         Ok((start.saturating_add(frames as i64) <= self.emit_from).then_some(n))
     }
 
