@@ -608,7 +608,7 @@ hi: %1$s के बारे में
 
 [menu_settings]
 en: Settings…
-hi: सेटिंग्ज़…
+hi: सेटिंग…
 
 [menu_services]
 en: Services
@@ -644,7 +644,7 @@ hi: विंडो बंद करें
 
 [menu_view]
 en: View
-hi: देखें
+hi: दृश्य
 
 [menu_search]
 en: Search
@@ -712,15 +712,15 @@ hi: डुप्लिकेट खोजें
 
 [delete_track_trash]
 en: "%1$s" will be moved to the Trash.
-hi: “%1$s” को ट्रैश में ले जाया जाएगा।
+hi: “%1$s” को रद्दी में ले जाया जाएगा।
 
 [delete_tracks_trash]
 en: The selected tracks (%1$d) will be moved to the Trash.
-hi: चुने गए ट्रैक (%1$d) ट्रैश में ले जाए जाएँगे।
+hi: चुने गए ट्रैक (%1$d) रद्दी में ले जाए जाएँगे।
 
 [delete_failed_trash]
 en: Could not move the file to the Trash. Nothing was deleted.
-hi: फ़ाइल को ट्रैश में नहीं ले जाया जा सका। कुछ भी नहीं मिटाया गया।
+hi: फ़ाइल को रद्दी में नहीं ले जाया जा सका। कुछ भी नहीं मिटाया गया।
 
 [delete_track_bin]
 en: "%1$s" will be moved to the Recycle Bin.
@@ -750,11 +750,11 @@ hi: किसी दूसरे प्रोग्राम में इस्
 ## A snackbar, or the error line of the tag editor, on Windows: the file could not be read,
 ## changed or moved to the Recycle Bin because another program has it open.
 en: Another program is using the file, so LatentJam left it as it is. Close it there and try again.
-hi: कोई दूसरा प्रोग्राम इस फ़ाइल का इस्तेमाल कर रहा है, इसलिए LatentJam ने इसे जैसी थी वैसी ही छोड़ दिया। इसे वहाँ बंद करें और फिर कोशिश करें।
+hi: कोई दूसरा प्रोग्राम इस फ़ाइल का इस्तेमाल कर रहा है, इसलिए LatentJam ने इसे ज्यों का त्यों छोड़ दिया। इसे वहाँ बंद करें और फिर कोशिश करें।
 
 [dup_trash_files]
 en: Move the other files to the Trash
-hi: बाकी फ़ाइलें ट्रैश में ले जाएँ
+hi: बाकी फ़ाइलें रद्दी में ले जाएँ
 
 [dup_bin_files]
 en: Move the other files to the Recycle Bin
@@ -764,7 +764,7 @@ hi: बाकी फ़ाइलें रीसायकल बिन में
 ## After a duplicates merge with dup_trash_files (macOS, Linux): %1$d is how many copies were
 ## merged into a kept copy, %2$d how many of their files went to the Trash.
 en: Copies merged: %1$d. Files moved to the Trash: %2$d.
-hi: मिलाई गई कॉपियाँ: %1$d। ट्रैश में ले जाई गई फ़ाइलें: %2$d।
+hi: मिलाई गई कॉपियाँ: %1$d। रद्दी में ले जाई गई फ़ाइलें: %2$d।
 
 [dup_result_bin]
 ## As dup_result_trash, on Windows.
@@ -775,7 +775,7 @@ hi: मिलाई गई कॉपियाँ: %1$d। रीसायकल 
 ## After dup_result_trash: files the Trash did not take; their copies were hidden instead of
 ## trashed (as without dup_trash_files). %1$d is how many.
 en: Files the Trash did not take, hidden instead: %1$d.
-hi: जो फ़ाइलें ट्रैश ने नहीं लीं, उन्हें इसके बजाय छिपाया गया: %1$d।
+hi: जो फ़ाइलें रद्दी ने नहीं लीं, उन्हें इसके बजाय छिपाया गया: %1$d।
 
 [dup_kept_bin]
 ## As dup_kept_trash, on Windows.

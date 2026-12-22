@@ -636,7 +636,7 @@ ar: إخفاء %1$s
 
 [menu_hide_others]
 en: Hide Others
-ar: إخفاء الآخرين
+ar: إخفاء الأخرى
 
 [menu_show_all]
 en: Show All
