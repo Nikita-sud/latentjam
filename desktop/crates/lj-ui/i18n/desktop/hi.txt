@@ -984,3 +984,21 @@ hi: LatentJam ये फ़ाइलें चला सकता है: %1$s�
 ## are not installed. The names xdg-desktop-portal and zenity stay as they are.
 en: The window for choosing a file or folder could not be opened: this system has no program that shows it. Install xdg-desktop-portal with the backend for your desktop, or zenity, and try again.
 hi: फ़ाइल या फ़ोल्डर चुनने की विंडो नहीं खुल सकी: इस सिस्टम पर उसे दिखाने वाला कोई प्रोग्राम नहीं है। अपने डेस्कटॉप के बैकएंड के साथ xdg-desktop-portal या zenity इंस्टॉल करें और फिर कोशिश करें।
+
+[analysis_retry_all]
+## Button under the list of files the analysis could not read: try every one of them again (each
+## has "Try again" of its own, retry).
+en: Try all again
+hi: सभी के लिए फिर से कोशिश करें
+
+[analysis_file_too_long]
+## The list of files the analysis could not read (analysis_problems): under each file, why.
+## Reading or decoding it took minutes, so it was given up.
+en: This file took too long to analyse. It is skipped until it changes.
+hi: इस फ़ाइल के विश्लेषण में बहुत ज़्यादा समय लगा। जब तक यह बदलती नहीं, इसे छोड़ दिया जाएगा।
+
+[analysis_stopped_no_answer]
+## Settings and the Map page, under "Analysis stopped" (analysis_stopped): why. Three files in a
+## row took so long that the analysis gave them up. A "Try again" button is beside it.
+en: Several files in a row took too long to read. The drive with your music may not be responding.
+hi: लगातार कई फ़ाइलों को पढ़ने में बहुत ज़्यादा समय लगा। शायद आपके संगीत वाली ड्राइव जवाब नहीं दे रही है।

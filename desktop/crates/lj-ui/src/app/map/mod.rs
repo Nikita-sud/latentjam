@@ -113,6 +113,8 @@ pub enum Mp {
     Key(Key),
     /// Pause or continue the analysis from the page.
     Analysis(bool),
+    /// Tries the stopped analysis again.
+    AnalysisAgain,
 }
 
 /// The page's keys.
@@ -799,6 +801,7 @@ impl App {
                 go
             }
             Mp::Key(k) => self.map_key(k),
+            Mp::AnalysisAgain => self.update(Message::X(super::extra::X::AnalysisAgain)),
             Mp::Analysis(pause) => self.update(Message::X(super::extra::X::AnalysisPause(pause))),
         }
     }

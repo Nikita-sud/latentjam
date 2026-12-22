@@ -67,6 +67,10 @@ struct Seen {
     /// Tracks after which nothing more starts until a cancel, 0 for all of them: a pass that is
     /// to be stopped half way does not end first, however late the test is on a busy machine.
     hold_after: AtomicUsize,
+    /// Files named "hang" are read like any other from now on, and so are those named "bad".
+    unhung: AtomicBool,
+    /// `prepare` fails while this is set.
+    no_models: AtomicBool,
 }
 
 struct FakeEngine {
@@ -118,6 +122,9 @@ impl Engine for FakeEngine {
     }
     fn prepare(&mut self, _: &Path) -> Result<(), String> {
         self.seen.prepared.fetch_add(1, Ordering::SeqCst);
+        if self.seen.no_models.load(Ordering::SeqCst) {
+            return Err("no memory (test)".into());
+        }
         Ok(())
     }
     fn start(
@@ -219,6 +226,13 @@ impl Engine for FakeEngine {
                             crash();
                             return;
                         }
+                        // A decoder that never answers; only the end of its process ends it.
+                        while name.contains("hang")
+                            && !seen.unhung.load(Ordering::SeqCst)
+                            && !s.cancelled.load(Ordering::SeqCst)
+                        {
+                            std::thread::sleep(Duration::from_millis(2));
+                        }
                         let until = Instant::now() + delay;
                         while Instant::now() < until && !s.cancelled.load(Ordering::SeqCst) {
                             std::thread::sleep(Duration::from_millis(2));
@@ -230,7 +244,8 @@ impl Engine for FakeEngine {
                         if s.cancelled.load(Ordering::SeqCst) {
                             return;
                         }
-                        let result = if name.contains("bad") {
+                        let result = if name.contains("bad") && !seen.unhung.load(Ordering::SeqCst)
+                        {
                             Err(AudioError::Invalid("broken file".into()))
                         } else {
                             Ok(vector_for(&t.id))
@@ -432,6 +447,17 @@ fn rig_with(
     power: Arc<Mutex<Option<Power>>>,
     seen: Arc<Seen>,
 ) -> Rig {
+    rig_limited(data, delay, models, power, seen, crate::limit::TRACK_LIMIT)
+}
+
+fn rig_limited(
+    data: &Path,
+    delay: Duration,
+    models: bool,
+    power: Arc<Mutex<Option<Power>>>,
+    seen: Arc<Seen>,
+    limit: Duration,
+) -> Rig {
     let spawned = Arc::new(AtomicUsize::new(0));
     let backend = InProcess {
         seen: Arc::clone(&seen),
@@ -449,6 +475,7 @@ fn rig_with(
         linger: Duration::from_millis(300),
         restart_delay: Duration::from_millis(20),
         save_every_ms: None,
+        track_limit: limit,
     };
     Rig {
         seen,
@@ -508,10 +535,12 @@ fn job(data: &Path, tracks: &[lj_core::Track], hidden: &[&str], prune: bool) -> 
         prune: prune.into(),
         alone: Vec::new(),
         give_up: Vec::new(),
+        retry: Vec::new(),
         workers: 2,
         paused: false,
         throttled: false,
         save_every_ms: None,
+        track_limit_ms: 90_000,
     }
 }
 
@@ -937,6 +966,7 @@ fn at_rest_the_scheduler_reads_nothing_on_a_clock() {
         linger: Duration::from_millis(100),
         restart_delay: Duration::from_millis(20),
         save_every_ms: None,
+        track_limit: crate::limit::TRACK_LIMIT,
     };
     let analysis = Analysis::start(config);
     analysis.set_library(library(&music.0, &["a.mp3", "b.mp3"]).into(), [], true);
@@ -1236,6 +1266,7 @@ fn an_analysis_program_of_another_build_stops_the_analysis_once() {
         linger: Duration::from_millis(300),
         restart_delay: Duration::from_millis(20),
         save_every_ms: None,
+        track_limit: crate::limit::TRACK_LIMIT,
     };
     let analysis = Analysis::start(config);
     let tracks = library(&music.0, &["a.mp3", "b.mp3"]);
@@ -1293,6 +1324,7 @@ fn an_analysis_that_cannot_go_on_says_which_way() {
             linger: Duration::from_millis(300),
             restart_delay: Duration::from_millis(20),
             save_every_ms: None,
+            track_limit: crate::limit::TRACK_LIMIT,
         });
         analysis.set_library(library(&music.0, &["a.mp3"]).into(), [], true);
         wait_for(&analysis, name, |s| s.state == State::Stopped(reason));
@@ -1325,6 +1357,164 @@ fn a_kept_reason_gives_its_kind() {
         FailureReason::Skipped
     );
     assert_eq!(FailureReason::of(None), FailureReason::Earlier);
+    assert_eq!(
+        FailureReason::of(Some("The analysis of this file took too long")),
+        FailureReason::TooLong
+    );
+}
+
+// ----- a track that never ends, and trying again -----
+
+fn limited(data: &Path, seen: &Arc<Seen>) -> Rig {
+    rig_limited(
+        data,
+        Duration::from_millis(5),
+        true,
+        Arc::new(Mutex::new(None)),
+        Arc::clone(seen),
+        Duration::from_millis(400),
+    )
+}
+
+/// The file is marked, the others are all analysed, and "Try again" analyses it once it can be.
+#[test]
+fn a_file_that_hangs_is_skipped_by_a_new_process_and_can_be_tried_again() {
+    let music = Scratch::new("hang-music");
+    let data = Scratch::new("hang-data");
+    let names: Vec<String> = (0..12)
+        .map(|i| match i {
+            4 => "hang.mp3".into(),
+            7 => "bad.mp3".into(),
+            _ => format!("h{i:02}.mp3"),
+        })
+        .collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let tracks = library(&music.0, &names);
+    let seen = Arc::new(Seen::default());
+    let r = limited(&data.0, &seen);
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert_eq!((s.done, s.total), (10, 12), "{s:?}");
+    let why = |s: &Status, name: &str| {
+        let f = s.failures.iter().find(|f| f.path.ends_with(name));
+        f.map(|f| (f.id.clone(), f.reason))
+    };
+    let (hang, reason) = why(&s, "hang.mp3").expect("listed");
+    assert_eq!(reason, FailureReason::TooLong);
+    assert_eq!(why(&s, "bad.mp3").unwrap().1, FailureReason::Unusable);
+    assert_eq!(r.spawned.load(Ordering::SeqCst), 2);
+    let runs = |id: &str| {
+        let started = seen.started.lock().unwrap();
+        started.iter().filter(|s| *s == id).count()
+    };
+    assert_eq!(runs(&hang), 1);
+    // Remembered over a restart.
+    drop(r);
+    let r = limited(&data.0, &seen);
+    r.analysis.set_library(tracks.into(), [], true);
+    let s = wait_for(&r.analysis, "done again", |s| s.state == State::Done);
+    assert_eq!(why(&s, "hang.mp3").unwrap().1, FailureReason::TooLong);
+    assert_eq!(runs(&hang), 1);
+    // One, then all.
+    seen.unhung.store(true, Ordering::SeqCst);
+    r.analysis.retry_failed(Some(vec![hang.clone()]));
+    let s = wait_for(&r.analysis, "the one", |s| {
+        s.state == State::Done && s.done == 11
+    });
+    assert_eq!(s.failures.len(), 1);
+    assert_eq!(runs(&hang), 2);
+    r.analysis.retry_failed(None);
+    let s = wait_for(&r.analysis, "the rest", |s| {
+        s.state == State::Done && s.done == 12
+    });
+    assert!(s.failures.is_empty());
+}
+
+/// A file that cannot be analysed is back in the list after another try, with its reason.
+#[test]
+fn a_file_tried_again_in_vain_is_listed_again() {
+    let music = Scratch::new("vain-music");
+    let data = Scratch::new("vain-data");
+    let r = rig(&data.0, Duration::from_millis(1));
+    r.analysis
+        .set_library(library(&music.0, &["a.mp3", "bad.mp3"]).into(), [], true);
+    wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    r.analysis.retry_failed(None);
+    wait_until("a second try", || {
+        let started = r.seen.started.lock().unwrap();
+        started.iter().filter(|s| s.ends_with("bad.mp3")).count() == 2
+    });
+    let s = wait_for(&r.analysis, "done again", |s| {
+        s.state == State::Done && !s.failures.is_empty()
+    });
+    assert_eq!(s.failures[0].reason, FailureReason::Unusable);
+}
+
+/// A pause of any length is not the file's time.
+#[test]
+fn a_pause_is_not_counted_as_the_files_time() {
+    let music = Scratch::new("rest-music");
+    let data = Scratch::new("rest-data");
+    let seen = Arc::new(Seen::default());
+    let r = limited(&data.0, &seen);
+    let names: Vec<String> = (0..60).map(|i| format!("p{i:02}.mp3")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    r.analysis
+        .set_library(library(&music.0, &names).into(), [], true);
+    wait_for(&r.analysis, "work", |s| s.done > 2);
+    r.analysis.set_paused(true);
+    wait_for(&r.analysis, "the pause", |s| s.state == State::Paused);
+    std::thread::sleep(Duration::from_millis(1200));
+    r.analysis.set_paused(false);
+    let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert_eq!((s.done, s.failures.len()), (60, 0));
+    assert_eq!(r.spawned.load(Ordering::SeqCst), 1);
+}
+
+/// A drive that does not answer stops the pass after three files; trying again goes on.
+#[test]
+fn three_files_in_a_row_that_hang_stop_the_analysis_until_it_is_tried_again() {
+    let music = Scratch::new("dead-music");
+    let data = Scratch::new("dead-data");
+    let names: Vec<String> = (0..9).map(|i| format!("hang{i}.mp3")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let seen = Arc::new(Seen::default());
+    let r = limited(&data.0, &seen);
+    r.analysis
+        .set_library(library(&music.0, &names).into(), [], true);
+    let stopped = State::Stopped(StopReason::NoAnswer);
+    let s = wait_for(&r.analysis, "the stop", |s| s.state == stopped);
+    assert_eq!(s.failures.len(), 3, "{s:?}");
+    assert_eq!(r.spawned.load(Ordering::SeqCst), 3);
+    seen.unhung.store(true, Ordering::SeqCst);
+    r.analysis.try_again();
+    let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert_eq!((s.done, s.failures.len()), (6, 3));
+    r.analysis.retry_failed(None);
+    wait_for(&r.analysis, "all", |s| s.done == 9);
+}
+
+/// Models that could not be loaded (no memory, say) are loaded by "Try again" once they can be.
+#[test]
+fn trying_again_loads_the_models_again() {
+    let music = Scratch::new("again-music");
+    let data = Scratch::new("again-data");
+    let seen = Arc::new(Seen::default());
+    seen.no_models.store(true, Ordering::SeqCst);
+    let r = limited(&data.0, &seen);
+    r.analysis
+        .set_library(library(&music.0, &["a.mp3"]).into(), [], true);
+    let stopped = State::Stopped(StopReason::Models);
+    wait_for(&r.analysis, "the stop", |s| s.state == stopped);
+    r.analysis.try_again();
+    wait_until("a second load", || {
+        seen.prepared.load(Ordering::SeqCst) == 2
+    });
+    wait_for(&r.analysis, "the same stop", |s| s.state == stopped);
+    seen.no_models.store(false, Ordering::SeqCst);
+    r.analysis.try_again();
+    let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert_eq!(s.done, 1);
 }
 
 // ----- a note after the app is gone -----

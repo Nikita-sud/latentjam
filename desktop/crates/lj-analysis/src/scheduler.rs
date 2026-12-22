@@ -121,6 +121,11 @@ pub fn load_knowledge(dir: &Path) -> Option<Arc<ArtistKnowledge>> {
 pub enum TrackEvent<'a> {
     /// The worker is about to decode this track (before its first byte is read).
     Started(&'a str),
+    /// The worker holds or rests between two windows of the track, for as long as the pause lasts
+    /// or music plays: the time is not the track's.
+    Resting(&'a str),
+    /// A window of the track is done and the next one begins (after a rest, if there was one).
+    Working(&'a str),
     /// The worker is done with it (vector, failure or cancelled).
     Finished(&'a str),
 }
@@ -558,9 +563,21 @@ fn work(
         // The first window follows the check above; the others check again.
         let mut first = true;
         let windows = RefCell::new(TrackWindows::new(&path, SAMPLE_RATE, WINDOW_SAMPLES));
+        let tell = |e: TrackEvent<'_>| {
+            if let Some(o) = &opts.observer {
+                (o.0)(e);
+            }
+        };
         let mut checkpoint = || {
-            std::mem::take(&mut first)
-                || shared.checkpoint(worker, opts, false, &mut || windows.borrow_mut().release())
+            if std::mem::take(&mut first) {
+                return true;
+            }
+            let on = shared.checkpoint(worker, opts, false, &mut || {
+                windows.borrow_mut().release();
+                tell(TrackEvent::Resting(&track.id));
+            });
+            tell(TrackEvent::Working(&track.id));
+            on
         };
         let result = catch_unwind(AssertUnwindSafe(|| {
             session.embed_windows(&windows, track.duration_ms, &mut checkpoint)

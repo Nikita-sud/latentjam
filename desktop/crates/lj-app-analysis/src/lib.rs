@@ -31,6 +31,7 @@
 pub mod backend;
 pub mod engine;
 pub mod eta;
+pub mod limit;
 pub mod order;
 pub mod protocol;
 pub mod service;

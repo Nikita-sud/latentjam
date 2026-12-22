@@ -1268,14 +1268,17 @@ fn analysis<'a>(app: &'a App) -> El<'a> {
     let control = match st.state {
         A::Syncing | A::Loading | A::Running | A::Finishing | A::WaitingBattery => Some((
             s::analysis_pause(),
-            Icon::Pause,
+            Some(Icon::Pause),
             Message::X(X::AnalysisPause(true)),
         )),
         A::Paused => Some((
             s::analysis_continue(),
-            Icon::PlayArrow,
+            Some(Icon::PlayArrow),
             Message::X(X::AnalysisPause(false)),
         )),
+        A::Stopped(why) if why.can_retry() => {
+            Some((s::retry(), None, Message::X(X::AnalysisAgain)))
+        }
         _ => None,
     };
     let mut words = column![label(line, BODY, p.on)].spacing(4);
@@ -1286,7 +1289,7 @@ fn analysis<'a>(app: &'a App) -> El<'a> {
         .spacing(16)
         .align_y(Alignment::Center);
     if let Some((t, ic, m)) = control {
-        head = head.push(kind_button(look, Kind::Tonal, t, Some(ic), 36.0, Some(m)));
+        head = head.push(kind_button(look, Kind::Tonal, t, ic, 36.0, Some(m)));
     }
     let mut col = column![head].spacing(12);
     let shows_bar = total > 0

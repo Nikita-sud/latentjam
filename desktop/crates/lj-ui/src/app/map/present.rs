@@ -83,8 +83,8 @@ pub enum IndexingHelp {
     },
     /// The listener paused it: nothing moves until Continue.
     Paused { done: usize, total: usize },
-    /// Nothing will happen by itself (the reason, for the page).
-    Stopped(&'static str),
+    /// Nothing will happen by itself (the reason, for the page), and whether trying again can help.
+    Stopped(&'static str, bool),
     /// Starting up, or between phases: the plain "still reading" message.
     Waiting,
 }
@@ -100,8 +100,10 @@ pub fn indexing_help(status: &Status) -> IndexingHelp {
             eta_minutes: status.eta_minutes,
         },
         State::Paused if total > 0 => IndexingHelp::Paused { done, total },
-        State::Stopped(why) => IndexingHelp::Stopped(s::analysis_stop_reason(*why)),
-        State::NoModels => IndexingHelp::Stopped(s::analysis_no_models()),
+        State::Stopped(why) => {
+            IndexingHelp::Stopped(s::analysis_stop_reason(*why), why.can_retry())
+        }
+        State::NoModels => IndexingHelp::Stopped(s::analysis_no_models(), false),
         _ => IndexingHelp::Waiting,
     }
 }

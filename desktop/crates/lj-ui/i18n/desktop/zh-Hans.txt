@@ -977,3 +977,21 @@ zh-Hans: LatentJam 可以播放的文件：%1$s。请将此类文件放入其中
 ## are not installed. The names xdg-desktop-portal and zenity stay as they are.
 en: The window for choosing a file or folder could not be opened: this system has no program that shows it. Install xdg-desktop-portal with the backend for your desktop, or zenity, and try again.
 zh-Hans: 无法打开选择文件或文件夹的窗口：此系统中没有可显示该窗口的程序。请安装 xdg-desktop-portal 及适用于你的桌面环境的后端，或安装 zenity，然后重试。
+
+[analysis_retry_all]
+## Button under the list of files the analysis could not read: try every one of them again (each
+## has "Try again" of its own, retry).
+en: Try all again
+zh-Hans: 全部重试
+
+[analysis_file_too_long]
+## The list of files the analysis could not read (analysis_problems): under each file, why.
+## Reading or decoding it took minutes, so it was given up.
+en: This file took too long to analyse. It is skipped until it changes.
+zh-Hans: 分析此文件用时过长。在文件更改之前会跳过它。
+
+[analysis_stopped_no_answer]
+## Settings and the Map page, under "Analysis stopped" (analysis_stopped): why. Three files in a
+## row took so long that the analysis gave them up. A "Try again" button is beside it.
+en: Several files in a row took too long to read. The drive with your music may not be responding.
+zh-Hans: 连续多个文件读取时间过长。存放音乐的驱动器可能没有响应。

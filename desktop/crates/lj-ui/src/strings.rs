@@ -212,6 +212,7 @@ pub fn analysis_stop_reason(why: lj_app_analysis::StopReason) -> &'static str {
         R::Models => analysis_stopped_models(),
         R::NotStarted => analysis_stopped_start(),
         R::Crashes => analysis_stopped_crashes(),
+        R::NoAnswer => analysis_stopped_no_answer(),
     }
 }
 
@@ -220,6 +221,7 @@ pub fn analysis_failure_reason(why: lj_app_analysis::FailureReason) -> &'static 
     use lj_app_analysis::FailureReason as R;
     match why {
         R::Skipped => analysis_file_skipped(),
+        R::TooLong => analysis_file_too_long(),
         R::Earlier => analysis_file_earlier(),
         R::Unreadable => analysis_file_unreadable(),
         R::Unusable => analysis_file_unusable(),

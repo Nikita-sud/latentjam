@@ -188,7 +188,19 @@ fn indexing<'a>(app: &'a App) -> El<'a> {
                 Some(action),
             )
         }
-        IndexingHelp::Stopped(why) => empty_state(p, s::analysis_stopped(), why, None),
+        IndexingHelp::Stopped(why, retry) => {
+            let action = retry.then(|| {
+                kind_button(
+                    look,
+                    Kind::Tonal,
+                    s::retry(),
+                    None,
+                    36.0,
+                    Some(mp(Mp::AnalysisAgain)),
+                )
+            });
+            empty_state(p, s::analysis_stopped(), why, action)
+        }
         IndexingHelp::Waiting => empty_state(p, s::map_empty_indexing(), "", None),
     }
 }

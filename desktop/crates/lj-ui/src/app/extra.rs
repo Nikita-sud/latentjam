@@ -125,6 +125,8 @@ pub enum Dialog {
     HistoryOff,
     ClearHistory,
     /// Turning "Recent searches" off: keep or delete the ones there.
+    /// A failed file (or all) to try again while the listener's pause holds.
+    AnalysisRetry(Option<String>),
     SearchesOff,
     ClearSearches,
     /// The tracks the analysis could not analyse.
@@ -262,6 +264,17 @@ pub enum X {
     /// The analysis' status changed.
     Analysis(Box<lj_app_analysis::Status>),
     AnalysisPause(bool),
+    /// Go on after a stop.
+    AnalysisAgain,
+    /// Try a failed file again, or all.
+    AnalysisRetry(Option<String>),
+    /// The same, once asked whether the pause ends too.
+    AnalysisRetryPaused {
+        id: Option<String>,
+        go_on: bool,
+    },
+    /// A failed file is removed from LatentJam (hidden), from the list of those.
+    AnalysisRemove(String),
     AnalysisFailures,
     /// Settings, at the analysis.
     OpenAnalysis,
@@ -1534,6 +1547,37 @@ impl App {
             X::AnalysisPause(on) => {
                 self.deps.analysis.set_paused(on);
                 Task::none()
+            }
+            X::AnalysisAgain => {
+                self.deps.analysis.try_again();
+                Task::none()
+            }
+            X::AnalysisRetry(id) => {
+                // As the phone: under the listener's own pause a retry asks whether to go on.
+                if self.x.analysis.state == lj_app_analysis::State::Paused {
+                    self.x.dialog = Some(Dialog::AnalysisRetry(id));
+                } else {
+                    self.deps.analysis.retry_failed(id.map(|id| vec![id]));
+                }
+                Task::none()
+            }
+            X::AnalysisRetryPaused { id, go_on } => {
+                self.deps.analysis.retry_failed(id.map(|id| vec![id]));
+                if go_on {
+                    self.deps.analysis.set_paused(false);
+                }
+                self.x.dialog = Some(Dialog::AnalysisFailures);
+                Task::none()
+            }
+            X::AnalysisRemove(id) => {
+                let ids = vec![id];
+                if let Err(e) = self.x.stores.hide(&ids) {
+                    eprintln!("[ui] hidden tracks not saved: {e}");
+                    return self.snack(s::manage_failed().to_string(), None);
+                }
+                self.list.sel.clear();
+                let rebuild = self.rebuild_library();
+                Task::batch([rebuild, self.snack(s::hidden(1), Some(Undo::Hide(ids)))])
             }
             X::AnalysisFailures => {
                 self.menu = None;
