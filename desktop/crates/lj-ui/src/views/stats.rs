@@ -65,7 +65,7 @@ fn note<'a>(app: &'a App, t: &str) -> El<'a> {
 
 /// A heading inside a card.
 fn sub<'a>(app: &'a App, t: &str) -> El<'a> {
-    label(t.to_string(), BODY.weight(MEDIUM), app.look.p.on).into()
+    label(t.to_string(), BODY.weight(MEDIUM), app.look.p.on)
 }
 
 /// Songs named by the page that are in the library now, in its order; a row plays them all from
@@ -667,8 +667,7 @@ fn top<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
             ))
             .into()
     };
-    let count;
-    if tab == TRACKS {
+    let count = if tab == TRACKS {
         let rows: Vec<_> = (d.overview.top_tracks.iter())
             .filter_map(|t| Some((t, *app.lib.by_id.get(t.track_id.as_str())?)))
             .collect();
@@ -680,10 +679,10 @@ fn top<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
                 .cloned()
                 .unwrap_or_default();
             let picture = app.thumb(*song, crate::app::ROW_COVER);
-            let inner = line(i, Some(picture), title, artist, t.plays as i32);
+            let inner = line(i, Some(picture), title, artist, t.plays);
             col = col.push(songs.row(app, *song, inner));
         }
-        count = rows.len();
+        rows.len()
     } else {
         for (i, r) in named.iter().take(limit).enumerate() {
             let (title, picture) = match tab {
@@ -709,8 +708,8 @@ fn top<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
             );
             col = col.push(container(inner).padding(Padding::from([4.0, 6.0])));
         }
-        count = named.len();
-    }
+        named.len()
+    };
     if tab == PLAYLISTS {
         col = col.push(note(app, s::stats_playlists_note()));
     }

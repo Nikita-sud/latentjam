@@ -100,7 +100,7 @@ pub fn catalog(lib: &Lib) -> HashMap<TrackId, TrackDescriptor> {
 /// The playlists the log attributes plays to, by the ids it names them with (`loadStatsPlaylists`).
 /// The automatic ones other than the favourites change with every listen: they have no members.
 pub fn stats_playlists(own: &[lj_library::Playlist], favourites: &[String]) -> Vec<StatsPlaylist> {
-    let set = |ids: &[String]| ids.iter().map(|id| TrackId::new(id)).collect();
+    let set = |ids: &[String]| ids.iter().map(TrackId::new).collect();
     own.iter()
         .map(|p| StatsPlaylist {
             id: format!("playlist:{}", p.id),
