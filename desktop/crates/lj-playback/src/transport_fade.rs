@@ -153,6 +153,12 @@ impl TransportFadeState {
         self.change_pending = true;
     }
 
+    /// Play again while a change waits for its silence: the change goes on, and the sound comes
+    /// back with it.
+    pub fn forget_pause(&mut self) {
+        self.pause_pending = false;
+    }
+
     /// The change is made: the sound arrives from silence over `in_ms`, once playback runs.
     /// Kotlin's default `start_immediately` is `true`.
     pub fn end_change(&mut self, now_ms: i64, in_ms: i64, start_immediately: bool) {

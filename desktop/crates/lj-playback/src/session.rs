@@ -309,6 +309,8 @@ pub struct PlaybackSession<O: SourceOpener> {
     /// Tracks that would not open while choosing the track after the current one: not tried again
     /// for that until the queue is replaced, so a settings change does not report them anew.
     failed_ahead: HashSet<TrackId>,
+    /// The renderer is paused and is to play the row being opened ([`play_row_on`](Self::play_row_on)).
+    resume_with_row: bool,
     /// The renderer is not being called (the stream is suspended at rest): commands wait in
     /// `backlog`, superseded ones are dropped there ([`park`](Self::park)).
     parked: bool,
@@ -401,6 +403,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
             ledger: PlaybackStartLedger::new(),
             failures: Vec::new(),
             failed_ahead: HashSet::new(),
+            resume_with_row: false,
             parked: false,
         };
         (session, renderer)
@@ -452,14 +455,23 @@ impl<O: SourceOpener> PlaybackSession<O> {
         self.queue = tracks;
         self.failed_ahead.clear();
         self.ledger.forget_queued();
-        self.playing = true;
-        self.start_row(start_index as i32, Some(StartCause::UserPick));
+        self.play_row_on(start_index as i32, Some(StartCause::UserPick));
     }
 
     /// Plays the queue's row `index`.
     pub fn play_at(&mut self, index: usize) {
+        self.play_row_on(index as i32, Some(StartCause::UserPick));
+    }
+
+    /// Starts row `row` and plays, paused or not before. A renderer that is paused, or fading
+    /// into a pause, is told so just before it gets the row ([`reopen`](Self::reopen)): a change
+    /// of its track alone leaves it paused, and told earlier it would play the old one while the
+    /// new one opens.
+    fn play_row_on(&mut self, row: i32, cause: Option<StartCause>) {
+        self.resume_with_row = !self.playing && self.current.is_some();
         self.playing = true;
-        self.start_row(index as i32, Some(StartCause::UserPick));
+        self.start_row(row, cause);
+        self.resume_with_row = false;
     }
 
     /// Puts `tracks` in place with row `index` loaded at `position_ms`, paused (a queue restored at
@@ -494,10 +506,11 @@ impl<O: SourceOpener> PlaybackSession<O> {
             // Without a fade: the rest of a queue that ended under the listener's hand.
             self.stop_sound();
         }
-        self.playing = play;
-        self.start_row(row as i32, cause);
-        if !play {
+        if play {
+            self.play_row_on(row as i32, cause);
+        } else {
             self.playing = false;
+            self.start_row(row as i32, cause);
         }
     }
 
@@ -942,6 +955,9 @@ impl<O: SourceOpener> PlaybackSession<O> {
         self.ended = None;
         self.current = Some(live);
         if sounding {
+            if self.resume_with_row {
+                self.send(Command::Resume);
+            }
             self.send(Command::Change(deck, kind));
         } else {
             self.send(Command::Start(deck, self.playing));
@@ -1261,10 +1277,14 @@ impl SessionRenderer {
                     if let Some(next) = self.next.take() {
                         self.release(next);
                     }
-                    if let Some((old, _)) = self.change.take() {
+                    let replaced = self.change.take();
+                    let leaving = self.current.is_some() || replaced.is_some();
+                    if let Some((old, _)) = replaced {
                         self.release(old);
                     }
-                    if self.state == RunState::Playing && self.current.is_some() {
+                    // Resumed a moment ago and not heard yet: there is no sound to leave.
+                    let silent = self.fade_gain == 0.0 && !self.fade.change_pending();
+                    if self.state == RunState::Playing && leaving && !silent {
                         let now = self.now_ms();
                         self.fade.begin_change(now, kind.out_ms());
                         self.change = Some((deck, kind));
@@ -1298,7 +1318,9 @@ impl SessionRenderer {
                     }
                 }
                 Command::Resume => {
-                    if self.current.is_some() && self.state != RunState::Stopped {
+                    if self.change.is_some() {
+                        self.fade.forget_pause();
+                    } else if self.current.is_some() && self.state != RunState::Stopped {
                         let now = self.now_ms();
                         self.fade.begin_resume(now, true);
                         self.fade_gain = self.fade.gain_at(now);
@@ -1389,7 +1411,13 @@ impl SessionRenderer {
                 if self.fade.change_pending() {
                     if let Some((deck, kind)) = self.change.take() {
                         self.swap_in(deck);
-                        self.fade.end_change(now, kind.in_ms(), true);
+                        if self.fade.pause_pending() {
+                            // Changed while the pause faded out: it stays silent.
+                            self.state = RunState::Paused;
+                            self.emit(Event::Paused);
+                        } else {
+                            self.fade.end_change(now, kind.in_ms(), true);
+                        }
                         self.fade_gain = 0.0;
                     }
                 } else if self.fade.pause_pending() {
@@ -1464,7 +1492,9 @@ impl SessionRenderer {
             }
             // Before an overlap: play up to where it begins.
             let mut count = want;
-            let overlap = self.next.as_ref().map_or(0, |next| next.overlap_frames);
+            // (The track queued behind a change that waits for silence follows the change's.)
+            let queued = self.next.as_ref().filter(|_| self.change.is_none());
+            let overlap = queued.map_or(0, |next| next.overlap_frames);
             if overlap > 0 {
                 if let Some(total) = current.total_frames {
                     let begins = total.saturating_sub(overlap);
@@ -1503,6 +1533,11 @@ impl SessionRenderer {
                         let seq = ended.seq;
                         self.release(ended);
                         self.emit(Event::Finished(seq));
+                    }
+                    if self.change.is_some() {
+                        // The listener has moved on already: silence until the change lands.
+                        out[filled * channels..].fill(0.0);
+                        return;
                     }
                     match self.next.take() {
                         Some(next) => {
