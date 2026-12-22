@@ -40,9 +40,10 @@ widest!(
 
 #[inline(always)]
 fn operations_in<V: Lanes>(a: &[f32; 16], b: &[f32; 16], out: &mut Vec<Vec<f32>>) {
-    let mut each = [[0.0f32; 16]; 13];
+    let mut each = [[0.0f32; 16]; 14];
     let [sum, difference, product, minus, all, back, others @ ..] = &mut each;
-    let [by @ .., zipped, unzipped, squares] = others;
+    let [again, by @ .., zipped, unzipped, squares] = others;
+    let one = V::splat(std::hint::black_box(1.0));
     let n = 16 / V::WIDTH;
     for i in 0..n {
         let k = i * V::WIDTH;
@@ -53,6 +54,7 @@ fn operations_in<V: Lanes>(a: &[f32; 16], b: &[f32; 16], out: &mut Vec<Vec<f32>>
         x.neg().put(minus, k);
         V::splat(a[3]).put(all, k);
         x.reversed().put(back, 16 - V::WIDTH - k);
+        x.add_product_of_one(y, one).put(again, k);
         let four = V::four(&[b[0], b[1], b[2], b[3]]);
         x.mul_by::<0>(four).put(&mut by[0], k);
         x.mul_by::<1>(four).put(&mut by[1], k);
@@ -115,6 +117,7 @@ fn a_lane_of_any_width_is_the_scalar_operation() {
                 -a[j],
                 a[3],
                 a[15 - j],
+                a[j] + b[j],
                 a[j] * b[0],
                 a[j] * b[1],
                 a[j] * b[2],

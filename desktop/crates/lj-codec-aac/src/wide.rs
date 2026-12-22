@@ -3,12 +3,14 @@
 
 //! The decoder's loops written once for two widths of register: four `f32` ([`V4`]), as every
 //! processor has them, and on x86-64 eight ([`V8`]) where the processor has AVX2. Every lane is
-//! the scalar operation (IEEE 754, rounded once, never fused: no code here is compiled for FMA),
-//! and every sum is taken in the same order at either width, so the bits do not depend on it.
+//! the scalar operation (IEEE 754, rounded once, never fused: the compiler does not make one
+//! operation of two, and the one place that asks for it, [`Lanes::add_product_of_one`], has a
+//! product that needs no rounding), and every sum is taken in the same order at either width, so
+//! the bits do not depend on it.
 //!
 //! [`widest!`] makes a function of a generic one that takes the widest the processor has. The
-//! wide form is compiled for BMI and LZCNT too, which the bit reader's shifts gain from; they
-//! come with AVX2 in the processors there are, and are checked for all the same.
+//! wide form is compiled for FMA, and for BMI and LZCNT, which the bit reader's shifts gain from;
+//! they come with AVX2 in the processors there are, and are checked for all the same.
 //!
 //! Why the `unsafe` is sound. The intrinsics of a [`V8`] ask for a processor with AVX2: the type
 //! is named only by `widest!`, in a function that is compiled for AVX2 and called after a check
@@ -85,6 +87,13 @@ pub(crate) trait Lanes: Vector {
     fn four(v: &[f32; 4]) -> Self::Four;
     /// Every lane times value `I` of the four.
     fn mul_by<const I: i32>(self, by: Self::Four) -> Self;
+    /// `self + o`, the same bits, where `one` holds ones. AMD's processors multiply in two of
+    /// their units and add in two others, but the first two can multiply and add at once: there
+    /// `o * 1 + self` is a sum that leaves the adders free, and as the product is exact it is
+    /// rounded once, like the sum it is. For loops of more additions than multiplications. The
+    /// ones must be hidden from the compiler (`black_box`), which knows this too and would take
+    /// the plain addition.
+    fn add_product_of_one(self, o: Self, one: Self) -> Self;
     /// a0 b0 a1 b1 ...: the first half and the second.
     fn zip(self, o: Self) -> (Self, Self);
     /// The even lanes of a, then of b; and the odd ones.
@@ -217,6 +226,10 @@ impl Lanes for V4 {
         V4::mul_lane::<I>(self, by)
     }
     #[inline(always)]
+    fn add_product_of_one(self, o: Self, _: Self) -> Self {
+        V4::add(self, o)
+    }
+    #[inline(always)]
     fn zip(self, o: Self) -> (Self, Self) {
         V4::zip(self, o)
     }
@@ -261,7 +274,7 @@ macro_rules! widest {
         $see fn $name($($arg: $kind),*) $(-> $out)? {
             #[cfg(target_arch = "x86_64")]
             if $crate::wide::has_v8() {
-                #[target_feature(enable = "avx2,bmi1,bmi2,lzcnt")]
+                #[target_feature(enable = "avx2,fma,bmi1,bmi2,lzcnt")]
                 fn wide($($arg: $kind),*) $(-> $out)? {
                     $generic::<$crate::wide::V8>($($arg),*)
                 }
@@ -312,6 +325,7 @@ mod x86 {
         }
         *HAS.get_or_init(|| {
             is_x86_feature_detected!("avx2")
+                && is_x86_feature_detected!("fma")
                 && is_x86_feature_detected!("bmi1")
                 && is_x86_feature_detected!("bmi2")
                 && is_x86_feature_detected!("lzcnt")
@@ -451,6 +465,10 @@ mod x86 {
         #[inline(always)]
         fn mul_by<const I: i32>(self, by: [f32; 4]) -> Self {
             self.mul(V8::splat(by[I as usize]))
+        }
+        #[inline(always)]
+        fn add_product_of_one(self, o: Self, one: Self) -> Self {
+            V8(unsafe { _mm256_fmadd_ps(o.0, one.0, self.0) })
         }
         #[inline(always)]
         fn zip(self, o: Self) -> (Self, Self) {

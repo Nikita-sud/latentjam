@@ -1229,6 +1229,7 @@ fn blocks_of_factors<V: Lanes>(t: &QmfTables, b: usize) -> (&[Row<LANES>; 64], &
 fn add_band<V: Lanes>(
     sum: &mut [V; SUMS],
     other: &mut [V; SUMS],
+    one: V,
     first: &Row<LANES>,
     last: &Row<LANES>,
     times: impl Fn((V, V)) -> (V, V),
@@ -1236,7 +1237,7 @@ fn add_band<V: Lanes>(
     for i in 0..SUMS {
         let (p, q) = times(factor(first, last, i));
         sum[i] = sum[i].add(p.sub(q));
-        other[i] = other[i].add(p.add(q));
+        other[i] = other[i].add_product_of_one(p.add(q), one);
     }
 }
 
@@ -1246,6 +1247,8 @@ fn add_band<V: Lanes>(
 #[inline(always)]
 fn modulate_mirrored_in<V: Lanes>(t: &QmfTables, input: &[Row<64>], slots: &mut [[f32; 128]]) {
     let zero = V::splat(0.0);
+    // Four additions go with two multiplications.
+    let one = V::splat(std::hint::black_box(1.0));
     let blocks = 64 / (SUMS * V::WIDTH);
     for b in 0..blocks {
         let (first, last) = blocks_of_factors::<V>(t, b);
@@ -1262,16 +1265,16 @@ fn modulate_mirrored_in<V: Lanes>(t: &QmfTables, input: &[Row<64>], slots: &mut 
                 let (sum, other) = (&mut sum, &mut other);
                 let [f0, f1, f2, f3] = first.each_ref();
                 let [l0, l1, l2, l3] = last.each_ref();
-                add_band(sum, other, f0, l0, |f| {
+                add_band(sum, other, one, f0, l0, |f| {
                     (f.0.mul_by::<0>(re), f.1.mul_by::<0>(im))
                 });
-                add_band(sum, other, f1, l1, |f| {
+                add_band(sum, other, one, f1, l1, |f| {
                     (f.0.mul_by::<1>(re), f.1.mul_by::<1>(im))
                 });
-                add_band(sum, other, f2, l2, |f| {
+                add_band(sum, other, one, f2, l2, |f| {
                     (f.0.mul_by::<2>(re), f.1.mul_by::<2>(im))
                 });
-                add_band(sum, other, f3, l3, |f| {
+                add_band(sum, other, one, f3, l3, |f| {
                     (f.0.mul_by::<3>(re), f.1.mul_by::<3>(im))
                 });
             }
@@ -1279,7 +1282,7 @@ fn modulate_mirrored_in<V: Lanes>(t: &QmfTables, input: &[Row<64>], slots: &mut 
             for (((re, im), first), last) in rest {
                 let (re, im) = (V::splat(*re), V::splat(*im));
                 let times = |f: (V, V)| (re.mul(f.0), im.mul(f.1));
-                add_band(&mut sum, &mut other, first, last, times);
+                add_band(&mut sum, &mut other, one, first, last, times);
             }
             let (front, back) = slot.split_at_mut(64);
             let out = &mut V::blocks_mut(front).0.as_chunks_mut::<SUMS>().0[b];
