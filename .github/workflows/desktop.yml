@@ -46,9 +46,12 @@ jobs:
     # The tests have a limit of their own, within the job's: a hung test ends the step, not the
     # job, and the log is kept. It names the test: Rust's test programs write "has been running
     # for over 60 seconds" of one that does not end. In runs 50982702481 and 51007613551 all the
-    # tests, once built, took up to 20 minutes on Windows x64, 25 on Windows arm64 and 11 on Linux
-    # and macOS; the limits are 1.7 times that, rounded up. A machine that is lost keeps no log:
-    # then only the times of the steps are left, so building the tests is a step of its own.
+    # tests, once built, took up to 11 minutes on Linux and macOS; the limit is 1.7 times that,
+    # rounded up. A machine that is lost keeps no log: then only the times of the steps are left,
+    # so building the tests is a step of its own, and on Windows, where three machines were lost,
+    # the tests are three (desktop/tools/test_part.py). In run 51039214598 these took up to 4, 7
+    # and 10 minutes on x64 and 7, 7 and 13 on arm64; their limits are 1.7 times that, rounded up
+    # to five minutes.
     # A package is kept when its own job is green; only a run green in both parts is to be used.
     timeout-minutes: ${{ matrix.system.timeout }}
     strategy:
@@ -63,11 +66,15 @@ jobs:
           - name: Windows x64
             os: windows-2025
             timeout: 70
-            tests: 35
+            system: 10
+            files: 15
+            rest: 20
           - name: Windows arm64
             os: windows-11-arm
             timeout: 80
-            tests: 45
+            system: 15
+            files: 15
+            rest: 25
           - name: macOS arm64
             os: macos-15
             timeout: 50
@@ -142,9 +149,10 @@ jobs:
         env:
           LJ_INFER_EXPECT_AVX2: ${{ runner.arch == 'X64' && '1' || '0' }}
       - name: Build of the tests
+        id: build
         run: cargo test --locked --workspace --no-run ${{ matrix.part == 'release' && '--profile ci-release' || '' }}
       - name: Tests, debug build
-        if: matrix.part == 'debug'
+        if: matrix.part == 'debug' && runner.os != 'Windows'
         timeout-minutes: ${{ matrix.system.tests }}
         run: cargo test --locked --workspace --no-fail-fast
         env:
@@ -153,9 +161,29 @@ jobs:
       # whole-program link-time optimisation (see desktop/Cargo.toml). The shipped profile is
       # built below.
       - name: Tests, release build
-        if: matrix.part == 'release'
+        if: matrix.part == 'release' && runner.os != 'Windows'
         timeout-minutes: ${{ matrix.system.tests }}
         run: cargo test --locked --workspace --profile ci-release --no-fail-fast
+        env:
+          LJ_INFER_EXPECT_AVX2: ${{ runner.arch == 'X64' && '1' || '0' }}
+      # On Windows the same tests in three steps, each test once; one that fails does not keep the
+      # next from running.
+      - name: "Tests, Windows: the system"
+        if: "!cancelled() && runner.os == 'Windows' && steps.build.outcome == 'success'"
+        timeout-minutes: ${{ matrix.system.system }}
+        run: python tools/test_part.py system --locked --no-fail-fast ${{ matrix.part == 'release' && '--profile ci-release' || '' }}
+        env:
+          LJ_INFER_EXPECT_AVX2: ${{ runner.arch == 'X64' && '1' || '0' }}
+      - name: "Tests, Windows: files"
+        if: "!cancelled() && runner.os == 'Windows' && steps.build.outcome == 'success'"
+        timeout-minutes: ${{ matrix.system.files }}
+        run: python tools/test_part.py files --locked --no-fail-fast ${{ matrix.part == 'release' && '--profile ci-release' || '' }}
+        env:
+          LJ_INFER_EXPECT_AVX2: ${{ runner.arch == 'X64' && '1' || '0' }}
+      - name: "Tests, Windows: the rest"
+        if: "!cancelled() && runner.os == 'Windows' && steps.build.outcome == 'success'"
+        timeout-minutes: ${{ matrix.system.rest }}
+        run: python tools/test_part.py rest --locked --no-fail-fast ${{ matrix.part == 'release' && '--profile ci-release' || '' }}
         env:
           LJ_INFER_EXPECT_AVX2: ${{ runner.arch == 'X64' && '1' || '0' }}
       # Pictures of the program's window taken by the tests above (app/tests/windows_window.rs),
