@@ -12,7 +12,9 @@ use std::ffi::c_int;
 use std::fs::File;
 use std::io::{self, IsTerminal, PipeReader, PipeWriter};
 use std::os::fd::{AsFd, AsRawFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::FileTypeExt;
+use std::path::Path;
 
 extern "C" {
     // POSIX; in the C library the standard library itself links.
@@ -63,4 +65,21 @@ pub(super) fn make_stderr(writer: PipeWriter) -> io::Result<()> {
     }
     drop(writer);
     Ok(())
+}
+
+/// The ways the programs of this system write the path `home`, added to `out`.
+pub(super) fn spellings(home: &Path, out: &mut Vec<Vec<u8>>) {
+    out.push(home.as_os_str().as_bytes().to_vec());
+    #[cfg(target_os = "macos")]
+    if let Some(text) = home.to_str() {
+        // An accented letter is one character or a letter and its accent; macOS takes both for the
+        // same name, and gives out either.
+        let text = objc2_foundation::NSString::from_str(text);
+        for text in [
+            text.precomposedStringWithCanonicalMapping(),
+            text.decomposedStringWithCanonicalMapping(),
+        ] {
+            out.push(text.to_string().into_bytes());
+        }
+    }
 }
