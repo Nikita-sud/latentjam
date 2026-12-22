@@ -509,6 +509,49 @@ ru: Журнала нет, показывать нечего.
 en: Could not open the file manager. The log is here: %1$s
 ru: Не удалось открыть файловый менеджер. Журнал находится здесь: %1$s
 
+[show_in_folder]
+## A track's menu: show its file, selected, in the system's file manager (Explorer, Finder).
+en: Show in folder
+ru: Показать в папке
+
+[file_not_found]
+## A snackbar after show_in_folder: nothing is at that place now (deleted, moved, or on a drive
+## that is not connected). %1$s is the file's path.
+en: The file was not found: %1$s
+ru: Файл не найден: %1$s
+
+[file_show_failed]
+## A snackbar after show_in_folder: the file manager could not be opened. %1$s is the file's path.
+en: Could not open the file manager. The file is here: %1$s
+ru: Не удалось открыть файловый менеджер. Файл находится здесь: %1$s
+
+[add_file_body]
+## The question of add_to_library, for a song opened from outside the library. %1$s is the
+## file's name; the folder is shown under it.
+en: A copy of “%1$s” is put into the folder below. The original file is not changed.
+ru: Копия файла «%1$s» будет помещена в папку ниже. Исходный файл не изменится.
+
+[add_file_no_folder]
+## Instead of that question when the library has no folder that can be reached now.
+en: There is no music folder to copy the song to. Add a music folder, or connect the drive it is on, and try again.
+ru: Нет папки с музыкой, в которую можно скопировать трек. Добавьте папку с музыкой или подключите диск, на котором она находится, и попробуйте ещё раз.
+
+[already_in_library]
+## A snackbar after add_to_library: the library has this file, or another with the same content.
+en: This song is already in your library
+ru: Этот трек уже есть в вашей медиатеке
+
+[hidden_in_library]
+## The same when the listener removed that song from LatentJam. %1$s is the page in Settings
+## that brings such songs back (hidden_tracks).
+en: This song is in your library but hidden. “%1$s” in Settings brings it back.
+ru: Этот трек есть в вашей медиатеке, но скрыт. Вернуть его можно в настройках: «%1$s».
+
+[add_file_no_space]
+## A snackbar after add_to_library: the disk is full. %1$s is the folder.
+en: Not enough free space in %1$s. Nothing was added.
+ru: Недостаточно свободного места в %1$s. Ничего не добавлено.
+
 [kilobytes]
 ## %1$s: a size such as 512, in kilobytes.
 en: %1$s KB

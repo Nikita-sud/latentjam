@@ -10,7 +10,10 @@ use iced::widget::{button, column, container, row, scrollable, tooltip, Space};
 use iced::{Alignment, Length, Padding};
 use lj_library::AutoPlaylistKind;
 
-use super::pages::{hero_buttons, list_body, main_area, selection_header, sort_pill_dir, Head};
+use super::pages::{
+    hero, hero_buttons, hero_picture, hero_side, list_body, main_area, selection_header,
+    sort_pill_dir, Head,
+};
 use super::rows::{item, song_row, virtual_list};
 use super::El;
 use crate::app::extra::{auto_name, playlist_sort_label, PlDrag, PlRef, X};
@@ -253,7 +256,7 @@ pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
     let p = app.look.p;
     let songs = app.page_songs();
     let user = matches!(r, PlRef::User(_));
-    let head: El<'a> = if app.list.sel.len() > 1 {
+    let head: El<'a> = if app.picking() {
         selection_header(app)
     } else {
         let mut h = Head::new(String::new());
@@ -284,8 +287,6 @@ pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
         .into()];
         super::pages::header(app, h)
     };
-    let narrow = f.mode == Mode::Narrow;
-    let side = if narrow { 132.0 } else { HERO_COVER.0 };
     let title = match r {
         PlRef::User(id) => app
             .x
@@ -296,20 +297,13 @@ pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
         PlRef::Auto(k) => auto_name(*k).to_string(),
     };
     let picture = match r {
-        PlRef::User(id) => app.playlist_picture(id, &songs, (side, HERO_COVER.1)),
-        PlRef::Auto(_) => app
-            .first_with_picture(songs.iter().copied())
-            .and_then(|song| {
-                let k = app.lib.songs[song].key;
-                app.thumb_of(k, &app.lib.core[song].path, side, HERO_COVER.1, false)
-            }),
+        PlRef::User(id) => app.playlist_picture(id, &songs, (hero_side(f), HERO_COVER.1)),
+        PlRef::Auto(_) => hero_picture(app, f, app.first_with_picture(songs.iter().copied())),
     };
     let mut info = column![
         clip(title, ALBUM_TITLE).color(p.on),
         label(tracks_and_time(app, &songs), BODY, p.dim),
-    ]
-    .spacing(6)
-    .width(Length::Fill);
+    ];
     if !app.x.pl_gone.is_empty() {
         let remove = button(label(
             s::remove_from_playlist(),
@@ -348,19 +342,7 @@ pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
     if !songs.is_empty() {
         info = info.push(hero_buttons(app, songs.clone()));
     }
-    let hero_h = app.hero_height();
-    let hero = container(
-        row![cover(p, picture, side, app.look.r(HERO_COVER.1), 1.0), info]
-            .spacing(24)
-            .align_y(Alignment::End),
-    )
-    .padding(Padding {
-        top: 4.0,
-        right: 12.0,
-        bottom: 20.0,
-        left: 12.0,
-    })
-    .height(Length::Fixed(hero_h));
+    let (hero, hero_h) = hero(app, f, picture, info);
     if songs.is_empty() {
         let body = column![
             hero,
@@ -418,7 +400,7 @@ pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
         return main_area(app, head, body.into(), true);
     }
     let offsets = app.item_offsets();
-    let list = virtual_list(app, &offsets, Some((hero.into(), hero_h)), |i| {
+    let list = virtual_list(app, &offsets, Some((hero, hero_h)), |i| {
         item(app, i, |n, song| song_row(app, n, song, album_w, true))
     });
     // Shown A to Z it has letters to jump to.

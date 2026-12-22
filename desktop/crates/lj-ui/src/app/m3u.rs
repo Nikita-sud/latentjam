@@ -479,6 +479,7 @@ mod tests {
             duration_ms: 1_000,
             file_size: 1,
             mtime_ms: 0,
+            added_ms: 0,
         }
     }
 

@@ -169,8 +169,7 @@ pub(super) fn descriptor(
         // The window reads covers from the files themselves; the catalog only uses this to tell
         // same-named albums apart, which the album artist does as well.
         artwork_uri: None,
-        // The scanner keeps no "added" time: the file's modification time stands in for both.
-        added_at_ms: Some(t.mtime_ms),
+        added_at_ms: Some(t.added_ms),
         folder_path: t.path.parent().map(|p| p.to_string_lossy().into_owned()),
         year: t.year,
         original_year: t.original_year,
@@ -298,10 +297,12 @@ impl Lib {
 #[derive(Clone, Debug, Default)]
 pub struct Sections<T> {
     pub items: Vec<Item<T>>,
-    /// The position of every T in `items`.
+    /// The position of every row in `items`.
     pub rows: Vec<usize>,
     /// (letter, position in `items`) of each header.
     pub letters: Vec<(String, usize)>,
+    /// How many of the rows, the first ones, are folders.
+    pub folders: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -309,10 +310,10 @@ pub enum Item<T> {
     Header(String),
     /// An album's title over its songs, on an artist's page.
     Chapter(String),
-    /// The `n`th T of the list.
+    /// The `n`th row of the list.
     Row(usize, T),
-    /// A folder row above a folder's tracks (an index into the page's folders); not a row of
-    /// the selection.
+    /// A folder row above a folder's tracks (an index into the page's folders, and its place
+    /// among the rows).
     Folder(usize),
 }
 
@@ -322,6 +323,7 @@ impl<T> Sections<T> {
             items: Vec::new(),
             rows: Vec::new(),
             letters: Vec::new(),
+            folders: 0,
         };
         s.push_groups(groups);
         s
@@ -331,8 +333,9 @@ impl<T> Sections<T> {
     pub fn with_folders(folders: usize, groups: Vec<(String, Vec<T>)>) -> Sections<T> {
         let mut s = Sections {
             items: (0..folders).map(Item::Folder).collect(),
-            rows: Vec::new(),
+            rows: (0..folders).collect(),
             letters: Vec::new(),
+            folders,
         };
         s.push_groups(groups);
         s
@@ -365,6 +368,19 @@ impl<T> Sections<T> {
 
     pub fn count(&self) -> usize {
         self.rows.len()
+    }
+
+    /// Row `n`.
+    pub fn row(&self, n: usize) -> Option<&Item<T>> {
+        self.items.get(*self.rows.get(n)?)
+    }
+
+    /// What the rows stand for, in order (folders are not among them).
+    pub fn values(&self) -> impl Iterator<Item = &T> {
+        self.items.iter().filter_map(|it| match it {
+            Item::Row(_, v) => Some(v),
+            _ => None,
+        })
     }
 }
 
@@ -563,6 +579,7 @@ mod tests {
             duration_ms: 200_000,
             file_size: 1,
             mtime_ms: n as i64,
+            added_ms: n as i64,
         }
     }
 
@@ -614,8 +631,9 @@ mod tests {
     fn folder_rows_come_first_and_are_not_selection_rows() {
         let s = Sections::with_folders(2, vec![(String::new(), vec![7usize, 8])]);
         assert!(matches!(s.items[0], Item::Folder(0)));
-        assert_eq!(s.count(), 2);
-        assert_eq!(s.rows, [2, 3]);
+        assert_eq!((s.count(), s.folders), (4, 2));
+        assert_eq!(s.rows, [0, 1, 2, 3]);
+        assert!(matches!(s.row(3), Some(Item::Row(3, 8))));
     }
 
     #[test]
@@ -703,6 +721,7 @@ mod tests {
                 ],
             };
             t.mtime_ms = next(9) as i64 - 2;
+            t.added_ms = t.mtime_ms;
             t.path = PathBuf::from(format!("/m/{}/{i}.mp3", next(5)));
             t.id = lj_core::TrackId(t.path.to_string_lossy().into_owned());
             core.push(t);

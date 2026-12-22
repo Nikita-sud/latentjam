@@ -28,7 +28,7 @@ use crate::strings as s;
 use crate::ui::menu::Entry;
 use crate::Deps;
 
-fn scratch(name: &str) -> PathBuf {
+pub(super) fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("lj-delete-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     for sub in ["data", "cache", "music", "trash", "elsewhere"] {
@@ -70,7 +70,7 @@ fn deps(root: &Path) -> Deps {
 
 /// More tracks than For You leaves out as queued next, each a small file of its own (not
 /// music: nothing reads them) under `music/`; the last one lies outside the library's folder.
-fn tracks(root: &Path) -> Vec<Track> {
+pub(super) fn tracks(root: &Path) -> Vec<Track> {
     let n = lj_foryou::inputs::FOR_YOU_QUEUED_EXCLUSION + 8;
     (0..n)
         .map(|i| {
@@ -99,6 +99,7 @@ fn tracks(root: &Path) -> Vec<Track> {
                 duration_ms: 200_000,
                 file_size: 6,
                 mtime_ms: 0,
+                added_ms: 0,
             }
         })
         .collect()
@@ -116,7 +117,7 @@ impl Operation for Texts {
     }
 }
 
-fn renderer() -> iced::Renderer {
+pub(super) fn renderer() -> iced::Renderer {
     iced::advanced::graphics::text::font_system()
         .write()
         .expect("font system")
@@ -170,7 +171,7 @@ fn click(r: &iced::Renderer, app: &App, at: Point) -> Vec<Message> {
 }
 
 /// Runs a Task the window gave to its end: the messages it produces.
-fn finish(task: iced::Task<Message>) -> Vec<Message> {
+pub(super) fn finish(task: iced::Task<Message>) -> Vec<Message> {
     use iced::futures::StreamExt as _;
     let Some(stream) = iced_runtime::task::into_stream(task) else {
         return Vec::new();
@@ -187,12 +188,12 @@ fn finish(task: iced::Task<Message>) -> Vec<Message> {
     )
 }
 
-fn shows(r: &iced::Renderer, app: &App, words: &str) -> bool {
+pub(super) fn shows(r: &iced::Renderer, app: &App, words: &str) -> bool {
     texts(r, app).iter().any(|(t, _)| t == words)
 }
 
 /// Clicks the last text `words` shown (a dialog's button is drawn over the page).
-fn press(r: &iced::Renderer, app: &App, words: &str) -> Vec<Message> {
+pub(super) fn press(r: &iced::Renderer, app: &App, words: &str) -> Vec<Message> {
     let shown = texts(r, app);
     let at = shown
         .iter()
@@ -222,7 +223,11 @@ fn fake_trash(root: &Path, refuse: &[PathBuf]) -> (super::delete::Trash, Arc<Mut
 }
 
 /// The window over the library (its folder `music/`), on the Tracks page.
-fn window(root: &Path, tracks: &[Track], refuse: &[PathBuf]) -> (App, Arc<Mutex<Vec<PathBuf>>>) {
+pub(super) fn window(
+    root: &Path,
+    tracks: &[Track],
+    refuse: &[PathBuf],
+) -> (App, Arc<Mutex<Vec<PathBuf>>>) {
     let (mut a, _) = App::boot(deps(root));
     a.set_clock(crate::app::clock::Clock::pinned(
         1_797_424_200_000,
@@ -241,7 +246,7 @@ fn window(root: &Path, tracks: &[Track], refuse: &[PathBuf]) -> (App, Arc<Mutex<
 }
 
 /// The song number of the track at `path`.
-fn song(a: &App, path: &Path) -> usize {
+pub(super) fn song(a: &App, path: &Path) -> usize {
     (0..a.lib.core.len())
         .find(|&i| a.lib.core[i].path == path)
         .expect("the track is in the library")
@@ -276,7 +281,7 @@ fn one_track_is_asked_about_then_goes_to_the_trash_and_leaves_the_library() {
     // The track's menu has the item, enabled, with its key.
     let list: Arc<[usize]> = (0..a.lib.core.len()).collect();
     let pos = list.iter().position(|&i| i == n).unwrap();
-    let act = delete_item(&a.track_menu(list, pos, Vec::new())).expect("Delete from device is on");
+    let act = delete_item(&a.track_menu(list, pos)).expect("Delete from device is on");
     let _ = a.update(Message::Act(act));
     let Some(Dialog::Delete(ask)) = &a.x.dialog else {
         panic!("the question first")

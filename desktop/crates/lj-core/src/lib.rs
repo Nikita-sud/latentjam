@@ -6,6 +6,7 @@
 
 pub mod atomic_file;
 pub mod channel_layout;
+pub mod copy_in;
 pub mod error;
 pub mod filename;
 pub mod library;

@@ -993,6 +993,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
         Dialog::Backup(ask) => backup_dialog(app, f, ask),
         Dialog::HistoryImported(summary) => history_imported_dialog(app, f, summary),
         Dialog::Duplicates(ask) => super::duplicates::dialog(app, f, ask),
+        Dialog::AddFile(ask) => add_file_dialog(app, f, ask),
         Dialog::ForgetSave(save) => super::interrupted::forget_dialog(app, f, save),
         Dialog::Delete(ask) => modal(
             app,
@@ -1304,6 +1305,88 @@ fn backup_dialog<'a>(app: &'a App, f: &Frame, ask: &'a crate::app::backup::Ask) 
     ]
     .spacing(20);
     modal(app, f, 520.0, body.into())
+}
+
+/// "Add to library" for a file opened from outside: where its copy goes, then how far it is.
+fn add_file_dialog<'a>(app: &'a App, f: &Frame, ask: &'a crate::app::add_file::Ask) -> El<'a> {
+    use crate::app::add_file::Af;
+    let p = app.look.p;
+    let look = app.look;
+    let cancel = kind_button(
+        look,
+        Kind::Text,
+        s::cancel(),
+        None,
+        40.0,
+        Some(x(X::Cancel)),
+    );
+    let mut body = column![title(app, s::add_to_library())].spacing(20);
+    let Some(folder) = ask.folders.get(ask.chosen) else {
+        body = body
+            .push(para(s::add_file_no_folder(), BODY, p.dim))
+            .push(buttons(vec![
+                cancel,
+                kind_button(
+                    look,
+                    Kind::Filled,
+                    s::add_folder(),
+                    None,
+                    40.0,
+                    Some(x(X::AddFile(Af::AddFolder))),
+                ),
+            ]));
+        return modal(app, f, 440.0, body.into());
+    };
+    let name = |path: &std::path::Path| {
+        let last = path.file_name().unwrap_or(path.as_os_str());
+        last.to_string_lossy().into_owned()
+    };
+    let words = crate::i18n::fmt(crate::i18n::tmpl::add_file_body(), &[&name(&ask.file)]);
+    body = body.push(para(words, BODY, p.dim));
+    let copying = ask.copying.as_ref();
+    if ask.folders.len() > 1 && copying.is_none() {
+        let mut chips = row![].spacing(8);
+        for (n, folder) in ask.folders.iter().enumerate() {
+            chips = chips.push(crate::ui::components::chip(
+                look,
+                &name(folder),
+                n == ask.chosen,
+                x(X::AddFile(Af::Folder(n))),
+            ));
+        }
+        body = body.push(
+            container(
+                scrollable(chips.wrap().vertical_spacing(8))
+                    .style(styles::scrollbar(p))
+                    .height(Length::Shrink),
+            )
+            .max_height(fields_room(f, 160.0)),
+        );
+    }
+    body = body.push(para(folder.to_string_lossy(), SECONDARY, p.on));
+    let mut choices = vec![cancel];
+    match copying {
+        Some(copying) => {
+            body = body.push(
+                progress_bar(0.0..=1.0, copying.done)
+                    .girth(4.0)
+                    .style(move |_| progress_bar::Style {
+                        background: Background::Color(alpha(p.primary, 0.2)),
+                        bar: Background::Color(p.primary),
+                        border: Border::default(),
+                    }),
+            );
+        }
+        None => choices.push(kind_button(
+            look,
+            Kind::Filled,
+            s::add_to_library(),
+            None,
+            40.0,
+            Some(x(X::AddFile(Af::Confirm))),
+        )),
+    }
+    modal(app, f, 440.0, body.push(buttons(choices)).into())
 }
 
 /// What an imported listening history came to (the phone's report), with its offer to turn on

@@ -168,7 +168,7 @@ fn descriptor(t: &lj_core::Track) -> lj_library::TrackDescriptor {
         year: t.year,
         artists: t.artists.clone(),
         album_artist: t.album_artist.clone(),
-        added_at_ms: Some(t.mtime_ms),
+        added_at_ms: Some(t.added_ms),
         modified_at_ms: Some(t.mtime_ms),
         ..Default::default()
     }

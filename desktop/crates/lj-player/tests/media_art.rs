@@ -188,6 +188,7 @@ fn the_media_panel_gets_the_artists_as_a_list_and_details_only_on_change() {
         duration_ms: 2000,
         file_size: 1,
         mtime_ms: 0,
+        added_ms: 0,
     };
     let seen = Arc::new(Mutex::new(Vec::new()));
     let mut rig = Rig::new(config(None));

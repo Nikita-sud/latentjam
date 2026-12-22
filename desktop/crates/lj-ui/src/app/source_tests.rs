@@ -59,6 +59,7 @@ fn tracks(root: &Path) -> Vec<Track> {
                 duration_ms: 60_000,
                 file_size: 0,
                 mtime_ms: 0,
+                added_ms: 0,
             }
         })
         .collect()
@@ -200,7 +201,10 @@ fn a_start_from_every_page_tells_the_history_its_collection() {
         a.x.folder.as_ref().map(|f| f.key.clone()),
         Some(key.clone())
     );
-    let s = heard(&mut a, "a folder's row", row);
+    let s = heard(&mut a, "a folder's row", |a| {
+        let first = a.list.sections.folders;
+        let _ = a.update(Message::Row(RowEvent::Double(first)));
+    });
     assert_eq!(s.queue.len(), 2);
     want.push(format!("foldertracks:{key}"));
     let s = heard(&mut a, "a folder's Play", |a| {

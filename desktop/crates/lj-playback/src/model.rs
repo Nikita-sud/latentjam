@@ -276,6 +276,7 @@ mod tests {
             duration_ms: 0,
             file_size: 1,
             mtime_ms: 0,
+            added_ms: 0,
         };
         let d = TrackDescriptor::from(&track);
         assert_eq!(d.artist.as_deref(), Some("A, B"));

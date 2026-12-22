@@ -46,6 +46,17 @@ pub fn key(path: &Path) -> String {
     }
 }
 
+/// The path as NUL-terminated UTF-16 for the parts of Windows that know no `\\?\` prefix (the
+/// Shell): without it, `\\?\UNC\server\share` as `\\server\share`.
+#[cfg(windows)]
+pub fn shell_units(path: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    let mut units: Vec<u16> = path.as_os_str().encode_wide().collect();
+    wide::strip_verbatim(&mut units);
+    units.push(0);
+    units
+}
+
 /// Escapes `%` in a valid Unicode piece so that `%` can introduce escapes.
 #[cfg_attr(windows, allow(dead_code))]
 fn push_escaped_str(out: &mut String, s: &str) {

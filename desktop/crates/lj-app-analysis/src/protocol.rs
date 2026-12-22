@@ -329,6 +329,7 @@ mod tests {
             duration_ms: 0,
             file_size: 10,
             mtime_ms: 20,
+            added_ms: 20,
         };
         let a = JobTrack::from_track(&t, false).to_analysis();
         assert_eq!(a.source_revision.as_deref(), Some("desktop-file-v1:10:20"));

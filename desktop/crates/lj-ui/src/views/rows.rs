@@ -276,7 +276,6 @@ pub fn group_row<'a>(
     name: String,
     sub: String,
     first_song: Option<usize>,
-    go: Message,
 ) -> El<'a> {
     let p = app.look.p;
     let picture = first_song.and_then(|i| app.thumb(i, TILE_COVER));
@@ -296,11 +295,19 @@ pub fn group_row<'a>(
     .padding(Padding::from([0.0, 12.0]))
     .height(Length::Fixed(size::GROUP_ROW))
     .center_y(Length::Fixed(size::GROUP_ROW));
-    let _ = n;
-    row_area(base)
+    group_area(app, n, base.into(), 12.0)
+}
+
+/// What an album, an artist, a genre or a folder does as row `n`: a click opens it, one with
+/// Ctrl or Shift selects it, and the right button has the menu.
+pub fn group_area<'a>(app: &'a App, n: usize, content: El<'a>, radius: f32) -> El<'a> {
+    let p = app.look.p;
+    row_area(content)
+        .background(app.list.sel.contains(n).then_some(p.sel))
         .hover(p.hover)
-        .radius(app.look.r(12.0))
-        .on_press(move |_| go.clone())
+        .radius(app.look.r(radius))
+        .on_press(move |m| Message::Row(RowEvent::Open(n, m)))
+        .on_context(move |at| Message::Row(RowEvent::Context(n, at)))
         .into()
 }
 

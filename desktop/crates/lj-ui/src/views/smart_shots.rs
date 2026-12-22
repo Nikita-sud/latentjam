@@ -96,6 +96,7 @@ fn tracks() -> Vec<Track> {
             duration_ms: 180_000 + i as u64 * 7_000,
             file_size: 1,
             mtime_ms: 0,
+            added_ms: 0,
         })
         .collect()
 }
@@ -507,6 +508,11 @@ pub(super) fn foryou_tracks(now: i64) -> Vec<Track> {
                 } else {
                     now - 400 * DAY
                 },
+                added_ms: if i >= 40 {
+                    now - (i as i64 - 39) * DAY
+                } else {
+                    now - 400 * DAY
+                },
             }
         })
         .collect();
@@ -527,6 +533,7 @@ pub(super) fn foryou_tracks(now: i64) -> Vec<Track> {
             duration_ms: 210_000,
             file_size: 1,
             mtime_ms: now - 400 * DAY,
+            added_ms: now - 400 * DAY,
         });
     }
     out.push(Track {
@@ -544,6 +551,7 @@ pub(super) fn foryou_tracks(now: i64) -> Vec<Track> {
         duration_ms: 40 * 60_000,
         file_size: 1,
         mtime_ms: now - 400 * DAY,
+        added_ms: now - 400 * DAY,
     });
     out
 }
@@ -1187,6 +1195,7 @@ fn the_for_you_page_cost_on_the_stand() {
                 file_size: 1,
                 // Added over three years, a few each day.
                 mtime_ms: now - (i as i64 * 1_097 % 1_095) * DAY,
+                added_ms: now - (i as i64 * 1_097 % 1_095) * DAY,
             }
         })
         .collect();
@@ -1340,6 +1349,7 @@ fn f5_after_a_real_listen_takes_the_played_track_out_of_the_hero() {
                 file_size: 1,
                 // Newest first, all within the hero's rotation.
                 mtime_ms: now - i64::from(i) * 60_000,
+                added_ms: now - i64::from(i) * 60_000,
             }
         })
         .collect();

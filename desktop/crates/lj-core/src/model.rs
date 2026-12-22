@@ -52,6 +52,9 @@ pub struct Track {
     pub file_size: u64,
     /// Modification time in milliseconds since the Unix epoch; only compared, never shown.
     pub mtime_ms: i64,
+    /// When the song joined the library ("Date added"), in the same measure: what the scan knows
+    /// of it, `mtime_ms` for a file no scan has seen.
+    pub added_ms: i64,
 }
 
 impl Track {
@@ -77,6 +80,7 @@ impl Track {
             duration_ms: tags.duration_ms,
             file_size,
             mtime_ms,
+            added_ms: mtime_ms,
         }
     }
 

@@ -131,6 +131,7 @@ fn tracks(music: &Path) -> Vec<Track> {
             duration_ms: 200_000,
             file_size: meta.len(),
             mtime_ms: 0,
+            added_ms: 0,
         });
     }
     let count = lj_foryou::inputs::FOR_YOU_QUEUED_EXCLUSION + 8;
@@ -149,6 +150,7 @@ fn tracks(music: &Path) -> Vec<Track> {
         duration_ms: 200_000,
         file_size: 1,
         mtime_ms: 0,
+        added_ms: 0,
     }));
     out
 }

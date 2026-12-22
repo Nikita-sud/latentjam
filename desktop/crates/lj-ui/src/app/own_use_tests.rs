@@ -156,6 +156,7 @@ fn the_playing_songs_tags_are_saved_and_its_file_goes_while_it_plays_on() {
         duration_ms: 120_000,
         file_size: 0,
         mtime_ms: 0,
+        added_ms: 0,
     };
     player.send(Command::PlayTracks {
         tracks: vec![(&track).into()],

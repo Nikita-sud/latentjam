@@ -4,10 +4,12 @@
 //! The menus of the memo, in its order. What the desktop app cannot do yet stays in the menu,
 //! disabled, so the menu reads the same as on the phone and nothing is a click that does nothing.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use lj_library::{AlbumSort, SongSort, SongSortDirection};
-use lj_player::{SleepRequest, SleepTimerState};
+use lj_playback::temporary::TemporaryTrackIdExt as _;
+use lj_player::{SleepRequest, SleepTimerState, TrackDescriptor};
 
 use super::extra::{PlRef, X};
 use super::{Act, App, Page};
@@ -17,6 +19,14 @@ use crate::ui::menu::{Entry, Item};
 
 fn item(label: &str, icon: Icon, act: Option<Act>) -> Item<Act> {
     Item::new(label, icon, act)
+}
+
+fn folder_item(path: Option<PathBuf>) -> Item<Act> {
+    item(
+        s::show_in_folder(),
+        Icon::Folder,
+        path.and_then(|p| x(X::ShowInFolder(p))),
+    )
 }
 
 fn arrow(dir: SongSortDirection) -> Icon {
@@ -219,69 +229,114 @@ impl App {
         }
     }
 
-    /// The menu for one track (`pos` in `list`) or for a selection of several.
-    pub(super) fn track_menu(
-        &self,
-        list: Arc<[usize]>,
-        pos: usize,
-        selected: Vec<usize>,
-    ) -> Vec<Entry<Act>> {
-        if selected.len() > 1 {
-            let songs: Arc<[usize]> = selected.into();
-            return vec![
-                item(
-                    s::play(),
-                    Icon::PlayArrow,
-                    Some(Act::Play(songs.clone(), 0)),
-                )
-                .hint("Enter")
-                .into(),
-                item(
-                    s::play_next(),
-                    Icon::PlaylistPlay,
-                    Some(Act::PlayNext(songs.clone())),
-                )
-                .into(),
-                item(
-                    s::add_to_queue(),
-                    Icon::QueueMusic,
-                    Some(Act::AddToQueue(songs.clone())),
-                )
-                .into(),
-                Entry::Divider,
-                self.add_to_playlist(Some(songs.clone())).into(),
-                self.favorite_item(&songs, true).into(),
-                item(s::edit_tags(), Icon::Edit, x(X::EditTags(songs.clone())))
-                    .hint("Ctrl E")
-                    .into(),
-                Entry::Divider,
-            ]
-            .into_iter()
-            .chain(self.remove_from_playlist(&songs))
-            .chain([
-                item(
-                    s::remove_from_app(),
-                    Icon::VisibilityOff,
-                    x(X::Hide(songs.clone())),
-                )
-                .hint(self.hide_hint())
-                .into(),
-                item(
-                    s::delete_from_device(),
-                    Icon::Delete,
-                    x(X::Delete(songs)).filter(|_| lj_platform::trash::AVAILABLE),
-                )
-                .hint("Shift Del")
-                .danger()
-                .into(),
-            ])
-            .collect();
-        }
+    /// The menu for a selection of several rows.
+    pub(super) fn several_menu(&self, songs: Arc<[usize]>) -> Vec<Entry<Act>> {
+        let play = item(
+            s::play(),
+            Icon::PlayArrow,
+            Some(Act::Play(songs.clone(), 0)),
+        );
+        let edit = item(s::edit_tags(), Icon::Edit, x(X::EditTags(songs.clone()))).hint("Ctrl E");
+        let mut menu = vec![play.hint("Enter").into()];
+        menu.extend(self.songs_items(&songs, edit));
+        menu
+    }
+
+    /// The menu of one album, artist, genre or folder (`group` is its page) with these songs.
+    pub(super) fn group_row_menu(&self, group: &Page, songs: Arc<[usize]>) -> Vec<Entry<Act>> {
+        let on = |act: Act| (!songs.is_empty()).then_some(act);
+        let folder = match group {
+            Page::Folder(key) => self.list.folders.iter().find(|n| n.key == *key),
+            _ => None,
+        };
+        let mut menu = match folder {
+            Some(node) => {
+                let mut menu = self.folder_menu(node);
+                menu.push(Entry::Divider);
+                menu
+            }
+            None => {
+                let smart = on(Act::SmartFrom(songs.clone(), 0)).filter(|_| self.smart_available());
+                vec![
+                    item(s::play(), Icon::PlayArrow, on(Act::Play(songs.clone(), 0))).into(),
+                    item(s::shuffle(), Icon::Shuffle, on(Act::Shuffle(songs.clone()))).into(),
+                    item(s::smart_from_here(), Icon::Mark, smart).into(),
+                ]
+            }
+        };
+        let edit = match group {
+            Page::Album(_) => item(s::edit_album(), Icon::Edit, x(X::EditAlbum(songs.clone()))),
+            Page::Artist(_) => item(
+                s::edit_artist(),
+                Icon::Edit,
+                x(X::EditArtist(songs.clone())),
+            ),
+            _ => item(s::edit_tags(), Icon::Edit, x(X::EditTags(songs.clone()))).hint("Ctrl E"),
+        };
+        menu.extend(self.songs_items(&songs, edit));
+        menu
+    }
+
+    /// What several songs' menu has after Play.
+    fn songs_items(&self, songs: &Arc<[usize]>, edit: Item<Act>) -> Vec<Entry<Act>> {
+        let mut items: Vec<Entry<Act>> = vec![
+            item(
+                s::play_next(),
+                Icon::PlaylistPlay,
+                Some(Act::PlayNext(songs.clone())),
+            )
+            .into(),
+            item(
+                s::add_to_queue(),
+                Icon::QueueMusic,
+                Some(Act::AddToQueue(songs.clone())),
+            )
+            .into(),
+            Entry::Divider,
+            self.add_to_playlist(Some(songs.clone())).into(),
+            self.favorite_item(songs, true).into(),
+            edit.into(),
+            Entry::Divider,
+        ];
+        items.extend(self.remove_from_playlist(songs));
+        items.push(
+            item(
+                s::remove_from_app(),
+                Icon::VisibilityOff,
+                x(X::Hide(songs.clone())),
+            )
+            .hint(self.hide_hint())
+            .into(),
+        );
+        items.push(
+            item(
+                s::delete_from_device(),
+                Icon::Delete,
+                x(X::Delete(songs.clone())).filter(|_| lj_platform::trash::AVAILABLE),
+            )
+            .hint("Shift Del")
+            .danger()
+            .into(),
+        );
+        items
+    }
+
+    /// The menu for one track (`pos` in `list`).
+    pub(super) fn track_menu(&self, list: Arc<[usize]>, pos: usize) -> Vec<Entry<Act>> {
         let Some(&song) = list.get(pos) else {
             return Vec::new();
         };
         let one: Arc<[usize]> = Arc::from([song]);
-        let album = self.lib.album_key(song);
+        // Not to the page that is open.
+        let here = |p: Page| self.page == p;
+        let to_album = match self.lib.album_key(song) {
+            Some(key) if here(Page::Album(key.clone())) => None,
+            key => Some(item(s::go_to_album(), Icon::Album, key.map(Act::Album)).into()),
+        };
+        let to_artist = match self.lib.artists_of(song)[..] {
+            [only] if here(Page::Artist(only)) => None,
+            _ => Some(self.go_to_artist(Some(song)).into()),
+        };
         let smart_from = self
             .smart_available()
             .then(|| Act::SmartFrom(list.clone(), pos));
@@ -308,9 +363,9 @@ impl App {
         ]
         .into_iter()
         .chain(self.remove_from_playlist(&one))
+        .chain(to_album)
+        .chain(to_artist)
         .chain([
-            item(s::go_to_album(), Icon::Album, album.map(Act::Album)).into(),
-            self.go_to_artist(Some(song)).into(),
             item(s::show_on_map(), Icon::Map, self.show_on_map(song)).into(),
             item(s::information(), Icon::Info, x(X::Info(song)))
                 .hint("Ctrl I")
@@ -318,6 +373,7 @@ impl App {
             item(s::edit_tags(), Icon::Edit, x(X::EditTags(one.clone())))
                 .hint("Ctrl E")
                 .into(),
+            folder_item(Some(self.lib.core[song].path.clone())).into(),
             Entry::Divider,
             self.no_rec_track(Some(song)).into(),
             self.no_rec_artist(Some(song)).into(),
@@ -339,6 +395,30 @@ impl App {
             .into(),
         ])
         .collect()
+    }
+
+    /// "Show in folder", for a song of the library or a file opened from outside.
+    fn show_in_folder(&self, track: Option<&TrackDescriptor>) -> Item<Act> {
+        let path = track.and_then(|t| match self.lib.by_id.get(&t.id.0) {
+            Some(&song) => Some(self.lib.core[song].path.clone()),
+            None => t.audio_uri.as_ref().map(PathBuf::from),
+        });
+        folder_item(path)
+    }
+
+    /// "Add to library", only for a file opened from outside it.
+    fn add_to_library(&self, track: Option<&TrackDescriptor>) -> Vec<Entry<Act>> {
+        let file = track
+            .filter(|t| t.id.is_temporary())
+            .and_then(|t| t.audio_uri.as_ref().map(PathBuf::from));
+        let Some(file) = file else {
+            return Vec::new();
+        };
+        let add = x(X::AddFile(super::add_file::Af::Start(file)));
+        vec![
+            item(s::add_to_library(), Icon::LibraryAdd, add).into(),
+            Entry::Divider,
+        ]
     }
 
     /// "Show on the Map": with SMART on, for a track the map has (any track before a map is
@@ -373,7 +453,8 @@ impl App {
             let to = if i > c { c + 1 } else { c };
             (i != c && to != i).then_some(to)
         };
-        vec![
+        let mut menu = self.add_to_library(self.ps.queue.get(i));
+        menu.extend([
             item(s::play(), Icon::PlayArrow, Some(Act::QueuePlay(i)))
                 .hint("Enter")
                 .into(),
@@ -412,11 +493,13 @@ impl App {
             )
             .hint("Ctrl I")
             .into(),
+            self.show_in_folder(self.ps.queue.get(i)).into(),
             // The phone's queue row opens the track's own sheet, with these in it.
             Entry::Divider,
             self.no_rec_track(song).into(),
             self.no_rec_artist(song).into(),
-        ]
+        ]);
+        menu
     }
 
     pub(super) fn player_menu(&self) -> Vec<Entry<Act>> {
@@ -460,7 +543,8 @@ impl App {
             sleep.push(Entry::Divider);
             sleep.push(item(&label, Icon::Close, Some(Act::Sleep(SleepRequest::Cancel))).into());
         }
-        vec![
+        let mut menu = self.add_to_library(self.ps.track.as_ref());
+        menu.extend([
             item(
                 s::play_next(),
                 Icon::PlaylistPlay,
@@ -501,6 +585,7 @@ impl App {
             )
             .hint("Ctrl E")
             .into(),
+            self.show_in_folder(self.ps.track.as_ref()).into(),
             item(s::sleep_timer(), Icon::Bedtime, None)
                 .submenu(sleep)
                 .into(),
@@ -531,14 +616,15 @@ impl App {
             )
             .danger()
             .into(),
-        ]
+        ]);
+        menu
     }
 
     pub(super) fn album_menu(&self, songs: Arc<[usize]>) -> Vec<Entry<Act>> {
         self.group_menu(s::edit_album(), X::EditAlbum, songs)
     }
 
-    /// The menu of an album's page or an artist's.
+    /// The menu of an album's page or an artist's. Play and Shuffle are on the page itself.
     pub(super) fn group_menu(
         &self,
         edit: &str,
@@ -549,17 +635,9 @@ impl App {
             item(
                 edit,
                 Icon::Edit,
-                (!songs.is_empty()).then(|| Act::X(how(songs.clone()))),
+                (!songs.is_empty()).then(|| Act::X(how(songs))),
             )
             .into(),
-            Entry::Divider,
-            item(
-                s::play(),
-                Icon::PlayArrow,
-                Some(Act::Play(songs.clone(), 0)),
-            )
-            .into(),
-            item(s::shuffle(), Icon::Shuffle, Some(Act::Shuffle(songs))).into(),
             item(s::select_all(), Icon::SelectAll, Some(Act::SelectAll))
                 .hint("Ctrl A")
                 .into(),

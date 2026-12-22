@@ -131,7 +131,7 @@ struct Inputs {
 }
 
 /// The library's track as the page reads it (the phone's scanned `TrackDescriptor`; its date
-/// added is the file's date, as the Tracks page's "Date added").
+/// added is the day it was first seen, as the Tracks page's "Date added").
 fn descriptor(t: &lj_core::Track) -> lj_smart::TrackDescriptor {
     let artist = t.artist_line();
     lj_smart::TrackDescriptor {
@@ -146,7 +146,7 @@ fn descriptor(t: &lj_core::Track) -> lj_smart::TrackDescriptor {
         duration_ms: i64::try_from(t.duration_ms).ok(),
         track_number: t.track_number.and_then(|n| i32::try_from(n).ok()),
         disc_number: t.disc_number.and_then(|n| i32::try_from(n).ok()),
-        added_at_ms: Some(t.mtime_ms),
+        added_at_ms: Some(t.added_ms),
         modified_at_ms: Some(t.mtime_ms),
         ..lj_smart::TrackDescriptor::new(t.id.0.clone())
     }
@@ -996,7 +996,7 @@ impl App {
         else {
             return Vec::new();
         };
-        self.track_menu(songs, pos, Vec::new())
+        self.track_menu(songs, pos)
     }
 
     // ----- the keys -----

@@ -42,6 +42,9 @@ more = cd_more_options
 play_next = action_play_next
 add_to_queue = action_add_to_queue
 add_to_playlist = action_add_to_playlist
+add_to_library = action_add_to_library
+added_to_library = snack_added_to_library
+add_to_library_failed = snack_add_to_library_failed
 add_favorite = action_add_favorite
 go_to_album = action_go_to_album
 go_to_artist = action_go_to_artist
@@ -672,6 +675,25 @@ log_missing : There is no log to show.
 ## A snackbar after log_show: the file manager could not be opened. %1$s is the place of the log
 ## file or of its folder.
 log_show_failed : Could not open the file manager. The log is here: %1$s
+## A track's menu: show its file, selected, in the system's file manager (Explorer, Finder).
+show_in_folder : Show in folder
+## A snackbar after show_in_folder: nothing is at that place now (deleted, moved, or on a drive
+## that is not connected). %1$s is the file's path.
+file_not_found : The file was not found: %1$s
+## A snackbar after show_in_folder: the file manager could not be opened. %1$s is the file's path.
+file_show_failed : Could not open the file manager. The file is here: %1$s
+## The question of add_to_library, for a song opened from outside the library. %1$s is the
+## file's name; the folder is shown under it.
+add_file_body : A copy of “%1$s” is put into the folder below. The original file is not changed.
+## Instead of that question when the library has no folder that can be reached now.
+add_file_no_folder : There is no music folder to copy the song to. Add a music folder, or connect the drive it is on, and try again.
+## A snackbar after add_to_library: the library has this file, or another with the same content.
+already_in_library : This song is already in your library
+## The same when the listener removed that song from LatentJam. %1$s is the page in Settings
+## that brings such songs back (hidden_tracks).
+hidden_in_library : This song is in your library but hidden. “%1$s” in Settings brings it back.
+## A snackbar after add_to_library: the disk is full. %1$s is the folder.
+add_file_no_space : Not enough free space in %1$s. Nothing was added.
 
 # ----- formatted words (the functions of strings.rs) -----
 

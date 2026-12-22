@@ -509,6 +509,49 @@ ja: 表示できるログがありません。
 en: Could not open the file manager. The log is here: %1$s
 ja: ファイルマネージャーを開けませんでした。ログの場所: %1$s
 
+[show_in_folder]
+## A track's menu: show its file, selected, in the system's file manager (Explorer, Finder).
+en: Show in folder
+ja: フォルダーに表示
+
+[file_not_found]
+## A snackbar after show_in_folder: nothing is at that place now (deleted, moved, or on a drive
+## that is not connected). %1$s is the file's path.
+en: The file was not found: %1$s
+ja: ファイルが見つかりませんでした: %1$s
+
+[file_show_failed]
+## A snackbar after show_in_folder: the file manager could not be opened. %1$s is the file's path.
+en: Could not open the file manager. The file is here: %1$s
+ja: ファイルマネージャーを開けませんでした。ファイルの場所: %1$s
+
+[add_file_body]
+## The question of add_to_library, for a song opened from outside the library. %1$s is the
+## file's name; the folder is shown under it.
+en: A copy of “%1$s” is put into the folder below. The original file is not changed.
+ja: 「%1$s」のコピーを下のフォルダーに保存します。元のファイルは変更されません。
+
+[add_file_no_folder]
+## Instead of that question when the library has no folder that can be reached now.
+en: There is no music folder to copy the song to. Add a music folder, or connect the drive it is on, and try again.
+ja: 曲のコピー先となる音楽フォルダーがありません。音楽フォルダーを追加するか、フォルダーのあるドライブを接続して、もう一度お試しください。
+
+[already_in_library]
+## A snackbar after add_to_library: the library has this file, or another with the same content.
+en: This song is already in your library
+ja: この曲はすでにライブラリにあります
+
+[hidden_in_library]
+## The same when the listener removed that song from LatentJam. %1$s is the page in Settings
+## that brings such songs back (hidden_tracks).
+en: This song is in your library but hidden. “%1$s” in Settings brings it back.
+ja: この曲はライブラリにありますが、非表示になっています。設定の「%1$s」で元に戻せます。
+
+[add_file_no_space]
+## A snackbar after add_to_library: the disk is full. %1$s is the folder.
+en: Not enough free space in %1$s. Nothing was added.
+ja: %1$s の空き容量が足りません。何も追加されませんでした。
+
 [kilobytes]
 ## %1$s: a size such as 512, in kilobytes.
 en: %1$s KB

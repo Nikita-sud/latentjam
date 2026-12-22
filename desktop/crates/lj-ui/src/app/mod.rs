@@ -4,6 +4,7 @@
 //! The window's state, its messages, start-up and subscriptions. `update.rs` changes the state,
 //! `crate::views` draws it.
 
+pub mod add_file;
 pub mod backup;
 mod chooser;
 pub mod clock;
@@ -18,6 +19,8 @@ mod delete_tests;
 pub mod duplicates;
 pub mod eq_presets;
 pub mod extra;
+#[cfg(test)]
+mod file_tests;
 pub mod foryou;
 pub mod gate;
 pub mod hearts;
@@ -37,6 +40,7 @@ pub mod outputs;
 mod own_use_tests;
 pub mod pace;
 pub mod page_order;
+mod picked;
 pub mod release;
 pub mod search;
 pub mod smart_page;
@@ -161,6 +165,8 @@ pub enum RowEvent {
     More(usize, Rectangle),
     /// The play glyph over the cover.
     Play(usize),
+    /// A click on an album, an artist, a genre or a folder.
+    Open(usize, Mods),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -365,6 +371,8 @@ pub struct ListState {
     /// The folder rows of a Folders page, as `Item::Folder` counts them.
     pub folders: Vec<Arc<lj_library::FolderNode>>,
     pub sel: Selection,
+    /// The songs of the selected rows, and the selection's revision they are of.
+    pub picked: (u64, Arc<[usize]>),
     pub scroll: f32,
     pub height: f32,
 }

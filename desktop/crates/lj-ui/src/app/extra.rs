@@ -174,6 +174,8 @@ pub enum Dialog {
     Duplicates(Box<super::duplicates::Ask>),
     /// "Delete from device": the files go to the Trash.
     Delete(Box<super::delete::Ask>),
+    /// "Add to library" for a file opened from outside, and its copy.
+    AddFile(Box<super::add_file::Ask>),
     /// "Forget this save?"
     ForgetSave(Box<super::interrupted::InterruptedSave>),
 }
@@ -233,7 +235,6 @@ pub enum X {
     MovePlaylist(String, usize),
     /// A right click on a playlist's row, on a folder's.
     PlaylistMenu(usize, iced::Point),
-    FolderMenu(usize, iced::Point),
     RenamePlaylist(String),
     DeletePlaylist(String),
     ToggleSmart(String),
@@ -364,6 +365,12 @@ pub enum X {
     ShowLog,
     /// Why it was not shown.
     LogNotShown(LogTrouble),
+    /// "Show in folder": a song's file, in the system's file manager.
+    ShowInFolder(PathBuf),
+    /// Why it was not shown.
+    FileNotShown(FileTrouble),
+    /// "Add to library" for a file opened from outside.
+    AddFile(super::add_file::Af),
     /// Settings → SMART's status, Rebuild and the log export.
     Smart(super::smart_page::Sp),
     /// Settings → Sound's saved equalizer presets.
@@ -521,7 +528,7 @@ impl State {
         }
     }
 
-    fn id(&mut self) -> u64 {
+    pub(super) fn id(&mut self) -> u64 {
         self.next += 1;
         self.next
     }
@@ -670,6 +677,41 @@ fn show_log(
     show(&path).map_err(|e| {
         eprintln!("[ui] the log could not be shown: {e}");
         LogTrouble::NotOpened(path)
+    })
+}
+
+/// Why "Show in folder" showed nothing, with the song's file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FileTrouble {
+    /// Nothing is there now: deleted, moved, or its drive is away.
+    Missing(PathBuf),
+    /// The file manager could not be opened.
+    NotOpened(PathBuf),
+}
+
+impl FileTrouble {
+    pub fn words(&self) -> String {
+        use crate::i18n::tmpl;
+        let (words, path) = match self {
+            FileTrouble::Missing(path) => (tmpl::file_not_found(), path),
+            FileTrouble::NotOpened(path) => (tmpl::file_show_failed(), path),
+        };
+        crate::i18n::fmt(words, &[&path.to_string_lossy()])
+    }
+}
+
+/// Shows `path` selected in its folder through `show` (the system's file manager).
+fn show_file(
+    path: PathBuf,
+    show: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<(), FileTrouble> {
+    show(&path).map_err(|e| {
+        eprintln!("[ui] a song's file could not be shown: {e}");
+        if e.kind() == std::io::ErrorKind::NotFound && !path.exists() {
+            FileTrouble::Missing(path)
+        } else {
+            FileTrouble::NotOpened(path)
+        }
     })
 }
 
@@ -1298,7 +1340,7 @@ impl App {
     }
 
     /// A folder's menu, of its page or its row.
-    fn folder_menu(&self, node: &FolderNode) -> Vec<Entry<Act>> {
+    pub(super) fn folder_menu(&self, node: &FolderNode) -> Vec<Entry<Act>> {
         use crate::ui::icons::Icon;
         let any = node.track_count > 0;
         let play = |how, can: bool| {
@@ -1437,36 +1479,30 @@ impl App {
 
     /// F: the selected tracks, else the playing one.
     pub(super) fn key_favorite(&mut self) -> Task<Message> {
-        let songs: Vec<usize> = if self.page.is_track_list() && !self.list.sel.is_empty() {
-            self.selected()
-        } else {
-            self.playing_song().into_iter().collect()
-        };
+        let songs = self.songs_for_key();
         if songs.is_empty() {
             return Task::none();
         }
-        self.update_x(X::Favorite(songs.into()))
+        self.update_x(X::Favorite(songs))
     }
 
-    pub(super) fn selected(&self) -> Vec<usize> {
-        let songs = self.page_songs();
-        self.list
-            .sel
-            .rows()
-            .filter_map(|n| songs.get(n).copied())
-            .collect()
+    /// What a key acts on: the selection, else the playing track.
+    fn songs_for_key(&mut self) -> Arc<[usize]> {
+        if self.list.sel.is_empty() {
+            self.playing_song().into_iter().collect()
+        } else {
+            self.selected_songs()
+        }
     }
 
     pub(super) fn key_info(&mut self) -> Task<Message> {
-        let song = if self.page.is_track_list() {
-            self.list
-                .sel
-                .cursor()
-                .and_then(|n| self.page_songs().get(n).copied())
-        } else {
-            None
-        }
-        .or_else(|| self.playing_song());
+        let cursor = self.list.sel.cursor();
+        let song = match cursor.and_then(|n| self.list.sections.row(n)) {
+            // A group has no information of its own.
+            Some(_) if self.only_group().is_some() => return Task::none(),
+            Some(super::library::Item::Row(_, i)) if self.page.is_track_list() => Some(*i),
+            _ => self.playing_song(),
+        };
         match song {
             Some(s) => self.update_x(X::Info(s)),
             None => Task::none(),
@@ -1474,18 +1510,11 @@ impl App {
     }
 
     pub(super) fn key_edit(&mut self) -> Task<Message> {
-        let mut songs = if self.page.is_track_list() {
-            self.selected()
-        } else {
-            Vec::new()
-        };
-        if songs.is_empty() {
-            songs.extend(self.playing_song());
-        }
+        let songs = self.songs_for_key();
         if songs.is_empty() {
             return Task::none();
         }
-        self.update_x(X::EditTags(songs.into()))
+        self.update_x(X::EditTags(songs))
     }
 
     pub(super) fn key_rename(&mut self) -> Task<Message> {
@@ -1500,10 +1529,10 @@ impl App {
 
     /// Del on a page: Remove from this playlist on a playlist, else Remove from LatentJam.
     pub(super) fn key_delete(&mut self) -> Task<Message> {
-        if !self.page.is_track_list() || self.list.sel.is_empty() {
+        if self.list.sel.is_empty() {
             return Task::none();
         }
-        let songs: Arc<[usize]> = self.selected().into();
+        let songs = self.selected_songs();
         match &self.page {
             Page::Playlist(PlRef::User(_)) => self.update_x(X::RemoveFromPlaylist(songs)),
             _ => self.update_x(X::Hide(songs)),
@@ -1654,13 +1683,6 @@ impl App {
                 if let Some(pl) = self.x.stores.playlist_list.get(n) {
                     let entries = self.playlist_menu(&pl.id, Some(n));
                     self.open_at(entries, 260.0, at);
-                }
-                Task::none()
-            }
-            X::FolderMenu(i, at) => {
-                if let Some(node) = self.folder_at(i).cloned() {
-                    let entries = self.folder_menu(&node);
-                    self.open_at(entries, 240.0, at);
                 }
                 Task::none()
             }
@@ -2045,6 +2067,15 @@ impl App {
                 )
             }
             X::LogNotShown(why) => self.snack(why.words(), None),
+            X::ShowInFolder(path) => blocking(
+                move || show_file(path, lj_platform::reveal::show_in_file_manager),
+                |shown| match shown {
+                    Ok(()) => Message::Nothing,
+                    Err(why) => xm(X::FileNotShown(why)),
+                },
+            ),
+            X::FileNotShown(why) => self.snack(why.words(), None),
+            X::AddFile(a) => self.update_add_file(a),
             X::Smart(p) => self.update_smart(p),
             X::EqPresets(e) => self.update_eq_presets(e),
             X::AskRestoreHidden => {
@@ -2262,6 +2293,12 @@ impl App {
                     },
                     Some(Dialog::Tags { saving: true, .. })
                     | Some(Dialog::Bulk { saving: true, .. }) => {}
+                    Some(Dialog::AddFile(ask)) => {
+                        if let Some(copying) = &ask.copying {
+                            copying.stop();
+                        }
+                        self.x.dialog = None;
+                    }
                     _ => self.x.dialog = None,
                 }
                 Task::none()
@@ -3018,6 +3055,28 @@ pub fn preamp_step(current: i32, wanted: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_that_is_not_shown_says_why() {
+        let file =
+            std::env::temp_dir().join(format!("lj-show-{}, \"one\".mp3", std::process::id()));
+        let mut asked = None;
+        let show = |p: &Path| {
+            asked = Some(p.to_path_buf());
+            Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+        };
+        let why = show_file(file.clone(), show).unwrap_err();
+        assert_eq!(asked.as_ref(), Some(&file));
+        assert_eq!(why, FileTrouble::Missing(file.clone()));
+        // The file is there: what was not found is the file manager.
+        std::fs::write(&file, "x").unwrap();
+        let none = |_: &Path| Err(std::io::Error::from(std::io::ErrorKind::NotFound));
+        let why = show_file(file.clone(), none).unwrap_err();
+        assert_eq!(why, FileTrouble::NotOpened(file.clone()));
+        assert!(why.words().contains(&*file.to_string_lossy()));
+        assert_eq!(show_file(file.clone(), |_| Ok(())), Ok(()));
+        let _ = std::fs::remove_file(&file);
+    }
 
     #[test]
     fn folders_start_below_the_single_chain_from_the_root() {

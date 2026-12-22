@@ -27,7 +27,14 @@ use crate::theme::size;
 use crate::ui::menu::{Entry, Item as MenuItem};
 
 /// A song of the stand: `/music/<folder>/<title>.flac`.
-fn song(folder: &str, title: &str, artists: &[&str], album: &str, n: u32, year: i32) -> Track {
+pub(super) fn song(
+    folder: &str,
+    title: &str,
+    artists: &[&str],
+    album: &str,
+    n: u32,
+    year: i32,
+) -> Track {
     let path = PathBuf::from(format!("/music/{folder}/{title}.flac"));
     Track {
         id: TrackId(path.to_string_lossy().into_owned()),
@@ -44,11 +51,12 @@ fn song(folder: &str, title: &str, artists: &[&str], album: &str, n: u32, year: 
         duration_ms: 200_000,
         file_size: 1,
         mtime_ms: i64::from(n),
+        added_ms: i64::from(n),
     }
 }
 
 /// A window over `songs`, its data folder in `root`.
-fn window(root: &Path, songs: Vec<Track>) -> App {
+pub(super) fn window(root: &Path, songs: Vec<Track>) -> App {
     let (mut a, _) = App::boot(deps(root));
     a.set_clock(super::smart_shots::stand_clock());
     show(&mut a, songs);
@@ -57,7 +65,7 @@ fn window(root: &Path, songs: Vec<Track>) -> App {
 }
 
 /// The library read again: these songs now.
-fn show(a: &mut App, songs: Vec<Track>) {
+pub(super) fn show(a: &mut App, songs: Vec<Track>) {
     a.x.scanned = Arc::from(songs.clone());
     let _ = a.update(Message::LibraryReady(
         a.scan_generation,
@@ -70,7 +78,7 @@ fn id(a: &App, title: &str) -> String {
 }
 
 /// The song's place in the library.
-fn at(a: &App, title: &str) -> usize {
+pub(super) fn at(a: &App, title: &str) -> usize {
     (a.lib.core.iter().position(|t| t.title == title)).unwrap_or_else(|| panic!("no {title}"))
 }
 
@@ -78,22 +86,22 @@ fn songs_of(a: &App, titles: &[&str]) -> Arc<[usize]> {
     titles.iter().map(|t| at(a, t)).collect()
 }
 
-fn told(a: &App) -> Option<&str> {
+pub(super) fn told(a: &App) -> Option<&str> {
     a.x.snack.as_ref().map(|n| n.text.as_str())
 }
 
-fn press_at(a: &mut App, r: &iced::Renderer, at: Point) {
+pub(super) fn press_at(a: &mut App, r: &iced::Renderer, at: Point) {
     for m in click(r, a, at) {
         let _ = a.update(m);
     }
 }
 
-fn shows(a: &App, r: &iced::Renderer, words: &str) -> bool {
+pub(super) fn shows(a: &App, r: &iced::Renderer, words: &str) -> bool {
     texts(r, a).iter().any(|(t, _)| t == words)
 }
 
 /// The open menu's items; a submenu's follow their parent.
-fn items(a: &App) -> Vec<&MenuItem<Act>> {
+pub(super) fn items(a: &App) -> Vec<&MenuItem<Act>> {
     fn walk<'a>(entries: &'a [Entry<Act>], out: &mut Vec<&'a MenuItem<Act>>) {
         for e in entries {
             if let Entry::Item(i) = e {
@@ -110,7 +118,7 @@ fn items(a: &App) -> Vec<&MenuItem<Act>> {
 }
 
 /// Chooses the menu item `label` (the last of that name).
-fn choose(a: &mut App, label: &str) {
+pub(super) fn choose(a: &mut App, label: &str) {
     let act = (items(a).into_iter().rev().find(|i| i.label == label))
         .unwrap_or_else(|| panic!("no {label:?} in the menu"))
         .action
@@ -331,6 +339,39 @@ fn each_playlist_keeps_an_order_of_its_own_and_favorites_show_the_newest_heart_f
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// "Date added" is the day the song was first seen, not the file's date, which an edited tag moves:
+/// on Tracks, in a folder and in "Recently added".
+#[test]
+fn date_added_is_not_the_files_date() {
+    let root = scratch("lib-added");
+    let mut songs = rock();
+    for (t, (changed, added)) in songs.iter_mut().zip([(300, 1), (200, 3), (100, 2)]) {
+        (t.mtime_ms, t.added_ms) = (changed, added);
+    }
+    let mut a = window(&root, songs);
+    let _ = a.update(Message::Go(Page::Tracks));
+    let _ = a.update(Message::Act(Act::SortTracks(lj_library::SongSort::Recent)));
+    assert_eq!(titles(&a), ["Banana", "Cherry", "Apple"]);
+    let _ = a.update(Message::Act(Act::SortTracks(
+        lj_library::SongSort::Modified,
+    )));
+    assert_eq!(titles(&a), ["Apple", "Banana", "Cherry"]);
+    let recent = PlRef::Auto(AutoPlaylistKind::RecentlyAdded);
+    let _ = a.update(Message::Go(Page::Playlist(recent)));
+    assert_eq!(titles(&a), ["Banana", "Cherry", "Apple"]);
+    let _ = a.update(Message::X(X::SortFolders(lj_library::FolderSort::Recent)));
+    let rock = (a
+        .lib
+        .tree
+        .node(&crate::app::library::folder_key(&a.lib.core[0]).unwrap()))
+    .unwrap()
+    .key
+    .clone();
+    let _ = a.update(Message::Go(Page::Folder(rock)));
+    assert_eq!(titles(&a), ["Banana", "Apple"]);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The page's lines: album titles as "= title", songs by their names.
 fn lines(a: &App) -> Vec<String> {
     (a.list.sections.items.iter())
@@ -382,9 +423,8 @@ fn an_artist_page_lists_albums_newest_first_with_their_titles_over_the_songs() {
             "Loose"
         ]
     );
-    // By year there are no letters; the header has the album count and the order.
+    // By year there are no letters; the header has the order.
     assert!(letters(&a).is_empty());
-    assert!(shows(&a, &r, "4 tracks \u{2022} 2 albums"));
     assert!(shows(&a, &r, s::sort_year()));
 
     // Oldest first, then by title; the songs without an album stay last.
@@ -405,6 +445,74 @@ fn an_artist_page_lists_albums_newest_first_with_their_titles_over_the_songs() {
     assert!(!shows(&a, &r, s::sort_title()));
     // The Tracks page's own order is untouched.
     assert_eq!(a.settings.track_sort, "title");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The top of an artist's page and a genre's, as an album's: what it is, how much of it, and the
+/// buttons that play it. The menus do not offer what the page is or has already.
+#[test]
+fn an_artist_and_a_genre_page_have_the_albums_header() {
+    let root = scratch("lib-hero");
+    let r = renderer();
+    let mut songs = rock();
+    for t in &mut songs {
+        t.duration_ms = 20 * 60_000;
+    }
+    let of = |a: &App, artist: &str| {
+        let i = a.lib.artist_named(artist).unwrap();
+        let tracks = &a.lib.catalog.artists[i].tracks;
+        a.lib.indices(tracks)
+    };
+    let mut a = window(&root, songs);
+    let ann = of(&a, "Ann");
+    let page_of = |a: &mut App| {
+        let _ = a.update(Message::Menu(
+            MenuKind::Page,
+            iced::Rectangle::new(Point::new(900.0, 20.0), Size::new(36.0, 36.0)),
+        ));
+        let labels: Vec<String> = items(a).iter().map(|i| i.label.clone()).collect();
+        labels
+    };
+    let of_row = |a: &mut App| {
+        let _ = a.update(Message::Row(RowEvent::Context(0, Point::new(300.0, 300.0))));
+        let labels: Vec<String> = items(a).iter().map(|i| i.label.clone()).collect();
+        a.menu = None;
+        labels
+    };
+    artist(&mut a, "Ann");
+    for width in [1280.0, 420.0] {
+        let _ = a.update(Message::Resized(Size::new(width, 800.0)));
+        let albums = a.lib.catalog.artists[a.lib.artist_named("Ann").unwrap()].album_count;
+        let line = format!(
+            "{} \u{2022} {} \u{2022} {}",
+            s::tracks(ann.len()),
+            s::albums(albums),
+            s::duration_words(20 * 60_000 * ann.len() as i64)
+        );
+        assert!(shows(&a, &r, "Ann"), "{width}");
+        assert!(shows(&a, &r, &line), "{line} at {width}");
+        // The first row is under it, where the pointer finds it.
+        let first = titles(&a)[0].to_string();
+        let row = texts(&r, &a)
+            .into_iter()
+            .find(|(t, _)| *t == first)
+            .unwrap();
+        assert!(row.1.y > a.hero_height(), "{:?} at {width}", row.1);
+    }
+    let _ = a.update(Message::Resized(Size::new(1280.0, 800.0)));
+    assert_eq!(page_of(&mut a), [s::edit_artist(), s::select_all()]);
+    let menu = of_row(&mut a);
+    assert!(menu.iter().any(|l| l == s::go_to_album()));
+    assert!(!menu.iter().any(|l| l == s::go_to_artist()));
+
+    let _ = a.update(Message::Go(Page::Genre(0)));
+    let line = format!("{} \u{2022} {}", s::tracks(3), s::duration_words(3_600_000));
+    assert!(shows(&a, &r, &line));
+    assert!(of_row(&mut a).iter().any(|l| l == s::go_to_artist()));
+
+    let album = a.lib.album_key(ann[0]).unwrap();
+    let _ = a.update(Message::Go(Page::Album(album)));
+    assert!(!of_row(&mut a).iter().any(|l| l == s::go_to_album()));
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -551,6 +659,7 @@ fn a_folder_plays_all_below_it_and_a_date_leaves_folders_a_to_z() {
     ];
     for (i, t) in songs.iter_mut().enumerate() {
         t.mtime_ms = 1000 + i as i64;
+        t.added_ms = t.mtime_ms;
     }
     let mut a = window(&root, songs);
     let _ = a.update(Message::Go(Page::Folders));
@@ -697,7 +806,7 @@ fn a_folder_row_has_the_folders_menu() {
     let mut a = window(&root, songs);
     let _ = a.update(Message::Go(Page::Folders));
     let open = |a: &mut App, n: usize| {
-        let _ = a.update(Message::X(X::FolderMenu(n, Point::new(300.0, 300.0))));
+        let _ = a.update(Message::Row(RowEvent::Context(n, Point::new(300.0, 300.0))));
         let of = |label: &str| {
             let found = items(a).into_iter().find(|i| i.label == label);
             found.and_then(|i| i.action.clone())

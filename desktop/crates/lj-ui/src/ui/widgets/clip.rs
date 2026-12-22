@@ -196,6 +196,17 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Clip {
         Size::new(self.width, Length::Shrink)
     }
 
+    /// Its whole text, as iced's own text gives it.
+    fn operate(
+        &mut self,
+        _tree: &mut Tree,
+        layout: Layout<'_>,
+        _renderer: &iced::Renderer,
+        operation: &mut dyn iced::advanced::widget::Operation,
+    ) {
+        operation.text(None, layout.bounds(), &self.content);
+    }
+
     fn layout(
         &mut self,
         tree: &mut Tree,

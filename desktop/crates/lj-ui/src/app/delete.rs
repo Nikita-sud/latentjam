@@ -359,10 +359,10 @@ impl App {
 
     /// Shift+Del (⇧⌘⌫): the selected tracks of a track list.
     pub(super) fn key_delete_from_device(&mut self) -> Task<Message> {
-        if !self.page.is_track_list() || self.list.sel.is_empty() {
+        if self.list.sel.is_empty() {
             return Task::none();
         }
-        let songs = self.selected();
+        let songs = self.selected_songs();
         self.ask_delete(&songs)
     }
 

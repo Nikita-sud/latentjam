@@ -19,7 +19,7 @@ use crate::ui::components::{icon_button_under, label, tip};
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::Frame;
 use crate::ui::widgets::clip::clip;
-use crate::ui::widgets::row::{anchor, row as row_area};
+use crate::ui::widgets::row::anchor;
 
 const CRUMB: f32 = 40.0;
 const ACTIONS: f32 = 60.0;
@@ -87,13 +87,7 @@ pub fn folder_row<'a>(app: &'a App, i: usize) -> El<'a> {
     .padding(Padding::from([0.0, 12.0]))
     .height(Length::Fixed(size::GROUP_ROW))
     .center_y(Length::Fixed(size::GROUP_ROW));
-    let go = Message::Go(Page::Folder(node.key.clone()));
-    row_area(base)
-        .hover(p.hover)
-        .radius(app.look.r(12.0))
-        .on_press(move |_| go.clone())
-        .on_context(move |at| Message::X(X::FolderMenu(i, at)))
-        .into()
+    super::rows::group_area(app, i, base.into(), 12.0)
 }
 
 /// Tree | List, the board's segmented control.
@@ -195,7 +189,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         lj_library::FolderSort::Recent => s::sort_date_added(),
         lj_library::FolderSort::Modified => s::sort_date_modified(),
     };
-    let head: El<'a> = if app.list.sel.len() > 1 {
+    let head: El<'a> = if app.picking() {
         super::pages::selection_header(app)
     } else {
         let mut h = Head::new(match &app.page {

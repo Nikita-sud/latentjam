@@ -55,19 +55,13 @@ fn show_file(path: &Path) -> io::Result<()> {
     show_folder(folder)
 }
 
-#[cfg(windows)]
-fn wide(path: &Path) -> Vec<u16> {
-    use std::os::windows::ffi::OsStrExt;
-    path.as_os_str().encode_wide().chain(Some(0)).collect()
-}
-
 /// The folder in a window of its own. The separator at the end keeps the system from taking the
 /// name for a program's (`log` for a `log.exe` beside it).
 #[cfg(windows)]
 fn show_folder(path: &Path) -> io::Result<()> {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    let folder = wide(&path.join(""));
+    let folder = lj_core::pathcodec::shell_units(&path.join(""));
     let verb: Vec<u16> = "open".encode_utf16().chain(Some(0)).collect();
     // SAFETY: every pointer is to a NUL-terminated UTF-16 string that outlives the call, or null.
     let done = unsafe {
@@ -95,7 +89,7 @@ fn show_file(path: &Path) -> io::Result<()> {
         CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
     };
     use windows_sys::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
-    let name = wide(path);
+    let name = lj_core::pathcodec::shell_units(path);
     let shown = move || {
         // SAFETY: this thread was made for this call alone; its use of the system's objects is
         // ended below when it began here. The name is NUL-terminated and outlives the calls; the
@@ -110,7 +104,8 @@ fn show_file(path: &Path) -> io::Result<()> {
             }
             let item = ILCreateFromPathW(name.as_ptr());
             let result = if item.is_null() {
-                Err(io::Error::from(io::ErrorKind::NotFound))
+                // Not "not found": the file is there, the Shell cannot name it.
+                Err(io::Error::other("ILCreateFromPathW"))
             } else {
                 let done = SHOpenFolderAndSelectItems(item, 0, std::ptr::null(), 0);
                 ILFree(item);
@@ -206,6 +201,8 @@ mod tests {
                 }
                 None => folder.clone(),
             };
+            // As `canonicalize` writes it, `\\?\C:\…`: the Shell itself does not take that.
+            let target = std::fs::canonicalize(target).unwrap();
             let started = Instant::now();
             show_in_file_manager(&target).unwrap_or_else(|e| panic!("{name}: {e}"));
             let asked = started.elapsed();

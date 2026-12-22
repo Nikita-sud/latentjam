@@ -713,7 +713,7 @@ impl App {
                     .and_then(|m| m.dots.get(dot as usize))
                     .and_then(|d| d.song());
                 if let Some(song) = song {
-                    let entries = self.track_menu(Arc::from([song]), 0, Vec::new());
+                    let entries = self.track_menu(Arc::from([song]), 0);
                     self.open_at(entries, 260.0, at);
                 }
                 Task::none()

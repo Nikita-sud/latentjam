@@ -75,6 +75,12 @@ pub enum Command {
     OpenFiles(Vec<PathBuf>),
     /// The library's tracks, so an opened file it holds plays as itself.
     SetLibrary(Arc<[Track]>),
+    /// The file opened from outside at `from` is in the library now as `to` (a copy of it): its
+    /// temporary track becomes that library track as soon as the library holds it.
+    FileAdded {
+        from: PathBuf,
+        to: PathBuf,
+    },
     PlayAt(usize),
     Toggle,
     Play,
