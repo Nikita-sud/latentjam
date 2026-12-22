@@ -344,6 +344,19 @@ mod tests {
         assert!(save_verdict(&full, &built_in, "P3").allowed);
     }
 
+    /// The name is saved, and goes to the phone with a backup: it holds none of the unseen marks
+    /// that a line of the window gets in a right-to-left language.
+    #[test]
+    fn a_suggested_name_has_no_direction_marks() {
+        for l in [crate::i18n::Lang::Ar, crate::i18n::Lang::He] {
+            crate::i18n::set(l);
+            let name = default_name(&[]);
+            crate::i18n::set(crate::i18n::Lang::En);
+            let mark = |c| matches!(c, '\u{200e}' | '\u{200f}' | '\u{2066}'..='\u{2069}');
+            assert!(!name.contains(mark), "{name:?}");
+        }
+    }
+
     #[test]
     fn a_rename_and_the_suggested_name_follow_the_phone() {
         let built_in = ["Flat"];
