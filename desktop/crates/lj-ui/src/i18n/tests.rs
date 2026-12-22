@@ -335,16 +335,16 @@ fn the_system_list_picks_the_first_language_the_window_speaks() {
     assert_eq!(r(&["zh-TW"]), Lang::En);
     assert_eq!(r(&["in-ID"]), Lang::Id);
     assert_eq!(r(&["id"]), Lang::Id);
-    // Hebrew and Arabic are held back (no mirrored layout yet): the next one.
-    assert_eq!(r(&["iw-IL", "ru-RU"]), Lang::Ru);
-    assert_eq!(r(&["ar-SA", "fr-FR"]), Lang::Fr);
+    assert_eq!(r(&["iw-IL", "ru-RU"]), Lang::He);
+    assert_eq!(r(&["he_IL.UTF-8"]), Lang::He);
+    assert_eq!(r(&["ar-SA", "fr-FR"]), Lang::Ar);
     assert_eq!(r(&["C"]), Lang::En);
     assert_eq!(r(&["nl-NL", "uk-UA"]), Lang::Uk);
     assert_eq!(r(&[]), Lang::En);
     assert_eq!(choose("ko", &["de".into()]), Lang::Ko);
     assert_eq!(choose("system", &["de".into()]), Lang::De);
-    // A held-back language kept in the settings file follows the system instead.
-    assert_eq!(choose("he", &["de".into()]), Lang::De);
+    assert_eq!(choose("he", &["de".into()]), Lang::He);
+    assert_eq!(choose("system", &["ar-EG".into(), "en".into()]), Lang::Ar);
 }
 
 #[test]
@@ -406,6 +406,59 @@ fn the_analysis_reasons_are_said_in_every_language() {
         assert_eq!(words.iter().collect::<BTreeSet<_>>().len(), words.len());
         for (w, en) in words.iter().zip(&english) {
             assert!(l == Lang::En || w != en, "{l:?}: {w}");
+        }
+    }
+    set(Lang::En);
+}
+
+#[test]
+fn right_to_left_lines_keep_each_piece_in_its_own_direction() {
+    set(Lang::En);
+    assert_eq!(fmt("%1$s by %2$s", &[&"A", &"B"]), "A by B");
+    assert_eq!(dots(&["Kino", "1986"]), "Kino \u{b7} 1986");
+    set(Lang::He);
+    // A name is held apart, a number needs nothing, and the line itself reads from the right.
+    assert_eq!(
+        fmt("%1$s: %2$d", &[&"AC/DC (Live)", &12]),
+        "\u{2068}AC/DC (Live)\u{2069}: 12"
+    );
+    assert_eq!(
+        dots(&["Kino", "1986"]),
+        "\u{200f}\u{2068}Kino\u{2069} \u{b7} 1986"
+    );
+    assert_eq!(isolate("\u{2212}3"), "\u{2068}\u{2212}3\u{2069}");
+    set(Lang::En);
+}
+
+#[test]
+fn a_line_reads_the_way_its_first_letter_does() {
+    assert!(reads_rtl("בנת"));
+    assert!(reads_rtl("12 (فيروز) Live"));
+    assert!(!reads_rtl("Live فيروز"));
+    assert!(!reads_rtl("1986"));
+}
+
+/// A line of Arabic or Hebrew that starts with a name or a Latin word would be read from the
+/// left without a mark before it.
+#[test]
+fn every_right_to_left_text_reads_from_the_right() {
+    for l in [Lang::Ar, Lang::He] {
+        set(l);
+        for i in 0..table::COUNT {
+            // A number has no direction, and a name put in is held apart from the line.
+            let mut t = slice(l, i).to_string();
+            for n in 1..=9 {
+                t = t
+                    .replace(&format!("%{n}$d"), "")
+                    .replace(&format!("%{n}$s"), "");
+            }
+            if t.chars().any(|c| reads_rtl(&c.to_string())) {
+                assert!(
+                    t.starts_with('\u{200f}') || reads_rtl(&t),
+                    "{}: {t}",
+                    l.code()
+                );
+            }
         }
     }
     set(Lang::En);

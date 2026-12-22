@@ -105,11 +105,6 @@ impl Lang {
         matches!(self, Lang::Ar | Lang::He)
     }
 
-    /// Offered in Settings and taken from the system's list.
-    pub fn shipped(self) -> bool {
-        !self.right_to_left()
-    }
-
     #[cfg_attr(test, allow(dead_code))]
     fn from_index(i: u8) -> Lang {
         Lang::ALL.get(usize::from(i)).copied().unwrap_or(Lang::En)
@@ -527,8 +522,7 @@ fn percent_in(l: Lang, v: i32) -> String {
 pub fn resolve<S: AsRef<str>>(preferred: &[S]) -> Lang {
     preferred
         .iter()
-        .filter_map(|t| match_tag(t.as_ref()))
-        .find(|l| l.shipped())
+        .find_map(|t| match_tag(t.as_ref()))
         .unwrap_or(Lang::En)
 }
 
@@ -587,10 +581,7 @@ pub fn choose(setting: &str, system: &[String]) -> Lang {
     {
         return l;
     }
-    match Lang::from_code(setting) {
-        Some(l) if l.shipped() => l,
-        _ => resolve(system),
-    }
+    Lang::from_code(setting).unwrap_or_else(|| resolve(system))
 }
 
 /// Every language's every text, for tests and the pseudo-locale.

@@ -51,6 +51,8 @@ mod playlists;
 #[cfg(test)]
 mod privacy_shots;
 mod rows;
+#[cfg(test)]
+mod rtl_shots;
 mod settings;
 #[cfg(test)]
 mod settings_shots;

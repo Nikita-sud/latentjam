@@ -199,14 +199,14 @@ fn appearance<'a>(app: &'a App) -> El<'a> {
 fn language<'a>(app: &'a App) -> El<'a> {
     use crate::i18n::Lang;
     let look = app.look;
-    let chosen = Lang::from_code(&app.settings.language).filter(|l| l.shipped());
+    let chosen = Lang::from_code(&app.settings.language);
     let mut chips = vec![chip(
         look,
         s::language_system(),
         chosen.is_none(),
         Message::SetLanguage(None),
     )];
-    for l in Lang::ALL.into_iter().filter(|l| l.shipped()) {
+    for l in Lang::ALL {
         chips.push(chip(
             look,
             l.native_name(),
