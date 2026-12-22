@@ -252,24 +252,63 @@ fn render_line(x0: i32, y0: i32, x1: i32, y1: i32, out: &mut [f32]) {
     let mut y = y0;
     let mut err = 0;
     let end = (x1 as usize).min(out.len());
-    let mut x = x0 as usize;
+    let x = x0 as usize;
     if x >= end {
         return;
     }
-    out[x] *= db(y);
-    x += 1;
-    while x < end {
-        err += ady;
-        if err >= adx {
-            err -= adx;
-            y += sy;
-        } else {
-            y += base;
+    if dy == 0 {
+        let v = db(y);
+        for out in &mut out[x..end] {
+            *out *= v;
         }
-        out[x] *= db(y);
-        x += 1;
+        return;
+    }
+    let mut step = || {
+        let now = y;
+        err += ady;
+        let over = err >= adx;
+        err -= if over { adx } else { 0 };
+        y += if over { sy } else { base };
+        (now, err)
+    };
+    let out = &mut out[x..end];
+    if out.len() < 3 * LANES {
+        for out in out {
+            *out *= db(step().0);
+        }
+        return;
+    }
+    // One value after the other each step waits for the last. So `LANES` lines side by side, each
+    // taking every `LANES`th value: they start at the first values' heights and rests, and their
+    // steps are `LANES` steps of the line, again with a rest that carries.
+    let (mut ys, mut rests) = ([0i32; LANES], [0i32; LANES]);
+    let mut rest = 0;
+    for (y, r) in ys.iter_mut().zip(&mut rests) {
+        *r = rest;
+        (*y, rest) = step();
+    }
+    let long = dy.abs() * LANES as i32;
+    let (down, carry) = (long / adx, long % adx);
+    let sign = dy.signum();
+    let (runs, last) = out.as_chunks_mut::<LANES>();
+    for run in runs {
+        for (out, &y) in run.iter_mut().zip(&ys) {
+            *out *= db(y);
+        }
+        for (y, r) in ys.iter_mut().zip(&mut rests) {
+            let sum = *r + carry;
+            let over = sum >= adx;
+            *r = if over { sum - adx } else { sum };
+            *y += sign * (down + over as i32);
+        }
+    }
+    for (out, &y) in last.iter_mut().zip(&ys) {
+        *out *= db(y);
     }
 }
+
+/// Values of a floor line worked out side by side.
+const LANES: usize = 8;
 
 #[inline]
 fn db(y: i32) -> f32 {
@@ -663,5 +702,50 @@ mod tests {
         assert_eq!(out[80], INVERSE_DB[254]);
         // (112,60)-(128,40): base -1, sy -2, ady 4; every fourth step drops by 2.
         assert_eq!(out[127], INVERSE_DB[42]);
+    }
+
+    /// `render_line` value by value, as the spec writes it.
+    fn plain_line(x0: i32, y0: i32, x1: i32, y1: i32, out: &mut [f32]) {
+        let (dy, adx) = (y1 - y0, x1 - x0);
+        if adx <= 0 {
+            return;
+        }
+        let base = dy / adx;
+        let sy = if dy < 0 { base - 1 } else { base + 1 };
+        let ady = dy.abs() - base.abs() * adx;
+        let (mut y, mut err) = (y0, 0);
+        for x in x0..x1.min(out.len() as i32) {
+            out[x as usize] *= db(y);
+            err += ady;
+            if err >= adx {
+                err -= adx;
+                y += sy;
+            } else {
+                y += base;
+            }
+        }
+    }
+
+    #[test]
+    fn lines_side_by_side_are_the_specs_line() {
+        let start: Vec<f32> = (0..4096).map(|i| (i as f32 - 2048.5) * 0.37).collect();
+        for adx in (1..=70).chain([127, 128, 129, 255, 1000, 4000, 4096, 9000]) {
+            for (y0, y1) in (0..=255)
+                .step_by(15)
+                .flat_map(|a| [0, 1, 2, 7, 90, 128, 254, 255].map(|b| (a, b)))
+            {
+                for x0 in [0, 1, 13] {
+                    let (mut a, mut b) = (start.clone(), start.clone());
+                    // The line may also go on past the block.
+                    let n = if adx % 3 == 0 { 40 } else { 4096 };
+                    render_line(x0, y0, x0 + adx, y1, &mut a[..n]);
+                    plain_line(x0, y0, x0 + adx, y1, &mut b[..n]);
+                    assert!(
+                        a.iter().zip(&b).all(|(a, b)| a.to_bits() == b.to_bits()),
+                        "{x0} {y0} {adx} {y1}"
+                    );
+                }
+            }
+        }
     }
 }

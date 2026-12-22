@@ -261,7 +261,7 @@ impl Codebook {
 
     /// Reads one codeword and returns its entry number (scalar context). An empty book or a
     /// bit pattern with no code counts as the end of the packet.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn decode(&self, br: &mut BitReader) -> std::result::Result<u32, Eop> {
         let idx = br.peek(self.table_bits) as usize;
         let e = self.table.get(idx).copied().unwrap_or(0);
@@ -273,6 +273,8 @@ impl Codebook {
         self.decode_long(br)
     }
 
+    #[cold]
+    #[inline(never)]
     fn decode_long(&self, br: &mut BitReader) -> std::result::Result<u32, Eop> {
         let msb = br.peek(32).reverse_bits();
         let i = self.long_codes.partition_point(|&c| c <= msb);
@@ -290,7 +292,7 @@ impl Codebook {
     }
 
     /// Reads one codeword and returns its value vector (VQ context).
-    #[inline]
+    #[inline(always)]
     pub(crate) fn decode_vq(&self, br: &mut BitReader) -> std::result::Result<&[f32], Eop> {
         let e = self.decode(br)? as usize;
         let v = self.values.as_deref().ok_or(Eop)?;

@@ -90,31 +90,33 @@ pub fn comb_filter(
     let g10 = g1 * GAINS[ts1][0];
     let g11 = g1 * GAINS[ts1][1];
     let g12 = g1 * GAINS[ts1][2];
-    let mut x1 = buf[x + 1 - t1];
-    let mut x2 = buf[x - t1];
-    let mut x3 = buf[x - t1 - 1];
-    let mut x4 = buf[x - t1 - 2];
     if g0 == g1 && t0 == t1 && tapset0 == tapset1 {
         overlap = 0;
     }
+    // The reference goes sample by sample, and in place (as always but in concealment) each may
+    // read the filter's output from two samples less than a period before it. A run shorter than
+    // that reads nothing it writes: it is made aside, then put in place.
+    let mut run = [0.0f32; COMB_RUN];
     let mut i = 0usize;
     while i < overlap {
-        let x0 = buf[x + i + 2 - t1];
-        let f = window[i] * window[i];
-        let one_f = 1.0f32 - f;
-        let v = buf[x + i]
-            + (one_f * g00) * buf[x + i - t0]
-            + (one_f * g01) * (buf[x + i + 1 - t0] + buf[x + i - t0 - 1])
-            + (one_f * g02) * (buf[x + i + 2 - t0] + buf[x + i - t0 - 2])
-            + (f * g10) * x2
-            + (f * g11) * (x1 + x3)
-            + (f * g12) * (x0 + x4);
-        buf[y + i] = v;
-        x4 = x3;
-        x3 = x2;
-        x2 = x1;
-        x1 = x0;
-        i += 1;
+        let count = (overlap - i).min(t0.min(t1) - 2).min(COMB_RUN);
+        let (now, run) = (&buf[x + i..x + i + count], &mut run[..count]);
+        let window = &window[i..i + count];
+        let before = |t: usize| &buf[x + i - t - 2..x + i - t + 2 + count];
+        let (old, new) = (Taps::of(before(t0), count), Taps::of(before(t1), count));
+        for k in 0..count {
+            let f = window[k] * window[k];
+            let one_f = 1.0f32 - f;
+            run[k] = now[k]
+                + (one_f * g00) * old.x2[k]
+                + (one_f * g01) * (old.x1[k] + old.x3[k])
+                + (one_f * g02) * (old.x0[k] + old.x4[k])
+                + (f * g10) * new.x2[k]
+                + (f * g11) * (new.x1[k] + new.x3[k])
+                + (f * g12) * (new.x0[k] + new.x4[k]);
+        }
+        buf[y + i..y + i + count].copy_from_slice(run);
+        i += count;
     }
     if g1 == 0.0 {
         if x != y {
@@ -123,19 +125,45 @@ pub fn comb_filter(
         return;
     }
     // comb_filter_const_c(y+i, x+i, T1, N-i, g10, g11, g12)
-    let (xc, yc) = (x + i, y + i);
-    let mut x4 = buf[xc - t1 - 2];
-    let mut x3 = buf[xc - t1 - 1];
-    let mut x2 = buf[xc - t1];
-    let mut x1 = buf[xc + 1 - t1];
-    for k in 0..n - i {
-        let x0 = buf[xc + k + 2 - t1];
-        let v = buf[xc + k] + g10 * x2 + g11 * (x1 + x3) + g12 * (x0 + x4);
-        buf[yc + k] = v;
-        x4 = x3;
-        x3 = x2;
-        x2 = x1;
-        x1 = x0;
+    while i < n {
+        let count = (n - i).min(t1 - 2).min(COMB_RUN);
+        let (now, run) = (&buf[x + i..x + i + count], &mut run[..count]);
+        let taps = Taps::of(&buf[x + i - t1 - 2..x + i - t1 + 2 + count], count);
+        for k in 0..count {
+            run[k] = now[k]
+                + g10 * taps.x2[k]
+                + g11 * (taps.x1[k] + taps.x3[k])
+                + g12 * (taps.x0[k] + taps.x4[k]);
+        }
+        buf[y + i..y + i + count].copy_from_slice(run);
+        i += count;
+    }
+}
+
+/// Most samples the comb filter makes at a time.
+const COMB_RUN: usize = 64;
+
+/// The comb filter's five taps for a run of samples: `x2` a period before each, `x0` and `x1`
+/// two samples and one after it, `x3` and `x4` one and two before.
+struct Taps<'a> {
+    x0: &'a [f32],
+    x1: &'a [f32],
+    x2: &'a [f32],
+    x3: &'a [f32],
+    x4: &'a [f32],
+}
+
+impl<'a> Taps<'a> {
+    /// `line`: `count` + 4 samples.
+    #[inline(always)]
+    fn of(line: &'a [f32], count: usize) -> Self {
+        Taps {
+            x0: &line[4..4 + count],
+            x1: &line[3..3 + count],
+            x2: &line[2..2 + count],
+            x3: &line[1..1 + count],
+            x4: &line[..count],
+        }
     }
 }
 
@@ -302,13 +330,14 @@ impl CeltDecoder {
             let x1 = MEM_STRIDE + DECODE_BUFFER_SIZE - n;
             let mut m0 = self.preemph_mem_d[0];
             let mut m1 = self.preemph_mem_d[1];
-            for j in 0..n {
-                let tmp0 = self.decode_mem[x0 + j] + VERY_SMALL + m0;
-                let tmp1 = self.decode_mem[x1 + j] + VERY_SMALL + m1;
+            let (left, right) = (&self.decode_mem[x0..x0 + n], &self.decode_mem[x1..x1 + n]);
+            let frames = pcm[..2 * n].as_chunks_mut::<2>().0;
+            for ((frame, &l), &r) in frames.iter_mut().zip(left).zip(right) {
+                let tmp0 = l + VERY_SMALL + m0;
+                let tmp1 = r + VERY_SMALL + m1;
                 m0 = coef0 * tmp0;
                 m1 = coef0 * tmp1;
-                pcm[2 * j] = tmp0 * scale;
-                pcm[2 * j + 1] = tmp1 * scale;
+                *frame = [tmp0 * scale, tmp1 * scale];
             }
             self.preemph_mem_d = [m0, m1];
             return;

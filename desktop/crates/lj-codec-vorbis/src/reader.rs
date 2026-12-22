@@ -329,20 +329,25 @@ impl<R: Read + Seek> VorbisReader<R> {
         }
     }
 
-    #[allow(clippy::needless_range_loop)]
     fn interleave(&self, a: usize, b: usize, out: &mut Vec<f32>) {
         let ch = self.order.len();
         let pcm = &self.dec.pcm;
-        out.reserve((b - a) * ch);
         if ch == 2 {
-            for (&l, &r) in pcm[0][a..b].iter().zip(&pcm[1][a..b]) {
-                out.push(l);
-                out.push(r);
+            out.resize((b - a) * 2, 0.0);
+            for ((pair, &l), &r) in out
+                .as_chunks_mut::<2>()
+                .0
+                .iter_mut()
+                .zip(&pcm[0][a..b])
+                .zip(&pcm[1][a..b])
+            {
+                *pair = [l, r];
             }
         } else {
-            for i in a..b {
-                for &c in &self.order {
-                    out.push(pcm[c][i]);
+            out.resize((b - a) * ch, 0.0);
+            for (o, &c) in self.order.iter().enumerate() {
+                for (frame, &v) in out.chunks_exact_mut(ch).zip(&pcm[c][a..b]) {
+                    frame[o] = v;
                 }
             }
         }
@@ -369,7 +374,16 @@ impl<R: Read + Seek> VorbisReader<R> {
             }
             return Ok(());
         }
-        match self.dec.decode(&self.setup, &p.data) {
+        let outcome = match self.unheard(&p) {
+            Ok(Some(n)) => Outcome::Audio(self.dec.skip(n)),
+            Ok(None) => self.dec.decode(&self.setup, &p.data),
+            Err(e) => {
+                // The packet after it could not be read; this one is still to be taken.
+                self.pending.push_front(p);
+                return Err(e);
+            }
+        };
+        match outcome {
             Outcome::NotAudio => {}
             Outcome::Discarded => self.discarded += 1,
             Outcome::Audio(frames) => {
@@ -400,6 +414,42 @@ impl<R: Read + Seek> VorbisReader<R> {
             }
         }
         Ok(())
+    }
+
+    /// The block size of `p` when decoding it would change nothing we hand out: neither its own
+    /// frames nor those of the packet after it, the only ones its overlap goes into, reach
+    /// `emit_from`. After a seek that is all but the last two or three packets of the way from
+    /// the page we started at.
+    fn unheard(&mut self, p: &Pkt) -> Result<Option<usize>> {
+        let start = if self.primed {
+            self.pos_g
+        } else {
+            self.first_center
+        };
+        if start >= self.emit_from {
+            return Ok(None);
+        }
+        let Some(n) = packet_blocksize(&self.setup, &self.ident, &p.data) else {
+            return Ok(None);
+        };
+        // At most what this packet finishes: half the largest block and its own. When that may
+        // be heard the next packet is not looked at: reading on is for whoever asks for more.
+        let own = self.ident.blocksize[1] / 4 + n / 4;
+        if start.saturating_add(own as i64) > self.emit_from {
+            return Ok(None);
+        }
+        if self.pending.is_empty() {
+            self.pending.extend(self.ogg.next_packet()?);
+        }
+        let Some(next) = self.pending.front() else {
+            return Ok(None);
+        };
+        let Some(m) = packet_blocksize(&self.setup, &self.ident, &next.data) else {
+            return Ok(None);
+        };
+        // And what the next one does.
+        let frames = own + n / 4 + m / 4;
+        Ok((start.saturating_add(frames as i64) <= self.emit_from).then_some(n))
     }
 
     fn resync(&mut self) -> Result<()> {

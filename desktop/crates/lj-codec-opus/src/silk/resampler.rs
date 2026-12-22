@@ -193,17 +193,12 @@ impl Resampler {
             let mut index_q16 = 0i32;
             while index_q16 < max_index_q16 {
                 let ti = smulwb(index_q16 & 0xffff, 12) as usize;
-                let b = &buf[(index_q16 >> 16) as usize..];
-                let f = &SILK_RESAMPLER_FRAC_FIR_12;
-                let fa = |r: usize, c: usize| f[r * 4 + c] as i32;
-                let mut r = smulbb(b[0] as i32, fa(ti, 0));
-                r = smlabb(r, b[1] as i32, fa(ti, 1));
-                r = smlabb(r, b[2] as i32, fa(ti, 2));
-                r = smlabb(r, b[3] as i32, fa(ti, 3));
-                r = smlabb(r, b[4] as i32, fa(11 - ti, 3));
-                r = smlabb(r, b[5] as i32, fa(11 - ti, 2));
-                r = smlabb(r, b[6] as i32, fa(11 - ti, 1));
-                r = smlabb(r, b[7] as i32, fa(11 - ti, 0));
+                let at = (index_q16 >> 16) as usize;
+                let taps = &INTERPOLATION_TAPS[ti];
+                let r = buf[at..at + 8]
+                    .iter()
+                    .zip(taps)
+                    .fold(0i32, |r, (&b, &t)| r.wrapping_add(b as i32 * t as i32));
                 out[o] = sat16(rshift_round(r, 15)) as i16;
                 o += 1;
                 index_q16 = index_q16.wrapping_add(inc);
@@ -255,6 +250,23 @@ impl Resampler {
         self.s_fir_i32[..order].copy_from_slice(&buf[n_in as usize..n_in as usize + order]);
     }
 }
+
+/// All eight taps for each of the twelve places between two samples: a row of the table, then
+/// the row from the other end backwards.
+pub(crate) static INTERPOLATION_TAPS: [[i16; 8]; 12] = {
+    let mut taps = [[0i16; 8]; 12];
+    let mut row = 0;
+    while row < 12 {
+        let mut c = 0;
+        while c < 4 {
+            taps[row][c] = SILK_RESAMPLER_FRAC_FIR_12[row * 4 + c];
+            taps[row][7 - c] = SILK_RESAMPLER_FRAC_FIR_12[(11 - row) * 4 + c];
+            c += 1;
+        }
+        row += 1;
+    }
+    taps
+};
 
 /// `silk_resampler_private_up2_HQ`: 2x up-sampling with all-pass sections.
 fn up2_hq(s: &mut [i32; 6], out: &mut [i16], inp: &[i16]) {

@@ -10,8 +10,9 @@
 use super::tables::{CELT_PVQ_U_DATA, CELT_PVQ_U_ROW};
 use crate::range::RangeDecoder;
 
+/// `CELT_PVQ_U_ROW[r][c]`
 #[inline(always)]
-fn row(r: usize, c: usize) -> u32 {
+pub(crate) fn pvq_u_row(r: usize, c: usize) -> u32 {
     CELT_PVQ_U_DATA
         .get(CELT_PVQ_U_ROW.get(r).copied().unwrap_or(usize::MAX / 2) + c)
         .copied()
@@ -21,7 +22,7 @@ fn row(r: usize, c: usize) -> u32 {
 /// `CELT_PVQ_U(n, k)`
 #[inline(always)]
 fn pvq_u(n: i32, k: i32) -> u32 {
-    row(n.min(k) as usize, n.max(k) as usize)
+    pvq_u_row(n.min(k) as usize, n.max(k) as usize)
 }
 
 /// `CELT_PVQ_V(n, k)`
@@ -30,8 +31,9 @@ pub fn pvq_v(n: i32, k: i32) -> u32 {
     pvq_u(n, k).wrapping_add(pvq_u(n, k + 1))
 }
 
-/// `cwrsi`: the codeword index `i` to the pulse vector `y`, returning its squared norm.
-fn cwrsi(mut n: i32, mut k: i32, mut i: u32, y: &mut [i32]) -> f32 {
+/// `cwrsi`: the codeword index `i` to the pulse vector `y`, returning its squared norm (a sum of
+/// whole numbers below 2^24, exact in any order).
+pub(crate) fn cwrsi(mut n: i32, mut k: i32, mut i: u32, y: &mut [i32]) -> f32 {
     let mut yy = 0.0f32;
     let mut yi = 0usize;
     let mut p: u32;
@@ -39,28 +41,45 @@ fn cwrsi(mut n: i32, mut k: i32, mut i: u32, y: &mut [i32]) -> f32 {
     let mut k0: i32;
     let mut val: i16;
     while n > 2 {
+        if k <= 1 && i < 2 * n as u32 {
+            // At most one pulse is left, and its place and sign follow from the index: the first
+            // n indices are +1 at places 0 to n - 1, the other n are -1 at n - 1 down to 0.
+            // Without a pulse (then `i` is 0) the rest is zeros.
+            let rest = &mut y[yi..yi + n as usize];
+            rest.fill(0);
+            if k == 1 {
+                let (at, sign) = if i < n as u32 {
+                    (i, 1)
+                } else {
+                    (2 * n as u32 - 1 - i, -1)
+                };
+                rest[at as usize] = sign;
+                yy += 1.0;
+            }
+            return yy;
+        }
         let q: u32;
         if k >= n {
             let nr = n as usize;
-            p = row(nr, (k + 1) as usize);
+            p = pvq_u_row(nr, (k + 1) as usize);
             s = -((i >= p) as i32);
             i = i.wrapping_sub(p & s as u32);
             k0 = k;
-            q = row(nr, nr);
+            q = pvq_u_row(nr, nr);
             if q > i {
                 k = n;
                 loop {
                     k -= 1;
-                    p = row(k as usize, nr);
+                    p = pvq_u_row(k as usize, nr);
                     if p <= i {
                         break;
                     }
                 }
             } else {
-                p = row(nr, k as usize);
+                p = pvq_u_row(nr, k as usize);
                 while p > i {
                     k -= 1;
-                    p = row(nr, k as usize);
+                    p = pvq_u_row(nr, k as usize);
                 }
             }
             i = i.wrapping_sub(p);
@@ -70,8 +89,8 @@ fn cwrsi(mut n: i32, mut k: i32, mut i: u32, y: &mut [i32]) -> f32 {
             yy += (val as f32) * (val as f32);
         } else {
             let nr = n as usize;
-            p = row(k as usize, nr);
-            q = row((k + 1) as usize, nr);
+            p = pvq_u_row(k as usize, nr);
+            q = pvq_u_row((k + 1) as usize, nr);
             if p <= i && i < q {
                 i = i.wrapping_sub(p);
                 y[yi] = 0;
@@ -82,7 +101,7 @@ fn cwrsi(mut n: i32, mut k: i32, mut i: u32, y: &mut [i32]) -> f32 {
                 k0 = k;
                 loop {
                     k -= 1;
-                    p = row(k as usize, nr);
+                    p = pvq_u_row(k as usize, nr);
                     if p <= i {
                         break;
                     }

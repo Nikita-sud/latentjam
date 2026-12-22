@@ -20,7 +20,7 @@ use crate::core::{
 };
 use crate::huffman::HuffTable;
 use crate::reader::HEADER_REACH;
-use crate::sbr::{analyse_slot, synthesise_slot, Cplx};
+use crate::sbr::{analyse_slot, synthesise_slot, Cplx, SynthesisHistory};
 use crate::tables::*;
 use crate::testenc;
 
@@ -959,7 +959,7 @@ fn qmf_analysis_then_synthesis_doubles_the_rate_of_a_low_band_signal() {
     // 32-band analysis at the core rate, the bands into the lower half of a 64-band synthesis:
     // the same signal at twice the rate, after the bank's delay.
     let mut ah = [0.0f32; 320];
-    let mut sh = [0.0f32; 1280];
+    let mut sh = SynthesisHistory::new();
     let f = 0.031; // cycles per input sample
     let amp = 0.5;
     let mut out = Vec::new();

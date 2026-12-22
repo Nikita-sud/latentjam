@@ -14,25 +14,58 @@ use crate::range::RangeDecoder;
 pub const SPREAD_NONE: i32 = 0;
 pub const SPREAD_AGGRESSIVE: i32 = 3;
 
-fn exp_rotation1(x: &mut [f32], len: usize, stride: usize, c: f32, s: f32) {
+/// `exp_rotation1`: each value is turned with the one `stride` after it, going up, then going
+/// down again. `len` values of `x` are used.
+pub(crate) fn exp_rotation1(x: &mut [f32], len: usize, stride: usize, c: f32, s: f32) {
     let ms = -s;
-    if len > stride {
-        for i in 0..len - stride {
-            let x1 = x[i];
-            let x2 = x[i + stride];
-            x[i + stride] = c * x2 + s * x1;
-            x[i] = c * x1 + ms * x2;
-        }
+    let x = &mut x[..len];
+    if len <= stride {
+        return;
     }
-    let start = len as isize - 2 * stride as isize - 1;
-    let mut i = start;
-    while i >= 0 {
-        let iu = i as usize;
-        let x1 = x[iu];
-        let x2 = x[iu + stride];
-        x[iu + stride] = c * x2 + s * x1;
-        x[iu] = c * x1 + ms * x2;
-        i -= 1;
+    if stride == 1 {
+        // Every step takes the result of the one before: it stays in a register.
+        let mut x1 = x[0];
+        for i in 1..len {
+            let x2 = x[i];
+            x[i - 1] = c * x1 + ms * x2;
+            x1 = c * x2 + s * x1;
+        }
+        x[len - 1] = x1;
+        if len < 3 {
+            return;
+        }
+        let mut x2 = x[len - 2];
+        for i in (0..len - 2).rev() {
+            let x1 = x[i];
+            x[i + 1] = c * x2 + s * x1;
+            x2 = c * x1 + ms * x2;
+        }
+        x[0] = x2;
+        return;
+    }
+    // Steps less than `stride` apart do not meet: they go side by side.
+    let mut at = 0;
+    while at + stride < len {
+        let count = stride.min(len - stride - at);
+        let (a, b) = x[at..].split_at_mut(stride);
+        turn(&mut a[..count], &mut b[..count], c, s, ms);
+        at += stride;
+    }
+    let mut end = (len + 1).saturating_sub(2 * stride + 1);
+    while end > 0 {
+        let from = end.saturating_sub(stride);
+        let (a, b) = x[from..].split_at_mut(stride);
+        turn(&mut a[..end - from], &mut b[..end - from], c, s, ms);
+        end = from;
+    }
+}
+
+#[inline(always)]
+fn turn(a: &mut [f32], b: &mut [f32], c: f32, s: f32, ms: f32) {
+    for (a, b) in a.iter_mut().zip(b) {
+        let (x1, x2) = (*a, *b);
+        *b = c * x2 + s * x1;
+        *a = c * x1 + ms * x2;
     }
 }
 
@@ -73,8 +106,8 @@ pub fn exp_rotation(x: &mut [f32], len0: usize, dir: i32, stride: usize, k: i32,
 
 fn normalise_residual(iy: &[i32], x: &mut [f32], n: usize, ryy: f32, gain: f32) {
     let g = celt_rsqrt(ryy) * gain;
-    for i in 0..n {
-        x[i] = g * iy[i] as f32;
+    for (x, &y) in x[..n].iter_mut().zip(&iy[..n]) {
+        *x = g * y as f32;
     }
 }
 
@@ -85,10 +118,7 @@ fn extract_collapse_mask(iy: &[i32], n: usize, b: usize) -> u32 {
     let n0 = n / b;
     let mut mask = 0u32;
     for i in 0..b {
-        let mut tmp = 0i32;
-        for j in 0..n0 {
-            tmp |= iy[i * n0 + j];
-        }
+        let tmp = iy[i * n0..(i + 1) * n0].iter().fold(0, |all, y| all | y);
         mask |= ((tmp != 0) as u32) << i;
     }
     mask

@@ -67,8 +67,9 @@ opt-level = 3
 
 # The decoders: playback, and the analysis' three windows of every track of the library (at "s"
 # decoding them was a third of a track's analysis). At 3 a window decoded a fifth faster for MP3
-# and ALAC, a tenth for FLAC and Vorbis. The AAC decoder gained nothing and stays at "s". The
-# floats are the same at every level (see above): the decoders' reference tests and the
+# and ALAC, a tenth for FLAC and Vorbis. The AAC decoder gained nothing while it read bit by bit;
+# its loops of today are written for the compiler to make vector code of, which it does at 3.
+# The floats are the same at every level (see above): the decoders' reference tests and the
 # analysis' window digests agree bit for bit.
 [profile.release.package.lj-codecs]
 opt-level = 3
@@ -77,6 +78,9 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.package.lj-codec-alac]
+opt-level = 3
+
+[profile.release.package.lj-codec-aac]
 opt-level = 3
 
 [profile.release.package.lj-codec-opus]

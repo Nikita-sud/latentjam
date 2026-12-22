@@ -41,6 +41,10 @@ pub mod tables;
 pub mod vq;
 
 #[cfg(test)]
+mod fast_tests;
+#[cfg(test)]
+mod plain;
+#[cfg(test)]
 mod tests;
 
 pub use decoder::{resampling_factor, CeltDecoder, OPUS_BAD_ARG, OPUS_INTERNAL_ERROR, OPUS_OK};

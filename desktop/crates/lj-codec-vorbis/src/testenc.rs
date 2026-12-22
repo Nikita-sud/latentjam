@@ -956,6 +956,73 @@ mod tests {
     /// Thousands of setup headers with random bit flips (CRC fixed so the pages are kept):
     /// the count and index checks get exercised; nothing may panic, hang or allocate wildly.
     #[test]
+    fn a_seek_reads_no_page_past_the_sound_it_lands_on() {
+        let s = stream(STEREO2, 7, &blocks(4, 60));
+        let mut file = mux(&s, 5, 1, 0, None);
+        // The page of packet 40 is damaged; packet 39 holds the target.
+        let (a, b) = page_ranges(&file)[2 + 40];
+        file[(a + b) / 2] ^= 1;
+        let mut r = VorbisReader::new(Cursor::new(file)).unwrap();
+        let before = r.bad_pages();
+        let target = s.ends[39] as u64 - 1;
+        assert_eq!(r.seek_frame(target).unwrap(), target);
+        assert_eq!(r.bad_pages(), before);
+    }
+
+    /// Reads a few bytes at a time; the read that brings `left` to 0 fails.
+    struct FailsOnce {
+        file: Cursor<Vec<u8>>,
+        left: std::rc::Rc<std::cell::Cell<u32>>,
+    }
+
+    impl std::io::Read for FailsOnce {
+        fn read(&mut self, to: &mut [u8]) -> std::io::Result<usize> {
+            let left = self.left.get();
+            self.left.set(left.saturating_sub(1));
+            if left == 1 {
+                return Err(std::io::Error::other("a bad moment"));
+            }
+            let n = to.len().min(48);
+            self.file.read(&mut to[..n])
+        }
+    }
+
+    impl std::io::Seek for FailsOnce {
+        fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+            self.file.seek(to)
+        }
+    }
+
+    #[test]
+    fn reading_goes_on_at_the_right_place_after_a_read_failed_in_a_seek() {
+        let s = stream(STEREO2, 8, &blocks(6, 60));
+        let file = mux(&s, 5, 1, 0, None);
+        let (all, _) = decode(file.clone());
+        let left = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut failed = 0;
+        for at in 1..400 {
+            let mut r = VorbisReader::new(FailsOnce {
+                file: Cursor::new(file.clone()),
+                left: left.clone(),
+            })
+            .unwrap();
+            left.set(at);
+            let seek = r.seek_frame(s.ends[50] as u64 - 1);
+            left.set(0);
+            if seek.is_ok() {
+                continue;
+            }
+            failed += 1;
+            let mut out = Vec::new();
+            while let Some(f) = r.read_frames(&mut out).unwrap() {
+                let from = f.start as usize * 2;
+                assert!(out == all[from..from + out.len()], "read {at}: {f:?}");
+            }
+        }
+        assert!(failed > 20, "{failed}");
+    }
+
+    #[test]
     fn damaged_setup_headers_never_panic() {
         let s = stream(STEREO2, 14, &blocks(1, 12));
         let file = mux(&s, 6, 4, 0, None);

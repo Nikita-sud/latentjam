@@ -229,6 +229,8 @@ struct Track1 {
     c: [Cost; 9],
     windows: usize,
     runs: usize,
+    /// Every window opens the file anew.
+    anew: bool,
 }
 
 /// A track's decoder kept from one window for the next (as `TrackWindows` keeps it).
@@ -286,11 +288,7 @@ fn window(
         resample_linear(&source, rate, SAMPLE_RATE, WINDOW_SAMPLES)
     });
     drop(timed(&mut t.c[2], || source));
-    // As `TrackWindows` does: AAC (and Matroska, not in the synthetic set) opens anew.
-    let aac = path
-        .file_name()
-        .is_some_and(|n| n.to_string_lossy().starts_with("aac"));
-    if !aac {
+    if !t.anew {
         *kept = Some((decoder, kind, start_ms));
     }
     let keep = timed(&mut t.c[5], || {
@@ -376,7 +374,11 @@ fn stages(folder: &Path, reps: usize) {
                 _ => continue,
             };
             let single = lj_analysis::identity::is_single_window(duration);
-            let mut t = Track1::default();
+            // As `TrackWindows` does: AAC and Matroska open anew, whatever the file is called.
+            let mut t = Track1 {
+                anew: lj_codec_aac::open(f).is_ok() || lj_codec_mkv::open(f).is_ok(),
+                ..Track1::default()
+            };
             COUNT.store(true, Relaxed);
             let w0 = Instant::now();
             let c0 = thread_cpu_ns();
