@@ -258,6 +258,28 @@ fn hand_made_graph_runs() {
     assert_eq!(out[0].1.as_f32().unwrap(), &[0.0, 2.0, 0.0, 3.5]);
 }
 
+/// The product of a `2 x 0` and a `0 x 3` matrix is a sum of nothing.
+#[test]
+fn a_product_over_nothing_is_zero() {
+    let bytes = graph_bytes(
+        &[node("MatMul", &["a", "b"], &["y"], &[])],
+        &[],
+        &[("a", &[2, 0]), ("b", &[0, 3])],
+        &[("y", &[2, 3])],
+    );
+    let model = Model::from_bytes(&bytes).expect("model");
+    for threads in [1, 4] {
+        let out = Session::new(&model, Options { threads })
+            .run(&[
+                ("a", TensorView::f32(&[2, 0], &[])),
+                ("b", TensorView::f32(&[0, 3], &[])),
+            ])
+            .expect("run");
+        assert_eq!(out[0].1.shape, [2, 3]);
+        assert_eq!(out[0].1.as_f32().unwrap(), &[0.0; 6]);
+    }
+}
+
 #[test]
 fn unknown_operator_is_named_at_load() {
     let err =

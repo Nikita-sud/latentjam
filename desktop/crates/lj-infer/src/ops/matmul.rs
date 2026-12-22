@@ -41,6 +41,10 @@ pub(crate) fn sgemm_block_k(
         // MlasGemvFloatKernel: one chain over the whole K.
         return k.max(1);
     }
+    if k == 0 {
+        // no block at all (halving would never end)
+        return 1;
+    }
     let mut stride_n = 128usize;
     let mut stride_k = 128usize;
     if n >= k {
@@ -3035,5 +3039,6 @@ mod tests {
         assert_eq!(sgemm_block_k(10, 64, 64, false, false, 1.0), 64);
         assert_eq!(sgemm_block_k(10, 300, 200, false, false, 1.0), 128);
         assert_eq!(sgemm_block_k(10, 10, 1000, false, false, 1.0), 1024);
+        assert_eq!(sgemm_block_k(10, 10, 0, false, false, 1.0), 1);
     }
 }
