@@ -882,7 +882,7 @@ pub(crate) fn find(nodes: &mut Vec<Node>, values: usize, outputs: &[usize]) -> V
         }
         kinds.push((kind, range_of));
     }
-    kinds
+    let mut chains: Vec<Chain> = kinds
         .into_iter()
         .enumerate()
         .filter_map(|(id, (kind, range_of))| {
@@ -894,7 +894,10 @@ pub(crate) fn find(nodes: &mut Vec<Node>, values: usize, outputs: &[usize]) -> V
                 range_of,
             })
         })
-        .collect()
+        .collect();
+    // in the order they run, which is not always the order they were found in
+    chains.sort_unstable_by_key(|c| c.first);
+    chains
 }
 
 /// Moves `members` (ascending) next to each other as chain `id`: the nodes between them that need

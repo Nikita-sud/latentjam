@@ -110,6 +110,93 @@ fn model_bytes(op_node: Vec<u8>, initializers: &[Vec<u8>]) -> Vec<u8> {
     m
 }
 
+fn uint8_initializer(name: &str, dims: &[u64], raw: &[u8]) -> Vec<u8> {
+    let mut t = Vec::new();
+    for &d in dims {
+        field_varint(&mut t, 1, d);
+    }
+    field_varint(&mut t, 2, 2); // UINT8
+    field_bytes(&mut t, 8, name.as_bytes());
+    field_bytes(&mut t, 9, raw);
+    t
+}
+
+/// A model of several nodes; inputs and outputs are float.
+fn graph_bytes(
+    nodes: &[Vec<u8>],
+    initializers: &[Vec<u8>],
+    inputs: &[(&str, &[u64])],
+    outputs: &[(&str, &[u64])],
+) -> Vec<u8> {
+    let mut g = Vec::new();
+    for n in nodes {
+        field_bytes(&mut g, 1, n);
+    }
+    field_bytes(&mut g, 2, b"g");
+    for t in initializers {
+        field_bytes(&mut g, 5, t);
+    }
+    for (name, dims) in inputs {
+        field_bytes(&mut g, 11, &value_info(name, dims));
+    }
+    for (name, dims) in outputs {
+        field_bytes(&mut g, 12, &value_info(name, dims));
+    }
+    let mut opset = Vec::new();
+    field_bytes(&mut opset, 1, b"");
+    field_varint(&mut opset, 2, 17);
+    let mut m = Vec::new();
+    field_varint(&mut m, 1, 8);
+    field_bytes(&mut m, 8, &opset);
+    field_bytes(&mut m, 7, &g);
+    m
+}
+
+/// Two dense layers whose products run in the other order than their quantisations: each is a
+/// chain of its own, and both have to run as one (a traced run goes node by node).
+#[test]
+fn dense_layers_in_crossed_order_run() {
+    let quantize = |x: &str, i: usize| {
+        let o = ["q", "s", "z"].map(|n| format!("{n}{i}"));
+        node("DynamicQuantizeLinear", &[x], &[&o[0], &o[1], &o[2]], &[])
+    };
+    let layer = |i: usize| {
+        let v = |n: &str| format!("{n}{i}");
+        let (q, z, s) = (v("q"), v("z"), v("s"));
+        let (p, f, y) = (v("p"), v("f"), v("y"));
+        [
+            node("MatMulInteger", &[&q, "w", &z, "zw"], &[&p], &[]),
+            node("Cast", &[&p], &[&f], &[int_attr("to", 1)]),
+            node("Mul", &[&f, &s], &[&y], &[]),
+        ]
+    };
+    let mut nodes = vec![quantize("a", 1), quantize("b", 2)];
+    nodes.extend(layer(2));
+    nodes.extend(layer(1));
+    let w = uint8_initializer("w", &[4, 3], &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    let zw = uint8_initializer("zw", &[], &[6]);
+    let bytes = graph_bytes(
+        &nodes,
+        &[w, zw],
+        &[("a", &[2, 4]), ("b", &[2, 4])],
+        &[("y1", &[2, 3]), ("y2", &[2, 3])],
+    );
+    let model = Model::from_bytes(&bytes).expect("model");
+    let a = [0.5, -1.0, 2.0, 0.25, 1.0, -0.75, 0.0, 3.0];
+    let b = [-4.0, 1.5, 0.125, 2.0, -0.5, 6.0, 1.0, -1.0];
+    let inputs = [
+        ("a", TensorView::f32(&[2, 4], &a)),
+        ("b", TensorView::f32(&[2, 4], &b)),
+    ];
+    let mut s = Session::new(&model, Options::default());
+    let want = s.run_traced(&inputs, &mut |_| {}).expect("traced run");
+    let got = s.run(&inputs).expect("run");
+    for ((name, g), (_, w)) in got.iter().zip(&want) {
+        assert_eq!(g.shape, w.shape, "{name}");
+        assert_eq!(g.as_f32().unwrap(), w.as_f32().unwrap(), "{name}");
+    }
+}
+
 #[test]
 fn hand_made_graph_runs() {
     let model = Model::from_bytes(&model_bytes(node("Relu", &["x"], &["y"], &[]), &[]))
