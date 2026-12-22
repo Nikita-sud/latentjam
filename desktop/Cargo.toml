@@ -124,6 +124,13 @@ opt-level = 1
 [profile.dev.package.lj-codec-alac]
 opt-level = 1
 
+# Long loops over tags and tables (272 to 160 s and 82 to 46 s, the same Mac).
+[profile.dev.package.lj-tags]
+opt-level = 1
+
+[profile.dev.package.lj-smart]
+opt-level = 1
+
 # The release tests in CI: the release build's optimisation levels (its package overrides are
 # inherited) without the link-time optimisation of the whole program into one code unit, which
 # is for the shipped binary (size, a few per cent of speed) and made every test binary a
