@@ -4,7 +4,7 @@
 // Kotlin: androidHostTest tags/TagCodecRealFileTest.kt
 //
 // Every codec against ACTUAL music. Point `TAG_REAL_FILES` at a directory (searched recursively);
-// absent, this reports as skipped. With `TAG_REAL_FILES_OUT` set, the full-edit result of every
+// ignored without `-- --ignored`. With `TAG_REAL_FILES_OUT` set, the full-edit result of every
 // file is written there as `<index>.<ext>` next to `<index>.orig.<ext>` for the external checks.
 //
 // Differences in the port: enum names print as Rust's `Debug` spells them (`Mp3`,
@@ -57,15 +57,13 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn files() -> Option<Vec<PathBuf>> {
-    let dir = PathBuf::from(std::env::var("TAG_REAL_FILES").ok()?);
-    if !dir.is_dir() {
-        return None;
-    }
+fn files() -> Vec<PathBuf> {
+    let dir = PathBuf::from(std::env::var_os("TAG_REAL_FILES").expect("TAG_REAL_FILES is not set"));
     let mut out = Vec::new();
     walk(&dir, &mut out);
     out.sort();
-    (!out.is_empty()).then_some(out)
+    assert!(!out.is_empty(), "no music in {}", dir.display());
+    out
 }
 
 fn s(text: &str) -> Option<String> {
@@ -188,11 +186,9 @@ impl Run {
 }
 
 #[test]
+#[ignore = "needs TAG_REAL_FILES, a folder of music"]
 fn every_file_survives_every_scenario() {
-    let Some(files) = files() else {
-        println!("SKIP: set TAG_REAL_FILES to a directory of music files");
-        return;
-    };
+    let files = files();
     let out = std::env::var("TAG_REAL_FILES_OUT").ok().map(PathBuf::from);
     if let Some(out) = &out {
         fs::create_dir_all(out).unwrap();

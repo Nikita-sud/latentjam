@@ -4,7 +4,7 @@
 //! lj-map against the app's C++ core, run as the reference program built by tests/ref/build.sh.
 //!
 //! `LJMAP_REF=/path/to/ljmap_ref cargo test -p lj-map --release --test reference
-//!  -- --include-ignored --nocapture`. Without `LJMAP_REF` every test prints a note and passes.
+//!  -- --include-ignored --nocapture`. The tests are ignored without it.
 //! `LJMAP_REF_GNU` (the libstdc++ build) adds a report of what libstdc++ would change.
 
 mod common;
@@ -15,14 +15,8 @@ use lj_map::{knn, tsne, MapParams};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn reference(test: &str) -> Option<PathBuf> {
-    match std::env::var_os("LJMAP_REF") {
-        Some(p) => Some(PathBuf::from(p)),
-        None => {
-            println!("{test}: skipped, LJMAP_REF is not set (build it with tests/ref/build.sh)");
-            None
-        }
-    }
+fn reference() -> PathBuf {
+    PathBuf::from(std::env::var_os("LJMAP_REF").expect("LJMAP_REF is not set"))
 }
 
 fn scratch(name: &str) -> PathBuf {
@@ -199,10 +193,9 @@ fn compare_snaps(label: &str, ours: &[Snap], theirs: &[Snap], n: usize) {
 }
 
 #[test]
+#[ignore = "needs LJMAP_REF, the C++ built by tests/ref/build.sh"]
 fn rng_streams_match() {
-    let Some(bin) = reference("rng_streams_match") else {
-        return;
-    };
+    let bin = reference();
     let dir = scratch("rng");
     for (n, dim) in [(61u64, 50u64), (3000, 50), (1000, 7), (20_000, 50)] {
         let out = dir.join("rng.bin");
@@ -283,10 +276,9 @@ const KNN_CASES: &[Case] = &[
 ];
 
 #[test]
+#[ignore = "needs LJMAP_REF, the C++ built by tests/ref/build.sh"]
 fn neighbours_and_affinities_match() {
-    let Some(bin) = reference("neighbours_and_affinities_match") else {
-        return;
-    };
+    let bin = reference();
     let gnu = std::env::var_os("LJMAP_REF_GNU").map(PathBuf::from);
     let dir = scratch("knn");
     for c in KNN_CASES {
@@ -414,10 +406,9 @@ fn embed_case(bin: &Path, dir: &Path, c: &Case, k: usize, iters: usize, snaps: &
 const SNAPS: &[usize] = &[1, 2, 10, 50, 250, 251, 500, 1000];
 
 #[test]
+#[ignore = "needs LJMAP_REF, the C++ built by tests/ref/build.sh"]
 fn layouts_are_bit_identical() {
-    let Some(bin) = reference("layouts_are_bit_identical") else {
-        return;
-    };
+    let bin = reference();
     let dir = scratch("embed");
     let cases = [
         Case {
@@ -491,11 +482,9 @@ fn layouts_are_bit_identical() {
 }
 
 #[test]
-#[ignore = "slow: 10k and 20k rows"]
+#[ignore = "slow: 10k and 20k rows; needs LJMAP_REF, the C++ built by tests/ref/build.sh"]
 fn large_layouts_are_bit_identical() {
-    let Some(bin) = reference("large_layouts_are_bit_identical") else {
-        return;
-    };
+    let bin = reference();
     let dir = scratch("large");
     for c in [
         Case {
@@ -522,10 +511,9 @@ fn large_layouts_are_bit_identical() {
 }
 
 #[test]
+#[ignore = "needs LJMAP_REF, the C++ built by tests/ref/build.sh"]
 fn app_entry_point_matches_and_cpp_is_thread_independent() {
-    let Some(bin) = reference("app_entry_point_matches_and_cpp_is_thread_independent") else {
-        return;
-    };
+    let bin = reference();
     let dir = scratch("real");
     let c = Case {
         kind: "clusters",
@@ -644,10 +632,9 @@ fn theirs_cold(bytes: &[u8]) -> Vec<f32> {
 }
 
 #[test]
+#[ignore = "needs LJMAP_REF, the C++ built by tests/ref/build.sh"]
 fn cancellation_points_match() {
-    let Some(bin) = reference("cancellation_points_match") else {
-        return;
-    };
+    let bin = reference();
     let dir = scratch("cancel");
     let c = Case {
         kind: "sphere",
@@ -702,10 +689,9 @@ fn cancellation_points_match() {
 }
 
 #[test]
+#[ignore = "needs LJMAP_REF, the C++ built by tests/ref/build.sh"]
 fn degenerate_inputs_match() {
-    let Some(bin) = reference("degenerate_inputs_match") else {
-        return;
-    };
+    let bin = reference();
     let dir = scratch("degenerate");
     let mut cases: Vec<(&str, Vec<f32>, usize, usize)> = vec![
         ("zeros", vec![0f32; 61 * 7], 61, 7),

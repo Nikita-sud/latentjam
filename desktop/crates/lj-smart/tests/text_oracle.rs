@@ -5,7 +5,7 @@
 //! throwaway host test over generated inputs and the production golden libraries. The outputs are
 //! not committed (they are large, and the libraries are not the repository's); point
 //! `TEXT_ORACLE_DIR` at a directory with `in/` (the inputs) and `out/` (the Kotlin outputs).
-//! Without it these tests check nothing.
+//! They are ignored: run them with it set and `-- --ignored`.
 //!
 //! To rebuild: `python3 tests/data/text/oracle/gen_inputs.py <dir>/in <smart-golden dir>` writes
 //! the inputs (fuzz strings, credit triples, GELU inputs, Unicode sequences, the golden stand
@@ -35,10 +35,8 @@ use lj_smart::TrackDescriptor;
 use text_support::oracle::{check_strings, esc, shipped_knowledge, unesc};
 use text_support::unescape_field;
 
-fn oracle_dir() -> Option<PathBuf> {
-    std::env::var_os("TEXT_ORACLE_DIR")
-        .map(PathBuf::from)
-        .filter(|p| p.join("out").is_dir())
+fn oracle_dir() -> PathBuf {
+    PathBuf::from(std::env::var_os("TEXT_ORACLE_DIR").expect("TEXT_ORACLE_DIR is not set"))
 }
 
 fn read_lines(path: &Path) -> Vec<String> {
@@ -61,8 +59,9 @@ fn report_string_failures(failures: &[(String, String)]) {
 }
 
 #[test]
+#[ignore = "needs TEXT_ORACLE_DIR, outputs of the Kotlin code"]
 fn strings_match_the_kotlin_outputs() {
-    let Some(dir) = oracle_dir() else { return };
+    let dir = oracle_dir();
     let failures = check_strings(
         &read_lines(&dir.join("in/strings.txt")),
         &read_lines(&dir.join("out/strings.txt")),
@@ -71,8 +70,9 @@ fn strings_match_the_kotlin_outputs() {
 }
 
 #[test]
+#[ignore = "needs TEXT_ORACLE_DIR, outputs of the Kotlin code"]
 fn credit_segments_match_the_kotlin_outputs() {
-    let Some(dir) = oracle_dir() else { return };
+    let dir = oracle_dir();
     let knowledge = shipped_knowledge();
     let known = knowledge.known_artists();
     let known_whole = |s: &str| known.canonical_of(s).is_some();
@@ -98,8 +98,9 @@ fn credit_segments_match_the_kotlin_outputs() {
 }
 
 #[test]
+#[ignore = "needs TEXT_ORACLE_DIR, outputs of the Kotlin code"]
 fn gelu_matches_the_kotlin_bits() {
-    let Some(dir) = oracle_dir() else { return };
+    let dir = oracle_dir();
     let inputs = read_lines(&dir.join("in/gelu.txt"));
     let outputs = read_lines(&dir.join("out/gelu.txt"));
     let mut failures = Vec::new();
@@ -121,8 +122,9 @@ fn gelu_matches_the_kotlin_bits() {
 }
 
 #[test]
+#[ignore = "needs TEXT_ORACLE_DIR, outputs of the Kotlin code"]
 fn the_shipped_adapter_matches_the_kotlin_bits() {
-    let Some(dir) = oracle_dir() else { return };
+    let dir = oracle_dir();
     let knowledge = shipped_knowledge();
     let adapter = knowledge.adapter().expect("adapter");
     let mut random = lj_playback::random::KotlinRandom::new(7);
@@ -169,8 +171,9 @@ fn cps(field: &str, original: &str) -> String {
 }
 
 #[test]
+#[ignore = "needs TEXT_ORACLE_DIR, outputs of the Kotlin code"]
 fn unicode_tables_match_the_jdk_for_every_code_point() {
-    let Some(dir) = oracle_dir() else { return };
+    let dir = oracle_dir();
     let mut listed = HashSet::new();
     let mut failures = Vec::new();
     let forms = [
@@ -226,8 +229,9 @@ fn unicode_tables_match_the_jdk_for_every_code_point() {
 }
 
 #[test]
+#[ignore = "needs TEXT_ORACLE_DIR, outputs of the Kotlin code"]
 fn unicode_sequences_match_the_jdk() {
-    let Some(dir) = oracle_dir() else { return };
+    let dir = oracle_dir();
     let inputs = read_lines(&dir.join("in/unicode_seq.txt"));
     let outputs = read_lines(&dir.join("out/unicode_seq.txt"));
     let forms = [
@@ -384,8 +388,9 @@ fn check_library(dir: &Path, name: &str, knowledge: &Arc<SmartKnowledge>) -> Vec
 }
 
 #[test]
+#[ignore = "needs TEXT_ORACLE_DIR, outputs of the Kotlin code"]
 fn libraries_match_the_kotlin_engine() {
-    let Some(dir) = oracle_dir() else { return };
+    let dir = oracle_dir();
     let knowledge = Arc::new(shipped_knowledge());
     let mut names: Vec<String> = std::fs::read_dir(dir.join("in/libs"))
         .expect("libs")

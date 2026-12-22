@@ -9,8 +9,8 @@
 //! `layout.state` for the refreshable sizes), its IndexStore entries (`layout.store.txt`), the
 //! checkpoints (PCA reduction, P, positions after 1, 251 and 1000 iterations), a warm start
 //! (`warm_a`/`warm_b`) and, on the Barnes-Hut sizes, a refresh (`refresh_c`/`refresh_d`); plus
-//! `math/exp_ln.bin` (the JVM's `exp`, `StrictMath.exp` and `ln` bits). Without it the test is
-//! skipped.
+//! `math/exp_ln.bin` (the JVM's `exp`, `StrictMath.exp` and `ln` bits). The test is
+//! ignored: run it with that folder and `-- --ignored`.
 
 use std::collections::HashMap;
 use std::fs;
@@ -401,11 +401,10 @@ fn check_library(dir: &Path) -> Tally {
 }
 
 #[test]
+#[ignore = "needs LJ_LAYOUT_GOLDEN, outputs of the Kotlin app"]
 fn layouts_equal_the_kotlin_apps_on_the_stand_libraries() {
-    let Some(root) = std::env::var_os("LJ_LAYOUT_GOLDEN").map(PathBuf::from) else {
-        eprintln!("note: LJ_LAYOUT_GOLDEN is not set; skipped");
-        return;
-    };
+    let root = std::env::var_os("LJ_LAYOUT_GOLDEN").expect("LJ_LAYOUT_GOLDEN is not set");
+    let root = PathBuf::from(root);
     let mut failures = 0;
     if root.join("math").is_dir() {
         let mut t = Tally::default();

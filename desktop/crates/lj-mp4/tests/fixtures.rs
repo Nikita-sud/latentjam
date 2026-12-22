@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Tests over the corpus lj-codec-alac's `tests/make-fixtures.sh` generates (ALAC, AAC and MP2
-//! in MP4/M4A/MOV, fragmented files, CAF). Skipped (passing) when `LJ_ALAC_FIXTURES` is not set.
+//! in MP4/M4A/MOV, fragmented files, CAF). Ignored: run with
+//! `LJ_ALAC_FIXTURES` set and `-- --ignored`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -10,8 +11,8 @@ use std::path::{Path, PathBuf};
 
 use lj_mp4::{is_not_mp4, GaplessSource, Mp4Demuxer};
 
-fn corpus() -> Option<PathBuf> {
-    std::env::var_os("LJ_ALAC_FIXTURES").map(PathBuf::from)
+fn corpus() -> PathBuf {
+    PathBuf::from(std::env::var_os("LJ_ALAC_FIXTURES").expect("LJ_ALAC_FIXTURES is not set"))
 }
 
 fn name(p: &Path) -> String {
@@ -35,11 +36,9 @@ fn hex(b: &[u8]) -> String {
 }
 
 #[test]
+#[ignore = "needs LJ_ALAC_FIXTURES, files made by lj-codec-alac/tests/make-fixtures.sh"]
 fn every_file_demuxes() {
-    let Some(dir) = corpus() else {
-        eprintln!("LJ_ALAC_FIXTURES not set; skipped");
-        return;
-    };
+    let dir = corpus();
     let mut files: Vec<PathBuf> = fs::read_dir(&dir)
         .unwrap()
         .filter_map(|e| e.ok().map(|e| e.path()))

@@ -4,7 +4,7 @@
 //! The Rust port against the app's C++ (tests/ref/lj_dsp_ref, built by tests/ref/build.sh from
 //! the real sources with the real flags), byte for byte.
 //!
-//! Set `LJ_DSP_REF` to the built driver; without it every test here prints a note and passes.
+//! The tests are ignored: run them with `LJ_DSP_REF` set to the built driver and `-- --ignored`.
 //! `LJ_DSP_CASES` scales the number of random sessions (default 1). The ffmpeg cross-check
 //! additionally needs `ffmpeg` on the PATH.
 //!
@@ -442,14 +442,8 @@ impl Session {
     }
 }
 
-fn reference() -> Option<PathBuf> {
-    match std::env::var_os("LJ_DSP_REF") {
-        Some(p) => Some(PathBuf::from(p)),
-        None => {
-            println!("note: LJ_DSP_REF is not set; skipping the comparison with the C++");
-            None
-        }
-    }
+fn reference() -> PathBuf {
+    PathBuf::from(std::env::var_os("LJ_DSP_REF").expect("LJ_DSP_REF is not set"))
 }
 
 fn scratch(name: &str) -> PathBuf {
@@ -700,8 +694,9 @@ fn report(what: &str, sessions: usize, stats: &Stats) {
 }
 
 #[test]
+#[ignore = "needs LJ_DSP_REF, the C++ built by tests/ref/build.sh"]
 fn equalizer_matches_cpp() {
-    let Some(reference) = reference() else { return };
+    let reference = reference();
     let dir = scratch("eq");
     let n = 300 * cases();
     let mut total = Stats::default();
@@ -726,8 +721,9 @@ fn equalizer_matches_cpp() {
 /// The C++ test's scenarios, run through both: a check that the hand-written cases hit the same
 /// values too.
 #[test]
+#[ignore = "needs LJ_DSP_REF, the C++ built by tests/ref/build.sh"]
 fn equalizer_scenarios_match_cpp() {
-    let Some(reference) = reference() else { return };
+    let reference = reference();
     let dir = scratch("eqs");
     let mut total = Stats::default();
     let mut count = 0;
@@ -897,8 +893,9 @@ fn random_loudness_session(seed: u64) -> Session {
 }
 
 #[test]
+#[ignore = "needs LJ_DSP_REF, the C++ built by tests/ref/build.sh"]
 fn loudness_matches_cpp() {
-    let Some(reference) = reference() else { return };
+    let reference = reference();
     let dir = scratch("ld");
     let n = 150 * cases();
     let mut total = Stats::default();
@@ -942,8 +939,9 @@ fn loudness_matches_cpp() {
 /// ffmpeg-generated material through both meters, and ffmpeg's own `ebur128` filter as an
 /// independent check of the integrated loudness (not the reference: it differs by design).
 #[test]
+#[ignore = "needs LJ_DSP_REF, the C++ built by tests/ref/build.sh"]
 fn ffmpeg_material() {
-    let Some(reference) = reference() else { return };
+    let reference = reference();
     if Command::new("ffmpeg").arg("-version").output().is_err() {
         println!("note: ffmpeg not found; skipping");
         return;

@@ -6,8 +6,7 @@
 // Runs the tag writer against ACTUAL music files. The synthetic fixtures elsewhere prove the codec
 // agrees with the author's reading of the spec; they cannot prove it agrees with what encoders in
 // the wild actually emit. Point `ID3_REAL_FILES` at a directory of .mp3 files (not searched
-// recursively); absent, this reports as skipped rather than failing, since real music cannot be
-// committed to the repository.
+// recursively) and run them with `-- --ignored`: real music cannot be committed to the repository.
 //
 // Differences in the port: only regular files are listed (Kotlin's filter would also pick a
 // directory named `*.mp3` and then fail to read it); a refusal prints as Rust's `Debug` spells it
@@ -25,13 +24,10 @@ use lj_tags::tag_model::TagEdits;
 
 use write_c::{s, update};
 
-fn files() -> Option<Vec<PathBuf>> {
-    let dir = PathBuf::from(std::env::var("ID3_REAL_FILES").ok()?);
-    if !dir.is_dir() {
-        return None;
-    }
+fn files() -> Vec<PathBuf> {
+    let dir = PathBuf::from(std::env::var_os("ID3_REAL_FILES").expect("ID3_REAL_FILES is not set"));
     let mut out: Vec<PathBuf> = fs::read_dir(&dir)
-        .ok()?
+        .expect("the folder of ID3_REAL_FILES")
         .flatten()
         .map(|e| e.path())
         .filter(|p| {
@@ -42,7 +38,8 @@ fn files() -> Option<Vec<PathBuf>> {
         })
         .collect();
     out.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
-    (!out.is_empty()).then_some(out)
+    assert!(!out.is_empty(), "no .mp3 in {}", dir.display());
+    out
 }
 
 fn name_of(path: &std::path::Path) -> String {
@@ -62,11 +59,9 @@ fn title(text: &str) -> TagEdits {
 }
 
 #[test]
+#[ignore = "needs ID3_REAL_FILES, a folder of .mp3 files"]
 fn real_files_round_trip_without_losing_anything() {
-    let Some(files) = files() else {
-        println!("SKIP: set ID3_REAL_FILES to a directory of .mp3 files");
-        return;
-    };
+    let files = files();
 
     let mut failures: Vec<String> = Vec::new();
     for file in &files {
@@ -147,10 +142,9 @@ fn real_files_round_trip_without_losing_anything() {
 }
 
 #[test]
+#[ignore = "needs ID3_REAL_FILES, a folder of .mp3 files"]
 fn a_real_file_is_never_silently_truncated() {
-    let Some(files) = files() else {
-        return;
-    };
+    let files = files();
     for file in &files {
         let original = fs::read(file).unwrap();
         let Some(edited) = update(&original, &title("x")) else {
@@ -177,11 +171,9 @@ fn a_real_file_is_never_silently_truncated() {
 /// check: an edit must remove it, and a no-op must not — the no-op is what makes it safe to run
 /// this writer over a library speculatively.
 #[test]
+#[ignore = "needs ID3_REAL_FILES, a folder of .mp3 files"]
 fn the_id3v1_trailer_is_dropped_by_an_edit_and_left_alone_by_a_no_op() {
-    let Some(files) = files() else {
-        println!("SKIP: set ID3_REAL_FILES to a directory of .mp3 files");
-        return;
-    };
+    let files = files();
 
     let mut failures: Vec<String> = Vec::new();
     let mut with_trailer = 0;

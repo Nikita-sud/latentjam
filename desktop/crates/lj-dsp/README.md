@@ -194,13 +194,13 @@ The driver runs a command script, and `tests/reference.rs` compares the two outp
 docker exec -u root ljdsp1 sh -c 'apt-get install -y clang g++'
 sh desktop/crates/lj-dsp/tests/ref/build.sh /tmp/ref-clang clang   # or gcc
 LJ_DSP_REF=/tmp/ref-clang/lj_dsp_ref LJ_DSP_CASES=10 \
-  cargo test -p lj-dsp --release --test reference -- --nocapture
+  cargo test -p lj-dsp --release --test reference -- --ignored --nocapture
 LJ_DSP_SLOW=1 ...        # the same with the idle shortcut off
 LJ_DSP_SEED=640 ...      # one equalizer session, printing its script
 /tmp/ref-clang/lj_dsp_ref bench; cargo run --release -p lj-dsp --example speed
 ```
 
-Without `LJ_DSP_REF` the comparison tests print a note and pass.
+The comparison tests are ignored unless asked for, and fail without `LJ_DSP_REF`.
 
 ### Unit tests
 

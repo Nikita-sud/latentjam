@@ -6,7 +6,7 @@
 # containers here; the audio is two seconds of silence. Run it inside the build container, never
 # play the files:
 #   LJ_TAG_FIXTURES=/tmp/lj-fixtures sh crates/lj-tags/tests/make-fixtures.sh
-#   LJ_TAG_FIXTURES=/tmp/lj-fixtures cargo test -p lj-tags --test ffmpeg_fixtures_test
+#   LJ_TAG_FIXTURES=/tmp/lj-fixtures cargo test -p lj-tags --test ffmpeg_fixtures_test -- --ignored
 set -eu
 
 out="${LJ_TAG_FIXTURES:?set LJ_TAG_FIXTURES to the output folder}"

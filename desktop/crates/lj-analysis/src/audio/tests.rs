@@ -298,12 +298,11 @@ fn a_tracks_windows_from_one_decoder_are_those_of_fresh_opens() {
 }
 
 /// The same over every file in the folders `LJ_TRACK_WINDOW_FOLDERS` names (separated by
-/// `:`): a synthetic library, the decoders' fixture corpora. Passes when it is not set.
+/// `:`): a synthetic library, the decoders' fixture corpora.
 #[test]
+#[ignore = "needs LJ_TRACK_WINDOW_FOLDERS, folders of songs"]
 fn track_windows_over_the_folders_named_by_the_environment() {
-    let Some(folders) = std::env::var_os("LJ_TRACK_WINDOW_FOLDERS") else {
-        return;
-    };
+    let folders = std::env::var_os("LJ_TRACK_WINDOW_FOLDERS").expect("its variable is not set");
     let mut files = 0;
     for folder in std::env::split_paths(&folders) {
         let mut paths: Vec<_> = std::fs::read_dir(&folder)
