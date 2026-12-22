@@ -18,7 +18,7 @@ pub(crate) struct BitReader<'a> {
     pos: usize,
     /// Valid bits sit at the bottom; bits above them are zero or the true following data.
     cache: u64,
-    /// Number of valid bits in `cache`.
+    /// Number of valid bits in `cache`, at most 63.
     bits: u32,
     eop: bool,
 }
@@ -34,23 +34,39 @@ impl<'a> BitReader<'a> {
         }
     }
 
+    /// Fills the cache to 56 bits or more, whatever it holds, while eight more bytes of data are
+    /// there. `false` near the packet's end: then nothing has changed.
+    #[inline(always)]
+    pub(crate) fn top_up(&mut self) -> bool {
+        let Some(word) = self.data.get(self.pos..).and_then(|d| d.first_chunk()) else {
+            return false;
+        };
+        // Whole bytes that fit; the partial byte above them is true data and is loaded again by
+        // the next refill.
+        self.cache |= u64::from_le_bytes(*word) << self.bits;
+        self.pos += ((63 - self.bits) / 8) as usize;
+        self.bits |= 56;
+        true
+    }
+
+    /// The cache's lowest `n` (at most 32) bits, without a look at whether it holds them.
+    #[inline(always)]
+    pub(crate) fn cached(&self, n: u32) -> u32 {
+        (self.cache & ((1u64 << n) - 1)) as u32
+    }
+
+    /// Takes the number of bits in the lowest six bits of `n` from the cache, which holds them.
+    #[inline(always)]
+    pub(crate) fn take_cached(&mut self, n: u32) {
+        self.cache >>= n & 63;
+        self.bits -= n & 63;
+    }
+
+    /// Fills the cache to 56 bits or more, or with all there is.
     #[inline]
-    fn refill(&mut self) {
-        if self.bits > 56 {
-            return;
-        }
-        if let Some(chunk) = self.data.get(self.pos..self.pos + 8) {
-            let mut word = [0u8; 8];
-            word.copy_from_slice(chunk);
-            let w = u64::from_le_bytes(word);
-            // Whole bytes that fit; the partial byte above them is true data and is loaded
-            // again by the next refill.
-            let take = (64 - self.bits) / 8;
-            self.cache |= w << self.bits;
-            self.bits += take * 8;
-            self.pos += take as usize;
-        } else {
-            while self.bits <= 56 {
+    pub(crate) fn fill(&mut self) {
+        if !self.top_up() {
+            while self.bits < 56 {
                 let Some(&b) = self.data.get(self.pos) else {
                     break;
                 };
@@ -78,7 +94,7 @@ impl<'a> BitReader<'a> {
     #[inline]
     pub(crate) fn peek(&mut self, n: u32) -> u32 {
         if self.bits < n {
-            self.refill();
+            self.fill();
         }
         (self.cache & ((1u64 << n) - 1)) as u32
     }
@@ -90,7 +106,7 @@ impl<'a> BitReader<'a> {
             return Err(Eop);
         }
         if self.bits < n {
-            self.refill();
+            self.fill();
             if self.bits < n {
                 self.set_eop();
                 return Err(Eop);
@@ -119,7 +135,7 @@ impl<'a> BitReader<'a> {
             return Ok(0);
         }
         if self.bits < n {
-            self.refill();
+            self.fill();
             if self.bits < n {
                 self.set_eop();
                 return Err(Eop);

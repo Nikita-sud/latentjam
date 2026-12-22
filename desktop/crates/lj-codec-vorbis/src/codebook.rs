@@ -8,8 +8,10 @@ use lj_core::{Error, Result};
 
 use crate::bits::{ilog, BitReader, Eop};
 
-/// Codes up to this many bits are decoded with one table lookup; longer ones by a binary search.
-const FAST_BITS: u32 = 10;
+/// Codes up to this many bits are decoded with one table lookup.
+pub(crate) const FAST_BITS: u32 = 10;
+/// Codes up to this many bits longer with a second one; still longer ones by a binary search.
+pub(crate) const MORE_BITS: u32 = 8;
 
 /// Setup memory is charged against this, so a hostile header cannot make us allocate without
 /// bound. Real encoders' setups expand to well under one megabyte.
@@ -72,8 +74,10 @@ pub(crate) struct Codebook {
     pub(crate) dims: usize,
     pub(crate) entries: u32,
     table_bits: u32,
-    /// Indexed by the next `table_bits` bits: `entry << 6 | length`; length 0 means the code is
-    /// longer than the table.
+    /// Indexed by the next `table_bits` bits: `entry << 6 | length`. Length 0 means a longer code:
+    /// then the rest is `start << 4 | bits`, and the next `bits` bits after those are the index
+    /// into the part of the table from `start` on, which has the same entries (length 0: not in
+    /// the table).
     table: Vec<u32>,
     /// Codes longer than the table, left-justified in 32 bits and sorted.
     long_codes: Vec<u32>,
@@ -126,6 +130,32 @@ pub(crate) fn assign_codes(lengths: &[u8]) -> Result<Vec<(u32, u8, u32)>> {
         return Err(bad("under-specified Huffman tree"));
     }
     Ok(out)
+}
+
+/// Adds a part to `table` for each of its places that `long` codes (left-justified, sorted;
+/// their entries and lengths) begin with, no more than `room` values in all.
+fn add_second_lookups(table: &mut Vec<u32>, table_bits: u32, long: &[(u64, u32, u8)], room: usize) {
+    let most = table.len() + room;
+    for codes in long.chunk_by(|a, b| (a.0 ^ b.0) >> (32 - table_bits) == 0) {
+        let longest = codes.iter().map(|c| u32::from(c.2)).max().unwrap_or(0);
+        let bits = longest.saturating_sub(table_bits).min(MORE_BITS);
+        let start = table.len();
+        if bits == 0 || start + (1 << bits) > most || start >= 1 << 22 {
+            continue;
+        }
+        table.resize(start + (1 << bits), 0);
+        for &(code, entry, len) in codes {
+            let rev = (code as u32).reverse_bits();
+            table[(rev & ((1 << table_bits) - 1)) as usize] = (start as u32) << 10 | bits << 6;
+            let len = u32::from(len);
+            if len <= table_bits + bits {
+                let first = (rev >> table_bits) as usize & ((1 << bits) - 1);
+                for i in (first..1 << bits).step_by(1 << (len - table_bits)) {
+                    table[start + i] = (entry << 6) | len;
+                }
+            }
+        }
+    }
 }
 
 impl Codebook {
@@ -197,6 +227,10 @@ impl Codebook {
             table.fill((codes[0].2 << 6) | 1);
         }
         long.sort_unstable_by_key(|x| x.0);
+        // Small books, which are the usual ones, get all they need; a big one no more memory than
+        // its entry numbers take anyway.
+        let room = codes.len().max(1 << 12);
+        add_second_lookups(&mut table, table_bits, &long, room);
         let long_codes = long.iter().map(|x| x.0 as u32).collect();
         let long_info = long.iter().map(|x| (x.1, x.2)).collect();
 
@@ -263,14 +297,32 @@ impl Codebook {
     /// bit pattern with no code counts as the end of the packet.
     #[inline(always)]
     pub(crate) fn decode(&self, br: &mut BitReader) -> std::result::Result<u32, Eop> {
-        let idx = br.peek(self.table_bits) as usize;
-        let e = self.table.get(idx).copied().unwrap_or(0);
+        let next = br.peek(FAST_BITS + MORE_BITS);
+        let e = self.known(next);
         let len = e & 63;
         if len != 0 {
             br.consume(len)?;
             return Ok(e >> 6);
         }
         self.decode_long(br)
+    }
+
+    /// The table's value for the code that `next`, 10 bits, begins with, if that is a short one:
+    /// the low six bits are 0 otherwise.
+    #[inline(always)]
+    pub(crate) fn short(&self, next: u32) -> u32 {
+        self.table[(next & ((1 << self.table_bits) - 1)) as usize]
+    }
+
+    /// The table's value for the code that `next`, at least 18 bits, begins with.
+    #[inline(always)]
+    fn known(&self, next: u32) -> u32 {
+        let e = self.table[(next & ((1 << self.table_bits) - 1)) as usize];
+        if e & 63 != 0 || e == 0 {
+            return e;
+        }
+        let more = (next >> self.table_bits) & ((1 << ((e >> 6) & 15)) - 1);
+        self.table[((e >> 10) + more) as usize]
     }
 
     #[cold]

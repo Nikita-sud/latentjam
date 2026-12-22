@@ -68,43 +68,81 @@ impl Imdct {
         }
         let (re, im) = (&mut self.re[..], &mut self.im[..]);
         let (cos, sin) = (&self.tw.cos[..], &self.tw.sin[..]);
-        for ((a, b), pair) in re
-            .iter_mut()
-            .zip(im.iter_mut().rev())
-            .zip(x[..m].as_chunks::<2>().0)
-        {
-            [*a, *b] = *pair;
-        }
+        part(re, im, &x[..m]);
         pre_twiddle(&mut self.early_re, &mut self.early_im, re, im, cos, sin);
         self.fft.run(&mut self.early_re, &mut self.early_im, re, im);
         // Post-twiddle into the DCT-IV result.
         post_twiddle(re, im, cos, sin);
-        for ((pair, &a), &b) in self
-            .u
-            .as_chunks_mut::<2>()
-            .0
-            .iter_mut()
-            .zip(&*re)
-            .zip(im.iter().rev())
-        {
-            *pair = [a, b];
-        }
+        join(&mut self.u, re, im);
         // Unfold: y[n] = u[n + M/2], using the extension of u past M.
         let h = m / 2;
         let u = &self.u;
         y[..h].copy_from_slice(&u[h..m]);
-        for (v, &u) in y[h..h + m].iter_mut().zip(u.iter().rev()) {
-            *v = -u;
-        }
-        for (v, &u) in y[h + m..n].iter_mut().zip(u) {
-            *v = -u;
-        }
+        negate_backwards(&mut y[h..h + m], u);
+        negate(&mut y[h + m..n], &u[..h]);
     }
 }
 
-/// `c_r` from `a = X[2r]` and `b = X[M-1-2r]`.
-#[inline(never)]
-fn pre_twiddle(re: &mut [f32], im: &mut [f32], a: &[f32], b: &[f32], cos: &[f32], sin: &[f32]) {
+lj_codecs::widest! {
+    /// The pairs of `x`: their first values in order, their second ones from the back.
+    #[inline(never)]
+    fn part(first: &mut [f32], second: &mut [f32], x: &[f32]) = part_any
+}
+
+#[inline(always)]
+fn part_any(first: &mut [f32], second: &mut [f32], x: &[f32]) {
+    let pairs = x.as_chunks::<2>().0;
+    for ((a, b), pair) in first.iter_mut().zip(second.iter_mut().rev()).zip(pairs) {
+        [*a, *b] = *pair;
+    }
+}
+
+lj_codecs::widest! {
+    /// What [`part`] took apart, together again.
+    #[inline(never)]
+    fn join(x: &mut [f32], first: &[f32], second: &[f32]) = join_any
+}
+
+#[inline(always)]
+fn join_any(x: &mut [f32], first: &[f32], second: &[f32]) {
+    let pairs = x.as_chunks_mut::<2>().0;
+    for ((pair, &a), &b) in pairs.iter_mut().zip(first).zip(second.iter().rev()) {
+        *pair = [a, b];
+    }
+}
+
+lj_codecs::widest! {
+    #[inline(never)]
+    fn negate_backwards(to: &mut [f32], from: &[f32]) = negate_backwards_any
+}
+
+#[inline(always)]
+fn negate_backwards_any(to: &mut [f32], from: &[f32]) {
+    for (to, &from) in to.iter_mut().zip(from.iter().rev()) {
+        *to = -from;
+    }
+}
+
+lj_codecs::widest! {
+    #[inline(never)]
+    fn negate(to: &mut [f32], from: &[f32]) = negate_any
+}
+
+#[inline(always)]
+fn negate_any(to: &mut [f32], from: &[f32]) {
+    for (to, &from) in to.iter_mut().zip(from) {
+        *to = -from;
+    }
+}
+
+lj_codecs::widest! {
+    /// `c_r` from `a = X[2r]` and `b = X[M-1-2r]`.
+    #[inline(never)]
+    fn pre_twiddle(re: &mut [f32], im: &mut [f32], a: &[f32], b: &[f32], cos: &[f32], sin: &[f32]) = pre_twiddle_any
+}
+
+#[inline(always)]
+fn pre_twiddle_any(re: &mut [f32], im: &mut [f32], a: &[f32], b: &[f32], cos: &[f32], sin: &[f32]) {
     let n = re.len();
     let (im, a, b) = (&mut im[..n], &a[..n], &b[..n]);
     let (cos, sin) = (&cos[..n], &sin[..n]);
@@ -114,9 +152,14 @@ fn pre_twiddle(re: &mut [f32], im: &mut [f32], a: &[f32], b: &[f32], cos: &[f32]
     }
 }
 
-/// `W_p` in place of `C_p`.
-#[inline(never)]
-fn post_twiddle(re: &mut [f32], im: &mut [f32], cos: &[f32], sin: &[f32]) {
+lj_codecs::widest! {
+    /// `W_p` in place of `C_p`.
+    #[inline(never)]
+    fn post_twiddle(re: &mut [f32], im: &mut [f32], cos: &[f32], sin: &[f32]) = post_twiddle_any
+}
+
+#[inline(always)]
+fn post_twiddle_any(re: &mut [f32], im: &mut [f32], cos: &[f32], sin: &[f32]) {
     let n = re.len();
     let (im, cos, sin) = (&mut im[..n], &cos[..n], &sin[..n]);
     for p in 0..n {
@@ -251,8 +294,13 @@ fn quarters(v: &mut [f32]) -> Quarters<'_> {
 // compiler knows the slices to be apart from each other; they cut them to one length first. With
 // neither overlap nor bounds to check it makes vector loops of them.
 
-#[inline(never)]
-fn reorder(re: &mut [f32], im: &mut [f32], from_re: &[f32], from_im: &[f32], order: &[u16]) {
+lj_codecs::widest! {
+    #[inline(never)]
+    fn reorder(re: &mut [f32], im: &mut [f32], from_re: &[f32], from_im: &[f32], order: &[u16]) = reorder_any
+}
+
+#[inline(always)]
+fn reorder_any(re: &mut [f32], im: &mut [f32], from_re: &[f32], from_im: &[f32], order: &[u16]) {
     let from_im = &from_im[..from_re.len()];
     for ((r, i), &from) in re.iter_mut().zip(im).zip(order) {
         *r = from_re[from as usize];
@@ -260,11 +308,17 @@ fn reorder(re: &mut [f32], im: &mut [f32], from_re: &[f32], from_im: &[f32], ord
     }
 }
 
-/// Two stages before the reordering: quarters 0 and 2, 1 and 3 meet in the first (factor `f`),
-/// 0 and 1 (`f0`), 2 and 3 (`f1`) in the second.
-#[inline(never)]
+lj_codecs::widest! {
+    /// Two stages before the reordering: quarters 0 and 2, 1 and 3 meet in the first (factor `f`),
+    /// 0 and 1 (`f0`), 2 and 3 (`f1`) in the second.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn early_pair(ra: &mut [f32], rb: &mut [f32], rc: &mut [f32], rd: &mut [f32], ia: &mut [f32], ib: &mut [f32], ic: &mut [f32], id: &mut [f32], f: [(f32, f32); 3]) = early_pair_any
+}
+
+#[inline(always)]
 #[allow(clippy::too_many_arguments)]
-fn early_pair(
+fn early_pair_any(
     ra: &mut [f32],
     rb: &mut [f32],
     rc: &mut [f32],
@@ -273,8 +327,9 @@ fn early_pair(
     ib: &mut [f32],
     ic: &mut [f32],
     id: &mut [f32],
-    [f, f0, f1]: [(f32, f32); 3],
+    f: [(f32, f32); 3],
 ) {
+    let [f, f0, f1] = f;
     let n = ra.len();
     let (rb, rc, rd) = (&mut rb[..n], &mut rc[..n], &mut rd[..n]);
     let (ia, ib) = (&mut ia[..n], &mut ib[..n]);
@@ -287,9 +342,14 @@ fn early_pair(
     }
 }
 
-/// One stage after the reordering.
-#[inline(never)]
-fn late_single(ra: &mut [f32], rb: &mut [f32], ia: &mut [f32], ib: &mut [f32], f: &Factors) {
+lj_codecs::widest! {
+    /// One stage after the reordering.
+    #[inline(never)]
+    fn late_single(ra: &mut [f32], rb: &mut [f32], ia: &mut [f32], ib: &mut [f32], f: &Factors) = late_single_any
+}
+
+#[inline(always)]
+fn late_single_any(ra: &mut [f32], rb: &mut [f32], ia: &mut [f32], ib: &mut [f32], f: &Factors) {
     let n = ra.len();
     let (rb, ia, ib) = (&mut rb[..n], &mut ia[..n], &mut ib[..n]);
     let (cos, sin) = (&f.cos[..n], &f.sin[..n]);
@@ -298,11 +358,17 @@ fn late_single(ra: &mut [f32], rb: &mut [f32], ia: &mut [f32], ib: &mut [f32], f
     }
 }
 
-/// Two stages after the reordering: quarters 0 and 1, 2 and 3 meet in the first (factors `f`),
-/// 0 and 2 (`f0`), 1 and 3 (`f1`) in the second.
-#[inline(never)]
+lj_codecs::widest! {
+    /// Two stages after the reordering: quarters 0 and 1, 2 and 3 meet in the first (factors `f`),
+    /// 0 and 2 (`f0`), 1 and 3 (`f1`) in the second.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn late_pair(ra: &mut [f32], rb: &mut [f32], rc: &mut [f32], rd: &mut [f32], ia: &mut [f32], ib: &mut [f32], ic: &mut [f32], id: &mut [f32], f: [&Factors; 3]) = late_pair_any
+}
+
+#[inline(always)]
 #[allow(clippy::too_many_arguments)]
-fn late_pair(
+fn late_pair_any(
     ra: &mut [f32],
     rb: &mut [f32],
     rc: &mut [f32],
@@ -311,8 +377,9 @@ fn late_pair(
     ib: &mut [f32],
     ic: &mut [f32],
     id: &mut [f32],
-    [f, f0, f1]: [&Factors; 3],
+    f: [&Factors; 3],
 ) {
+    let [f, f0, f1] = f;
     let n = ra.len();
     let (rb, rc, rd) = (&mut rb[..n], &mut rc[..n], &mut rd[..n]);
     let (ia, ib) = (&mut ia[..n], &mut ib[..n]);
