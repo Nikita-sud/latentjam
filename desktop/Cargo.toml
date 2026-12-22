@@ -131,6 +131,12 @@ opt-level = 1
 [profile.dev.package.lj-smart]
 opt-level = 1
 
+# The loops of its regions and hub pass are in a crate of their own, which the level above does not
+# reach: the regions' digests took 4.5 s on an Apple Silicon Mac (29 s on Windows x64) with it at 0
+# and take 0.5 s at 1.
+[profile.dev.package.lj-smart-kernels]
+opt-level = 1
+
 # The release tests in CI: the release build's optimisation levels (its package overrides are
 # inherited) without the link-time optimisation of the whole program into one code unit, which
 # is for the shipped binary (size, a few per cent of speed) and made every test binary a
