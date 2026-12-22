@@ -15,6 +15,8 @@
 #   NAME.ffmpeg.f32      `ffmpeg -ignore_editlist 1 -flags2 +skip_manual`: every decoded sample of
 #                        every access unit, nothing trimmed, interleaved float little-endian
 #   NAME.ffmpegtrim.f32  ffmpeg's default decode, with the container's gapless trims applied
+#   NAME.ffmpeg.src      the stream NAME.ffmpeg.f32 was decoded from, for the tests to compare: a
+#                        stream encoded again needs new references
 #   NAME.master          the WAV the encoder was given (length and alignment checks)
 # The name's first word is its category: lc and sig (ffmpeg's encoder), fdklc (fdkaac), short,
 # applelc, applehe, applehev2 (afconvert); long_* are for the speed tests. Damaged variants are
@@ -73,8 +75,10 @@ refs() { # NAME MASTER
         *.aac) raw="-flags2 +skip_manual" ;;
         *) raw="-ignore_editlist 1 -flags2 +skip_manual" ;;
     esac
+    rm -f "$1.ffmpeg.src"
     $FF $raw -i "$1" -f f32le -c:a pcm_f32le "$1.ffmpeg.f32"
     $FF -i "$1" -f f32le -c:a pcm_f32le "$1.ffmpegtrim.f32"
+    cp "$1" "$1.ffmpeg.src"
     if [ ! -f "$1.master" ] || [ "$(cat "$1.master")" != "$2" ]; then echo "$2" > "$1.master"; fi
 }
 
@@ -154,11 +158,12 @@ done
 (master 48000 2) > /dev/null
 (master 24000 2) > /dev/null
 
-# ---- Files from Apple's encoder copied in: references for any that have none yet. Their
-# masters are named in NAME.master by the Apple step.
+# ---- Files from Apple's encoder copied in: references for them, made anew every time (the
+# encoder does not always give the same packets for the same sound, so older references may be of
+# another encode). Their masters are named in NAME.master by the Apple step.
 for n in apple*.m4a apple*.aac; do
     [ -f "$n" ] || continue
-    [ -f "$n.ffmpeg.f32" ] || refs "$n" "$(cat "$n.master")"
+    refs "$n" "$(cat "$n.master")"
 done
 
 # ---- Not ours, or AAC this decoder refuses (open tests only; no references). Newer ffmpegs no

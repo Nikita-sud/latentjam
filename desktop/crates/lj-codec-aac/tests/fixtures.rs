@@ -265,19 +265,26 @@ fn every_file_is_close_to_ffmpegs_decoder() {
     let dir = corpus();
     let mut by_cat: BTreeMap<String, Stats> = BTreeMap::new();
     for path in streams(&dir) {
-        let Some(ff) = read_f32(&with_ext(&path, "ffmpeg.f32")) else {
-            continue;
-        };
+        // The reference must be of this very stream: Apple's encoder does not always give the same
+        // packets for the same sound, and against another encode's reference this decoder came out
+        // at 29 dB where it is at 78 dB against its own.
+        assert!(
+            fs::read(with_ext(&path, "ffmpeg.src")).ok() == fs::read(&path).ok(),
+            "{}: no reference, or one of another encode: run make-fixtures.sh again",
+            name(&path)
+        );
+        let ff = read_f32(&with_ext(&path, "ffmpeg.f32")).expect("reference");
         let (rust, _rate, channels, _, pns) = decode_raw_pns(&path);
         let frames = rust.len() / channels;
         // ffmpeg gives a mono HE-AAC stream without parametric stereo as one channel; this
         // decoder always gives two (the same signal in both).
-        let ff_channels =
-            if ff.len() % 2 == 0 && (ff.len() / 2).abs_diff(frames) <= ff.len().abs_diff(frames) {
-                channels.min(2)
-            } else {
-                1
-            };
+        let ff_channels = if ff.len().is_multiple_of(2)
+            && (ff.len() / 2).abs_diff(frames) <= ff.len().abs_diff(frames)
+        {
+            channels.min(2)
+        } else {
+            1
+        };
         let ff_frames = ff.len() / ff_channels;
         assert_eq!(
             ff_frames,
