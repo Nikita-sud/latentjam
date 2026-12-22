@@ -239,6 +239,8 @@ fn make_layout(wide: bool) -> Layout {
 struct HybridFilter {
     count: usize,
     tap: [Row<12>; HYBRID_TAPS],
+    /// The two bands have real taps, and every other of them is zero but the middle one.
+    real: bool,
 }
 
 /// Band q of `count` is the prototype moved to the centre (q + 1/2) / count of the sampling
@@ -247,6 +249,7 @@ fn complex_filter(half: &[f32; 7], count: usize) -> HybridFilter {
     let mut f = HybridFilter {
         count,
         tap: [Row::ZERO; HYBRID_TAPS],
+        real: false,
     };
     for q in 0..count {
         for n in 0..HYBRID_TAPS {
@@ -264,6 +267,7 @@ fn real_filter(half: &[f32; 7]) -> HybridFilter {
     let mut f = HybridFilter {
         count: 2,
         tap: [Row::ZERO; HYBRID_TAPS],
+        real: true,
     };
     for n in 0..HYBRID_TAPS {
         let g = half[if n <= 6 { n } else { 12 - n }];
@@ -283,6 +287,9 @@ widest!(
 
 #[inline(always)]
 fn filter_in<V: Lanes>(f: &HybridFilter, line: &FilterLine, out: &mut [Row<12>; SLOTS]) {
+    if f.real {
+        return filter_real(f, line, out);
+    }
     for (n, out) in out.iter_mut().enumerate() {
         let mut done = 0;
         while done < f.count {
@@ -294,6 +301,24 @@ fn filter_in<V: Lanes>(f: &HybridFilter, line: &FilterLine, out: &mut [Row<12>; 
                 done += 4;
             }
         }
+    }
+}
+
+/// [`filter_bands`] for a real filter: the products with zeros that it leaves out could change the
+/// sign of a zero, no more.
+#[inline(always)]
+fn filter_real(f: &HybridFilter, line: &FilterLine, out: &mut [Row<12>; SLOTS]) {
+    const TAPS: [usize; 7] = [1, 3, 5, 6, 7, 9, 11];
+    let taps = TAPS.map(|n| V4::load(&f.tap[n].re.as_chunks().0[0]));
+    for (n, out) in out.iter_mut().enumerate() {
+        let (mut re, mut im) = (V4::splat(0.0), V4::splat(0.0));
+        let (x_re, x_im) = (&line.re[n..n + HYBRID_TAPS], &line.im[n..n + HYBRID_TAPS]);
+        for (t, n) in taps.iter().zip(TAPS) {
+            re = re.add(t.mul(V4::splat(x_re[HYBRID_TAPS - 1 - n])));
+            im = im.add(t.mul(V4::splat(x_im[HYBRID_TAPS - 1 - n])));
+        }
+        re.store(&mut out.re.as_chunks_mut().0[0]);
+        im.store(&mut out.im.as_chunks_mut().0[0]);
     }
 }
 
@@ -357,14 +382,52 @@ impl ChainFactors {
     }
 }
 
+/// h11, h12, h21 and h22 of 8.6.4.6.2.
+type Amplitudes = [f32; 4];
+
+const COHERENCE: [f64; 8] = [1.0, 0.937, 0.84118, 0.60092, 0.36764, 0.0, -0.589, -1.0];
+
+/// For the ratio `c` of the levels left to right and the coherence `rho`.
+fn amplitudes(second_kind: bool, c: f32, rho: f64) -> Amplitudes {
+    let c = c as f64;
+    if !second_kind {
+        let c1 = (2.0 / (1.0 + c * c)).sqrt();
+        let c2 = c * c1;
+        let alpha = 0.5 * rho.acos();
+        let beta = alpha * (c1 - c2) / 2.0f64.sqrt();
+        [
+            (c2 * (beta + alpha).cos()) as f32,
+            (c1 * (beta - alpha).cos()) as f32,
+            (c2 * (beta + alpha).sin()) as f32,
+            (c1 * (beta - alpha).sin()) as f32,
+        ]
+    } else {
+        let rho = if rho < 0.05 { 0.05 } else { rho };
+        let alpha = 0.5 * (2.0 * c * rho).atan2(c * c - 1.0);
+        let spread = c + 1.0 / c;
+        let inner = 1.0 + (4.0 * rho * rho - 4.0) / (spread * spread);
+        let mu = (if 0.0 < inner { inner } else { 0.0 }).sqrt();
+        let gamma = ((1.0 - mu) / (1.0 + mu)).sqrt().atan();
+        [
+            (2.0f64.sqrt() * alpha.cos() * gamma.cos()) as f32,
+            (2.0f64.sqrt() * alpha.sin() * gamma.cos()) as f32,
+            (-2.0f64.sqrt() * alpha.sin() * gamma.sin()) as f32,
+            (2.0f64.sqrt() * alpha.cos() * gamma.sin()) as f32,
+        ]
+    }
+}
+
 struct Tables {
     layout: [Layout; 2],
     narrow: [HybridFilter; 3],
     wide: [HybridFilter; 5],
     /// The all-pass chains of the two layouts.
     chains: [ChainFactors; 2],
-    /// Amplitude ratio left to right of each IID index.
-    level: [[f32; 31]; 2],
+    /// The mixing without phases, by whether it is the second kind, whether the levels are fine,
+    /// and the indices of the level and the coherence.
+    amplitudes: [[[[Amplitudes; 8]; 31]; 2]; 2],
+    /// The turn by each quantised phase.
+    turn: [Cplx; 8],
     iid_freq: HuffTable,
     iid_time: HuffTable,
     iid_fine_freq: HuffTable,
@@ -394,6 +457,9 @@ fn tables() -> &'static Tables {
         for i in 0..31 {
             level[1][i] = 10.0f64.powf(FINE[i] as f64 / 20.0) as f32;
         }
+        let amplitudes = |second| {
+            level.map(|level| level.map(|c| COHERENCE.map(|rho| amplitudes(second, c, rho))))
+        };
         Tables {
             layout,
             narrow: [
@@ -409,7 +475,14 @@ fn tables() -> &'static Tables {
                 complex_filter(&PS_P4_13_34, 4),
             ],
             chains,
-            level,
+            amplitudes: [amplitudes(false), amplitudes(true)],
+            turn: std::array::from_fn(|i| {
+                let angle = PI / 4.0 * i as f64;
+                Cplx {
+                    re: angle.cos() as f32,
+                    im: angle.sin() as f32,
+                }
+            }),
             iid_freq: HuffTable::new(&PS_F_HUFF_IID_DEF),
             iid_time: HuffTable::new(&PS_T_HUFF_IID_DEF),
             iid_fine_freq: HuffTable::new(&PS_F_HUFF_IID_FINE),
@@ -1119,66 +1192,26 @@ impl ParametricStereo {
 
     /// The mixing matrices of one envelope, 8.6.4.6.2 and 8.6.4.6.3.
     fn matrices(&mut self, f: &Frame, l: &Layout, v: &Envelope, m: &mut Mix) {
-        const COHERENCE: [f64; 8] = [1.0, 0.937, 0.84118, 0.60092, 0.36764, 0.0, -0.589, -1.0];
         let t = tables();
+        let amplitudes = &t.amplitudes[f.mixing_b as usize][f.fine_levels as usize];
+        let middle = if f.fine_levels { 15 } else { 7 };
         for b in 0..l.bands {
-            let c = t.level[if f.fine_levels { 1 } else { 0 }]
-                [(v.iid[b] as i32 + if f.fine_levels { 15 } else { 7 }) as usize]
-                as f64;
-            let mut rho = COHERENCE[v.icc[b] as usize];
-            let (h11, h12, h21, h22);
-            if !f.mixing_b {
-                let c1 = (2.0 / (1.0 + c * c)).sqrt();
-                let c2 = c * c1;
-                let alpha = 0.5 * rho.acos();
-                let beta = alpha * (c1 - c2) / 2.0f64.sqrt();
-                h11 = c2 * (beta + alpha).cos();
-                h12 = c1 * (beta - alpha).cos();
-                h21 = c2 * (beta + alpha).sin();
-                h22 = c1 * (beta - alpha).sin();
-            } else {
-                rho = if rho < 0.05 { 0.05 } else { rho };
-                let alpha = 0.5 * (2.0 * c * rho).atan2(c * c - 1.0);
-                let spread = c + 1.0 / c;
-                let inner = 1.0 + (4.0 * rho * rho - 4.0) / (spread * spread);
-                let mu = (if 0.0 < inner { inner } else { 0.0 }).sqrt();
-                let gamma = ((1.0 - mu) / (1.0 + mu)).sqrt().atan();
-                h11 = 2.0f64.sqrt() * alpha.cos() * gamma.cos();
-                h12 = 2.0f64.sqrt() * alpha.sin() * gamma.cos();
-                h21 = -2.0f64.sqrt() * alpha.sin() * gamma.sin();
-                h22 = 2.0f64.sqrt() * alpha.cos() * gamma.sin();
-            }
-            m.h11[b] = Cplx {
-                re: h11 as f32,
-                im: 0.0,
-            };
-            m.h12[b] = Cplx {
-                re: h12 as f32,
-                im: 0.0,
-            };
-            m.h21[b] = Cplx {
-                re: h21 as f32,
-                im: 0.0,
-            };
-            m.h22[b] = Cplx {
-                re: h22 as f32,
-                im: 0.0,
-            };
+            let level = (v.iid[b] as i32 + middle) as usize;
+            let of = amplitudes[level][v.icc[b] as usize].map(|re| Cplx { re, im: 0.0 });
+            [m.h11[b], m.h12[b], m.h21[b], m.h22[b]] = of;
             if b >= l.phase_bands {
                 continue;
             }
             // The phases, smoothed over this envelope and the two before it, turn the left and
-            // the right channel. A stream without phases has them at zero.
-            let ipd_angle = PI / 4.0 * v.ipd[b] as f64;
-            let opd_angle = PI / 4.0 * v.opd[b] as f64;
-            let ipd_now = Cplx {
-                re: ipd_angle.cos() as f32,
-                im: ipd_angle.sin() as f32,
-            };
-            let opd_now = Cplx {
-                re: opd_angle.cos() as f32,
-                im: opd_angle.sin() as f32,
-            };
+            // the right channel. A stream without phases has them at zero, and nothing turns.
+            let before = [&self.ipd_before, &self.opd_before];
+            if (v.ipd[b], v.opd[b]) == (0, 0)
+                && before.iter().all(|x| x[0][b] == ONE && x[1][b] == ONE)
+            {
+                continue;
+            }
+            let ipd_now = t.turn[v.ipd[b] as usize & 7];
+            let opd_now = t.turn[v.opd[b] as usize & 7];
             let ib = &self.ipd_before;
             let ob = &self.opd_before;
             let ipd = (0.25 * ib[0][b].im as f64 + 0.5 * ib[1][b].im as f64 + ipd_now.im as f64)

@@ -329,6 +329,150 @@ fn bits(rows: &[Row<64>]) -> Vec<u32> {
         .collect()
 }
 
+/// The amplitude ratio of a level's index, by its steps in decibels.
+fn level(fine: bool, index: i8) -> f32 {
+    const COARSE: [i32; 8] = [0, 2, 4, 7, 10, 14, 18, 25];
+    const FINE: [i32; 16] = [0, 2, 4, 6, 8, 10, 13, 16, 19, 22, 25, 30, 35, 40, 45, 50];
+    let steps: &[i32] = if fine { &FINE } else { &COARSE };
+    let step = steps[index.unsigned_abs() as usize] * index.signum() as i32;
+    10.0f64.powf(step as f64 / 20.0) as f32
+}
+
+impl ParametricStereo {
+    /// The mixing matrices of one envelope, computed for each band anew.
+    fn plain_matrices(&mut self, f: &Frame, l: &Layout, v: &Envelope, m: &mut Mix) {
+        for b in 0..l.bands {
+            let c = level(f.fine_levels, v.iid[b]) as f64;
+            let mut rho = COHERENCE[v.icc[b] as usize];
+            let (h11, h12, h21, h22);
+            if !f.mixing_b {
+                let c1 = (2.0 / (1.0 + c * c)).sqrt();
+                let c2 = c * c1;
+                let alpha = 0.5 * rho.acos();
+                let beta = alpha * (c1 - c2) / 2.0f64.sqrt();
+                h11 = c2 * (beta + alpha).cos();
+                h12 = c1 * (beta - alpha).cos();
+                h21 = c2 * (beta + alpha).sin();
+                h22 = c1 * (beta - alpha).sin();
+            } else {
+                rho = if rho < 0.05 { 0.05 } else { rho };
+                let alpha = 0.5 * (2.0 * c * rho).atan2(c * c - 1.0);
+                let spread = c + 1.0 / c;
+                let inner = 1.0 + (4.0 * rho * rho - 4.0) / (spread * spread);
+                let mu = (if 0.0 < inner { inner } else { 0.0 }).sqrt();
+                let gamma = ((1.0 - mu) / (1.0 + mu)).sqrt().atan();
+                h11 = 2.0f64.sqrt() * alpha.cos() * gamma.cos();
+                h12 = 2.0f64.sqrt() * alpha.sin() * gamma.cos();
+                h21 = -2.0f64.sqrt() * alpha.sin() * gamma.sin();
+                h22 = 2.0f64.sqrt() * alpha.cos() * gamma.sin();
+            }
+            m.h11[b] = Cplx {
+                re: h11 as f32,
+                im: 0.0,
+            };
+            m.h12[b] = Cplx {
+                re: h12 as f32,
+                im: 0.0,
+            };
+            m.h21[b] = Cplx {
+                re: h21 as f32,
+                im: 0.0,
+            };
+            m.h22[b] = Cplx {
+                re: h22 as f32,
+                im: 0.0,
+            };
+            if b >= l.phase_bands {
+                continue;
+            }
+            // The phases, smoothed over this envelope and the two before it, turn the left and
+            // the right channel. A stream without phases has them at zero.
+            let ipd_angle = PI / 4.0 * v.ipd[b] as f64;
+            let opd_angle = PI / 4.0 * v.opd[b] as f64;
+            let ipd_now = Cplx {
+                re: ipd_angle.cos() as f32,
+                im: ipd_angle.sin() as f32,
+            };
+            let opd_now = Cplx {
+                re: opd_angle.cos() as f32,
+                im: opd_angle.sin() as f32,
+            };
+            let ib = &self.ipd_before;
+            let ob = &self.opd_before;
+            let ipd = (0.25 * ib[0][b].im as f64 + 0.5 * ib[1][b].im as f64 + ipd_now.im as f64)
+                .atan2(0.25 * ib[0][b].re as f64 + 0.5 * ib[1][b].re as f64 + ipd_now.re as f64);
+            let opd = (0.25 * ob[0][b].im as f64 + 0.5 * ob[1][b].im as f64 + opd_now.im as f64)
+                .atan2(0.25 * ob[0][b].re as f64 + 0.5 * ob[1][b].re as f64 + opd_now.re as f64);
+            self.ipd_before[0][b] = self.ipd_before[1][b];
+            self.ipd_before[1][b] = ipd_now;
+            self.opd_before[0][b] = self.opd_before[1][b];
+            self.opd_before[1][b] = opd_now;
+            let left_re = opd.cos() as f32;
+            let left_im = opd.sin() as f32;
+            let right_re = (opd - ipd).cos() as f32;
+            let right_im = (opd - ipd).sin() as f32;
+            m.h11[b] = Cplx {
+                re: m.h11[b].re * left_re,
+                im: m.h11[b].re * left_im,
+            };
+            m.h21[b] = Cplx {
+                re: m.h21[b].re * left_re,
+                im: m.h21[b].re * left_im,
+            };
+            m.h12[b] = Cplx {
+                re: m.h12[b].re * right_re,
+                im: m.h12[b].re * right_im,
+            };
+            m.h22[b] = Cplx {
+                re: m.h22[b].re * right_re,
+                im: m.h22[b].re * right_im,
+            };
+        }
+    }
+}
+
+#[test]
+fn the_matrices_of_the_tables_are_those_computed() {
+    let mut r = Rng(9);
+    let parts = |m: &Mix| {
+        let all = [m.h11, m.h12, m.h21, m.h22];
+        let zero = |x: f32| (x + 0.0).to_bits();
+        all.map(|h| h.map(|x| (zero(x.re), zero(x.im))))
+    };
+    let mut turned = 0;
+    for wide in [false, true] {
+        let l = &tables().layout[wide as usize];
+        let (mut fast, mut slow) = (ParametricStereo::new(), ParametricStereo::new());
+        for envelope in 0..2000 {
+            let f = Frame {
+                wide,
+                fine_levels: r.below(2) == 1,
+                mixing_b: r.below(2) == 1,
+                ..Frame::default()
+            };
+            let limit = if f.fine_levels { 15 } else { 7 };
+            let mut v = Envelope::default();
+            for b in 0..MAX_BANDS {
+                v.iid[b] = (r.below(2 * limit + 1) as i32 - limit as i32) as i8;
+                v.icc[b] = r.below(8) as i8;
+                // Stretches without phases, and bands without them in between.
+                if envelope % 20 < 10 && r.below(3) == 0 {
+                    v.ipd[b] = r.below(8) as i8;
+                    v.opd[b] = r.below(8) as i8;
+                }
+            }
+            let (mut a, mut b) = (Mix::default(), Mix::default());
+            fast.matrices(&f, l, &v, &mut a);
+            slow.plain_matrices(&f, l, &v, &mut b);
+            assert_eq!(parts(&a), parts(&b), "wide {wide}, envelope {envelope}");
+            assert_eq!(fast.ipd_before, slow.ipd_before);
+            assert_eq!(fast.opd_before, slow.opd_before);
+            turned += a.has_phases() as i32;
+        }
+    }
+    assert!(turned > 100);
+}
+
 #[test]
 fn bands_side_by_side_keep_the_sound_of_single_bands() {
     let mut r = Rng(12);
