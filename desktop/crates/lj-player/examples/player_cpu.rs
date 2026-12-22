@@ -117,6 +117,8 @@ mod unix {
         /// the core and its clock.
         instructions: u64,
         cycles: u64,
+        /// Bytes written to files (macOS; 0 elsewhere).
+        written: u64,
     }
 
     fn usage() -> Usage {
@@ -127,7 +129,7 @@ mod unix {
             used
         };
         let us = |t: libc::timeval| t.tv_sec as f64 * 1e6 + t.tv_usec as f64;
-        let (instructions, cycles) = counters();
+        let (instructions, cycles, written) = counters();
         Usage {
             user_us: us(used.ru_utime),
             system_us: us(used.ru_stime),
@@ -135,24 +137,25 @@ mod unix {
             involuntary: used.ru_nivcsw,
             instructions,
             cycles,
+            written,
         }
     }
 
     #[cfg(target_os = "macos")]
-    fn counters() -> (u64, u64) {
+    fn counters() -> (u64, u64, u64) {
         // SAFETY: the buffer is the struct of the flavour asked for; all zeroes is a valid one.
         unsafe {
             let mut info: libc::rusage_info_v4 = std::mem::zeroed();
             let to = std::ptr::from_mut(&mut info).cast();
             let pid = std::process::id() as libc::c_int;
             assert_eq!(libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V4, to), 0);
-            (info.ri_instructions, info.ri_cycles)
+            (info.ri_instructions, info.ri_cycles, info.ri_logical_writes)
         }
     }
 
     #[cfg(not(target_os = "macos"))]
-    fn counters() -> (u64, u64) {
-        (0, 0)
+    fn counters() -> (u64, u64, u64) {
+        (0, 0, 0)
     }
 
     fn track(path: &str, id: &str) -> TrackDescriptor {
@@ -258,7 +261,7 @@ mod unix {
         let system = (to.system_us - from.system_us) / 1e6;
         println!(
             "{what} cpu={:.3}% user_ms={:.2} system_ms={:.2} voluntary={} involuntary={} \
-             minstr_per_s={:.3} mcycles_per_s={:.3} frames_per_s={:.0} sound={} playing={} \
+             minstr_per_s={:.3} mcycles_per_s={:.3} written_kb={:.1} frames_per_s={:.0} sound={} playing={} \
              at_ms={} error={:?}",
             (user + system) / wall * 100.0,
             user * 1000.0,
@@ -267,6 +270,7 @@ mod unix {
             to.involuntary - from.involuntary,
             (to.instructions - from.instructions) as f64 / wall / 1e6,
             (to.cycles - from.cycles) as f64 / wall / 1e6,
+            (to.written - from.written) as f64 / 1e3,
             frames as f64 / wall,
             heard.sound.load(Ordering::Relaxed),
             state.playing,
