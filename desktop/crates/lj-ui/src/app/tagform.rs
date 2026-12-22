@@ -308,11 +308,10 @@ impl BulkField {
         if self.removed {
             return self.common.as_deref() != Some("");
         }
-        match &self.common {
-            Some(c) => c != &self.value,
-            // Different values stay unless something is typed.
-            None => !self.value.trim().is_empty(),
-        }
+        // An empty box keeps what the files hold (BulkTagForm.kt `edit`): one emptied by hand
+        // must not take the field out of every file, only "Remove from every file" does.
+        let typed = self.value.trim();
+        !typed.is_empty() && self.common.as_deref().map(str::trim) != Some(typed)
     }
 }
 
@@ -325,6 +324,16 @@ pub struct BulkForm {
     pub cover: CoverField,
     /// The tags each of `files` was filled from, in the same order (`save`).
     pub seen: Vec<TagSnapshot>,
+    /// The files that carry a year agree on it ("1999" and "1999-05-01" do; one without a year
+    /// abstains). Only then does a new year move the original release dates too: a year put over
+    /// files of different years is the compilation's, and each file's original date is its own.
+    pub years_agree: bool,
+}
+
+/// The four digits a year or a date starts with.
+fn leading_year(value: &str) -> Option<&str> {
+    let year = value.trim_start().get(..4)?;
+    year.bytes().all(|b| b.is_ascii_digit()).then_some(year)
 }
 
 impl BulkForm {
@@ -349,7 +358,13 @@ impl BulkForm {
                 )
             })
             .collect();
+        let mut years = ok
+            .iter()
+            .filter_map(|x| x.2.year.as_deref().and_then(leading_year));
+        let first_year = years.next();
+        let years_agree = years.all(|y| Some(y) == first_year);
         BulkForm {
+            years_agree,
             files: ok.iter().map(|x| (x.0.clone(), x.1.clone())).collect(),
             seen: ok.iter().map(|x| x.2.clone()).collect(),
             fields,
@@ -414,7 +429,10 @@ impl BulkForm {
     }
 
     pub fn edits(&self) -> TagEdits {
-        let mut e = TagEdits::default();
+        let mut e = TagEdits {
+            original_follows_year: self.years_agree,
+            ..TagEdits::default()
+        };
         for (f, b) in &self.fields {
             if !b.changed() {
                 continue;
@@ -791,5 +809,42 @@ mod tests {
         assert_eq!(form.changed_count(), 2);
         form.field_mut(Field::DiscTotal).unwrap().value = "x".into();
         assert!(!form.can_save());
+    }
+
+    #[test]
+    fn a_bulk_box_emptied_by_hand_keeps_the_field_in_every_file() {
+        let of = |n: &str| (n.into(), n.into(), snap());
+        let mut form = BulkForm::new(vec![of("/a"), of("/b")]);
+        let shared = form.field_mut(Field::Artist).unwrap();
+        assert!(shared.common.as_deref().is_some_and(|v| !v.is_empty()));
+        for empty in ["", "  "] {
+            shared.value = empty.into();
+            assert!(!shared.changed());
+        }
+        assert_eq!(form.edits().artist, None);
+        assert!(!form.can_save());
+        form.field_mut(Field::Artist).unwrap().removed = true;
+        assert_eq!(form.edits().artist.as_deref(), Some(""));
+        assert!(form.can_save());
+    }
+
+    #[test]
+    fn a_bulk_year_moves_original_dates_only_when_the_files_agree_on_the_year() {
+        let follows = |years: &[Option<&str>]| {
+            let files = years.iter().map(|y| {
+                let mut t = snap();
+                t.year = y.map(str::to_string);
+                ("/a".into(), "a".into(), t)
+            });
+            let mut form = BulkForm::new(files.collect());
+            form.field_mut(Field::Year).unwrap().value = "2020".into();
+            let e = form.edits();
+            assert_eq!(e.year.as_deref(), Some("2020"));
+            e.original_follows_year
+        };
+        assert!(follows(&[Some("1999"), Some("1999-05-01"), None]));
+        assert!(follows(&[None, None]));
+        assert!(!follows(&[Some("1999"), Some("2001")]));
+        assert!(!follows(&[Some("1999"), None, Some("2001-01-01")]));
     }
 }

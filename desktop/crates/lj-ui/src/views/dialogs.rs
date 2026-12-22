@@ -610,10 +610,11 @@ fn bulk_dialog<'a>(
             );
             for (fl, b) in form.ordered(album) {
                 let fl = *fl;
-                let placeholder = if b.common.is_none() && !b.removed {
-                    s::bulk_different()
-                } else {
-                    ""
+                // An emptied box keeps the value the files share, which it goes on naming.
+                let placeholder = match &b.common {
+                    _ if b.removed => "",
+                    None => s::bulk_different(),
+                    Some(shared) => shared.as_str(),
                 };
                 let on: Option<Box<dyn Fn(String) -> Message + 'a>> = if saving {
                     None
