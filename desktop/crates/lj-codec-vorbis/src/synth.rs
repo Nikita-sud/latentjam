@@ -104,6 +104,20 @@ impl BlockDecoder {
         self.pcm_len = 0;
     }
 
+    /// Takes a packet of block size `n` as decoded, for one whose sound and overlap nobody will
+    /// use: what the next packet gives is then only right in its length.
+    pub(crate) fn skip(&mut self, n: usize) -> usize {
+        self.pcm_len = 0;
+        let frames = if self.have_prev {
+            self.prev_n / 4 + n / 4
+        } else {
+            0
+        };
+        self.prev_n = n;
+        self.have_prev = true;
+        frames
+    }
+
     pub(crate) fn decode(&mut self, setup: &Setup, data: &[u8]) -> Outcome {
         self.pcm_len = 0;
         let mut br = BitReader::new(data);

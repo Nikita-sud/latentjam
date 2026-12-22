@@ -374,7 +374,11 @@ impl<R: Read + Seek> VorbisReader<R> {
             }
             return Ok(());
         }
-        match self.dec.decode(&self.setup, &p.data) {
+        let outcome = match self.unheard(&p)? {
+            Some(n) => Outcome::Audio(self.dec.skip(n)),
+            None => self.dec.decode(&self.setup, &p.data),
+        };
+        match outcome {
             Outcome::NotAudio => {}
             Outcome::Discarded => self.discarded += 1,
             Outcome::Audio(frames) => {
@@ -405,6 +409,36 @@ impl<R: Read + Seek> VorbisReader<R> {
             }
         }
         Ok(())
+    }
+
+    /// The block size of `p` when decoding it would change nothing we hand out: neither its own
+    /// frames nor those of the packet after it, the only ones its overlap goes into, reach
+    /// `emit_from`. After a seek that is all but the last two or three packets of the way from
+    /// the page we started at.
+    fn unheard(&mut self, p: &Pkt) -> Result<Option<usize>> {
+        let start = if self.primed {
+            self.pos_g
+        } else {
+            self.first_center
+        };
+        if start >= self.emit_from {
+            return Ok(None);
+        }
+        let Some(n) = packet_blocksize(&self.setup, &self.ident, &p.data) else {
+            return Ok(None);
+        };
+        if self.pending.is_empty() {
+            self.pending.extend(self.ogg.next_packet()?);
+        }
+        let Some(next) = self.pending.front() else {
+            return Ok(None);
+        };
+        let Some(m) = packet_blocksize(&self.setup, &self.ident, &next.data) else {
+            return Ok(None);
+        };
+        // At most what this packet finishes (half the largest block), and what the next does.
+        let frames = self.ident.blocksize[1] / 4 + n / 4 + n / 4 + m / 4;
+        Ok((start.saturating_add(frames as i64) <= self.emit_from).then_some(n))
     }
 
     fn resync(&mut self) -> Result<()> {
