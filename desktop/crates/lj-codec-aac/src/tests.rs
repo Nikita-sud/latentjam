@@ -93,7 +93,7 @@ pub(crate) fn noise_channel(
     w.put(0, 1);
 }
 
-fn noise_frame(level: u32) -> Vec<u8> {
+pub(crate) fn noise_frame(level: u32) -> Vec<u8> {
     let mut w = BitWriter::default();
     w.put(0, 3);
     w.put(0, 4);

@@ -45,6 +45,9 @@ use lj_mp4::{Mp4Demuxer, ReadAhead};
 use crate::adts::{AdtsFrame, AdtsIndex};
 use crate::core::{FrameDecoder, FrameError, MAX_OUTPUT};
 
+#[cfg(test)]
+mod noise_seek_tests;
+
 /// No access unit is larger: 6,144 bits a channel by the standard, 8,191 bytes by the ADTS
 /// length field (the phone's `AacPacketDecoder.MAX_PACKET_BYTES`).
 pub const MAX_PACKET_BYTES: usize = 16384;
