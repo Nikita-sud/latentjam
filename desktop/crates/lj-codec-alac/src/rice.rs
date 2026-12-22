@@ -11,6 +11,11 @@
 //! Where Apple's code reads from a 32-bit window (and so would see zeros where a code is longer
 //! than the window), this reads the real bits; the two agree whenever the cookie's `kb` is 16 or
 //! less (every known encoder writes 14).
+//!
+//! A value above 0xffff sets the mean to 0xffff. After a run of zeros (it may be empty) the value is
+//! written less one, and the format looks at the number as written; ffmpeg's encoder goes on as if it had
+//! looked at the value itself. The two part at one value only, 0x10000 right after a run:
+//! [`Residuals`] tells of it ([`Residuals::parted`]) and can go ffmpeg's way (`FFMPEG`).
 
 use std::hint::cold_path;
 
@@ -194,7 +199,7 @@ impl Window {
 /// The rare cases take and return the whole state by value: a reference to it would keep it in
 /// memory, where every residual would wait for the one before to be stored.
 #[derive(Clone, Copy)]
-pub(crate) struct Residuals<'a> {
+pub(crate) struct Residuals<'a, const FFMPEG: bool = false> {
     br: BitReader<'a>,
     window: Window,
     p: AgParams,
@@ -205,10 +210,12 @@ pub(crate) struct Residuals<'a> {
     left: usize,
     /// Zeros of a run still to be handed out (without end after an error).
     zeros: usize,
+    /// A value came for which the format and ffmpeg's encoder leave different means.
+    parted: bool,
     error: Option<&'static str>,
 }
 
-impl<'a> Residuals<'a> {
+impl<'a, const FFMPEG: bool> Residuals<'a, FFMPEG> {
     /// `num` residuals of at most `max_size` bits each from `br`'s position on.
     pub(crate) fn new(br: BitReader<'a>, p: AgParams, num: usize, max_size: u32) -> Self {
         Residuals {
@@ -220,6 +227,7 @@ impl<'a> Residuals<'a> {
             zmode: 0,
             left: num,
             zeros: 0,
+            parted: false,
             error: None,
         }
     }
@@ -237,6 +245,8 @@ impl<'a> Residuals<'a> {
         let mut pos = self.window.pos();
         let n = get_32bit(&self.br, &mut pos, mask(k), k, self.max_size);
         self.window = Window::at(&self.br, pos);
+        // Every value right after a run comes here: the mean is 0 then, and `k` at most 1.
+        self.parted |= n == N_MAX_MEAN_CLAMP && self.zmode != 0;
         (n, self)
     }
 
@@ -259,6 +269,11 @@ impl<'a> Residuals<'a> {
         self
     }
 
+    /// True when the format and ffmpeg's encoder have parted ways, also after an error.
+    pub(crate) fn parted(&self) -> bool {
+        self.parted
+    }
+
     /// The position after the residuals, or what was wrong with them.
     pub(crate) fn finish(self) -> Result<usize, &'static str> {
         if let Some(why) = self.error {
@@ -272,7 +287,7 @@ impl<'a> Residuals<'a> {
     }
 }
 
-impl Source for Residuals<'_> {
+impl<const FFMPEG: bool> Source for Residuals<'_, FFMPEG> {
     /// The next residual; not to be asked for more than `num` times.
     #[inline(always)]
     fn next(&mut self) -> i32 {
@@ -316,7 +331,7 @@ impl Source for Residuals<'_> {
             .wrapping_mul(ndecode)
             .wrapping_add(self.mb)
             .wrapping_sub(pb.wrapping_mul(self.mb) >> QBSHIFT);
-        if n > N_MAX_MEAN_CLAMP {
+        if n > N_MAX_MEAN_CLAMP || (FFMPEG && ndecode > N_MAX_MEAN_CLAMP) {
             cold_path();
             self.mb = N_MEAN_CLAMP_VAL;
         }
@@ -336,7 +351,7 @@ pub(crate) fn dyn_decomp(
     out: &mut [i32],
     max_size: u32,
 ) -> Result<(), &'static str> {
-    let mut residuals = Residuals::new(*br, p, out.len(), max_size);
+    let mut residuals = Residuals::<false>::new(*br, p, out.len(), max_size);
     for v in out.iter_mut() {
         *v = residuals.next();
     }

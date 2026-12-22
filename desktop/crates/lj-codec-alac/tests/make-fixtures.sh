@@ -28,7 +28,8 @@ FF="ffmpeg -hide_banner -loglevel error -y"
 
 # sig KIND SECONDS CHANNELS: a lavfi source with CHANNELS distinct channels.
 # music: chords with vibrato, a sweep, clicks and a noise floor; noise: loud white noise;
-# sparse: mostly digital silence with clicks (long zero runs); square: full-scale square wave.
+# sparse: mostly digital silence with clicks (long zero runs); square: full-scale square wave;
+# half: square wave at half scale, whose jumps make ffmpeg's encoder leave the format.
 sig() {
     kind=$1 d=$2 ch=$3
     exprs="" i=0
@@ -39,6 +40,7 @@ sig() {
             noise) e="0.95*(random($i)*2-1)" ;;
             sparse) e="if(lt(mod(t*7+$i*0.3\,1)\,0.004)\,0.8*sin(2*PI*1000*t)\,0)" ;;
             square) e="if(lt(mod(t*441*$f\,1)\,0.5)\,0.999\,-0.999)" ;;
+            half) e="if(lt(mod(t*147*$f\,1)\,0.5)\,0.5\,-0.5)" ;;
         esac
         exprs="${exprs}${exprs:+|}$e"
         i=$((i + 1))
@@ -83,7 +85,7 @@ enc() {
     if [ "$depth" = 16 ]; then sf=s16p; rf=s16le; else sf=s32p; rf=s32le; fi
     $FF -i "$m" -c:a alac -sample_fmt $sf "$@" "$out"
     case "$out" in speed_*) ;; *) $FF -i "$m" -f $rf "$out.ref" ;; esac
-    frames=$(($(stat -c %s "$out.ref" 2>/dev/null || echo 0) / (ch * (depth / 8 + (depth / 24)))))
+    frames=$(($(cat "$out.ref" 2>/dev/null | wc -c) / (ch * (depth / 8 + (depth / 24)))))
     case "$out" in speed_*) frames=$total ;; esac
     ff=$($FF -i "$out" -f $rf - | wc -c)
     ffcount=$((ff / (ch * (depth / 8 + (depth / 24)))))
@@ -99,6 +101,8 @@ master m_noise_96_2_24.wav noise 3 96000 2 24
 master m_sparse_44_2_16.wav sparse 5 44100 2 16
 master m_square_44_1_16.wav square 2 44100 1 16
 master m_square_48_2_24.wav square 2 48000 2 24
+master m_half_44_2_16.wav half 2 44100 2 16
+master m_half_44_2_24.wav half 2 44100 2 24
 
 echo "== sample rates"
 for sr in 8000 11025 12345 16000 22050 32000 44100 48000 64000 88200 96000 176400 192000 384000; do
@@ -120,7 +124,7 @@ done
 
 echo "== signals and encoder settings"
 # (Shell functions share variables: loop variables here must not be ones enc() sets.)
-for mm in m_music_44_2_16 m_music_44_2_24 m_noise_48_2_16 m_noise_96_2_24 m_sparse_44_2_16 m_square_44_1_16 m_square_48_2_24; do
+for mm in m_music_44_2_16 m_music_44_2_24 m_noise_48_2_16 m_noise_96_2_24 m_sparse_44_2_16 m_square_44_1_16 m_square_48_2_24 m_half_44_2_16 m_half_44_2_24; do
     for lvl in 0 1 2; do
         enc "${mm#m_}_cl$lvl.m4a" $mm.wav -compression_level $lvl
     done

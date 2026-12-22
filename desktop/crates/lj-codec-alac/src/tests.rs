@@ -889,18 +889,16 @@ fn encoder_paths_reach_the_decoder() {
     assert_eq!((f.escape, f.shifted, f.matrixed), (0, 0, 1));
 }
 
-/// Packets from the test encoder, decoded by Apple's reference decoder (tests/apple-ref, run only
-/// when `LJ_ALAC_APPLE_REF` names its binary) and by this crate: the output must match byte for
+/// Packets from the test encoder, decoded by Apple's reference decoder (tests/apple-ref; ignored:
+/// run with `LJ_ALAC_APPLE_REF` naming its binary and `-- --ignored`) and by this crate: the output must match byte for
 /// byte. Covers what ffmpeg's encoder never writes: 20- and 32-bit, mode != 0, order 31, LFE,
 /// DSE, FIL, frame lengths other than 4096, partial counts in the first element only, Rice
 /// escapes, any `mixRes`, `kb`/`mb`/`pb`. Stays inside what Apple's code defines (no shift at 16
 /// and 20 bits, `denshift` >= 1, `kb` <= 16, no 33-bit channels, `mixBits` < 32).
 #[test]
+#[ignore = "needs LJ_ALAC_APPLE_REF, Apple's decoder built by tests/apple-ref/build.sh"]
 fn apple_reference_agrees() {
-    let Some(bin) = std::env::var_os("LJ_ALAC_APPLE_REF") else {
-        eprintln!("LJ_ALAC_APPLE_REF not set; skipped");
-        return;
-    };
+    let bin = std::env::var_os("LJ_ALAC_APPLE_REF").expect("LJ_ALAC_APPLE_REF is not set");
     let tmp = std::env::temp_dir().join(format!("lj-alac-apple-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).unwrap();
     let mut rng = Rng(0xA11CE);

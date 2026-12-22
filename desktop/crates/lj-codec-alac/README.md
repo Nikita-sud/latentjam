@@ -60,11 +60,22 @@ A cookie with a `chan` atom that names a different layout keeps the bitstream or
   defined: a packet that runs past its end is an error, the shift buffer applies at every
   depth, `denshift` 0 is a shift by 0, a `kb` above 16 is honoured.
 
+## Files of ffmpeg's that leave the format
+
+After a run of zeros a value is written less one. When it is above 0xffff the running mean is set
+to 0xffff; the format looks at the number as written, ffmpeg's encoder (seen in the files 8.0
+writes) goes on as if it had looked at the value itself. They part at one value, a residual of
++32768 right after a run, which takes a jump of half the full range in a pair at 16 bits (or at 24
+with a byte shifted off); from there on the packet reads as noise by the format. `FrameDecoder`
+reads such a packet a second time ffmpeg's way, only when the value came and the first reading
+did not hold, and takes the second only when it holds and ends with the packet (`frame.rs` says
+what holds means). Packets by the format, Apple's encoder's among them, never change.
+
 ## Tests
 
 - `cargo test -p lj-codec-alac --release`: unit tests over a test-only encoder (`src/testenc.rs`).
 - `tests/make-fixtures.sh` builds a corpus with ffmpeg into `$LJ_ALAC_FIXTURES`;
   `tests/fixtures.rs` checks it (lossless against the original PCM, lengths, seeks, damaged
-  files, speed) and skips when the variable is unset.
+  files, speed) with `-- --ignored`.
 - `tests/apple-ref/` builds Apple's vendored decoder as an external reference program; the unit
-  test `apple_reference_agrees` compares outputs when `LJ_ALAC_APPLE_REF` names it.
+  test `apple_reference_agrees` compares outputs, with `LJ_ALAC_APPLE_REF` naming it and `-- --ignored`.
