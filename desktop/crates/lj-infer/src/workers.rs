@@ -97,16 +97,21 @@ fn drain(shared: &Shared, f: &(dyn Fn(usize) + Sync), tasks: usize) {
 fn worker(shared: Arc<Shared>) {
     let gate = &shared.gate.0;
     loop {
-        // join the job if it is open and has a seat
-        let join = gate.fetch_update(Ordering::Acquire, Ordering::Relaxed, |g| {
-            (g & QUIT == 0 && g & OPEN != 0 && g & SEATS != 0).then(|| g - SEAT + INSIDE)
-        });
-        if let Err(g) = join {
-            if g & QUIT != 0 {
-                return;
-            }
+        let g = gate.load(Ordering::Relaxed);
+        if g & QUIT != 0 {
+            return;
+        }
+        if g & OPEN == 0 || g & SEATS == 0 {
             // nothing for this thread: sleep until unparked (spurious wake-ups loop back here)
             std::thread::park();
+            continue;
+        }
+        // join the job
+        let inside = g - SEAT + INSIDE;
+        if gate
+            .compare_exchange_weak(g, inside, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
             continue;
         }
         // SAFETY: this thread is inside the job, so the caller neither writes `job` nor returns
