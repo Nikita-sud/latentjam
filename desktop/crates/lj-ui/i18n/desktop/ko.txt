@@ -858,8 +858,8 @@ ko.other: 백업을 내보냈습니다. 감상 기록, 플레이리스트 또는
 ## since the program started), so the library shows them for now, and SMART and the analysis do
 ## not take the library until it reads. Nothing is changed; it is read again on the next change
 ## of the library and when the window comes back to the front.
-en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
-ko: LatentJam에서 제거한 곡을 지금 읽을 수 없어 당분간 표시됩니다. 읽을 수 있을 때까지 SMART와 분석은 기다립니다. 아무것도 변경되지 않습니다.
+en: The list of tracks removed from LatentJam can't be read right now, so those tracks are shown for now. SMART and the analysis wait until it can be read. The song files are not affected.
+ko: LatentJam에서 제거한 곡의 목록을 지금 읽을 수 없어 해당 곡이 당분간 표시됩니다. 목록을 읽을 수 있을 때까지 SMART와 분석은 기다립니다. 곡 파일에는 영향이 없습니다.
 
 [backup_sections_kept]
 ## A line after "Backup restored" when a replace left sections as they were: the backup has
@@ -916,21 +916,21 @@ ko: 파일 중 하나가 사용 중이어서 지금은 감상 기록을 지울 �
 ## A snackbar after Clear listening history: the history itself was cleared, but something that
 ## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
 ## listens kept back during a restore) could not be removed; it stays until asked again.
-en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
+en: The listening history was cleared, but some of what goes with it could not be removed right now. Press “Clear listening history” again in a moment.
 ko: 감상 기록은 지워졌지만 함께 지워야 할 일부 데이터를 지금은 삭제할 수 없습니다. 잠시 후 ‘감상 기록 삭제’를 다시 누르세요.
 
 [history_clear_unfinished]
 ## A message when the program starts: Clear listening history was cut off last time (the power
 ## went, the program was stopped) and the start could not finish it (a file is busy, the disk takes
 ## no changes). It is tried again at the next change and at the next start.
-en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
+en: The last clearing of the listening history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press “Clear listening history” again.
 ko: 지난번 감상 기록 지우기가 중단되어 기록 일부를 아직 지우지 못했습니다. LatentJam이 자동으로 다시 시도하며, ‘감상 기록 삭제’를 다시 눌러도 됩니다.
 
 [history_clear_kept]
 ## A message, mostly when the program starts: Clear listening history was cut off last time, and by
 ## the time it was finished some of its files had changed or been put in place from elsewhere (an
 ## older version ran, the data was copied), so they were left as they are. Not tried again.
-en: The last Clear history was cut off, and some of the history was kept because it may be newer. To clear it too, press Clear history again.
+en: The last clearing of the listening history was cut off, and some of the history was kept because it may be newer. To clear it too, press “Clear listening history” again.
 ko: 지난번 기록 지우기가 중단되었고, 일부 기록은 더 새로운 것일 수 있어 남겨 두었습니다. 그것도 지우려면 ‘감상 기록 삭제’를 다시 누르세요.
 
 [clear_history_copies]

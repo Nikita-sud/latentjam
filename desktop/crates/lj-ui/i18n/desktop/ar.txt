@@ -888,8 +888,8 @@ ar.other: تم تصدير النسخة الاحتياطية. %1$d سطر من س
 ## since the program started), so the library shows them for now, and SMART and the analysis do
 ## not take the library until it reads. Nothing is changed; it is read again on the next change
 ## of the library and when the window comes back to the front.
-en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
-ar: لا يمكن قراءة المقاطع التي أُزيلت من LatentJam الآن، لذلك تظهر مؤقتًا. ينتظر SMART والتحليل حتى يمكن قراءتها؛ لا يتغير شيء.
+en: The list of tracks removed from LatentJam can't be read right now, so those tracks are shown for now. SMART and the analysis wait until it can be read. The song files are not affected.
+ar: لا يمكن الآن قراءة قائمة المقاطع التي أُزيلت من LatentJam، لذلك تظهر هذه المقاطع مؤقتًا. ينتظر SMART والتحليل حتى يمكن قراءة القائمة. ملفات الأغاني لم تتأثر.
 
 [backup_sections_kept]
 ## A line after "Backup restored" when a replace left sections as they were: the backup has
@@ -946,21 +946,21 @@ ar: تعذّر مسح سجل الاستماع الآن لأن أحد ملفات�
 ## A snackbar after Clear listening history: the history itself was cleared, but something that
 ## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
 ## listens kept back during a restore) could not be removed; it stays until asked again.
-en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
+en: The listening history was cleared, but some of what goes with it could not be removed right now. Press “Clear listening history” again in a moment.
 ar: تم مسح سجل الاستماع، لكن تعذّر الآن إزالة بعض ما يرتبط به. اضغط على «مسح سجل الاستماع» مرة أخرى بعد قليل.
 
 [history_clear_unfinished]
 ## A message when the program starts: Clear listening history was cut off last time (the power
 ## went, the program was stopped) and the start could not finish it (a file is busy, the disk takes
 ## no changes). It is tried again at the next change and at the next start.
-en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
+en: The last clearing of the listening history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press “Clear listening history” again.
 ar: توقفت آخر عملية لمسح سجل الاستماع قبل اكتمالها، وتعذّر حتى الآن مسح جزء من السجل. سيحاول LatentJam مرة أخرى تلقائيًا، أو يمكنك الضغط على «مسح سجل الاستماع» مرة أخرى.
 
 [history_clear_kept]
 ## A message, mostly when the program starts: Clear listening history was cut off last time, and by
 ## the time it was finished some of its files had changed or been put in place from elsewhere (an
 ## older version ran, the data was copied), so they were left as they are. Not tried again.
-en: The last Clear history was cut off, and some of the history was kept because it may be newer. To clear it too, press Clear history again.
+en: The last clearing of the listening history was cut off, and some of the history was kept because it may be newer. To clear it too, press “Clear listening history” again.
 ar: توقّفت عملية مسح السجل الأخيرة قبل أن تكتمل، وأُبقي على جزء من السجل لأنه قد يكون أحدث. لمسحه أيضًا، اضغط على «مسح سجل الاستماع» مرة أخرى.
 
 [clear_history_copies]

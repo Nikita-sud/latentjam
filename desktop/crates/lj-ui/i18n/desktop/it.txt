@@ -864,8 +864,8 @@ it.other: Backup esportato. %1$d righe della cronologia di ascolto, delle playli
 ## since the program started), so the library shows them for now, and SMART and the analysis do
 ## not take the library until it reads. Nothing is changed; it is read again on the next change
 ## of the library and when the window comes back to the front.
-en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
-it: I brani rimossi da LatentJam non si possono leggere ora, quindi per ora vengono mostrati. SMART e l’analisi aspettano finché non si potranno leggere; non viene cambiato nulla.
+en: The list of tracks removed from LatentJam can't be read right now, so those tracks are shown for now. SMART and the analysis wait until it can be read. The song files are not affected.
+it: L’elenco dei brani rimossi da LatentJam non si può leggere ora, quindi per ora quei brani vengono mostrati. SMART e l’analisi aspettano finché non si potrà leggere. I file dei brani non sono interessati.
 
 [backup_sections_kept]
 ## A line after "Backup restored" when a replace left sections as they were: the backup has
@@ -922,21 +922,21 @@ it: Non è stato possibile cancellare ora la cronologia di ascolto perché uno d
 ## A snackbar after Clear listening history: the history itself was cleared, but something that
 ## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
 ## listens kept back during a restore) could not be removed; it stays until asked again.
-en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
+en: The listening history was cleared, but some of what goes with it could not be removed right now. Press “Clear listening history” again in a moment.
 it: La cronologia di ascolto è stata cancellata, ma una parte di ciò che la accompagna non è stato possibile rimuoverla ora. Tra un momento premi di nuovo “Cancella cronologia di ascolto”.
 
 [history_clear_unfinished]
 ## A message when the program starts: Clear listening history was cut off last time (the power
 ## went, the program was stopped) and the start could not finish it (a file is busy, the disk takes
 ## no changes). It is tried again at the next change and at the next start.
-en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
+en: The last clearing of the listening history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press “Clear listening history” again.
 it: L’ultima cancellazione della cronologia di ascolto è stata interrotta e una parte della cronologia non è ancora stata cancellata. LatentJam riproverà da solo, oppure puoi premere di nuovo “Cancella cronologia di ascolto”.
 
 [history_clear_kept]
 ## A message, mostly when the program starts: Clear listening history was cut off last time, and by
 ## the time it was finished some of its files had changed or been put in place from elsewhere (an
 ## older version ran, the data was copied), so they were left as they are. Not tried again.
-en: The last Clear history was cut off, and some of the history was kept because it may be newer. To clear it too, press Clear history again.
+en: The last clearing of the listening history was cut off, and some of the history was kept because it may be newer. To clear it too, press “Clear listening history” again.
 it: L’ultima cancellazione della cronologia è stata interrotta e una parte è stata conservata perché potrebbe essere più recente. Per cancellare anche quella, premi di nuovo “Cancella cronologia di ascolto”.
 
 [clear_history_copies]

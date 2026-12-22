@@ -864,8 +864,8 @@ fr.other: Sauvegarde exportée. %1$d lignes de l’historique d’écoute, des p
 ## since the program started), so the library shows them for now, and SMART and the analysis do
 ## not take the library until it reads. Nothing is changed; it is read again on the next change
 ## of the library and when the window comes back to the front.
-en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
-fr: Les morceaux retirés de LatentJam ne peuvent pas être lus pour le moment ; ils sont donc affichés en attendant. SMART et l’analyse attendent qu’ils puissent être lus ; rien n’est modifié.
+en: The list of tracks removed from LatentJam can't be read right now, so those tracks are shown for now. SMART and the analysis wait until it can be read. The song files are not affected.
+fr: La liste des morceaux retirés de LatentJam ne peut pas être lue pour le moment ; ces morceaux sont donc affichés en attendant. SMART et l’analyse attendent qu’elle puisse être lue. Les fichiers des morceaux ne sont pas touchés.
 
 [backup_sections_kept]
 ## A line after "Backup restored" when a replace left sections as they were: the backup has
@@ -922,21 +922,21 @@ fr: L’historique d’écoute n’a pas pu être effacé pour l’instant, car 
 ## A snackbar after Clear listening history: the history itself was cleared, but something that
 ## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
 ## listens kept back during a restore) could not be removed; it stays until asked again.
-en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
+en: The listening history was cleared, but some of what goes with it could not be removed right now. Press “Clear listening history” again in a moment.
 fr: L’historique d’écoute a été effacé, mais une partie de ce qui l’accompagne n’a pas pu être supprimée pour l’instant. Cliquez de nouveau sur « Effacer l’historique d’écoute » dans un instant.
 
 [history_clear_unfinished]
 ## A message when the program starts: Clear listening history was cut off last time (the power
 ## went, the program was stopped) and the start could not finish it (a file is busy, the disk takes
 ## no changes). It is tried again at the next change and at the next start.
-en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
+en: The last clearing of the listening history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press “Clear listening history” again.
 fr: Le dernier effacement de l’historique d’écoute a été interrompu, et une partie de l’historique n’a pas encore pu être effacée. LatentJam réessaiera de lui-même, ou vous pouvez cliquer de nouveau sur « Effacer l’historique d’écoute ».
 
 [history_clear_kept]
 ## A message, mostly when the program starts: Clear listening history was cut off last time, and by
 ## the time it was finished some of its files had changed or been put in place from elsewhere (an
 ## older version ran, the data was copied), so they were left as they are. Not tried again.
-en: The last Clear history was cut off, and some of the history was kept because it may be newer. To clear it too, press Clear history again.
+en: The last clearing of the listening history was cut off, and some of the history was kept because it may be newer. To clear it too, press “Clear listening history” again.
 fr: Le dernier effacement de l’historique a été interrompu, et une partie de l’historique a été conservée car elle est peut-être plus récente. Pour l’effacer aussi, cliquez de nouveau sur « Effacer l’historique d’écoute ».
 
 [clear_history_copies]
