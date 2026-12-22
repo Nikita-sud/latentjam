@@ -114,7 +114,7 @@ mod imp {
     use std::arch::x86_64::*;
 
     #[derive(Clone, Copy)]
-    pub(crate) struct V4(__m128);
+    pub(crate) struct V4(pub(crate) __m128);
 
     impl V4 {
         #[inline(always)]

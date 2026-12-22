@@ -167,14 +167,70 @@ impl HuffTable {
 /// One codeword of a spectral codebook.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Spectral {
-    /// Its two or four values.
-    pub value: [i8; 4],
+    /// Its two or four values, as bytes from the lowest on.
+    value: u32,
     /// Its bits; 0: no codeword (or, in the table, see `with_signs`).
-    pub length: u8,
+    length: u8,
     /// Its bits and those of the signs after it. In the table with `length` 0: how many more
     /// bits tell longer codewords apart, in the entries from `at` on.
-    pub with_signs: u8,
+    with_signs: u8,
+    /// Where in [`SIGNS`] the signs of its values are, and [`ESCAPE`].
     at: u16,
+}
+
+/// Set in [`Spectral::at`] where a value is 16.
+const ESCAPE: u16 = 0x8000;
+
+/// For each choice of values that have a sign and each next four bits: all ones in the bytes of
+/// the values that are negative, when the signs come one by one from the highest bit on. (The
+/// last sixteen are never used: with them an index of a byte and four bits is always inside.)
+static SIGNS: [u32; 256 + 16] = {
+    let mut table = [0u32; 256 + 16];
+    let mut i = 0;
+    while i < 256 {
+        let (signed, bits) = (i >> 4, i & 15);
+        let (mut value, mut taken) = (0, 0);
+        while value < 4 {
+            if signed >> value & 1 != 0 {
+                if bits << taken & 8 != 0 {
+                    table[i] |= 0xff << (8 * value);
+                }
+                taken += 1;
+            }
+            value += 1;
+        }
+        i += 1;
+    }
+    table
+};
+
+impl Spectral {
+    /// Its bits and those of its signs.
+    #[inline(always)]
+    pub fn bits(&self) -> u32 {
+        self.with_signs as u32
+    }
+
+    /// Whether a value is 16, which in codebook 11 means that more of it follows.
+    #[inline(always)]
+    pub fn escapes(&self) -> bool {
+        self.at & ESCAPE != 0
+    }
+
+    /// The values with the signs that follow the codeword at the top of `word`, a byte each.
+    #[inline(always)]
+    pub fn signed(&self, word: u64) -> u32 {
+        let next = (word << (self.length % 64) >> 60) as usize;
+        let minus = SIGNS[self.at as u8 as usize + next];
+        // -x is !x + 1: no byte overflows, for no value that is negated is 0.
+        (self.value ^ minus).wrapping_add(minus & 0x0101_0101)
+    }
+
+    /// The values without signs, or of a codebook whose values have them.
+    #[inline(always)]
+    pub fn plain(&self) -> u32 {
+        self.value
+    }
 }
 
 /// A spectral codebook: the same table with the values in it, so that one look gives all the
@@ -182,51 +238,63 @@ pub struct Spectral {
 #[derive(Debug)]
 pub struct SpectralTable {
     code: HuffTable,
-    entries: Vec<Spectral>,
+    first: Box<[Spectral; 1 << FIRST]>,
+    /// The entries for the codewords longer than that, after one that is none.
+    more: Vec<Spectral>,
 }
 
 impl SpectralTable {
     /// `signs`: a sign bit follows the codeword for each value that is not 0.
     pub fn new(rows: &'static [HuffRow], signs: bool) -> Self {
         let code = HuffTable::new(rows);
-        let entries = code
-            .entries
-            .iter()
-            .map(|e| {
-                if e.length == 0 {
-                    return Spectral {
-                        with_signs: e.more,
-                        at: e.row,
-                        ..Spectral::default()
-                    };
-                }
-                // No codebook has a value a byte does not hold.
-                let value = rows[e.row as usize].value.map(|v| v as i8);
-                let some = value.iter().filter(|&&v| signs && v != 0).count() as u8;
-                Spectral {
-                    value,
-                    length: e.length,
-                    with_signs: e.length + some,
-                    at: 0,
-                }
-            })
-            .collect();
-        SpectralTable { code, entries }
+        let mut entries = code.entries.iter().map(|e| {
+            if e.length == 0 {
+                return Spectral {
+                    with_signs: e.more,
+                    // From 1 on; 0, for no codeword, is an entry of its own that is none.
+                    at: (e.row + 1).saturating_sub(1 << FIRST),
+                    ..Spectral::default()
+                };
+            }
+            // No codebook has a value a byte does not hold.
+            let value = rows[e.row as usize].value.map(|v| v as i8);
+            let signed = (0..4).filter(|&i| signs && value[i] != 0);
+            let some = signed.clone().count() as u8;
+            let escape = if value.contains(&16) { ESCAPE } else { 0 };
+            Spectral {
+                value: u32::from_le_bytes(value.map(|v| v as u8)),
+                length: e.length,
+                with_signs: e.length + some,
+                at: signed.fold(0, |all, i| all | 16 << i) | escape,
+            }
+        });
+        let first = entries.by_ref().take(1 << FIRST).collect::<Vec<_>>();
+        let first = first.into_boxed_slice().try_into().expect("a whole table");
+        let more = [Spectral::default()].into_iter().chain(entries).collect();
+        SpectralTable { code, first, more }
     }
 
     /// The codeword at the top of `word` (see [`BitReader::peek`]).
-    #[inline]
+    #[inline(always)]
     pub fn look_up(&self, word: u64) -> Option<Spectral> {
-        let mut e = *self.entries.get((word >> (64 - FIRST)) as usize)?;
+        let mut e = self.first[(word >> (64 - FIRST)) as usize];
         if e.length == 0 {
-            // No codeword has `with_signs` 0 here, and finds nothing either.
+            // No codeword has `with_signs` 0 here, and finds the entry that is none.
             let next = (word << FIRST) >> 1 >> (63 - e.with_signs as u32 % 64);
-            e = *self.entries.get(e.at as usize + next as usize)?;
-            if e.length == 0 || e.length as u32 <= FIRST {
+            e = *self.more.get(e.at as usize + next as usize)?;
+            if e.length == 0 {
                 return None;
             }
         }
         Some(e)
+    }
+
+    /// The most bits a codeword takes with its signs.
+    #[cfg(test)]
+    pub fn longest(&self) -> u32 {
+        let codes = self.first.iter().chain(&self.more);
+        let codes = codes.filter(|c| c.length != 0);
+        codes.map(Spectral::bits).max().expect("a codeword")
     }
 
     /// See [`HuffTable::decode`].
