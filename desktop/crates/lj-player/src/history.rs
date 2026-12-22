@@ -26,6 +26,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use lj_backup::clearing;
 use lj_history::files::{names, FileHistoryStore, LinesFile, LinesStore};
 use lj_history::smart_recorder::{SmartLogRecorder, StartSeen};
 use lj_history::types::{ListenEvent, ListenStart};
@@ -39,27 +40,7 @@ use crate::state::ClearOutcome;
 /// A pause taken back within this is not the end of a sitting (PlaybackHistoryRecorder.kt:334).
 pub const PAUSE_SETTLE_MS: i64 = 1_000;
 
-/// The listens that finished while a restore held the log, until they are in it: lines of the
-/// log's own format, in the order they finished. Not one of the backup's files
-/// (`lj_backup::engine::FILES`), so a restore neither replaces nor removes it, and a backup does
-/// not carry it: its listens are carried once they are in the log, which they are before the
-/// next listen is written and at the next start.
-pub const HELD_LISTENS_FILE: &str = "listening_history.held.log";
-
-/// Beside [`HELD_LISTENS_FILE`], as it is: the listens a quit during a restore could not append
-/// to that file (it refused them while the program ran too), so the quit need not write them into
-/// the log the restore is replacing. Added to the log with that file's, after them.
-pub const HELD_LISTENS_SPARE_FILE: &str = "listening_history.held.spare.log";
-
-/// The files of the data folder that [`HistoryRecorder::forget`] removes or empties.
-pub const CLEARED_FILES: [&str; 6] = [
-    names::LISTENING_HISTORY,
-    HELD_LISTENS_FILE,
-    HELD_LISTENS_SPARE_FILE,
-    names::SMART_IMPRESSIONS,
-    names::FAVORITE_TIMES,
-    names::FORYOU_IMPRESSIONS,
-];
+pub use lj_backup::clearing::{CLEARED_FILES, HELD_LISTENS_FILE, HELD_LISTENS_SPARE_FILE};
 
 /// What the history needs of one player state.
 #[derive(Clone, Debug, PartialEq)]
@@ -119,6 +100,9 @@ pub struct HistoryRecorder {
     /// Tests: the held listens' files cannot be removed (a busy file on Windows).
     #[cfg(test)]
     held_delete_fails: bool,
+    /// Tests: [`HistoryRecorder::forget`] ends after this many of its steps, as a power cut would.
+    #[cfg(test)]
+    stops_after: Option<usize>,
 }
 
 /// Whether `event` is one of `counts` not yet matched: if so, it is matched now (one for one).
@@ -152,7 +136,11 @@ impl HistoryRecorder {
     /// the adding, finishes one this run left; a restore that finished later still never
     /// replaces the log those listens went into (it holds neither the restore's bytes nor the
     /// ones before it), so they land in the log that stays.
+    ///
+    /// Before all that, a "Clear history" a stop cut off is finished
+    /// (`lj_backup::clearing::finish_at_start`): nothing of the history is read before it.
     pub fn in_directory(data_dir: &Path) -> HistoryRecorder {
+        clearing::finish_at_start(data_dir);
         let held_file = FileHistoryStore::new(data_dir.join(HELD_LISTENS_FILE));
         // One look at the folder; nothing more unless a stop left held listens.
         let spare_file = FileHistoryStore::new(data_dir.join(HELD_LISTENS_SPARE_FILE));
@@ -179,6 +167,8 @@ impl HistoryRecorder {
             data_dir: data_dir.to_path_buf(),
             #[cfg(test)]
             held_delete_fails: false,
+            #[cfg(test)]
+            stops_after: None,
         };
         if recorder.held_on_disk {
             let _data = lj_backup::device::lock_data();
@@ -241,25 +231,35 @@ impl HistoryRecorder {
     }
 
     /// "Clear history": the log, the listens a restore holds back, SMART's impression log, the
-    /// heart times and the For You offers go, all here on the player's thread under the data
-    /// folder's lock (so a quit right after it, or a window that never hears the answer, leaves
-    /// none of them behind next to an emptied log); the listen in progress began before the
-    /// clearing and is not written into the emptied log; the next play is recorded.
+    /// heart times and the For You offers go, and the damaged copies of these files set aside
+    /// (`<name>.bad`, ...), all here on the player's thread under the data folder's lock (so a
+    /// quit right after it, or a window that never hears the answer, leaves none of them behind
+    /// next to an emptied log); the listen in progress began before the clearing and is not
+    /// written into the emptied log; the next play is recorded.
     ///
     /// Nothing that cannot be undone happens before every step that may refuse was checked:
-    /// 1. each held listens' file is opened for writing (it can then be emptied at worst);
-    ///    one that cannot be refuses the clearing, nothing touched;
-    /// 2. the log is read (a log that cannot be read refuses) and removed in one step (a log
+    /// 1. each held listens' file is opened for writing (it can then be emptied at worst), and
+    ///    each damaged copy is asked whether it can be removed; one that cannot refuses the
+    ///    clearing, nothing touched;
+    /// 2. what is about to go is noted on the disk ([`clearing::begin`]); a folder that takes no
+    ///    changes refuses here, nothing touched;
+    /// 3. the log is read (a log that cannot be read refuses) and removed in one step (a log
     ///    that cannot be removed refuses, nothing touched: the held files are still whole);
-    /// 3. only then the held files are removed (or emptied when busy), and the impression log,
-    ///    the heart times and the offers are emptied.
+    /// 4. only then the held files are removed (or emptied when busy), the impression log, the
+    ///    heart times and the offers are emptied, and the damaged copies are removed;
+    /// 5. the note goes.
     ///
-    /// A step of 3 that fails all the same (a file taken by another program between its check
+    /// A hard stop (power, a killed process) anywhere between 2 and 5 leaves the note, and the
+    /// next start clears the rest before anything reads the history. A note that cannot be
+    /// written for another reason (a full disk) does not refuse the clearing, which may well be
+    /// how the listener makes room: it only leaves such a stop unfinished, and as the window got
+    /// no answer then, nothing was said to be cleared; what stayed can be cleared again.
+    ///
+    /// A step of 4 that fails all the same (a file taken by another program between its check
     /// and its clearing, a disk that fails just then) leaves that file as it was: the answer is
-    /// [`ClearOutcome::Partly`], for the listener to be told and to ask again; no listen is lost
-    /// that was not asked to go. A hard stop (power, a killed process) in the few milliseconds
-    /// of 3 leaves what it had not reached; the window never got its answer then, so nothing
-    /// was shown as cleared.
+    /// [`ClearOutcome::Partly`], for the listener to be told and to ask again, and the note stays,
+    /// so it is tried again before the next write and at the next start; no listen is lost that
+    /// was not asked to go.
     pub fn forget(&mut self) -> ClearOutcome {
         let _data = lj_backup::device::lock_data();
         self.read_again_after_a_restore();
@@ -274,9 +274,34 @@ impl HistoryRecorder {
                 }
             }
         }
+        let copies = clearing::damaged_copies(&self.data_dir);
+        for path in &copies {
+            if let Err(e) = clearing::can_be_removed(path) {
+                eprintln!(
+                    "[history] {} cannot be removed ({e}); nothing is cleared",
+                    path.display()
+                );
+                return ClearOutcome::Refused;
+            }
+        }
+        if let Err(e) = clearing::begin(&self.data_dir) {
+            use std::io::ErrorKind::{PermissionDenied, ReadOnlyFilesystem};
+            if matches!(e.kind(), PermissionDenied | ReadOnlyFilesystem) {
+                eprintln!("[history] the data folder takes no changes ({e}); nothing is cleared");
+                return ClearOutcome::Refused;
+            }
+            eprintln!("[history] the clearing could not be noted, and goes on without: {e}");
+        }
+        if self.stopped_after(1) {
+            return ClearOutcome::Partly;
+        }
         if let Err(e) = self.history.clear() {
             eprintln!("[history] the history could not be cleared: {e}");
+            clearing::end(&self.data_dir);
             return ClearOutcome::Refused;
+        }
+        if self.stopped_after(2) {
+            return ClearOutcome::Partly;
         }
         let mut complete = true;
         if self.held_on_disk {
@@ -298,6 +323,9 @@ impl HistoryRecorder {
         }
         self.tracker = HistorySessionTracker::default();
         self.ignore_play_in_progress();
+        if self.stopped_after(3) {
+            return ClearOutcome::Partly;
+        }
         // The impression log goes with the history (App.kt's clear history).
         if let Err(e) = self.smart_log.forget_all() {
             eprintln!("[history] the SMART log could not be cleared: {e}");
@@ -306,17 +334,47 @@ impl HistoryRecorder {
         // When each song was hearted is listening data (App.kt:4810), and so is what For You
         // offered. Emptied as the window's own stores empty them; the window reads them again
         // (every change of theirs reads the file again first when another writer changed it).
-        for name in [names::FAVORITE_TIMES, names::FORYOU_IMPRESSIONS] {
+        for (step, name) in [(4, names::FAVORITE_TIMES), (5, names::FORYOU_IMPRESSIONS)] {
+            if self.stopped_after(step) {
+                return ClearOutcome::Partly;
+            }
             if let Err(e) = Self::empty_lines(&self.data_dir.join(name)) {
                 eprintln!("[history] {name} could not be cleared: {e}");
                 complete = false;
             }
         }
+        for (path, step) in copies.iter().zip(6..) {
+            if self.stopped_after(step) {
+                return ClearOutcome::Partly;
+            }
+            let removed =
+                lj_core::atomic_file::while_busy(|| lj_history::files::delete_durably(path));
+            if let Err(e) = removed {
+                eprintln!("[history] {} could not be removed: {e}", path.display());
+                complete = false;
+            }
+        }
+        if self.stopped_after(6 + copies.len()) {
+            return ClearOutcome::Partly;
+        }
         if complete {
+            clearing::end(&self.data_dir);
             ClearOutcome::Cleared
         } else {
+            clearing::leave(&self.data_dir);
             ClearOutcome::Partly
         }
+    }
+
+    /// Whether a test stops [`forget`](Self::forget) after its step `step`.
+    #[cfg(test)]
+    fn stopped_after(&self, step: usize) -> bool {
+        self.stops_after == Some(step)
+    }
+
+    #[cfg(not(test))]
+    fn stopped_after(&self, _step: usize) -> bool {
+        false
     }
 
     /// Whether a held listens' file can be cleared by [`clear_held`](Self::clear_held): it is
@@ -487,7 +545,13 @@ impl HistoryRecorder {
     /// same millisecond and played as long are one. A line of a file that is no listen (a
     /// damaged one, the end of a write a stop cut off) is not lost: that file is kept aside,
     /// under `<name>.bad`, instead of removed.
+    ///
+    /// Not while a "Clear history" is unfinished: the files may hold listens it is still to
+    /// clear, and those must not get into the log. The listens held since stay there meanwhile.
     fn add_held_listens(&mut self) {
+        if clearing::is_unfinished(&self.data_dir) {
+            return;
+        }
         let mut read: [(Vec<ListenEvent>, usize); 2] = Default::default();
         for (file, (events, unreadable)) in [&mut self.held_file, &mut self.spare_file]
             .into_iter()
@@ -1449,6 +1513,242 @@ mod tests {
         let recorder = HistoryRecorder::in_directory(&dir);
         assert_eq!(ids(&recorder), ["a", "b"]);
         assert_eq!(names_in(&dir), ["listening_history.log"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A data folder with something in every file "Clear history" clears, two damaged copies, and
+    /// what it must not touch.
+    fn full_folder(name: &str) -> (PathBuf, HistoryRecorder) {
+        let dir = scratch(name);
+        let mut recorder = HistoryRecorder::in_directory(&dir);
+        recorder.write(listen("before", 1_000), false, 1_000);
+        recorder.hold();
+        recorder.write(listen("during", 3_000), false, 3_000);
+        for (name, text) in [
+            (HELD_LISTENS_SPARE_FILE, "spare\n"),
+            (names::SMART_IMPRESSIONS, "impression\n"),
+            (names::FAVORITE_TIMES, "ft1|61|100"),
+            (names::FORYOU_IMPRESSIONS, "v1|61|hero|20000"),
+            ("listening_history.log.bad", "damaged"),
+            ("favorite_times.txt.bad.2", "damaged"),
+            (names::FAVORITES, "61"),
+            ("favorites.txt.bad", "hearts"),
+            ("listening_history.log.bad.old", "mine"),
+        ] {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        (dir, recorder)
+    }
+
+    /// What of the history (its files, their damaged copies, the note) still holds anything.
+    fn left_of_history(dir: &Path) -> Vec<String> {
+        names_in(dir)
+            .into_iter()
+            .filter(|name| std::fs::metadata(dir.join(name)).unwrap().len() > 0)
+            .filter(|name| {
+                ![
+                    names::FAVORITES,
+                    "favorites.txt.bad",
+                    "listening_history.log.bad.old",
+                ]
+                .contains(&name.as_str())
+            })
+            .collect()
+    }
+
+    /// The power goes after each step of a clearing: the next start finishes it before anything
+    /// reads the history, and touches nothing else; the next listens are recorded.
+    #[test]
+    fn a_clearing_cut_off_after_any_step_is_finished_at_the_next_start() {
+        // 1 the note, 2 the log, 3 the held listens, 4 SMART's log, 5 the heart times, 6 the
+        // offers, 7 and 8 the two copies; the note is still there after each.
+        for step in 1..=8 {
+            let (dir, mut recorder) = full_folder(&format!("forget-stop-{step}"));
+            recorder.stops_after = Some(step);
+            recorder.forget();
+            drop(recorder);
+            let left = left_of_history(&dir);
+            assert!(left.contains(&clearing::MARKER_FILE.to_owned()), "{step}");
+            assert_eq!(
+                left.len(),
+                10 - step - usize::from(step > 2),
+                "{step}: {left:?}"
+            );
+
+            let mut recorder = HistoryRecorder::in_directory(&dir);
+            assert_eq!(ids(&recorder), Vec::<String>::new(), "{step}");
+            assert_eq!(left_of_history(&dir), Vec::<String>::new(), "{step}");
+            assert_eq!(clearing::take_left(&dir), None, "nothing to tell");
+            for (name, text) in [
+                (names::FAVORITES, "61"),
+                ("favorites.txt.bad", "hearts"),
+                ("listening_history.log.bad.old", "mine"),
+            ] {
+                assert_eq!(std::fs::read_to_string(dir.join(name)).unwrap(), text);
+            }
+            recorder.write(listen("after", 9_000), false, 9_000);
+            drop(recorder);
+            assert_eq!(ids(&HistoryRecorder::in_directory(&dir)), ["after"]);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// A whole clearing leaves no note and none of the damaged copies.
+    #[test]
+    fn clear_history_removes_the_damaged_copies_and_its_note() {
+        let (dir, mut recorder) = full_folder("forget-copies");
+        assert_eq!(recorder.forget(), ClearOutcome::Cleared);
+        assert_eq!(left_of_history(&dir), Vec::<String>::new());
+        assert!(!dir.join("listening_history.log.bad").exists());
+        assert!(!dir.join("favorite_times.txt.bad.2").exists());
+        assert!(dir.join("favorites.txt.bad").exists());
+        assert!(dir.join("listening_history.log.bad.old").exists());
+        assert!(!dir.join(clearing::MARKER_FILE).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A refused clearing takes its note back: the next start clears nothing the listener was
+    /// told is still there.
+    #[test]
+    fn a_refused_clearing_leaves_no_note() {
+        let dir = scratch("forget-refused-note");
+        let mut recorder = HistoryRecorder::in_directory(&dir);
+        let log = dir.join(names::LISTENING_HISTORY);
+        std::fs::create_dir(&log).unwrap();
+        std::fs::write(dir.join(names::FAVORITE_TIMES), "ft1|61|100").unwrap();
+        assert_eq!(recorder.forget(), ClearOutcome::Refused);
+        assert_eq!(
+            names_in(&dir),
+            [names::FAVORITE_TIMES, names::LISTENING_HISTORY]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An earlier version, which does not know the note, ran in between and recorded a listen
+    /// into the old log: that listen stays, the old ones go.
+    #[test]
+    fn a_listen_recorded_before_the_clearing_is_finished_is_kept() {
+        let (dir, mut recorder) = full_folder("forget-older-version");
+        recorder.stops_after = Some(1);
+        recorder.forget();
+        drop(recorder);
+        ListeningHistory::new(FileHistoryStore::in_directory(&dir))
+            .record(listen("since", 5_000))
+            .unwrap();
+        assert_eq!(ids(&HistoryRecorder::in_directory(&dir)), ["since"]);
+        assert_eq!(left_of_history(&dir), [names::LISTENING_HISTORY]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A backup restored after the clearing was cut off is never cleared by its note, not even
+    /// when it brings back the very listens that were to go.
+    #[test]
+    fn a_restored_history_is_not_cleared_by_an_old_note() {
+        for restored in ["before", "other"] {
+            let (dir, mut recorder) = full_folder(&format!("forget-restored-{restored}"));
+            recorder.stops_after = Some(1);
+            recorder.forget();
+            drop(recorder);
+            restore_log(&dir, &(listen(restored, 1_000).serialize() + "\n"));
+            let recorder = HistoryRecorder::in_directory(&dir);
+            assert_eq!(ids(&recorder), [restored]);
+            assert_eq!(left_of_history(&dir), [names::LISTENING_HISTORY]);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// Makes `path` in `dir` neither removable nor emptiable (nor anything in `dir` removable, on
+    /// Unix), until what is returned is dropped.
+    #[cfg(unix)]
+    struct Stuck(PathBuf);
+
+    #[cfg(unix)]
+    impl Drop for Stuck {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    #[cfg(unix)]
+    fn stick(dir: &Path, _path: &Path) -> Stuck {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        Stuck(dir.to_path_buf())
+    }
+
+    #[cfg(windows)]
+    fn stick(_dir: &Path, path: &Path) -> std::fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 0x1;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(path)
+            .unwrap()
+    }
+
+    /// The next start cannot finish the clearing either: the note stays, the program records on,
+    /// the window is told once, and the held listens that were to go do not get into the log.
+    /// Once the file is free, the next write finishes it, and what was recorded meanwhile stays.
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn a_clearing_that_fails_again_at_the_next_start_is_finished_later() {
+        let (dir, mut recorder) = full_folder("forget-fails-again");
+        // Write-protected before the clearing: with its folder, it can then not even be emptied.
+        let held = dir.join(HELD_LISTENS_FILE);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&held, std::fs::Permissions::from_mode(0o444)).unwrap();
+        }
+        recorder.stops_after = Some(1);
+        // Asked past the check of the held file, which would refuse it (it got stuck later).
+        recorder.held_on_disk = false;
+        recorder.forget();
+        drop(recorder);
+
+        let stuck = stick(&dir, &held);
+        let mut recorder = HistoryRecorder::in_directory(&dir);
+        assert_eq!(ids(&recorder), Vec::<String>::new(), "the log could go");
+        assert_eq!(
+            clearing::take_left(&dir),
+            Some(clearing::LeftClearing::Unfinished)
+        );
+        assert_eq!(clearing::take_left(&dir), None, "told once");
+        recorder.write(listen("meanwhile", 5_000), false, 5_000);
+        assert_eq!(ids(&recorder), ["meanwhile"]);
+        assert!(dir.join(clearing::MARKER_FILE).exists());
+        assert!(held.exists());
+        assert_eq!(clearing::take_left(&dir), None, "not at each write");
+
+        drop(stuck);
+        recorder.write(listen("after", 6_000), false, 6_000);
+        assert_eq!(ids(&recorder), ["meanwhile", "after"]);
+        assert_eq!(left_of_history(&dir), [names::LISTENING_HISTORY]);
+        assert_eq!(
+            clearing::take_left(&dir),
+            Some(clearing::LeftClearing::Finished)
+        );
+        drop(recorder);
+        let recorder = HistoryRecorder::in_directory(&dir);
+        assert_eq!(ids(&recorder), ["meanwhile", "after"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A folder that takes no changes, or a damaged copy that cannot be removed: the clearing is
+    /// refused before anything is touched.
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn a_damaged_copy_that_cannot_be_removed_refuses_the_clearing() {
+        let (dir, mut recorder) = full_folder("forget-copy-stuck");
+        let before = left_of_history(&dir);
+        let stuck = stick(&dir, &dir.join("favorite_times.txt.bad.2"));
+        assert_eq!(recorder.forget(), ClearOutcome::Refused);
+        drop(stuck);
+        assert_eq!(left_of_history(&dir), before);
+        assert_eq!(recorder.forget(), ClearOutcome::Cleared);
+        assert_eq!(left_of_history(&dir), Vec::<String>::new());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
