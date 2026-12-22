@@ -11,20 +11,24 @@
 //! settled membership. Rows are streamed from [`LibraryVectorRows`] one pass at a time.
 //!
 //! The snapshot's bytes ([`encode`] / [`decode`], "RLJI" format 3) are the app's, byte for byte.
-//! Floats as in the Kotlin (`f32` centroids and cosines). Where the Kotlin iterates a
+//! Floats as in the Kotlin (`f32` centroids and cosines); rows are read, hashed and compared on the
+//! [`Work`]'s threads and added up in row order. Where the Kotlin iterates a
 //! `HashMap<Int, _>` and the order shows in the result, the JVM's order is reproduced.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use lj_map::kt::library_vector_rows::{LibraryVectorRows, CHUNK_ROWS};
+use lj_smart_kernels::{add_assign, anchor_dots_1, transpose_anchors, LANES};
 
 use super::library_worlds::{
     LibraryWorld, LibraryWorldContent, LibraryWorldNameSource, LibraryWorldSemanticTitle,
 };
 use super::track_clustering::{kotlin_float_compare, Cancelled, MIN_CLUSTER_SIZE};
+use super::work::{own, Work};
 use crate::TrackDescriptor;
 
 /// `RegionIdentity.DELTA`: how much closer (cosine to the centroids) a settled track's new region
@@ -48,13 +52,24 @@ pub struct IdentityRegion {
 
 /// `RegionIdentity.initial`: fresh identities for a first discovery, ids and colours in world
 /// order (a world none of whose tracks has a row is dropped).
-pub fn initial(
+pub fn initial<'a>(
     worlds: &[LibraryWorld],
     rows: &mut LibraryVectorRows<'_>,
-    is_active: &dyn Fn() -> bool,
+    work: impl Into<Work<'a>>,
 ) -> Result<Vec<IdentityRegion>, Cancelled> {
-    let groups: Vec<&[TrackDescriptor]> = worlds.iter().map(|w| w.tracks.as_slice()).collect();
-    let stats = summarize(&groups, rows, is_active)?;
+    let work = work.into();
+    let centroids = centroids(&WorldGroups::of(worlds), rows, work)?;
+    initial_around(worlds, centroids, rows, work)
+}
+
+/// [`initial`] with the worlds' [`centroids`] already found.
+pub(crate) fn initial_around(
+    worlds: &[LibraryWorld],
+    centroids: Vec<Centroid>,
+    rows: &mut LibraryVectorRows<'_>,
+    work: Work<'_>,
+) -> Result<Vec<IdentityRegion>, Cancelled> {
+    let stats = with_floors(&WorldGroups::of(worlds), centroids, rows, work)?;
     Ok(stats
         .into_iter()
         .enumerate()
@@ -73,46 +88,44 @@ pub fn initial(
 /// `RegionIdentity.join`: adds `changed` tracks to the region with the nearest centroid when they
 /// clear its floor; a changed track that clears none leaves its region; tracks not in `present`
 /// are dropped. Centroids and floors are kept.
-pub fn join(
+pub fn join<'a>(
     regions: &[IdentityRegion],
     changed: &[TrackDescriptor],
     present: &HashSet<String>,
     rows: &mut LibraryVectorRows<'_>,
-    is_active: &dyn Fn() -> bool,
+    work: impl Into<Work<'a>>,
 ) -> Result<Vec<IdentityRegion>, Cancelled> {
+    let work = work.into();
     let changed_ids: HashSet<&str> = changed.iter().map(|t| t.id.as_str()).collect();
     // associate: the last row of a repeated id.
-    let row_of: HashMap<String, usize> = rows
-        .track_ids()
+    let ids = rows.shared_track_ids();
+    let row_of: HashMap<&str, usize> = ids
         .iter()
         .enumerate()
-        .map(|(i, id)| (id.clone(), i))
+        .map(|(i, id)| (id.as_str(), i))
         .collect();
+    let directions = Directions::of(regions.iter().map(|r| r.centroid.as_slice()));
+    let known: Vec<&TrackDescriptor> = changed
+        .iter()
+        .filter(|t| row_of.contains_key(t.id.as_str()))
+        .collect();
+    let which: Vec<usize> = known.iter().map(|t| row_of[t.id.as_str()]).collect();
     let mut added: HashMap<i32, Vec<TrackDescriptor>> = HashMap::new();
-    let mut row = vec![0.0f32; rows.dim()];
-    for (i, track) in changed.iter().enumerate() {
-        if i % CHUNK_ROWS == 0 {
-            poll(is_active)?;
-        }
-        let Some(&at) = row_of.get(&track.id) else {
-            continue;
-        };
-        rows.read(at, &mut row);
-        let mut best: Option<&IdentityRegion> = None;
-        let mut best_cos = -2.0f32;
-        for r in regions {
-            let c = cosine(&row, &r.centroid);
-            if c > best_cos {
-                best_cos = c;
-                best = Some(r);
+    let mut tracks = known.into_iter();
+    each_row(
+        rows,
+        work,
+        &which,
+        |_, row| directions.nearest(row, |_| true),
+        |_, _, (nearest, cos)| {
+            let track = tracks.next().expect("a track for each row");
+            if let Some(best) = nearest.map(|r: usize| &regions[r]) {
+                if cos >= best.floor {
+                    added.entry(best.id).or_default().push(track.clone());
+                }
             }
-        }
-        if let Some(best) = best {
-            if best_cos >= best.floor {
-                added.entry(best.id).or_default().push(track.clone());
-            }
-        }
-    }
+        },
+    )?;
     Ok(regions
         .iter()
         .filter_map(|r| {
@@ -129,12 +142,10 @@ pub fn join(
             if tracks.is_empty() {
                 return None;
             }
-            let mut world = r.world.clone();
-            world.tracks = tracks;
             Some(IdentityRegion {
                 id: r.id,
                 colour: r.colour,
-                world,
+                world: showing(&r.world, tracks),
                 centroid: r.centroid.clone(),
                 floor: r.floor,
             })
@@ -142,15 +153,27 @@ pub fn join(
         .collect())
 }
 
-/// A `LinkedHashMap<Int, MutableList<TrackDescriptor>>`.
-#[derive(Default)]
-struct Linked {
-    keys: Vec<i32>,
-    lists: HashMap<i32, Vec<TrackDescriptor>>,
+/// `world.copy(tracks = tracks)`.
+pub(crate) fn showing(world: &LibraryWorld, tracks: Vec<TrackDescriptor>) -> LibraryWorld {
+    LibraryWorld {
+        name: world.name.clone(),
+        tracks,
+        name_source: world.name_source,
+        content: world.content,
+        semantic_title: world.semantic_title,
+        blend_families: world.blend_families.clone(),
+    }
 }
 
-impl Linked {
-    fn push(&mut self, key: i32, track: TrackDescriptor) {
+/// A `LinkedHashMap<Int, MutableList<TrackDescriptor>>`.
+#[derive(Default)]
+struct Linked<'t> {
+    keys: Vec<i32>,
+    lists: HashMap<i32, Vec<&'t TrackDescriptor>>,
+}
+
+impl<'t> Linked<'t> {
+    fn push(&mut self, key: i32, track: &'t TrackDescriptor) {
         self.lists
             .entry(key)
             .or_insert_with(|| {
@@ -192,14 +215,42 @@ fn java_int_map_order(inserted: &[usize]) -> Vec<usize> {
 /// of the current library); see the Kotlin for the four rules. `next_id` is the first id a new
 /// region may take (the snapshot's high-water mark; `None` for [`next_id`] of `previous`).
 #[allow(clippy::too_many_arguments)]
-pub fn rediscover(
+pub fn rediscover<'a>(
     previous: &[IdentityRegion],
     worlds: &[LibraryWorld],
     settled: &HashSet<String>,
     rows: &mut LibraryVectorRows<'_>,
     delta: f32,
     min_size: usize,
-    is_active: &dyn Fn() -> bool,
+    work: impl Into<Work<'a>>,
+    next_id_floor: Option<i32>,
+) -> Result<Vec<IdentityRegion>, Cancelled> {
+    let work = work.into();
+    let centroids = centroids(&WorldGroups::of(worlds), rows, work)?;
+    rediscover_around(
+        previous,
+        worlds,
+        &centroids,
+        settled,
+        rows,
+        delta,
+        min_size,
+        work,
+        next_id_floor,
+    )
+}
+
+/// [`rediscover`] with the worlds' [`centroids`] already found.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn rediscover_around(
+    previous: &[IdentityRegion],
+    worlds: &[LibraryWorld],
+    world_centroids: &[Centroid],
+    settled: &HashSet<String>,
+    rows: &mut LibraryVectorRows<'_>,
+    delta: f32,
+    min_size: usize,
+    work: Work<'_>,
     next_id_floor: Option<i32>,
 ) -> Result<Vec<IdentityRegion>, Cancelled> {
     let next_id_floor = next_id_floor.unwrap_or_else(|| next_id(previous));
@@ -252,36 +303,44 @@ pub fn rediscover(
             contested.insert(id);
         }
     }
-    let world_groups: Vec<&[TrackDescriptor]> =
-        worlds.iter().map(|w| w.tracks.as_slice()).collect();
-    let world_centroids = centroids(&world_groups, rows, is_active)?;
+    let ids = rows.shared_track_ids();
+    // The rows whose track is in `of`.
+    let rows_of = |of: &HashSet<&str>| -> Vec<usize> {
+        (0..ids.len())
+            .filter(|&i| of.contains(ids[i].as_str()))
+            .collect()
+    };
     let mut stays: HashSet<String> = HashSet::new();
-    if !contested.is_empty() {
-        stream(rows, is_active, |id, row| {
-            if !contested.contains(id) {
-                return;
-            }
+    each_row(
+        rows,
+        work,
+        &rows_of(&contested),
+        |i, row| {
+            let id = ids[i].as_str();
             let new_cos = world_centroids[world_of[id]]
                 .as_ref()
                 .map_or(-2.0, |c| cosine(row, c));
             let old_cos = cosine(row, &by_id[&old_of[id]].centroid);
-            if new_cos - old_cos <= delta {
-                stays.insert(id.to_string());
+            new_cos - old_cos <= delta
+        },
+        |i, _, stay| {
+            if stay {
+                stays.insert(ids[i].clone());
             }
-        })?;
-    }
+        },
+    )?;
 
     let mut members = Linked::default();
-    let mut leftovers: HashMap<usize, Vec<TrackDescriptor>> = HashMap::new();
+    let mut leftovers: HashMap<usize, Vec<&TrackDescriptor>> = HashMap::new();
     let mut leftover_keys: Vec<usize> = Vec::new();
     let mut placed: HashSet<&str> = HashSet::new();
     for (w, world) in worlds.iter().enumerate() {
         let target = match_of.get(&w).copied();
         for t in &world.tracks {
             if stays.contains(&t.id) {
-                members.push(old_of[t.id.as_str()], t.clone());
+                members.push(old_of[t.id.as_str()], t);
             } else if let Some(target) = target {
-                members.push(target, t.clone());
+                members.push(target, t);
             } else {
                 leftovers
                     .entry(w)
@@ -289,7 +348,7 @@ pub fn rediscover(
                         leftover_keys.push(w);
                         Vec::new()
                     })
-                    .push(t.clone());
+                    .push(t);
             }
             placed.insert(t.id.as_str());
         }
@@ -297,7 +356,7 @@ pub fn rediscover(
     for r in previous {
         for t in &r.world.tracks {
             if settled.contains(&t.id) && !placed.contains(t.id.as_str()) {
-                members.push(r.id, t.clone());
+                members.push(r.id, t);
             }
         }
     }
@@ -315,47 +374,39 @@ pub fn rediscover(
             .copied()
             .filter(|id| by_id.contains_key(id))
             .collect();
-        let core_groups: Vec<Vec<TrackDescriptor>> = core_ids
-            .iter()
-            .map(|id| {
-                members.lists[id]
-                    .iter()
-                    .filter(|t| !unsettled.contains(t.id.as_str()))
-                    .cloned()
-                    .collect()
-            })
-            .collect();
-        let core_refs: Vec<&[TrackDescriptor]> = core_groups.iter().map(Vec::as_slice).collect();
-        let cores = centroids(&core_refs, rows, is_active)?;
+        let core_groups = WorldGroups::new(core_ids.iter().map(|id| {
+            members.lists[id]
+                .iter()
+                .map(|t| t.id.as_str())
+                .filter(|id| !unsettled.contains(id))
+        }));
+        let cores = centroids(&core_groups, rows, work)?;
+        // A core without a row has no direction; the zeros in its place are passed over.
+        let none = vec![0.0f32; rows.dim()];
+        let directions = Directions::of(cores.iter().map(|c| c.as_deref().unwrap_or(&none)));
         let mut move_to: HashMap<String, i32> = HashMap::new();
-        stream(rows, is_active, |id, row| {
-            if !unsettled.contains(id) {
-                return;
-            }
-            let mut best: Option<usize> = None;
-            let mut best_cos = -2.0f32;
-            for k in 0..core_ids.len() {
-                let Some(c) = &cores[k] else {
-                    continue;
-                };
-                let cos = cosine(row, c);
-                if cos > best_cos {
-                    best_cos = cos;
-                    best = Some(k);
+        each_row(
+            rows,
+            work,
+            &rows_of(&unsettled),
+            |i, row| {
+                let (best, best_cos) = directions.nearest(row, |k| cores[k].is_some());
+                let world_cos = world_of
+                    .get(ids[i].as_str())
+                    .and_then(|&w| world_centroids[w].as_ref())
+                    .map_or(-2.0, |c| cosine(row, c));
+                best.filter(|&best| {
+                    best_cos > world_cos && best_cos >= by_id[&core_ids[best]].floor
+                })
+            },
+            |i, _, best| {
+                if let Some(best) = best {
+                    move_to.insert(ids[i].clone(), core_ids[best]);
                 }
-            }
-            let world_cos = world_of
-                .get(id)
-                .and_then(|&w| world_centroids[w].as_ref())
-                .map_or(-2.0, |c| cosine(row, c));
-            if let Some(best) = best {
-                if best_cos > world_cos && best_cos >= by_id[&core_ids[best]].floor {
-                    move_to.insert(id.to_string(), core_ids[best]);
-                }
-            }
-        })?;
+            },
+        )?;
         if !move_to.is_empty() {
-            let mut moved: Vec<(i32, TrackDescriptor)> = Vec::new();
+            let mut moved: Vec<(i32, &TrackDescriptor)> = Vec::new();
             for key in &members.keys {
                 let list = members.lists.get_mut(key).expect("kept key");
                 take_moved(list, &move_to, &mut moved);
@@ -404,9 +455,10 @@ pub fn rediscover(
         };
         final_ids.push(*key);
         colours.push(old.colour);
-        let mut world = shown_of.get(key).copied().unwrap_or(&old.world).clone();
-        world.tracks = members.lists[key].clone();
-        final_worlds.push(world);
+        final_worlds.push(showing(
+            shown_of.get(key).copied().unwrap_or(&old.world),
+            members.lists[key].iter().map(|&t| t.clone()).collect(),
+        ));
     }
     for (w, world) in worlds.iter().enumerate() {
         let Some(rest) = leftovers.get(&w) else {
@@ -416,14 +468,12 @@ pub fn rediscover(
             final_ids.push(new_id);
             colours.push(new_id);
             new_id += 1;
-            let mut world = world.clone();
-            world.tracks = rest.clone();
-            final_worlds.push(world);
+            final_worlds.push(showing(world, rest.iter().map(|&t| t.clone()).collect()));
         }
     }
-    let groups: Vec<&[TrackDescriptor]> =
-        final_worlds.iter().map(|w| w.tracks.as_slice()).collect();
-    let stats = summarize(&groups, rows, is_active)?;
+    let groups = WorldGroups::of(&final_worlds);
+    let centroids = centroids(&groups, rows, work)?;
+    let stats = with_floors(&groups, centroids, rows, work)?;
     let mut out: Vec<IdentityRegion> = stats
         .into_iter()
         .zip(final_worlds)
@@ -443,14 +493,14 @@ pub fn rediscover(
 }
 
 /// `list.removeAll { t -> moveTo[t.id]?.also { moved += it to t } != null }`.
-fn take_moved(
-    list: &mut Vec<TrackDescriptor>,
+fn take_moved<'t>(
+    list: &mut Vec<&'t TrackDescriptor>,
     move_to: &HashMap<String, i32>,
-    moved: &mut Vec<(i32, TrackDescriptor)>,
+    moved: &mut Vec<(i32, &'t TrackDescriptor)>,
 ) {
     list.retain(|t| match move_to.get(&t.id) {
         Some(&to) => {
-            moved.push((to, t.clone()));
+            moved.push((to, *t));
             false
         }
         None => true,
@@ -463,12 +513,19 @@ pub fn next_id(regions: &[IdentityRegion]) -> i32 {
 }
 
 /// `RegionIdentity.hashes`: every row's [`row_hash`], in the rows' id order.
-pub fn hashes(
+pub fn hashes<'a>(
     rows: &mut LibraryVectorRows<'_>,
-    is_active: &dyn Fn() -> bool,
+    work: impl Into<Work<'a>>,
 ) -> Result<Vec<i64>, Cancelled> {
-    let mut out = Vec::with_capacity(rows.size());
-    stream(rows, is_active, |_, row| out.push(row_hash(row)))?;
+    let which: Vec<usize> = (0..rows.size()).collect();
+    let mut out = Vec::with_capacity(which.len());
+    each_row(
+        rows,
+        work.into(),
+        &which,
+        |_, row| row_hash(row),
+        |_, _, hash| out.push(hash),
+    )?;
     Ok(out)
 }
 
@@ -482,29 +539,80 @@ pub fn row_hash(row: &[f32]) -> i64 {
     h
 }
 
+/// A group's unit centroid; `None` when none of its members has a row.
+pub(crate) type Centroid = Option<Vec<f32>>;
 type Summary = Option<(Vec<f32>, f32)>;
 
-/// `summarize`: per group, its unit centroid and its members' 5th-percentile cosine to it.
-fn summarize(
-    groups: &[&[TrackDescriptor]],
-    rows: &mut LibraryVectorRows<'_>,
-    is_active: &dyn Fn() -> bool,
-) -> Result<Vec<Summary>, Cancelled> {
-    let centroids = centroids(groups, rows, is_active)?;
-    let group_of = group_index(groups);
-    let mut cosines: Vec<Vec<f32>> = groups.iter().map(|g| Vec::with_capacity(g.len())).collect();
-    stream(rows, is_active, |id, row| {
-        let Some(&g) = group_of.get(id) else {
-            return;
+/// Groups of tracks to summarize: a track in two of them counts in the first (`groupIndex`).
+pub(crate) struct WorldGroups<'t> {
+    group_of: HashMap<&'t str, usize>,
+    sizes: Vec<usize>,
+}
+
+impl<'t> WorldGroups<'t> {
+    /// The worlds' tracks.
+    pub(crate) fn of(worlds: &'t [LibraryWorld]) -> WorldGroups<'t> {
+        WorldGroups::new(
+            worlds
+                .iter()
+                .map(|w| w.tracks.iter().map(|t| t.id.as_str())),
+        )
+    }
+
+    fn new<G: Iterator<Item = &'t str>>(groups: impl Iterator<Item = G>) -> WorldGroups<'t> {
+        let mut out = WorldGroups {
+            group_of: HashMap::new(),
+            sizes: Vec::new(),
         };
-        let Some(c) = &centroids[g] else {
-            return;
-        };
-        // `cosines[g][filled[g]++]`: never more than the group's size.
-        if cosines[g].len() < groups[g].len() {
-            cosines[g].push(cosine(row, c));
+        for (g, tracks) in groups.enumerate() {
+            let mut size = 0;
+            for id in tracks {
+                out.group_of.entry(id).or_insert(g);
+                size += 1;
+            }
+            out.sizes.push(size);
         }
-    })?;
+        out
+    }
+
+    /// The rows of any group's tracks, and the group of each.
+    fn rows(&self, ids: &[String]) -> (Vec<usize>, Vec<usize>) {
+        ids.iter()
+            .enumerate()
+            .filter_map(|(i, id)| self.group_of.get(id.as_str()).map(|&g| (i, g)))
+            .unzip()
+    }
+}
+
+/// The second half of `summarize`: per group, its centroid and its members' 5th-percentile cosine
+/// to it.
+fn with_floors(
+    groups: &WorldGroups<'_>,
+    centroids: Vec<Centroid>,
+    rows: &mut LibraryVectorRows<'_>,
+    work: Work<'_>,
+) -> Result<Vec<Summary>, Cancelled> {
+    let ids = rows.shared_track_ids();
+    let (which, _) = groups.rows(&ids);
+    let group = |i: usize| groups.group_of[ids[i].as_str()];
+    let mut cosines: Vec<Vec<f32>> = groups
+        .sizes
+        .iter()
+        .map(|&n| Vec::with_capacity(n))
+        .collect();
+    each_row(
+        rows,
+        work,
+        &which,
+        |i, row| centroids[group(i)].as_ref().map(|c| cosine(row, c)),
+        |i, _, cos| {
+            // `cosines[g][filled[g]++]`: never more than the group's size.
+            let g = group(i);
+            if let Some(cos) = cos.filter(|_| cosines[g].len() < groups.sizes[g]) {
+                cosines[g].push(cos);
+            }
+        },
+    )?;
     Ok(centroids
         .into_iter()
         .zip(cosines)
@@ -520,73 +628,171 @@ fn summarize(
         .collect())
 }
 
-/// `centroids`: per group, the unit sum of its members' rows (`None` when none has a row).
-fn centroids(
-    groups: &[&[TrackDescriptor]],
+/// `centroids`: per group, the unit sum of its members' rows.
+pub(crate) fn centroids(
+    groups: &WorldGroups<'_>,
     rows: &mut LibraryVectorRows<'_>,
-    is_active: &dyn Fn() -> bool,
-) -> Result<Vec<Option<Vec<f32>>>, Cancelled> {
-    let group_of = group_index(groups);
-    let dim = rows.dim();
-    let mut sums: Vec<Option<Vec<f32>>> = vec![None; groups.len()];
-    stream(rows, is_active, |id, row| {
-        let Some(&g) = group_of.get(id) else {
-            return;
-        };
-        let acc = sums[g].get_or_insert_with(|| vec![0.0; dim]);
-        for d in 0..row.len() {
-            acc[d] += row[d];
+    work: Work<'_>,
+) -> Result<Vec<Centroid>, Cancelled> {
+    let (which, of) = groups.rows(&rows.shared_track_ids());
+    let mut sums = Sums::new(groups, rows.dim());
+    let mut of = of.into_iter();
+    each_row(
+        rows,
+        work,
+        &which,
+        |_, _| (),
+        |_, row, ()| sums.add(of.next().expect("a group for each row"), row),
+    )?;
+    Ok(sums.centroids())
+}
+
+/// [`hashes`] and [`centroids`], the rows read once.
+pub(crate) fn hashes_and_centroids(
+    groups: &WorldGroups<'_>,
+    rows: &mut LibraryVectorRows<'_>,
+    work: Work<'_>,
+) -> Result<(Vec<i64>, Vec<Centroid>), Cancelled> {
+    let ids = rows.shared_track_ids();
+    let which: Vec<usize> = (0..rows.size()).collect();
+    let mut sums = Sums::new(groups, rows.dim());
+    let mut hashes = Vec::with_capacity(which.len());
+    each_row(
+        rows,
+        work,
+        &which,
+        |_, row| row_hash(row),
+        |i, row, hash| {
+            hashes.push(hash);
+            if let Some(&g) = groups.group_of.get(ids[i].as_str()) {
+                sums.add(g, row);
+            }
+        },
+    )?;
+    Ok((hashes, sums.centroids()))
+}
+
+/// Each group's running sum of rows.
+struct Sums {
+    sums: Vec<Centroid>,
+    dim: usize,
+}
+
+impl Sums {
+    fn new(groups: &WorldGroups<'_>, dim: usize) -> Sums {
+        Sums {
+            sums: vec![None; groups.sizes.len()],
+            dim,
         }
-    })?;
-    for acc in sums.iter_mut().flatten() {
-        let mut norm = 0.0f32;
-        for v in acc.iter() {
-            norm += v * v;
-        }
-        norm = norm.sqrt();
-        if norm > 0.0 {
-            for v in acc.iter_mut() {
-                *v /= norm;
+    }
+
+    fn add(&mut self, group: usize, row: &[f32]) {
+        add_assign(
+            self.sums[group].get_or_insert_with(|| vec![0.0; self.dim]),
+            row,
+        );
+    }
+
+    fn centroids(mut self) -> Vec<Centroid> {
+        for acc in self.sums.iter_mut().flatten() {
+            let mut norm = 0.0f32;
+            for v in acc.iter() {
+                norm += v * v;
+            }
+            norm = norm.sqrt();
+            if norm > 0.0 {
+                for v in acc.iter_mut() {
+                    *v /= norm;
+                }
             }
         }
+        self.sums
     }
-    Ok(sums)
 }
 
-/// `groupIndex`: a track in two groups counts in the first.
-fn group_index<'a>(groups: &[&'a [TrackDescriptor]]) -> HashMap<&'a str, usize> {
-    let mut out = HashMap::new();
-    for (g, tracks) in groups.iter().enumerate() {
-        for t in tracks.iter() {
-            out.entry(t.id.as_str()).or_insert(g);
-        }
-    }
-    out
-}
-
-/// `stream`: one pass over every row, polling once per chunk.
-fn stream(
+/// One pass over the rows `which`: `of(row, values)` on any thread, then `take(row, values, _)`
+/// with its answer on the calling one, in the order of `which`.
+fn each_row<T: Send + Default>(
     rows: &mut LibraryVectorRows<'_>,
-    is_active: &dyn Fn() -> bool,
-    mut visit: impl FnMut(&str, &[f32]),
+    work: Work<'_>,
+    which: &[usize],
+    of: impl Fn(usize, &[f32]) -> T + Sync,
+    mut take: impl FnMut(usize, &[f32], T),
 ) -> Result<(), Cancelled> {
-    let mut row = vec![0.0f32; rows.dim()];
-    let ids = rows.shared_track_ids();
-    for i in 0..rows.size() {
-        if i % CHUNK_ROWS == 0 {
-            poll(is_active)?;
+    let dim = rows.dim();
+    let Some(read) = rows.shared() else {
+        // Rows that can only be read in turn.
+        let mut row = vec![0.0f32; dim];
+        for (k, &i) in which.iter().enumerate() {
+            if k % CHUNK_ROWS == 0 {
+                work.check()?;
+            }
+            rows.read(i, &mut row);
+            let value = of(i, &row);
+            take(i, &row, value);
         }
-        rows.read(i, &mut row);
-        visit(&ids[i], &row);
+        return Ok(());
+    };
+    const LOT: usize = 16;
+    let mut values = vec![0.0f32; CHUNK_ROWS.min(which.len()) * dim];
+    for which in which.chunks(CHUNK_ROWS) {
+        let mut answers: Vec<T> = which.iter().map(|_| T::default()).collect();
+        let lots: Vec<Mutex<(&mut [f32], &mut [T])>> = values
+            .chunks_mut(LOT * dim)
+            .zip(answers.chunks_mut(LOT))
+            .map(Mutex::new)
+            .collect();
+        work.rows(which.len(), LOT, 1, |lot| {
+            let (values, answers) = &mut *own(&lots[lot.start / LOT]);
+            for ((&i, row), answer) in which[lot]
+                .iter()
+                .zip(values.chunks_exact_mut(dim))
+                .zip(answers.iter_mut())
+            {
+                read(i, row);
+                *answer = of(i, row);
+            }
+        })?;
+        drop(lots);
+        for ((&i, row), answer) in which.iter().zip(values.chunks_exact(dim)).zip(answers) {
+            take(i, row, answer);
+        }
     }
     Ok(())
 }
 
-fn poll(is_active: &dyn Fn() -> bool) -> Result<(), Cancelled> {
-    if is_active() {
-        Ok(())
-    } else {
-        Err(Cancelled)
+/// Unit centroids side by side, to measure one row against all of them.
+struct Directions {
+    groups: Vec<f32>,
+    count: usize,
+}
+
+impl Directions {
+    fn of<'c>(centroids: impl Iterator<Item = &'c [f32]>) -> Directions {
+        let centroids: Vec<&[f32]> = centroids.collect();
+        let dim = centroids.first().map_or(0, |c| c.len());
+        Directions {
+            groups: transpose_anchors(&centroids.concat(), dim),
+            count: centroids.len(),
+        }
+    }
+
+    /// The first centroid with the largest [`cosine`] to `row` among those `has` keeps, and that
+    /// cosine; `(None, -2)` when none is above -2.
+    fn nearest(&self, row: &[f32], has: impl Fn(usize) -> bool) -> (Option<usize>, f32) {
+        let (mut best, mut best_cos) = (None, -2.0f32);
+        let nn = squares(row);
+        for (g, group) in self.groups.chunks_exact(LANES * row.len()).enumerate() {
+            for (l, dot) in anchor_dots_1(row, group, row.len()).into_iter().enumerate() {
+                let k = g * LANES + l;
+                let cos = over_length(dot, nn);
+                if k < self.count && has(k) && cos > best_cos {
+                    best_cos = cos;
+                    best = Some(k);
+                }
+            }
+        }
+        (best, best_cos)
     }
 }
 
@@ -594,10 +800,23 @@ fn poll(is_active: &dyn Fn() -> bool) -> Result<(), Cancelled> {
 pub fn cosine(row: &[f32], unit_centroid: &[f32]) -> f32 {
     let mut dot = 0.0f32;
     let mut nn = 0.0f32;
-    for d in 0..row.len() {
-        dot += row[d] * unit_centroid[d];
-        nn += row[d] * row[d];
+    for (&v, &c) in row.iter().zip(&unit_centroid[..row.len()]) {
+        dot += v * c;
+        nn += v * v;
     }
+    over_length(dot, nn)
+}
+
+fn squares(row: &[f32]) -> f32 {
+    let mut nn = 0.0f32;
+    for &v in row {
+        nn += v * v;
+    }
+    nn
+}
+
+/// A dot over the length of its row, whose squares add up to `nn`.
+fn over_length(dot: f32, nn: f32) -> f32 {
     if nn > 0.0 {
         dot / nn.sqrt()
     } else {
