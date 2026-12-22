@@ -17,6 +17,8 @@ mod eq_preset_shots;
 mod folders;
 mod foryou;
 #[cfg(test)]
+mod groups_shots;
+#[cfg(test)]
 mod hearts_shots;
 mod interrupted;
 #[cfg(test)]
@@ -70,7 +72,7 @@ use crate::ui::widgets::row::tracker;
 
 pub(crate) use bar::{SEEK_HANDLE, SEEK_RAIL};
 pub(crate) use folders::folder_top;
-pub(crate) use pages::album_grid;
+pub(crate) use pages::{album_grid, Grid, GridItem};
 
 pub type El<'a> = Element<'a, Message>;
 

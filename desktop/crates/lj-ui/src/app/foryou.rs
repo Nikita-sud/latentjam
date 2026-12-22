@@ -995,7 +995,7 @@ impl App {
         else {
             return Vec::new();
         };
-        self.track_menu(songs, pos, Vec::new())
+        self.track_menu(songs, pos)
     }
 
     // ----- the keys -----

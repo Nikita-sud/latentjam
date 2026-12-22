@@ -22,7 +22,7 @@ use crate::ui::components::{
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::{Frame, Mode};
 use crate::ui::vlist::Offsets;
-use crate::ui::widgets::clip::clip;
+use crate::ui::widgets::clip::{clip, width_of};
 use crate::ui::widgets::row::{anchor, row as row_area};
 use crate::ui::widgets::wash::wash;
 
@@ -108,10 +108,9 @@ pub fn header<'a>(app: &'a App, h: Head<'a>) -> El<'a> {
         .into()
 }
 
-/// The header shown while several rows are selected.
+/// The header shown while several rows, or whole albums and the like, are selected.
 pub(super) fn selection_header<'a>(app: &'a App) -> El<'a> {
     let p = app.look.p;
-    let n = app.list.sel.len();
     let more = anchor(
         icon_button_under(
             Icon::MoreVert,
@@ -126,86 +125,83 @@ pub(super) fn selection_header<'a>(app: &'a App) -> El<'a> {
         ),
         |r| Message::Menu(MenuKind::Selection, r),
     );
-    let songs = app.page_songs();
-    let selected: std::sync::Arc<[usize]> = app
-        .list
-        .sel
-        .rows()
-        .filter_map(|i| songs.get(i).copied())
-        .collect();
+    let selected = app.list.picked.1.clone();
+    let words = app.picked_words();
+    let title = Type::new(18.0, 24.0, crate::theme::SEMIBOLD);
+    let hearted = !selected.is_empty()
+        && (selected.iter()).all(|&i| app.x.stores.is_favorite(&app.lib.core[i].id.0));
+    let heart = if hearted {
+        s::unfavorite()
+    } else {
+        s::favorite()
+    };
+    let songs = || selected.clone();
+    let buttons = [
+        (
+            s::play(),
+            Icon::PlayArrow,
+            Message::Act(crate::app::Act::Play(songs(), 0)),
+        ),
+        (
+            s::add_to_queue(),
+            Icon::QueueMusic,
+            Message::Act(crate::app::Act::AddToQueue(songs())),
+        ),
+        (heart, Icon::Favorite, Message::X(X::Favorite(songs()))),
+        (s::edit_tags(), Icon::Edit, Message::X(X::EditTags(songs()))),
+    ];
+    // The buttons there is room for; the menu has them all.
+    let wide = |words: &str| 58.0 + 6.0 + width_of(words, Type::new(13.0, 18.0, MEDIUM));
+    let mut room = app.frame().content
+        - (12.0 + 36.0 + 6.0 + 16.0 + width_of(&words, title) + 6.0)
+        - (wide(s::select_all()) + 36.0 + 20.0);
+    let mut row = row![
+        icon_button_under(
+            Icon::Close,
+            36.0,
+            20.0,
+            p.on,
+            None,
+            true,
+            Some(Message::ClearSelection),
+            s::close(),
+            p
+        ),
+        container(label(words, title, p.on)).padding(Padding {
+            top: 0.0,
+            right: 12.0,
+            bottom: 0.0,
+            left: 4.0
+        }),
+    ];
+    for (n, (words, glyph, press)) in buttons.into_iter().enumerate() {
+        room -= wide(words);
+        if room < 0.0 {
+            break;
+        }
+        let kind = if n == 0 { Kind::Filled } else { Kind::Tonal };
+        row = row.push(kind_button(
+            app.look,
+            kind,
+            words,
+            Some(glyph),
+            36.0,
+            Some(press),
+        ));
+    }
     container(
-        row![
-            icon_button_under(
-                Icon::Close,
-                36.0,
-                20.0,
-                p.on,
-                None,
-                true,
-                Some(Message::ClearSelection),
-                s::close(),
-                p
-            ),
-            container(label(
-                s::tracks(n),
-                Type::new(18.0, 24.0, crate::theme::SEMIBOLD),
-                p.on
-            ))
-            .padding(Padding {
-                top: 0.0,
-                right: 12.0,
-                bottom: 0.0,
-                left: 4.0
-            }),
-            kind_button(
-                app.look,
-                Kind::Filled,
-                s::play(),
-                Some(Icon::PlayArrow),
-                36.0,
-                Some(Message::Act(crate::app::Act::Play(selected.clone(), 0)))
-            ),
-            kind_button(
-                app.look,
-                Kind::Tonal,
-                s::add_to_queue(),
-                Some(Icon::QueueMusic),
-                36.0,
-                Some(Message::Act(crate::app::Act::AddToQueue(selected.clone())))
-            ),
-            kind_button(
-                app.look,
-                Kind::Tonal,
-                if app.x.stores.all_favorite(&app.ids(&selected)) {
-                    s::unfavorite()
-                } else {
-                    s::favorite()
-                },
-                Some(Icon::Favorite),
-                36.0,
-                Some(Message::X(X::Favorite(selected.clone())))
-            ),
-            kind_button(
-                app.look,
-                Kind::Tonal,
-                s::edit_tags(),
-                Some(Icon::Edit),
-                36.0,
-                Some(Message::X(X::EditTags(selected.clone())))
-            ),
-            Space::new().width(Length::Fill),
-            kind_button(
+        row.push(Space::new().width(Length::Fill))
+            .push(kind_button(
                 app.look,
                 Kind::Text,
                 s::select_all(),
                 Some(Icon::SelectAll),
                 36.0,
-                Some(Message::Act(crate::app::Act::SelectAll))
-            ),
-            more,
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center),
+                Some(Message::Act(crate::app::Act::SelectAll)),
+            ))
+            .push(more)
+            .spacing(6)
+            .align_y(Alignment::Center),
     )
     .padding(Padding {
         top: 0.0,
@@ -399,7 +395,7 @@ pub(super) fn track_head<'a>(
     back: bool,
     sort: bool,
 ) -> El<'a> {
-    if app.list.sel.len() > 1 {
+    if app.picking() {
         return selection_header(app);
     }
     let mut h = Head::new(title);
@@ -444,7 +440,8 @@ fn tracks<'a>(app: &'a App, f: &Frame) -> El<'a> {
 /// The Albums grid: rows of cards under letter dividers.
 pub enum GridItem {
     Header(String),
-    Row(Vec<usize>),
+    /// Albums, each with its place on the page.
+    Row(Vec<(usize, usize)>),
 }
 
 pub struct Grid {
@@ -462,8 +459,8 @@ pub fn album_grid(app: &App) -> Grid {
     let card_h = cell + 8.0 + 18.0 + 20.0;
     let mut items = Vec::new();
     let mut letters = Vec::new();
-    let mut buf: Vec<usize> = Vec::new();
-    let flush = |buf: &mut Vec<usize>, items: &mut Vec<GridItem>| {
+    let mut buf: Vec<(usize, usize)> = Vec::new();
+    let flush = |buf: &mut Vec<(usize, usize)>, items: &mut Vec<GridItem>| {
         if !buf.is_empty() {
             items.push(GridItem::Row(std::mem::take(buf)));
         }
@@ -476,8 +473,8 @@ pub fn album_grid(app: &App) -> Grid {
                 items.push(GridItem::Header(l.clone()));
             }
             Item::Folder(_) | Item::Chapter(_) => {}
-            Item::Row(_, a) => {
-                buf.push(*a);
+            Item::Row(n, a) => {
+                buf.push((*n, *a));
                 if buf.len() == cols {
                     flush(&mut buf, &mut items);
                 }
@@ -517,15 +514,19 @@ fn albums<'a>(app: &'a App, f: &Frame) -> El<'a> {
         lj_library::AlbumSort::Year => s::sort_year(),
         lj_library::AlbumSort::Recent => s::sort_recent(),
     };
-    let mut h = Head::new(s::tab_albums());
-    h.mid = Some(sort_pill(
-        app,
-        label_s,
-        app.album_sort.1 == lj_library::SongSortDirection::Descending,
-    ));
-    h.count = Some(s::albums(app.lib.catalog.albums.len()));
-    h.shuffle = true;
-    let head = header(app, h);
+    let head = if app.picking() {
+        selection_header(app)
+    } else {
+        let mut h = Head::new(s::tab_albums());
+        h.mid = Some(sort_pill(
+            app,
+            label_s,
+            app.album_sort.1 == lj_library::SongSortDirection::Descending,
+        ));
+        h.count = Some(s::albums(app.lib.catalog.albums.len()));
+        h.shuffle = true;
+        header(app, h)
+    };
     let grid = album_grid(app);
     let cell = grid.cell;
     let side = (cell - 16.0).max(40.0);
@@ -535,7 +536,7 @@ fn albums<'a>(app: &'a App, f: &Frame) -> El<'a> {
         GridItem::Header(l) => letter_header(p, l),
         GridItem::Row(albums) => {
             let mut r = row![].spacing(4);
-            for &a in albums {
+            for &(n, a) in albums {
                 let album = &app.lib.catalog.albums[a];
                 let first = album.tracks.first().and_then(|t| app.lib.index_of(t));
                 let picture = first.and_then(|song| {
@@ -556,13 +557,7 @@ fn albums<'a>(app: &'a App, f: &Frame) -> El<'a> {
                     .width(Length::Fixed(side)),
                 )
                 .padding(8);
-                let key = album.key.clone();
-                r = r.push(
-                    row_area(card)
-                        .hover(p.hover)
-                        .radius(app.look.r(16.0))
-                        .on_press(move |_| Message::Go(Page::Album(key.clone()))),
-                );
+                r = r.push(super::rows::group_area(app, n, card.into(), 16.0));
             }
             container(r)
                 .padding(Padding {
@@ -616,26 +611,30 @@ fn artist_sub(a: &lj_library::ArtistGroup) -> String {
 
 fn groups<'a>(app: &'a App) -> El<'a> {
     let artists = app.page == Page::Artists;
-    let mut h = Head::new(if artists {
-        s::tab_artists()
+    let head = if app.picking() {
+        selection_header(app)
     } else {
-        s::tab_genres()
-    });
-    h.mid = Some(name_pill(
-        app,
-        if artists {
-            app.settings.artists_desc
+        let mut h = Head::new(if artists {
+            s::tab_artists()
         } else {
-            app.settings.genres_desc
-        },
-    ));
-    h.count = Some(if artists {
-        s::artists(app.lib.catalog.artists.len())
-    } else {
-        s::genres(app.lib.catalog.genres.len())
-    });
-    h.shuffle = true;
-    let head = header(app, h);
+            s::tab_genres()
+        });
+        h.mid = Some(name_pill(
+            app,
+            if artists {
+                app.settings.artists_desc
+            } else {
+                app.settings.genres_desc
+            },
+        ));
+        h.count = Some(if artists {
+            s::artists(app.lib.catalog.artists.len())
+        } else {
+            s::genres(app.lib.catalog.genres.len())
+        });
+        h.shuffle = true;
+        header(app, h)
+    };
     let offsets = app.item_offsets();
     let list = virtual_list(app, &offsets, None, |i| {
         item(app, i, |n, g| {
@@ -647,7 +646,7 @@ fn groups<'a>(app: &'a App) -> El<'a> {
                     .unwrap_or_else(|| s::unknown_artist().to_string());
                 let sub = artist_sub(a);
                 let first = a.tracks.first().and_then(|t| app.lib.index_of(t));
-                group_row(app, n, name, sub, first, Message::Go(Page::Artist(g)))
+                group_row(app, n, name, sub, first)
             } else {
                 let x = &app.lib.catalog.genres[g];
                 let name = x
@@ -655,14 +654,7 @@ fn groups<'a>(app: &'a App) -> El<'a> {
                     .clone()
                     .unwrap_or_else(|| s::unknown_genre().to_string());
                 let first = x.tracks.first().and_then(|t| app.lib.index_of(t));
-                group_row(
-                    app,
-                    n,
-                    name,
-                    s::tracks(x.tracks.len()),
-                    first,
-                    Message::Go(Page::Genre(g)),
-                )
+                group_row(app, n, name, s::tracks(x.tracks.len()), first)
             }
         })
     });
@@ -675,7 +667,7 @@ fn album_page<'a>(app: &'a App, f: &Frame, key: &str) -> El<'a> {
         return placeholder(app, &Page::Albums);
     };
     let album = &app.lib.catalog.albums[a];
-    let head: El<'a> = if app.list.sel.len() > 1 {
+    let head: El<'a> = if app.picking() {
         selection_header(app)
     } else {
         let more = more_button(app, |r| Message::Menu(MenuKind::Album, r));
@@ -895,7 +887,7 @@ fn group_page<'a>(app: &'a App, f: &Frame) -> El<'a> {
     };
     let items = &app.list.sections.items;
     let chapters = matches!(items.first(), Some(crate::app::library::Item::Chapter(_)));
-    let head = if app.list.sel.len() > 1 {
+    let head = if app.picking() {
         selection_header(app)
     } else {
         let mut h = Head::new(String::new());
@@ -943,7 +935,7 @@ fn group_page<'a>(app: &'a App, f: &Frame) -> El<'a> {
 
 fn search<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let p = app.look.p;
-    let head: El<'a> = if app.list.sel.len() > 1 {
+    let head: El<'a> = if app.picking() {
         selection_header(app)
     } else if f.mode == Mode::Narrow {
         container(search_field(app))

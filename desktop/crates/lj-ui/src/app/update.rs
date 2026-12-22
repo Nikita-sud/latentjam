@@ -96,6 +96,8 @@ impl App {
         } else {
             Task::none()
         };
+        // What the views show of a selection.
+        self.selected_songs();
         let task = Task::batch([
             task,
             refused,
@@ -241,6 +243,7 @@ impl App {
                 self.send(Command::SetLibrary(lib.core.clone()));
                 // An open menu names its songs by their places in the library that goes now.
                 self.menu = None;
+                let picked = self.picked_names();
                 let old = std::mem::replace(&mut self.lib, lib);
                 let tree = self.x.folder_tree.take();
                 let folder = self.x.folder.take();
@@ -250,7 +253,8 @@ impl App {
                 crate::app::release::later((old, tree, folder, folders));
                 self.accent_for = None;
                 self.on_player_change();
-                self.rebuild();
+                self.lay_out();
+                self.pick_names(picked);
                 let duplicates = self.duplicates_after_library();
                 if self.scanning.is_none() && !self.x.m3u_waiting.is_empty() {
                     let waiting = std::mem::take(&mut self.x.m3u_waiting);
@@ -699,6 +703,10 @@ impl App {
                 if let Some(forward) = self.foryou_key_for(&key, mods) {
                     return self.foryou_across(forward);
                 }
+                if let Some(n) = self.album_key_for(&key, mods) {
+                    self.list.sel.move_to(n, false);
+                    return self.reveal(n);
+                }
                 self.routed(keys::action(&key, mods, cfg!(target_os = "macos")))
             }
         }
@@ -888,6 +896,12 @@ impl App {
     }
 
     pub(super) fn rebuild(&mut self) {
+        let picked = self.picked_names();
+        self.lay_out();
+        self.pick_names(picked);
+    }
+
+    fn lay_out(&mut self) {
         let lib = self.lib.clone();
         let one = |songs: Vec<usize>| Sections::from_groups(vec![(String::new(), songs)]);
         if let Some(sections) = self.x_sections() {
@@ -902,24 +916,9 @@ impl App {
         self.list.sections = match &self.page {
             Page::Tracks => library::track_sections(&lib, self.track_sort.0, self.track_sort.1),
             Page::Search => one(self.searching.songs.clone()),
-            Page::Album(key) => match lib.album_index.get(key) {
-                Some(&i) => one(lib.indices(&lj_library::catalog::in_album_order(
-                    &lib.catalog.albums[i].tracks,
-                ))),
-                None => Sections::default(),
-            },
-            Page::Artist(i) => match lib.catalog.artists.get(*i) {
-                Some(a) => {
-                    let (by, dir) = self.artist_album_sort();
-                    library::artist_sections(&lib, &a.tracks, by, dir)
-                }
-                None => Sections::default(),
-            },
-            // By title, as the phone lists a genre.
-            Page::Genre(i) => match lib.catalog.genres.get(*i) {
-                Some(g) => library::title_sections(&lib, &g.tracks),
-                None => Sections::default(),
-            },
+            page @ (Page::Album(_) | Page::Artist(_) | Page::Genre(_)) => {
+                self.group_sections(page).unwrap_or_default()
+            }
             Page::Mix(key) => match &self.fy.mix {
                 Some((k, _, songs)) if k == key => one(songs.to_vec()),
                 _ => Sections::default(),
@@ -950,29 +949,13 @@ impl App {
         if !self.page.is_track_list() {
             if self.page == Page::Albums {
                 // Every album's tracks, album after album.
-                return self
-                    .list
-                    .sections
-                    .items
-                    .iter()
-                    .filter_map(|it| match it {
-                        Item::Row(_, a) => Some(*a),
-                        _ => None,
-                    })
-                    .flat_map(|a| self.lib.indices(&self.lib.catalog.albums[a].tracks))
+                return (self.list.sections.values())
+                    .flat_map(|&a| self.lib.indices(&self.lib.catalog.albums[a].tracks))
                     .collect();
             }
             return self.lib.songs.iter().map(|s| s.core).collect();
         }
-        self.list
-            .sections
-            .items
-            .iter()
-            .filter_map(|it| match it {
-                Item::Row(_, s) => Some(*s),
-                _ => None,
-            })
-            .collect()
+        self.list.sections.values().copied().collect()
     }
 
     /// The order of an artist page's albums: the phone's Year, newest first, until chosen.
@@ -1010,7 +993,11 @@ impl App {
     }
 
     pub(super) fn reveal(&mut self, n: usize) -> Task<Message> {
-        let Some(&item) = self.list.sections.rows.get(n) else {
+        let item = match self.page {
+            Page::Albums => self.grid_item(n),
+            _ => self.list.sections.rows.get(n).copied(),
+        };
+        let Some(item) = item else {
             return Task::none();
         };
         let offsets = self.item_offsets();
@@ -1055,9 +1042,10 @@ impl App {
 
     // ----- playing -----
 
-    /// Plays `songs` of the page in front.
+    /// Plays `songs` of the page in front, or of what is selected there.
     pub(super) fn play(&mut self, songs: Arc<[usize]>, index: usize) {
-        self.play_from(self.page_source(), songs, index);
+        let source = self.source_of(&songs);
+        self.play_from(source, songs, index);
     }
 
     pub(super) fn play_from(
@@ -1084,7 +1072,8 @@ impl App {
     }
 
     fn shuffle(&mut self, songs: Arc<[usize]>) {
-        self.shuffle_from(self.page_source(), songs);
+        let source = self.source_of(&songs);
+        self.shuffle_from(source, songs);
     }
 
     pub(super) fn shuffle_from(&mut self, source: Option<QueueSource>, songs: Arc<[usize]>) {
@@ -1125,9 +1114,13 @@ impl App {
 
     fn toggle(&mut self) {
         if self.ps.track.is_none() && self.ps.queue.is_empty() {
+            if self.picking() {
+                let songs = self.selected_songs();
+                return self.play(songs, 0);
+            }
+            let at = self.list.sel.cursor().and_then(|n| self.song_place(n));
             let songs = self.page_songs();
-            let start = self.list.sel.cursor().unwrap_or(0);
-            self.play(songs, start);
+            self.play(songs, at.unwrap_or(0));
         } else {
             self.send(Command::Toggle);
         }
@@ -1162,15 +1155,6 @@ impl App {
 
     // ----- rows -----
 
-    fn selected_songs(&self) -> Vec<usize> {
-        let songs = self.page_songs();
-        self.list
-            .sel
-            .rows()
-            .filter_map(|n| songs.get(n).copied())
-            .collect()
-    }
-
     fn row_event(&mut self, e: RowEvent) -> Task<Message> {
         self.menu = None;
         match e {
@@ -1178,20 +1162,30 @@ impl App {
                 self.list.sel.click(n, mods);
                 Task::none()
             }
+            RowEvent::Open(n, mods) if mods != selection::Mods::default() => {
+                self.list.sel.click(n, mods);
+                Task::none()
+            }
+            RowEvent::Open(n, _) => match self.group_at(n) {
+                Some(page) => self.go(page),
+                None => Task::none(),
+            },
             RowEvent::Double(n) | RowEvent::Play(n) => {
-                let songs = self.page_songs();
-                self.play(songs, n);
+                if let Some(at) = self.song_place(n) {
+                    let songs = self.page_songs();
+                    self.play(songs, at);
+                }
                 Task::none()
             }
             RowEvent::Context(n, at) => {
                 self.list.sel.context(n);
-                let entries = self.track_menu(self.page_songs(), n, self.selected_songs());
+                let entries = self.row_menu(n);
                 self.open_at(entries, 260.0, at);
                 Task::none()
             }
             RowEvent::More(n, anchor) => {
                 self.list.sel.context(n);
-                let entries = self.track_menu(self.page_songs(), n, self.selected_songs());
+                let entries = self.row_menu(n);
                 self.open_under(entries, 260.0, anchor, true);
                 Task::none()
             }
@@ -1351,9 +1345,8 @@ impl App {
                 self.open_under(entries, 260.0, anchor, true);
             }
             MenuKind::Selection => {
-                let songs = self.page_songs();
                 let first = self.list.sel.rows().next().unwrap_or(0);
-                let entries = self.track_menu(songs, first, self.selected_songs());
+                let entries = self.row_menu(first);
                 self.open_under(entries, 260.0, anchor, true);
             }
         }
@@ -1422,7 +1415,10 @@ impl App {
                 self.settings.save(&self.deps.dirs.data);
                 // `sync_smart` passes it on.
             }
-            Act::SmartFrom(songs, i) => self.smart_from(self.page_source(), songs, i),
+            Act::SmartFrom(songs, i) => {
+                let source = self.source_of(&songs);
+                self.smart_from(source, songs, i);
+            }
             Act::SortTracks(by) => {
                 self.track_sort = if self.track_sort.0 == by {
                     (by, self.track_sort.1.toggled())
@@ -1526,14 +1522,18 @@ impl App {
                 return self.foryou_move(step);
             }
             Action::Move(step, extend) => {
-                if !self.page.is_track_list() || self.big {
+                if self.big {
                     return Task::none();
                 }
-                let count = self.list.sections.count();
-                let page = ((self.list_height() / size::ROW) as usize)
-                    .saturating_sub(1)
-                    .max(1);
-                if let Some(n) = selection::step(self.list.sel.cursor(), step, count, page) {
+                let (cursor, height) = (self.list.sel.cursor(), self.list_height());
+                let to = if self.page == Page::Albums {
+                    self.grid_step(cursor, step, height)
+                } else {
+                    let count = self.list.sections.count();
+                    let page = ((height / size::ROW) as usize).saturating_sub(1).max(1);
+                    selection::step(cursor, step, count, page)
+                };
+                if let Some(n) = to {
                     self.list.sel.move_to(n, extend);
                     return self.reveal(n);
                 }
@@ -1548,23 +1548,22 @@ impl App {
                     }
                 } else if self.page == Page::ForYou && !self.big {
                     return self.foryou_enter();
-                } else if self.page.is_track_list() {
-                    if let Some(n) = self.list.sel.cursor() {
-                        let selected = self.selected_songs();
-                        if selected.len() > 1 {
-                            self.play(selected.into(), 0);
-                        } else {
-                            let songs = self.page_songs();
-                            self.play(songs, n);
-                        }
+                } else if self.list.sel.len() > 1 {
+                    let songs = self.selected_songs();
+                    self.play(songs, 0);
+                } else if let Some(n) = self.list.sel.cursor() {
+                    if let Some(page) = self.group_at(n) {
+                        return self.go(page);
+                    }
+                    if let Some(at) = self.song_place(n) {
+                        let songs = self.page_songs();
+                        self.play(songs, at);
                     }
                 }
             }
             Action::SelectAll => {
-                if self.page.is_track_list() {
-                    let n = self.list.sections.count();
-                    self.list.sel.select_all(n);
-                }
+                let n = self.list.sections.count();
+                self.list.sel.select_all(n);
             }
             Action::Delete => {
                 if self.panel == Some(Panel::Queue)

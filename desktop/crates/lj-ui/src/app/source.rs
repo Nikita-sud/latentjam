@@ -101,8 +101,14 @@ impl App {
     /// The page in front as the source of a queue started on it (`CollectionSelection.queueSource`
     /// and the pages' own).
     pub(super) fn page_source(&self) -> Option<QueueSource> {
+        self.source_of_page(&self.page)
+    }
+
+    /// `page` as the source; one that is not in front must be an album's, an artist's or a
+    /// genre's.
+    pub(super) fn source_of_page(&self, page: &Page) -> Option<QueueSource> {
         let catalog = &self.lib.catalog;
-        Some(match &self.page {
+        Some(match page {
             // Every album, one after the other: a list of no lasting identity.
             Page::Albums => QueueSource::named(QueueSourceKind::Collection, s::tab_albums()),
             Page::Search => {

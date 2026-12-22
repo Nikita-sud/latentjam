@@ -277,7 +277,7 @@ fn one_track_is_asked_about_then_goes_to_the_trash_and_leaves_the_library() {
     // The track's menu has the item, enabled, with its key.
     let list: Arc<[usize]> = (0..a.lib.core.len()).collect();
     let pos = list.iter().position(|&i| i == n).unwrap();
-    let act = delete_item(&a.track_menu(list, pos, Vec::new())).expect("Delete from device is on");
+    let act = delete_item(&a.track_menu(list, pos)).expect("Delete from device is on");
     let _ = a.update(Message::Act(act));
     let Some(Dialog::Delete(ask)) = &a.x.dialog else {
         panic!("the question first")

@@ -14,6 +14,8 @@ pub struct Selection {
     anchor: Option<usize>,
     /// The row the keyboard is on.
     cursor: Option<usize>,
+    /// Another number after each change of the rows, or of the list under them (`clamp`).
+    revision: u64,
 }
 
 /// How a click arrived.
@@ -47,11 +49,27 @@ impl Selection {
     }
 
     pub fn clear(&mut self) {
-        *self = Selection::default();
+        *self = Selection {
+            revision: self.revision + 1,
+            ..Selection::default()
+        };
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Exactly `rows`.
+    pub fn put(&mut self, rows: BTreeSet<usize>) {
+        self.anchor = rows.last().copied();
+        self.cursor = self.anchor;
+        self.rows = rows;
+        self.revision += 1;
     }
 
     /// A click on `row`.
     pub fn click(&mut self, row: usize, mods: Mods) {
+        self.revision += 1;
         match (mods.toggle, mods.range) {
             (_, true) => {
                 let anchor = self.anchor.unwrap_or(row);
@@ -88,6 +106,7 @@ impl Selection {
     /// The keyboard moves the cursor to `row` (already clamped to the list); with `extend`, the
     /// selection is the range from the anchor, else the one row.
     pub fn move_to(&mut self, row: usize, extend: bool) {
+        self.revision += 1;
         if extend {
             let anchor = self.anchor.or(self.cursor).unwrap_or(row);
             self.rows.clear();
@@ -102,6 +121,7 @@ impl Selection {
     }
 
     pub fn select_all(&mut self, count: usize) {
+        self.revision += 1;
         self.rows = (0..count).collect();
         if self.cursor.is_none() && count > 0 {
             self.cursor = Some(0);
@@ -111,6 +131,7 @@ impl Selection {
 
     /// Drops rows past a list that got shorter.
     pub fn clamp(&mut self, count: usize) {
+        self.revision += 1;
         self.rows.retain(|&r| r < count);
         if self.cursor.is_some_and(|c| c >= count) {
             self.cursor = count.checked_sub(1);

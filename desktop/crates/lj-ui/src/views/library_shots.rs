@@ -27,7 +27,14 @@ use crate::theme::size;
 use crate::ui::menu::{Entry, Item as MenuItem};
 
 /// A song of the stand: `/music/<folder>/<title>.flac`.
-fn song(folder: &str, title: &str, artists: &[&str], album: &str, n: u32, year: i32) -> Track {
+pub(super) fn song(
+    folder: &str,
+    title: &str,
+    artists: &[&str],
+    album: &str,
+    n: u32,
+    year: i32,
+) -> Track {
     let path = PathBuf::from(format!("/music/{folder}/{title}.flac"));
     Track {
         id: TrackId(path.to_string_lossy().into_owned()),
@@ -49,7 +56,7 @@ fn song(folder: &str, title: &str, artists: &[&str], album: &str, n: u32, year: 
 }
 
 /// A window over `songs`, its data folder in `root`.
-fn window(root: &Path, songs: Vec<Track>) -> App {
+pub(super) fn window(root: &Path, songs: Vec<Track>) -> App {
     let (mut a, _) = App::boot(deps(root));
     a.set_clock(super::smart_shots::stand_clock());
     show(&mut a, songs);
@@ -58,7 +65,7 @@ fn window(root: &Path, songs: Vec<Track>) -> App {
 }
 
 /// The library read again: these songs now.
-fn show(a: &mut App, songs: Vec<Track>) {
+pub(super) fn show(a: &mut App, songs: Vec<Track>) {
     a.x.scanned = Arc::from(songs.clone());
     let _ = a.update(Message::LibraryReady(
         a.scan_generation,
@@ -71,7 +78,7 @@ fn id(a: &App, title: &str) -> String {
 }
 
 /// The song's place in the library.
-fn at(a: &App, title: &str) -> usize {
+pub(super) fn at(a: &App, title: &str) -> usize {
     (a.lib.core.iter().position(|t| t.title == title)).unwrap_or_else(|| panic!("no {title}"))
 }
 
@@ -79,22 +86,22 @@ fn songs_of(a: &App, titles: &[&str]) -> Arc<[usize]> {
     titles.iter().map(|t| at(a, t)).collect()
 }
 
-fn told(a: &App) -> Option<&str> {
+pub(super) fn told(a: &App) -> Option<&str> {
     a.x.snack.as_ref().map(|n| n.text.as_str())
 }
 
-fn press_at(a: &mut App, r: &iced::Renderer, at: Point) {
+pub(super) fn press_at(a: &mut App, r: &iced::Renderer, at: Point) {
     for m in click(r, a, at) {
         let _ = a.update(m);
     }
 }
 
-fn shows(a: &App, r: &iced::Renderer, words: &str) -> bool {
+pub(super) fn shows(a: &App, r: &iced::Renderer, words: &str) -> bool {
     texts(r, a).iter().any(|(t, _)| t == words)
 }
 
 /// The open menu's items; a submenu's follow their parent.
-fn items(a: &App) -> Vec<&MenuItem<Act>> {
+pub(super) fn items(a: &App) -> Vec<&MenuItem<Act>> {
     fn walk<'a>(entries: &'a [Entry<Act>], out: &mut Vec<&'a MenuItem<Act>>) {
         for e in entries {
             if let Entry::Item(i) = e {
@@ -111,7 +118,7 @@ fn items(a: &App) -> Vec<&MenuItem<Act>> {
 }
 
 /// Chooses the menu item `label` (the last of that name).
-fn choose(a: &mut App, label: &str) {
+pub(super) fn choose(a: &mut App, label: &str) {
     let act = (items(a).into_iter().rev().find(|i| i.label == label))
         .unwrap_or_else(|| panic!("no {label:?} in the menu"))
         .action
@@ -799,7 +806,7 @@ fn a_folder_row_has_the_folders_menu() {
     let mut a = window(&root, songs);
     let _ = a.update(Message::Go(Page::Folders));
     let open = |a: &mut App, n: usize| {
-        let _ = a.update(Message::X(X::FolderMenu(n, Point::new(300.0, 300.0))));
+        let _ = a.update(Message::Row(RowEvent::Context(n, Point::new(300.0, 300.0))));
         let of = |label: &str| {
             let found = items(a).into_iter().find(|i| i.label == label);
             found.and_then(|i| i.action.clone())

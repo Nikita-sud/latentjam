@@ -224,7 +224,6 @@ pub enum X {
     MovePlaylist(String, usize),
     /// A right click on a playlist's row, on a folder's.
     PlaylistMenu(usize, iced::Point),
-    FolderMenu(usize, iced::Point),
     RenamePlaylist(String),
     DeletePlaylist(String),
     ToggleSmart(String),
@@ -1188,7 +1187,7 @@ impl App {
     }
 
     /// A folder's menu, of its page or its row.
-    fn folder_menu(&self, node: &FolderNode) -> Vec<Entry<Act>> {
+    pub(super) fn folder_menu(&self, node: &FolderNode) -> Vec<Entry<Act>> {
         use crate::ui::icons::Icon;
         let any = node.track_count > 0;
         let play = |how, can: bool| {
@@ -1327,36 +1326,30 @@ impl App {
 
     /// F: the selected tracks, else the playing one.
     pub(super) fn key_favorite(&mut self) -> Task<Message> {
-        let songs: Vec<usize> = if self.page.is_track_list() && !self.list.sel.is_empty() {
-            self.selected()
-        } else {
-            self.playing_song().into_iter().collect()
-        };
+        let songs = self.songs_for_key();
         if songs.is_empty() {
             return Task::none();
         }
-        self.update_x(X::Favorite(songs.into()))
+        self.update_x(X::Favorite(songs))
     }
 
-    pub(super) fn selected(&self) -> Vec<usize> {
-        let songs = self.page_songs();
-        self.list
-            .sel
-            .rows()
-            .filter_map(|n| songs.get(n).copied())
-            .collect()
+    /// What a key acts on: the selection, else the playing track.
+    fn songs_for_key(&mut self) -> Arc<[usize]> {
+        if self.list.sel.is_empty() {
+            self.playing_song().into_iter().collect()
+        } else {
+            self.selected_songs()
+        }
     }
 
     pub(super) fn key_info(&mut self) -> Task<Message> {
-        let song = if self.page.is_track_list() {
-            self.list
-                .sel
-                .cursor()
-                .and_then(|n| self.page_songs().get(n).copied())
-        } else {
-            None
-        }
-        .or_else(|| self.playing_song());
+        let cursor = self.list.sel.cursor();
+        let song = match cursor.and_then(|n| self.list.sections.row(n)) {
+            // A group has no information of its own.
+            Some(_) if self.only_group().is_some() => return Task::none(),
+            Some(super::library::Item::Row(_, i)) if self.page.is_track_list() => Some(*i),
+            _ => self.playing_song(),
+        };
         match song {
             Some(s) => self.update_x(X::Info(s)),
             None => Task::none(),
@@ -1364,18 +1357,11 @@ impl App {
     }
 
     pub(super) fn key_edit(&mut self) -> Task<Message> {
-        let mut songs = if self.page.is_track_list() {
-            self.selected()
-        } else {
-            Vec::new()
-        };
-        if songs.is_empty() {
-            songs.extend(self.playing_song());
-        }
+        let songs = self.songs_for_key();
         if songs.is_empty() {
             return Task::none();
         }
-        self.update_x(X::EditTags(songs.into()))
+        self.update_x(X::EditTags(songs))
     }
 
     pub(super) fn key_rename(&mut self) -> Task<Message> {
@@ -1390,10 +1376,10 @@ impl App {
 
     /// Del on a page: Remove from this playlist on a playlist, else Remove from LatentJam.
     pub(super) fn key_delete(&mut self) -> Task<Message> {
-        if !self.page.is_track_list() || self.list.sel.is_empty() {
+        if self.list.sel.is_empty() {
             return Task::none();
         }
-        let songs: Arc<[usize]> = self.selected().into();
+        let songs = self.selected_songs();
         match &self.page {
             Page::Playlist(PlRef::User(_)) => self.update_x(X::RemoveFromPlaylist(songs)),
             _ => self.update_x(X::Hide(songs)),
@@ -1544,13 +1530,6 @@ impl App {
                 if let Some(pl) = self.x.stores.playlist_list.get(n) {
                     let entries = self.playlist_menu(&pl.id, Some(n));
                     self.open_at(entries, 260.0, at);
-                }
-                Task::none()
-            }
-            X::FolderMenu(i, at) => {
-                if let Some(node) = self.folder_at(i).cloned() {
-                    let entries = self.folder_menu(&node);
-                    self.open_at(entries, 240.0, at);
                 }
                 Task::none()
             }

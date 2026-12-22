@@ -219,64 +219,100 @@ impl App {
         }
     }
 
-    /// The menu for one track (`pos` in `list`) or for a selection of several.
-    pub(super) fn track_menu(
-        &self,
-        list: Arc<[usize]>,
-        pos: usize,
-        selected: Vec<usize>,
-    ) -> Vec<Entry<Act>> {
-        if selected.len() > 1 {
-            let songs: Arc<[usize]> = selected.into();
-            return vec![
-                item(
-                    s::play(),
-                    Icon::PlayArrow,
-                    Some(Act::Play(songs.clone(), 0)),
-                )
-                .hint("Enter")
-                .into(),
-                item(
-                    s::play_next(),
-                    Icon::PlaylistPlay,
-                    Some(Act::PlayNext(songs.clone())),
-                )
-                .into(),
-                item(
-                    s::add_to_queue(),
-                    Icon::QueueMusic,
-                    Some(Act::AddToQueue(songs.clone())),
-                )
-                .into(),
-                Entry::Divider,
-                self.add_to_playlist(Some(songs.clone())).into(),
-                self.favorite_item(&songs, true).into(),
-                item(s::edit_tags(), Icon::Edit, x(X::EditTags(songs.clone())))
-                    .hint("Ctrl E")
-                    .into(),
-                Entry::Divider,
-            ]
-            .into_iter()
-            .chain(self.remove_from_playlist(&songs))
-            .chain([
-                item(
-                    s::remove_from_app(),
-                    Icon::VisibilityOff,
-                    x(X::Hide(songs.clone())),
-                )
-                .hint(self.hide_hint())
-                .into(),
-                item(
-                    s::delete_from_device(),
-                    Icon::Delete,
-                    x(X::Delete(songs)).filter(|_| lj_platform::trash::AVAILABLE),
-                )
-                .hint("Shift Del")
-                .danger()
-                .into(),
-            ])
-            .collect();
-        }
+    /// The menu for a selection of several rows.
+    pub(super) fn several_menu(&self, songs: Arc<[usize]>) -> Vec<Entry<Act>> {
+        let play = item(
+            s::play(),
+            Icon::PlayArrow,
+            Some(Act::Play(songs.clone(), 0)),
+        );
+        let edit = item(s::edit_tags(), Icon::Edit, x(X::EditTags(songs.clone()))).hint("Ctrl E");
+        let mut menu = vec![play.hint("Enter").into()];
+        menu.extend(self.songs_items(&songs, edit));
+        menu
+    }
+
+    /// The menu of one album, artist, genre or folder (`group` is its page) with these songs.
+    pub(super) fn group_row_menu(&self, group: &Page, songs: Arc<[usize]>) -> Vec<Entry<Act>> {
+        let on = |act: Act| (!songs.is_empty()).then_some(act);
+        let folder = match group {
+            Page::Folder(key) => self.list.folders.iter().find(|n| n.key == *key),
+            _ => None,
+        };
+        let mut menu = match folder {
+            Some(node) => {
+                let mut menu = self.folder_menu(node);
+                menu.push(Entry::Divider);
+                menu
+            }
+            None => {
+                let smart = on(Act::SmartFrom(songs.clone(), 0)).filter(|_| self.smart_available());
+                vec![
+                    item(s::play(), Icon::PlayArrow, on(Act::Play(songs.clone(), 0))).into(),
+                    item(s::shuffle(), Icon::Shuffle, on(Act::Shuffle(songs.clone()))).into(),
+                    item(s::smart_from_here(), Icon::Mark, smart).into(),
+                ]
+            }
+        };
+        let edit = match group {
+            Page::Album(_) => item(s::edit_album(), Icon::Edit, x(X::EditAlbum(songs.clone()))),
+            Page::Artist(_) => item(
+                s::edit_artist(),
+                Icon::Edit,
+                x(X::EditArtist(songs.clone())),
+            ),
+            _ => item(s::edit_tags(), Icon::Edit, x(X::EditTags(songs.clone()))).hint("Ctrl E"),
+        };
+        menu.extend(self.songs_items(&songs, edit));
+        menu
+    }
+
+    /// What several songs' menu has after Play.
+    fn songs_items(&self, songs: &Arc<[usize]>, edit: Item<Act>) -> Vec<Entry<Act>> {
+        let mut items: Vec<Entry<Act>> = vec![
+            item(
+                s::play_next(),
+                Icon::PlaylistPlay,
+                Some(Act::PlayNext(songs.clone())),
+            )
+            .into(),
+            item(
+                s::add_to_queue(),
+                Icon::QueueMusic,
+                Some(Act::AddToQueue(songs.clone())),
+            )
+            .into(),
+            Entry::Divider,
+            self.add_to_playlist(Some(songs.clone())).into(),
+            self.favorite_item(songs, true).into(),
+            edit.into(),
+            Entry::Divider,
+        ];
+        items.extend(self.remove_from_playlist(songs));
+        items.push(
+            item(
+                s::remove_from_app(),
+                Icon::VisibilityOff,
+                x(X::Hide(songs.clone())),
+            )
+            .hint(self.hide_hint())
+            .into(),
+        );
+        items.push(
+            item(
+                s::delete_from_device(),
+                Icon::Delete,
+                x(X::Delete(songs.clone())).filter(|_| lj_platform::trash::AVAILABLE),
+            )
+            .hint("Shift Del")
+            .danger()
+            .into(),
+        );
+        items
+    }
+
+    /// The menu for one track (`pos` in `list`).
+    pub(super) fn track_menu(&self, list: Arc<[usize]>, pos: usize) -> Vec<Entry<Act>> {
         let Some(&song) = list.get(pos) else {
             return Vec::new();
         };

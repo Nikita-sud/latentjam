@@ -256,7 +256,7 @@ pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
     let p = app.look.p;
     let songs = app.page_songs();
     let user = matches!(r, PlRef::User(_));
-    let head: El<'a> = if app.list.sel.len() > 1 {
+    let head: El<'a> = if app.picking() {
         selection_header(app)
     } else {
         let mut h = Head::new(String::new());
