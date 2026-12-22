@@ -15,6 +15,7 @@
 use std::hint::cold_path;
 
 use crate::bits::BitReader;
+use crate::predictor::Source;
 
 pub(crate) const QBSHIFT: u32 = 9;
 pub(crate) const QB: u32 = 1 << QBSHIFT;
@@ -49,7 +50,8 @@ impl AgParams {
     }
 }
 
-/// Apple's `lg3a`: floor(log2(x + 3)).
+/// Apple's `lg3a`: floor(log2(x + 3)). [`Residuals`] has it in its own steps.
+#[cfg(any(test, feature = "testenc"))]
 #[inline]
 pub(crate) fn lg3a(x: u32) -> u32 {
     31 - x.wrapping_add(3).leading_zeros().min(31)
@@ -127,6 +129,7 @@ fn get_16bit(br: &BitReader<'_>, pos: &mut usize, m: u32, k: u32) -> u32 {
 
 /// The bits at the decoding position, kept in a register: the next code is shifted up instead of
 /// loaded, so a code does not wait for a load that waits for the length of the one before.
+#[derive(Clone, Copy)]
 struct Window {
     /// Next byte to load.
     next: usize,
@@ -145,9 +148,17 @@ impl Window {
         }
     }
 
-    /// At least 56 true bits from `pos` (where this window is) on.
+    /// Where the next code starts, in bits from the start of the packet.
     #[inline(always)]
-    fn refill(&mut self, br: &BitReader<'_>, pos: usize) -> u64 {
+    fn pos(&self) -> usize {
+        // Past the packet's end more bits may be used than there were: `bits` is then below zero.
+        (self.next << 3).wrapping_sub(self.bits as i32 as usize)
+    }
+
+    /// Makes at least 56 bits from the position on true (zeros past the end). False when the
+    /// position itself is past the end.
+    #[inline(always)]
+    fn refill(&mut self, br: &BitReader<'_>) -> bool {
         match br.whole64(self.next) {
             Some(word) if self.bits < 64 => {
                 self.cache |= word >> self.bits;
@@ -156,9 +167,13 @@ impl Window {
             }
             Some(_) => {}
             // The last bytes of the packet: loaded with zeros behind them, every time.
-            None => self.cache = br.word_at(pos),
+            None => {
+                let pos = self.pos();
+                self.cache = br.word_at(pos);
+                return pos < br.len_bits();
+            }
         }
-        self.cache
+        true
     }
 
     #[inline(always)]
@@ -175,10 +190,12 @@ impl Window {
 /// Errors where Apple's decoder returns `kALAC_ParamError`: a sample starting past the packet, a
 /// zero run longer than what is left, or a read past the end. After an error the residuals are
 /// zeros; [`Residuals::finish`] tells.
+///
+/// The rare cases take and return the whole state by value: a reference to it would keep it in
+/// memory, where every residual would wait for the one before to be stored.
+#[derive(Clone, Copy)]
 pub(crate) struct Residuals<'a> {
     br: BitReader<'a>,
-    pos: usize,
-    max_pos: usize,
     window: Window,
     p: AgParams,
     max_size: u32,
@@ -194,11 +211,8 @@ pub(crate) struct Residuals<'a> {
 impl<'a> Residuals<'a> {
     /// `num` residuals of at most `max_size` bits each from `br`'s position on.
     pub(crate) fn new(br: BitReader<'a>, p: AgParams, num: usize, max_size: u32) -> Self {
-        let pos = br.pos();
         Residuals {
-            window: Window::at(&br, pos),
-            pos,
-            max_pos: br.len_bits(),
+            window: Window::at(&br, br.pos()),
             br,
             p,
             max_size,
@@ -211,43 +225,87 @@ impl<'a> Residuals<'a> {
     }
 
     #[cold]
-    fn fail(&mut self, why: &'static str) {
+    fn fail(mut self, why: &'static str) -> Self {
         self.error = Some(why);
         self.zeros = usize::MAX;
+        self
     }
 
+    /// An escaped value, or one with a parameter out of the usual range.
+    #[inline(never)]
+    fn other_code(mut self, k: u32) -> (u32, Self) {
+        let mut pos = self.window.pos();
+        let n = get_32bit(&self.br, &mut pos, mask(k), k, self.max_size);
+        self.window = Window::at(&self.br, pos);
+        (n, self)
+    }
+
+    #[inline(never)]
+    fn zero_run(mut self) -> Self {
+        self.zmode = 1;
+        let k = run_k(self.mb);
+        let mz = mask(k) & self.p.wb();
+        let mut pos = self.window.pos();
+        let n = get_16bit(&self.br, &mut pos, mz, k) as usize;
+        if n > self.left {
+            return self.fail("zero run longer than the frame");
+        }
+        self.zeros = n;
+        if n >= 65535 {
+            self.zmode = 0;
+        }
+        self.mb = 0;
+        self.window = Window::at(&self.br, pos);
+        self
+    }
+
+    /// The position after the residuals, or what was wrong with them.
+    pub(crate) fn finish(self) -> Result<usize, &'static str> {
+        if let Some(why) = self.error {
+            return Err(why);
+        }
+        let pos = self.window.pos();
+        if pos > self.br.len_bits() {
+            return Err("entropy data runs past the packet");
+        }
+        Ok(pos)
+    }
+}
+
+impl Source for Residuals<'_> {
     /// The next residual; not to be asked for more than `num` times.
     #[inline(always)]
-    pub(crate) fn next(&mut self) -> i32 {
+    fn next(&mut self) -> i32 {
         self.left = self.left.wrapping_sub(1);
         if self.zeros > 0 {
             self.zeros -= 1;
             return 0;
         }
-        if self.pos >= self.max_pos {
-            self.fail("entropy data runs past the packet");
+        if !self.window.refill(&self.br) {
+            *self = self.fail("entropy data runs past the packet");
             return 0;
         }
-        let mut k = lg3a(self.mb >> QBSHIFT);
-        if k > self.p.kb {
-            // Only for the loudest sound: a branch, so that `k` does not wait for the limit.
-            cold_path();
-            k = self.p.kb;
-        }
-        let w = self.window.refill(&self.br, self.pos);
+        // Every residual waits for the mean the one before left, so few steps may lie between:
+        // shifts by the leading zeros themselves, not by the parameter, which is 31 less them.
+        let zeros = ((self.mb >> QBSHIFT) + 3).leading_zeros();
+        let k = 31 - zeros;
+        let w = self.window.cache;
         let prefix = (!w).leading_zeros();
-        let n = if prefix < MAX_PREFIX_32 && (2..32).contains(&k) {
-            // `get_32bit` for the codes nearly every sample has: at most 8 + 1 + 31 bits.
-            let v = (w << (prefix + 1) >> (64 - k)) as u32;
-            let used = prefix + k + (v >= 2) as u32;
-            self.window.used(used);
-            self.pos += used as usize;
-            // `prefix` times 2^k - 1.
-            (prefix << k)
+        let n = if prefix < MAX_PREFIX_32 && k >= 2 && k <= self.p.kb {
+            // `get_32bit` for the codes nearly every sample has: at most 8 + 1 + 23 bits. The
+            // `k` bits after the prefix, and the prefix times 2^k above them.
+            let after = w << (prefix + 1) >> 33;
+            let v = after >> zeros;
+            let all = ((prefix as u64) << 31 | after) >> zeros;
+            self.window.used(prefix + k + (v >= 2) as u32);
+            // `prefix` counts 2^k - 1 each, and `v` one less unless it is zero.
+            (all as u32)
                 .wrapping_sub(prefix)
-                .wrapping_add(v.saturating_sub(1))
+                .wrapping_sub((v != 0) as u32)
         } else {
-            self.other_code(k)
+            let (n, after) = self.other_code(k.min(self.p.kb));
+            *self = after;
+            n
         };
         let ndecode = n.wrapping_add(self.zmode);
         // Odd codes are negative.
@@ -264,44 +322,9 @@ impl<'a> Residuals<'a> {
         }
         self.zmode = 0;
         if (self.mb << MMULSHIFT) < QB && self.left > 0 {
-            self.zero_run();
+            *self = self.zero_run();
         }
         (half ^ -negative).wrapping_add(negative)
-    }
-
-    /// An escaped value, or one with a parameter out of the usual range.
-    fn other_code(&mut self, k: u32) -> u32 {
-        let n = get_32bit(&self.br, &mut self.pos, mask(k), k, self.max_size);
-        self.window = Window::at(&self.br, self.pos);
-        n
-    }
-
-    fn zero_run(&mut self) {
-        self.zmode = 1;
-        let k = run_k(self.mb);
-        let mz = mask(k) & self.p.wb();
-        let n = get_16bit(&self.br, &mut self.pos, mz, k) as usize;
-        if n > self.left {
-            self.fail("zero run longer than the frame");
-            return;
-        }
-        self.zeros = n;
-        if n >= 65535 {
-            self.zmode = 0;
-        }
-        self.mb = 0;
-        self.window = Window::at(&self.br, self.pos);
-    }
-
-    /// The position after the residuals, or what was wrong with them.
-    pub(crate) fn finish(self) -> Result<usize, &'static str> {
-        if let Some(why) = self.error {
-            return Err(why);
-        }
-        if self.pos > self.max_pos {
-            return Err("entropy data runs past the packet");
-        }
-        Ok(self.pos)
     }
 }
 

@@ -22,7 +22,7 @@
 
 use crate::bits::BitReader;
 use crate::config::AlacConfig;
-use crate::predictor::{integrate, sext, unpc_block};
+use crate::predictor::{integrate, sext, unpc_block, Ready, Source};
 use crate::rice::{AgParams, Residuals};
 
 const ID_SCE: u32 = 0;
@@ -154,15 +154,13 @@ impl FrameDecoder {
         let mut coefs = p.coefs;
         let (coefs, num, den) = (&mut coefs, p.num, p.den_shift);
         if p.mode == 0 {
-            unpc_block(|| residuals.next(), dst, coefs, num, chan_bits, den);
+            unpc_block(&mut residuals, dst, coefs, num, chan_bits, den);
         } else {
             // The extra first-order stage ("numActive == 31" run in place) comes first.
             let pred = &mut self.pred[..n];
             pred.iter_mut().for_each(|v| *v = residuals.next());
             integrate(pred, chan_bits);
-            let mut pred = pred.iter().copied();
-            let next = || pred.next().unwrap_or(0);
-            unpc_block(next, dst, coefs, num, chan_bits, den);
+            unpc_block(&mut Ready(pred), dst, coefs, num, chan_bits, den);
             self.features.mode_nonzero += 1;
         }
         br.set_pos(residuals.finish().map_err(FrameError)?);

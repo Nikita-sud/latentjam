@@ -9,9 +9,9 @@
 //! Apple's C code on every real machine.
 //!
 //! Apple's code has hand-unrolled versions for 4 and 8 coefficients; they compute exactly what
-//! the general loop does. Here orders 1 to 16 have a loop without branches, instantiated for each
-//! so the compiler can unroll it, for the streams encoders write; anything else takes the general
-//! loop.
+//! the general loop does. Here orders 1 to 16 have a loop without branches for the streams
+//! encoders write, instantiated for each so the compiler can unroll it (on aarch64 the `neon`
+//! module's instead); anything else takes the general loop.
 //!
 //! Deviations, all for input no encoder writes: a `denshift` of 0 uses a rounding term of 0
 //! (Apple's `1 << -1` is undefined); a channel of 32 or more bits is not truncated (Apple's shift
@@ -36,7 +36,7 @@ fn sign(v: i32) -> i32 {
 }
 
 #[inline(always)]
-fn denhalf(denshift: u32) -> i32 {
+pub(crate) fn denhalf(denshift: u32) -> i32 {
     if denshift == 0 {
         0
     } else {
@@ -56,10 +56,27 @@ pub(crate) fn integrate(buf: &mut [i32], chanbits: u32) {
     }
 }
 
-/// Runs the predictor: `out.len()` residuals, asked from `next` in order, become the samples
+/// Where the predictor gets its residuals. The long loops work on a copy, which stays in
+/// registers.
+pub(crate) trait Source: Copy {
+    fn next(&mut self) -> i32;
+}
+
+/// Residuals that are there already; zeros after the last.
+#[derive(Clone, Copy)]
+pub(crate) struct Ready<'a>(pub &'a [i32]);
+
+impl Source for Ready<'_> {
+    #[inline(always)]
+    fn next(&mut self) -> i32 {
+        self.0.split_off_first().copied().unwrap_or(0)
+    }
+}
+
+/// Runs the predictor: `out.len()` residuals, asked from `source` in order, become the samples
 /// `out`.
 pub(crate) fn unpc_block(
-    mut next: impl FnMut() -> i32,
+    source: &mut impl Source,
     out: &mut [i32],
     coefs: &mut [i16],
     numactive: usize,
@@ -71,37 +88,68 @@ pub(crate) fn unpc_block(
         return;
     }
     if numactive == 0 {
-        out.iter_mut().for_each(|v| *v = next());
+        out.iter_mut().for_each(|v| *v = source.next());
         return;
     }
     if numactive == 31 {
-        out.iter_mut().for_each(|v| *v = next());
+        out.iter_mut().for_each(|v| *v = source.next());
         integrate(out, chanbits);
         return;
     }
-    out[0] = next();
+    out[0] = source.next();
     let warm = numactive.min(num - 1);
     for j in 1..=warm {
-        out[j] = sext(next().wrapping_add(out[j - 1]), chanbits);
+        out[j] = sext(source.next().wrapping_add(out[j - 1]), chanbits);
     }
-    macro_rules! fixed {
+    let coefs = &mut coefs[..numactive];
+    if numactive > 16 || !steady(out, coefs, chanbits, denshift) {
+        lpc_any(source, out, coefs, chanbits, denshift);
+        return;
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        use crate::neon;
+        // The vectors hold 4, 8 or 16 samples, all but the newest; the first samples have less
+        // behind them.
+        let vectors = match numactive {
+            0..=5 => 1,
+            6..=9 => 2,
+            _ => 4,
+        };
+        let start = num.min(neon::start(vectors));
+        lpc_any(source, &mut out[..start], coefs, chanbits, denshift);
+        match vectors {
+            1 => neon::lpc_steady::<1>(source, out, coefs, chanbits, denshift),
+            2 => neon::lpc_steady::<2>(source, out, coefs, chanbits, denshift),
+            _ => neon::lpc_steady::<4>(source, out, coefs, chanbits, denshift),
+        }
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    steady_order(source, out, coefs, chanbits, denshift);
+}
+
+/// [`lpc_steady`] for an order known only now.
+#[cfg(any(test, not(target_arch = "aarch64")))]
+fn steady_order(
+    source: &mut impl Source,
+    out: &mut [i32],
+    coefs: &mut [i16],
+    chanbits: u32,
+    denshift: u32,
+) {
+    macro_rules! orders {
         ($($n:literal)*) => {
-            match numactive {
+            match coefs.len() {
                 $($n => {
-                    let mut c = [0i16; $n];
-                    c.copy_from_slice(&coefs[..$n]);
-                    if steady(out, &c, chanbits, denshift) {
-                        lpc_steady::<$n>(next, out, &mut c, chanbits, denshift);
-                    } else {
-                        lpc_any(next, out, &mut c, chanbits, denshift);
+                    if let Some(c) = coefs.first_chunk_mut::<$n>() {
+                        lpc_steady(source, out, c, chanbits, denshift);
                     }
-                    coefs[..$n].copy_from_slice(&c);
                 })*
-                _ => lpc_any(next, out, &mut coefs[..numactive], chanbits, denshift),
+                _ => {}
             }
         };
     }
-    fixed!(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16);
+    orders!(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16);
 }
 
 /// True when nothing in [`lpc_steady`] can pass its width. Sums of the adaptation stay below 31
@@ -129,13 +177,15 @@ fn steady(out: &[i32], coefs: &[i16], chanbits: u32, denshift: u32) -> bool {
 /// whether that coefficient still moves. The terms are never negative (see [`steady`]), so the
 /// sum only grows and "used up" stays so, as leaving the loop does. A negative residual is the
 /// positive case mirrored: `(-d) >> s` is `-((d + 2^s - 1) >> s)`.
+#[cfg(any(test, not(target_arch = "aarch64")))]
 fn lpc_steady<const N: usize>(
-    mut next: impl FnMut() -> i32,
+    source: &mut impl Source,
     out: &mut [i32],
     coefs: &mut [i16; N],
     chanbits: u32,
     denshift: u32,
 ) {
+    let mut residuals = *source;
     let half = denhalf(denshift) as i64;
     let mirror = (1i64 << denshift) - 1;
     let cut = 32 - chanbits;
@@ -149,7 +199,7 @@ fn lpc_steady<const N: usize>(
         else {
             return;
         };
-        let (top, residual) = (top as i64, next() as i64);
+        let (top, residual) = (top as i64, residuals.next() as i64);
         let mut d = [0i64; N];
         let mut sum = 0i64;
         for k in 0..N {
@@ -176,10 +226,11 @@ fn lpc_steady<const N: usize>(
     }
     c.reverse();
     *coefs = c.map(|c| c as i16);
+    *source = residuals;
 }
 
 fn lpc_any(
-    mut next: impl FnMut() -> i32,
+    source: &mut impl Source,
     out: &mut [i32],
     coefs: &mut [i16],
     chanbits: u32,
@@ -196,7 +247,7 @@ fn lpc_any(
             sum1 =
                 sum1.wrapping_add((coefs[k] as i32).wrapping_mul(out[j - 1 - k].wrapping_sub(top)));
         }
-        let mut del = next();
+        let mut del = source.next();
         let mut del0 = del;
         let sg = sign(del);
         del = del
@@ -234,11 +285,6 @@ fn lpc_any(
 mod tests {
     use super::*;
 
-    fn from(pc: &[i32]) -> impl FnMut() -> i32 + '_ {
-        let mut pc = pc.iter();
-        move || *pc.next().unwrap()
-    }
-
     /// A plain transcription of Apple's general loop (no warm-up clamp needed for long input),
     /// to check that the instantiated versions match it.
     fn reference(pc: &[i32], coefs: &mut [i16], chanbits: u32, den: u32) -> Vec<i32> {
@@ -248,7 +294,7 @@ mod tests {
         for j in 1..=n {
             out[j] = sext(pc[j].wrapping_add(out[j - 1]), chanbits);
         }
-        lpc_any(from(&pc[n + 1..]), &mut out, coefs, chanbits, den);
+        lpc_any(&mut Ready(&pc[n + 1..]), &mut out, coefs, chanbits, den);
         out
     }
 
@@ -292,9 +338,18 @@ mod tests {
                     let mut c2 = c1.clone();
                     let want = reference(&pc, &mut c1, bits, den);
                     let mut got = vec![0; pc.len()];
-                    unpc_block(from(&pc), &mut got, &mut c2, order, bits, den);
+                    unpc_block(&mut Ready(&pc), &mut got, &mut c2, order, bits, den);
                     assert_eq!(got, want, "order {order}, {bits} bits, shift {den}");
                     assert_eq!(c1, c2, "order {order}, {bits} bits, shift {den}");
+                    if steady(&want, &start, bits, den) {
+                        // The loop of the other processors as well.
+                        let mut got = want.clone();
+                        got[order + 1..].fill(0);
+                        let mut c3 = start.clone();
+                        steady_order(&mut Ready(&pc[order + 1..]), &mut got, &mut c3, bits, den);
+                        assert_eq!(got, want, "order {order}, {bits} bits, shift {den}");
+                        assert_eq!(c1, c3, "order {order}, {bits} bits, shift {den}");
+                    }
                     fast += steady(&want, &start, bits, den) as u32;
                 }
             }
@@ -307,15 +362,15 @@ mod tests {
         // Frame shorter than the order: only first-order warm-up, nothing written past the end.
         let pc = [5, 1, -2];
         let mut out = [0; 3];
-        unpc_block(from(&pc), &mut out, &mut [1; 8], 8, 16, 9);
+        unpc_block(&mut Ready(&pc), &mut out, &mut [1; 8], 8, 16, 9);
         assert_eq!(out, [5, 6, 4]);
         // Order 31 is a pure integrator, whatever the coefficients.
         let mut out = [0; 3];
-        unpc_block(from(&pc), &mut out, &mut [77; 31], 31, 16, 9);
+        unpc_block(&mut Ready(&pc), &mut out, &mut [77; 31], 31, 16, 9);
         assert_eq!(out, [5, 6, 4]);
         // Order 0 copies.
         let mut out = [0; 3];
-        unpc_block(from(&pc), &mut out, &mut [], 0, 16, 9);
+        unpc_block(&mut Ready(&pc), &mut out, &mut [], 0, 16, 9);
         assert_eq!(out, pc);
         // Integration wraps at the channel width.
         let mut b = [32767, 1, 1];

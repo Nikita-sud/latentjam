@@ -20,12 +20,15 @@
 //! [`AlacConfig::output_order`]. Gapless trims come from `iTunSMPB` or the edit list (MP4) or the
 //! packet table (CAF); seeking lands on the exact sample.
 
-#![forbid(unsafe_code)]
+// Only `neon` has any; it says why.
+#![deny(unsafe_code)]
 
 mod bits;
 pub mod caf;
 pub mod config;
 mod frame;
+#[cfg(target_arch = "aarch64")]
+mod neon;
 mod predictor;
 mod reader;
 mod rice;
