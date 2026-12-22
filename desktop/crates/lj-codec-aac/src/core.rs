@@ -864,7 +864,7 @@ pub(crate) fn read_channel(
 
 /// Windowing and overlap-add of a long frame between long frames, from the transform's `d` (see
 /// [`Imdct::dct`]) without writing its samples out first.
-fn overlap_long(
+pub(crate) fn overlap_long(
     d: &[f32],
     before: &[f32],
     now: &[f32],

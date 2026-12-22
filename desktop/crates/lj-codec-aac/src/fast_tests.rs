@@ -7,7 +7,9 @@
 use std::f64::consts::PI;
 
 use crate::bits::BitReader;
-use crate::core::{read_spectrum, swb_long, swb_short, tables, Ics, EIGHT_SHORT, FRAME, SHORT};
+use crate::core::{
+    overlap_long, read_spectrum, swb_long, swb_short, tables, Ics, EIGHT_SHORT, FRAME, SHORT,
+};
 use crate::huffman::HuffTable;
 use crate::imdct::Imdct;
 use crate::sbr::{self, Row};
@@ -310,6 +312,30 @@ fn the_transform_keeps_the_bits_of_the_textbook_one() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn long_frames_overlap_as_their_windowed_samples_do() {
+    let mut r = Rng(8);
+    let mut t = Imdct::new(FRAME);
+    let mut overlap = [0.0f32; FRAME];
+    let mut plain_overlap = [0.0f32; FRAME];
+    for _ in 0..30 {
+        let input: Vec<f32> = (0..FRAME).map(|_| r.float()).collect();
+        let before: Vec<f32> = (0..FRAME).map(|_| r.float() * 1.0e-6).collect();
+        let now: Vec<f32> = (0..FRAME).map(|_| r.float() * 1.0e-6).collect();
+        let scale = 2.0 / (2 * FRAME) as f32 / 32768.0;
+        let mut time = [1.0f32; FRAME];
+        overlap_long(t.dct(&input, scale), &before, &now, &mut time, &mut overlap);
+        let x = plain_imdct(&input, scale);
+        let mut plain = [0.0f32; FRAME];
+        for n in 0..FRAME {
+            plain[n] = plain_overlap[n] + x[n] * before[n];
+            plain_overlap[n] = x[FRAME + n] * now[FRAME - 1 - n];
+        }
+        same(&time, &plain);
+        same(&overlap, &plain_overlap);
     }
 }
 
