@@ -489,3 +489,70 @@ fn a_play_count_read_older_than_the_last_asked_is_dropped() {
     let _ = a.update(Message::X(X::PlaysReady(latest, old)));
     assert_eq!(a.x.plays.events, 1);
 }
+
+/// Only damaged copies of the history's files are left: the button takes them, the question says
+/// they go, and after it nothing is left to clear. A copy of another file is not one of them.
+#[test]
+fn clear_history_can_be_pressed_for_damaged_copies_alone() {
+    let root = scratch("hearts-clear-copies");
+    let data = root.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("favorites.txt.bad"), "hearts").unwrap();
+    std::fs::write(data.join("listening_history.log.bad.old"), "mine").unwrap();
+    let (mut a, _) = App::boot(deps(&root));
+    let read = |a: &mut App| a.x.plays = Arc::new(crate::app::data::Plays::read(&data));
+    read(&mut a);
+    assert!(!a.can_clear_history());
+    for name in lj_player::history::CLEARED_FILES {
+        for suffix in [".bad", ".bad.3"] {
+            let copy = data.join(format!("{name}{suffix}"));
+            std::fs::write(&copy, "damaged").unwrap();
+            read(&mut a);
+            assert!(a.can_clear_history(), "{} is not seen", copy.display());
+            let _ = a.update(Message::X(X::ClearHistory));
+            answer_clear_history(&mut a);
+            assert!(!copy.exists());
+            read(&mut a);
+            assert!(!a.can_clear_history());
+        }
+    }
+    assert!(data.join("favorites.txt.bad").exists());
+    assert!(data.join("listening_history.log.bad.old").exists());
+    a.deps.player.shutdown();
+}
+
+/// A clearing the last stop cut off and the start cannot finish (here because a restore cut off
+/// too comes first, and cannot be finished): the window says so once, the button can be
+/// pressed, and once a later write finishes it the window shows the history gone.
+#[test]
+fn a_clearing_the_start_could_not_finish_is_told_once_and_followed() {
+    let root = scratch("hearts-clear-unfinished");
+    let data = root.join("data");
+    one_listen(&data, "s00");
+    lj_backup::clearing::begin(&data).unwrap();
+    // A restore's note no build reads: it comes before the clearing, and is left as it is.
+    let restore = data.join(lj_backup::device::MANIFEST_FILE);
+    std::fs::write(&restore, "of a later build").unwrap();
+    let (mut a, _) = App::boot(deps(&root));
+    a.x.plays = Arc::new(crate::app::data::Plays::read(&data));
+    let told = |a: &App| {
+        a.x.snack
+            .as_ref()
+            .is_some_and(|s| s.text.contains(crate::strings::history_clear_unfinished()))
+    };
+    assert!(told(&a));
+    assert_eq!(a.x.plays.events, 1, "it is still there, and shown");
+    assert!(a.can_clear_history());
+    a.x.snack = None;
+    let _ = a.update(Message::Nothing);
+    assert!(!told(&a), "told again");
+
+    std::fs::remove_file(&restore).unwrap();
+    drop(lj_backup::device::lock_data());
+    let _ = a.update(Message::Nothing);
+    assert!(!told(&a));
+    assert_eq!(a.x.plays.events, 0);
+    assert_eq!(crate::app::data::Plays::read(&data).events, 0);
+    assert!(!data.join(lj_backup::clearing::MARKER_FILE).exists());
+    a.deps.player.shutdown();
+}

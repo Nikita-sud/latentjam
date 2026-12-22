@@ -879,6 +879,20 @@ fr: L’historique d’écoute n’a pas pu être effacé pour l’instant, car 
 en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
 fr: L’historique d’écoute a été effacé, mais une partie de ce qui l’accompagne n’a pas pu être supprimée pour l’instant. Effacez de nouveau l’historique dans un instant.
 
+[history_clear_unfinished]
+## A message when the program starts: Clear listening history was cut off last time (the power
+## went, the program was stopped) and the start could not finish it (a file is busy, the disk takes
+## no changes). It is tried again at the next change and at the next start.
+en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
+fr: Le dernier effacement de l’historique d’écoute a été interrompu, et une partie de l’historique n’a pas encore pu être effacée. LatentJam réessaiera de lui-même, ou vous pouvez effacer de nouveau l’historique.
+
+[clear_history_copies]
+## In the question before Clear listening history, on a line of its own under "Clear all listening
+## history? ...", and in the question when saving the history is switched off (keep or delete what
+## is there). A damaged copy is one LatentJam could not read and kept beside the good file.
+en: Deleting the history also deletes any damaged copies of it that were set aside.
+fr: Supprimer l’historique supprime aussi ses éventuelles copies endommagées mises de côté.
+
 [sound_device_failed]
 ## A snackbar when playback cannot start or stops because no sound device could be opened, or
 ## the one in use was disconnected. Told once until the trouble clears.

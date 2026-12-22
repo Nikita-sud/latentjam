@@ -873,6 +873,20 @@ ja: ファイルの一つが使用中のため、再生履歴を今は消去で�
 en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
 ja: 再生履歴は消去されましたが、それに伴うデータの一部を今は削除できませんでした。少し待ってからもう一度履歴を消去してください。
 
+[history_clear_unfinished]
+## A message when the program starts: Clear listening history was cut off last time (the power
+## went, the program was stopped) and the start could not finish it (a file is busy, the disk takes
+## no changes). It is tried again at the next change and at the next start.
+en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
+ja: 前回の再生履歴の消去が途中で中断され、履歴の一部をまだ消去できていません。LatentJam が自動的に再試行します。もう一度履歴を消去することもできます。
+
+[clear_history_copies]
+## In the question before Clear listening history, on a line of its own under "Clear all listening
+## history? ...", and in the question when saving the history is switched off (keep or delete what
+## is there). A damaged copy is one LatentJam could not read and kept beside the good file.
+en: Deleting the history also deletes any damaged copies of it that were set aside.
+ja: 履歴を削除すると、別に保管されていた破損したコピーも削除されます。
+
 [sound_device_failed]
 ## A snackbar when playback cannot start or stops because no sound device could be opened, or
 ## the one in use was disconnected. Told once until the trouble clears.

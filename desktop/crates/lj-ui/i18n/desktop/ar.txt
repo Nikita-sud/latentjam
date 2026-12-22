@@ -903,6 +903,20 @@ ar: تعذّر مسح سجل الاستماع الآن لأن أحد ملفات�
 en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
 ar: تم مسح سجل الاستماع، لكن تعذّر الآن إزالة بعض ما يرتبط به. أعد محاولة مسح السجل بعد قليل.
 
+[history_clear_unfinished]
+## A message when the program starts: Clear listening history was cut off last time (the power
+## went, the program was stopped) and the start could not finish it (a file is busy, the disk takes
+## no changes). It is tried again at the next change and at the next start.
+en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
+ar: توقفت آخر عملية لمسح سجل الاستماع قبل اكتمالها، وتعذّر حتى الآن مسح جزء من السجل. سيحاول LatentJam مرة أخرى تلقائيًا، أو يمكنك مسح السجل مرة أخرى.
+
+[clear_history_copies]
+## In the question before Clear listening history, on a line of its own under "Clear all listening
+## history? ...", and in the question when saving the history is switched off (keep or delete what
+## is there). A damaged copy is one LatentJam could not read and kept beside the good file.
+en: Deleting the history also deletes any damaged copies of it that were set aside.
+ar: حذف السجل يحذف أيضًا أي نسخ تالفة منه وُضعت جانبًا.
+
 [sound_device_failed]
 ## A snackbar when playback cannot start or stops because no sound device could be opened, or
 ## the one in use was disconnected. Told once until the trouble clears.

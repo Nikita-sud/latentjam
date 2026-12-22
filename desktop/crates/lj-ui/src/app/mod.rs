@@ -741,6 +741,8 @@ impl App {
         // A backup restore the last stop cut off, which the start finished before the window:
         // which way it went, said once.
         let left_restore = app.tell_left_restore();
+        // A "Clear history" the last stop cut off that the start could not finish.
+        let left_clearing = app.tell_left_clearing();
         // A duplicate merge the last stop cut off part-way: its record finishes it now, off the
         // window's thread. Nothing is read when no record is there.
         let leftover_merge = app.finish_interrupted_merges();
@@ -787,6 +789,7 @@ impl App {
                 lyrics,
                 interrupted,
                 left_restore,
+                left_clearing,
                 leftover_merge,
                 tour::start(),
             ]),

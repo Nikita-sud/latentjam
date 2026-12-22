@@ -21,6 +21,11 @@ use crate::ui::components::{cover, kind_button, label, para};
 use crate::ui::layout::Frame;
 use crate::ui::widgets::clip::clip;
 
+/// A question about deleting the listening history, and that its damaged copies go too.
+fn with_copies(question: &str) -> String {
+    format!("{question}\n{}", s::clear_history_copies())
+}
+
 fn x(m: X) -> Message {
     Message::X(m)
 }
@@ -742,7 +747,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
             440.0,
             column![
                 title(app, s::listening_history()),
-                para(s::history_off_body(), BODY, p.dim),
+                para(with_copies(s::history_off_body()), BODY, p.dim),
                 buttons(vec![
                     kind_button(
                         look,
@@ -864,7 +869,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
             440.0,
             column![
                 title(app, s::clear_history()),
-                para(s::clear_history_confirm(), BODY, p.dim),
+                para(with_copies(s::clear_history_confirm()), BODY, p.dim),
                 buttons(vec![
                     kind_button(
                         look,

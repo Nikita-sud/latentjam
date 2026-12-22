@@ -879,6 +879,20 @@ de: Der Wiedergabeverlauf konnte gerade nicht gelöscht werden, weil eine seiner
 en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
 de: Der Wiedergabeverlauf wurde gelöscht, aber einiges, was dazugehört, konnte gerade nicht entfernt werden. Lösche den Verlauf gleich noch einmal.
 
+[history_clear_unfinished]
+## A message when the program starts: Clear listening history was cut off last time (the power
+## went, the program was stopped) and the start could not finish it (a file is busy, the disk takes
+## no changes). It is tried again at the next change and at the next start.
+en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
+de: Das letzte Löschen des Wiedergabeverlaufs wurde unterbrochen, und ein Teil des Verlaufs konnte noch nicht gelöscht werden. LatentJam versucht es von selbst noch einmal, oder du löschst den Verlauf erneut.
+
+[clear_history_copies]
+## In the question before Clear listening history, on a line of its own under "Clear all listening
+## history? ...", and in the question when saving the history is switched off (keep or delete what
+## is there). A damaged copy is one LatentJam could not read and kept beside the good file.
+en: Deleting the history also deletes any damaged copies of it that were set aside.
+de: Beim Löschen des Verlaufs werden auch beschädigte Kopien davon gelöscht, die beiseitegelegt wurden.
+
 [sound_device_failed]
 ## A snackbar when playback cannot start or stops because no sound device could be opened, or
 ## the one in use was disconnected. Told once until the trouble clears.

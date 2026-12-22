@@ -538,6 +538,10 @@ delete_existing = privacy_delete_existing
 clear_history = privacy_clear_history
 clear_history_body = privacy_clear_history_body
 clear_history_confirm = privacy_clear_history_confirm
+## In the question before Clear listening history, on a line of its own under "Clear all listening
+## history? ...", and in the question when saving the history is switched off (keep or delete what
+## is there). A damaged copy is one LatentJam could not read and kept beside the good file.
+clear_history_copies : Deleting the history also deletes any damaged copies of it that were set aside.
 history_empty = privacy_history_empty
 remember_searches = privacy_recent_searches
 remember_searches_body : Show what you searched for before you type.
@@ -898,6 +902,10 @@ history_clear_failed : The listening history could not be cleared right now beca
 ## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
 ## listens kept back during a restore) could not be removed; it stays until asked again.
 history_clear_partial : The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
+## A message when the program starts: Clear listening history was cut off last time (the power
+## went, the program was stopped) and the start could not finish it (a file is busy, the disk takes
+## no changes). It is tried again at the next change and at the next start.
+history_clear_unfinished : The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
 ## A snackbar when playback cannot start or stops because no sound device could be opened, or
 ## the one in use was disconnected. Told once until the trouble clears.
 sound_device_failed : Nothing can play: the sound device could not be opened or was disconnected. Check that speakers or headphones are connected.

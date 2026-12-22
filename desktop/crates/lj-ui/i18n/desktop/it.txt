@@ -879,6 +879,20 @@ it: Non è stato possibile cancellare ora la cronologia di ascolto perché uno d
 en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
 it: La cronologia di ascolto è stata cancellata, ma una parte di ciò che la accompagna non è stato possibile rimuoverla ora. Cancella di nuovo la cronologia tra un momento.
 
+[history_clear_unfinished]
+## A message when the program starts: Clear listening history was cut off last time (the power
+## went, the program was stopped) and the start could not finish it (a file is busy, the disk takes
+## no changes). It is tried again at the next change and at the next start.
+en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
+it: L’ultima cancellazione della cronologia di ascolto è stata interrotta e una parte della cronologia non è ancora stata cancellata. LatentJam riproverà da solo, oppure puoi cancellare di nuovo la cronologia.
+
+[clear_history_copies]
+## In the question before Clear listening history, on a line of its own under "Clear all listening
+## history? ...", and in the question when saving the history is switched off (keep or delete what
+## is there). A damaged copy is one LatentJam could not read and kept beside the good file.
+en: Deleting the history also deletes any damaged copies of it that were set aside.
+it: Eliminando la cronologia si eliminano anche le eventuali copie danneggiate messe da parte.
+
 [sound_device_failed]
 ## A snackbar when playback cannot start or stops because no sound device could be opened, or
 ## the one in use was disconnected. Told once until the trouble clears.
