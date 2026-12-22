@@ -3,7 +3,7 @@
 
 //! Against ONNX Runtime 1.26 (the golden data of `desktop/tools/infer-golden`, env `LJ_INFER_GOLDEN`):
 //! every model output of every case, every node output of the traced cases (per operator), thread
-//! count independence, and timings. Skips with a note when `LJ_INFER_GOLDEN` is unset.
+//! count independence, and timings. Ignored: run with `-- --ignored`; without `LJ_INFER_GOLDEN` they then fail.
 //!
 //! The goldens come from the Linux pip wheel (a GCC build), so every model here is loaded with
 //! [`Contraction::Gcc`]; the app's default, [`Contraction::Clang`], is the phone's arithmetic and
@@ -69,9 +69,7 @@ const OUTPUT_BOUND: [(&str, f64); 3] = [
 #[test]
 #[ignore = "needs LJ_INFER_GOLDEN, the ONNX Runtime tensors desktop/tools/infer-golden/run.sh makes"]
 fn outputs_match_onnx_runtime() {
-    let Some(root) = common::golden_root("outputs_match_onnx_runtime") else {
-        return;
-    };
+    let root = common::golden_root();
     let mut failures = Vec::new();
     for model in MODELS {
         let m = load(model);
@@ -219,9 +217,7 @@ fn print_table(title: &str, table: &BTreeMap<String, OpStat>) {
 #[test]
 #[ignore = "needs LJ_INFER_GOLDEN, the ONNX Runtime tensors desktop/tools/infer-golden/run.sh makes"]
 fn node_outputs_per_operator() {
-    let Some(root) = common::golden_root("node_outputs_per_operator") else {
-        return;
-    };
+    let root = common::golden_root();
     let mut failures = Vec::new();
     for model in MODELS {
         let m = load(model);
@@ -307,9 +303,7 @@ fn node_outputs_per_operator() {
 #[test]
 #[ignore = "needs LJ_INFER_GOLDEN, the ONNX Runtime tensors desktop/tools/infer-golden/run.sh makes"]
 fn thread_count_does_not_change_results() {
-    let Some(root) = common::golden_root("thread_count_does_not_change_results") else {
-        return;
-    };
+    let root = common::golden_root();
     for model in MODELS {
         let m = load(model);
         let all = common::cases(&root, model);
@@ -354,9 +348,7 @@ fn time_case(m: &Model, case: &Case, threads: usize, iters: usize) -> f64 {
 #[test]
 #[ignore = "needs LJ_INFER_GOLDEN, the ONNX Runtime tensors desktop/tools/infer-golden/run.sh makes"]
 fn speed_report() {
-    let Some(root) = common::golden_root("speed_report") else {
-        return;
-    };
+    let root = common::golden_root();
     if cfg!(debug_assertions) {
         println!("note: speed_report times a debug build; run with --release for real numbers");
     }

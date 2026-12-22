@@ -446,6 +446,9 @@ fn damaged_files_never_panic() {
         "l3_44k_free400.mp3",
         "l2_44k_js_256.mp2",
         "l2_lsf16000_crc_96.mp2",
+        // Files of ffmpeg, there without twolame too.
+        "l2_ffenc_44100_1ch_128k.mp2",
+        "l2_ffenc_22050_2ch_64k.mp2",
         "tag_ape_lyrics_id3v1.mp3",
         "riff_l3_44k.wav",
     ];
@@ -517,6 +520,7 @@ fn a_damaged_frame_is_silence_of_the_right_length() {
         "l3_44k_crc_cbr192.mp3",
         "l3_44k_js_cbr128.mp3",
         "l2_44k_crc_224.mp2",
+        "l2_ffenc_48000_2ch_384k.mp2",
     ] {
         let path = dir.join(p);
         let Ok(mut b) = fs::read(&path) else {

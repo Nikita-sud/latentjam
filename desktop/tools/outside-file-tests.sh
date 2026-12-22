@@ -9,9 +9,10 @@
 #
 #   desktop/tools/outside-file-tests.sh
 #
-# Needs bash, python3 and cargo. ffmpeg, flac, clang++, a libvorbis with its headers (or
-# vorbis-tools), and Docker with the image of tools/infer-golden are used when they are there;
-# without one its tests are named as skipped.
+# Needs bash, python3 and cargo. ffmpeg, flac, lame, mpg123, clang++, a libvorbis with its headers
+# (or vorbis-tools), afconvert (macOS: the HE-AAC files), and Docker with the image of
+# tools/infer-golden are used when they are there; without one its tests are named as skipped.
+# The phone's AAC decoder and its test files come from this repository's tag v0.9.9.
 #
 #   LJ_FREE_GB=38        stops at once when less disk space than this is free
 #   LJ_OPUS_REF=DIR      a built libopus 1.3.1 (crates/lj-codec-opus/README.md): adds the
@@ -23,7 +24,6 @@
 #   CARGO_TARGET_DIR, CARGO_BUILD_JOBS   as for cargo
 #
 # The last line is "run N / skipped N / failed N"; the exit code is 1 when anything failed.
-# The ALAC, AAC and MP3 decoders' own file tests are not here.
 set -u
 
 cd "$(dirname "$0")/.." || exit 1
@@ -38,18 +38,11 @@ done
 
 W=$(mktemp -d "${TMPDIR:-/tmp}/lj-outside.XXXXXX") || exit 1
 trap 'rm -rf "$W"' EXIT
-mkdir "$W/bin" "$W/log" "$W/ok" "$W/tag-out" "$W/songs"
+mkdir "$W/log" "$W/ok" "$W/tag-out" "$W/songs"
 failed=0
+export CARGO_NET_OFFLINE=true # also for the cargo the MP3 script runs
 
 have() { command -v "$1" > /dev/null; }
-
-# A stat that knows -c %s, for the scripts written for Linux.
-if ! stat -c %s "$0" > /dev/null 2>&1; then
-    # shellcheck disable=SC2016
-    printf '#!/bin/sh\n[ "$1 $2" = "-c %%s" ] && [ -f "$3" ] && echo $(($(wc -c < "$3")))\n' > "$W/bin/stat"
-    chmod +x "$W/bin/stat"
-    PATH="$W/bin:$PATH"
-fi
 
 # make NAME COMMAND...: makes one set of files in the background; $W/ok/NAME says it worked.
 make() {
@@ -76,11 +69,41 @@ map_program() {
     [ -x "$W/map/ljmap_ref" ]
 }
 
+aac_files() {
+    export LJ_AAC_FIXTURES="$W/aac"
+    sh crates/lj-codec-aac/tests/make-fixtures.sh || return 1
+    if have afconvert; then
+        # Apple's encoder takes the masters of the first run; the second makes the references.
+        sh crates/lj-codec-aac/tests/make-apple-fixtures.sh "$W/aac" &&
+            sh crates/lj-codec-aac/tests/make-fixtures.sh > /dev/null
+    else
+        echo "no afconvert: the HE-AAC files are left out"
+    fi
+}
+phone_aac() {
+    mkdir "$W/phone" &&
+        git -C .. archive v0.9.9 core/audio-dsp/src/main/cpp core/playback/src/androidHostTest/resources/aac |
+        tar -x -C "$W/phone" && [ -f "$W/phone/core/audio-dsp/src/main/cpp/aac/lj_aac.cpp" ]
+}
+aac_program() {
+    AAC_SRC="$W/phone/core/audio-dsp/src/main/cpp" OUT="$W/aac-ref" sh crates/lj-codec-aac/tests/ref/build.sh
+}
+apple_alac() {
+    APPLE_ALAC_SRC=../core/audio-dsp/src/main/cpp/vendor/alac OUT="$W/alac_ref" \
+        sh crates/lj-codec-alac/tests/apple-ref/build.sh
+}
+
 echo "== making the files in $W"
 if have ffmpeg && have ffprobe; then
     make opus env LJ_OPUS_FIXTURES="$W/opus" bash crates/lj-codec-opus/tests/make-fixtures.sh
     make mp4 env LJ_ALAC_FIXTURES="$W/mp4" sh crates/lj-codec-alac/tests/make-fixtures.sh
     make tags env LJ_TAG_FIXTURES="$W/tags" sh crates/lj-tags/tests/make-fixtures.sh
+    make aac aac_files
+    if have lame && have mpg123; then
+        make mp3 env LJ_MP3_FIXTURES="$W/mp3" sh crates/lj-codec-mp3/tests/make-fixtures.sh
+    else
+        echo "no lame or no mpg123: the files of lj-codec-mp3 are not made"
+    fi
     if have flac; then
         make codecs env LJ_CODEC_FIXTURES="$W/codecs" sh crates/lj-codecs/tests/make-fixtures.sh
     else
@@ -94,13 +117,21 @@ if have ffmpeg && have ffprobe; then
 else
     echo "no ffmpeg: no sound files are made"
 fi
+if phone_aac 2> "$W/log/phone"; then
+    : > "$W/ok/phone"
+else
+    echo "no tag v0.9.9 in this clone: the phone's AAC decoder and its files are left out"
+fi
 if have clang++; then
+    if [ -e "$W/ok/phone" ]; then make aac-ref aac_program; fi
+    make alac-ref apple_alac
     make dsp sh crates/lj-dsp/tests/ref/build.sh "$W/dsp" clang
     make map map_program
 else
     echo "no clang++: the C++ reference programs are not built"
 fi
-if have docker && docker image inspect ljgold-rig:1 > /dev/null 2>&1; then
+# (`docker image inspect` can miss by name an image that runs.)
+if have docker && [ -n "$(docker images -q ljgold-rig:1 2> /dev/null)" ]; then
     make infer infer_files
 else
     echo "no Docker image ljgold-rig:1 (tools/infer-golden): the tensors of lj-infer are not made"
@@ -109,6 +140,7 @@ wait
 for name in $wanted; do
     [ -e "$W/ok/$name" ] || failed=$((failed + 1))
 done
+grep -h ' left out$' "$W"/log/* | sort -u
 made() { [ -e "$W/ok/$1" ]; }
 
 # A small music folder of every format for the tests that take one.
@@ -120,7 +152,7 @@ if made tags && made opus && made mp4; then
         -write_id3v1 1 -metadata title=Old "$W/songs/id3v1.mp3" && : > "$W/ok/songs"
 fi
 
-CRATES="lj-analysis lj-codec-opus lj-codec-vorbis lj-codecs lj-dsp lj-foryou lj-infer lj-map lj-mp4 lj-smart lj-tags"
+CRATES="lj-analysis lj-codec-aac lj-codec-alac lj-codec-mp3 lj-codec-opus lj-codec-vorbis lj-codecs lj-dsp lj-foryou lj-infer lj-map lj-mp4 lj-smart lj-tags"
 packages=""
 for crate in $CRATES; do packages="$packages -p $crate"; done
 echo "== building the tests"
@@ -159,7 +191,25 @@ if made opus; then
         LJ_OPUS_FIXTURES="$W/opus" run lj-codec-opus fixtures --skip matches_reference_decoder_bit_for_bit
     fi
 fi
-if made mp4; then LJ_ALAC_FIXTURES="$W/mp4" run lj-mp4 fixtures; fi
+if made mp4; then
+    LJ_ALAC_FIXTURES="$W/mp4" run lj-mp4 fixtures
+    LJ_ALAC_FIXTURES="$W/mp4" run lj-codec-alac fixtures
+fi
+if made alac-ref; then LJ_ALAC_APPLE_REF="$W/alac_ref" run lj-codec-alac lib apple_reference_agrees; fi
+if made mp3; then LJ_MP3_FIXTURES="$W/mp3" run lj-codec-mp3 fixtures; fi
+if made aac; then
+    LJ_AAC_FIXTURES="$W/aac" run lj-codec-aac fixtures --skip cpp_decoder --skip phone_tests_golden \
+        --skip a_stream_that_does_not_name --skip a_damaged_packet_is_a_frame
+    LJ_AAC_FIXTURES="$W/aac" run lj-codec-aac lib
+    if made aac-ref; then
+        LJ_AAC_FIXTURES="$W/aac" LJ_AAC_REF="$W/aac-ref/lj_aac_ref_clang" LJ_AAC_TOOL="$W/aac-ref/lj_aac_tool_clang" \
+            run lj-codec-aac fixtures cpp_decoder
+    fi
+fi
+if made phone; then
+    LJ_AAC_GOLDEN="$W/phone/core/playback/src/androidHostTest/resources/aac" run lj-codec-aac fixtures \
+        phone_tests_golden a_stream_that_does_not_name a_damaged_packet_is_a_frame
+fi
 if made tags; then LJ_TAG_FIXTURES="$W/tags" run lj-tags ffmpeg_fixtures_test; fi
 if made songs; then
     ID3_REAL_FILES="$W/songs" run lj-tags id3_real_file_test

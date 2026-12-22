@@ -11,16 +11,11 @@ use std::path::{Path, PathBuf};
 
 use lj_infer::{Data, Tensor};
 
-/// The golden root, or `None` (with a note on stderr) when `LJ_INFER_GOLDEN` is unset.
-pub fn golden_root(test: &str) -> Option<PathBuf> {
+/// The golden root.
+pub fn golden_root() -> PathBuf {
     match std::env::var_os("LJ_INFER_GOLDEN") {
-        Some(p) if !p.is_empty() => Some(PathBuf::from(p)),
-        _ => {
-            eprintln!(
-                "note: {test} skipped: set LJ_INFER_GOLDEN to the infer-golden output folder"
-            );
-            None
-        }
+        Some(p) if !p.is_empty() => PathBuf::from(p),
+        _ => panic!("LJ_INFER_GOLDEN is not set: it names the infer-golden output folder"),
     }
 }
 
