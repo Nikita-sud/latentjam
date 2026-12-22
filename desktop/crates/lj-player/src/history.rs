@@ -51,6 +51,16 @@ pub const HELD_LISTENS_FILE: &str = "listening_history.held.log";
 /// the log the restore is replacing. Added to the log with that file's, after them.
 pub const HELD_LISTENS_SPARE_FILE: &str = "listening_history.held.spare.log";
 
+/// The files of the data folder that [`HistoryRecorder::forget`] removes or empties.
+pub const CLEARED_FILES: [&str; 6] = [
+    names::LISTENING_HISTORY,
+    HELD_LISTENS_FILE,
+    HELD_LISTENS_SPARE_FILE,
+    names::SMART_IMPRESSIONS,
+    names::FAVORITE_TIMES,
+    names::FORYOU_IMPRESSIONS,
+];
+
 /// What the history needs of one player state.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HistoryView {

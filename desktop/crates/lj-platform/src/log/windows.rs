@@ -16,7 +16,7 @@
 
 use std::fs::File;
 use std::io::{self, PipeReader, PipeWriter};
-use std::os::windows::io::{FromRawHandle, IntoRawHandle};
+use std::os::windows::io::{BorrowedHandle, FromRawHandle, IntoRawHandle};
 
 use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_DISK, FILE_TYPE_PIPE};
@@ -49,9 +49,11 @@ pub(super) fn redirect_stderr() -> io::Result<Redirect> {
         // SAFETY: as above.
         let kind = unsafe { GetFileType(handle) };
         if kind == FILE_TYPE_DISK || kind == FILE_TYPE_PIPE {
-            // SAFETY: the handle is open and, once the pipe replaces it as the standard error,
-            // nothing else of the process uses or closes it: the pump owns it from then on.
-            original = Some(unsafe { File::from_raw_handle(handle) });
+            // A second handle: should a later step of the start fail and drop it, the first one
+            // is still the standard error.
+            // SAFETY: the handle is open, and nothing of the process closes it.
+            let borrowed = unsafe { BorrowedHandle::borrow_raw(handle) };
+            original = Some(File::from(borrowed.try_clone_to_owned()?));
         }
         // Anything else (the `NUL` device) is dropped from use without being closed.
     }

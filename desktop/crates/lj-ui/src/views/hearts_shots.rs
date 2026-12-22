@@ -398,10 +398,23 @@ fn a_partly_cleared_history_is_told() {
     );
     // The listener is told to try again: the button takes it, though no listen is left.
     assert!(a.can_clear_history(), "Clear cannot be pressed again");
+    // Nor is it lost with the program: the next start sees what stayed.
+    let left = || crate::app::data::Plays::read(&data);
+    a.x.history_left = false;
+    a.x.plays = Arc::new(left());
+    assert!(a.can_clear_history(), "the next start has nothing to press");
     std::fs::remove_dir_all(&smart).unwrap();
+    for name in lj_player::history::CLEARED_FILES {
+        std::fs::write(data.join(name), "a line no version reads\n").unwrap();
+        assert!(left().to_clear, "{name} is not seen");
+        std::fs::remove_file(data.join(name)).unwrap();
+        assert!(!left().to_clear);
+    }
+    std::fs::write(data.join(names::FAVORITE_TIMES), "s00\t5\n").unwrap();
     let _ = a.update(Message::X(X::ClearHistory));
     answer_clear_history(&mut a);
     assert!(!a.can_clear_history(), "nothing is left to clear");
+    assert!(!left().to_clear, "a file stays with something in it");
 }
 
 /// Statistics whose reading began before a "Clear history" and that come after it are dropped,

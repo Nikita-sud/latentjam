@@ -354,6 +354,21 @@ fn end_at_once(how: &str) {
             });
             panic!("{PANIC_MESSAGE}");
         }
+        // Notes on another thread until nothing takes them any more, and then a panic.
+        "panic-unread" => {
+            std::thread::spawn(|| loop {
+                eprintln!("{}", "x".repeat(1023));
+            });
+            std::thread::sleep(Duration::from_millis(500));
+            std::panic::set_hook({
+                let hook = std::panic::take_hook();
+                Box::new(move |info| {
+                    hook(info);
+                    std::process::exit(3);
+                })
+            });
+            panic!("{PANIC_MESSAGE}");
+        }
         _ => {}
     }
     for i in 0..LAST_LINES {
@@ -400,6 +415,42 @@ fn the_last_lines_of_a_process_that_ends_are_kept() {
             }
         }
     }
+}
+
+/// A panic while whoever reads the terminal's end has stopped reading (`2>&1 | less`, Ctrl+S) and
+/// every pipe is full: the panic is in the file and the process ends all the same. It used to
+/// wait for that reader for good, a window that no longer answers instead of a crash.
+#[test]
+fn a_panic_ends_the_process_though_no_one_reads_its_standard_error() {
+    let home = scratch("panic-unread");
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", CHILD_TEST, "--nocapture"])
+        .env(CHILD_ENV, &home)
+        .env(EXIT_ENV, "panic-unread")
+        .env_remove(GRANDCHILD_ENV)
+        .env_remove("RUST_BACKTRACE")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Its standard error stays open and unread.
+    let began = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break Some(status);
+        }
+        if began.elapsed() > Duration::from_secs(20) {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let text = std::fs::read(log_path(&home.join("cache"))).unwrap();
+    let _ = std::fs::remove_dir_all(&home);
+    assert!(String::from_utf8_lossy(&text).contains(PANIC_MESSAGE));
+    let status = status.expect("the process still ran 20 s after its panic");
+    assert_eq!(status.code(), Some(3));
 }
 
 /// Marks that go in while another process writes its lines in pieces split none of them.

@@ -2156,7 +2156,7 @@ impl App {
 
     /// Whether there is something for "Clear history" to clear.
     pub fn can_clear_history(&self) -> bool {
-        self.x.plays.events > 0 || self.x.history_left
+        self.x.plays.events > 0 || self.x.plays.to_clear || self.x.history_left
     }
 
     fn history_off(&mut self, c: HistoryChoice) -> Task<Message> {
