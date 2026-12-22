@@ -142,7 +142,12 @@ fn an_error_reply_is_returned_as_an_error() {
     }
 }
 
+// See `mpris::tests::over_a_socket`.
 #[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS may leave a read asleep after shutdown"
+)]
 fn the_serving_thread_ends_on_close_and_on_garbage() {
     // Closed by us.
     let ((bus, incoming), mut fake) = pair();
@@ -193,7 +198,12 @@ fn serials_increase_and_are_never_reused() {
     assert_eq!(fake.read().unwrap().serial, b);
 }
 
+// See `mpris::tests::over_a_socket`.
 #[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS may leave a read asleep after shutdown"
+)]
 fn a_silent_bus_ends_the_handshake_and_a_quiet_one_keeps_the_serving_thread() {
     // Nobody answers the authentication: the handshake gives up after its limit.
     let (ours, _silent) = UnixStream::pair().unwrap();

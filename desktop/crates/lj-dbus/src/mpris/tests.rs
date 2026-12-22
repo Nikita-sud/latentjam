@@ -550,6 +550,11 @@ fn announce_tells_every_signalled_property_as_it_stands() {
 #[cfg(unix)]
 mod over_a_socket {
     //! The service against a fake bus: the test is the bus and, through it, a client.
+    //!
+    //! Not on macOS, where a read that begins while its socket is being shut down may sleep on for
+    //! ever (38 of 10,000 in a program of the standard library alone; none of 30,000 on Linux).
+    //! Dropping the service and losing the bus both wait for that read. The program talks to a
+    //! session bus on Linux only; `--ignored` runs them on a Mac.
 
     use std::sync::mpsc;
 
@@ -581,6 +586,10 @@ mod over_a_socket {
     }
 
     #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "macOS may leave a read asleep after shutdown"
+    )]
     fn a_client_reads_properties_and_controls_the_player() {
         let (service, mut fake, requests) = started();
         assert_eq!(service.bus_name(), BUS_NAME);
@@ -655,6 +664,10 @@ mod over_a_socket {
     }
 
     #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "macOS may leave a read asleep after shutdown"
+    )]
     fn a_malformed_message_drops_the_connection_without_a_panic() {
         use std::io::Write;
         let (service, mut fake, _requests) = started();
@@ -670,6 +683,10 @@ mod over_a_socket {
     }
 
     #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "macOS may leave a read asleep after shutdown"
+    )]
     fn a_second_copy_takes_an_instance_name() {
         let ((bus, incoming), mut fake) = pair();
         let starter = std::thread::spawn(move || {
@@ -760,6 +777,10 @@ mod over_a_socket {
     }
 
     #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "macOS may leave a read asleep after shutdown"
+    )]
     fn a_lost_bus_is_found_again_and_told_the_kept_state() {
         let (service, buses, mut first) = served(&[true, true], vec![Duration::from_millis(5); 3]);
         assert_eq!(service.connections(), 1);
@@ -798,6 +819,10 @@ mod over_a_socket {
     }
 
     #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "macOS may leave a read asleep after shutdown"
+    )]
     fn while_paused_a_lost_bus_is_tried_once_and_then_at_the_next_change() {
         let (service, buses, first) =
             served(&[true, false, true], vec![Duration::from_millis(5); 3]);
@@ -828,6 +853,10 @@ mod over_a_socket {
     }
 
     #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "macOS may leave a read asleep after shutdown"
+    )]
     fn while_playing_the_attempts_follow_the_delays_and_then_wait_for_news() {
         let (service, buses, mut first) = served(&[true], vec![Duration::from_millis(5); 3]);
         service.set_player(playing("t1", 0));
@@ -852,6 +881,10 @@ mod over_a_socket {
     }
 
     #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "macOS may leave a read asleep after shutdown"
+    )]
     fn dropping_the_service_ends_a_long_wait_at_once() {
         let (service, buses, mut first) = served(&[true], vec![Duration::from_secs(600)]);
         service.set_player(playing("t1", 0));
