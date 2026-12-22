@@ -332,10 +332,56 @@ ru: Начнётся, когда медиатека будет прочитан�
 en: Add a music folder to analyse its tracks
 ru: Добавьте папку с музыкой, чтобы проанализировать её треки
 
+[analysis_stopped_updated]
+## Settings and the Map page, under "Analysis stopped" (analysis_stopped): why. Here the program was
+## replaced by an update while it was running.
+en: LatentJam was updated while it was running. Quit it and start it again to go on analysing.
+ru: LatentJam обновился, пока был запущен. Закройте его и запустите снова, чтобы продолжить анализ.
+
+[analysis_stopped_models]
+## The same place: the files the analysis works with, which came with this copy, are damaged or gone.
+en: The analysis models could not be loaded. Quit LatentJam and start it again; if that does not help, install it again.
+ru: Не удалось загрузить модели анализа. Закройте LatentJam и запустите снова; если не поможет, установите его заново.
+
+[analysis_stopped_start]
+## The same place: the system did not start the part of the program that analyses.
+en: The analysis could not be started. Quit LatentJam and start it again.
+ru: Не удалось запустить анализ. Закройте LatentJam и запустите снова.
+
+[analysis_stopped_crashes]
+## The same place: the part of the program that analyses ended by itself, three times.
+en: The analysis stopped unexpectedly several times. It is tried again the next time you start LatentJam.
+ru: Анализ несколько раз неожиданно прервался. Он начнётся снова при следующем запуске LatentJam.
+
 [analysis_show]
 ## Button: show the list of tracks the analysis could not read.
 en: Show
 ru: Показать
+
+[analysis_file_skipped]
+## The list of files the analysis could not read (analysis_problems): under each file, why.
+## Here the program that analyses crashed on it twice.
+en: The analysis stopped on this file twice. The file is skipped until it changes.
+ru: Анализ дважды прервался на этом файле. Файл пропускается, пока не изменится.
+
+[analysis_file_earlier]
+## The same place: it failed in an earlier run, and why is not known any more.
+en: Could not be analysed when it was last tried.
+ru: При последней попытке не удалось проанализировать.
+
+[analysis_file_unreadable]
+en: The file could not be read. It may be missing, or LatentJam may not be allowed to read it.
+ru: Не удалось прочитать файл. Возможно, он отсутствует или у LatentJam нет прав на его чтение.
+
+[analysis_file_unusable]
+## The same place. "Its": the file's.
+en: Its sound could not be analysed. The file may be damaged, too short or in a format that is not supported.
+ru: Не удалось проанализировать звук. Возможно, файл повреждён, слишком короткий или в неподдерживаемом формате.
+
+[analysis_file_other]
+## The same place: the fault is the analysis', not the file's.
+en: The analysis failed on this file. The file itself may be fine.
+ru: Не удалось проанализировать этот файл. Сам файл может быть исправен.
 
 [analysis_sidebar_paused]
 ## The sidebar's short line while the analysis is paused.

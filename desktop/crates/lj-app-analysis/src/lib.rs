@@ -36,7 +36,9 @@ pub mod protocol;
 pub mod service;
 pub mod worker;
 
-pub use service::{locate_models, Analysis, Config, Failure, Slower, State, Status};
+pub use service::{
+    locate_models, Analysis, Config, Failure, FailureReason, Slower, State, Status, StopReason,
+};
 pub use worker::{worker_main, WORKER_ARG};
 
 #[cfg(test)]

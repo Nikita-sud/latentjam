@@ -332,10 +332,56 @@ ja: ライブラリの読み込み後に開始します
 en: Add a music folder to analyse its tracks
 ja: 曲を解析するには音楽フォルダを追加してください
 
+[analysis_stopped_updated]
+## Settings and the Map page, under "Analysis stopped" (analysis_stopped): why. Here the program was
+## replaced by an update while it was running.
+en: LatentJam was updated while it was running. Quit it and start it again to go on analysing.
+ja: LatentJamは実行中に更新されました。解析を続けるには、終了してからもう一度起動してください。
+
+[analysis_stopped_models]
+## The same place: the files the analysis works with, which came with this copy, are damaged or gone.
+en: The analysis models could not be loaded. Quit LatentJam and start it again; if that does not help, install it again.
+ja: 解析モデルを読み込めませんでした。LatentJamを終了してもう一度起動してください。それでも直らない場合は、インストールし直してください。
+
+[analysis_stopped_start]
+## The same place: the system did not start the part of the program that analyses.
+en: The analysis could not be started. Quit LatentJam and start it again.
+ja: 解析を開始できませんでした。LatentJamを終了してもう一度起動してください。
+
+[analysis_stopped_crashes]
+## The same place: the part of the program that analyses ended by itself, three times.
+en: The analysis stopped unexpectedly several times. It is tried again the next time you start LatentJam.
+ja: 解析が何度か予期せず停止しました。次にLatentJamを起動したときにもう一度試します。
+
 [analysis_show]
 ## Button: show the list of tracks the analysis could not read.
 en: Show
 ja: 表示
+
+[analysis_file_skipped]
+## The list of files the analysis could not read (analysis_problems): under each file, why.
+## Here the program that analyses crashed on it twice.
+en: The analysis stopped on this file twice. The file is skipped until it changes.
+ja: このファイルで解析が2回停止しました。ファイルが変更されるまでスキップします。
+
+[analysis_file_earlier]
+## The same place: it failed in an earlier run, and why is not known any more.
+en: Could not be analysed when it was last tried.
+ja: 前回試したときに解析できませんでした。
+
+[analysis_file_unreadable]
+en: The file could not be read. It may be missing, or LatentJam may not be allowed to read it.
+ja: ファイルを読み込めませんでした。ファイルが見つからないか、LatentJamに読み取りの権限がない可能性があります。
+
+[analysis_file_unusable]
+## The same place. "Its": the file's.
+en: Its sound could not be analysed. The file may be damaged, too short or in a format that is not supported.
+ja: 音声を解析できませんでした。ファイルが壊れているか、短すぎるか、対応していない形式の可能性があります。
+
+[analysis_file_other]
+## The same place: the fault is the analysis', not the file's.
+en: The analysis failed on this file. The file itself may be fine.
+ja: このファイルの解析に失敗しました。ファイル自体には問題がない可能性があります。
 
 [analysis_sidebar_paused]
 ## The sidebar's short line while the analysis is paused.

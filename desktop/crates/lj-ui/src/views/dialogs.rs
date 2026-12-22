@@ -1160,7 +1160,7 @@ fn failures_dialog<'a>(app: &'a App, f: &Frame) -> El<'a> {
         rows = rows.push(
             column![
                 text(fl.path.clone()).size(14).color(p.on),
-                label(fl.reason.clone(), SECONDARY, p.dim),
+                para(s::analysis_failure_reason(fl.reason), SECONDARY, p.dim),
             ]
             .spacing(2),
         );

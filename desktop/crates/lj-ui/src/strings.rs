@@ -204,6 +204,29 @@ pub fn mode_tooltip(mode: &str) -> String {
     f(tmpl::mode_tooltip(), &[&mode])
 }
 
+/// Why the analysis cannot go on, under "Analysis stopped".
+pub fn analysis_stop_reason(why: lj_app_analysis::StopReason) -> &'static str {
+    use lj_app_analysis::StopReason as R;
+    match why {
+        R::Updated => analysis_stopped_updated(),
+        R::Models => analysis_stopped_models(),
+        R::NotStarted => analysis_stopped_start(),
+        R::Crashes => analysis_stopped_crashes(),
+    }
+}
+
+/// Why a file could not be analysed, in the list of those.
+pub fn analysis_failure_reason(why: lj_app_analysis::FailureReason) -> &'static str {
+    use lj_app_analysis::FailureReason as R;
+    match why {
+        R::Skipped => analysis_file_skipped(),
+        R::Earlier => analysis_file_earlier(),
+        R::Unreadable => analysis_file_unreadable(),
+        R::Unusable => analysis_file_unusable(),
+        R::Other => analysis_file_other(),
+    }
+}
+
 /// Why the analysis runs slower now.
 pub fn analysis_slower(why: lj_app_analysis::Slower) -> &'static str {
     match why {

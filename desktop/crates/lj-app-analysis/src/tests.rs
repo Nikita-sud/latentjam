@@ -20,7 +20,7 @@ use lj_platform::power::Power;
 use crate::backend::{Backend, Sink, WorkerEvent, WorkerHandle};
 use crate::engine::{Engine, Pass};
 use crate::protocol::{FromWorker, Job, JobTrack, ToWorker};
-use crate::service::{Analysis, Config, State, Status, GAVE_UP_REASON, OTHER_BUILD_REASON};
+use crate::service::{Analysis, Config, FailureReason, State, Status, StopReason};
 use crate::worker::{refusal, run_job, serve, Emit, JobEnd};
 
 // ----- a scratch folder -----
@@ -622,7 +622,7 @@ fn a_broken_file_is_recorded_with_its_reason_and_skipped_afterwards() {
     assert_eq!((s.done, s.total), (2, 3));
     assert_eq!(s.failures.len(), 1, "{s:?}");
     assert!(s.failures[0].path.ends_with("bad.mp3"), "{s:?}");
-    assert!(s.failures[0].reason.contains("broken file"), "{s:?}");
+    assert_eq!(s.failures[0].reason, FailureReason::Unusable, "{s:?}");
     drop(r);
     // The next run tries nothing: the failure is remembered (with its reason) until the file
     // changes.
@@ -639,7 +639,7 @@ fn a_broken_file_is_recorded_with_its_reason_and_skipped_afterwards() {
     r.analysis.set_library(changed.clone().into(), [], true);
     let s = wait_for(&r.analysis, "done again", |s| s.state == State::Done);
     assert_eq!(s.failures.len(), 1);
-    assert!(s.failures[0].reason.contains("broken file"), "{s:?}");
+    assert_eq!(s.failures[0].reason, FailureReason::Unusable, "{s:?}");
     assert_eq!(*seen.started.lock().unwrap(), vec![changed[0].id.0.clone()]);
 }
 
@@ -756,7 +756,7 @@ fn a_file_that_ends_the_process_is_tried_alone_then_given_up() {
     assert_eq!((s.done, s.total), (11, 12), "{s:?}");
     assert_eq!(s.failures.len(), 1);
     assert!(s.failures[0].path.ends_with("crash.mp3"));
-    assert_eq!(s.failures[0].reason, GAVE_UP_REASON);
+    assert_eq!(s.failures[0].reason, FailureReason::Skipped);
     // Three processes: the first crashed with the file among others under way, the second ran
     // the suspects alone (one worker) and crashed on it, the third gave it up.
     assert_eq!(r.spawned.load(Ordering::SeqCst), 3);
@@ -1241,17 +1241,90 @@ fn an_analysis_program_of_another_build_stops_the_analysis_once() {
     let tracks = library(&music.0, &["a.mp3", "b.mp3"]);
     analysis.set_library(tracks.clone().into(), [], true);
     wait_for(&analysis, "the refusal", |s| {
-        s.state == State::Stopped(OTHER_BUILD_REASON.into())
+        s.state == State::Stopped(StopReason::Updated)
     });
     // Many restart delays later: no second process, the same reason.
     std::thread::sleep(Duration::from_millis(300));
     analysis.set_library(tracks.into(), [], true);
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(spawned.load(Ordering::SeqCst), 1);
+    assert_eq!(analysis.status().state, State::Stopped(StopReason::Updated));
+}
+
+/// An analysis process that does as told: `None`: it cannot be started.
+struct Fails(Option<fn(Sink)>);
+
+impl Backend for Fails {
+    fn spawn(&mut self, sink: Sink) -> std::io::Result<Box<dyn WorkerHandle>> {
+        let Some(says) = self.0 else {
+            return Err(std::io::Error::other("no such program (test)"));
+        };
+        std::thread::spawn(move || says(sink));
+        Ok(Box::new(Gone))
+    }
+}
+
+/// Each way the analysis can stop for good gives its kind, not the error's words.
+#[test]
+fn an_analysis_that_cannot_go_on_says_which_way() {
+    let models: fn(Sink) = |mut sink| {
+        sink(WorkerEvent::Message(FromWorker::ModelsFailed {
+            error: "audio model: truncated (test)".into(),
+        }));
+        sink(WorkerEvent::Message(FromWorker::Done { cancelled: false }));
+    };
+    let crash: fn(Sink) = |mut sink| sink(WorkerEvent::Exited { clean: false });
+    for (name, says, reason) in [
+        ("start", None, StopReason::NotStarted),
+        ("models", Some(models), StopReason::Models),
+        ("crash", Some(crash), StopReason::Crashes),
+    ] {
+        let music = Scratch::new(&format!("stops-{name}-music"));
+        let data = Scratch::new(&format!("stops-{name}-data"));
+        std::fs::create_dir_all(data.0.join("models")).unwrap();
+        let analysis = Analysis::start(Config {
+            data_dir: data.0.clone(),
+            models_dir: Some(data.0.join("models")),
+            backend: Box::new(Fails(says)),
+            workers: 1,
+            memory: None,
+            power: Box::new(|| None),
+            power_every: Duration::from_millis(30),
+            linger: Duration::from_millis(300),
+            restart_delay: Duration::from_millis(20),
+            save_every_ms: None,
+        });
+        analysis.set_library(library(&music.0, &["a.mp3"]).into(), [], true);
+        wait_for(&analysis, name, |s| s.state == State::Stopped(reason));
+    }
+}
+
+/// What is kept of a failure is the analysis' own words; the kind is read off them, also off
+/// those an earlier version kept.
+#[test]
+fn a_kept_reason_gives_its_kind() {
+    let of = |e: AudioError| FailureReason::of(Some(&e.to_string()));
+    let unavailable = |track_local| AudioError::Unavailable {
+        detail: "invalid audio: gone".into(),
+        track_local,
+    };
+    assert_eq!(of(unavailable(true)), FailureReason::Unreadable);
+    assert_eq!(of(unavailable(false)), FailureReason::Unreadable);
     assert_eq!(
-        analysis.status().state,
-        State::Stopped(OTHER_BUILD_REASON.into())
+        of(AudioError::Invalid("No decoder for this format".into())),
+        FailureReason::Unusable
     );
+    assert_eq!(
+        of(AudioError::Backend("width".into())),
+        FailureReason::Other
+    );
+    assert_eq!(
+        FailureReason::of(Some(
+            "The analysis stopped on this file twice; it is skipped until the file changes"
+        )),
+        FailureReason::Skipped
+    );
+    assert_eq!(FailureReason::of(None), FailureReason::Earlier);
 }
 
 // ----- a note after the app is gone -----

@@ -332,10 +332,56 @@ pt-PT: Começa quando a biblioteca tiver sido lida
 en: Add a music folder to analyse its tracks
 pt-PT: Adicione uma pasta de música para analisar as suas faixas
 
+[analysis_stopped_updated]
+## Settings and the Map page, under "Analysis stopped" (analysis_stopped): why. Here the program was
+## replaced by an update while it was running.
+en: LatentJam was updated while it was running. Quit it and start it again to go on analysing.
+pt-PT: O LatentJam foi atualizado enquanto estava aberto. Feche-o e abra-o novamente para continuar a análise.
+
+[analysis_stopped_models]
+## The same place: the files the analysis works with, which came with this copy, are damaged or gone.
+en: The analysis models could not be loaded. Quit LatentJam and start it again; if that does not help, install it again.
+pt-PT: Não foi possível carregar os modelos de análise. Feche o LatentJam e abra-o novamente; se não resultar, volte a instalá-lo.
+
+[analysis_stopped_start]
+## The same place: the system did not start the part of the program that analyses.
+en: The analysis could not be started. Quit LatentJam and start it again.
+pt-PT: Não foi possível iniciar a análise. Feche o LatentJam e abra-o novamente.
+
+[analysis_stopped_crashes]
+## The same place: the part of the program that analyses ended by itself, three times.
+en: The analysis stopped unexpectedly several times. It is tried again the next time you start LatentJam.
+pt-PT: A análise parou inesperadamente várias vezes. Será tentada de novo da próxima vez que abrir o LatentJam.
+
 [analysis_show]
 ## Button: show the list of tracks the analysis could not read.
 en: Show
 pt-PT: Mostrar
+
+[analysis_file_skipped]
+## The list of files the analysis could not read (analysis_problems): under each file, why.
+## Here the program that analyses crashed on it twice.
+en: The analysis stopped on this file twice. The file is skipped until it changes.
+pt-PT: A análise parou duas vezes neste ficheiro. O ficheiro é ignorado até mudar.
+
+[analysis_file_earlier]
+## The same place: it failed in an earlier run, and why is not known any more.
+en: Could not be analysed when it was last tried.
+pt-PT: Não foi possível analisar na última tentativa.
+
+[analysis_file_unreadable]
+en: The file could not be read. It may be missing, or LatentJam may not be allowed to read it.
+pt-PT: Não foi possível ler o ficheiro. Pode estar em falta ou o LatentJam pode não ter permissão para o ler.
+
+[analysis_file_unusable]
+## The same place. "Its": the file's.
+en: Its sound could not be analysed. The file may be damaged, too short or in a format that is not supported.
+pt-PT: Não foi possível analisar o som. O ficheiro pode estar danificado, ser demasiado curto ou ter um formato não suportado.
+
+[analysis_file_other]
+## The same place: the fault is the analysis', not the file's.
+en: The analysis failed on this file. The file itself may be fine.
+pt-PT: A análise deste ficheiro falhou. O ficheiro em si pode estar bom.
 
 [analysis_sidebar_paused]
 ## The sidebar's short line while the analysis is paused.

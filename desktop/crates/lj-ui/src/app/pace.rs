@@ -184,7 +184,7 @@ mod tests {
         for next in [
             State::Paused,
             State::Done,
-            State::Stopped("models".into()),
+            State::Stopped(lj_app_analysis::StopReason::Models),
             State::WaitingBattery,
         ] {
             assert!(send_now(false, &run, &next, Duration::ZERO), "{next:?}");

@@ -371,3 +371,28 @@ fn the_pseudo_locale_lengthens_every_text() {
         );
     }
 }
+
+/// Each reason the analysis gives has words of its own in every language, and none is English
+/// outside English.
+#[test]
+fn the_analysis_reasons_are_said_in_every_language() {
+    use crate::strings as s;
+    use lj_app_analysis::{FailureReason as F, StopReason as R};
+    let said = |l: Lang| -> Vec<&'static str> {
+        set(l);
+        let stopped = [R::Updated, R::Models, R::NotStarted, R::Crashes];
+        let failed = [F::Skipped, F::Earlier, F::Unreadable, F::Unusable, F::Other];
+        (stopped.map(s::analysis_stop_reason).into_iter())
+            .chain(failed.map(s::analysis_failure_reason))
+            .collect()
+    };
+    let english = said(Lang::En);
+    for l in Lang::ALL {
+        let words = said(l);
+        assert_eq!(words.iter().collect::<BTreeSet<_>>().len(), words.len());
+        for (w, en) in words.iter().zip(&english) {
+            assert!(l == Lang::En || w != en, "{l:?}: {w}");
+        }
+    }
+    set(Lang::En);
+}

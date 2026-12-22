@@ -431,12 +431,31 @@ analysis_syncing = intelligence_syncing
 analysis_starting = engine_state_starting
 analysis_waiting_battery = analysis_waiting_battery
 analysis_stopped = analysis_stopped
+## Settings and the Map page, under "Analysis stopped" (analysis_stopped): why. Here the program was
+## replaced by an update while it was running.
+analysis_stopped_updated : LatentJam was updated while it was running. Quit it and start it again to go on analysing.
+## The same place: the files the analysis works with, which came with this copy, are damaged or gone.
+analysis_stopped_models : The analysis models could not be loaded. Quit LatentJam and start it again; if that does not help, install it again.
+## The same place: the system did not start the part of the program that analyses.
+analysis_stopped_start : The analysis could not be started. Quit LatentJam and start it again.
+## The same place: the part of the program that analyses ended by itself, three times.
+analysis_stopped_crashes : The analysis stopped unexpectedly several times. It is tried again the next time you start LatentJam.
 analysis_pause = analysis_action_pause
 analysis_continue = analysis_action_continue
 ## Button: show the list of tracks the analysis could not read.
 analysis_show : Show
 analysis_problems = intelligence_problems
 analysis_problems_body = intelligence_problems_body
+## The list of files the analysis could not read (analysis_problems): under each file, why.
+## Here the program that analyses crashed on it twice.
+analysis_file_skipped : The analysis stopped on this file twice. The file is skipped until it changes.
+## The same place: it failed in an earlier run, and why is not known any more.
+analysis_file_earlier : Could not be analysed when it was last tried.
+analysis_file_unreadable : The file could not be read. It may be missing, or LatentJam may not be allowed to read it.
+## The same place. "Its": the file's.
+analysis_file_unusable : Its sound could not be analysed. The file may be damaged, too short or in a format that is not supported.
+## The same place: the fault is the analysis', not the file's.
+analysis_file_other : The analysis failed on this file. The file itself may be fine.
 ## The sidebar's short line while the analysis is paused.
 analysis_sidebar_paused : Analysis paused
 ## Settings → SMART: the engine's status, the rebuild and the log export (the phone's SMART engine page).
