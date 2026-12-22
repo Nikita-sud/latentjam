@@ -7,6 +7,36 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Eof;
 
+/// How a decoder stores samples: `i32`, or `i64` for the one case of 33 bits (the side channel
+/// of 32-bit stereo).
+pub(crate) trait Sample: Copy {
+    /// `v` without the bits that do not fit.
+    fn cut(v: i64) -> Self;
+    fn wide(self) -> i64;
+}
+
+impl Sample for i32 {
+    #[inline(always)]
+    fn cut(v: i64) -> Self {
+        v as i32
+    }
+    #[inline(always)]
+    fn wide(self) -> i64 {
+        self as i64
+    }
+}
+
+impl Sample for i64 {
+    #[inline(always)]
+    fn cut(v: i64) -> Self {
+        v
+    }
+    #[inline(always)]
+    fn wide(self) -> i64 {
+        self
+    }
+}
+
 pub(crate) struct BitReader<'a> {
     data: &'a [u8],
     /// Next byte of `data` to load into the cache.
@@ -137,6 +167,44 @@ impl<'a> BitReader<'a> {
         let q = self.read_unary()?;
         let low = self.read(k)?;
         Ok(q.wrapping_shl(k) | low)
+    }
+
+    /// Fills `out` with Rice-coded values of parameter `k` (0..=30), the sign in the lowest bit.
+    pub(crate) fn read_rice_signed<S: Sample>(&mut self, k: u32, out: &mut [S]) -> Result<(), Eof> {
+        let k = k & 31;
+        // Codes to take from one refill (56 bits): nearly always as many as fit, and one that
+        // does not is left to `read_rice`.
+        let group = (56 / (k as usize + 6)).max(1);
+        for part in out.chunks_mut(group) {
+            // The state in locals, so that it stays in registers.
+            let (mut pos, mut cache, mut bits) = (self.pos, self.cache, self.bits);
+            if bits < 64 {
+                if let Some(word) = self.data.get(pos..).and_then(|d| d.first_chunk()) {
+                    cache |= u64::from_be_bytes(*word) >> bits;
+                    pos += ((63 - bits) >> 3) as usize;
+                    bits |= 56;
+                }
+            }
+            for s in part {
+                let lz = cache.leading_zeros();
+                let used = lz + 1 + k;
+                let u = if used <= bits.min(63) {
+                    // The terminating one and the `k` bits below it; the one stands for 2^k.
+                    let low = (cache << lz >> (63 - k)) as i64;
+                    cache <<= used;
+                    bits -= used;
+                    (((lz as i64 - 1) << k) + low) as u64
+                } else {
+                    (self.pos, self.cache, self.bits) = (pos, cache, bits);
+                    let u = self.read_rice(k)?;
+                    (pos, cache, bits) = (self.pos, self.cache, self.bits);
+                    u
+                };
+                *s = S::cut(((u >> 1) as i64) ^ -((u & 1) as i64));
+            }
+            (self.pos, self.cache, self.bits) = (pos, cache, bits);
+        }
+        Ok(())
     }
 
     /// Skips to the next byte boundary.
