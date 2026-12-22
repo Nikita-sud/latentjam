@@ -37,6 +37,7 @@ use lj_history::files::{self, names};
 use lj_platform::file_identity::FileIdentity;
 
 use crate::device::{self, Digest};
+use crate::engine::Files;
 
 /// The listens that finished while a restore held the log, until they are in it: lines of the
 /// log's own format, in the order they finished. Not one of the backup's files
@@ -403,6 +404,27 @@ fn clear_entry(dir: &Path, entry: &Entry, wait: bool) -> io::Result<Did> {
         }
     }
     Ok(Did::Cleared)
+}
+
+/// `files` (as [`crate::device::read_files`] read them) without what a clearing in `dir` that
+/// could not be finished is still to clear, for a backup or a restore to be made from; `None`
+/// when there is nothing of that.
+pub(crate) fn without_cleared(dir: &Path, files: &Files) -> io::Result<Option<Files>> {
+    let mut without: Option<Files> = None;
+    for entry in note(dir)?.unwrap_or_default() {
+        let Some((name, Some(read))) = files.get_key_value(entry.name.as_str()) else {
+            continue;
+        };
+        if let Now::Stands(bytes, added) = look(dir, &entry)? {
+            if bytes == *read {
+                let stays = added.map(|at| bytes[at..].to_vec());
+                without
+                    .get_or_insert_with(|| files.clone())
+                    .insert(name, stays);
+            }
+        }
+    }
+    Ok(without)
 }
 
 /// How a try to carry out the note ended.
