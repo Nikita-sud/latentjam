@@ -452,3 +452,17 @@ fn the_filterbanks_keep_the_bits_of_their_sums_in_order() {
         same(&out, &plain);
     }
 }
+
+/// Where the processor has wider registers, the tests above are of the code for those.
+#[test]
+fn the_core_keeps_its_bits_with_four_lanes_too() {
+    crate::wide::narrow(|| {
+        a_field_is_its_bits_one_by_one_also_past_the_end();
+        a_look_up_finds_what_the_tree_finds();
+        the_spectrum_is_read_as_one_codeword_at_a_time_reads_it();
+        the_transform_keeps_the_bits_of_the_textbook_one();
+        long_frames_overlap_as_their_windowed_samples_do();
+        a_coefficient_gets_the_sign_of_its_number();
+        the_filterbanks_keep_the_bits_of_their_sums_in_order();
+    });
+}

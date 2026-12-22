@@ -70,6 +70,10 @@ pub mod testenc;
 mod tests;
 #[allow(unsafe_code)]
 mod v4;
+#[allow(unsafe_code)]
+mod wide;
+#[cfg(test)]
+mod wide_tests;
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};

@@ -14,7 +14,8 @@ use crate::core::{cmin, FRAME};
 use crate::huffman::HuffTable;
 use crate::ps::{ParametricStereo, HYBRID_QMF};
 use crate::tables::*;
-use crate::v4::{D4, V4};
+use crate::v4::V4;
+use crate::wide::{every, widest, Lanes, Quad, Vector};
 
 #[cfg(test)]
 #[path = "sbr_plain.rs"]
@@ -947,7 +948,7 @@ fn dequantise_coupled(
 
 // ------------------------------------------------------------------------------- QMF bank
 
-/// Outputs a synthesis sum is made for at a time.
+/// Synthesis outputs whose factors lie side by side.
 const LANES: usize = 16;
 
 /// The factors of the two filterbanks. Every output is a sum over the inputs in their order; the
@@ -1006,10 +1007,20 @@ fn qmf_tables() -> &'static QmfTables {
 /// Samples the analysis of a slot looks at.
 pub(crate) const ANALYSIS_TAPS: usize = 320;
 
-/// The bands `from` to `to` (both multiples of four, `to` at most 32) of one slot of 32, 4.6.18.4.1.
-/// `history`: the slot's 32 samples and the 288 before them at the level of 16-bit samples, the
-/// newest first.
-pub(crate) fn analyse_slot(
+widest!(
+    /// The bands `from` to `to` (both multiples of four, `to` at most 32) of one slot of 32,
+    /// 4.6.18.4.1. `history`: the slot's 32 samples and the 288 before them at the level of 16-bit
+    /// samples, the newest first.
+    pub(crate) fn analyse_slot(
+        history: &[f32; ANALYSIS_TAPS],
+        from: usize,
+        to: usize,
+        out: &mut Row<32>,
+    ) = analyse_slot_in
+);
+
+#[inline(always)]
+fn analyse_slot_in<V: Lanes>(
     history: &[f32; ANALYSIS_TAPS],
     from: usize,
     to: usize,
@@ -1017,54 +1028,65 @@ pub(crate) fn analyse_slot(
 ) {
     let t = qmf_tables();
     let mut folded = [0.0f32; 64];
-    let (history, window) = (history.as_chunks::<16>().0, t.window.as_chunks::<16>().0);
-    for (i, out) in folded.as_chunks_mut::<16>().0.iter_mut().enumerate() {
-        let mut sum = [0.0f32; 16];
-        for (h, c) in history[i..].iter().zip(&window[i..]).step_by(4) {
-            for n in 0..16 {
-                sum[n] += h[n] * c[n];
-            }
+    let (history, window) = (history.as_chunks::<64>().0, t.window.as_chunks::<64>().0);
+    for (i, out) in V::blocks_mut(&mut folded).0.iter_mut().enumerate() {
+        let mut sum = V::splat(0.0);
+        for (h, c) in history.iter().zip(window) {
+            let (h, c) = (V::blocks(h).0, V::blocks(c).0);
+            sum = sum.add(V::load(&h[i]).mul(V::load(&c[i])));
         }
-        *out = sum;
+        sum.store(out);
     }
+    let mut made = Row::ZERO;
     let mut k = from;
     while k < to {
         // As many sums at a time as registers hold; not few, where each would wait for its own
         // last addition.
-        k += match to - k {
-            24 => analyse_bands::<24>(&folded, &t.analysis, k, out),
-            20 => analyse_bands::<20>(&folded, &t.analysis, k, out),
-            16.. => analyse_bands::<16>(&folded, &t.analysis, k, out),
-            12.. => analyse_bands::<12>(&folded, &t.analysis, k, out),
-            8.. => analyse_bands::<8>(&folded, &t.analysis, k, out),
-            _ => analyse_bands::<4>(&folded, &t.analysis, k, out),
+        k += match (to - k).div_ceil(4 * V::FOURS) {
+            6 => analyse_bands::<V, 6>(&folded, &t.analysis, k, &mut made),
+            5 => analyse_bands::<V, 5>(&folded, &t.analysis, k, &mut made),
+            4.. => analyse_bands::<V, 4>(&folded, &t.analysis, k, &mut made),
+            3 => analyse_bands::<V, 3>(&folded, &t.analysis, k, &mut made),
+            2 => analyse_bands::<V, 2>(&folded, &t.analysis, k, &mut made),
+            _ => analyse_bands::<V, 1>(&folded, &t.analysis, k, &mut made),
         };
+    }
+    if from < to {
+        out.re[from..to].copy_from_slice(&made.re[from..to]);
+        out.im[from..to].copy_from_slice(&made.im[from..to]);
     }
 }
 
-/// The sums of `N` analysis bands from `at` on; `N`. Not inlined: a function of its own is what
-/// the compiler makes whole vectors of.
-#[inline(never)]
-fn analyse_bands<const N: usize>(
+/// The sums of `N` registers of analysis bands from `at` on, or from before it where they would
+/// go past the last one; how many bands that is.
+#[inline(always)]
+fn analyse_bands<V: Lanes, const N: usize>(
     folded: &[f32; 64],
     factors: &[Row<32>; 64],
     at: usize,
     out: &mut Row<32>,
 ) -> usize {
-    let (mut re, mut im) = ([0.0f32; N], [0.0f32; N]);
-    assert!(at + N <= 32);
+    let bands = N * 4 * V::FOURS;
+    let at = at.min(32 - bands);
+    let (mut re, mut im) = ([V::splat(0.0); N], [V::splat(0.0); N]);
     for (&x, f) in folded.iter().zip(factors) {
-        let (fr, fi) = (&f.re[at..at + N], &f.im[at..at + N]);
+        let x = V::splat(x);
+        let (f_re, f_im) = (&f.re[at..at + bands], &f.im[at..at + bands]);
+        let (f_re, f_im) = (V::blocks(f_re).0, V::blocks(f_im).0);
         for i in 0..N {
-            re[i] += x * fr[i];
+            re[i] = re[i].add(x.mul(V::load(&f_re[i])));
         }
         for i in 0..N {
-            im[i] += x * fi[i];
+            im[i] = im[i].add(x.mul(V::load(&f_im[i])));
         }
     }
-    out.re[at..at + N].copy_from_slice(&re);
-    out.im[at..at + N].copy_from_slice(&im);
-    N
+    let to_re = V::blocks_mut(&mut out.re[at..at + bands]).0;
+    let to_im = V::blocks_mut(&mut out.im[at..at + bands]).0;
+    for i in 0..N {
+        re[i].store(&mut to_re[i]);
+        im[i].store(&mut to_im[i]);
+    }
+    bands
 }
 
 /// The synthesis bank's memory: ten slots of 128 values, the newest first. A new slot goes in
@@ -1100,10 +1122,19 @@ impl SynthesisHistory {
     }
 }
 
-/// One slot of 64 complex bands to 64 samples, 4.6.18.4.2. The sign of a band's zero does not
-/// matter: the sums start at +0, and what starts so never becomes -0, so that a zero of either
-/// sign adds nothing.
-pub(crate) fn synthesise_slot(history: &mut SynthesisHistory, input: &Row<64>, out: &mut [f32]) {
+widest!(
+    /// One slot of 64 complex bands to 64 samples, 4.6.18.4.2. The sign of a band's zero does not
+    /// matter: the sums start at +0, and what starts so never becomes -0, so that a zero of either
+    /// sign adds nothing.
+    pub(crate) fn synthesise_slot(
+        history: &mut SynthesisHistory,
+        input: &Row<64>,
+        out: &mut [f32],
+    ) = synthesise_slot_in
+);
+
+#[inline(always)]
+fn synthesise_slot_in<V: Lanes>(history: &mut SynthesisHistory, input: &Row<64>, out: &mut [f32]) {
     let t = qmf_tables();
     let history = history.next();
     // Nor do the bands above the last one with sound.
@@ -1112,71 +1143,103 @@ pub(crate) fn synthesise_slot(history: &mut SynthesisHistory, input: &Row<64>, o
         .map_or(0, |last| last + 1);
     let slot = history.first_chunk_mut::<128>().expect("a slot");
     if t.mirrored {
-        modulate_mirrored(t, input, used, slot);
+        modulate_mirrored_in::<V>(t, input, used, slot);
     } else {
-        modulate(t, input, used, slot);
+        modulate_in::<V>(t, input, used, slot);
     }
-    let (history, window) = (history.as_chunks::<16>().0, SBR_QMF_C.as_chunks::<16>().0);
-    for (i, out) in out[..64].as_chunks_mut::<16>().0.iter_mut().enumerate() {
-        let mut sum = [0.0f32; 16];
+    let level = V::splat(1.0f32 / LEVEL_SCALE);
+    for (i, out) in V::blocks_mut(&mut out[..64]).0.iter_mut().enumerate() {
+        let mut sum = V::splat(0.0);
         // 256 of the memory go with 128 of the window: the first 64 and the last of each.
         for (h, c) in history
-            .as_chunks::<16>()
+            .as_chunks::<256>()
             .0
             .iter()
-            .zip(window.as_chunks::<8>().0)
+            .zip(SBR_QMF_C.as_chunks::<128>().0)
         {
-            for n in 0..16 {
-                sum[n] += h[i][n] * c[i][n];
-            }
-            for n in 0..16 {
-                sum[n] += h[12 + i][n] * c[4 + i][n];
-            }
+            let (first, last) = (V::blocks(&h[..64]).0, V::blocks(&h[192..]).0);
+            let (c_first, c_last) = c.split_at(64);
+            let (c_first, c_last) = (V::blocks(c_first).0, V::blocks(c_last).0);
+            sum = sum.add(V::load(&first[i]).mul(V::load(&c_first[i])));
+            sum = sum.add(V::load(&last[i]).mul(V::load(&c_last[i])));
         }
-        for (o, s) in out.iter_mut().zip(sum) {
-            *o = s * (1.0f32 / LEVEL_SCALE);
-        }
+        sum.mul(level).store(out);
     }
+}
+
+/// Registers of synthesis sums made at a time: enough that none waits for its last addition.
+const SUMS: usize = 4;
+
+/// Register `i` of the factors of [`SUMS`] times a register of outputs, which lie in one block of
+/// the table or in two.
+#[inline(always)]
+fn factor<V: Lanes>(first: &Row<LANES>, last: &Row<LANES>, i: usize) -> (V, V) {
+    let each = LANES / (4 * V::FOURS);
+    let f = if i < each { first } else { last };
+    (
+        V::load(&V::blocks(&f.re).0[i % each]),
+        V::load(&V::blocks(&f.im).0[i % each]),
+    )
 }
 
 /// The 128 sums of a synthesis slot over the first `used` bands.
-fn modulate(t: &QmfTables, input: &Row<64>, used: usize, slot: &mut [f32; 128]) {
-    for (out, block) in slot.as_chunks_mut::<LANES>().0.iter_mut().zip(&t.synthesis) {
-        let mut sum = [0.0f32; LANES];
-        for ((&re, &im), f) in input.re[..used].iter().zip(&input.im).zip(block) {
-            for i in 0..LANES {
-                sum[i] += re * f.re[i] - im * f.im[i];
+#[inline(always)]
+fn modulate_in<V: Lanes>(t: &QmfTables, input: &Row<64>, used: usize, slot: &mut [f32; 128]) {
+    let sums = V::blocks_mut(slot).0.as_chunks_mut::<SUMS>().0;
+    for (b, out) in sums.iter_mut().enumerate() {
+        let (first, last) = blocks_of_factors::<V>(t, b);
+        let mut sum = [V::splat(0.0); SUMS];
+        for k in 0..used.min(64) {
+            let (re, im) = (V::splat(input.re[k]), V::splat(input.im[k]));
+            for i in 0..SUMS {
+                let f = factor::<V>(&first[k], &last[k], i);
+                sum[i] = sum[i].add(re.mul(f.0).sub(im.mul(f.1)));
             }
         }
-        *out = sum;
+        for i in 0..SUMS {
+            sum[i].store(&mut out[i]);
+        }
     }
 }
 
-/// [`modulate`] for mirrored factors: where the sum for n adds p - q, the one for 127 - n adds
+#[inline(always)]
+fn blocks_of_factors<V: Lanes>(t: &QmfTables, b: usize) -> (&[Row<LANES>; 64], &[Row<LANES>; 64]) {
+    let first = b * V::FOURS;
+    (&t.synthesis[first], &t.synthesis[first + V::FOURS - 1])
+}
+
+/// [`modulate_in`] for mirrored factors: where the sum for n adds p - q, the one for 127 - n adds
 /// -p - q. Rounding does not depend on the sign, so that sum is minus the one of p + q, but for
 /// the sign of a zero, which is + in every sum that starts at +0: hence `0.0 -`.
-fn modulate_mirrored(t: &QmfTables, input: &Row<64>, used: usize, slot: &mut [f32; 128]) {
+#[inline(always)]
+fn modulate_mirrored_in<V: Lanes>(
+    t: &QmfTables,
+    input: &Row<64>,
+    used: usize,
+    slot: &mut [f32; 128],
+) {
     let (front, back) = slot.split_at_mut(64);
-    for ((out, mirror), block) in front
-        .as_chunks_mut::<LANES>()
-        .0
-        .iter_mut()
-        .zip(back.as_chunks_mut::<LANES>().0.iter_mut().rev())
-        .zip(&t.synthesis)
-    {
-        let mut sum = [0.0f32; LANES];
-        let mut other = [0.0f32; LANES];
-        for ((&re, &im), f) in input.re[..used].iter().zip(&input.im).zip(block) {
-            for i in 0..LANES {
-                let p = re * f.re[i];
-                let q = im * f.im[i];
-                sum[i] += p - q;
-                other[i] += p + q;
+    let front = V::blocks_mut(front).0.as_chunks_mut::<SUMS>().0;
+    let back = V::blocks_mut(back).0.as_chunks_mut::<SUMS>().0;
+    let zero = V::splat(0.0);
+    for (b, (out, mirror)) in front.iter_mut().zip(back.iter_mut().rev()).enumerate() {
+        let (first, last) = blocks_of_factors::<V>(t, b);
+        let mut sum = [zero; SUMS];
+        let mut other = [zero; SUMS];
+        for k in 0..used.min(64) {
+            let (re, im) = (V::splat(input.re[k]), V::splat(input.im[k]));
+            for i in 0..SUMS {
+                let f = factor::<V>(&first[k], &last[k], i);
+                let (p, q) = (re.mul(f.0), im.mul(f.1));
+                sum[i] = sum[i].add(p.sub(q));
+                other[i] = other[i].add(p.add(q));
             }
         }
-        *out = sum;
-        for (o, x) in mirror.iter_mut().rev().zip(other) {
-            *o = 0.0 - x;
+        for i in 0..SUMS {
+            sum[i].store(&mut out[i]);
+            zero.sub(other[i])
+                .reversed()
+                .store(&mut mirror[SUMS - 1 - i]);
         }
     }
 }
@@ -1332,9 +1395,20 @@ impl Bands {
     }
 }
 
-/// High band generation, 4.6.18.6: each high band is a low band, flattened by a second order
-/// predictor. Of `made`, the frame's slots and the bands of its high band are written.
-fn generate(b: &Bands, f: &FrameData, c: &mut ChannelState, made: &mut [Row<64>; STORED]) {
+widest!(
+    /// High band generation, 4.6.18.6: each high band is a low band, flattened by a second order
+    /// predictor. Of `made`, the frame's slots and the bands of its high band are written.
+    fn generate(b: &Bands, f: &FrameData, c: &mut ChannelState, made: &mut [Row<64>; STORED]) =
+        generate_in
+);
+
+#[inline(always)]
+fn generate_in<V: Lanes>(
+    b: &Bands,
+    f: &FrameData,
+    c: &mut ChannelState,
+    made: &mut [Row<64>; STORED],
+) {
     // The chirp factors: how much of the prediction is taken back, per noise band.
     const NEW_CHIRP: [[f32; 4]; 4] = [
         [0.0, 0.6, 0.0, 0.0],
@@ -1361,7 +1435,7 @@ fn generate(b: &Bands, f: &FrameData, c: &mut ChannelState, made: &mut [Row<64>;
 
     let first = 2 * f.grid.border[0] as usize;
     let end = 2 * f.grid.border[f.grid.envelopes as usize] as usize;
-    let cov = Covariances::of(&c.low, b.sources());
+    let cov = Covariances::of::<V>(&c.low, b.sources());
     let mut silent = [true; 64];
     let mut target = b.kx;
     for p in 0..b.patch_count as usize {
@@ -1423,7 +1497,8 @@ fn generate(b: &Bands, f: &FrameData, c: &mut ChannelState, made: &mut [Row<64>;
         for s in first..end {
             let out = &mut made[s];
             let past = c.low[s..].first_chunk().expect("three slots");
-            predictor.run(
+            predict::<V>(
+                &predictor,
                 past,
                 from,
                 &mut out.re[to..to + count],
@@ -1446,29 +1521,44 @@ struct Predictor {
     c1: Row<32>,
 }
 
-impl Predictor {
-    /// One slot of the patch whose first source is `from`; `past`: the low band two slots back,
-    /// one slot back and now.
-    #[inline(never)]
-    fn run(&self, past: &[Row<32>; 3], from: usize, re: &mut [f32], im: &mut [f32]) {
-        let n = re.len();
-        let im = &mut im[..n];
-        let [x2, x1, x0] = past;
-        let (x0re, x0im) = (&x0.re[from..from + n], &x0.im[from..from + n]);
-        let (x1re, x1im) = (&x1.re[from..from + n], &x1.im[from..from + n]);
-        let (x2re, x2im) = (&x2.re[from..from + n], &x2.im[from..from + n]);
-        let (c0re, c0im) = (&self.c0.re[..n], &self.c0.im[..n]);
-        let (c1re, c1im) = (&self.c1.re[..n], &self.c1.im[..n]);
-        for i in 0..n {
-            re[i] = x0re[i] + c0re[i] * x1re[i] - c0im[i] * x1im[i] + c1re[i] * x2re[i]
-                - c1im[i] * x2im[i];
-            im[i] = x0im[i]
-                + c0re[i] * x1im[i]
-                + c0im[i] * x1re[i]
-                + c1re[i] * x2im[i]
-                + c1im[i] * x2re[i];
-        }
-    }
+/// One slot of the patch whose first source is `from`; `past`: the low band two slots back,
+/// one slot back and now.
+#[inline(always)]
+fn predict<V: Lanes>(
+    p: &Predictor,
+    past: &[Row<32>; 3],
+    from: usize,
+    re: &mut [f32],
+    im: &mut [f32],
+) {
+    let n = re.len();
+    let im = &mut im[..n];
+    let [x2, x1, x0] = past
+        .each_ref()
+        .map(|x| (&x.re[from..from + n], &x.im[from..from + n]));
+    let c = [&p.c0, &p.c1].map(|c| (&c.re[..n], &c.im[..n]));
+    every!(V, n, predict_at(x0, x1, x2, c, re, im));
+}
+
+#[inline(always)]
+fn predict_at<V: Vector>(
+    k: usize,
+    x0: (&[f32], &[f32]),
+    x1: (&[f32], &[f32]),
+    x2: (&[f32], &[f32]),
+    [c0, c1]: [(&[f32], &[f32]); 2],
+    re: &mut [f32],
+    im: &mut [f32],
+) {
+    let (x0re, x0im) = (V::at(x0.0, k), V::at(x0.1, k));
+    let (x1re, x1im) = (V::at(x1.0, k), V::at(x1.1, k));
+    let (x2re, x2im) = (V::at(x2.0, k), V::at(x2.1, k));
+    let (c0re, c0im) = (V::at(c0.0, k), V::at(c0.1, k));
+    let (c1re, c1im) = (V::at(c1.0, k), V::at(c1.1, k));
+    let first = x0re.add(c0re.mul(x1re)).sub(c0im.mul(x1im));
+    first.add(c1re.mul(x2re)).sub(c1im.mul(x2im)).put(re, k);
+    let first = x0im.add(c0re.mul(x1im)).add(c0im.mul(x1re));
+    first.add(c1re.mul(x2im)).add(c1im.mul(x2re)).put(im, k);
 }
 
 /// The covariances of low bands with themselves one and two slots back, over the frame and six
@@ -1486,7 +1576,8 @@ struct Covariances {
 
 impl Covariances {
     /// Those of `bands` (and of a few beside them).
-    fn of(low: &[Row<32>; STORED], bands: std::ops::Range<usize>) -> Self {
+    #[inline(always)]
+    fn of<V: Lanes>(low: &[Row<32>; STORED], bands: std::ops::Range<usize>) -> Self {
         const NONE: [f64; 32] = [0.0; 32];
         let mut c = Covariances {
             r01re: NONE,
@@ -1498,70 +1589,102 @@ impl Covariances {
             r12im: NONE,
             r22: NONE,
         };
-        for block in bands.start / 4..bands.end.div_ceil(4) {
-            c.four(low, block);
-        }
+        covariances::<V>(&mut c, low, bands.start / 4, bands.end.div_ceil(4));
         c
-    }
-
-    /// Four bands side by side. A slot's product with the one before it counts in the sums of
-    /// both the first lag and, a slot later, of the lag between the two older slots; so does its
-    /// energy.
-    fn four(&mut self, low: &[Row<32>; STORED], block: usize) {
-        const LAST: usize = SLOTS + 6;
-        let fours = |s: usize| {
-            let row = &low[s];
-            (
-                V4::load(&row.re.as_chunks::<4>().0[block]),
-                V4::load(&row.im.as_chunks::<4>().0[block]),
-            )
-        };
-        // a times b conjugated.
-        let product = |a: (V4, V4), b: (V4, V4)| {
-            (
-                a.0.mul(b.0).add(a.1.mul(b.1)).widened(),
-                a.1.mul(b.0).sub(a.0.mul(b.1)).widened(),
-            )
-        };
-        let energy = |a: (V4, V4)| a.0.mul(a.0).add(a.1.mul(a.1)).widened();
-        let zero = V4::splat(0.0).widened();
-        let (mut r01, mut r02, mut r12) = ((zero, zero), (zero, zero), (zero, zero));
-        let (mut r11, mut r22) = (zero, zero);
-        let add = |sum: &mut (D4, D4), x: (D4, D4)| {
-            sum.0 = sum.0.add(x.0);
-            sum.1 = sum.1.add(x.1);
-        };
-        let (mut x2, mut x1) = (fours(0), fours(1));
-        // Of slots n + 1 and n, where r12 and r22 take them.
-        let (mut lag, mut power) = (product(x1, x2), energy(x2));
-        for n in 0..LAST {
-            let x0 = fours(n + 2);
-            add(&mut r12, lag);
-            r22 = r22.add(power);
-            (lag, power) = (product(x0, x1), energy(x1));
-            add(&mut r01, lag);
-            r11 = r11.add(power);
-            add(&mut r02, product(x0, x2));
-            (x2, x1) = (x1, x0);
-        }
-        for (to, sum) in [
-            (&mut self.r01re, r01.0),
-            (&mut self.r01im, r01.1),
-            (&mut self.r02re, r02.0),
-            (&mut self.r02im, r02.1),
-            (&mut self.r12re, r12.0),
-            (&mut self.r12im, r12.1),
-            (&mut self.r11, r11),
-            (&mut self.r22, r22),
-        ] {
-            sum.store(&mut to.as_chunks_mut::<4>().0[block]);
-        }
     }
 }
 
-/// High band adjustment, 4.6.18.7: gains towards the transmitted envelope, plus the noise floor
-/// and sinusoids.
-fn adjust(h: &Header, b: &Bands, f: &FrameData, c: &mut ChannelState, made: &[Row<64>; STORED]) {
+/// Those of the fours of bands `from` to `to`.
+#[inline(always)]
+fn covariances<V: Lanes>(c: &mut Covariances, low: &[Row<32>; STORED], from: usize, to: usize) {
+    for block in from..to {
+        covariances_of_four::<V>(c, low, block);
+    }
+}
+
+/// a times b conjugated.
+#[inline(always)]
+fn product<V: Lanes>(a: (V4, V4), b: (V4, V4)) -> (V::Quad, V::Quad) {
+    (
+        V::widened(a.0.mul(b.0).add(a.1.mul(b.1))),
+        V::widened(a.1.mul(b.0).sub(a.0.mul(b.1))),
+    )
+}
+
+#[inline(always)]
+fn energy<V: Lanes>(a: (V4, V4)) -> V::Quad {
+    V::widened(a.0.mul(a.0).add(a.1.mul(a.1)))
+}
+
+#[inline(always)]
+fn add_both<Q: Quad>(sum: (Q, Q), x: (Q, Q)) -> (Q, Q) {
+    (sum.0.add(x.0), sum.1.add(x.1))
+}
+
+/// Four bands of a slot.
+#[inline(always)]
+fn four(row: &Row<32>, block: usize) -> (V4, V4) {
+    (
+        V4::load(&row.re.as_chunks::<4>().0[block]),
+        V4::load(&row.im.as_chunks::<4>().0[block]),
+    )
+}
+
+/// Four bands side by side. A slot's product with the one before it counts in the sums of both
+/// the first lag and, a slot later, of the lag between the two older slots; so does its energy.
+#[inline(always)]
+fn covariances_of_four<V: Lanes>(c: &mut Covariances, low: &[Row<32>; STORED], block: usize) {
+    const LAST: usize = SLOTS + 6;
+    let zero = V::widened(V4::splat(0.0));
+    let (mut r01, mut r02, mut r12) = ((zero, zero), (zero, zero), (zero, zero));
+    let (mut r11, mut r22) = (zero, zero);
+    let (mut x2, mut x1) = (four(&low[0], block), four(&low[1], block));
+    // Of slots n + 1 and n, where r12 and r22 take them.
+    let (mut lag, mut power) = (product::<V>(x1, x2), energy::<V>(x2));
+    for row in &low[2..LAST + 2] {
+        let x0 = four(row, block);
+        r12 = add_both(r12, lag);
+        r22 = r22.add(power);
+        (lag, power) = (product::<V>(x0, x1), energy::<V>(x1));
+        r01 = add_both(r01, lag);
+        r11 = r11.add(power);
+        r02 = add_both(r02, product::<V>(x0, x2));
+        (x2, x1) = (x1, x0);
+    }
+    for (to, sum) in [
+        (&mut c.r01re, r01.0),
+        (&mut c.r01im, r01.1),
+        (&mut c.r02re, r02.0),
+        (&mut c.r02im, r02.1),
+        (&mut c.r12re, r12.0),
+        (&mut c.r12im, r12.1),
+        (&mut c.r11, r11),
+        (&mut c.r22, r22),
+    ] {
+        sum.store(&mut to.as_chunks_mut::<4>().0[block]);
+    }
+}
+
+widest!(
+    /// High band adjustment, 4.6.18.7: gains towards the transmitted envelope, plus the noise floor
+    /// and sinusoids.
+    fn adjust(
+        h: &Header,
+        b: &Bands,
+        f: &FrameData,
+        c: &mut ChannelState,
+        made: &[Row<64>; STORED],
+    ) = adjust_in
+);
+
+#[inline(always)]
+fn adjust_in<V: Lanes>(
+    h: &Header,
+    b: &Bands,
+    f: &FrameData,
+    c: &mut ChannelState,
+    made: &[Row<64>; STORED],
+) {
     const LIMITER_GAIN: [f32; 4] = [0.70795, 1.0, 1.41254, 1.0e10];
     const SINE_RE: [f32; 4] = [1.0, 0.0, -1.0, 0.0];
     const SINE_IM: [f32; 4] = [0.0, 1.0, 0.0, -1.0];
@@ -1622,7 +1745,7 @@ fn adjust(h: &Header, b: &Bands, f: &FrameData, c: &mut ChannelState, made: &[Ro
         // The energy the generated high band has now.
         if h.interpol_freq != 0 {
             for row in &made[first..end] {
-                add_energy(&mut present[..m], &row.re[kx..kx + m], &row.im[kx..kx + m]);
+                add_energy::<V>(&mut present[..m], &row.re[kx..kx + m], &row.im[kx..kx + m]);
             }
             for sum in present[..m].iter_mut() {
                 *sum /= (end - first) as f32;
@@ -1726,8 +1849,8 @@ fn adjust(h: &Header, b: &Bands, f: &FrameData, c: &mut ChannelState, made: &[Ro
             // the smoothed gains are those of the slot before.
             let age = s - first;
             if smooth && age <= SMOOTHING {
-                smoothen(&gain[..m], &c.gain, &mut gain_now[..m]);
-                smoothen(&noise_level[..m], &c.noise_level, &mut noise_now[..m]);
+                smoothen::<V>(&gain[..m], &c.gain, &mut gain_now[..m]);
+                smoothen::<V>(&noise_level[..m], &c.noise_level, &mut noise_now[..m]);
             }
             if age < SMOOTHING {
                 for (rows, now) in [(&mut c.gain, &gain), (&mut c.noise_level, &noise_level)] {
@@ -1755,7 +1878,7 @@ fn adjust(h: &Header, b: &Bands, f: &FrameData, c: &mut ChannelState, made: &[Ro
                             *o = g * x;
                         }
                     } else {
-                        shape(
+                        shape::<V>(
                             out,
                             src,
                             &gain_now[..m],
@@ -1787,18 +1910,34 @@ fn noise_table() -> &'static Row<{ 512 + 64 }> {
     })
 }
 
-// Functions of their own, so that the compiler knows their slices to be apart.
+#[inline(always)]
+fn add_energy<V: Lanes>(sum: &mut [f32], re: &[f32], im: &[f32]) {
+    let n = sum.len();
+    every!(V, n, add_energy_at(sum, &re[..n], &im[..n]));
+}
 
-#[inline(never)]
-fn add_energy(sum: &mut [f32], re: &[f32], im: &[f32]) {
-    for ((sum, re), im) in sum.iter_mut().zip(re).zip(im) {
-        *sum += re * re + im * im;
-    }
+#[inline(always)]
+fn add_energy_at<V: Vector>(k: usize, sum: &mut [f32], re: &[f32], im: &[f32]) {
+    let (re, im) = (V::at(re, k), V::at(im, k));
+    let energy = re.mul(re).add(im.mul(im));
+    V::at(sum, k).add(energy).put(sum, k);
 }
 
 /// An envelope's gains after those of the last slots, the newest last.
-#[inline(never)]
-fn smoothen(now: &[f32], before: &[[f32; 64]; SMOOTHING], out: &mut [f32]) {
+#[inline(always)]
+fn smoothen<V: Lanes>(now: &[f32], before: &[[f32; 64]; SMOOTHING], out: &mut [f32]) {
+    let m = now.len();
+    let before = before.each_ref().map(|b| &b[..m]);
+    every!(V, m, smoothen_at(now, before, &mut out[..m]));
+}
+
+#[inline(always)]
+fn smoothen_at<V: Vector>(
+    k: usize,
+    now: &[f32],
+    [b0, b1, b2, b3]: [&[f32]; SMOOTHING],
+    out: &mut [f32],
+) {
     const SMOOTH: [f32; SMOOTHING + 1] = [
         0.33333333333333,
         0.30150283239582,
@@ -1806,26 +1945,31 @@ fn smoothen(now: &[f32], before: &[[f32; 64]; SMOOTHING], out: &mut [f32]) {
         0.11516383427084,
         0.03183050093751,
     ];
-    let m = now.len();
-    let [b0, b1, b2, b3] = before.each_ref().map(|b| &b[..m]);
-    let out = &mut out[..m];
-    for k in 0..m {
-        let mut g = now[k] * SMOOTH[0];
-        g += SMOOTH[1] * b3[k];
-        g += SMOOTH[2] * b2[k];
-        g += SMOOTH[3] * b1[k];
-        g += SMOOTH[4] * b0[k];
-        out[k] = g;
+    let mut g = V::at(now, k).mul(V::splat(SMOOTH[0]));
+    for (b, factor) in [b3, b2, b1, b0].into_iter().zip(&SMOOTH[1..]) {
+        g = g.add(V::at(b, k).mul(V::splat(*factor)));
     }
+    g.put(out, k);
 }
 
-#[inline(never)]
-fn shape(out: &mut [f32], src: &[f32], gain: &[f32], level: &[f32], noise: &[f32]) {
+#[inline(always)]
+fn shape<V: Lanes>(out: &mut [f32], src: &[f32], gain: &[f32], level: &[f32], noise: &[f32]) {
     let m = out.len();
     let (src, gain, level, noise) = (&src[..m], &gain[..m], &level[..m], &noise[..m]);
-    for k in 0..m {
-        out[k] = gain[k] * src[k] + level[k] * noise[k];
-    }
+    every!(V, m, shape_at(out, src, gain, level, noise));
+}
+
+#[inline(always)]
+fn shape_at<V: Vector>(
+    k: usize,
+    out: &mut [f32],
+    src: &[f32],
+    gain: &[f32],
+    level: &[f32],
+    noise: &[f32],
+) {
+    let sound = V::at(gain, k).mul(V::at(src, k));
+    sound.add(V::at(level, k).mul(V::at(noise, k))).put(out, k);
 }
 
 /// For the tests of a seek, by channel: what a straight decode has in a packet and a decoder that
@@ -2328,6 +2472,17 @@ impl Sbr {
         !bits.overrun()
     }
 }
+
+#[cfg(test)]
+widest!(
+    fn modulate(t: &QmfTables, input: &Row<64>, used: usize, slot: &mut [f32; 128]) = modulate_in
+);
+
+#[cfg(test)]
+widest!(
+    fn modulate_mirrored(t: &QmfTables, input: &Row<64>, used: usize, slot: &mut [f32; 128]) =
+        modulate_mirrored_in
+);
 
 /// For the tests: `slots[1]` and `slots[2]` by the plain and by the mirrored modulation.
 #[cfg(test)]

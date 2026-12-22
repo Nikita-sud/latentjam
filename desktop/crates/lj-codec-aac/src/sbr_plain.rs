@@ -535,3 +535,12 @@ fn bands_left_out_of_the_analysis_are_made_when_wanted() {
     }
     assert!(left_out > 0);
 }
+
+/// Where the processor has wider registers, the tests above are of the code for those.
+#[test]
+fn the_high_band_keeps_its_bits_with_four_lanes_too() {
+    crate::wide::narrow(|| {
+        whole_rows_keep_the_bits_of_single_bands();
+        bands_left_out_of_the_analysis_are_made_when_wanted();
+    });
+}

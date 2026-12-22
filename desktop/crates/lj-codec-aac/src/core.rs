@@ -17,12 +17,13 @@ use lj_core::ChannelLayout;
 
 use crate::bits::BitReader;
 use crate::config::{self, StreamConfig};
-use crate::huffman::{HuffTable, SpectralTable};
+use crate::huffman::{HuffTable, Spectral, SpectralTable};
 use crate::imdct::Imdct;
 use crate::program::{Kind, Program, Slot};
 use crate::sbr::Sbr;
 use crate::tables::*;
 use crate::v4::V4;
+use crate::wide::{widest, Lanes};
 
 pub const FRAME: usize = 1024;
 pub(crate) const SHORT: usize = 128;
@@ -437,98 +438,153 @@ fn is_unsigned(book: u8) -> bool {
     book == 3 || book == 4 || book >= 7
 }
 
-/// The coefficients of the codeword at the top of `word` with their signs, and the bits both
-/// take. `None` when there is no codeword.
+/// The next four coefficients with their signs, a byte each from the lowest on, and the bits they
+/// take from the top of `word`: one codeword of four or two of two. `None` where the bits name no
+/// codeword or, with `ESCAPE`, a value goes on in an escape.
 #[inline(always)]
-fn read_code<const STEP: usize, const UNSIGNED: bool>(
+fn read_four<const STEP: usize, const UNSIGNED: bool, const ESCAPE: bool>(
     table: &SpectralTable,
     word: u64,
-) -> Option<([i32; STEP], u32)> {
-    let code = table.look_up(word)?;
-    let mut signs = word << code.length;
-    let mut v = [0i32; STEP];
-    for (o, &x) in v.iter_mut().zip(&code.value) {
-        let x = x as i32;
-        *o = if UNSIGNED {
-            // A value that is not 0 has a sign bit: all ones here when it is set.
-            let some = x != 0;
-            let minus = if some { (signs as i64 >> 63) as i32 } else { 0 };
-            signs <<= some as u32;
-            (x ^ minus) - minus
+) -> Option<(u32, u32)> {
+    #[inline(always)]
+    fn values<const UNSIGNED: bool>(code: &Spectral, word: u64) -> u32 {
+        if UNSIGNED {
+            code.signed(word)
         } else {
-            x
-        };
+            code.plain()
+        }
     }
-    Some((v, code.with_signs as u32))
+    let one = table.look_up(word)?;
+    if STEP == 4 {
+        return Some((values::<UNSIGNED>(&one, word), one.bits()));
+    }
+    let rest = word << one.bits();
+    let two = table.look_up(rest)?;
+    if ESCAPE && (one.escapes() || two.escapes()) {
+        return None;
+    }
+    let both = values::<UNSIGNED>(&one, word) & 0xffff | values::<UNSIGNED>(&two, rest) << 16;
+    Some((both, one.bits() + two.bits()))
 }
 
-/// Reads one band's coefficients of codebook `book` (1 to 11): the codewords, the signs and the
-/// escapes all come from looks at the next 57 bits, two codewords from each where they are sure
-/// to fit. It stops where it cannot go on so (near the end of the data, at bits that name no
-/// codeword or an escape that is too long), and returns the coefficients it has read: a whole
-/// number of codewords, the reader right after them.
-#[inline]
-fn read_band<const STEP: usize, const UNSIGNED: bool, const ESCAPE: bool>(
+/// One codeword and its escapes into `out`, from a look of its own at the next bits. False, with
+/// nothing read, near the end of the data, at bits that name no codeword and at an escape that is
+/// too long.
+fn read_one<const STEP: usize, const UNSIGNED: bool, const ESCAPE: bool>(
+    bits: &mut BitReader,
+    table: &SpectralTable,
+    out: &mut [i32; STEP],
+) -> bool {
+    // At most 16 bits of codeword and 4 signs; with escapes, a codeword of 12 bits, 2 signs and
+    // two escapes of 21: 56.
+    let Some(word) = bits.peek() else {
+        return false;
+    };
+    let Some(code) = table.look_up(word) else {
+        return false;
+    };
+    let mut taken = code.bits();
+    let bytes = if UNSIGNED {
+        code.signed(word)
+    } else {
+        code.plain()
+    };
+    let mut v = bytes.to_le_bytes().map(|b| i32::from(b as i8));
+    if ESCAPE && code.escapes() {
+        let mut rest = word << taken;
+        for x in v.iter_mut().take(2) {
+            if x.unsigned_abs() != 16 {
+                continue;
+            }
+            let ones = rest.leading_ones();
+            if ones > 8 {
+                return false;
+            }
+            rest <<= ones + 1;
+            let magnitude = (1i32 << (ones + 4)) + (rest >> (60 - ones)) as i32;
+            rest <<= ones + 4;
+            taken += 2 * ones + 5;
+            *x = if *x < 0 { -magnitude } else { magnitude };
+        }
+    }
+    out.copy_from_slice(&v[..STEP]);
+    bits.take(taken);
+    true
+}
+
+/// Reads one band's coefficients of a codebook: the codewords, the signs and the escapes all come
+/// from looks at the next 57 bits, `FOURS` times four coefficients from each where they have no
+/// escapes (see [`fours_a_look`]). It stops where it cannot go on so (near the end of the data, at
+/// bits that name no codeword or an escape that is too long), and returns the coefficients it has
+/// read: a whole number of codewords, the reader right after them.
+#[inline(always)]
+fn read_band<
+    V: Lanes,
+    const STEP: usize,
+    const UNSIGNED: bool,
+    const ESCAPE: bool,
+    const FOURS: usize,
+>(
     bits: &mut BitReader,
     table: &SpectralTable,
     band: &mut [i32],
 ) -> usize {
-    let escaped = |v: &[i32; STEP]| ESCAPE && v.iter().any(|x| x.unsigned_abs() == 16);
+    let fours = band.as_chunks_mut::<4>().0;
     let mut done = 0;
-    while done < band.len() {
-        // At most 16 bits of codeword and 4 signs, twice: 40; with escapes, one codeword of 12
-        // bits, 2 signs and two escapes of 21: 56.
-        let Some(word) = bits.peek() else {
+    while done < fours.len() {
+        let Some(mut word) = bits.peek() else {
             break;
         };
-        let Some((mut v, mut taken)) = read_code::<STEP, UNSIGNED>(table, word) else {
-            break;
-        };
-        if !escaped(&v) {
-            if let Some(two) = band.get_mut(done..done + 2 * STEP) {
-                if let Some((next, more)) = read_code::<STEP, UNSIGNED>(table, word << taken) {
-                    if !escaped(&next) {
-                        two[..STEP].copy_from_slice(&v);
-                        two[STEP..].copy_from_slice(&next);
-                        bits.take(taken + more);
-                        done += 2 * STEP;
-                        continue;
-                    }
-                }
-            }
-        } else {
-            let mut rest = word << taken;
-            let mut good = true;
-            for x in v.iter_mut() {
-                if x.unsigned_abs() != 16 {
-                    continue;
-                }
-                let ones = rest.leading_ones();
-                if ones > 8 {
-                    good = false;
-                    break;
-                }
-                rest <<= ones + 1;
-                let magnitude = (1i32 << (ones + 4)) + (rest >> (60 - ones)) as i32;
-                rest <<= ones + 4;
-                taken += 2 * ones + 5;
-                *x = if *x < 0 { -magnitude } else { magnitude };
-            }
-            if !good {
+        let mut taken = 0;
+        let mut apart = false;
+        for four in fours[done..].iter_mut().take(FOURS) {
+            let Some((values, more)) = read_four::<STEP, UNSIGNED, ESCAPE>(table, word) else {
+                apart = true;
                 break;
-            }
+            };
+            V::put_bytes(values, four);
+            word <<= more;
+            taken += more;
+            done += 1;
         }
-        let Some(one) = band.get_mut(done..done + STEP) else {
-            break;
-        };
-        one.copy_from_slice(&v);
         bits.take(taken);
-        done += STEP;
+        if apart {
+            for (i, out) in fours[done].as_chunks_mut::<STEP>().0.iter_mut().enumerate() {
+                if !read_one::<STEP, UNSIGNED, ESCAPE>(bits, table, out) {
+                    return 4 * done + i * STEP;
+                }
+            }
+            done += 1;
+        }
     }
-    done
+    4 * done
 }
 
-pub(crate) fn read_spectrum(bits: &mut BitReader, ics: &Ics, quantised: &mut [i32; FRAME]) -> bool {
+/// How many times four coefficients of codebook `book` one look at 57 bits is sure to hold, with
+/// their signs and without escapes.
+pub(crate) const fn fours_a_look(book: u8) -> usize {
+    match book {
+        1 | 2 => 5,
+        9 => 1,
+        _ => 2,
+    }
+}
+
+widest!(
+    /// The spectrum's codewords into `quantised`. False when they are damaged.
+    pub(crate) fn read_spectrum(
+        bits: &mut BitReader,
+        ics: &Ics,
+        quantised: &mut [i32; FRAME],
+    ) -> bool = read_spectrum_in
+);
+
+#[inline(always)]
+fn read_spectrum_in<V: Lanes>(
+    bits: &mut BitReader,
+    ics: &Ics,
+    quantised: &mut [i32; FRAME],
+) -> bool {
     let t = tables();
     quantised.fill(0);
     let mut window = 0;
@@ -551,11 +607,18 @@ pub(crate) fn read_spectrum(bits: &mut BitReader, ics: &Ics, quantised: &mut [i3
                 } + start;
                 let band = &mut quantised[base..base + width];
                 let mut k = match book {
-                    1 | 2 => read_band::<4, false, false>(bits, table, band),
-                    3 | 4 => read_band::<4, true, false>(bits, table, band),
-                    5 | 6 => read_band::<2, false, false>(bits, table, band),
-                    ESCAPE_BOOK => read_band::<2, true, true>(bits, table, band),
-                    _ => read_band::<2, true, false>(bits, table, band),
+                    1 | 2 => {
+                        read_band::<V, 4, false, false, { fours_a_look(1) }>(bits, table, band)
+                    }
+                    3 | 4 => read_band::<V, 4, true, false, { fours_a_look(3) }>(bits, table, band),
+                    5 | 6 => {
+                        read_band::<V, 2, false, false, { fours_a_look(5) }>(bits, table, band)
+                    }
+                    9 => read_band::<V, 2, true, false, { fours_a_look(9) }>(bits, table, band),
+                    ESCAPE_BOOK => read_band::<V, 2, true, true, { fours_a_look(ESCAPE_BOOK) }>(
+                        bits, table, band,
+                    ),
+                    _ => read_band::<V, 2, true, false, { fours_a_look(7) }>(bits, table, band),
                 };
                 // What is left, one bit at a time.
                 while k < width {
@@ -612,10 +675,22 @@ pub(crate) fn next_noise(seed: &mut u32) -> u32 {
 /// The left channel's books and noise seeds, for the right channel of a common-window pair.
 pub(crate) type Correlated<'a> = (&'a [[u8; MAX_SFB]; 8], &'a [[u32; MAX_SFB]; 8]);
 
+widest!(
+    /// See [`reconstruct_in`].
+    pub(crate) fn reconstruct(
+        channel: &mut Channel,
+        quantised: &mut [i32; FRAME],
+        seed: &mut u32,
+        correlated: Option<Correlated>,
+        ms_used: Option<&[u8; 8 * MAX_SFB]>,
+    ) -> bool = reconstruct_in
+);
+
 /// Inverse quantisation, scalefactors, pulses and perceptual noise substitution for one
 /// channel. `correlated`: the left channel's book and noise seeds when this is the right
 /// channel of a common-window pair.
-pub(crate) fn reconstruct(
+#[inline(always)]
+fn reconstruct_in<V: Lanes>(
     channel: &mut Channel,
     quantised: &mut [i32; FRAME],
     seed: &mut u32,
@@ -704,14 +779,16 @@ pub(crate) fn reconstruct(
                 } + start;
                 let out = &mut channel.coefficient[base..base + width];
                 let band = &quantised[base..base + width];
-                if band.iter().fold(0, |all, q| all | q.unsigned_abs()) >= 8192 {
+                // Only an escape or a pulse is larger than any value of a codebook.
+                let most = if book == ESCAPE_BOOK || ics.pulse_present {
+                    band.iter().fold(0, |all, q| all | q.unsigned_abs())
+                } else {
+                    15
+                };
+                if most >= 8192 {
                     return false;
                 }
-                for (o, &q) in out.iter_mut().zip(band) {
-                    let value = pow43[q.unsigned_abs() as usize & 8191] * gain;
-                    // The sign of `q` onto the value (which is not negative): `-value` below 0.
-                    *o = f32::from_bits(value.to_bits() ^ (q as u32 & 0x8000_0000));
-                }
+                V::scale_powers(band, most, pow43, gain, out);
             }
         }
         window += ics.group_length[g] as usize;
@@ -719,7 +796,38 @@ pub(crate) fn reconstruct(
     true
 }
 
-pub(crate) fn apply_stereo(
+/// The sums and the differences of two bands, in place.
+#[inline(always)]
+fn mid_side<V: Lanes>(l: &mut [f32], r: &mut [f32]) {
+    #[inline(always)]
+    fn both<V: Lanes>(l: &mut V::Block, r: &mut V::Block) {
+        let (a, b) = (V::load(l), V::load(r));
+        a.add(b).store(l);
+        a.sub(b).store(r);
+    }
+    let ((l, l_rest), (r, r_rest)) = (V::blocks_mut(l), V::blocks_mut(r));
+    for (l, r) in l.iter_mut().zip(r) {
+        both::<V>(l, r);
+    }
+    // A band's width is a multiple of four.
+    let ((l, _), (r, _)) = (l_rest.as_chunks_mut(), r_rest.as_chunks_mut());
+    for (l, r) in l.iter_mut().zip(r) {
+        both::<V4>(l, r);
+    }
+}
+
+widest!(
+    /// The stereo tools: mid/side and intensity, band by band.
+    pub(crate) fn apply_stereo(
+        left: &mut Channel,
+        right: &mut Channel,
+        ms_present: i32,
+        ms_used: &[u8],
+    ) = apply_stereo_in
+);
+
+#[inline(always)]
+fn apply_stereo_in<V: Lanes>(
     left: &mut Channel,
     right: &mut Channel,
     ms_present: i32,
@@ -756,9 +864,7 @@ pub(crate) fn apply_stereo(
                         r[k] = l[k] * scale;
                     }
                 } else if used && book_left < NOISE_BOOK && book_right < NOISE_BOOK {
-                    for (l, r) in l.iter_mut().zip(r) {
-                        (*l, *r) = (*l + *r, *l - *r);
-                    }
+                    mid_side::<V>(l, r);
                 }
             }
         }
@@ -864,37 +970,63 @@ pub(crate) fn read_channel(
 
 /// Windowing and overlap-add of a long frame between long frames, from the transform's `d` (see
 /// [`Imdct::dct`]) without writing its samples out first.
-pub(crate) fn overlap_long(
+#[inline(always)]
+fn overlap_long_in<V: Lanes>(
     d: &[f32],
     before: &[f32],
     now: &[f32],
     time: &mut [f32; FRAME],
     overlap: &mut [f32; FRAME],
 ) {
-    const N: usize = FRAME / 8;
-    fn fours(v: &[f32]) -> &[[f32; 4]; 2 * N] {
-        v.as_chunks().0.try_into().expect("a frame")
-    }
-    let (d, before, now) = (fours(d), fours(before), fours(now));
-    let time: &mut [[f32; 4]; 2 * N] = time.as_chunks_mut().0.try_into().expect("a frame");
-    let overlap: &mut [[f32; 4]; 2 * N] = overlap.as_chunks_mut().0.try_into().expect("a frame");
-    for k in 0..N {
-        // Four samples from the start of the frame and four from its end; both the frame's
-        // second half and the next one's first take the values of `d` back from the middle.
-        let back = 2 * N - 1 - k;
-        let (up, down) = (V4::load(&d[N + k]), V4::load(&d[N - 1 - k]));
-        let (o0, o1) = (V4::load(&overlap[k]), V4::load(&overlap[back]));
-        let (b0, b1) = (V4::load(&before[k]), V4::load(&before[back]));
-        let (n0, n1) = (V4::load(&now[k]), V4::load(&now[back]));
+    let time = V::blocks_mut(time).0;
+    let half = time.len() / 2;
+    let (time, time_end) = time.split_at_mut(half);
+    let (overlap, overlap_end) = V::blocks_mut(overlap).0.split_at_mut(half);
+    let halves = |v| V::blocks(v).0[..2 * half].split_at(half);
+    let ((d, d_end), (before, before_end), (now, now_end)) =
+        (halves(d), halves(before), halves(now));
+    let (time, time_end) = (&mut time[..half], &mut time_end[..half]);
+    let (overlap, overlap_end) = (&mut overlap[..half], &mut overlap_end[..half]);
+    for k in 0..half {
+        // A block from the start of the frame and one from its end; both the frame's second half
+        // and the next one's first take the values of `d` back from the middle.
+        let back = half - 1 - k;
+        let (up, down) = (V::load(&d_end[k]), V::load(&d[back]));
+        let (o0, o1) = (V::load(&overlap[k]), V::load(&overlap_end[back]));
+        let (b0, b1) = (V::load(&before[k]), V::load(&before_end[back]));
+        let (n0, n1) = (V::load(&now[k]), V::load(&now_end[back]));
         o0.add(up.mul(b0)).store(&mut time[k]);
-        o1.add(up.reversed().neg().mul(b1)).store(&mut time[back]);
+        o1.add(up.reversed().neg().mul(b1))
+            .store(&mut time_end[back]);
         down.neg().mul(n1).reversed().store(&mut overlap[k]);
-        down.neg().mul(n0.reversed()).store(&mut overlap[back]);
+        down.neg().mul(n0.reversed()).store(&mut overlap_end[back]);
     }
 }
 
-/// Windowing and overlap-add of one channel's coefficients into its 1024 time samples.
-pub(crate) fn synthesise(
+#[cfg(test)]
+widest!(
+    pub(crate) fn overlap_long(
+        d: &[f32],
+        before: &[f32],
+        now: &[f32],
+        time: &mut [f32; FRAME],
+        overlap: &mut [f32; FRAME],
+    ) = overlap_long_in
+);
+
+widest!(
+    /// Windowing and overlap-add of one channel's coefficients into its 1024 time samples.
+    pub(crate) fn synthesise(
+        c: &mut Channel,
+        long_transform: &mut Imdct,
+        short_transform: &mut Imdct,
+        work: &mut [f32; 2 * FRAME],
+        block: &mut [f32; 2 * SHORT],
+    ) = synthesise_in
+);
+
+#[inline(always)]
+fn synthesise_in<V: Lanes>(
     c: &mut Channel,
     long_transform: &mut Imdct,
     short_transform: &mut Imdct,
@@ -926,7 +1058,7 @@ pub(crate) fn synthesise(
     let flat = (FRAME - SHORT) / 2; // 448
     if ics.sequence == ONLY_LONG {
         let d = long_transform.dct(&c.coefficient, 2.0f32 / (2 * FRAME) as f32 / 32768.0);
-        overlap_long(d, long_before, long_now, &mut c.time, &mut c.overlap);
+        overlap_long_in::<V>(d, long_before, long_now, &mut c.time, &mut c.overlap);
         c.previous_shape = ics.shape;
         return;
     }
@@ -977,20 +1109,31 @@ pub(crate) fn synthesise(
 
 // --------------------------------------------------------------------------------- decoder
 
-/// Whether every sample is one sound has (not a number is none).
-fn is_sane(v: &[f32]) -> bool {
+widest!(
+    /// Whether every sample is one sound has (not a number is none).
+    fn is_sane(v: &[f32]) -> bool = is_sane_in
+);
+
+#[inline(always)]
+fn is_sane_in<V: Lanes>(v: &[f32]) -> bool {
     v.iter().fold(true, |sane, x| sane & (x.abs() < SANE_LEVEL))
 }
 
-/// Two channels, a sample of each in turn.
-fn interleave(left: &[f32], right: &[f32], out: &mut [f32]) {
-    for (o, (&l, &r)) in out
-        .as_chunks_mut::<2>()
-        .0
-        .iter_mut()
-        .zip(left.iter().zip(right))
-    {
-        *o = [l, r];
+widest!(
+    /// Two channels, a sample of each in turn.
+    fn interleave(left: &[f32], right: &[f32], out: &mut [f32]) = interleave_in
+);
+
+#[inline(always)]
+fn interleave_in<V: Lanes>(left: &[f32], right: &[f32], out: &mut [f32]) {
+    // Frames are whole blocks.
+    let ((l, l_rest), (r, r_rest)) = (V::blocks(left), V::blocks(right));
+    assert!(l_rest.is_empty() && r_rest.is_empty());
+    let out = V::blocks_mut(out).0.as_chunks_mut::<2>().0;
+    for ([o0, o1], (l, r)) in out.iter_mut().zip(l.iter().zip(r)) {
+        let (a, b) = V::load(l).zip(V::load(r));
+        a.store(o0);
+        b.store(o1);
     }
 }
 
