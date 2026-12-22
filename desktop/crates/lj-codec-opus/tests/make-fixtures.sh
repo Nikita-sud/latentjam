@@ -7,7 +7,8 @@
 # header/page rewrites. References come from the libopus reference decoder built in $LJ_OPUS_REF
 # (an unpacked, configured and built libopus 1.3.1 tree; see README.md), through two small
 # test-only C programs this script compiles into $LJ_OPUS_FIXTURES/.tools:
-#   ofref    libopusfile (system package) over $LJ_OPUS_REF's libopus: Ogg Opus -> f32le, stream
+#   ofref    libopusfile ($LJ_OPUS_REF's own when tests/ref/build.sh made it, else the system
+#            package) over $LJ_OPUS_REF's libopus: Ogg Opus -> f32le, stream
 #            channel order, pre-skip, end trimming and output gain applied as RFC 7845 says
 #   refdemo  opus_demo's decode loop with deterministic loss options (mirrors
 #            examples/opus_demo.rs)
@@ -92,7 +93,11 @@ int main(int argc, char **argv){
 }
 EOF
 if [ -n "$REF" ]; then
-    gcc -O2 -I/usr/include/opus -o .tools/ofref .tools/ofref.c -lopusfile -lopus
+    if [ -e "$REF/.libs/libopusfile.a" ]; then # tests/ref/build.sh made it
+        gcc -O2 -I"$REF/include" -o .tools/ofref .tools/ofref.c "$REF/.libs/libopusfile.a" "$REF/.libs/libopus.a" -lm
+    else
+        gcc -O2 -I/usr/include/opus -o .tools/ofref .tools/ofref.c -lopusfile -lopus
+    fi
     gcc -O2 -I"$REF/include" -o .tools/refdemo .tools/refdemo.c "$REF/.libs/libopus.a" -lm
 else
     echo "LJ_OPUS_REF is not set: no reference decodes"
