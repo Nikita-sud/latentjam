@@ -140,12 +140,14 @@ impl App {
     }
 
     /// The saved preset playing now (`CustomEqualizerPresets.playing`): the equalizer is on, no
-    /// built-in preset is chosen (here: the curve is not a built-in one's) and the bands and
+    /// built-in preset is chosen (here: the tone is not a built-in one's) and the bands and
     /// bass are the preset's.
     pub fn playing_eq_preset(&self, saved: &[CustomEqualizerPreset]) -> Option<usize> {
         let eq = self.ps.equalizer;
-        let built_in = lj_playback::software_equalizer::SoftwareEqualizerSettings::PRESETS
-            .contains(&eq.levels);
+        // A built-in one has no bass of its own: its curve with bass is the listener's.
+        let built_in = eq.bass == 0
+            && lj_playback::software_equalizer::SoftwareEqualizerSettings::PRESETS
+                .contains(&eq.levels);
         eq_presets::playing(
             saved,
             eq.enabled,

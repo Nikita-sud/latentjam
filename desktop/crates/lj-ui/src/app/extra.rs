@@ -1570,7 +1570,9 @@ impl App {
                 if let Some(levels) =
                     lj_playback::software_equalizer::SoftwareEqualizerSettings::PRESETS.get(i)
                 {
+                    // The whole tone, as the phone's `withPreset`: "Flat" is flat, bass included.
                     eq.levels = *levels;
+                    eq.bass = 0;
                     eq.enabled = true;
                 }
                 self.set_eq(eq)

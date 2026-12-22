@@ -392,7 +392,9 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
     let look = app.look;
     let eq = app.ps.equalizer;
     let presets = lj_playback::software_equalizer::SoftwareEqualizerSettings::PRESETS;
-    let current = presets.iter().position(|l| *l == eq.levels && eq.enabled);
+    let current = presets
+        .iter()
+        .position(|l| *l == eq.levels && eq.bass == 0 && eq.enabled);
     let mut chips = Vec::new();
     for (i, name) in s::preset_names().iter().enumerate() {
         chips.push(chip(

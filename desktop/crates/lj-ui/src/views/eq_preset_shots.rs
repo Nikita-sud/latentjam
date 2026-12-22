@@ -93,6 +93,10 @@ fn a_curve_is_saved_played_renamed_deleted_and_backed_up() {
     // A built-in preset: the saved one is no longer playing; its chip brings the curve back.
     let _ = a.update(Message::X(X::EqPreset(1)));
     assert_eq!(a.playing_eq_preset(&saved), None);
+    assert_eq!(
+        a.ps.equalizer.bass, 0,
+        "a built-in preset is the whole tone"
+    );
     assert!(at(&r, &a, s::rename()).is_none());
     let sent = press(&r, &mut a, "IEM one");
     assert!(
