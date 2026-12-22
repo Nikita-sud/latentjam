@@ -34,7 +34,7 @@ use lj_app_analysis::backend::{Backend, ChildBackend, Sink, WorkerEvent, WorkerH
 use lj_app_analysis::protocol::FromWorker;
 use lj_app_analysis::{Analysis, Config};
 
-use windows_sys::Win32::Foundation::{FILETIME, HWND, LPARAM, POINT, RECT};
+use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows_sys::Win32::Graphics::Gdi::{
     ChangeDisplaySettingsW, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject,
@@ -43,6 +43,9 @@ use windows_sys::Win32::Graphics::Gdi::{
     DM_PELSWIDTH, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows_sys::Win32::Storage::Xps::PrintWindow;
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
 use windows_sys::Win32::System::ProcessStatus::{
     GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
 };
@@ -50,7 +53,9 @@ use windows_sys::Win32::System::RestartManager::{
     RmEndSession, RmGetList, RmRegisterResources, RmShutdown, RmStartSession, CCH_RM_SESSION_KEY,
     RM_PROCESS_INFO,
 };
-use windows_sys::Win32::System::Threading::GetProcessTimes;
+use windows_sys::Win32::System::Threading::{
+    GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows_sys::Win32::UI::HiDpi::{
     GetDpiForMonitor, GetDpiForWindow, SetProcessDpiAwarenessContext,
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, MDT_EFFECTIVE_DPI,
@@ -919,10 +924,8 @@ impl RestartManager {
         manager
     }
 
-    /// The processes that hold the file, or held it when this session closed them: number and
-    /// kind (1 has a main window, 2 another window, 5 is a console program, as a debug build is,
-    /// 0 is one it can only end by force).
-    fn holders(&self) -> Vec<(u32, i32)> {
+    /// The processes that hold the file, or held it when this session closed them.
+    fn holders(&self) -> Vec<Holder> {
         let mut list = [RM_PROCESS_INFO::default(); 16];
         let (mut needed, mut count, mut reasons) = (0u32, list.len() as u32, 0u32);
         // SAFETY: the list is as long as said; the other places are valid.
@@ -936,10 +939,124 @@ impl RestartManager {
             )
         };
         assert_eq!(status, 0, "RmGetList");
-        list[..count as usize]
-            .iter()
-            .map(|p| (p.Process.dwProcessId, p.ApplicationType))
-            .collect()
+        list[..count as usize].iter().map(Holder::of).collect()
+    }
+
+    /// The program's own processes among the holders. Another program that only looks at the
+    /// file (an antivirus, the system's own services) gets a few seconds to let it go; whether
+    /// it did or not is written down, with its name.
+    fn own_holders(&self, when: &str) -> Vec<Holder> {
+        let started = Instant::now();
+        let mut told = false;
+        loop {
+            let (own, others): (Vec<_>, Vec<_>) =
+                self.holders().into_iter().partition(Holder::is_ours);
+            if !others.is_empty() && !told {
+                note(&format!("{when}: held by another program too: {others:?}"));
+                told = true;
+            }
+            if others.is_empty() || started.elapsed() > Duration::from_secs(5) {
+                if told {
+                    note(&format!(
+                        "{when}: after {} ms the others are {others:?}",
+                        started.elapsed().as_millis()
+                    ));
+                }
+                return own;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+/// A process that holds a file, with what tells who it is.
+#[derive(Debug, PartialEq)]
+struct Holder {
+    pid: u32,
+    /// 1 has a main window, 2 another window, 3 is a service, 4 the Explorer, 5 a console
+    /// program (as a debug build is), 0 is one that can only be ended by force.
+    kind: i32,
+    /// What the system calls it.
+    name: String,
+    /// The program it runs; none when the system does not tell (it has ended, or is protected).
+    image: Option<String>,
+    /// The process that started it (this test is one of them).
+    parent: Option<u32>,
+    /// How long ago it started.
+    age_ms: Option<u128>,
+}
+
+impl Holder {
+    fn of(info: &RM_PROCESS_INFO) -> Holder {
+        let text = |w: &[u16]| {
+            let end = w.iter().position(|&c| c == 0).unwrap_or(w.len());
+            String::from_utf16_lossy(&w[..end])
+        };
+        let pid = info.Process.dwProcessId;
+        let started = info.Process.ProcessStartTime;
+        // In hundreds of nanoseconds since 1601; the clock here counts from 1970.
+        let started = (u64::from(started.dwHighDateTime) << 32) | u64::from(started.dwLowDateTime);
+        let started = Duration::from_micros(started / 10)
+            .checked_sub(Duration::from_secs(11_644_473_600))
+            .map(|d| std::time::UNIX_EPOCH + d);
+        Holder {
+            pid,
+            kind: info.ApplicationType,
+            name: text(&info.strAppName),
+            image: image_of(pid),
+            parent: parent_of(pid),
+            age_ms: started
+                .and_then(|s| s.elapsed().ok())
+                .map(|age| age.as_millis()),
+        }
+    }
+
+    /// Runs the program under test. One whose program is not told counts as ours: it is to be
+    /// explained, not passed over.
+    fn is_ours(&self) -> bool {
+        self.image
+            .as_deref()
+            .is_none_or(|image| image.eq_ignore_ascii_case(EXE))
+    }
+}
+
+/// The path of the program a process runs.
+fn image_of(pid: u32) -> Option<String> {
+    let mut path = [0u16; 1024];
+    let mut len = path.len() as u32;
+    // SAFETY: plain numbers in, a handle out that is closed once; the buffer is as long as said.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let told = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut len) != 0;
+        CloseHandle(process);
+        told.then(|| String::from_utf16_lossy(&path[..len as usize]))
+    }
+}
+
+/// The process that started `pid`, while the system lists it.
+fn parent_of(pid: u32) -> Option<u32> {
+    // SAFETY: an all-zero entry is a valid value of that plain struct, its size is set as the
+    // calls want it, and the list's handle is closed once.
+    unsafe {
+        let list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if list == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = Process32FirstW(list, &mut entry) != 0;
+        let mut parent = None;
+        while more && parent.is_none() {
+            if entry.th32ProcessID == pid {
+                parent = Some(entry.th32ParentProcessID);
+            }
+            more = Process32NextW(list, &mut entry) != 0;
+        }
+        CloseHandle(list);
+        parent
     }
 }
 
@@ -990,7 +1107,10 @@ fn the_program_makes_way_for_an_installer() {
     let manager = RestartManager::for_file(EXE);
     let holders = manager.holders();
     for pid in [running.0.id(), worker.0.id()] {
-        assert!(holders.iter().any(|h| h.0 == pid), "{pid}: {holders:?}");
+        assert!(
+            holders.iter().any(|h| h.pid == pid && h.is_ours()),
+            "{pid}: {holders:?}"
+        );
     }
     let asked = Instant::now();
     // SAFETY: a session of ours; no flags (nothing by force) and no progress callback.
@@ -1023,7 +1143,7 @@ fn the_program_makes_way_for_an_installer() {
     // again), as this one does.
     drop(manager);
     assert_eq!(
-        RestartManager::for_file(EXE).holders(),
+        RestartManager::for_file(EXE).own_holders("the program has ended"),
         [],
         "the program's file is free"
     );
@@ -1199,8 +1319,15 @@ fn an_installer_in_the_middle_of_a_song_costs_only_that_song() {
     // Has the system ask, as the installer does, and checks what is true however the work stood.
     let install = |analysis: &Analysis, heard: &Mutex<Heard>, when: &str| {
         let manager = RestartManager::for_file(EXE);
-        let holders = manager.holders();
-        assert_eq!(holders.len(), 1, "{when}: the analysis process alone");
+        let holders = manager.own_holders(when);
+        assert_eq!(
+            holders.len(),
+            1,
+            "{when}: the analysis process alone; this test is process {}, the app started {} \
+             analysis process(es): {holders:#?}",
+            std::process::id(),
+            heard.lock().unwrap().started
+        );
         let asked = Instant::now();
         // SAFETY: a session of ours; no flags (nothing by force) and no progress callback.
         let status = unsafe { RmShutdown(manager.0, 0, None) };
@@ -1215,7 +1342,11 @@ fn an_installer_in_the_middle_of_a_song_costs_only_that_song() {
         std::thread::sleep(Duration::from_secs(1));
         assert_eq!(heard.lock().unwrap().started, 1, "{when}: started again");
         drop(manager);
-        assert_eq!(RestartManager::for_file(EXE).holders(), [], "{when}");
+        assert_eq!(
+            RestartManager::for_file(EXE).own_holders(when),
+            [],
+            "{when}: the program's file is free"
+        );
         analysis.shutdown();
         assert_eq!(analysis.status().failures, [], "{when}");
         let state = std::fs::read_to_string(data.join("analysis_desktop.json")).unwrap();
