@@ -645,6 +645,7 @@ fn move_bands(v: &mut [Cplx; MAX_BANDS], to_wide: bool) {
 
 /// Parametric stereo as the SBR tool uses it: a mono signal in the QMF domain becomes two
 /// channels by a decorrelator and a rotation the stream steers (`ljaac::ParametricStereo`).
+#[cfg_attr(test, derive(Clone))]
 pub struct ParametricStereo {
     stream: Stream,
     frame: Frame,
@@ -1038,6 +1039,15 @@ impl ParametricStereo {
                 self.opd_before[age][b] = ONE;
             }
         }
+    }
+
+    /// For the tests of a seek: takes the signal history and the last mixing of `from`, and none of
+    /// what the stream says.
+    #[cfg(test)]
+    pub(crate) fn carry_history(&mut self, from: &Self) {
+        let own = (self.stream, self.frame, self.fresh, self.headerless);
+        *self = from.clone();
+        (self.stream, self.frame, self.fresh, self.headerless) = own;
     }
 
     fn clear_decorrelator(&mut self) {

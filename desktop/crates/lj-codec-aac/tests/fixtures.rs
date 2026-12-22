@@ -489,8 +489,7 @@ fn gapless_lengths_and_alignment_match_the_masters() {
 #[ignore = "needs LJ_AAC_FIXTURES, see make-fixtures.sh"]
 fn seek_lands_exactly_and_matches_a_straight_decode() {
     let dir = corpus();
-    let (mut exact, mut noisy) = (0, 0);
-    let mut bounded: BTreeMap<String, (usize, f64)> = BTreeMap::new();
+    let (mut exact, mut noisy, mut high) = (0, 0, 0);
     for path in streams(&dir) {
         let (straight, mut r) = decode_play(&path);
         let ch = r.channels();
@@ -503,6 +502,8 @@ fn seek_lands_exactly_and_matches_a_straight_decode() {
         // src/reader/noise_seek_tests.rs gives the seek the straight decode's noise and asks for
         // the same bits; here only the positions are checked.
         let noise_only = !r.sbr() && r.noise_substituted();
+        // SBR has noise in every stream: src/reader/he_seek_tests.rs does the same for it, with the
+        // player's warm-up.
         let mut seeds = 0x51u64;
         let mut positions = vec![
             0,
@@ -551,32 +552,7 @@ fn seek_lands_exactly_and_matches_a_straight_decode() {
                 noisy += 1;
                 continue;
             }
-            // SBR: the noise generators run on through the stream and SBR waits for its next
-            // header after a reset, so the output after a seek is held to the energy of a
-            // straight decode (the phone's own test bound, 0.8..1.25, over what was read) and
-            // its signal-to-difference ratio is reported.
-            let (mut sd, mut sw, mut sg) = (0.0f64, 0.0f64, 0.0f64);
-            for (a, b) in got.iter().zip(want.iter()) {
-                sd += (*a as f64 - *b as f64).powi(2);
-                sw += (*b as f64).powi(2);
-                sg += (*a as f64).powi(2);
-            }
-            if sw > 1e-6 * got.len() as f64 * 1e-3 && got.len() > 4096 * ch {
-                let ratio = sg / sw;
-                assert!(
-                    (0.8..=1.25).contains(&ratio),
-                    "{}: energy ratio {ratio} after a seek to {p}",
-                    name(&path)
-                );
-                let snr = if sd == 0.0 {
-                    300.0
-                } else {
-                    10.0 * (sw / sd).log10()
-                };
-                let e = bounded.entry(category(&path)).or_insert((0, f64::MAX));
-                e.0 += 1;
-                e.1 = e.1.min(snr);
-            }
+            high += 1;
         }
         // The Decoder trait: milliseconds, and an exact duration.
         let mut d = AacDecoder::new(open_reader(&path).unwrap());
@@ -587,9 +563,7 @@ fn seek_lands_exactly_and_matches_a_straight_decode() {
     }
     eprintln!("seek: {exact} seeks bit-identical with a straight decode");
     eprintln!("seek: {noisy} seeks in AAC-LC with noise substitution: positions only");
-    for (c, (n, snr)) in &bounded {
-        eprintln!("seek: {c}: {n} seeks bounded, worst signal-to-difference {snr:.1} dB");
-    }
+    eprintln!("seek: {high} seeks in HE-AAC: positions only");
     assert!(exact > 0);
 }
 
