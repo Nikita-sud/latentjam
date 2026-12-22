@@ -512,3 +512,14 @@ fn any_number_of_threads_finds_the_same_clusters() {
         }
     }
 }
+
+/// The projection's `sin` and `cos` are the system's. Every value of the app's projection (its
+/// rows have 960 + 384 values) is the one drawn on an Apple Silicon Mac, to the bit.
+#[test]
+fn the_projection_is_the_same_on_every_machine() {
+    let mut digest = 0xcbf2_9ce4_8422_2325u64;
+    for byte in projection(960 + 384).iter().flat_map(|v| v.to_le_bytes()) {
+        digest = (digest ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    assert_eq!(digest, 0xc5458567e04c372e, "{digest:#018x}");
+}
