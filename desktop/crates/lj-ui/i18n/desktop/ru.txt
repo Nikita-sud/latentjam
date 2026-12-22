@@ -88,7 +88,7 @@ ru: Папку с музыкой сейчас не удаётся прочита
 
 [library_away_hint]
 en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
-ru: Подключите диск или сетевую папку, где она находится, и обновите. Её треки и их анализ сохраняются.
+ru: Подключите диск или сетевую папку, где она находится, и обновите медиатеку. Её треки и их анализ сохраняются.
 
 [library_emptied]
 ## The empty library page when a music folder could be read but showed none of the songs that
@@ -98,7 +98,7 @@ ru: В папке с музыкой сейчас нет музыки
 
 [library_emptied_hint]
 en: Its songs and their analysis are kept until they are back. If it is on a drive or a network share, connect it, then refresh.
-ru: Её треки и их анализ сохраняются, пока они не вернутся. Если она на диске или в сетевой папке, подключите их и обновите.
+ru: Её треки и их анализ сохраняются, пока они не вернутся. Если папка на диске или в сети, подключите диск или сетевую папку и обновите медиатеку.
 
 [refresh]
 ## Button: read the music folders again.
@@ -295,7 +295,7 @@ ru: На основе сохранённой истории. Дни и часы 
 
 [stats_loading]
 en: Reading your listening history…
-ru: Читаем историю прослушивания…
+ru: Читаем историю прослушиваний…
 
 [set_appearance_sub]
 ## Settings list: what the Appearance section holds.
@@ -313,7 +313,7 @@ ru: Анализ медиатеки
 
 [set_smart_body]
 en: SMART builds the queue from how your tracks sound. Each track is listened to once, on this computer; nothing leaves it.
-ru: SMART строит очередь по тому, как звучат ваши треки. Каждый трек прослушивается один раз, на этом компьютере, и ничего не покидает его.
+ru: SMART строит очередь по тому, как звучат ваши треки. Каждый трек прослушивается один раз, на этом компьютере, и никакие данные его не покидают.
 
 [analysis]
 ## The card about analysing the library's sound.
@@ -396,7 +396,7 @@ ru: Лицензия и исходный код
 [freq_note]
 ## Under the equalizer's graph.
 en: Frequency in Hz · gain in dB
-ru: Частота в Hz · усиление в dB
+ru: Частота в Гц · усиление в дБ
 
 [output_level_note]
 ## Under the output level slider (a pre-amplifier before the equalizer).
@@ -479,7 +479,7 @@ ru: Тексты лицензий
 
 [doc_rust]
 en: Rust standard library notices
-ru: Уведомления стандартной библиотеки Rust
+ru: Лицензии стандартной библиотеки Rust
 
 [doc_model]
 en: Model license
@@ -742,7 +742,7 @@ ru: Не удалось переместить файл в Корзину. Ни�
 ## Delete from device: files left where they are because another track of the library plays the
 ## same file (a link to it, or another name of it); %1$d is how many.
 en: Files kept because another track in the library plays the same file: %1$d.
-ru: Файлы оставлены, потому что другой трек медиатеки воспроизводит тот же файл: %1$d.
+ru: Файлы оставлены, потому что другой трек медиатеки использует тот же файл: %1$d.
 
 [delete_in_use]
 ## After track_delete_summary, or after dup_kept_bin, on Windows: %1$d is how many of the files
@@ -758,11 +758,11 @@ ru: Файл занят другой программой, поэтому Latent
 
 [dup_trash_files]
 en: Move the other files to the Trash
-ru: Переместить остальные файлы в корзину
+ru: Переместить остальные файлы в Корзину
 
 [dup_bin_files]
 en: Move the other files to the Recycle Bin
-ru: Переместить остальные файлы в корзину
+ru: Переместить остальные файлы в Корзину
 
 [dup_result_trash]
 ## After a duplicates merge with dup_trash_files (macOS, Linux): %1$d is how many copies were
@@ -790,7 +790,7 @@ ru: Файлы, которые Корзина не приняла, вместо 
 ## After dup_result_trash: files kept because the kept copy or another track of the library
 ## plays the same file (a link to it, or another name of it); their copies were hidden instead.
 en: Files another track in the library also plays, hidden instead: %1$d.
-ru: Файлы, которые воспроизводит и другой трек медиатеки, вместо этого скрыты: %1$d.
+ru: Файлы, которые использует и другой трек медиатеки, вместо этого скрыты: %1$d.
 
 [dup_stopped]
 ## Before dup_result_trash when the merge stopped part-way (a playlist or the hearts changed
@@ -809,7 +809,7 @@ ru: Объединение, остановленное на полпути, не
 ## Settings → Pages in the list of sections: the phone's subtitle without "Visibility" (every
 ## page is shown on the desktop; only the order and the opening page are chosen).
 en: Order and opening page
-ru: Порядок и стартовая страница
+ru: Порядок и стартовый раздел
 
 [pages_body]
 ## Settings → Pages: the first sentence of the phone's text (the desktop does not switch pages off).
@@ -861,9 +861,9 @@ ru.many: Плейлист сохранён как %1$s. %2$d треков из �
 ## were left out of the backup.
 en.one: Backup exported. %1$d line of the listening history, the playlists or the heart times didn't fit in it and was left out; it stays on this computer.
 en.other: Backup exported. %1$d lines of the listening history, the playlists or the heart times didn't fit in it and were left out; they stay on this computer.
-ru.one: Резервная копия экспортирована. %1$d строка истории прослушивания, плейлистов или времени отметок «нравится» не поместилась и не вошла в копию; она остаётся на этом компьютере.
-ru.few: Резервная копия экспортирована. %1$d строки истории прослушивания, плейлистов или времени отметок «нравится» не поместились и не вошли в копию; они остаются на этом компьютере.
-ru.many: Резервная копия экспортирована. %1$d строк истории прослушивания, плейлистов или времени отметок «нравится» не поместились и не вошли в копию; они остаются на этом компьютере.
+ru.one: Резервная копия экспортирована. %1$d строка истории прослушиваний, плейлистов или времени добавления в любимые не поместилась и не вошла в копию; она остаётся на этом компьютере.
+ru.few: Резервная копия экспортирована. %1$d строки истории прослушиваний, плейлистов или времени добавления в любимые не поместились и не вошли в копию; они остаются на этом компьютере.
+ru.many: Резервная копия экспортирована. %1$d строк истории прослушиваний, плейлистов или времени добавления в любимые не поместились и не вошли в копию; они остаются на этом компьютере.
 
 [hidden_unreadable]
 ## A snackbar: the list of tracks removed from LatentJam could not be read (and was never read
@@ -903,7 +903,7 @@ ru: %1$s изменился после остановки восстановле
 ## A snackbar: a heart was given, and is kept in the favourites, but the time it was given (a
 ## file of its own) could not be saved. Said once until such a time saves again.
 en: The heart is kept, but the time it was given could not be saved.
-ru: Трек остаётся в избранном, но время добавления сохранить не удалось.
+ru: Трек остаётся в любимых, но время добавления сохранить не удалось.
 
 [backup_sections_merged]
 ## A line after "Backup restored" when a replace merged sections instead: the backup does not
@@ -929,21 +929,21 @@ ru: Сейчас не удалось очистить историю просл�
 ## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
 ## listens kept back during a restore) could not be removed; it stays until asked again.
 en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
-ru: История прослушиваний очищена, но часть связанных с ней данных сейчас не удалось удалить. Очистите историю ещё раз через мгновение.
+ru: История прослушиваний очищена, но часть связанных с ней данных сейчас не удалось удалить. Через мгновение снова нажмите «Очистить историю прослушиваний».
 
 [history_clear_unfinished]
 ## A message when the program starts: Clear listening history was cut off last time (the power
 ## went, the program was stopped) and the start could not finish it (a file is busy, the disk takes
 ## no changes). It is tried again at the next change and at the next start.
 en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
-ru: Прошлая очистка истории прослушиваний прервалась, и часть истории пока не удалось очистить. LatentJam попробует ещё раз сам, или очистите историю снова.
+ru: Прошлая очистка истории прослушиваний прервалась, и часть истории пока не удалось очистить. LatentJam попробует ещё раз сам, или снова нажмите «Очистить историю прослушиваний».
 
 [history_clear_kept]
 ## A message, mostly when the program starts: Clear listening history was cut off last time, and by
 ## the time it was finished some of its files had changed or been put in place from elsewhere (an
 ## older version ran, the data was copied), so they were left as they are. Not tried again.
 en: The last Clear history was cut off, and some of the history was kept because it may be newer. To clear it too, press Clear history again.
-ru: Прошлая очистка истории прослушиваний прервалась, и часть истории сохранена, потому что она может быть новее. Чтобы удалить и её, очистите историю ещё раз.
+ru: Прошлая очистка истории прослушиваний прервалась, и часть истории сохранена, потому что она может быть новее. Чтобы удалить и её, снова нажмите «Очистить историю прослушиваний».
 
 [clear_history_copies]
 ## In the question before Clear listening history, on a line of its own under "Clear all listening
@@ -956,18 +956,18 @@ ru: Вместе с историей удаляются и её отложенн
 ## A snackbar when playback cannot start or stops because no sound device could be opened, or
 ## the one in use was disconnected. Told once until the trouble clears.
 en: Nothing can play: the sound device could not be opened or was disconnected. Check that speakers or headphones are connected.
-ru: Ничего не может играть: не удалось открыть звуковое устройство или оно отключено. Проверьте, подключены ли колонки или наушники.
+ru: Воспроизведение невозможно: не удалось открыть звуковое устройство или оно отключено. Проверьте, подключены ли колонки или наушники.
 
 [file_cannot_play]
 ## A snackbar when a song's file could not be opened or played (missing, damaged, or a format
 ## the player cannot read). Told once for each new failure.
 en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
-ru: Не удалось воспроизвести композицию. Возможно, её файл отсутствует, повреждён или в неподдерживаемом формате.
+ru: Не удалось воспроизвести трек. Возможно, её файл отсутствует, повреждён или в неподдерживаемом формате.
 
 [files_cannot_play]
 ## The same as file_cannot_play when more than one song failed: said once for all of them.
 en: Songs could not be played. Their files may be missing, damaged or in a format that is not supported.
-ru: Не удалось воспроизвести несколько композиций. Возможно, их файлы отсутствуют, повреждены или в неподдерживаемом формате.
+ru: Не удалось воспроизвести несколько треков. Возможно, их файлы отсутствуют, повреждены или в неподдерживаемом формате.
 
 [library_no_music]
 ## The empty library page when the one music folder could be read but holds no file LatentJam can
@@ -987,7 +987,7 @@ ru.many: В %1$d папках с музыкой не найдено файлов
 ## Under either. %1$s is the list of file types ("MP3, FLAC, ..."). "Refresh" is the app's button
 ## that reads the folders again.
 en: Files LatentJam can play: %1$s. Put some there and refresh, or add another folder.
-ru: LatentJam воспроизводит файлы: %1$s. Положите туда такие файлы и обновите или добавьте другую папку.
+ru: LatentJam воспроизводит файлы: %1$s. Положите туда такие файлы и обновите медиатеку или добавьте другую папку.
 
 [file_chooser_missing]
 ## A snackbar (in the tag editor, the line for errors) on Linux when a file or folder is to be
