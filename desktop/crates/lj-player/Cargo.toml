@@ -25,3 +25,7 @@ serde_json = "1"
 
 [dev-dependencies]
 lj-codec-aac = { path = "../lj-codec-aac", features = ["testenc"] }
+
+# The processor time and the wake-ups of `examples/player_cpu.rs`.
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

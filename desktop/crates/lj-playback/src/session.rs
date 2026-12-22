@@ -333,6 +333,8 @@ struct LiveDeck {
     announce: bool,
     /// The opener's name for the source, for joining the next track onto it.
     link: Option<u64>,
+    /// How long it sounds together with the track before it (a crossfade), when it was queued.
+    overlap_ms: i64,
 }
 
 impl<O: SourceOpener> PlaybackSession<O> {
@@ -817,8 +819,32 @@ impl<O: SourceOpener> PlaybackSession<O> {
         }
     }
 
+    /// While a track plays along with nothing about to change: the milliseconds until the next
+    /// one starts under its end (a crossfade), `i64::MAX` when none will. Until then
+    /// [`poll`](Self::poll) has only the decoders to feed. `None`: something is due or may be at
+    /// any moment, and `poll` is wanted every 10–50 ms: nothing plays (or a pause fades out), a
+    /// change waits behind its fade, a command waits for room, or the playing track is decoded to
+    /// its end, which is then at most a ring's length away and sounds at a sample no clock on
+    /// this side knows (the length a file states may be wrong).
+    pub fn steady_ms(&self) -> Option<i64> {
+        let current = self.current.as_ref().filter(|_| self.playing)?;
+        let sounds = self.status.current_seq.load(Ordering::Acquire) == current.seq;
+        let decoding = self.pumps.iter().any(|entry| entry.seq == current.seq);
+        if self.parked || !self.backlog.is_empty() || !sounds || !decoding {
+            return None;
+        }
+        let overlap_ms = self.queued.as_ref().map_or(0, |next| next.overlap_ms);
+        Some(match current.duration_ms {
+            Some(duration_ms) if overlap_ms > 0 => {
+                (duration_ms - overlap_ms - self.position_ms()).max(0)
+            }
+            _ => i64::MAX,
+        })
+    }
+
     /// Keeps decoders fed, hands commands over and reads what the renderer did. Call it often
-    /// (every 10–50 ms) from the control thread.
+    /// (every 10–50 ms) from the control thread; while [`steady_ms`](Self::steady_ms) says so,
+    /// as often as keeps the rings from running low.
     pub fn poll(&mut self) {
         self.flush_backlog();
         while let Ok(event) = self.events.try_recv() {
@@ -971,6 +997,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
                     start_ms: opened.start_ms,
                     announce: true,
                     link: opened.link,
+                    overlap_ms: 0,
                 };
                 Some((deck, live))
             }
@@ -1033,7 +1060,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
             // A join sample after sample may carry the opener's conversion across the seam.
             let after = if fades { None } else { current.link };
             match self.open_deck(&next, row, 0, Some(cause), after) {
-                Some((mut deck, live)) => {
+                Some((mut deck, mut live)) => {
                     if fades {
                         // The slider, or the length SMART fitted to this pair.
                         let seam_ms =
@@ -1045,6 +1072,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
                             live.duration_ms.unwrap_or(0),
                         );
                         deck.overlap_frames = overlap_ms.max(0) as u64 * rate / 1000;
+                        live.overlap_ms = overlap_ms.max(0);
                     }
                     self.queued = Some(live);
                     self.send(Command::Queue(deck));
