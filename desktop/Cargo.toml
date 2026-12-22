@@ -48,6 +48,16 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
+# The program's own crate decides how the link-time optimisation runs, and with it whether any crate
+# gets vector code from the compiler: that step comes last, over the whole program, at this crate's
+# level, and at "s" it leaves loops scalar in the crates below too, whatever their level says. The
+# examples and tests of a crate at 3 do not show it. In the shipped program (M5 Max, processor
+# cycles, one song analysed, the models' loading included) HE-AAC took 1.8 times as long at "s",
+# Vorbis 1.16, AAC 1.14, MP3 1.07. 3 here costs 0.4 MB; the crates not named below stay at "s". The
+# vectors stored are the same byte for byte.
+[profile.release.package.latentjam]
+opt-level = 3
+
 # The models are the heaviest work the app does: speed over size for this crate.
 [profile.release.package.lj-infer]
 opt-level = 3
