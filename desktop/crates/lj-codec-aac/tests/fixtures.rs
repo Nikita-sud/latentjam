@@ -265,19 +265,26 @@ fn every_file_is_close_to_ffmpegs_decoder() {
     let dir = corpus();
     let mut by_cat: BTreeMap<String, Stats> = BTreeMap::new();
     for path in streams(&dir) {
-        let Some(ff) = read_f32(&with_ext(&path, "ffmpeg.f32")) else {
-            continue;
-        };
+        // The reference must be of this very stream: Apple's encoder does not always give the same
+        // packets for the same sound, and against another encode's reference this decoder came out
+        // at 29 dB where it is at 78 dB against its own.
+        assert!(
+            fs::read(with_ext(&path, "ffmpeg.src")).ok() == fs::read(&path).ok(),
+            "{}: no reference, or one of another encode: run make-fixtures.sh again",
+            name(&path)
+        );
+        let ff = read_f32(&with_ext(&path, "ffmpeg.f32")).expect("reference");
         let (rust, _rate, channels, _, pns) = decode_raw_pns(&path);
         let frames = rust.len() / channels;
         // ffmpeg gives a mono HE-AAC stream without parametric stereo as one channel; this
         // decoder always gives two (the same signal in both).
-        let ff_channels =
-            if ff.len() % 2 == 0 && (ff.len() / 2).abs_diff(frames) <= ff.len().abs_diff(frames) {
-                channels.min(2)
-            } else {
-                1
-            };
+        let ff_channels = if ff.len().is_multiple_of(2)
+            && (ff.len() / 2).abs_diff(frames) <= ff.len().abs_diff(frames)
+        {
+            channels.min(2)
+        } else {
+            1
+        };
         let ff_frames = ff.len() / ff_channels;
         assert_eq!(
             ff_frames,
@@ -482,7 +489,7 @@ fn gapless_lengths_and_alignment_match_the_masters() {
 #[ignore = "needs LJ_AAC_FIXTURES, see make-fixtures.sh"]
 fn seek_lands_exactly_and_matches_a_straight_decode() {
     let dir = corpus();
-    let mut exact = 0;
+    let (mut exact, mut noisy) = (0, 0);
     let mut bounded: BTreeMap<String, (usize, f64)> = BTreeMap::new();
     for path in streams(&dir) {
         let (straight, mut r) = decode_play(&path);
@@ -490,6 +497,12 @@ fn seek_lands_exactly_and_matches_a_straight_decode() {
         let total = r.total_frames();
         let rate = r.sample_rate() as u64;
         let exact_expected = !r.sbr() && !r.noise_substituted();
+        // AAC-LC with noise substitution: other noise after a seek, and nothing else may differ.
+        // The energy of what follows does not test that: near a track's end it can be one frame's
+        // noise (sig_sweep_lc.m4a, 116290: 0.50 to 1.19 of a straight decode's over 1000 seeks).
+        // src/reader/noise_seek_tests.rs gives the seek the straight decode's noise and asks for
+        // the same bits; here only the positions are checked.
+        let noise_only = !r.sbr() && r.noise_substituted();
         let mut seeds = 0x51u64;
         let mut positions = vec![
             0,
@@ -534,10 +547,14 @@ fn seek_lands_exactly_and_matches_a_straight_decode() {
                 exact += 1;
                 continue;
             }
-            // Noise substitution or SBR: the noise generators run on through the stream and
-            // SBR waits for its next header after a reset, so the output after a seek is held
-            // to the energy of a straight decode (the phone's own test bound, 0.8..1.25, over
-            // what was read) and its signal-to-difference ratio is reported.
+            if noise_only {
+                noisy += 1;
+                continue;
+            }
+            // SBR: the noise generators run on through the stream and SBR waits for its next
+            // header after a reset, so the output after a seek is held to the energy of a
+            // straight decode (the phone's own test bound, 0.8..1.25, over what was read) and
+            // its signal-to-difference ratio is reported.
             let (mut sd, mut sw, mut sg) = (0.0f64, 0.0f64, 0.0f64);
             for (a, b) in got.iter().zip(want.iter()) {
                 sd += (*a as f64 - *b as f64).powi(2);
@@ -569,6 +586,7 @@ fn seek_lands_exactly_and_matches_a_straight_decode() {
         assert!(to.abs_diff(ms / 2) <= 1, "{}", name(&path));
     }
     eprintln!("seek: {exact} seeks bit-identical with a straight decode");
+    eprintln!("seek: {noisy} seeks in AAC-LC with noise substitution: positions only");
     for (c, (n, snr)) in &bounded {
         eprintln!("seek: {c}: {n} seeks bounded, worst signal-to-difference {snr:.1} dB");
     }
