@@ -1001,6 +1001,10 @@ sound_device_failed : Nothing can play: the sound device could not be opened or 
 file_cannot_play : A song could not be played. Its file may be missing, damaged or in a format that is not supported.
 ## The same as file_cannot_play when more than one song failed: said once for all of them.
 files_cannot_play : Songs could not be played. Their files may be missing, damaged or in a format that is not supported.
+## One song that did not play, by its title %1$s (the phone's words).
+song_unsupported = playback_failed_unsupported
+song_unreadable = playback_failed_unreadable
+next_up = now_playing_next
 ## A snackbar (in the tag editor, the line for errors) on Linux when a file or folder is to be
 ## chosen, to open or to save, and no window can be opened for it, because the programs that show it
 ## are not installed. The names xdg-desktop-portal and zenity stay as they are.

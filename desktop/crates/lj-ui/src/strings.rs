@@ -582,6 +582,22 @@ pub fn eq_rate(rate: Option<u32>, drawn: i32) -> String {
 pub fn trim_khz(hz: f32) -> String {
     trim_num(hz / 1000.0)
 }
+/// Why one song did not play, by its title.
+pub fn song_cannot_play(file: &lj_player::FailedFile) -> String {
+    let title = match file.title.trim() {
+        "" => untitled(),
+        title => title,
+    };
+    let form = match file.unsupported {
+        true => tmpl::song_unsupported(),
+        false => tmpl::song_unreadable(),
+    };
+    f(form, &[&title])
+}
+/// "Next: Title — Artist".
+pub fn next_up(title: &str, artist: &str) -> String {
+    f(tmpl::next_up(), &[&format!("{title} \u{2014} {artist}")])
+}
 /// "Output: DacMagic": the output the level is for.
 pub fn output_route(name: &str) -> String {
     f(tmpl::output_route(), &[&name])

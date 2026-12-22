@@ -251,6 +251,8 @@ pub enum X {
     HiddenMore,
     /// Opens the source code's page, or the one for reporting a problem.
     OpenWeb(&'static str),
+    /// The big player's "Next" line: the queue, in the window behind it.
+    OpenQueue,
     WebFailed(&'static str),
     RecentPick(String),
     RecentForget(String),
@@ -397,6 +399,8 @@ pub struct State {
     /// The player's error the listener was last told of ([`App::tell_player_error`]), as it
     /// was keyed: told once, not again at every state until it changes or clears.
     pub error_told: Option<String>,
+    /// The line last said of a single song that failed.
+    file_told: Option<String>,
     /// Settings → SMART's status and tools.
     pub smart: super::smart_page::SmartPage,
     /// Settings → Sound's saved equalizer presets.
@@ -463,6 +467,7 @@ impl State {
             history_left: false,
             plays_asked: 0,
             error_told: None,
+            file_told: None,
             smart: Default::default(),
             eq_presets: Default::default(),
             delete: Default::default(),
@@ -1895,6 +1900,11 @@ impl App {
                     }
                 },
             ),
+            X::OpenQueue => {
+                let closed = self.update(Message::BigPlayer(false));
+                self.panel = Some(super::Panel::Queue);
+                Task::batch([closed, self.reveal_playing_in_queue()])
+            }
             // The address, to be typed in by hand.
             X::WebFailed(address) => self.snack(format!("{}\n{address}", s::manage_failed()), None),
             X::RecentPick(q) => self.update(Message::SearchInput(q)),
@@ -2362,27 +2372,32 @@ impl App {
         }
     }
 
-    /// One song could not be played, or `several`. The words for several take the place of those
-    /// for one still on screen (its next in the queue failed a moment later), and stand for every
-    /// one that fails while they are shown.
+    /// One song could not be played (it is named, with why), or `several`: the words for several
+    /// take the place of those for one still on screen (its next in the queue failed a moment
+    /// later), and stand for every one that fails while they are shown. Another single failure
+    /// takes the place of the one before it.
     fn tell_files_failed(&mut self, several: bool) -> Task<Message> {
-        let (one, more) = (s::file_cannot_play(), s::files_cannot_play());
-        let showing = |a: &App, words: &str| {
-            let snack = a.x.snack.as_ref();
-            snack.is_some_and(|n| n.text.lines().any(|l| l == words))
-        };
-        if showing(self, more) {
-            return Task::none();
-        }
-        if several && showing(self, one) {
-            if let Some(snack) = self.x.snack.take() {
+        let more = s::files_cannot_play().to_string();
+        let one = (self.ps.failed_file.as_ref())
+            .map_or_else(|| s::file_cannot_play().to_string(), s::song_cannot_play);
+        let before = self.x.file_told.replace(one.clone());
+        let words = if several { more.clone() } else { one };
+        if let Some(snack) = self.x.snack.take() {
+            let showing = |words: &str| snack.text.lines().any(|l| l == words);
+            let old = before.filter(|b| *b != words && showing(b));
+            if let Some(old) = old.filter(|_| !showing(&more)) {
                 let lines: Vec<&str> = (snack.text.lines())
-                    .map(|l| if l == one { more } else { l })
+                    .map(|l| if l == old { words.as_str() } else { l })
                     .collect();
                 return self.snack(lines.join("\n"), snack.undo);
             }
+            let covered = showing(&more);
+            self.x.snack = Some(snack);
+            if covered {
+                return Task::none();
+            }
         }
-        self.tell(if several { more } else { one }.to_string())
+        self.tell(words)
     }
 
     fn restore_hidden(&mut self, ids: &[String]) -> Task<Message> {

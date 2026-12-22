@@ -296,6 +296,37 @@ fn several_failed_songs_are_told_of_once_in_the_plural() {
     a.x.snack = None;
     assert_eq!(fails(&mut a, 1).1, one);
     assert_eq!(fails(&mut a, 2).1, more);
+    // One that is named, and why; the next single one takes its place.
+    a.x.snack = None;
+    let mut named = |a: &mut App, title: &str, unsupported: bool| {
+        state.failed_file = Some(lj_player::FailedFile {
+            title: title.into(),
+            unsupported,
+        });
+        state.last_error = Some(format!("{title}: no (test)"));
+        state.file_failures += 1;
+        state.failed_songs = 1;
+        let _ = a.update(Message::Player(Box::new(state.clone())));
+        a.x.snack.as_ref().expect("told").text.clone()
+    };
+    let first = named(&mut a, "Blue", true);
+    assert!(first.contains("Blue"), "{first}");
+    let second = named(&mut a, "Green", false);
+    assert!(
+        second.contains("Green") && !second.contains("Blue"),
+        "{second}"
+    );
+    assert_ne!(first.replace("Blue", ""), second.replace("Green", ""));
+    state.failed_file = None;
+    let mut fails = |a: &mut App, songs: usize| {
+        state.last_error = Some(format!("Song {songs}: gone again (test)"));
+        state.file_failures += 1;
+        state.failed_songs = songs;
+        let _ = a.update(Message::Player(Box::new(state.clone())));
+        let snack = a.x.snack.as_ref().expect("told");
+        (snack.id, snack.text.clone())
+    };
+    assert_eq!(fails(&mut a, 2).1, more);
     // Beside something else that is being said.
     a.x.snack = None;
     let _ = a.snack("Something else".into(), None);
@@ -356,4 +387,41 @@ fn a_player_error_is_told_once_in_plain_words() {
     // Cleared (a track started), then the device fails again: told again.
     assert_eq!(report(&mut a, None), None);
     assert!(report(&mut a, Some(no_device)).is_some_and(|t| t.contains(device)));
+}
+
+/// The narrow big player says what comes next, and that line opens the queue; beside the queue
+/// it is not there.
+#[test]
+fn the_narrow_big_player_names_the_next_song_and_opens_the_queue() {
+    use crate::app::extra::X;
+    use lj_player::{RepeatMode, ShuffleMode, TrackDescriptor};
+    let root = scratch("next-up");
+    let r = renderer();
+    let (mut a, _) = App::boot(deps(&root));
+    a.size = Size::new(620.0, 800.0);
+    let queue: Vec<TrackDescriptor> = tracks().iter().take(2).map(Into::into).collect();
+    a.ps.track = Some(queue[0].clone());
+    a.ps.queue = Arc::from(queue);
+    a.ps.queue_index = 0;
+    a.big = true;
+    let line = Point::new(300.0, 800.0 - 24.0 - 18.0);
+    let opens = |a: &App| matches!(click(&r, a, line).as_slice(), [Message::X(X::OpenQueue)]);
+    assert!(opens(&a));
+    super::smart_shots::draw(&mut renderer(), &a, "next-up");
+    // The end of the queue: nothing, one round again, or SMART's word still to come.
+    a.ps.queue_index = 1;
+    assert!(!opens(&a));
+    a.ps.repeat = RepeatMode::All;
+    assert!(opens(&a));
+    a.ps.shuffle_mode = ShuffleMode::Smart;
+    assert!(!opens(&a));
+    let _ = a.update(Message::X(X::OpenQueue));
+    assert!(!a.big && a.panel == Some(crate::app::Panel::Queue));
+    a.panel = None;
+    a.big = true;
+    a.ps.queue_index = 0;
+    a.size = Size::new(1280.0, 800.0);
+    assert!(!opens(&a));
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
 }

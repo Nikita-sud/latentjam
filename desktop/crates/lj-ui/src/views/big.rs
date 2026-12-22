@@ -11,16 +11,62 @@ use iced::{Alignment, ContentFit, Length, Padding};
 use super::bar::{big_clock_of, look, titles, transport, volume, Clock, Ink};
 use super::panel::{lyrics, queue_head, queue_list};
 use super::El;
+use crate::app::extra::X;
 use crate::app::{App, MenuKind, Message, Panel, BIG_COVER};
 use crate::patch::{self, Kind};
 use crate::strings as s;
-use crate::theme::{alpha, size, styles, Type, CAPTION, MEDIUM, PLAYER_TITLE, REGULAR};
+use crate::theme::{alpha, size, styles, Type, CAPTION, MEDIUM, PLAYER_TITLE, REGULAR, SECONDARY};
 use crate::ui::components::{cover, icon_button_under, label};
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::{Frame, Mode};
+use crate::ui::widgets::clip::clip;
 use crate::ui::widgets::hole::hole;
 use crate::ui::widgets::row::anchor;
 use crate::ui::widgets::wash::wash;
+
+/// The row that plays when this one ends (`nextUpTrack`). At the end of a queue SMART still
+/// adds to, nothing is promised.
+fn next_up(ps: &lj_player::PlayerState) -> Option<&lj_player::TrackDescriptor> {
+    use lj_player::RepeatMode;
+    let at = usize::try_from(ps.queue_index).ok()?;
+    match ps.repeat {
+        RepeatMode::One => ps.track.as_ref(),
+        _ if at + 1 < ps.queue.len() => ps.queue.get(at + 1),
+        _ if ps.shuffle_mode == lj_player::ShuffleMode::Smart => None,
+        RepeatMode::All => ps.queue.first(),
+        RepeatMode::Off => None,
+    }
+}
+
+/// The height of the "Next" line, kept at the end of the queue too.
+const NEXT_UP: f32 = 36.0;
+
+/// The next song as one quiet line that opens the queue (`NextUpRow`), where the queue is not
+/// beside the player.
+fn next_line<'a>(app: &'a App, width: f32) -> El<'a> {
+    let p = app.look.p;
+    let Some(t) = next_up(&app.ps) else {
+        return Space::new().height(Length::Fixed(NEXT_UP)).into();
+    };
+    let title = t.title.as_deref().unwrap_or(s::untitled());
+    let artist = t.artist.as_deref().unwrap_or(s::unknown_artist());
+    let song = app.lib.by_id.get(&t.id.0).copied();
+    let picture = song.and_then(|i| app.thumb(i, (28.0, 6.0)));
+    let line = row![
+        cover(p, picture, 28.0, app.look.r(6.0), 1.0),
+        clip(s::next_up(title, artist), SECONDARY).color(p.dim),
+        icon(Icon::ChevronRight, 18.0, p.dim, false),
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center);
+    button(container(line).center_y(Length::Fixed(NEXT_UP)))
+        .padding(Padding::from([0.0, 4.0]))
+        .width(Length::Fixed(width))
+        .height(Length::Fixed(NEXT_UP))
+        .style(styles::bare(p.dim))
+        .on_press(Message::X(X::OpenQueue))
+        .into()
+}
 
 pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let p = app.look.p;
@@ -34,6 +80,8 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         off: false,
     };
     let narrow = f.mode == Mode::Narrow;
+    // A window too low for it keeps its room for the cover.
+    let says_next = narrow && f.height - f.top >= 530.0;
     let lyrics_on = app.panel == Some(Panel::Lyrics);
     let more = anchor(
         icon_button_under(
@@ -94,10 +142,11 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         f.width * (1.0 / 1.85) - 12.0
     };
     let max_side = if narrow { 220.0 } else { BIG_COVER.0 };
-    let side = (f.height - f.top - 56.0 - 24.0 - 250.0)
-        .min(left_w - 80.0)
-        .clamp(96.0, max_side)
-        .floor();
+    let side =
+        (f.height - f.top - 56.0 - 24.0 - 250.0 - if says_next { NEXT_UP + 8.0 } else { 0.0 })
+            .min(left_w - 80.0)
+            .clamp(96.0, max_side)
+            .floor();
     let thumb_side = ((side / 32.0).ceil() * 32.0).min(BIG_COVER.0.ceil());
     let picture = app.playing_thumb((thumb_side, BIG_COVER.1));
     let cover_el = cover(p, picture, side, app.look.r(BIG_COVER.1), 1.0);
@@ -157,6 +206,8 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         Space::new().height(8),
         transport(app, ink, 64.0, 18.0),
     ]
+    .push(says_next.then(|| Space::new().height(8)))
+    .push(says_next.then(|| next_line(app, seek_w)))
     .align_x(Alignment::Center)
     .width(Length::FillPortion(100))
     .height(Length::Fill)

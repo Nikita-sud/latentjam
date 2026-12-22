@@ -42,7 +42,7 @@ use crate::persist::{
 };
 use crate::smart::SmartPlanner;
 use crate::source::QueueSource;
-use crate::state::{Command, PlayerState, SleepRequest};
+use crate::state::{Command, FailedFile, PlayerState, SleepRequest};
 
 mod smart_mode;
 use smart_mode::SmartQueue;
@@ -268,6 +268,8 @@ pub struct PlayerCore {
     history: Option<HistoryRecorder>,
     sleep: SleepTimerController<SleepHost>,
     last_error: Option<String>,
+    /// The file `last_error` told of last.
+    failed_file: Option<FailedFile>,
     /// Counts the failed files told of in `last_error`; the files told of already, and the play
     /// (its number in the ledger and its track) that was on at the last look at them. See
     /// [`note_failures`](Self::note_failures).
@@ -342,6 +344,17 @@ fn system_clock() -> i64 {
 const FAILURES_NAMED: usize = 10;
 
 /// A file that would not play, in words.
+fn device_error(error: &str) -> bool {
+    error.starts_with(crate::state::DEVICE_ERROR)
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
 fn failure_words(failure: &PlaybackFailure) -> String {
     let name = failure.title.as_ref().unwrap_or(&failure.track_id.0);
     let why = failure.message.as_deref().unwrap_or("cannot be played");
@@ -421,6 +434,7 @@ impl PlayerCore {
             history,
             sleep: SleepTimerController::new(SleepHost::default()),
             last_error: None,
+            failed_file: None,
             file_failures: 0,
             failed_songs: 0,
             failed_files: HashSet::new(),
@@ -1602,6 +1616,7 @@ impl PlayerCore {
         self.media_details_key = None;
         let mut tracks = Vec::new();
         let mut failed = Vec::new();
+        let mut unread = None;
         for path in &paths {
             let id = track_key(path);
             if let Some(track) = self.library_track(&id) {
@@ -1610,7 +1625,13 @@ impl PlayerCore {
             }
             match self.temporary_track(path) {
                 Ok(track) => tracks.push(track),
-                Err(e) => failed.push(format!("{}: {e}", path.display())),
+                Err(e) => {
+                    failed.push(format!("{}: {e}", path.display()));
+                    unread = Some(FailedFile {
+                        title: file_name(path),
+                        unsupported: false,
+                    });
+                }
             }
         }
         let starts = !tracks.is_empty();
@@ -1620,6 +1641,7 @@ impl PlayerCore {
         // After the start, which clears the error of what played before.
         if !failed.is_empty() {
             self.last_error = Some(failed.join("; "));
+            self.failed_file = unread;
             self.file_failures += 1;
             self.failed_songs = failed.len();
             if starts {
@@ -1887,6 +1909,11 @@ impl PlayerCore {
         let new = |f: &&PlaybackFailure| !self.failed_files.contains(&f.track_id);
         if let Some(last) = failures.iter().rev().find(new) {
             self.last_error = Some(failure_words(last));
+            self.failed_file = Some(FailedFile {
+                title: (last.title.clone().filter(|t| !t.trim().is_empty()))
+                    .unwrap_or_else(|| file_name(Path::new(&last.track_id.0))),
+                unsupported: last.unsupported_format,
+            });
             self.file_failures += 1;
         }
         for failure in failures {
@@ -1991,6 +2018,8 @@ impl PlayerCore {
             output_levels: self.levels.text(),
             sleep_timer: self.sleep.state(),
             last_error: self.last_error.clone(),
+            failed_file: (self.failed_file.clone())
+                .filter(|_| (self.last_error.as_deref()).is_some_and(|e| !device_error(e))),
             file_failures: self.file_failures,
             failed_songs: self.failed_songs,
             user_starts: self.user_starts,
@@ -2375,6 +2404,7 @@ fn same_but_position(a: &PlayerState, b: &PlayerState) -> bool {
         && a.output_levels == b.output_levels
         && a.sleep_timer == b.sleep_timer
         && a.last_error == b.last_error
+        && a.failed_file == b.failed_file
         && a.file_failures == b.file_failures
         && a.user_starts == b.user_starts
         && a.history_clearing == b.history_clearing

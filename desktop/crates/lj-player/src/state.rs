@@ -229,6 +229,15 @@ pub enum SleepRequest {
     Cancel,
 }
 
+/// A file that would not play.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FailedFile {
+    /// Its song's title, or the file's name.
+    pub title: String,
+    /// The file was read, but nothing here plays its format; else it could not be read.
+    pub unsupported: bool,
+}
+
 /// What the window shows.
 #[derive(Clone, Debug)]
 pub struct PlayerState {
@@ -280,6 +289,9 @@ pub struct PlayerState {
     /// moves on by itself, and is cleared when the listener starts something; the sound device's
     /// is cleared when a device opens.
     pub last_error: Option<String>,
+    /// The file `last_error` last told of, for the window to name; `None` while it is about the
+    /// sound device or nothing.
+    pub failed_file: Option<FailedFile>,
     /// Counts the files that failed: it moves on when `last_error` tells of a new failure, also
     /// one in the very same words (a broken file reached again as the queue goes round, once
     /// another file has played).
@@ -339,6 +351,7 @@ impl Default for PlayerState {
             output_levels: None,
             sleep_timer: SleepTimerState::Off,
             last_error: None,
+            failed_file: None,
             file_failures: 0,
             failed_songs: 0,
             user_starts: 0,

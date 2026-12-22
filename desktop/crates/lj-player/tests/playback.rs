@@ -948,6 +948,8 @@ fn a_changed_device_keeps_the_error_of_a_file() {
     rig.run_ms(1_000);
     let before = state(&mut rig);
     assert!(before.playing);
+    let file = before.failed_file.expect("the file");
+    assert_eq!(file.title, "garbage");
     let error = before.last_error.expect("the file's error");
     assert!(error.starts_with("garbage"), "{error}");
 
