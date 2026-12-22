@@ -110,6 +110,13 @@ opt-level = 3
 [profile.dev.package.lj-infer]
 opt-level = 3
 
+# The map's layout is the same kind of arithmetic: its unit tests were the longest of a debug run
+# (389 s on Windows x64, 522 s on Windows Arm). Measured on an Apple Silicon Mac: 193 s at 0, 2.6 s
+# at 1, no less at 2 or 3, which only build longer; every digest of `examples/map_digest.rs` is the
+# same at all four.
+[profile.dev.package.lj-map]
+opt-level = 1
+
 # The release tests in CI: the release build's optimisation levels (its package overrides are
 # inherited) without the link-time optimisation of the whole program into one code unit, which
 # is for the shipped binary (size, a few per cent of speed) and made every test binary a
