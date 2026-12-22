@@ -962,7 +962,7 @@ ru: Воспроизведение невозможно: не удалось о�
 ## A snackbar when a song's file could not be opened or played (missing, damaged, or a format
 ## the player cannot read). Told once for each new failure.
 en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
-ru: Не удалось воспроизвести трек. Возможно, её файл отсутствует, повреждён или в неподдерживаемом формате.
+ru: Не удалось воспроизвести трек. Возможно, его файл отсутствует, повреждён или в неподдерживаемом формате.
 
 [files_cannot_play]
 ## The same as file_cannot_play when more than one song failed: said once for all of them.

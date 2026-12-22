@@ -702,7 +702,7 @@ pl: Minimalizuj
 
 [menu_zoom]
 en: Zoom
-pl: Zmień rozmiar
+pl: Zoom
 
 [menu_bring_all_to_front]
 en: Bring All to Front

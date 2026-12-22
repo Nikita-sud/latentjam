@@ -632,7 +632,7 @@ uk: Показати всі
 
 [menu_quit]
 en: Quit %1$s
-uk: Вийти з %1$s
+uk: Завершити %1$s
 
 [menu_file]
 en: File
@@ -962,7 +962,7 @@ uk: Відтворення неможливе: не вдалося відкри�
 ## A snackbar when a song's file could not be opened or played (missing, damaged, or a format
 ## the player cannot read). Told once for each new failure.
 en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
-uk: Не вдалося відтворити трек. Можливо, її файл відсутній, пошкоджений або в непідтримуваному форматі.
+uk: Не вдалося відтворити трек. Можливо, його файл відсутній, пошкоджений або в непідтримуваному форматі.
 
 [files_cannot_play]
 ## The same as file_cannot_play when more than one song failed: said once for all of them.
