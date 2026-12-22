@@ -9,6 +9,7 @@
 //! Sorting and the library's keys never pass through here: they stay the same in every language,
 //! as the phone's do.
 
+use std::borrow::Cow;
 use std::fmt::{Display, Write as _};
 use std::sync::atomic::AtomicU8;
 #[cfg(not(test))]
@@ -99,10 +100,7 @@ impl Lang {
         }
     }
 
-    /// Written right to left: the window would have to be laid out mirrored (the sidebar on the
-    /// right, rows read from the right, arrows turned), which the toolkit does not do. Until it
-    /// is, these are held back: not offered, not taken from the system. Their texts are in the
-    /// table, complete and checked.
+    /// Written right to left: the window is laid out mirrored (`ui::widgets::mirror`).
     pub fn right_to_left(self) -> bool {
         matches!(self, Lang::Ar | Lang::He)
     }
@@ -159,6 +157,12 @@ pub fn lang() -> Lang {
     {
         Lang::from_index(CURRENT.load(Ordering::Relaxed))
     }
+}
+
+/// The window reads right to left now.
+#[inline]
+pub fn rtl() -> bool {
+    lang().right_to_left()
 }
 
 /// Speak `l` from the next view on (in a test: on this thread only).
@@ -326,7 +330,8 @@ pub fn category(l: Lang, n: u64) -> Category {
 }
 
 /// `template` with its placeholders (`%1$s`, `%2$d`) filled from `args` (1 is the first). A `%`
-/// that is not a placeholder stays as it is ("%4$d% untouched"), as on the phone.
+/// that is not a placeholder stays as it is ("%4$d% untouched"), as on the phone. In a
+/// right-to-left language each argument keeps its own direction ([`isolate`]).
 pub fn fmt(template: &str, args: &[&dyn Display]) -> String {
     let mut out = String::with_capacity(template.len() + 16);
     let mut rest = template;
@@ -338,7 +343,11 @@ pub fn fmt(template: &str, args: &[&dyn Display]) -> String {
         let n = after[..digits].parse::<usize>().ok();
         match (n, tail.as_bytes()) {
             (Some(n), [b'$', b's' | b'd', ..]) if n >= 1 && n <= args.len() => {
-                let _ = write!(out, "{}", args[n - 1]);
+                if rtl() {
+                    out.push_str(&isolate(&args[n - 1].to_string()));
+                } else {
+                    let _ = write!(out, "{}", args[n - 1]);
+                }
                 rest = &tail[2..];
             }
             _ => {
@@ -349,6 +358,40 @@ pub fn fmt(template: &str, args: &[&dyn Display]) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// Reads right to left from here on, whatever the first letter is (RIGHT-TO-LEFT MARK).
+const RLM: char = '\u{200f}';
+/// A piece of text in its own direction inside a line of another (FIRST STRONG ISOLATE and its
+/// end).
+pub const FSI: char = '\u{2068}';
+pub const PDI: char = '\u{2069}';
+
+/// `s` as a piece of a longer line. In a right-to-left language it is kept apart from the words
+/// around it, so that "AC/DC (Live)", "\u{2212}3" or a path reads as it would alone (the phone's
+/// `bidiWrap`); a plain number needs nothing.
+pub fn isolate(s: &str) -> Cow<'_, str> {
+    if !rtl() || s.chars().all(|c| c.is_numeric()) {
+        Cow::Borrowed(s)
+    } else {
+        Cow::Owned(format!("{FSI}{s}{PDI}"))
+    }
+}
+
+/// A line made of pieces in different directions, in the window's own direction: names and
+/// numbers with `between` them ("Kino · 1986 · 12 tracks").
+pub fn join<S: AsRef<str>>(pieces: &[S], between: &str) -> String {
+    if !rtl() {
+        let pieces: Vec<&str> = pieces.iter().map(AsRef::as_ref).collect();
+        return pieces.join(between);
+    }
+    let pieces: Vec<Cow<'_, str>> = pieces.iter().map(|s| isolate(s.as_ref())).collect();
+    format!("{RLM}{}", pieces.join(between))
+}
+
+/// [`join`] with the window's " · ".
+pub fn dots<S: AsRef<str>>(pieces: &[S]) -> String {
+    join(pieces, " \u{b7} ")
 }
 
 /// Capitals as the window's language writes them (Turkish: i → İ).

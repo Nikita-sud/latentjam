@@ -20,6 +20,7 @@ Run from desktop/ (or anywhere: the paths are taken from this file's place). Sta
 import os
 import re
 import sys
+import unicodedata
 import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -469,6 +470,25 @@ def rust_str(s):
     return '"' + "".join(out) + '"'
 
 
+def from_the_right(code, text):
+    """A right-to-left language's line that starts with a name or a Latin word would be laid out
+    left to right (a line goes by its first letter): RIGHT-TO-LEFT MARK in front says which way
+    it reads. A line with no letter of the language ("SMART", "%1$s MB") stays as it is, unless
+    it is only a frame for several pieces ("%1$s: %2$s")."""
+    if code not in ("ar", "he"):
+        return text
+
+    def line(t):
+        kinds = [unicodedata.bidirectional(c) for c in PLACEHOLDER.sub(
+            lambda m: "A" if m.group(2) == "s" else "1", t)]
+        first = next((k for k in kinds if k in ("L", "R", "AL")), None)
+        own = "R" in kinds or "AL" in kinds
+        frame = len(placeholders(t)) > 1 and not re.search(r"[^\W\d_]", PLACEHOLDER.sub("", t))
+        return "\u200f" + t if first == "L" and (own or frame) else t
+
+    return "\n".join(line(t) for t in text.split("\n"))
+
+
 def doc(s):
     return s.replace("\n", " ").replace("*/", "* /")
 
@@ -510,6 +530,7 @@ def render(texts, plurals):
         for _, per in plurals:
             forms = per[li]
             pieces += [forms.get(c, "") for c in CATEGORIES]
+        pieces = [from_the_right(code, p) for p in pieces]
         offs, total = [0], 0
         for p in pieces:
             total += len(p.encode("utf-8"))

@@ -726,16 +726,13 @@ pub fn size_words(bytes: u64) -> String {
 
 /// "FLAC · 1 010 kbps · 34.2 MB": the bitrate is the file's size over its length.
 pub fn format_line(kind: &str, bytes: u64, duration_ms: i64) -> String {
-    let mut out = kind.to_string();
+    let mut facts = vec![kind.to_string()];
     if duration_ms > 0 {
         let kbps = (bytes as f64 * 8.0 / (duration_ms as f64 / 1000.0) / 1000.0).round() as u64;
-        out.push_str(&format!(
-            " \u{b7} {}",
-            s::kbps_words(&group_thousands(kbps))
-        ));
+        facts.push(s::kbps_words(&group_thousands(kbps)));
     }
-    out.push_str(&format!(" \u{b7} {}", size_words(bytes)));
-    out
+    facts.push(size_words(bytes));
+    crate::i18n::dots(&facts)
 }
 
 fn group_thousands(n: u64) -> String {
@@ -2906,7 +2903,7 @@ impl App {
                 .count();
             let added = s::favorites_added(change.added_count());
             if already > 0 {
-                format!("{added} \u{b7} {}", s::favorites_already(already))
+                crate::i18n::dots(&[added, s::favorites_already(already)])
             } else {
                 added
             }

@@ -61,7 +61,7 @@ pub fn folder_row<'a>(app: &'a App, i: usize) -> El<'a> {
             .parent()
             .map(|x| x.display().to_string())
             .unwrap_or_default();
-        format!("{} \u{b7} {}", s::tracks(node.tracks.len()), parent)
+        crate::i18n::dots(&[s::tracks(node.tracks.len()), parent])
     } else {
         s::folders_line(node.folders.len(), node.track_count)
     };
