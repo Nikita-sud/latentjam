@@ -292,3 +292,32 @@ fn playing_from_comes_back_after_a_restart_and_opens_its_source() {
     a.deps.player.shutdown();
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The window tells the player what each scan found: a file it saw gone leaves the queue.
+#[test]
+fn a_finished_scan_takes_gone_files_out_of_the_queue() {
+    let root = scratch("rescan");
+    let mut a = app(&root);
+    let _ = a.update(Message::Go(Page::Tracks));
+    let s = heard(&mut a, "the tracks", |a| {
+        let _ = a.update(Message::Row(RowEvent::Double(0)));
+    });
+    assert_eq!(s.queue.len(), 3);
+    let found: Arc<[Track]> = a.lib.core.iter().take(2).cloned().collect();
+    let _ = a.update(Message::ScanFinished(
+        a.scan_generation,
+        found,
+        Arc::default(),
+        Arc::new(lj_core::ScanReach::everywhere()),
+    ));
+    let until = Instant::now() + Duration::from_secs(30);
+    while a.deps.player.state().queue.len() != 2 {
+        assert!(
+            Instant::now() < until,
+            "the queue keeps a file that is gone"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    a.deps.player.shutdown();
+    let _ = std::fs::remove_dir_all(&root);
+}

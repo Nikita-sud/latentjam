@@ -226,6 +226,10 @@ impl App {
                 let old = std::mem::replace(&mut self.x.scanned, tracks);
                 crate::app::release::later(old);
                 self.x.scan_reach = reach;
+                self.send(Command::Rescanned {
+                    found: self.x.scanned.clone(),
+                    reach: self.x.scan_reach.clone(),
+                });
                 self.x.scanned_once = true;
                 self.rebuild_library()
             }

@@ -1125,6 +1125,7 @@ impl PlayerCore {
             Command::MoveQueueItem { from, to } => self.move_row(from, to),
             Command::RemoveQueueItem(row) => self.remove_row(row),
             Command::RemoveTracks(ids) => self.remove_tracks(&ids),
+            Command::Rescanned { found, reach } => self.remove_gone(&found, &reach),
             Command::PlayNext(track) => self.insert(track, SourceQueueInsertion::PlayNext),
             Command::AddToQueue(track) => self.insert(track, SourceQueueInsertion::Append),
             Command::SetEqualizer(settings) => {
@@ -1438,6 +1439,26 @@ impl PlayerCore {
             s.play_row(target, None, play);
         } else if let Some(p) = self.pending.as_mut() {
             p.position_ms = 0;
+        }
+    }
+
+    /// [`Command::Rescanned`]. Files opened from outside the library are in no scan, and stay.
+    fn remove_gone(&mut self, found: &[lj_core::Track], reach: &lj_core::ScanReach) {
+        let (queue, _) = self.queue_and_index();
+        let mut gone: std::collections::HashSet<TrackId> = (queue.iter())
+            .chain(self.source_queue.iter())
+            .map(|t| &t.id)
+            .filter(|id| !is_temporary_track_id(&id.0) && reach.vouches_gone(&id.0))
+            .cloned()
+            .collect();
+        for track in found {
+            if gone.is_empty() {
+                break;
+            }
+            gone.remove(&track.id);
+        }
+        if !gone.is_empty() {
+            self.remove_tracks(&gone);
         }
     }
 

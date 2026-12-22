@@ -136,6 +136,13 @@ pub enum Command {
     /// PlaybackController.kt:412). The playing one goes last, as if it ended: what plays next is
     /// none of them.
     RemoveTracks(HashSet<TrackId>),
+    /// A scan of the library ended, having found `found` (the hidden ones too): the rows whose
+    /// files it saw to be gone leave the queue (`queueRetentionIds`, QueueReconciliation.kt). A
+    /// drive unplugged or a folder taken off the list proves nothing, and its rows stay.
+    Rescanned {
+        found: Arc<[lj_core::Track]>,
+        reach: Arc<lj_core::ScanReach>,
+    },
     PlayNext(TrackDescriptor),
     AddToQueue(TrackDescriptor),
     /// The equalizer's curve and the output level of the output in use.
