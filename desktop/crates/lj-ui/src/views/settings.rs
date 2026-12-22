@@ -18,7 +18,7 @@ use crate::app::{App, Message};
 use crate::settings::ThemePref;
 use crate::strings as s;
 use crate::theme::styles::{self, Kind};
-use crate::theme::{alpha, Shape, Type, BODY, CAPTION, MEDIUM, SECONDARY, SEMIBOLD};
+use crate::theme::{alpha, Pal, Shape, Type, BODY, CAPTION, MEDIUM, SECONDARY, SEMIBOLD};
 use crate::ui::components::{
     chip, icon_button, kind_button, label, para, switch, switch_maybe, tip,
 };
@@ -373,7 +373,7 @@ fn trim(v: f32) -> String {
 /// Where the music goes (the phone's output chooser, AudioOutputChooser.android.kt): the system
 /// default first, named after the device it is now, then every device; a note when the chosen
 /// device is not there; a Refresh button where the system does not say when devices come or go.
-fn output_device<'a>(app: &'a App) -> El<'a> {
+pub(super) fn output_device<'a>(app: &'a App) -> El<'a> {
     use crate::app::outputs::Out;
     use lj_audio::OutputChoice;
     let p = app.look.p;
@@ -409,6 +409,78 @@ fn output_device<'a>(app: &'a App) -> El<'a> {
         ));
     }
     card(app, s::output_title(), col.into())
+}
+
+/// A slider's look on this page; `on` says it does something now.
+fn handle(p: Pal, on: bool) -> impl Fn(&iced::Theme, slider::Status) -> slider::Style {
+    move |_: &iced::Theme, _| slider::Style {
+        rail: slider::Rail {
+            backgrounds: (
+                Background::Color(if on { p.on } else { p.dim }),
+                Background::Color(alpha(p.on, 0.22)),
+            ),
+            width: 4.0,
+            border: styles::border(Color::TRANSPARENT, 0.0, 2.0),
+        },
+        handle: slider::Handle {
+            shape: slider::HandleShape::Circle { radius: 8.0 },
+            background: Background::Color(if on { p.on } else { p.dim }),
+            border_width: 0.0,
+            border_color: Color::TRANSPARENT,
+        },
+    }
+}
+
+/// The level of the output in use, which is that output's own.
+pub(super) fn output_level<'a>(app: &'a App) -> El<'a> {
+    let p = app.look.p;
+    let look = app.look;
+    let pre = app.ps.equalizer.preamp;
+    // The level is the output's own: say which output it is for.
+    let mut level_words = column![para(s::output_level_note(), SECONDARY, p.dim)]
+        .spacing(4)
+        .width(Length::Fill);
+    if let Some(d) = &app.ps.output_device {
+        level_words = level_words.push(para(s::output_route(&d.name), CAPTION, p.dim));
+    }
+    card(
+        app,
+        s::output_level(),
+        column![
+            row![
+                level_words,
+                label(s::db_words(pre as f32 / 100.0), BODY.weight(SEMIBOLD), p.on)
+            ]
+            .spacing(12),
+            row![
+                kind_button(
+                    look,
+                    Kind::Tonal,
+                    "\u{2212}0.5",
+                    None,
+                    32.0,
+                    (pre > -3000).then_some(Message::X(X::Preamp(pre - 50)))
+                ),
+                slider(-3000.0..=0.0, pre as f32, |x: f32| Message::X(X::Preamp(
+                    x as i32
+                )))
+                .step(50.0_f32)
+                .style(handle(p, true)),
+                kind_button(
+                    look,
+                    Kind::Tonal,
+                    "+0.5",
+                    None,
+                    32.0,
+                    (pre < 0).then_some(Message::X(X::Preamp(pre + 50)))
+                ),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center)
+        ]
+        .spacing(12)
+        .into(),
+    )
 }
 
 /// The height of the equalizer's graph.
@@ -509,24 +581,6 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
     .padding(18)
     .width(Length::Fill)
     .style(styles::rounded(p.chip, app.look.r(16.0)));
-    let handle = move |on: bool| {
-        move |_: &iced::Theme, _| slider::Style {
-            rail: slider::Rail {
-                backgrounds: (
-                    Background::Color(if on { p.on } else { p.dim }),
-                    Background::Color(alpha(p.on, 0.22)),
-                ),
-                width: 4.0,
-                border: styles::border(Color::TRANSPARENT, 0.0, 2.0),
-            },
-            handle: slider::Handle {
-                shape: slider::HandleShape::Circle { radius: 8.0 },
-                background: Background::Color(if on { p.on } else { p.dim }),
-                border_width: 0.0,
-                border_color: Color::TRANSPARENT,
-            },
-        }
-    };
     let mut bands = row![].spacing(4).align_y(Alignment::Center);
     for (i, hz) in lj_dsp::equalizer::BAND_FREQUENCIES.iter().enumerate() {
         let v = eq.levels[i];
@@ -546,7 +600,7 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
                 .step(50.0_f32)
                 .height(Length::Fixed(150.0))
                 .width(24.0)
-                .style(handle(eq.enabled && live)),
+                .style(handle(p, eq.enabled && live)),
                 label(band_label(*hz), CAPTION, p.dim),
             ]
             .spacing(6)
@@ -564,7 +618,7 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
             Message::X(X::EqBass(((x / 10.0).round() * 10.0) as i32))
         })
         .step(10.0_f32)
-        .style(handle(eq.enabled))
+        .style(handle(p, eq.enabled))
     ]
     .spacing(6);
     let end = app.x.eq_scale.get() as i32;
@@ -612,52 +666,7 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
         .spacing(12)
         .into(),
     );
-    let pre = eq.preamp;
-    // The level is the output's own: say which output it is for.
-    let mut level_words = column![para(s::output_level_note(), SECONDARY, p.dim)]
-        .spacing(4)
-        .width(Length::Fill);
-    if let Some(d) = &app.ps.output_device {
-        level_words = level_words.push(para(s::output_route(&d.name), CAPTION, p.dim));
-    }
-    let level = card(
-        app,
-        s::output_level(),
-        column![
-            row![
-                level_words,
-                label(s::db_words(pre as f32 / 100.0), BODY.weight(SEMIBOLD), p.on)
-            ]
-            .spacing(12),
-            row![
-                kind_button(
-                    look,
-                    Kind::Tonal,
-                    "\u{2212}0.5",
-                    None,
-                    32.0,
-                    (pre > -3000).then_some(Message::X(X::Preamp(pre - 50)))
-                ),
-                slider(-3000.0..=0.0, pre as f32, |x: f32| Message::X(X::Preamp(
-                    x as i32
-                )))
-                .step(50.0_f32)
-                .style(handle(true)),
-                kind_button(
-                    look,
-                    Kind::Tonal,
-                    "+0.5",
-                    None,
-                    32.0,
-                    (pre < 0).then_some(Message::X(X::Preamp(pre + 50)))
-                ),
-            ]
-            .spacing(12)
-            .align_y(Alignment::Center)
-        ]
-        .spacing(12)
-        .into(),
-    );
+    let level = output_level(app);
     // The phone's normalization card: the switch, and with it on, what it did to the playing
     // track (EqualizerSettings.kt).
     let normalize = app.ps.normalize_volume;
@@ -706,7 +715,7 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
                 Message::X(X::Crossfade(x.round() as i32))
             })
             .step(1.0_f32)
-            .style(handle(true)),
+            .style(handle(p, true)),
             setting_row(
                 app,
                 s::adaptive_crossfade(),

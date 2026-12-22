@@ -126,6 +126,8 @@ pub enum Dialog {
     ClearHistory,
     /// A failed file (or all) to try again while the listener's pause holds.
     AnalysisRetry(Option<String>),
+    /// Where the music goes, and how loud there (the player's output button).
+    Output,
     /// "Restore all" hidden tracks?
     RestoreHidden,
     /// Turning "Recent searches" off: keep or delete the ones there.

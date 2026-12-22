@@ -823,6 +823,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
                 ),
             ],
         ),
+        Dialog::Output => output_dialog(app, f),
         Dialog::RestoreHidden => question(
             app,
             f,
@@ -1310,6 +1311,33 @@ fn failures_dialog<'a>(app: &'a App, f: &Frame) -> El<'a> {
     ]
     .spacing(20);
     modal(app, f, 560.0, body.into())
+}
+
+/// The player's output chooser: what Settings → Sound has for the output, over the window.
+fn output_dialog<'a>(app: &'a App, f: &Frame) -> El<'a> {
+    let cards = column![
+        super::settings::output_device(app),
+        super::settings::output_level(app)
+    ]
+    .spacing(12);
+    let body = column![
+        container(
+            scrollable(cards)
+                .style(styles::scrollbar(app.look.p))
+                .height(Length::Shrink)
+        )
+        .max_height(fields_room(f, 0.0)),
+        buttons(vec![kind_button(
+            app.look,
+            Kind::Filled,
+            s::close(),
+            None,
+            40.0,
+            Some(x(X::Cancel))
+        )]),
+    ]
+    .spacing(20);
+    modal(app, f, 520.0, body.into())
 }
 
 /// The snackbar: bottom centre, above the player bar, with Undo when there is one.

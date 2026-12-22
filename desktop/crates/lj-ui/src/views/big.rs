@@ -114,6 +114,26 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         head = head.push(Space::new().width(8));
         head = head.push(volume(app, ink, 96.0));
     }
+    // Where the music goes, by name, as in the phone's player; a long name is cut.
+    head = head.push(
+        button(
+            row![
+                icon(Icon::OutputDevice, 20.0, p.dim, false),
+                container(
+                    clip(app.output_words(), SECONDARY)
+                        .color(p.dim)
+                        .width(Length::Shrink)
+                )
+                .max_width(200.0),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .height(Length::Fixed(32.0)),
+        )
+        .padding(Padding::from([0.0, 8.0]))
+        .style(styles::bare(p.dim))
+        .on_press(Message::Output(crate::app::outputs::Out::Open)),
+    );
     head = head.push(Space::new().width(Length::Fill));
     if app.lyrics_button() {
         head = head.push(icon_button_under(
