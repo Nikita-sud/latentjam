@@ -15,6 +15,10 @@ use crate::huffman::HuffTable;
 use crate::ps::ParametricStereo;
 use crate::tables::*;
 
+#[cfg(test)]
+#[path = "sbr_plain.rs"]
+mod plain;
+
 /// One sample of one QMF band.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Cplx {

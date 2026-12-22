@@ -15,6 +15,10 @@ use crate::huffman::HuffTable;
 use crate::sbr::{Cplx, SLOTS};
 use crate::tables::*;
 
+#[cfg(test)]
+#[path = "ps_plain.rs"]
+mod plain;
+
 const ZERO: Cplx = Cplx { re: 0.0, im: 0.0 };
 const ONE: Cplx = Cplx { re: 1.0, im: 0.0 };
 /// Four in the stream, and one that holds the last values to the frame's end.
