@@ -923,7 +923,7 @@ it: Non è stato possibile cancellare ora la cronologia di ascolto perché uno d
 ## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
 ## listens kept back during a restore) could not be removed; it stays until asked again.
 en: The listening history was cleared, but some of what goes with it could not be removed right now. Press “Clear listening history” again in a moment.
-it: La cronologia di ascolto è stata cancellata, ma una parte di ciò che la accompagna non è stato possibile rimuoverla ora. Tra un momento premi di nuovo “Cancella cronologia di ascolto”.
+it: La cronologia di ascolto è stata cancellata, ma non è stato possibile rimuovere ora una parte di ciò che la accompagna. Tra un momento premi di nuovo “Cancella cronologia di ascolto”.
 
 [history_clear_unfinished]
 ## A message when the program starts: Clear listening history was cut off last time (the power

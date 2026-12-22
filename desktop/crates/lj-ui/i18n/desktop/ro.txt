@@ -98,7 +98,7 @@ ro: Un dosar de muzică nu conține muzică acum
 
 [library_emptied_hint]
 en: Its songs and their analysis are kept until they are back. If it is on a drive or a network share, connect it, then refresh.
-ro: Melodiile lui și analiza lor sunt păstrate până revin. Dacă se află pe o unitate sau pe un dosar partajat în rețea, conectează-l, apoi actualizează.
+ro: Melodiile lui și analiza lor sunt păstrate până revin. Dacă se află pe o unitate sau pe o partajare de rețea, conecteaz-o, apoi actualizează.
 
 [refresh]
 ## Button: read the music folders again.
@@ -648,7 +648,7 @@ ro: Închide fereastra
 
 [menu_view]
 en: View
-ro: Afișare
+ro: Vizualizare
 
 [menu_search]
 en: Search
@@ -716,15 +716,15 @@ ro: Găsește duplicatele
 
 [delete_track_trash]
 en: "%1$s" will be moved to the Trash.
-ro: „%1$s” va fi mutată în Coșul de gunoi.
+ro: „%1$s” va fi mutată în Coș.
 
 [delete_tracks_trash]
 en: The selected tracks (%1$d) will be moved to the Trash.
-ro: Piesele selectate (%1$d) vor fi mutate în Coșul de gunoi.
+ro: Piesele selectate (%1$d) vor fi mutate în Coș.
 
 [delete_failed_trash]
 en: Could not move the file to the Trash. Nothing was deleted.
-ro: Fișierul nu a putut fi mutat în Coșul de gunoi. Nu s-a șters nimic.
+ro: Fișierul nu a putut fi mutat în Coș. Nu s-a șters nimic.
 
 [delete_track_bin]
 en: "%1$s" will be moved to the Recycle Bin.
@@ -758,7 +758,7 @@ ro: Alt program folosește fișierul, așa că LatentJam l-a lăsat așa cum era
 
 [dup_trash_files]
 en: Move the other files to the Trash
-ro: Mută celelalte fișiere în Coșul de gunoi
+ro: Mută celelalte fișiere în Coș
 
 [dup_bin_files]
 en: Move the other files to the Recycle Bin
@@ -768,7 +768,7 @@ ro: Mută celelalte fișiere în Coșul de reciclare
 ## After a duplicates merge with dup_trash_files (macOS, Linux): %1$d is how many copies were
 ## merged into a kept copy, %2$d how many of their files went to the Trash.
 en: Copies merged: %1$d. Files moved to the Trash: %2$d.
-ro: Copii unite: %1$d. Fișiere mutate în Coșul de gunoi: %2$d.
+ro: Copii unite: %1$d. Fișiere mutate în Coș: %2$d.
 
 [dup_result_bin]
 ## As dup_result_trash, on Windows.
@@ -779,7 +779,7 @@ ro: Copii unite: %1$d. Fișiere mutate în Coșul de reciclare: %2$d.
 ## After dup_result_trash: files the Trash did not take; their copies were hidden instead of
 ## trashed (as without dup_trash_files). %1$d is how many.
 en: Files the Trash did not take, hidden instead: %1$d.
-ro: Fișiere pe care Coșul de gunoi nu le-a acceptat, ascunse în schimb: %1$d.
+ro: Fișiere pe care Coșul nu le-a acceptat, ascunse în schimb: %1$d.
 
 [dup_kept_bin]
 ## As dup_kept_trash, on Windows.
@@ -943,7 +943,7 @@ ro: Ultima ștergere a istoricului de ascultare a fost întreruptă, iar o parte
 ## the time it was finished some of its files had changed or been put in place from elsewhere (an
 ## older version ran, the data was copied), so they were left as they are. Not tried again.
 en: The last clearing of the listening history was cut off, and some of the history was kept because it may be newer. To clear it too, press “Clear listening history” again.
-ro: Ultima ștergere a istoricului a fost întreruptă, iar o parte din istoric a fost păstrată, pentru că ar putea fi mai nouă. Ca să o ștergi și pe ea, apasă din nou „Șterge istoricul de ascultare”.
+ro: Ultima ștergere a istoricului a fost întreruptă, iar o parte din istoric a fost păstrată, pentru că ar putea fi mai nouă. Ca să o ștergi și pe aceasta, apasă din nou „Șterge istoricul de ascultare”.
 
 [clear_history_copies]
 ## In the question before Clear listening history, on a line of its own under "Clear all listening

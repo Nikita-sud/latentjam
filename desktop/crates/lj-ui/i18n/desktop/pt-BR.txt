@@ -712,15 +712,15 @@ pt-BR: Encontrar duplicatas
 
 [delete_track_trash]
 en: "%1$s" will be moved to the Trash.
-pt-BR: “%1$s” será movida para a Lixeira.
+pt-BR: “%1$s” será movida para o Lixo.
 
 [delete_tracks_trash]
 en: The selected tracks (%1$d) will be moved to the Trash.
-pt-BR: As faixas selecionadas (%1$d) serão movidas para a Lixeira.
+pt-BR: As faixas selecionadas (%1$d) serão movidas para o Lixo.
 
 [delete_failed_trash]
 en: Could not move the file to the Trash. Nothing was deleted.
-pt-BR: Não foi possível mover o arquivo para a Lixeira. Nada foi excluído.
+pt-BR: Não foi possível mover o arquivo para o Lixo. Nada foi excluído.
 
 [delete_track_bin]
 en: "%1$s" will be moved to the Recycle Bin.
@@ -754,7 +754,7 @@ pt-BR: Outro programa está usando o arquivo, então o LatentJam o deixou como e
 
 [dup_trash_files]
 en: Move the other files to the Trash
-pt-BR: Mover os outros arquivos para a Lixeira
+pt-BR: Mover os outros arquivos para o Lixo
 
 [dup_bin_files]
 en: Move the other files to the Recycle Bin
@@ -764,7 +764,7 @@ pt-BR: Mover os outros arquivos para a Lixeira
 ## After a duplicates merge with dup_trash_files (macOS, Linux): %1$d is how many copies were
 ## merged into a kept copy, %2$d how many of their files went to the Trash.
 en: Copies merged: %1$d. Files moved to the Trash: %2$d.
-pt-BR: Cópias mescladas: %1$d. Arquivos movidos para a Lixeira: %2$d.
+pt-BR: Cópias mescladas: %1$d. Arquivos movidos para o Lixo: %2$d.
 
 [dup_result_bin]
 ## As dup_result_trash, on Windows.
@@ -775,7 +775,7 @@ pt-BR: Cópias mescladas: %1$d. Arquivos movidos para a Lixeira: %2$d.
 ## After dup_result_trash: files the Trash did not take; their copies were hidden instead of
 ## trashed (as without dup_trash_files). %1$d is how many.
 en: Files the Trash did not take, hidden instead: %1$d.
-pt-BR: Arquivos que a Lixeira não aceitou, ocultados em vez disso: %1$d.
+pt-BR: Arquivos que o Lixo não aceitou, ocultados em vez disso: %1$d.
 
 [dup_kept_bin]
 ## As dup_kept_trash, on Windows.
