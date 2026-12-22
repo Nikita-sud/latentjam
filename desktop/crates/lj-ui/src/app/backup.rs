@@ -338,6 +338,9 @@ impl App {
             shape: ShapeStyle::from_persisted(&self.settings.shape).unwrap_or(ShapeStyle::Round),
             song_sort: SortChoice::new(self.track_sort.0, self.track_sort.1),
             album_sort: SortChoice::new(self.album_sort.0, self.album_sort.1),
+            artist_album_sort: lj_backup::settings::strict_artist_album_sort(
+                &self.settings.artist_album_sort,
+            ),
             save_listening_history: self.settings.save_history,
             remember_searches: self.settings.remember_searches,
             album_folders: self.settings.album_folders.iter().cloned().collect(),
@@ -388,6 +391,9 @@ impl App {
         self.album_sort = (d.album_sort.sort, d.album_sort.direction);
         st.album_sort = album_sort_name(d.album_sort.sort).to_string();
         st.album_desc = d.album_sort.direction == SongSortDirection::Descending;
+        if let Some(chosen) = d.artist_album_sort {
+            st.artist_album_sort = lj_backup::settings::encode_album_sort(chosen);
+        }
         let history_was = st.save_history;
         st.save_history = d.save_listening_history;
         st.remember_searches = d.remember_searches;

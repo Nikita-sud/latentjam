@@ -11,7 +11,7 @@ use crate::app::library::Item;
 use crate::app::{App, Message, QueueEvent, RowEvent, ROW_COVER, TILE_COVER};
 use crate::strings;
 use crate::theme::styles;
-use crate::theme::{size, Type, BODY, SECONDARY};
+use crate::theme::{size, Pal, Type, BODY, MEDIUM, SECONDARY};
 use crate::ui::components::{cover, label, letter_header, playing_bars, tip};
 use crate::ui::icons::{icon, Icon};
 use crate::ui::vlist::Offsets;
@@ -347,7 +347,7 @@ pub fn virtual_list<'a>(
 
 /// The letter the list is at (for the alphabet strip).
 pub fn current_letter<'a>(app: &'a App, offsets: &Offsets) -> Option<&'a str> {
-    let at = offsets.at(app.list.scroll + 1.0);
+    let at = offsets.at(app.list.scroll - app.list_top() + 1.0);
     app.list
         .sections
         .letters
@@ -357,10 +357,25 @@ pub fn current_letter<'a>(app: &'a App, offsets: &Offsets) -> Option<&'a str> {
         .map(|(l, _)| l.as_str())
 }
 
+/// An album's title over its songs, on an artist's page.
+fn chapter_header<'a>(p: Pal, title: &str) -> El<'a> {
+    container(clip(title.to_string(), Type::new(15.0, 20.0, MEDIUM)).color(p.on))
+        .padding(Padding {
+            top: 0.0,
+            right: 12.0,
+            bottom: 8.0,
+            left: 12.0,
+        })
+        .height(Length::Fixed(size::CHAPTER))
+        .align_y(Alignment::End)
+        .into()
+}
+
 /// One list item: a letter header, or what `row` builds for a row.
 pub fn item<'a>(app: &'a App, i: usize, row: impl Fn(usize, usize) -> El<'a>) -> El<'a> {
     match &app.list.sections.items[i] {
         Item::Header(l) => letter_header(app.look.p, l),
+        Item::Chapter(title) => chapter_header(app.look.p, title),
         Item::Row(n, v) => row(*n, *v),
         Item::Folder(f) => super::folders::folder_row(app, *f),
     }

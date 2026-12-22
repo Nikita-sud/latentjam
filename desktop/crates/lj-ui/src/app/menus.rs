@@ -552,6 +552,23 @@ impl App {
         .collect()
     }
 
+    pub(super) fn artist_album_sort_menu(&self) -> Vec<Entry<Act>> {
+        let (cur, dir) = self.artist_album_sort();
+        [
+            (AlbumSort::Year, s::sort_year()),
+            (AlbumSort::Title, s::sort_title()),
+        ]
+        .into_iter()
+        .map(|(by, label)| {
+            let mut it = item(label, arrow(dir), Some(Act::SortArtistAlbums(by)));
+            if by != cur {
+                it.icon = None;
+            }
+            it.into()
+        })
+        .collect()
+    }
+
     pub(super) fn album_sort_menu(&self) -> Vec<Entry<Act>> {
         let (cur, dir) = self.album_sort;
         [

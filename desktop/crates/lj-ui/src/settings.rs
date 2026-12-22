@@ -56,6 +56,8 @@ pub struct Settings {
     /// "title", "artist", "year", "recent".
     pub album_sort: String,
     pub album_desc: bool,
+    /// An artist page's albums in the phone's words ("year:descending"); empty: never chosen.
+    pub artist_album_sort: String,
     /// The player shows the time left instead of the length.
     pub time_remaining: bool,
     /// The volume before Mute.
@@ -148,6 +150,7 @@ impl Default for Settings {
             track_desc: false,
             album_sort: "title".to_string(),
             album_desc: false,
+            artist_album_sort: String::new(),
             time_remaining: false,
             unmuted_volume: 1.0,
             save_history: true,

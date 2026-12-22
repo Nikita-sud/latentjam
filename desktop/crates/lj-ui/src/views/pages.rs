@@ -66,7 +66,11 @@ pub fn header<'a>(app: &'a App, h: Head<'a>) -> El<'a> {
         ));
     }
     if let Some(t) = h.title {
-        r = r.push(clip(t, PAGE_TITLE).color(p.on).width(Length::Shrink));
+        // A long name is cut before it pushes the page's controls out of the window.
+        let others = if h.mid.is_some() { 440.0 } else { 280.0 };
+        let most = (app.frame().content - others).max(80.0);
+        r = r
+            .push(container(clip(t, PAGE_TITLE).color(p.on).width(Length::Shrink)).max_width(most));
     }
     if let Some(m) = h.mid {
         r = r.push(m);
@@ -443,7 +447,7 @@ pub fn album_grid(app: &App) -> Grid {
                 letters.push((l.clone(), items.len()));
                 items.push(GridItem::Header(l.clone()));
             }
-            Item::Folder(_) => {}
+            Item::Folder(_) | Item::Chapter(_) => {}
             Item::Row(_, a) => {
                 buf.push(*a);
                 if buf.len() == cols {
@@ -576,6 +580,12 @@ fn albums<'a>(app: &'a App, f: &Frame) -> El<'a> {
     main_area(app, head, body.height(Length::Fill).into(), true)
 }
 
+/// "12 tracks • 2 albums".
+fn artist_sub(a: &lj_library::ArtistGroup) -> String {
+    let (tracks, albums) = (s::tracks(a.tracks.len()), s::albums(a.album_count));
+    format!("{tracks} \u{2022} {albums}")
+}
+
 fn groups<'a>(app: &'a App) -> El<'a> {
     let artists = app.page == Page::Artists;
     let mut h = Head::new(if artists {
@@ -616,11 +626,7 @@ fn groups<'a>(app: &'a App) -> El<'a> {
                     .name
                     .clone()
                     .unwrap_or_else(|| s::unknown_artist().to_string());
-                let sub = format!(
-                    "{} \u{2022} {}",
-                    s::tracks(a.tracks.len()),
-                    s::albums(a.album_count)
-                );
+                let sub = artist_sub(a);
                 let first = a.tracks.first().and_then(|t| app.lib.index_of(t));
                 group_row(app, n, name, sub, first, Message::Go(Page::Artist(g)))
             } else {
@@ -805,8 +811,9 @@ pub(super) fn hero_buttons_with<'a>(
     .into()
 }
 
+/// An artist's page or a genre's.
 fn group_page<'a>(app: &'a App, f: &Frame) -> El<'a> {
-    let (name, count) = match &app.page {
+    let (name, sub) = match &app.page {
         Page::Artist(i) => app
             .lib
             .catalog
@@ -817,7 +824,7 @@ fn group_page<'a>(app: &'a App, f: &Frame) -> El<'a> {
                     a.name
                         .clone()
                         .unwrap_or_else(|| s::unknown_artist().to_string()),
-                    a.tracks.len(),
+                    artist_sub(a),
                 )
             })
             .unwrap_or_default(),
@@ -831,21 +838,42 @@ fn group_page<'a>(app: &'a App, f: &Frame) -> El<'a> {
                     g.name
                         .clone()
                         .unwrap_or_else(|| s::unknown_genre().to_string()),
-                    g.tracks.len(),
+                    s::tracks(g.tracks.len()),
                 )
             })
             .unwrap_or_default(),
         _ => Default::default(),
     };
-    let head = track_head(app, name, s::tracks(count), true, false);
-    let album_w = f
-        .album_column(false)
-        .then(|| (f.list_width(false) * 0.3).round());
+    let items = &app.list.sections.items;
+    let chapters = matches!(items.first(), Some(crate::app::library::Item::Chapter(_)));
+    let head = if app.list.sel.len() > 1 {
+        selection_header(app)
+    } else {
+        let mut h = Head::new(name);
+        h.back = true;
+        h.count = Some(sub);
+        h.shuffle = app.list.sections.count() > 0;
+        // Only a page with albums to order offers the choice.
+        if chapters {
+            let (by, dir) = app.artist_album_sort();
+            let label = match by {
+                lj_library::AlbumSort::Title => s::sort_title(),
+                _ => s::sort_year(),
+            };
+            let descending = dir == lj_library::SongSortDirection::Descending;
+            h.mid = Some(sort_pill(app, label, descending));
+        }
+        header(app, h)
+    };
+    // Letters only where the page's order has them.
+    let rail = !app.list.sections.letters.is_empty();
+    // The album is the title over its songs.
+    let album_w = (!chapters && f.album_column(rail)).then(|| (f.list_width(rail) * 0.3).round());
     let offsets = app.item_offsets();
     let list = virtual_list(app, &offsets, None, |i| {
         item(app, i, |n, song| song_row(app, n, song, album_w, true))
     });
-    main_area(app, head, list_body(app, list, false, &offsets), true)
+    main_area(app, head, list_body(app, list, rail, &offsets), true)
 }
 
 fn search<'a>(app: &'a App, f: &Frame) -> El<'a> {

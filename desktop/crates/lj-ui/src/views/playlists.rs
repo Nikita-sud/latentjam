@@ -10,7 +10,7 @@ use iced::widget::{column, container, row, scrollable, tooltip, Space};
 use iced::{Alignment, Length, Padding};
 use lj_library::AutoPlaylistKind;
 
-use super::pages::{hero_buttons, main_area, selection_header, sort_pill_dir, Head};
+use super::pages::{hero_buttons, list_body, main_area, selection_header, sort_pill_dir, Head};
 use super::rows::{item, song_row, virtual_list};
 use super::El;
 use crate::app::extra::{auto_name, playlist_sort_label, PlDrag, PlRef, X};
@@ -327,11 +327,12 @@ pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
             true,
         );
     }
+    let rail = !app.list.sections.letters.is_empty();
     let album_w = f
-        .album_column(false)
-        .then(|| (f.list_width(false) * 0.3).round());
-    // Custom order of one's own playlist: rows can be dragged.
-    // Only a playlist in its own order has places to move rows between.
+        .album_column(rail)
+        .then(|| (f.list_width(rail) * 0.3).round());
+    // Custom order of one's own playlist: rows can be dragged (no other order has places to
+    // move them between).
     if user && !app.x.pl_positions.is_empty() {
         let count = app.list.sections.count();
         let view_h = app.list_height().max(200.0);
@@ -385,10 +386,11 @@ pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
     let list = virtual_list(app, &offsets, Some((hero.into(), hero_h)), |i| {
         item(app, i, |n, song| song_row(app, n, song, album_w, true))
     });
-    main_area(
-        app,
-        head,
-        container(list).padding(Padding::from([0.0, 12.0])).into(),
-        true,
-    )
+    // Shown A to Z it has letters to jump to.
+    let body = if rail {
+        list_body(app, list, true, &offsets)
+    } else {
+        container(list).padding(Padding::from([0.0, 12.0])).into()
+    };
+    main_area(app, head, body, true)
 }

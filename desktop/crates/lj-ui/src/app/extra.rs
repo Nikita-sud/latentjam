@@ -75,6 +75,7 @@ pub enum Undo {
     Duplicates(super::duplicates::Undone),
 }
 
+#[derive(Clone)]
 pub struct Snack {
     pub id: u64,
     pub text: String,
@@ -451,14 +452,6 @@ pub fn folder_sort_of(name: &str) -> FolderSort {
         "recent" => FolderSort::Recent,
         "modified" => FolderSort::Modified,
         _ => FolderSort::Name,
-    }
-}
-
-/// The other way round.
-pub(super) fn reversed(d: SongSortDirection) -> SongSortDirection {
-    match d {
-        SongSortDirection::Ascending => SongSortDirection::Descending,
-        SongSortDirection::Descending => SongSortDirection::Ascending,
     }
 }
 
@@ -922,7 +915,15 @@ impl App {
                 } else {
                     Vec::new()
                 };
-                Some(one(self.lib.indices(&sorted)))
+                let songs = self.lib.indices(&sorted);
+                // Only an A to Z order has letters to jump to.
+                Some(
+                    if (by, dir) == (PlaylistSort::Title, SongSortDirection::Ascending) {
+                        super::library::song_list(&self.lib, songs)
+                    } else {
+                        one(songs)
+                    },
+                )
             }
             Page::Folders | Page::Folder(_) => {
                 let tree = self.tree();
@@ -1181,7 +1182,7 @@ impl App {
             Page::Playlist(_) => {
                 if let Some((by, dir)) = self.playlist_sort() {
                     if by.has_direction() {
-                        self.set_playlist_sort((by, reversed(dir)));
+                        self.set_playlist_sort((by, dir.toggled()));
                     }
                 }
                 return true;
@@ -1460,7 +1461,7 @@ impl App {
             }
             X::SortPlaylist(by) => {
                 let order = match self.playlist_sort() {
-                    Some((cur, dir)) if by == cur && by.has_direction() => (by, reversed(dir)),
+                    Some((cur, dir)) if by == cur && by.has_direction() => (by, dir.toggled()),
                     _ => (by, by.default_direction()),
                 };
                 self.set_playlist_sort(order);

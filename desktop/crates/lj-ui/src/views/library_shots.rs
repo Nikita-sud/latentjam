@@ -8,19 +8,21 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use iced::{Point, Rectangle, Size};
+use iced::{Point, Size};
+use lj_backup::settings::SortChoice;
 use lj_core::{Track, TrackId};
 use lj_history::files::names;
 use lj_library::hidden_tracks::HIDDEN_TRACKS_FILE_NAME as HIDDEN;
-use lj_library::{AutoPlaylistKind, PlaylistSort};
+use lj_library::{AlbumSort, AutoPlaylistKind, PlaylistSort, SongSortDirection};
 use lj_player::TrackDescriptor;
 
 use super::sound_shots::{click, deps, renderer, scratch, texts};
+use crate::app::data::Stores;
 use crate::app::extra::{Dialog, PlDrag, PlRef, X};
-use crate::app::library::Lib;
+use crate::app::library::{Item, Lib};
 use crate::app::{Act, App, Message, Page};
 use crate::strings as s;
-use crate::ui::menu::{Entry, Item};
+use crate::ui::menu::{Entry, Item as MenuItem};
 
 /// A song of the stand: `/music/<folder>/<title>.flac`.
 fn song(folder: &str, title: &str, artists: &[&str], album: &str, n: u32, year: i32) -> Track {
@@ -77,15 +79,6 @@ fn told(a: &App) -> Option<&str> {
     a.x.snack.as_ref().map(|n| n.text.as_str())
 }
 
-/// Presses what shows `words` (the last of them drawn) and runs what that gives.
-fn press(a: &mut App, r: &iced::Renderer, words: &str) {
-    let shown = texts(r, a);
-    let place: Rectangle = (shown.iter().rev().find(|(t, _)| t == words))
-        .unwrap_or_else(|| panic!("no {words:?} in {shown:?}"))
-        .1;
-    press_at(a, r, place.center());
-}
-
 fn press_at(a: &mut App, r: &iced::Renderer, at: Point) {
     for m in click(r, a, at) {
         let _ = a.update(m);
@@ -97,8 +90,8 @@ fn shows(a: &App, r: &iced::Renderer, words: &str) -> bool {
 }
 
 /// The open menu's items; a submenu's follow their parent.
-fn items(a: &App) -> Vec<&Item<Act>> {
-    fn walk<'a>(entries: &'a [Entry<Act>], out: &mut Vec<&'a Item<Act>>) {
+fn items(a: &App) -> Vec<&MenuItem<Act>> {
+    fn walk<'a>(entries: &'a [Entry<Act>], out: &mut Vec<&'a MenuItem<Act>>) {
         for e in entries {
             if let Entry::Item(i) = e {
                 out.push(i);
@@ -186,17 +179,30 @@ fn the_queue_is_saved_as_a_playlist_in_its_order_without_opened_files() {
 
 const PLAYLISTS: &str = "playlists.txt";
 
-/// A file of the data folder that no write reaches: a folder with something in it is there,
-/// until [`unjam`] puts the file back.
-fn jam(root: &Path, name: &str) {
-    let file = root.join("data").join(name);
-    let _ = std::fs::rename(&file, root.join(name));
-    std::fs::create_dir_all(file.join("busy")).unwrap();
-}
-
-fn unjam(root: &Path, name: &str) {
-    std::fs::remove_dir_all(root.join("data").join(name)).unwrap();
-    std::fs::rename(root.join(name), root.join("data").join(name)).unwrap();
+/// Does `act` while the lists' files take no write (a folder with something in it is where each
+/// is), then puts the files back. Another test's restore has every list read again
+/// (`lj_backup::device`): done again when one came in between.
+fn jammed(a: &mut App, root: &Path, act: &Message) {
+    let files = [PLAYLISTS, names::FAVORITES, HIDDEN];
+    let data = root.join("data");
+    let before = a.x.snack.take();
+    loop {
+        let restores = lj_backup::device::restore_generation();
+        a.x.stores = Stores::open(&data);
+        a.x.snack = before.clone();
+        for f in files {
+            let _ = std::fs::rename(data.join(f), root.join(f));
+            std::fs::create_dir_all(data.join(f).join("busy")).unwrap();
+        }
+        let _ = a.update(act.clone());
+        for f in files {
+            std::fs::remove_dir_all(data.join(f)).unwrap();
+            let _ = std::fs::rename(root.join(f), data.join(f));
+        }
+        if restores == lj_backup::device::restore_generation() {
+            return;
+        }
+    }
 }
 
 #[test]
@@ -211,9 +217,6 @@ fn a_heart_a_hiding_or_a_playlist_that_is_not_saved_says_so() {
     let mine = a.x.stores.create_playlist("Mine", &list).unwrap().id;
     let go = PlRef::User(mine.clone());
     let _ = a.update(Message::Go(Page::Playlist(go.clone())));
-    for f in [PLAYLISTS, names::FAVORITES, HIDDEN] {
-        jam(&root, f);
-    }
     let failing: Vec<(&str, X)> = vec![
         ("heart", X::Favorite(Arc::from([p1]))),
         ("hide", X::Hide(Arc::from([p1]))),
@@ -226,7 +229,7 @@ fn a_heart_a_hiding_or_a_playlist_that_is_not_saved_says_so() {
     ];
     for (what, m) in failing {
         a.x.snack = None;
-        let _ = a.update(Message::X(m));
+        jammed(&mut a, &root, &Message::X(m));
         assert_eq!(told(&a), Some(s::manage_failed()), "{what}");
     }
     let pl = a.x.stores.playlist(&mine).unwrap();
@@ -240,20 +243,18 @@ fn a_heart_a_hiding_or_a_playlist_that_is_not_saved_says_so() {
         let _ = a.update(Message::X(X::Name("Road".into())));
         a.x.snack = None;
         assert!(!shows(&a, &r, s::manage_failed()));
-        let _ = a.update(Message::X(X::Submit));
+        jammed(&mut a, &root, &Message::X(X::Submit));
         assert!(shows(&a, &r, s::manage_failed()));
         assert!(matches!(&a.x.dialog, Some(Dialog::Name { value, .. }) if value == "Road"));
     }
     // The file writable again: the same press saves.
-    unjam(&root, PLAYLISTS);
     let _ = a.update(Message::X(X::Submit));
     assert!(a.x.dialog.is_none());
     assert_eq!(a.x.stores.playlist(&mine).unwrap().name, "Road");
 
     // An Undo that is not saved says so too.
     let _ = a.update(Message::X(X::RemoveFromPlaylist(Arc::from([p2]))));
-    jam(&root, PLAYLISTS);
-    let _ = a.update(Message::X(X::SnackAction));
+    jammed(&mut a, &root, &Message::X(X::SnackAction));
     assert_eq!(told(&a), Some(s::manage_failed()));
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -324,5 +325,101 @@ fn each_playlist_keeps_an_order_of_its_own_and_favorites_show_the_newest_heart_f
         a.settings.playlist_orders.playlist(&one).0,
         PlaylistSort::Custom
     );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The page's lines: album titles as "= title", songs by their names.
+fn lines(a: &App) -> Vec<String> {
+    (a.list.sections.items.iter())
+        .map(|it| match it {
+            Item::Chapter(t) => format!("= {t}"),
+            Item::Row(_, i) => a.lib.core[*i].title.clone(),
+            other => format!("{other:?}"),
+        })
+        .collect()
+}
+
+fn letters(a: &App) -> Vec<&str> {
+    (a.list.sections.letters.iter())
+        .map(|(l, _)| l.as_str())
+        .collect()
+}
+
+/// Opens the page of the artist `name`.
+fn artist(a: &mut App, name: &str) {
+    let i = a.lib.artist_index[name];
+    let _ = a.update(Message::Go(Page::Artist(i)));
+}
+
+#[test]
+fn an_artist_page_lists_albums_newest_first_with_their_titles_over_the_songs() {
+    let root = scratch("lib-artist");
+    let r = renderer();
+    let mut a = window(
+        &root,
+        vec![
+            song("a", "Zed", &["Ann"], "Old", 1, 1990),
+            song("a", "Alpha", &["Ann"], "Old", 2, 1990),
+            song("b", "Mid", &["Ann"], "New", 1, 2020),
+            song("c", "Loose", &["Ann"], "", 1, 2024),
+            song("d", "Other", &["Bob"], "Solo", 1, 2000),
+        ],
+    );
+    artist(&mut a, "Ann");
+    let unknown = format!("= {}", s::unknown_album());
+    assert_eq!(
+        lines(&a),
+        [
+            "= New",
+            "Mid",
+            "= Old",
+            "Zed",
+            "Alpha",
+            unknown.as_str(),
+            "Loose"
+        ]
+    );
+    // By year there are no letters; the header has the album count and the order.
+    assert!(letters(&a).is_empty());
+    assert!(shows(&a, &r, "4 tracks \u{2022} 2 albums"));
+    assert!(shows(&a, &r, s::sort_year()));
+
+    // Oldest first, then by title; the songs without an album stay last.
+    let _ = a.update(Message::ToggleSortDir);
+    assert_eq!(lines(&a)[0], "= Old");
+    assert_eq!(lines(&a)[5], unknown);
+    let _ = a.update(Message::Act(Act::SortArtistAlbums(AlbumSort::Title)));
+    assert_eq!(lines(&a)[0], "= New");
+    assert_eq!(letters(&a), ["N", "O"]);
+    assert!(shows(&a, &r, s::sort_title()));
+    let kept = a.backup_settings().artist_album_sort;
+    let title = SortChoice::new(AlbumSort::Title, SongSortDirection::Ascending);
+    assert_eq!(kept, Some(title));
+
+    // One album: a plain list, nothing to order.
+    artist(&mut a, "Bob");
+    assert_eq!(lines(&a), ["Other"]);
+    assert!(!shows(&a, &r, s::sort_title()));
+    // The Tracks page's own order is untouched.
+    assert_eq!(a.settings.track_sort, "title");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_genre_and_a_playlist_shown_a_to_z_have_letters() {
+    let root = scratch("lib-letters");
+    let mut a = window(&root, rock());
+    let _ = a.update(Message::Go(Page::Genre(0)));
+    assert_eq!(titles(&a), ["Apple", "Banana", "Cherry"]);
+    assert_eq!(letters(&a), ["A", "B", "C"]);
+    let ids = a.ids(&songs_of(&a, &["Cherry", "Apple"]));
+    let pl = a.x.stores.create_playlist("One", &ids).unwrap().id;
+    let _ = a.update(Message::Go(Page::Playlist(PlRef::User(pl))));
+    assert!(letters(&a).is_empty());
+    let _ = a.update(Message::X(X::SortPlaylist(PlaylistSort::Title)));
+    assert_eq!(letters(&a), ["A", "C"]);
+    let _ = a.view();
+    let _ = a.update(Message::ToggleSortDir);
+    assert!(letters(&a).is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -186,6 +186,8 @@ pub enum Act {
     QueueMove(usize, usize),
     Sleep(SleepRequest),
     SortTracks(SongSort),
+    /// An artist page's albums.
+    SortArtistAlbums(AlbumSort),
     SortAlbums(AlbumSort),
     SelectAll,
     /// The playback mode, from the mode button's menu.

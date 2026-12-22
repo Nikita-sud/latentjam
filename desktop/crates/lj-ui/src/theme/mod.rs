@@ -324,6 +324,8 @@ pub mod size {
     pub const HEADER: f32 = 64.0;
     pub const ROW: f32 = 52.0;
     pub const LETTER: f32 = 24.0;
+    /// An album's title over its songs, on an artist's page.
+    pub const CHAPTER: f32 = 48.0;
     pub const GROUP_ROW: f32 = 60.0;
     pub const BAR: f32 = 88.0;
     pub const BAR_NARROW: f32 = 72.0;
