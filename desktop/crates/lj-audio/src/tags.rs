@@ -53,6 +53,7 @@ impl TagReader for OwnTagReader {
             info.track_number = t.track_number.and_then(|n| u32::try_from(n).ok());
             info.disc_number = t.disc_number.and_then(|n| u32::try_from(n).ok());
         }
+        info.original_year = lj_tags::read_facts(&source).and_then(|f| f.original_year);
         Ok(info)
     }
 }

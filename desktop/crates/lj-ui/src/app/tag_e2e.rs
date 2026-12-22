@@ -65,6 +65,11 @@ fn mp3(title: &str, artist: &str, album: &str) -> Vec<u8> {
 
 /// A FLAC file: STREAMINFO, a Vorbis comment, then frame bytes (sync code first).
 fn flac(title: &str, artist: &str) -> Vec<u8> {
+    flac_of(&format!("{title}\nARTIST={artist}"))
+}
+
+/// A FLAC file with the title, then a `KEY=value` a line.
+fn flac_of(title_and_more: &str) -> Vec<u8> {
     let mut out = b"fLaC".to_vec();
     out.push(0);
     out.extend_from_slice(&[0, 0, 34]);
@@ -74,7 +79,8 @@ fn flac(title: &str, artist: &str) -> Vec<u8> {
     info.extend_from_slice(&[0; 16]);
     out.extend(info);
     let vendor = b"test";
-    let comments = [format!("TITLE={title}"), format!("ARTIST={artist}")];
+    let comments = format!("TITLE={title_and_more}");
+    let comments: Vec<&str> = comments.lines().collect();
     let mut vc = (vendor.len() as u32).to_le_bytes().to_vec();
     vc.extend_from_slice(vendor);
     vc.extend_from_slice(&(comments.len() as u32).to_le_bytes());
@@ -206,6 +212,22 @@ fn edit_save_rescan_keeps_the_audio() {
     assert_eq!(tb.artists, ["Flac artist"]);
     let lyrics = tagform::read(&b).unwrap();
     assert_eq!(Field::Lyrics.of(&lyrics), "La la");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A reissue: the album is of the year it first came out, as the Year sort has it.
+#[test]
+fn a_scan_keeps_the_original_year_beside_the_editions() {
+    let root = scratch("original-year");
+    let music = root.join("music");
+    std::fs::create_dir_all(&music).unwrap();
+    let dates = "A\nDATE=2011\nORIGINALDATE=1973-03-01\nALBUM=B";
+    std::fs::write(music.join("a.flac"), flac_of(dates)).unwrap();
+    let t = scan(&music, &root).remove(0);
+    assert_eq!((t.year, t.original_year), (Some(2011), Some(1973)));
+    let lib = super::library::Lib::build([t].into());
+    let year = lj_library::catalog::album_year(&lib.catalog.albums[0].tracks);
+    assert_eq!(year, Some(1973));
     let _ = std::fs::remove_dir_all(&root);
 }
 

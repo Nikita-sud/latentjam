@@ -288,9 +288,12 @@ fn info_dialog<'a>(app: &'a App, f: &Frame, info: &'a crate::app::extra::Info) -
     let can_edit = !info.loading;
     let body = column![
         head,
-        scrollable(rows)
-            .style(styles::scrollbar(p))
-            .height(Length::Shrink),
+        container(
+            scrollable(rows)
+                .style(styles::scrollbar(p))
+                .height(Length::Shrink)
+        )
+        .max_height(fields_room(f, 96.0)),
         buttons(vec![
             kind_button(
                 look,

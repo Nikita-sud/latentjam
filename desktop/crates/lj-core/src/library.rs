@@ -22,13 +22,14 @@ use crate::reach::{ReachBuilder, ScanReach};
 use crate::traits::{AppDirs, TagReader};
 use crate::{atomic_file, pathcodec, Error, Result};
 
-/// File extensions the scan picks up (lower case). `m4a` also covers ALAC; `aif`, `aiff` and
+/// File extensions the scan picks up (lower case). `m4a` also covers ALAC, `m4b` is the same
+/// container under an audiobook's name; `aif`, `aiff` and
 /// `aifc` are AIFF and AIFF-C, as the phone scans them (Android `aif`/`aiff`, iOS `aifc` too);
 /// `mka`, `mkv` and `webm` are Matroska, played for their audio track (a video file without one
 /// fails to play like any other undecodable file).
 pub const AUDIO_EXTENSIONS: &[&str] = &[
-    "mp3", "flac", "ogg", "oga", "opus", "m4a", "mp4", "aac", "wav", "aif", "aiff", "aifc", "mka",
-    "mkv", "webm",
+    "mp3", "flac", "ogg", "oga", "opus", "m4a", "m4b", "mp4", "aac", "wav", "aif", "aiff", "aifc",
+    "mka", "mkv", "webm",
 ];
 
 const FOLDERS_FILE: &str = "folders.json";
@@ -211,6 +212,10 @@ struct CacheEntry {
     tags: TagInfo,
     #[serde(default)]
     failed: bool,
+    /// Read by a version that keeps `TagInfo::original_year`; an entry without it is read once
+    /// more, and stands until that read succeeds.
+    #[serde(default)]
+    original_read: bool,
 }
 
 struct Found {
@@ -261,12 +266,19 @@ pub fn scan(
     // was tens of megabytes held at the same time as the cache itself.
     let mut entries: Vec<Option<CacheEntry>> = Vec::with_capacity(found.len());
     let mut misses = Vec::new();
+    let mut older = HashMap::new();
     for (i, f) in found.iter().enumerate() {
         let key = pathcodec::encode(&f.path);
         match cache.remove(&key) {
             Some(mut e) if e.size == f.size && e.mtime_ms == f.mtime_ms => {
                 e.key = key;
-                entries.push(Some(e));
+                if e.original_read {
+                    entries.push(Some(e));
+                } else {
+                    entries.push(None);
+                    misses.push(i);
+                    older.insert(i, e);
+                }
             }
             _ => {
                 entries.push(None);
@@ -297,7 +309,14 @@ pub fn scan(
 
     let read = read_tags_parallel(&found, &misses, reader, from_cache, progress);
     let mut failed = 0;
-    for (i, entry) in read {
+    for (i, mut entry) in read {
+        if entry.failed {
+            // Busy or away for a moment: what was read of these very bytes before still holds.
+            match older.remove(&i) {
+                Some(e) if !e.failed => entry = e,
+                _ => {}
+            }
+        }
         failed += usize::from(entry.failed);
         entries[i] = Some(entry);
     }
@@ -402,6 +421,7 @@ fn read_tags_parallel(
                     mtime_ms: f.mtime_ms,
                     tags,
                     failed,
+                    original_read: true,
                 };
                 out.lock().unwrap().push((i, entry));
                 done.fetch_add(1, Ordering::Relaxed);
@@ -788,6 +808,38 @@ pub(crate) mod tests {
 
     fn scan_of(folders: &[PathBuf], cache: &Path, reader: &CountingReader) -> ScanResult {
         scan(folders, cache, reader, &mut |_| {})
+    }
+
+    /// A cache written before `original_year`: each file is read once more, and what was known
+    /// of one that cannot be read just then (or is away) is kept.
+    #[test]
+    fn a_cache_without_original_years_is_read_again_once() {
+        let root = temp_dir("older-cache");
+        let music = root.join("music");
+        fs::create_dir_all(&music).unwrap();
+        fs::write(music.join("a.mp3"), b"x").unwrap();
+        fs::write(music.join("b.mp3"), b"x").unwrap();
+        let cache = root.join("cache");
+        let reader = CountingReader(AtomicUsize::new(0));
+        let folders = std::slice::from_ref(&music);
+        scan_of(folders, &cache, &reader);
+        let file = cache.join(CACHE_FILE);
+        let text = fs::read_to_string(&file).unwrap();
+        let older = text.replace(",\"original_read\":true", "");
+        assert_ne!(older, text);
+        fs::write(&file, &older).unwrap();
+
+        struct Busy;
+        impl TagReader for Busy {
+            fn read(&self, _: &Path) -> Result<TagInfo> {
+                Err(Error::Decode("busy".into()))
+            }
+        }
+        let r = scan(folders, &cache, &Busy, &mut |_| {});
+        assert_eq!((r.tracks[0].title.as_str(), r.stats.failed), ("T a.mp3", 0));
+        assert_eq!(scan_of(folders, &cache, &reader).stats.tags_read, 2);
+        assert_eq!(scan_of(folders, &cache, &reader).stats.tags_read, 0);
+        let _ = fs::remove_dir_all(root);
     }
 
     /// A drive that is not mounted leaves its mount point as an empty folder: nothing in it is

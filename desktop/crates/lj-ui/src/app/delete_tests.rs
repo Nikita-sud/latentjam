@@ -94,6 +94,7 @@ fn tracks(root: &Path) -> Vec<Track> {
                 track_number: Some(i as u32 % 4 + 1),
                 disc_number: None,
                 year: Some(2021),
+                original_year: None,
                 genre: None,
                 duration_ms: 200_000,
                 file_size: 6,

@@ -76,6 +76,7 @@ fn track(n: usize, title: &str, artist: &str, album: &str, year: i32, folder: &P
         track_number: Some(1),
         disc_number: None,
         year: Some(year),
+        original_year: None,
         genre: Some("Rock".to_string()),
         duration_ms: 200_000,
         file_size: 1,

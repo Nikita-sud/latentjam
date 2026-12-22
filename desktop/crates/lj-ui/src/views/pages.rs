@@ -503,7 +503,7 @@ fn album_sub(app: &App, a: usize) -> String {
         .artist
         .clone()
         .unwrap_or_else(|| s::unknown_artist().to_string());
-    match lj_library::catalog::release_year(&album.tracks) {
+    match lj_library::catalog::album_year(&album.tracks) {
         Some(y) => format!("{artist} \u{b7} {y}"),
         None => artist,
     }
@@ -722,7 +722,7 @@ fn album_page<'a>(app: &'a App, f: &Frame, key: &str) -> El<'a> {
         }
     };
     let mut facts = String::new();
-    if let Some(y) = lj_library::catalog::release_year(&album.tracks) {
+    if let Some(y) = lj_library::catalog::album_year(&album.tracks) {
         facts.push_str(&format!(" \u{b7} {y}"));
     }
     facts.push_str(&format!(" \u{b7} {}", s::tracks(album.tracks.len())));

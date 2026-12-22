@@ -22,6 +22,7 @@ pub const AUDIO_MIME_TYPES: &[(&str, &[&str])] = &[
     ("oga", &["audio/ogg"]),
     ("opus", &["audio/x-opus+ogg", "audio/opus"]),
     ("m4a", &["audio/mp4", "audio/x-m4a"]),
+    ("m4b", &["audio/x-m4b"]),
     ("mp4", &["audio/mp4"]),
     ("aac", &["audio/aac", "audio/x-aac"]),
     ("wav", &["audio/wav", "audio/x-wav"]),

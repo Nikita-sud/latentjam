@@ -183,6 +183,7 @@ fn the_media_panel_gets_the_artists_as_a_list_and_details_only_on_change() {
         track_number: Some(4),
         disc_number: None,
         year: None,
+        original_year: None,
         genre: Some("Rock; Pop".into()),
         duration_ms: 2000,
         file_size: 1,

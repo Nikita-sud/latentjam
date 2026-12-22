@@ -667,6 +667,9 @@ fn read_info(song: usize, t: lj_core::Track, plays: Option<i32>) -> Info {
             _ => s::info_not_played().to_string(),
         },
     ));
+    if let Some(l) = super::lyrics::for_panel(&t.path) {
+        rows.push((s::info_lyrics(), l.text().trim().to_string()));
+    }
     Info {
         song,
         rows,

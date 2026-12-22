@@ -337,6 +337,7 @@ mod tests {
             track_number: None,
             disc_number: None,
             year: None,
+            original_year: None,
             genre: None,
             duration_ms: 200_000,
             file_size: 1,

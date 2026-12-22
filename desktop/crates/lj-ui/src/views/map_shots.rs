@@ -353,6 +353,7 @@ fn core_tracks(s: &Stand) -> Vec<Track> {
             track_number: None,
             disc_number: None,
             year: t.year,
+            original_year: None,
             genre: t.genre.clone(),
             duration_ms: t.duration_ms.unwrap_or(180_000).max(0) as u64,
             file_size: 1,

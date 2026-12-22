@@ -39,6 +39,7 @@ fn song(folder: &str, title: &str, artists: &[&str], album: &str, n: u32, year: 
         track_number: Some(n),
         disc_number: None,
         year: (year > 0).then_some(year),
+        original_year: None,
         genre: Some("Rock".into()),
         duration_ms: 200_000,
         file_size: 1,
@@ -878,5 +879,27 @@ fn stop_ends_a_bulk_edit_between_two_files() {
         let stopped = left.iter().any(|(id, _)| *id == a.lib.core[i].id.0);
         assert_ne!(is_jazz(&a, i), stopped, "song {i}");
     }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn information_shows_the_lyrics_and_keeps_its_buttons_in_view() {
+    let root = scratch("lib-info");
+    let r = renderer();
+    let mut a = on_disk(&root, 1);
+    let words = "La la la\n".repeat(300);
+    std::fs::write(a.lib.core[0].path.with_extension("lrc"), &words).unwrap();
+    let read = a.update(Message::X(X::Info(0)));
+    for m in finish(read) {
+        let _ = a.update(m);
+    }
+    let Some(Dialog::Info(info)) = &a.x.dialog else {
+        panic!("Information is open");
+    };
+    let (name, text) = info.rows.last().unwrap();
+    assert_eq!((*name, text.lines().count()), (s::info_lyrics(), 300));
+    let close = texts(&r, &a).into_iter().find(|(t, _)| t == s::close());
+    let close = close.expect("the Close button").1;
+    assert!(close.height > 0.0 && close.y + close.height < a.size.height);
     let _ = std::fs::remove_dir_all(&root);
 }

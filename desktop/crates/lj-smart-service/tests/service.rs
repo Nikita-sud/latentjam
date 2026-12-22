@@ -45,6 +45,7 @@ fn library(n: usize) -> Arc<[lj_core::Track]> {
             track_number: Some((i % 10) as u32 + 1),
             disc_number: None,
             year: Some(1990 + (i % 30) as i32),
+            original_year: None,
             genre: Some(["Rock", "Jazz", "Folk"][i % 3].to_string()),
             duration_ms: 180_000 + (i as u64) * 1_000,
             file_size: 3_000_000,
