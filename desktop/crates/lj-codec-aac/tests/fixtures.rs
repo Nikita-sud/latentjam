@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Tests over the corpus `make-fixtures.sh` generates, and over the phone repo's golden files.
-//! Each test passes with a note when its inputs are not given:
+//! They are ignored: run them with `-- --ignored` and their inputs named by
 //!   LJ_AAC_FIXTURES  the corpus directory
 //!   LJ_AAC_REF       the C++ reference program(s) built by tests/ref/build.sh (`:`-separated)
 //!   LJ_AAC_TOOL      the phone repo's lj_aac_tool build(s), for its own ADTS path (`:`-separated)
@@ -20,16 +20,12 @@ use std::time::Instant;
 use lj_codec_aac::{open_reader, reader_from, AacDecoder, AacReader, FrameDecoder, MAX_OUTPUT};
 use lj_core::Decoder;
 
-fn env_path(var: &str) -> Option<PathBuf> {
-    std::env::var_os(var).map(PathBuf::from)
+fn env_path(var: &str) -> PathBuf {
+    PathBuf::from(std::env::var_os(var).unwrap_or_else(|| panic!("{var} is not set")))
 }
 
-fn corpus() -> Option<PathBuf> {
-    let c = env_path("LJ_AAC_FIXTURES");
-    if c.is_none() {
-        eprintln!("LJ_AAC_FIXTURES is not set: corpus test skipped");
-    }
-    c
+fn corpus() -> PathBuf {
+    env_path("LJ_AAC_FIXTURES")
 }
 
 fn name(p: &Path) -> String {
@@ -186,12 +182,10 @@ fn as_bytes(v: &[f32]) -> Vec<u8> {
 // ------------------------------------------------------------------ against the C++ decoder
 
 #[test]
+#[ignore = "needs LJ_AAC_FIXTURES and LJ_AAC_REF, see tests/ref/build.sh"]
 fn every_file_decodes_bit_for_bit_as_the_cpp_decoder() {
-    let Some(dir) = corpus() else { return };
-    let Some(refs) = std::env::var_os("LJ_AAC_REF") else {
-        eprintln!("LJ_AAC_REF is not set: comparison with the C++ decoder skipped");
-        return;
-    };
+    let dir = corpus();
+    let refs = std::env::var_os("LJ_AAC_REF").expect("LJ_AAC_REF is not set");
     let refs: Vec<PathBuf> = std::env::split_paths(&refs).collect();
     let tools: Vec<PathBuf> = std::env::var_os("LJ_AAC_TOOL")
         .map(|t| std::env::split_paths(&t).collect())
@@ -266,8 +260,9 @@ struct Stats {
 }
 
 #[test]
+#[ignore = "needs LJ_AAC_FIXTURES, see make-fixtures.sh"]
 fn every_file_is_close_to_ffmpegs_decoder() {
-    let Some(dir) = corpus() else { return };
+    let dir = corpus();
     let mut by_cat: BTreeMap<String, Stats> = BTreeMap::new();
     for path in streams(&dir) {
         let Some(ff) = read_f32(&with_ext(&path, "ffmpeg.f32")) else {
@@ -405,8 +400,9 @@ fn best_lag(out: &[f32], oc: usize, master: &[f32], mc: usize, range: i64) -> (i
 }
 
 #[test]
+#[ignore = "needs LJ_AAC_FIXTURES, see make-fixtures.sh"]
 fn gapless_lengths_and_alignment_match_the_masters() {
-    let Some(dir) = corpus() else { return };
+    let dir = corpus();
     let range = if cfg!(debug_assertions) { 300 } else { 2200 };
     let mut rows = Vec::new();
     for path in streams(&dir) {
@@ -483,8 +479,9 @@ fn gapless_lengths_and_alignment_match_the_masters() {
 // ---------------------------------------------------------------------------------- seek
 
 #[test]
+#[ignore = "needs LJ_AAC_FIXTURES, see make-fixtures.sh"]
 fn seek_lands_exactly_and_matches_a_straight_decode() {
-    let Some(dir) = corpus() else { return };
+    let dir = corpus();
     let mut exact = 0;
     let mut bounded: BTreeMap<String, (usize, f64)> = BTreeMap::new();
     for path in streams(&dir) {
@@ -627,8 +624,9 @@ fn damage(data: &[u8], seed: &mut u64) -> Vec<u8> {
 }
 
 #[test]
+#[ignore = "needs LJ_AAC_FIXTURES, see make-fixtures.sh"]
 fn thousands_of_damaged_files_never_panic_hang_or_give_nan() {
-    let Some(dir) = corpus() else { return };
+    let dir = corpus();
     let per_file = if cfg!(debug_assertions) { 60 } else { 700 };
     let bases = [
         "lc_44100_2.m4a",
@@ -698,8 +696,9 @@ fn thousands_of_damaged_files_never_panic_hang_or_give_nan() {
 // -------------------------------------------------------------------------------- speed
 
 #[test]
+#[ignore = "needs LJ_AAC_FIXTURES, see make-fixtures.sh"]
 fn speed() {
-    let Some(dir) = corpus() else { return };
+    let dir = corpus();
     for file in ["long_lc.m4a", "applehev2_long.m4a"] {
         let path = dir.join(file);
         if !path.exists() {
@@ -738,8 +737,9 @@ fn speed() {
 // ------------------------------------------------------------------------- other formats
 
 #[test]
+#[ignore = "needs LJ_AAC_FIXTURES, see make-fixtures.sh"]
 fn other_formats_are_not_ours_and_refused_aac_says_why() {
-    let Some(dir) = corpus() else { return };
+    let dir = corpus();
     let mut n = 0;
     for entry in fs::read_dir(&dir).unwrap() {
         let path = entry.unwrap().path();
@@ -769,12 +769,8 @@ fn other_formats_are_not_ours_and_refused_aac_says_why() {
 
 // ------------------------------------------------------------- the phone repo's golden files
 
-fn golden() -> Option<PathBuf> {
-    let g = env_path("LJ_AAC_GOLDEN");
-    if g.is_none() {
-        eprintln!("LJ_AAC_GOLDEN is not set: golden test skipped");
-    }
-    g
+fn golden() -> PathBuf {
+    env_path("LJ_AAC_GOLDEN")
 }
 
 /// The phone's int16 conversion (lj_aac_jni.cpp): lrintf(v * 32768), clamped.
@@ -801,8 +797,9 @@ fn assert_close(pcm: &[u8], ours: &[f32], what: &str) {
 }
 
 #[test]
+#[ignore = "needs LJ_AAC_GOLDEN, the phone tests' files"]
 fn the_phone_tests_golden_pcm_is_matched() {
-    let Some(g) = golden() else { return };
+    let g = golden();
     for (file, rate, channels) in [
         ("lc", 44100, 2),
         ("lc_apple", 44100, 2),
@@ -827,8 +824,9 @@ fn the_phone_tests_golden_pcm_is_matched() {
 }
 
 #[test]
+#[ignore = "needs LJ_AAC_GOLDEN, the phone tests' files"]
 fn a_stream_that_does_not_name_its_high_band_is_recognised_by_its_first_packet() {
-    let Some(g) = golden() else { return };
+    let g = golden();
     let mut r = open_reader(&g.join("hev2.m4a")).unwrap();
     let mut d = FrameDecoder::new();
     assert!(d.configure(&[0x13, 0x88]), "plain LC 22.05 kHz mono");
@@ -856,8 +854,9 @@ fn a_stream_that_does_not_name_its_high_band_is_recognised_by_its_first_packet()
 }
 
 #[test]
+#[ignore = "needs LJ_AAC_GOLDEN, the phone tests' files"]
 fn a_damaged_packet_is_a_frame_of_silence_and_the_next_ones_play() {
-    let Some(g) = golden() else { return };
+    let g = golden();
     let mut r = open_reader(&g.join("lc.m4a")).unwrap();
     let mut d = FrameDecoder::new();
     assert!(d.configure(r.audio_specific_config()));

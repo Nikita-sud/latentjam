@@ -759,3 +759,80 @@ fn damaged_files_never_panic() {
     }
     assert!(n > 9000);
 }
+
+/// A source that counts its reads and fails for the bytes from `bad` on.
+struct Source {
+    data: Cursor<Vec<u8>>,
+    reads: usize,
+    bad: u64,
+}
+
+impl Read for Source {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.reads += 1;
+        let left = self.bad.saturating_sub(self.data.position()) as usize;
+        if left == 0 {
+            return Err(std::io::Error::other("bad"));
+        }
+        let n = buf.len().min(left);
+        self.data.read(&mut buf[..n])
+    }
+}
+
+impl Seek for Source {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        self.data.seek(to)
+    }
+}
+
+#[test]
+fn reads_ahead_give_the_bytes_of_single_reads() {
+    let data: Vec<u8> = (0..200_000u32)
+        .map(|i| (i.wrapping_mul(i) / 7) as u8)
+        .collect();
+    let len = data.len() as u64;
+    let source = |bad| Source {
+        data: Cursor::new(data.clone()),
+        reads: 0,
+        bad,
+    };
+    let mut seed = 1u32;
+    let mut below = |n: u32| {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 8) % n
+    };
+    for bad in [u64::MAX, 150_001] {
+        let mut r = ReadAhead::new(source(bad));
+        let mut at = 0u64;
+        for _ in 0..5000 {
+            at = match below(12) {
+                0 => below(210_000) as u64,
+                1 => at.saturating_sub(below(5000) as u64),
+                _ => at,
+            };
+            let want = [0, 1, below(900), below(40_000)][below(4) as usize] as usize;
+            let mut buf = vec![0xaa; want];
+            let got = r.read_at(at, &mut buf);
+            let end = (at + want as u64).min(len);
+            if want > 0 && end > bad {
+                assert!(got.is_err(), "{at} {want}");
+                continue;
+            }
+            let there = &data[at.min(len) as usize..end.max(at.min(len)) as usize];
+            assert_eq!(got.unwrap(), there.len());
+            assert_eq!(&buf[..there.len()], there);
+            at += want as u64;
+        }
+    }
+    // One after another: few reads. Here and there: what is asked for.
+    let mut r = ReadAhead::new(source(u64::MAX));
+    for i in 0..400 {
+        assert_eq!(r.read_at(i * 500, &mut [0; 500]).unwrap(), 500);
+    }
+    assert!(r.into_inner().reads < 45);
+    let mut r = ReadAhead::new(source(u64::MAX));
+    for i in (0..400).rev() {
+        r.read_at(i * 500, &mut [0; 500]).unwrap();
+        assert_eq!(r.position(), Some(i * 500 + 500));
+    }
+}

@@ -40,7 +40,7 @@
 use std::io::{Read, Seek};
 
 use lj_core::{ChannelLayout, Decoder, Error, PcmFormat, Result, SeekWarmup};
-use lj_mp4::Mp4Demuxer;
+use lj_mp4::{Mp4Demuxer, ReadAhead};
 
 use crate::adts::{AdtsFrame, AdtsIndex};
 use crate::core::{FrameDecoder, FrameError, MAX_OUTPUT};
@@ -92,7 +92,7 @@ pub struct Frames {
 /// Where packets come from.
 pub(crate) enum Container<R> {
     Mp4(Box<Mp4Demuxer<R>>),
-    Adts { r: R, index: AdtsIndex },
+    Adts { r: ReadAhead<R>, index: AdtsIndex },
 }
 
 /// The container a track came from, for callers that want to know.
@@ -137,36 +137,41 @@ impl<R: Read + Seek> Container<R> {
             Container::Mp4(d) => d.read_packet(i, buf).map(|_| ()),
             Container::Adts { r, index } => {
                 let f = index.frames[i];
-                r.seek(std::io::SeekFrom::Start(f.offset))?;
-                buf.clear();
                 buf.resize(f.length as usize, 0);
-                r.read_exact(buf).map_err(|e| {
-                    if e.kind() == std::io::ErrorKind::UnexpectedEof {
-                        Error::Decode("lj-codec-aac: file ended inside an ADTS frame".into())
-                    } else {
-                        e.into()
-                    }
-                })
+                if r.read_at(f.offset, buf)? != buf.len() {
+                    return Err(Error::Decode(
+                        "lj-codec-aac: file ended inside an ADTS frame".into(),
+                    ));
+                }
+                Ok(())
             }
         }
     }
 }
 
-/// Decodes packet `data` (an MP4 access unit, or a whole ADTS frame described by `adts`) into
-/// `out` (interleaved, `blocks * frame_samples * channels` values). Returns whether the first
-/// access unit was sound.
-fn decode_packet(
+/// Decodes packet `data` (an MP4 access unit, or a whole ADTS frame described by `adts`).
+/// Returns whether the first access unit was sound, and the sound: interleaved, `blocks *
+/// frame_samples * channels` values, in `pcm` as the decoder wrote them or, for a frame of
+/// several access units, put together in `out`.
+fn decode_packet<'a>(
     dec: &mut FrameDecoder,
     data: &[u8],
     adts: Option<AdtsFrame>,
-    out: &mut Vec<f32>,
-    pcm: &mut [f32],
-) -> bool {
+    out: &'a mut Vec<f32>,
+    pcm: &'a mut [f32],
+) -> (bool, &'a [f32]) {
+    let single = match adts {
+        None => Some(data),
+        Some(f) if f.blocks == 1 => data.get(f.header as usize..),
+        Some(_) => None,
+    };
+    if let Some(unit) = single {
+        let ok = dec.decode(unit, pcm).is_ok();
+        return (ok, &pcm[..dec.frame_samples() * dec.channels()]);
+    }
     out.clear();
     let Some(f) = adts else {
-        let ok = dec.decode(data, pcm).is_ok();
-        out.extend_from_slice(&pcm[..dec.frame_samples() * dec.channels()]);
-        return ok;
+        return (false, out);
     };
     let mut at = f.header as usize;
     let mut first_ok = false;
@@ -196,7 +201,7 @@ fn decode_packet(
             at += 2;
         }
     }
-    first_ok
+    (first_ok, out)
 }
 
 /// Reads an AAC track packet by packet.
@@ -232,6 +237,7 @@ pub struct AacReader<R> {
     seek_warmup: SeekWarmup,
     damaged: u64,
     pkt: Vec<u8>,
+    /// The sound of a frame of several access units.
     block: Vec<f32>,
     pcm: Vec<f32>,
 }
@@ -271,7 +277,7 @@ impl<R: Read + Seek> AacReader<R> {
             }
             src.read_packet(i, &mut pkt)?;
             let adts = adts_frame(&src, i);
-            if decode_packet(&mut dec, &pkt, adts, &mut block, &mut pcm) {
+            if decode_packet(&mut dec, &pkt, adts, &mut block, &mut pcm).0 {
                 lead = Some(i);
                 break;
             }
@@ -406,7 +412,10 @@ impl<R: Read + Seek> AacReader<R> {
     pub fn new_adts(r: R, index: AdtsIndex) -> Result<Self> {
         let asc = index.first.audio_specific_config().to_vec();
         Self::from_container(
-            Container::Adts { r, index },
+            Container::Adts {
+                r: ReadAhead::new(r),
+                index,
+            },
             ContainerKind::Adts,
             asc,
             0,
@@ -547,7 +556,7 @@ impl<R: Read + Seek> AacReader<R> {
             }
             self.src.read_packet(i, &mut self.pkt)?;
             let adts = adts_frame(&self.src, i);
-            let ok = decode_packet(
+            let (ok, sound) = decode_packet(
                 &mut self.dec,
                 &self.pkt,
                 adts,
@@ -560,7 +569,7 @@ impl<R: Read + Seek> AacReader<R> {
             if !ok {
                 self.damaged += 1;
             }
-            let n = (self.block.len() / ch) as u64;
+            let n = (sound.len() / ch) as u64;
             let lo = s.max(self.start_trim).max(self.skip_to);
             let hi = (s + n).min(end);
             if lo >= hi {
@@ -569,7 +578,7 @@ impl<R: Read + Seek> AacReader<R> {
             let a = (lo - s) as usize;
             let b = (hi - s) as usize;
             out.clear();
-            out.extend_from_slice(&self.block[a * ch..b * ch]);
+            out.extend_from_slice(&sound[a * ch..b * ch]);
             return Ok(Some(Frames {
                 start: lo - self.start_trim,
                 frames: b - a,

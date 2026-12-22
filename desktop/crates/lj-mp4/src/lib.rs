@@ -26,6 +26,7 @@
 
 #![forbid(unsafe_code)]
 
+mod ahead;
 mod boxes;
 mod entry;
 mod gapless;
@@ -34,14 +35,16 @@ mod table;
 mod tests;
 
 use std::fs::File;
-use std::io::{ErrorKind, Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use lj_core::{Error, Result};
 
+use ahead::read_full;
 use boxes::{children, corrupt, find, find_strict, fourcc_str, Bytes};
 use table::{StblBoxes, Table, TrackDefaults};
 
+pub use ahead::ReadAhead;
 pub use entry::{AudioSampleEntry, ChannelLayout, CodecConfig, EsDescriptor};
 pub use gapless::{Edit, Gapless, GaplessSource, ITunSmpb};
 pub use table::MAX_PACKETS;
@@ -79,20 +82,6 @@ pub fn sniff_bytes(head: &[u8]) -> bool {
         1 => head.len() >= 16,
         n => n >= 8 && (kind != *b"ftyp" || (16..=4096).contains(&n)),
     }
-}
-
-/// Reads up to `buf.len()` bytes, fewer only at the end of the file.
-fn read_full<R: Read>(r: &mut R, buf: &mut [u8]) -> Result<usize> {
-    let mut n = 0;
-    while n < buf.len() {
-        match r.read(&mut buf[n..]) {
-            Ok(0) => break,
-            Ok(k) => n += k,
-            Err(e) if e.kind() == ErrorKind::Interrupted => {}
-            Err(e) => return Err(e.into()),
-        }
-    }
-    Ok(n)
 }
 
 /// True when the stream at its start looks like an MP4/QuickTime file. Leaves the position at 0.
@@ -153,9 +142,7 @@ pub struct FileInfo {
 
 /// The audio track of an MP4/QuickTime file, read packet by packet.
 pub struct Mp4Demuxer<R> {
-    src: R,
-    /// Where `src` is now, when known, to skip the seek on sequential reads.
-    at: Option<u64>,
+    src: ReadAhead<R>,
     file_len: u64,
     info: FileInfo,
     track: AudioTrack,
@@ -471,8 +458,7 @@ impl<R: Read + Seek> Mp4Demuxer<R> {
             gapless,
         };
         Ok(Mp4Demuxer {
-            src,
-            at: None,
+            src: ReadAhead::new(src),
             file_len,
             info,
             track,
@@ -540,26 +526,19 @@ impl<R: Read + Seek> Mp4Demuxer<R> {
         let p = self
             .packet(i)
             .ok_or_else(|| Error::Decode(format!("lj-mp4: no packet {i}")))?;
-        let end = p
-            .offset
+        p.offset
             .checked_add(p.size as u64)
             .filter(|&e| e <= self.file_len)
             .ok_or_else(|| corrupt(&format!("packet {i} lies past the end of the file")))?;
-        if self.at != Some(p.offset) {
-            self.src.seek(SeekFrom::Start(p.offset))?;
-        }
-        buf.clear();
         buf.resize(p.size as usize, 0);
-        self.at = None;
-        if read_full(&mut self.src, buf)? != buf.len() {
+        if self.src.read_at(p.offset, buf)? != buf.len() {
             return Err(corrupt("file ended inside a packet"));
         }
-        self.at = Some(end);
         Ok(p)
     }
 
     /// Gives the underlying reader back.
     pub fn into_inner(self) -> R {
-        self.src
+        self.src.into_inner()
     }
 }
