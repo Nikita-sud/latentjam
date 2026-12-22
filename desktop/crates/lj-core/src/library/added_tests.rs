@@ -214,7 +214,10 @@ fn a_deleted_song_keeps_its_date_for_a_month() {
     fs::remove_file(h.music.join("b.mp3")).unwrap();
     h.scan(|| SCAN_3);
     h.scan(|| SCAN_3 + KEEP_GONE_MS);
-    assert!(!fs::read_to_string(h.file()).unwrap().contains("b.mp3"));
+    assert!(!fs::read_to_string(h.file())
+        .unwrap()
+        .to_lowercase()
+        .contains("b.mp3"));
 }
 
 #[test]

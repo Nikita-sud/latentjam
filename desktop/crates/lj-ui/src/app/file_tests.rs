@@ -43,7 +43,7 @@ fn every_menu_of_a_track_shows_its_own_file() {
     assert_eq!(shown_by(&menu), Some(tracks[3].path.clone()));
 
     // The queue: a song of the library, and a file opened from outside.
-    let outside = root.join("elsewhere/a file, \"two\".mp3");
+    let outside = root.join("elsewhere/a file, 'two'.mp3");
     let mut opened = TrackDescriptor::titled("ext:1", "Opened");
     opened.audio_uri = Some(outside.to_string_lossy().into_owned());
     a.ps.queue = vec![TrackDescriptor::from(&tracks[4]), opened.clone()].into();

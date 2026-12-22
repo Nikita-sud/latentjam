@@ -3058,8 +3058,7 @@ mod tests {
 
     #[test]
     fn a_file_that_is_not_shown_says_why() {
-        let file =
-            std::env::temp_dir().join(format!("lj-show-{}, \"one\".mp3", std::process::id()));
+        let file = std::env::temp_dir().join(format!("lj-show-{}, 'one'.mp3", std::process::id()));
         let mut asked = None;
         let show = |p: &Path| {
             asked = Some(p.to_path_buf());

@@ -1451,14 +1451,12 @@ fn a_file_tried_again_in_vain_is_listed_again() {
     let music = Scratch::new("vain-music");
     let data = Scratch::new("vain-data");
     let r = rig(&data.0, Duration::from_millis(1));
-    r.analysis
-        .set_library(library(&music.0, &["a.mp3", "bad.mp3"]).into(), [], true);
+    let tracks = library(&music.0, &["a.mp3", "bad.mp3"]);
+    let bad = tracks[1].clone();
+    r.analysis.set_library(tracks.into(), [], true);
     wait_for(&r.analysis, "done", |s| s.state == State::Done);
     r.analysis.retry_failed(None);
-    wait_until("a second try", || {
-        let started = r.seen.started.lock().unwrap();
-        started.iter().filter(|s| s.ends_with("bad.mp3")).count() == 2
-    });
+    wait_until("a second try", || starts(&r.seen, &bad) == 2);
     let s = wait_for(&r.analysis, "done again", |s| {
         s.state == State::Done && !s.failures.is_empty()
     });
