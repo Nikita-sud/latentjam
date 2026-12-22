@@ -88,7 +88,7 @@ fr: Un dossier de musique est illisible pour le moment
 
 [library_away_hint]
 en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
-fr: Branchez le disque ou le partage réseau qui le contient, puis actualisez. Ses titres et leur analyse sont conservés.
+fr: Branchez le disque ou le partage réseau qui le contient, puis actualisez. Ses morceaux et leur analyse sont conservés.
 
 [library_emptied]
 ## The empty library page when a music folder could be read but showed none of the songs that
@@ -98,7 +98,7 @@ fr: Un dossier de musique ne contient aucune musique pour le moment
 
 [library_emptied_hint]
 en: Its songs and their analysis are kept until they are back. If it is on a drive or a network share, connect it, then refresh.
-fr: Ses morceaux et leur analyse sont conservés jusqu'à leur retour. S'il se trouve sur un disque ou un partage réseau, connectez-le, puis actualisez.
+fr: Ses morceaux et leur analyse sont conservés jusqu’à leur retour. S’il se trouve sur un disque ou un partage réseau, connectez-le, puis actualisez.
 
 [refresh]
 ## Button: read the music folders again.
@@ -209,7 +209,7 @@ fr: Playlist enregistrée sous %1$s
 ## A snackbar: Export as M3U was asked for while the favourites (or the playlists) file could not
 ## be read; no file was written.
 en: This list can't be read right now, so it was not exported. Nothing was written.
-fr: Cette liste ne peut pas être lue pour le moment, elle n'a donc pas été exportée. Rien n'a été écrit.
+fr: Cette liste ne peut pas être lue pour le moment, elle n’a donc pas été exportée. Rien n’a été écrit.
 
 [m3u_not_in_library]
 ## The import report: why a line of an M3U file found no track.
@@ -218,11 +218,11 @@ fr: Absent de votre bibliothèque
 
 [m3u_ambiguous]
 en: More than one track matches
-fr: Plusieurs titres correspondent
+fr: Plusieurs morceaux correspondent
 
 [m3u_contradicted]
 en: Its details point to a different track
-fr: Ses informations désignent un autre titre
+fr: Ses informations désignent un autre morceau
 
 [m3u_not_a_file]
 en: Not a file
@@ -248,7 +248,7 @@ fr: Impossible de lire ce fichier
 
 [m3u_too_many]
 en: Too many lines: this file was not read
-fr: Trop de lignes : ce fichier n’a pas été lu
+fr: Trop de lignes : ce fichier n’a pas été lu
 
 [image_files]
 ## The kind of file in the system's file chooser when picking a cover.
@@ -277,7 +277,7 @@ fr: à supprimer
 ## The Edit tags form could not save: the file's tags are no longer what the form was filled
 ## from (an interrupted earlier save was finished, or another program changed the file).
 en: This file's tags changed after the form was opened. Close the form and open it again to see them as they are now.
-fr: Les tags de ce fichier ont changé après l'ouverture du formulaire. Fermez le formulaire et rouvrez-le pour les voir tels qu'ils sont maintenant.
+fr: Les tags de ce fichier ont changé après l’ouverture du formulaire. Fermez le formulaire et rouvrez-le pour les voir tels qu’ils sont maintenant.
 
 [tags_saved]
 ## A snack after the tags were written.
@@ -341,7 +341,7 @@ fr: LatentJam a été mis à jour pendant qu’il était ouvert. Quittez-le et r
 [analysis_stopped_models]
 ## The same place: the files the analysis works with, which came with this copy, are damaged or gone.
 en: The analysis models could not be loaded. Quit LatentJam and start it again; if that does not help, install it again.
-fr: Les modèles d’analyse n’ont pas pu être chargés. Quittez LatentJam et relancez-le ; si cela ne suffit pas, réinstallez-le.
+fr: Les modèles d’analyse n’ont pas pu être chargés. Quittez LatentJam et relancez-le ; si cela ne suffit pas, réinstallez-le.
 
 [analysis_stopped_start]
 ## The same place: the system did not start the part of the program that analyses.
@@ -446,13 +446,13 @@ fr: Retirer un dossier empêche seulement LatentJam de le lire ; ses fichiers 
 ## Under a folder in Settings that could not be read in the last scan (a drive unplugged, a
 ## share not mounted).
 en: Can't be read right now. Its songs and their analysis are kept until it is back.
-fr: Illisible pour le moment. Ses titres et leur analyse sont conservés jusqu’à son retour.
+fr: Illisible pour le moment. Ses morceaux et leur analyse sont conservés jusqu’à son retour.
 
 [folder_emptied]
 ## Under a folder in Settings that could be read in the last scan but showed none of the songs
 ## that were in it (emptied, or a drive's empty mount point).
 en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
-fr: Peut être lu, mais ses morceaux n'y sont plus pour le moment. Eux et leur analyse sont conservés jusqu'à leur retour.
+fr: Peut être lu, mais ses morceaux n’y sont plus pour le moment. Eux et leur analyse sont conservés jusqu’à leur retour.
 
 [remember_searches_body]
 en: Show what you searched for before you type.
@@ -515,12 +515,12 @@ fr: Il n’y a aucun journal à afficher.
 ## A snackbar after log_show: the file manager could not be opened. %1$s is the place of the log
 ## file or of its folder.
 en: Could not open the file manager. The log is here: %1$s
-fr: Impossible d’ouvrir le gestionnaire de fichiers. Le journal se trouve ici : %1$s
+fr: Impossible d’ouvrir le gestionnaire de fichiers. Le journal se trouve ici : %1$s
 
 [kilobytes]
 ## %1$s: a size such as 512, in kilobytes.
 en: %1$s KB
-fr: %1$s KB
+fr: %1$s Ko
 
 [source_line]
 ## The source code's address follows (%1$s).
@@ -712,11 +712,11 @@ fr: Rechercher les doublons
 
 [delete_track_trash]
 en: "%1$s" will be moved to the Trash.
-fr: « %1$s » sera placé dans la Corbeille.
+fr: « %1$s » sera placé dans la Corbeille.
 
 [delete_tracks_trash]
 en: The selected tracks (%1$d) will be moved to the Trash.
-fr: Les titres sélectionnés (%1$d) seront placés dans la Corbeille.
+fr: Les morceaux sélectionnés (%1$d) seront placés dans la Corbeille.
 
 [delete_failed_trash]
 en: Could not move the file to the Trash. Nothing was deleted.
@@ -724,11 +724,11 @@ fr: Impossible de placer le fichier dans la Corbeille. Rien n’a été supprim�
 
 [delete_track_bin]
 en: "%1$s" will be moved to the Recycle Bin.
-fr: « %1$s » sera placé dans la Corbeille.
+fr: « %1$s » sera placé dans la Corbeille.
 
 [delete_tracks_bin]
 en: The selected tracks (%1$d) will be moved to the Recycle Bin.
-fr: Les titres sélectionnés (%1$d) seront placés dans la Corbeille.
+fr: Les morceaux sélectionnés (%1$d) seront placés dans la Corbeille.
 
 [delete_failed_bin]
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
@@ -738,68 +738,68 @@ fr: Impossible de placer le fichier dans la Corbeille. Rien n’a été supprim�
 ## Delete from device: files left where they are because another track of the library plays the
 ## same file (a link to it, or another name of it); %1$d is how many.
 en: Files kept because another track in the library plays the same file: %1$d.
-fr: Fichiers conservés car un autre titre de la bibliothèque lit le même fichier : %1$d.
+fr: Fichiers conservés car un autre morceau de la bibliothèque utilise le même fichier : %1$d.
 
 [delete_in_use]
 ## After track_delete_summary, or after dup_kept_bin, on Windows: %1$d is how many of the files
 ## that stayed were open in another program.
 en: Files in use by another program: %1$d.
-fr: Fichiers utilisés par un autre programme : %1$d.
+fr: Fichiers utilisés par un autre programme : %1$d.
 
 [file_in_use]
 ## A snackbar, or the error line of the tag editor, on Windows: the file could not be read,
 ## changed or moved to the Recycle Bin because another program has it open.
 en: Another program is using the file, so LatentJam left it as it is. Close it there and try again.
-fr: Un autre programme utilise le fichier ; LatentJam l’a donc laissé tel quel. Fermez-le dans ce programme, puis réessayez.
+fr: Un autre programme utilise le fichier ; LatentJam l’a donc laissé tel quel. Fermez-le dans ce programme, puis réessayez.
 
 [dup_trash_files]
 en: Move the other files to the Trash
-fr: Placer les autres fichiers dans la corbeille
+fr: Placer les autres fichiers dans la Corbeille
 
 [dup_bin_files]
 en: Move the other files to the Recycle Bin
-fr: Placer les autres fichiers dans la corbeille
+fr: Placer les autres fichiers dans la Corbeille
 
 [dup_result_trash]
 ## After a duplicates merge with dup_trash_files (macOS, Linux): %1$d is how many copies were
 ## merged into a kept copy, %2$d how many of their files went to the Trash.
 en: Copies merged: %1$d. Files moved to the Trash: %2$d.
-fr: Copies fusionnées : %1$d. Fichiers placés dans la Corbeille : %2$d.
+fr: Copies fusionnées : %1$d. Fichiers placés dans la Corbeille : %2$d.
 
 [dup_result_bin]
 ## As dup_result_trash, on Windows.
 en: Copies merged: %1$d. Files moved to the Recycle Bin: %2$d.
-fr: Copies fusionnées : %1$d. Fichiers placés dans la Corbeille : %2$d.
+fr: Copies fusionnées : %1$d. Fichiers placés dans la Corbeille : %2$d.
 
 [dup_kept_trash]
 ## After dup_result_trash: files the Trash did not take; their copies were hidden instead of
 ## trashed (as without dup_trash_files). %1$d is how many.
 en: Files the Trash did not take, hidden instead: %1$d.
-fr: Fichiers refusés par la Corbeille, masqués à la place : %1$d.
+fr: Fichiers refusés par la Corbeille, masqués à la place : %1$d.
 
 [dup_kept_bin]
 ## As dup_kept_trash, on Windows.
 en: Files the Recycle Bin did not take, hidden instead: %1$d.
-fr: Fichiers refusés par la Corbeille, masqués à la place : %1$d.
+fr: Fichiers refusés par la Corbeille, masqués à la place : %1$d.
 
 [dup_kept_same]
 ## After dup_result_trash: files kept because the kept copy or another track of the library
 ## plays the same file (a link to it, or another name of it); their copies were hidden instead.
 en: Files another track in the library also plays, hidden instead: %1$d.
-fr: Fichiers qu’un autre titre de la bibliothèque lit aussi, masqués à la place : %1$d.
+fr: Fichiers qu’un autre morceau de la bibliothèque utilise aussi, masqués à la place : %1$d.
 
 [dup_stopped]
 ## Before dup_result_trash when the merge stopped part-way (a playlist or the hearts changed
 ## meanwhile, or could not be written).
 en: The merge stopped part-way; what it did not reach is unchanged.
-fr: La fusion s’est arrêtée en cours de route ; ce qu’elle n’a pas atteint est inchangé.
+fr: La fusion s’est arrêtée en cours de route ; ce qu’elle n’a pas atteint est inchangé.
 
 [dup_set_aside]
 ## A merge that stopped part-way earlier was given up rather than finished: the copies were
 ## changed since (shown again, hearted, a backup restored), the kept track is gone, or finishing
 ## it kept failing. Said at the start, or before a new merge.
 en: A merge left part-way was not finished; what it did not reach is unchanged. You can merge those copies again in Audio duplicates.
-fr: Une fusion laissée en cours de route n’a pas été terminée ; ce qu’elle n’a pas atteint est inchangé. Vous pouvez fusionner à nouveau ces copies dans Doublons audio.
+fr: Une fusion laissée en cours de route n’a pas été terminée ; ce qu’elle n’a pas atteint est inchangé. Vous pouvez fusionner à nouveau ces copies dans Doublons audio.
 
 [pages_sub]
 ## Settings → Pages in the list of sections: the phone's subtitle without "Visibility" (every
@@ -816,29 +816,29 @@ fr: Faites glisser pour réorganiser.
 ## "Forget this save?" for a file that may be damaged, asked only after Finish could not repair
 ## it. The words in “… (original)” are part of a file name and stay in English.
 en: This save stopped partway through and could not be finished. The file may be damaged and may not play. Before LatentJam stops trying, it puts a whole copy of the song beside the file, named “… (original)”. This can't be undone.
-fr: Cet enregistrement s’est arrêté en cours de route et n’a pas pu être terminé. Le fichier est peut-être endommagé et risque de ne pas être lu. Avant d’arrêter d’essayer, LatentJam place une copie complète du morceau à côté du fichier, nommée « … (original) ». Cette action est irréversible.
+fr: Cet enregistrement s’est arrêté en cours de route et n’a pas pu être terminé. Le fichier est peut-être endommagé et risque de ne pas être lu. Avant d’arrêter d’essayer, LatentJam place une copie complète du morceau à côté du fichier, nommée « … (original) ». Cette action est irréversible.
 
 [interrupted_forget_kept]
 ## After Forget put that copy beside the file; %1$s is the copy's file name.
 en: A whole copy of the song was put beside the file: %1$s
-fr: Une copie complète du morceau a été placée à côté du fichier : %1$s
+fr: Une copie complète du morceau a été placée à côté du fichier : %1$s
 
 [interrupted_forget_refused]
 ## When Forget could not put that copy beside the file (or the file is not there).
 en: Nothing was forgotten: a whole copy of the song could not be put beside the file, so LatentJam keeps what it needs to repair it.
-fr: Rien n’a été oublié : impossible de placer une copie complète du morceau à côté du fichier, LatentJam garde donc ce qu’il lui faut pour le réparer.
+fr: Rien n’a été oublié : impossible de placer une copie complète du morceau à côté du fichier, LatentJam garde donc ce qu’il lui faut pour le réparer.
 
 [second_copy]
 ## Shown in a message box, before any window, by a start of the program that finds another copy
 ## of it using the same data folder; %1$s is the folder. This copy then ends.
 en: LatentJam is already running with the data folder %1$s, so this copy does not start: two copies would write over each other's changes. Close the other copy first, then start LatentJam again.
-fr: LatentJam est déjà ouvert avec le dossier de données %1$s, cette copie ne démarre donc pas : deux copies écraseraient mutuellement leurs modifications. Fermez d’abord l’autre copie, puis relancez LatentJam.
+fr: LatentJam est déjà ouvert avec le dossier de données %1$s, cette copie ne démarre donc pas : deux copies écraseraient mutuellement leurs modifications. Fermez d’abord l’autre copie, puis relancez LatentJam.
 
 [lists_busy]
 ## A snackbar: a heart, a playlist change, a hidden track or a SMART exclusion was asked for while
 ## the duplicates the listener merged are still being written; nothing was changed.
 en: Duplicates are being merged. Nothing was changed; try again in a moment.
-fr: Les doublons sont en cours de fusion. Rien n’a été modifié ; réessayez dans un instant.
+fr: Les doublons sont en cours de fusion. Rien n’a été modifié ; réessayez dans un instant.
 
 [m3u_exported_left_out]
 ## After "Export as M3U" wrote the file, when some of the list's tracks have no file on this
@@ -856,8 +856,8 @@ fr.other: Playlist enregistrée sous %1$s. %2$d de ses morceaux ne sont pas sur 
 ## were left out of the backup.
 en.one: Backup exported. %1$d line of the listening history, the playlists or the heart times didn't fit in it and was left out; it stays on this computer.
 en.other: Backup exported. %1$d lines of the listening history, the playlists or the heart times didn't fit in it and were left out; they stay on this computer.
-fr.one: Sauvegarde exportée. %1$d ligne de l’historique d’écoute, des playlists ou des dates des favoris n’y tenait pas et a été laissée de côté ; elle reste sur cet ordinateur.
-fr.other: Sauvegarde exportée. %1$d lignes de l’historique d’écoute, des playlists ou des dates des favoris n’y tenaient pas et ont été laissées de côté ; elles restent sur cet ordinateur.
+fr.one: Sauvegarde exportée. %1$d ligne de l’historique d’écoute, des playlists ou des dates des favoris n’y tenait pas et a été laissée de côté ; elle reste sur cet ordinateur.
+fr.other: Sauvegarde exportée. %1$d lignes de l’historique d’écoute, des playlists ou des dates des favoris n’y tenaient pas et ont été laissées de côté ; elles restent sur cet ordinateur.
 
 [hidden_unreadable]
 ## A snackbar: the list of tracks removed from LatentJam could not be read (and was never read
@@ -865,14 +865,14 @@ fr.other: Sauvegarde exportée. %1$d lignes de l’historique d’écoute, des p
 ## not take the library until it reads. Nothing is changed; it is read again on the next change
 ## of the library and when the window comes back to the front.
 en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
-fr: Les morceaux retirés de LatentJam ne peuvent pas être lus pour le moment ; ils sont donc affichés en attendant. SMART et l’analyse attendent qu’ils puissent être lus ; rien n’est modifié.
+fr: Les morceaux retirés de LatentJam ne peuvent pas être lus pour le moment ; ils sont donc affichés en attendant. SMART et l’analyse attendent qu’ils puissent être lus ; rien n’est modifié.
 
 [backup_sections_kept]
 ## A line after "Backup restored" when a replace left sections as they were: the backup has
 ## nothing for them and does not count its records (a phone's, or an older desktop's), so it may
 ## have been cut short there. %1$s is the sections' names, joined by commas.
 en: Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
-fr: Non remplacées, car la sauvegarde ne contient rien pour elles et a peut-être été coupée : %1$s. Elles restent telles quelles sur cet ordinateur.
+fr: Non remplacées, car la sauvegarde ne contient rien pour elles et a peut-être été coupée : %1$s. Elles restent telles quelles sur cet ordinateur.
 
 [backup_cut_off_done]
 ## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
@@ -891,20 +891,20 @@ fr: Une restauration interrompue a été annulée. Vos données sont comme avant
 ## data folder that was changed after the restore stopped and is left as it is; %2$s the file
 ## names, beside it, where the restore's other versions of it were kept.
 en: %1$s changed after the restore stopped, so it stays as it is. Its other versions are kept beside it: %2$s
-fr: %1$s a changé après l’arrêt de la restauration ; il reste donc tel quel. Ses autres versions sont gardées à côté : %2$s
+fr: %1$s a changé après l’arrêt de la restauration ; il reste donc tel quel. Ses autres versions sont gardées à côté : %2$s
 
 [heart_time_failed]
 ## A snackbar: a heart was given, and is kept in the favourites, but the time it was given (a
 ## file of its own) could not be saved. Said once until such a time saves again.
 en: The heart is kept, but the time it was given could not be saved.
-fr: Le titre reste dans les favoris, mais l’heure de l’ajout n’a pas pu être enregistrée.
+fr: Le morceau reste dans les favoris, mais l’heure de l’ajout n’a pas pu être enregistrée.
 
 [backup_sections_merged]
 ## A line after "Backup restored" when a replace merged sections instead: the backup does not
 ## count its records and ends inside them, so it may have been cut short there. %1$s is the
 ## sections' names, joined by commas.
 en: Merged instead of replaced, as the backup may have been cut short there: %1$s. What was only on this computer is kept.
-fr: Fusionnées au lieu d’être remplacées, car la sauvegarde a peut-être été coupée à cet endroit : %1$s. Ce qui n’était que sur cet ordinateur est conservé.
+fr: Fusionnées au lieu d’être remplacées, car la sauvegarde a peut-être été coupée à cet endroit : %1$s. Ce qui n’était que sur cet ordinateur est conservé.
 
 [backup_settings_aside]
 ## A line after "Backup exported" when the file of the phone's settings could not be read: it
@@ -916,28 +916,28 @@ fr: Les paramètres du téléphone gardés ici n’ont pas pu être lus. Leur fi
 ## A snackbar after Clear listening history: a file of the history was in use (busy) and could
 ## not be removed or emptied, so nothing of the history was cleared; it is all still there.
 en: The listening history could not be cleared right now because one of its files is busy. Nothing was cleared; try again in a moment.
-fr: L’historique d’écoute n’a pas pu être effacé pour l’instant, car l’un de ses fichiers est occupé. Rien n’a été effacé ; réessayez dans un instant.
+fr: L’historique d’écoute n’a pas pu être effacé pour l’instant, car l’un de ses fichiers est occupé. Rien n’a été effacé ; réessayez dans un instant.
 
 [history_clear_partial]
 ## A snackbar after Clear listening history: the history itself was cleared, but something that
 ## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
 ## listens kept back during a restore) could not be removed; it stays until asked again.
 en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
-fr: L’historique d’écoute a été effacé, mais une partie de ce qui l’accompagne n’a pas pu être supprimée pour l’instant. Effacez de nouveau l’historique dans un instant.
+fr: L’historique d’écoute a été effacé, mais une partie de ce qui l’accompagne n’a pas pu être supprimée pour l’instant. Cliquez de nouveau sur « Effacer l’historique d’écoute » dans un instant.
 
 [history_clear_unfinished]
 ## A message when the program starts: Clear listening history was cut off last time (the power
 ## went, the program was stopped) and the start could not finish it (a file is busy, the disk takes
 ## no changes). It is tried again at the next change and at the next start.
 en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
-fr: Le dernier effacement de l’historique d’écoute a été interrompu, et une partie de l’historique n’a pas encore pu être effacée. LatentJam réessaiera de lui-même, ou vous pouvez effacer de nouveau l’historique.
+fr: Le dernier effacement de l’historique d’écoute a été interrompu, et une partie de l’historique n’a pas encore pu être effacée. LatentJam réessaiera de lui-même, ou vous pouvez cliquer de nouveau sur « Effacer l’historique d’écoute ».
 
 [history_clear_kept]
 ## A message, mostly when the program starts: Clear listening history was cut off last time, and by
 ## the time it was finished some of its files had changed or been put in place from elsewhere (an
 ## older version ran, the data was copied), so they were left as they are. Not tried again.
 en: The last Clear history was cut off, and some of the history was kept because it may be newer. To clear it too, press Clear history again.
-fr: Le dernier effacement de l’historique a été interrompu, et une partie de l’historique a été conservée car elle est peut-être plus récente. Pour l’effacer aussi, effacez de nouveau l’historique.
+fr: Le dernier effacement de l’historique a été interrompu, et une partie de l’historique a été conservée car elle est peut-être plus récente. Pour l’effacer aussi, cliquez de nouveau sur « Effacer l’historique d’écoute ».
 
 [clear_history_copies]
 ## In the question before Clear listening history, on a line of its own under "Clear all listening
@@ -950,7 +950,7 @@ fr: Supprimer l’historique supprime aussi ses éventuelles copies endommagées
 ## A snackbar when playback cannot start or stops because no sound device could be opened, or
 ## the one in use was disconnected. Told once until the trouble clears.
 en: Nothing can play: the sound device could not be opened or was disconnected. Check that speakers or headphones are connected.
-fr: Impossible de lire quoi que ce soit : le périphérique audio n’a pas pu être ouvert ou a été déconnecté. Vérifiez que des haut-parleurs ou un casque sont branchés.
+fr: Impossible de lire quoi que ce soit : le périphérique audio n’a pas pu être ouvert ou a été déconnecté. Vérifiez que des haut-parleurs ou un casque sont branchés.
 
 [file_cannot_play]
 ## A snackbar when a song's file could not be opened or played (missing, damaged, or a format
@@ -967,7 +967,7 @@ fr: Plusieurs morceaux n’ont pas pu être lus. Leurs fichiers sont peut-être 
 ## The empty library page when the one music folder could be read but holds no file LatentJam can
 ## play. %1$s is the folder's name.
 en: No supported music was found in “%1$s”
-fr: Aucune musique prise en charge n’a été trouvée dans « %1$s »
+fr: Aucune musique prise en charge n’a été trouvée dans « %1$s »
 
 [library_no_music_folders]
 ## The same when there are several music folders. %1$d is how many, always more than one.
@@ -980,11 +980,11 @@ fr.other: Aucune musique prise en charge n’a été trouvée dans %1$d dossiers
 ## Under either. %1$s is the list of file types ("MP3, FLAC, ..."). "Refresh" is the app's button
 ## that reads the folders again.
 en: Files LatentJam can play: %1$s. Put some there and refresh, or add another folder.
-fr: Fichiers que LatentJam peut lire : %1$s. Placez-en à cet endroit et actualisez, ou ajoutez un autre dossier.
+fr: Fichiers que LatentJam peut lire : %1$s. Placez-en à cet endroit et actualisez, ou ajoutez un autre dossier.
 
 [file_chooser_missing]
 ## A snackbar (in the tag editor, the line for errors) on Linux when a file or folder is to be
 ## chosen, to open or to save, and no window can be opened for it, because the programs that show it
 ## are not installed. The names xdg-desktop-portal and zenity stay as they are.
 en: The window for choosing a file or folder could not be opened: this system has no program that shows it. Install xdg-desktop-portal with the backend for your desktop, or zenity, and try again.
-fr: Impossible d’ouvrir la fenêtre de choix d’un fichier ou d’un dossier : aucun programme ne peut l’afficher sur ce système. Installez xdg-desktop-portal avec le backend de votre bureau, ou zenity, puis réessayez.
+fr: Impossible d’ouvrir la fenêtre de choix d’un fichier ou d’un dossier : aucun programme ne peut l’afficher sur ce système. Installez xdg-desktop-portal avec le backend de votre bureau, ou zenity, puis réessayez.

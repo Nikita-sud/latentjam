@@ -84,7 +84,7 @@ it: Aggiungi una cartella con la tua musica. LatentJam la legge dove si trova e 
 ## The empty library page when a music folder is on a drive or network share that is not there
 ## now (unplugged, not mounted, unreachable).
 en: A music folder can't be read right now
-it: Una cartella di musica non è leggibile al momento
+it: Una cartella musicale non è leggibile al momento
 
 [library_away_hint]
 en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
@@ -98,7 +98,7 @@ it: Una cartella musicale al momento non contiene musica
 
 [library_emptied_hint]
 en: Its songs and their analysis are kept until they are back. If it is on a drive or a network share, connect it, then refresh.
-it: I suoi brani e la loro analisi vengono conservati finché non tornano. Se si trova su un'unità o una condivisione di rete, collegala, poi aggiorna.
+it: I suoi brani e la loro analisi vengono conservati finché non tornano. Se si trova su un’unità o una condivisione di rete, collegala, poi aggiorna.
 
 [refresh]
 ## Button: read the music folders again.
@@ -155,7 +155,7 @@ it: Cosa ascolti, e quando.
 [map_hint]
 ## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
 en: Scroll to zoom, drag to move.
-it: Scorri per ingrandire, trascina per spostare.
+it: Scorri per lo zoom, trascina per spostare.
 
 [map_zoom_in]
 en: Zoom in
@@ -277,7 +277,7 @@ it: da rimuovere
 ## The Edit tags form could not save: the file's tags are no longer what the form was filled
 ## from (an interrupted earlier save was finished, or another program changed the file).
 en: This file's tags changed after the form was opened. Close the form and open it again to see them as they are now.
-it: I tag di questo file sono cambiati dopo l'apertura del modulo. Chiudi il modulo e riaprilo per vederli come sono ora.
+it: I tag di questo file sono cambiati dopo l’apertura del modulo. Chiudi il modulo e riaprilo per vederli come sono ora.
 
 [tags_saved]
 ## A snack after the tags were written.
@@ -712,7 +712,7 @@ it: Trova duplicati
 
 [delete_track_trash]
 en: "%1$s" will be moved to the Trash.
-it: "%1$s" verrà spostato nel Cestino.
+it: “%1$s” verrà spostato nel Cestino.
 
 [delete_tracks_trash]
 en: The selected tracks (%1$d) will be moved to the Trash.
@@ -724,7 +724,7 @@ it: Impossibile spostare il file nel Cestino. Non è stato eliminato nulla.
 
 [delete_track_bin]
 en: "%1$s" will be moved to the Recycle Bin.
-it: "%1$s" verrà spostato nel Cestino.
+it: “%1$s” verrà spostato nel Cestino.
 
 [delete_tracks_bin]
 en: The selected tracks (%1$d) will be moved to the Recycle Bin.
@@ -738,7 +738,7 @@ it: Impossibile spostare il file nel Cestino. Non è stato eliminato nulla.
 ## Delete from device: files left where they are because another track of the library plays the
 ## same file (a link to it, or another name of it); %1$d is how many.
 en: Files kept because another track in the library plays the same file: %1$d.
-it: File conservati perché un altro brano della libreria riproduce lo stesso file: %1$d.
+it: File conservati perché un altro brano della libreria usa lo stesso file: %1$d.
 
 [delete_in_use]
 ## After track_delete_summary, or after dup_kept_bin, on Windows: %1$d is how many of the files
@@ -775,18 +775,18 @@ it: Copie unite: %1$d. File spostati nel Cestino: %2$d.
 ## After dup_result_trash: files the Trash did not take; their copies were hidden instead of
 ## trashed (as without dup_trash_files). %1$d is how many.
 en: Files the Trash did not take, hidden instead: %1$d.
-it: File non accettati dal Cestino, nascosti al loro posto: %1$d.
+it: File non accettati dal Cestino, quindi nascosti: %1$d.
 
 [dup_kept_bin]
 ## As dup_kept_trash, on Windows.
 en: Files the Recycle Bin did not take, hidden instead: %1$d.
-it: File non accettati dal Cestino, nascosti al loro posto: %1$d.
+it: File non accettati dal Cestino, quindi nascosti: %1$d.
 
 [dup_kept_same]
 ## After dup_result_trash: files kept because the kept copy or another track of the library
 ## plays the same file (a link to it, or another name of it); their copies were hidden instead.
 en: Files another track in the library also plays, hidden instead: %1$d.
-it: File riprodotti anche da un altro brano della libreria, nascosti al loro posto: %1$d.
+it: File usati anche da un altro brano della libreria, quindi nascosti: %1$d.
 
 [dup_stopped]
 ## Before dup_result_trash when the merge stopped part-way (a playlist or the hearts changed
@@ -923,21 +923,21 @@ it: Non è stato possibile cancellare ora la cronologia di ascolto perché uno d
 ## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
 ## listens kept back during a restore) could not be removed; it stays until asked again.
 en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
-it: La cronologia di ascolto è stata cancellata, ma una parte di ciò che la accompagna non è stato possibile rimuoverla ora. Cancella di nuovo la cronologia tra un momento.
+it: La cronologia di ascolto è stata cancellata, ma una parte di ciò che la accompagna non è stato possibile rimuoverla ora. Tra un momento premi di nuovo “Cancella cronologia di ascolto”.
 
 [history_clear_unfinished]
 ## A message when the program starts: Clear listening history was cut off last time (the power
 ## went, the program was stopped) and the start could not finish it (a file is busy, the disk takes
 ## no changes). It is tried again at the next change and at the next start.
 en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
-it: L’ultima cancellazione della cronologia di ascolto è stata interrotta e una parte della cronologia non è ancora stata cancellata. LatentJam riproverà da solo, oppure puoi cancellare di nuovo la cronologia.
+it: L’ultima cancellazione della cronologia di ascolto è stata interrotta e una parte della cronologia non è ancora stata cancellata. LatentJam riproverà da solo, oppure puoi premere di nuovo “Cancella cronologia di ascolto”.
 
 [history_clear_kept]
 ## A message, mostly when the program starts: Clear listening history was cut off last time, and by
 ## the time it was finished some of its files had changed or been put in place from elsewhere (an
 ## older version ran, the data was copied), so they were left as they are. Not tried again.
 en: The last Clear history was cut off, and some of the history was kept because it may be newer. To clear it too, press Clear history again.
-it: L’ultima cancellazione della cronologia è stata interrotta e una parte è stata conservata perché potrebbe essere più recente. Per cancellare anche quella, cancella di nuovo la cronologia.
+it: L’ultima cancellazione della cronologia è stata interrotta e una parte è stata conservata perché potrebbe essere più recente. Per cancellare anche quella, premi di nuovo “Cancella cronologia di ascolto”.
 
 [clear_history_copies]
 ## In the question before Clear listening history, on a line of its own under "Clear all listening

@@ -31,7 +31,7 @@ de: SMART wählt den nächsten Titel…
 
 [mode_smart_off]
 en: SMART is off in Settings
-de: SMART ist in den Einstellungen aus
+de: SMART ist in den Einstellungen ausgeschaltet
 
 [mode_smart_no_models]
 ## Why SMART cannot be chosen: this copy of the app came without its analysis models.
@@ -98,7 +98,7 @@ de: Ein Musikordner enthält gerade keine Musik
 
 [library_emptied_hint]
 en: Its songs and their analysis are kept until they are back. If it is on a drive or a network share, connect it, then refresh.
-de: Seine Titel und ihre Analyse bleiben erhalten, bis sie wieder da sind. Liegt er auf einem Laufwerk oder einer Netzwerkfreigabe, verbinde sie und aktualisiere dann.
+de: Seine Titel und ihre Analyse bleiben erhalten, bis sie wieder da sind. Liegt er auf einem Laufwerk oder einer Netzwerkfreigabe, stelle die Verbindung her und aktualisiere dann.
 
 [refresh]
 ## Button: read the music folders again.
@@ -155,7 +155,7 @@ de: Was du hörst, und wann.
 [map_hint]
 ## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
 en: Scroll to zoom, drag to move.
-de: Scrollen zum Zoomen, ziehen zum Verschieben.
+de: Scrollen zum Zoomen, Ziehen zum Verschieben.
 
 [map_zoom_in]
 en: Zoom in
@@ -214,7 +214,7 @@ de: Diese Liste kann gerade nicht gelesen werden, daher wurde sie nicht exportie
 [m3u_not_in_library]
 ## The import report: why a line of an M3U file found no track.
 en: Not in your library
-de: Nicht in deiner Mediathek
+de: Nicht in deiner Bibliothek
 
 [m3u_ambiguous]
 en: More than one track matches
@@ -376,7 +376,7 @@ de: Die Datei konnte nicht gelesen werden. Vielleicht fehlt sie, oder LatentJam 
 [analysis_file_unusable]
 ## The same place. "Its": the file's.
 en: Its sound could not be analysed. The file may be damaged, too short or in a format that is not supported.
-de: Ihr Ton konnte nicht analysiert werden. Die Datei ist vielleicht beschädigt, zu kurz oder hat ein nicht unterstütztes Format.
+de: Der Klang der Datei konnte nicht analysiert werden. Sie ist vielleicht beschädigt, zu kurz oder hat ein nicht unterstütztes Format.
 
 [analysis_file_other]
 ## The same place: the fault is the analysis', not the file's.
@@ -738,7 +738,7 @@ de: Die Datei konnte nicht in den Papierkorb verschoben werden. Es wurde nichts 
 ## Delete from device: files left where they are because another track of the library plays the
 ## same file (a link to it, or another name of it); %1$d is how many.
 en: Files kept because another track in the library plays the same file: %1$d.
-de: Behaltene Dateien, weil ein anderer Titel der Mediathek dieselbe Datei abspielt: %1$d.
+de: Behaltene Dateien, weil ein anderer Titel der Bibliothek dieselbe Datei verwendet: %1$d.
 
 [delete_in_use]
 ## After track_delete_summary, or after dup_kept_bin, on Windows: %1$d is how many of the files
@@ -786,7 +786,7 @@ de: Dateien, die der Papierkorb nicht angenommen hat, stattdessen ausgeblendet: 
 ## After dup_result_trash: files kept because the kept copy or another track of the library
 ## plays the same file (a link to it, or another name of it); their copies were hidden instead.
 en: Files another track in the library also plays, hidden instead: %1$d.
-de: Dateien, die auch ein anderer Titel der Mediathek abspielt, stattdessen ausgeblendet: %1$d.
+de: Dateien, die auch ein anderer Titel der Bibliothek verwendet, stattdessen ausgeblendet: %1$d.
 
 [dup_stopped]
 ## Before dup_result_trash when the merge stopped part-way (a playlist or the hearts changed
@@ -856,8 +856,8 @@ de.other: Playlist gespeichert als %1$s. %2$d Titel davon sind nicht auf diesem 
 ## were left out of the backup.
 en.one: Backup exported. %1$d line of the listening history, the playlists or the heart times didn't fit in it and was left out; it stays on this computer.
 en.other: Backup exported. %1$d lines of the listening history, the playlists or the heart times didn't fit in it and were left out; they stay on this computer.
-de.one: Backup exportiert. %1$d Zeile des Hörverlaufs, der Playlists oder der Herz-Zeitpunkte passte nicht hinein und wurde weggelassen; sie bleibt auf diesem Computer.
-de.other: Backup exportiert. %1$d Zeilen des Hörverlaufs, der Playlists oder der Herz-Zeitpunkte passten nicht hinein und wurden weggelassen; sie bleiben auf diesem Computer.
+de.one: Backup exportiert. %1$d Zeile des Wiedergabeverlaufs, der Playlists oder der Favoriten-Zeitpunkte passte nicht hinein und wurde weggelassen; sie bleibt auf diesem Computer.
+de.other: Backup exportiert. %1$d Zeilen des Wiedergabeverlaufs, der Playlists oder der Favoriten-Zeitpunkte passten nicht hinein und wurden weggelassen; sie bleiben auf diesem Computer.
 
 [hidden_unreadable]
 ## A snackbar: the list of tracks removed from LatentJam could not be read (and was never read
@@ -923,21 +923,21 @@ de: Der Wiedergabeverlauf konnte gerade nicht gelöscht werden, weil eine seiner
 ## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
 ## listens kept back during a restore) could not be removed; it stays until asked again.
 en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
-de: Der Wiedergabeverlauf wurde gelöscht, aber einiges, was dazugehört, konnte gerade nicht entfernt werden. Lösche den Verlauf gleich noch einmal.
+de: Der Wiedergabeverlauf wurde gelöscht, aber einiges, was dazugehört, konnte gerade nicht entfernt werden. Klicke gleich noch einmal auf „Wiedergabeverlauf löschen“.
 
 [history_clear_unfinished]
 ## A message when the program starts: Clear listening history was cut off last time (the power
 ## went, the program was stopped) and the start could not finish it (a file is busy, the disk takes
 ## no changes). It is tried again at the next change and at the next start.
 en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
-de: Das letzte Löschen des Wiedergabeverlaufs wurde unterbrochen, und ein Teil des Verlaufs konnte noch nicht gelöscht werden. LatentJam versucht es von selbst noch einmal, oder du löschst den Verlauf erneut.
+de: Das letzte Löschen des Wiedergabeverlaufs wurde unterbrochen, und ein Teil des Verlaufs konnte noch nicht gelöscht werden. LatentJam versucht es von selbst noch einmal, oder du klickst erneut auf „Wiedergabeverlauf löschen“.
 
 [history_clear_kept]
 ## A message, mostly when the program starts: Clear listening history was cut off last time, and by
 ## the time it was finished some of its files had changed or been put in place from elsewhere (an
 ## older version ran, the data was copied), so they were left as they are. Not tried again.
 en: The last Clear history was cut off, and some of the history was kept because it may be newer. To clear it too, press Clear history again.
-de: Das letzte Löschen des Wiedergabeverlaufs wurde unterbrochen, und ein Teil des Verlaufs wurde behalten, weil er neuer sein könnte. Um auch ihn zu löschen, lösche den Verlauf erneut.
+de: Das letzte Löschen des Wiedergabeverlaufs wurde unterbrochen, und ein Teil des Verlaufs wurde behalten, weil er neuer sein könnte. Um auch ihn zu löschen, klicke erneut auf „Wiedergabeverlauf löschen“.
 
 [clear_history_copies]
 ## In the question before Clear listening history, on a line of its own under "Clear all listening

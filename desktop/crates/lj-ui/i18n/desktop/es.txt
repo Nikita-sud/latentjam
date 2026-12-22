@@ -155,7 +155,7 @@ es: Qué escuchas y cuándo.
 [map_hint]
 ## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
 en: Scroll to zoom, drag to move.
-es: Usa la rueda para acercar, arrastra para mover.
+es: Desplázate para hacer zoom, arrastra para mover.
 
 [map_zoom_in]
 en: Zoom in
@@ -287,7 +287,7 @@ es: Etiquetas guardadas
 [stats_note]
 ## Statistics' footnote.
 en: Based on saved history, in this device’s time zone; updated when a track ends or changes. Lists show tracks still in your library.
-es: Basado en el historial guardado, en la zona horaria de este dispositivo; se actualiza cuando termina o cambia un tema. Las listas muestran temas que siguen en tu biblioteca.
+es: Basado en el historial guardado, en la zona horaria de este dispositivo; se actualiza cuando termina o cambia una canción. Las listas muestran canciones que siguen en tu biblioteca.
 
 [stats_note_utc]
 en: Based on saved history. Days and hours are counted in UTC: this computer's time zone could not be read.
@@ -456,7 +456,7 @@ es: Se puede leer, pero sus canciones no están ahora en ella. Ellas y su análi
 
 [remember_searches_body]
 en: Show what you searched for before you type.
-es: Muestra lo que buscaste antes de que escribas.
+es: Muestra tus búsquedas anteriores antes de que escribas.
 
 [about_body]
 ## About: what the app is.
@@ -716,7 +716,7 @@ es: «%1$s» se moverá a la Papelera.
 
 [delete_tracks_trash]
 en: The selected tracks (%1$d) will be moved to the Trash.
-es: Las pistas seleccionadas (%1$d) se moverán a la Papelera.
+es: Las canciones seleccionadas (%1$d) se moverán a la Papelera.
 
 [delete_failed_trash]
 en: Could not move the file to the Trash. Nothing was deleted.
@@ -728,7 +728,7 @@ es: «%1$s» se moverá a la Papelera de reciclaje.
 
 [delete_tracks_bin]
 en: The selected tracks (%1$d) will be moved to the Recycle Bin.
-es: Las pistas seleccionadas (%1$d) se moverán a la Papelera de reciclaje.
+es: Las canciones seleccionadas (%1$d) se moverán a la Papelera de reciclaje.
 
 [delete_failed_bin]
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
@@ -738,7 +738,7 @@ es: No se pudo mover el archivo a la Papelera de reciclaje. No se ha eliminado n
 ## Delete from device: files left where they are because another track of the library plays the
 ## same file (a link to it, or another name of it); %1$d is how many.
 en: Files kept because another track in the library plays the same file: %1$d.
-es: Archivos conservados porque otra pista de la biblioteca reproduce el mismo archivo: %1$d.
+es: Archivos conservados porque otra canción de la biblioteca usa el mismo archivo: %1$d.
 
 [delete_in_use]
 ## After track_delete_summary, or after dup_kept_bin, on Windows: %1$d is how many of the files
@@ -754,11 +754,11 @@ es: Otro programa está usando el archivo, así que LatentJam lo ha dejado como 
 
 [dup_trash_files]
 en: Move the other files to the Trash
-es: Mover los demás archivos a la papelera
+es: Mover los demás archivos a la Papelera
 
 [dup_bin_files]
 en: Move the other files to the Recycle Bin
-es: Mover los demás archivos a la papelera de reciclaje
+es: Mover los demás archivos a la Papelera de reciclaje
 
 [dup_result_trash]
 ## After a duplicates merge with dup_trash_files (macOS, Linux): %1$d is how many copies were
@@ -786,7 +786,7 @@ es: Archivos que la Papelera de reciclaje no aceptó, ocultados en su lugar: %1$
 ## After dup_result_trash: files kept because the kept copy or another track of the library
 ## plays the same file (a link to it, or another name of it); their copies were hidden instead.
 en: Files another track in the library also plays, hidden instead: %1$d.
-es: Archivos que también reproduce otra pista de la biblioteca, ocultados en su lugar: %1$d.
+es: Archivos que también usa otra canción de la biblioteca, ocultados en su lugar: %1$d.
 
 [dup_stopped]
 ## Before dup_result_trash when the merge stopped part-way (a playlist or the hearts changed
@@ -816,7 +816,7 @@ es: Arrastra para reordenar.
 ## "Forget this save?" for a file that may be damaged, asked only after Finish could not repair
 ## it. The words in “… (original)” are part of a file name and stay in English.
 en: This save stopped partway through and could not be finished. The file may be damaged and may not play. Before LatentJam stops trying, it puts a whole copy of the song beside the file, named “… (original)”. This can't be undone.
-es: Este guardado se interrumpió a medias y no se pudo terminar. Es posible que el archivo esté dañado y no se reproduzca. Antes de dejar de intentarlo, LatentJam pone una copia completa de la canción junto al archivo, con el nombre “… (original)”. No se puede deshacer.
+es: Este guardado se interrumpió a medias y no se pudo terminar. Es posible que el archivo esté dañado y no se reproduzca. Antes de dejar de intentarlo, LatentJam pone una copia completa de la canción junto al archivo, con el nombre «… (original)». No se puede deshacer.
 
 [interrupted_forget_kept]
 ## After Forget put that copy beside the file; %1$s is the copy's file name.
@@ -832,7 +832,7 @@ es: No se olvidó nada: no se pudo poner una copia completa de la canción junto
 ## Shown in a message box, before any window, by a start of the program that finds another copy
 ## of it using the same data folder; %1$s is the folder. This copy then ends.
 en: LatentJam is already running with the data folder %1$s, so this copy does not start: two copies would write over each other's changes. Close the other copy first, then start LatentJam again.
-es: LatentJam ya se está ejecutando con la carpeta de datos %1$s, así que esta copia no se inicia: dos copias sobrescribirían los cambios de la otra. Cierra primero la otra copia y vuelve a abrir LatentJam.
+es: LatentJam ya se está ejecutando con la carpeta de datos %1$s, así que esta copia no se inicia: dos copias sobrescribirían cada una los cambios de la otra. Cierra primero la otra copia y vuelve a abrir LatentJam.
 
 [lists_busy]
 ## A snackbar: a heart, a playlist change, a hidden track or a SMART exclusion was asked for while
@@ -897,7 +897,7 @@ es: %1$s cambió después de que se detuviera la restauración, así que se qued
 ## A snackbar: a heart was given, and is kept in the favourites, but the time it was given (a
 ## file of its own) could not be saved. Said once until such a time saves again.
 en: The heart is kept, but the time it was given could not be saved.
-es: La pista sigue en favoritos, pero no se pudo guardar cuándo se marcó.
+es: La canción sigue en favoritos, pero no se pudo guardar cuándo se marcó.
 
 [backup_sections_merged]
 ## A line after "Backup restored" when a replace merged sections instead: the backup does not
@@ -923,21 +923,21 @@ es: No se ha podido borrar el historial de escucha ahora porque uno de sus archi
 ## goes with it (SMART's log of recommendations, when songs were hearted, what For You showed, or
 ## listens kept back during a restore) could not be removed; it stays until asked again.
 en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
-es: Se ha borrado el historial de escucha, pero parte de lo que va con él no se ha podido eliminar ahora. Vuelve a borrar el historial en un momento.
+es: Se ha borrado el historial de escucha, pero parte de lo que va con él no se ha podido eliminar ahora. Vuelve a pulsar «Borrar historial de escucha» en un momento.
 
 [history_clear_unfinished]
 ## A message when the program starts: Clear listening history was cut off last time (the power
 ## went, the program was stopped) and the start could not finish it (a file is busy, the disk takes
 ## no changes). It is tried again at the next change and at the next start.
 en: The last Clear history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press Clear history again.
-es: El último borrado del historial de escucha se interrumpió y parte del historial aún no se ha podido borrar. LatentJam volverá a intentarlo por sí solo, o puedes borrar el historial de nuevo.
+es: El último borrado del historial de escucha se interrumpió y parte del historial aún no se ha podido borrar. LatentJam volverá a intentarlo por sí solo, o puedes volver a pulsar «Borrar historial de escucha».
 
 [history_clear_kept]
 ## A message, mostly when the program starts: Clear listening history was cut off last time, and by
 ## the time it was finished some of its files had changed or been put in place from elsewhere (an
 ## older version ran, the data was copied), so they were left as they are. Not tried again.
 en: The last Clear history was cut off, and some of the history was kept because it may be newer. To clear it too, press Clear history again.
-es: El último borrado del historial se interrumpió y se conservó una parte porque podría ser más reciente. Para borrarla también, vuelve a borrar el historial.
+es: El último borrado del historial se interrumpió y se conservó una parte porque podría ser más reciente. Para borrarla también, vuelve a pulsar «Borrar historial de escucha».
 
 [clear_history_copies]
 ## In the question before Clear listening history, on a line of its own under "Clear all listening
