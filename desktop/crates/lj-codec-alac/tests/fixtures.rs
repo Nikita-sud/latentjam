@@ -1,8 +1,8 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! Tests over the corpus `make-fixtures.sh` generates. Skipped (passing) when `LJ_ALAC_FIXTURES`
-//! is not set. Run them with `--release` for speed; `-- --nocapture` prints the per-file numbers.
+//! Tests over the corpus `make-fixtures.sh` generates. Ignored: run with `LJ_ALAC_FIXTURES` set
+//! and `-- --ignored`, with `--release` for speed; `--nocapture` prints the per-file numbers.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -13,8 +13,8 @@ use std::time::Instant;
 
 use lj_codec_alac::{is_not_our_format, open, open_reader, reader_from, AlacReader, Features};
 
-fn corpus() -> Option<PathBuf> {
-    std::env::var_os("LJ_ALAC_FIXTURES").map(PathBuf::from)
+fn corpus() -> PathBuf {
+    PathBuf::from(std::env::var_os("LJ_ALAC_FIXTURES").expect("LJ_ALAC_FIXTURES is not set"))
 }
 
 fn name(p: &Path) -> String {
@@ -88,6 +88,7 @@ fn add(sum: &mut Features, f: Features) {
     sum.order31 += f.order31;
     sum.max_order = sum.max_order.max(f.max_order);
     sum.silent_channels += f.silent_channels;
+    sum.ffmpeg_mean += f.ffmpeg_mean;
 }
 
 /// Decodes everything; checks contiguous positions. Returns the integers and the summed features.
@@ -132,11 +133,9 @@ fn reference(p: &Path, depth: u32) -> Vec<i32> {
 /// Every ALAC file decodes to exactly the integers it was encoded from (after gapless trimming),
 /// with the length the container promises and the length ffmpeg's decoder gives.
 #[test]
+#[ignore = "needs LJ_ALAC_FIXTURES, files made by tests/make-fixtures.sh"]
 fn lossless_against_the_original_pcm() {
-    let Some(dir) = corpus() else {
-        eprintln!("LJ_ALAC_FIXTURES not set; skipped");
-        return;
-    };
+    let dir = corpus();
     let mut total = Features::default();
     let mut checked = 0;
     for (p, i) in alac_files(&dir) {
@@ -186,10 +185,9 @@ fn lossless_against_the_original_pcm() {
 
 /// After a seek the samples are exactly those of a straight decode, at many positions.
 #[test]
+#[ignore = "needs LJ_ALAC_FIXTURES, files made by tests/make-fixtures.sh"]
 fn seek_matches_straight_decode() {
-    let Some(dir) = corpus() else {
-        return;
-    };
+    let dir = corpus();
     let mut seeks = 0;
     for (p, _) in alac_files(&dir) {
         let n = name(&p);
@@ -231,10 +229,9 @@ fn seek_matches_straight_decode() {
 
 /// The `lj_core::Decoder` face, and "not our format" for other content.
 #[test]
+#[ignore = "needs LJ_ALAC_FIXTURES, files made by tests/make-fixtures.sh"]
 fn decoder_trait_and_sniffing() {
-    let Some(dir) = corpus() else {
-        return;
-    };
+    let dir = corpus();
     let p = dir.join("music_44_2_16_cl2.m4a");
     let mut d = open(&p).unwrap();
     assert_eq!(d.format().sample_rate, 44100);
@@ -297,10 +294,9 @@ fn survive(data: Vec<u8>, limit: u64) -> bool {
 /// Truncations, bit flips and runs of random bytes, half of them in the first 4 KiB (where
 /// `moov` is for faststart files) or the last 4 KiB (where it is otherwise).
 #[test]
+#[ignore = "needs LJ_ALAC_FIXTURES, files made by tests/make-fixtures.sh"]
 fn damaged_files_never_panic() {
-    let Some(dir) = corpus() else {
-        return;
-    };
+    let dir = corpus();
     let mut variants = 0;
     let mut failed = Vec::new();
     let start = Instant::now();
@@ -356,10 +352,9 @@ fn damaged_files_never_panic() {
 
 /// Decoding speed in multiples of real time.
 #[test]
+#[ignore = "needs LJ_ALAC_FIXTURES, files made by tests/make-fixtures.sh"]
 fn speed() {
-    let Some(dir) = corpus() else {
-        return;
-    };
+    let dir = corpus();
     for f in ["speed_44_2_16.m4a", "speed_96_2_24.m4a"] {
         let p = dir.join(f);
         if !p.exists() {

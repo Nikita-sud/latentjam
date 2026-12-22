@@ -76,6 +76,6 @@ what holds means). Packets by the format, Apple's encoder's among them, never ch
 - `cargo test -p lj-codec-alac --release`: unit tests over a test-only encoder (`src/testenc.rs`).
 - `tests/make-fixtures.sh` builds a corpus with ffmpeg into `$LJ_ALAC_FIXTURES`;
   `tests/fixtures.rs` checks it (lossless against the original PCM, lengths, seeks, damaged
-  files, speed) and skips when the variable is unset.
+  files, speed) with `-- --ignored`.
 - `tests/apple-ref/` builds Apple's vendored decoder as an external reference program; the unit
-  test `apple_reference_agrees` compares outputs when `LJ_ALAC_APPLE_REF` names it.
+  test `apple_reference_agrees` compares outputs, with `LJ_ALAC_APPLE_REF` naming it and `-- --ignored`.
