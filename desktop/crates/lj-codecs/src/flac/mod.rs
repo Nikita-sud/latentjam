@@ -5,6 +5,8 @@
 //! MD5 verification and sample-accurate seeking (SEEKTABLE, else bisection on frame headers).
 
 pub(crate) mod frame;
+#[cfg(test)]
+mod plain_tests;
 #[cfg(any(test, feature = "testenc"))]
 #[allow(clippy::should_implement_trait)]
 pub mod testenc;

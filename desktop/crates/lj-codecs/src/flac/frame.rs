@@ -4,7 +4,7 @@
 //! One FLAC frame (RFC 9639 section 9): header, subframes, stereo decorrelation and both CRCs.
 //! Works on a byte slice that starts at the frame's sync code; shared by native and Ogg FLAC.
 
-use crate::bits::{BitReader, Eof};
+use crate::bits::{BitReader, Eof, Sample};
 use crate::crc::{crc16, crc8};
 
 /// Why a frame could not be decoded.
@@ -190,12 +190,17 @@ pub(crate) fn parse_header(b: &[u8], sp: &StreamParams) -> FResult<FrameHeader> 
 /// Sign-extends the low `bits` of `v`. Keeps values of hostile streams bounded so the predictor
 /// arithmetic below cannot overflow; a no-op for valid streams.
 #[inline(always)]
-fn wrap(v: i64, bits: u32) -> i64 {
+pub(super) fn wrap(v: i64, bits: u32) -> i64 {
     let s = 64 - bits;
     (v << s) >> s
 }
 
-fn decode_residual(br: &mut BitReader, out: &mut [i64], order: usize, block: usize) -> FResult<()> {
+fn decode_residual<S: Sample>(
+    br: &mut BitReader,
+    out: &mut [S],
+    order: usize,
+    block: usize,
+) -> FResult<()> {
     let param_bits = match br.read(2)? {
         0 => 4,
         1 => 5,
@@ -229,72 +234,231 @@ fn decode_residual(br: &mut BitReader, out: &mut [i64], order: usize, block: usi
         if k == escape {
             let w = br.read(5)? as u32;
             for s in part.iter_mut() {
-                *s = br.read_signed(w)?;
+                *s = S::cut(br.read_signed(w)?);
             }
         } else {
-            let k = k as u32;
-            for s in part.iter_mut() {
-                let u = br.read_rice(k)?;
-                *s = ((u >> 1) as i64) ^ -((u & 1) as i64);
-            }
+            br.read_rice_signed(k as u32, part)?;
         }
     }
     Ok(())
 }
 
-fn fixed_restore(s: &mut [i64], order: usize, bits: u32) {
+/// Adds the prediction of a fixed predictor to the residuals in `s`. Only the low `bits` bits of a
+/// sample count, so it does not matter what a stored residual lost above them.
+fn fixed_restore<S: Sample>(s: &mut [S], order: usize, bits: u32) {
+    /// The next sample from its residual and the N samples before, newest first.
+    #[inline(always)]
+    fn run<S: Sample, const N: usize>(s: &mut [S], bits: u32, predict: impl Fn(&[i64; N]) -> i64) {
+        let Some((first, rest)) = s.split_first_chunk_mut::<N>() else {
+            return;
+        };
+        let mut past = first.map(S::wide);
+        past.reverse();
+        for v in rest {
+            let new = wrap(v.wide().wrapping_add(predict(&past)), bits);
+            *v = S::cut(new);
+            past.copy_within(..N - 1, 1);
+            past[0] = new;
+        }
+    }
     match order {
-        1 => {
-            for i in 1..s.len() {
-                s[i] = wrap(s[i].wrapping_add(s[i - 1]), bits);
-            }
-        }
-        2 => {
-            for i in 2..s.len() {
-                let p = 2 * s[i - 1] - s[i - 2];
-                s[i] = wrap(s[i].wrapping_add(p), bits);
-            }
-        }
-        3 => {
-            for i in 3..s.len() {
-                let p = 3 * s[i - 1] - 3 * s[i - 2] + s[i - 3];
-                s[i] = wrap(s[i].wrapping_add(p), bits);
-            }
-        }
-        4 => {
-            for i in 4..s.len() {
-                let p = 4 * s[i - 1] - 6 * s[i - 2] + 4 * s[i - 3] - s[i - 4];
-                s[i] = wrap(s[i].wrapping_add(p), bits);
-            }
-        }
+        1 => run(s, bits, |&[a]| a),
+        2 => run(s, bits, |&[a, b]| 2 * a - b),
+        3 => run(s, bits, |&[a, b, c]| 3 * a - 3 * b + c),
+        4 => run(s, bits, |&[a, b, c, d]| 4 * a - 6 * b + 4 * c - d),
         _ => {
             for v in s.iter_mut() {
-                *v = wrap(*v, bits);
+                *v = S::cut(wrap(v.wide(), bits));
             }
         }
     }
 }
 
-fn lpc_restore(s: &mut [i64], coefs: &[i64], shift: u32, bits: u32) {
-    let order = coefs.len();
-    for i in order..s.len() {
-        let (hist, cur) = s.split_at_mut(i);
-        // coefs[j] multiplies the sample j + 1 steps back.
-        let window = hist.get(i - order..).unwrap_or(&[]);
-        let sum: i64 = coefs
-            .iter()
-            .zip(window.iter().rev())
-            .map(|(&c, &x)| c * x)
+/// A linear predictor: `coefs[j]`, of which `order` are used, weighs the sample j + 1 back.
+struct Lpc {
+    coefs: [i32; 32],
+    order: usize,
+    shift: u32,
+    /// Width of the samples.
+    bits: u32,
+}
+
+/// Runs `$f::<N>` for `$order` = N, 1 to 32.
+macro_rules! with_order {
+    ($order:expr, $f:ident($($arg:expr),*)) => {
+        with_order!(@ $order, $f($($arg),*), 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21
+            22 23 24 25 26 27 28 29 30 31 32)
+    };
+    (@ $order:expr, $f:ident $args:tt, $($n:literal)*) => {
+        match $order {
+            $($n => with_order!(@@ $f, $n, $args),)*
+            _ => {}
+        }
+    };
+    (@@ $f:ident, $n:literal, ($($arg:expr),*)) => { $f::<$n>($($arg),*) };
+}
+
+/// Samples restored in one step of [`Restore`].
+const STEP: usize = 4;
+
+/// One channel on its way through [`Lpc`] at order `N`.
+///
+/// Every sample needs the one before, but most products of the next four samples are with samples
+/// known already: those are summed first, for all four side by side.
+struct Restore<const N: usize> {
+    coefs: [i32; N],
+    shift: u32,
+    bits: u32,
+}
+
+impl<const N: usize> Restore<N> {
+    #[inline(always)]
+    fn new(p: &Lpc) -> Self {
+        let mut coefs = [0; N];
+        coefs.copy_from_slice(&p.coefs[..N]);
+        Restore {
+            coefs,
+            shift: p.shift,
+            bits: p.bits,
+        }
+    }
+
+    /// Restores the last [`STEP`] samples of `w`, which holds the N before them as well.
+    #[inline(always)]
+    fn step(&self, w: &mut [i32]) {
+        let c = &self.coefs;
+        let mut sums = [0i64; STEP];
+        for j in STEP - 1..N {
+            for (t, sum) in sums.iter_mut().enumerate() {
+                *sum += c[j] as i64 * w[N - 1 - j + t] as i64;
+            }
+        }
+        for (t, &known) in sums.iter().enumerate() {
+            let mut sum = known;
+            for j in (0..N.min(STEP - 1)).rev() {
+                sum += c[j] as i64 * w[N - 1 - j + t] as i64;
+            }
+            self.put(&mut w[N + t], sum);
+        }
+    }
+
+    /// Restores the last sample of `w`, which holds the N before it as well.
+    #[inline(always)]
+    fn one(&self, w: &mut [i32]) {
+        let sum = (0..N)
+            .map(|j| self.coefs[j] as i64 * w[N - 1 - j] as i64)
             .sum();
-        if let Some(v) = cur.first_mut() {
-            *v = wrap(v.wrapping_add(sum >> shift), bits);
+        self.put(&mut w[N], sum);
+    }
+
+    #[inline(always)]
+    fn put(&self, v: &mut i32, sum: i64) {
+        *v = wrap((*v as i64).wrapping_add(sum >> self.shift), self.bits) as i32;
+    }
+
+    /// Restores `s[from..]`.
+    #[inline(always)]
+    fn rest(&self, s: &mut [i32], from: usize) {
+        for i in from..s.len() {
+            if let Some(w) = s.get_mut(i - N..=i) {
+                self.one(w);
+            }
         }
     }
 }
 
-/// Decodes one subframe of `out.len()` samples at `bits` bits (already including the side
-/// channel's extra bit).
-fn decode_subframe(br: &mut BitReader, out: &mut [i64], bits: u32) -> FResult<()> {
+/// Adds the prediction to the residuals in `s`, which starts with `p.order` samples.
+fn lpc_restore(s: &mut [i32], p: &Lpc) {
+    fn run<const N: usize>(s: &mut [i32], p: &Lpc) {
+        let restore = Restore::<N>::new(p);
+        let mut i = N;
+        while let Some(w) = s.get_mut(i - N..i + STEP) {
+            restore.step(w);
+            i += STEP;
+        }
+        restore.rest(s, i);
+    }
+    with_order!(p.order, run(s, p));
+}
+
+/// [`lpc_restore`] of two channels side by side: one channel's steps leave much of the processor
+/// idle.
+fn lpc_restore_pair(a: &mut [i32], pa: &Lpc, b: &mut [i32], pb: &Lpc) {
+    fn run<const N: usize>(a: &mut [i32], pa: &Lpc, b: &mut [i32], pb: &Lpc) {
+        let (ra, rb) = (Restore::<N>::new(pa), Restore::<N>::new(pb));
+        let mut i = N;
+        while let (Some(wa), Some(wb)) = (a.get_mut(i - N..i + STEP), b.get_mut(i - N..i + STEP)) {
+            ra.step(wa);
+            rb.step(wb);
+            i += STEP;
+        }
+        ra.rest(a, i);
+        rb.rest(b, i);
+    }
+    // The lower order goes on as the higher one, with zeros for the missing coefficients.
+    let order = pa.order.max(pb.order);
+    if a.len() != b.len() || order > a.len() {
+        lpc_restore(a, pa);
+        lpc_restore(b, pb);
+        return;
+    }
+    lpc_restore(&mut a[..order], pa);
+    lpc_restore(&mut b[..order], pb);
+    with_order!(order, run(a, pa, b, pb));
+}
+
+/// [`lpc_restore`] for samples of any width.
+fn lpc_restore_wide(s: &mut [i64], p: &Lpc) {
+    let coefs = &p.coefs[..p.order];
+    for i in p.order..s.len() {
+        let sum: i64 = coefs
+            .iter()
+            .zip(s[..i].iter().rev())
+            .map(|(&c, &x)| c as i64 * x)
+            .sum();
+        s[i] = wrap(s[i].wrapping_add(sum >> p.shift), p.bits);
+    }
+}
+
+/// What is left to do to a subframe once its bits are read.
+struct Pending {
+    lpc: Option<Lpc>,
+    wasted: u32,
+}
+
+impl Pending {
+    fn shift_wasted<S: Sample>(&self, s: &mut [S]) {
+        if self.wasted > 0 {
+            s.iter_mut()
+                .for_each(|s| *s = S::cut(s.wide() << self.wasted));
+        }
+    }
+}
+
+/// Turns the residuals of `chans` into samples.
+fn finish_subframes(chans: &mut [Vec<i32>], pending: &[Pending]) {
+    for (chans, pending) in chans.chunks_mut(2).zip(pending.chunks(2)) {
+        match (&mut *chans, pending) {
+            ([a, b], [Pending { lpc: Some(pa), .. }, Pending { lpc: Some(pb), .. }]) => {
+                lpc_restore_pair(a, pa, b, pb)
+            }
+            (chans, pending) => {
+                for (chan, p) in chans.iter_mut().zip(pending) {
+                    if let Some(lpc) = &p.lpc {
+                        lpc_restore(chan, lpc);
+                    }
+                }
+            }
+        }
+        for (chan, p) in chans.iter_mut().zip(pending) {
+            p.shift_wasted(chan);
+        }
+    }
+}
+
+/// Reads one subframe of `out.len()` samples at `bits` bits (already including the side
+/// channel's extra bit); [`finish_subframes`] does the rest.
+fn decode_subframe<S: Sample>(br: &mut BitReader, out: &mut [S], bits: u32) -> FResult<Pending> {
     let block = out.len();
     if br.read(1)? != 0 {
         return Err(FrameError::Invalid("subframe padding bit set"));
@@ -313,14 +477,15 @@ fn decode_subframe(br: &mut BitReader, out: &mut [i64], bits: u32) -> FResult<()
         return Err(FrameError::Invalid("too many wasted bits"));
     }
     let sbits = bits - wasted;
+    let mut lpc = None;
     match kind {
         0 => {
             let v = br.read_signed(sbits)?;
-            out.fill(v);
+            out.fill(S::cut(v));
         }
         1 => {
             for s in out.iter_mut() {
-                *s = br.read_signed(sbits)?;
+                *s = S::cut(br.read_signed(sbits)?);
             }
         }
         8..=12 => {
@@ -329,7 +494,7 @@ fn decode_subframe(br: &mut BitReader, out: &mut [i64], bits: u32) -> FResult<()
                 return Err(FrameError::Invalid("fixed order above block size"));
             }
             for s in out.iter_mut().take(order) {
-                *s = br.read_signed(sbits)?;
+                *s = S::cut(br.read_signed(sbits)?);
             }
             decode_residual(br, out, order, block)?;
             fixed_restore(out, order, sbits);
@@ -340,7 +505,7 @@ fn decode_subframe(br: &mut BitReader, out: &mut [i64], bits: u32) -> FResult<()
                 return Err(FrameError::Invalid("LPC order above block size"));
             }
             for s in out.iter_mut().take(order) {
-                *s = br.read_signed(sbits)?;
+                *s = S::cut(br.read_signed(sbits)?);
             }
             let precision = br.read(4)? as u32 + 1;
             if precision == 16 {
@@ -350,27 +515,29 @@ fn decode_subframe(br: &mut BitReader, out: &mut [i64], bits: u32) -> FResult<()
             if shift < 0 {
                 return Err(FrameError::Invalid("negative LPC shift"));
             }
-            let mut coefs = [0i64; 32];
+            let mut coefs = [0i32; 32];
             for c in coefs.iter_mut().take(order) {
-                *c = br.read_signed(precision)?;
+                *c = br.read_signed(precision)? as i32;
             }
             decode_residual(br, out, order, block)?;
-            lpc_restore(out, coefs.get(..order).unwrap_or(&[]), shift as u32, sbits);
+            lpc = Some(Lpc {
+                coefs,
+                order,
+                shift: shift as u32,
+                bits: sbits,
+            });
         }
         _ => return Err(FrameError::Invalid("reserved subframe type")),
     }
-    if wasted > 0 {
-        for s in out.iter_mut() {
-            *s <<= wasted;
-        }
-    }
-    Ok(())
+    Ok(Pending { lpc, wasted })
 }
 
 /// Per-channel sample buffers reused from frame to frame.
 #[derive(Default)]
 pub(crate) struct FrameBuffers {
-    pub chans: Vec<Vec<i64>>,
+    chans: Vec<Vec<i32>>,
+    /// The side channel of 32-bit stereo, which has 33 bits.
+    side33: Vec<i64>,
 }
 
 /// Decodes the frame at the start of `data`, checking both CRCs. On success the channels'
@@ -387,16 +554,29 @@ pub(crate) fn decode_frame(
     if bufs.chans.len() < nch {
         bufs.chans.resize_with(nch, Vec::new);
     }
+    let chans = &mut bufs.chans[..nch];
     let body = data.get(h.header_len..).ok_or(FrameError::NeedMore)?;
     let mut br = BitReader::new(body);
-    for (ch, buf) in bufs.chans.iter_mut().take(nch).enumerate() {
+    let mut pending = [const {
+        Pending {
+            lpc: None,
+            wasted: 0,
+        }
+    }; 8];
+    let mut wide = None;
+    for (ch, (buf, pending)) in chans.iter_mut().zip(&mut pending).enumerate() {
         let side = match h.assignment {
             Assignment::Independent => false,
             Assignment::LeftSide | Assignment::MidSide => ch == 1,
             Assignment::SideRight => ch == 0,
         };
         buf.resize(block, 0);
-        decode_subframe(&mut br, buf, h.bits + side as u32)?;
+        if side && h.bits == 32 {
+            bufs.side33.resize(block, 0);
+            wide = Some((ch, decode_subframe(&mut br, &mut bufs.side33, 33)?));
+        } else {
+            *pending = decode_subframe(&mut br, buf, h.bits + side as u32)?;
+        }
     }
     br.align();
     let crc_at = h.header_len + br.byte_pos();
@@ -406,28 +586,50 @@ pub(crate) fn decode_frame(
     if crc16(covered) != stored {
         return Err(FrameError::Invalid("frame CRC-16 mismatch"));
     }
-    if let [a, b, ..] = bufs.chans.as_mut_slice() {
-        let (a, b) = (&mut a[..block], &mut b[..block]);
+    finish_subframes(chans, &pending);
+    // Half the side channel, which has the one bit that a sample of 33 bits loses in `chans`.
+    let mut half33 = None;
+    if let Some((ch, pending)) = wide {
+        let side = &mut bufs.side33[..];
+        if let Some(lpc) = &pending.lpc {
+            lpc_restore_wide(side, lpc);
+        }
+        pending.shift_wasted(side);
+        for (s, &v) in chans[ch].iter_mut().zip(side.iter()) {
+            *s = v as i32;
+        }
+        half33 = Some(side);
+    }
+    // Sums and differences wrap: what they pass above 32 bits is cut from the samples anyway.
+    if let [a, b, ..] = chans {
         match h.assignment {
             Assignment::Independent => {}
             Assignment::LeftSide => {
-                for (l, s) in a.iter().zip(b.iter_mut()) {
-                    *s = l - *s;
+                for (l, s) in a.iter().zip(b) {
+                    *s = l.wrapping_sub(*s);
                 }
             }
             Assignment::SideRight => {
-                for (s, r) in a.iter_mut().zip(b.iter()) {
-                    *s += r;
+                for (s, r) in a.iter_mut().zip(b) {
+                    *s = s.wrapping_add(*r);
                 }
             }
-            Assignment::MidSide => {
-                for (m, s) in a.iter_mut().zip(b.iter_mut()) {
-                    let mid = (*m << 1) | (*s & 1);
-                    let side = *s;
-                    *m = (mid + side) >> 1;
-                    *s = (mid - side) >> 1;
+            // The coded middle is (l + r) >> 1; the bit it lost is the lowest one of l - r.
+            Assignment::MidSide => match half33 {
+                None => {
+                    for (m, s) in a.iter_mut().zip(b) {
+                        let r = m.wrapping_sub(*s >> 1);
+                        *m = r.wrapping_add(*s);
+                        *s = r;
+                    }
                 }
-            }
+                Some(side) => {
+                    for ((m, r), &s) in a.iter_mut().zip(b).zip(side.iter()) {
+                        *r = m.wrapping_sub((s >> 1) as i32);
+                        *m = r.wrapping_add(s as i32);
+                    }
+                }
+            },
         }
     }
     Ok((h, crc_at + 2))
@@ -435,19 +637,20 @@ pub(crate) fn decode_frame(
 
 /// Interleaves the decoded channels of a frame into `out` (appending).
 pub(crate) fn interleave(bufs: &FrameBuffers, channels: usize, block: usize, out: &mut Vec<i32>) {
-    out.reserve(block * channels);
+    let start = out.len();
+    out.resize(start + block * channels, 0);
+    let out = &mut out[start..];
     match bufs.chans.as_slice() {
-        [a] if channels == 1 => out.extend(a.iter().take(block).map(|&v| v as i32)),
+        [a, ..] if channels == 1 => out.copy_from_slice(&a[..block]),
         [a, b, ..] if channels == 2 => {
-            for (&l, &r) in a.iter().zip(b.iter()).take(block) {
-                out.push(l as i32);
-                out.push(r as i32);
+            for ((o, &l), &r) in out.as_chunks_mut::<2>().0.iter_mut().zip(a).zip(b) {
+                *o = [l, r];
             }
         }
         chans => {
-            for i in 0..block {
-                for c in chans.iter().take(channels) {
-                    out.push(c.get(i).copied().unwrap_or(0) as i32);
+            for (i, o) in out.chunks_exact_mut(channels.max(1)).enumerate() {
+                for (o, c) in o.iter_mut().zip(chans) {
+                    *o = c.get(i).copied().unwrap_or(0);
                 }
             }
         }

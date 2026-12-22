@@ -7,6 +7,7 @@
 //! MSB-first bit reader over one packet. Reads past the end give zero bits and leave the position
 //! past the end, where the caller's checks find it; nothing here can index out of bounds.
 
+#[derive(Clone, Copy)]
 pub(crate) struct BitReader<'a> {
     data: &'a [u8],
     /// Position in bits from the start of `data`; may run past the end.
@@ -55,6 +56,19 @@ impl<'a> BitReader<'a> {
             }
             u64::from_be_bytes(a)
         }
+    }
+
+    /// The bits from `pos` on, at least 57 of them true, from the top down (zeros past the end).
+    #[inline(always)]
+    pub(crate) fn word_at(&self, pos: usize) -> u64 {
+        self.load64(pos >> 3) << (pos & 7)
+    }
+
+    /// The eight bytes at `byte`, when all of them are in the packet.
+    #[inline(always)]
+    pub(crate) fn whole64(&self, byte: usize) -> Option<u64> {
+        let word = self.data.get(byte..)?.first_chunk()?;
+        Some(u64::from_be_bytes(*word))
     }
 
     /// The next 32 bits at `pos` without moving (zeros past the end).
