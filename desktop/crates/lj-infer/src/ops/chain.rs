@@ -481,10 +481,14 @@ impl Attention {
             return None;
         }
         let scale = match self.scale {
-            Some((s, first)) => match f32s(get(s))? {
-                &[s] => Some((s, first)),
-                _ => return None,
-            },
+            Some((v, first)) => {
+                let t = get(v)?;
+                match f32s(Some(t))? {
+                    // (one of a higher rank would give the scores that rank)
+                    &[s] if t.shape.len() <= 4 => Some((s, first)),
+                    _ => return None,
+                }
+            }
             None => None,
         };
         // [batch or 1, heads or 1, m, n]

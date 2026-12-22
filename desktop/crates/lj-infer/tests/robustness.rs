@@ -110,6 +110,16 @@ fn model_bytes(op_node: Vec<u8>, initializers: &[Vec<u8>]) -> Vec<u8> {
     m
 }
 
+fn ints_attr(name: &str, v: &[u64]) -> Vec<u8> {
+    let mut a = Vec::new();
+    field_bytes(&mut a, 1, name.as_bytes());
+    for &x in v {
+        field_varint(&mut a, 8, x);
+    }
+    field_varint(&mut a, 20, 7); // INTS
+    a
+}
+
 fn uint8_initializer(name: &str, dims: &[u64], raw: &[u8]) -> Vec<u8> {
     let mut t = Vec::new();
     for &d in dims {
@@ -195,6 +205,46 @@ fn dense_layers_in_crossed_order_run() {
         assert_eq!(g.shape, w.shape, "{name}");
         assert_eq!(g.as_f32().unwrap(), w.as_f32().unwrap(), "{name}");
     }
+}
+
+/// A one-element factor of rank 5 makes attention's scores rank 5, which the last `Transpose`
+/// refuses, whether the operators run together or one by one.
+#[test]
+fn attention_with_a_factor_of_higher_rank_fails_the_same_way() {
+    let perm = |p: &[u64]| [ints_attr("perm", p)];
+    let nodes = [
+        node("Transpose", &["q"], &["tq"], &perm(&[0, 2, 1, 3])),
+        node("Transpose", &["k"], &["tk"], &perm(&[0, 2, 3, 1])),
+        node("MatMul", &["tq", "tk"], &["dots"], &[]),
+        node("Mul", &["dots", "factor"], &["scores"], &[]),
+        node("Softmax", &["scores"], &["p"], &[int_attr("axis", 3)]),
+        node("Transpose", &["v"], &["tv"], &perm(&[0, 2, 1, 3])),
+        node("MatMul", &["p", "tv"], &["heads"], &[]),
+        node("Transpose", &["heads"], &["y"], &perm(&[0, 2, 1, 3])),
+    ];
+    let x: Vec<f32> = (0..8).map(|i| i as f32 * 0.25 - 1.0).collect();
+    let dims: &[u64] = &[1, 2, 2, 2];
+    let mut results = Vec::new();
+    for factor in [&[1, 1, 1, 1][..], &[1, 1, 1, 1, 1]] {
+        let bytes = graph_bytes(
+            &nodes,
+            &[float_initializer("factor", factor, &0.5f32.to_le_bytes())],
+            &[("q", dims), ("k", dims), ("v", dims)],
+            &[("y", dims)],
+        );
+        let model = Model::from_bytes(&bytes).expect("model");
+        let inputs = ["q", "k", "v"].map(|n| (n, TensorView::f32(&[1, 2, 2, 2], &x)));
+        let mut s = Session::new(&model, Options::default());
+        let bits = |r: lj_infer::Result<lj_infer::Outputs>| {
+            r.map(|o| o[0].1.as_f32().unwrap().to_vec())
+                .map_err(|e| e.to_string())
+        };
+        let want = bits(s.run_traced(&inputs, &mut |_| {}));
+        assert_eq!(bits(s.run(&inputs)), want, "factor of shape {factor:?}");
+        results.push(want.is_ok());
+    }
+    // (axis 3 is not the last one of rank 5 either)
+    assert_eq!(results, [true, false]);
 }
 
 #[test]
