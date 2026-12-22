@@ -143,10 +143,19 @@ impl App {
         })
     }
 
-    /// The folder in front with all below it, as its Play, Shuffle and SMART take it.
-    pub(super) fn folder_tree_source(&self) -> Option<QueueSource> {
-        let folder = self.x.folder.as_ref()?;
-        Some(QueueSource::folder_tree(&folder.key, folder_name(folder)))
+    /// The folder `key`, or the one in front, as `folder_songs` takes it: with all below it, or
+    /// a row of the flat list with its own songs only.
+    pub(super) fn folder_source(&mut self, key: Option<&str>) -> Option<QueueSource> {
+        let folder = match key {
+            Some(key) => self.tree().node(key).cloned(),
+            None => self.x.folder.clone(),
+        }?;
+        let own = key.is_some() && self.settings.folders_as_list && self.page == Page::Folders;
+        let name = folder_name(&folder);
+        Some(match own {
+            true => QueueSource::folder_tracks(&folder.key, name),
+            false => QueueSource::folder_tree(&folder.key, name),
+        })
     }
 }
 

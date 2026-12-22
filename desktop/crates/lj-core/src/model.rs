@@ -26,6 +26,9 @@ pub struct TagInfo {
     pub track_number: Option<u32>,
     pub disc_number: Option<u32>,
     pub year: Option<i32>,
+    /// The year of the first release, when the tags keep it apart from `year` (a reissue's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_year: Option<i32>,
     pub genre: Option<String>,
     pub duration_ms: u64,
 }
@@ -42,6 +45,8 @@ pub struct Track {
     pub track_number: Option<u32>,
     pub disc_number: Option<u32>,
     pub year: Option<i32>,
+    /// As [`TagInfo::original_year`].
+    pub original_year: Option<i32>,
     pub genre: Option<String>,
     pub duration_ms: u64,
     pub file_size: u64,
@@ -67,6 +72,7 @@ impl Track {
             track_number: tags.track_number,
             disc_number: tags.disc_number,
             year: tags.year,
+            original_year: tags.original_year,
             genre: tags.genre,
             duration_ms: tags.duration_ms,
             file_size,
@@ -88,6 +94,7 @@ impl Track {
             track_number: self.track_number,
             disc_number: self.disc_number,
             year: self.year,
+            original_year: self.original_year,
             genre: self.genre.clone(),
             duration_ms: self.duration_ms,
         }

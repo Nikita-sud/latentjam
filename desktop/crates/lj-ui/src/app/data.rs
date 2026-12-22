@@ -12,7 +12,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, MutexGuard};
 
-use lj_history::favorites::Favorites;
+use lj_history::favorites::{Favorites, FavoritesChange};
 use lj_history::files::{names, LinesFile};
 use lj_history::recent_searches::{RecentSearchFile, RecentSearches};
 use lj_history::smart_exclusions::{SmartExclusionState, SmartExclusions};
@@ -218,6 +218,7 @@ impl Stores {
     }
 
     /// Whether SMART leaves the artist (a credit as shown) out.
+    #[cfg(test)]
     pub fn artist_excluded(&self, artist: &str) -> bool {
         self.exclusions.excludes_artist(Some(artist))
     }
@@ -232,6 +233,11 @@ impl Stores {
     /// again first when another writer changed it (one look at it when none did).
     pub fn toggle_track_exclusion(&mut self, ids: &[String]) -> io::Result<bool> {
         let exclude = !ids.iter().all(|i| self.track_excluded(i));
+        self.set_tracks_excluded(ids, exclude).map(|()| exclude)
+    }
+
+    /// Keeps every one of these tracks out of SMART, or lets them back in.
+    pub fn set_tracks_excluded(&mut self, ids: &[String], exclude: bool) -> io::Result<()> {
         let _data = self.fresh()?;
         let mut r = Ok(());
         for id in ids {
@@ -247,22 +253,31 @@ impl Stores {
             }
         }
         self.exclusions_changed(r.is_ok());
-        r.map(|()| exclude)
+        r
     }
 
-    /// "Don't recommend this artist", or "Recommend this artist again" when it is shown
-    /// excluded (as [`Stores::toggle_track_exclusion`] decides). Returns whether it is excluded
-    /// now.
-    pub fn toggle_artist_exclusion(&mut self, artist: &str) -> io::Result<bool> {
-        let exclude = !self.artist_excluded(artist);
+    /// Keeps every one of these artists out of SMART, or lets them back in.
+    pub fn set_artists_excluded(&mut self, names: &[String], exclude: bool) -> io::Result<()> {
         let _data = self.fresh()?;
-        let r = if exclude {
-            self.exclusions_file.exclude_artist(artist)
-        } else {
-            self.exclusions_file.include_artist(artist)
-        };
+        let r = names.iter().try_for_each(|name| {
+            if exclude {
+                self.exclusions_file.exclude_artist(name)
+            } else {
+                self.exclusions_file.include_artist(name)
+            }
+        });
         self.exclusions_changed(r.is_ok());
-        r.map(|()| exclude)
+        r
+    }
+
+    /// The names of [`Self::exclusions`] that keep a track of this credit out of SMART: those
+    /// SMART found (`found`) that still are excluded, and the credit itself.
+    pub fn artists_hiding(&self, credit: &str, found: Vec<String>) -> Vec<String> {
+        let same = |a: &str| lj_history::kotlin::equals_ignore_case(a, credit.trim());
+        (self.exclusions.artists.iter())
+            .filter(|a| found.contains(a) || same(a))
+            .cloned()
+            .collect()
     }
 
     /// Lets one excluded track (by id) or artist back in.
@@ -335,24 +350,35 @@ impl Stores {
     }
 
     /// The phone's rule for several tracks: Favorite adds those that are not yet; when every one
-    /// already is, Unfavorite removes them all. Returns (added, removed).
+    /// already is, Unfavorite removes them all.
     ///
     /// Which of the two it is, is decided on the list the window shows (the copy in memory),
     /// before a restore or a merge that committed meanwhile is read: a click on Favorite only
     /// ever adds, even when the files read again already heart every one of the tracks, and a
     /// click on Unfavorite only ever removes.
-    pub fn toggle_favorites(&mut self, ids: &[String]) -> io::Result<(usize, usize)> {
+    pub fn toggle_favorites(&mut self, ids: &[String]) -> io::Result<FavoritesChange> {
         let add = !self.all_favorite(ids);
         self.change_favorites(ids, add)
     }
 
     /// Hearts every one of `ids` that is not yet, and never takes a heart back ("Add to
-    /// Favorites" of an M3U import or of a playlist). Returns how many were added.
-    pub fn add_favorites(&mut self, ids: &[String]) -> io::Result<usize> {
-        self.change_favorites(ids, true).map(|(added, _)| added)
+    /// Favorites" of an M3U import or of a playlist).
+    pub fn add_favorites(&mut self, ids: &[String]) -> io::Result<FavoritesChange> {
+        self.change_favorites(ids, true)
     }
 
-    fn change_favorites(&mut self, ids: &[String], add: bool) -> io::Result<(usize, usize)> {
+    /// Puts the hearts back as they were before `change`; `false` when they changed since, and
+    /// the newer change stays (`undoBulk`).
+    pub fn undo_favorites(&mut self, change: &FavoritesChange) -> io::Result<bool> {
+        let _data = self.fresh()?;
+        let r = self
+            .favorites
+            .replace_if_unchanged(&change.after, &change.before);
+        self.reload_favorites();
+        r
+    }
+
+    fn change_favorites(&mut self, ids: &[String], add: bool) -> io::Result<FavoritesChange> {
         let _data = self.fresh()?;
         // Not read yet (the file could not be): read before the change, so that the list as it
         // was is seen first (`first_favorites`) and the change is one to it.
@@ -361,11 +387,9 @@ impl Stores {
         }
         let hist: Vec<HistoryId> = ids.iter().map(HistoryId::new).collect();
         let r = if add {
-            self.favorites.add_all(&hist).map(|c| (c.added_count(), 0))
+            self.favorites.add_all(&hist)
         } else {
-            self.favorites
-                .remove_all(&hist)
-                .map(|c| (0, c.removed_count()))
+            self.favorites.remove_all(&hist)
         };
         self.reload_favorites();
         r
@@ -494,6 +518,12 @@ impl Stores {
         self.after(r)
     }
 
+    /// Whether the list is every playlist there is: read, and none in it this version cannot
+    /// read.
+    pub fn playlists_complete(&self) -> bool {
+        self.playlists_known && !self.playlists.holds_unread_playlists().unwrap_or(true)
+    }
+
     /// The covers the playlists name, read from the store; `None` while it holds a playlist this
     /// version cannot read, which may name any of them.
     pub fn playlist_cover_refs(&self) -> Option<HashSet<String>> {
@@ -546,6 +576,13 @@ impl Stores {
         let r = self
             .playlists
             .replace_tracks_if_unchanged(id, &before, &after, None, None);
+        self.after(r)
+    }
+
+    /// Gives the playlist another place in the list.
+    pub fn move_playlist(&mut self, id: &str, to: usize) -> io::Result<()> {
+        let _data = self.fresh()?;
+        let r = self.playlists.move_to(id, to as i64);
         self.after(r)
     }
 
@@ -656,6 +693,10 @@ mod tests {
         d
     }
 
+    fn counts(c: &FavoritesChange) -> (usize, usize) {
+        (c.added_count(), c.removed_count())
+    }
+
     #[test]
     fn favorites_read_a_phone_file_and_toggle_as_the_phone() {
         let d = scratch("fav");
@@ -664,16 +705,18 @@ mod tests {
         let mut s = Stores::open(&d);
         assert_eq!(s.favorite_list, ["/m/b.flac", "/m/a.mp3"]);
         // Not all in: adds the missing one only.
-        let (added, removed) = s
-            .toggle_favorites(&["/m/a.mp3".into(), "/m/c.ogg".into()])
-            .unwrap();
+        let (added, removed) = counts(
+            &s.toggle_favorites(&["/m/a.mp3".into(), "/m/c.ogg".into()])
+                .unwrap(),
+        );
         assert_eq!((added, removed), (1, 0));
         assert!(s.is_favorite("/m/c.ogg"));
         assert_eq!(s.favorite_list[0], "/m/c.ogg", "newest first");
         // All in: removes them all.
-        let (added, removed) = s
-            .toggle_favorites(&["/m/a.mp3".into(), "/m/c.ogg".into()])
-            .unwrap();
+        let (added, removed) = counts(
+            &s.toggle_favorites(&["/m/a.mp3".into(), "/m/c.ogg".into()])
+                .unwrap(),
+        );
         assert_eq!((added, removed), (0, 2));
         let text = fs::read_to_string(d.join("favorites.txt")).unwrap();
         assert_eq!(text.lines().collect::<Vec<_>>(), ["/m/b.flac"]);
@@ -728,7 +771,7 @@ mod tests {
         let added = s
             .add_favorites(&["/m/a.flac".into(), "/m/b.flac".into()])
             .unwrap();
-        assert_eq!(added, 0);
+        assert_eq!(added.added_count(), 0);
         assert_eq!(s.favorite_list, ["/m/b.flac", "/m/a.flac"]);
         // Favorite (the heart button, F) on what showed as not hearted adds as well, never
         // removes: the click is read as the window showed it.
@@ -737,16 +780,17 @@ mod tests {
             &d,
             &[("favorites.txt", b"/m/c.flac\n/m/b.flac\n/m/a.flac\n")],
         );
-        let (added, removed) = s.toggle_favorites(&["/m/c.flac".into()]).unwrap();
+        let (added, removed) = counts(&s.toggle_favorites(&["/m/c.flac".into()]).unwrap());
         assert_eq!((added, removed), (0, 0));
         assert!(s.is_favorite("/m/c.flac"));
         // And Unfavorite on what showed as hearted only removes, whatever the files say now.
-        let (added, removed) = s.toggle_favorites(&["/m/c.flac".into()]).unwrap();
+        let (added, removed) = counts(&s.toggle_favorites(&["/m/c.flac".into()]).unwrap());
         assert_eq!((added, removed), (0, 1));
         restore(&d, &[("favorites.txt", b"/m/b.flac\n/m/a.flac\n")]);
-        let (added, removed) = s
-            .toggle_favorites(&["/m/a.flac".into(), "/m/b.flac".into()])
-            .unwrap();
+        let (added, removed) = counts(
+            &s.toggle_favorites(&["/m/a.flac".into(), "/m/b.flac".into()])
+                .unwrap(),
+        );
         assert_eq!((added, removed), (0, 2));
         assert!(s.favorite_list.is_empty());
         let _ = fs::remove_dir_all(d);
@@ -949,9 +993,26 @@ mod tests {
         let mut s = Stores::open(&d);
         assert!(!s.artist_excluded("Vey"));
         restore_exclusions(&d, &[excluded_artist("vey")]);
-        assert!(s.toggle_artist_exclusion("Vey").unwrap());
+        s.set_artists_excluded(&["Vey".into()], true).unwrap();
         assert!(s.artist_excluded("Vey"));
         assert_eq!(exclusions_on_disk(&d), [excluded_artist("vey")]);
+        let _ = fs::remove_dir_all(d);
+    }
+
+    /// A song of two artists hidden by each of two names: both are let back in together.
+    #[test]
+    fn every_artist_that_hides_a_song_is_let_back_in() {
+        let d = scratch("excl-joint");
+        let mut s = Stores::open(&d);
+        let names = ["Queen", "queen, david bowie", "Vey"].map(String::from);
+        s.set_artists_excluded(&names, true).unwrap();
+        // What SMART found, less what has been let back in since.
+        let found = vec!["Queen".to_string(), "Gone".to_string()];
+        let hiding = s.artists_hiding("Queen, David Bowie", found);
+        assert_eq!(hiding, names[..2]);
+        s.set_artists_excluded(&hiding, false).unwrap();
+        assert_eq!(exclusions_on_disk(&d), [excluded_artist("Vey")]);
+        assert!(s.artists_hiding("Queen, David Bowie", hiding).is_empty());
         let _ = fs::remove_dir_all(d);
     }
 

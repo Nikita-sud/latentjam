@@ -438,7 +438,6 @@ pub fn titles<'a>(
         .artist
         .clone()
         .unwrap_or_else(|| s::unknown_artist().to_string());
-    let artist_page = song.and_then(|i| app.lib.artist_of(i));
     let album_page = song.and_then(|i| app.lib.album_key(i));
     let link = |words: String, to: Option<Page>| -> El<'a> {
         let c = clip(words, sub_ty).color(dim).width(Length::Shrink);
@@ -451,7 +450,8 @@ pub fn titles<'a>(
             None => c.into(),
         }
     };
-    let mut sub = row![link(artist_name, artist_page.map(Page::Artist))].align_y(Alignment::Center);
+    let artist = artist_link(app, artist_name, song, sub_ty, dim);
+    let mut sub = row![artist].align_y(Alignment::Center);
     if let Some(album) = t.album.clone().filter(|a| !a.is_empty()) {
         sub = sub.push(label(" \u{2014} ", sub_ty, dim));
         sub = sub.push(link(album, album_page.map(Page::Album)));
@@ -462,6 +462,32 @@ pub fn titles<'a>(
             .into();
     }
     column![clip(title, title_ty).color(on), sub].into()
+}
+
+/// An artist line that opens the artist's page, or, for a song of several, asks which.
+pub(super) fn artist_link<'a>(
+    app: &App,
+    words: String,
+    song: Option<usize>,
+    ty: Type,
+    color: Color,
+) -> El<'a> {
+    let line = clip(words, ty).color(color).width(Length::Shrink);
+    let artists = song.map(|i| app.lib.artists_of(i)).unwrap_or_default();
+    let press = |line, m: Message| {
+        button(line)
+            .padding(0)
+            .style(styles::bare(color))
+            .on_press(m)
+    };
+    match (artists.as_slice(), song) {
+        ([one], _) => press(line, Message::Go(Page::Artist(*one))).into(),
+        ([_, ..], Some(song)) => anchor(press(line, Message::Nothing), move |r| {
+            Message::Menu(MenuKind::Artists(song), r)
+        })
+        .into(),
+        _ => line.into(),
+    }
 }
 
 pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {

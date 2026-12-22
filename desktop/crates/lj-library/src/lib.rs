@@ -32,6 +32,7 @@ pub mod m3u;
 pub mod music_library;
 pub mod natural_order;
 pub mod playlist;
+pub mod playlist_orders;
 pub mod playlist_sorting;
 pub mod song_sorting;
 pub mod track;
@@ -44,6 +45,7 @@ pub use folder_tree::{FolderNode, FolderPlace, FolderTree};
 pub use playlist::{
     DefaultPlaylists, FilePlaylistStore, Playlist, PlaylistStore, PlaylistTrackChange,
 };
+pub use playlist_orders::PlaylistSortOrders;
 pub use playlist_sorting::PlaylistSort;
 pub use song_sorting::{SongSection, SongSort, SongSortDirection};
 pub use track::{Track, TrackDescriptor, TrackId};

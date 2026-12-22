@@ -5,21 +5,25 @@
 //! questions) and the snackbar with Undo.
 
 use iced::widget::{
-    center, column, container, mouse_area, opaque, row, scrollable, text, text_input, Space,
+    center, column, container, mouse_area, opaque, progress_bar, row, scrollable, text,
+    text_editor, text_input, Space,
 };
 use iced::{Alignment, Background, Border, Color, Length, Padding};
 
 use super::El;
 use crate::app::cover_edit::{Ce, PREVIEW};
-use crate::app::extra::{Dialog, HistoryChoice, DIALOG_FIELD, X};
+use crate::app::extra::{BulkScope, Dialog, HistoryChoice, DIALOG_FIELD, X};
 use crate::app::tagform::{BulkForm, CoverChoice, CoverField, Field, TagForm};
 use crate::app::{App, Message};
 use crate::strings as s;
 use crate::theme::styles::{self, Kind};
-use crate::theme::{alpha, Type, BODY, CAPTION, MEDIUM, SECONDARY, SEMIBOLD};
+use crate::theme::{alpha, Pal, Type, BODY, CAPTION, MEDIUM, SECONDARY, SEMIBOLD};
 use crate::ui::components::{cover, kind_button, label, para};
 use crate::ui::layout::Frame;
 use crate::ui::widgets::clip::clip;
+
+/// The lyrics' box is at least and at most this high.
+const LYRICS_ROOM: (f32, f32) = (96.0, 220.0);
 
 /// A question about deleting the listening history, and that its damaged copies go too.
 fn with_copies(question: &str) -> String {
@@ -102,32 +106,7 @@ fn field<'a>(
     let mut input = text_input(placeholder, value)
         .size(15)
         .padding(Padding::from([10.0, 12.0]))
-        .style(move |_, status| {
-            let focused = matches!(status, text_input::Status::Focused { .. });
-            // Read only (a file the editor does not write, or a save under way): a fainter
-            // outline and quieter words.
-            let off = matches!(status, text_input::Status::Disabled);
-            text_input::Style {
-                background: Background::Color(if p.dark { p.cont } else { p.bg }),
-                border: Border {
-                    color: if bad {
-                        p.err
-                    } else if focused {
-                        p.on
-                    } else if off {
-                        alpha(p.outline, 0.5)
-                    } else {
-                        p.outline
-                    },
-                    width: if focused || bad { 2.0 } else { 1.0 },
-                    radius: r.into(),
-                },
-                icon: p.dim,
-                placeholder: alpha(p.dim, 0.8),
-                value: if off { p.dim } else { p.on },
-                selection: alpha(p.primary, 0.35),
-            }
-        })
+        .style(move |_, status| box_style(p, r, bad, status))
         .on_submit(x(X::Submit));
     if let Some(id) = id {
         input = input.id(id);
@@ -142,7 +121,7 @@ fn field<'a>(
     col.width(Length::Fill).into()
 }
 
-fn name_dialog<'a>(app: &'a App, f: &Frame, rename: bool, value: &'a str) -> El<'a> {
+fn name_dialog<'a>(app: &'a App, f: &Frame, rename: bool, value: &'a str, failed: bool) -> El<'a> {
     let look = app.look;
     let ok = !value.trim().is_empty() || !rename;
     let body = column![
@@ -158,7 +137,7 @@ fn name_dialog<'a>(app: &'a App, f: &Frame, rename: bool, value: &'a str) -> El<
             app,
             s::playlist_name(),
             value,
-            None,
+            failed.then(s::manage_failed),
             Some(DIALOG_FIELD),
             Some(Box::new(|v| x(X::Name(v)))),
             s::untitled_playlist(),
@@ -309,9 +288,12 @@ fn info_dialog<'a>(app: &'a App, f: &Frame, info: &'a crate::app::extra::Info) -
     let can_edit = !info.loading;
     let body = column![
         head,
-        scrollable(rows)
-            .style(styles::scrollbar(p))
-            .height(Length::Shrink),
+        container(
+            scrollable(rows)
+                .style(styles::scrollbar(p))
+                .height(Length::Shrink)
+        )
+        .max_height(fields_room(f, 96.0)),
         buttons(vec![
             kind_button(
                 look,
@@ -467,9 +449,78 @@ fn tag_fields<'a>(app: &'a App, form: &'a TagForm, saving: bool, wide: bool) -> 
             col = col.push(input(fl));
         }
     }
-    // Lyrics: several lines in the file; a line here (the phone's sheet has the same field).
-    col = col.push(input(Field::Lyrics));
+    col = col.push(lyrics_field(app, form, saving));
     col.into()
+}
+
+/// The lyrics with their lines, taller as they are until it scrolls.
+fn lyrics_field<'a>(app: &'a App, form: &'a TagForm, saving: bool) -> El<'a> {
+    let p = app.look.p;
+    let r = app.look.r(10.0);
+    let read_only = form.refused.is_some();
+    let mut editor = text_editor(&form.lyrics.content)
+        .size(15)
+        .padding(Padding::from([10.0, 12.0]))
+        .min_height(LYRICS_ROOM.0)
+        .style(move |_, status| {
+            let look = box_style(p, r, false, box_state(status));
+            text_editor::Style {
+                background: look.background,
+                border: look.border,
+                placeholder: look.placeholder,
+                value: look.value,
+                selection: look.selection,
+            }
+        });
+    // One that cannot be typed in does not scroll by itself either: it shows every line.
+    if !read_only {
+        editor = editor.max_height(LYRICS_ROOM.1);
+    }
+    if !read_only && !saving {
+        editor = editor.on_action(|a| x(X::LyricsBox(a)));
+    }
+    column![
+        label(Field::Lyrics.label().to_string(), CAPTION, p.dim),
+        editor
+    ]
+    .spacing(6)
+    .width(Length::Fill)
+    .into()
+}
+
+fn box_state(status: text_editor::Status) -> text_input::Status {
+    match status {
+        text_editor::Status::Focused { is_hovered } => text_input::Status::Focused { is_hovered },
+        text_editor::Status::Disabled => text_input::Status::Disabled,
+        _ => text_input::Status::Active,
+    }
+}
+
+/// The look of a box to type in. Read only (a file the editor does not write, or a save under
+/// way): a fainter outline and quieter words.
+fn box_style(p: Pal, r: f32, bad: bool, status: text_input::Status) -> text_input::Style {
+    let focused = matches!(status, text_input::Status::Focused { .. });
+    let off = matches!(status, text_input::Status::Disabled);
+    text_input::Style {
+        background: Background::Color(if p.dark { p.cont } else { p.bg }),
+        border: Border {
+            color: if bad {
+                p.err
+            } else if focused {
+                p.on
+            } else if off {
+                alpha(p.outline, 0.5)
+            } else {
+                p.outline
+            },
+            width: if focused || bad { 2.0 } else { 1.0 },
+            radius: r.into(),
+        },
+        icon: p.dim,
+        placeholder: alpha(p.dim, 0.8),
+        value: if off { p.dim } else { p.on },
+        selection: alpha(p.primary, 0.35),
+    }
 }
 
 fn tags_dialog<'a>(
@@ -557,11 +608,35 @@ fn tags_dialog<'a>(
     modal(app, f, 640.0, body.into())
 }
 
+/// How many files a list of refused or unchanged ones names (BulkTagForm.kt).
+const LISTED: usize = 20;
+
+/// `head`, then a line a file with why it is left as it is.
+fn files_and_reasons<'a>(app: &'a App, head: String, files: &[(String, String)]) -> El<'a> {
+    let p = app.look.p;
+    let mut col = column![para(head, SECONDARY, p.on)].spacing(4);
+    for (id, why) in files.iter().take(LISTED) {
+        let track = (app.lib.by_id.get(id.as_str())).and_then(|&i| app.lib.core.get(i));
+        let name = match track {
+            Some(t) if !t.title.trim().is_empty() => t.title.to_string(),
+            Some(t) => (t.path.file_name())
+                .map_or_else(|| id.clone(), |n| n.to_string_lossy().into_owned()),
+            None => id.clone(),
+        };
+        col = col.push(para(s::bulk_file_reason(&name, why), SECONDARY, p.dim));
+    }
+    if files.len() > LISTED {
+        let more = s::bulk_more(files.len() - LISTED);
+        col = col.push(para(more, SECONDARY, p.dim));
+    }
+    col.into()
+}
+
 fn bulk_dialog<'a>(
     app: &'a App,
     f: &Frame,
     count: usize,
-    album: bool,
+    scope: BulkScope,
     form: Option<&'a BulkForm>,
     error: Option<&'a str>,
     saving: bool,
@@ -571,10 +646,10 @@ fn bulk_dialog<'a>(
     let mut body = column![
         title(
             app,
-            if album {
-                s::edit_album()
-            } else {
-                s::edit_tags()
+            match scope {
+                BulkScope::Album => s::edit_album(),
+                BulkScope::Artist => s::edit_artist(),
+                BulkScope::Tracks => s::edit_tags(),
             }
         ),
         label(s::bulk_files(count), SECONDARY, p.dim)
@@ -583,11 +658,13 @@ fn bulk_dialog<'a>(
     match form {
         None if error.is_none() => body = body.push(label(s::reading_file(), BODY, p.dim)),
         None => {}
+        Some(form) if form.result.is_some() => {}
         Some(form) => {
-            if form.refused > 0 {
-                body = body.push(para(s::bulk_refused(form.refused), SECONDARY, p.dim));
-            }
             let mut col = column![].spacing(14);
+            if !form.left_out.is_empty() {
+                let head = s::bulk_refused(form.left_out.len());
+                col = col.push(files_and_reasons(app, head, &form.left_out));
+            }
             // The first file's picture stands for "the cover" (BulkTagEditorSheet.kt).
             let current = form
                 .files
@@ -608,7 +685,7 @@ fn bulk_dialog<'a>(
                 .spacing(16)
                 .align_y(Alignment::Center),
             );
-            for (fl, b) in form.ordered(album) {
+            for (fl, b) in form.ordered(scope == BulkScope::Album) {
                 let fl = *fl;
                 // An emptied box keeps the value the files share, which it goes on naming.
                 let placeholder = match &b.common {
@@ -678,15 +755,60 @@ fn bulk_dialog<'a>(
                     .style(styles::scrollbar(p))
                     .height(Length::Shrink),
                 )
-                .max_height(fields_room(
-                    f,
-                    48.0 + if form.refused > 0 { 50.0 } else { 0.0 },
-                )),
+                .max_height(fields_room(f, 48.0 + if saving { 32.0 } else { 0.0 })),
             );
         }
     }
     if let Some(e) = error {
         body = body.push(para(e.to_string(), SECONDARY, p.err));
+    }
+    if let (true, Some(form)) = (saving, form) {
+        let done = form.done as f32 / form.files.len().max(1) as f32;
+        let words = s::bulk_saving(form.done, form.files.len());
+        body = body.push(
+            column![
+                progress_bar(0.0..=1.0, done)
+                    .girth(4.0)
+                    .style(move |_| progress_bar::Style {
+                        background: Background::Color(alpha(p.primary, 0.2)),
+                        bar: Background::Color(p.primary),
+                        border: Border::default(),
+                    }),
+                label(words, SECONDARY, p.dim)
+            ]
+            .spacing(8),
+        );
+        let on = !form.stop.load(std::sync::atomic::Ordering::Relaxed);
+        body = body.push(buttons(vec![kind_button(
+            look,
+            Kind::Tonal,
+            s::bulk_stop(),
+            None,
+            40.0,
+            on.then(|| x(X::BulkStop)),
+        )]));
+        return modal(app, f, 640.0, body.into());
+    }
+    if let Some(done) = form.and_then(|f| f.result.as_ref()) {
+        body = body.push(label(s::bulk_result(done.saved, done.total), BODY, p.on));
+        let head = s::bulk_not_changed(done.not_changed.len());
+        body = body.push(
+            container(
+                scrollable(files_and_reasons(app, head, &done.not_changed))
+                    .style(styles::scrollbar(p))
+                    .height(Length::Shrink),
+            )
+            .max_height(fields_room(f, 80.0)),
+        );
+        body = body.push(buttons(vec![kind_button(
+            look,
+            Kind::Filled,
+            s::done(),
+            None,
+            40.0,
+            Some(x(X::Cancel)),
+        )]));
+        return modal(app, f, 640.0, body.into());
     }
     let can = form.is_some_and(|f| f.can_save()) && !saving;
     body = body.push(buttons(vec![
@@ -714,7 +836,12 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
     let look = app.look;
     let p = look.p;
     Some(match app.x.dialog.as_ref()? {
-        Dialog::Name { rename, value, .. } => name_dialog(app, f, rename.is_some(), value),
+        Dialog::Name {
+            rename,
+            value,
+            failed,
+            ..
+        } => name_dialog(app, f, rename.is_some(), value, *failed),
         Dialog::Info(info) => info_dialog(app, f, info),
         Dialog::Tags { discard: true, .. } | Dialog::Bulk { discard: true, .. } => {
             discard_box(app, f)
@@ -728,7 +855,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
         } => tags_dialog(app, f, *song, form.as_deref(), error.as_deref(), *saving),
         Dialog::Bulk {
             count,
-            album,
+            scope,
             form,
             error,
             saving,
@@ -737,7 +864,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
             app,
             f,
             *count,
-            *album,
+            *scope,
             form.as_deref(),
             error.as_deref(),
             *saving,

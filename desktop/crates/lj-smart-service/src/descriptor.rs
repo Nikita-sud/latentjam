@@ -140,6 +140,7 @@ mod tests {
             track_number: Some(3),
             disc_number: Some(1),
             year: Some(1999),
+            original_year: None,
             genre: Some("Pop".into()),
             duration_ms: 201_000,
             file_size: 4_000_000,

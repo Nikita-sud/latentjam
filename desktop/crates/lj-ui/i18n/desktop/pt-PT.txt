@@ -128,10 +128,6 @@ pt-PT: Ordem inversa
 en: Reading your music…
 pt-PT: A ler as suas músicas…
 
-[add_to_playlist_soon]
-en: Playlists are not in the desktop app yet
-pt-PT: As playlists ainda não existem na app para computador
-
 [close_queue]
 en: Close queue
 pt-PT: Fechar fila
@@ -584,12 +580,6 @@ en.one: %1$d track in this playlist is not on this computer.
 en.other: %1$d tracks in this playlist are not on this computer.
 pt-PT.one: %1$d faixa desta playlist não está neste computador.
 pt-PT.other: %1$d faixas desta playlist não estão neste computador.
-
-[bulk_refused]
-en.one: %1$d file can't be edited and is left as it is.
-en.other: %1$d files can't be edited and are left as they are.
-pt-PT.one: %1$d ficheiro não pode ser editado e fica como está.
-pt-PT.other: %1$d ficheiros não podem ser editados e ficam como estão.
 
 [language_system]
 ## The choice that follows the computer's own language list.

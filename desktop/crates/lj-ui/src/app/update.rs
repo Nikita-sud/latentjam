@@ -8,7 +8,7 @@ use std::sync::Arc;
 use iced::futures::channel::oneshot;
 use iced::widget::operation::{self, AbsoluteOffset};
 use iced::{window, Point, Rectangle, Size, Task};
-use lj_library::SongSortDirection;
+use lj_library::{AlbumSort, SongSortDirection};
 use lj_player::{Command, PickSurface, QueueSource, QueueSourceKind};
 
 use super::keys::{self, Action};
@@ -239,6 +239,8 @@ impl App {
                 }
                 // The scanned files less the hidden ones (`rebuild_library`).
                 self.send(Command::SetLibrary(lib.core.clone()));
+                // An open menu names its songs by their places in the library that goes now.
+                self.menu = None;
                 let old = std::mem::replace(&mut self.lib, lib);
                 let tree = self.x.folder_tree.take();
                 let folder = self.x.folder.take();
@@ -299,7 +301,7 @@ impl App {
             Message::Row(e) => self.row_event(e),
             Message::Queue(e) => self.queue_event(e),
             Message::Jump(item) => {
-                let y = self.item_offsets().start(item);
+                let y = self.list_top() + self.item_offsets().start(item);
                 operation::scroll_to(
                     MAIN_LIST,
                     AbsoluteOffset {
@@ -313,6 +315,20 @@ impl App {
                     return Task::none();
                 }
                 match self.page {
+                    Page::Artist(_) => {
+                        let (by, dir) = self.artist_album_sort();
+                        self.set_artist_album_sort((by, dir.toggled()));
+                    }
+                    Page::Artists | Page::Genres => {
+                        let st = &mut self.settings;
+                        st.group_orders_chosen = true;
+                        let desc = if self.page == Page::Artists {
+                            &mut st.artists_desc
+                        } else {
+                            &mut st.genres_desc
+                        };
+                        *desc = !*desc;
+                    }
                     Page::Albums => {
                         self.album_sort.1 = self.album_sort.1.toggled();
                         self.settings.album_desc =
@@ -893,11 +909,15 @@ impl App {
                 None => Sections::default(),
             },
             Page::Artist(i) => match lib.catalog.artists.get(*i) {
-                Some(a) => one(lib.indices(&a.tracks)),
+                Some(a) => {
+                    let (by, dir) = self.artist_album_sort();
+                    library::artist_sections(&lib, &a.tracks, by, dir)
+                }
                 None => Sections::default(),
             },
+            // By title, as the phone lists a genre.
             Page::Genre(i) => match lib.catalog.genres.get(*i) {
-                Some(g) => one(lib.indices(&g.tracks)),
+                Some(g) => library::title_sections(&lib, &g.tracks),
                 None => Sections::default(),
             },
             Page::Mix(key) => match &self.fy.mix {
@@ -905,10 +925,12 @@ impl App {
                 _ => Sections::default(),
             },
             Page::Artists => {
-                library::name_sections(lib.catalog.artists.iter().map(|a| a.name.clone()))
+                let names = lib.catalog.artists.iter().map(|a| a.name.as_deref());
+                library::name_sections(names, self.settings.artists_desc)
             }
             Page::Genres => {
-                library::name_sections(lib.catalog.genres.iter().map(|g| g.name.clone()))
+                let names = lib.catalog.genres.iter().map(|g| g.name.as_deref());
+                library::name_sections(names, self.settings.genres_desc)
             }
             Page::Albums => {
                 let groups = library::album_sections(&lib, self.album_sort.0, self.album_sort.1);
@@ -953,6 +975,18 @@ impl App {
             .collect()
     }
 
+    /// The order of an artist page's albums: the phone's Year, newest first, until chosen.
+    pub fn artist_album_sort(&self) -> (AlbumSort, SongSortDirection) {
+        let c = lj_backup::settings::strict_artist_album_sort(&self.settings.artist_album_sort)
+            .unwrap_or(lj_backup::settings::DEFAULT_ARTIST_ALBUM_SORT);
+        (c.sort, c.direction)
+    }
+
+    fn set_artist_album_sort(&mut self, (by, dir): (AlbumSort, SongSortDirection)) {
+        use lj_backup::settings::{encode_album_sort, SortChoice};
+        self.settings.artist_album_sort = encode_album_sort(SortChoice::new(by, dir));
+    }
+
     /// Heights of the page's list items.
     pub fn item_offsets(&self) -> Offsets {
         if self.page == Page::Albums {
@@ -966,6 +1000,7 @@ impl App {
         let lyrics = (self.page == Page::Search).then_some(&self.searching.snippets);
         Offsets::new(self.list.sections.items.iter().map(|it| match it {
             Item::Header(_) => size::LETTER,
+            Item::Chapter(_) => size::CHAPTER,
             Item::Row(_, song) if lyrics.is_some_and(|l| l.contains_key(song)) => {
                 super::search::row_height(true)
             }
@@ -974,17 +1009,12 @@ impl App {
         }))
     }
 
-    fn reveal(&mut self, n: usize) -> Task<Message> {
+    pub(super) fn reveal(&mut self, n: usize) -> Task<Message> {
         let Some(&item) = self.list.sections.rows.get(n) else {
             return Task::none();
         };
         let offsets = self.item_offsets();
-        // The album and playlist pages have the hero above their rows, a folder its actions.
-        let top = match self.page {
-            Page::Album(_) | Page::Playlist(_) => self.hero_height(),
-            Page::Folders | Page::Folder(_) => crate::views::folder_top(self),
-            _ => 0.0,
-        };
+        let top = self.list_top();
         let shifted = offsets.reveal(item, self.list.scroll - top, self.list_height());
         match shifted {
             Some(y) => operation::scroll_to(
@@ -998,6 +1028,16 @@ impl App {
         }
     }
 
+    /// What scrolls above the page's rows: the album and playlist pages have the hero there, a
+    /// folder its actions.
+    pub fn list_top(&self) -> f32 {
+        match self.page {
+            Page::Album(_) | Page::Playlist(_) => self.hero_height(),
+            Page::Folders | Page::Folder(_) => crate::views::folder_top(self),
+            _ => 0.0,
+        }
+    }
+
     /// The height the page's list has on screen.
     pub fn list_height(&self) -> f32 {
         (self.frame().body_height() - size::HEADER).max(0.0)
@@ -1005,7 +1045,10 @@ impl App {
 
     pub fn hero_height(&self) -> f32 {
         let narrow = self.frame().mode == crate::ui::layout::Mode::Narrow;
-        (if narrow { 132.0 } else { 200.0 }) + 24.0
+        // Narrow, the line on files that are gone does not fit beside the small cover.
+        let gone = !self.x.pl_gone.is_empty() && matches!(self.page, Page::Playlist(_));
+        let more = if narrow && gone { 56.0 } else { 0.0 };
+        (if narrow { 132.0 } else { 200.0 }) + 24.0 + more
     }
 
     // ----- playing -----
@@ -1273,10 +1316,10 @@ impl App {
                     self.open_under(entries, 200.0, anchor, false);
                     return;
                 }
-                let entries = if self.page == Page::Albums {
-                    self.album_sort_menu()
-                } else {
-                    self.track_sort_menu()
+                let entries = match self.page {
+                    Page::Albums => self.album_sort_menu(),
+                    Page::Artist(_) => self.artist_album_sort_menu(),
+                    _ => self.track_sort_menu(),
                 };
                 self.open_under(entries, 190.0, anchor, false);
             }
@@ -1287,6 +1330,14 @@ impl App {
             MenuKind::Mode => {
                 let entries = self.mode_entries();
                 self.open_under(entries, 220.0, anchor, true);
+            }
+            MenuKind::SaveQueue => {
+                let entries = self.save_queue_menu();
+                self.open_under(entries, 220.0, anchor, true);
+            }
+            MenuKind::Artists(song) => {
+                let entries = self.artists_menu(song);
+                self.open_under(entries, 200.0, anchor, false);
             }
             MenuKind::Album => {
                 let songs = self.page_songs();
@@ -1402,6 +1453,17 @@ impl App {
                 }
                 .to_string();
                 self.settings.album_desc = self.album_sort.1 == SongSortDirection::Descending;
+                self.settings.save(&self.deps.dirs.data);
+                self.rebuild();
+                return self.scroll_top();
+            }
+            Act::SortArtistAlbums(by) => {
+                let (cur, dir) = self.artist_album_sort();
+                self.set_artist_album_sort(if cur == by {
+                    (by, dir.toggled())
+                } else {
+                    (by, by.default_direction())
+                });
                 self.settings.save(&self.deps.dirs.data);
                 self.rebuild();
                 return self.scroll_top();
@@ -1534,8 +1596,7 @@ impl App {
                     if let Some(n) = self.list.sel.cursor() {
                         let to = n as i64 + d as i64;
                         if to >= 0 && (to as usize) < self.x.pl_positions.len() {
-                            self.move_playlist_row(n, to as usize);
-                            return self.reveal(to as usize);
+                            return self.move_playlist_row(n, to as usize);
                         }
                     }
                 } else if self.panel == Some(Panel::Queue) || self.big {

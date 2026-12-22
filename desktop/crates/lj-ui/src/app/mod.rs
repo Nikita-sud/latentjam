@@ -189,6 +189,8 @@ pub enum Act {
     QueueMove(usize, usize),
     Sleep(SleepRequest),
     SortTracks(SongSort),
+    /// An artist page's albums.
+    SortArtistAlbums(AlbumSort),
     SortAlbums(AlbumSort),
     SelectAll,
     /// The playback mode, from the mode button's menu.
@@ -214,6 +216,10 @@ pub enum MenuKind {
     Page,
     /// The mode button's own menu (a right-click: the phone's hold).
     Mode,
+    /// The queue's "Add to playlist": the whole queue.
+    SaveQueue,
+    /// Under an artist line that names several: which of this song's.
+    Artists(usize),
 }
 
 #[derive(Debug, Clone)]

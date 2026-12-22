@@ -270,6 +270,11 @@ pub fn favorites_added(n: usize) -> String {
     count(tmpl::favorites_added, n)
 }
 
+/// "N were already in favorites", after how many were added.
+pub fn favorites_already(n: usize) -> String {
+    count(tmpl::favorites_already, n)
+}
+
 pub fn favorites_removed(n: usize) -> String {
     count(tmpl::favorites_removed, n)
 }
@@ -417,6 +422,20 @@ pub fn cover_more(n: usize) -> String {
 }
 pub fn bulk_refused(n: usize) -> String {
     count(tmpl::bulk_refused, n)
+}
+/// "and N more" under a list of files cut short.
+pub fn bulk_more(n: usize) -> String {
+    count(tmpl::bulk_more, n)
+}
+pub fn bulk_not_changed(n: usize) -> String {
+    count(tmpl::bulk_not_changed, n)
+}
+pub fn bulk_saving(done: usize, of: usize) -> String {
+    f(tmpl::bulk_saving(), &[&done, &of])
+}
+/// A file and why its tags are as they were.
+pub fn bulk_file_reason(file: &str, why: &str) -> String {
+    f(tmpl::bulk_file_reason(), &[&file, &why])
 }
 pub fn bulk_result(saved: usize, of: usize) -> String {
     f(tmpl::bulk_result(), &[&saved, &of])

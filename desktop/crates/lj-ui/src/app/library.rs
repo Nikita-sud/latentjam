@@ -7,9 +7,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use lj_library::album_sorting;
-use lj_library::song_sorting::{bucket, SongOrders};
-use lj_library::{AlbumSort, LibraryCatalog, SongSort, SongSortDirection};
+use lj_library::song_sorting::{bucket, follows_in_title_order, sort_key, SongOrders};
+use lj_library::{album_sorting, kt};
+use lj_library::{AlbumGroup, AlbumSort, LibraryCatalog, SongSort, SongSortDirection};
 
 use crate::covers::FileKey;
 
@@ -88,8 +88,8 @@ pub struct Lib {
     pub by_id: Ids,
     /// Album key → index in `catalog.albums`.
     pub album_index: HashMap<String, usize>,
-    /// Artist name → index in `catalog.artists`.
-    pub artist_index: HashMap<String, usize>,
+    /// Artist name in lower case, as the catalog joins them → index in `catalog.artists`.
+    artist_index: HashMap<String, usize>,
     /// lj-library's view of every song, in `core`'s order.
     pub tracks: Vec<lj_library::Track>,
     /// The folders, by name (the Folders page's default order).
@@ -173,6 +173,7 @@ pub(super) fn descriptor(
         added_at_ms: Some(t.mtime_ms),
         folder_path: t.path.parent().map(|p| p.to_string_lossy().into_owned()),
         year: t.year,
+        original_year: t.original_year,
         artists: t.artists.clone(),
         size_bytes: Some(t.file_size as i64),
         file_name: t.path.file_name().map(|n| n.to_string_lossy().into_owned()),
@@ -217,7 +218,7 @@ impl Lib {
             .artists
             .iter()
             .enumerate()
-            .filter_map(|(i, a)| a.name.clone().map(|n| (n, i)))
+            .filter_map(|(i, a)| Some((kt::lowercase(a.name.as_deref()?), i)))
             .collect();
         let songs = core
             .iter()
@@ -276,13 +277,20 @@ impl Lib {
         tracks.iter().filter_map(|t| self.index_of(t)).collect()
     }
 
-    /// The first artist of a song that has a page.
-    pub fn artist_of(&self, song: usize) -> Option<usize> {
-        let t = self.core.get(song)?;
-        t.artists
-            .iter()
-            .find_map(|a| self.artist_index.get(a).copied())
-            .or_else(|| self.artist_index.get(&t.artist_line()).copied())
+    /// The artist's page.
+    pub fn artist_named(&self, name: &str) -> Option<usize> {
+        self.artist_index.get(&kt::lowercase(name)).copied()
+    }
+
+    /// The pages of a song's artists, in the order its tags name them.
+    pub fn artists_of(&self, song: usize) -> Vec<usize> {
+        let mut found = Vec::new();
+        for name in self.core.get(song).iter().flat_map(|t| &t.artists) {
+            if let Some(i) = self.artist_named(name).filter(|i| !found.contains(i)) {
+                found.push(i);
+            }
+        }
+        found
     }
 }
 
@@ -299,6 +307,8 @@ pub struct Sections<T> {
 #[derive(Clone, Debug)]
 pub enum Item<T> {
     Header(String),
+    /// An album's title over its songs, on an artist's page.
+    Chapter(String),
     /// The `n`th T of the list.
     Row(usize, T),
     /// A folder row above a folder's tracks (an index into the page's folders); not a row of
@@ -343,9 +353,129 @@ impl<T> Sections<T> {
         }
     }
 
+    /// Whole groups under a title each, without letters.
+    fn chapters(groups: Vec<(String, Vec<T>)>) -> Sections<T> {
+        let mut s = Sections::from_groups(Vec::new());
+        for (title, list) in groups {
+            s.items.push(Item::Chapter(title));
+            s.push_groups(vec![(String::new(), list)]);
+        }
+        s
+    }
+
     pub fn count(&self) -> usize {
         self.rows.len()
     }
+}
+
+/// `songs` as one flat list; with the letters to jump to when its titles run A to Z, which
+/// they do in some lists only (`trackRailModeFor`).
+pub fn song_list(lib: &Lib, songs: Vec<usize>) -> Sections<usize> {
+    let mut letters: Vec<(String, usize)> = Vec::new();
+    let mut before: Option<String> = None;
+    for (at, &i) in songs.iter().enumerate() {
+        let title = lib.tracks[i].title.as_deref();
+        let key = sort_key(title);
+        if before.is_some_and(|b| !follows_in_title_order(&b, &key)) {
+            letters.clear();
+            break;
+        }
+        before = Some(key);
+        let b = bucket(title);
+        if letters.last().is_none_or(|(last, _)| *last != b) {
+            letters.push((b, at));
+        }
+    }
+    let mut s = Sections::from_groups(vec![(String::new(), songs)]);
+    s.letters = letters;
+    s
+}
+
+/// `tracks` by title, with their letters to jump to: picked from the order the library build
+/// worked out, so a genre of half the library opens at once.
+pub fn title_sections(lib: &Lib, tracks: &[lj_library::Track]) -> Sections<usize> {
+    let mut wanted = vec![false; lib.core.len()];
+    for i in lib.indices(tracks) {
+        wanted[i] = true;
+    }
+    let mut songs = Vec::with_capacity(tracks.len());
+    let mut letters = Vec::new();
+    for (letter, list) in lib
+        .orders
+        .sections(SongSort::Title, SongSortDirection::Ascending)
+    {
+        let at = songs.len();
+        songs.extend(list.iter().map(|&i| i as usize).filter(|&i| wanted[i]));
+        if songs.len() > at {
+            letters.push((letter.clone(), at));
+        }
+    }
+    let mut s = Sections::from_groups(vec![(String::new(), songs)]);
+    s.letters = letters;
+    s
+}
+
+/// An artist's songs, an album after the other in the order chosen, each album in its own
+/// (`artistAlbumSections`). Two releases of one title are two chapters; songs of no album close
+/// the page. One album alone has no title over it.
+pub fn artist_sections(
+    lib: &Lib,
+    tracks: &[lj_library::Track],
+    by: AlbumSort,
+    dir: SongSortDirection,
+) -> Sections<usize> {
+    use lj_library::catalog::{album_title_key, in_album_order, separate_releases};
+    let mut of_title: Vec<Vec<lj_library::Track>> = Vec::new();
+    let mut place: HashMap<Option<String>, usize> = HashMap::new();
+    for t in tracks {
+        let at = *place.entry(album_title_key(t)).or_insert(of_title.len());
+        if at == of_title.len() {
+            of_title.push(Vec::new());
+        }
+        of_title[at].push(t.clone());
+    }
+    let mut albums: Vec<AlbumGroup> = Vec::new();
+    for group in &of_title {
+        // An album title of nothing but spaces names no album.
+        let title = album_title_key(&group[0]).and(group[0].album.clone());
+        for release in separate_releases(group) {
+            albums.push(AlbumGroup {
+                // The last word of the sort: albums equal in all else stay as they came.
+                key: format!("{:010}", albums.len()),
+                title: title.clone(),
+                artist: None,
+                artwork_uri: None,
+                tracks: in_album_order(&release),
+            });
+        }
+    }
+    let mut albums = album_sorting::sort(&albums, by, dir);
+    albums.sort_by_key(|a| a.title.is_none());
+    if albums.len() < 2 {
+        let songs = albums.first().map(|a| lib.indices(&a.tracks));
+        return song_list(lib, songs.unwrap_or_default());
+    }
+    let unknown = crate::strings::unknown_album();
+    let mut s = Sections::chapters(
+        (albums.iter())
+            .map(|a| {
+                let title = a.title.clone().unwrap_or_else(|| unknown.to_string());
+                (title, lib.indices(&a.tracks))
+            })
+            .collect(),
+    );
+    if by == AlbumSort::Title {
+        let heads = (s.items.iter().enumerate())
+            .filter(|(_, it)| matches!(it, Item::Chapter(_)))
+            .map(|(at, _)| at);
+        for (a, at) in albums.iter().zip(heads).filter(|(a, _)| a.title.is_some()) {
+            let b = bucket(a.title.as_deref());
+            if s.letters.last().is_none_or(|(last, _)| *last != b) {
+                s.letters.push((b, at));
+            }
+        }
+    }
+    s
 }
 
 /// The Tracks page in its sort order: song indices under letter headers, copied from the order
@@ -379,11 +509,31 @@ pub fn album_sections(
         .collect()
 }
 
-/// Artists or genres under the letters of their names (the catalog's own order).
-pub fn name_sections(names: impl Iterator<Item = Option<String>>) -> Sections<usize> {
+/// A direction from its stored form.
+pub fn direction(descending: bool) -> SongSortDirection {
+    if descending {
+        SongSortDirection::Descending
+    } else {
+        SongSortDirection::Ascending
+    }
+}
+
+/// Artists or genres under the letters of their names: the catalog's own order, or turned
+/// round, with those that have no name to sort by last in both (GroupSortOrders.kt).
+pub fn name_sections<'a>(
+    names: impl Iterator<Item = Option<&'a str>>,
+    descending: bool,
+) -> Sections<usize> {
+    let mut lettered: Vec<(usize, String)> = names.map(bucket).enumerate().collect();
+    if descending {
+        let (mut named, unknown): (Vec<_>, Vec<_>) =
+            lettered.into_iter().partition(|(_, b)| b != "?");
+        named.reverse();
+        named.extend(unknown);
+        lettered = named;
+    }
     let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
-    for (i, n) in names.enumerate() {
-        let b = bucket(n.as_deref());
+    for (i, b) in lettered {
         match groups.last_mut() {
             Some((last, list)) if *last == b => list.push(i),
             _ => groups.push((b, vec![i])),
@@ -408,6 +558,7 @@ mod tests {
             track_number: Some(n),
             disc_number: None,
             year: Some(1988),
+            original_year: None,
             genre: Some("Rock".to_string()),
             duration_ms: 200_000,
             file_size: 1,
@@ -422,6 +573,24 @@ mod tests {
             track("Avocado", "Beta", "First", 1),
             track("Banana", "Gamma", "Second", 1),
         ]))
+    }
+
+    #[test]
+    fn names_run_z_to_a_with_the_nameless_still_last() {
+        let names = [Some("Abba"), Some("Ann"), Some("Bob"), Some("!!!"), None];
+        let shown = |descending| -> Vec<usize> {
+            (name_sections(names.into_iter(), descending).items.iter())
+                .filter_map(|it| match it {
+                    Item::Row(_, i) => Some(*i),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(shown(false), [0, 1, 2, 3, 4]);
+        assert_eq!(shown(true), [2, 1, 0, 3, 4]);
+        let letters = name_sections(names.into_iter(), true).letters;
+        let letters: Vec<&str> = letters.iter().map(|(l, _)| l.as_str()).collect();
+        assert_eq!(letters, ["B", "A", "?"]);
     }
 
     #[test]
@@ -455,7 +624,7 @@ mod tests {
         assert_eq!(l.catalog.albums.len(), 3);
         assert_eq!(l.album_key(1), l.album_key(2));
         assert!(l.album_key(1).is_some());
-        assert!(l.artist_of(0).is_some());
+        assert_eq!(l.artists_of(0).len(), 1);
     }
 
     #[test]

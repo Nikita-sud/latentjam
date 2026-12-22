@@ -6,11 +6,11 @@
 
 use std::sync::Arc;
 
-use iced::widget::{column, container, row, scrollable, tooltip, Space};
+use iced::widget::{button, column, container, row, scrollable, tooltip, Space};
 use iced::{Alignment, Length, Padding};
-use lj_library::{AutoPlaylistKind, PlaylistSort};
+use lj_library::AutoPlaylistKind;
 
-use super::pages::{hero_buttons, main_area, selection_header, sort_pill_dir, Head};
+use super::pages::{hero_buttons, list_body, main_area, selection_header, sort_pill_dir, Head};
 use super::rows::{item, song_row, virtual_list};
 use super::El;
 use crate::app::extra::{auto_name, playlist_sort_label, PlDrag, PlRef, X};
@@ -85,13 +85,13 @@ fn auto_card<'a>(app: &'a App, kind: AutoPlaylistKind, side: f32) -> El<'a> {
         .into()
 }
 
-fn playlist_row<'a>(app: &'a App, id: &str) -> El<'a> {
+fn playlist_row<'a>(app: &'a App, n: usize) -> El<'a> {
     let p = app.look.p;
-    let Some(pl) = app.x.stores.playlist(id) else {
+    let Some(pl) = app.x.stores.playlist_list.get(n) else {
         return Space::new().into();
     };
-    let songs = user_songs(app, id);
-    let picture = app.playlist_picture(id, &songs, TILE_COVER);
+    let songs = user_songs(app, &pl.id);
+    let picture = app.playlist_picture(&pl.id, &songs, TILE_COVER);
     let mut name = row![clip(pl.name.clone(), BODY).color(p.on)]
         .spacing(6)
         .align_y(Alignment::Center);
@@ -123,8 +123,34 @@ fn playlist_row<'a>(app: &'a App, id: &str) -> El<'a> {
     row_area(base)
         .hover(p.hover)
         .radius(app.look.r(12.0))
-        .on_press(move |_| go.clone())
+        .on_click(go)
+        .on_context(move |at| Message::X(X::PlaylistMenu(n, at)))
         .into()
+}
+
+/// Rows of one height that are dragged into a new place.
+fn draggable<'a>(
+    app: &'a App,
+    rows: Vec<El<'a>>,
+    first: usize,
+    count: usize,
+    height: f32,
+    ghost: Option<El<'a>>,
+) -> El<'a> {
+    let p = app.look.p;
+    reorder(
+        rows,
+        first,
+        count,
+        height,
+        |i| Message::X(X::PlDrag(PlDrag::Start(i))),
+        |from, to| Message::X(X::PlDrag(PlDrag::Drop(from, to))),
+        |dy| Message::X(X::PlDrag(PlDrag::Scroll(dy))),
+        Message::X(X::PlDrag(PlDrag::Cancel)),
+    )
+    .ghost(ghost)
+    .lift(p.highest, p.line, app.look.r(12.0))
+    .into()
 }
 
 /// The Playlists page.
@@ -200,8 +226,14 @@ pub fn page<'a>(app: &'a App, f: &Frame) -> El<'a> {
                 .width(Length::Fill),
         );
     }
-    for pl in &app.x.stores.playlist_list {
-        col = col.push(playlist_row(app, &pl.id));
+    let count = app.x.stores.playlist_list.len();
+    let rows: Vec<El<'a>> = (0..count).map(|n| playlist_row(app, n)).collect();
+    if count > 1 {
+        let ghost = app.x.pl_drag.filter(|&d| d < count);
+        let ghost = ghost.map(|d| playlist_row(app, d));
+        col = col.push(draggable(app, rows, 0, count, size::GROUP_ROW, ghost));
+    } else {
+        col = col.extend(rows);
     }
     let body = scrollable(container(col).padding(Padding {
         top: 0.0,
@@ -220,16 +252,14 @@ pub fn page<'a>(app: &'a App, f: &Frame) -> El<'a> {
 pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
     let p = app.look.p;
     let songs = app.page_songs();
-    let (by, dir) = app.playlist_sort();
     let user = matches!(r, PlRef::User(_));
-    let sortable = user || *r == PlRef::Auto(AutoPlaylistKind::Favorites);
     let head: El<'a> = if app.list.sel.len() > 1 {
         selection_header(app)
     } else {
         let mut h = Head::new(String::new());
         h.title = None;
         h.back = true;
-        if sortable {
+        if let Some((by, dir)) = app.playlist_sort() {
             h.mid = Some(sort_pill_dir(
                 app,
                 playlist_sort_label(by),
@@ -280,8 +310,22 @@ pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
     ]
     .spacing(6)
     .width(Length::Fill);
-    if app.x.pl_missing > 0 {
-        info = info.push(label(s::playlist_missing(app.x.pl_missing), CAPTION, p.dim));
+    if !app.x.pl_gone.is_empty() {
+        let remove = button(label(
+            s::remove_from_playlist(),
+            CAPTION.weight(MEDIUM),
+            p.on,
+        ))
+        .padding(Padding::from([2.0, 8.0]))
+        .style(styles::row_button(app.look, p.on, false, 10.0))
+        .on_press(Message::X(X::RemoveGone));
+        let words = label(s::playlist_missing(app.x.pl_gone.len()), CAPTION, p.dim);
+        info = info.push(
+            row![words, remove]
+                .spacing(4)
+                .align_y(Alignment::Center)
+                .wrap(),
+        );
     }
     if let PlRef::User(id) = r {
         if app
@@ -329,11 +373,13 @@ pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
             true,
         );
     }
+    let rail = !app.list.sections.letters.is_empty();
     let album_w = f
-        .album_column(false)
-        .then(|| (f.list_width(false) * 0.3).round());
-    // Custom order of one's own playlist: rows can be dragged.
-    if user && by == PlaylistSort::Custom && !app.x.pl_positions.is_empty() {
+        .album_column(rail)
+        .then(|| (f.list_width(rail) * 0.3).round());
+    // Custom order of one's own playlist: rows can be dragged (no other order has places to
+    // move them between).
+    if user && !app.x.pl_positions.is_empty() {
         let count = app.list.sections.count();
         let view_h = app.list_height().max(200.0);
         let range = vlist::uniform(
@@ -352,18 +398,7 @@ pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
             .pl_drag
             .filter(|&d| d < count)
             .map(|d| song_row(app, d, songs[d], album_w, true));
-        let list = reorder(
-            rows,
-            range.start,
-            count,
-            size::ROW,
-            |i| Message::X(X::PlDrag(PlDrag::Start(i))),
-            |from, to| Message::X(X::PlDrag(PlDrag::Drop(from, to))),
-            |dy| Message::X(X::PlDrag(PlDrag::Scroll(dy))),
-            Message::X(X::PlDrag(PlDrag::Cancel)),
-        )
-        .ghost(ghost)
-        .lift(p.highest, p.line, app.look.r(12.0));
+        let list = draggable(app, rows, range.start, count, size::ROW, ghost);
         let body = scrollable(
             column![hero, list, Space::new().height(8)]
                 .width(Length::Fill)
@@ -386,10 +421,11 @@ pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
     let list = virtual_list(app, &offsets, Some((hero.into(), hero_h)), |i| {
         item(app, i, |n, song| song_row(app, n, song, album_w, true))
     });
-    main_area(
-        app,
-        head,
-        container(list).padding(Padding::from([0.0, 12.0])).into(),
-        true,
-    )
+    // Shown A to Z it has letters to jump to.
+    let body = if rail {
+        list_body(app, list, true, &offsets)
+    } else {
+        container(list).padding(Padding::from([0.0, 12.0])).into()
+    };
+    main_area(app, head, body, true)
 }

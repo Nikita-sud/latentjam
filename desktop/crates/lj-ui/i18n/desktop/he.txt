@@ -128,10 +128,6 @@ he: סדר הפוך
 en: Reading your music…
 he: המוזיקה שלך נקראת…
 
-[add_to_playlist_soon]
-en: Playlists are not in the desktop app yet
-he: פלייליסטים עדיין לא זמינים באפליקציה למחשב
-
 [close_queue]
 en: Close queue
 he: סגירת התור
@@ -587,13 +583,6 @@ en.other: %1$d tracks in this playlist are not on this computer.
 he.one: %1$d שיר בפלייליסט הזה לא נמצא במחשב הזה.
 he.two: %1$d שירים בפלייליסט הזה לא נמצאים במחשב הזה.
 he.other: %1$d שירים בפלייליסט הזה לא נמצאים במחשב הזה.
-
-[bulk_refused]
-en.one: %1$d file can't be edited and is left as it is.
-en.other: %1$d files can't be edited and are left as they are.
-he.one: אי אפשר לערוך %1$d קובץ, והוא נשאר כפי שהוא.
-he.two: אי אפשר לערוך %1$d קבצים, והם נשארים כפי שהם.
-he.other: אי אפשר לערוך %1$d קבצים, והם נשארים כפי שהם.
 
 [language_system]
 ## The choice that follows the computer's own language list.

@@ -314,6 +314,7 @@ mod tests {
             track_number: None,
             disc_number: None,
             year: None,
+            original_year: None,
             genre: Some("Pop".into()),
             duration_ms: 0,
             file_size: 10,

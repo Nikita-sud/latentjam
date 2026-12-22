@@ -8,8 +8,10 @@
 use std::cell::Cell;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
+use iced::widget::text_editor::{Action, Content, Edit};
 use lj_tags::tag_io::RandomAccessSource;
 use lj_tags::tag_model::{CoverEdit, TagEdits, TagNumbers};
 use lj_tags::write::{
@@ -216,6 +218,40 @@ pub fn refusal_words(r: TagRefusal) -> &'static str {
     }
 }
 
+/// The lyrics' box: several lines, as the window's text editor holds them.
+#[derive(Clone, Debug)]
+pub struct LyricsBox {
+    pub content: Content,
+    /// What the box said when it was filled: while it still says so, nothing was changed, however
+    /// the file breaks its lines.
+    filled: String,
+}
+
+impl LyricsBox {
+    fn new(lyrics: &str) -> LyricsBox {
+        let content = Content::with_text(lyrics);
+        LyricsBox {
+            filled: content.text(),
+            content,
+        }
+    }
+
+    /// Types, pastes or moves in the box. Pasted lines break as the ones already there do.
+    fn perform(&mut self, action: Action) {
+        let action = match action {
+            Action::Edit(Edit::Paste(text)) => {
+                let mut text = text.replace("\r\n", "\n").replace('\r', "\n");
+                if self.filled.contains("\r\n") {
+                    text = text.replace('\n', "\r\n");
+                }
+                Action::Edit(Edit::Paste(Arc::new(text)))
+            }
+            other => other,
+        };
+        self.content.perform(action);
+    }
+}
+
 /// One file's form.
 #[derive(Clone, Debug)]
 pub struct TagForm {
@@ -223,6 +259,7 @@ pub struct TagForm {
     pub id: String,
     pub original: [String; 11],
     pub value: [String; 11],
+    pub lyrics: LyricsBox,
     /// Why the file cannot be edited, when it cannot.
     pub refused: Option<&'static str>,
     pub cover: CoverField,
@@ -236,6 +273,7 @@ impl TagForm {
         TagForm {
             path,
             id,
+            lyrics: LyricsBox::new(&original[Field::Lyrics.index()]),
             value: original.clone(),
             original,
             refused: snap.refusal.map(refusal_words),
@@ -254,6 +292,20 @@ impl TagForm {
 
     pub fn set(&mut self, f: Field, v: String) {
         self.value[f.index()] = v;
+    }
+
+    pub fn edit_lyrics(&mut self, action: Action) {
+        let typed = action.is_edit();
+        self.lyrics.perform(action);
+        if typed {
+            let now = self.lyrics.content.text();
+            let i = Field::Lyrics.index();
+            self.value[i] = if now == self.lyrics.filled {
+                self.original[i].clone()
+            } else {
+                now
+            };
+        }
     }
 
     pub fn error(&self, f: Field) -> Option<&'static str> {
@@ -315,12 +367,28 @@ impl BulkField {
     }
 }
 
+/// How a save of several files ended (BulkTagForm.kt `BulkResult`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BulkResult {
+    /// The files that hold the edit now; one that already did counts.
+    pub saved: usize,
+    pub total: usize,
+    /// The other files (id, why).
+    pub not_changed: Vec<(String, String)>,
+}
+
 #[derive(Clone, Debug)]
 pub struct BulkForm {
     pub files: Vec<(PathBuf, String)>,
     pub fields: Vec<(Field, BulkField)>,
-    /// Files whose tags cannot be edited; left out of the save.
-    pub refused: usize,
+    /// Files whose tags cannot be read or edited (id, why); left out of the save.
+    pub left_out: Vec<(String, String)>,
+    /// How many files the save under way has gone through.
+    pub done: usize,
+    /// Asks the save under way to stop before its next file.
+    pub stop: Arc<AtomicBool>,
+    /// The save ended without some of the files: what the editor shows from then on.
+    pub result: Option<BulkResult>,
     pub cover: CoverField,
     /// The tags each of `files` was filled from, in the same order (`save`).
     pub seen: Vec<TagSnapshot>,
@@ -338,7 +406,12 @@ fn leading_year(value: &str) -> Option<&str> {
 
 impl BulkForm {
     pub fn new(files: Vec<(PathBuf, String, TagSnapshot)>) -> BulkForm {
-        let refused = files.iter().filter(|f| !f.2.editable()).count();
+        let left_out = (files.iter().filter(|f| !f.2.editable()))
+            .map(|f| {
+                let why = f.2.refusal.map_or(s::tag_failed(), refusal_words);
+                (f.1.clone(), why.to_string())
+            })
+            .collect();
         let ok: Vec<&(PathBuf, String, TagSnapshot)> =
             files.iter().filter(|f| f.2.editable()).collect();
         let fields = Field::BULK
@@ -368,12 +441,31 @@ impl BulkForm {
             files: ok.iter().map(|x| (x.0.clone(), x.1.clone())).collect(),
             seen: ok.iter().map(|x| x.2.clone()).collect(),
             fields,
-            refused,
+            left_out,
+            done: 0,
+            stop: Arc::default(),
+            result: None,
             cover: CoverField {
                 can_remove: ok.iter().any(|x| x.2.cover.is_some()),
                 ..CoverField::default()
             },
         }
+    }
+
+    /// The files' results in their order; a file past the last one was not come to (Stop).
+    pub fn result_of(&self, results: &[Saved]) -> BulkResult {
+        let mut out = BulkResult {
+            total: self.files.len(),
+            ..BulkResult::default()
+        };
+        for (i, (_, id)) in self.files.iter().enumerate() {
+            match results.get(i) {
+                Some(Saved::Done | Saved::Nothing) => out.saved += 1,
+                Some(Saved::Failed(why)) => out.not_changed.push((id.clone(), why.clone())),
+                None => (out.not_changed).push((id.clone(), s::tag_stopped().to_string())),
+            }
+        }
+        out
     }
 
     pub fn field_mut(&mut self, f: Field) -> Option<&mut BulkField> {
@@ -790,7 +882,10 @@ mod tests {
             ("/c".into(), "c".into(), bad),
         ]);
         assert_eq!(form.files.len(), 2);
-        assert_eq!(form.refused, 1);
+        assert_eq!(
+            form.left_out,
+            [("c".to_string(), s::tag_damaged().to_string())]
+        );
         let artist = form.fields.iter().find(|x| x.0 == Field::Artist).unwrap();
         assert_eq!(artist.1.common, None);
         assert_eq!(form.changed_count(), 0);

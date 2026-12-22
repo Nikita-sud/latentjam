@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use iced::Task;
-use lj_backup::settings::{ShapeStyle, SortChoice, ThemeMode};
+use lj_backup::settings::{GroupSortOrders, ShapeStyle, SortChoice, ThemeMode};
 use lj_backup::{
     export_to_path, read_backup, restore_from_path, restore_outcome, suggested_file_name,
     DesktopSettings, KnownTracks, RestoreMessage, RestoreMode, RestoreOutcome, RestoreReport,
@@ -22,6 +22,7 @@ use lj_library::{AlbumSort, SongSort, SongSortDirection};
 use lj_player::Command;
 
 use super::extra::{run_blocking, Dialog};
+use super::library::direction;
 use super::{App, Message};
 use crate::settings::ThemePref;
 use crate::strings as s;
@@ -338,6 +339,14 @@ impl App {
             shape: ShapeStyle::from_persisted(&self.settings.shape).unwrap_or(ShapeStyle::Round),
             song_sort: SortChoice::new(self.track_sort.0, self.track_sort.1),
             album_sort: SortChoice::new(self.album_sort.0, self.album_sort.1),
+            artist_album_sort: lj_backup::settings::strict_artist_album_sort(
+                &self.settings.artist_album_sort,
+            ),
+            group_sort_orders: self.settings.group_orders_chosen.then(|| GroupSortOrders {
+                artists: direction(self.settings.artists_desc),
+                genres: direction(self.settings.genres_desc),
+                folders: self.folder_names_direction(),
+            }),
             save_listening_history: self.settings.save_history,
             remember_searches: self.settings.remember_searches,
             album_folders: self.settings.album_folders.iter().cloned().collect(),
@@ -388,6 +397,21 @@ impl App {
         self.album_sort = (d.album_sort.sort, d.album_sort.direction);
         st.album_sort = album_sort_name(d.album_sort.sort).to_string();
         st.album_desc = d.album_sort.direction == SongSortDirection::Descending;
+        if let Some(chosen) = d.artist_album_sort {
+            st.artist_album_sort = lj_backup::settings::encode_album_sort(chosen);
+        }
+        if let Some(chosen) = d.group_sort_orders {
+            let desc = |d| d == SongSortDirection::Descending;
+            st.group_orders_chosen = true;
+            st.artists_desc = desc(chosen.artists);
+            st.genres_desc = desc(chosen.genres);
+            // Folders run Z to A only when ordered by name (LocalBackup.kt): a date order gives
+            // way to that, and stays with A to Z.
+            if desc(chosen.folders) || st.folder_sort == "name" {
+                st.folder_sort = "name".to_string();
+                st.folder_desc = desc(chosen.folders);
+            }
+        }
         let history_was = st.save_history;
         st.save_history = d.save_listening_history;
         st.remember_searches = d.remember_searches;
@@ -431,7 +455,7 @@ impl App {
     /// window's settings file and the player's hold them on disk, removes the note of them: a
     /// stop before that leaves the note, and the next start takes them again. The same after a
     /// restore and at a start after one a stop cut off, so both end in the same settings.
-    pub(super) fn take_restored_settings(&mut self, d: DesktopSettings) -> Task<Message> {
+    pub(crate) fn take_restored_settings(&mut self, d: DesktopSettings) -> Task<Message> {
         self.apply_backup_settings(&d);
         let data = self.deps.dirs.data.clone();
         let player = Arc::clone(&self.deps.player);

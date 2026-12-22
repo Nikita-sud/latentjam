@@ -82,6 +82,7 @@ fn tracks() -> Vec<Track> {
             track_number: Some(i as u32 % 4 + 1),
             disc_number: None,
             year: Some(2021),
+            original_year: None,
             genre: None,
             duration_ms: 200_000 + i as u64 * 1_000,
             file_size: 1,
@@ -183,7 +184,7 @@ fn click_text(r: &iced::Renderer, app: &App, words: &str) -> Vec<Message> {
 }
 
 /// Runs a Task the window gave to its end: the messages it produces.
-fn finish(task: iced::Task<Message>) -> Vec<Message> {
+pub(super) fn finish(task: iced::Task<Message>) -> Vec<Message> {
     use iced::futures::StreamExt as _;
     let Some(stream) = iced_runtime::task::into_stream(task) else {
         return Vec::new();

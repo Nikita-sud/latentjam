@@ -65,6 +65,11 @@ fn mp3(title: &str, artist: &str, album: &str) -> Vec<u8> {
 
 /// A FLAC file: STREAMINFO, a Vorbis comment, then frame bytes (sync code first).
 fn flac(title: &str, artist: &str) -> Vec<u8> {
+    flac_of(&format!("{title}\nARTIST={artist}"))
+}
+
+/// A FLAC file with the title, then a `KEY=value` a line.
+fn flac_of(title_and_more: &str) -> Vec<u8> {
     let mut out = b"fLaC".to_vec();
     out.push(0);
     out.extend_from_slice(&[0, 0, 34]);
@@ -74,7 +79,8 @@ fn flac(title: &str, artist: &str) -> Vec<u8> {
     info.extend_from_slice(&[0; 16]);
     out.extend(info);
     let vendor = b"test";
-    let comments = [format!("TITLE={title}"), format!("ARTIST={artist}")];
+    let comments = format!("TITLE={title_and_more}");
+    let comments: Vec<&str> = comments.lines().collect();
     let mut vc = (vendor.len() as u32).to_le_bytes().to_vec();
     vc.extend_from_slice(vendor);
     vc.extend_from_slice(&(comments.len() as u32).to_le_bytes());
@@ -206,6 +212,88 @@ fn edit_save_rescan_keeps_the_audio() {
     assert_eq!(tb.artists, ["Flac artist"]);
     let lyrics = tagform::read(&b).unwrap();
     assert_eq!(Field::Lyrics.of(&lyrics), "La la");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A reissue: the album is of the year it first came out, as the Year sort has it.
+#[test]
+fn a_scan_keeps_the_original_year_beside_the_editions() {
+    let root = scratch("original-year");
+    let music = root.join("music");
+    std::fs::create_dir_all(&music).unwrap();
+    let dates = "A\nDATE=2011\nORIGINALDATE=1973-03-01\nALBUM=B";
+    std::fs::write(music.join("a.flac"), flac_of(dates)).unwrap();
+    let t = scan(&music, &root).remove(0);
+    assert_eq!((t.year, t.original_year), (Some(2011), Some(1973)));
+    let lib = super::library::Lib::build([t].into());
+    let year = lj_library::catalog::album_year(&lib.catalog.albums[0].tracks);
+    assert_eq!(year, Some(1973));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Lines pasted, typed and left alone in the lyrics' box, through the file and back.
+#[test]
+fn lyrics_keep_their_lines() {
+    use iced::widget::text_editor::{Action, Edit, Motion};
+    let root = scratch("lyrics");
+    std::fs::create_dir_all(&root).unwrap();
+    let recovery = root.join("tag-recovery");
+    for (name, file) in [
+        ("a.mp3", mp3("Title", "Artist", "Album")),
+        ("b.flac", flac("Title", "Artist")),
+    ] {
+        let path = root.join(name);
+        std::fs::write(&path, file).unwrap();
+        let form = || TagForm::new(path.clone(), "id".into(), &tagform::read(&path).unwrap());
+        let save = |f: &TagForm| {
+            assert!(f.can_save());
+            let saved = tagform::save(&recovery, &path, name, &f.edits(), &f.seen);
+            assert_eq!(saved, Saved::Done);
+        };
+        let paste = |s: &str| Action::Edit(Edit::Paste(Arc::new(s.to_string())));
+
+        let mut f = form();
+        f.edit_lyrics(paste("[00:01.00]One\r\n\r\nТри"));
+        f.edit_lyrics(Action::Edit(Edit::Enter));
+        f.edit_lyrics(Action::Edit(Edit::Insert('4')));
+        save(&f);
+        let lines = "[00:01.00]One\n\nТри\n4";
+        assert_eq!(form().get(Field::Lyrics), lines);
+
+        // Read again, moved about in, typed and taken back: nothing to save.
+        let mut f = form();
+        f.edit_lyrics(Action::Move(Motion::DocumentEnd));
+        f.edit_lyrics(Action::SelectAll);
+        assert!(!f.changed());
+        f.edit_lyrics(Action::Move(Motion::DocumentEnd));
+        f.edit_lyrics(Action::Edit(Edit::Insert('!')));
+        assert!(f.changed());
+        f.edit_lyrics(Action::Edit(Edit::Backspace));
+        assert!(!f.changed() && f.edits().lyrics.is_none());
+        // Another field saved leaves the lines as they are.
+        f.set(Field::Title, "Other".into());
+        save(&f);
+        assert_eq!(form().get(Field::Lyrics), lines);
+
+        // A file that breaks its lines the Windows way goes on doing so.
+        let mut f = form();
+        f.set(Field::Lyrics, "One\r\nTwo\r\nThree".into());
+        save(&f);
+        let mut f = form();
+        let kept = f.get(Field::Lyrics).to_string();
+        f.edit_lyrics(Action::Edit(Edit::Insert('_')));
+        assert_eq!(f.get(Field::Lyrics), format!("_{kept}"));
+        f.edit_lyrics(Action::Move(Motion::DocumentEnd));
+        f.edit_lyrics(paste("\nFour"));
+        let breaks = |s: &str| (s.matches("\r\n").count(), s.matches('\n').count());
+        let (crlf, all) = breaks(f.get(Field::Lyrics));
+        assert_eq!(all, 3);
+        assert!(
+            crlf == 3 || !kept.contains('\r'),
+            "{:?}",
+            f.get(Field::Lyrics)
+        );
+    }
     let _ = std::fs::remove_dir_all(&root);
 }
 

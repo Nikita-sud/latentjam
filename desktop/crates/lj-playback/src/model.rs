@@ -271,6 +271,7 @@ mod tests {
             track_number: Some(3),
             disc_number: None,
             year: Some(1999),
+            original_year: None,
             genre: None,
             duration_ms: 0,
             file_size: 1,

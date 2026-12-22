@@ -9,7 +9,7 @@ use std::cell::Cell;
 
 use common::*;
 use lj_library::album_sorting::{sections, sort};
-use lj_library::catalog::release_year;
+use lj_library::catalog::{album_year, release_year};
 use lj_library::{AlbumGroup, AlbumSort, SongSortDirection, Track, TrackDescriptor};
 
 const ASC: SongSortDirection = SongSortDirection::Ascending;
@@ -97,6 +97,18 @@ fn release_year_tie_goes_to_the_earliest_year() {
         Some(1999),
         release_year(&[year(2004), year(1999), year(2004), year(1999)])
     );
+}
+
+#[test]
+fn an_album_of_many_years_shows_none() {
+    // A best-of: the sort files it under one year, which it does not show.
+    let best_of = [year(1971), year(1973), year(1975)];
+    assert_eq!(Some(1971), release_year(&best_of));
+    assert_eq!(None, album_year(&best_of));
+    // Half of those that state one agree; a track without a year has no say.
+    let half = [year(1997), year(1997), year(2009), year(2011), plain()];
+    assert_eq!(Some(1997), album_year(&half));
+    assert_eq!(None, album_year(&[plain()]));
 }
 
 #[test]

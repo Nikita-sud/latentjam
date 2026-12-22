@@ -96,6 +96,7 @@ fn tracks() -> Vec<Track> {
                 track_number: Some(i as u32 % 6 + 1),
                 disc_number: None,
                 year: Some(2020 + i as i32 % 5),
+                original_year: None,
                 genre: Some(["Pop", "Rock", "Jazz"][i % 3].to_string()),
                 duration_ms: 180_000 + i as u64 * 7_000,
                 file_size: 1,

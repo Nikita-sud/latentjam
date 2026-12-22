@@ -153,6 +153,7 @@ fn track_of(d: &TrackDescriptor) -> Track {
         track_number: d.track_number.and_then(|n| u32::try_from(n).ok()),
         disc_number: d.disc_number.and_then(|n| u32::try_from(n).ok()),
         year: d.year,
+        original_year: None,
         genre: d.genre.clone(),
         duration_ms: d
             .duration_ms

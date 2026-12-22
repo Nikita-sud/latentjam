@@ -128,10 +128,6 @@ it: Ordine inverso
 en: Reading your music…
 it: Lettura della tua musica…
 
-[add_to_playlist_soon]
-en: Playlists are not in the desktop app yet
-it: Le playlist non sono ancora nell’app desktop
-
 [close_queue]
 en: Close queue
 it: Chiudi la coda
@@ -584,12 +580,6 @@ en.one: %1$d track in this playlist is not on this computer.
 en.other: %1$d tracks in this playlist are not on this computer.
 it.one: %1$d brano di questa playlist non è su questo computer.
 it.other: %1$d brani di questa playlist non sono su questo computer.
-
-[bulk_refused]
-en.one: %1$d file can't be edited and is left as it is.
-en.other: %1$d files can't be edited and are left as they are.
-it.one: %1$d file non può essere modificato e resta com’è.
-it.other: %1$d file non possono essere modificati e restano come sono.
 
 [language_system]
 ## The choice that follows the computer's own language list.

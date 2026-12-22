@@ -126,6 +126,7 @@ fn tracks(music: &Path) -> Vec<Track> {
             track_number: Some(i as u32 + 1),
             disc_number: None,
             year: Some(2021),
+            original_year: None,
             genre: None,
             duration_ms: 200_000,
             file_size: meta.len(),
@@ -143,6 +144,7 @@ fn tracks(music: &Path) -> Vec<Track> {
         track_number: Some(i as u32 % 4 + 1),
         disc_number: None,
         year: Some(2021),
+        original_year: None,
         genre: None,
         duration_ms: 200_000,
         file_size: 1,
@@ -400,7 +402,10 @@ fn edit_album_opens_the_bulk_editor_over_the_album_with_its_fields_first_and_a_c
     }
     assert!(matches!(
         &a.x.dialog,
-        Some(Dialog::Bulk { album: true, .. })
+        Some(Dialog::Bulk {
+            scope: super::extra::BulkScope::Album,
+            ..
+        })
     ));
     let shown = texts(&r, &a);
     assert!(shown.iter().any(|(w, _)| w == s::edit_album()));

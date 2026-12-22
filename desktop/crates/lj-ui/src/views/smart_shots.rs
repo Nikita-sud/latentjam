@@ -91,6 +91,7 @@ fn tracks() -> Vec<Track> {
             track_number: Some(i as u32 % 6 + 1),
             disc_number: None,
             year: Some(2020 + i as i32 % 5),
+            original_year: None,
             genre: None,
             duration_ms: 180_000 + i as u64 * 7_000,
             file_size: 1,
@@ -338,7 +339,8 @@ fn the_window_offers_smart_in_the_bar_the_menus_the_queue_and_settings() {
     // Wide, light: Settings with a track and an artist left out of SMART.
     let mut a = app(&root, false, 1280.0, 1000.0);
     let _ = a.update(Message::X(X::ExcludeTrack(3)));
-    let _ = a.update(Message::X(X::ExcludeArtist("Vey".to_string())));
+    let vey = (a.lib.core.iter()).position(|t| t.artists == ["Vey"]);
+    let _ = a.update(Message::X(X::ExcludeArtist(vey.expect("a song by Vey"))));
     assert!(a.x.stores.track_excluded("t03"));
     assert!(a.x.stores.artist_excluded("Vey"));
     let _ = a.update(Message::Go(Page::Settings));
@@ -496,6 +498,7 @@ pub(super) fn foryou_tracks(now: i64) -> Vec<Track> {
                 track_number: Some(i as u32 % 5 + 1),
                 disc_number: None,
                 year: Some(2015 + (i as i32 % 9)),
+                original_year: None,
                 genre: None,
                 duration_ms: 200_000 + i as u64 * 3_000,
                 file_size: 1,
@@ -519,6 +522,7 @@ pub(super) fn foryou_tracks(now: i64) -> Vec<Track> {
             track_number: Some(k + 1),
             disc_number: None,
             year: Some(2012),
+            original_year: None,
             genre: None,
             duration_ms: 210_000,
             file_size: 1,
@@ -535,6 +539,7 @@ pub(super) fn foryou_tracks(now: i64) -> Vec<Track> {
         track_number: Some(3),
         disc_number: None,
         year: Some(2024),
+        original_year: None,
         genre: None,
         duration_ms: 40 * 60_000,
         file_size: 1,
@@ -1176,6 +1181,7 @@ fn the_for_you_page_cost_on_the_stand() {
                 track_number: None,
                 disc_number: None,
                 year: *year,
+                original_year: None,
                 genre: genre.clone(),
                 duration_ms: *dur,
                 file_size: 1,
@@ -1328,6 +1334,7 @@ fn f5_after_a_real_listen_takes_the_played_track_out_of_the_hero() {
                 track_number: Some(i + 1),
                 disc_number: None,
                 year: None,
+                original_year: None,
                 genre: None,
                 duration_ms: 1_500,
                 file_size: 1,

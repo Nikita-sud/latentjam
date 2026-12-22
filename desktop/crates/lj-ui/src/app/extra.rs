@@ -7,12 +7,16 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
+use iced::futures::StreamExt as _;
 use iced::widget::operation;
 use iced::{Rectangle, Task};
 use lj_backup::clearing::LeftClearing;
 use lj_dsp::EqSettings;
+use lj_history::favorites::FavoritesChange;
+use lj_library::playlist_orders::favorites_sorts;
 use lj_library::{
     AutoPlaylist, AutoPlaylistKind, FolderNode, FolderSort, FolderTree, Playlist, PlaylistSort,
     PlaylistTrackChange, SongSortDirection,
@@ -23,7 +27,7 @@ use super::data::{Plays, Stores};
 use super::library::{Lib, Sections};
 use super::m3u::M3;
 use super::stats::{Period, StatsData};
-use super::tagform::{self, BulkForm, Field, Saved, TagForm};
+use super::tagform::{self, BulkForm, BulkResult, Field, Saved, TagForm};
 use super::{Act, App, Message, Page};
 use crate::strings as s;
 use crate::ui::menu::{Entry, Item as MenuItem};
@@ -64,16 +68,32 @@ impl Section {
     ];
 }
 
+/// What the editor of several files was opened for: its title and the field it leads with
+/// (`BulkEditScope`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BulkScope {
+    Album,
+    Artist,
+    Tracks,
+}
+
 /// What Undo on the snackbar puts back.
 #[derive(Clone, Debug)]
 pub enum Undo {
     Hide(Vec<String>),
     Playlist(Box<Playlist>, usize),
     Removed(String, Box<PlaylistTrackChange>),
+    /// Several hearts given or taken at once.
+    Favorites(Box<FavoritesChange>),
+    /// A track (by id) kept from SMART (`true`) or let back in.
+    ExcludedTrack(String, bool),
+    /// The same for artists, by name.
+    ExcludedArtists(Vec<String>, bool),
     /// A duplicate merge or a "Not duplicates".
     Duplicates(super::duplicates::Undone),
 }
 
+#[derive(Clone)]
 pub struct Snack {
     pub id: u64,
     pub text: String,
@@ -98,11 +118,14 @@ pub enum FolderPlay {
 }
 
 pub enum Dialog {
-    /// New playlist (with these songs) or Rename (that playlist).
+    /// New playlist (with these songs, by id: a scan may move them while the name is typed) or
+    /// Rename (that playlist).
     Name {
         rename: Option<String>,
-        songs: Arc<[usize]>,
+        songs: Vec<String>,
         value: String,
+        /// The last try was not saved: said in the dialog, which keeps the name.
+        failed: bool,
     },
     Info(Info),
     Tags {
@@ -115,7 +138,7 @@ pub enum Dialog {
     Bulk {
         count: usize,
         /// Opened as "Edit album": the album's fields lead.
-        album: bool,
+        scope: BulkScope,
         form: Option<Box<BulkForm>>,
         error: Option<String>,
         saving: bool,
@@ -159,7 +182,7 @@ impl Dialog {
                 form: Some(f),
                 saving: false,
                 ..
-            } => f.changed_count() > 0,
+            } => f.result.is_none() && f.changed_count() > 0,
             _ => false,
         }
     }
@@ -193,6 +216,15 @@ pub enum X {
     NewPlaylist(Arc<[usize]>),
     AddTo(String, Arc<[usize]>),
     RemoveFromPlaylist(Arc<[usize]>),
+    /// Takes the open playlist's gone files off it, once they are looked for again.
+    RemoveGone,
+    /// Of this playlist, the files still not there.
+    GoneChecked(String, Vec<String>),
+    /// A playlist's place in the list.
+    MovePlaylist(String, usize),
+    /// A right click on a playlist's row, on a folder's.
+    PlaylistMenu(usize, iced::Point),
+    FolderMenu(usize, iced::Point),
     RenamePlaylist(String),
     DeletePlaylist(String),
     ToggleSmart(String),
@@ -204,7 +236,8 @@ pub enum X {
     FolderView(bool),
     /// Play, shuffle or SMART everything in the open folder and below it: worked out on the
     /// click, not with every frame of the page.
-    PlayFolder(FolderPlay),
+    /// All of a folder and below it: this one, or the open one.
+    PlayFolder(FolderPlay, Option<String>),
     SortFolders(FolderSort),
     MarkAlbum(String, bool),
     Period(Period),
@@ -238,11 +271,14 @@ pub enum X {
     EditTags(Arc<[usize]>),
     /// "Edit album": the editor over the album's tracks, the album's fields first.
     EditAlbum(Arc<[usize]>),
+    EditArtist(Arc<[usize]>),
     /// Changing a cover: the editors' and a playlist's.
     Cover(super::cover_edit::Ce),
     TagsReady(u64, Result<Box<TagForm>, String>),
     BulkReady(u64, Result<Box<BulkForm>, String>),
     Input(Field, String),
+    /// Typing in the lyrics' box.
+    LyricsBox(iced::widget::text_editor::Action),
     BulkRemove(Field),
     BulkKeep(Field),
     Name(String),
@@ -251,6 +287,10 @@ pub enum X {
     Discard,
     KeepEditing,
     Saved(u64, Vec<Saved>),
+    /// How many files of a save of several are done.
+    BulkProgress(u64, usize),
+    /// Ends a save of several files after the one being written.
+    BulkStop,
     SnackAction,
     SnackGone(u64),
     /// The analysis' status changed.
@@ -262,7 +302,8 @@ pub enum X {
     /// "Don't recommend this track" / "Recommend this track again".
     ExcludeTrack(usize),
     /// "Don't recommend this artist" / "Recommend this artist again", for this credit.
-    ExcludeArtist(String),
+    /// "Don't recommend this artist" of a song, or lets back in every artist that hides it.
+    ExcludeArtist(usize),
     /// Settings' exclusions list: let this track (by id) back in.
     IncludeTrackId(String),
     /// Settings' exclusions list: let this artist back in.
@@ -315,8 +356,9 @@ pub struct State {
     pub pl_drag: Option<usize>,
     /// For each row of a playlist page, its place in the playlist's own order.
     pub pl_positions: Vec<usize>,
-    /// How many of the playlist's tracks are not in the library.
-    pub pl_missing: usize,
+    /// The playlist's tracks whose files are gone, as the last scan saw; not the hidden ones,
+    /// nor those of a folder that is away.
+    pub pl_gone: Vec<String>,
     pub(super) dialog_for: u64,
     /// A playlist cover being picked or stored.
     pub cover_edit: super::cover_edit::CoverState,
@@ -344,6 +386,8 @@ pub struct State {
     /// The library was last built while the hidden tracks could not be read (never read in this
     /// run): the listener was told so once (`hidden_unreadable`), not at every rebuild.
     pub hidden_unread_said: bool,
+    /// [`App::settle_playlist_orders`] ran.
+    orders_settled: bool,
     /// The "Clear history" sent to the player and not answered yet (the number it carries):
     /// what the window shows of the history is cleared only once the player says it cleared
     /// ([`lj_player::PlayerState::history_clearing`]).
@@ -392,7 +436,7 @@ impl State {
             section_open: false,
             pl_drag: None,
             pl_positions: Vec::new(),
-            pl_missing: 0,
+            pl_gone: Vec::new(),
             dialog_for: 0,
             cover_edit: Default::default(),
             folder_tree: None,
@@ -415,6 +459,7 @@ impl State {
             dropped: Vec::new(),
             m3u_waiting: Vec::new(),
             hidden_unread_said: false,
+            orders_settled: false,
             clearing_history: None,
             history_left: false,
             plays_asked: 0,
@@ -445,25 +490,6 @@ pub fn folder_sort_of(name: &str) -> FolderSort {
         "modified" => FolderSort::Modified,
         _ => FolderSort::Name,
     }
-}
-
-pub fn playlist_sort_name(p: PlaylistSort) -> &'static str {
-    match p {
-        PlaylistSort::Custom => "custom",
-        PlaylistSort::Recent => "recent",
-        PlaylistSort::Title => "title",
-        PlaylistSort::Artist => "artist",
-        PlaylistSort::Album => "album",
-        PlaylistSort::Duration => "duration",
-        PlaylistSort::Plays => "plays",
-    }
-}
-
-pub fn playlist_sort_of(name: &str) -> PlaylistSort {
-    PlaylistSort::ALL
-        .into_iter()
-        .find(|p| playlist_sort_name(*p) == name)
-        .unwrap_or(PlaylistSort::Custom)
 }
 
 pub fn playlist_sort_label(p: PlaylistSort) -> &'static str {
@@ -641,6 +667,9 @@ fn read_info(song: usize, t: lj_core::Track, plays: Option<i32>) -> Info {
             _ => s::info_not_played().to_string(),
         },
     ));
+    if let Some(l) = super::lyrics::for_panel(&t.path) {
+        rows.push((s::info_lyrics(), l.text().trim().to_string()));
+    }
     Info {
         song,
         rows,
@@ -756,6 +785,13 @@ impl App {
         }
     }
 
+    /// A change of the listener's lists was not written: nothing changed on screen, and the
+    /// listener hears it in the phone's words (App.kt, `settings_library_manage_failed`).
+    pub(super) fn not_saved(&mut self, what: &str, e: &std::io::Error) -> Task<Message> {
+        eprintln!("[ui] {what} not saved: {e}");
+        self.tell(s::manage_failed().to_string())
+    }
+
     pub(crate) fn snack(&mut self, text: String, undo: Option<Undo>) -> Task<Message> {
         let id = self.x.id();
         self.x.snack = Some(Snack { id, text, undo });
@@ -787,34 +823,122 @@ impl App {
         self.x.autos = lj_library::auto_playlists::build(&self.lib.tracks, &counts, &last, &favs);
     }
 
+    /// A song's artists as shown; `None` when it names none.
+    pub(super) fn credit_of(&self, song: usize) -> Option<String> {
+        let t = self.lib.core.get(song)?;
+        Some(t.artist_line()).filter(|a| !a.trim().is_empty())
+    }
+
+    /// The excluded artists that keep this song out of SMART: "Queen" hides "Queen, David
+    /// Bowie" too, by SMART's own test.
+    pub(super) fn artists_hiding(&self, song: usize) -> Vec<String> {
+        let (Some(t), Some(credit)) = (self.lib.core.get(song), self.credit_of(song)) else {
+            return Vec::new();
+        };
+        if self.x.stores.exclusions.artists.is_empty() {
+            return Vec::new();
+        }
+        let found = self.deps.smart.artists_hiding(&t.id.0);
+        self.x.stores.artists_hiding(&credit, found)
+    }
+
     pub fn auto(&self, k: AutoPlaylistKind) -> Option<&AutoPlaylist> {
         self.x.autos.iter().find(|a| a.kind == k)
     }
 
-    pub fn playlist_sort(&self) -> (PlaylistSort, SongSortDirection) {
-        let by = playlist_sort_of(&self.settings.playlist_sort);
-        let dir = if !by.has_direction() {
-            SongSortDirection::Ascending
-        } else if self.settings.playlist_desc {
-            SongSortDirection::Descending
-        } else {
-            SongSortDirection::Ascending
-        };
-        (by, dir)
+    /// The order of the playlist page shown; `None` for the pages with one order only (the
+    /// automatic playlists but Favorites) and for any other page.
+    pub fn playlist_sort(&self) -> Option<(PlaylistSort, SongSortDirection)> {
+        let orders = &self.settings.playlist_orders;
+        match &self.page {
+            Page::Playlist(PlRef::User(id)) => Some(orders.playlist(id)),
+            Page::Playlist(PlRef::Auto(AutoPlaylistKind::Favorites)) => Some(orders.favorites()),
+            _ => None,
+        }
+    }
+
+    /// Remembers `order` for the playlist page shown.
+    fn set_playlist_sort(&mut self, order: (PlaylistSort, SongSortDirection)) {
+        let orders = &mut self.settings.playlist_orders;
+        match &self.page {
+            Page::Playlist(PlRef::User(id)) => orders.set_playlist(id, order),
+            Page::Playlist(PlRef::Auto(AutoPlaylistKind::Favorites)) => orders.set_favorites(order),
+            _ => return,
+        }
+        self.settings.save(&self.deps.dirs.data);
+        self.rebuild();
+    }
+
+    /// The first time a playlist opens in this run: the one order of an earlier version goes to
+    /// each playlist, and the orders of playlists that are gone are forgotten (not when one is
+    /// deleted: Undo finds its order as it was).
+    fn settle_playlist_orders(&mut self) {
+        let stores = &self.x.stores;
+        if self.x.orders_settled || !stores.playlists_known {
+            return;
+        }
+        self.x.orders_settled = true;
+        let ids = || stores.playlist_list.iter().map(|p| p.id.as_str());
+        let mut changed = self.settings.share_out_playlist_order(ids());
+        if stores.playlists_complete() {
+            changed |= self.settings.playlist_orders.retain(ids());
+        }
+        if changed {
+            self.settings.save(&self.deps.dirs.data);
+        }
     }
 
     pub fn folder_sort(&self) -> (FolderSort, SongSortDirection) {
         (
             folder_sort_of(&self.settings.folder_sort),
-            if self.settings.folder_desc {
-                SongSortDirection::Descending
-            } else {
-                SongSortDirection::Ascending
-            },
+            super::library::direction(self.settings.folder_desc),
         )
     }
 
-    fn tree(&mut self) -> Arc<FolderTree> {
+    /// The order of the folders themselves: a date orders their tracks and leaves them A to Z
+    /// (`folderNamesDirection`).
+    pub fn folder_names_direction(&self) -> SongSortDirection {
+        match self.folder_sort() {
+            (FolderSort::Name, dir) => dir,
+            _ => SongSortDirection::Ascending,
+        }
+    }
+
+    /// The playlist entries among `ids` that are gone from this computer
+    /// (`unavailablePlaylistEntries`): only a finished scan can say so, and only of places it
+    /// saw. A playlist keeps them, so a file that comes back returns to its place.
+    fn gone_from(&self, ids: &[String]) -> Vec<String> {
+        if !self.x.scanned_once || !self.x.stores.hidden_known || self.x.scanned.is_empty() {
+            return Vec::new();
+        }
+        let repairing: HashSet<String> = self.interrupted.repairing().into_iter().collect();
+        let mut seen = HashSet::new();
+        (ids.iter())
+            .filter(|id| !self.lib.by_id.contains_key(id.as_str()))
+            .filter(|id| !self.x.stores.hidden_set.contains(*id) && !repairing.contains(*id))
+            .filter(|id| self.x.scan_reach.vouches_gone(id) && seen.insert(id.as_str()))
+            .cloned()
+            .collect()
+    }
+
+    /// Every song of a folder and below it, in the order the folder plays; of the open one
+    /// without a key. A row of the flat list stands for the folder's own songs only.
+    pub fn folder_songs(&mut self, key: Option<&str>) -> Arc<[usize]> {
+        if let (Some(k), true, Page::Folders) = (key, self.settings.folders_as_list, &self.page) {
+            let tree = self.tree();
+            let tracks = tree.node(k).map_or(&[][..], |n| &n.tracks);
+            return self.lib.indices(tracks).into();
+        }
+        let node = match key {
+            Some(k) => self.tree().node(k).cloned(),
+            None => self.x.folder.clone(),
+        };
+        let dir = self.folder_names_direction();
+        let tracks = node.map(|n| n.all_tracks(dir)).unwrap_or_default();
+        self.lib.indices(&tracks).into()
+    }
+
+    pub(super) fn tree(&mut self) -> Arc<FolderTree> {
         let (by, dir) = self.folder_sort();
         if by == FolderSort::Name && dir == SongSortDirection::Ascending {
             return self.lib.tree.clone();
@@ -842,7 +966,11 @@ impl App {
             }
             Page::Playlist(r) => {
                 self.refresh_autos();
-                let (by, dir) = self.playlist_sort();
+                self.settle_playlist_orders();
+                let order = self.playlist_sort();
+                let sortable = order.is_some();
+                let (by, dir) =
+                    order.unwrap_or((PlaylistSort::Custom, SongSortDirection::Ascending));
                 let plays = self.x.plays.clone();
                 let count = |id: &lj_library::TrackId| plays.count.get(&id.0).copied().unwrap_or(0);
                 let (stored, newest_first, positions): (Vec<lj_library::Track>, bool, Vec<usize>) =
@@ -862,21 +990,22 @@ impl App {
                                         pos.push(k);
                                     }
                                 }
-                                self.x.pl_missing = ids.len() - tracks.len();
+                                self.x.pl_gone = self.gone_from(&pl.track_ids);
                                 (tracks, false, pos)
                             }
-                            None => (Vec::new(), false, Vec::new()),
+                            None => {
+                                self.x.pl_gone.clear();
+                                (Vec::new(), false, Vec::new())
+                            }
                         },
                         PlRef::Auto(k) => {
-                            self.x.pl_missing = 0;
+                            self.x.pl_gone.clear();
                             let t = self.auto(*k).map(|a| a.tracks.clone()).unwrap_or_default();
                             let n = t.len();
                             (t, *k == AutoPlaylistKind::Favorites, (0..n).collect())
                         }
                     };
                 // Auto playlists other than Favorites keep their own order.
-                let sortable =
-                    matches!(r, PlRef::User(_)) || r == PlRef::Auto(AutoPlaylistKind::Favorites);
                 let sorted = if sortable {
                     lj_library::playlist_sorting::sort(&stored, by, dir, newest_first, &count)
                 } else {
@@ -887,11 +1016,19 @@ impl App {
                 } else {
                     Vec::new()
                 };
-                Some(one(self.lib.indices(&sorted)))
+                let songs = self.lib.indices(&sorted);
+                // Only an A to Z order has letters to jump to.
+                Some(
+                    if (by, dir) == (PlaylistSort::Title, SongSortDirection::Ascending) {
+                        super::library::song_list(&self.lib, songs)
+                    } else {
+                        one(songs)
+                    },
+                )
             }
             Page::Folders | Page::Folder(_) => {
                 let tree = self.tree();
-                let (_, dir) = self.folder_sort();
+                let dir = self.folder_names_direction();
                 let node = match &self.page {
                     Page::Folder(k) => tree.node(k).cloned(),
                     _ => None,
@@ -966,54 +1103,8 @@ impl App {
 
     pub(super) fn page_menu(&self) -> Vec<Entry<Act>> {
         let songs = self.page_songs();
-        let x = |a: X| Some(Act::X(a));
         match &self.page {
-            Page::Playlist(PlRef::User(id)) => {
-                let smart = self
-                    .x
-                    .stores
-                    .playlist(id)
-                    .is_some_and(|p| p.include_in_smart);
-                let mut v = vec![MenuItem::new(
-                    s::rename(),
-                    crate::ui::icons::Icon::Edit,
-                    x(X::RenamePlaylist(id.clone())),
-                )
-                .hint("F2")
-                .into()];
-                v.extend(self.playlist_cover_items(id));
-                v.extend([
-                    MenuItem::new(
-                        s::add_all_favorites(),
-                        crate::ui::icons::Icon::Favorite,
-                        (!songs.is_empty()).then(|| Act::X(X::AddAllFavorites(id.clone()))),
-                    )
-                    .into(),
-                    MenuItem::new(
-                        s::export_m3u(),
-                        crate::ui::icons::Icon::PlaylistPlay,
-                        Some(Act::M3u(M3::Export(Some(id.clone())))),
-                    )
-                    .into(),
-                    MenuItem::new(
-                        s::keep_together(),
-                        crate::ui::icons::Icon::QueueMusic,
-                        x(X::ToggleSmart(id.clone())),
-                    )
-                    .checked(smart)
-                    .into(),
-                    Entry::Divider,
-                    MenuItem::new(
-                        s::delete(),
-                        crate::ui::icons::Icon::Delete,
-                        x(X::DeletePlaylist(id.clone())),
-                    )
-                    .hint("Del")
-                    .danger()
-                    .into(),
-                ]);
-                v
-            }
+            Page::Playlist(PlRef::User(id)) => self.playlist_menu(id, None),
             Page::Playlist(PlRef::Auto(k)) => {
                 let mut v: Vec<Entry<Act>> = Vec::new();
                 if *k == AutoPlaylistKind::Favorites {
@@ -1030,36 +1121,109 @@ impl App {
                 v.extend(self.play_shuffle_all(songs));
                 v
             }
-            Page::Folder(key) => {
-                let marked = self.settings.album_folders.contains(key);
-                let mut v = self.play_shuffle_all(songs);
-                v.truncate(2);
-                v.push(
-                    MenuItem::new(
-                        s::smart_from_here(),
-                        crate::ui::icons::Icon::Mark,
-                        self.smart_available()
-                            .then_some(Act::X(X::PlayFolder(FolderPlay::Smart))),
-                    )
-                    .into(),
-                );
-                v.push(Entry::Divider);
-                v.push(
-                    MenuItem::new(
-                        if marked {
-                            s::stop_as_album()
-                        } else {
-                            s::show_as_album()
-                        },
-                        crate::ui::icons::Icon::Album,
-                        x(X::MarkAlbum(key.clone(), !marked)),
-                    )
-                    .into(),
-                );
-                v
+            Page::Folder(_) => {
+                (self.x.folder.as_ref()).map_or_else(Vec::new, |n| self.folder_menu(n))
             }
+            Page::Artist(_) => self.group_menu(s::edit_artist(), X::EditArtist, songs),
             _ => Vec::new(),
         }
+    }
+
+    /// A playlist's menu; `row`: its place in the list, for the menu of its row there.
+    fn playlist_menu(&self, id: &str, row: Option<usize>) -> Vec<Entry<Act>> {
+        use crate::ui::icons::Icon;
+        let Some(pl) = self.x.stores.playlist(id) else {
+            return Vec::new();
+        };
+        let x = |a: X| Some(Act::X(a));
+        let id = || pl.id.clone();
+        // The keys work on the playlist's own page.
+        let key = |k: &'static str| if row.is_none() { k } else { "" };
+        let unhearted = (pl.track_ids.iter())
+            .any(|t| self.lib.by_id.contains_key(t) && !self.x.stores.is_favorite(t));
+        let mut v = vec![
+            MenuItem::new(s::rename(), Icon::Edit, x(X::RenamePlaylist(id())))
+                .hint(key("F2"))
+                .into(),
+        ];
+        v.extend(self.playlist_cover_items(&pl.id));
+        v.extend([
+            MenuItem::new(
+                s::add_all_favorites(),
+                Icon::Favorite,
+                unhearted.then(|| Act::X(X::AddAllFavorites(id()))),
+            )
+            .into(),
+            MenuItem::new(
+                s::export_m3u(),
+                Icon::PlaylistPlay,
+                Some(Act::M3u(M3::Export(Some(id())))),
+            )
+            .into(),
+            MenuItem::new(
+                s::keep_together(),
+                Icon::QueueMusic,
+                x(X::ToggleSmart(id())),
+            )
+            .checked(pl.include_in_smart)
+            .into(),
+        ]);
+        if let Some(n) = row {
+            let last = self.x.stores.playlist_list.len().saturating_sub(1);
+            let to = |ok: bool, at: usize| ok.then(|| Act::X(X::MovePlaylist(id(), at)));
+            let up = to(n > 0, n.saturating_sub(1));
+            v.push(Entry::Divider);
+            v.push(MenuItem::new(s::move_up(), Icon::ArrowUpward, up).into());
+            let down = to(n < last, n + 1);
+            v.push(MenuItem::new(s::move_down(), Icon::ArrowDownward, down).into());
+        }
+        v.push(Entry::Divider);
+        v.push(
+            MenuItem::new(s::delete(), Icon::Delete, x(X::DeletePlaylist(id())))
+                .hint(key("Del"))
+                .danger()
+                .into(),
+        );
+        v
+    }
+
+    /// A folder's menu, of its page or its row.
+    fn folder_menu(&self, node: &FolderNode) -> Vec<Entry<Act>> {
+        use crate::ui::icons::Icon;
+        let any = node.track_count > 0;
+        let play = |how, can: bool| {
+            (any && can).then(|| Act::X(X::PlayFolder(how, Some(node.key.clone()))))
+        };
+        let marked = self.settings.album_folders.contains(&node.key);
+        // The mark is for a folder's own songs (`albumFolderKeys`).
+        let mark = (marked || !node.tracks.is_empty())
+            .then(|| Act::X(X::MarkAlbum(node.key.clone(), !marked)));
+        let mark_words = if marked {
+            s::stop_as_album()
+        } else {
+            s::show_as_album()
+        };
+        vec![
+            MenuItem::new(s::play(), Icon::PlayArrow, play(FolderPlay::Play, true)).into(),
+            MenuItem::new(s::shuffle(), Icon::Shuffle, play(FolderPlay::Shuffle, true)).into(),
+            MenuItem::new(
+                s::smart_from_here(),
+                Icon::Mark,
+                play(FolderPlay::Smart, self.smart_available()),
+            )
+            .into(),
+            Entry::Divider,
+            MenuItem::new(mark_words, Icon::Album, mark).into(),
+        ]
+    }
+
+    /// The editor of several files, opened for an album or an artist.
+    fn edit_group(&mut self, songs: Arc<[usize]>, of: BulkScope) -> Task<Message> {
+        let t = self.update_x(X::EditTags(songs));
+        if let Some(Dialog::Bulk { scope, .. }) = &mut self.x.dialog {
+            *scope = of;
+        }
+        t
     }
 
     fn play_shuffle_all(&self, songs: Arc<[usize]>) -> Vec<Entry<Act>> {
@@ -1087,7 +1251,7 @@ impl App {
         ]
     }
 
-    pub(super) fn x_sort_menu(&self) -> Option<Vec<Entry<Act>>> {
+    pub(crate) fn x_sort_menu(&self) -> Option<Vec<Entry<Act>>> {
         let arrow = |d: SongSortDirection| match d {
             SongSortDirection::Ascending => crate::ui::icons::Icon::ArrowUpward,
             SongSortDirection::Descending => crate::ui::icons::Icon::ArrowDownward,
@@ -1113,11 +1277,12 @@ impl App {
                     .collect(),
                 )
             }
-            Page::Playlist(_) => {
-                let (cur, dir) = self.playlist_sort();
+            Page::Playlist(r) => {
+                let (cur, dir) = self.playlist_sort()?;
+                let user = matches!(r, PlRef::User(_));
                 Some(
-                    PlaylistSort::ALL
-                        .into_iter()
+                    (PlaylistSort::ALL.into_iter())
+                        .filter(|by| user || favorites_sorts().any(|f| f == *by))
                         .map(|by| {
                             let mut it = MenuItem::new(
                                 playlist_sort_label(by),
@@ -1141,12 +1306,15 @@ impl App {
         match &self.page {
             Page::Folders | Page::Folder(_) => {
                 self.settings.folder_desc = !self.settings.folder_desc;
+                self.settings.group_orders_chosen = true;
             }
             Page::Playlist(_) => {
-                if !self.playlist_sort().0.has_direction() {
-                    return true;
+                if let Some((by, dir)) = self.playlist_sort() {
+                    if by.has_direction() {
+                        self.set_playlist_sort((by, dir.toggled()));
+                    }
                 }
-                self.settings.playlist_desc = !self.settings.playlist_desc;
+                return true;
             }
             _ => return false,
         }
@@ -1245,22 +1413,17 @@ impl App {
             X::Favorite(songs) => {
                 let ids = self.ids(&songs);
                 match self.x.stores.toggle_favorites(&ids) {
-                    Ok((added, removed)) => {
+                    Ok(change) => {
                         if self.page == Page::Playlist(PlRef::Auto(AutoPlaylistKind::Favorites))
                             || self.page == Page::Playlists
                         {
                             self.rebuild();
                         }
-                        let text = if removed > 0 {
-                            s::favorites_removed(removed)
-                        } else {
-                            s::favorites_added(added)
-                        };
                         if songs.len() > 1 {
-                            return self.snack(text, None);
+                            return self.favorites_told(&ids, change);
                         }
                     }
-                    Err(e) => eprintln!("[ui] favorites not saved: {e}"),
+                    Err(e) => return self.not_saved("favorites", &e),
                 }
                 Task::none()
             }
@@ -1270,8 +1433,7 @@ impl App {
                     return Task::none();
                 }
                 if let Err(e) = self.x.stores.hide(&ids) {
-                    eprintln!("[ui] hidden tracks not saved: {e}");
-                    return Task::none();
+                    return self.not_saved("hidden tracks", &e);
                 }
                 self.list.sel.clear();
                 let n = ids.len();
@@ -1292,8 +1454,9 @@ impl App {
                 self.menu = None;
                 self.x.dialog = Some(Dialog::Name {
                     rename: None,
-                    songs,
+                    songs: self.ids(&songs),
                     value: String::new(),
+                    failed: false,
                 });
                 operation::focus(DIALOG_FIELD)
             }
@@ -1307,8 +1470,9 @@ impl App {
                     .unwrap_or_default();
                 self.x.dialog = Some(Dialog::Name {
                     rename: Some(id),
-                    songs: Arc::from([]),
+                    songs: Vec::new(),
                     value,
+                    failed: false,
                 });
                 Task::batch([
                     operation::focus(DIALOG_FIELD),
@@ -1316,8 +1480,9 @@ impl App {
                 ])
             }
             X::Name(v) => {
-                if let Some(Dialog::Name { value, .. }) = &mut self.x.dialog {
+                if let Some(Dialog::Name { value, failed, .. }) = &mut self.x.dialog {
                     *value = v;
+                    *failed = false;
                 }
                 Task::none()
             }
@@ -1336,10 +1501,7 @@ impl App {
                         }
                         self.snack(s::added_to_playlist(&name), None)
                     }
-                    Err(e) => {
-                        eprintln!("[ui] playlist not saved: {e}");
-                        Task::none()
-                    }
+                    Err(e) => self.not_saved("playlist", &e),
                 }
             }
             X::RemoveFromPlaylist(songs) => {
@@ -1347,27 +1509,50 @@ impl App {
                     return Task::none();
                 };
                 let ids = self.ids(&songs);
-                let name = self
-                    .x
-                    .stores
-                    .playlist(&id)
-                    .map(|p| p.name.clone())
-                    .unwrap_or_default();
-                match self.x.stores.remove_from_playlist(&id, &ids) {
-                    Ok(Some(change)) => {
-                        self.list.sel.clear();
-                        self.rebuild();
-                        self.snack(
-                            s::removed_from_playlist(&name),
-                            Some(Undo::Removed(id, Box::new(change))),
-                        )
+                self.take_off_playlist(id, &ids)
+            }
+            X::RemoveGone => {
+                let Page::Playlist(PlRef::User(id)) = self.page.clone() else {
+                    return Task::none();
+                };
+                let shown = self.x.pl_gone.clone();
+                let folders = self.library.folders().to_vec();
+                blocking(
+                    move || still_gone(shown, &folders),
+                    move |gone| xm(X::GoneChecked(id.clone(), gone)),
+                )
+            }
+            X::GoneChecked(id, gone) => {
+                if gone.is_empty() {
+                    // All came back: only the notice is out of date.
+                    if self.page == Page::Playlist(PlRef::User(id)) {
+                        self.x.pl_gone.clear();
                     }
-                    Ok(None) => Task::none(),
-                    Err(e) => {
-                        eprintln!("[ui] playlist not saved: {e}");
-                        Task::none()
-                    }
+                    return Task::none();
                 }
+                self.take_off_playlist(id, &gone)
+            }
+            X::MovePlaylist(id, to) => {
+                self.menu = None;
+                if let Err(e) = self.x.stores.move_playlist(&id, to) {
+                    return self.not_saved("playlist", &e);
+                }
+                self.rebuild();
+                Task::none()
+            }
+            X::PlaylistMenu(n, at) => {
+                if let Some(pl) = self.x.stores.playlist_list.get(n) {
+                    let entries = self.playlist_menu(&pl.id, Some(n));
+                    self.open_at(entries, 260.0, at);
+                }
+                Task::none()
+            }
+            X::FolderMenu(i, at) => {
+                if let Some(node) = self.folder_at(i).cloned() {
+                    let entries = self.folder_menu(&node);
+                    self.open_at(entries, 240.0, at);
+                }
+                Task::none()
             }
             X::DeletePlaylist(id) => {
                 self.menu = None;
@@ -1384,15 +1569,12 @@ impl App {
                         Task::batch([go, snack])
                     }
                     Ok(None) => Task::none(),
-                    Err(e) => {
-                        eprintln!("[ui] playlist not deleted: {e}");
-                        Task::none()
-                    }
+                    Err(e) => self.not_saved("playlist", &e),
                 }
             }
             X::ToggleSmart(id) => {
                 if let Err(e) = self.x.stores.toggle_smart(&id) {
-                    eprintln!("[ui] playlist not saved: {e}");
+                    return self.not_saved("playlist", &e);
                 }
                 let on = self
                     .x
@@ -1408,39 +1590,24 @@ impl App {
                 let Some(pl) = self.x.stores.playlist(&id) else {
                     return Task::none();
                 };
-                let ids: Vec<lj_history::types::TrackId> = pl
-                    .track_ids
-                    .iter()
-                    .filter(|t| self.lib.by_id.contains_key(t))
-                    .map(lj_history::types::TrackId::new)
+                let ids: Vec<String> = (pl.track_ids.iter().map(|t| t.as_str()))
+                    .filter(|&t| self.lib.by_id.contains_key(t))
+                    .map(str::to_string)
                     .collect();
-                let missing: Vec<String> = ids
-                    .iter()
-                    .map(|t| t.as_str().to_string())
-                    .filter(|t| !self.x.stores.is_favorite(t))
-                    .collect();
-                if missing.is_empty() {
+                if ids.iter().all(|t| self.x.stores.is_favorite(t)) {
                     return Task::none();
                 }
-                match self.x.stores.add_favorites(&missing) {
-                    Ok(added) => self.snack(s::favorites_added(added), None),
-                    Err(e) => {
-                        eprintln!("[ui] favorites not saved: {e}");
-                        Task::none()
-                    }
+                match self.x.stores.add_favorites(&ids) {
+                    Ok(change) => self.favorites_told(&ids, change),
+                    Err(e) => self.not_saved("favorites", &e),
                 }
             }
             X::SortPlaylist(by) => {
-                let (cur, dir) = self.playlist_sort();
-                let desc = if by == cur && by.has_direction() {
-                    dir == SongSortDirection::Ascending
-                } else {
-                    by.default_direction() == SongSortDirection::Descending
+                let order = match self.playlist_sort() {
+                    Some((cur, dir)) if by == cur && by.has_direction() => (by, dir.toggled()),
+                    _ => (by, by.default_direction()),
                 };
-                self.settings.playlist_sort = playlist_sort_name(by).to_string();
-                self.settings.playlist_desc = desc;
-                self.settings.save(&self.deps.dirs.data);
-                self.rebuild();
+                self.set_playlist_sort(order);
                 Task::none()
             }
             X::PlDrag(d) => self.playlist_drag(d),
@@ -1456,13 +1623,12 @@ impl App {
                 }
                 Task::none()
             }
-            X::PlayFolder(how) => {
-                let Some(node) = self.x.folder.clone() else {
+            X::PlayFolder(how, key) => {
+                let songs = self.folder_songs(key.as_deref());
+                if songs.is_empty() {
                     return Task::none();
-                };
-                let (_, dir) = self.folder_sort();
-                let songs: Arc<[usize]> = self.lib.indices(&node.all_tracks(dir)).into();
-                let source = self.folder_tree_source();
+                }
+                let source = self.folder_source(key.as_deref());
                 match how {
                     FolderPlay::Shuffle => self.shuffle_from(source, songs),
                     FolderPlay::Play => self.play_from(source, songs, 0),
@@ -1477,11 +1643,14 @@ impl App {
             }
             X::SortFolders(by) => {
                 let (cur, dir) = self.folder_sort();
-                self.settings.folder_desc = if by == cur {
-                    dir == SongSortDirection::Ascending
+                // A date starts with the newest.
+                let dir = if by == cur {
+                    dir.toggled()
                 } else {
-                    false
+                    by.default_direction()
                 };
+                self.settings.folder_desc = dir == SongSortDirection::Descending;
+                self.settings.group_orders_chosen = true;
                 self.settings.folder_sort = folder_sort_name(by).to_string();
                 self.settings.save(&self.deps.dirs.data);
                 self.rebuild();
@@ -1709,8 +1878,7 @@ impl App {
             X::RestoreHidden => {
                 let all: Vec<String> = self.x.stores.hidden_set.iter().cloned().collect();
                 if let Err(e) = self.x.stores.unhide(&all) {
-                    eprintln!("[ui] hidden tracks not saved: {e}");
-                    return Task::none();
+                    return self.not_saved("hidden tracks", &e);
                 }
                 self.rebuild_library()
             }
@@ -1777,7 +1945,7 @@ impl App {
                 }
                 self.x.dialog = Some(Dialog::Bulk {
                     count: files.len(),
-                    album: false,
+                    scope: BulkScope::Tracks,
                     form: None,
                     error: None,
                     saving: false,
@@ -1785,11 +1953,15 @@ impl App {
                 });
                 blocking(
                     move || {
-                        let read: Vec<_> = files
-                            .into_iter()
-                            .filter_map(|(p, id)| tagform::read(&p).ok().map(|s| (p, id, s)))
-                            .collect();
-                        let form = BulkForm::new(read);
+                        let (mut read, mut unread) = (Vec::new(), Vec::new());
+                        for (p, id) in files {
+                            match tagform::read(&p) {
+                                Ok(s) => read.push((p, id, s)),
+                                Err(why) => unread.push((id, why)),
+                            }
+                        }
+                        let mut form = BulkForm::new(read);
+                        form.left_out.extend(unread);
                         if form.files.is_empty() {
                             Err(s::bulk_nothing().to_string())
                         } else {
@@ -1799,13 +1971,8 @@ impl App {
                     move |r| xm(X::BulkReady(g, r)),
                 )
             }
-            X::EditAlbum(songs) => {
-                let t = self.update_x(X::EditTags(songs));
-                if let Some(Dialog::Bulk { album, .. }) = &mut self.x.dialog {
-                    *album = true;
-                }
-                t
-            }
+            X::EditAlbum(songs) => self.edit_group(songs, BulkScope::Album),
+            X::EditArtist(songs) => self.edit_group(songs, BulkScope::Artist),
             X::Cover(m) => self.update_cover(m),
             X::TagsReady(g, r) => {
                 if g != self.x.dialog_for {
@@ -1853,6 +2020,17 @@ impl App {
                         }
                     }
                     _ => {}
+                }
+                Task::none()
+            }
+            X::LyricsBox(action) => {
+                if let Some(Dialog::Tags {
+                    form: Some(f),
+                    saving: false,
+                    ..
+                }) = &mut self.x.dialog
+                {
+                    f.edit_lyrics(action);
                 }
                 Task::none()
             }
@@ -1921,23 +2099,27 @@ impl App {
                     return saves;
                 }
                 let done = results.iter().filter(|r| **r == Saved::Done).count();
-                let failed: Vec<&String> = results
-                    .iter()
+                let failed: Vec<String> = (results.iter())
                     .filter_map(|r| match r {
-                        Saved::Failed(w) => Some(w),
+                        Saved::Failed(w) => Some(w.clone()),
                         _ => None,
                     })
                     .collect();
+                let bulk = match &self.x.dialog {
+                    Some(Dialog::Bulk { form: Some(f), .. }) => Some(f),
+                    _ => None,
+                };
+                let result = bulk.map_or_else(BulkResult::default, |f| f.result_of(&results));
                 let rescan = if done > 0 && !self.library.folders().is_empty() {
                     // The scan reads again only the files whose size or time changed.
                     self.start_scan()
                 } else {
                     Task::none()
                 };
-                if failed.is_empty() {
+                if failed.is_empty() && result.not_changed.is_empty() {
                     self.x.dialog = None;
                     let text = if results.len() > 1 {
-                        s::bulk_result(done, results.len())
+                        s::bulk_result(result.saved, results.len())
                     } else {
                         s::tags_saved().to_string()
                     };
@@ -1948,20 +2130,27 @@ impl App {
                     };
                     return Task::batch([rescan, snack, saves]);
                 }
-                let words = if results.len() > 1 {
-                    format!("{} {}", s::bulk_result(done, results.len()), failed[0])
-                } else {
-                    failed[0].clone()
-                };
                 match &mut self.x.dialog {
-                    Some(Dialog::Tags { error, saving, .. })
-                    | Some(Dialog::Bulk { error, saving, .. }) => {
-                        *error = Some(words);
-                        *saving = false;
-                    }
+                    Some(Dialog::Tags { error, .. }) => *error = failed.first().cloned(),
+                    // The editor becomes the list of what was not changed, and why.
+                    Some(Dialog::Bulk { form: Some(f), .. }) => f.result = Some(result),
                     _ => {}
                 }
                 Task::batch([rescan, saves])
+            }
+            X::BulkProgress(g, n) => {
+                if g == self.x.dialog_for {
+                    if let Some(Dialog::Bulk { form: Some(f), .. }) = &mut self.x.dialog {
+                        f.done = n;
+                    }
+                }
+                Task::none()
+            }
+            X::BulkStop => {
+                if let Some(Dialog::Bulk { form: Some(f), .. }) = &mut self.x.dialog {
+                    f.stop.store(true, Ordering::Relaxed);
+                }
+                Task::none()
             }
             X::SnackAction => {
                 let Some(snack) = self.x.snack.take() else {
@@ -1970,26 +2159,45 @@ impl App {
                 match snack.undo {
                     Some(Undo::Hide(ids)) => {
                         if let Err(e) = self.x.stores.unhide(&ids) {
-                            eprintln!("[ui] hidden tracks not saved: {e}");
-                            return Task::none();
+                            return self.not_saved("hidden tracks", &e);
                         }
                         self.rebuild_library()
                     }
                     Some(Undo::Playlist(pl, at)) => {
                         if let Err(e) = self.x.stores.restore_playlist(&pl, at) {
-                            eprintln!("[ui] playlist not restored: {e}");
+                            return self.not_saved("playlist", &e);
                         }
                         self.rebuild();
                         Task::none()
                     }
                     Some(Undo::Removed(id, change)) => {
-                        if let Err(e) = self.x.stores.undo_remove(&id, &change) {
-                            eprintln!("[ui] playlist not restored: {e}");
+                        match self.x.stores.undo_remove(&id, &change) {
+                            Ok(true) => {}
+                            // Changed since: the tracks are not put back over that.
+                            Ok(false) => return self.tell(s::manage_failed().to_string()),
+                            Err(e) => return self.not_saved("playlist", &e),
                         }
                         self.rebuild();
                         Task::none()
                     }
                     Some(Undo::Duplicates(undone)) => self.undo_duplicates(undone),
+                    Some(Undo::Favorites(change)) => {
+                        match self.x.stores.undo_favorites(&change) {
+                            Ok(true) => {}
+                            Ok(false) => return self.tell(s::manage_failed().to_string()),
+                            Err(e) => return self.not_saved("favorites", &e),
+                        }
+                        self.rebuild();
+                        Task::none()
+                    }
+                    Some(Undo::ExcludedTrack(id, out)) => {
+                        let r = self.x.stores.set_tracks_excluded(&[id], !out);
+                        self.exclusions_saved(r)
+                    }
+                    Some(Undo::ExcludedArtists(names, out)) => {
+                        let r = self.x.stores.set_artists_excluded(&names, !out);
+                        self.exclusions_saved(r)
+                    }
                     None => Task::none(),
                 }
             }
@@ -2003,23 +2211,50 @@ impl App {
                 let Some(id) = self.lib.core.get(song).map(|t| t.id.0.to_string()) else {
                     return Task::none();
                 };
-                match self.x.stores.toggle_track_exclusion(&[id]) {
-                    Ok(true) => self.snack(s::track_excluded().to_string(), None),
-                    Ok(false) => self.snack(s::track_included().to_string(), None),
+                match self
+                    .x
+                    .stores
+                    .toggle_track_exclusion(std::slice::from_ref(&id))
+                {
+                    Ok(out) => {
+                        let text = if out {
+                            s::track_excluded()
+                        } else {
+                            s::track_included()
+                        };
+                        self.snack(text.to_string(), Some(Undo::ExcludedTrack(id, out)))
+                    }
                     Err(e) => {
                         eprintln!("[ui] SMART exclusions not saved: {e}");
                         self.snack(s::exclusion_failed().to_string(), None)
                     }
                 }
             }
-            X::ExcludeArtist(credit) => match self.x.stores.toggle_artist_exclusion(&credit) {
-                Ok(true) => self.snack(s::artist_excluded().to_string(), None),
-                Ok(false) => self.snack(s::artist_included().to_string(), None),
-                Err(e) => {
-                    eprintln!("[ui] SMART exclusions not saved: {e}");
-                    self.snack(s::exclusion_failed().to_string(), None)
+            X::ExcludeArtist(song) => {
+                let Some(credit) = self.credit_of(song) else {
+                    return Task::none();
+                };
+                // Decided now, not when the menu opened. Letting back in one name of two that
+                // hide the song would leave it hidden (App.kt:4171).
+                let hiding = self.artists_hiding(song);
+                let exclude = hiding.is_empty();
+                let names = if exclude { vec![credit] } else { hiding };
+                match self.x.stores.set_artists_excluded(&names, exclude) {
+                    Ok(()) => {
+                        let text = if exclude {
+                            s::artist_excluded()
+                        } else {
+                            s::artist_included()
+                        };
+                        let undo = Undo::ExcludedArtists(names, exclude);
+                        self.snack(text.to_string(), Some(undo))
+                    }
+                    Err(e) => {
+                        eprintln!("[ui] SMART exclusions not saved: {e}");
+                        self.snack(s::exclusion_failed().to_string(), None)
+                    }
                 }
-            },
+            }
             X::IncludeTrackId(id) => self.include(Some(&id), None),
             X::IncludeArtist(name) => self.include(None, Some(&name)),
             X::ClearExclusions => match self.x.stores.clear_exclusions() {
@@ -2066,13 +2301,8 @@ impl App {
 
     /// Lets one excluded track or artist back in, from Settings' list.
     fn include(&mut self, track: Option<&str>, artist: Option<&str>) -> Task<Message> {
-        match self.x.stores.include(track, artist) {
-            Ok(()) => Task::none(),
-            Err(e) => {
-                eprintln!("[ui] SMART exclusions not saved: {e}");
-                self.snack(s::exclusion_failed().to_string(), None)
-            }
-        }
+        let r = self.x.stores.include(track, artist);
+        self.exclusions_saved(r)
     }
 
     fn go_to(&mut self, page: Page) -> Task<Message> {
@@ -2226,39 +2456,43 @@ impl App {
                 rename,
                 songs,
                 value,
+                ..
             }) => {
                 let name = value.trim().to_string();
+                // Not saved: the dialog stays, with the name typed, and says so (App.kt:4419).
+                let again = |rename, songs, failed| Dialog::Name {
+                    rename,
+                    songs,
+                    value,
+                    failed,
+                };
                 match rename {
                     Some(id) => {
                         if name.is_empty() {
-                            self.x.dialog = Some(Dialog::Name {
-                                rename: Some(id),
-                                songs,
-                                value,
-                            });
+                            self.x.dialog = Some(again(Some(id), songs, false));
                             return Task::none();
                         }
                         if let Err(e) = self.x.stores.rename_playlist(&id, &name) {
                             eprintln!("[ui] playlist not renamed: {e}");
+                            self.x.dialog = Some(again(Some(id), songs, true));
+                            return Task::none();
                         }
                         self.rebuild();
                         Task::none()
                     }
-                    None => {
-                        let ids = self.ids(&songs);
-                        match self.x.stores.create_playlist(&name, &ids) {
-                            Ok(pl) => {
-                                if self.page == Page::Playlists {
-                                    self.rebuild();
-                                }
-                                self.snack(s::playlist_created(&pl.name), None)
+                    None => match self.x.stores.create_playlist(&name, &songs) {
+                        Ok(pl) => {
+                            if self.page == Page::Playlists {
+                                self.rebuild();
                             }
-                            Err(e) => {
-                                eprintln!("[ui] playlist not created: {e}");
-                                Task::none()
-                            }
+                            self.snack(s::playlist_created(&pl.name), None)
                         }
-                    }
+                        Err(e) => {
+                            eprintln!("[ui] playlist not created: {e}");
+                            self.x.dialog = Some(again(None, songs, true));
+                            Task::none()
+                        }
+                    },
                 }
             }
             Some(Dialog::Tags {
@@ -2296,8 +2530,8 @@ impl App {
             }
             Some(Dialog::Bulk {
                 count,
-                album,
-                form: Some(form),
+                scope,
+                form: Some(mut form),
                 error,
                 saving: false,
                 discard,
@@ -2305,7 +2539,7 @@ impl App {
                 if !form.can_save() {
                     self.x.dialog = Some(Dialog::Bulk {
                         count,
-                        album,
+                        scope,
                         form: Some(form),
                         error,
                         saving: false,
@@ -2315,9 +2549,12 @@ impl App {
                 }
                 let edits = form.edits();
                 let (files, seen) = (form.files.clone(), form.seen.clone());
+                form.done = 0;
+                form.stop = Arc::default();
+                let stop = Arc::clone(&form.stop);
                 self.x.dialog = Some(Dialog::Bulk {
                     count,
-                    album,
+                    scope,
                     form: Some(form),
                     error: None,
                     saving: true,
@@ -2325,16 +2562,27 @@ impl App {
                 });
                 let g = self.x.dialog_for;
                 let recovery = self.deps.dirs.data.join("tag-recovery");
-                blocking(
+                let (tx, rx) = iced::futures::channel::mpsc::unbounded();
+                let save = blocking(
                     move || {
-                        files
-                            .iter()
-                            .zip(&seen)
-                            .map(|((p, id), seen)| tagform::save(&recovery, p, id, &edits, seen))
-                            .collect()
+                        let mut results = Vec::with_capacity(files.len());
+                        for ((p, id), seen) in files.iter().zip(&seen) {
+                            // Between two files only: the one being written is always finished.
+                            if stop.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            results.push(tagform::save(&recovery, p, id, &edits, seen));
+                            let _ = tx.unbounded_send(results.len());
+                        }
+                        results
                     },
                     move |r| xm(X::Saved(g, r)),
-                )
+                );
+                // Small files are saved faster than the window draws: the newest count only.
+                let counted = Task::run(rx.ready_chunks(256), move |n| {
+                    xm(X::BulkProgress(g, n.last().copied().unwrap_or(0)))
+                });
+                Task::batch([save, counted])
             }
             Some(Dialog::HistoryOff) => {
                 self.x.dialog = Some(Dialog::HistoryOff);
@@ -2371,36 +2619,93 @@ impl App {
             ),
             PlDrag::Drop(from, to) => {
                 self.x.pl_drag = None;
-                self.move_playlist_row(from, to);
-                Task::none()
+                if self.page != Page::Playlists {
+                    return self.move_playlist_row(from, to);
+                }
+                match self.x.stores.playlist_list.get(from) {
+                    Some(pl) if from != to => {
+                        let id = pl.id.clone();
+                        self.update_x(X::MovePlaylist(id, to))
+                    }
+                    _ => Task::none(),
+                }
             }
         }
     }
 
+    /// Says how many of `ids` a change of several hearts gave or took, with Undo.
+    pub(super) fn favorites_told(
+        &mut self,
+        ids: &[String],
+        change: FavoritesChange,
+    ) -> Task<Message> {
+        let removed = change.removed_count();
+        let text = if removed > 0 {
+            s::favorites_removed(removed)
+        } else {
+            let asked: HashSet<&str> = ids.iter().map(String::as_str).collect();
+            let already = (change.before.iter())
+                .filter(|t| asked.contains(t.as_str()))
+                .count();
+            let added = s::favorites_added(change.added_count());
+            if already > 0 {
+                format!("{added} \u{b7} {}", s::favorites_already(already))
+            } else {
+                added
+            }
+        };
+        let undo = change.changed().then(|| Undo::Favorites(Box::new(change)));
+        self.snack(text, undo)
+    }
+
+    fn exclusions_saved(&mut self, r: std::io::Result<()>) -> Task<Message> {
+        match r {
+            Ok(()) => Task::none(),
+            Err(e) => {
+                eprintln!("[ui] SMART exclusions not saved: {e}");
+                self.snack(s::exclusion_failed().to_string(), None)
+            }
+        }
+    }
+
+    /// Takes tracks off a playlist, with Undo.
+    fn take_off_playlist(&mut self, id: String, ids: &[String]) -> Task<Message> {
+        let name = (self.x.stores.playlist(&id)).map_or_else(String::new, |p| p.name.clone());
+        match self.x.stores.remove_from_playlist(&id, ids) {
+            Ok(Some(change)) => {
+                self.list.sel.clear();
+                self.rebuild();
+                self.snack(
+                    s::removed_from_playlist(&name),
+                    Some(Undo::Removed(id, Box::new(change))),
+                )
+            }
+            Ok(None) => Task::none(),
+            Err(e) => self.not_saved("playlist", &e),
+        }
+    }
+
     /// Moves a row of a playlist in Custom order (drag, Alt+↑/↓).
-    pub(super) fn move_playlist_row(&mut self, from: usize, to: usize) -> bool {
+    pub(super) fn move_playlist_row(&mut self, from: usize, to: usize) -> Task<Message> {
         let Page::Playlist(PlRef::User(id)) = self.page.clone() else {
-            return false;
+            return Task::none();
         };
         if from == to {
-            return false;
+            return Task::none();
         }
         let (Some(&a), Some(&b)) = (self.x.pl_positions.get(from), self.x.pl_positions.get(to))
         else {
-            return false;
+            return Task::none();
         };
         match self.x.stores.move_in_playlist(&id, a, b) {
             Ok(true) => {
                 self.rebuild();
                 self.list.sel.clear();
                 self.list.sel.move_to(to, false);
-                true
+                self.reveal(to)
             }
-            Ok(false) => false,
-            Err(e) => {
-                eprintln!("[ui] playlist not saved: {e}");
-                false
-            }
+            Ok(false) => Task::none(),
+            Err(e) => self.not_saved("playlist", &e),
         }
     }
 
@@ -2455,6 +2760,29 @@ pub fn folder_top(tree: &FolderTree) -> Arc<FolderNode> {
     node
 }
 
+/// Those of `ids` whose files still are not there, looked for now: a drive may have come or
+/// gone since the scan. As the scan has it (`lj_core::reach`), a file is gone only when the
+/// library folder it was in is there and the folder nearest to it lists something.
+fn still_gone(ids: Vec<String>, folders: &[PathBuf]) -> Vec<String> {
+    let lists = |dir: &Path| std::fs::read_dir(dir).is_ok_and(|mut d| d.any(|e| e.is_ok()));
+    let gone = |id: &String| {
+        let Some(path) = lj_core::pathcodec::decode(id) else {
+            return false;
+        };
+        let missing = std::fs::symlink_metadata(&path)
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+        let near = || path.ancestors().skip(1).find(|d| d.exists());
+        let at_home = |near: &Path| {
+            (folders.iter()).any(|f| {
+                let prefix = lj_core::reach::dir_prefix(f);
+                id.starts_with(&prefix) && lj_core::reach::dir_prefix(near).starts_with(&prefix)
+            })
+        };
+        missing && near().is_some_and(|d| at_home(d) && lists(d))
+    };
+    ids.into_iter().filter(gone).collect()
+}
+
 /// The phone's rule for the output level: steps of 0.5 dB; a raise moves 3 dB at most at once
 /// (a loud surprise is worse than a second click); -30..0 dB.
 pub fn preamp_step(current: i32, wanted: i32) -> i32 {
@@ -2489,6 +2817,27 @@ mod tests {
     }
 
     #[test]
+    fn a_file_is_gone_only_from_a_folder_that_is_there() {
+        let dir = std::env::temp_dir().join(format!("lj-gone-{}", std::process::id()));
+        let (here, away) = (dir.join("here"), dir.join("away"));
+        std::fs::create_dir_all(here.join("empty")).unwrap();
+        std::fs::write(here.join("kept.mp3"), b"x").unwrap();
+        let id = |p: PathBuf| lj_core::pathcodec::key(&p);
+        let gone = id(here.join("was").join("a.mp3"));
+        let asked = vec![
+            gone.clone(),
+            id(here.join("kept.mp3")),
+            // A mount point left empty, a drive that is out, a place off the list, no path.
+            id(here.join("empty").join("b.mp3")),
+            id(away.join("c.mp3")),
+            id(dir.join("d.mp3")),
+            "phone:42".to_string(),
+        ];
+        assert_eq!(still_gone(asked, &[here, away]), [gone]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn output_level_moves_in_half_decibels_and_raises_slowly() {
         assert_eq!(preamp_step(-1000, -1020), -1000);
         assert_eq!(preamp_step(-1000, -1030), -1050);
@@ -2508,9 +2857,6 @@ mod tests {
 
     #[test]
     fn sort_names_round_trip() {
-        for p in PlaylistSort::ALL {
-            assert_eq!(playlist_sort_of(playlist_sort_name(p)), p);
-        }
         for f in [FolderSort::Name, FolderSort::Recent, FolderSort::Modified] {
             assert_eq!(folder_sort_of(folder_sort_name(f)), f);
         }

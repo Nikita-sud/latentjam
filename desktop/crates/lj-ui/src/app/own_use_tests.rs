@@ -151,6 +151,7 @@ fn the_playing_songs_tags_are_saved_and_its_file_goes_while_it_plays_on() {
         track_number: None,
         disc_number: None,
         year: None,
+        original_year: None,
         genre: None,
         duration_ms: 120_000,
         file_size: 0,

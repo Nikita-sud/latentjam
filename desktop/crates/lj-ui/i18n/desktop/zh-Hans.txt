@@ -128,10 +128,6 @@ zh-Hans: 倒序
 en: Reading your music…
 zh-Hans: 正在读取你的音乐…
 
-[add_to_playlist_soon]
-en: Playlists are not in the desktop app yet
-zh-Hans: 桌面版尚未提供播放列表
-
 [close_queue]
 en: Close queue
 zh-Hans: 关闭队列
@@ -581,11 +577,6 @@ zh-Hans.other: %1$d 首隐藏的曲目
 en.one: %1$d track in this playlist is not on this computer.
 en.other: %1$d tracks in this playlist are not on this computer.
 zh-Hans.other: 此播放列表中有 %1$d 首曲目不在这台电脑上。
-
-[bulk_refused]
-en.one: %1$d file can't be edited and is left as it is.
-en.other: %1$d files can't be edited and are left as they are.
-zh-Hans.other: %1$d 个文件无法编辑，将保持原样。
 
 [language_system]
 ## The choice that follows the computer's own language list.

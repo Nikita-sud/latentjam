@@ -343,6 +343,15 @@ pub fn release_year(tracks: &[Track]) -> Option<i32> {
         .map(|(year, _)| year)
 }
 
+/// The year an album shows: [`release_year`] when at least half of the tracks that state a year
+/// agree on it. The Year sort has to put a compilation of many years somewhere; saying that year
+/// on it would be wrong (AlbumYear.kt).
+pub fn album_year(tracks: &[Track]) -> Option<i32> {
+    let year = release_year(tracks)?;
+    let years = || tracks.iter().filter_map(|t| t.original_year.or(t.year));
+    (years().filter(|&y| y == year).count() * 2 >= years().count()).then_some(year)
+}
+
 /// Whether `track` names an album the Albums tab would file it under by title.
 pub fn has_album_title(track: &TrackDescriptor) -> bool {
     normalized_key(track.album.as_deref()).is_some()

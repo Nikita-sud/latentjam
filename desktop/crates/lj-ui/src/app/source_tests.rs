@@ -54,6 +54,7 @@ fn tracks(root: &Path) -> Vec<Track> {
                 track_number: Some(i as u32 + 1),
                 disc_number: None,
                 year: None,
+                original_year: None,
                 genre: tagged.then(|| "Jazz".to_string()),
                 duration_ms: 60_000,
                 file_size: 0,
@@ -203,10 +204,21 @@ fn a_start_from_every_page_tells_the_history_its_collection() {
     assert_eq!(s.queue.len(), 2);
     want.push(format!("foldertracks:{key}"));
     let s = heard(&mut a, "a folder's Play", |a| {
-        let _ = a.update(Message::X(X::PlayFolder(FolderPlay::Play)));
+        let _ = a.update(Message::X(X::PlayFolder(FolderPlay::Play, None)));
     });
     assert_eq!(s.queue.len(), 3);
     want.push(format!("foldertree:{key}"));
+    // A row of the flat list: the folder's own songs only.
+    a.settings.folders_as_list = true;
+    let _ = a.update(Message::Go(Page::Folders));
+    let s = heard(&mut a, "a folder row's Play", |a| {
+        let _ = a.update(Message::X(X::PlayFolder(
+            FolderPlay::Play,
+            Some(key.clone()),
+        )));
+    });
+    assert_eq!(s.queue.len(), 2);
+    want.push(format!("foldertracks:{key}"));
 
     a.deps.player.shutdown();
     assert_eq!(parents(&root), want);
@@ -280,7 +292,7 @@ fn playing_from_comes_back_after_a_restart_and_opens_its_source() {
     for page in pages {
         let _ = a.update(Message::Go(page.clone()));
         let source = match &page {
-            Page::Folder(_) => a.folder_tree_source(),
+            Page::Folder(_) => a.folder_source(None),
             _ => a.page_source(),
         };
         a.ps.source = source.map(Arc::new);

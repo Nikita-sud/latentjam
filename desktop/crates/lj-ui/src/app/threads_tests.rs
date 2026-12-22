@@ -78,6 +78,7 @@ fn tracks(folder: &Path) -> Vec<Track> {
                 track_number: Some(1),
                 disc_number: None,
                 year: Some(1980 + n % 30),
+                original_year: None,
                 genre: Some("Rock".to_string()),
                 duration_ms: 200_000,
                 file_size: 1,

@@ -341,8 +341,7 @@ pub fn search_tracks(lib: &Lib) -> Vec<SearchTrack> {
                 album: lib.album(i).map(str::to_string),
                 genre: t.genre.clone(),
                 year: t.year,
-                // The desktop's scan keeps no original release year.
-                original_year: None,
+                original_year: t.original_year,
             }
         })
         .collect()

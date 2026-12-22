@@ -31,8 +31,8 @@ use crate::merges::{self, DUPLICATE_MERGES_FILE};
 use crate::resolve::Resolver;
 use crate::settings::{
     sanitize_artist_variety, sanitize_smart_queue_length, song_sort_in_backup_form, BackupSettings,
-    CloudStrength, PageLayout, PlayerBackground, ShapeStyle, SortChoice, StartPage, ThemeMode,
-    TrackColorMode, CUSTOM_ACCENT_PALETTE, MAX_CROSSFADE_SECONDS,
+    CloudStrength, GroupSortOrders, PageLayout, PlayerBackground, ShapeStyle, SortChoice,
+    StartPage, ThemeMode, TrackColorMode, CUSTOM_ACCENT_PALETTE, MAX_CROSSFADE_SECONDS,
 };
 use crate::{BackupError, BackupLibrary};
 
@@ -165,6 +165,11 @@ pub struct DesktopSettings {
     pub shape: ShapeStyle,
     pub song_sort: SortChoice<SongSort>,
     pub album_sort: SortChoice<AlbumSort>,
+    /// An artist page's albums (`artistAlbumSort`); `None` while never chosen on the desktop:
+    /// the one a phone's backup brought is kept.
+    pub artist_album_sort: Option<SortChoice<AlbumSort>>,
+    /// Artists, Genres and Folders A to Z or Z to A (`groupSortOrders`); `None` as above.
+    pub group_sort_orders: Option<GroupSortOrders>,
     pub save_listening_history: bool,
     pub remember_searches: bool,
     /// Folders marked "show as an album", by their `volume:path` key.
@@ -220,6 +225,12 @@ pub fn with_desktop(mut settings: BackupSettings, desktop: &DesktopSettings) -> 
     settings.start_page = desktop.start_page;
     settings.song_sort = song_sort_in_backup_form(desktop.song_sort);
     settings.album_sort = desktop.album_sort;
+    if let Some(chosen) = desktop.artist_album_sort {
+        settings.artist_album_sort = chosen;
+    }
+    if let Some(chosen) = desktop.group_sort_orders {
+        settings.group_sort_orders = chosen;
+    }
     settings.save_listening_history = desktop.save_listening_history;
     settings.remember_searches = desktop.remember_searches;
     settings.album_folders = Some(desktop.album_folders.clone());
@@ -296,6 +307,8 @@ pub fn pending_settings_of(bytes: &[u8]) -> Option<DesktopSettings> {
         shape: s.appearance.shape,
         song_sort: s.song_sort,
         album_sort: s.album_sort,
+        artist_album_sort: Some(s.artist_album_sort),
+        group_sort_orders: Some(s.group_sort_orders),
         save_listening_history: s.save_listening_history,
         remember_searches: s.remember_searches,
         album_folders: s.album_folders?,
@@ -1529,7 +1542,9 @@ fn restored_settings(
     applied.song_sort = file.song_sort;
     applied.album_sort = file.album_sort;
     kept.artist_album_sort = file.artist_album_sort;
+    applied.artist_album_sort = Some(file.artist_album_sort);
     kept.group_sort_orders = file.group_sort_orders;
+    applied.group_sort_orders = Some(file.group_sort_orders);
     // A backup from before v11 has no look: restoring it keeps the one chosen since.
     if snapshot.carries_appearance() {
         kept.appearance = file.appearance;

@@ -404,6 +404,7 @@ fn core_track(path: &Path, mtime_ms: i64) -> lj_core::Track {
         track_number: None,
         disc_number: None,
         year: Some(2001),
+        original_year: None,
         genre: Some("Rock".into()),
         duration_ms: 180_000,
         file_size: 100,

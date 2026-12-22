@@ -45,6 +45,7 @@ fn library(n: usize) -> Arc<[lj_core::Track]> {
             track_number: Some((i % 10) as u32 + 1),
             disc_number: None,
             year: Some(1990 + (i % 30) as i32),
+            original_year: None,
             genre: Some(["Rock", "Jazz", "Folk"][i % 3].to_string()),
             duration_ms: 180_000 + (i as u64) * 1_000,
             file_size: 3_000_000,
@@ -229,6 +230,9 @@ fn smart_may_recommend_the_library_less_hidden_and_excluded_tracks() {
         *not_recommended,
         HashSet::from(["t2".to_string(), "t3".to_string()])
     );
+    // By which name: none for the track that is excluded itself.
+    assert_eq!(service.artists_hiding("t3"), ["artist 3"]);
+    assert!(service.artists_hiding("t2").is_empty());
     // A track let back in is eligible again at the next change of the exclusions.
     exclusions
         .include_track(&lj_history::types::TrackId::new("t2"))
