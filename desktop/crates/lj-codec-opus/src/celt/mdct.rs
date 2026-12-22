@@ -7,7 +7,7 @@
 
 //! Inverse MDCT (`clt_mdct_backward_c`) with TDAC windowing, float build.
 
-use super::kiss_fft::{opus_fft_impl, FFT_STATES};
+use super::kiss_fft::fft;
 use super::tables::MDCT_TWIDDLES960;
 
 /// Size of the largest MDCT of the static mode (`mdct.n`).
@@ -29,72 +29,86 @@ pub fn clt_mdct_backward(
         n >>= 1;
         trig_off += n;
     }
-    let trig = &MDCT_TWIDDLES960[trig_off..];
     let n2 = n >> 1;
     let n4 = n >> 2;
+    let (cos, sin) = MDCT_TWIDDLES960[trig_off..trig_off + n2].split_at(n4);
     let ho = overlap >> 1;
 
-    // Pre-rotate, stored straight in bit-reversed order.
-    {
-        let bitrev = FFT_STATES[shift].bitrev;
-        let yp = &mut out[ho..];
-        let mut xp1 = 0usize;
-        let mut xp2 = stride * (n2 - 1);
-        for i in 0..n4 {
-            let rev = bitrev[i] as usize;
-            let yr = input[xp2] * trig[i] + input[xp1] * trig[n4 + i];
-            let yi = input[xp1] * trig[i] - input[xp2] * trig[n4 + i];
-            yp[2 * rev + 1] = yr;
-            yp[2 * rev] = yi;
-            xp1 += 2 * stride;
-            xp2 = xp2.wrapping_sub(2 * stride);
+    // The reference keeps (re, im) pairs in `out`; here the two parts lie apart. `x` and `y` are
+    // the FFT's input, `re` and `im` its output.
+    let (mut x, mut y) = ([0.0f32; MDCT_N / 4], [0.0f32; MDCT_N / 4]);
+    let (mut re, mut im) = ([0.0f32; MDCT_N / 4], [0.0f32; MDCT_N / 4]);
+
+    // Pre-rotate: coefficient 2i from the front with the 2i-th from the back.
+    let (front, back) = (&mut re[..n4], &mut im[..n4]);
+    if stride == 1 {
+        for ((a, b), pair) in front
+            .iter_mut()
+            .zip(back.iter_mut().rev())
+            .zip(input[..n2].as_chunks::<2>().0)
+        {
+            [*a, *b] = *pair;
+        }
+    } else {
+        let input = &input[..stride * (n2 - 1) + 1];
+        for ((a, b), pair) in front
+            .iter_mut()
+            .zip(back.iter_mut().rev())
+            .zip(input.chunks(2 * stride))
+        {
+            (*a, *b) = (pair[0], pair[stride]);
         }
     }
+    pre_rotate(&mut x[..n4], &mut y[..n4], front, back, cos, sin);
 
-    opus_fft_impl(&FFT_STATES[shift], &mut out[ho..ho + n2]);
+    fft(shift).run(&mut x, &mut y, &mut re, &mut im);
 
-    // Post-rotate and de-shuffle from both ends at once.
+    // Post-rotate and de-shuffle: one half of the results from the front, one from the back.
+    post_rotate(&mut re[..n4], &mut im[..n4], cos, sin);
+    for ((pair, &a), &b) in out[ho..ho + n2]
+        .as_chunks_mut::<2>()
+        .0
+        .iter_mut()
+        .zip(&re[..n4])
+        .zip(im[..n4].iter().rev())
     {
-        let y = &mut out[ho..];
-        let mut p0 = 0usize;
-        let mut p1 = n2 - 2;
-        for i in 0..(n4 + 1) >> 1 {
-            let re = y[p0 + 1];
-            let im = y[p0];
-            let t0 = trig[i];
-            let t1 = trig[n4 + i];
-            let yr = re * t0 + im * t1;
-            let yi = re * t1 - im * t0;
-            let re = y[p1 + 1];
-            let im = y[p1];
-            y[p0] = yr;
-            y[p1 + 1] = yi;
-            let t0 = trig[n4 - i - 1];
-            let t1 = trig[n2 - i - 1];
-            let yr = re * t0 + im * t1;
-            let yi = re * t1 - im * t0;
-            y[p1] = yr;
-            y[p0 + 1] = yi;
-            p0 += 2;
-            p1 = p1.wrapping_sub(2);
-        }
+        *pair = [a, b];
     }
 
     // Mirror on both sides for TDAC.
+    let (front, back) = out[..2 * ho].split_at_mut(ho);
+    let (rising, falling) = (&window[..ho], &window[overlap - ho..overlap]);
+    for (((a, b), &w1), &w2) in front
+        .iter_mut()
+        .zip(back.iter_mut().rev())
+        .zip(rising)
+        .zip(falling.iter().rev())
     {
-        let mut xp1 = overlap.wrapping_sub(1);
-        let mut yp1 = 0usize;
-        let mut wp1 = 0usize;
-        let mut wp2 = overlap.wrapping_sub(1);
-        for _ in 0..overlap / 2 {
-            let x1 = out[xp1];
-            let x2 = out[yp1];
-            out[yp1] = window[wp2] * x2 - window[wp1] * x1;
-            out[xp1] = window[wp1] * x2 + window[wp2] * x1;
-            yp1 += 1;
-            xp1 = xp1.wrapping_sub(1);
-            wp1 += 1;
-            wp2 = wp2.wrapping_sub(1);
-        }
+        let (x1, x2) = (*b, *a);
+        *a = w2 * x2 - w1 * x1;
+        *b = w1 * x2 + w2 * x1;
+    }
+}
+
+#[inline(never)]
+fn pre_rotate(x: &mut [f32], y: &mut [f32], a: &[f32], b: &[f32], cos: &[f32], sin: &[f32]) {
+    let n = x.len();
+    let (y, a, b) = (&mut y[..n], &a[..n], &b[..n]);
+    let (cos, sin) = (&cos[..n], &sin[..n]);
+    for i in 0..n {
+        y[i] = b[i] * cos[i] + a[i] * sin[i];
+        x[i] = a[i] * cos[i] - b[i] * sin[i];
+    }
+}
+
+#[inline(never)]
+fn post_rotate(re: &mut [f32], im: &mut [f32], cos: &[f32], sin: &[f32]) {
+    let n = re.len();
+    let (im, cos, sin) = (&mut im[..n], &cos[..n], &sin[..n]);
+    for i in 0..n {
+        // The reference takes the parts the other way round ("we swap real and imag").
+        let (a, b) = (im[i], re[i]);
+        re[i] = a * cos[i] + b * sin[i];
+        im[i] = a * sin[i] - b * cos[i];
     }
 }

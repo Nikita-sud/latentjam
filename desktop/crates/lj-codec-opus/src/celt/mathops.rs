@@ -86,26 +86,11 @@ pub fn dual_inner_prod(x: &[f32], y01: &[f32], y02: &[f32], n: usize) -> (f32, f
 }
 
 /// `isqrt32`
-pub fn isqrt32(mut val: u32) -> u32 {
-    let mut g: u32 = 0;
-    let mut bshift: i32 = (ec_ilog(val) - 1) >> 1;
-    if bshift < 0 {
-        return 0;
-    }
-    let mut b: u32 = 1u32 << bshift;
-    loop {
-        let t: u32 = ((g << 1).wrapping_add(b)) << bshift;
-        if t <= val {
-            g += b;
-            val -= t;
-        }
-        b >>= 1;
-        bshift -= 1;
-        if bshift < 0 {
-            break;
-        }
-    }
-    g
+#[inline]
+pub fn isqrt32(val: u32) -> u32 {
+    // The double's square root is exact to 53 bits: it reaches the next whole number only where
+    // `val` is its square.
+    (val as f64).sqrt() as u32
 }
 
 /// `FRAC_MUL16`
