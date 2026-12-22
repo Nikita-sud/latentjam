@@ -7,6 +7,7 @@ on:
   push:
     paths:
       - "desktop/tools/infer-bench/**"
+      - "desktop/tools/decoder-bench/**"
       - "desktop/crates/lj-infer/**"
       - ".github/workflows/desktop-bench.yml"
   workflow_dispatch:
@@ -113,3 +114,53 @@ jobs:
             --models androidApp/src/main/assets/ml $LJQ4_ARG \
             --out "$RUNNER_TEMP/bench" --sets 5 --thread-sets 3 --cold-samples 10 --nospin \
             --summary "$GITHUB_STEP_SUMMARY"
+
+  # The audio decoders next to those of an earlier commit: the same samples to the bit, and how long
+  # a song takes. See desktop/tools/decoder-bench/README.md.
+  decoders:
+    name: Decoders on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      # The last commit before the decoders were made faster.
+      DECODER_BASE: b15a29fd45925eac706146476648d0b8be618bdb
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-22.04]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Processor
+        run: lscpu | grep -E "Model name|Flags" | cut -c1-2000
+      - name: Rust toolchain, ffmpeg, numpy
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg python3-numpy > /dev/null
+      - name: Both builds
+        run: |
+          git fetch -q --depth 1 origin "$DECODER_BASE"
+          git worktree add -q --detach "$RUNNER_TEMP/base" "$DECODER_BASE"
+          for tree in "$RUNNER_TEMP/base" "$GITHUB_WORKSPACE"; do
+            (cd "$tree/desktop" && cargo build --locked --release -p lj-analysis \
+              --example decode_digest --example path_bench)
+          done
+      - name: Songs
+        run: |
+          songs="$RUNNER_TEMP/songs"
+          mkdir "$songs"
+          python3 -I desktop/tools/decoder-bench/song.py "$songs/pcm.wav"
+          make() { ffmpeg -v error -i "$songs/pcm.wav" "$@"; }
+          make -b:a 256k "$songs/mp3.mp3"
+          make "$songs/flac.flac"
+          make -c:a alac "$songs/alac.m4a"
+          make -c:a aac -b:a 192k "$songs/aac.m4a"
+          make -c:a libopus -b:a 128k "$songs/opus.opus"
+          make -c:a libvorbis -q:a 5 "$songs/vorbis.ogg"
+      - name: Compare
+        run: |
+          set -o pipefail
+          python3 -I desktop/tools/decoder-bench/compare.py "$RUNNER_TEMP/songs" \
+            "$RUNNER_TEMP/base/desktop/target/release/examples" desktop/target/release/examples \
+            | tee -a "$GITHUB_STEP_SUMMARY"
