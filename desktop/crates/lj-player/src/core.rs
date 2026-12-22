@@ -57,6 +57,16 @@ pub type Listener = Box<dyn FnMut(&PlayerState) + Send>;
 /// The output stream is paused after the session has been silent this long, so a paused player
 /// costs no CPU.
 const QUIET_MS: i64 = 500;
+/// How often the player ticks while something may happen at any moment: a track's end or a change
+/// close by, a fade, the half second of quiet before the stream pauses.
+const BUSY_TICK_MS: i64 = 20;
+/// How often at least while a track just plays along: the decoders' rings hold
+/// [`PlayerConfig::ring_seconds`] and are filled up again at each tick, so of two seconds ahead
+/// no more than an eighth is ever used up between two.
+const STEADY_TICK_MS: i64 = 250;
+/// A crossfade is waited for from this long before it with [`BUSY_TICK_MS`]: the position read
+/// is that of the device's last period, which may be long (a wireless output's: 100 ms).
+const SEAM_AHEAD_MS: i64 = 200;
 /// A state that differs only in its position is published this often (the phone's ticker,
 /// PlaybackHistoryRecorder.kt: "~2×/s").
 const POSITION_PUBLISH_MS: i64 = 500;
@@ -492,6 +502,25 @@ impl PlayerCore {
         }
     }
 
+    /// While not [`idle`](Self::idle): the milliseconds until the next [`tick`](Self::tick).
+    /// Short ones, except while a track plays along: then the tick comes when the position is to
+    /// be told again, when the sleep timer, the history or a setting to be saved wants it, or a
+    /// crossfade is near, and at least every [`STEADY_TICK_MS`]. News from elsewhere (a command,
+    /// the device, a scan, a cover) wakes the thread at once in either case.
+    pub fn busy_wait_ms(&mut self) -> i64 {
+        let Some(seam_ms) = self.session.as_ref().and_then(|s| s.steady_ms()) else {
+            return BUSY_TICK_MS;
+        };
+        let now = (self.clock)();
+        let position_due = self.published_at.saturating_add(POSITION_PUBLISH_MS);
+        let due = self
+            .next_due_ms()
+            .map_or(position_due, |due| due.min(position_due));
+        due.saturating_sub(now)
+            .min(seam_ms.saturating_sub(SEAM_AHEAD_MS))
+            .clamp(BUSY_TICK_MS, STEADY_TICK_MS)
+    }
+
     /// How the thread that drives the player learns of news from other threads, so that while
     /// [`idle`](Self::idle) it can sleep with no timer: `wake` is called when the device reports
     /// or the list of devices changes, when a loudness scan ends and when a cover read for the
@@ -507,7 +536,13 @@ impl PlayerCore {
     /// changed setting to be saved), 0 when it is due. `None`: nothing waits on the clock, and
     /// only a command or a wake moves the player.
     pub fn idle_wait_ms(&mut self) -> Option<i64> {
-        let due = [
+        let due = self.next_due_ms()?;
+        Some(due.saturating_sub((self.clock)()).max(0))
+    }
+
+    /// The earliest moment something of the player's own waits for, music or not.
+    fn next_due_ms(&self) -> Option<i64> {
+        [
             self.history
                 .as_ref()
                 .and_then(HistoryRecorder::next_wake_ms),
@@ -516,8 +551,7 @@ impl PlayerCore {
         ]
         .into_iter()
         .flatten()
-        .min()?;
-        Some(due.saturating_sub((self.clock)()).max(0))
+        .min()
     }
 
     fn restore(&mut self) {
@@ -1612,7 +1646,8 @@ impl PlayerCore {
     // ----- time -----
 
     /// Moves time on: feeds the decoders, reads the device's news, ends a settled pause's listen,
-    /// runs the sleep timer, publishes the state. Call every 10–50 ms while sound plays.
+    /// runs the sleep timer, publishes the state. While sound plays, call it after every
+    /// [`busy_wait_ms`](Self::busy_wait_ms).
     pub fn tick(&mut self) {
         if self.shut {
             return;

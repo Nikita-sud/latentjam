@@ -304,13 +304,12 @@ fn a_paused_player_sleeps_once_its_pause_has_settled() {
     wait_for(&r.player, Duration::from_secs(5), "playing", |s| {
         s.playing && s.position_ms > 200
     });
-    // While it plays the thread keeps its cadence.
+    // While it plays the thread wakes now and then: about four times a second, fewer on a loaded
+    // machine; what matters is that it is not the zero below.
     let before = r.player.iterations();
-    std::thread::sleep(Duration::from_millis(400));
+    std::thread::sleep(Duration::from_secs(1));
     let playing = r.player.iterations() - before;
-    // At least a few: the count itself depends on how loaded the machine is (a check machine
-    // gave 6 where this Mac gives about 20); what matters is that it is far from the zero below.
-    assert!(playing >= 2, "{playing} wakes in 400 ms of playing");
+    assert!(playing >= 2, "{playing} wakes in a second of playing");
     r.player.send(Command::Pause);
     wait_for(&r.player, PROMPT, "paused", |s| !s.playing);
     // The fade, the quiet before the stream pauses, the pause settling in the history.
@@ -359,6 +358,38 @@ fn a_paused_player_sleeps_once_its_pause_has_settled() {
     assert_eq!(r.player.iterations() - before, 2, "a command and its save");
     assert_eq!(r.events.resumes.load(Ordering::SeqCst), resumes, "resumed");
     assert_rests(&r.player, "after a command");
+    drop(r);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// While a track plays along the thread wakes a few times a second (it was fifty), and a command
+/// is still taken at once.
+#[test]
+fn a_playing_thread_wakes_only_a_few_times_a_second() {
+    let dir = scratch("steady");
+    let path = dir.join("tone.wav");
+    tone(&path, 30.0);
+    let r = rig(Some(dir.join("data")));
+    r.player.send(Command::PlayTracks {
+        tracks: vec![track(&path, 30.0)],
+        index: 0,
+    });
+    wait_for(&r.player, Duration::from_secs(5), "playing", |s| {
+        s.playing && s.position_ms > 200
+    });
+    let before = r.player.iterations();
+    let start = Instant::now();
+    std::thread::sleep(Duration::from_secs(3));
+    let woke = r.player.iterations() - before;
+    // Every quarter of a second at the latest, and for the position every half: one wake serves
+    // both, or two do.
+    let most = 6 * (start.elapsed().as_secs() + 1);
+    assert!((2..=most).contains(&woke), "{woke} wakes in 3 s");
+    for step in 1..=5 {
+        let volume = step as f32 / 10.0;
+        r.player.send(Command::SetVolume(volume));
+        wait_for(&r.player, PROMPT, "the volume", |s| s.volume == volume);
+    }
     drop(r);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -4,8 +4,9 @@
 //! The player on a thread of its own: commands go in through a channel, states come out to the
 //! listeners and to [`Player::state`].
 //!
-//! While sound plays (or a fade, or the half second of quiet before the stream pauses) the thread
-//! ticks every [`BUSY_TICK`]. At rest it does no work at all: it sleeps on its channel with no
+//! While sound plays the thread wakes a few times a second, and every 20 ms near a track's end,
+//! through a change and its fades and in the half second of quiet before the stream pauses
+//! ([`PlayerCore::busy_wait_ms`]). At rest it does no work at all: it sleeps on its channel with no
 //! timeout until a command comes or another thread wakes it with news ([`Command::Wake`]: the
 //! device, a loudness scan, a cover read), or, when something really waits on the clock (a pause
 //! settling in the listening history, the sleep timer), exactly until then.
@@ -20,10 +21,6 @@ use lj_history::ListeningHistory;
 
 use crate::core::{Listener, PlayerCore};
 use crate::state::{Command, PlayerState};
-
-/// How often the thread wakes while sound plays: the session's decoders are fed then
-/// (`PlaybackSession::poll` wants 10–50 ms).
-const BUSY_TICK: Duration = Duration::from_millis(20);
 
 /// The running player. Dropping it shuts the player down (saves, writes the listen in progress).
 pub struct Player {
@@ -69,7 +66,7 @@ impl Player {
             .name("player".into())
             .spawn(move || loop {
                 let received = if !core.idle() {
-                    rx.recv_timeout(BUSY_TICK)
+                    rx.recv_timeout(Duration::from_millis(core.busy_wait_ms() as u64))
                 } else {
                     match core.idle_wait_ms() {
                         Some(ms) => rx.recv_timeout(Duration::from_millis(ms as u64)),
