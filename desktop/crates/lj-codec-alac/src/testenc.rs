@@ -291,7 +291,8 @@ fn put_16(w: &mut BitWriter, n: u32, k: u32, m: u32) {
 }
 
 /// The encoder side of `dyn_decomp`. `None` when a value cannot be coded (an i32::MIN residual
-/// in a channel of 32 or more bits).
+/// in a channel of 32 or more bits). `ffmpeg_mean`: see [`Encoder`].
+#[allow(clippy::too_many_arguments)]
 fn dyn_comp(
     w: &mut BitWriter,
     pc: &[i32],
@@ -300,6 +301,7 @@ fn dyn_comp(
     pb: u32,
     kb: u32,
     escape_every: usize,
+    ffmpeg_mean: bool,
 ) -> Option<()> {
     assert!(kb >= 1, "the test encoder needs kb >= 1");
     let wb = mask(kb);
@@ -325,7 +327,7 @@ fn dyn_comp(
             .wrapping_mul(n.wrapping_add(zmode))
             .wrapping_add(mb)
             .wrapping_sub(pb.wrapping_mul(mb) >> QBSHIFT);
-        if n > N_MAX_MEAN_CLAMP {
+        if n > N_MAX_MEAN_CLAMP || (ffmpeg_mean && zz > N_MAX_MEAN_CLAMP) {
             mb = N_MEAN_CLAMP_VAL;
         }
         zmode = 0;
@@ -358,11 +360,17 @@ fn write_params(w: &mut BitWriter, o: &ChanOpts) {
 
 pub struct Encoder {
     pub cfg: AlacConfig,
+    /// Write as ffmpeg's encoder does where it leaves the format: the mean is cut by the value
+    /// itself, not by the value less one that is written after a run of zeros.
+    pub ffmpeg_mean: bool,
 }
 
 impl Encoder {
     pub fn new(cfg: AlacConfig) -> Self {
-        Encoder { cfg }
+        Encoder {
+            cfg,
+            ffmpeg_mean: false,
+        }
     }
 
     /// Encodes `n` frames of interleaved samples (bitstream channel order) with `layout`;
@@ -539,6 +547,7 @@ impl Encoder {
             pbu,
             cfg.kb as u32,
             o.u.escape_every,
+            self.ffmpeg_mean,
         )?;
         if pair {
             let pbv = cfg.pb as u32 * o.v.pb_factor / 4;
@@ -550,6 +559,7 @@ impl Encoder {
                 pbv,
                 cfg.kb as u32,
                 o.v.escape_every,
+                self.ffmpeg_mean,
             )?;
         }
         Some(())
