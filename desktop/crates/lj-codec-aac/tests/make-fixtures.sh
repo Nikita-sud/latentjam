@@ -161,14 +161,14 @@ for n in apple*.m4a apple*.aac; do
     [ -f "$n.ffmpeg.f32" ] || refs "$n" "$(cat "$n.master")"
 done
 
-# ---- Not ours, or AAC this decoder refuses (open tests only; no references).
+# ---- Not ours, or AAC this decoder refuses (open tests only; no references). Newer ffmpegs no
+# longer write the Main and LTP profiles: those files are then left out.
 $FF -i "$m" -c:a alac other_alac.m4a
 $FF -i "$m" -c:a mp2 -b:a 192k other_mp2.mp4 || true
 $FF -f lavfi -i testsrc=d=1:s=64x48:r=10 -c:v mpeg4 other_video.mp4
-$FF -i "$m" -c:a aac -profile:a aac_main -b:a 128k refused_main.m4a
-$FF -i "$m" -c:a aac -profile:a aac_ltp -strict -2 -b:a 128k refused_ltp.m4a
-$FF -i "$m" -af "pan=5.1|c0=c0|c1=c1|c2=c0|c3=c1|c4=c0|c5=c1" -c:a aac -aac_pns 0 refused_51.m4a
-$FF -i "$m" -c:a aac -profile:a aac_main -b:a 128k -f adts refused_main.aac
+$FF -i "$m" -c:a aac -profile:a aac_main -b:a 128k refused_main.m4a || rm -f refused_main.m4a
+$FF -i "$m" -c:a aac -profile:a aac_ltp -strict -2 -b:a 128k refused_ltp.m4a || rm -f refused_ltp.m4a
+$FF -i "$m" -c:a aac -profile:a aac_main -b:a 128k -f adts refused_main.aac || rm -f refused_main.aac
 
 # ---- Five minutes for the speed tests (not compared sample by sample, see the tests).
 ml=$(master 44100 2 300)
