@@ -432,7 +432,12 @@ pub fn volume<'a>(app: &'a App, ink: Ink, width: f32) -> El<'a> {
             slider(0.0..=1.0, value, Message::Volume)
                 .step(0.01_f32)
                 .height(14.0)
-                .style(styles::line_slider(before, after, 4.0, 4))
+                .style(move |theme, status| {
+                    let mut look = styles::line_slider(before, after, 4.0, 4)(theme, status);
+                    // The handle keeps its colour whichever rail is the filled one.
+                    look.handle.background = ink.on.into();
+                    look
+                })
                 .into()
         }))
         .width(Length::Fixed(width)),
