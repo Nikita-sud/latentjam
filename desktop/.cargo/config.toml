@@ -1,0 +1,45 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+
+# Windows without Microsoft's toolchain: Rust's own `*-pc-windows-gnullvm` toolchains, linked by the
+# LLD that comes with them. Nothing here is read when building for any other target, the
+# `*-pc-windows-msvc` ones among them.
+#
+# - linker: without it rustc looks for llvm-mingw's clang. From the name "rust-lld" rustc knows how
+#   to speak to it (`-flavor gnu`), so no linker-flavor is given.
+# - link-self-contained=yes: the start-up objects and system libraries of the toolchain's own
+#   `rust-mingw` part. Left to itself rustc looks for a gcc in PATH, and GitHub's machines have one.
+# - +crt-static: LLVM's libunwind goes into the program instead of being asked for as a DLL. The C
+#   library is Windows' own Universal C Runtime either way.
+# - -L: import libraries of four system DLLs that the toolchain does not bring. Before the first
+#   build, in desktop/ (the folder is left out silently when it is not there):
+#       python tools/windows-gnullvm/import_libs.py x86_64 target/import-libs/x86_64
+#
+# A RUSTFLAGS in the environment replaces these flags, all of them.
+
+[target.x86_64-pc-windows-gnullvm]
+linker = "rust-lld"
+rustflags = [
+    "-C", "link-self-contained=yes",
+    "-C", "target-feature=+crt-static",
+    "-L", "native=target/import-libs/x86_64",
+]
+# The documentation tests are programs too, and rustdoc links them.
+rustdocflags = [
+    "-C", "link-self-contained=yes",
+    "-C", "target-feature=+crt-static",
+    "-L", "native=target/import-libs/x86_64",
+]
+
+[target.aarch64-pc-windows-gnullvm]
+linker = "rust-lld"
+rustflags = [
+    "-C", "link-self-contained=yes",
+    "-C", "target-feature=+crt-static",
+    "-L", "native=target/import-libs/aarch64",
+]
+rustdocflags = [
+    "-C", "link-self-contained=yes",
+    "-C", "target-feature=+crt-static",
+    "-L", "native=target/import-libs/aarch64",
+]
