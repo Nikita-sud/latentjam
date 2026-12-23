@@ -57,6 +57,9 @@ strip = true
 # vectors stored are the same byte for byte.
 [profile.release.package.latentjam]
 opt-level = 3
+# Said again for the program itself: with settings of its own here, cargo no longer goes by the
+# `strip = true` above for it, and some megabytes of symbol names stayed in the shipped program.
+strip = true
 
 # The models are the heaviest work the app does: speed over size for this crate.
 [profile.release.package.lj-infer]
