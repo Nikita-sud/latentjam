@@ -1,21 +1,23 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! Which system face draws the scripts Roboto does not have: Japanese, Chinese, Korean and
-//! Devanagari, one family each, chosen per platform, and for Han by the window's language.
+//! Which system face draws the scripts Roboto does not have: Japanese, Chinese, Korean,
+//! Devanagari, Arabic and Hebrew, one family each, chosen per platform, and for Han by the
+//! window's language.
 //!
 //! cosmic-text's own fallback (`PlatformFallback`) names one family per script and accepts a
 //! face of it only at exactly the weight asked for. On macOS its Han family, PingFang SC, is a
 //! download most Macs do not have, and Hiragino Sans has no face at every weight: the Han of a
 //! Japanese line then came from whatever face had the glyph at that weight (Arial Unicode MS,
 //! Apple SD Gothic Neo, Hiragino Sans GB), the kana beside it from Hiragino Sans, in sizes and
-//! strokes that did not match. Here each script gets one installed family, registered under a
+//! strokes that did not match. Its Arabic family there, Geeza Pro, has only Regular and Bold: a
+//! label of a weight between them was drawn by some other, far thinner face. Here each script gets one installed family, registered under a
 //! name of its own at every weight from 100 to 900, each weight drawn by the family's nearest
 //! face (the CSS rule), so a line's ideographs and kana come from one face.
 
 use std::sync::Mutex;
 
-use cosmic_text::fontdb::{self, FaceInfo, Language, Style, Weight};
+use cosmic_text::fontdb::{self, FaceInfo, Language, Stretch, Style, Weight};
 use cosmic_text::{Fallback, FontSystem, PlatformFallback};
 use unicode_script::Script;
 
@@ -28,14 +30,18 @@ pub enum Group {
     Chinese,
     Korean,
     Devanagari,
+    Arabic,
+    Hebrew,
 }
 
 impl Group {
-    const ALL: [Group; 4] = [
+    const ALL: [Group; 6] = [
         Group::Japanese,
         Group::Chinese,
         Group::Korean,
         Group::Devanagari,
+        Group::Arabic,
+        Group::Hebrew,
     ];
 
     /// The name the chosen family is registered under.
@@ -45,6 +51,8 @@ impl Group {
             Group::Chinese => "LatentJam Chinese",
             Group::Korean => "LatentJam Korean",
             Group::Devanagari => "LatentJam Devanagari",
+            Group::Arabic => "LatentJam Arabic",
+            Group::Hebrew => "LatentJam Hebrew",
         }
     }
 
@@ -60,6 +68,9 @@ impl Group {
                 Group::Chinese => &["PingFang SC", "Hiragino Sans GB", "Heiti SC"],
                 Group::Korean => &["Apple SD Gothic Neo"],
                 Group::Devanagari => &["Kohinoor Devanagari"],
+                // The system's own interface faces, of every weight; then what it had before.
+                Group::Arabic => &[".SF Arabic", "Geeza Pro"],
+                Group::Hebrew => &[".SF Hebrew", "Arial Hebrew", "Arial"],
             }
         }
         #[cfg(windows)]
@@ -69,6 +80,7 @@ impl Group {
                 Group::Chinese => &["Microsoft YaHei UI"],
                 Group::Korean => &["Malgun Gothic"],
                 Group::Devanagari => &["Nirmala UI"],
+                Group::Arabic | Group::Hebrew => &["Segoe UI"],
             }
         }
         #[cfg(not(any(target_os = "macos", windows)))]
@@ -78,6 +90,8 @@ impl Group {
                 Group::Chinese => &["Noto Sans CJK SC"],
                 Group::Korean => &["Noto Sans CJK KR"],
                 Group::Devanagari => &["Noto Sans Devanagari"],
+                Group::Arabic => &["Noto Sans Arabic", "DejaVu Sans"],
+                Group::Hebrew => &["Noto Sans Hebrew", "DejaVu Sans"],
             }
         }
     }
@@ -116,6 +130,8 @@ struct ScriptFaces {
     hangul: Vec<&'static str>,
     bopomofo: Vec<&'static str>,
     devanagari: Vec<&'static str>,
+    arabic: Vec<&'static str>,
+    hebrew: Vec<&'static str>,
 }
 
 impl Fallback for ScriptFaces {
@@ -134,6 +150,8 @@ impl Fallback for ScriptFaces {
             Script::Hangul => &self.hangul,
             Script::Bopomofo => &self.bopomofo,
             Script::Devanagari => &self.devanagari,
+            Script::Arabic => &self.arabic,
+            Script::Hebrew => &self.hebrew,
             _ => return PlatformFallback.script_fallback(script, locale),
         };
         if ours.is_empty() {
@@ -169,20 +187,21 @@ fn nearest_weight(want: u16, available: &[u16]) -> Option<u16> {
 }
 
 /// Registers `group`'s first installed family under its alias, at every weight from 100 to
-/// 900; the family's name, or `None` when none is installed. Upright faces only. Registering
-/// again does nothing.
+/// 900; the family's name, or `None` when none is installed. Upright faces of normal width only.
+/// Registering again does nothing.
 fn register(db: &mut fontdb::Database, group: Group) -> Option<&'static str> {
     let has = |f: &FaceInfo, name: &str| f.families.iter().any(|(n, _)| n == name);
+    let plain = |f: &FaceInfo| f.style == Style::Normal && f.stretch == Stretch::Normal;
     let family = *group
         .candidates()
         .iter()
-        .find(|name| db.faces().any(|f| has(f, name) && f.style == Style::Normal))?;
+        .find(|name| db.faces().any(|f| has(f, name) && plain(f)))?;
     if db.faces().any(|f| has(f, group.alias())) {
         return Some(family);
     }
     let faces: Vec<FaceInfo> = db
         .faces()
-        .filter(|f| has(f, family) && f.style == Style::Normal)
+        .filter(|f| has(f, family) && plain(f))
         .cloned()
         .collect();
     let weights: Vec<u16> = faces.iter().map(|f| f.weight.0).collect();
@@ -207,7 +226,7 @@ fn register(db: &mut fontdb::Database, group: Group) -> Option<&'static str> {
 pub fn with_script_faces(
     system: FontSystem,
     han: Group,
-) -> (FontSystem, [Option<&'static str>; 4]) {
+) -> (FontSystem, [Option<&'static str>; 6]) {
     let (locale, mut db) = system.into_locale_and_db();
     let chosen = Group::ALL.map(|g| register(&mut db, g));
     let alias = |g: Group| {
@@ -226,6 +245,8 @@ pub fn with_script_faces(
         hangul: alias(Group::Korean).into_iter().collect(),
         bopomofo: alias(Group::Chinese).into_iter().collect(),
         devanagari: alias(Group::Devanagari).into_iter().collect(),
+        arabic: alias(Group::Arabic).into_iter().collect(),
+        hebrew: alias(Group::Hebrew).into_iter().collect(),
     };
     (
         FontSystem::new_with_locale_and_db_and_fallback(locale, db, faces),
@@ -313,7 +334,7 @@ mod tests {
     fn a_line_in_each_script_is_drawn_with_one_face() {
         let mut system = FontSystem::new();
         system.db_mut().load_font_data(crate::ROBOTO.to_vec());
-        let lines: [(Group, Lang, &[&str]); 4] = [
+        let lines: [(Group, Lang, &[&str]); 6] = [
             (
                 Group::Japanese,
                 Lang::Ja,
@@ -330,6 +351,12 @@ mod tests {
             ),
             (Group::Korean, Lang::Ko, &["음악 라이브러리", "다시 듣기"]),
             (Group::Devanagari, Lang::Hi, &["हाल ही में सुना", "लाइब्रेरी"]),
+            (
+                Group::Arabic,
+                Lang::Ar,
+                &["الخصوصية والبيانات", "مسح", "لم تُشغَّل قط", "الاستماع"],
+            ),
+            (Group::Hebrew, Lang::He, &["ספרייה", "רשימות השמעה"]),
         ];
         let mut checked = 0;
         for (group, lang, texts) in lines {
