@@ -411,7 +411,16 @@ pub fn dots<S: AsRef<str>>(pieces: &[S]) -> String {
 pub fn reads_rtl(s: &str) -> bool {
     s.chars()
         .find(|c| c.is_alphabetic())
-        .is_some_and(|c| matches!(c as u32, 0x590..=0x8ff | 0xfb1d..=0xfdff | 0xfe70..=0xfeff))
+        .is_some_and(written_rtl)
+}
+
+/// Some letter of `s` is written right to left.
+pub fn has_rtl(s: &str) -> bool {
+    s.chars().any(written_rtl)
+}
+
+fn written_rtl(c: char) -> bool {
+    matches!(c as u32, 0x590..=0x8ff | 0xfb1d..=0xfdff | 0xfe70..=0xfeff)
 }
 
 /// Capitals as the window's language writes them (Turkish: i → İ).

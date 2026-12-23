@@ -942,7 +942,7 @@ fn privacy<'a>(app: &'a App) -> El<'a> {
         card(
             app,
             s::on_device(),
-            para(s::on_device_body(), SECONDARY, p.dim).into()
+            para(s::on_device_body(), SECONDARY, p.dim)
         ),
         card(
             app,

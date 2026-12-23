@@ -3,7 +3,7 @@
 
 //! The right panel: Queue or Lyrics (340 px, 360 from 1600 px; the whole page in a narrow window).
 
-use iced::widget::{column, container, mouse_area, row, scrollable, text, Space};
+use iced::widget::{column, container, mouse_area, row, scrollable, Space};
 use iced::{Alignment, Background, Length, Padding};
 
 use super::rows::{track_row, RowKind, RowSpec};
@@ -273,12 +273,9 @@ pub fn lyrics<'a>(app: &'a App, size_px: f32, pad: Padding) -> El<'a> {
             line.text.clone()
         };
         let mut cell = container(at_start(
-            text(words)
-                .size(size_px)
-                .line_height(text::LineHeight::Absolute((size_px + 8.0).into()))
-                .font(font)
-                .color(color),
-            &line.text,
+            words,
+            Type::new(size_px, size_px + 8.0, font),
+            color,
         ))
         .width(Length::Fill)
         .padding(Padding {

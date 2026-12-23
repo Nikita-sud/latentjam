@@ -62,7 +62,7 @@ fn card<'a>(app: &'a App, title: &str, inner: El<'a>) -> El<'a> {
 }
 
 fn note<'a>(app: &'a App, t: &str) -> El<'a> {
-    para(t.to_string(), SECONDARY, app.look.p.dim).into()
+    para(t.to_string(), SECONDARY, app.look.p.dim)
 }
 
 /// A heading inside a card.

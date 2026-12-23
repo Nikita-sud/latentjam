@@ -15,8 +15,8 @@ use iced::{alignment, Alignment, Background, Border, Color, Element, Length, Pad
 use super::icons::{icon, Icon};
 use super::menu::{Entry, Item};
 use super::widgets::clip::clip;
-use super::widgets::lines::centred_lines;
-use crate::i18n::{reads_rtl, rtl};
+use super::widgets::lines::lines;
+use crate::i18n::{has_rtl, reads_rtl, rtl};
 use crate::theme::styles::{self, Kind};
 use crate::theme::{alpha, motion, size, Look, Pal, Type, CAPTION, MEDIUM, SECONDARY, SEMIBOLD};
 
@@ -31,23 +31,23 @@ pub fn label<'a, M: 'a>(s: impl text::IntoFragment<'a>, ty: Type, color: Color) 
         .into()
 }
 
-/// `t`, showing `words`, with its lines at the start of its room. iced starts a line where the
-/// line's own language does, which is the window's side for all but a name in another script:
-/// a left-to-right one in a right-to-left window.
-pub fn at_start<'a>(t: text::Text<'a>, words: &str) -> text::Text<'a> {
-    if rtl() && !reads_rtl(words) {
-        t.align_x(text::Alignment::Right)
+/// Wrapped text with its lines at the start of its room. iced starts a line where the line's own
+/// language does, which is the window's side for all but a name in another script: a
+/// left-to-right one in a right-to-left window.
+pub fn at_start<'a, M: 'a>(words: String, ty: Type, color: Color) -> Element<'a, M> {
+    if rtl() && !reads_rtl(&words) {
+        lines(words, ty, color, text::Alignment::Right)
     } else {
-        t
+        para(words, ty, color)
     }
 }
 
 /// Wrapped text with its lines centred.
 pub fn centred<'a, M: 'a>(words: String, ty: Type, color: Color) -> Element<'a, M> {
     if rtl() {
-        centred_lines(words, ty, color)
+        lines(words, ty, color, text::Alignment::Center)
     } else {
-        para(words, ty, color)
+        wrapped(words, ty, color)
             .align_x(alignment::Horizontal::Center)
             .into()
     }
@@ -79,7 +79,16 @@ pub fn progress<'a, M: 'a>(p: Pal, done: f32) -> Element<'a, M> {
 }
 
 /// Wrapped text (empty states, notes).
-pub fn para<'a>(s: impl text::IntoFragment<'a>, ty: Type, color: Color) -> text::Text<'a> {
+pub fn para<'a, M: 'a>(s: impl text::IntoFragment<'a>, ty: Type, color: Color) -> Element<'a, M> {
+    let words = s.into_fragment();
+    if has_rtl(&words) {
+        lines(words.into_owned(), ty, color, text::Alignment::Default)
+    } else {
+        wrapped(words, ty, color).into()
+    }
+}
+
+fn wrapped<'a>(s: impl text::IntoFragment<'a>, ty: Type, color: Color) -> text::Text<'a> {
     text(s)
         .size(ty.size)
         .line_height(text::LineHeight::Absolute(ty.line.into()))
