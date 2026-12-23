@@ -243,6 +243,21 @@ impl Engine for FakeEngine {
                         while Instant::now() < until && !s.cancelled.load(Ordering::SeqCst) {
                             std::thread::sleep(Duration::from_millis(2));
                         }
+                        // A pause in the middle of a file, between two of its windows.
+                        let paused = || s.ctl.lock().unwrap().paused;
+                        if name.contains("rest") && paused() {
+                            s.busy.fetch_sub(1, Ordering::SeqCst);
+                            if let Some(o) = &opts.observer {
+                                (o.0)(TrackEvent::Resting(&t.id));
+                            }
+                            while paused() && !s.cancelled.load(Ordering::SeqCst) {
+                                std::thread::sleep(Duration::from_millis(2));
+                            }
+                            if let Some(o) = &opts.observer {
+                                (o.0)(TrackEvent::Working(&t.id));
+                            }
+                            s.busy.fetch_add(1, Ordering::SeqCst);
+                        }
                         s.busy.fetch_sub(1, Ordering::SeqCst);
                         if let Some(o) = &opts.observer {
                             (o.0)(TrackEvent::Finished(&t.id));
@@ -1469,23 +1484,24 @@ fn a_pause_is_not_counted_as_the_files_time() {
     let music = Scratch::new("rest-music");
     let data = Scratch::new("rest-data");
     let seen = Arc::new(Seen::default());
-    // Slow enough that the pause comes while there is work left, well under the limit.
+    // Slow enough that the pause comes while there is work left. The limit is thirty times a file's
+    // time, for a busy machine that lets a process wait; the pause is longer than the limit.
     let r = rig_limited(
         &data.0,
         Duration::from_millis(100),
         true,
         Arc::new(Mutex::new(None)),
         Arc::clone(&seen),
-        Duration::from_millis(400),
+        Duration::from_secs(3),
     );
-    let names: Vec<String> = (0..60).map(|i| format!("p{i:02}.mp3")).collect();
+    let names: Vec<String> = (0..60).map(|i| format!("rest{i:02}.mp3")).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     r.analysis
         .set_library(library(&music.0, &names).into(), [], true);
     wait_for(&r.analysis, "work", |s| s.done > 2);
     r.analysis.set_paused(true);
     wait_for(&r.analysis, "the pause", |s| s.state == State::Paused);
-    std::thread::sleep(Duration::from_millis(1200));
+    std::thread::sleep(Duration::from_millis(4500));
     r.analysis.set_paused(false);
     let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
     assert_eq!((s.done, s.failures.len()), (60, 0));
