@@ -104,6 +104,26 @@ fn a_cover_the_panels_may_not_read_reaches_them_as_a_png() {
 }
 
 #[test]
+fn a_track_without_a_cover_gives_the_panels_its_folders() {
+    let dir = temp_dir("media-art-beside");
+    let with = dir.join("with.flac");
+    let without = dir.join("without.flac");
+    std::fs::write(&with, flac_with_cover(RATE, &level(300, 1.0, RATE))).unwrap();
+    write_flac(&without, RATE, &level(300, 1.0, RATE));
+    assert_eq!(lj_player::read_artwork(&without), None);
+    std::fs::write(dir.join("Folder.bmp"), bmp()).unwrap();
+    assert_eq!(lj_player::read_artwork(&without), None);
+    // A picture's kind is told by its bytes, not by its name.
+    std::fs::write(dir.join("Cover.jpg"), bmp()).unwrap();
+    let art = lj_player::read_artwork(&without).expect("the folder's cover");
+    assert_eq!(art.mime, "image/png");
+    assert_eq!(
+        lj_player::read_artwork(&with).map(|a| a.bytes.to_vec()),
+        Some(PICTURE.to_vec())
+    );
+}
+
+#[test]
 fn the_cover_goes_to_the_media_panel_once_per_track() {
     let dir = temp_dir("media-art");
     let with = dir.join("with.flac");

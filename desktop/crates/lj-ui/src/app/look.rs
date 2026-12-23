@@ -316,6 +316,13 @@ impl App {
         self.make_backdrop();
     }
 
+    /// Drops the backdrop when it was made of one of these pictures.
+    pub(super) fn forget_backdrop(&mut self, keys: &std::collections::HashSet<FileKey>) {
+        let state = &mut self.look_state;
+        state.source.take_if(|(key, _)| keys.contains(key));
+        state.backdrop.take_if(|b| keys.contains(&b.key));
+    }
+
     /// The backdrop from its source, for the theme shown now.
     pub(super) fn make_backdrop(&mut self) {
         let Some((key, rgba)) = &self.look_state.source else {

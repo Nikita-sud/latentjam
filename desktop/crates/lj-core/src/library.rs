@@ -23,6 +23,9 @@ use crate::traits::{AppDirs, TagReader};
 use crate::{atomic_file, pathcodec, Error, Result};
 
 mod added;
+mod folder_picture;
+
+pub use folder_picture::folder_picture;
 
 /// Milliseconds since the Unix epoch.
 type Clock = fn() -> i64;

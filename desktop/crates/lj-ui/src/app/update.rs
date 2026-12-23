@@ -251,6 +251,7 @@ impl App {
                 // The last generation's files go on another thread, and with them the memory
                 // they held goes back to the system (`release`).
                 crate::app::release::later((old, tree, folder, folders));
+                self.covers.look_again();
                 self.accent_for = None;
                 self.on_player_change();
                 self.lay_out();
@@ -479,6 +480,14 @@ impl App {
                         Done::Accent { key, seed } => {
                             touched |= Some(key) == playing;
                             self.seeds.insert(key, seed);
+                        }
+                        Done::Changed { keys } => {
+                            let keys = keys.into_iter().collect();
+                            self.memory.forget(&keys);
+                            self.forget_backdrop(&keys);
+                            self.no_picture.retain(|k| !keys.contains(k));
+                            self.seeds.retain(|k, _| !keys.contains(k));
+                            touched |= playing.is_some_and(|k| keys.contains(&k));
                         }
                     }
                 }

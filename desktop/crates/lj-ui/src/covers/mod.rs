@@ -7,6 +7,11 @@
 //! corners in the pixels (tiny-skia does not clip images to a radius) and keep the result on disk, keyed by the file's path, size and modification time, so a
 //! changed file gets new thumbnails and an unchanged one never decodes again. The window keeps a
 //! bounded set of ready images in memory.
+//!
+//! A track that holds no picture shows the one its folder keeps (`cover.jpg`:
+//! `lj_core::library::folder_picture`). That one is kept on disk under the picture's own key,
+//! once for the whole album, and sent under the track's. What was found beside the tracks is
+//! remembered and looked at again when the library was read anew ([`Covers::look_again`]).
 
 pub mod sampler;
 
@@ -64,6 +69,8 @@ pub enum Done {
     None { key: FileKey },
     /// The accent picked from the picture (`None`: a picture without a usable colour).
     Accent { key: FileKey, seed: Option<[u8; 3]> },
+    /// The picture in these tracks' folder came, went or changed: what is known of them is old.
+    Changed { keys: Vec<FileKey> },
 }
 
 struct Job {
@@ -77,7 +84,14 @@ struct Job {
 
 struct Shared {
     queue: Mutex<Queue>,
+    /// By folder: the picture it keeps, and the tracks that were given that answer.
+    beside: Mutex<HashMap<PathBuf, Beside>>,
     wake: Condvar,
+}
+
+struct Beside {
+    picture: Option<(PathBuf, FileKey)>,
+    tracks: HashSet<FileKey>,
 }
 
 #[derive(Default)]
@@ -88,6 +102,8 @@ struct Queue {
     /// Files found to have no picture. The window asks here instead of being told: a message
     /// per file was a frame per file, and nothing on screen changes (the placeholder stays).
     none: HashSet<FileKey>,
+    /// The folders' pictures are to be looked at again.
+    again: bool,
     stop: bool,
 }
 
@@ -112,6 +128,7 @@ impl Covers {
         let _ = fs::create_dir_all(&dir);
         let shared = Arc::new(Shared {
             queue: Mutex::new(Queue::default()),
+            beside: Mutex::default(),
             wake: Condvar::new(),
         });
         let (tx, rx) = mpsc::unbounded();
@@ -168,6 +185,17 @@ impl Covers {
 }
 
 impl Covers {
+    /// The library was read anew: a worker looks whether the pictures the folders keep are still
+    /// the ones shown, and tells of those that are not ([`Done::Changed`]).
+    pub fn look_again(&self) {
+        self.shared
+            .queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .again = true;
+        self.shared.wake.notify_one();
+    }
+
     /// Whether the file is known to have no picture.
     pub fn has_no_picture(&self, key: FileKey) -> bool {
         self.shared
@@ -206,6 +234,19 @@ fn worker(shared: &Shared, dir: &Path, tx: &UnboundedSender<Done>) {
                 if q.stop {
                     return;
                 }
+                if std::mem::take(&mut q.again) {
+                    drop(q);
+                    let keys = changed_beside(shared);
+                    q = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+                    if !keys.is_empty() {
+                        q.none.retain(|k| !keys.contains(k));
+                        let keys = keys.into_iter().collect();
+                        if tx.unbounded_send(Done::Changed { keys }).is_err() {
+                            return;
+                        }
+                    }
+                    continue;
+                }
                 if let Some(job) = q.jobs.pop_back() {
                     break job;
                 }
@@ -228,7 +269,7 @@ fn worker(shared: &Shared, dir: &Path, tx: &UnboundedSender<Done>) {
             }
         };
         let thumb = job.thumb;
-        let results = run(&job, dir, &mut decoded);
+        let results = run_or_beside(&job, shared, dir, &mut decoded);
         // Off the waiting set before the window sees the result: a request made after that (the
         // image was dropped from memory again) must queue a new job, not be taken for this one.
         {
@@ -320,6 +361,84 @@ fn write_thumb(path: &Path, px: u16, rgba: &[u8]) {
     bytes.extend_from_slice(&(px as u32).to_le_bytes());
     bytes.extend_from_slice(rgba);
     let _ = write_atomic(path, &bytes);
+}
+
+/// The picture kept beside the track at `path`, and its key.
+fn look_beside(path: &Path) -> Option<(PathBuf, FileKey)> {
+    let picture = lj_core::library::folder_picture(path)?;
+    let md = fs::metadata(&picture).ok()?;
+    let mtime_ms = md
+        .modified()
+        .ok()
+        .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis() as i64);
+    let key = FileKey::of(&picture, md.len(), mtime_ms);
+    Some((picture, key))
+}
+
+/// The tracks whose folder no longer answers as it did; the new answers are kept.
+fn changed_beside(shared: &Shared) -> HashSet<FileKey> {
+    let lock = || shared.beside.lock().unwrap_or_else(|e| e.into_inner());
+    let folders: Vec<PathBuf> = lock().keys().cloned().collect();
+    let mut keys = HashSet::new();
+    for folder in folders {
+        // Looked at without the lock: a sleeping drive must not hold the other workers.
+        let now = look_beside(&folder.join("track"));
+        if let Some(b) = lock().get_mut(&folder) {
+            if b.picture != now {
+                b.picture = now;
+                keys.extend(b.tracks.drain());
+            }
+        }
+    }
+    keys
+}
+
+/// The job's own picture, else the one its folder keeps, sent as the track's.
+fn run_or_beside(job: &Job, shared: &Shared, dir: &Path, decoded: &mut bool) -> Vec<Done> {
+    let own = run(job, dir, decoded);
+    let track = job.thumb.key;
+    if job.plain || !matches!(own[..], [Done::None { .. }]) {
+        return own;
+    }
+    let Some(folder) = job.path.parent() else {
+        return own;
+    };
+    let lock = || shared.beside.lock().unwrap_or_else(|e| e.into_inner());
+    let known = lock().get_mut(folder).map(|b| {
+        b.tracks.insert(track);
+        b.picture.clone()
+    });
+    let picture = known.unwrap_or_else(|| {
+        let picture = look_beside(&job.path);
+        let mut all = lock();
+        let b = all.entry(folder.to_path_buf()).or_insert(Beside {
+            picture,
+            tracks: HashSet::new(),
+        });
+        b.tracks.insert(track);
+        b.picture.clone()
+    });
+    let Some((path, key)) = picture else {
+        return own;
+    };
+    let beside = Job {
+        thumb: Thumb { key, ..job.thumb },
+        path,
+        accent: job.accent,
+        plain: true,
+    };
+    run(&beside, dir, decoded)
+        .into_iter()
+        .map(|d| match d {
+            Done::Image { rgba, .. } => Done::Image {
+                thumb: job.thumb,
+                rgba,
+            },
+            Done::Accent { seed, .. } => Done::Accent { key: track, seed },
+            _ => Done::None { key: track },
+        })
+        .collect()
 }
 
 fn run(job: &Job, dir: &Path, decoded: &mut bool) -> Vec<Done> {
@@ -619,6 +738,18 @@ impl Memory {
         }
     }
 
+    /// Drops every size of these pictures.
+    pub fn forget(&mut self, keys: &HashSet<FileKey>) {
+        let bytes = &mut self.bytes;
+        self.map.retain(|t, (_, size, _)| {
+            let keep = !keys.contains(&t.key);
+            if !keep {
+                *bytes -= *size;
+            }
+            keep
+        });
+    }
+
     #[cfg(test)]
     pub fn bytes(&self) -> usize {
         self.bytes
@@ -684,6 +815,92 @@ mod tests {
         // A thumbnail of another size is not taken.
         assert_eq!(read_thumb(&t, 3), None);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Two tracks without a picture, in an album's folder that gets one, then another, then none.
+    #[test]
+    fn a_track_without_a_picture_shows_its_folders_and_follows_it() {
+        let root = std::env::temp_dir().join(format!("lj-covers-beside-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (dir, album) = (root.join("thumbs"), root.join("album"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(&album).unwrap();
+        let shared = Shared {
+            queue: Mutex::default(),
+            beside: Mutex::default(),
+            wake: Condvar::new(),
+        };
+        let job = |n: u64| {
+            let path = album.join(format!("{n}.mp3"));
+            fs::write(&path, b"no tags here").unwrap();
+            Job {
+                thumb: Thumb {
+                    key: FileKey(n),
+                    px: 8,
+                    radius: 0,
+                },
+                path,
+                accent: true,
+                plain: false,
+            }
+        };
+        let colour = |job: &Job| {
+            let done = run_or_beside(job, &shared, &dir, &mut false);
+            match &done[..] {
+                [Done::None { key }] if *key == job.thumb.key => None,
+                [Done::Accent { key, .. }, Done::Image { thumb, rgba }] => {
+                    assert_eq!((*key, *thumb), (job.thumb.key, job.thumb));
+                    Some([rgba[0], rgba[1], rgba[2]])
+                }
+                other => panic!("{other:?}"),
+            }
+        };
+        let paint = |name: &str, side: u32, c: [u8; 3]| {
+            image::RgbImage::from_pixel(side, side, image::Rgb(c))
+                .save(album.join(name))
+                .unwrap()
+        };
+        let (a, b) = (job(1), job(2));
+        assert_eq!(colour(&a), None);
+        assert!(changed_beside(&shared).is_empty());
+
+        // The answer stands until it is looked at again.
+        paint("folder.png", 9, [200, 10, 10]);
+        assert_eq!(colour(&b), None);
+        assert_eq!(
+            changed_beside(&shared),
+            HashSet::from([FileKey(1), FileKey(2)])
+        );
+        assert_eq!(colour(&a), Some([200, 10, 10]));
+        assert_eq!(colour(&b), Some([200, 10, 10]));
+        assert!(changed_beside(&shared).is_empty());
+
+        paint("cover.png", 10, [10, 10, 200]);
+        assert_eq!(changed_beside(&shared).len(), 2);
+        assert_eq!(colour(&a), Some([10, 10, 200]));
+
+        fs::remove_file(album.join("cover.png")).unwrap();
+        fs::remove_file(album.join("folder.png")).unwrap();
+        // Only the track asked for since the last change is told of.
+        assert_eq!(changed_beside(&shared), HashSet::from([FileKey(1)]));
+        assert_eq!(colour(&a), None);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_forgotten_picture_leaves_no_bytes() {
+        let mut m = Memory::new(1 << 20);
+        for (key, px) in [(1, 2), (1, 4), (2, 2)] {
+            let t = Thumb {
+                key: FileKey(key),
+                px,
+                radius: 0,
+            };
+            m.insert(t, vec![0; px as usize * px as usize * 4]);
+        }
+        m.forget(&HashSet::from([FileKey(1)]));
+        assert_eq!(m.bytes(), 16);
+        assert_eq!(m.map.len(), 1);
     }
 
     #[test]
