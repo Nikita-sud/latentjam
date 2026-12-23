@@ -1403,7 +1403,7 @@ dependencies = [
 
 [[package]]
 name = "latentjam"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "lj-app-analysis",
  "lj-audio",
@@ -1486,7 +1486,7 @@ checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 
 [[package]]
 name = "lj-analysis"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "lj-codec-aac",
  "lj-codec-alac",
@@ -1502,7 +1502,7 @@ dependencies = [
 
 [[package]]
 name = "lj-app-analysis"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "lj-analysis",
  "lj-core",
@@ -1513,7 +1513,7 @@ dependencies = [
 
 [[package]]
 name = "lj-audio"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "cpal",
  "lj-codec-aac",
@@ -1535,7 +1535,7 @@ dependencies = [
 
 [[package]]
 name = "lj-backup"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "lj-core",
  "lj-history",
@@ -1545,7 +1545,7 @@ dependencies = [
 
 [[package]]
 name = "lj-codec-aac"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "lj-core",
  "lj-mp4",
@@ -1553,7 +1553,7 @@ dependencies = [
 
 [[package]]
 name = "lj-codec-alac"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "lj-core",
  "lj-mp4",
@@ -1561,7 +1561,7 @@ dependencies = [
 
 [[package]]
 name = "lj-codec-mkv"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "lj-codec-aac",
  "lj-codec-alac",
@@ -1575,14 +1575,14 @@ dependencies = [
 
 [[package]]
 name = "lj-codec-mp3"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "lj-core",
 ]
 
 [[package]]
 name = "lj-codec-opus"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "lj-codecs",
  "lj-core",
@@ -1590,7 +1590,7 @@ dependencies = [
 
 [[package]]
 name = "lj-codec-vorbis"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "lj-codecs",
  "lj-core",
@@ -1598,7 +1598,7 @@ dependencies = [
 
 [[package]]
 name = "lj-codecs"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "lj-core",
  "lj-mp4",
@@ -1606,7 +1606,7 @@ dependencies = [
 
 [[package]]
 name = "lj-core"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -1614,15 +1614,15 @@ dependencies = [
 
 [[package]]
 name = "lj-dbus"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 
 [[package]]
 name = "lj-dsp"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 
 [[package]]
 name = "lj-duplicates"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "lj-backup",
  "lj-history",
@@ -1633,7 +1633,7 @@ dependencies = [
 
 [[package]]
 name = "lj-foryou"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "lj-history",
  "lj-library",
@@ -1642,18 +1642,18 @@ dependencies = [
 
 [[package]]
 name = "lj-history"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "lj-core",
 ]
 
 [[package]]
 name = "lj-infer"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 
 [[package]]
 name = "lj-library"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "lj-core",
  "lj-playback",
@@ -1662,7 +1662,7 @@ dependencies = [
 
 [[package]]
 name = "lj-listens"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "lj-history",
  "lj-library",
@@ -1672,22 +1672,22 @@ dependencies = [
 
 [[package]]
 name = "lj-map"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 
 [[package]]
 name = "lj-mkv"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 
 [[package]]
 name = "lj-mp4"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "lj-core",
 ]
 
 [[package]]
 name = "lj-platform"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "block2 0.6.2",
  "dispatch2",
@@ -1706,7 +1706,7 @@ dependencies = [
 
 [[package]]
 name = "lj-playback"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "lj-core",
  "lj-dsp",
@@ -1714,7 +1714,7 @@ dependencies = [
 
 [[package]]
 name = "lj-player"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "libc",
  "lj-audio",
@@ -1733,7 +1733,7 @@ dependencies = [
 
 [[package]]
 name = "lj-search"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "lj-analysis",
  "lj-history",
@@ -1745,7 +1745,7 @@ dependencies = [
 
 [[package]]
 name = "lj-smart"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "lj-analysis",
  "lj-history",
@@ -1757,11 +1757,11 @@ dependencies = [
 
 [[package]]
 name = "lj-smart-kernels"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 
 [[package]]
 name = "lj-smart-service"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "lj-analysis",
  "lj-app-analysis",
@@ -1777,7 +1777,7 @@ dependencies = [
 
 [[package]]
 name = "lj-tags"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "libc",
  "lj-mkv",
@@ -1785,7 +1785,7 @@ dependencies = [
 
 [[package]]
 name = "lj-ui"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "cosmic-text",
  "iced",
