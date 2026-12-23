@@ -51,7 +51,7 @@ use windows_sys::Win32::System::ProcessStatus::{
 };
 use windows_sys::Win32::System::RestartManager::{
     RmEndSession, RmGetList, RmRegisterResources, RmShutdown, RmStartSession, CCH_RM_SESSION_KEY,
-    RM_PROCESS_INFO,
+    RM_PROCESS_INFO, RM_UNIQUE_PROCESS,
 };
 use windows_sys::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -899,19 +899,23 @@ fn the_program_saves_when_windows_ends_the_session() {
 struct RestartManager(u32);
 
 impl RestartManager {
-    fn for_file(path: &str) -> RestartManager {
+    fn session() -> RestartManager {
         let mut session = 0u32;
         let mut key = [0u16; CCH_RM_SESSION_KEY as usize + 1];
         // SAFETY: valid places for the session's number and key.
         let status = unsafe { RmStartSession(&mut session, 0, key.as_mut_ptr()) };
         assert_eq!(status, 0, "RmStartSession");
-        let manager = RestartManager(session);
+        RestartManager(session)
+    }
+
+    fn for_file(path: &str) -> RestartManager {
+        let manager = RestartManager::session();
         let path: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
         let files = [path.as_ptr()];
         // SAFETY: one NUL-terminated path, alive for the call; no processes and no services.
         let status = unsafe {
             RmRegisterResources(
-                session,
+                manager.0,
                 1,
                 files.as_ptr(),
                 0,
@@ -922,6 +926,30 @@ impl RestartManager {
         };
         assert_eq!(status, 0, "RmRegisterResources");
         manager
+    }
+
+    /// Has the system ask these processes to close, as an installer has it ask, without force: the
+    /// system's answer. These alone, by their numbers, and not whoever holds the file: a program
+    /// that only looks at it for a moment would be closed with them. On GitHub's machines that was
+    /// now and then the one they are run by (`provjobd.exe`), and the machine was lost.
+    fn ask_to_close(holders: &[Holder]) -> u32 {
+        let manager = RestartManager::session();
+        let processes: Vec<_> = holders.iter().map(|h| h.process).collect();
+        // SAFETY: as many processes as said, alive for the call; no files and no services.
+        let status = unsafe {
+            RmRegisterResources(
+                manager.0,
+                0,
+                std::ptr::null(),
+                processes.len() as u32,
+                processes.as_ptr(),
+                0,
+                std::ptr::null(),
+            )
+        };
+        assert_eq!(status, 0, "RmRegisterResources");
+        // SAFETY: a session of ours; no flags (nothing by force) and no progress callback.
+        unsafe { RmShutdown(manager.0, 0, None) }
     }
 
     /// The processes that hold the file, or held it when this session closed them.
@@ -970,8 +998,9 @@ impl RestartManager {
 }
 
 /// A process that holds a file, with what tells who it is.
-#[derive(Debug, PartialEq)]
 struct Holder {
+    /// The process as the system tells it from a later one with the same number.
+    process: RM_UNIQUE_PROCESS,
     pid: u32,
     /// 1 has a main window, 2 another window, 3 is a service, 4 the Explorer, 5 a console
     /// program (as a debug build is), 0 is one that can only be ended by force.
@@ -984,6 +1013,29 @@ struct Holder {
     parent: Option<u32>,
     /// How long ago it started.
     age_ms: Option<u128>,
+}
+
+impl PartialEq for Holder {
+    fn eq(&self, other: &Holder) -> bool {
+        let id = |h: &Holder| {
+            let started = h.process.ProcessStartTime;
+            (h.pid, started.dwHighDateTime, started.dwLowDateTime)
+        };
+        id(self) == id(other)
+    }
+}
+
+impl std::fmt::Debug for Holder {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.debug_struct("Holder")
+            .field("pid", &self.pid)
+            .field("kind", &self.kind)
+            .field("name", &self.name)
+            .field("image", &self.image)
+            .field("parent", &self.parent)
+            .field("age_ms", &self.age_ms)
+            .finish()
+    }
 }
 
 impl Holder {
@@ -1000,6 +1052,7 @@ impl Holder {
             .checked_sub(Duration::from_secs(11_644_473_600))
             .map(|d| std::time::UNIX_EPOCH + d);
         Holder {
+            process: info.Process,
             pid,
             kind: info.ApplicationType,
             name: text(&info.strAppName),
@@ -1105,7 +1158,7 @@ fn the_program_makes_way_for_an_installer() {
     }
 
     let manager = RestartManager::for_file(EXE);
-    let holders = manager.holders();
+    let holders = manager.own_holders("an installer finds");
     for pid in [running.0.id(), worker.0.id()] {
         assert!(
             holders.iter().any(|h| h.pid == pid && h.is_ours()),
@@ -1113,8 +1166,7 @@ fn the_program_makes_way_for_an_installer() {
         );
     }
     let asked = Instant::now();
-    // SAFETY: a session of ours; no flags (nothing by force) and no progress callback.
-    let status = unsafe { RmShutdown(manager.0, 0, None) };
+    let status = RestartManager::ask_to_close(&holders);
     let took = asked.elapsed();
     note(&format!(
         "an installer asks: {holders:?} answered {status} after {} ms",
@@ -1330,8 +1382,7 @@ fn an_installer_in_the_middle_of_a_song_costs_only_that_song() {
             heard.lock().unwrap().started
         );
         let asked = Instant::now();
-        // SAFETY: a session of ours; no flags (nothing by force) and no progress callback.
-        let status = unsafe { RmShutdown(manager.0, 0, None) };
+        let status = RestartManager::ask_to_close(&holders);
         note(&format!(
             "an installer asks {when}: {holders:?} answered {status} after {} ms",
             asked.elapsed().as_millis()
