@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -137,6 +139,16 @@ internal fun AppAlertDialog(
         tonalElevation = 0.dp,
         properties = properties,
     )
+}
+
+/**
+ * The words of a confirmation. A dialog gives its text the height that is left and cuts the rest without a sign, so
+ * in a low window with large text the end of a warning was missing. Only for plain text: a dialog whose text is a
+ * list scrolls that list itself, and a lazy one inside this would be measured without an end.
+ */
+@Composable
+internal fun DialogText(text: String) {
+    Text(text, Modifier.verticalScroll(rememberScrollState()))
 }
 
 /**

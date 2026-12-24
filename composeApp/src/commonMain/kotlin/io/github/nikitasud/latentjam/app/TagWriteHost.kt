@@ -44,7 +44,7 @@ internal fun <C> TagRecoveryPrompt(coordinator: TagWriteCoordinator<C>) {
     AppAlertDialog(
         onDismissRequest = { dismissed = true },
         title = { Text(stringResource(Res.string.tag_recovery_title)) },
-        text = { Text(pluralStringResource(Res.plurals.tag_recovery_body, pending.size, pending.size)) },
+        text = { DialogText(pluralStringResource(Res.plurals.tag_recovery_body, pending.size, pending.size)) },
         confirmButton = {
             TextButton(
                 onClick = {

@@ -141,7 +141,7 @@ internal fun EqualizerPresetChooser(
         is PresetDialog.Delete -> AppAlertDialog(
             onDismissRequest = { dialog = null },
             title = { Text(stringResource(Res.string.equalizer_preset_delete_title, shown.name)) },
-            text = { Text(stringResource(Res.string.equalizer_preset_delete_body)) },
+            text = { DialogText(stringResource(Res.string.equalizer_preset_delete_body)) },
             confirmButton = {
                 TextButton(onClick = {
                     val index = CustomEqualizerPresets.indexOfName(saved, shown.name)

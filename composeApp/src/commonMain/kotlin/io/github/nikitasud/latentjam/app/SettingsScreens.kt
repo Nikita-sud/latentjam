@@ -1516,7 +1516,7 @@ private fun LibrarySettings(
             onDismissRequest = { forgetTarget = null },
             title = { Text(stringResource(Res.string.settings_interrupted_forget_title)) },
             text = {
-                Text(
+                DialogText(
                     stringResource(
                         // Mid-replace the file holds part old bytes, part new: it may not play at all.
                         if (save.underRepair) {
@@ -3815,7 +3815,7 @@ private fun ConfirmDisableRecording(
     AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = { Text(body) },
+        text = { DialogText(body) },
         confirmButton = {
             TextButton(onClick = onDeleteExisting) {
                 Text(
@@ -3846,7 +3846,7 @@ private fun ConfirmSettingsAction(
     AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = { Text(body) },
+        text = { DialogText(body) },
         confirmButton = {
             TextButton(onClick = onConfirm) {
                 Text(confirmLabel ?: stringResource(Res.string.action_clear))

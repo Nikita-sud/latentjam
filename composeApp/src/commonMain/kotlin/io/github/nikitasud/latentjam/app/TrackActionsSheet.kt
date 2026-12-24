@@ -410,7 +410,7 @@ internal fun DeleteTrackDialog(
         title = { Text(stringResource(Res.string.dialog_delete_track_title)) },
         text = {
             val title = track.title
-            Text(
+            DialogText(
                 if (title != null) {
                     stringResource(Res.string.dialog_delete_track_message, bidiWrap(title))
                 } else {
@@ -513,7 +513,7 @@ internal fun DeleteTracksDialog(
         onDismissRequest = onDismiss,
         title = { Text(pluralStringResource(Res.plurals.dialog_delete_tracks_title, count, count)) },
         text = {
-            Text(stringResource(Res.string.dialog_delete_tracks_message, count))
+            DialogText(stringResource(Res.string.dialog_delete_tracks_message, count))
         },
         confirmButton = {
             TextButton(onClick = onConfirm) {

@@ -344,7 +344,7 @@ private fun ContextualNotificationPermissionRequest(permissions: AppPermissions)
     AppAlertDialog(
         onDismissRequest = permissions::resolveNotificationPrompt,
         title = { Text(stringResource(Res.string.permission_notifications_title)) },
-        text = { Text(stringResource(Res.string.permission_notifications_rationale)) },
+        text = { DialogText(stringResource(Res.string.permission_notifications_rationale)) },
         confirmButton = {
             TextButton(
                 onClick = {
