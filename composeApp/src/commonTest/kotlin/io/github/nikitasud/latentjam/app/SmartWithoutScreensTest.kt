@@ -22,4 +22,12 @@ class SmartWithoutScreensTest {
         startSmartWithoutScreens(shorter, queueLength = 10, eligible = eligible)
         assertEquals(listOf<Any>(10, eligible), shorter.smart, "the library does not fill the queue past it")
     }
+
+    @Test
+    fun withoutALibraryToGiveTheChosenLengthIsStillTold() = runTest {
+        // A 48 MB heap, or an index that cannot be read: SMART goes on with the list the queue came from.
+        val player = QueuePlayback(listOf(TrackDescriptor(id = TrackId("a"))))
+        startSmartWithoutScreens(player, queueLength = 40, eligible = null)
+        assertEquals(listOf<Any>(40), player.smart)
+    }
 }

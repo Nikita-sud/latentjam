@@ -163,7 +163,8 @@ object AppGraph {
         // that: 0.8.1 could not open at all on 48 MB heaps. The bound is more than such a heap can ever
         // have free, so those phones stay as they were, SMART choosing from the list the queue came from;
         // a 96 MB heap, the smallest measured to hold 10,000 songs with room, has it when a resume starts.
-        if (heapHeadroomBytes() < HEADLESS_SMART_HEADROOM_BYTES) return
+        // SMART still tops the queue up there, by the length the listener chose.
+        if (heapHeadroomBytes() < HEADLESS_SMART_HEADROOM_BYTES) return supplySmartQueueLengthWithoutScreens()
         // The scan first, for what it does not show: hidden tracks keep their analysis, so the restored index holds
         // their rows, and nothing synchronizes the library in a process with no screen. Told before the index is
         // read, the engine never plans with them (a hidden track with history was a snapshot row again).
@@ -172,10 +173,10 @@ object AppGraph {
         // The index the screens load as they start: without it SMART has every track to choose from and
         // nothing to choose by, and fills the queue with its stand-in rows. Loading reads what is stored;
         // nothing is analysed here. If it cannot be read, the resume stays as it was.
-        if (engine.initialize().isFailure) return
+        if (engine.initialize().isFailure) return supplySmartQueueLengthWithoutScreens()
         // The same list the screens build: the scan with its remembered tags, minus what SMART is told to leave out.
         val tracks = GenreEnrichment(settings).apply(scan.tracks)
-        if (tracks.isEmpty()) return
+        if (tracks.isEmpty()) return supplySmartQueueLengthWithoutScreens()
         val exclusions = smartExclusions.load()
         val eligible = withContext(Dispatchers.Default) { tracks.filterNot(exclusions.hidesFromSmart()) }
         val saved = playlists.all()
@@ -189,6 +190,12 @@ object AppGraph {
             smartLibraryTracks.value = eligible
         }
     }
+
+    /** The resume without screens gets no library for SMART, only the queue length; a screen gives both itself. */
+    private suspend fun supplySmartQueueLengthWithoutScreens(): Unit = smartLibraryLock.withLock {
+        if (!smartLibraryFromScreens) startSmartWithoutScreens(playback, settings.smartQueueLength.value, eligible = null)
+    }
+
     /** Advances after each accepted listening event so For You can apply feedback next time it opens. */
     val historyRevision: StateFlow<Long> = mutableHistoryRevision.asStateFlow()
 
@@ -1511,13 +1518,15 @@ sealed interface AnalysisNotice {
  * What a process with no screen open tells playback of SMART: the library, and the queue length the listener chose,
  * which only a screen gave it. Each of the two tops the queue up at once. A length under the default goes first, or
  * the library would fill the queue past it; a longer one goes after, or its rows would be chosen from the short list
- * the queue was started from.
+ * the queue was started from. With no library to give ([eligible] null: a small heap, an index that cannot be read)
+ * SMART goes on choosing from that short list, and still by the chosen length.
  */
 internal suspend fun startSmartWithoutScreens(
     playback: PlaybackController,
     queueLength: Int,
-    eligible: List<TrackDescriptor>,
+    eligible: List<TrackDescriptor>?,
 ) {
+    if (eligible == null) return playback.setSmartQueueLength(queueLength)
     val shorter = queueLength < DEFAULT_SMART_QUEUE_LENGTH
     if (shorter) playback.setSmartQueueLength(queueLength)
     playback.setSmartLibrary(eligible)
