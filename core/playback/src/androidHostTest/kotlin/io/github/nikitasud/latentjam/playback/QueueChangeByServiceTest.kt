@@ -104,6 +104,27 @@ internal class QueueChangeByServiceTest {
         assertEquals(listOf("a" to "old", "x" to "old", "b" to "new", "c" to "new", "d" to "old"), session.rows)
     }
 
+    private fun Session.giveCover(id: String, cover: ByteArray) = change { it.giveCurrentRowCover(id, cover, null) }
+
+    @Test
+    fun aGeneratedCoverUnderRepeatOneShowsNoOtherSong() {
+        val session = Session("a", "b", "c", current = 1, repeatOne = true)
+        val cover = byteArrayOf(1, 2, 3)
+        session.giveCover("b", cover)
+        assertEquals(emptyList(), session.shownPlaying.filter { it != "b" })
+        session.run()
+        assertEquals(listOf(null, listOf<Byte>(1, 2, 3), null), session.queue.map { it.mediaMetadata.artworkData?.toList() })
+        assertEquals("old", session.queue[1].mediaMetadata.title)
+    }
+
+    @Test
+    fun aGeneratedCoverIsNotGivenToTheSongThatFollowedMeanwhile() {
+        val session = Session("a", "b", current = 1)
+        session.giveCover("a", byteArrayOf(1))
+        session.run()
+        assertEquals(listOf<ByteArray?>(null, null), session.queue.map { it.mediaMetadata.artworkData })
+    }
+
     @Test
     fun aChangeWhoseCommandWasLostDoesNotRunLater() {
         val lost = AndroidQueueChanges.add { error("its command never arrived") }

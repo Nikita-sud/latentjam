@@ -6,6 +6,7 @@ package io.github.nikitasud.latentjam.playback
 
 import android.net.Uri
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
@@ -73,6 +74,25 @@ internal fun Player.refreshQueue(
         QueueRowRefresh(index, refresh.updates.getValue(id), coverChanged, refresh.previous[id]?.audioUri)
     }
     if (rows.isNotEmpty()) refreshTracksAt(rows, sourceOf)
+}
+
+/**
+ * Gives the playing row the generated cover [artwork], if it is still track [id] and carries no other cover than the
+ * unreadable [checkedArtworkUri]: one a tag edit has put there meanwhile is left alone. For the service's own player,
+ * as [refreshQueue] is.
+ */
+internal fun Player.giveCurrentRowCover(id: String, artwork: ByteArray, checkedArtworkUri: String?) {
+    val index = currentMediaItemIndex
+    if (index !in 0 until mediaItemCount) return
+    val item = getMediaItemAt(index)
+    if (item.mediaId != id) return
+    val itemArtworkUri = item.mediaMetadata.artworkUri?.toString()
+    if (itemArtworkUri != null && itemArtworkUri != checkedArtworkUri) return
+    val metadata = item.mediaMetadata.buildUpon()
+        .setArtworkUri(null)
+        .setArtworkData(artwork, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+        .build()
+    replaceMediaItem(index, item.buildUpon().setMediaMetadata(metadata).build())
 }
 
 /** One queue row to refresh; see [refreshTrackAt] for what each part is for. */

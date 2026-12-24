@@ -1842,24 +1842,13 @@ internal class AndroidPlaybackController(
     }
 
     /**
-     * Re-checks the playhead after every suspension before replacing metadata in place.
-     * [checkedArtworkUri] is the cover the caller found unreadable: an item that carries another
-     * cover by now (a tag edit swapped it meanwhile) is left alone.
+     * [checkedArtworkUri] is the cover the caller found unreadable. The service gives the row its cover, and looks
+     * once more whether it still needs it ([giveCurrentRowCover]).
      */
-    private fun publishFallbackArtwork(id: String, artwork: ByteArray, checkedArtworkUri: String?): Boolean {
-        val player = controller ?: return false
-        val current = player.currentMediaItem ?: return false
-        if (current.mediaId != id) return false
-        val itemArtworkUri = current.mediaMetadata.artworkUri?.toString()
-        if (itemArtworkUri != null && itemArtworkUri != checkedArtworkUri) return false
-        val index = player.currentMediaItemIndex
-        if (index !in 0 until player.mediaItemCount) return false
-        val metadata = current.mediaMetadata.buildUpon()
-            .setArtworkUri(null)
-            .setArtworkData(artwork, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-            .build()
-        player.replaceMediaItem(index, current.buildUpon().setMediaMetadata(metadata).build())
-        return true
+    private fun publishFallbackArtwork(id: String, artwork: ByteArray, checkedArtworkUri: String?) {
+        val player = controller ?: return
+        if (player.currentMediaItem?.mediaId != id) return
+        player.enqueueQueueChange { it.giveCurrentRowCover(id, artwork, checkedArtworkUri) }
     }
 
     private suspend fun hasReadableArtwork(uri: String): Boolean = readableCover {
