@@ -507,7 +507,8 @@ private fun EqualizerBandSlider(label: String, description: String, value: Float
             stateDescription = valueText
             progressBarRangeInfo = ProgressBarRangeInfo(display, range)
             if (!enabled) disabled() else setProgress { currentChange(it.coerceIn(range.start, range.endInclusive)); true }
-        }, horizontalAlignment = Alignment.CenterHorizontally,
+        }.movedByArrows(vertical = true, enabled = enabled, range = range, value = { currentValue }, onValue = { currentChange(it) }),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
             valueText,

@@ -98,7 +98,9 @@ import org.jetbrains.compose.resources.stringResource
  * The [interactionSource] receives the press so `indication` and [scaleOnPress] see it. A
  * release before [holdMs] is [onTap]; holding past it runs [onHoldStart] once and [onHoldEnd]
  * on every exit, with whether the pointer was released normally. A press the parent takes over
- * before the hold threshold (a scroll) is neither.
+ * before the hold threshold (a scroll) is neither. A keyboard or a D-pad does the same with its
+ * keys while [keysEnabled] ([pressedByKeys]); with [holdOpensWindow] a held key runs
+ * [onHoldStart] as it comes up, so that the window does not get the key.
  */
 @Composable
 internal fun Modifier.tapOrHold(
@@ -108,11 +110,23 @@ internal fun Modifier.tapOrHold(
     onHoldStart: () -> Unit,
     onHoldEnd: (released: Boolean) -> Unit,
     gestureKey: Any? = null,
+    keysEnabled: Boolean = true,
+    holdOpensWindow: Boolean = false,
 ): Modifier {
     val currentOnTap by rememberUpdatedState(onTap)
     val currentOnHoldStart by rememberUpdatedState(onHoldStart)
     val currentOnHoldEnd by rememberUpdatedState(onHoldEnd)
-    return pointerInput(interactionSource, holdMs, gestureKey) {
+    return pressedByKeys(
+        interactionSource = interactionSource,
+        holdMs = holdMs,
+        onTap = onTap,
+        onHoldStart = { if (!holdOpensWindow) onHoldStart() },
+        onHoldEnd = { released ->
+            if (holdOpensWindow && released) onHoldStart()
+            onHoldEnd(released)
+        },
+        enabled = keysEnabled,
+    ).pointerInput(interactionSource, holdMs, gestureKey) {
         awaitEachGesture {
             val down = awaitFirstDown()
             val press = PressInteraction.Press(down.position)
@@ -208,6 +222,7 @@ internal fun SkipButton(
                 // first lands about a fade later) did nothing. A held scan ends by itself at a track change
                 // ([scanPlayerTrack]).
                 gestureKey = active,
+                keysEnabled = active,
                 onTap = skip,
                 onHoldStart = {
                     scan?.cancel()
@@ -306,6 +321,7 @@ internal fun ModeButton(
                 .tapOrHold(
                     interactionSource = interaction,
                     holdMs = MODE_HOLD_MS,
+                    holdOpensWindow = true,
                     onTap = cycle,
                     onHoldStart = {
                         if (menuEnabled) {

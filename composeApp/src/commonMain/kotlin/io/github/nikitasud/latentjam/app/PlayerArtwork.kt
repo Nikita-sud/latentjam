@@ -18,11 +18,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -218,6 +221,10 @@ internal fun PlayerArtworkCard(
                 if (onFlip != null) onClick { currentOnFlip?.invoke(!currentFlipped); true }
                 if (onHold != null) onLongClick(label = actionsDescription) { currentOnHold?.invoke(); true }
             }
+            .coverKeys(
+                onTap = onFlip?.let { flip -> { haptics.play(PlayerHaptic.TAP); flip(!flipped) } },
+                onHold = onHold?.let { hold -> { haptics.play(PlayerHaptic.HOLD); hold() } },
+            )
             .onPlaced { placed.coordinates = it }
             .pointerInput(track?.id, queueIndex, reduceMotion, haptics) {
                 val slop = ARTWORK_SLOP.toPx()
@@ -507,6 +514,20 @@ internal fun PlayerArtworkCard(
             }
         }
     }
+}
+
+/** The cover's tap and hold by the keys of a keyboard or a D-pad; nothing where it has neither (the lock screen). */
+@Composable
+private fun Modifier.coverKeys(onTap: (() -> Unit)?, onHold: (() -> Unit)?): Modifier {
+    if (onTap == null && onHold == null) return this
+    val interaction = remember { MutableInteractionSource() }
+    return indication(interaction, ripple()).pressedByKeys(
+        interactionSource = interaction,
+        holdMs = if (onHold != null) HOLD_MS.toLong() else null,
+        onTap = { onTap?.invoke() },
+        onHoldStart = {},
+        onHoldEnd = { released -> if (released) onHold?.invoke() },
+    )
 }
 
 /** Front and back of one card, turned about the vertical axis; only the nearer face is drawn. */

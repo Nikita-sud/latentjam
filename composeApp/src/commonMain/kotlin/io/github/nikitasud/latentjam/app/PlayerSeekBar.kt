@@ -135,6 +135,22 @@ internal fun PlayerSeekBar(
     val remainingColor = playedColor.copy(alpha = REMAINING_ALPHA)
     val seekDescription = stringResource(Res.string.cd_seek_position)
     val toggleDescription = stringResource(Res.string.cd_time_toggle)
+    // Where a screen reader or a key puts the handle, in milliseconds; false when there is nothing to seek in.
+    val seekWithoutTouch: (Float) -> Boolean = { target ->
+        if (!target.isFinite() || trackId == null || durationMs <= 0L) {
+            false
+        } else {
+            val clamped = target.roundToLong().coerceIn(0L, duration)
+            overrideMs = clamped
+            scope.launch {
+                val current = playback.state.value
+                if (current.track?.id == trackId && current.queueIndex == queueIndex) {
+                    playback.seekTo(clamped)
+                }
+            }
+            true
+        }
+    }
 
     // Time runs left to right in every language (Material's bidirectionality rule, see
     // TimeDirection): the line fills from the left, elapsed sits on the left, the total on the right.
@@ -156,21 +172,15 @@ internal fun PlayerSeekBar(
                             current = shownMs.toFloat(),
                             range = 0f..duration.toFloat(),
                         )
-                        setProgress { target ->
-                            if (!target.isFinite() || trackId == null || durationMs <= 0L) {
-                                return@setProgress false
-                            }
-                            val clamped = target.roundToLong().coerceIn(0L, duration)
-                            overrideMs = clamped
-                            scope.launch {
-                                val current = playback.state.value
-                                if (current.track?.id == trackId && current.queueIndex == queueIndex) {
-                                    playback.seekTo(clamped)
-                                }
-                            }
-                            true
-                        }
+                        setProgress { target -> seekWithoutTouch(target) }
                     }
+                    .movedByArrows(
+                        vertical = false,
+                        enabled = active && trackId != null && durationMs > 0L,
+                        range = 0f..duration.toFloat(),
+                        value = { (overrideMs ?: positionMs).coerceIn(0L, duration).toFloat() },
+                        onValue = { seekWithoutTouch(it) },
+                    )
                     .pointerInput(playback, trackId, queueIndex, durationMs, haptics, active) {
                         val halfAt = SCRUB_HALF_AT.toPx()
                         val quarterAt = SCRUB_QUARTER_AT.toPx()
