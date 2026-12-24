@@ -1742,10 +1742,11 @@ impl PlayerCore {
     }
 
     /// Files opened from outside play as the queue (AppPlayback.kt:94-112 plays an opened file
-    /// with `play(listOf(track), 0)`); one the library does not hold is a temporary track.
+    /// with `play(listOf(track), 0)`); one the library does not hold is a temporary track. When none
+    /// of them can be played, the queue there is (at launch, the saved one) stays.
     fn open_files(&mut self, paths: &[PathBuf]) {
         let paths = expand_opened(paths);
-        self.opened_artists.clear();
+        let artists = std::mem::take(&mut self.opened_artists);
         // The artists' source changed: the details are made again even for the same track.
         self.media_details_key = None;
         let mut tracks = Vec::new();
@@ -1768,10 +1769,29 @@ impl PlayerCore {
                 }
             }
         }
-        let starts = !tracks.is_empty();
+        let mut unplayable = Vec::new();
+        let starts = tracks.iter().any(|track| {
+            let path = Path::new(track.audio_uri.as_deref().unwrap_or_default());
+            match self.factory.open(path) {
+                Ok(_) => true,
+                Err(e) => {
+                    unplayable.push((path, e));
+                    false
+                }
+            }
+        });
         if starts {
             // Those that will not play are told of as they are passed over.
             self.start_queue(tracks, 0, 0, HashMap::new(), false);
+        } else {
+            for (path, e) in unplayable {
+                failed.push(format!("{}: {e}", path.display()));
+                unread = Some(FailedFile {
+                    title: file_name(path),
+                    unsupported: matches!(e, lj_core::Error::Unsupported(_)),
+                });
+            }
+            self.opened_artists = artists;
         }
         // After the start, which clears the error of what played before.
         if !failed.is_empty() {

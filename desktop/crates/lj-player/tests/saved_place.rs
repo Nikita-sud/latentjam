@@ -108,6 +108,47 @@ fn only_the_place_is_written_while_only_it_moves_and_quitting_joins_them() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A file opened from outside, at the start or while music plays, that is no music: the queue
+/// there is stays, and the listener is told. Beside one that plays it is passed over.
+#[test]
+fn an_opened_file_that_will_not_play_takes_no_queue_away() {
+    let dir = temp_dir("place-opened");
+    let data = dir.join("data");
+    let tracks = songs(&dir, &["a", "b"], 20.0);
+    let mut rig = Rig::new(config(Some(data.clone())));
+    rig.send(Command::PlayTracks { tracks, index: 1 });
+    rig.run_ms(3_000);
+    rig.send(Command::Shutdown);
+    let saved = found(&mut rig);
+    drop(rig);
+    assert_eq!((saved.0.len(), saved.1), (2, 1));
+
+    let words = dir.join("words.mp3");
+    std::fs::write(&words, b"only words, no music at all").unwrap();
+    let mut rig = Rig::new(config(Some(data.clone())));
+    rig.send(Command::OpenFiles(vec![words.clone()]));
+    assert_eq!(found(&mut rig), saved);
+    let s = rig.core.state();
+    assert_eq!((s.playing, s.failed_songs), (false, 1));
+    assert!(s.last_error.is_some());
+    rig.send(Command::Play);
+    let heard = rig.run_ms(1_000);
+    assert!(heard.iter().any(|s| *s > 0.05), "the saved queue plays");
+    rig.send(Command::OpenFiles(vec![words.clone()]));
+    assert!(rig.core.publish_now().playing, "the music goes on");
+    rig.send(Command::Shutdown);
+    drop(rig);
+    assert_eq!(start(&data).0, saved.0);
+
+    let mut rig = Rig::new(config(Some(data)));
+    let good = dir.join("a.wav");
+    rig.send(Command::OpenFiles(vec![words, good]));
+    rig.run_ms(500);
+    let s = rig.core.publish_now();
+    assert_eq!((s.playing, s.queue.len(), s.queue_index), (true, 2, 1));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The two files are each replaced whole, so a crash leaves one of the versions each ever had.
 /// Every pair of versions is tried, those no crash can leave (a file put back from a copy) too:
 /// a start finds the big file's queue, at a place that was written for that very file.
