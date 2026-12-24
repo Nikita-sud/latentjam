@@ -97,6 +97,9 @@ pub struct Lib {
     /// The Tracks page in every sort and direction, as positions in `core`: a page opened or a
     /// sort changed on the window's thread only copies one of them.
     pub orders: SongOrders,
+    /// Which build of this run it is (`rebuild_library`): each is made on a thread of its own,
+    /// and one begun earlier may be ready later.
+    pub build: u64,
 }
 
 impl Default for Lib {
@@ -112,6 +115,7 @@ impl Default for Lib {
             tracks: Vec::new(),
             tree: Arc::new(lj_library::FolderTree::build(&[])),
             orders: SongOrders::default(),
+            build: 0,
         }
     }
 }
@@ -239,6 +243,7 @@ impl Lib {
             tracks,
             tree,
             orders,
+            build: 0,
         }
     }
 

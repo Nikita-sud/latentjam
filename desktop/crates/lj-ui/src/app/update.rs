@@ -213,7 +213,6 @@ impl App {
                     "[library] scan done: {} files, {} from cache, {} tags read, {} failed; walk {} ms, scan {} ms",
                     s.files, s.from_cache, s.tags_read, s.failed, s.walk_ms, s.total_ms
                 );
-                let _ = g;
                 for (folders, what) in [
                     (reach.away_folders(), "away"),
                     (
@@ -234,6 +233,7 @@ impl App {
                 }
                 let old = std::mem::replace(&mut self.x.scanned, tracks);
                 crate::app::release::later(old);
+                self.x.scanned_by = g;
                 self.x.scan_reach = reach;
                 self.send(Command::Rescanned {
                     found: self.x.scanned.clone(),
@@ -243,6 +243,11 @@ impl App {
                 self.rebuild_library()
             }
             Message::LibraryReady(g, lib) => {
+                if lib.build < self.lib.build {
+                    // Begun before the one shown, and ready after it.
+                    crate::app::release::later(lib);
+                    return Task::none();
+                }
                 if g == self.scan_generation {
                     self.scanning = None;
                 }

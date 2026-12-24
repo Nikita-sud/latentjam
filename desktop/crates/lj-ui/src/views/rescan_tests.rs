@@ -172,6 +172,78 @@ fn a_lifted_playlist_row_moves_itself_when_a_scan_ends_meanwhile() {
     assert_eq!(titles(&a), ["C", "B", "D"]);
 }
 
+#[test]
+fn an_older_library_does_not_replace_a_newer_one() {
+    let root = scratch("rescan-order");
+    let mut a = window(&root, six());
+    let hide = |a: &mut App, title: &str| {
+        let id = a.lib.core[at(a, title)].id.0.clone();
+        a.x.stores.hide(&[id]).unwrap();
+        a.rebuild_library()
+    };
+    let first = hide(&mut a, "A");
+    let second = hide(&mut a, "B");
+    for task in [second, first] {
+        for m in finish(task) {
+            let _ = a.update(m);
+        }
+    }
+    assert_eq!(a.lib.core.len(), 4, "both songs stay hidden");
+}
+
+#[test]
+fn a_song_removed_during_a_scan_does_not_end_it() {
+    let root = scratch("rescan-scanning");
+    let mut a = window(&root, six());
+    // As `start_scan` leaves it, with no scan behind it.
+    a.scan_generation += 1;
+    a.scanning = Some(ScanProgress::default());
+    let id = a.lib.core[0].id.0.clone();
+    a.x.stores.hide(&[id]).unwrap();
+    for m in finish(a.rebuild_library()) {
+        let _ = a.update(m);
+    }
+    assert_eq!(a.lib.core.len(), 5);
+    assert!(a.scanning.is_some(), "the scan goes on");
+    let done = Message::ScanFinished(
+        a.scan_generation,
+        Arc::from(six()),
+        Arc::new(ScanStats::default()),
+        Arc::new(ScanReach::nowhere()),
+    );
+    for m in finish(a.update(done)) {
+        let _ = a.update(m);
+    }
+    assert!(a.scanning.is_none());
+}
+
+#[test]
+fn a_scan_of_the_last_folder_taken_off_brings_nothing_back() {
+    let root = scratch("rescan-folder");
+    let mut a = window(&root, six());
+    let music = root.join("music");
+    std::fs::create_dir_all(&music).unwrap();
+    a.library.add_folder(music.clone()).unwrap();
+    let folder = a.library.folders()[0].clone();
+    a.scan_generation += 1;
+    a.scanning = Some(ScanProgress::default());
+    let late = Message::ScanFinished(
+        a.scan_generation,
+        Arc::from(six()),
+        Arc::new(ScanStats::default()),
+        Arc::new(ScanReach::nowhere()),
+    );
+    let gone = a.update(Message::X(X::RemoveFolder(folder)));
+    for m in finish(gone) {
+        let _ = a.update(m);
+    }
+    assert!(a.scanning.is_none(), "no scan is waited for");
+    for m in finish(a.update(late)) {
+        let _ = a.update(m);
+    }
+    assert!(a.lib.core.is_empty() && a.x.scanned.is_empty());
+}
+
 fn mix_of(a: &App, songs: &[usize]) -> Arc<[String]> {
     a.ids(songs).into()
 }

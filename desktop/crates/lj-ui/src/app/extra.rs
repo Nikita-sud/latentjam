@@ -407,6 +407,12 @@ pub struct State {
     /// In a narrow window: a section is open (else the list of sections).
     pub section_open: bool,
     pub pl_drag: Option<usize>,
+    /// The scan `scanned` is from (`scan_generation` then).
+    pub scanned_by: u64,
+    /// Libraries begun to be built (`Lib::build`).
+    pub library_builds: u64,
+    /// Playlist files read while a dialog that `holds_work` was open: offered once it closes.
+    pub m3u_held: Option<Arc<super::m3u::Offer>>,
     /// For each row of a playlist page, its place in the playlist's own order.
     pub pl_positions: Vec<usize>,
     /// The playlist's tracks whose files are gone, as the last scan saw; not the hidden ones,
@@ -494,6 +500,9 @@ impl State {
             section: Section::Appearance,
             section_open: false,
             pl_drag: None,
+            scanned_by: 0,
+            library_builds: 0,
+            m3u_held: None,
             pl_positions: Vec::new(),
             pl_gone: Vec::new(),
             dialog_for: 0,
@@ -889,7 +898,11 @@ impl App {
             );
         }
         let marks: HashSet<String> = self.settings.album_folders.iter().cloned().collect();
-        let g = self.scan_generation;
+        // The scan these files are from, not one that runs now: a song hidden meanwhile does not
+        // end it.
+        let g = self.x.scanned_by;
+        self.x.library_builds += 1;
+        let number = self.x.library_builds;
         let build = blocking(
             move || {
                 // The player gets the same list when the library is ready (`LibraryReady`).
@@ -902,7 +915,9 @@ impl App {
                         .cloned()
                         .collect()
                 };
-                let lib = Arc::new(Lib::build_with(tracks, &marks));
+                let mut lib = Lib::build_with(tracks, &marks);
+                lib.build = number;
+                let lib = Arc::new(lib);
                 // The build's scratch (descriptors, keys, maps) is freed by now.
                 crate::prio::give_back_freed_memory();
                 lib
@@ -2021,6 +2036,10 @@ impl App {
             X::RemoveFolder(path) => match self.library.remove_folder(&path) {
                 Ok(true) => {
                     if self.library.folders().is_empty() {
+                        // A scan that still runs is not waited for, and brings nothing back.
+                        self.scan_generation += 1;
+                        self.scanning = None;
+                        self.x.scanned_by = self.scan_generation;
                         self.x.scanned = Arc::from(Vec::new());
                         // No folder walked: nothing is vouched gone, and the analysis of the
                         // removed folder stays for when it is added back (the phone keeps a
