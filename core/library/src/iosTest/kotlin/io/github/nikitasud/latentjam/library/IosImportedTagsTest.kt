@@ -5,6 +5,7 @@
 package io.github.nikitasud.latentjam.library
 
 import io.github.nikitasud.latentjam.library.tags.ByteArraySink
+import io.github.nikitasud.latentjam.library.tags.Mp4Fixtures
 import io.github.nikitasud.latentjam.library.tags.OggFixtures
 import io.github.nikitasud.latentjam.library.tags.OggPages
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
@@ -16,6 +17,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** What a scan reads out of one imported file, format by format. Every file here is silent and made in the test. */
@@ -181,6 +183,39 @@ class IosImportedTagsTest {
         for ((written, shown) in listOf("Trip Hop" to "Trip Hop", "17" to "Rock", "(17)" to "Rock", "250" to null)) {
             assertEquals(shown, scanned("song.mp3", mp3WithOldTag("TAL" to "Album", "TCO" to written)).genre, written)
         }
+    }
+
+    /** An M4A file without sound whose album is "Album", with [genres] as its other items. */
+    private fun m4aWith(vararg genres: ByteArray): ByteArray {
+        val header = ByteArray(12) + Mp4Fixtures.be32(1_000) + Mp4Fixtures.be32(1_000) +
+            Mp4Fixtures.be32(0x10000) + byteArrayOf(1, 0) + ByteArray(10) +
+            listOf(0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000).fold(ByteArray(0)) { all, one -> all + Mp4Fixtures.be32(one) } +
+            ByteArray(24) + Mp4Fixtures.be32(2)
+        val items = listOf(Mp4Fixtures.text("\u00A9alb", "Album")) + genres
+        return Mp4Fixtures.ftyp() +
+            Mp4Fixtures.box("moov", Mp4Fixtures.leaf("mvhd", header), Mp4Fixtures.box("udta", Mp4Fixtures.meta(items))) +
+            Mp4Fixtures.leaf("mdat", ByteArray(16))
+    }
+
+    private fun numericGenre(vararg value: Byte): ByteArray = Mp4Fixtures.box("gnre", Mp4Fixtures.data(0, value))
+
+    @Test
+    fun aNumericGenreOfAnM4aFileIsNamed() {
+        assertEquals("Rock", scanned("song.m4a", m4aWith(numericGenre(0, 18))).genre)
+        assertEquals("Blues", scanned("song.m4a", m4aWith(numericGenre(0, 1))).genre)
+    }
+
+    @Test
+    fun aNumericGenreThatNamesNothingIsNoGenre() {
+        for (value in listOf(numericGenre(0, 0), numericGenre(0, 127), numericGenre(1, 44), numericGenre(18))) {
+            assertNull(scanned("song.m4a", m4aWith(value)).genre)
+        }
+    }
+
+    @Test
+    fun aWrittenGenreGoesBeforeTheNumericOne() {
+        val file = m4aWith(numericGenre(0, 18), Mp4Fixtures.text("\u00A9gen", "Shoegaze"))
+        assertEquals("Shoegaze", scanned("song.m4a", file).genre)
     }
 
     private companion object {
