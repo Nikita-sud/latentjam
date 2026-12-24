@@ -9,7 +9,7 @@
 //! cover rewritten, every other block byte for byte, the rest handed to PADDING), so the audio never
 //! moves. Only a region that cannot hold the edit is laid out anew, with `SPARE_BYTES` spare.
 
-use crate::checksums::Crc32;
+use crate::checksums::{flac_crc8, Crc32};
 use crate::pictures::{CoverTarget, FlacPicture};
 use crate::tag_io::Source;
 use crate::tag_model::{
@@ -28,6 +28,9 @@ const PICTURE: u8 = 6;
 const INVALID: u8 = 127;
 const STREAMINFO_LENGTH: i64 = 34;
 const MAX_BLOCKS: usize = 10_000;
+/// Sync, two coded bytes, a sample number of up to 7 bytes, a block size and a sample rate of up
+/// to 2 bytes each, and the checksum.
+const MAX_FRAME_HEADER: i64 = 16;
 
 #[derive(Clone)]
 struct Block {
@@ -132,6 +135,76 @@ fn parse(source: &dyn Source) -> Result<Layout, TagRefusal> {
     })
 }
 
+/// Whether a whole FLAC frame header, checksum included, stands at the start of `b`.
+fn is_frame_header(b: &[u8]) -> bool {
+    frame_header_length(b)
+        .is_some_and(|n| b.get(..n).map(flac_crc8) == b.get(n).copied() && n < b.len())
+}
+
+/// The length of the frame header at the start of `b` without its checksum; `None` when a field
+/// holds what the format forbids.
+fn frame_header_length(b: &[u8]) -> Option<usize> {
+    let h = b.get(..5)?;
+    let (block_size, sample_rate) = (h[2] >> 4, h[2] & 0x0F);
+    let (channels, bits) = (h[3] >> 4, (h[3] >> 1) & 0x07);
+    if h[0] != 0xFF
+        || h[1] & 0xFE != 0xF8
+        || block_size == 0
+        || sample_rate == 15
+        || channels > 10
+        || bits == 3
+        || h[3] & 1 != 0
+    {
+        return None;
+    }
+    // The frame or sample number, coded as UTF-8 codes a character.
+    let number = match h[4].leading_ones() {
+        0 => 1,
+        n @ 2..=7 => n as usize,
+        _ => return None,
+    };
+    if b.get(5..4 + number)?.iter().any(|x| x & 0xC0 != 0x80) {
+        return None;
+    }
+    let size_bytes = match block_size {
+        6 => 1,
+        7 => 2,
+        _ => 0,
+    };
+    let rate_bytes = match sample_rate {
+        12 => 1,
+        13 | 14 => 2,
+        _ => 0,
+    };
+    Some(4 + number + size_bytes + rate_bytes)
+}
+
+/// Whether the block lengths can be trusted to end where the sound begins. A damaged length puts
+/// the end inside the sound or before it, and everything up to there is written over: so a frame
+/// must begin there (or the file end), and none may lie in the padding.
+fn sound_is_where_the_blocks_end(source: &dyn Source, layout: &Layout) -> bool {
+    let left = source.length() - layout.audio_start;
+    let at_the_end = left == 0
+        || source
+            .read(layout.audio_start, left.min(MAX_FRAME_HEADER))
+            .is_some_and(|head| is_frame_header(&head));
+    at_the_end
+        && !layout
+            .blocks
+            .iter()
+            .filter(|b| b.kind == PADDING)
+            .any(|b| (0..b.body.len()).any(|i| b.body[i] == 0xFF && is_frame_header(&b.body[i..])))
+}
+
+/// [`parse`] for writing and for checking what was written.
+fn parse_to_write(source: &dyn Source) -> Result<Layout, TagRefusal> {
+    let layout = parse(source)?;
+    if !sound_is_where_the_blocks_end(source, &layout) {
+        return Err(TagRefusal::FlacMalformedMetadata);
+    }
+    Ok(layout)
+}
+
 /// `None` when the comment block does not decode to exactly its own length.
 fn parts(layout: &Layout) -> Option<Parts> {
     let comments = match layout.blocks.iter().find(|b| b.kind == VORBIS_COMMENT) {
@@ -187,7 +260,9 @@ pub fn read(source: &dyn Source) -> TagSnapshot {
         .collect();
     pictures.sort_unstable();
     let entries = parts.comments.map(|c| c.entries).unwrap_or_default();
-    vorbis_comments::read_fields(&entries).to_snapshot(
+    let refusal = (!sound_is_where_the_blocks_end(source, &layout))
+        .then_some(TagRefusal::FlacMalformedMetadata);
+    let snapshot = vorbis_comments::read_fields(&entries).to_snapshot(
         TagFormat::Flac,
         "FLAC",
         parts
@@ -197,7 +272,11 @@ pub fn read(source: &dyn Source) -> TagSnapshot {
         picture_count - i32::from(parts.target.is_some()),
         parts.next.as_ref().map(|p| CoverInfo::of(&p.data, &p.mime)),
         pictures,
-    )
+    );
+    TagSnapshot {
+        refusal,
+        ..snapshot
+    }
 }
 
 pub fn read_cover(source: &dyn Source) -> Option<CoverPicture> {
@@ -216,7 +295,7 @@ pub fn plan(source: &dyn Source, edits: &TagEdits) -> WritePlan {
     if let Some(refusal) = write_plan::edit_refusal(&normalized) {
         return WritePlan::Refused(refusal);
     }
-    let layout = match parse(source) {
+    let layout = match parse_to_write(source) {
         Err(reason) => return WritePlan::Refused(reason),
         Ok(layout) => layout,
     };
@@ -401,7 +480,7 @@ fn serialize(blocks: &[Block]) -> Vec<u8> {
 
 /// CRC-32 over exactly the bytes no edit may change (the audio); `None` when unreadable.
 pub fn audio_digest(source: &dyn Source) -> Option<i64> {
-    let layout = parse(source).ok()?;
+    let layout = parse_to_write(source).ok()?;
     write_plan::crc32_range(
         source,
         layout.audio_start,

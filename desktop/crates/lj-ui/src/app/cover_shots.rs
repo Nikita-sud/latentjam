@@ -94,7 +94,8 @@ fn flac(title: &str, album: &str) -> Vec<u8> {
     out.push(0x80 | 1);
     out.extend_from_slice(&(4096u32).to_be_bytes()[1..]);
     out.extend(std::iter::repeat_n(0u8, 4096));
-    out.extend_from_slice(&[0xFF, 0xF8, 0x69, 0x18]);
+    // A frame header, its checksum last.
+    out.extend_from_slice(&[0xFF, 0xF8, 0x69, 0x18, 0, 0xFF, 0x4C]);
     out.extend((0..20_000).map(|k| (k % 253) as u8));
     out
 }
