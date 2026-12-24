@@ -49,6 +49,9 @@ For another Rust version read the licences again first: the head of `objects.txt
   desktop shortcut.
 - Leaves the user's library and settings (`%APPDATA%\LatentJam`, `%LOCALAPPDATA%\LatentJam`)
   alone, when installing over an older version and when uninstalling.
+- Asks the running program to close, both for an update and for uninstalling: it saves and ends.
+  When it does not end, the uninstaller removes nothing: it asks the person to close the program,
+  or, run silently, stops with an error.
 
 ## Licence files
 
@@ -69,7 +72,7 @@ downloaded from the internet ("Windows protected your PC"); the user has to choo
 ## Checking it
 
 `check-installer.ps1` installs silently into a temporary folder, checks the files, the shortcut
-and its id, the uninstaller's registration, then uninstalls and checks that all of it is gone. It
-is meant for CI: on a computer with LatentJam installed it would replace that installation.
+and its id, the uninstaller's registration, updates over the running program, then uninstalls,
+also while the program runs, and checks that all of it is gone. It is meant for CI: on a computer with LatentJam installed it would replace that installation.
 
     pwsh tools/desktop/windows/check-installer.ps1 -Setup <installer> -Exe desktop/target/release/latentjam.exe
