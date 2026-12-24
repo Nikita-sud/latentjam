@@ -50,6 +50,7 @@ fn tracks(root: &Path) -> Vec<Track> {
                 path,
                 title: format!("Song {i}"),
                 artists: tagged.then(|| "Ann".to_string()).into_iter().collect(),
+                credit: None,
                 album: tagged.then(|| "First".to_string()),
                 album_artist: None,
                 track_number: Some(i as u32 + 1),

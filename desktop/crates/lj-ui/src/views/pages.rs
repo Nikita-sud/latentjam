@@ -702,7 +702,7 @@ fn album_page<'a>(app: &'a App, f: &Frame, key: &str) -> El<'a> {
         .into(),
         // "A, B" is no artist of the library: the song that says so names the two.
         None => {
-            let says = |i: &usize| Some(app.lib.core[*i].artist_line()) == album.artist;
+            let says = |i: &usize| Some(app.lib.core[*i].credit_line()) == album.artist;
             let song = (album.tracks.iter())
                 .filter_map(|t| app.lib.index_of(t))
                 .find(says);

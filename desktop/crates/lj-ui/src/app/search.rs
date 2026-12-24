@@ -299,7 +299,7 @@ impl Job {
                     Err(e) => eprintln!("[search] the listening statistics could not be read: {e}"),
                 }
             }
-            Job::Entities => emit(Sx::Entities(load_entities().map(Arc::new))),
+            Job::Entities => emit(Sx::Entities(entities())),
             Job::Lyrics {
                 load,
                 songs,
@@ -333,11 +333,18 @@ pub fn search_tracks(lib: &Lib) -> Vec<SearchTrack> {
         .iter()
         .enumerate()
         .map(|(i, t)| {
-            let artist = lib.artist(i);
+            // The credit, unless it leaves out an artist the tags list.
+            let credit = lib.artist(i).to_lowercase();
+            let told = (t.artists.iter()).all(|a| credit.contains(&a.to_lowercase()));
+            let artist = if told {
+                lib.artist(i).to_string()
+            } else {
+                t.artist_line()
+            };
             SearchTrack {
                 id: t.id.0.clone(),
                 title: Some(t.title.clone()),
-                artist: (!artist.is_empty()).then(|| artist.to_string()),
+                artist: (!artist.is_empty()).then_some(artist),
                 album: lib.album(i).map(str::to_string),
                 genre: t.genre.clone(),
                 year: t.year,
@@ -364,6 +371,13 @@ fn find(query: &str, i: &FindInputs) -> Option<SearchOutcome> {
         cancelled: Some(&cancelled),
     };
     run_search(&i.index, &*i.lyrics, query, &search).ok()
+}
+
+/// The alias index, loaded once for the search and for the library's artists. Not for the
+/// window's thread.
+pub(super) fn entities() -> Option<Arc<EntityIndex>> {
+    static LOADED: std::sync::OnceLock<Option<Arc<EntityIndex>>> = std::sync::OnceLock::new();
+    LOADED.get_or_init(|| load_entities().map(Arc::new)).clone()
 }
 
 /// The alias index of the shipped models, read in place; none in the tests or without models.

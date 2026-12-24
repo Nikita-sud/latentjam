@@ -355,6 +355,7 @@ mod tests {
             path: "/m/a.mp3".into(),
             title: "A".into(),
             artists: vec!["X".into(), "Y".into()],
+            credit: None,
             album: None,
             album_artist: None,
             track_number: None,

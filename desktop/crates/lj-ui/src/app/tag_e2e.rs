@@ -143,6 +143,57 @@ fn scan(folder: &Path, data: &Path) -> Vec<lj_core::Track> {
     rx.recv().unwrap()
 }
 
+/// Text an older tagger garbled reads right in the library, the editor shows what the file holds,
+/// and an edit of another field leaves it there.
+#[test]
+fn garbled_text_is_repaired_in_the_library_and_kept_in_the_file() {
+    let root = scratch("garbled");
+    let music = root.join("music");
+    std::fs::create_dir_all(&music).unwrap();
+    let garbled = "Beyonc\u{c3}\u{a9}";
+    let files = [music.join("a.mp3"), music.join("b.flac")];
+    std::fs::write(&files[0], mp3(garbled, garbled, garbled)).unwrap();
+    let more = format!("{garbled}\nARTIST={garbled} & X\nARTISTS={garbled}\nARTISTS=X\nALBUM={garbled}\nALBUMARTIST={garbled}\nGENRE={garbled}");
+    std::fs::write(&files[1], flac_of(&more)).unwrap();
+    let right = |t: &lj_core::Track| {
+        assert_eq!(t.title, "Beyoncé");
+        assert_eq!(t.artists[0], "Beyoncé");
+        assert_eq!(t.album.as_deref(), Some("Beyoncé"));
+    };
+    let tracks = scan(&music, &root);
+    tracks.iter().for_each(right);
+    let b = &tracks[1];
+    assert_eq!(b.artists, ["Beyoncé", "X"]);
+    assert_eq!(b.credit_line(), "Beyoncé & X");
+    assert_eq!(b.album_artist.as_deref(), Some("Beyoncé"));
+    assert_eq!(b.genre.as_deref(), Some("Beyoncé"));
+
+    for path in &files {
+        let snap = tagform::read(path).unwrap();
+        assert_eq!(snap.title.as_deref(), Some(garbled));
+        let mut form = TagForm::new(path.clone(), "id".into(), &snap);
+        form.set(Field::Year, "1999".into());
+        let saved = tagform::save(
+            &root.join("tag-recovery"),
+            path,
+            "id",
+            &form.edits(),
+            &form.seen,
+        );
+        assert_eq!(saved, Saved::Done);
+        let after = tagform::read(path).unwrap();
+        assert_eq!(after.year.as_deref(), Some("1999"));
+        assert_eq!(
+            (after.title, after.artist, after.album),
+            (snap.title, snap.artist, snap.album)
+        );
+    }
+    let again = scan(&music, &root);
+    again.iter().for_each(right);
+    assert!(again.iter().all(|t| t.year == Some(1999)));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn edit_save_rescan_keeps_the_audio() {
     let root = scratch("one");

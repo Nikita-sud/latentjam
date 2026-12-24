@@ -332,6 +332,7 @@ mod tests {
             path: PathBuf::from(format!("{id}.mp3")),
             title: title.into(),
             artists: vec!["Band".into()],
+            credit: None,
             album: None,
             album_artist: None,
             track_number: None,

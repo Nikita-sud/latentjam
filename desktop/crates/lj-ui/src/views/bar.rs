@@ -477,10 +477,7 @@ pub fn titles<'a>(
     };
     let title = t.title.clone().unwrap_or_default();
     let song = app.playing_song();
-    let artist_name = t
-        .artist
-        .clone()
-        .unwrap_or_else(|| s::unknown_artist().to_string());
+    let artist_name = app.credit_of_row(t).to_string();
     let album_page = song.and_then(|i| app.lib.album_key(i));
     let link = |words: String, to: Option<Page>| -> El<'a> {
         let c = clip(words, sub_ty).color(dim).width(Length::Shrink);

@@ -147,6 +147,7 @@ fn the_playing_songs_tags_are_saved_and_its_file_goes_while_it_plays_on() {
         path: song.clone(),
         title: "Old title".into(),
         artists: Vec::new(),
+        credit: None,
         album: None,
         album_artist: None,
         track_number: None,

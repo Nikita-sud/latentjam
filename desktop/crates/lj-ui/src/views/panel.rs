@@ -144,10 +144,7 @@ fn queue_row<'a>(app: &'a App, i: usize, pad: f32) -> El<'a> {
             song,
             title: t.title.clone().unwrap_or_default(),
             // The credit whole, as the phone keeps it: the note is a mark of its own.
-            artist: t
-                .artist
-                .clone()
-                .unwrap_or_else(|| s::unknown_artist().to_string()),
+            artist: app.credit_of_row(t).to_string(),
             album: None,
             duration_ms: t.duration_ms.unwrap_or(0),
             album_w: None,

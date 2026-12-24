@@ -41,6 +41,7 @@ pub(super) fn song(
         path,
         title: title.to_string(),
         artists: artists.iter().map(|a| a.to_string()).collect(),
+        credit: None,
         album: (!album.is_empty()).then(|| album.to_string()),
         album_artist: None,
         track_number: Some(n),

@@ -49,7 +49,7 @@ fn next_line<'a>(app: &'a App, width: f32) -> El<'a> {
         return Space::new().height(Length::Fixed(NEXT_UP)).into();
     };
     let title = t.title.as_deref().unwrap_or(s::untitled());
-    let artist = t.artist.as_deref().unwrap_or(s::unknown_artist());
+    let artist = app.credit_of_row(t);
     let song = app.lib.by_id.get(&t.id.0).copied();
     let picture = song.and_then(|i| app.thumb(i, (28.0, 6.0)));
     let line = row![

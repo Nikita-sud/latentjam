@@ -231,10 +231,10 @@ struct CacheEntry {
     /// more, and stands until that read succeeds.
     #[serde(default)]
     original_read: bool,
-    /// Read by a version that measures every length; an entry without it is read once more, as
-    /// above, when [`CacheEntry::length_may_be_wrong`].
+    /// Read by a version that measures every length, keeps `TagInfo::credit` and repairs garbled
+    /// text; an entry without it is read once more, as above.
     #[serde(default)]
-    length_read: bool,
+    read_anew: bool,
     /// When the song joined the library, unless that is `mtime_ms`: a second copy of what
     /// [`added`] keeps, for when that file is lost.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -242,20 +242,6 @@ struct CacheEntry {
 }
 
 impl CacheEntry {
-    /// Whether an earlier version may have got the length of `path` wrong: of raw AAC and AIFF
-    /// always, of MP3, Ogg and WAVE files in some forms only the content tells apart. Any other
-    /// kind was right or had none.
-    fn length_may_be_wrong(&self, path: &Path) -> bool {
-        const KINDS: [&str; 9] = [
-            "aac", "aif", "aiff", "aifc", "mp3", "ogg", "oga", "opus", "wav",
-        ];
-        let is = |kind: &str| {
-            path.extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case(kind))
-        };
-        KINDS.into_iter().any(is) || self.tags.duration_ms == 0
-    }
-
     fn added(&self) -> i64 {
         self.added_ms.unwrap_or(self.mtime_ms)
     }
@@ -270,16 +256,14 @@ impl CacheEntry {
             self.failed,
             self.damaged,
             self.original_read,
-            self.length_read,
+            self.read_anew,
         ];
         (self.size, self.mtime_ms, tags, read)
     }
 
     /// Nothing more is to be learned from the file while it stays the same.
-    fn settled(&self, path: &Path) -> bool {
-        self.original_read
-            && (self.length_read || !self.length_may_be_wrong(path))
-            && (!self.failed || self.damaged)
+    fn settled(&self) -> bool {
+        self.original_read && self.read_anew && (!self.failed || self.damaged)
     }
 
     /// The same file read once more: a length known before stays when the new one is within a
@@ -386,7 +370,7 @@ fn scan_dated(
         match entry {
             Some(mut e) => {
                 e.key = key;
-                if e.size == f.size && e.mtime_ms == f.mtime_ms && e.settled(&f.path) {
+                if e.size == f.size && e.mtime_ms == f.mtime_ms && e.settled() {
                     entries.push(Some(e));
                 } else {
                     entries.push(None);
@@ -569,7 +553,7 @@ fn read_tags_parallel(
                     failed,
                     damaged,
                     original_read: true,
-                    length_read: true,
+                    read_anew: true,
                     added_ms: None,
                 };
                 out.lock().unwrap().push((i, entry));
@@ -995,17 +979,14 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
-    /// A cache written when some kinds of file could have a wrong length: those are read once
-    /// more, and so is any file without one; the others are not.
+    /// A cache written when lengths could be wrong, credits were not kept and garbled text stood
+    /// as it was: every file is read once more, and what was known stays until it is.
     #[test]
-    fn lengths_once_guessed_are_read_again_once() {
+    fn files_an_earlier_version_read_are_read_again_once() {
         let root = temp_dir("guessed-lengths");
         let music = root.join("music");
         fs::create_dir_all(&music).unwrap();
-        let suspect = [
-            "a.AAC", "b.aif", "c.aiff", "d.aifc", "e.mp3", "f.ogg", "g.oga", "h.opus", "i.wav",
-        ];
-        for name in suspect.iter().chain(&["j.flac", "k.m4a", "l.mka"]) {
+        for name in ["a.mp3", "b.flac", "c.m4a"] {
             fs::write(music.join(name), b"x").unwrap();
         }
         let cache = root.join("cache");
@@ -1015,17 +996,10 @@ pub(crate) mod tests {
         assert_eq!(scan_of(folders, &cache, &reader).stats.tags_read, 0);
         let file = cache.join(CACHE_FILE);
         let text = fs::read_to_string(&file).unwrap();
-        let older = text.replace(",\"length_read\":true", "");
+        let older = text.replace(",\"read_anew\":true", "");
+        assert_ne!(older, text);
         fs::write(&file, &older).unwrap();
-        let read = scan_of(folders, &cache, &reader).stats.tags_read;
-        assert_eq!(read, suspect.len());
-        assert_eq!(scan_of(folders, &cache, &reader).stats.tags_read, 0);
-
-        // Every length unknown.
-        let older = older.replace("\"duration_ms\":1000", "\"duration_ms\":0");
-        fs::write(&file, &older).unwrap();
-        let read = scan_of(folders, &cache, &reader).stats.tags_read;
-        assert_eq!(read, suspect.len() + 3);
+        assert_eq!(scan_of(folders, &cache, &reader).stats.tags_read, 3);
         assert_eq!(scan_of(folders, &cache, &reader).stats.tags_read, 0);
         let _ = fs::remove_dir_all(root);
     }
@@ -1066,7 +1040,7 @@ pub(crate) mod tests {
             assert_eq!(read(old), (old, 1));
             let file = cache.join(CACHE_FILE);
             let text = fs::read_to_string(&file).unwrap();
-            fs::write(&file, text.replace(",\"length_read\":true", "")).unwrap();
+            fs::write(&file, text.replace(",\"read_anew\":true", "")).unwrap();
             assert_eq!(read(new), (want, 1), "{old} then {new}");
             // Settled: not read again, and kept.
             assert_eq!(read(new), (want, 0));

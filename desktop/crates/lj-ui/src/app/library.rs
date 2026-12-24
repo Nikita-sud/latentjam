@@ -11,6 +11,8 @@ use lj_library::song_sorting::{bucket, follows_in_title_order, sort_key, SongOrd
 use lj_library::{album_sorting, kt};
 use lj_library::{AlbumGroup, AlbumSort, LibraryCatalog, SongSort, SongSortDirection};
 
+use lj_tags::artist_credits;
+
 use crate::covers::FileKey;
 
 /// One scanned file, as the window needs it beside [`Lib::core`] and [`Lib::tracks`] (its names
@@ -148,7 +150,7 @@ pub(super) fn descriptor(
     t: &lj_core::Track,
     album_folders: &HashSet<String>,
 ) -> lj_library::TrackDescriptor {
-    let artist = t.artist_line();
+    let artist = t.credit_line();
     // In a folder marked "show as an album", a song whose tags name no album takes the folder's
     // name (AlbumFolders.kt); every other song keeps what its tags say.
     let album = match &t.album {
@@ -177,7 +179,11 @@ pub(super) fn descriptor(
         folder_path: t.path.parent().map(|p| p.to_string_lossy().into_owned()),
         year: t.year,
         original_year: t.original_year,
-        artists: t.artists.clone(),
+        // One credit is not a list of artists; `Lib::build_with` splits it.
+        artists: match t.credit.is_none() && t.artists.len() == 1 {
+            true => Vec::new(),
+            false => t.artists.clone(),
+        },
         size_bytes: Some(t.file_size as i64),
         file_name: t.path.file_name().map(|n| n.to_string_lossy().into_owned()),
         track_number: t.track_number.map(|n| n as i32),
@@ -192,15 +198,28 @@ impl Lib {
     /// Builds everything; seconds of work for a large library, so never on the window's thread.
     #[cfg(test)]
     pub fn build(core: Arc<[lj_core::Track]>) -> Lib {
-        Lib::build_with(core, &HashSet::new())
+        Lib::build_with(core, &HashSet::new(), None)
     }
 
-    /// With the folders marked "show as an album".
-    pub fn build_with(core: Arc<[lj_core::Track]>, album_folders: &HashSet<String>) -> Lib {
-        let tracks: Vec<lj_library::Track> = core
-            .iter()
-            .map(|t| Arc::new(descriptor(t, album_folders)))
-            .collect();
+    /// With the folders marked "show as an album", and the test for a known artist's name that
+    /// splits a credit of several.
+    pub fn build_with(
+        core: Arc<[lj_core::Track]>,
+        album_folders: &HashSet<String>,
+        is_known_artist: Option<&dyn Fn(&str) -> bool>,
+    ) -> Lib {
+        let mut tracks: Vec<_> = core.iter().map(|t| descriptor(t, album_folders)).collect();
+        // Each credit is split once, here, for everything that asks who a song is by.
+        let mut split: HashMap<&str, Vec<String>> = HashMap::new();
+        for (t, d) in core.iter().zip(&mut tracks) {
+            if let (true, [credit]) = (d.artists.is_empty(), &t.artists[..]) {
+                let names = split
+                    .entry(credit)
+                    .or_insert_with(|| artist_credits::of(&[], Some(credit), is_known_artist));
+                d.artists = names.clone();
+            }
+        }
+        let tracks: Vec<lj_library::Track> = tracks.into_iter().map(Arc::new).collect();
         let catalog = LibraryCatalog::build(&tracks, None);
         let tree = Arc::new(lj_library::FolderTree::build(&tracks));
         // The catalog's songs are `tracks` in the same order, so positions in `tracks` are
@@ -252,7 +271,7 @@ impl Lib {
         self.core.get(i).map_or("", |t| t.title.as_str())
     }
 
-    /// Song `i`'s artists as the list shows them ("A, B"), empty when none is known.
+    /// Song `i`'s artists as the tags credit them ("A feat. B"), empty when none is known.
     pub fn artist(&self, i: usize) -> &str {
         self.tracks
             .get(i)
@@ -313,10 +332,10 @@ impl Lib {
         self.artist_index.get(&kt::lowercase(name)).copied()
     }
 
-    /// The pages of a song's artists, in the order its tags name them.
+    /// The pages of a song's artists, in the order it is credited to them.
     pub fn artists_of(&self, song: usize) -> Vec<usize> {
         let mut found = Vec::new();
-        for name in self.core.get(song).iter().flat_map(|t| &t.artists) {
+        for name in self.tracks.get(song).iter().flat_map(|t| &t.artists) {
             if let Some(i) = self.artist_named(name).filter(|i| !found.contains(i)) {
                 found.push(i);
             }
@@ -601,6 +620,7 @@ mod tests {
             path: PathBuf::from(format!("/m/{title}.mp3")),
             title: title.to_string(),
             artists: vec![artist.to_string()],
+            credit: None,
             album: Some(album.to_string()),
             album_artist: None,
             track_number: Some(n),
@@ -653,7 +673,7 @@ mod tests {
         let plain = Lib::build(core.clone());
         assert_eq!(plain.album(0), None);
         let key = folder_key(&a).unwrap();
-        let marked = Lib::build_with(core, &HashSet::from([key]));
+        let marked = Lib::build_with(core, &HashSet::from([key]), None);
         assert_eq!(marked.album(0), Some("Loose Tapes"));
         assert_eq!(marked.album(1), Some("Tagged"));
         assert!(marked.tree.node(&folder_key(&a).unwrap()).is_some());
@@ -675,6 +695,53 @@ mod tests {
         assert_eq!(l.album_key(1), l.album_key(2));
         assert!(l.album_key(1).is_some());
         assert_eq!(l.artists_of(0).len(), 1);
+    }
+
+    /// One credit names several artists where the list of artists knows them, and at a semicolon
+    /// without it; the row shows the credit as it was written.
+    #[test]
+    fn a_credit_is_split_where_its_names_are_known() {
+        let mut listed = track("Listed", "Sting", "", 4);
+        listed.artists.push("Shaggy".into());
+        listed.credit = Some("Sting feat. Shaggy".into());
+        let core: Arc<[lj_core::Track]> = Arc::from(vec![
+            track("Two", "Sting & Shaggy", "", 1),
+            track("Band", "Earth, Wind & Fire", "", 2),
+            track("Semicolon", "Sting; Shaggy", "", 3),
+            listed,
+        ]);
+        let known = |name: &str| {
+            ["sting", "shaggy", "earth, wind & fire"].contains(&name.to_lowercase().as_str())
+        };
+        let names = |l: &Lib| -> Vec<Vec<String>> {
+            let pages = |i| l.artists_of(i).into_iter().filter_map(|a| l.artist_tag(a));
+            (0..4).map(|i| pages(i).collect()).collect()
+        };
+        let both = ["Sting", "Shaggy"];
+        let l = Lib::build_with(core.clone(), &HashSet::new(), Some(&known));
+        assert_eq!(
+            names(&l),
+            [&both[..], &["Earth, Wind & Fire"], &both, &both]
+        );
+        assert_eq!(l.catalog.artists.len(), 3);
+        assert_eq!(
+            (l.artist(0), l.artist(3)),
+            ("Sting & Shaggy", "Sting feat. Shaggy")
+        );
+        let stats = crate::app::stats::catalog(&l);
+        assert_eq!(
+            stats[&lj_history::types::TrackId::new(&core[0].id.0)].artists,
+            both
+        );
+
+        let l = Lib::build_with(core, &HashSet::new(), None);
+        let whole = [
+            &["Sting & Shaggy"][..],
+            &["Earth, Wind & Fire"],
+            &both,
+            &both,
+        ];
+        assert_eq!(names(&l), whole);
     }
 
     #[test]

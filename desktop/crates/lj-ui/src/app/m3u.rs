@@ -471,6 +471,7 @@ mod tests {
             path: PathBuf::from(format!("/music/{id}.flac")),
             title: id.to_uppercase(),
             artists: vec!["Artist".to_owned()],
+            credit: None,
             album: None,
             album_artist: None,
             track_number: None,

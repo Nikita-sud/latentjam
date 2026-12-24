@@ -90,6 +90,7 @@ pub(super) fn tracks(root: &Path) -> Vec<Track> {
                 path,
                 title: format!("Song {i}"),
                 artists: vec![format!("Artist {}", i % 5)],
+                credit: None,
                 album: Some(format!("Album {}", i / 4 + 1)),
                 album_artist: None,
                 track_number: Some(i as u32 % 4 + 1),

@@ -262,8 +262,7 @@ fn on_repeat<'a>(app: &'a App, d: &'a StatsData) -> Option<El<'a>> {
                     let Some(&song) = app.lib.by_id.get(track_id.as_str()) else {
                         continue;
                     };
-                    let (title, artist) =
-                        d.names.get(track_id.as_str()).cloned().unwrap_or_default();
+                    let (title, artist) = d.song_name(track_id.as_str());
                     let detail = dots(&[artist, s::on_days(*days, *plays)]);
                     let picture = app.thumb(song, crate::app::ROW_COVER);
                     let row = pictured(app, picture, title, detail, Some(*weight / top));
@@ -675,11 +674,7 @@ fn top<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
             .collect();
         let songs = Songs::of(app, rows.iter().map(|(t, _)| &t.track_id));
         for (i, (t, song)) in rows.iter().take(limit).enumerate() {
-            let (title, artist) = d
-                .names
-                .get(t.track_id.as_str())
-                .cloned()
-                .unwrap_or_default();
+            let (title, artist) = d.song_name(t.track_id.as_str());
             let picture = app.thumb(*song, crate::app::ROW_COVER);
             let inner = line(i, Some(picture), title, artist, t.plays);
             col = col.push(songs.row(app, *song, inner));
@@ -777,7 +772,7 @@ fn song_card<'a, 't>(
     let songs = Songs::of(app, rows.iter().map(|(id, ..)| *id));
     let mut col = column![].spacing(6);
     for (id, song, words) in rows {
-        let (title, artist) = d.names.get(id.as_str()).cloned().unwrap_or_default();
+        let (title, artist) = d.song_name(id.as_str());
         let picture = app.thumb(song, crate::app::ROW_COVER);
         let detail = dots(&[artist, words]);
         let inner = pictured(app, picture, title, detail, None);

@@ -74,6 +74,7 @@ fn tracks(folder: &Path) -> Vec<Track> {
                 path,
                 title: format!("Piece {n}"),
                 artists: vec![format!("Ensemble {}", n % 5)],
+                credit: None,
                 album: Some(format!("Album {}", n % 7)),
                 album_artist: None,
                 track_number: Some(1),

@@ -34,6 +34,7 @@ fn track(path: PathBuf, i: usize) -> lj_core::Track {
         path,
         title: format!("Song {i}"),
         artists: vec![format!("Artist {}", i % 400)],
+        credit: None,
         album: None,
         album_artist: None,
         track_number: None,

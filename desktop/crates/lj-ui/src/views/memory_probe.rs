@@ -148,6 +148,7 @@ fn track_of(d: &TrackDescriptor) -> Track {
         path: PathBuf::from(format!("/music/{}.flac", d.id.replace('#', "-"))),
         title: d.title.clone().unwrap_or_default(),
         artists: d.artist.iter().cloned().collect(),
+        credit: None,
         album: d.album.clone(),
         album_artist: d.album_artist.clone(),
         track_number: d.track_number.and_then(|n| u32::try_from(n).ok()),

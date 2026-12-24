@@ -7,6 +7,7 @@ use std::path::Path;
 
 use lj_core::{Error, Result, TagInfo, TagReader};
 use lj_tags::tag_values::parse_year;
+use lj_tags::text_repair::TextRepair;
 use lj_tags::{FileSource, RandomAccessSource};
 
 use crate::durations::duration_ms;
@@ -66,12 +67,7 @@ fn read_from(source: &dyn RandomAccessSource) -> io::Result<TagInfo> {
     let tags = lj_tags::read_tags(source)?;
     if let Some(t) = tags {
         info.title = t.title;
-        // The credited individuals when the tag lists them, else the one display credit.
-        info.artists = if t.artists.is_empty() {
-            t.artist.into_iter().collect()
-        } else {
-            t.artists
-        };
+        set_artists(&mut info, t.artist, t.artists);
         info.album = t.album;
         info.album_artist = t.album_artist;
         info.genre = t.genre;
@@ -81,11 +77,7 @@ fn read_from(source: &dyn RandomAccessSource) -> io::Result<TagInfo> {
     } else if let Some(t) = lj_tags::matroska::read_tags(source)? {
         // Matroska and WebM: read only (no tag codec edits them), same field rules.
         info.title = t.title;
-        info.artists = if t.artists.is_empty() {
-            t.artist.into_iter().collect()
-        } else {
-            t.artists
-        };
+        set_artists(&mut info, t.artist, t.artists);
         info.album = t.album;
         info.album_artist = t.album_artist;
         info.genre = t.genre;
@@ -94,7 +86,37 @@ fn read_from(source: &dyn RandomAccessSource) -> io::Result<TagInfo> {
         info.disc_number = t.disc_number.and_then(|n| u32::try_from(n).ok());
     }
     info.original_year = lj_tags::read_facts(source).and_then(|f| f.original_year);
+    repair_text(&mut info);
     Ok(info)
+}
+
+/// The credited individuals when the tag lists them, and the credit as written beside them; else
+/// the one display credit.
+fn set_artists(info: &mut TagInfo, artist: Option<String>, listed: Vec<String>) {
+    if listed.is_empty() {
+        info.artists = artist.into_iter().collect();
+    } else {
+        let written = artist.filter(|a| !a.trim().is_empty());
+        info.credit = Some(written.unwrap_or_else(|| listed.join(", ")));
+        info.artists = listed;
+    }
+}
+
+/// An older tagger's UTF-8 read as a Windows code page is in the file itself: "BeyoncÃ©" is
+/// "Beyoncé" in the library. The tag editor reads the file on its own and shows what it holds.
+fn repair_text(info: &mut TagInfo) {
+    let texts = [
+        &mut info.title,
+        &mut info.credit,
+        &mut info.album,
+        &mut info.album_artist,
+        &mut info.genre,
+    ];
+    for text in texts.into_iter().flatten().chain(&mut info.artists) {
+        if !text.is_ascii() {
+            *text = TextRepair::repair(text);
+        }
+    }
 }
 
 #[cfg(test)]

@@ -72,6 +72,7 @@ fn track(n: usize, title: &str, artist: &str, album: &str, year: i32, folder: &P
         path,
         title: title.to_string(),
         artists: vec![artist.to_string()],
+        credit: None,
         album: Some(album.to_string()),
         album_artist: None,
         track_number: Some(1),

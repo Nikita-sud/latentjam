@@ -420,7 +420,7 @@ fn a_song_measured_with_its_tag_keeps_its_length() {
             &format!("\"duration_ms\":{now}"),
             &format!("\"duration_ms\":{before}"),
         )
-        .replace(",\"length_read\":true", "");
+        .replace(",\"read_anew\":true", "");
     assert_ne!(older, text);
     std::fs::write(file.path(), older).unwrap();
     assert_eq!((scan(), scan()), (before, before));
