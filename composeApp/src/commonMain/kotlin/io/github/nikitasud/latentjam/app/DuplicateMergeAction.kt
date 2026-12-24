@@ -46,6 +46,10 @@ internal suspend fun hideTracksAndRefresh(
  * ([DuplicateMerges]), also when a later group failed: a copy that plays on, or comes back in an
  * older backup, is then known as its survivor. Told after the copies were hidden, so that a library
  * read meanwhile cannot show a remembered copy as a track of its own, and before a file is deleted.
+ *
+ * Before files are deleted [mayKeepOnly] is asked about each group's survivor: a library row can outlive its file,
+ * and two rows can name one file, and the copies deleted then were the only ones there were. A group it does not
+ * vouch for is left wholly alone, its references too. Returns those groups; none when copies are only hidden.
  */
 internal suspend fun performDuplicateMerge(
     merges: List<Pair<DuplicateGroup, DuplicateCopy>>,
@@ -59,16 +63,26 @@ internal suspend fun performDuplicateMerge(
     onListensMoved: () -> Unit = {},
     onCopiesMerged: suspend (List<Pair<TrackId, TrackId>>) -> Unit = {},
     favoriteTimes: io.github.nikitasud.latentjam.history.FavoriteTimes? = null,
-) {
+    mayKeepOnly: suspend (kept: TrackDescriptor, going: List<TrackDescriptor>) -> Boolean = ::keptCopyIsSafe,
+): List<DuplicateGroup> {
     require(!deleteFiles || canDeleteDuplicateFiles(merges)) {
         "Some duplicate copies cannot be deleted from this source"
     }
+    val (standing, leftAlone) = if (deleteFiles) {
+        merges.partition { (group, survivor) ->
+            mayKeepOnly(survivor.track, group.copies.map { it.track }.filterNot { it.id == survivor.track.id })
+        }
+    } else {
+        merges to emptyList()
+    }
+    val refused = leftAlone.map { it.first }
+    if (standing.isEmpty() && refused.isNotEmpty()) return refused
     val losers = mutableListOf<TrackDescriptor>()
     val merged = mutableListOf<Pair<TrackId, TrackId>>()
     var failure: Throwable? = null
     var listensMoved = 0
     try {
-        for ((group, survivor) in merges) {
+        for ((group, survivor) in standing) {
             listensMoved += mergeDuplicateGroup(
                 group = group.copies.map { it.track },
                 survivor = survivor.track,
@@ -102,6 +116,7 @@ internal suspend fun performDuplicateMerge(
     failure?.let { throw it }
     currentCoroutineContext().ensureActive()
     if (deleteFiles && losers.isNotEmpty()) onDeleteTracks(losers.distinctBy { it.id })
+    return refused
 }
 
 /**
@@ -123,17 +138,20 @@ internal suspend fun mergeDuplicatesToTheEnd(
     onListensMoved: () -> Unit = {},
     onCopiesMerged: suspend (List<Pair<TrackId, TrackId>>) -> Unit = {},
     favoriteTimes: io.github.nikitasud.latentjam.history.FavoriteTimes? = null,
-) {
+    mayKeepOnly: suspend (kept: TrackDescriptor, going: List<TrackDescriptor>) -> Boolean = ::keptCopyIsSafe,
+): List<DuplicateGroup> {
+    var leftAlone = emptyList<DuplicateGroup>()
     var toDelete: List<TrackDescriptor>? = null
     runToTheEnd {
-        performDuplicateMerge(
+        leftAlone = performDuplicateMerge(
             merges, deleteFiles, playlists, favorites, history, onHideTracks,
             onDeleteTracks = { toDelete = it },
-            onDataChanged, onListensMoved, onCopiesMerged, favoriteTimes,
+            onDataChanged, onListensMoved, onCopiesMerged, favoriteTimes, mayKeepOnly,
         )
     }
     currentCoroutineContext().ensureActive()
     toDelete?.let(onDeleteTracks)
+    return leftAlone
 }
 
 /**

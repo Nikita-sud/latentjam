@@ -2535,7 +2535,7 @@ private fun DuplicatesSettings(
             var message: String? = null
             try {
                 // To its end, like hiding and restoring, but for the prompt to delete files.
-                mergeDuplicatesToTheEnd(
+                val leftAlone = mergeDuplicatesToTheEnd(
                     merges = merges,
                     deleteFiles = delete,
                     playlists = AppGraph.playlists,
@@ -2557,6 +2557,8 @@ private fun DuplicatesSettings(
                     groups = groups.filterNot { it.key in mergedKeys }
                     message = mergedMessage
                 }
+                // Their kept file could not be read, or is one of the copies: nothing of them was touched.
+                if (leftAlone.isNotEmpty()) message = manageFailed
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {

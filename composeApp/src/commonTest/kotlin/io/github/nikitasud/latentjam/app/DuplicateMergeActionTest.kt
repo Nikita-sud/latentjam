@@ -92,6 +92,7 @@ internal class DuplicateMergeActionTest {
                 onHideTracks = { error("must not hide") },
                 onDeleteTracks = { error("must not delete") },
                 onDataChanged = { error("must not mutate") },
+                mayKeepOnly = { _, _ -> true },
             )
         }
         assertEquals(listOf(other.id.value), playlists.all().single().trackIds)
@@ -117,6 +118,7 @@ internal class DuplicateMergeActionTest {
                     throw rejected
                 },
                 onDataChanged = { published = true },
+                mayKeepOnly = { _, _ -> true },
             )
         }
         assertSame(rejected, failure)
@@ -204,6 +206,7 @@ internal class DuplicateMergeActionTest {
                     operationContext.cancel()
                     published = true
                 },
+                mayKeepOnly = { _, _ -> true },
             )
         }
         operation.join()
@@ -229,6 +232,7 @@ internal class DuplicateMergeActionTest {
                 onDeleteTracks = { deleteRequested = true },
                 onDataChanged = { published = true },
                 onCopiesMerged = { operationContext.cancel() },
+                mayKeepOnly = { _, _ -> true },
             )
         }
         operation.join()
@@ -244,8 +248,65 @@ internal class DuplicateMergeActionTest {
             onHideTracks = { error("must not hide") },
             onDeleteTracks = { deleteRequested = true },
             onDataChanged = {},
+            mayKeepOnly = { _, _ -> true },
         )
         assertTrue(deleteRequested)
+    }
+
+    @Test
+    fun aGroupWhoseKeptFileIsNotThereLosesNoCopyAndNoReference() = runTest {
+        val playlists = DefaultPlaylists(PlaylistMemory())
+        playlists.create("Mix", listOf(TrackId("2"), TrackId("4")))
+        val favorites = DefaultFavorites(FavoritesMemory()).apply { replace(listOf(TrackId("2"), TrackId("4"))) }
+        val history = historyOf(listen("2", 200), listen("4", 300))
+        val gone = selection(track("1"), track("2"))
+        val deleted = mutableListOf<TrackDescriptor>()
+        val merged = mutableListOf<Pair<TrackId, TrackId>>()
+        val leftAlone = mergeDuplicatesToTheEnd(
+            listOf(gone, selection(track("3"), track("4"))), true, playlists, favorites, history,
+            onHideTracks = { error("deletion must not hide files") },
+            onDeleteTracks = { deleted += it },
+            onDataChanged = {},
+            onCopiesMerged = { merged += it },
+            mayKeepOnly = { kept, going ->
+                assertFalse(kept.id in going.map { it.id })
+                kept.id != TrackId("1")
+            },
+        )
+        assertEquals(listOf(TrackId("4")), deleted.map { it.id })
+        assertEquals(listOf(gone.first), leftAlone)
+        assertEquals(listOf("2", "3"), playlists.all().single().trackIds)
+        assertEquals(listOf(TrackId("2"), TrackId("3")), favorites.all())
+        assertEquals(listOf("2", "3"), history.allEvents().map { it.trackId.value })
+        assertEquals(listOf(TrackId("4") to TrackId("3")), merged)
+    }
+
+    @Test
+    fun withNoKeptFileToRelyOnNothingAtAllHappens() = runTest {
+        val leftAlone = performDuplicateMerge(
+            listOf(selection(track("1"), track("2"))), true,
+            DefaultPlaylists(PlaylistMemory()), DefaultFavorites(FavoritesMemory()), historyOf(listen("2", 200)),
+            onHideTracks = { error("must not hide") },
+            onDeleteTracks = { error("must not delete") },
+            onDataChanged = { error("nothing changed") },
+            onListensMoved = { error("no listen moved") },
+            mayKeepOnly = { _, _ -> false },
+        )
+        assertEquals(1, leftAlone.size)
+    }
+
+    @Test
+    fun hidingCopiesAsksNoFile() = runTest {
+        var hidden = false
+        performDuplicateMerge(
+            listOf(selection(track("1"), track("2"))), false,
+            DefaultPlaylists(PlaylistMemory()), DefaultFavorites(FavoritesMemory()), historyOf(),
+            onHideTracks = { hidden = true },
+            onDeleteTracks = { error("must not delete") },
+            onDataChanged = {},
+            mayKeepOnly = { _, _ -> error("hiding loses no file") },
+        )
+        assertTrue(hidden)
     }
 
     @Test
@@ -322,6 +383,7 @@ internal class DuplicateMergeActionTest {
             onDeleteTracks = { events += "delete" },
             onDataChanged = { events += "publish" },
             onListensMoved = { events += "history" },
+            mayKeepOnly = { _, _ -> true },
         )
         // The delete request is the last step, made after the listens were moved and announced.
         assertEquals(listOf("history", "publish", "delete"), events)
@@ -418,6 +480,7 @@ internal class DuplicateMergeActionTest {
             onDeleteTracks = { events += "delete" },
             onDataChanged = { events += "publish" },
             onCopiesMerged = { events += "remember ${it.single().first.value} as ${it.single().second.value}" },
+            mayKeepOnly = { _, _ -> true },
         )
         assertEquals(listOf("remember 2 as 1", "publish", "delete"), events)
     }
