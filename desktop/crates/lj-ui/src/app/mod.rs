@@ -35,6 +35,7 @@ pub mod lyrics;
 pub mod m3u;
 pub mod map;
 mod menus;
+pub mod outbox;
 pub mod outputs;
 #[cfg(test)]
 mod own_use_tests;
@@ -401,6 +402,8 @@ pub const SEARCH_FIELD: &str = "search-field";
 
 pub struct App {
     pub deps: Deps,
+    /// The commands to the player ([`App::send`]).
+    outbox: outbox::Outbox,
     pub library: Library,
     pub lib: Arc<Lib>,
     pub scanning: Option<ScanProgress>,
@@ -581,6 +584,7 @@ impl App {
         let (map_service, map_updates) = start_map_service(&deps.dirs.data, &deps.player);
         let mut app = App {
             ps: deps.player.state(),
+            outbox: outbox::Outbox::new(deps.player.sender()),
             deps,
             library,
             lib: Arc::new(Lib::default()),
@@ -914,7 +918,18 @@ impl App {
     }
 
     pub fn send(&self, c: Command) {
-        self.deps.player.send(c);
+        self.outbox.send(c);
+    }
+
+    /// [`App::send`] of a command that names `songs`.
+    pub fn send_songs(
+        &self,
+        songs: &Arc<[usize]>,
+        command: impl FnOnce(Vec<TrackDescriptor>) -> Command + Send + 'static,
+    ) {
+        let (lib, songs) = (Arc::clone(&self.lib), Arc::clone(songs));
+        self.outbox
+            .send_made(songs.len(), move || command(lib.descriptors(&songs)));
     }
 
     /// Tells the player of a file written anew, from any thread.
@@ -1285,12 +1300,9 @@ impl App {
         self.thumb_of(key, &path, side, radius, false)
     }
 
+    #[cfg(test)]
     pub fn descriptors(&self, songs: &[usize]) -> Vec<TrackDescriptor> {
-        songs
-            .iter()
-            .filter_map(|&i| self.lib.core.get(i))
-            .map(TrackDescriptor::from)
-            .collect()
+        self.lib.descriptors(songs)
     }
 
     /// Song index of the playing track, when it is in the library.

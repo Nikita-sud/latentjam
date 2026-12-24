@@ -1274,10 +1274,8 @@ impl App {
             self.x.stores.record_search(&q);
         }
         self.start_from(source);
-        self.send(Command::PlayTracks {
-            tracks: self.descriptors(&songs),
-            index: index.min(songs.len() - 1),
-        });
+        let index = index.min(songs.len() - 1);
+        self.send_songs(&songs, move |tracks| Command::PlayTracks { tracks, index });
     }
 
     fn shuffle(&mut self, songs: Arc<[usize]>) {
@@ -1738,8 +1736,8 @@ impl App {
         match a {
             Act::Play(songs, i) => self.play(songs, i),
             Act::Shuffle(songs) => self.shuffle(songs),
-            Act::PlayNext(songs) => self.send(Command::PlayNext(self.descriptors(&songs))),
-            Act::AddToQueue(songs) => self.send(Command::AddToQueue(self.descriptors(&songs))),
+            Act::PlayNext(songs) => self.send_songs(&songs, Command::PlayNext),
+            Act::AddToQueue(songs) => self.send_songs(&songs, Command::AddToQueue),
             Act::Album(key) => return self.go(Page::Album(key)),
             Act::Artist(i) => return self.go(Page::Artist(self.lib.artist_tag(i))),
             Act::QueuePlay(i) => self.send(Command::PlayAt(self.ps.queue_row(i))),
