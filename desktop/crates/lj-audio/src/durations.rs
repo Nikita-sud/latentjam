@@ -551,7 +551,7 @@ mod tests {
             }
             fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
                 self.1.set(self.1.get() + 1);
-                (&self.0[..]).read_at(offset, buf)
+                self.0[..].read_at(offset, buf)
             }
         }
         let mut f = b"RIFF\0\0\0\0WAVE".to_vec();

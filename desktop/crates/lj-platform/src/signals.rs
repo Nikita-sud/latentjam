@@ -89,6 +89,7 @@ mod tests {
     use std::io::{BufRead, BufReader, Lines, Write};
     use std::os::unix::process::{CommandExt, ExitStatusExt};
     use std::process::{Child, ChildStdout, Command, Stdio};
+    use std::time::{Duration, Instant};
 
     const CHILD_ENV: &str = "LJ_SIGNAL_TEST_CHILD";
 
@@ -156,6 +157,19 @@ mod tests {
             writeln!(input, "{n}").is_ok() && self.says(&format!("heard {n}"))
         }
 
+        /// The signal that ends it while its input stays open; `None` when it goes on. The system
+        /// may let it run on a little after the signal is sent.
+        fn ended_soon_by(mut self) -> Option<i32> {
+            let until = Instant::now() + Duration::from_secs(30);
+            while Instant::now() < until {
+                if let Some(status) = self.child.try_wait().unwrap() {
+                    return status.signal();
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            None
+        }
+
         /// The signal that ended it, once its input is closed.
         fn ended_by(mut self) -> Option<i32> {
             drop(self.child.stdin.take());
@@ -175,8 +189,7 @@ mod tests {
             assert!(program.says("asked"), "{first}");
             assert!(program.alive(1), "{first}");
             program.send(second);
-            assert!(!program.alive(2), "{first}, {second}");
-            assert_eq!(program.ended_by(), Some(second));
+            assert_eq!(program.ended_soon_by(), Some(second), "{first}");
         }
     }
 

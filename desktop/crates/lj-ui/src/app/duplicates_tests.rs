@@ -1336,7 +1336,7 @@ fn kept_unread(name: &str, spoil: &dyn Fn(&Path)) {
     let report = m.deleted.as_ref().unwrap();
     assert_eq!((report.unread, report.deleted.len()), (1, 0));
     let unread = crate::i18n::fmt(crate::i18n::tmpl::dup_kept_unread(), &[&1usize]);
-    assert_eq!(trash_merge_note(&m, report), note(0, 0, &[unread.clone()]));
+    assert_eq!(trash_merge_note(&m, report), note(0, 0, std::slice::from_ref(&unread)));
 
     let m = merge_job(three.job(into_bin(&three)));
     assert_eq!(in_place(&three), [false, true, false]);

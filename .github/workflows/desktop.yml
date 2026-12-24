@@ -158,7 +158,7 @@ jobs:
         run: python3 tools/third_party_licenses.py --check
       - name: Clippy
         if: matrix.part == 'debug'
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --keep-going --workspace --all-targets -- -D warnings
       # Which vector kernels of the inference engine the tests below run on this machine, in the
       # log of every system. On x86-64 LJ_INFER_EXPECT_AVX2 makes a test fail when they are not
       # the AVX2 and FMA ones: the tests of those kernels skip them on a processor without, and

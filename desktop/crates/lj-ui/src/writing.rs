@@ -56,7 +56,7 @@ impl Writing {
     }
 
     /// Returns once a job was told that it may go on to a file.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn wait_for_a_file(&self) {
         while self.state().asked == 0 {
             std::thread::sleep(std::time::Duration::from_millis(1));

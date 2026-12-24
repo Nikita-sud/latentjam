@@ -371,7 +371,8 @@ impl Device {
     }
 
     /// Restores one playlist that names every reference of `snapshot`, for what matched: only
-    /// references the restored sections use are counted.
+    /// references the restored sections use are counted. A merge, since a replace is refused when
+    /// nothing matched.
     pub fn restore_a_playlist_of_all(&mut self, snapshot: &mut Snapshot) -> RestoreReport {
         let all: Vec<std::sync::Arc<str>> = (snapshot.tracks.iter())
             .map(|t| (*t.original_id).into())
@@ -381,7 +382,7 @@ impl Device {
             playlists: true,
             ..no_sections()
         };
-        self.restore(snapshot, RestoreMode::Replace, sections)
+        self.restore(snapshot, RestoreMode::Merge, sections)
             .unwrap()
     }
 
