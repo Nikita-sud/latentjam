@@ -3,6 +3,7 @@ package io.github.nikitasud.latentjam.app
 import io.github.nikitasud.latentjam.history.TrackStats
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
+import io.github.nikitasud.latentjam.smart.cluster.LibraryLayout
 import io.github.nikitasud.latentjam.smart.cluster.LibraryWorld
 import io.github.nikitasud.latentjam.smart.cluster.StoredLibraryLayout
 import kotlinx.coroutines.CancellationException
@@ -155,6 +156,32 @@ class MapPageCacheTest {
         val swapped = cache.layout(listOf(a, b), 20, { rebuilt }, { error("No recompute") }, revision = 1)!!
         assertSame(rebuilt, swapped)
         assertSame(rebuilt, cache.layout(listOf(a, b), 20, { error("No read") }, { error("No recompute") }, revision = 1))
+    }
+
+    /** The layout a recompute starts from: one shown at revision 0, [disk] stored since, then the library changed. */
+    private suspend fun warmStart(ids: List<TrackId>, disk: StoredLibraryLayout, revision: Long): StoredLibraryLayout? {
+        val cache = MapPageCache()
+        cache.layout(ids, 10, { layout(10, ids) }, { error("No recompute") })
+        var start: StoredLibraryLayout? = null
+        cache.layout(ids, 30, { disk }, { previous -> start = previous; layout(30, ids) }, revision = revision)
+        return start
+    }
+
+    @Test fun `a library changed after a background rebuild starts from the rebuilt layout`() = runTest {
+        val ids = List(LibraryLayout.EXACT_MAX_TRACKS + 1) { TrackId("t$it") }
+        val rebuilt = StoredLibraryLayout(ids.associateWith { floatArrayOf(0.7f, 0.1f) }, 20)
+        assertSame(rebuilt, warmStart(ids, rebuilt, revision = 1))
+    }
+
+    @Test fun `without a rebuilt layout to start from the one in memory is kept`() = runTest {
+        val ids = List(LibraryLayout.EXACT_MAX_TRACKS + 1) { TrackId("t$it") }
+        val other = StoredLibraryLayout(ids.associateWith { floatArrayOf(0.7f, 0.1f) }, 20)
+        // No rebuild ran: the disk may only be behind, after a failed save.
+        assertEquals(10, warmStart(ids, other, revision = 0)?.fingerprint)
+        // A rebuild ran, and its layout cannot be read.
+        assertEquals(10, warmStart(ids, missing, revision = 1)?.fingerprint)
+        // A library small enough for the exact layout has no refresh state its start would have to match.
+        assertEquals(10, warmStart(listOf(a, b), layout(20), revision = 1)?.fingerprint)
     }
 
     @Test fun `history updates reuse static map geometry and region changes invalidate the page`() = runTest {
