@@ -11,7 +11,6 @@ import io.github.nikitasud.latentjam.app.generated.resources.settings_library_ma
 import io.github.nikitasud.latentjam.library.Playlist
 import io.github.nikitasud.latentjam.library.PlaylistSort
 import io.github.nikitasud.latentjam.smart.TrackId
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -63,7 +62,9 @@ internal fun rememberPlaylistTrackReorder(
             if (replacement != null) {
                 busy = true
                 scope.launch {
-                    try {
+                    // Free again before the message: it stays for seconds, and the next drag need not wait for it.
+                    val failed = getString(Res.string.settings_library_manage_failed)
+                    snackbar.showAfterBusy({ busy = it }, failure = failed) {
                         val saved = withContext(NonCancellable) {
                             val changed = AppGraph.playlists.replaceTracksIfUnchanged(
                                 playlist.id, playlist.trackIds.map(::TrackId), replacement,
@@ -73,13 +74,7 @@ internal fun rememberPlaylistTrackReorder(
                             latestSaved()
                             changed
                         }
-                        if (!saved) snackbar.showSnackbar(getString(Res.string.settings_library_manage_failed))
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Throwable) {
-                        snackbar.showSnackbar(getString(Res.string.settings_library_manage_failed))
-                    } finally {
-                        busy = false
+                        failed.takeUnless { saved }
                     }
                 }
             }
