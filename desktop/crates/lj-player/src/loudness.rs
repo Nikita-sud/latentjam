@@ -65,11 +65,17 @@ pub enum Scan {
     Dropped,
 }
 
+/// The most one read counts for against the wall budget. No clock of the standard library's leaves
+/// out the computer's sleep on every system (on Windows it goes on), and a read that came back has
+/// not stalled: a long one was a sleep, or a drive that had to spin up. One that goes on being
+/// slow still uses the budget up.
+const LONGEST_STEP: Duration = Duration::from_secs(1);
+
 /// Measures the whole file at `path` (`AndroidIntegratedLoudnessMeter.measure`): the meter takes
 /// the decoded PCM at the file's own rate and channels (one or two; others are refused, as on the
 /// phone), in chunks of [`LoudnessScanLimits::CHUNK_FRAMES`]. The scan must reach the end of the
 /// file and be complete for the length the container (else the library) gives
-/// ([`LoudnessScanLimits::complete`]), within the wall and stall budgets. `keep` is asked before
+/// ([`LoudnessScanLimits::complete`]), within the wall budget. `keep` is asked before
 /// each read: false stops the scan ([`Scan::Dropped`]).
 pub fn scan_file(
     factory: &dyn DecoderFactory,
@@ -77,9 +83,20 @@ pub fn scan_file(
     duration_ms: Option<i64>,
     keep: &dyn Fn() -> bool,
 ) -> Scan {
-    let started = Instant::now();
+    scan_by(factory, path, duration_ms, keep, &Instant::now)
+}
+
+/// [`scan_file`] by the clock `now`.
+fn scan_by(
+    factory: &dyn DecoderFactory,
+    path: &Path,
+    duration_ms: Option<i64>,
+    keep: &dyn Fn() -> bool,
+    now: &dyn Fn() -> Instant,
+) -> Scan {
+    let mut looked = now();
+    let mut ran = Duration::ZERO;
     let wall = Duration::from_millis(LoudnessScanLimits::WALL_BUDGET_MS as u64);
-    let idle = Duration::from_millis(LoudnessScanLimits::IDLE_BUDGET_MS as u64);
     if duration_ms.is_some_and(|d| d > LoudnessScanLimits::MAX_DURATION_MS) {
         return Scan::Failed;
     }
@@ -108,18 +125,16 @@ pub fn scan_file(
         if !keep() {
             return Scan::Dropped;
         }
-        if started.elapsed() > wall {
+        let at = now();
+        ran += (at - looked).min(LONGEST_STEP);
+        looked = at;
+        if ran > wall {
             return Scan::Failed;
         }
-        let read_at = Instant::now();
         let n = match decoder.read(&mut block) {
             Ok(n) => n,
             Err(_) => return Scan::Failed,
         };
-        // A decoder that took this long over one block has stalled.
-        if read_at.elapsed() > idle {
-            return Scan::Failed;
-        }
         if n == 0 {
             break;
         }
@@ -244,7 +259,20 @@ pub fn decode(payload: &str) -> HashMap<String, StoredLoudness> {
     out
 }
 
-/// One scan asked of the measuring thread.
+/// What is asked of the measuring thread.
+enum Work {
+    /// Which file this track has now ([`Seen::of`]): asked of the drive, which may be slow.
+    Look(TrackDescriptor),
+    Scan(Job),
+}
+
+/// What it answers.
+enum News {
+    Looked(Seen),
+    Done(Done),
+}
+
+/// One scan.
 struct Job {
     attempt: String,
     id: TrackId,
@@ -263,15 +291,15 @@ struct Done {
 
 /// The measuring thread and the scans it is to keep going.
 struct Measurer {
-    jobs: Sender<Job>,
-    done: Receiver<Done>,
+    work: Sender<Work>,
+    news: Receiver<News>,
     wanted: Arc<Mutex<HashSet<String>>>,
 }
 
 impl Measurer {
     fn start(factory: Arc<dyn DecoderFactory + Sync>, wake: WakeSlot) -> Option<Measurer> {
-        let (jobs, inbox) = mpsc::channel::<Job>();
-        let (report, done) = mpsc::channel::<Done>();
+        let (work, inbox) = mpsc::channel::<Work>();
+        let (report, news) = mpsc::channel::<News>();
         let wanted: Arc<Mutex<HashSet<String>>> = Arc::default();
         let theirs = Arc::clone(&wanted);
         std::thread::Builder::new()
@@ -280,7 +308,17 @@ impl Measurer {
                 // Background work the listener is not waiting on: below the window and the
                 // player, as the map thread.
                 lj_platform::prio::lower_this_thread();
-                while let Ok(job) = inbox.recv() {
+                while let Ok(work) = inbox.recv() {
+                    let job = match work {
+                        Work::Scan(job) => job,
+                        Work::Look(track) => {
+                            if report.send(News::Looked(Seen::of(&track))).is_err() {
+                                return;
+                            }
+                            wake.wake();
+                            continue;
+                        }
+                    };
                     let keep = || {
                         theirs
                             .lock()
@@ -298,14 +336,14 @@ impl Measurer {
                         identity: job.identity,
                         scan,
                     };
-                    if report.send(done).is_err() {
+                    if report.send(News::Done(done)).is_err() {
                         return;
                     }
                     wake.wake();
                 }
             })
             .ok()?;
-        Some(Measurer { jobs, done, wanted })
+        Some(Measurer { work, news, wanted })
     }
 
     fn want(&self, attempts: HashSet<String>) {
@@ -318,6 +356,13 @@ impl Measurer {
 struct WakeSlot(Arc<Mutex<Option<Wake>>>);
 
 impl WakeSlot {
+    fn is_set(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
+    }
+
     fn wake(&self) {
         if let Some(wake) = self
             .0
@@ -363,7 +408,10 @@ pub struct Normalizer {
     /// The playing and the next track's ids last stepped with, and what was made of them.
     ids: (Option<TrackId>, Option<TrackId>),
     current: Option<Seen>,
+    /// `None`, too, while the measuring thread looks at its file.
     upcoming: Option<Seen>,
+    /// The looks not answered yet.
+    looks: usize,
     status: NormalizationStatus,
     /// The gains changed since the last [`Normalizer::step`] said so.
     dirty: bool,
@@ -385,6 +433,7 @@ impl Normalizer {
             ids: (None, None),
             current: None,
             upcoming: None,
+            looks: 0,
             status: NormalizationStatus::default(),
             dirty: false,
             wake: WakeSlot::default(),
@@ -392,7 +441,8 @@ impl Normalizer {
     }
 
     /// Called on the measuring thread after every scan's end, so the result is taken in at the
-    /// next [`step`](Self::step) without anyone asking on a timer.
+    /// next [`step`](Self::step) without anyone asking on a timer. From now on that thread also
+    /// looks at the file of the track to come, which may lie on a drive that is slow to answer.
     pub fn set_wake(&mut self, wake: Wake) {
         *self.wake.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(wake);
     }
@@ -469,7 +519,10 @@ impl Normalizer {
                 upcoming.map(|t| t.id.clone()),
             );
             self.current = current.map(Seen::of);
-            self.upcoming = upcoming.map(Seen::of);
+            self.upcoming = match upcoming {
+                Some(track) if self.wake.is_set() && self.look_at(track) => None,
+                other => other.map(Seen::of),
+            };
             self.measure_wanted();
         }
         self.status = match &self.current {
@@ -502,13 +555,42 @@ impl Normalizer {
         std::mem::take(&mut self.dirty)
     }
 
+    /// Has the measuring thread look at the file of `track`; false when there is no such thread.
+    fn look_at(&mut self, track: &TrackDescriptor) -> bool {
+        let asked = self
+            .measurer()
+            .is_some_and(|m| m.work.send(Work::Look(track.clone())).is_ok());
+        self.looks += usize::from(asked);
+        asked
+    }
+
+    /// The measuring thread, started when there is none yet.
+    fn measurer(&mut self) -> Option<&Measurer> {
+        if self.measurer.is_none() {
+            self.measurer = Measurer::start(Arc::clone(&self.factory), self.wake.clone());
+        }
+        self.measurer.as_ref()
+    }
+
     /// Finished scans: a measurement is kept and written down, a failure remembered for this run.
     fn take_finished(&mut self) {
         let Some(m) = &self.measurer else {
             return;
         };
-        let mut changed = false;
-        while let Ok(done) = m.done.try_recv() {
+        let (mut changed, mut looked) = (false, false);
+        while let Ok(news) = m.news.try_recv() {
+            let done = match news {
+                News::Done(done) => done,
+                News::Looked(seen) => {
+                    self.looks -= 1;
+                    // Another track may be next by now, or none (normalization is off).
+                    if self.upcoming.is_none() && self.ids.1.as_ref() == Some(&seen.track.id) {
+                        self.upcoming = Some(seen);
+                        looked = true;
+                    }
+                    continue;
+                }
+            };
             self.in_flight.remove(&done.attempt);
             match done.scan {
                 Scan::Measured(loudness) => {
@@ -530,6 +612,9 @@ impl Normalizer {
         if changed {
             self.dirty = true;
             self.write();
+        }
+        if looked {
+            self.measure_wanted();
         }
     }
 
@@ -571,14 +656,14 @@ impl Normalizer {
             self.dirty = true;
             self.write();
         }
-        if self.measurer.is_none() && !jobs.is_empty() {
-            self.measurer = Measurer::start(Arc::clone(&self.factory), self.wake.clone());
+        if !jobs.is_empty() {
+            self.measurer();
         }
         if let Some(m) = &self.measurer {
             m.want(wanted);
             for job in jobs {
                 let attempt = job.attempt.clone();
-                if m.jobs.send(job).is_ok() {
+                if m.work.send(Work::Scan(job)).is_ok() {
                     self.in_flight.insert(attempt);
                 }
             }
@@ -602,7 +687,7 @@ impl Normalizer {
     #[doc(hidden)]
     pub fn settle(&mut self, timeout: Duration) -> bool {
         let until = Instant::now() + timeout;
-        while !self.in_flight.is_empty() {
+        while !self.in_flight.is_empty() || self.looks > 0 {
             if Instant::now() > until {
                 return false;
             }

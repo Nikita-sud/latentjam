@@ -32,6 +32,12 @@
 //! back is then taken as the current one ([`PlaybackSession`] keeps those it took back until the
 //! renderer hands them over), and one that ran out before its successor came goes on with it.
 //!
+//! The track to follow may be opened by the opener on another thread, since a drive can take
+//! seconds to answer and the current track is fed here ([`SourceOpener::open_ahead`]). Each such
+//! open has a number too: what comes of it is taken in by [`PlaybackSession::poll`], and dropped
+//! when another track was asked for since. Until it is there the current track may end; it is then
+//! waited for, as a deck on its way to the renderer is.
+//!
 //! Every source must deliver the session's own format (rate and channels): converting is the
 //! opener's job.
 
@@ -106,7 +112,11 @@ pub struct OpenedSource {
     pub link: Option<u64>,
 }
 
-/// Opens tracks for the session (on the control thread; it may allocate and block on the disk).
+/// Opens tracks for the session. Called on the control thread: it may allocate, and [`open`] and
+/// [`open_after`] may block on the disk.
+///
+/// [`open`]: SourceOpener::open
+/// [`open_after`]: SourceOpener::open_after
 pub trait SourceOpener {
     /// Opens `track` positioned at `start_ms`.
     fn open(&mut self, track: &TrackDescriptor, start_ms: i64) -> lj_core::Result<OpenedSource>;
@@ -118,6 +128,31 @@ pub trait SourceOpener {
         let _ = link;
         self.open(track, 0)
     }
+
+    /// Opens `track` from its start to follow the one that plays: joined onto the source `after`
+    /// ([`open_after`](Self::open_after)), or by itself. An opener that does so on another thread
+    /// answers `None`, and gives what came of it, under the number `request`, through
+    /// [`opened_ahead`](Self::opened_ahead). Only the request made last is still wanted.
+    fn open_ahead(
+        &mut self,
+        request: u64,
+        track: &TrackDescriptor,
+        after: Option<u64>,
+    ) -> Option<lj_core::Result<OpenedSource>> {
+        let _ = request;
+        Some(match after {
+            Some(link) => self.open_after(track, link),
+            None => self.open(track, 0),
+        })
+    }
+
+    /// What came of an [`open_ahead`](Self::open_ahead) that answered `None`, once.
+    fn opened_ahead(&mut self) -> Option<(u64, lj_core::Result<OpenedSource>)> {
+        None
+    }
+
+    /// Nothing asked for with [`open_ahead`](Self::open_ahead) is wanted any more.
+    fn forget_ahead(&mut self) {}
 }
 
 /// Opens tracks by their `audio_uri` (a file path) with a [`DecoderFactory`] (lj-audio's
@@ -336,6 +371,12 @@ pub struct PlaybackSession<O: SourceOpener> {
     next_seq: u64,
     current: Option<LiveDeck>,
     queued: Option<LiveDeck>,
+    /// The track to be queued next, while the opener opens it elsewhere.
+    opening: Option<Opening>,
+    /// The [`SourceOpener::open_ahead`]s asked for so far.
+    requests: u64,
+    /// The position last seen, and the deck it was of.
+    seen: (u64, i64),
     /// Decks queued and taken back that the renderer has not handed over yet: it may have begun
     /// one before it heard.
     withdrawn: Vec<LiveDeck>,
@@ -348,6 +389,9 @@ pub struct PlaybackSession<O: SourceOpener> {
     seams: SeamCrossfades<Box<dyn TransitionFitSource + Send>>,
     ledger: PlaybackStartLedger,
     failures: Vec<PlaybackFailure>,
+    /// Those met in choosing the track after the current one, told of together once one is found
+    /// or none is left: thousands may fail in a row, each opened apart from the others.
+    failures_ahead: Vec<PlaybackFailure>,
     /// Tracks that would not open while choosing the track after the current one: not tried again
     /// for that until the queue is replaced, so a settings change does not report them anew.
     failed_ahead: HashSet<TrackId>,
@@ -364,6 +408,20 @@ struct PumpEntry {
     pump: DecoderPump,
     track_id: TrackId,
     title: Option<String>,
+}
+
+/// A track asked of [`SourceOpener::open_ahead`].
+struct Opening {
+    request: u64,
+    track: TrackDescriptor,
+    /// The source it is to be joined onto.
+    after: Option<u64>,
+    row: i32,
+    cause: StartCause,
+    /// The rows to try should it not open.
+    rest: std::vec::IntoIter<(i32, StartCause)>,
+    /// Its file was written anew since it was asked for.
+    outdated: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -506,6 +564,9 @@ impl<O: SourceOpener> PlaybackSession<O> {
             next_seq: 1,
             current: None,
             queued: None,
+            opening: None,
+            requests: 0,
+            seen: (0, 0),
             withdrawn: Vec::new(),
             rest: None,
             resumes_sent: 0,
@@ -513,6 +574,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
             seams: SeamCrossfades::new(Box::new(NoTransitionFits)),
             ledger: PlaybackStartLedger::new(),
             failures: Vec::new(),
+            failures_ahead: Vec::new(),
             failed_ahead: HashSet::new(),
             resume_with_row: false,
             parked: false,
@@ -574,6 +636,8 @@ impl<O: SourceOpener> PlaybackSession<O> {
         position_ms: i64,
     ) {
         self.queue = tracks;
+        // What still sounds is no row of this queue.
+        self.index = -1;
         self.failed_ahead.clear();
         self.ledger.forget_queued();
         let place = Place::new(start_index, position_ms, Some(StartCause::UserPick));
@@ -740,7 +804,12 @@ impl<O: SourceOpener> PlaybackSession<O> {
             }
         };
         self.playing = true;
-        if !self.start_row(&place, Search::Onward) {
+        let after_the_end = self.rest.as_ref().is_some_and(|rest| rest.over);
+        let top = Place::new(0, 0, Some(StartCause::UserPick));
+        // When nothing opens behind the row the queue ended on, Play starts from the top.
+        if !self.start_row(&place, Search::Onward)
+            && !(after_the_end && place.row > 0 && self.start_row(&top, Search::Onward))
+        {
             self.playing = false;
             if self.rest.is_none() {
                 self.rest_at(place);
@@ -834,6 +903,8 @@ impl<O: SourceOpener> PlaybackSession<O> {
                 .is_some_and(&changed)
         };
         let (current, queued) = (hit(&self.current), hit(&self.queued));
+        let opening = self.opening.as_mut().filter(|o| changed(&o.track));
+        let opening = opening.map(|o| o.outdated = true).is_some();
         let again = |t: &&TrackDescriptor| changed(t);
         for track in self.queue.iter().filter(again) {
             self.failed_ahead.remove(&track.id);
@@ -842,7 +913,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
             if let Some(place) = self.place() {
                 self.reopen(&place, ManualChange::Seek);
             }
-        } else if queued {
+        } else if queued || opening {
             self.requeue();
         }
     }
@@ -895,15 +966,14 @@ impl<O: SourceOpener> PlaybackSession<O> {
     }
 
     /// A fit read in the background has landed: the track queued behind the current one is
-    /// planned again with it when it is that seam's and the seam has not begun.
+    /// planned again with it when it is that seam's and the seam has not begun. [`poll`](Self::poll)
+    /// first, for the renderer's news: a seam that has begun is not planned again.
     pub fn transition_fit_arrived(
         &mut self,
         outgoing: &TrackId,
         incoming: &TrackId,
         fit: Option<TransitionFit>,
     ) {
-        // The renderer's news first: a seam that has begun is not planned again.
-        self.poll();
         if !self.seams.arrived(outgoing, incoming, fit) {
             return;
         }
@@ -1009,6 +1079,10 @@ impl<O: SourceOpener> PlaybackSession<O> {
     fn stop_sound(&mut self) {
         self.current = None;
         self.queued = None;
+        if self.opening.take().is_some() {
+            self.opener.forget_ahead();
+        }
+        self.failures.append(&mut self.failures_ahead);
         self.withdrawn.clear();
         self.rest = None;
         self.send(Command::Stop);
@@ -1019,11 +1093,27 @@ impl<O: SourceOpener> PlaybackSession<O> {
         let Some(current) = self.current.as_ref() else {
             return self.rest.as_ref().map_or(0, |rest| rest.position_ms);
         };
-        if self.status.current_seq.load(Ordering::Acquire) != current.seq {
-            return current.start_ms;
-        }
+        let sounds = self.status.current_seq.load(Ordering::Acquire);
         let frames = self.status.position_frames.load(Ordering::Acquire);
-        (frames * 1000 / self.format.sample_rate.max(1) as u64) as i64
+        let position_ms = (frames * 1000 / self.format.sample_rate.max(1) as u64) as i64;
+        if sounds == current.seq {
+            return position_ms;
+        }
+        let last_seen = match self.seen {
+            (seq, position_ms) if seq == current.seq => position_ms,
+            _ => current.start_ms,
+        };
+        // The renderer has gone on to the track behind this one, which is not known here yet: this
+        // one is at its end, or as far into the overlap as the other.
+        let next = self.queued.iter().chain(&self.withdrawn);
+        match next.into_iter().find(|deck| deck.seq == sounds) {
+            Some(next) => current.duration_ms.map_or(last_seen, |duration_ms| {
+                let into_ms = position_ms.min(next.overlap_ms);
+                (duration_ms - next.overlap_ms + into_ms).max(last_seen)
+            }),
+            // Not heard yet.
+            None => last_seen,
+        }
     }
 
     /// The state the UI shows.
@@ -1096,13 +1186,35 @@ impl<O: SourceOpener> PlaybackSession<O> {
                 }
             }
         }
+        self.take_opened();
         self.feed();
         self.flush_backlog();
+    }
+
+    /// Takes in what came of the opens made elsewhere: the track wanted is queued, or the next
+    /// row tried in its place; any other is dropped.
+    fn take_opened(&mut self) {
+        while let Some((request, opened)) = self.opener.opened_ahead() {
+            let Some(opening) = self.opening.take_if(|o| o.request == request) else {
+                continue;
+            };
+            let queued = self.queue_opened(&opening.track, opening.row, opening.cause, opened);
+            if queued || self.queue_next(opening.rest, None) {
+                continue;
+            }
+            // The renderer may have run out meanwhile: it says so again.
+            if let Some(after) = self.current.as_ref().map(|deck| deck.seq) {
+                self.send(Command::Unqueue(after));
+            }
+        }
     }
 
     /// Keeps the decoders fed and nothing else: what the renderer did stays unread
     /// ([`poll`](Self::poll)).
     pub fn feed(&mut self) {
+        if let Some(seq) = self.current.as_ref().map(|deck| deck.seq) {
+            self.seen = (seq, self.position_ms());
+        }
         let failures = &mut self.failures;
         self.pumps.retain_mut(|entry| {
             entry.pump.pump();
@@ -1178,9 +1290,12 @@ impl<O: SourceOpener> PlaybackSession<O> {
             // A later command has replaced that track.
             return;
         }
-        // A track queued behind it is on its way there and will follow; of one taken back too,
-        // the renderer is still to say whether it began.
-        if self.queued.is_some() || self.withdrawn.iter().any(|deck| deck.after == seq) {
+        // A track queued behind it is on its way there and will follow, as one being opened will;
+        // of one taken back too, the renderer is still to say whether it began.
+        if self.queued.is_some()
+            || self.opening.is_some()
+            || self.withdrawn.iter().any(|deck| deck.after == seq)
+        {
             return;
         }
         // Play was pressed after the end (under a pause) and before this news: it is meant.
@@ -1243,7 +1358,14 @@ impl<O: SourceOpener> PlaybackSession<O> {
             return false;
         };
         let row = place.row as i32;
-        let opened = self.open_deck(&track, row, place.position_ms, place.cause, None);
+        let opened = self.opener.open(&track, place.position_ms);
+        let opened = match self.deck_of(&track, row, place.cause, opened) {
+            Ok(decks) => Some(decks),
+            Err(failure) => {
+                self.failures.push(failure);
+                None
+            }
+        };
         let Some((deck, mut live)) = opened else {
             return false;
         };
@@ -1266,18 +1388,14 @@ impl<O: SourceOpener> PlaybackSession<O> {
         true
     }
 
-    fn open_deck(
+    /// The deck of `track`, which plays in `row`, from what the opener gave.
+    fn deck_of(
         &mut self,
         track: &TrackDescriptor,
         row: i32,
-        start_ms: i64,
         cause: Option<StartCause>,
-        after: Option<u64>,
-    ) -> Option<(Deck, LiveDeck)> {
-        let opened = match after {
-            Some(link) => self.opener.open_after(track, link),
-            None => self.opener.open(track, start_ms),
-        };
+        opened: lj_core::Result<OpenedSource>,
+    ) -> Result<(Deck, LiveDeck), PlaybackFailure> {
         match opened {
             Ok(opened) => {
                 let seq = self.next_seq;
@@ -1317,17 +1435,14 @@ impl<O: SourceOpener> PlaybackSession<O> {
                     overlap_ms: 0,
                     after: 0,
                 };
-                Some((deck, live))
+                Ok((deck, live))
             }
-            Err(error) => {
-                self.failures.push(PlaybackFailure {
-                    track_id: track.id.clone(),
-                    unsupported_format: matches!(error, lj_core::Error::Unsupported(_)),
-                    title: track.title.clone(),
-                    message: Some(error.to_string()),
-                });
-                None
-            }
+            Err(error) => Err(PlaybackFailure {
+                track_id: track.id.clone(),
+                unsupported_format: matches!(error, lj_core::Error::Unsupported(_)),
+                title: track.title.clone(),
+                message: Some(error.to_string()),
+            }),
         }
     }
 
@@ -1356,66 +1471,134 @@ impl<O: SourceOpener> PlaybackSession<O> {
 
     /// Chooses the track behind the current one again (after any change of queue or settings). The
     /// one queued stays with the renderer until the new one is open: the current track may end
-    /// meanwhile.
+    /// meanwhile. Not one whose row has left the queue, when the new one is opened elsewhere and
+    /// may take long.
     fn requeue(&mut self) {
         let old = self.queued.take();
-        let had = old.as_ref().map(|deck| deck.after);
         self.withdrawn.extend(old);
-        if !self.queue_next() {
-            if let Some(after) = had {
-                self.send(Command::Unqueue(after));
+        let opening = self.opening.take();
+        self.failures.append(&mut self.failures_ahead);
+        let Some(after) = self.current.as_ref().map(|deck| deck.seq) else {
+            if opening.is_some() {
+                self.opener.forget_ahead();
             }
+            return;
+        };
+        let was_opening = opening.is_some();
+        let rows = self.following_rows().into_iter();
+        let follows = self.queue_next(rows, opening);
+        let mut behind = self.withdrawn.iter().filter(|deck| deck.after == after);
+        let taken_back = if follows {
+            self.opening.is_some() && behind.any(|deck| deck.index < 0)
+        } else {
+            was_opening || behind.next().is_some()
+        };
+        if taken_back {
+            self.send(Command::Unqueue(after));
         }
     }
 
-    /// Opens and queues the track behind the current one; false when there is none.
-    fn queue_next(&mut self) -> bool {
-        let Some(current) = self.current.clone() else {
-            return false;
-        };
-        let Some(previous) = self.queue.get(current.index as usize).cloned() else {
-            return false;
-        };
-        let rate = self.format.sample_rate as u64;
-        for (row, cause) in self.following_rows() {
+    /// Whether `next` comes in under the end of `previous`. An album seam played in order is left
+    /// alone (Crossfade.kt, `queueFadeEdges`); repeat-one is the row following itself, which
+    /// `continuesAlbum` never joins, so it overlaps.
+    fn fades(&self, previous: &TrackDescriptor, next: &TrackDescriptor) -> bool {
+        self.crossfade_ms > 0 && !continues_album(Some(previous), Some(next))
+    }
+
+    /// Opens and queues the first of `rows` that opens; false when none does. One opened elsewhere
+    /// counts as opening until it says otherwise ([`take_opened`](Self::take_opened)). `asked` is
+    /// the one being opened so: it is waited for when it is still the one to follow.
+    fn queue_next(
+        &mut self,
+        mut rows: std::vec::IntoIter<(i32, StartCause)>,
+        mut asked: Option<Opening>,
+    ) -> bool {
+        let current = self.current.as_ref().map(|deck| (deck.index, deck.link));
+        let playing = current.and_then(|(row, link)| Some((self.queue.get(row as usize)?, link)));
+        let playing = playing.map(|(track, link)| (track.clone(), link));
+        while let (Some((previous, link)), Some((row, cause))) = (&playing, rows.next()) {
             let Some(next) = self.queue.get(row as usize).cloned() else {
                 continue;
             };
             if self.failed_ahead.contains(&next.id) {
                 continue;
             }
-            // Crossfade.kt: an album seam played in order is left alone (`queueFadeEdges`);
-            // repeat-one is the row following itself, which `continuesAlbum` never joins, so it
-            // overlaps.
-            let fades = self.crossfade_ms > 0 && !continues_album(Some(&previous), Some(&next));
             // A join sample after sample may carry the opener's conversion across the seam.
-            let after = if fades { None } else { current.link };
-            match self.open_deck(&next, row, 0, Some(cause), after) {
-                Some((mut deck, mut live)) => {
-                    if fades {
-                        // The slider, or the length SMART fitted to this pair.
-                        let seam_ms =
-                            self.seams
-                                .length_for(&previous.id, &next.id, self.crossfade_ms);
-                        let overlap_ms = overlap_length_ms(
-                            seam_ms,
-                            current.duration_ms.unwrap_or(0),
-                            live.duration_ms.unwrap_or(0),
-                        );
-                        deck.overlap_frames = overlap_ms.max(0) as u64 * rate / 1000;
-                        live.overlap_ms = overlap_ms.max(0);
-                    }
-                    live.after = current.seq;
-                    self.queued = Some(live);
-                    self.send(Command::Queue(deck, current.seq));
-                    return true;
-                }
-                None => {
-                    self.failed_ahead.insert(next.id.clone());
-                }
+            let after = link.filter(|_| !self.fades(previous, &next));
+            let same = |o: &mut Opening| !o.outdated && o.after == after && o.track == next;
+            if let Some(opening) = asked.take_if(same) {
+                self.opening = Some(Opening {
+                    row,
+                    cause,
+                    rest: rows,
+                    ..opening
+                });
+                return true;
+            }
+            self.requests += 1;
+            let request = self.requests;
+            let Some(opened) = self.opener.open_ahead(request, &next, after) else {
+                self.opening = Some(Opening {
+                    request,
+                    track: next,
+                    after,
+                    row,
+                    cause,
+                    rest: rows,
+                    outdated: false,
+                });
+                return true;
+            };
+            if self.queue_opened(&next, row, cause, opened) {
+                return true;
             }
         }
+        if asked.is_some() {
+            self.opener.forget_ahead();
+        }
+        self.failures.append(&mut self.failures_ahead);
         false
+    }
+
+    /// Queues `next`, the queue's row `row`, behind the current track with what the opener gave;
+    /// false when it did not open.
+    fn queue_opened(
+        &mut self,
+        next: &TrackDescriptor,
+        row: i32,
+        cause: StartCause,
+        opened: lj_core::Result<OpenedSource>,
+    ) -> bool {
+        let (mut deck, mut live) = match self.deck_of(next, row, Some(cause), opened) {
+            Ok(decks) => decks,
+            Err(failure) => {
+                self.failures_ahead.push(failure);
+                self.failed_ahead.insert(next.id.clone());
+                return false;
+            }
+        };
+        let Some(current) = self.current.clone() else {
+            return false;
+        };
+        let previous = self.queue.get(current.index as usize).cloned();
+        if let Some(previous) = previous.filter(|previous| self.fades(previous, next)) {
+            // The slider, or the length SMART fitted to this pair.
+            let seam_ms = self
+                .seams
+                .length_for(&previous.id, &next.id, self.crossfade_ms);
+            let overlap_ms = overlap_length_ms(
+                seam_ms,
+                current.duration_ms.unwrap_or(0),
+                live.duration_ms.unwrap_or(0),
+            );
+            live.overlap_ms = overlap_ms.max(0);
+            deck.overlap_frames = live.overlap_ms as u64 * self.format.sample_rate as u64 / 1000;
+        }
+        live.after = current.seq;
+        self.queued = Some(live);
+        self.failures.append(&mut self.failures_ahead);
+        self.send(Command::Queue(deck, current.seq));
+        true
     }
 
     fn send(&mut self, command: Command) {
@@ -1784,7 +1967,9 @@ impl SessionRenderer {
                         }
                         self.fade_gain = 0.0;
                     }
-                } else if self.fade.pause_pending() {
+                } else if self.fade.pause_pending() && self.state == RunState::Playing {
+                    // (Not where the last track ended in this very step: nothing is left to
+                    // pause, and one that comes now is begun as after any end.)
                     self.state = RunState::Paused;
                     self.emit(Event::Paused);
                 }

@@ -161,6 +161,12 @@ impl Chain {
         }
     }
 
+    /// What a track has to be like to join this chain: its format and its channels' places.
+    pub fn takes(&self) -> (PcmFormat, ChannelLayout) {
+        let s = lock(&self.state);
+        (s.src, s.layout)
+    }
+
     /// Whether a track of `src` with `layout` can join this chain right after its segment
     /// `after`: the chain still takes input, `after` is its last track, and the formats and
     /// channel layouts match.

@@ -76,9 +76,10 @@ fn track(path: &Path, seconds: f64) -> TrackDescriptor {
 }
 
 /// The app's decoders, except that the loudness thread waits at its open until the test lets it
-/// go: the scan's end then comes exactly when the test says.
+/// go: the scan's end then comes exactly when the test says. The files opened ahead of their turn,
+/// on a thread of their own, are counted.
 #[derive(Clone, Default)]
-struct Gate(Arc<(Mutex<bool>, Condvar)>);
+struct Gate(Arc<(Mutex<bool>, Condvar)>, Arc<AtomicU64>);
 
 impl Gate {
     fn open(&self) {
@@ -97,6 +98,9 @@ impl DecoderFactory for GatedDecoders {
             while !*is_open {
                 is_open = turn.wait(is_open).unwrap();
             }
+        }
+        if std::thread::current().name() == Some("next-song") {
+            (self.0).1.fetch_add(1, Ordering::SeqCst);
         }
         lj_audio::AppDecoders.open(path)
     }
@@ -395,7 +399,8 @@ fn a_playing_thread_wakes_only_a_few_times_a_second() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Every kind of command at rest, on the thread: one wake each and no resume of the stream,
+/// Every kind of command at rest, on the thread: one wake each (and one for each file that is to
+/// play next once it is open) and no resume of the stream,
 /// counted, not timed. The test's clock moves only when the test moves it, so no deadline falls
 /// due by itself; each command is sent once the one before it is seen handled.
 #[test]
@@ -511,9 +516,14 @@ fn each_command_at_rest_wakes_the_thread_once_and_never_the_stream() {
     // took longer than that over the commands looked at it once a second.
     let wakes = r.player.iterations() - base;
     let looks = commands_from.elapsed().as_secs();
+    let opened = r.gate.1.load(Ordering::SeqCst);
     assert!(
-        (count + 1..=count + 1 + looks).contains(&wakes),
-        "{wakes} wakes for {count} commands and one, {looks} s"
+        opened <= count,
+        "{opened} files opened for {count} commands"
+    );
+    assert!(
+        (count + 1..=count + 1 + opened + looks).contains(&wakes),
+        "{wakes} wakes for {count} commands and one, {opened} files, {looks} s"
     );
     assert_eq!(r.events.resumes.load(Ordering::SeqCst), resumes);
     assert_eq!(r.events.suspends.load(Ordering::SeqCst), 1);

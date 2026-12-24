@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use lj_audio::{OutputChoice, OutputDevice, OutputSelection};
 use lj_core::{
@@ -144,6 +145,18 @@ fn waiting(p: &Pending, repeat_mode: RepeatMode) -> NowPlaying {
         playback_start: p.ledger.as_ref().and_then(|l| l.current().cloned()),
         paused_at_item_end: p.place.over,
         ..NowPlaying::new(false)
+    }
+}
+
+/// The queue and its row as they are now, lent.
+fn queue_of<'a>(
+    session: &'a Option<PlaybackSession<AppOpener>>,
+    pending: &'a Option<Pending>,
+) -> (&'a [TrackDescriptor], i32) {
+    match (session, pending) {
+        (Some(s), _) => (s.queue(), s.index()),
+        (None, Some(p)) => (p.queue.as_slice(), p.place.row as i32),
+        (None, None) => (&[], -1),
     }
 }
 
@@ -311,6 +324,8 @@ pub struct PlayerCore {
     clock: Clock,
     /// The clock's last time ([`Self::note_clock`]).
     clock_seen: i64,
+    /// The time of the last [`Self::tick`].
+    ticked_at: i64,
     state: PlayerState,
     published_at: i64,
     media: Option<Box<dyn MediaControls>>,
@@ -476,6 +491,7 @@ impl PlayerCore {
             queue_arc_generation: 0,
             clock,
             clock_seen: now,
+            ticked_at: now,
             state: PlayerState::default(),
             published_at: i64::MIN / 2,
             media: None,
@@ -603,11 +619,15 @@ impl PlayerCore {
 
     /// How the thread that drives the player learns of news from other threads, so that while
     /// [`idle`](Self::idle) it can sleep with no timer: `wake` is called when the device reports
-    /// or the list of devices changes, when a loudness scan ends and when a cover read for the
-    /// media controls is ready. The thread answers with a [`tick`](Self::tick).
+    /// or the list of devices changes, when a loudness scan ends, when the file of the next track is
+    /// open (from now on another thread opens it) and when a cover read for the media controls is
+    /// ready. The thread answers with a [`tick`](Self::tick).
     pub fn set_wake(&mut self, wake: Wake) {
         self.output.set_wake(wake.clone());
         self.normalizer.set_wake(wake.clone());
+        if let Some(s) = self.session.as_mut() {
+            s.opener_mut().set_wake(wake.clone());
+        }
         self.wake = Some(wake);
     }
 
@@ -752,7 +772,10 @@ impl PlayerCore {
             equalizer: self.config.equalizer,
             ring_frames,
         };
-        let opener = AppOpener::new(self.factory.clone(), format, ring_frames);
+        let mut opener = AppOpener::new(self.factory.clone(), format, ring_frames);
+        if let Some(wake) = &self.wake {
+            opener.set_wake(wake.clone());
+        }
         let (mut session, mut renderer) = PlaybackSession::new(opener, config);
         if let Err(e) = self
             .output
@@ -801,9 +824,9 @@ impl PlayerCore {
 
     /// Opens the device again, keeping the queue, the place and whether it plays.
     fn rebuild(&mut self) {
+        self.hear_session();
         let pending = match self.session.as_mut() {
             Some(s) => {
-                s.poll();
                 let row = s.index().max(0) as usize;
                 let place =
                     (s.place()).unwrap_or_else(|| Place::new(row, 0, Some(StartCause::UserPick)));
@@ -1176,6 +1199,8 @@ impl PlayerCore {
                 incoming,
                 fit,
             } => {
+                // A seam that has begun is not planned again.
+                self.hear_session();
                 if let Some(s) = self.session.as_mut() {
                     s.transition_fit_arrived(&outgoing, &incoming, fit);
                 }
@@ -1187,9 +1212,9 @@ impl PlayerCore {
             Command::PlayNext(tracks) => self.insert(tracks, SourceQueueInsertion::PlayNext),
             Command::AddToQueue(tracks) => self.insert(tracks, SourceQueueInsertion::Append),
             Command::Reread(paths) => {
+                // Which song plays now, before one is taken for it.
+                self.hear_session();
                 if let Some(s) = self.session.as_mut() {
-                    // Which song plays now, before one is taken for it.
-                    s.poll();
                     s.reread(|t| {
                         let uri = t.audio_uri.as_deref().map(Path::new);
                         uri.is_some_and(|uri| paths.iter().any(|p| p == uri))
@@ -1717,10 +1742,11 @@ impl PlayerCore {
     }
 
     /// Files opened from outside play as the queue (AppPlayback.kt:94-112 plays an opened file
-    /// with `play(listOf(track), 0)`); one the library does not hold is a temporary track.
+    /// with `play(listOf(track), 0)`); one the library does not hold is a temporary track. When none
+    /// of them can be played, the queue there is (at launch, the saved one) stays.
     fn open_files(&mut self, paths: &[PathBuf]) {
         let paths = expand_opened(paths);
-        self.opened_artists.clear();
+        let artists = std::mem::take(&mut self.opened_artists);
         // The artists' source changed: the details are made again even for the same track.
         self.media_details_key = None;
         let mut tracks = Vec::new();
@@ -1743,9 +1769,29 @@ impl PlayerCore {
                 }
             }
         }
-        let starts = !tracks.is_empty();
+        let mut unplayable = Vec::new();
+        let starts = tracks.iter().any(|track| {
+            let path = Path::new(track.audio_uri.as_deref().unwrap_or_default());
+            match self.factory.open(path) {
+                Ok(_) => true,
+                Err(e) => {
+                    unplayable.push((path, e));
+                    false
+                }
+            }
+        });
         if starts {
+            // Those that will not play are told of as they are passed over.
             self.start_queue(tracks, 0, 0, HashMap::new(), false);
+        } else {
+            for (path, e) in unplayable {
+                failed.push(format!("{}: {e}", path.display()));
+                unread = Some(FailedFile {
+                    title: file_name(path),
+                    unsupported: matches!(e, lj_core::Error::Unsupported(_)),
+                });
+            }
+            self.opened_artists = artists;
         }
         // After the start, which clears the error of what played before.
         if !failed.is_empty() {
@@ -1838,7 +1884,8 @@ impl PlayerCore {
             SleepRequest::Minutes(minutes) => self.sleep.start_countdown(minutes, now),
             SleepRequest::EndOfTrack => {
                 if let Some(np) = self.now_playing() {
-                    self.sleep.start_at_end_of_track(&np);
+                    let (queue, _) = queue_of(&self.session, &self.pending);
+                    self.sleep.start_at_end_of_track(&np, queue);
                 }
             }
             SleepRequest::Cancel => self.sleep.cancel(),
@@ -1859,16 +1906,22 @@ impl PlayerCore {
         }
     }
 
-    /// The player's state with its queue, as the sleep timer reads it; `None` with nothing there.
+    /// The player's state, its queue left out; `None` with nothing there.
     fn now_playing(&self) -> Option<NowPlaying> {
         match (&self.session, &self.pending) {
-            (Some(s), _) => Some(s.now_playing()),
-            (None, Some(p)) => Some(NowPlaying {
-                queue: p.queue.clone(),
-                ..waiting(p, self.repeat)
-            }),
+            (Some(s), _) => Some(s.now_playing_without_queue()),
+            (None, Some(p)) => Some(waiting(p, self.repeat)),
             (None, None) => None,
         }
+    }
+
+    /// Takes in what the session has to tell. Everywhere but where the session goes: a SMART queue
+    /// that ran out is noted here, and only the first to hear of the end learns that it played.
+    fn hear_session(&mut self) {
+        if let Some(s) = self.session.as_mut() {
+            s.poll();
+        }
+        self.note_smart_queue_end();
     }
 
     fn shutdown(&mut self) {
@@ -1916,6 +1969,8 @@ impl PlayerCore {
             return;
         }
         let now = self.note_clock();
+        let passed = Duration::from_millis(now.saturating_sub(self.ticked_at).max(0) as u64);
+        self.ticked_at = now;
         while let Some(event) = self.output.poll_event() {
             match event {
                 OutputEvent::DeviceChanged => {
@@ -1959,12 +2014,11 @@ impl PlayerCore {
             self.ensure_session();
         }
         if let Some(s) = self.session.as_mut() {
-            s.poll();
+            s.opener_mut().time_passed(passed);
+        }
+        self.hear_session();
+        if let Some(s) = self.session.as_mut() {
             let failures = s.take_failures();
-            self.note_smart_queue_end();
-            let Some(s) = self.session.as_mut() else {
-                return;
-            };
             for line in failure_notes(&failures) {
                 eprintln!("[player] {line}");
             }
@@ -1990,7 +2044,8 @@ impl PlayerCore {
         if self.sleep.state() != SleepTimerState::Off {
             self.sleep.tick(now);
             if let Some(np) = self.now_playing() {
-                self.sleep.on_state(&np);
+                let (queue, _) = queue_of(&self.session, &self.pending);
+                self.sleep.on_state(&np, queue);
             }
             self.apply_sleep_requests();
         }
@@ -2050,12 +2105,7 @@ impl PlayerCore {
     /// Volume normalization's turn (`LoudnessNormalizer`): the playing track and the row after it
     /// are measured when they need to be, and the session gets the gains whenever they change.
     fn normalize(&mut self) {
-        // The fields themselves, not `queue_view`: the rows are only looked at, not copied.
-        let (queue, index): (&[TrackDescriptor], i32) = match (&self.session, &self.pending) {
-            (Some(s), _) => (s.queue(), s.index()),
-            (None, Some(p)) => (p.queue.as_slice(), p.place.row as i32),
-            (None, None) => (&[], -1),
-        };
+        let (queue, index) = queue_of(&self.session, &self.pending);
         let row = |offset: usize| {
             usize::try_from(index)
                 .ok()
@@ -2087,13 +2137,7 @@ impl PlayerCore {
     }
 
     fn build_state(&mut self) -> PlayerState {
-        let np: NowPlaying = match &self.session {
-            Some(s) => s.now_playing_without_queue(),
-            None => match &self.pending {
-                Some(p) => waiting(p, self.repeat),
-                None => NowPlaying::new(false),
-            },
-        };
+        let np = self.now_playing().unwrap_or_else(|| NowPlaying::new(false));
         if self.queue_arc_generation != self.queue_generation {
             self.queue_arc = match (&self.session, &self.pending) {
                 (Some(s), _) => Arc::from(s.queue()),

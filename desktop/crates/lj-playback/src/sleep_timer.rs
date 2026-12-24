@@ -8,9 +8,11 @@
 //! ([`SleepTimerController::on_state`]) and the time ([`SleepTimerController::tick`]), and the
 //! controller talks back through [`SleepTimerHost`]. A started timer takes its first step at once,
 //! where the Kotlin coroutine takes it at its next dispatch; the countdown re-evaluates only at its
-//! wake times ([`SleepTimerController::next_wake_ms`]), as `delay` resumes it.
+//! wake times ([`SleepTimerController::next_wake_ms`]), as `delay` resumes it. The queue is lent
+//! beside the state (whose own `queue` is not read): it may hold the whole library, and the state
+//! is handed over many times a second.
 
-use crate::model::{NowPlaying, PlaybackStart, RepeatMode, StartCause, TrackId};
+use crate::model::{NowPlaying, PlaybackStart, RepeatMode, StartCause, TrackDescriptor, TrackId};
 
 /// User-visible sleep-timer state. The countdown is intentionally minute-granular.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -161,8 +163,8 @@ impl<H: SleepTimerHost> SleepTimerController<H> {
         self.state = SleepTimerState::Off;
     }
 
-    /// Stops when the currently selected queue entry, in `current` (the player's state now),
-    /// finishes or is skipped. Does nothing, and keeps any running timer, when nothing plays.
+    /// Stops when the currently selected queue entry, in `current` (the player's state now) and
+    /// `queue`, finishes or is skipped. Does nothing, and keeps any running timer, when nothing plays.
     ///
     /// The timer follows the queue *row*, not its position: removing or moving a row above the
     /// playhead, or changing the shuffle order, leaves the listener on the same entry. Only when
@@ -176,7 +178,7 @@ impl<H: SleepTimerHost> SleepTimerController<H> {
     ///
     /// While armed, playback is told the track is the last
     /// ([`SleepTimerHost::set_finishing_current_track`]).
-    pub fn start_at_end_of_track(&mut self, current: &NowPlaying) {
+    pub fn start_at_end_of_track(&mut self, current: &NowPlaying, queue: &[TrackDescriptor]) {
         if current.track.is_none() {
             return;
         }
@@ -198,15 +200,15 @@ impl<H: SleepTimerHost> SleepTimerController<H> {
                 rest_position_ms: current.position_ms,
             });
             // StateFlow.first checks the current value at once.
-            self.on_state(current);
+            self.on_state(current, queue);
         } else {
-            self.begin_awaiting_end(generation, current);
+            self.begin_awaiting_end(generation, current, queue);
         }
     }
 
-    /// A new player state. Kotlin's `StateFlow` skips a state equal to the last one; handing the
+    /// A new player state, and its queue. Kotlin's `StateFlow` skips a state equal to the last one; handing the
     /// same state twice is harmless here, as every check on a repeated state comes out the same.
-    pub fn on_state(&mut self, snapshot: &NowPlaying) {
+    pub fn on_state(&mut self, snapshot: &NowPlaying, queue: &[TrackDescriptor]) {
         match self.job.take() {
             Some(Job::AwaitingLeave {
                 generation,
@@ -216,7 +218,7 @@ impl<H: SleepTimerHost> SleepTimerController<H> {
                 let has_left = snapshot.track.as_ref().map(|t| &t.id) != rest_track.as_ref()
                     || snapshot.position_ms.wrapping_add(END_TOLERANCE_MS) < rest_position_ms;
                 if has_left {
-                    self.begin_awaiting_end(generation, snapshot);
+                    self.begin_awaiting_end(generation, snapshot, queue);
                 } else {
                     self.job = Some(Job::AwaitingLeave {
                         generation,
@@ -240,8 +242,8 @@ impl<H: SleepTimerHost> SleepTimerController<H> {
                 // Only a duplicated id needs the row's place among the track's rows to tell them
                 // apart. Everywhere else the id is the row's identity and its place is the first,
                 // which is what a copy queued later is compared against.
-                let ambiguous_row = snapshot.queue.iter().filter(|t| t.id == track_id).count() > 1;
-                let ordinal = rows_of_track_before_playhead(snapshot, &track_id);
+                let ambiguous_row = queue.iter().filter(|t| t.id == track_id).nth(1).is_some();
+                let ordinal = rows_of_track_before_playhead(queue, snapshot.queue_index, &track_id);
                 let moved_away = snapshot.track.as_ref().map(|t| &t.id) != Some(&track_id)
                     || (ambiguous_row && ordinal != row_ordinal);
                 if !ambiguous_row {
@@ -292,7 +294,12 @@ impl<H: SleepTimerHost> SleepTimerController<H> {
     }
 
     /// The end-of-track wait proper, from `initial`; checks `initial` at once, as `first` does.
-    fn begin_awaiting_end(&mut self, generation: i64, initial: &NowPlaying) {
+    fn begin_awaiting_end(
+        &mut self,
+        generation: i64,
+        initial: &NowPlaying,
+        queue: &[TrackDescriptor],
+    ) {
         let Some(track_id) = initial.track.as_ref().map(|t| t.id.clone()) else {
             self.state = SleepTimerState::Off;
             self.release(generation);
@@ -301,14 +308,14 @@ impl<H: SleepTimerHost> SleepTimerController<H> {
         self.hold(generation);
         self.job = Some(Job::AwaitingEnd {
             generation,
-            row_ordinal: rows_of_track_before_playhead(initial, &track_id),
+            row_ordinal: rows_of_track_before_playhead(queue, initial.queue_index, &track_id),
             track_id,
             has_played: initial.is_playing,
             previous_position_ms: initial.position_ms,
             previous_duration_ms: initial.duration_ms,
             previous_start: initial.playback_start.clone(),
         });
-        self.on_state(initial);
+        self.on_state(initial, queue);
     }
 
     /// Stops the running timer; an end-of-track timer lets go of its hold (Kotlin's `finally`).
@@ -366,13 +373,15 @@ fn is_repeat_of_row(previous: Option<&PlaybackStart>, current: Option<&PlaybackS
     }
 }
 
-/// How many rows of `track_id` come before the playhead: which of the track's rows is playing.
-fn rows_of_track_before_playhead(state: &NowPlaying, track_id: &TrackId) -> usize {
-    let end = (state.queue_index as i64).clamp(0, state.queue.len() as i64) as usize;
-    state.queue[..end]
-        .iter()
-        .filter(|t| t.id == *track_id)
-        .count()
+/// How many rows of `track_id` come before the playhead, the row `index`: which of the track's rows
+/// is playing.
+fn rows_of_track_before_playhead(
+    queue: &[TrackDescriptor],
+    index: i32,
+    track_id: &TrackId,
+) -> usize {
+    let end = (index as i64).clamp(0, queue.len() as i64) as usize;
+    queue[..end].iter().filter(|t| t.id == *track_id).count()
 }
 
 #[cfg(test)]

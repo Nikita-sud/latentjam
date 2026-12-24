@@ -151,8 +151,8 @@ pub(super) fn track(id: &str) -> TrackDescriptor {
 
 /// Renders `frames` frames in blocks of `block` frames, polling the control side between blocks
 /// as the player thread would. Returns the interleaved output.
-pub(super) fn run(
-    session: &mut PlaybackSession<TestOpener>,
+pub(super) fn run<O: SourceOpener>(
+    session: &mut PlaybackSession<O>,
     renderer: &mut SessionRenderer,
     frames: usize,
     block: usize,
