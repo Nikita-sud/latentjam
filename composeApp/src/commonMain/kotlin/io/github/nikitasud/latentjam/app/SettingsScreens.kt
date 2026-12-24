@@ -1261,7 +1261,11 @@ private fun PageOrderRow(
             )
             if (!canDisable) {
                 Text(
-                    text = stringResource(Res.string.settings_pages_last_visible),
+                    text = if (needsSmart) {
+                        stringResource(Res.string.settings_smart_engine) + ": " + stringResource(Res.string.state_off)
+                    } else {
+                        stringResource(Res.string.settings_pages_last_visible)
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
