@@ -738,11 +738,11 @@ internal class IosPlaybackController(
     private val awaitingRestore = RowsAwaitingRestore()
 
     /**
-     * True while the system silenced us mid-play (a call, Siri, another app).
-     * Gates the auto-resume so we only pick playback back up if we did not stop
-     * on purpose — matching Media3's `handleAudioFocus = true` on Android.
+     * Whether playback comes back when the system lets go of an interruption (a call, Siri, another
+     * app): only if we did not stop on purpose, before it or during it — matching Media3's
+     * `handleAudioFocus = true` on Android.
      */
-    private var pausedByInterruption: Boolean = false
+    private val interruption = InterruptionResume()
 
     /**
      * A recovery of the file player between its re-cue and its restart ([recoverFileOutput]); while it waits, the
@@ -964,6 +964,7 @@ internal class IosPlaybackController(
         pendingAdvance.invalidate()
         if (queue.isEmpty()) return@withContext
         if (playing) {
+            interruption.callOff()
             fadeOutAndPause()
             playing = false
         } else {
@@ -977,7 +978,19 @@ internal class IosPlaybackController(
     override suspend fun pause(): Unit = withContext(Dispatchers.Main) {
         changeFades.flush()
         pendingAdvance.invalidate()
-        if (queue.isEmpty() || !playing) return@withContext
+        // Also with the music already silenced by a call: it must not come back afterwards.
+        interruption.callOff()
+        if (queue.isEmpty()) return@withContext
+        if (!playing) {
+            // Apple's player resumes by itself after an interruption, unless it is told to pause.
+            if (
+                activeBackend == PlaybackBackend.MEDIA_LIBRARY &&
+                mediaPlayer.playbackState == MPMusicPlaybackState.MPMusicPlaybackStateInterrupted
+            ) {
+                mediaPlayer.pause()
+            }
+            return@withContext
+        }
         fadeOutAndPause()
         playing = false
         updateTicker()
@@ -1233,6 +1246,7 @@ internal class IosPlaybackController(
         queue = kept
         queueGeneration++
         if (kept.isEmpty()) {
+            interruption.callOff()
             stopBackendsAndClearCurrent()
             pushState()
             return@withContext
@@ -1247,6 +1261,7 @@ internal class IosPlaybackController(
             val after = rowAfterRemovingCurrent(kept.size, survivorsBefore, repeatAll = repeat == RepeatMode.ALL)
             val replacementIndex = after.index
             val goesOn = wasPlaying && after.keepsPlaying
+            if (!after.keepsPlaying) interruption.callOff()
             val loaded = loadPlayableFrom(
                 startIndex = replacementIndex,
                 direction = 1,
@@ -1387,6 +1402,7 @@ internal class IosPlaybackController(
         }
         when {
             queue.isEmpty() -> {
+                interruption.callOff()
                 stopBackendsAndClearCurrent()
             }
             wasCurrent -> {
@@ -1396,6 +1412,7 @@ internal class IosPlaybackController(
                 val after = rowAfterRemovingCurrent(queue.size, survivorsBefore = index, repeatAll = repeat == RepeatMode.ALL)
                 val startIndex = after.index
                 val goesOn = wasPlaying && after.keepsPlaying
+                if (!after.keepsPlaying) interruption.callOff()
                 val loaded = loadPlayableFrom(
                     startIndex = startIndex,
                     direction = 1,
@@ -1981,7 +1998,11 @@ internal class IosPlaybackController(
     private fun activateAudioSession(): Boolean {
         // Before every start, also with the session still active (a failed deactivation, a background remote Play):
         // a device plugged in while suspended gets its level before the first sample.
-        if (audioSessionActive) { audioEngine.refreshOutputRoute(); return true }
+        if (audioSessionActive) {
+            interruption.over()
+            audioEngine.refreshOutputRoute()
+            return true
+        }
         val session = AVAudioSession.sharedInstance()
         if (!audioSessionConfigured) {
             // .playback is what makes audio survive the lock screen and ignore the ring/silent
@@ -1993,7 +2014,15 @@ internal class IosPlaybackController(
             if (!audioSessionConfigured) return false
         }
         audioSessionActive = session.setActive(true, null)
-        if (audioSessionActive) audioEngine.refreshOutputRoute()
+        if (audioSessionActive) {
+            // A start that has the audio session is past any interruption. iOS does not always say an interruption
+            // ended (the listener came back and pressed Play); left set, the mark made the next change of output,
+            // headphones or a car joining, pause the music instead of carrying it on.
+            interruption.over()
+            audioEngine.refreshOutputRoute()
+        } else {
+            interruption.playRefused()
+        }
         return audioSessionActive
     }
 
@@ -2096,7 +2125,7 @@ internal class IosPlaybackController(
                 playing = playing,
                 sameItem = playbackItemGeneration == itemGeneration,
                 fileBackend = activeBackend == PlaybackBackend.FILE,
-                interrupted = pausedByInterruption,
+                interrupted = interruption.pending,
                 otherAudioPlaying = AVAudioSession.sharedInstance().otherAudioPlaying,
                 outputReady = audioEngine.outputReady,
                 privateOutputLost = privateOutputLost(playingRoute, currentOutputPorts()),
@@ -2147,7 +2176,7 @@ internal class IosPlaybackController(
         mainScope.launch {
             audioSessionConfigured = false
             audioSessionActive = false
-            pausedByInterruption = false
+            interruption.over()
             // The rebuild below is the whole recovery, and it ends paused.
             outputRecoveryJob?.cancel()
             outputRecoveryJob = null
@@ -2216,16 +2245,24 @@ internal class IosPlaybackController(
         val shouldResume =
             option and AVAudioSessionInterruptionOptionShouldResume.toLong() != 0L
         mainScope.launch {
-            if (activeBackend != PlaybackBackend.FILE) return@launch
+            val fileBackend = activeBackend == PlaybackBackend.FILE
             if (began) {
+                // Apple's player is silenced and resumed by the system; only a start refused meanwhile is ours to make.
+                interruption.began(
+                    playing = fileBackend && playing,
+                    pauseFading = fileBackend && transportFade.pausePending,
+                )
+                if (!fileBackend) return@launch
                 // iOS has already deactivated the session, even during a requested pause fade.
                 audioSessionActive = false
-                if (playing || transportFade.pausePending) {
-                    pausedByInterruption = playing
-                    pauseFromSystem(deactivateSession = false)
-                }
+                if (playing || transportFade.pausePending) pauseFromSystem(deactivateSession = false)
             } else {
-                if (pausedByInterruption && shouldResume && queue.isNotEmpty()) {
+                // A Music-library song never starts by itself where it would be a jump in level (loadMediaLibraryItem).
+                audioEngine.refreshOutputRoute()
+                if (
+                    interruption.ended(shouldResume) && queue.isNotEmpty() &&
+                    (fileBackend || !libraryLoudJumpNow())
+                ) {
                     playing = playActiveBackend()
                     if (!playing) deactivateAudioSession()
                     lastSystemTransportChange = uptimeSeconds()
@@ -2233,7 +2270,7 @@ internal class IosPlaybackController(
                     invalidateNowPlayingInfo()
                     pushState()
                 }
-                pausedByInterruption = false
+                interruption.callOff()
             }
         }
     }
@@ -2366,10 +2403,6 @@ internal class IosPlaybackController(
 
     private fun playActiveBackend(fadeIn: Boolean = false): Boolean {
         if (!activateAudioSession()) return false
-        // A start that has the audio session is past any interruption. iOS does not always say an interruption
-        // ended (the listener came back and pressed Play); left set, the mark made the next change of output,
-        // headphones or a car joining, pause the music instead of carrying it on.
-        pausedByInterruption = false
         transportFadeJob?.cancel()
         transportFadeJob = null
         val fading = fadeIn && activeBackend == PlaybackBackend.FILE
@@ -2494,7 +2527,11 @@ internal class IosPlaybackController(
             MPRemoteCommandHandlerStatusSuccess
         }
         center.pauseCommand.addTargetWithHandler { _ ->
-            mainScope.launch { if (playing) togglePlayPause() }
+            mainScope.launch {
+                // Also while an interruption keeps the music silent: then it does not come back. Not the second
+                // delivery of the press that was the interruption, which the next press undoes.
+                if (playing) togglePlayPause() else if (!systemJustChangedTransport()) pause()
+            }
             MPRemoteCommandHandlerStatusSuccess
         }
         center.togglePlayPauseCommand.addTargetWithHandler { _ ->
