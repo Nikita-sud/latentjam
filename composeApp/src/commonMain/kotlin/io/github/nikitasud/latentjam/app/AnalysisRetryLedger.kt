@@ -9,6 +9,8 @@ import io.github.nikitasud.latentjam.smart.IndexReport
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import io.github.nikitasud.latentjam.smart.isAnalysisTimeout
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
 
 /**
  * The declared deviations D1 and D2 (docs/analysis-094-plan.md §0, 1d) for tracks whose analysis timed out.
@@ -116,6 +118,17 @@ internal class AnalysisRetryLedger(encoded: String?, private val nowMs: () -> Lo
             // The file's revision too, as the engine's own identity: an edited file starts again.
             "${io.github.nikitasud.latentjam.smart.ContainerPaths.relative(track.audioUri)}|${track.durationMs}|${track.sourceRevision}"
     }
+}
+
+/**
+ * The end of a wait of [waitMs] that begins now, on whichever clock gets there first: the wall clock runs on while the
+ * device sleeps, and the monotonic one, which may not, is not moved when the user sets the time back.
+ */
+internal class HeldRetryDue(waitMs: Long, private val nowMs: () -> Long, clock: TimeSource = TimeSource.Monotonic) {
+    private val dueAtMs = nowMs() + waitMs
+    private val due = clock.markNow() + waitMs.milliseconds
+
+    fun passed(): Boolean = nowMs() >= dueAtMs || due.hasPassedNow()
 }
 
 /**

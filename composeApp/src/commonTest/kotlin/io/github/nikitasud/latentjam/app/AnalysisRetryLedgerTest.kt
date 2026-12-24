@@ -194,4 +194,26 @@ class AnalysisRetryLedgerTest {
         analysed.settle(listOf(decodable), io.github.nikitasud.latentjam.smart.IndexReport(indexed = 1, failed = 0))
         assertFalse(ledger.has(decodable.id))
     }
+
+    @Test
+    fun aHeldRetryComesDueThoughTheClockWasSetBack() {
+        var wall = 1_000_000_000L
+        val monotonic = kotlin.time.TestTimeSource()
+        val due = HeldRetryDue(3_600_000L, { wall }, monotonic)
+        wall -= 24 * 3_600_000L
+        monotonic += kotlin.time.Duration.parse("59m")
+        assertFalse(due.passed())
+        monotonic += kotlin.time.Duration.parse("1m")
+        assertTrue(due.passed())
+    }
+
+    @Test
+    fun aHeldRetryComesDueAfterASleepTheMonotonicClockDidNotCount() {
+        var wall = 1_000_000_000L
+        val due = HeldRetryDue(3_600_000L, { wall }, kotlin.time.TestTimeSource())
+        wall += 3_599_999L
+        assertFalse(due.passed())
+        wall += 1L
+        assertTrue(due.passed())
+    }
 }

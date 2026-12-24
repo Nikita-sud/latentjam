@@ -1011,8 +1011,8 @@ object AppGraph {
         }
     }
 
-    /** The library whose finished pass left waiting tracks out, and when (wall clock) they may be tried again. */
-    private var heldRetry: Pair<AutomaticIndexingRequest, Long>? = null
+    /** The library whose finished pass left waiting tracks out, and when they may be tried again. */
+    private var heldRetry: Pair<AutomaticIndexingRequest, HeldRetryDue>? = null
     private var heldRetryJob: Job? = null
 
     /**
@@ -1048,7 +1048,7 @@ object AppGraph {
 
     /** Whether the finished pass for [key] is to be entered once more: its waiting tracks may be tried again now. */
     private fun heldRetryDue(key: AutomaticIndexingRequest): Boolean =
-        heldRetry?.let { (heldKey, dueAtMs) -> heldKey == key && nowMillis() >= dueAtMs } == true
+        heldRetry?.let { (heldKey, due) -> heldKey == key && due.passed() } == true
 
     /**
      * Marks the pass for [key] as to be entered again once [waitMs] has passed, and enters it then if the app is on
@@ -1056,7 +1056,7 @@ object AppGraph {
      * mark). The shown state is left as it is until a pass really starts.
      */
     private fun retryHeldTracksAfter(key: AutomaticIndexingRequest, waitMs: Long) {
-        heldRetry = key to nowMillis() + waitMs
+        heldRetry = key to HeldRetryDue(waitMs, ::nowMillis)
         heldRetryJob?.cancel()
         heldRetryJob = appScope.launch {
             delay(waitMs + HELD_RETRY_SLACK_MS)
