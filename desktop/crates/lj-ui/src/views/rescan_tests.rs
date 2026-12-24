@@ -342,10 +342,10 @@ fn the_keys_act_on_the_list_clicked_last() {
     assert!(a.x.dialog.is_none(), "no song of the page is asked about");
     key(&mut a, Action::Delete);
     assert_eq!(hidden(&a), 0, "no song of the page is removed");
-    let _ = a.update(Message::Queue(QueueEvent::Press(1)));
+    assert_eq!(a.ps.queue.len(), 2, "the queue's row is");
     key(&mut a, Action::Favorite);
     let ids = &a.x.stores.favorite_list;
-    assert_eq!(ids, &[six()[1].id.0.clone()], "the queue's song");
+    assert_eq!(ids, &[six()[2].id.0.clone()], "the row after it");
     // The page clicked after the queue: its song again.
     press(&mut a, 4);
     assert_eq!(a.queue_sel, None);

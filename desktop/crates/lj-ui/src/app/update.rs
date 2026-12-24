@@ -12,7 +12,8 @@ use lj_library::{AlbumSort, SongSortDirection};
 use lj_player::{Command, PickSurface, QueueSource, QueueSourceKind, TrackDescriptor, TrackId};
 
 use super::keys::{self, Action};
-use super::library::{self, Item, Sections};
+use super::library::{self, Item, Lib, Sections};
+use super::queue_edits::QueueEdit;
 use super::{
     Act, App, MenuKind, Message, OpenMenu, Page, Panel, QueueEvent, RowEvent, MAIN_LIST,
     QUEUE_LIST, SEARCH_FIELD, SUBMENU_MIN,
@@ -191,7 +192,9 @@ impl App {
             Message::Player(s) => {
                 let old = self.ps.track.as_ref().map(|t| t.id.clone());
                 let (queue, playing) = (self.ps.queue.clone(), self.ps.queue_index);
-                self.ps = *s;
+                let mut s = *s;
+                self.queue_edits.lay_over(&mut s);
+                self.ps = s;
                 self.queue_changed(&queue, playing);
                 let new = self.ps.track.as_ref().map(|t| t.id.clone());
                 if self.ps.track.is_none() {
@@ -1414,7 +1417,6 @@ impl App {
     fn pick_queue_row(&mut self, i: usize) {
         self.queue_sel = Some(i);
         self.queue_sel_id = self.ps.queue.get(i).map(|t| t.id.clone());
-        self.queue_due = None;
         self.list.sel.clear();
     }
 
@@ -1435,19 +1437,42 @@ impl App {
         self.lib.by_id.get(id).copied()
     }
 
+    /// Row `from` put at `to`; it stays in hand there, so the keys pressed again move it on.
     fn move_queue_row(&mut self, from: usize, to: usize) {
+        if from.max(to) >= self.ps.queue.len() {
+            return;
+        }
         self.pick_queue_row(from);
-        let row = self.ps.queue_row(from);
-        self.send(Command::MoveQueueItem { from: row, to });
-        self.queue_sel = Some(to);
+        if from != to {
+            let row = self.ps.queue_row(from);
+            self.edit_queue(
+                Command::MoveQueueItem { from: row, to },
+                QueueEdit::Move { from, to },
+            );
+            self.queue_sel = Some(to);
+        }
     }
 
-    /// Removes row `i`; the one after it is selected then.
+    /// Removes row `i`; the one after it is in hand then, and shown so: the keys pressed again
+    /// remove that one.
     fn remove_queue_row(&mut self, i: usize) {
-        let rows = self.queue_due.unwrap_or(self.ps.queue.len());
-        self.pick_queue_row(i);
-        self.queue_due = Some(rows.saturating_sub(1));
-        self.send(Command::RemoveQueueItem(self.ps.queue_row(i)));
+        if i >= self.ps.queue.len() {
+            return;
+        }
+        let row = self.ps.queue_row(i);
+        self.edit_queue(Command::RemoveQueueItem(row), QueueEdit::Remove(i));
+        match self.ps.queue.len().checked_sub(1) {
+            Some(last) => self.pick_queue_row(i.min(last)),
+            None => self.queue_sel = None,
+        }
+    }
+
+    /// Sends the listener's edit of the queue to the player and shows it at once.
+    fn edit_queue(&mut self, command: Command, edit: QueueEdit) {
+        self.send(command);
+        let (old, playing) = (self.ps.queue.clone(), self.ps.queue_index);
+        self.queue_edits.make(edit, &mut self.ps);
+        self.queue_changed(&old, playing);
     }
 
     /// The open menu is of the queue's row `i`.
@@ -1473,17 +1498,8 @@ impl App {
         };
         if moved {
             self.drag = None;
-            self.queue_sel = match (self.queue_sel, &self.queue_sel_id, self.queue_due) {
-                // The listener's own removal: the row that moved up into its place.
-                (Some(i), _, Some(rows)) => {
-                    let i = new.len().checked_sub(1).map(|last| i.min(last));
-                    if new.len() <= rows {
-                        self.queue_due = None;
-                        self.queue_sel_id = i.map(|i| new[i].id.clone());
-                    }
-                    i
-                }
-                (Some(i), Some(id), None) => find(i, id),
+            self.queue_sel = match (self.queue_sel, &self.queue_sel_id) {
+                (Some(i), Some(id)) => find(i, id),
                 _ => None,
             };
         }

@@ -41,6 +41,7 @@ mod own_use_tests;
 pub mod pace;
 pub mod page_order;
 mod picked;
+pub mod queue_edits;
 pub mod release;
 pub mod search;
 pub mod smart_page;
@@ -438,8 +439,8 @@ pub struct App {
     pub queue_sel: Option<usize>,
     /// Its song: rows move when the queue changes (`queue_changed`).
     pub queue_sel_id: Option<TrackId>,
-    /// How many rows the queue has once the removals the player was asked for are done.
-    pub queue_due: Option<usize>,
+    /// The listener's edits of it the player has not answered yet (`ps.queue` shows them).
+    pub queue_edits: queue_edits::QueueEdits,
     pub drag: Option<usize>,
     pub lyrics: Option<(String, Option<lj_tags::Lyrics>)>,
     /// How the lyrics list follows the line being sung.
@@ -607,7 +608,7 @@ impl App {
             queue_sel: None,
             drag: None,
             queue_sel_id: None,
-            queue_due: None,
+            queue_edits: Default::default(),
             lyrics: None,
             lyrics_follow: lyrics::Follow::default(),
             lyrics_glide: lyrics::Glide::default(),
