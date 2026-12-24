@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.nikitasud.latentjam.app.generated.resources.*
+import io.github.nikitasud.latentjam.playback.EqualizerBand
 import io.github.nikitasud.latentjam.playback.EqualizerController
 import io.github.nikitasud.latentjam.playback.EqualizerFrequencyResponse
 import io.github.nikitasud.latentjam.playback.EqualizerOutputKind
@@ -140,25 +141,13 @@ internal fun EqualizerSettings(equalizer: EqualizerController, settings: AppSett
                             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).height(200.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                    ) {
-                        state.bands.forEach { band ->
-                            EqualizerBandSlider(
-                                label = if (band.centreFrequencyHz >= 1000) "${band.centreFrequencyHz / 1000}k" else "${band.centreFrequencyHz}",
-                                description = "${band.centreFrequencyHz} Hz",
-                                value = band.levelMillibels.toFloat(),
-                                range = state.minLevelMillibels.toFloat()..state.maxLevelMillibels.toFloat(),
-                                // Keep the saved curve, but do not offer a control the current
-                                // stream cannot render. It becomes editable again at a higher rate.
-                                enabled = state.enabled && (processing.sampleRateHz?.let {
-                                    band.centreFrequencyHz < it * 0.45
-                                } ?: true),
-                                onChange = { scope.launch { equalizer.setBandLevel(band.index, it.roundToInt()) } },
-                            )
-                        }
-                    }
+                    EqualizerBands(
+                        state = state,
+                        // Keep the saved curve, but do not offer a control the current
+                        // stream cannot render. It becomes editable again at a higher rate.
+                        renders = { band -> processing.sampleRateHz?.let { band.centreFrequencyHz < it * 0.45 } ?: true },
+                        onChange = { band, level -> scope.launch { equalizer.setBandLevel(band.index, level) } },
+                    )
                     Text(stringResource(Res.string.equalizer_bands_hint), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -412,9 +401,34 @@ private const val MIN_SCALE_DB = 12f
 private const val SCALE_STEP_DB = 6f
 private const val FLAT_DB = 0.05f
 
-/** The actual linear filter response on a logarithmic frequency axis. */
+/**
+ * The band sliders, lowest frequency first from the left in every language, as frequency axes run ([TimeDirection]) and
+ * as [BandCurve] above them does. A band the stream cannot render ([renders]) is shown but not offered.
+ */
 @Composable
-private fun BandCurve(response: EqualizerFrequencyResponse, enabled: Boolean) {
+internal fun EqualizerBands(state: EqualizerState, renders: (EqualizerBand) -> Boolean, onChange: (EqualizerBand, Int) -> Unit) {
+    TimeDirection {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).height(200.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            state.bands.forEach { band ->
+                EqualizerBandSlider(
+                    label = if (band.centreFrequencyHz >= 1000) "${band.centreFrequencyHz / 1000}k" else "${band.centreFrequencyHz}",
+                    description = "${band.centreFrequencyHz} Hz",
+                    value = band.levelMillibels.toFloat(),
+                    range = state.minLevelMillibels.toFloat()..state.maxLevelMillibels.toFloat(),
+                    enabled = state.enabled && renders(band),
+                    onChange = { onChange(band, it.roundToInt()) },
+                )
+            }
+        }
+    }
+}
+
+/** The actual linear filter response on a logarithmic frequency axis, low to high from the left in every language. */
+@Composable
+internal fun BandCurve(response: EqualizerFrequencyResponse, enabled: Boolean) {
     val accent = MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else 0.3f)
     val grid = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.15f)
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
@@ -427,37 +441,39 @@ private fun BandCurve(response: EqualizerFrequencyResponse, enabled: Boolean) {
     SideEffect { held = scaleTarget }
     val scale by animateFloatAsState(scaleTarget, tween(SCALE_GLIDE_MS), label = "equalizer scale")
     val description = stringResource(Res.string.equalizer_response)
-    Row(Modifier.fillMaxWidth().height(144.dp)) {
-        Column(Modifier.width(40.dp).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
-            val scaleStyle = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Ltr)
-            Text("+${scaleTarget.roundToInt()}", style = scaleStyle, color = labelColor)
-            Text(stringResource(Res.string.equalizer_preamp_value, "0"), style = scaleStyle, color = labelColor)
-            Text("−${scaleTarget.roundToInt()}", style = scaleStyle, color = labelColor)
+    TimeDirection {
+        Row(Modifier.fillMaxWidth().height(144.dp)) {
+            Column(Modifier.width(40.dp).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+                val scaleStyle = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Ltr)
+                Text("+${scaleTarget.roundToInt()}", style = scaleStyle, color = labelColor)
+                Text(stringResource(Res.string.equalizer_preamp_value, "0"), style = scaleStyle, color = labelColor)
+                Text("−${scaleTarget.roundToInt()}", style = scaleStyle, color = labelColor)
+            }
+            Canvas(Modifier.weight(1f).fillMaxHeight().padding(vertical = 6.dp).semantics { contentDescription = description }) {
+                for (fraction in listOf(0f, 0.5f, 1f)) {
+                    drawLine(grid, Offset(0f, size.height * fraction), Offset(size.width, size.height * fraction))
+                }
+                val path = Path()
+                response.points.forEachIndexed { index, point ->
+                    val x = size.width * index / response.points.lastIndex
+                    // While the scale is still gliding to a larger step, the peak stays on the graph's edge.
+                    val y = (size.height * (0.5f - point.gainDb / (2 * scale))).coerceIn(0f, size.height)
+                    if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+                val fill = Path().apply {
+                    addPath(path)
+                    lineTo(size.width, size.height / 2)
+                    lineTo(0f, size.height / 2)
+                    close()
+                }
+                drawPath(fill, Brush.verticalGradient(listOf(accent.copy(alpha = 0.12f), accent.copy(alpha = 0.02f))))
+                drawPath(path, accent, style = Stroke(2.dp.toPx()))
+            }
         }
-        Canvas(Modifier.weight(1f).fillMaxHeight().padding(vertical = 6.dp).semantics { contentDescription = description }) {
-            for (fraction in listOf(0f, 0.5f, 1f)) {
-                drawLine(grid, Offset(0f, size.height * fraction), Offset(size.width, size.height * fraction))
-            }
-            val path = Path()
-            response.points.forEachIndexed { index, point ->
-                val x = size.width * index / response.points.lastIndex
-                // While the scale is still gliding to a larger step, the peak stays on the graph's edge.
-                val y = (size.height * (0.5f - point.gainDb / (2 * scale))).coerceIn(0f, size.height)
-                if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
-            }
-            val fill = Path().apply {
-                addPath(path)
-                lineTo(size.width, size.height / 2)
-                lineTo(0f, size.height / 2)
-                close()
-            }
-            drawPath(fill, Brush.verticalGradient(listOf(accent.copy(alpha = 0.12f), accent.copy(alpha = 0.02f))))
-            drawPath(path, accent, style = Stroke(2.dp.toPx()))
+        Row(Modifier.fillMaxWidth().padding(start = 40.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("${response.points.first().frequencyHz.roundToInt()} Hz", style = MaterialTheme.typography.labelSmall, color = labelColor)
+            Text("${kilohertzLabel(response.points.last().frequencyHz.roundToInt().toFloat())} kHz", style = MaterialTheme.typography.labelSmall, color = labelColor)
         }
-    }
-    Row(Modifier.fillMaxWidth().padding(start = 40.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("${response.points.first().frequencyHz.roundToInt()} Hz", style = MaterialTheme.typography.labelSmall, color = labelColor)
-        Text("${kilohertzLabel(response.points.last().frequencyHz.roundToInt().toFloat())} kHz", style = MaterialTheme.typography.labelSmall, color = labelColor)
     }
 }
 
