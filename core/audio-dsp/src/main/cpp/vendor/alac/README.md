@@ -20,5 +20,9 @@ the header of every file).
 - `ag_dec.c`: the entropy decoder's end check counts what is left behind the element it reads. Upstream compared a
   position counted from that element with the size of the whole buffer, which let a damaged packet read up to one
   packet length past its end. Marked with `LatentJam:`.
+- `ag_dec.c`, `aglib.h`, `ALACDecoder.cpp`, `ALACDecoder.h`: the decoder can read the running mean the way ffmpeg's
+  encoder writes it, which leaves the format at one rare value, and reports whether such a value came, whether the
+  samples fit the stream's depth and where the audio elements end. `lj_alac.h` uses this to read a packet of ffmpeg's
+  a second time, only when the first reading fails. Off by default. Marked with `LatentJam`.
 
 No other file is changed.

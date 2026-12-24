@@ -1,6 +1,6 @@
 Apple ALAC decoder
 https://github.com/macosforge/alac/tree/c38887c5c5e64a4b31108733bd79ca9b2496d987/codec
-Apache-2.0. Upstream SHA-256 of each vendored file; README.md lists the two files LatentJam changed.
+Apache-2.0. Upstream SHA-256 of each vendored file; README.md lists the files LatentJam changed.
 
 a0fe17bf82191d28c500b9ee1e773d49700df5e33ad862ed61b13c8a094c03b9  ALACAudioTypes.h
 276ac7d7f2d240a4b0437d7e222afcba4c78bd8fd8104d0e9c6b0d45f67abcfe  ALACBitUtilities.c

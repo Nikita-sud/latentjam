@@ -80,6 +80,7 @@ void set_ag_params(AGParamRecPtr params, uint32_t m, uint32_t p, uint32_t k, uin
 	params->fw = f;
 	params->sw = s;
 	params->maxrun = maxrun;
+	params->ffmpegMean = params->parted = 0;	// LatentJam
 }
 
 #if PRAGMA_MARK
@@ -330,6 +331,14 @@ int32_t dyn_decomp( AGParamRecPtr params, BitBuffer * bitstream, int32_t * pc, i
 		// update mean tracking
 		if (n > N_MAX_MEAN_CLAMP)
 			mb = N_MEAN_CLAMP_VAL;
+		// LatentJam: right after a run of zeros a value is written less one. The format looks at the number as
+		// written, ffmpeg's encoder at the value itself: they part at this one number.
+		else if (n == N_MAX_MEAN_CLAMP && zmode != 0)
+		{
+			params->parted = 1;
+			if (params->ffmpegMean)
+				mb = N_MEAN_CLAMP_VAL;
+		}
 
         zmode = 0;
 

@@ -63,6 +63,11 @@ typedef struct AGParamRec
 
     // fw = 1, sw = 1;
 
+    // LatentJam: read the running mean the way ffmpeg's encoder writes it (in), and whether a value came for which
+    // that way and the format's part (out). See dyn_decomp().
+    uint32_t ffmpegMean;
+    uint32_t parted;
+
 } AGParamRec, *AGParamRecPtr;
 
 struct BitBuffer;

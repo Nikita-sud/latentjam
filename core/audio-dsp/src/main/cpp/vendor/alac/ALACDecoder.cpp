@@ -203,6 +203,8 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 
 	mActiveElements = 0;
 	channelIndex	= 0;
+	mParted = false;	// LatentJam
+	mFits = true;
 	
 	samples = (int16_t *) sampleBuffer;
 
@@ -213,6 +215,9 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 	{
 		// bail if we ran off the end of the buffer
     	RequireAction( bits->cur < bits->end, status = kALAC_ParamError; goto Exit; );
+
+		mTailByte = bits->cur;	// LatentJam
+		mTailBit = bits->bitIndex;
 
 		// copy global decode params for this element
 		pb = mConfig.pb;
@@ -282,7 +287,9 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 
 					// decompress
 					set_ag_params( &agParams, mConfig.mb, (pb * pbFactorU) / 4, mConfig.kb, numSamples, numSamples, mConfig.maxRun );
+					agParams.ffmpegMean = mFfmpegMean;	// LatentJam
 					status = dyn_decomp( &agParams, bits, mPredictor, numSamples, chanBits, &bits1 );
+					mParted |= agParams.parted != 0;
 					RequireNoErr( status, goto Exit; );
 
 					if ( modeU == 0 )
@@ -443,7 +450,9 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 
 					// decompress and run predictor for "left" channel
 					set_ag_params( &agParams, mConfig.mb, (pb * pbFactorU) / 4, mConfig.kb, numSamples, numSamples, mConfig.maxRun );
+					agParams.ffmpegMean = mFfmpegMean;	// LatentJam
 					status = dyn_decomp( &agParams, bits, mPredictor, numSamples, chanBits, &bits1 );
+					mParted |= agParams.parted != 0;
 					RequireNoErr( status, goto Exit; );
 
 					if ( modeU == 0 )
@@ -459,7 +468,9 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 
 					// decompress and run predictor for "right" channel
 					set_ag_params( &agParams, mConfig.mb, (pb * pbFactorV) / 4, mConfig.kb, numSamples, numSamples, mConfig.maxRun );
+					agParams.ffmpegMean = mFfmpegMean;	// LatentJam
 					status = dyn_decomp( &agParams, bits, mPredictor, numSamples, chanBits, &bits2 );
+					mParted |= agParams.parted != 0;
 					RequireNoErr( status, goto Exit; );
 
 					if ( modeV == 0 )
@@ -528,6 +539,28 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 					}
 				}
 
+				// LatentJam: a pair is coded in one bit more than its samples have, for the difference of the two; a
+				// packet read wrongly does not keep to that.
+				if ( mParted && (escapeFlag == 0) && (chanBits >= 2) && (chanBits <= 32) )
+				{
+					const uint32_t	spare = 33 - chanBits;
+					for ( i = 0; i < numSamples; i++ )
+					{
+						uint32_t	l = (uint32_t) mMixBufferU[i], r = (uint32_t) mMixBufferV[i];
+						if ( mixRes != 0 )
+						{
+							const int32_t	mixed = (int32_t) ((uint32_t) (int32_t) mixRes * r);
+							l = l + r - (uint32_t) (mixed >> (mixBits & 31));
+							r = l - r;
+						}
+						if ( ((int32_t) (l << spare) >> spare) != (int32_t) l || ((int32_t) (r << spare) >> spare) != (int32_t) r )
+						{
+							mFits = false;
+							break;
+						}
+					}
+				}
+
 				// un-mix the data and convert to output format
 				// - note that mixRes = 0 means just interleave so we use that path for uncompressed frames
 				switch ( mConfig.bitDepth )
@@ -593,7 +626,11 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 		// if we've decoded all of our channels, bail (but not in debug b/c we want to know if we're seeing bad bits)
 		// - this also protects us if the config does not match the bitstream or crap data bits follow the audio bits
 		if ( channelIndex >= numChannels )
+		{
+			mTailByte = bits->cur;	// LatentJam
+			mTailBit = bits->bitIndex;
 			break;
+		}
 #endif
 	}
 

@@ -1,8 +1,7 @@
 /* Copyright (c) 2026 LatentJam Project. SPDX-License-Identifier: Apache-2.0 */
 // JNI over Apple's ALAC decoder (vendor/alac, Apache-2.0). One handle decodes one track's packets into
 // interleaved little-endian PCM: 16-bit, packed 24-bit (20- and 24-bit sources) or 32-bit.
-#include "vendor/alac/ALACDecoder.h"
-#include "vendor/alac/ALACBitUtilities.h"
+#include "lj_alac.h"
 #include <jni.h>
 #include <cstdint>
 #include <cstring>
@@ -24,13 +23,8 @@ constexpr uint32_t kMaxSampleRate = 768000;
 // at least this many bytes keeps those peeks inside the buffer whatever the container handed over.
 constexpr size_t kCookieFloor = 64;
 
-struct Decoder : ALACDecoder {
-    /** Whether the last packet held any audio element. */
-    bool readAudio() const { return mActiveElements != 0; }
-};
-
 struct AlacHandle {
-    Decoder decoder;
+    latentjam::AlacPacketDecoder decoder;
     uint32_t bytesPerSample = 0;
     // Apple's bit reader checks its end only between elements; a packet is decoded from a copy with this much
     // zeroed slack behind it, so a damaged packet reads zeros instead of the heap before the check stops it.
@@ -113,13 +107,8 @@ extern "C" JNIEXPORT jint JNICALL JNI(decode)(JNIEnv *env, jobject, jlong handle
     env->GetByteArrayRegion(input, 0, length, reinterpret_cast<jbyte *>(alac->input.data()));
     if (env->ExceptionCheck()) return -1;
     std::vector<uint8_t> pcm(frameBytes, 0);
-    BitBuffer bits;
-    BitBufferInit(&bits, alac->input.data(), static_cast<uint32_t>(length));
-    uint32_t samples = 0;
-    const int32_t status = alac->decoder.Decode(&bits, pcm.data(), config.frameLength, config.numChannels, &samples);
-    // Apple's decoder takes a packet that ends before any audio element for a frame of silence; no encoder writes one,
-    // and one in eight packets of noise reads as one.
-    if (status != 0 || samples > config.frameLength || !alac->decoder.readAudio()) return -1;
+    const int64_t samples = alac->decoder.decodePacket(alac->input.data(), static_cast<uint32_t>(length), pcm);
+    if (samples < 0) return -1;
     const size_t written = static_cast<size_t>(samples) * config.numChannels * alac->bytesPerSample;
     env->SetByteArrayRegion(output, 0, static_cast<jsize>(written), reinterpret_cast<const jbyte *>(pcm.data()));
     return env->ExceptionCheck() ? -1 : static_cast<jint>(written);

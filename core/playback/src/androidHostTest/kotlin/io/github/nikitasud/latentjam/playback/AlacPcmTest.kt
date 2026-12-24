@@ -122,6 +122,26 @@ class AlacPcmTest {
     }
 
     @Test
+    fun aPacketWhereFfmpegLeavesTheFormatPlays() {
+        // 80 frames written by ffmpeg 8.0: both channels at -16384, from frame 24 on at 16384, the right one from
+        // frame 48 on at -16384 again. The jump of half the range right after zeros is where its encoder and the
+        // format part.
+        val packet = (
+            "200010000000a000020f080113fffe0001ffea110801e3fffe0001fff9ff3fff80" +
+                "00000000000000000000000000000000000000000000000000000ffc0003fe11ffff837ffe02ff812000000000" +
+                "00000000000000000000000000000000000000000000000000000000000000000000000000001c7ff7fffffc1e" +
+                "01ff07807e83ff0200000000000000000000000000000000000000000000000000000007"
+            ).chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val want = ShortArray(160) { i -> if (i / 2 >= 24 && (i % 2 == 0 || i / 2 < 48)) 16384 else -16384 }
+        assertNotNull(AlacPacketDecoder.open(extract("alac16.m4a").cookie)).use { decoder ->
+            val pcm = assertNotNull(decoder.decode(packet, 0, packet.size))
+            val got = ShortArray(pcm.length / 2) { ((pcm.bytes[2 * it].toInt() and 255) or (pcm.bytes[2 * it + 1].toInt() shl 8)).toShort() }
+            assertContentEquals(want, got)
+            assertEquals(false, pcm.damaged)
+        }
+    }
+
+    @Test
     fun sumsPastThirtyTwoBitsWrapAround() {
         // A 32-bit packet whose prediction runs past the range on purpose; the format takes the low 32 bits. An
         // optimising compiler that may assume such sums never happen decodes it wrong.

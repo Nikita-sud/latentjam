@@ -46,6 +46,8 @@ if(LJ_EQ_TESTS)
     add_executable(lj_aac_test tests/lj_aac_test.cpp ${LJ_AAC_SOURCES})
     target_compile_options(lj_aac_test PRIVATE -ffp-contract=off -fno-fast-math)
     add_test(NAME aac COMMAND lj_aac_test)
+    add_executable(lj_alac_test tests/lj_alac_test.cpp ${LJ_ALAC_SOURCES})
+    add_test(NAME alac COMMAND lj_alac_test)
     # Decodes an ADTS file to raw PCM, for tools/aac/compare.py.
     add_executable(lj_aac_tool tests/lj_aac_tool.cpp ${LJ_AAC_SOURCES})
     # The library's arithmetic: without these the tool's samples differ from the app's in their last bits.

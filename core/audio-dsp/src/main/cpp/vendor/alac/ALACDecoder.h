@@ -48,6 +48,13 @@ class ALACDecoder
 		// decoding parameters (public for use in the analyzer)
 		ALACSpecificConfig		mConfig;
 
+		// LatentJam: what lj_alac.h needs to tell a packet of ffmpeg's that leaves the format from a damaged one.
+		bool					mFfmpegMean = false;	// in: read the running mean ffmpeg's way
+		bool					mParted = false;		// out: the packet holds a value where the two ways part
+		bool					mFits = true;			// out: with mParted, no sample is wider than the bit depth
+		const uint8_t *			mTailByte = nullptr;	// out: where the element after the last audio element starts
+		uint32_t				mTailBit = 0;
+
 	protected:
 		int32_t	FillElement( struct BitBuffer * bits );
 		int32_t	DataStreamElement( struct BitBuffer * bits );
