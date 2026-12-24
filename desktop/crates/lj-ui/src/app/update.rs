@@ -91,6 +91,10 @@ impl App {
         } else {
             Task::none()
         };
+        let unread = match self.x.unread_notice.take() {
+            Some(words) => self.tell(words),
+            None => Task::none(),
+        };
         self.sync_smart();
         // A cut-off restore the start could not finish, finished since by a write of the data
         // folder (`lj_backup::device::lock_data`, on whichever thread): said at the first message
@@ -110,6 +114,7 @@ impl App {
             task,
             held,
             refused,
+            unread,
             left_restore,
             left_clearing,
             heart_time,

@@ -460,6 +460,9 @@ pub struct State {
     pub hidden_unread_said: bool,
     /// The same for the exclusions (`exclusions_unreadable`).
     pub exclusions_unread_said: bool,
+    /// These words, to tell once the message in hand is dealt with: its own line, with its Undo,
+    /// comes first and does not cover them.
+    pub(super) unread_notice: Option<String>,
     /// [`App::settle_playlist_orders`] ran.
     orders_settled: bool,
     /// The "Clear history" sent to the player and not answered yet (the number it carries):
@@ -546,6 +549,7 @@ impl State {
             m3u_waiting: Vec::new(),
             hidden_unread_said: false,
             exclusions_unread_said: false,
+            unread_notice: None,
             orders_settled: false,
             clearing_history: None,
             history_left: false,
@@ -897,11 +901,9 @@ impl App {
             eprintln!("[ui] SMART exclusions not read: SMART does not know them");
             unread.push(s::exclusions_unreadable());
         }
-        let notice = if unread.is_empty() {
-            Task::none()
-        } else {
-            self.show_snack(unread.join("\n"))
-        };
+        if !unread.is_empty() {
+            self.x.unread_notice = Some(unread.join("\n"));
+        }
         let scanned = self.x.scanned.clone();
         self.x.hidden_rows = hidden_rows(&self.x.scanned, &self.x.stores.hidden_set);
         let mut hidden = self.x.stores.hidden_set.clone();
@@ -935,7 +937,7 @@ impl App {
         let g = self.x.scanned_by;
         self.x.library_builds += 1;
         let number = self.x.library_builds;
-        let build = blocking(
+        blocking(
             move || {
                 // The player gets the same list when the library is ready (`LibraryReady`).
                 let tracks: Arc<[lj_core::Track]> = if hidden.is_empty() {
@@ -955,8 +957,7 @@ impl App {
                 lib
             },
             move |lib| Message::LibraryReady(g, lib),
-        );
-        Task::batch([build, notice])
+        )
     }
 
     /// A snackbar without Undo.
