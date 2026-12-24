@@ -137,28 +137,34 @@ private fun requireFileOperation(
  * A partially written trailing line (crash mid-write) is simply skipped by the
  * parser on the next load.
  */
-internal class FileHistoryStore : HistoryStore {
+internal class FileHistoryStore internal constructor(private val pathOf: () -> String?) : HistoryStore {
+
+    constructor() : this({ appSupportFile(FILE_NAME) })
+
+    private fun path(): String = pathOf() ?: error("Application Support is unavailable")
 
     override suspend fun append(line: String): Unit = withContext(Dispatchers.Default) {
-        val path = appSupportFile(FILE_NAME) ?: error("Application Support is unavailable")
+        val path = path()
         // A write cut short leaves a torn tail with no line feed. Appending straight after it glues this listen to
         // the fragment, and the parser refuses the whole glued record; closing the fragment first loses only it.
         val separator = if (endsInsideALine(path)) "\n" else ""
         durableAppend(path, separator + line + "\n", what = "private history data")
     }
 
-    override suspend fun readAll(): List<String> = withContext(Dispatchers.Default) {
-        readLines(appSupportFile(FILE_NAME) ?: error("Application Support is unavailable"))
+    override suspend fun readAll(): List<String> = buildList { readEach { add(it) } }
+
+    /** Line by line: the bytes, the text and the lines of the whole log at once were several times its size. */
+    override suspend fun readEach(consume: (String) -> Unit): Unit = withContext(Dispatchers.Default) {
+        readFileLines(path(), what = "private history data", consume)
     }
 
     override suspend fun replaceAll(lines: List<String>): Unit = withContext(Dispatchers.Default) {
-        val path = appSupportFile(FILE_NAME) ?: error("Application Support is unavailable")
-        writeText(path, lines.joinToString(separator = "\n", postfix = if (lines.isEmpty()) "" else "\n"))
+        replaceFileLines(path(), lines, what = "private history data")
     }
 
     @OptIn(ExperimentalForeignApi::class)
     override suspend fun clear(): Unit = withContext(Dispatchers.Default) {
-        val path = appSupportFile(FILE_NAME) ?: error("Application Support is unavailable")
+        val path = path()
         val manager = NSFileManager.defaultManager
         check(!manager.fileExistsAtPath(path) || manager.removeItemAtPath(path, null)) {
             "Could not clear listening history"

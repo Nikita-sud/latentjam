@@ -137,6 +137,50 @@ class IosFileHistoryStoreTest {
     }
 
     @Test
+    fun aLogLongerThanOnePieceIsReadWholeAndRewrittenByteForByte() = runTest {
+        // Lines of many lengths, so that some lie across the 64 KB pieces the file is read and written in.
+        val lines = List(6_000) { index -> "v3|" + "3".repeat(index % 97) + "|$index" }
+        val store = FileHistoryStore()
+
+        store.replaceAll(lines)
+
+        assertContentEquals((lines.joinToString("\n") + "\n").encodeToByteArray(), bytesAt("listening_history.log"))
+        assertEquals(lines, store.readAll())
+        val each = ArrayList<String>()
+        store.readEach { each += it }
+        assertEquals(lines, each)
+
+        // Windows line ends and a last line cut short, as storedLines reads them.
+        seedText("listening_history.log", "one\r\n\ntwo\nthr")
+        assertEquals(listOf("one", "", "two", "thr"), store.readAll())
+        store.replaceAll(emptyList())
+        assertTrue(store.readAll().isEmpty())
+        assertEquals(0, bytesAt("listening_history.log").size)
+    }
+
+    @Test
+    fun aRewriteThatFailsHalfWayLeavesTheOldLog() = runTest {
+        seedText("listening_history.log", "$firstLine\n")
+        val lines = object : AbstractList<String>() {
+            override val size = 100_000
+            override fun get(index: Int): String = if (index < 50_000) recordedLine else error("no memory")
+        }
+
+        assertTrue(runCatching { FileHistoryStore().replaceAll(lines) }.isFailure)
+
+        assertContentEquals("$firstLine\n".encodeToByteArray(), bytesAt("listening_history.log"))
+        assertFalse(exists("listening_history.log.tmp"))
+    }
+
+    @Test
+    fun aLogThatCannotBeReadIsNotAnEmptyOne() = runTest {
+        // A directory opens and then fails to read.
+        val store = FileHistoryStore { directory }
+        assertTrue(runCatching { store.readAll() }.isFailure)
+        assertTrue(FileHistoryStore { path("not_there.log") }.readAll().isEmpty())
+    }
+
+    @Test
     fun forYouOffersAfterATornTailStartOnALineOfTheirOwn() = runTest {
         seedText("foryou_impressions.txt", "first\ntor")
 
