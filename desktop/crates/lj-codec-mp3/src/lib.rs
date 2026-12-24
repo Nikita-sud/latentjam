@@ -107,10 +107,15 @@ fn check_head<R: Read + Seek>(r: &mut R) -> Result<()> {
     Ok(())
 }
 
-/// Checks that `r` holds MPEG audio frames.
-pub fn sniff_reader<R: Read + Seek>(mut r: R) -> Result<()> {
+/// Opens a frame reader over `r`, or [`NOT_OUR_FORMAT`] when it holds no MPEG audio.
+pub fn reader_from<R: Read + Seek>(mut r: R) -> Result<Mp3Reader<R>> {
     check_head(&mut r)?;
-    Mp3Reader::new(r).map(|_| ())
+    Mp3Reader::new(r)
+}
+
+/// Checks that `r` holds MPEG audio frames.
+pub fn sniff_reader<R: Read + Seek>(r: R) -> Result<()> {
+    reader_from(r).map(|_| ())
 }
 
 /// Checks that the file at `path` holds MPEG audio frames.
@@ -174,9 +179,7 @@ impl<R: Read + Seek + Send> Decoder for Mp3Decoder<R> {
 /// Opens `path` as a decoder if its content is MPEG audio. Returns
 /// `Error::Unsupported(NOT_OUR_FORMAT)` otherwise (see [`is_not_our_format`]).
 pub fn open(path: &Path) -> Result<Box<dyn Decoder>> {
-    let mut f = File::open(path)?;
-    check_head(&mut f)?;
-    Ok(Box::new(Mp3Decoder::new(Mp3Reader::new(f)?)))
+    Ok(Box::new(Mp3Decoder::new(reader_from(File::open(path)?)?)))
 }
 
 /// [`DecoderFactory`] over [`open`].

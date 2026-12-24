@@ -42,6 +42,8 @@ pub struct StreamInfo {
     pub version: Version,
     pub layer: Layer,
     pub sample_rate: u32,
+    /// The first frame's, in bit/s; 0 for a free-format stream.
+    pub bitrate: u32,
     pub channels: u16,
     pub samples_per_frame: u32,
     pub free_format: bool,
@@ -153,6 +155,7 @@ impl<R: Read + Seek> Mp3Reader<R> {
             version: h.version,
             layer: h.layer,
             sample_rate: h.sample_rate,
+            bitrate: h.bitrate,
             channels: h.channels() as u16,
             samples_per_frame: spf as u32,
             free_format: h.free_format(),
