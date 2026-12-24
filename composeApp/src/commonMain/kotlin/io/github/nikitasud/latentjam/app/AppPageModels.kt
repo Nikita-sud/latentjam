@@ -190,6 +190,14 @@ internal class ArtistVarietyApplier(
 internal fun shouldApplySavedPlaybackAfterPlatformSync(now: NowPlaying): Boolean =
     now.track == null
 
+/**
+ * Whether the player shows the saved queue after a restore that began at [choicesBefore]
+ * (the player's `userChoiceRevision`). A restore gives way to a queue the listener asked for: that one is
+ * playing, was asked for meanwhile, or is still being prepared with the player empty.
+ */
+internal fun savedQueueTookThePlayer(now: NowPlaying, choicesBefore: Long, choicesNow: Long): Boolean =
+    choicesNow == choicesBefore && now.queue.isNotEmpty() && !now.showPauseButton
+
 /** Resolves a canonical resume source without mistaking generated SMART rows for that source. */
 internal fun resolveResumeSourceQueue(
     saved: ResumePlayback,

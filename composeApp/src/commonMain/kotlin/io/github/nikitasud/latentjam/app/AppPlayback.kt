@@ -245,6 +245,7 @@ private suspend fun restoreSavedQueue(
         }
     }
     if (stillWanted?.invoke() == false) return
+    val choicesBefore = playback.userChoiceRevision
     if (savedQueueIndex >= 0) {
         playback.restoreQueue(
             tracks = savedQueue,
@@ -275,7 +276,9 @@ private suspend fun restoreSavedQueue(
             sourceTracks = fallbackSource,
         )
     }
-    if (savedQueueIndex >= 0 || index >= 0) {
+    if ((savedQueueIndex >= 0 || index >= 0) &&
+        savedQueueTookThePlayer(playback.state.value, choicesBefore, playback.userChoiceRevision)
+    ) {
         // The restored player keeps saying where its queue came from. An unknown kind
         // from another build degrades to no label, same as the mode above.
         AppGraph.queueSource.value = saved.savedQueueSource()

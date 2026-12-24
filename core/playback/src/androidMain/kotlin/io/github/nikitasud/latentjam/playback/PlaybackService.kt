@@ -454,12 +454,7 @@ public class PlaybackService : MediaLibraryService() {
                 exitPromotion()
                 throw UnsupportedOperationException("No saved playback queue")
             }
-            if (isForPlayback) pendingResumptionMode = resume.shuffleMode
-            MediaSession.MediaItemsWithStartPosition(
-                resume.tracks.map(::playableItem),
-                resume.startIndex,
-                resume.startPositionMs(),
-            )
+            if (isForPlayback) installedResumption(resume) else resumedItems(resume)
         }
     }
 
@@ -698,11 +693,7 @@ public class PlaybackService : MediaLibraryService() {
         if ((playbackPlayer?.mediaItemCount ?: 0) > 0) {
             recordExternalMediaEvent(controller.packageName, "play anything: the loaded queue")
             return Futures.immediateFuture(
-                MediaSession.MediaItemsWithStartPosition(
-                    listOf(KeepLoadedQueue),
-                    C.INDEX_UNSET,
-                    C.TIME_UNSET,
-                ),
+                loadedQueueAsItStands(),
             )
         }
         return resumptionFuture {
@@ -715,14 +706,26 @@ public class PlaybackService : MediaLibraryService() {
                 throw UnsupportedOperationException("No queue loaded or saved")
             }
             recordExternalMediaEvent(controller.packageName, "play anything: the saved queue")
-            pendingResumptionMode = resume.shuffleMode
-            MediaSession.MediaItemsWithStartPosition(
-                resume.tracks.map(::playableItem),
-                resume.startIndex,
-                resume.startPositionMs(),
-            )
+            installedResumption(resume)
         }
     }
+
+    /** The saved queue for Media3 to install and play, or the one a tap loaded while it was read. */
+    private fun installedResumption(resume: MediaPlaybackResume): MediaSession.MediaItemsWithStartPosition {
+        val loadedRows = playbackPlayer?.mediaItemCount ?: 0
+        // Not installed after all: the app's controller must not wait for it.
+        if (loadedRows > 0) MediaBrowseRegistry.clearActiveResumption(resume)
+        return resumedUnlessLoaded(loadedRows) {
+            pendingResumptionMode = resume.shuffleMode
+            resumedItems(resume)
+        }
+    }
+
+    private fun resumedItems(resume: MediaPlaybackResume) = MediaSession.MediaItemsWithStartPosition(
+        resume.tracks.map(::playableItem),
+        resume.startIndex,
+        resume.startPositionMs(),
+    )
 
     private fun resolvePlayable(catalog: MediaBrowseCatalog, mediaId: String): MediaItem? {
         if (mediaId.isBlank()) return null

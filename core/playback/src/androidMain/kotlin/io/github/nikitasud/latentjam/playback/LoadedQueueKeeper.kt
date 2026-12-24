@@ -4,9 +4,11 @@
  */
 package io.github.nikitasud.latentjam.playback
 
+import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.session.MediaSession
 
 /**
  * The answer to a set request that should play the queue already loaded, as it stands; see
@@ -14,6 +16,20 @@ import androidx.media3.common.Player
  */
 internal val KeepLoadedQueue: MediaItem =
     MediaItem.Builder().setMediaId("latentjam:keep-loaded-queue").build()
+
+/** The answer to a request that the queue already loaded be played as it stands. */
+internal fun loadedQueueAsItStands(): MediaSession.MediaItemsWithStartPosition =
+    MediaSession.MediaItemsWithStartPosition(listOf(KeepLoadedQueue), C.INDEX_UNSET, C.TIME_UNSET)
+
+/**
+ * What a play press on an empty player installs once the saved queue was read: [saved], unless the player holds
+ * [loadedRows] by then. Media3 installs the answer whatever happened meanwhile, so a song tapped while the saved queue
+ * was being read was replaced by it.
+ */
+internal fun resumedUnlessLoaded(
+    loadedRows: Int,
+    saved: () -> MediaSession.MediaItemsWithStartPosition,
+): MediaSession.MediaItemsWithStartPosition = if (loadedRows > 0) loadedQueueAsItStands() else saved()
 
 /**
  * The session's player, which takes a set of [KeepLoadedQueue] as a request to leave its queue

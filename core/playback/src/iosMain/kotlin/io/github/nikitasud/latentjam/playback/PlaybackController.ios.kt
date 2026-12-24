@@ -734,6 +734,9 @@ internal class IosPlaybackController(
     private var curatedTailId: String? = null
     private var playing: Boolean = false
 
+    /** Rows queued by hand that a restore of the saved queue has to keep. */
+    private val awaitingRestore = RowsAwaitingRestore()
+
     /**
      * True while the system silenced us mid-play (a call, Siri, another app).
      * Gates the auto-resume so we only pick playback back up if we did not stop
@@ -879,6 +882,7 @@ internal class IosPlaybackController(
             val previousPositionMs = positionMs()
             val wasPlaying = playing
             val start = startIndex.coerceIn(0, tracks.lastIndex)
+            awaitingRestore.clear()
             pool = tracks
             // These are new user-selected rows, even if their ids were in the previous queue.
             smartContinuationIds.clear()
@@ -1225,6 +1229,7 @@ internal class IosPlaybackController(
         val kept = queue.filter { it.id in trackIds }
         if (kept.size == queue.size) return@withContext
         pool = pool.filter { it.id in trackIds }
+        awaitingRestore.removed { it !in trackIds }
         queue = kept
         queueGeneration++
         if (kept.isEmpty()) {
@@ -1292,6 +1297,7 @@ internal class IosPlaybackController(
 
     override suspend fun playNext(track: TrackDescriptor): Unit = withContext(Dispatchers.Main) {
         val insertAt = (queueIndex + 1).coerceIn(0, queue.size)
+        awaitingRestore.queued(track, SourceQueueInsertion.PLAY_NEXT, playerWasEmpty = queue.isEmpty())
         queue = queue.toMutableList().apply { add(insertAt, track) }
         pool = sourceQueueAfterManualInsert(
             source = pool,
@@ -1307,6 +1313,7 @@ internal class IosPlaybackController(
     }
 
     override suspend fun addToQueue(track: TrackDescriptor): Unit = withContext(Dispatchers.Main) {
+        awaitingRestore.queued(track, SourceQueueInsertion.APPEND, playerWasEmpty = queue.isEmpty())
         queue = queue + track
         pool = sourceQueueAfterManualInsert(
             source = pool,
@@ -1376,6 +1383,7 @@ internal class IosPlaybackController(
         if (queue.none { it.id == removed.id }) {
             pool = pool.filter { it.id != removed.id }
             startLedger.unqueued(removed.id)
+            awaitingRestore.removed { it == removed.id }
         }
         when {
             queue.isEmpty() -> {
@@ -1454,6 +1462,8 @@ internal class IosPlaybackController(
         smartPlanPositions: Map<TrackId, Int>,
     ): Unit = withContext(Dispatchers.Main) {
         if (tracks.isEmpty()) return@withContext
+        // A song tapped since the caller looked is playing: it wins over a paused restore, as on Android.
+        if (playing) return@withContext
         flushChangesBeforeLoad()
         pendingAdvance.invalidate()
         val restorePlan = playbackResumePlan(
@@ -1461,8 +1471,11 @@ internal class IosPlaybackController(
         )
         // The live queue and canonical source are independent on resume: SMART's saved future is
         // restored exactly, while leaving SMART can still reconstruct the originating playlist.
-        pool = restorePlan.sourceQueue
-        queue = restorePlan.liveQueue
+        // What Play next and Add to queue put into the empty player joins it instead of being dropped.
+        val queued = awaitingRestore.take()
+        val savedCurrent = restorePlan.liveQueue.getOrNull(restorePlan.currentIndex)?.id
+        pool = sourceWithHandQueued(restorePlan.sourceQueue, savedCurrent, queued)
+        queue = restorePlan.liveQueue.withHandQueued(restorePlan.currentIndex, queued) { it }
         this@IosPlaybackController.smartContinuationIds.apply {
             clear()
             addAll(restorePlan.smartContinuationIds)
@@ -1475,6 +1488,15 @@ internal class IosPlaybackController(
         // exactly as Android's restoreQueue does. Restored rows were never removed from this queue.
         smartRemovedIds.clear()
         startLedger.forgetQueued()
+        for ((track) in queued) {
+            releaseSmartProvenance(
+                this@IosPlaybackController.smartPlanPositions,
+                this@IosPlaybackController.smartContinuationIds,
+                smartRemovedIds,
+                track.id,
+            )
+            startLedger.queuedByHand(track.id)
+        }
         curatedTailId = null
         // Same for the rows whose start failed: none of them is this queue's row.
         mediaStartRefusedIds.clear()

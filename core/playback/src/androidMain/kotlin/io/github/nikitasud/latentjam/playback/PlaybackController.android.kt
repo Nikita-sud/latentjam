@@ -37,6 +37,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
@@ -92,7 +93,10 @@ internal class AndroidPlaybackController(
     private var controller: MediaController? = null
 
     /** The newest tap wins even when an older, larger queue takes longer to prepare. */
-    private val playRequestGeneration = AtomicLong()
+    private val playRequests = PlayRequests()
+
+    /** Rows queued by hand that a restore of the saved queue has to keep; main thread only. */
+    private val awaitingRestore = RowsAwaitingRestore()
 
     private val userInteractionRevision = AtomicLong()
     override val userPlaybackRevision: Long get() = userInteractionRevision.get()
@@ -609,7 +613,21 @@ internal class AndroidPlaybackController(
         if (tracks.isEmpty()) return
         userInteractionRevision.incrementAndGet()
         userChoices.incrementAndGet()
-        val requestGeneration = playRequestGeneration.incrementAndGet()
+        val requestGeneration = playRequests.start()
+        try {
+            startQueue(requestGeneration, tracks, startIndex, smartPlanPositions, keepOrderInSmart)
+        } finally {
+            playRequests.startEnded()
+        }
+    }
+
+    private suspend fun startQueue(
+        requestGeneration: Long,
+        tracks: List<TrackDescriptor>,
+        startIndex: Int,
+        smartPlanPositions: Map<TrackId, Int>,
+        keepOrderInSmart: Boolean,
+    ) {
         val modeAtRequest = withContext(Dispatchers.Main.immediate) {
             pendingAdvance.invalidate()
             mode
@@ -622,13 +640,13 @@ internal class AndroidPlaybackController(
             )
         }
 
-        while (playRequestGeneration.get() == requestGeneration) {
+        while (playRequests.isLatest(requestGeneration)) {
             var needsFullQueue = false
             val committed = withContext(Dispatchers.Main.immediate) {
-                if (playRequestGeneration.get() != requestGeneration) return@withContext false
+                if (!playRequests.isLatest(requestGeneration)) return@withContext false
                 val player = controller()
                 // Building the controller can suspend. A newer tap may have arrived meanwhile.
-                if (playRequestGeneration.get() != requestGeneration) return@withContext false
+                if (!playRequests.isLatest(requestGeneration)) return@withContext false
 
                 val currentMode = mode
                 val fullQueue = prepared.fullQueue
@@ -654,6 +672,7 @@ internal class AndroidPlaybackController(
                 smartRemovedIds.clear()
                 AndroidPlaybackStarts.forgetQueued()
                 AndroidPlaybackStarts.forgetExternalQueue()
+                awaitingRestore.clear()
                 anticipatedResumption = null
                 AndroidPlaybackStarts.announce(StartCause.USER_PICK, TrackId(prepared.selectedItem.mediaId))
                 curatedTailId = if (keepOrderInSmart) tracks.last().id.value else null
@@ -691,7 +710,7 @@ internal class AndroidPlaybackController(
                 mainScope.launch {
                     decorateCoverlessTrack(currentItem)
                     if (
-                        playRequestGeneration.get() == requestGeneration &&
+                        playRequests.isLatest(requestGeneration) &&
                         queueGeneration == committedQueueGeneration
                     ) {
                         appendSmartNextIfNeeded()
@@ -881,6 +900,7 @@ internal class AndroidPlaybackController(
         }
         queueGeneration++
         pool = pool.filter { it.id.value in keep }
+        awaitingRestore.removed { it.value !in keep }
         poolById = poolById.values.filter { it.id.value in keep }.associateByIdValue()
         rebuildQueueSnapshot()
         pushState()
@@ -939,6 +959,7 @@ internal class AndroidPlaybackController(
             track = track,
             insertion = SourceQueueInsertion.PLAY_NEXT,
         )
+        awaitingRestore.queued(track, SourceQueueInsertion.PLAY_NEXT, playerWasEmpty = player.mediaItemCount == 0)
         poolById = poolById.plusTracks(listOf(track))
         releaseSmartProvenance(smartPlanPositions, smartContinuationIds, smartRemovedIds, track.id)
         AndroidPlaybackStarts.queuedByHand(track.id)
@@ -968,6 +989,7 @@ internal class AndroidPlaybackController(
             track = track,
             insertion = SourceQueueInsertion.APPEND,
         )
+        awaitingRestore.queued(track, SourceQueueInsertion.APPEND, playerWasEmpty = player.mediaItemCount == 0)
         poolById = poolById.plusTracks(listOf(track))
         releaseSmartProvenance(smartPlanPositions, smartContinuationIds, smartRemovedIds, track.id)
         AndroidPlaybackStarts.queuedByHand(track.id)
@@ -1063,6 +1085,7 @@ internal class AndroidPlaybackController(
             pool = pool.filter { it.id.value != removedId }
             poolById = poolById.values.filter { it.id.value != removedId }.associateByIdValue()
             AndroidPlaybackStarts.unqueued(TrackId(removedId))
+            awaitingRestore.removed { it.value == removedId }
         }
         rebuildQueueSnapshot()
         pushState()
@@ -1100,9 +1123,33 @@ internal class AndroidPlaybackController(
     ) {
         if (tracks.isEmpty()) return
         // Same generation contract as play(): a user tap that lands during a slow restore must
-        // win, and the restore must then abandon its stale queue rather than clobber the tap's.
-        val requestGeneration = playRequestGeneration.incrementAndGet()
-        withContext(Dispatchers.Main.immediate) { pendingAdvance.invalidate() }
+        // win, and the restore must then abandon its stale queue rather than clobber the tap's. So must
+        // one that landed before it and is still preparing.
+        val requestGeneration = playRequests.restore() ?: return
+        var begun = false
+        try {
+            withContext(Dispatchers.Main.immediate) {
+                pendingAdvance.invalidate()
+                awaitingRestore.restoreBegins()
+                begun = true
+            }
+            restoreQueue(
+                requestGeneration, tracks, startIndex, positionMs, sourceTracks, smartContinuationIds, smartPlanPositions,
+            )
+        } finally {
+            withContext(NonCancellable + Dispatchers.Main.immediate) { if (begun) awaitingRestore.restoreEnds() }
+        }
+    }
+
+    private suspend fun restoreQueue(
+        requestGeneration: Long,
+        tracks: List<TrackDescriptor>,
+        startIndex: Int,
+        positionMs: Long,
+        sourceTracks: List<TrackDescriptor>?,
+        smartContinuationIds: Set<TrackId>,
+        smartPlanPositions: Map<TrackId, Int>,
+    ) {
         val prepared = withContext(Dispatchers.Default) {
             val restorePlan = playbackResumePlan(
                 tracks, startIndex, sourceTracks, smartContinuationIds, smartPlanPositions,
@@ -1118,25 +1165,33 @@ internal class AndroidPlaybackController(
             Triple(live, restorePlan, source.associateByIdValue().plusTracks(live.byId.values))
         }
         withContext(Dispatchers.Main.immediate) {
-            if (playRequestGeneration.get() != requestGeneration) return@withContext
+            if (!playRequests.isLatest(requestGeneration)) return@withContext
             val player = controller()
-            if (playRequestGeneration.get() != requestGeneration) return@withContext
+            if (!playRequests.isLatest(requestGeneration)) return@withContext
             // The platform started a queue while this restore prepared (the Android 14 tile opens the app and presses
             // play, and Media3's own resumption fills the player): that playing queue wins over a paused restore.
             // The controller's view can lag the session by a few main-loop turns. A resumption Media3 is installing was
             // announced by the service and adopted as anticipatedResumption (by this very controller() call on a cold
-            // connect, or by the platform sync), or is still announced: either way it wins.
+            // connect, or by the platform sync), or is still announced: either way it wins. So does a queue a car or
+            // a voice request installed that this controller has yet to see.
             if ((player.mediaItemCount > 0 && player.playWhenReady) ||
                 anticipatedResumption != null ||
+                AndroidPlaybackStarts.awaitsExternalQueue ||
                 MediaBrowseRegistry.currentActiveResumption() != null
             ) {
                 return@withContext
             }
-            val live = prepared.first
-            pool = prepared.second.sourceQueue
+            // Play next and Add to queue do not call the restore off: what they added joins the saved queue.
+            val queued = awaitingRestore.take()
+            val saved = prepared.first
+            val live = saved.copy(
+                tracks = saved.tracks.withHandQueued(saved.startIndex, queued) { it },
+                fullQueue = saved.fullQueue!!.withHandQueued(saved.startIndex, queued) { it.toMediaItem() },
+            )
+            pool = sourceWithHandQueued(prepared.second.sourceQueue, live.tracks[live.startIndex].id, queued)
             // The live SMART queue can contain generated rows absent from the canonical source;
             // retain descriptors for both so queue/state reconstruction never loses those rows.
-            poolById = prepared.third
+            poolById = if (queued.isEmpty()) prepared.third else prepared.third.plusTracks(queued.map { it.track })
             queueGeneration++
             beginFreshRecoveryAttempt()
             this@AndroidPlaybackController.smartContinuationIds.apply {
@@ -1150,6 +1205,15 @@ internal class AndroidPlaybackController(
             smartRemovedIds.clear()
             AndroidPlaybackStarts.forgetQueued()
             AndroidPlaybackStarts.forgetExternalQueue()
+            for ((track) in queued) {
+                releaseSmartProvenance(
+                    this@AndroidPlaybackController.smartPlanPositions,
+                    this@AndroidPlaybackController.smartContinuationIds,
+                    smartRemovedIds,
+                    track.id,
+                )
+                AndroidPlaybackStarts.queuedByHand(track.id)
+            }
             curatedTailId = null
             anticipatedResumption = null
             val startPositionMs = reachableStartMs(positionMs.coerceAtLeast(0L), live.tracks[live.startIndex].durationMs)
@@ -1642,6 +1706,7 @@ internal class AndroidPlaybackController(
         smartPlanPositions.putAll(resume.smartPlanPositions.filterKeys { it in resumedIds })
         smartRemovedIds.clear()
         AndroidPlaybackStarts.forgetQueued()
+        awaitingRestore.clear()
         anticipatedResumption = resume.takeIf { actualIds.isEmpty() }
         // Ownership has moved into this controller's pool/pending state; release the global URI
         // graph even when Media3 has not installed the timeline yet.
@@ -1670,6 +1735,7 @@ internal class AndroidPlaybackController(
         smartPlanPositions.clear()
         curatedTailId = null
         anticipatedResumption = null
+        awaitingRestore.clear()
         beginFreshRecoveryAttempt()
         queueGeneration++
     }

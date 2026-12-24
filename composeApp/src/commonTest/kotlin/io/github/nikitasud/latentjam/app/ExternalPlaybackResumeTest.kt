@@ -30,4 +30,17 @@ internal class ExternalPlaybackResumeTest {
     fun emptyPlatformSessionStillUsesSavedPlayback() {
         assertTrue(shouldApplySavedPlaybackAfterPlatformSync(NowPlaying()))
     }
+
+    @Test
+    fun aQueueTheRestoreGaveWayToIsNotLabelledWithTheSavedSource() {
+        val queue = listOf(TrackDescriptor(TrackId("a")), TrackDescriptor(TrackId("b")))
+        val paused = NowPlaying(track = queue[0], queue = queue, queueIndex = 0)
+
+        assertTrue(savedQueueTookThePlayer(paused, choicesBefore = 1, choicesNow = 1))
+        // A tap before the restore: still being prepared, or playing by now. A restored queue is paused.
+        assertFalse(savedQueueTookThePlayer(NowPlaying(), choicesBefore = 1, choicesNow = 1))
+        assertFalse(savedQueueTookThePlayer(paused.copy(isPlaying = true, showPauseButton = true), 1, 1))
+        // A tap during it.
+        assertFalse(savedQueueTookThePlayer(paused, choicesBefore = 1, choicesNow = 2))
+    }
 }

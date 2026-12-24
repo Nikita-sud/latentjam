@@ -6,9 +6,11 @@ package io.github.nikitasud.latentjam.playback
 
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.session.MediaSession
 import java.lang.reflect.Proxy
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertSame
 
 internal class LoadedQueueKeeperTest {
 
@@ -35,6 +37,18 @@ internal class LoadedQueueKeeperTest {
         keeper.setMediaItems(listOf(KeepLoadedQueue), true)
         keeper.setMediaItems(listOf(KeepLoadedQueue), 0, 5_000L)
 
+        assertEquals(emptyList(), calls)
+    }
+
+    @Test
+    fun aQueueLoadedWhileTheSavedOneWasReadIsKept() {
+        val saved = MediaSession.MediaItemsWithStartPosition(
+            listOf(MediaItem.Builder().setMediaId("18").build()), 0, 5_000L,
+        )
+        assertSame(saved, resumedUnlessLoaded(loadedRows = 0) { saved })
+        val kept = resumedUnlessLoaded(loadedRows = 3) { error("the saved queue must not be installed over a tap") }
+        assertSame(KeepLoadedQueue, kept.mediaItems.single())
+        keeper.setMediaItems(kept.mediaItems, true)
         assertEquals(emptyList(), calls)
     }
 
