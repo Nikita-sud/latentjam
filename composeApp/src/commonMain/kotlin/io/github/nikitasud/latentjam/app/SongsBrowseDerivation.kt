@@ -46,6 +46,13 @@ internal class SongsBrowseDerivation private constructor(
     }
 }
 
+/**
+ * [songs] in the order the Tracks tab shows them; as they are while the tab has no order for this list yet (it is
+ * still being sorted, or belongs to the library before a rescan).
+ */
+internal fun SongsBrowseDerivation?.shownOrderOf(songs: List<TrackDescriptor>): List<TrackDescriptor> =
+    this?.takeIf { it.source === songs }?.displayOrder ?: songs
+
 // Sorting itself is synchronous. A rapid series of choices must not run several abandoned
 // whole-library sorts at once on Dispatchers.Default; cancelled waiters never enter the work.
 private val songsBrowsePreparation = Mutex()

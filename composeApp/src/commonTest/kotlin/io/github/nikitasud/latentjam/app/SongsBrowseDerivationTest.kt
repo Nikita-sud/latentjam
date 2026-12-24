@@ -43,6 +43,20 @@ class SongsBrowseDerivationTest {
         }
     }
 
+    @Test fun theShownOrderIsTheTabsAndTheListItselfUntilThatIsReady() {
+        // With SMART off the For You card plays the library on from its track: it went on in the scan's order.
+        val newestFirst = SongsBrowseDerivation.of(songs, SortChoice(SongSort.RECENT, SongSortDirection.DESCENDING))
+        assertEquals(
+            listOf("accent", "first", "equal", "number", "missing"),
+            newestFirst.shownOrderOf(songs).map { it.id.value },
+        )
+        val none: SongsBrowseDerivation? = null
+        assertSame(songs, none.shownOrderOf(songs))
+        // Sorted from another library: its rows are not this one's.
+        val rescanned = songs.drop(1)
+        assertSame(rescanned, newestFirst.shownOrderOf(rescanned))
+    }
+
     @Test fun railAnchorsMatchExactlyTheHeadersThatAreEmitted() {
         val prepared = SongsBrowseDerivation.of(songs, DEFAULT_SONG_SORT)
         assertTrue(prepared.indexEnabled)

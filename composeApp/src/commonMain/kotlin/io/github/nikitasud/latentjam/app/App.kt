@@ -2766,7 +2766,8 @@ private fun AppShell(
                                                     playHeroFromForYou(
                                                         playback, engine, AppGraph.history, hero,
                                                         { eligibleFor(smartEligible, tracks, smartExclusionState) }, smartQueueLength,
-                                                        AppGraph.smartCompanionGroups.value, visibleCatalog.songs, isCurrent,
+                                                        AppGraph.smartCompanionGroups.value,
+                                                        songsBrowse.shownOrderOf(visibleCatalog.songs), isCurrent,
                                                         smart = { AppGraph.settings.smartEnabled.value },
                                                     )
                                                 }
