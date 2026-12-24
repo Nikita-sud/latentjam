@@ -2531,7 +2531,7 @@ private fun DuplicatesSettings(
         if (busy || duplicateMergeRunning) return
         busy = true
         duplicateMergeRunning = true
-        scope.launch {
+        scope.launchAtOnce {
             // The screen unlocks before the snackbar shows: showSnackbar suspends for the
             // message's whole lifetime, and the next merge must not wait for it.
             var message: String? = null

@@ -115,7 +115,7 @@ internal fun ListenBrainzImportSection(
                     return@rememberListenBrainzExportPicker
                 }
                 ListenBrainzImportState.progress.value = 0L
-                scope.launch {
+                scope.launchAtOnce {
                     // One durable operation, like a restore: once started it runs to the end and
                     // reports, even when the screen closes, so the log is never left half-told.
                     withContext(NonCancellable) {
