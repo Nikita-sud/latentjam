@@ -959,7 +959,9 @@ fn privacy<'a>(app: &'a App) -> El<'a> {
                     )
                 ),
                 label(
-                    if n == 0 {
+                    if !app.x.plays.known {
+                        "\u{2026}".to_string()
+                    } else if n == 0 {
                         s::history_empty().to_string()
                     } else {
                         s::listens(n)

@@ -843,7 +843,11 @@ impl App {
         let load = match self.page {
             Page::Statistics => self.load_stats(),
             Page::Playlists | Page::Playlist(_) => self.load_plays(),
-            Page::Settings => self.update_output(super::outputs::Out::Shown),
+            // The section open last time shows again (Privacy counts the listens).
+            Page::Settings => Task::batch([
+                self.update_output(super::outputs::Out::Shown),
+                self.load_plays(),
+            ]),
             _ => Task::none(),
         };
         Task::batch([load, self.scroll_top()])
@@ -860,13 +864,18 @@ impl App {
         self.page = page;
         self.list.sel.clear();
         self.rebuild();
-        operation::scroll_to(
+        let load = match self.page {
+            Page::Settings => self.load_plays(),
+            _ => Task::none(),
+        };
+        let scrolled = operation::scroll_to(
             MAIN_LIST,
             AbsoluteOffset {
                 x: None,
                 y: Some(scroll),
             },
-        )
+        );
+        Task::batch([load, scrolled])
     }
 
     fn scroll_top(&mut self) -> Task<Message> {

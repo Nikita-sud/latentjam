@@ -587,3 +587,63 @@ fn a_clearing_the_start_could_not_finish_is_told_once_and_followed() {
     assert!(!data.join(lj_backup::clearing::MARKER_FILE).exists());
     a.deps.player.shutdown();
 }
+
+/// Settings opened again with Privacy still chosen reads the count again: a listen since the last
+/// look is there to clear, and to be asked about.
+#[test]
+fn settings_opened_again_on_privacy_reads_the_history_again() {
+    use crate::app::extra::Section;
+    use crate::app::Page;
+    let root = scratch("privacy-again");
+    let (mut a, _) = App::boot(deps(&root));
+    let _ = a.update(Message::Go(Page::Settings));
+    let _ = a.update(Message::X(X::Section(Section::Privacy)));
+    let _ = a.update(Message::Go(Page::Tracks));
+    let asked = a.x.plays_asked;
+    let _ = a.update(Message::Go(Page::Settings));
+    assert_eq!(a.x.section, Section::Privacy);
+    assert_eq!(a.x.plays_asked, asked + 1, "the count is not read again");
+    a.deps.player.shutdown();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A log that cannot be read is not an empty one: the last good count stays, and with none yet
+/// "no history" is not said and switching the history off still asks what happens to it.
+#[test]
+fn an_unreadable_log_is_not_shown_as_an_empty_one() {
+    use crate::app::extra::Dialog;
+    let root = scratch("privacy-unreadable");
+    let data = root.join("data");
+    one_listen(&data, "s00");
+    let (mut a, _) = App::boot(deps(&root));
+    let read = |a: &mut App| {
+        let _ = a.load_plays();
+        let answer = Arc::new(crate::app::data::Plays::read(&data));
+        let _ = a.update(Message::X(X::PlaysReady(a.x.plays_asked, answer)));
+    };
+    let log = data.join(names::LISTENING_HISTORY);
+    let aside = root.join("aside");
+    let break_log = || {
+        std::fs::rename(&log, &aside).unwrap();
+        std::fs::create_dir(&log).unwrap();
+    };
+    break_log();
+    read(&mut a);
+    let _ = a.update(Message::X(X::HistorySwitch(false)));
+    assert!(
+        matches!(a.x.dialog, Some(Dialog::HistoryOff)),
+        "history nobody could read is not asked about"
+    );
+    let _ = a.update(Message::X(X::Cancel));
+
+    std::fs::remove_dir(&log).unwrap();
+    std::fs::rename(&aside, &log).unwrap();
+    read(&mut a);
+    assert_eq!(a.x.plays.events, 1);
+    break_log();
+    read(&mut a);
+    assert_eq!(a.x.plays.events, 1, "the last good count is gone");
+    assert_eq!(a.x.plays.count.get("s00"), Some(&1));
+    a.deps.player.shutdown();
+    let _ = std::fs::remove_dir_all(&root);
+}
