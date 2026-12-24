@@ -1,0 +1,100 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! Restores onto a device that lacks a file the backup names while it holds another copy of the
+//! song: what belongs to the song goes to the copy that is left, what was said of the absent file
+//! alone (hidden, kept out of SMART) does not.
+
+mod common;
+
+use std::collections::BTreeSet;
+use std::fs;
+
+use common::*;
+use lj_backup::merges::{self, DUPLICATE_MERGES_FILE};
+use lj_backup::{codec, RestoreMode};
+use lj_library::TrackDescriptor;
+
+const MODES: [RestoreMode; 2] = [RestoreMode::Merge, RestoreMode::Replace];
+
+fn kept() -> TrackDescriptor {
+    track("kept", "Song", "Band", "Album", 200_000)
+}
+
+fn copy() -> TrackDescriptor {
+    track("copy", "Song", "Band", "Album", 200_900)
+}
+
+fn other() -> TrackDescriptor {
+    track("other", "Else", "Band", "Album", 100_000)
+}
+
+/// `track` as another device names it.
+fn under(id: &str, track: TrackDescriptor) -> TrackDescriptor {
+    TrackDescriptor {
+        id: track_id(id),
+        ..track
+    }
+}
+
+fn set(ids: &[&str]) -> BTreeSet<String> {
+    ids.iter().map(|id| id.to_string()).collect()
+}
+
+/// What the duplicate finder leaves of `copy` merged into `kept`: hidden, and remembered.
+fn merge_copies(device: &Device) {
+    device.hide("copy");
+    remember_merge(device);
+}
+
+fn remember_merge(device: &Device) {
+    let merged = [("copy".to_string(), "kept".to_string())];
+    fs::write(
+        device.path().join(DUPLICATE_MERGES_FILE),
+        merges::remember(None, &merged),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_restore_does_not_hide_the_kept_copy_in_place_of_a_hidden_one_that_is_gone() {
+    let mut source = device(vec![kept(), copy(), other()]);
+    source.set_hearts(&["kept"]);
+    merge_copies(&source);
+    source.hide("other");
+    let backup = source.export();
+    for mode in MODES {
+        // The same device after the copy's file was deleted, and another that got the kept file.
+        for id in ["kept", "901"] {
+            let mut here = device(vec![under(id, kept()), other()]);
+            here.import(&backup, mode);
+            assert_eq!(set(&["other"]), here.hidden_ids(), "{mode:?} {id}");
+            assert_eq!(vec![id], here.hearts(), "{mode:?} {id}");
+        }
+        // Both files there, under other ids: the hidden one is hidden, and only it.
+        let mut both = device(vec![under("901", kept()), under("902", copy()), other()]);
+        both.import(&backup, mode);
+        assert_eq!(set(&["902", "other"]), both.hidden_ids(), "{mode:?}");
+    }
+}
+
+#[test]
+fn a_merged_pair_nothing_else_names_is_not_hidden_by_a_restore_either() {
+    let mut source = device(vec![kept(), copy(), other()]);
+    source.set_hearts(&["other"]);
+    merge_copies(&source);
+    let backup = source.export();
+    // A backup from before the kept track was described beside its hidden copy.
+    let mut older = codec::decode(&backup).unwrap();
+    older.tracks.retain(|t| &*t.original_id != "kept");
+    for mode in MODES {
+        let mut another = device(vec![under("901", kept()), other()]);
+        another.import(&backup, mode);
+        assert_eq!(set(&[]), another.hidden_ids(), "{mode:?}");
+
+        let mut same = device(vec![kept(), other()]);
+        remember_merge(&same);
+        same.restore(&older, mode, Default::default()).unwrap();
+        assert_eq!(set(&[]), same.hidden_ids(), "{mode:?}");
+    }
+}

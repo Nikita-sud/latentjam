@@ -27,7 +27,7 @@ use lj_library::{AlbumSort, DefaultPlaylists, Playlist, PlaylistStore, SongSort,
 use crate::codec::{self, BackupListen, BackupPlaylist, Snapshot, TrackReference};
 use crate::dismissals;
 use crate::eq_presets;
-use crate::merges::{self, DUPLICATE_MERGES_FILE};
+use crate::merges::{self, MergeMap, DUPLICATE_MERGES_FILE};
 use crate::output_levels;
 use crate::resolve::Resolver;
 use crate::settings::{
@@ -590,6 +590,7 @@ pub fn capture<L: BackupLibrary + ?Sized>(
         .into_iter()
         .map(|t| (t.id.0.clone(), t))
         .collect();
+    let merges = merges::decode(stores.merges.as_deref());
     let mut referenced: LinkedSet<String> = LinkedSet::new();
     for playlist in &stored_playlists {
         for id in &playlist.track_ids {
@@ -611,6 +612,14 @@ pub fn capture<L: BackupLibrary + ?Sized>(
     for verdict in &verdicts {
         for id in verdict {
             referenced.insert(id.clone());
+        }
+    }
+    // Beside a merged copy the track it went into, though no list names it: a restore that finds
+    // one of the two files only has to know that the copy alone was hidden (`named_tracks`).
+    for id in &stores.hidden {
+        let survivor = merges.survivor(id);
+        if descriptors.contains_key(&survivor) {
+            referenced.insert(survivor);
         }
     }
     let tracks = referenced
@@ -949,13 +958,20 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
         }
     }
     let lookup = |id: &str| -> Option<String> { resolved.get(id).cloned().flatten() };
-    let survivor_of = merged_copy_survivors(
+    let merges = merges::decode(stores.merges.as_deref());
+    let hidden_here = named_tracks(
+        &snapshot.hidden_track_reference_ids,
         snapshot,
+        &lookup,
+        &merges,
+    );
+    let survivor_of = merged_copy_survivors(
+        &merges,
         mode_of(Section::HiddenTracks),
         sections,
         &stores,
         &current_tracks,
-        &lookup,
+        &hidden_here,
     );
 
     let mut report = RestoreReport {
@@ -1154,11 +1170,7 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
     }
 
     if sections.hidden_tracks {
-        let imported: LinkedSet<String> = snapshot
-            .hidden_track_reference_ids
-            .iter()
-            .filter_map(|id| lookup(id))
-            .collect();
+        let imported = hidden_here;
         let hidden: BTreeSet<String> = match mode_of(Section::HiddenTracks) {
             RestoreMode::Replace => imported.iter().cloned().collect(),
             RestoreMode::Merge => stores
@@ -1456,6 +1468,35 @@ fn without(sections: &Sections, kept: &[Section]) -> Sections {
     out
 }
 
+/// `namedTracks`: the tracks a list that keeps songs out (`references` of the backup) names here.
+/// A playlist row, a heart or a listen of a copy whose file is gone belongs to the copy that is
+/// left, which `lookup` finds by its tags. "Not this file" does not: a hidden copy found so would
+/// hide the very track its duplicates were merged into. So a reference found under another id than
+/// its own does not count where the backup names that track by a reference outside this list too,
+/// or where this device merged the copy into it.
+fn named_tracks(
+    references: &LinkedSet<String>,
+    snapshot: &Snapshot,
+    lookup: &dyn Fn(&str) -> Option<String>,
+    merges: &MergeMap,
+) -> LinkedSet<String> {
+    let named_outside: HashSet<String> = snapshot
+        .tracks
+        .iter()
+        .map(|track| &*track.original_id)
+        .filter(|id| !references.contains(*id))
+        .filter_map(lookup)
+        .collect();
+    references
+        .iter()
+        .filter_map(|id| {
+            lookup(id).filter(|track| {
+                track == id || (!named_outside.contains(track) && merges.survivor(id) != *track)
+            })
+        })
+        .collect()
+}
+
 /// `mergedCopySurvivors`: where a restored playlist row, heart or listen lands. On its own track,
 /// or, for a copy a duplicate merge put into another one (`duplicate_merges.txt`), on that track:
 /// a backup made before the merge names the copy, which the library still knows while it is
@@ -1464,24 +1505,19 @@ fn without(sections: &Sections, kept: &[Section]) -> Sections {
 /// A copy the library shows is a track of its own and keeps what the backup gives it. Shown is
 /// read as it will be once this restore is done: a replace that brings its own hidden list
 /// un-hides every copy that list does not name.
-fn merged_copy_survivors(
-    snapshot: &Snapshot,
+fn merged_copy_survivors<'a>(
+    merges: &'a MergeMap,
     mode: RestoreMode,
     sections: &Sections,
     stores: &Stores,
     current_tracks: &[TrackDescriptor],
-    lookup: &dyn Fn(&str) -> Option<String>,
-) -> Box<dyn Fn(&str) -> String> {
-    let map = merges::decode(stores.merges.as_deref());
-    if map.is_empty() {
+    hidden_here: &LinkedSet<String>,
+) -> Box<dyn Fn(&str) -> String + 'a> {
+    if merges.is_empty() {
         return Box::new(|id: &str| id.to_owned());
     }
     let hidden: HashSet<String> = if sections.hidden_tracks && mode == RestoreMode::Replace {
-        snapshot
-            .hidden_track_reference_ids
-            .iter()
-            .filter_map(|id| lookup(id))
-            .collect()
+        hidden_here.iter().cloned().collect()
     } else {
         stores.hidden.iter().cloned().collect()
     };
@@ -1490,7 +1526,7 @@ fn merged_copy_survivors(
         .map(|t| t.id.0.clone())
         .filter(|id| !hidden.contains(id))
         .collect();
-    Box::new(move |id: &str| map.survivor_of(id, &|t| shown.contains(t)))
+    Box::new(move |id: &str| merges.survivor_of(id, &|t| shown.contains(t)))
 }
 
 /// `heldOnThisDevice`: the unconfirmed ids this device's own lists hold today for a track the
