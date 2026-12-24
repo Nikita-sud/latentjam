@@ -311,6 +311,8 @@ fun NowPlayingScreen(
     sleepTimerRequest: Int = 0,
     onGoToAlbum: ((TrackDescriptor) -> Unit)? = null,
     onGoToArtist: ((TrackDescriptor) -> Unit)? = null,
+    /** Whether the library has the song's album, artist and dot on the Map to lead to ([libraryRow]). */
+    leadsToLibrary: (TrackDescriptor) -> Boolean = { true },
     /** Opens the place the queue came from; false when it cannot be found again. */
     onOpenSource: (() -> Boolean)? = null,
     smartQueueLength: Int = DEFAULT_SMART_QUEUE_LENGTH,
@@ -661,7 +663,7 @@ fun NowPlayingScreen(
                                                 stats = trackStats,
                                                 // A temporary track's file is the app's own copy, and the map has no dot for it.
                                                 onEditTags = onEditTags?.takeUnless { isTemporaryTrack(track) }?.let { edit -> { edit(track) } },
-                                                onShowOnMap = onShowOnMap?.takeUnless { isTemporaryTrack(track) }?.let { show -> { show(track) } },
+                                                onShowOnMap = onShowOnMap?.takeIf { !isTemporaryTrack(track) && leadsToLibrary(track) }?.let { show -> { show(track) } },
                                                 onClose = { flipped = false },
                                                 onOpenEqualizer = onOpenEqualizer,
                                             )
@@ -728,7 +730,7 @@ fun NowPlayingScreen(
                                         ) {
                                             // A temporary track's artist and album are no collections of the library.
                                             val linksAllowed = surface.allows(PlayerEntry.ARTIST_ALBUM_LINKS) &&
-                                                !isTemporaryTrack(shownTrack)
+                                                !isTemporaryTrack(shownTrack) && shownTrack?.let(leadsToLibrary) == true
                                             val artist = shownTrack?.artist
                                             val album = shownTrack?.album?.takeIf { it.isNotBlank() }
                                             MetadataLink(

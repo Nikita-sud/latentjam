@@ -1901,10 +1901,13 @@ private fun AppShell(
             }
         }
 
+        /** Where the album, artist and Map actions of [track] lead; null: they are not offered. */
+        fun libraryRowOf(track: TrackDescriptor): TrackId? = libraryRow(track.id, tracksById, libraryIndexingRequest)
+
         // The page assembles on arrival at the tab, and MapTab's focus effect fires as soon as
         // it is ready — so the action works even before the first Map visit.
         fun showTrackOnMap(track: TrackDescriptor) {
-            mapPage.focusMapOn(track.id)
+            mapPage.focusMapOn(libraryRowOf(track) ?: return)
             updateTrackSelection(emptySet())
             updateSelectedCollection(null)
             showSearch = false
@@ -2031,8 +2034,7 @@ private fun AppShell(
         }
 
         fun showAlbumOf(track: TrackDescriptor) {
-            val album = catalog?.albums
-                ?.firstOrNull { group -> group.tracks.any { it.id == track.id } } ?: return
+            val album = albumDestination(libraryRowOf(track), catalog) ?: return
             openCollection(
                 build = { album.toSelection() },
                 afterOpen = {
@@ -2060,7 +2062,7 @@ private fun AppShell(
         }
 
         fun showArtistOf(track: TrackDescriptor) {
-            val artists = artistDestinations(track, catalog)
+            val artists = artistDestinations(libraryRowOf(track), catalog)
             if (artists.size == 1) {
                 showArtist(artists.single())
             } else if (artists.isNotEmpty()) {
@@ -3929,6 +3931,7 @@ private fun AppShell(
                         // it first would change the root the open is guarded against mid-flight.
                         onGoToAlbum = { track -> showAlbumOf(track) },
                         onGoToArtist = { track -> showArtistOf(track) },
+                        leadsToLibrary = { track -> libraryRowOf(track) != null },
                         onOpenSource = queueSource?.let { source -> { openQueueSource(source) } },
                         smartQueueLength = smartQueueLength,
                         onSmartQueueLength = settings::setSmartQueueLength,
@@ -4040,7 +4043,7 @@ private fun AppShell(
                 } else null,
                 isFavorite = target.id in favoriteIds,
                 onToggleFavorite = { toggleFavorite(target.id) },
-                onShowOnMap = if (StartPage.MAP in visiblePages && !temporary) {
+                onShowOnMap = if (StartPage.MAP in visiblePages && libraryRowOf(target) != null) {
                     { showTrackOnMap(target) }
                 } else null,
                 onAddToPlaylist = { sheets.addToPlaylistSelection = listOf(target) },
@@ -4137,10 +4140,10 @@ private fun AppShell(
                         }
                     }
                 },
-                onGoToAlbum = target.album?.takeIf { it.isNotBlank() && !temporary }?.let {
+                onGoToAlbum = target.album?.takeIf { it.isNotBlank() && libraryRowOf(target) != null }?.let {
                     { showAlbumOf(target) }
                 },
-                onGoToArtist = target.artist?.takeIf { it.isNotBlank() && !temporary }?.let {
+                onGoToArtist = target.artist?.takeIf { it.isNotBlank() && libraryRowOf(target) != null }?.let {
                     { showArtistOf(target) }
                 },
                 onInfo = {

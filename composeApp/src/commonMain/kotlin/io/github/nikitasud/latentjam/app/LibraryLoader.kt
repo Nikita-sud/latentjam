@@ -90,9 +90,11 @@ internal class LibraryLoader(
         notShown: Set<TrackId>,
         shadowed: List<TrackDescriptor> = emptyList(),
         outOfReach: Set<TrackId> = emptySet(),
+        listedCopies: Map<TrackId, TrackId> = emptyMap(),
     ) {
         mutableTracks.value = value
-        mutableIndexingRequest.value = AutomaticIndexingRequest(value, authoritative, notShown, shadowed, outOfReach)
+        mutableIndexingRequest.value =
+            AutomaticIndexingRequest(value, authoritative, notShown, shadowed, outOfReach, listedCopies)
     }
 
     /**
@@ -108,6 +110,7 @@ internal class LibraryLoader(
             notShown = request?.notShown.orEmpty() + hidden,
             shadowed = request?.shadowed.orEmpty().filterNot { it.id in hidden },
             outOfReach = request?.outOfReach.orEmpty(),
+            listedCopies = request?.listedCopies.orEmpty(),
         )
     }
 
@@ -164,6 +167,7 @@ internal class LibraryLoader(
             notShown = scan.notShown,
             shadowed = scan.shadowed,
             outOfReach = scan.outOfReach,
+            listedCopies = scan.listedCopies,
         )
         // A recovered app ID may now point at a different MediaStore row. Only relocated
         // queued tracks need a media-source replacement; an ordinary scan leaves playback alone.
@@ -213,6 +217,7 @@ internal class LibraryLoader(
                 notShown = request.notShown,
                 shadowed = request.shadowed,
                 outOfReach = request.outOfReach,
+                listedCopies = request.listedCopies,
             )
             // A playing or soon-playing song that turned out to name no album loses a borrowed
             // cover (issue #12): the player, notification and widget follow at once. Only the

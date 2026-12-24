@@ -107,6 +107,7 @@ class IosHiddenAndShadowedTest {
         assertEquals(listOf("ios-media:2", "ios-media:1"), rowsOf(scan, "ios-media:2", "ios-media:1", "gone"))
         assertEquals(listOf(song), scan.shadowed)
         assertTrue(song.id in scan.notShown)
+        assertEquals(mapOf(song.id to copy.id), scan.listedCopies)
         // The backup describes the id by it; who looks for a song by its tags still finds one copy.
         assertEquals(listOf(song), library.shadowedTracks())
         assertFalse(library.allKnownTracks().any { it.id == song.id })

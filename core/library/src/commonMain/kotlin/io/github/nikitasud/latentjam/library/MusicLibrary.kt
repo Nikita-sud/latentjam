@@ -60,6 +60,8 @@ public data class LibraryScan(
      * They come back under the same ids with the card: a saved queue that names one waits for it.
      */
     public val outOfReach: Set<TrackId> = emptySet(),
+    /** For a song that a copy in [tracks] stands in for ([shadowed]), that copy: its album, artists and place on the Map. */
+    public val listedCopies: Map<TrackId, TrackId> = emptyMap(),
 )
 
 /**

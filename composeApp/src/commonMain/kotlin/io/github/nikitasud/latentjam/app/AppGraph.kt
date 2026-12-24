@@ -1554,6 +1554,8 @@ internal data class AutomaticIndexingRequest(
     val shadowed: List<TrackDescriptor> = emptyList(),
     /** Those of [notShown] on a card that is out and that the system no longer lists (LibraryScan.outOfReach). */
     val outOfReach: Set<TrackId> = emptySet(),
+    /** For each of [shadowed], its copy in [tracks] (LibraryScan.listedCopies). */
+    val listedCopies: Map<TrackId, TrackId> = emptyMap(),
 )
 
 /**

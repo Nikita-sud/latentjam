@@ -166,12 +166,16 @@ internal class IosMusicLibrary(
         val shown = merged.listed
             .filterNot { it.id.value in hidden }
             .sortedBy { it.title?.lowercase() ?: "" }
+        val shownIds = shown.mapTo(HashSet()) { it.id }
         return LibraryScan(
             tracks = shown,
             complete = isCompleteSnapshot(snapshot, excludedSources),
             // Hidden, of a source switched off, or a Music.app song an import stands in for: out of sight, not gone.
             notShown = notShownIds(known = snapshot.documents + snapshot.device, shown = shown),
             shadowed = merged.shadowed.filterNot { it.id.value in hidden },
+            listedCopies = buildMap {
+                for ((song, copies) in merged.copies) copies.firstOrNull { it in shownIds }?.let { put(song, it) }
+            },
         )
     }
 
@@ -413,19 +417,29 @@ internal class IosMusicLibrary(
         val documentsByIdentity = documents
             .mapNotNull { track -> duplicateIdentity(track)?.let { it to track } }
             .groupBy({ it.first }, { it.second })
+        val copies = HashMap<TrackId, List<TrackId>>()
         val (shadowed, uniqueDevice) = device.partition { candidate ->
             val identity = duplicateIdentity(candidate) ?: return@partition false
-            documentsByIdentity[identity].orEmpty().any { document ->
+            val same = documentsByIdentity[identity].orEmpty().filter { document ->
                 val left = document.durationMs
                 val right = candidate.durationMs
                 left != null && right != null && kotlin.math.abs(left - right) <= DUPLICATE_DURATION_TOLERANCE_MS
             }
+            if (same.isNotEmpty()) copies[candidate.id] = same.map { it.id }
+            same.isNotEmpty()
         }
-        return MergedSources(listed = (documents + uniqueDevice).distinctBy { it.id }, shadowed = shadowed)
+        return MergedSources((documents + uniqueDevice).distinctBy { it.id }, shadowed, copies)
     }
 
-    /** The two halves as one library: one copy of each recording, and the Music.app songs an import stands in for. */
-    private class MergedSources(val listed: List<TrackDescriptor>, val shadowed: List<TrackDescriptor>)
+    /**
+     * The two halves as one library: one copy of each recording, and the Music.app songs an import stands in for,
+     * with the imports that do ([copies]).
+     */
+    private class MergedSources(
+        val listed: List<TrackDescriptor>,
+        val shadowed: List<TrackDescriptor>,
+        val copies: Map<TrackId, List<TrackId>>,
+    )
 
     private fun duplicateIdentity(track: TrackDescriptor): String? {
         val title = track.title.normalizedIdentityPart() ?: return null
