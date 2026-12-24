@@ -47,7 +47,7 @@ mod page_order;
 mod page_shots;
 mod pages;
 mod panel;
-mod playlists;
+pub mod playlists;
 #[cfg(test)]
 mod privacy_shots;
 #[cfg(test)]

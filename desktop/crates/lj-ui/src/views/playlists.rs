@@ -4,11 +4,12 @@
 //! Playlists: the four automatic cards, the listener's playlists, and a playlist's page (rows
 //! dragged into a new place while it is in Custom order).
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Weak};
 
 use iced::widget::{button, column, container, row, scrollable, tooltip, Space};
 use iced::{Alignment, Length, Padding};
-use lj_library::AutoPlaylistKind;
+use lj_library::{AutoPlaylistKind, Playlist};
 
 use super::pages::{
     hero, hero_buttons, hero_picture, hero_side, list_body, main_area, selection_header,
@@ -16,7 +17,9 @@ use super::pages::{
 };
 use super::rows::{item, song_row, virtual_list};
 use super::El;
+use crate::app::cover_edit::PICTURE_WALK;
 use crate::app::extra::{auto_name, playlist_sort_label, PlDrag, PlRef, X};
+use crate::app::library::Lib;
 use crate::app::m3u::M3;
 use crate::app::{App, Message, Page, HERO_COVER, MAIN_LIST, TILE_COVER};
 use crate::strings as s;
@@ -34,34 +37,65 @@ use crate::ui::widgets::row::{anchor, row as row_area};
 const CARD: f32 = 150.0;
 const CARD_NARROW: f32 = 112.0;
 
+/// The playlists' rows start at most this far below the top of their page (the cards wrap onto
+/// more lines in a narrow window): that much more of them is built than the window shows.
+const ABOVE_ROWS: f32 = 1000.0;
+
 fn total_ms(app: &App, songs: &[usize]) -> i64 {
     songs.iter().map(|&i| app.lib.songs[i].duration_ms).sum()
 }
 
-fn tracks_and_time(app: &App, songs: &[usize]) -> String {
-    let ms = total_ms(app, songs);
-    if songs.is_empty() {
+fn tracks_and_time(count: usize, ms: i64) -> String {
+    if count == 0 {
         return s::tracks(0);
     }
-    format!(
-        "{} \u{2022} {}",
-        s::tracks(songs.len()),
-        s::duration_words(ms)
-    )
+    format!("{} \u{2022} {}", s::tracks(count), s::duration_words(ms))
 }
 
-/// The songs of a stored playlist that are in the library, in its own order.
-fn user_songs(app: &App, id: &str) -> Vec<usize> {
-    app.x
-        .stores
-        .playlist(id)
-        .map(|p| {
-            p.track_ids
-                .iter()
-                .filter_map(|t| app.lib.by_id.get(t).copied())
-                .collect()
-        })
-        .unwrap_or_default()
+/// What a playlist's row says of its songs that are in the library.
+#[derive(Clone, Default)]
+struct Summary {
+    count: usize,
+    ms: i64,
+    /// The songs its picture is looked for in, from its first.
+    first: Arc<[usize]>,
+}
+
+/// The rows' summaries, kept from one redraw to the next: a long playlist is many look-ups.
+#[derive(Default)]
+pub struct Summaries {
+    /// The library and the lists ([`crate::app::data::Stores::lists_revision`]) they are of.
+    of: (Weak<Lib>, u64),
+    by_id: HashMap<String, Summary>,
+    /// How many were made.
+    #[cfg(test)]
+    pub made: usize,
+}
+
+fn summary(app: &App, playlist: &Playlist) -> Summary {
+    let mut kept = app.x.playlist_summaries.borrow_mut();
+    let revision = app.x.stores.lists_revision;
+    if kept.of.1 != revision || !std::ptr::eq(kept.of.0.as_ptr(), Arc::as_ptr(&app.lib)) {
+        kept.of = (Arc::downgrade(&app.lib), revision);
+        kept.by_id.clear();
+    }
+    if let Some(summary) = kept.by_id.get(&playlist.id) {
+        return summary.clone();
+    }
+    let songs: Vec<usize> = (playlist.track_ids.iter())
+        .filter_map(|t| app.lib.by_id.get(t).copied())
+        .collect();
+    let summary = Summary {
+        count: songs.len(),
+        ms: total_ms(app, &songs),
+        first: songs.iter().take(PICTURE_WALK).copied().collect(),
+    };
+    #[cfg(test)]
+    {
+        kept.made += 1;
+    }
+    kept.by_id.insert(playlist.id.clone(), summary.clone());
+    summary
 }
 
 fn auto_card<'a>(app: &'a App, kind: AutoPlaylistKind, side: f32) -> El<'a> {
@@ -94,8 +128,8 @@ fn playlist_row<'a>(app: &'a App, n: usize) -> El<'a> {
     let Some(pl) = app.x.stores.playlist_list.get(n) else {
         return Space::new().into();
     };
-    let songs = user_songs(app, &pl.id);
-    let picture = app.playlist_picture(&pl.id, &songs, TILE_COVER);
+    let songs = summary(app, pl);
+    let picture = app.playlist_picture(&pl.id, &songs.first, TILE_COVER);
     let mut name = row![clip(pl.name.clone(), BODY).color(p.on)]
         .spacing(6)
         .align_y(Alignment::Center);
@@ -112,7 +146,7 @@ fn playlist_row<'a>(app: &'a App, n: usize) -> El<'a> {
             cover(p, picture, TILE_COVER.0, app.look.r(TILE_COVER.1), 1.0),
             column![
                 name,
-                clip(tracks_and_time(app, &songs), SECONDARY).color(p.dim)
+                clip(tracks_and_time(songs.count, songs.ms), SECONDARY).color(p.dim)
             ]
             .width(Length::Fill),
             icon(Icon::ChevronRight, 20.0, p.dim, true),
@@ -231,11 +265,25 @@ pub fn page<'a>(app: &'a App, f: &Frame) -> El<'a> {
         );
     }
     let count = app.x.stores.playlist_list.len();
-    let rows: Vec<El<'a>> = (0..count).map(|n| playlist_row(app, n)).collect();
+    let range = vlist::uniform(
+        count,
+        size::GROUP_ROW,
+        (app.list.scroll - ABOVE_ROWS).max(0.0),
+        app.list_height().max(200.0) + ABOVE_ROWS,
+        size::GROUP_ROW * 4.0,
+    );
+    let rows: Vec<El<'a>> = range.clone().map(|n| playlist_row(app, n)).collect();
     if count > 1 {
         let ghost = app.x.pl_drag.filter(|&d| d < count);
         let ghost = ghost.map(|d| playlist_row(app, d));
-        col = col.push(draggable(app, rows, 0, count, size::GROUP_ROW, ghost));
+        col = col.push(draggable(
+            app,
+            rows,
+            range.start,
+            count,
+            size::GROUP_ROW,
+            ghost,
+        ));
     } else {
         col = col.extend(rows);
     }
@@ -305,7 +353,11 @@ pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
     };
     let mut info = column![
         clip(title, ALBUM_TITLE).color(p.on),
-        label(tracks_and_time(app, &songs), BODY, p.dim),
+        label(
+            tracks_and_time(songs.len(), total_ms(app, &songs)),
+            BODY,
+            p.dim
+        ),
     ];
     if !app.x.pl_gone.is_empty() {
         let remove = button(label(

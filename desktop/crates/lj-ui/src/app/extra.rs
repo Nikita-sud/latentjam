@@ -420,6 +420,8 @@ pub struct State {
     /// In a narrow window: a section is open (else the list of sections).
     pub section_open: bool,
     pub pl_drag: Option<usize>,
+    /// What the Playlists page's rows say.
+    pub playlist_summaries: std::cell::RefCell<crate::views::playlists::Summaries>,
     /// The scan `scanned` is from (`scan_generation` then).
     pub scanned_by: u64,
     /// Libraries begun to be built (`Lib::build`).
@@ -521,6 +523,7 @@ impl State {
             section: Section::Appearance,
             section_open: false,
             pl_drag: None,
+            playlist_summaries: Default::default(),
             scanned_by: 0,
             library_builds: 0,
             m3u_held: None,

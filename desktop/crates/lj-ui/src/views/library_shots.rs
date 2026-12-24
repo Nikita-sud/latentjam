@@ -810,6 +810,61 @@ fn many_playlists(a: &mut App, root: &Path, count: usize) {
     a.x.stores = Stores::open(&root.join("data"));
 }
 
+fn lists_drawn(a: &App, r: &iced::Renderer) -> Vec<String> {
+    (texts(r, a).into_iter().map(|(t, _)| t))
+        .filter(|t| t.starts_with("List "))
+        .collect()
+}
+
+#[test]
+fn only_the_playlists_near_the_window_are_built() {
+    let root = scratch("lib-pl-many");
+    let r = renderer();
+    let mut a = window(&root, rock());
+    many_playlists(&mut a, &root, 500);
+    let _ = a.update(Message::Go(Page::Playlists));
+    let drawn = lists_drawn(&a, &r);
+    assert_eq!(drawn[0], "List 000");
+    assert!((10..60).contains(&drawn.len()), "{} rows", drawn.len());
+    // Scrolled down, the rows there; the last one is reached.
+    a.list.scroll = 200.0 * size::GROUP_ROW;
+    let drawn = lists_drawn(&a, &r);
+    assert!((10..60).contains(&drawn.len()), "{} rows", drawn.len());
+    assert!(drawn.contains(&"List 200".to_string()), "{drawn:?}");
+    a.list.scroll = 500.0 * size::GROUP_ROW;
+    assert!(lists_drawn(&a, &r).contains(&"List 499".to_string()));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_playlists_row_is_counted_once_until_the_lists_or_the_library_change() {
+    let root = scratch("lib-pl-counts");
+    let r = renderer();
+    let mut a = window(&root, rock());
+    many_playlists(&mut a, &root, 500);
+    let _ = a.update(Message::Go(Page::Playlists));
+    let made = |a: &App| a.x.playlist_summaries.borrow().made;
+    let rows = lists_drawn(&a, &r).len();
+    assert_eq!(made(&a), rows);
+    let _ = lists_drawn(&a, &r);
+    assert_eq!(made(&a), rows, "counted again for a redraw");
+    let cherry = at(&a, "Cherry");
+    let _ = a.update(Message::X(X::AddTo("p0".into(), Arc::from([cherry]))));
+    let two = |a: &App| {
+        texts(&r, a)
+            .iter()
+            .any(|(t, _)| t.starts_with(&s::tracks(2)))
+    };
+    assert!(two(&a), "the new count");
+    let without: Vec<Track> = (a.lib.core.iter())
+        .filter(|t| t.title != "Cherry")
+        .cloned()
+        .collect();
+    show(&mut a, without);
+    assert!(!two(&a), "a song gone from the library");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// "Add to playlist" with more playlists than the window is high: the menu stays inside the
 /// window, and the last playlist is reached with the wheel.
 #[test]
