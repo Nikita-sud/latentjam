@@ -180,7 +180,7 @@ impl App {
                     .window_shown
                     .load(std::sync::atomic::Ordering::Relaxed)
                 {
-                    self.lyrics_glide.frame(self.clock.now_ms())
+                    self.lyrics_glide.frame(self.clock.steady_ms())
                 } else {
                     self.lyrics_glide.finish()
                 };
@@ -540,13 +540,13 @@ impl App {
             Message::LyricsHand(on) => {
                 // The hand has the list from this moment: no frame moves it under it.
                 self.lyrics_glide.stop();
-                match self.lyrics_follow.hand(on, self.clock.now_ms()) {
+                match self.lyrics_follow.hand(on, self.clock.steady_ms()) {
                     Some(ms) => hold_timer(ms),
                     None => Task::none(),
                 }
             }
             Message::LyricsAimed(a) => {
-                let now = self.clock.now_ms();
+                let now = self.clock.steady_ms();
                 // Measured before a hand came, or for a panel since closed: nothing to do.
                 if self.panel != Some(Panel::Lyrics) || self.lyrics_follow.held(now) {
                     return Task::none();
@@ -564,7 +564,7 @@ impl App {
                 }
                 jump.map_or_else(Task::none, put_lyrics)
             }
-            Message::LyricsHoldOver => match self.lyrics_follow.hold_over(self.clock.now_ms()) {
+            Message::LyricsHoldOver => match self.lyrics_follow.hold_over(self.clock.steady_ms()) {
                 super::lyrics::HoldOver::Again(ms) => hold_timer(ms),
                 // `follow_lyrics`, after every message, aims at the line being sung.
                 super::lyrics::HoldOver::Follow | super::lyrics::HoldOver::Nothing => Task::none(),
@@ -841,7 +841,7 @@ impl App {
             return Task::none();
         };
         let line = super::lyrics::followed(l, self.ps.position_ms);
-        match self.lyrics_follow.aim(line, self.clock.now_ms()) {
+        match self.lyrics_follow.aim(line, self.clock.steady_ms()) {
             super::lyrics::Aim::Stay => Task::none(),
             // New words from their top: nothing on screen to travel from.
             super::lyrics::Aim::Top => {
