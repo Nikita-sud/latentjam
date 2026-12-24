@@ -15,6 +15,7 @@ import io.github.nikitasud.latentjam.history.RecentSearches
 import io.github.nikitasud.latentjam.history.SmartExclusionState
 import io.github.nikitasud.latentjam.history.SmartExclusions
 import io.github.nikitasud.latentjam.history.epochMillis
+import io.github.nikitasud.latentjam.history.isImported
 import io.github.nikitasud.latentjam.library.AlbumSort
 import io.github.nikitasud.latentjam.library.FolderSort
 import io.github.nikitasud.latentjam.library.MusicLibrary
@@ -1595,7 +1596,10 @@ internal class LocalBackupService(
         val sections = chosenSections.without(unproven.missing)
         fun modeOf(section: LocalBackupSection) = if (section == unproven.last) LocalBackupRestoreMode.MERGE else mode
         val currentTracks = library.allKnownTracks().distinctBy { it.id }
-        val resolver = TrackReferenceResolver(currentTracks, snapshot.tracks, library.shadowedTracks())
+        val resolver = TrackReferenceResolver(
+            currentTracks, snapshot.tracks, library.shadowedTracks(),
+            oggLengthsGuessed = !snapshot.complete, listenedHere = oggListensOfThisDevice(snapshot),
+        )
         val confirmed = resolver.resolveAll(snapshot.tracks)
         // Matching none of the references is not evidence that the tracks are gone: Android returns
         // no tracks without the media permission or after a failed provider query, and iOS skips the
@@ -2007,6 +2011,22 @@ internal class LocalBackupService(
     }
 
     /**
+     * The Ogg references of [snapshot], a backup of 0.9.9 or older, with a listen that this device's own log holds
+     * as well, begun in the same millisecond: the id named that song here. A listen imported from another service
+     * says nothing, for every phone it was imported on has it.
+     */
+    private suspend fun oggListensOfThisDevice(snapshot: LocalBackupSnapshot): Set<String> {
+        if (snapshot.complete) return emptySet()
+        val saved = snapshot.listeningHistory
+            .filter { it.trackReferenceId.isOggPath() }
+            .mapTo(HashSet()) { it.trackReferenceId to it.startedAtMs }
+        if (saved.isEmpty()) return emptySet()
+        return history.allEvents()
+            .filter { !it.isImported && (it.trackId.value to it.startedAtMs) in saved }
+            .mapTo(HashSet()) { it.trackId.value }
+    }
+
+    /**
      * Merges restored hearts into the current ones as one compare-and-set ([mergedFavorites] says
      * how): a heart toggled while the restore runs is never overwritten, the merge simply starts
      * again from the list that heart produced.
@@ -2033,6 +2053,13 @@ internal class LocalBackupService(
          * its tags the listed copy is, which the two together would leave ambiguous.
          */
         shadowed: List<TrackDescriptor>,
+        /**
+         * True for a backup of 0.9.9 or older. On an iPhone it holds guessed lengths of the Ogg songs, minutes off
+         * for some, where the library has the true ones now.
+         */
+        private val oggLengthsGuessed: Boolean,
+        /** The Ogg references a listen shows to be this device's own ([oggListensOfThisDevice]). */
+        private val listenedHere: Set<String>,
     ) {
         private val normalizedById = references.associate { it.originalId to NormalizedReference(it) }
         private val requestedMetadataKeys = hashSetOf<MetadataKey>().apply {
@@ -2042,43 +2069,20 @@ internal class LocalBackupService(
                 add(MetadataKey(title, reference.artist, null))
             }
         }
+        /** The title, artist and album that several references share: two songs of one name, or two copies of one. */
+        private val sharedMetadataKeys = hashSetOf<MetadataKey>().apply {
+            val seen = hashSetOf<MetadataKey>()
+            normalizedById.values.forEach { reference ->
+                val title = reference.title ?: return@forEach
+                val key = MetadataKey(title, reference.artist, reference.album)
+                if (!seen.add(key)) add(key)
+            }
+        }
         private val indexedTracks = tracks.map { IndexedTrack(it) }
         private val exactById = (shadowed.map { IndexedTrack(it) } + indexedTracks)
             .filter { it.track.id.value in normalizedById }
             .associateBy { it.track.id.value }
 
-        /**
-         * True while the id space is confirmed: every described reference still fits the track that
-         * holds its id. One described reference whose track is gone, or whose id now names a
-         * different track, means the media database was rebuilt or an id was reused, and a reference
-         * captured without any field then has nothing left to confirm it. A snapshot that describes
-         * no reference at all has no evidence against its ids, so its bare ids are accepted.
-         */
-        private val idsPreserved: Boolean = normalizedById.all { (id, reference) ->
-            if (!reference.hasIdentity) return@all true
-            val candidate = exactById[id] ?: return@all false
-            reference.isCompatibleWith(candidate)
-        }
-
-        /**
-         * True while the backup's ids are this device's: of the described references whose id the
-         * library still holds, at least half still describe that very track. Another device's backup
-         * meets its ids here only by chance, and then hardly one of them fits. Weaker than
-         * [idsPreserved] on purpose: tags edited since the backup, or a card that is out, leave some
-         * references unconfirmed without making the rest of the ids anyone else's.
-         */
-        val idsTrusted: Boolean = run {
-            var held = 0
-            var fitting = 0
-            normalizedById.forEach { (id, reference) ->
-                if (!reference.hasIdentity) return@forEach
-                val candidate = exactById[id] ?: return@forEach
-                held++
-                // A reference that gives a length alone fits any track of that length: no evidence for the ids.
-                if (reference.title != null && reference.isCompatibleWith(candidate)) fitting++
-            }
-            fitting > 0 && fitting * 2 >= held
-        }
         private val metadataByKey: Map<MetadataKey, MetadataCandidates> = buildMap {
             val builders = mutableMapOf<MetadataKey, MutableList<IndexedTrack>>()
             indexedTracks.forEach { indexed ->
@@ -2097,6 +2101,66 @@ internal class LocalBackupService(
                 }
             }
             builders.forEach { (key, candidates) -> put(key, MetadataCandidates(candidates)) }
+        }
+
+        /**
+         * True while the backup's ids are this device's: of the described references whose id the
+         * library still holds, at least half still describe that very track. Another device's backup
+         * meets its ids here only by chance, and then hardly one of them fits. Weaker than
+         * [idsPreserved] on purpose: tags edited since the backup, or a card that is out, leave some
+         * references unconfirmed without making the rest of the ids anyone else's.
+         */
+        val idsTrusted: Boolean = run {
+            var held = 0
+            var fitting = 0
+            normalizedById.forEach { (id, reference) ->
+                if (!reference.hasIdentity) return@forEach
+                val candidate = exactById[id] ?: return@forEach
+                held++
+                // A reference that gives a length alone fits any track of that length: no evidence for the ids.
+                if (reference.title != null && fits(id, reference, candidate)) fitting++
+            }
+            fitting > 0 && fitting * 2 >= held
+        }
+
+        /**
+         * True while the id space is confirmed: every described reference still fits the track that
+         * holds its id. One described reference whose track is gone, or whose id now names a
+         * different track, means the media database was rebuilt or an id was reused, and a reference
+         * captured without any field then has nothing left to confirm it. A snapshot that describes
+         * no reference at all has no evidence against its ids, so its bare ids are accepted.
+         */
+        private val idsPreserved: Boolean = normalizedById.all { (id, reference) ->
+            if (!reference.hasIdentity) return@all true
+            val candidate = exactById[id] ?: return@all false
+            stillNames(id, reference, candidate)
+        }
+
+        /** Whether [reference] describes [candidate], the track that holds its [id], on its own evidence. */
+        private fun fits(id: String, reference: NormalizedReference, candidate: IndexedTrack): Boolean =
+            reference.isCompatibleWith(candidate) || isOggOfGuessedLength(id, reference, candidate) &&
+                (id in listenedHere || isTheOnlySongOfItsTags(reference))
+
+        /** [fits], or an Ogg song that differs in its length alone, where the ids are this device's. */
+        private fun stillNames(id: String, reference: NormalizedReference, candidate: IndexedTrack): Boolean =
+            fits(id, reference, candidate) || idsTrusted && isOggOfGuessedLength(id, reference, candidate)
+
+        /**
+         * Whether [reference] and [candidate] are one imported Ogg file by path, title, artist and album, so that the
+         * saved length, a guess, may be passed over. That alone is no proof: an untagged file is titled by its name,
+         * and another phone has its own "Track 01.ogg". Android's ids are numbers, so none of its songs is one.
+         */
+        private fun isOggOfGuessedLength(id: String, reference: NormalizedReference, candidate: IndexedTrack): Boolean =
+            oggLengthsGuessed && id.isOggPath() && reference.title != null &&
+                reference.title == candidate.title && reference.artist == candidate.artist &&
+                reference.album == candidate.album
+
+        /** Whether title, artist and album are all known, and name one song in the backup and one in the library. */
+        private fun isTheOnlySongOfItsTags(reference: NormalizedReference): Boolean {
+            val title = reference.title ?: return false
+            if (reference.artist == null || reference.album == null) return false
+            val key = MetadataKey(title, reference.artist, reference.album)
+            return key !in sharedMetadataKeys && metadataByKey[key]?.isSingle == true
         }
 
         /**
@@ -2154,7 +2218,7 @@ internal class LocalBackupService(
                 // for same-device restores, so it is accepted only while every described reference
                 // confirms that the device still holds the ids the export saw.
                 val matches = if (normalized.hasIdentity) {
-                    normalized.isCompatibleWith(exact)
+                    stillNames(reference.originalId, normalized, exact)
                 } else {
                     idsPreserved
                 }
@@ -2220,6 +2284,8 @@ internal class LocalBackupService(
     private class MetadataCandidates(private val tracks: List<IndexedTrack>) {
         private var durationSorted: List<IndexedTrack>? = null
 
+        val isSingle: Boolean get() = tracks.size == 1
+
         fun uniqueNear(durationMs: Long?): TrackId? = uniqueTrackNear(durationMs)?.track?.id
 
         fun uniqueTrackNear(durationMs: Long?): IndexedTrack? {
@@ -2277,7 +2343,9 @@ internal class LocalBackupService(
      * this function only has to keep the log ordered: a stable sort leaves listens recorded in the
      * same millisecond in local-before-imported order. A v11 backup carries no pick surface or personal flag, and
      * no backup carries [ListenEvent.leftAtMs], so these are left out of a listen's identity and the copy already on
-     * the device wins.
+     * the device wins. A listen imported from another service is written with the length its song had then
+     * ([ListenEvent.isImported]), and that of an iPhone's Ogg song was a guess up to 0.9.9: such a listen is one
+     * whatever its length.
      */
     private fun mergeHistoryLog(
         existing: List<ListenEvent>,
@@ -2285,7 +2353,9 @@ internal class LocalBackupService(
     ): List<ListenEvent> = (existing + imported)
         .distinctBy { event ->
             val origin = event.origin
-            if (origin?.pickSurface == null && origin?.personalChanged == null) {
+            if (event.isImported && event.trackId.value.isOggPath()) {
+                event.copy(playedMs = 0L, trackDurationMs = null, completed = false, origin = null, leftAtMs = null)
+            } else if (origin?.pickSurface == null && origin?.personalChanged == null) {
                 if (event.leftAtMs == null) event else event.copy(leftAtMs = null)
             } else {
                 event.copy(origin = origin.copy(pickSurface = null, personalChanged = null), leftAtMs = null)
@@ -2428,6 +2498,11 @@ private fun String?.normalizedBackupIdentity(): String? = this
     ?.joinToString(" ")
     ?.let { normalizeUnicode(it, UnicodeForm.NFC) }
     ?.takeIf(String::isNotEmpty)
+
+/** Whether this track id is the path of an imported Ogg file, as an iPhone's ids are. */
+private fun String.isOggPath(): Boolean = substringAfterLast('.', "").lowercase() in OGG_PATH_EXTENSIONS
+
+private val OGG_PATH_EXTENSIONS = setOf("ogg", "oga", "opus")
 
 private fun backupDurationsNear(first: Long, second: Long): Boolean =
     if (first >= second) second >= first - LOCAL_BACKUP_DURATION_TOLERANCE_MS
