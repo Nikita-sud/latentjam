@@ -72,6 +72,17 @@ class AlacPcmTest {
     }
 
     @Test
+    fun sumsPastThirtyTwoBitsWrapAround() {
+        // A 32-bit packet whose prediction runs past the range on purpose; the format takes the low 32 bits. An
+        // optimising compiler that may assume such sums never happen decodes it wrong.
+        val packet = resource("wrap32.packet")
+        assertNotNull(AlacPacketDecoder.open(resource("wrap32.cookie"))).use { decoder ->
+            val pcm = assertNotNull(decoder.decode(packet, 0, packet.size))
+            assertContentEquals(resource("wrap32.pcm"), pcm.bytes.copyOf(pcm.length))
+        }
+    }
+
+    @Test
     fun anUnreadableConfigurationOpensNoDecoder() {
         assertNull(AlacPacketDecoder.open(ByteArray(10)))
         assertNull(AlacPacketDecoder.open(ByteArray(24))) // frame length 0, bit depth 0

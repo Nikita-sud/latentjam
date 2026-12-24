@@ -7,6 +7,9 @@ add_library(lj_equalizer SHARED lj_equalizer.cpp lj_loudness.cpp vendor/libebur1
 # Apple's ALAC decoder (Apache-2.0): Android has none, so Apple Lossless .m4a would play silently (issue #34).
 set(LJ_ALAC_SOURCES vendor/alac/ALACDecoder.cpp vendor/alac/ALACBitUtilities.c vendor/alac/EndianPortable.c
     vendor/alac/ag_dec.c vendor/alac/dp_dec.c vendor/alac/matrix_dec.c)
+# Apple's code counts on 32-bit sums wrapping around, which C leaves undefined: without this the optimiser decodes some
+# 32-bit packets wrong.
+set_source_files_properties(${LJ_ALAC_SOURCES} PROPERTIES COMPILE_OPTIONS -fwrapv)
 # LatentJam's own AAC decoder: the system one of older Android versions drops frames of ordinary files (issue #47).
 set(LJ_AAC_SOURCES aac/lj_aac.cpp aac/lj_aac_sbr.cpp aac/lj_aac_ps.cpp)
 target_compile_options(lj_equalizer PRIVATE -O3 -ffp-contract=off -fno-fast-math)
