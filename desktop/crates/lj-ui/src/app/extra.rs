@@ -2088,7 +2088,7 @@ impl App {
                 {
                     self.x.dialog = None;
                 }
-                Task::none()
+                self.duplicates_after_analysis()
             }
             X::AnalysisPause(on) => {
                 self.deps.analysis.set_paused(on);
@@ -2558,7 +2558,7 @@ impl App {
                     }
                     _ => self.x.dialog = None,
                 }
-                Task::none()
+                self.duplicates_after_analysis()
             }
             X::Discard => {
                 self.x.dialog = None;

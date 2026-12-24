@@ -432,7 +432,7 @@ fn not_duplicates_is_remembered_and_undo_forgets_it() {
     .expect("the verdicts");
     let again = scan_job(job, &AtomicBool::new(false), &mut |_| {}).expect("scan");
     assert!(
-        again.is_empty(),
+        again.groups.is_empty(),
         "a group said not to be duplicates stays apart"
     );
 
@@ -2637,4 +2637,81 @@ fn ending_in_a_merge_moves_no_further_file() {
     let mut hidden = hidden_on_disk(&three.data);
     hidden.sort();
     assert_eq!(hidden, three.copies[1..]);
+}
+
+/// "Keep recommended copies" leaves out a group where the listener picked another copy: neither
+/// the pick nor the recommended copy goes by it.
+#[test]
+fn keeping_the_recommended_copies_leaves_out_a_group_with_another_pick() {
+    let root = scratch("other-pick");
+    write_vectors(&root.join("vectors"), &tracks(&root));
+    let r = renderer();
+    let mut a = window(&root);
+    find(&r, &mut a, &root.join("vectors"));
+    let group = a.dups.groups[0].clone();
+    let recommended = group.recommended.track.id.0.clone();
+    let other = (group.copies.iter())
+        .map(|c| c.track.id.0.clone())
+        .find(|id| *id != recommended)
+        .expect("another copy");
+
+    let _ = a.update(dp(Dp::Choose(group.key(), other.clone())));
+    assert!(!a.dups.any_recommended());
+    let _ = a.update(dp(Dp::AskKeepAll));
+    assert!(a.x.dialog.is_none(), "nothing is left for it");
+    // Its own button keeps the pick.
+    let _ = a.update(dp(Dp::AskKeep(group.key())));
+    let Some(Dialog::Duplicates(ask)) = &a.x.dialog else {
+        panic!("no question");
+    };
+    assert_eq!((ask.recommended, &ask.merges[0].1), (false, &other));
+    let _ = a.update(Message::X(X::Cancel));
+
+    let _ = a.update(dp(Dp::Choose(group.key(), recommended.clone())));
+    let _ = a.update(dp(Dp::AskKeepAll));
+    let Some(Dialog::Duplicates(ask)) = &a.x.dialog else {
+        panic!("no question");
+    };
+    assert_eq!((ask.recommended, &ask.merges[0].1), (true, &recommended));
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Songs not analysed yet are not called unique, and the finder looks once more when the analysis
+/// has ended.
+#[test]
+fn no_song_is_called_unique_before_it_was_compared() {
+    let root = scratch("not-compared");
+    let tracks = tracks(&root);
+    let all = tracks.len();
+    write_vectors(&root.join("vectors"), &tracks[..1]);
+    let r = renderer();
+    let mut a = window(&root);
+    find(&r, &mut a, &root.join("vectors"));
+    assert!(a.dups.groups.is_empty());
+    assert!(!shows(&r, &a, s::dup_empty()));
+    assert!(shows(&r, &a, &s::analysis_done(1, all)));
+
+    let tell = |a: &mut App, state, done| {
+        let mut status = a.x.analysis.clone();
+        (status.state, status.done, status.total) = (state, done, all);
+        let _ = a.update(Message::X(X::Analysis(Box::new(status))));
+    };
+    tell(&mut a, lj_app_analysis::State::Running, all - 1);
+    assert!(a.dups.scanning.is_none(), "not while it runs");
+    tell(&mut a, lj_app_analysis::State::Done, all);
+    assert!(a.dups.scanning.is_some(), "once it has ended");
+
+    // Compared as before: no more runs for the same analysis.
+    let run = a.dups.run;
+    let found = Found {
+        groups: Vec::new(),
+        coverage: a.dups.coverage,
+    };
+    let _ = a.update(dp(Dp::Found(run, Ok(Arc::new(found)))));
+    tell(&mut a, lj_app_analysis::State::Done, all);
+    assert_eq!((a.dups.run, a.dups.scanning), (run, None));
+
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
 }

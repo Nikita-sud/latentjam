@@ -664,6 +664,7 @@ fn a_dialogs_buttons_fit_in_every_language() {
         Box::new(|| {
             Dialog::Duplicates(Box::new(duplicates::Ask {
                 merges: Vec::new(),
+                recommended: false,
                 delete_files: false,
                 can_delete: false,
             }))

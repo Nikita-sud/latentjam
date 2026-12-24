@@ -50,12 +50,12 @@ pub enum Dp {
     /// "Find duplicates", "Try again".
     Find,
     Progress(u64, f32),
-    Found(u64, Result<Arc<Vec<DuplicateGroup>>, ()>),
+    Found(u64, Result<Arc<Found>, ()>),
     /// The listener picked a copy of a group (by its key) to keep.
     Choose(String, String),
     /// "Keep selected copy" of a group: the question first.
     AskKeep(String),
-    /// "Keep recommended copies": every group, each with its chosen copy.
+    /// "Keep recommended copies": every group whose recommended copy is the one to stay.
     AskKeepAll,
     /// The question's choice: hide the other copies (`false`) or move their files to the Trash.
     DeleteFiles(bool),
@@ -79,6 +79,27 @@ fn dp(d: Dp) -> Message {
     Message::Duplicates(d)
 }
 
+/// What a run of the finder says.
+#[derive(Debug)]
+pub struct Found {
+    pub groups: Vec<DuplicateGroup>,
+    pub coverage: Coverage,
+}
+
+/// How much of the library a run could compare (`DuplicateScanCoverage`): a song sits it out until
+/// it is analysed, so while some are not, nobody can say that every one sounds unique.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Coverage {
+    pub analysed: usize,
+    pub tracks: usize,
+}
+
+impl Coverage {
+    pub fn partial(self) -> bool {
+        self.analysed < self.tracks
+    }
+}
+
 /// The page's state (`DuplicatesSettings`' remembered values).
 #[derive(Default)]
 pub struct DupState {
@@ -89,6 +110,10 @@ pub struct DupState {
     pub scanning: Option<f32>,
     pub failed: bool,
     pub groups: Vec<DuplicateGroup>,
+    /// What the last finished run compared.
+    pub coverage: Coverage,
+    /// The analysis went on since, to so many songs: a run after that many brings nothing new.
+    analysed_seen: usize,
     /// The copies the listener picked to keep, by id.
     pub picks: HashSet<String>,
     /// A merge, a verdict or an undo is being written.
@@ -105,12 +130,33 @@ impl DupState {
     pub fn survivor<'a>(&self, group: &'a DuplicateGroup) -> &'a lj_duplicates::DuplicateCopy {
         lj_duplicates::chosen_survivor(group, &self.picks)
     }
+
+    /// What "Keep recommended copies" acts on, each group with its recommended copy
+    /// (`recommendedMerges`). One where the listener picked another copy is left to its own
+    /// "Keep selected copy": acting on it here would remove the pick, or the copy the button
+    /// promises to keep.
+    pub fn recommended_merges(&self) -> Vec<(DuplicateGroup, String)> {
+        self.recommended().map(|(g, id)| (g.clone(), id)).collect()
+    }
+
+    pub fn any_recommended(&self) -> bool {
+        self.recommended().next().is_some()
+    }
+
+    fn recommended(&self) -> impl Iterator<Item = (&DuplicateGroup, String)> {
+        self.groups.iter().filter_map(move |g| {
+            let id = &g.recommended.track.id.0;
+            (self.survivor(g).track.id.0 == *id).then(|| (g, id.clone()))
+        })
+    }
 }
 
 /// The merge question: each group with the copy that stays.
 #[derive(Debug, Clone)]
 pub struct Ask {
     pub merges: Vec<(DuplicateGroup, String)>,
+    /// Asked by the button for all groups, which may be down to one of them.
+    pub recommended: bool,
     /// "Move the other files to the Trash" chosen: always off when the question opens (the
     /// phone's dialog starts from the safe choice every time).
     pub delete_files: bool,
@@ -311,12 +357,12 @@ fn measure_sound(path: &Path, duration_ms: Option<i64>) -> Option<i64> {
     sound_length_ms(tracker.finish(), duration_ms)
 }
 
-fn scan_job(
-    job: ScanJob,
-    cancel: &AtomicBool,
-    progress: &mut dyn FnMut(f32),
-) -> Result<Vec<DuplicateGroup>, ()> {
+fn scan_job(job: ScanJob, cancel: &AtomicBool, progress: &mut dyn FnMut(f32)) -> Result<Found, ()> {
     let vectors = load_vectors(&job.dir, &job.core)?;
+    let coverage = Coverage {
+        analysed: vectors.len(),
+        tracks: job.core.len(),
+    };
     let durations: HashMap<String, i64> = job
         .tracks
         .iter()
@@ -355,7 +401,7 @@ fn scan_job(
     let by_id: HashMap<&str, &lj_library::Track> =
         job.tracks.iter().map(|t| (t.id.0.as_str(), t)).collect();
     let plays = |id: &str| job.plays.get(id).copied().unwrap_or(0);
-    Ok(found
+    let groups = found
         .into_iter()
         .map(|ids| {
             let tracks: Vec<lj_library::TrackDescriptor> = ids
@@ -366,7 +412,8 @@ fn scan_job(
         })
         .filter(|tracks| tracks.len() > 1)
         .map(|tracks| describe_duplicate_group(&tracks, &plays, &job.favorites, &job.playlists))
-        .collect())
+        .collect();
+    Ok(Found { groups, coverage })
 }
 
 struct MergeJob {
@@ -1324,6 +1371,7 @@ impl App {
         // Results describe one library; none stays clickable while the next is assembled.
         self.dups.groups.clear();
         self.dups.failed = false;
+        self.dups.analysed_seen = self.x.analysis.done;
         self.dups.scanning = Some(0.0);
         if matches!(self.x.dialog, Some(Dialog::Duplicates(_))) {
             self.x.dialog = None;
@@ -1410,7 +1458,31 @@ impl App {
         Task::batch(tasks)
     }
 
-    fn ask_merge(&mut self, merges: Vec<(DuplicateGroup, String)>) -> Task<Message> {
+    /// The analysis came to its end with songs the finder had not compared: it looks once more,
+    /// never at each analysed song, and not under its open question or a merge.
+    pub(super) fn duplicates_after_analysis(&mut self) -> Task<Message> {
+        let d = &self.dups;
+        let again = d.asked
+            && !d.busy
+            && !d.failed
+            && d.scanning.is_none()
+            && d.coverage.partial()
+            && self.x.analysis.state == lj_app_analysis::State::Done
+            && self.x.analysis.done > d.analysed_seen
+            && self.settings.smart_enabled
+            && !matches!(self.x.dialog, Some(Dialog::Duplicates(_)));
+        if again {
+            self.start_duplicate_scan()
+        } else {
+            Task::none()
+        }
+    }
+
+    fn ask_merge(
+        &mut self,
+        merges: Vec<(DuplicateGroup, String)>,
+        recommended: bool,
+    ) -> Task<Message> {
         if merges.is_empty()
             || self.dups.busy
             || self.x.dialog.as_ref().is_some_and(|d| d.holds_work())
@@ -1423,6 +1495,7 @@ impl App {
             lj_duplicates::can_delete_duplicate_files(&merges, &|t| paths.contains_key(&t.id.0));
         self.x.dialog = Some(Dialog::Duplicates(Box::new(Ask {
             merges,
+            recommended,
             delete_files: false,
             can_delete,
         })));
@@ -1487,10 +1560,12 @@ impl App {
                 self.dups.scanning = None;
                 self.dups.cancel = None;
                 match r {
-                    Ok(groups) => {
-                        self.dups.groups = groups.as_ref().clone();
+                    Ok(found) => {
+                        self.dups.groups = found.groups.clone();
+                        self.dups.coverage = found.coverage;
                         self.dups.picks = picks_after_scan(&self.dups.picks, &self.dups.groups);
-                        Task::none()
+                        // The analysis may have ended while this ran.
+                        self.duplicates_after_analysis()
                     }
                     Err(()) => {
                         self.dups.failed = true;
@@ -1511,17 +1586,11 @@ impl App {
                 };
                 let survivor = self.dups.survivor(group).track.id.0.clone();
                 let merges = vec![(group.clone(), survivor)];
-                self.ask_merge(merges)
+                self.ask_merge(merges, false)
             }
             Dp::AskKeepAll => {
-                // An explicit pick still wins over the recommendation.
-                let merges = self
-                    .dups
-                    .groups
-                    .iter()
-                    .map(|g| (g.clone(), self.dups.survivor(g).track.id.0.clone()))
-                    .collect();
-                self.ask_merge(merges)
+                let merges = self.dups.recommended_merges();
+                self.ask_merge(merges, true)
             }
             Dp::DeleteFiles(on) => {
                 if let Some(Dialog::Duplicates(ask)) = self.x.dialog.as_mut() {

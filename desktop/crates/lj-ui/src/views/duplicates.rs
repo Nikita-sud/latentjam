@@ -227,6 +227,12 @@ fn group_card<'a>(app: &'a App, group: &'a DuplicateGroup, enabled: bool) -> El<
         .into()
 }
 
+/// How many songs the finder could compare, where not all (`DuplicateCoverageNote`).
+fn compared(app: &App) -> El<'_> {
+    let c = app.dups.coverage;
+    para(s::analysis_done(c.analysed, c.tracks), BODY, app.look.p.on)
+}
+
 /// Settings → Library's "Audio duplicates" card; only with SMART on, as on the phone.
 pub(super) fn card_view<'a>(app: &'a App) -> El<'a> {
     let p = app.look.p;
@@ -260,7 +266,11 @@ pub(super) fn card_view<'a>(app: &'a App) -> El<'a> {
         ));
     } else if d.groups.is_empty() {
         body = body
-            .push(para(s::dup_empty(), BODY, p.on))
+            .push(if d.coverage.partial() {
+                compared(app)
+            } else {
+                para(s::dup_empty(), BODY, p.on)
+            })
             .push(kind_button(
                 look,
                 Kind::Text,
@@ -297,12 +307,15 @@ pub(super) fn card_view<'a>(app: &'a App) -> El<'a> {
                     s::dup_keep_recommended(),
                     None,
                     36.0,
-                    enabled.then_some(dp(Dp::AskKeepAll)),
+                    (enabled && d.any_recommended()).then_some(dp(Dp::AskKeepAll)),
                 ),
             ]
             .spacing(12)
             .align_y(Alignment::Center),
         );
+        if d.coverage.partial() {
+            body = body.push(compared(app));
+        }
         body = body.push(label(
             s::dup_groups().to_uppercase(),
             Type::new(12.0, 16.0, crate::theme::MEDIUM),
@@ -323,7 +336,7 @@ pub(super) fn dialog<'a>(app: &'a App, f: &Frame, ask: &'a Ask) -> El<'a> {
     let look = app.look;
     let others: usize = ask.merges.iter().map(|(g, _)| g.copies.len() - 1).sum();
     let mut words = column![].spacing(8);
-    if ask.merges.len() > 1 {
+    if ask.recommended {
         words = words.push(para(
             fmt(tmpl::dup_merge_all(), &[&ask.merges.len()]),
             BODY,
@@ -375,7 +388,7 @@ pub(super) fn dialog<'a>(app: &'a App, f: &Frame, ask: &'a Ask) -> El<'a> {
                 kind_button(
                     look,
                     Kind::Filled,
-                    if ask.merges.len() > 1 {
+                    if ask.recommended {
                         s::dup_keep_recommended()
                     } else {
                         s::dup_keep_selected()
