@@ -414,7 +414,8 @@ impl App {
                 .load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    fn history_mark(&self) -> (u64, i64) {
+    /// The listening log's size and time: they move with every change of it.
+    pub(super) fn history_mark(&self) -> (u64, i64) {
         let log = self.deps.dirs.data.join(names::LISTENING_HISTORY);
         std::fs::metadata(&log).map_or((0, 0), |m| {
             let at = m

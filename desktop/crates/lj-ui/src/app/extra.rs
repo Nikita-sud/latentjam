@@ -472,6 +472,9 @@ pub struct State {
     /// The number of the last play count read asked for ([`App::load_plays`]): an answer of an
     /// earlier one (started before a "Clear history", say) is dropped, never shown over it.
     pub plays_asked: u64,
+    /// The history, the day and the zone the open page was last read for
+    /// ([`App::load_history`]).
+    pub(super) history_read: Option<super::foryou::Visit>,
     /// The player's error the listener was last told of ([`App::tell_player_error`]), as it
     /// was keyed: told once, not again at every state until it changes or clears.
     pub error_told: Option<String>,
@@ -547,6 +550,7 @@ impl State {
             clearing_history: None,
             history_left: false,
             plays_asked: 0,
+            history_read: None,
             error_told: None,
             file_told: None,
             smart: Default::default(),
@@ -1252,9 +1256,7 @@ impl App {
                 Some(Sections::with_folders(n, vec![(String::new(), songs)]))
             }
             Page::Statistics => {
-                if self.x.stats.is_none() {
-                    // Asked for in `go`.
-                }
+                // Read by `load_history`.
                 Some(Sections::default())
             }
             _ => None,
@@ -2646,7 +2648,12 @@ impl App {
             known: true,
             ..Plays::default()
         });
-        // Statistics being read from before the clearing are dropped when they come.
+        self.reread_history()
+    }
+
+    /// The history's files were written anew (cleared, restored, imported, merged): what was read
+    /// of them before is dropped, also what still comes, and read again.
+    pub(super) fn reread_history(&mut self) -> Task<Message> {
         self.x.stats = None;
         self.x.stats_for += 1;
         let mut plays = self.load_plays();

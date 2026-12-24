@@ -162,6 +162,7 @@ impl App {
                         }
                         _ => state,
                     };
+                    let state = Task::batch([state, self.came_back()]);
                     // A list that could not be read is tried again as the listener comes back
                     // (perhaps from fixing it); a list known already costs nothing.
                     if self.x.stores.retry_unknown() {
@@ -173,6 +174,7 @@ impl App {
                 Task::none()
             }
             Message::Nothing => Task::none(),
+            Message::Returned => self.came_back(),
             Message::Frame => {
                 // Out of sight, a travel of the lyrics list is over at once.
                 let y = if self
@@ -288,7 +290,12 @@ impl App {
                         Task::none()
                     }
                 };
-                let duplicates = Task::batch([left, self.duplicates_after_library()]);
+                // Statistics count the library's songs and name them.
+                let stats = match self.page {
+                    Page::Statistics => self.load_history(),
+                    _ => Task::none(),
+                };
+                let duplicates = Task::batch([left, stats, self.duplicates_after_library()]);
                 if self.scanning.is_none() && !self.x.m3u_waiting.is_empty() {
                     let waiting = std::mem::take(&mut self.x.m3u_waiting);
                     return Task::batch([
@@ -715,7 +722,19 @@ impl App {
                 self.scroll_top()
             }
             Message::Search(sx) => self.update_search(sx),
-            Message::HistoryChanged => self.search_history_changed(),
+            Message::HistoryChanged => {
+                // Out of sight it waits for the return (`came_back`).
+                let seen = self
+                    .x
+                    .window_shown
+                    .load(std::sync::atomic::Ordering::Relaxed);
+                let page = if seen {
+                    self.load_history()
+                } else {
+                    Task::none()
+                };
+                Task::batch([self.search_history_changed(), page])
+            }
             Message::ForYou(m) => self.update_foryou(m),
             Message::Map(m) => self.update_map(m),
             Message::X(x) => self.update_x(x),
@@ -883,17 +902,46 @@ impl App {
         self.page = page;
         self.list.sel.clear();
         self.rebuild();
-        let load = match self.page {
-            Page::Statistics => self.load_stats(),
-            Page::Playlists | Page::Playlist(_) => self.load_plays(),
-            // The section open last time shows again (Privacy counts the listens).
-            Page::Settings => Task::batch([
-                self.update_output(super::outputs::Out::Shown),
-                self.load_plays(),
-            ]),
+        let load = self.load_page();
+        Task::batch([load, self.scroll_top()])
+    }
+
+    /// Reads what the page just opened shows.
+    fn load_page(&mut self) -> Task<Message> {
+        let sound = match self.page {
+            // The section open last time shows again.
+            Page::Settings => self.update_output(super::outputs::Out::Shown),
             _ => Task::none(),
         };
-        Task::batch([load, self.scroll_top()])
+        Task::batch([sound, self.load_history()])
+    }
+
+    /// Reads what the page open shows of the listening history: when it opens, and when the
+    /// history changes under it. The page stays as it is until that is read.
+    pub(super) fn load_history(&mut self) -> Task<Message> {
+        let load = match self.page {
+            Page::Statistics => self.load_stats(),
+            // Settings: Privacy counts the listens.
+            Page::Playlists | Page::Playlist(_) | Page::Settings => self.load_plays(),
+            _ => return Task::none(),
+        };
+        self.x.history_read = Some(self.visit_in(self.clock.zone()));
+        load
+    }
+
+    /// The listener is back at the window (it has the keyboard again, or is on screen again):
+    /// the page left open is brought up to the history, the day and the zone of now. A few
+    /// comparisons when none of them changed.
+    fn came_back(&mut self) -> Task<Message> {
+        self.fy.came_back();
+        let shows_history = matches!(
+            self.page,
+            Page::Statistics | Page::Playlists | Page::Playlist(_) | Page::Settings
+        );
+        if shows_history && self.x.history_read != Some(self.visit_in(self.clock.zone())) {
+            return self.load_history();
+        }
+        Task::none()
     }
 
     fn go_back(&mut self) -> Task<Message> {
@@ -907,10 +955,7 @@ impl App {
         self.page = page;
         self.list.sel.clear();
         self.rebuild();
-        let load = match self.page {
-            Page::Settings => self.load_plays(),
-            _ => Task::none(),
-        };
+        let load = self.load_page();
         Task::batch([load, self.scroll_page(scroll)])
     }
 

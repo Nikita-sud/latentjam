@@ -7,7 +7,7 @@
 //! its cards make (`ForYouPlayback.kt`).
 //!
 //! When it builds (App.kt's For You effect): only while the page is in view (its page open, the
-//! window on screen). A change of the library, the playlists, what SMART must not suggest, "Use
+//! window on screen); coming back to the window is coming into view. A change of the library, the playlists, what SMART must not suggest, "Use
 //! SMART" or a Refresh builds it again at once; a new listen, a new day or a new part of the day
 //! only the next time the page comes into view, so the page never regroups while it is read. An
 //! empty page is built again whenever the history changed. Nothing runs on a timer: the checks
@@ -227,13 +227,15 @@ struct Key {
     novelty: bool,
 }
 
-/// What builds it again only when the page comes back into view.
+/// What builds it again only when the page comes back into view. A page that shows the listening
+/// history is read again for the same ([`App::load_history`]).
 #[derive(Clone, Debug, PartialEq)]
-struct Visit {
+pub struct Visit {
     /// The listening log's size and time.
     history: (u64, i64),
     day: i64,
     daypart: ForYouDaypart,
+    zone: LocalZone,
 }
 
 /// The page's state in the window.
@@ -308,6 +310,12 @@ impl ForYou {
         self.reported.clear();
         self.built = None;
         self.current_since_shown = false;
+    }
+
+    /// The listener is back at the window: the page open comes into view anew.
+    pub fn came_back(&mut self) {
+        self.current_since_shown = false;
+        self.was_in_view = false;
     }
 
     /// The offers already recorded, for tests to set and read.
@@ -442,21 +450,18 @@ impl App {
     }
 
     fn foryou_visit(&self) -> Visit {
-        let log = self.deps.dirs.data.join(names::LISTENING_HISTORY);
-        let history = std::fs::metadata(&log).map_or((0, 0), |m| {
-            let at = m
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_millis() as i64);
-            (m.len(), at)
-        });
+        self.visit_in(self.fy.zone.clone())
+    }
+
+    /// The history, the day and the part of it now, in `zone`.
+    pub(super) fn visit_in(&self, zone: LocalZone) -> Visit {
         let now = self.clock.now_ms();
-        let point = LocalTimePoint::at(now, self.fy.zone.offset_ms(now));
+        let point = LocalTimePoint::at(now, zone.offset_ms(now));
         Visit {
-            history,
+            history: self.history_mark(),
             day: point.epoch_day,
             daypart: daypart_of(point.hour_of_day),
+            zone,
         }
     }
 

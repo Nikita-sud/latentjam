@@ -1,0 +1,240 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! A page left open: For You, Statistics, the automatic playlists and Settings show what is true
+//! when the listener comes back to the window, and what the history says while they look.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use lj_history::ListenEvent;
+use lj_library::AutoPlaylistKind;
+use lj_platform::LocalZone;
+
+use super::library_shots::window;
+use super::sound_shots::{deps, scratch, tracks};
+use super::transfer_shots::finish;
+use crate::app::clock::Clock;
+use crate::app::extra::{PlRef, Section, X};
+use crate::app::library::Lib;
+use crate::app::{App, Message, Page};
+use crate::settings::Settings;
+use crate::ui::selection::Mods;
+
+const HOUR: i64 = 3_600_000;
+
+fn away_and_back(a: &mut App) -> Vec<Message> {
+    let _ = a.update(Message::Focus(false));
+    finish(a.update(Message::Focus(true)))
+}
+
+/// Gives the window what its own tasks answered.
+fn take(a: &mut App, answers: Vec<Message>) {
+    for m in answers {
+        let _ = a.update(m);
+    }
+}
+
+fn send(a: &mut App, m: Message) {
+    let answers = finish(a.update(m));
+    take(a, answers);
+}
+
+/// A listen of song `id`, `ago` before the window's time, into the player's own log.
+fn listen(a: &App, id: &str, ago: i64) {
+    let history = a.deps.player.shared_history().expect("the player's log");
+    let at = a.clock.now_ms() - ago;
+    history
+        .record(ListenEvent::new(
+            id,
+            at,
+            180_000,
+            Some(200_000),
+            true,
+            false,
+        ))
+        .expect("recorded");
+}
+
+fn later(a: &mut App, ms: i64) {
+    let clock = Clock::pinned(a.clock.now_ms() + ms, a.clock.zone());
+    a.set_clock(clock);
+}
+
+fn moscow() -> LocalZone {
+    LocalZone::from_posix_rule("EET-2EEST,M3.5.0/3,M10.5.0/4").expect("a rule")
+}
+
+fn statistics(a: &App) -> &crate::app::stats::StatsData {
+    a.x.stats
+        .as_ref()
+        .expect("read")
+        .as_ref()
+        .expect("read well")
+}
+
+#[test]
+fn for_you_is_built_again_on_coming_back_only_when_the_day_or_the_history_moved() {
+    let root = scratch("return-foryou");
+    let mut a = window(&root, tracks());
+    let _ = a.update(Message::Go(Page::ForYou));
+    a.foryou_build_now();
+    assert!(!a.fy.shown.as_ref().unwrap().page.is_empty());
+    let back = |a: &mut App| {
+        let _ = a.update(Message::Focus(false));
+        let _ = a.update(Message::Focus(true));
+        let builds = a.foryou_building();
+        if builds {
+            a.foryou_build_now();
+        }
+        builds
+    };
+    assert!(!back(&mut a), "nothing changed");
+    // Read all along: the page does not regroup under the reader.
+    later(&mut a, 24 * HOUR);
+    let _ = a.update(Message::Nothing);
+    assert!(!a.foryou_building());
+    assert!(back(&mut a), "a new day");
+    assert!(!back(&mut a));
+    later(&mut a, 6 * HOUR);
+    assert!(back(&mut a), "a new part of the day");
+    listen(&a, "s03", HOUR);
+    assert!(back(&mut a), "a listen");
+    assert!(!back(&mut a));
+    let elsewhere = Clock::pinned(a.clock.now_ms(), moscow());
+    a.set_clock(elsewhere);
+    assert!(back(&mut a), "another zone");
+    assert!(!back(&mut a));
+
+    // On screen again without the keyboard changing hands (macOS: uncovered).
+    later(&mut a, 24 * HOUR);
+    let _ = a.update(Message::Returned);
+    assert!(a.foryou_building());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn statistics_left_open_follow_the_history_and_the_day() {
+    let root = scratch("return-stats");
+    let mut a = window(&root, tracks());
+    listen(&a, "s00", HOUR);
+    send(&mut a, Message::Go(Page::Statistics));
+    assert_eq!(statistics(&a).overview.plays, 1);
+    a.list.scroll = 300.0;
+    a.x.stats_bar = Some(statistics(&a).today);
+
+    listen(&a, "s01", HOUR / 2);
+    let answers = finish(a.update(Message::HistoryChanged));
+    assert_eq!(statistics(&a).overview.plays, 1, "the page stays meanwhile");
+    take(&mut a, answers);
+    assert_eq!(statistics(&a).overview.plays, 2);
+    assert_eq!(a.list.scroll, 300.0);
+    assert!(a.x.stats_bar.is_some());
+
+    // Back to the window: read again only for a new day or another zone.
+    let (day, read) = (statistics(&a).today, a.x.stats_for);
+    let answers = away_and_back(&mut a);
+    take(&mut a, answers);
+    assert_eq!(a.x.stats_for, read, "nothing changed");
+    later(&mut a, 24 * HOUR);
+    let answers = away_and_back(&mut a);
+    take(&mut a, answers);
+    assert_eq!(statistics(&a).today, day + 1);
+    let read = a.x.stats_for;
+    let elsewhere = Clock::pinned(a.clock.now_ms(), moscow());
+    a.set_clock(elsewhere);
+    let answers = away_and_back(&mut a);
+    take(&mut a, answers);
+    assert_eq!(a.x.stats_for, read + 1);
+
+    // Out of sight nothing is read; on screen again, what was missed is.
+    let shown = a.x.window_shown.clone();
+    shown.store(false, std::sync::atomic::Ordering::Relaxed);
+    listen(&a, "s02", HOUR);
+    send(&mut a, Message::HistoryChanged);
+    assert_eq!(a.x.stats_for, read + 1);
+    shown.store(true, std::sync::atomic::Ordering::Relaxed);
+    send(&mut a, Message::Returned);
+    assert_eq!(statistics(&a).overview.plays, 3);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn statistics_as_the_opening_page_are_read_and_follow_the_library() {
+    let root = scratch("return-stats-opening");
+    let data = root.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    Settings {
+        start_page: "statistics".into(),
+        ..Settings::default()
+    }
+    .save(&data);
+    let (mut a, _) = App::boot(deps(&root));
+    assert_eq!(a.page, Page::Statistics);
+    assert_eq!(a.x.stats_for, 1, "read at the start");
+    a.set_clock(super::smart_shots::stand_clock());
+    listen(&a, "s00", HOUR);
+    let lib = Arc::new(Lib::build(Arc::from(tracks())));
+    let ready = Message::LibraryReady(a.scan_generation, lib);
+    send(&mut a, ready);
+    assert_eq!(statistics(&a).overview.plays, 1);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+fn ids(a: &App) -> Vec<String> {
+    a.ids(&a.page_songs())
+}
+
+#[test]
+fn an_automatic_playlist_follows_the_history_and_is_read_on_the_way_back() {
+    let root = scratch("return-auto");
+    let mut a = window(&root, tracks());
+    for (id, ago) in [("s00", 3), ("s01", 4), ("s02", 5)] {
+        listen(&a, id, ago * HOUR);
+    }
+    let recent = Page::Playlist(PlRef::Auto(AutoPlaylistKind::RecentlyPlayed));
+    send(&mut a, Message::Go(recent.clone()));
+    assert_eq!(ids(&a), ["s00", "s01", "s02"]);
+    let press = crate::app::RowEvent::Press(1, Mods::default());
+    let _ = a.update(Message::Row(press));
+    let _ = a.update(Message::Row(crate::app::RowEvent::Context(
+        1,
+        iced::Point::ORIGIN,
+    )));
+    a.list.scroll = 40.0;
+
+    listen(&a, "s03", 2 * HOUR);
+    let answers = finish(a.update(Message::HistoryChanged));
+    assert_eq!(ids(&a), ["s00", "s01", "s02"], "the page stays meanwhile");
+    take(&mut a, answers);
+    assert_eq!(ids(&a), ["s03", "s00", "s01", "s02"]);
+    assert_eq!(a.list.sel.cursor(), Some(2), "the same song is selected");
+    assert!(a.menu.is_some(), "its menu stays open");
+    assert_eq!(a.list.scroll, 40.0);
+
+    // Another page meanwhile: nothing of the history is read for it.
+    let _ = a.update(Message::CloseMenu);
+    let album = a.lib.album_key(0).unwrap();
+    send(&mut a, Message::Go(Page::Album(album)));
+    listen(&a, "s04", HOUR);
+    let asked = a.x.plays_asked;
+    send(&mut a, Message::HistoryChanged);
+    assert_eq!(a.x.plays_asked, asked);
+    send(&mut a, Message::Back);
+    assert_eq!(a.page, recent);
+    assert_eq!(ids(&a), ["s04", "s03", "s00", "s01", "s02"]);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn privacy_counts_a_listen_recorded_while_it_is_open() {
+    let root: &Path = &scratch("return-privacy");
+    let mut a = window(root, tracks());
+    let _ = a.update(Message::Go(Page::Settings));
+    send(&mut a, Message::X(X::Section(Section::Privacy)));
+    assert_eq!(a.x.plays.events, 0);
+    listen(&a, "s00", HOUR);
+    send(&mut a, Message::HistoryChanged);
+    assert_eq!(a.x.plays.events, 1);
+    let _ = std::fs::remove_dir_all(root);
+}

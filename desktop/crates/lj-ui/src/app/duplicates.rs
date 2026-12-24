@@ -1321,9 +1321,8 @@ impl App {
         stores.lists_revision += self.x.stores.lists_revision + 1;
         stores.exclusions_revision += self.x.stores.exclusions_revision + 1;
         self.x.stores = stores;
-        self.x.stats = None;
         self.rebuild();
-        Task::batch([self.rebuild_library(), self.load_plays()])
+        Task::batch([self.rebuild_library(), self.reread_history()])
     }
 
     pub(super) fn undo_duplicates(&mut self, undone: Undone) -> Task<Message> {

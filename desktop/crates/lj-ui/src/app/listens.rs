@@ -292,8 +292,7 @@ impl App {
                         let mut tasks = Vec::new();
                         if report.imported > 0 {
                             // Statistics, the play counts and For You read the log anew.
-                            self.x.stats = None;
-                            tasks.push(self.load_plays());
+                            tasks.push(self.reread_history());
                         }
                         if self.x.dialog.as_ref().is_some_and(|d| d.holds_work()) {
                             tasks

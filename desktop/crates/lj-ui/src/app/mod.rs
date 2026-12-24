@@ -331,6 +331,9 @@ pub enum Message {
     CloseRequested,
     /// The window got the keyboard, or lost it.
     Focus(bool),
+    /// The window is on screen again (macOS tells: it was covered, hidden or on another Space).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Returned,
     /// Round two: favorites, playlists, folders, statistics, settings, dialogs.
     X(extra::X),
     /// The For You page.
@@ -718,6 +721,7 @@ impl App {
                     let player = player.clone();
                     let player_tx = player_tx.clone();
                     let analysis_wake = analysis_wake.clone();
+                    let (back_tx, back_rx) = mpsc::unbounded();
                     lj_platform::on_window_visibility(raw, move |seen| {
                         gate.shown.store(seen, std::sync::atomic::Ordering::Relaxed);
                         if seen {
@@ -728,9 +732,10 @@ impl App {
                             if gate.take(&now) {
                                 let _ = player_tx.unbounded_send(now);
                             }
+                            let _ = back_tx.unbounded_send(());
                         }
                     });
-                    Task::done(Message::Nothing)
+                    Task::run(back_rx, |()| Message::Returned)
                 }
             }),
         ]);
@@ -761,7 +766,10 @@ impl App {
         // The privacy switch reaches the player before anything plays from the window.
         app.send(Command::SetHistoryEnabled(app.settings.save_history));
         app.send(Command::SetRememberSearches(app.settings.remember_searches));
-        let plays = app.load_plays();
+        let plays = match app.page {
+            Page::Statistics => Task::batch([app.load_plays(), app.load_history()]),
+            _ => app.load_plays(),
+        };
         // The song left from last time: its lyrics are read now, so its Lyrics button shows.
         let lyrics = app.load_lyrics();
         // The tag saves a closed program cut off, read once now (Settings lists them).
