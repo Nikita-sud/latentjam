@@ -62,6 +62,12 @@ public data class LibraryScan(
     public val outOfReach: Set<TrackId> = emptySet(),
     /** For a song that a copy in [tracks] stands in for ([shadowed]), that copy: its album, artists and place on the Map. */
     public val listedCopies: Map<TrackId, TrackId> = emptyMap(),
+    /**
+     * False when the source was asked while the app might not read all audio (Android), so that [tracks] holds its own
+     * files at most. Unlike [complete] it says nothing about songs that are away: a scan made with a storage card out
+     * was still made with access.
+     */
+    public val audioAccess: Boolean = true,
 )
 
 /**

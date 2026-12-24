@@ -881,7 +881,7 @@ internal fun mediaStoreLibraryScan(
 ): LibraryScan = try {
     val tracks = query()
     if (tracks == null) LibraryScan(tracks = emptyList(), complete = false, answered = false)
-    else LibraryScan(tracks = tracks, complete = granted && durable())
+    else LibraryScan(tracks = tracks, complete = granted && durable(), audioAccess = granted)
 } catch (_: SecurityException) {
     LibraryScan(tracks = emptyList(), complete = false, answered = false)
 }

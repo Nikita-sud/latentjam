@@ -1484,6 +1484,12 @@ internal data class AutomaticIndexingRequest(
     val outOfReach: Set<TrackId> = emptySet(),
     /** For each of [shadowed], its copy in [tracks] (LibraryScan.listedCopies). */
     val listedCopies: Map<TrackId, TrackId> = emptyMap(),
+    /**
+     * Whether [tracks] is an answer the device gave with access to its music. Enough to match a playlist against,
+     * never to drop anything by: songs on a card that is out are missing from it, which only
+     * [librarySnapshotAuthoritative] tells.
+     */
+    val readWithAccess: Boolean = librarySnapshotAuthoritative,
 )
 
 /**

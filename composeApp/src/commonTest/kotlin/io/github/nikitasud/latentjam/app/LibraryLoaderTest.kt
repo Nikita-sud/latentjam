@@ -164,6 +164,50 @@ internal class LibraryLoaderTest {
     }
 
     @Test
+    fun aLibraryReadWithACardOutIsEnoughForAPlaylistFileButNotToDropAnythingBy() = runTest {
+        // With a card out no scan is complete, for as long as it is out: an M3U opened from another app waited for one.
+        val fixture = fixture(LibraryScan(listOf(a, b), complete = false))
+        val loader = fixture.loader
+        loader.scan()
+        assertTrue(loader.indexingRequest!!.readWithAccess)
+        assertFalse(loader.indexingRequest!!.librarySnapshotAuthoritative)
+
+        // The same library, shown again without a track the listener hid.
+        loader.publishWithout(setOf(b.id))
+        assertTrue(loader.indexingRequest!!.readWithAccess)
+        assertFalse(loader.indexingRequest!!.librarySnapshotAuthoritative)
+    }
+
+    @Test
+    fun tagsLearnedFromTheFilesKeepWhatTheScanSaidOfItsAccess() = runTest {
+        val scan = LibraryScan(listOf(a), complete = false)
+        val fixture = Fixture(arrayListOf(suspend { scan })) { EmbeddedTagFacts(genres = listOf("Rock", "Pop")) }
+        val loader = fixture.loader
+        loader.scan()
+        loader.enrich(loader.indexingRequest!!)
+        assertEquals(1L, loader.enrichedRevision)
+        assertTrue(loader.indexingRequest!!.readWithAccess)
+        assertFalse(loader.indexingRequest!!.librarySnapshotAuthoritative)
+    }
+
+    @Test
+    fun aLibraryReadWithoutAccessOrNotAnsweredIsNotReadWithAccess() = runTest {
+        // Asked before the grant and finished after it: the rows are the app's own files alone.
+        val before = fixture(LibraryScan(listOf(a), complete = false, audioAccess = false))
+        before.loader.scan()
+        assertFalse(before.loader.indexingRequest!!.readWithAccess)
+
+        val denied = fixture(LibraryScan(listOf(a), complete = false))
+        denied.permission = AppPermissionStatus.DENIED
+        denied.loader.scan()
+        assertFalse(denied.loader.indexingRequest!!.readWithAccess)
+
+        val unanswered = fixture(LibraryScan(emptyList(), complete = false, answered = false))
+        unanswered.loader.scan()
+        assertFalse(unanswered.loader.indexingRequest!!.readWithAccess)
+    }
+
+    @Test
     fun theSongsOfACardThatIsOutStayNamedWhenATrackIsHidden() = runTest {
         val card = setOf(TrackId("card"))
         val loader = fixture(LibraryScan(listOf(a, b), complete = true, notShown = card, outOfReach = card)).loader

@@ -75,6 +75,16 @@ class MediaStorePathTest {
     }
 
     @Test
+    fun `a scan says whether it was made with music access apart from whether it is complete`() {
+        val song = TrackDescriptor(TrackId("7"), title = "Song")
+        assertFalse(mediaStoreLibraryScan(granted = false) { listOf(song) }.audioAccess)
+
+        val notDurable = mediaStoreLibraryScan(granted = true, durable = { false }) { listOf(song) }
+        assertFalse(notDurable.complete)
+        assertTrue(notDurable.audioAccess)
+    }
+
+    @Test
     fun `music access is the audio permission from Android 13 and shared storage before`() {
         for (sdk in 24..32) assertEquals("android.permission.READ_EXTERNAL_STORAGE", audioReadPermission(sdk))
         for (sdk in 33..36) assertEquals("android.permission.READ_MEDIA_AUDIO", audioReadPermission(sdk))

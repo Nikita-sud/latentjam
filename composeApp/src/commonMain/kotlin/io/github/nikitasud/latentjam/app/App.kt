@@ -1773,9 +1773,10 @@ private fun AppShell(
         val externalPlaylist = externalPlaylists?.pendingPlaylist?.collectAsState()?.value
         // A catalog built from a library read with access: before the media permission is granted the scan is empty or
         // partial, and right after the grant the catalog is still the old one for a few frames; either would use the
-        // playlist up against the wrong songs.
+        // playlist up against the wrong songs. Not a scan that vouches for every song: with a card out none does, for
+        // days, and the file would be answered with nothing at all.
         val songsLoaded = catalog != null && catalogSource === tracks &&
-            libraryIndexingRequest?.librarySnapshotAuthoritative == true
+            libraryIndexingRequest?.readWithAccess == true
         LaunchedEffect(externalPlaylist, songsLoaded) {
             val result = externalPlaylist ?: return@LaunchedEffect
             if (!songsLoaded || !externalPlaylists.consumePlaylist(result)) return@LaunchedEffect
