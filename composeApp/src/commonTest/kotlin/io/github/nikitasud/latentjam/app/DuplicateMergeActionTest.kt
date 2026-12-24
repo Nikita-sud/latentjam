@@ -44,7 +44,7 @@ internal class DuplicateMergeActionTest {
     private fun track(id: String, uri: String? = "content://media/external/audio/media/$id") =
         TrackDescriptor(id = TrackId(id), audioUri = uri)
 
-    private class MemoryHistoryStore : HistoryStore {
+    private open class MemoryHistoryStore : HistoryStore {
         val lines = mutableListOf<String>()
         override suspend fun append(line: String) { lines += line }
         override suspend fun readAll(): List<String> = lines.toList()
@@ -369,6 +369,73 @@ internal class DuplicateMergeActionTest {
         assertEquals(2, third.plays)
         assertEquals(1, third.skips)
         assertEquals(listOf(100L, 200L, 300L, 400L), history.allEvents().map { it.startedAtMs })
+    }
+
+    @Test
+    fun theLogIsRewrittenOnceForAllGroups() = runTest {
+        val rewrites = mutableListOf<List<String>>()
+        val store = object : MemoryHistoryStore() {
+            override suspend fun replaceAll(lines: List<String>) {
+                val whole = lines.toList()
+                rewrites += whole
+                this.lines.clear()
+                this.lines += whole
+            }
+        }
+        val history = DefaultListeningHistory(store)
+        listOf(listen("2", 100), listen("9", 200), listen("4", 300), listen("6", 400), listen("5", 500)).forEach { history.record(it) }
+        val playlists = DefaultPlaylists(PlaylistMemory())
+        playlists.create("Mix", listOf("2", "4", "6").map(::TrackId))
+        var announced = 0
+        performDuplicateMerge(
+            listOf(selection(track("1"), track("2")), selection(track("3"), track("4")), selection(track("5"), track("6"))),
+            false, playlists, DefaultFavorites(FavoritesMemory()), history,
+            onHideTracks = { copies ->
+                assertEquals(1, rewrites.size, "the copies go out of sight only when their listens are safe")
+                assertEquals(listOf("2", "4", "6"), copies.map { it.id.value })
+            },
+            onDeleteTracks = { error("must not delete") },
+            onDataChanged = {},
+            onListensMoved = { announced++ },
+        )
+        assertEquals(1, rewrites.size)
+        assertEquals(1, announced)
+        assertEquals(listOf("1", "9", "3", "5", "5"), history.allEvents().map { it.trackId.value })
+        assertEquals(listOf(100L, 200L, 300L, 400L, 500L), history.allEvents().map { it.startedAtMs })
+        assertEquals(listOf("1", "3", "5"), playlists.all().single().trackIds)
+    }
+
+    @Test
+    fun aMergeWhoseListensCouldNotMoveHidesNothingAndCanBeRepeated() = runTest {
+        var full = true
+        val store = object : MemoryHistoryStore() {
+            override suspend fun replaceAll(lines: List<String>) {
+                check(!full) { "disk full" }
+                super.replaceAll(lines.toList())
+            }
+        }
+        val history = DefaultListeningHistory(store)
+        history.record(listen("2", 100))
+        history.record(listen("4", 200))
+        val merges = listOf(selection(track("1"), track("2")), selection(track("3"), track("4")))
+        val hidden = mutableListOf<String>()
+        val remembered = mutableListOf<Pair<TrackId, TrackId>>()
+        suspend fun merge() = performDuplicateMerge(
+            merges, false, DefaultPlaylists(PlaylistMemory()), DefaultFavorites(FavoritesMemory()), history,
+            onHideTracks = { copies -> hidden += copies.map { it.id.value } },
+            onDeleteTracks = { error("must not delete") },
+            onDataChanged = {},
+            onCopiesMerged = { remembered += it },
+        )
+        assertFailsWith<IllegalStateException> { merge() }
+        assertEquals(emptyList(), hidden)
+        assertEquals(emptyList(), remembered)
+        assertEquals(listOf("2", "4"), history.allEvents().map { it.trackId.value })
+
+        full = false
+        merge()
+        assertEquals(listOf("2", "4"), hidden)
+        assertEquals(listOf("1", "3"), history.allEvents().map { it.trackId.value })
     }
 
     @Test

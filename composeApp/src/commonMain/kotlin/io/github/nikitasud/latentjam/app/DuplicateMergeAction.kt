@@ -10,6 +10,7 @@ import io.github.nikitasud.latentjam.history.SmartExclusions
 import io.github.nikitasud.latentjam.library.Playlists
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -78,27 +79,46 @@ internal suspend fun performDuplicateMerge(
     val refused = leftAlone.map { it.first }
     if (standing.isEmpty() && refused.isNotEmpty()) return refused
     val losers = mutableListOf<TrackDescriptor>()
+    // The copies whose playlist rows and hearts have moved. Their listens follow for all groups in one rewrite of
+    // the log, which holds every listen there is. With a rewrite for each group a long merge could take minutes, and
+    // a process that ended meanwhile left the copies in the library with nothing of their own.
+    val listensDue = mutableListOf<Pair<TrackDescriptor, TrackId>>()
+    val listensLater = ListensLeftForLater(history)
     val merged = mutableListOf<Pair<TrackId, TrackId>>()
     var failure: Throwable? = null
     var listensMoved = 0
     try {
-        for ((group, survivor) in standing) {
-            listensMoved += mergeDuplicateGroup(
-                group = group.copies.map { it.track },
-                survivor = survivor.track,
-                playlists = playlists,
-                favorites = favorites,
-                history = history,
-                favoriteTimes = favoriteTimes,
-                onHideTrack = {
-                    losers += it
-                    merged += it.id to survivor.track.id
-                },
-            )
+        try {
+            for ((group, survivor) in standing) {
+                mergeDuplicateGroup(
+                    group = group.copies.map { it.track },
+                    survivor = survivor.track,
+                    playlists = playlists,
+                    favorites = favorites,
+                    history = listensLater,
+                    favoriteTimes = favoriteTimes,
+                    onHideTrack = { listensDue += it to survivor.track.id },
+                )
+            }
+        } catch (problem: Throwable) {
+            failure = problem
         }
+        // Also when a later group failed or the merge was cancelled: what has moved so far moves whole.
+        if (listensDue.isNotEmpty()) {
+            listensMoved = withContext(NonCancellable + Dispatchers.Default) {
+                // Reversed: a copy named by two groups went to the first one's track.
+                history.moveListens(listensDue.asReversed().associate { (copy, kept) -> copy.id to kept })
+            }
+            listensDue.forEach { (copy, kept) ->
+                losers += copy
+                merged += copy.id to kept
+            }
+        }
+        failure?.let { throw it }
+        currentCoroutineContext().ensureActive()
         if (!deleteFiles && losers.isNotEmpty()) onHideTracks(losers.distinctBy { it.id })
     } catch (problem: Throwable) {
-        failure = problem
+        if (failure == null) failure = problem
     }
     try {
         withContext(NonCancellable) {

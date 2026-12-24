@@ -171,10 +171,10 @@ internal class SupersededTracks(
 }
 
 /**
- * The history as [mergeDuplicateGroup] is handed it by the pass: its rewrite of the log is left out, because the
- * pass moves the listens of all its pairs in one ([moveListens] with a map).
+ * The history as [mergeDuplicateGroup] is handed it for one group of many: its rewrite of the log is left out,
+ * because the caller moves the listens of all its groups in one ([moveListens] with a map).
  */
-private class ListensLeftForLater(history: ListeningHistory) : ListeningHistory by history {
+internal class ListensLeftForLater(history: ListeningHistory) : ListeningHistory by history {
     override suspend fun merge(
         imported: List<ListenEvent>,
         maxEvents: Int,
