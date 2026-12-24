@@ -99,8 +99,9 @@ pub const SIDECAR_RECHECK: Duration = Duration::from_secs(5 * 60);
 
 /// Songs read between two published snapshots.
 const PUBLISH_EVERY: usize = 64;
-/// Songs read between two saves while reading.
-const SAVE_EVERY: usize = 256;
+/// See [`LyricsSearchCache::worth_saving`].
+const SAVE_MIN_READS: usize = 256;
+const SAVE_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Why a song's lyrics were not read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,6 +157,11 @@ pub struct LyricsSearchCache {
     /// False once a write ran out of memory.
     unwritable: bool,
     last_sidecar_pass: Option<Instant>,
+    /// Songs read since the index was last written, by this load or one cancelled before it.
+    unsaved_reads: usize,
+    last_write: Option<Instant>,
+    /// The time now, for a test; the system's without one.
+    clock: Option<Box<dyn Fn() -> Instant + Send>>,
 }
 
 impl LyricsSearchCache {
@@ -164,12 +170,26 @@ impl LyricsSearchCache {
         LyricsSearchCache::default()
     }
 
+    /// [`LyricsSearchCache::new`] with another clock.
+    pub fn with_clock(clock: impl Fn() -> Instant + Send + 'static) -> LyricsSearchCache {
+        LyricsSearchCache {
+            clock: Some(Box::new(clock)),
+            ..LyricsSearchCache::default()
+        }
+    }
+
+    fn now(&self) -> Instant {
+        self.clock
+            .as_ref()
+            .map_or_else(Instant::now, |clock| clock())
+    }
+
     /// `load(songs, storage, readLyrics, sourcesRevision, sidecarFingerprints, reading, publish)`.
     ///
     /// No songs is "the library is not here yet" as much as "there is none": nothing is pruned
     /// then. Otherwise the cached results are published at once, the sidecars are checked (at
     /// most once per [`SIDECAR_RECHECK`] for the whole library), and the songs not known are read,
-    /// with a snapshot every 64 and a save every 256.
+    /// with a snapshot every 64 and a save when enough of them are new.
     pub fn load(
         &mut self,
         songs: &[LyricsTrack],
@@ -266,6 +286,9 @@ impl LyricsSearchCache {
             sidecars = sidecar_fingerprints(&pending).ok();
         }
         reading(true);
+        if self.last_write.is_none() {
+            self.last_write = Some(self.now());
+        }
         let mut scanned = 0usize;
         for track in pending {
             if cancelled() {
@@ -292,6 +315,7 @@ impl LyricsSearchCache {
                         },
                     );
                     self.dirty = true;
+                    self.unsaved_reads += 1;
                 }
                 Err(ReadFailure::Cancelled) => return Err(Cancelled),
                 // An unreadable file must not become a cached "no lyrics".
@@ -300,7 +324,7 @@ impl LyricsSearchCache {
             scanned += 1;
             if scanned.is_multiple_of(PUBLISH_EVERY) {
                 publish(snapshot(self.entries.as_ref().expect("read above")));
-                if scanned.is_multiple_of(SAVE_EVERY) {
+                if self.worth_saving() {
                     self.save(storage);
                 }
             }
@@ -311,10 +335,25 @@ impl LyricsSearchCache {
         Ok(())
     }
 
+    /// Whether the songs read since the last write are worth another one. Each write is the whole
+    /// index anew, so one every 256 songs wrote gigabytes in the first load of a large library.
+    /// The index first grows by a quarter, or a minute passes: a program that ends in between
+    /// loses at most that much reading.
+    fn worth_saving(&self) -> bool {
+        let cached = self.entries.as_ref().map_or(0, HashMap::len);
+        self.unsaved_reads >= SAVE_MIN_READS
+            && (self.unsaved_reads >= cached.saturating_sub(self.unsaved_reads) / 4
+                || (self.last_write)
+                    .is_some_and(|at| self.now().duration_since(at) >= SAVE_INTERVAL))
+    }
+
     fn save(&mut self, storage: &mut dyn LyricsSearchStorage) {
         if !self.dirty || self.unwritable {
             return;
         }
+        // A write that fails counts too: the next one is as far away as after one that did not.
+        self.unsaved_reads = 0;
+        self.last_write = Some(self.now());
         let Some(cache) = &self.entries else {
             return;
         };
