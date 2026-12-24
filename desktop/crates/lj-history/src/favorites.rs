@@ -10,6 +10,8 @@ use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use lj_core::pathcodec;
+
 use crate::files::{changed_meanwhile, LinesStore, SinceRead, CHANGE_ATTEMPTS};
 use crate::kotlin;
 use crate::linked::LinkedSet;
@@ -47,6 +49,14 @@ struct Inner<S> {
 pub struct Favorites<S: LinesStore> {
     inner: Mutex<Inner<S>>,
     revision: AtomicU64,
+}
+
+/// The file's lines for these hearts; a line break inside an id is written escaped
+/// ([`pathcodec::to_line`]).
+pub fn to_lines(ids: &[TrackId]) -> Vec<String> {
+    ids.iter()
+        .map(|id| pathcodec::to_line(id.as_str()).into_owned())
+        .collect()
 }
 
 fn distinct(ids: &[TrackId]) -> Vec<TrackId> {
@@ -88,7 +98,7 @@ impl<S: LinesStore> Favorites<S> {
         let ids: Vec<TrackId> = read
             .into_iter()
             .filter(|l| !kotlin::is_blank(l))
-            .map(TrackId::new)
+            .map(|l| TrackId::new(pathcodec::from_line(&l)))
             .collect();
         inner.ids = distinct(&ids);
         Ok(())
@@ -109,11 +119,7 @@ impl<S: LinesStore> Favorites<S> {
             let Some(replacement) = replacement else {
                 return Ok(out);
             };
-            let lines: Vec<String> = replacement
-                .iter()
-                .map(|id| id.as_str().to_owned())
-                .collect();
-            if inner.store.write_if_unchanged(&lines)? {
+            if inner.store.write_if_unchanged(&to_lines(&replacement))? {
                 inner.ids = replacement;
                 self.revision.fetch_add(1, Ordering::SeqCst);
                 return Ok(out);

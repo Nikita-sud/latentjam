@@ -70,3 +70,21 @@ fn bytes_that_are_not_text_spoil_only_their_own_line() {
     assert!(ids.contains("/m/b.mp3") && !ids.contains("/m/a.mp3"));
     let _ = fs::remove_dir_all(dir);
 }
+
+/// A file name may hold a line break (Linux, macOS): it stays one track, and never hides the one
+/// its first line names.
+#[test]
+fn an_id_with_a_line_break_stays_one_id() {
+    let dir = scratch("line-break");
+    let h = HiddenTracks::in_dir(&dir);
+    let ids: Vec<String> = vec![
+        "/m/a\nb.mp3".into(),
+        "/m/c\rd.mp3".into(),
+        "/m/%250A".into(),
+    ];
+    h.hide(&ids).unwrap();
+    assert_eq!(h.load().unwrap(), ids.iter().cloned().collect());
+    h.unhide(&ids).unwrap();
+    assert!(h.load().unwrap().is_empty());
+    let _ = fs::remove_dir_all(dir);
+}

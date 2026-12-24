@@ -5,11 +5,14 @@
 //! leaves them out until they are shown again. The phones keep the same file
 //! (`MusicLibrary.android.kt` / `.ios.kt`, `hidden_tracks.txt`): plain track ids, one a line,
 //! sorted (Kotlin's `sorted()`, UTF-16 order), joined with `\n` and no final newline, replaced
-//! whole; blank lines are ignored on reading.
+//! whole; blank lines are ignored on reading. A line break inside an id is written escaped
+//! ([`pathcodec::to_line`]).
 
 use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
+
+use lj_core::pathcodec;
 
 use crate::kt::compare_utf16;
 
@@ -25,14 +28,15 @@ pub struct HiddenTracks {
 pub fn encode(ids: &BTreeSet<String>) -> String {
     let mut v: Vec<&String> = ids.iter().filter(|s| !s.trim().is_empty()).collect();
     v.sort_by(|a, b| compare_utf16(a, b));
-    v.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n")
+    let lines: Vec<_> = v.iter().map(|s| pathcodec::to_line(s)).collect();
+    lines.join("\n")
 }
 
 /// The ids in a file's text.
 pub fn decode(text: &str) -> BTreeSet<String> {
     text.lines()
         .filter(|l| !l.trim().is_empty())
-        .map(str::to_string)
+        .map(|l| pathcodec::from_line(l).into_owned())
         .collect()
 }
 

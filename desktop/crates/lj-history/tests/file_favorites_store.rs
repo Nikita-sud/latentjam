@@ -135,3 +135,20 @@ fn ios_a_bulk_remove_survives_a_reload() {
 
     assert_eq!(vec![id("b")], Favorites::new(store(&file)).all().unwrap());
 }
+
+/// A file name may hold a line break (Linux, macOS): it stays one heart, before and after a
+/// restart.
+#[test]
+fn an_id_with_a_line_break_stays_one_heart() {
+    use lj_history::favorites::Favorites;
+    use lj_history::files::LinesFile;
+    use lj_history::types::TrackId;
+    let dir = std::env::temp_dir().join(format!("lj-history-heart-break-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let open = || Favorites::new(LinesFile::new(dir.join("favorites.txt")));
+    let ids = ["/m/a\nb.mp3", "/m/c\rd.mp3", "/m/%250A", "/m/e.mp3"].map(TrackId::new);
+    open().add_all(&ids).unwrap();
+    assert_eq!(open().all().unwrap(), ids);
+    let _ = std::fs::remove_dir_all(&dir);
+}

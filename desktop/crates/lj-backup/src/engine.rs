@@ -1076,13 +1076,14 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
                 }
             }
         }
-        let hearts: Vec<String> = stores
-            .favorites
-            .all()?
-            .iter()
-            .map(|id| id.as_str().to_owned())
-            .collect();
-        writes.push((names::FAVORITES, hearts.join("\n").into_bytes()));
+        let hearts = stores.favorites.all()?;
+        writes.push((
+            names::FAVORITES,
+            lj_history::favorites::to_lines(&hearts)
+                .join("\n")
+                .into_bytes(),
+        ));
+        let hearts: Vec<String> = hearts.iter().map(|id| id.as_str().to_owned()).collect();
         let device_times = lines(files, names::FAVORITE_TIMES);
         let times = restored_heart_times(
             snapshot,
