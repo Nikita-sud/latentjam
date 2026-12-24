@@ -131,6 +131,7 @@ pub struct RestoreReport {
     pub completed_sections: Vec<Section>,
     pub resolved_track_references: usize,
     /// References no track of this library matched: what they named was left out.
+    /// Of the references the restored sections name, those that matched no track.
     pub unresolved_track_references: usize,
     pub playlists_applied: usize,
     pub listening_events_applied: usize,
@@ -1415,10 +1416,54 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
         report.completed_sections.push(Section::Settings);
     }
 
-    let resolved_count = resolved.values().filter(|v| v.is_some()).count();
+    // Only what the restored sections name: the settings alone need no track, and nothing of them
+    // is lost.
+    let used = references_used_by(snapshot, &report.completed_sections);
+    let resolved_count = used.iter().filter(|id| lookup(id).is_some()).count();
     report.resolved_track_references = resolved_count;
-    report.unresolved_track_references = resolved.len() - resolved_count;
+    report.unresolved_track_references = used.len() - resolved_count;
     Ok(Plan { report, writes })
+}
+
+/// The track references the records of `sections` name, each once (`referencesUsedBy`).
+fn references_used_by<'a>(snapshot: &'a Snapshot, sections: &[Section]) -> HashSet<&'a str> {
+    let mut used: HashSet<&str> = HashSet::new();
+    for section in sections {
+        match section {
+            Section::Playlists => {
+                for p in &snapshot.playlists {
+                    used.extend(p.track_reference_ids.iter().map(|id| &**id));
+                    used.extend(p.added_track_reference_ids.iter().map(|id| &**id));
+                }
+            }
+            Section::ListeningHistory => used.extend(
+                snapshot
+                    .listening_history
+                    .iter()
+                    .map(|e| &*e.track_reference_id),
+            ),
+            Section::HiddenTracks => used.extend(
+                snapshot
+                    .hidden_track_reference_ids
+                    .iter()
+                    .map(String::as_str),
+            ),
+            Section::SmartExclusions => used.extend(
+                snapshot
+                    .smart_excluded_track_reference_ids
+                    .iter()
+                    .map(String::as_str),
+            ),
+            Section::Favorites => {
+                used.extend(snapshot.favorite_track_reference_ids.iter().map(|id| &**id))
+            }
+            Section::DuplicateDecisions => {
+                used.extend(snapshot.duplicate_verdicts.iter().flatten().map(|id| &**id))
+            }
+            Section::RecentSearches | Section::Settings => {}
+        }
+    }
+    used
 }
 
 /// The record sections in the order a backup's file holds them and a restore applies them.

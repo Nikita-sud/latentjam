@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use lj_backup::codec::{self, BackupListen, Snapshot, TrackReference};
+use lj_backup::codec::{self, BackupListen, BackupPlaylist, Snapshot, TrackReference};
 use lj_backup::settings::{
     BackupSettings, CloudStrength, PageLayout, PlayerBackground, ShapeStyle, StartPage, ThemeMode,
     TrackColorMode, CUSTOM_ACCENT_PALETTE, DEFAULT_ALBUM_SORT, DEFAULT_SMART_QUEUE_LENGTH,
@@ -368,6 +368,21 @@ impl Device {
                 lj_backup::output_levels::lowest(own.as_deref(), settings.output_levels.as_deref());
         }
         Ok(report)
+    }
+
+    /// Restores one playlist that names every reference of `snapshot`, for what matched: only
+    /// references the restored sections use are counted.
+    pub fn restore_a_playlist_of_all(&mut self, snapshot: &mut Snapshot) -> RestoreReport {
+        let all: Vec<std::sync::Arc<str>> = (snapshot.tracks.iter())
+            .map(|t| (*t.original_id).into())
+            .collect();
+        snapshot.playlists = vec![BackupPlaylist::new("all", "All", 1, all)];
+        let sections = Sections {
+            playlists: true,
+            ..no_sections()
+        };
+        self.restore(snapshot, RestoreMode::Replace, sections)
+            .unwrap()
     }
 
     /// Every file of the data folder and its bytes.

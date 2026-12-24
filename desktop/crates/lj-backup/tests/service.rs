@@ -1119,7 +1119,7 @@ fn indexed_resolver_preserves_duration_uniqueness_and_ambiguity() {
             Some(110_000),
         ),
     ];
-    let report = d.restore(&snapshot, REPLACE, no_sections()).unwrap();
+    let report = d.restore_a_playlist_of_all(&mut snapshot);
     assert_eq!(1, report.resolved_track_references);
     assert_eq!(1, report.unresolved_track_references);
 }
@@ -1176,7 +1176,7 @@ fn indexed_resolver_handles_large_metadata_fallback_without_library_wide_scan_pe
         })
         .collect();
     let mut d = device(tracks);
-    let report = d.restore(&snapshot, REPLACE, no_sections()).unwrap();
+    let report = d.restore_a_playlist_of_all(&mut snapshot);
     assert_eq!(count as usize, report.resolved_track_references);
     assert_eq!(0, report.unresolved_track_references);
 }
@@ -1233,7 +1233,7 @@ fn an_id_only_reference_stays_unresolved_when_the_device_ids_were_reassigned() {
         track("moved", "New title", "Artist", "Album", 100_000),
         track("bare", "Something else", "Other", "Other", 100_000),
     ]);
-    let report = d.restore(&snapshot, REPLACE, no_sections()).unwrap();
+    let report = d.restore_a_playlist_of_all(&mut snapshot);
     assert_eq!(0, report.resolved_track_references);
     assert_eq!(2, report.unresolved_track_references);
 }
@@ -1258,7 +1258,7 @@ fn an_id_only_reference_stays_unresolved_when_a_described_reference_lost_its_tra
         "Other",
         100_000,
     )]);
-    let report = d.restore(&snapshot, REPLACE, no_sections()).unwrap();
+    let report = d.restore_a_playlist_of_all(&mut snapshot);
     assert_eq!(0, report.resolved_track_references);
     assert_eq!(2, report.unresolved_track_references);
 }
@@ -1398,4 +1398,51 @@ fn replace_restore_of_sections_without_track_references_works_without_a_library(
         ids(&["Виктор Цой"]),
         destination.searches().recent(usize::MAX).unwrap()
     );
+}
+
+/// The settings alone, on a computer without the songs: nothing of them is lost, so no song is
+/// told of as unmatched; the playlists' own songs are.
+#[test]
+fn only_references_the_restored_sections_use_may_be_unmatched() {
+    let mut source = device(vec![
+        track("a", "Song", "Artist", "Album", 100_000),
+        track("b", "Else", "Artist", "Album", 200_000),
+    ]);
+    source
+        .playlists()
+        .create("Mix", &[TrackId::new("a")])
+        .unwrap();
+    source.hide("b");
+    let encoded = source.export();
+    for (sections, unmatched) in [
+        (
+            Sections {
+                settings: true,
+                ..no_sections()
+            },
+            0,
+        ),
+        (
+            Sections {
+                playlists: true,
+                ..no_sections()
+            },
+            1,
+        ),
+        (
+            Sections {
+                playlists: true,
+                hidden_tracks: true,
+                ..no_sections()
+            },
+            2,
+        ),
+    ] {
+        let mut other = device(vec![track("x", "Other", "Other", "Other", 300_000)]);
+        let report = other
+            .import_sections(&encoded, RestoreMode::Merge, sections)
+            .unwrap();
+        assert_eq!(unmatched, report.unresolved_track_references);
+        assert_eq!(0, report.resolved_track_references);
+    }
 }
