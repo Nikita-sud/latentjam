@@ -348,7 +348,7 @@ impl TagForm {
 /// One field of the several-files form.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BulkField {
-    /// What every file holds; none when they differ.
+    /// What every file holds, but for the spaces around it; none when they differ.
     pub common: Option<String>,
     pub value: String,
     /// "Remove from every file".
@@ -417,9 +417,9 @@ impl BulkForm {
         let fields = Field::BULK
             .iter()
             .map(|&f| {
-                let mut vals = ok.iter().map(|x| f.of(&x.2));
+                let mut vals = ok.iter().map(|x| f.of(&x.2).trim().to_string());
                 let first = vals.next().unwrap_or_default();
-                let same = ok.iter().all(|x| f.of(&x.2) == first);
+                let same = vals.all(|v| v == first);
                 let common = same.then_some(first);
                 (
                     f,
@@ -939,6 +939,20 @@ mod tests {
         assert_eq!(form.changed_count(), 2);
         form.field_mut(Field::DiscTotal).unwrap().value = "x".into();
         assert!(!form.can_save());
+    }
+
+    #[test]
+    fn bulk_values_that_differ_in_the_spaces_around_them_are_one() {
+        let of = |n: &str, artist: &str| {
+            let mut t = snap();
+            t.artist = Some(artist.into());
+            (n.into(), n.into(), t)
+        };
+        let mut form = BulkForm::new(vec![of("/a", "Coldplay "), of("/b", " Coldplay")]);
+        let artist = form.field_mut(Field::Artist).unwrap();
+        assert_eq!(artist.common.as_deref(), Some("Coldplay"));
+        assert_eq!(artist.value, "Coldplay");
+        assert_eq!(form.changed_count(), 0);
     }
 
     #[test]
