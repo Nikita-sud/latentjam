@@ -974,16 +974,30 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
     fun superseded(): List<SupersededTrack> {
         val known = load()
         val pairs = standing(supersedings)
-        val reported = ArrayList<SupersededTrack>()
-        for ((gone, pair) in pairs) {
-            if (pair.told || gone !in known) continue
-            val successor = lastSuccessor(pairs, pair) ?: continue
-            val last = known[successor] ?: continue
-            if (last.source.isEmpty() || last.left != 0L) continue
-            reported += SupersededTrack(gone = TrackId(gone), successor = TrackId(successor))
-        }
+        val reported = pairs.keys.mapNotNullTo(ArrayList()) { reportable(known, pairs, it) }
         reported.sortBy { it.gone.value }
         return reported
+    }
+
+    /** Those of [tracks] that [superseded] would report as they are, without a look at all the other pairs. */
+    @Synchronized
+    fun stillSuperseded(tracks: Collection<SupersededTrack>): List<SupersededTrack> {
+        val known = load()
+        val pairs = standing(supersedings)
+        return tracks.filter { reportable(known, pairs, it.gone.value) == it }
+    }
+
+    /** The pair of [gone] as [superseded] reports it, or null when it does not. */
+    private fun reportable(
+        known: Map<String, Entry>,
+        pairs: Map<String, Superseding>,
+        gone: String,
+    ): SupersededTrack? {
+        val pair = pairs[gone]?.takeIf { !it.told && gone in known } ?: return null
+        val successor = lastSuccessor(pairs, pair) ?: return null
+        val last = known[successor] ?: return null
+        if (last.source.isEmpty() || last.left != 0L) return null
+        return SupersededTrack(gone = TrackId(gone), successor = TrackId(successor))
     }
 
     /**

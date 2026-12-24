@@ -133,6 +133,15 @@ internal class MediaStoreMusicLibrary(
         }
     }
 
+    override suspend fun stillSuperseded(tracks: Collection<SupersededTrack>): List<SupersededTrack> =
+        withContext(Dispatchers.IO) {
+            try {
+                identities.stillSuperseded(tracks)
+            } catch (_: java.io.IOException) {
+                emptyList()
+            }
+        }
+
     override suspend fun forgetSuperseded(tracks: Collection<SupersededTrack>): Unit = withContext(Dispatchers.IO) {
         try {
             identities.forgetSuperseded(tracks)

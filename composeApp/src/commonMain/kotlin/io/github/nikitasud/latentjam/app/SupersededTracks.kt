@@ -18,6 +18,7 @@ import io.github.nikitasud.latentjam.library.SupersededTrack
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -102,8 +103,7 @@ internal class SupersededTracks(
                 settled += leftAlone
                 if (kept.isEmpty() || !shown(successor)) continue
                 // As the library holds them now, not as they were read above: see the class.
-                val standing = library.supersededTracks().toSet()
-                val moving = kept.filter { it in standing }
+                val moving = library.stillSuperseded(kept)
                 if (moving.isEmpty()) continue
                 val survivor = TrackDescriptor(id = successor)
                 try {
@@ -249,7 +249,10 @@ internal fun SupersededTracksEffect(
     LaunchedEffect(superseded, request, found) {
         // The ids of a whole library are put in a set only when there is a pair to ask about.
         val shown by lazy { request?.tracks.orEmpty().mapTo(HashSet()) { it.id } }
-        superseded.settle(authoritative = request?.librarySnapshotAuthoritative == true, shown = { it in shown })
+        // Off the main thread: a library numbered anew by the system can have thousands of pairs at once.
+        withContext(Dispatchers.Default) {
+            superseded.settle(authoritative = request?.librarySnapshotAuthoritative == true, shown = { it in shown })
+        }
     }
     val passes by superseded.passes.collectAsState()
     // Not before the launch read published: it may have read the store before the rewrite, and is shown after it.

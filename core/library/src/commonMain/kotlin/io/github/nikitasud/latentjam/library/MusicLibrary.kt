@@ -171,6 +171,15 @@ public interface MusicLibrary {
     public suspend fun supersededTracks(): List<SupersededTrack> = emptyList()
 
     /**
+     * Those of [tracks], as [supersededTracks] reported them, that it would report the same way now. For whoever acts
+     * on many pairs one after another: to ask for all of them before each takes a time that grows with their square.
+     */
+    public suspend fun stillSuperseded(tracks: Collection<SupersededTrack>): List<SupersededTrack> {
+        val now = supersededTracks().toSet()
+        return tracks.filter { it in now }
+    }
+
+    /**
      * Changes after every scan that leaves [supersededTracks] something to report. The scan that finds a pair need
      * not change the library at all: an original that lay in the trash was out of the list long before its file
      * was gone, and the list of tracks is then the same before and after. Whoever acts on the pairs cannot wait

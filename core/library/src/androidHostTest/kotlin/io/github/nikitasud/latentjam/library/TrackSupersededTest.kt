@@ -68,6 +68,9 @@ internal class TrackSupersededTest {
         assertEquals(reads, f.reads, "what the registry holds is enough: no file is opened")
         assertEquals(listOf(pair("10", "20")), f.registry.superseded())
         assertEquals(mapOf(("10" to "20") to false), f.pairLines())
+        // Asked about one pair, the registry says the same as in the whole list.
+        val others = listOf(pair("10", "30"), pair("20", "10"), pair("99", "20"))
+        assertEquals(listOf(pair("10", "20")), f.registry.stillSuperseded(others + pair("10", "20")))
         // Said again for as long as nobody acted on it: by the next call, after the next scan, after the process died.
         assertEquals(listOf(pair("10", "20")), f.registry.superseded())
         f.scan(track("20"))
@@ -79,6 +82,7 @@ internal class TrackSupersededTest {
         // And never after.
         f.forget("10")
         assertEquals(emptyList(), f.registry.superseded())
+        assertEquals(emptyList(), f.registry.stillSuperseded(listOf(pair("10", "20"))))
         assertEquals(mapOf(("10" to "20") to true), f.pairLines())
         f.scan(track("20"))
         assertEquals(emptyList(), f.registry.superseded())
