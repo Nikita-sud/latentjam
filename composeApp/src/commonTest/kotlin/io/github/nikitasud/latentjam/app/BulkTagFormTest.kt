@@ -111,6 +111,20 @@ internal class BulkTagFormTest {
     }
 
     @Test
+    fun aRestoredFormIsUnsavedBeforeTheFilesAreReadAgain() {
+        assertTrue(BulkTagForm().typed(BulkField.ALBUM, "New").hasUnsaved(null))
+        assertTrue(BulkTagForm().remove(BulkField.ALBUM).hasUnsaved(null))
+        assertTrue(BulkTagForm(cover = CoverChoice.Remove).hasUnsaved(null))
+        assertFalse(BulkTagForm().hasUnsaved(null))
+        // An emptied box is no edit, read or not.
+        assertFalse(BulkTagForm().typed(BulkField.ALBUM, " ").hasUnsaved(null))
+        // Once they are read, what they hold decides.
+        assertTrue(BulkTagForm().typed(BulkField.ALBUM, "New").hasUnsaved(baseline))
+        assertFalse(BulkTagForm().typed(BulkField.ALBUM, "Album").hasUnsaved(baseline))
+        assertFalse(BulkTagForm().hasUnsaved(baseline))
+    }
+
+    @Test
     fun theFormSurvivesBeingSaved() {
         val form = BulkTagForm(cover = CoverChoice.Replace("f08f8630-6120-4aa9-9580-973044632c42.jpg"))
             .typed(BulkField.GENRE, "Jazz\tFusion")

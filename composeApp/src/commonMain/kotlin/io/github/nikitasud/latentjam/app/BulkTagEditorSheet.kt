@@ -201,7 +201,7 @@ private fun BulkTagEditorSheetContent(
     var askDiscard by remember { mutableStateOf(false) }
     // Snapshot state, read when asked. A shown result has nothing left to lose.
     val sheetBusy = { starting || saver?.busy == true }
-    val unsaved = { result == null && baseline?.let { form.changedFieldCount(it) > 0 } == true }
+    val unsaved = { result == null && form.hasUnsaved(baseline) }
     val sheetState = rememberEditorSheetState(busy = sheetBusy, unsaved = unsaved, onUnsaved = { askDiscard = true })
     val discard = {
         askDiscard = false

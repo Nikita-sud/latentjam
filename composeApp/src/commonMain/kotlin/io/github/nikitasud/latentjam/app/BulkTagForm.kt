@@ -105,6 +105,17 @@ internal data class BulkTagForm(
     fun changedFieldCount(baseline: BulkBaseline): Int =
         BulkField.entries.count { edit(it, baseline) != null } + (if (cover == CoverChoice.Keep) 0 else 1)
 
+    /**
+     * Whether leaving now would lose something. Until the files are read ([baseline] is null, as after the screen was
+     * recreated with this form) nothing says what they hold, so any text, removal or cover counts.
+     */
+    fun hasUnsaved(baseline: BulkBaseline?): Boolean =
+        if (baseline != null) {
+            changedFieldCount(baseline) > 0
+        } else {
+            cover != CoverChoice.Keep || fields.values.any { it.removed || it.text.isNotBlank() }
+        }
+
     private fun edit(field: BulkField, baseline: BulkBaseline): String? {
         val state = fields[field] ?: return null
         if (state.removed) return ""
