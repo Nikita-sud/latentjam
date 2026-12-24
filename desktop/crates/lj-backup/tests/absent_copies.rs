@@ -143,3 +143,61 @@ fn a_kept_copy_that_is_itself_out_of_smart_stays_out_beside_its_hidden_one() {
         assert_eq!(set(&[]), here.hidden_ids(), "{mode:?}");
     }
 }
+
+#[test]
+fn a_song_of_which_one_copy_is_left_stands_in_a_restored_playlist_once() {
+    let mut before = device(vec![copy(), kept(), other()]);
+    before.replace_playlists(&[
+        playlist(
+            "both",
+            "both",
+            &["copy", "other", "kept"],
+            &["kept", "copy", "other"],
+        ),
+        // The listener's own repeats stay, whichever copy stands first.
+        playlist(
+            "twice",
+            "twice",
+            &["copy", "kept", "other", "kept"],
+            &["copy", "kept", "other", "kept"],
+        ),
+        playlist(
+            "again",
+            "again",
+            &["copy", "other", "copy"],
+            &["copy", "other", "copy"],
+        ),
+    ]);
+    let backup = before.export();
+    let rows = |device: &Device, id: &str| {
+        let all = device.all_playlists();
+        let p = all.iter().find(|p| p.id == id).unwrap();
+        (p.track_ids.clone(), p.added_track_ids.clone())
+    };
+    for mode in MODES {
+        let mut here = device(vec![kept(), other()]);
+        // What a merge that deleted the copy left of the first playlist.
+        here.replace_playlists(&[playlist(
+            "both",
+            "both",
+            &["kept", "other"],
+            &["kept", "other"],
+        )]);
+        for _ in 0..2 {
+            here.import(&backup, mode);
+        }
+        let once = ids(&["kept", "other"]);
+        assert_eq!((once.clone(), once), rows(&here, "both"), "{mode:?}");
+        let twice = ids(&["kept", "other", "kept"]);
+        assert_eq!(twice, rows(&here, "twice").0, "{mode:?}");
+        assert_eq!(twice, rows(&here, "again").0, "{mode:?}");
+        // Both files there: every row is its own.
+        let mut both = device(vec![copy(), kept(), other()]);
+        both.import(&backup, mode);
+        assert_eq!(
+            ids(&["copy", "kept", "other", "kept"]),
+            rows(&both, "twice").0,
+            "{mode:?}"
+        );
+    }
+}

@@ -837,6 +837,33 @@ fn restored_heart_times(
     favorite_times::write_lines(&times, &unread)
 }
 
+/// The rows of a backed-up playlist (its reference ids) on this device (`rowsHere`). Two
+/// references that lead to one track are two copies of a song of which one is left: they are one
+/// row, where the first of them stood. A song the listener put in twice is one reference twice,
+/// and stays twice: a track gets as many rows as the reference that names it most often.
+fn rows_here<T: AsRef<str>>(
+    references: &[T],
+    lookup: &dyn Fn(&str) -> Option<String>,
+) -> Vec<String> {
+    let mut named: HashMap<&str, usize> = HashMap::new();
+    let mut rows: HashMap<String, usize> = HashMap::new();
+    let mut out = Vec::new();
+    for reference in references {
+        let reference = reference.as_ref();
+        let Some(track) = lookup(reference) else {
+            continue;
+        };
+        let times = named.entry(reference).or_insert(0);
+        *times += 1;
+        let held = rows.entry(track.clone()).or_insert(0);
+        if *times > *held {
+            *held = *times;
+            out.push(track);
+        }
+    }
+    out
+}
+
 /// `mergedFavorites`: every current heart in place, the restored ones it lacked after them.
 pub fn merged_favorites(
     current: &[lj_history::TrackId],
@@ -1005,20 +1032,14 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
                 id: b.id.clone(),
                 name: b.name.clone(),
                 track_ids: merges::merged_list(
-                    b.track_reference_ids
-                        .iter()
-                        .filter_map(|id| lookup(id))
-                        .collect(),
+                    rows_here(&b.track_reference_ids, &lookup),
                     &*survivor_of,
                 ),
                 created_at_ms: b.created_at_ms,
                 include_in_smart: b.include_in_smart,
                 custom_artwork_ref: None,
                 added_track_ids: merges::merged_list(
-                    b.added_track_reference_ids
-                        .iter()
-                        .filter_map(|id| lookup(id))
-                        .collect(),
+                    rows_here(&b.added_track_reference_ids, &lookup),
                     &*survivor_of,
                 ),
             })
