@@ -267,6 +267,25 @@ fn playing_from_comes_back_after_a_restart_and_opens_its_source() {
     let _ = a.update(Message::OpenSource);
     assert_eq!((&a.page, a.search.as_str()), (&Page::Search, "Song"));
 
+    // Named by an earlier version, or by another spelling.
+    for (saved, page) in [
+        (
+            "album:album:v2:5:first:artist:4:ann ",
+            Page::Album(a.lib.album_key(0).unwrap()),
+        ),
+        ("artist:ann ", Page::Artist(Some("Ann".into()))),
+        ("genre: Jazz", Page::Genre(Some("Jazz".into()))),
+    ] {
+        let source = lj_player::QueueSource {
+            reference: Some(saved.into()),
+            ..lj_player::QueueSource::of(lj_player::QueueSourceKind::LibraryGroup)
+        };
+        a.ps.source = Some(Arc::new(source));
+        let _ = a.update(Message::Go(Page::Statistics));
+        let _ = a.update(Message::OpenSource);
+        assert_eq!(a.page, page, "{saved}");
+    }
+
     // Every library group is found again by what it was named.
     let folder = lj_library::folder_tree::FolderTree::build(&a.lib.tracks);
     let mut pages = vec![

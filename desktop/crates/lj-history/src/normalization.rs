@@ -9,6 +9,8 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use lj_library::name_key::name_key;
+
 use crate::kotlin;
 use crate::types::{
     saturating_duration_add, CancellationCheck, Cancelled, ListenEvent, TrackDescriptor, TrackId,
@@ -307,10 +309,9 @@ pub fn join(first: &ListenEvent, resumed: &ListenEvent) -> ListenEvent {
     }
 }
 
-/// The engine's artist key (lower case, single spaces, trimmed); empty means unknown.
+/// The key the library's Artists page groups an artist's spellings by; empty means unknown.
 pub fn listening_artist_key(artist: Option<&str>) -> String {
-    let lowered = kotlin::lowercase(artist.unwrap_or(""));
-    kotlin::trim(&kotlin::collapse_ascii_whitespace(&lowered)).to_owned()
+    name_key(artist).unwrap_or_default()
 }
 
 /// The artists a track is credited to when the caller has no artist list to split its credit with:

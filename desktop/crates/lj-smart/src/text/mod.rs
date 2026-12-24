@@ -32,12 +32,12 @@ pub mod html_entities;
 pub mod knowledge;
 pub mod metadata;
 pub mod queue_classes;
-pub mod unicode;
 
 pub use adapter::ArtistAdapter;
 pub use artist_sets::{ArtistSet, KnownArtistTable, KnownArtists, NoKnownArtists};
 pub use engine_text::{AlbumGuess, ArtistExclusion, EngineText};
 pub use entity_aliases::EntityAliases;
 pub use knowledge::SmartKnowledge;
+pub use lj_library::text_unicode as unicode;
 pub use metadata::{TrackMeta, TrackMetaFields};
 pub use queue_classes::QueueClasses;

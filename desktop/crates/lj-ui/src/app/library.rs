@@ -7,8 +7,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use lj_library::album_sorting;
+use lj_library::name_key::name_key;
 use lj_library::song_sorting::{bucket, follows_in_title_order, sort_key, SongOrders};
-use lj_library::{album_sorting, kt};
 use lj_library::{AlbumGroup, AlbumSort, LibraryCatalog, SongSort, SongSortDirection};
 
 use lj_tags::artist_credits;
@@ -240,7 +241,7 @@ impl Lib {
             .artists
             .iter()
             .enumerate()
-            .filter_map(|(i, a)| Some((kt::lowercase(a.name.as_deref()?), i)))
+            .filter_map(|(i, a)| Some((name_key(a.name.as_deref())?, i)))
             .collect();
         let songs = core
             .iter()
@@ -308,13 +309,13 @@ impl Lib {
         }
     }
 
-    /// The genre `tag` names on a page; the catalog joins the spellings that differ in case.
+    /// The genre `tag` names on a page; the catalog joins the spellings of a name.
     pub fn genre_at(&self, tag: Option<&str>) -> Option<usize> {
         let genres = &self.catalog.genres;
         let exact = genres.iter().position(|g| g.name.as_deref() == tag);
         exact.or_else(|| {
-            let name = kt::lowercase(tag?);
-            (genres.iter()).position(|g| g.name.as_deref().map(kt::lowercase) == Some(name.clone()))
+            let key = name_key(tag)?;
+            (genres.iter()).position(|g| name_key(g.name.as_deref()).as_ref() == Some(&key))
         })
     }
 
@@ -329,7 +330,7 @@ impl Lib {
 
     /// The artist's page.
     pub fn artist_named(&self, name: &str) -> Option<usize> {
-        self.artist_index.get(&kt::lowercase(name)).copied()
+        self.artist_index.get(&name_key(Some(name))?).copied()
     }
 
     /// The pages of a song's artists, in the order it is credited to them.
@@ -742,6 +743,27 @@ mod tests {
             &both,
         ];
         assert_eq!(names(&l), whole);
+    }
+
+    /// "é" in one character or two, and stray spaces, are one name: shown as the first song has it.
+    #[test]
+    fn a_name_in_two_spellings_is_one_artist_genre_and_album() {
+        let mut a = track("1", "Beyonc\u{e9}", "D\u{e9}j\u{e0} Vu", 1);
+        let mut b = track("2", "Beyonce\u{301} ", "De\u{301}ja\u{300}  Vu", 2);
+        a.genre = Some("\u{c9}lectro; E\u{301}lectro".into());
+        b.genre = Some("E\u{301}lectro".into());
+        let l = Lib::build(Arc::from(vec![a, b]));
+        let c = &l.catalog;
+        assert_eq!((c.artists.len(), c.genres.len(), c.albums.len()), (1, 1, 1));
+        assert_eq!(c.genres[0].tracks.len(), 2);
+        assert_eq!(l.artist_tag(0).as_deref(), Some("Beyonc\u{e9}"));
+        assert_eq!(l.artist_named("Beyonce\u{301}"), Some(0));
+        assert_eq!(l.genre_at(Some("E\u{301}lectro")), Some(0));
+        assert_eq!(
+            (l.artist_named("Beyonce"), l.genre_at(Some("Electro"))),
+            (None, None)
+        );
+        assert_eq!((l.artists_of(0), l.artists_of(1)), (vec![0], vec![0]));
     }
 
     #[test]

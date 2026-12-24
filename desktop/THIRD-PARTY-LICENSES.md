@@ -371,7 +371,7 @@ authors. Their notices travel with the binary; the full texts are in `THIRD-PART
 
 ## Unicode data
 
-`lj-analysis` (`unicode/tables.rs`), `lj-smart` (`text/unicode/tables.rs`), `lj-playback`
+`lj-analysis` (`unicode/tables.rs`), `lj-library` (`text_unicode/tables.rs`), `lj-playback`
 (`search_fold/tables.rs`), `lj-history` (`kotlin.rs`) and `lj-library` (`kt_chars_table.rs`,
 `kt_sigma_table.rs`) embed tables generated from the Unicode Character Database 15.0 (through Python's
 `unicodedata`, a JDK 21's `java.lang.Character`, or, for `kt_sigma_table.rs`, the answers of a JDK 21's
