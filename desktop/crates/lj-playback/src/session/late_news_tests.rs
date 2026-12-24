@@ -339,6 +339,36 @@ fn a_row_picked_as_the_song_ends_under_its_pause_plays() {
     }
 }
 
+/// Nothing opens behind the row the queue ended on: Play starts from the top, and rests again
+/// when nothing opens there either.
+#[test]
+fn play_after_the_end_goes_back_to_the_top_past_files_that_will_not_open() {
+    for repeat in [RepeatMode::Off, RepeatMode::All] {
+        let opener = TestOpener::default()
+            .with("x", broken())
+            .with("a", level(4_800, 0.1))
+            .with("y", broken());
+        let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+        session.set_repeat_mode(repeat);
+        session.play(vec![track("x"), track("a"), track("y")], 0);
+        for _ in 0..2 {
+            run(&mut session, &mut renderer, 9_600, 48);
+            assert_eq!(shown(&session), (false, 1, Some("a".into())), "{repeat:?}");
+            session.resume();
+            let out = left(&run(&mut session, &mut renderer, 2_400, 48));
+            assert_eq!(shown(&session), (true, 1, Some("a".into())), "{repeat:?}");
+            assert_eq!(out[2_399], 0.1);
+        }
+        run(&mut session, &mut renderer, 9_600, 48);
+        *session.opener_mut() = TestOpener::default().with("a", broken());
+        session.take_failures();
+        session.resume();
+        assert_eq!(shown(&session), (false, 1, Some("a".into())), "{repeat:?}");
+        let failed = session.take_failures().len();
+        assert!((1..=6).contains(&failed), "{failed} tries");
+    }
+}
+
 /// Opens the track to follow when the test says, as another thread does.
 #[derive(Default)]
 struct Elsewhere {

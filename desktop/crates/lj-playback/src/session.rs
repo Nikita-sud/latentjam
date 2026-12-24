@@ -804,7 +804,12 @@ impl<O: SourceOpener> PlaybackSession<O> {
             }
         };
         self.playing = true;
-        if !self.start_row(&place, Search::Onward) {
+        let after_the_end = self.rest.as_ref().is_some_and(|rest| rest.over);
+        let top = Place::new(0, 0, Some(StartCause::UserPick));
+        // When nothing opens behind the row the queue ended on, Play starts from the top.
+        if !self.start_row(&place, Search::Onward)
+            && !(after_the_end && place.row > 0 && self.start_row(&top, Search::Onward))
+        {
             self.playing = false;
             if self.rest.is_none() {
                 self.rest_at(place);
