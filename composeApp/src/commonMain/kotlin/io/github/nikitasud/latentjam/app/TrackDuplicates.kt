@@ -781,6 +781,22 @@ internal fun chosenSurvivor(group: DuplicateGroup, picks: Set<TrackId>): Duplica
     group.copies.singleOrNull { it.track.id in picks } ?: group.recommended
 
 /**
+ * How much of the library a finished duplicate scan could compare: a track sits it out until it is analysed, so while
+ * [analysed] is short of [tracks] nobody can say that every track sounds unique.
+ */
+internal data class DuplicateScanCoverage(val tracks: Int = 0, val analysed: Int = 0) {
+    val partial: Boolean get() = analysed < tracks
+
+    /**
+     * Whether to scan again: this scan was [partial], an analysis has run since it began and has ended, and the
+     * listener has nothing open to decide ([deciding]). A track the analysis fails on for good stays uncounted; no
+     * analysis runs after it, so it asks for no further scan.
+     */
+    fun scanAgain(analysisRanSince: Boolean, analysisRunning: Boolean, deciding: Boolean): Boolean =
+        partial && analysisRanSince && !analysisRunning && !deciding
+}
+
+/**
  * What "Keep recommended copies" acts on: the groups of [groups] whose survivor is the recommended copy, each with
  * it. A group where the listener picked another copy is left to its own "Keep selected copy": acting on it here
  * would remove either the pick or the copy the button promises to keep.

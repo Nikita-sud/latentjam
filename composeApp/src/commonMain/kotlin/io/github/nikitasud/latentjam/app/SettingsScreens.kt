@@ -404,6 +404,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.StringResource
@@ -2433,6 +2434,11 @@ private fun DuplicatesSettings(
     var scanFailed by remember { mutableStateOf(false) }
     var scanRevision by remember { mutableIntStateOf(0) }
     var scanGeneration by remember { mutableLongStateOf(0L) }
+    var coverage by remember { mutableStateOf(DuplicateScanCoverage()) }
+    // Only whether it runs: the whole state changes with every analysed chunk.
+    val analysisRunning by remember { AppGraph.automaticIndexing.map { it.running } }
+        .collectAsState(AppGraph.automaticIndexing.value.running)
+    var analysisRanSinceScan by remember { mutableStateOf(false) }
     var pendingMerge by remember {
         mutableStateOf<List<Pair<DuplicateGroup, DuplicateCopy>>?>(null)
     }
@@ -2453,11 +2459,15 @@ private fun DuplicatesSettings(
         // tappable while a replacement snapshot is being assembled.
         groups = emptyList()
         pendingMerge = null
+        coverage = DuplicateScanCoverage()
+        analysisRanSinceScan = AppGraph.automaticIndexing.value.running
         var showFailure = false
         try {
+            var compared = DuplicateScanCoverage()
             val computed = withContext(Dispatchers.Default) {
-                // Indexing may still be running; tracks without a vector simply sit this scan out.
+                // Indexing may still be running; tracks without a vector sit this scan out, and the page says so.
                 val vectors = AppGraph.engine.storedAudioRows(tracks.map { it.id })
+                compared = DuplicateScanCoverage(tracks = tracks.size, analysed = vectors.size)
                 val byId = tracks.associateById()
                 val durations = tracks.associate { track -> track.id to track.durationMs }
                 val dismissed = DuplicateDismissals.decode(settings.readDuplicateDismissalsPayload())
@@ -2506,6 +2516,7 @@ private fun DuplicatesSettings(
             if (scanGeneration == generation) {
                 groups = computed
                 chosen = picksAfterScan(chosen, computed)
+                coverage = compared
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -2522,6 +2533,14 @@ private fun DuplicatesSettings(
         if (showFailure && scanGeneration == generation) {
             snackbarHostState.showSnackbar(manageFailed)
         }
+    }
+
+    // The analysis ended with tracks this page had not compared: once more, never at every analysed track, and not
+    // under an open dialog or a running merge. The picks stay, as they do over every scan.
+    val deciding = pendingMerge != null || busy || duplicateMergeRunning
+    LaunchedEffect(analysisRunning, coverage, deciding) {
+        if (analysisRunning) analysisRanSinceScan = true
+        if (coverage.scanAgain(analysisRanSinceScan, analysisRunning, deciding)) scanRevision += 1
     }
 
     fun survivorOf(group: DuplicateGroup): DuplicateCopy =
@@ -2653,10 +2672,12 @@ private fun DuplicatesSettings(
                             Text(stringResource(Res.string.action_retry))
                         }
                     }
-                    groups.isEmpty() -> {
+                    groups.isEmpty() && !coverage.partial -> {
                         SettingsBody(stringResource(Res.string.settings_duplicates_empty))
                     }
+                    groups.isEmpty() -> DuplicateCoverageNote(coverage)
                     else -> {
+                        if (coverage.partial) DuplicateCoverageNote(coverage)
                         Surface(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
                             color = MaterialTheme.colorScheme.surfaceContainer,
@@ -2789,6 +2810,12 @@ private fun DuplicatesSettings(
             },
         )
     }
+}
+
+/** Says how many tracks the duplicate scan could compare, where it could not compare them all. */
+@Composable
+private fun DuplicateCoverageNote(coverage: DuplicateScanCoverage) {
+    SettingsBody(stringResource(Res.string.intelligence_analysis_progress, coverage.analysed, coverage.tracks))
 }
 
 @OptIn(ExperimentalLayoutApi::class)

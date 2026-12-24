@@ -414,6 +414,27 @@ internal class TrackDuplicatesTest {
     }
 
     @Test
+    fun aScanOfTracksNotAllAnalysedDoesNotCallThemUnique() {
+        // With nothing analysed yet the page said "every track sounds unique", and went on saying it.
+        assertTrue(DuplicateScanCoverage(tracks = 3, analysed = 0).partial)
+        assertTrue(DuplicateScanCoverage(tracks = 3, analysed = 2).partial)
+        assertFalse(DuplicateScanCoverage(tracks = 3, analysed = 3).partial)
+        assertFalse(DuplicateScanCoverage(tracks = 0, analysed = 0).partial)
+    }
+
+    @Test
+    fun aPartialScanIsMadeAgainOnceTheAnalysisHasEnded() {
+        val partial = DuplicateScanCoverage(tracks = 3, analysed = 2)
+        assertTrue(partial.scanAgain(analysisRanSince = true, analysisRunning = false, deciding = false))
+        assertFalse(partial.scanAgain(analysisRanSince = true, analysisRunning = true, deciding = false))
+        assertFalse(partial.scanAgain(analysisRanSince = true, analysisRunning = false, deciding = true))
+        // A track the analysis failed on for good: no analysis has run since, so the page does not scan for ever.
+        assertFalse(partial.scanAgain(analysisRanSince = false, analysisRunning = false, deciding = false))
+        val whole = DuplicateScanCoverage(tracks = 3, analysed = 3)
+        assertFalse(whole.scanAgain(analysisRanSince = true, analysisRunning = false, deciding = false))
+    }
+
+    @Test
     fun keepingTheRecommendedCopiesLeavesOutAGroupWhereAnotherCopyWasPicked() {
         // The button and its dialog promise the recommended copy; the groups were handed over with the picked one.
         fun file(id: String, bytes: Long) =
