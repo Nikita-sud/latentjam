@@ -1524,6 +1524,8 @@ internal data class AutomaticIndexingRequest(
     val librarySnapshotAuthoritative: Boolean,
     /** Songs on the device that [tracks] leaves out (hidden, or of a source switched off): see LibraryScan.notShown. */
     val notShown: Set<TrackId> = emptySet(),
+    /** Those of [notShown] a copy in [tracks] stands in for: the lists that name one show it (LibraryScan.shadowed). */
+    val shadowed: List<TrackDescriptor> = emptyList(),
 )
 
 data class AutomaticIndexingState(

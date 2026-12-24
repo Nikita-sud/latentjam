@@ -364,11 +364,6 @@ private fun AppShell(
                 interruptedSavesOf(interruptedSaves, scannedTracks, couldNotFinish, missingAtFinish, access::keyOf)
             }.orEmpty()
         }
-        fun publishLibraryTracks(
-            value: List<TrackDescriptor>,
-            authoritative: Boolean,
-            notShown: Set<TrackId>,
-        ) = libraryLoader.publish(value, authoritative, notShown)
         suspend fun scanLibrary(): List<TrackDescriptor> = libraryLoader.scan()
         // Rescans when the files under repair differ from those the library was filtered with. Keyed
         // on the first load too: the journal is read in the background and can land before it.
@@ -897,7 +892,6 @@ private fun AppShell(
             collectionOpenJob?.cancel()
             collectionOpenJob = null
             val request = libraryIndexingRequest ?: return@LaunchedEffect
-            val loaded = request.tracks
             // The visible half of allKnownTracks() is the list already in hand; only the hidden
             // half needs a query. Partial scans cannot prove deletion, even when app-owned files
             // still make their result nonempty. A confirmed empty scan can remove the final row.
@@ -917,8 +911,7 @@ private fun AppShell(
             // queue. Filtered against the VISIBLE library: this runs for albums and playlists
             // alike, and a track hidden mid-visit should also stop being shown.
             selectedCollection?.let { selection ->
-                val visible = loaded.mapTo(mutableSetOf()) { it.id }
-                val reconciled = selection.filterTracksForCollection { it.id in visible }
+                val reconciled = selection.stillShownIn(request)
                 if (reconciled != selection) {
                     updateSelectedCollection(
                         reconciled?.recounted(),
@@ -1359,7 +1352,10 @@ private fun AppShell(
             if (catalog === current && settings.songSort.value == requested) songsBrowse = prepared
         }
         val groupOrderedCatalog = remember(catalog, groupSortOrders) { catalog?.inGroupOrder(groupSortOrders) }
-        val tracksById = remember(catalog) { catalog?.songs?.associateById().orEmpty() }
+        // With the songs a listed copy stands in for: playlists name them, no list of the library does.
+        val tracksById = remember(catalog, libraryIndexingRequest?.shadowed) {
+            catalog?.songs?.associateById()?.withShadowed(libraryIndexingRequest?.shadowed).orEmpty()
+        }
         // A queued song whose cover changed after it was queued (the tag pass learning that it
         // names no album, issue #12) takes its new descriptor as it starts to play: one player
         // command per song, beyond the rows the tag pass refreshes at once.
@@ -1533,6 +1529,7 @@ private fun AppShell(
             playlistsState.playCounts,
             playlistsState.lastPlayedAt,
             favoriteIds,
+            libraryIndexingRequest?.shadowed,
         ) {
             val playsSettled = playlistsState.favoritesPlaysOrderSettled()
             val songs = catalog?.songs
@@ -1545,6 +1542,7 @@ private fun AppShell(
                         playlistsState.playCounts,
                         playlistsState.lastPlayedAt,
                         favoriteIds,
+                        libraryIndexingRequest?.shadowed.orEmpty(),
                     )
                 }
             }
@@ -1572,13 +1570,13 @@ private fun AppShell(
 
         fun tracksOf(playlist: Playlist): List<TrackDescriptor> =
             playlist.trackIds.mapNotNull { tracksById[TrackId(it)] }
-        LaunchedEffect(playlistsState.playlists, tracks, selectedCollection?.playlistId) {
+        LaunchedEffect(playlistsState.playlists, tracks, selectedCollection?.playlistId, libraryIndexingRequest?.shadowed) {
             val songs = tracks ?: return@LaunchedEffect
             if (!playlistsState.playlistsLoaded) return@LaunchedEffect
             val openPage = selectedCollection?.takeIf { it.playlistId != null } ?: return@LaunchedEffect
             val playlist = playlistsState.playlists.firstOrNull { it.id == openPage.playlistId } ?: return@LaunchedEffect
             val resolved = withContext(Dispatchers.Default) {
-                val byId = songs.associateById()
+                val byId = songs.associateById().withShadowed(libraryIndexingRequest?.shadowed)
                 playlist.trackIds.mapNotNull { byId[TrackId(it)] }
             }
             val orders = AppGraph.settings.playlistSortOrders.value
@@ -2654,7 +2652,10 @@ private fun AppShell(
                                                 memory = statsMemory,
                                                 playlistsKey = playlistsState.playlists,
                                                 favoritesKey = favoriteIds,
-                                                knownTracksById = tracksById.takeIf { catalog?.songs === visibleCatalog.songs },
+                                                // Statistics speak of the library's songs, and [tracksById] may hold more.
+                                                knownTracksById = tracksById.takeIf {
+                                                    catalog?.songs === visibleCatalog.songs && it.size == visibleCatalog.songs.size
+                                                },
                                             )
                                         }
 
@@ -4213,14 +4214,7 @@ private fun AppShell(
                             return@launch
                         }
                         libraryScan.order.changedLocally()
-                        tracks?.filterNot { it.id == target.id }?.let { remaining ->
-                            publishLibraryTracks(
-                                remaining,
-                                libraryIndexingRequest?.librarySnapshotAuthoritative ?: false,
-                                // Hidden, not deleted: its analysis and its place in the playing queue stay.
-                                libraryIndexingRequest?.notShown.orEmpty() + target.id,
-                            )
-                        }
+                        libraryLoader.publishWithout(setOf(target.id))
                         libraryScan.hasHiddenTracks = true
                         val collectionAfterHide = collectionBeforeHide?.let { selection ->
                             selection.filterTracksForCollection { it.id != target.id }
@@ -4319,14 +4313,7 @@ private fun AppShell(
                         }
                         val hiddenIds = ids.toHashSet()
                         libraryScan.order.changedLocally()
-                        tracks?.filterNot { it.id in hiddenIds }?.let { remaining ->
-                            publishLibraryTracks(
-                                remaining,
-                                libraryIndexingRequest?.librarySnapshotAuthoritative ?: false,
-                                // Hidden, not deleted: their analysis and their place in the playing queue stay.
-                                libraryIndexingRequest?.notShown.orEmpty() + hiddenIds,
-                            )
-                        }
+                        libraryLoader.publishWithout(hiddenIds)
                         libraryScan.hasHiddenTracks = true
                         val collectionAfterHide = collectionBeforeHide?.let { collection ->
                             collection.filterTracksForCollection { it.id !in hiddenIds }

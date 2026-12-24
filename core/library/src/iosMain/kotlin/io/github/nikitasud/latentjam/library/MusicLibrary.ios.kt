@@ -159,7 +159,8 @@ internal class IosMusicLibrary(
         val snapshot = sourceSnapshot(prompt = true)
         val documents = snapshot.documents.filterNot { sourceId(it) in excludedSources }
         val device = if (DEVICE_MUSIC_SOURCE_ID in excludedSources) emptyList() else snapshot.device
-        val shown = mergeSources(documents, device)
+        val merged = mergeSources(documents, device)
+        val shown = merged.listed
             .filterNot { it.id.value in hidden }
             .sortedBy { it.title?.lowercase() ?: "" }
         return LibraryScan(
@@ -167,6 +168,7 @@ internal class IosMusicLibrary(
             complete = isCompleteSnapshot(snapshot, excludedSources),
             // Hidden, of a source switched off, or a Music.app song an import stands in for: out of sight, not gone.
             notShown = notShownIds(known = snapshot.documents + snapshot.device, shown = shown),
+            shadowed = merged.shadowed.filterNot { it.id.value in hidden },
         )
     }
 
@@ -176,15 +178,20 @@ internal class IosMusicLibrary(
         val snapshot = sourceSnapshot(prompt = true)
         val documents = snapshot.documents.filterNot { sourceId(it) in excludedSources }
         val device = if (DEVICE_MUSIC_SOURCE_ID in excludedSources) emptyList() else snapshot.device
-        return mergeSources(documents, device)
+        return mergeSources(documents, device).listed
             .filterNot { it.id.value in hidden }
             .sortedBy { it.title?.lowercase() ?: "" }
     }
 
     override suspend fun allKnownTracks(): List<TrackDescriptor> {
         val snapshot = sourceSnapshot()
-        return mergeSources(snapshot.documents, snapshot.device)
+        return mergeSources(snapshot.documents, snapshot.device).listed
             .sortedBy { it.title?.lowercase() ?: "" }
+    }
+
+    override suspend fun shadowedTracks(): List<TrackDescriptor> {
+        val snapshot = sourceSnapshot()
+        return mergeSources(snapshot.documents, snapshot.device).shadowed
     }
 
     /**
@@ -277,8 +284,10 @@ internal class IosMusicLibrary(
         val hidden = hiddenTrackIdValues()
         if (hidden.isEmpty()) return emptyList()
         val snapshot = sourceSnapshot()
-        return mergeSources(snapshot.documents, snapshot.device)
+        // Unmerged: a hidden Music song an import stands in for is hidden all the same, and can be restored.
+        return (snapshot.documents + snapshot.device)
             .filter { it.id.value in hidden }
+            .distinctBy { it.id }
             .sortedBy { it.title?.lowercase() ?: "" }
     }
 
@@ -391,25 +400,29 @@ internal class IosMusicLibrary(
     /**
      * A Files import and Music.app can refer to the same recording with unrelated platform IDs.
      * Prefer the app-owned file because it is always decodeable by SMART, and suppress only a
-     * strong metadata+duration match so remixes and alternate releases stay separate.
+     * strong metadata+duration match so remixes and alternate releases stay separate. What is suppressed is
+     * handed out beside the list: playlists and Favorites may name it by its own id ([LibraryScan.shadowed]).
      */
     private fun mergeSources(
         documents: List<TrackDescriptor>,
         device: List<TrackDescriptor>,
-    ): List<TrackDescriptor> {
+    ): MergedSources {
         val documentsByIdentity = documents
             .mapNotNull { track -> duplicateIdentity(track)?.let { it to track } }
             .groupBy({ it.first }, { it.second })
-        val uniqueDevice = device.filterNot { candidate ->
-            val identity = duplicateIdentity(candidate) ?: return@filterNot false
+        val (shadowed, uniqueDevice) = device.partition { candidate ->
+            val identity = duplicateIdentity(candidate) ?: return@partition false
             documentsByIdentity[identity].orEmpty().any { document ->
                 val left = document.durationMs
                 val right = candidate.durationMs
                 left != null && right != null && kotlin.math.abs(left - right) <= DUPLICATE_DURATION_TOLERANCE_MS
             }
         }
-        return (documents + uniqueDevice).distinctBy { it.id }
+        return MergedSources(listed = (documents + uniqueDevice).distinctBy { it.id }, shadowed = shadowed)
     }
+
+    /** The two halves as one library: one copy of each recording, and the Music.app songs an import stands in for. */
+    private class MergedSources(val listed: List<TrackDescriptor>, val shadowed: List<TrackDescriptor>)
 
     private fun duplicateIdentity(track: TrackDescriptor): String? {
         val title = track.title.normalizedIdentityPart() ?: return null

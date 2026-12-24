@@ -61,9 +61,10 @@ internal fun PlaybackRestoreEffect(
                 // A session that ended on a file opened from another app resumes it from the app's copy, while
                 // that copy lasts.
                 playback, saved, withSavedTemporaryTrack(loaded, saved, ::savedTemporaryTrack), authoritative, playlistsState,
+                shadowed = request?.shadowed.orEmpty(),
                 // The list on screen leaves out more than deleted files: a file whose save is being repaired, a
                 // hidden track, a folder switched off. The library still knows those.
-                onDevice = { id -> library.allKnownTracks().any { it.id.value == id } },
+                onDevice = { id -> (library.allKnownTracks() + library.shadowedTracks()).any { it.id.value == id } },
             )
         }
     }
@@ -217,6 +218,8 @@ private suspend fun restoreSavedQueue(
     loaded: List<TrackDescriptor>,
     authoritative: Boolean,
     playlistsState: PlaylistsState,
+    /** Songs [loaded] lists another copy of ([AutomaticIndexingRequest.shadowed]): a queue that names one keeps it. */
+    shadowed: List<TrackDescriptor>,
     /**
      * Given when a hold is being settled ([settleHeldResumeQueue]): asked right before the queue is handed to the
      * player, and a "no" leaves the player as it is. The hold is then not assigned either: the saved session's
@@ -241,7 +244,7 @@ private suspend fun restoreSavedQueue(
     // Prefer the queue that was ACTUALLY playing — a playlist stays that playlist across
     // a restart. Tracks deleted meanwhile drop out; if the saved track itself is gone or
     // no queue was saved, fall back to wrapping the track in the whole library.
-    val byId = loaded.associateByIdValue()
+    val byId = (shadowed + loaded).associateByIdValue()
     val resolvedSavedQueue = saved.queueTrackIds.mapIndexedNotNull { persistedIndex, id ->
         byId[id]?.let { persistedIndex to it }
     }
@@ -259,6 +262,7 @@ private suspend fun restoreSavedQueue(
         playlistsAvailable = playlistsState.playlistsAvailableForSourceRestore,
         playlistOrders = AppGraph.settings.playlistSortOrders.value,
         plays = playsForResume(saved, AppGraph.settings.playlistSortOrders.value),
+        shadowed = shadowed,
     )
     // Assigned either way: a hold left by an earlier restore does not describe this one.
     if (assignHold) {
@@ -285,24 +289,24 @@ private suspend fun restoreSavedQueue(
             smartPlanPositions = if (smartKept) saved.smartPlanPositions.mapKeys { (id, _) -> TrackId(id) } else emptyMap(),
         )
     }
-    val index = loaded.indexOfFirst { it.id.value == saved.trackId }
-    if (savedQueueIndex < 0 && index >= 0) {
+    val current = byId[saved.trackId]
+    if (savedQueueIndex < 0 && current != null) {
         val fallbackSource = savedSourceQueue ?: loaded
         val fallback = fallbackResumeQueue(
             mode = savedMode,
-            current = loaded[index],
+            current = current,
             source = fallbackSource,
         )
         playback.restoreQueue(
             tracks = fallback.liveQueue,
             startIndex = fallback.currentIndex,
             positionMs = restoredPositionMs(
-                saved.positionMs, loaded[index], lastRow = fallback.currentIndex == fallback.liveQueue.lastIndex,
+                saved.positionMs, current, lastRow = fallback.currentIndex == fallback.liveQueue.lastIndex,
             ),
             sourceTracks = fallbackSource,
         )
     }
-    if ((savedQueueIndex >= 0 || index >= 0) &&
+    if ((savedQueueIndex >= 0 || current != null) &&
         savedQueueTookThePlayer(playback.state.value, choicesBefore, playback.userChoiceRevision)
     ) {
         // The restored player keeps saying where its queue came from. An unknown kind
@@ -347,7 +351,7 @@ private suspend fun settleHeldResumeQueue(
                 ),
             )
         }
-        val known = current.tracks.mapTo(HashSet()) { it.id.value }
+        val known = (current.tracks + current.shadowed).mapTo(HashSet()) { it.id.value }
         if (saved == null || !regainsRows(saved, known, liveIds, now.sourceQueue.map { it.id.value })) {
             resumeQueueHold.compareAndSet(hold, null)
             return@putBackHeldQueue
@@ -355,7 +359,7 @@ private suspend fun settleHeldResumeQueue(
         // The hold is left as it is: a player that takes the queue shows other rows, which ends the hold where the
         // session is written; one that declines (the listener pressed play meanwhile) still needs it.
         val library = withSavedTemporaryTrack(current.tracks, saved, ::savedTemporaryTrack)
-        restoreSavedQueue(playback, saved, library, authoritative = true, playlistsState, stillWanted)
+        restoreSavedQueue(playback, saved, library, authoritative = true, playlistsState, current.shadowed, stillWanted)
     }
 }
 

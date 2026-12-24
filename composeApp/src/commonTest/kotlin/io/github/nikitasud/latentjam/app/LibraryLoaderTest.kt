@@ -160,6 +160,22 @@ internal class LibraryLoaderTest {
     }
 
     @Test
+    fun hidingATrackTakesItOutOfTheLibraryAndOutOfTheSongsAPlaylistMayStillName() = runTest {
+        val shadowed = track("ios-media:1")
+        val scan = LibraryScan(listOf(a, b), complete = true, notShown = setOf(shadowed.id), shadowed = listOf(shadowed))
+        val loader = fixture(scan).loader
+        loader.scan()
+        assertEquals(listOf(shadowed), loader.indexingRequest!!.shadowed)
+
+        loader.publishWithout(setOf(a.id))
+        assertEquals(listOf(b), loader.tracks)
+        assertEquals(AutomaticIndexingRequest(listOf(b), true, setOf(a.id, shadowed.id), listOf(shadowed)), loader.indexingRequest)
+
+        loader.publishWithout(setOf(shadowed.id))
+        assertEquals(AutomaticIndexingRequest(listOf(b), true, setOf(a.id, shadowed.id)), loader.indexingRequest)
+    }
+
+    @Test
     fun aFileUnderRepairIsScannedButNotOffered() = runTest {
         val fixture = fixture(LibraryScan(listOf(a, b), complete = true))
         fixture.repairing = setOf(b.audioUri!!)

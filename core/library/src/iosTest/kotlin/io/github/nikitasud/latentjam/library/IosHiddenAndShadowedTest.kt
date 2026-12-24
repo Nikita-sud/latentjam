@@ -4,6 +4,8 @@
  */
 package io.github.nikitasud.latentjam.library
 
+import io.github.nikitasud.latentjam.library.tags.Id3TestTags
+import io.github.nikitasud.latentjam.library.tags.TestFrame
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -84,5 +86,70 @@ class IosHiddenAndShadowedTest {
         library.hide(TrackId("ios-media:1"))
         music = emptyList()
         assertTrue(library.hasHiddenTracks())
+    }
+
+    /** What the playlist or Favorites [ids] shows after [scan]: the listed tracks and the shadowed ones, by id. */
+    private fun rowsOf(scan: LibraryScan, vararg ids: String): List<String> {
+        val byId = (scan.tracks + scan.shadowed).associateBy { it.id.value }
+        return ids.mapNotNull { byId[it]?.id?.value }
+    }
+
+    @Test
+    fun aMusicSongAnImportStandsInForIsListedOnceAndStaysInThePlaylistThatNamesIt() = runTest {
+        importTagged("Copy.mp3")
+        val copy = library.scan().tracks.single()
+        val song = copy.copy(id = TrackId("ios-media:1"), album = "Another album", durationMs = copy.durationMs!! + 500)
+        val other = song.copy(id = TrackId("ios-media:2"), title = "Another song")
+        music = listOf(song, other)
+
+        val scan = library.scan()
+        assertEquals(setOf(copy.id, other.id), scan.tracks.mapTo(HashSet()) { it.id })
+        assertEquals(listOf("ios-media:2", "ios-media:1"), rowsOf(scan, "ios-media:2", "ios-media:1", "gone"))
+        assertEquals(listOf(song), scan.shadowed)
+        assertTrue(song.id in scan.notShown)
+        // The backup describes the id by it; who looks for a song by its tags still finds one copy.
+        assertEquals(listOf(song), library.shadowedTracks())
+        assertFalse(library.allKnownTracks().any { it.id == song.id })
+        assertEquals(emptySet(), library.missingTrackIds(listOf(song.id)))
+
+        delete("Copy.mp3")
+        val after = library.scan()
+        assertEquals(listOf("ios-media:1"), rowsOf(after, "ios-media:1"))
+        assertEquals(setOf(song.id, other.id), after.tracks.mapTo(HashSet()) { it.id })
+        assertEquals(emptyList(), after.shadowed)
+    }
+
+    @Test
+    fun aShadowedSongTheListenerHidOrWhoseSourceIsOffIsShownNowhere() = runTest {
+        importTagged("Copy.mp3")
+        val copy = library.scan().tracks.single()
+        val song = copy.copy(id = TrackId("ios-media:1"))
+        music = listOf(song)
+
+        library.hide(song.id)
+        assertEquals(emptyList(), library.scan().shadowed)
+        // The page of hidden tracks offers it back, as the line in Settings says.
+        assertEquals(listOf(song), library.hiddenTracks())
+        assertTrue(library.hasHiddenTracks())
+        library.unhide(song.id)
+
+        library.setSourceEnabled("ios:music", enabled = false)
+        assertEquals(emptyList(), library.scan().shadowed)
+        assertEquals(listOf(song), library.shadowedTracks())
+    }
+
+    /** An MP3 tagged "Song" by "Artist", 31 seconds and more of silent frames. */
+    private fun importTagged(name: String) {
+        val tag = Id3TestTags.build(
+            3,
+            listOf(
+                TestFrame("TIT2", Id3TestTags.latin1Body("Song")),
+                TestFrame("TPE1", Id3TestTags.latin1Body("Artist")),
+            ),
+        )
+        val frame = byteArrayOf(0xFF.toByte(), 0xFB.toByte(), 0x90.toByte(), 0x00) + ByteArray(413)
+        val audio = ByteArray(frame.size * 1300)
+        repeat(1300) { frame.copyInto(audio, it * frame.size) }
+        assertTrue((tag + audio).toNSData().writeToFile("$documents/$name", true))
     }
 }

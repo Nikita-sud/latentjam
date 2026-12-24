@@ -1479,7 +1479,9 @@ internal class LocalBackupService(
         val exclusions = smartExclusions.load()
         val hearts = favorites.all()
         val verdicts = DuplicateDismissals.verdicts(settings.readDuplicateDismissalsPayload())
-        val descriptors = library.allKnownTracks().associateByIdValue()
+        // With the songs an import stands in for: a playlist that names one has to describe it, or another phone
+        // could not find it.
+        val descriptors = (library.allKnownTracks() + library.shadowedTracks()).associateByIdValue()
         val merges = DuplicateMerges.read(settings)
         val referencedIds = linkedSetOf<String>().apply {
             storedPlaylists.forEach { addAll(it.trackIds) }
@@ -1570,7 +1572,7 @@ internal class LocalBackupService(
         val sections = chosenSections.without(unproven.missing)
         fun modeOf(section: LocalBackupSection) = if (section == unproven.last) LocalBackupRestoreMode.MERGE else mode
         val currentTracks = library.allKnownTracks().distinctBy { it.id }
-        val resolver = TrackReferenceResolver(currentTracks, snapshot.tracks)
+        val resolver = TrackReferenceResolver(currentTracks, snapshot.tracks, library.shadowedTracks())
         val confirmed = resolver.resolveAll(snapshot.tracks)
         // Matching none of the references is not evidence that the tracks are gone: Android returns
         // no tracks without the media permission or after a failed provider query, and iOS skips the
@@ -2001,6 +2003,11 @@ internal class LocalBackupService(
     private class TrackReferenceResolver(
         tracks: List<TrackDescriptor>,
         references: List<LocalBackupTrackReference>,
+        /**
+         * Songs [tracks] holds another copy of. One is found by its own id, on the phone that made the backup; by
+         * its tags the listed copy is, which the two together would leave ambiguous.
+         */
+        shadowed: List<TrackDescriptor>,
     ) {
         private val normalizedById = references.associate { it.originalId to NormalizedReference(it) }
         private val requestedMetadataKeys = hashSetOf<MetadataKey>().apply {
@@ -2011,7 +2018,7 @@ internal class LocalBackupService(
             }
         }
         private val indexedTracks = tracks.map { IndexedTrack(it) }
-        private val exactById = indexedTracks
+        private val exactById = (shadowed.map { IndexedTrack(it) } + indexedTracks)
             .filter { it.track.id.value in normalizedById }
             .associateBy { it.track.id.value }
 

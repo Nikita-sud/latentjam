@@ -71,10 +71,30 @@ internal class LibraryLoader(
     /** The library as scanned and what Settings says about it. */
     val scanState = LibraryScanState()
 
-    /** Shows [value] as the library; [authoritative] and [notShown] are what the scan behind it allows to conclude. */
-    fun publish(value: List<TrackDescriptor>, authoritative: Boolean, notShown: Set<TrackId>) {
+    /** Shows [value] as the library; the rest is what the scan behind it allows to conclude. */
+    fun publish(
+        value: List<TrackDescriptor>,
+        authoritative: Boolean,
+        notShown: Set<TrackId>,
+        shadowed: List<TrackDescriptor> = emptyList(),
+    ) {
         mutableTracks.value = value
-        mutableIndexingRequest.value = AutomaticIndexingRequest(value, authoritative, notShown)
+        mutableIndexingRequest.value = AutomaticIndexingRequest(value, authoritative, notShown, shadowed)
+    }
+
+    /**
+     * Shows the library without [hidden], which the listener just hid. They are hidden, not deleted: their analysis
+     * and their place in the playing queue stay.
+     */
+    fun publishWithout(hidden: Set<TrackId>) {
+        val shown = tracks ?: return
+        val request = indexingRequest
+        publish(
+            value = shown.filterNot { it.id in hidden },
+            authoritative = request?.librarySnapshotAuthoritative ?: false,
+            notShown = request?.notShown.orEmpty() + hidden,
+            shadowed = request?.shadowed.orEmpty().filterNot { it.id in hidden },
+        )
     }
 
     /**
@@ -122,6 +142,7 @@ internal class LibraryLoader(
                 permissionStatus = permissionStatus(),
             ),
             notShown = scan.notShown,
+            shadowed = scan.shadowed,
         )
         // A recovered app ID may now point at a different MediaStore row. Only relocated
         // queued tracks need a media-source replacement; an ordinary scan leaves playback alone.
@@ -169,6 +190,7 @@ internal class LibraryLoader(
                 value = richer,
                 authoritative = request.librarySnapshotAuthoritative,
                 notShown = request.notShown,
+                shadowed = request.shadowed,
             )
             // A playing or soon-playing song that turned out to name no album loses a borrowed
             // cover (issue #12): the player, notification and widget follow at once. Only the

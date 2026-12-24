@@ -211,8 +211,10 @@ internal fun resolveResumeSourceQueue(
     playlistOrders: PlaylistSortOrders = PlaylistSortOrders(),
     /** Listens per track, for a playlist sorted by plays; see [playsForResume]. */
     plays: Map<TrackId, Int> = emptyMap(),
+    /** Songs [library] lists another copy of, for the queues and playlists that name them; never the library itself. */
+    shadowed: List<TrackDescriptor> = emptyList(),
 ): List<TrackDescriptor>? {
-    val byId = library.associateByIdValue()
+    val byId = (shadowed + library).associateByIdValue()
     return when {
         saved.sourceQueuePersisted -> saved.sourceQueueTrackIds.mapNotNull(byId::get)
         saved.sourceKind == QueueSourceKind.TRACKS.name -> library

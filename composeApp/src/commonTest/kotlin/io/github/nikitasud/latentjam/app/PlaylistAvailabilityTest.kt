@@ -193,4 +193,26 @@ class PlaylistAvailabilityTest {
 
         assertNull(change)
     }
+
+    /** The library lists the import; the playlist was given the Music song it is a copy of. */
+    private val import = TrackDescriptor(TrackId("Song.mp3"), title = "Song")
+    private val music = TrackDescriptor(TrackId("ios-media:1"), title = "Song")
+    private val shadowing = AutomaticIndexingRequest(listOf(import), true, setOf(music.id), listOf(music))
+
+    @Test
+    fun aPlaylistResolvesTheSongAListedCopyStandsInForUnderItsOwnId() {
+        val rows = mapOf(import.id to import).withShadowed(shadowing.shadowed)
+        assertEquals(listOf(music), listOf("ios-media:1", "gone").mapNotNull { rows[TrackId(it)] })
+        assertEquals(import, rows[import.id])
+        // The import removed: the song is listed itself, and the same id finds it.
+        assertEquals(music, mapOf(music.id to music).withShadowed(emptyList())[music.id])
+    }
+
+    @Test
+    fun aLibraryRefreshKeepsTheShadowedSongOnAnOpenPlaylistAndFavoritesOnly() {
+        val page = CollectionSelection(title = "Mix", subtitle = "", artworkUri = null, tracks = listOf(music))
+        assertEquals(listOf(music), page.copy(playlistId = "p").stillShownIn(shadowing)?.tracks)
+        assertEquals(listOf(music), page.copy(routeId = FAVORITES_ROUTE_ID).stillShownIn(shadowing)?.tracks)
+        assertNull(page.copy(routeId = "album:x").stillShownIn(shadowing))
+    }
 }

@@ -56,4 +56,17 @@ internal class AutoPlaylistsTest {
             AutoPlaylistKind.entries.map { it.name },
         )
     }
+
+    @Test
+    fun aHeartedSongAListedCopyStandsInForIsInFavoritesOnly() {
+        val shadowed = TrackDescriptor(id = TrackId("shadowed"), addedAtMs = 5)
+        val derived = AutoPlaylists.build(
+            tracks = listOf(a),
+            playCounts = mapOf(shadowed.id to 3),
+            lastPlayedAtMs = mapOf(shadowed.id to 9L),
+            favorites = listOf(shadowed.id, a.id),
+            shadowed = listOf(shadowed),
+        )
+        assertEquals(listOf(AutoPlaylist(AutoPlaylistKind.FAVORITES, listOf(shadowed, a))), derived)
+    }
 }

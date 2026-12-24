@@ -2897,6 +2897,8 @@ internal class LocalBackupTest {
             it.id in visibleTrackIds && it.id !in hidden
         }
         override suspend fun allKnownTracks(): List<TrackDescriptor> = allTracks
+        var shadowed = emptyList<TrackDescriptor>()
+        override suspend fun shadowedTracks(): List<TrackDescriptor> = shadowed
         override suspend fun hide(trackId: TrackId) { hidden += trackId }
         override suspend fun unhide(trackId: TrackId) { hidden -= trackId }
         override suspend fun hiddenTracks(): List<TrackDescriptor> = allTracks.filter { it.id in hidden }
@@ -3037,4 +3039,41 @@ internal class LocalBackupTest {
         shuffleMode = shuffleMode,
         listenedMs = listenedMs,
     )
+
+    @Test
+    fun aPlaylistSongAnImportStandsInForIsDescribedAndKeepsItsId() = runTest {
+        val import = track("Song.mp3", "Song", "Band", "Single", 200_400)
+        val music = track("ios-media:1", "Song", "Band", "Album", 200_000)
+        val phone = fixture(listOf(import))
+        phone.library.shadowed = listOf(music)
+        val playlist = phone.playlists.create("Mix")
+        phone.playlists.addTracks(playlist.id, listOf(music.id))
+        phone.favorites.replace(listOf(music.id))
+        val reference = phone.service.capture().tracks.single()
+        assertEquals(LocalBackupTrackReference("ios-media:1", "Song", "Band", "Album", 200_000), reference)
+
+        val encoded = phone.service.exportEncoded()
+        for (mode in LocalBackupRestoreMode.entries) {
+            phone.service.importEncoded(encoded, mode)
+            assertEquals(listOf("ios-media:1"), phone.playlists.all().single().trackIds, "$mode")
+            assertEquals(listOf(music.id), phone.favorites.all(), "$mode")
+        }
+
+        val other = fixture(listOf(track("77", "Song", "Band", "Album", 200_000)))
+        other.service.importEncoded(encoded, LocalBackupRestoreMode.REPLACE)
+        assertEquals(listOf("77"), other.playlists.all().single().trackIds)
+        assertEquals(listOf(TrackId("77")), other.favorites.all())
+    }
+
+    @Test
+    fun anotherPhonesReferenceStillFindsTheListedCopyOfASongHeldTwice() = runTest {
+        // Neither copy has exactly the saved length: with both as candidates the reference would name none.
+        val source = fixture(listOf(track("5", "Song", "Band", "Album", 200_200)))
+        val playlist = source.playlists.create("Mix")
+        source.playlists.addTracks(playlist.id, listOf(TrackId("5")))
+        val phone = fixture(listOf(track("Song.mp3", "Song", "Band", "Album", 200_400)))
+        phone.library.shadowed = listOf(track("ios-media:1", "Song", "Band", "Album", 200_000))
+        phone.service.importEncoded(source.service.exportEncoded(), LocalBackupRestoreMode.REPLACE)
+        assertEquals(listOf("Song.mp3"), phone.playlists.all().single().trackIds)
+    }
 }

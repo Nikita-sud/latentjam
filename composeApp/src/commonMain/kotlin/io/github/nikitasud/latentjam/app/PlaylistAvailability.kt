@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import io.github.nikitasud.latentjam.library.Playlist
 import io.github.nikitasud.latentjam.library.PlaylistTrackChange
 import io.github.nikitasud.latentjam.library.Playlists
+import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.CancellationException
 
@@ -22,6 +23,23 @@ internal data class UnavailablePlaylistEntries(
     val playlistId: String,
     val ids: Set<TrackId>,
 )
+
+/**
+ * This library by id, and the songs a listed copy stands in for ([AutomaticIndexingRequest.shadowed]): what the ids
+ * a playlist keeps are looked up in. The library lists one copy of a song, but a playlist names the one it was given.
+ */
+internal fun Map<TrackId, TrackDescriptor>.withShadowed(shadowed: List<TrackDescriptor>?): Map<TrackId, TrackDescriptor> =
+    if (shadowed.isNullOrEmpty()) this else shadowed.associateBy { it.id } + this
+
+/**
+ * This open page without the tracks [library] no longer shows; null when nothing is left to be a page of. A playlist
+ * and Favorites keep the songs a listed copy stands in for, as they do when opened.
+ */
+internal fun CollectionSelection.stillShownIn(library: AutomaticIndexingRequest): CollectionSelection? {
+    val visible = library.tracks.mapTo(HashSet(library.tracks.size * 2)) { it.id }
+    if (playlistId != null || routeId == FAVORITES_ROUTE_ID) library.shadowed.mapTo(visible) { it.id }
+    return filterTracksForCollection { it.id in visible }
+}
 
 /** What the open playlist's page says about its entries that are not on this device. */
 @Stable

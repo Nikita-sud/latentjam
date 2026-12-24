@@ -44,11 +44,14 @@ public object AutoPlaylists {
         lastPlayedAtMs: Map<TrackId, Long>,
         /** Hearted track ids in the order the store keeps them (newest first). */
         favorites: List<TrackId> = emptyList(),
+        /** Songs [tracks] lists another copy of ([LibraryScan.shadowed]): a heart given to one keeps it in Favorites. */
+        shadowed: List<TrackDescriptor> = emptyList(),
     ): List<AutoPlaylist> {
         val byId = tracks.associateById()
 
         // The store's order IS the playlist's order; ids whose tracks left the device drop out.
-        val hearted = favorites.mapNotNull { byId[it] }
+        val shadowedById = shadowed.associateBy { it.id }
+        val hearted = favorites.mapNotNull { byId[it] ?: shadowedById[it] }
 
         val recentlyAdded = tracks
             .filter { it.addedAtMs != null }

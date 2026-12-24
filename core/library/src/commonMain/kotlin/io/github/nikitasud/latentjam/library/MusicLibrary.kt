@@ -45,9 +45,15 @@ public data class LibraryScan(
     /**
      * Songs the source holds that [tracks] leaves out because the listener hid them or switched their source off.
      * They are on the device: nothing kept for them (their analysis, a place in the playing queue) may be dropped
-     * as it is for a song that is gone. Never offered or listed anywhere.
+     * as it is for a song that is gone. Never offered or listed anywhere, but for [shadowed].
      */
     public val notShown: Set<TrackId> = emptySet(),
+    /**
+     * Those of [notShown] left out only because [tracks] lists another copy of the same recording: on iOS a Music
+     * song that was also imported as a file. A playlist or Favorites that names one goes on showing it, under its
+     * own id; no list of the library does. Not one the listener hid, nor one of a source switched off.
+     */
+    public val shadowed: List<TrackDescriptor> = emptyList(),
 )
 
 /**
@@ -115,6 +121,13 @@ public interface MusicLibrary {
      */
     public suspend fun allKnownTracks(): List<TrackDescriptor> =
         (tracks() + hiddenTracks()).distinctBy { it.id }
+
+    /**
+     * The songs [allKnownTracks] leaves out because it holds another copy of the same recording, whatever the
+     * listener hid or switched off. They are on the device, and stored lists may name them. Kept apart, so that who
+     * looks a song up by its tags finds one copy. The default, for platforms that list every copy, has none.
+     */
+    public suspend fun shadowedTracks(): List<TrackDescriptor> = emptyList()
 
     /**
      * Which of [ids] are certainly not on this device: no source holds them, and the source that

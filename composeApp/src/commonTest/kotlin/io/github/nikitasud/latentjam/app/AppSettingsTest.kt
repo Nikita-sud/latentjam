@@ -392,4 +392,21 @@ class AppSettingsTest {
             decodeAppearance("LJAP1|black=true;cloud=thunder;albums=9;accent=123456;future=1"),
         )
     }
+
+    @Test
+    fun aRebuiltPlaylistQueueKeepsTheSongACopyStandsInForAndTheLibraryQueueDoesNot() {
+        val import = TrackDescriptor(TrackId("Song.mp3"))
+        val music = TrackDescriptor(TrackId("ios-media:1"))
+        fun source(kind: QueueSourceKind) = resolveResumeSourceQueue(
+            saved = ResumePlayback(
+                trackId = "ios-media:1", shuffleMode = "OFF", positionMs = 0,
+                sourceKind = kind.name, sourceReference = "p",
+            ),
+            library = listOf(import),
+            playlists = listOf(Playlist(id = "p", name = "Mix", trackIds = listOf("ios-media:1"))),
+            shadowed = listOf(music),
+        )
+        assertEquals(listOf(music), source(QueueSourceKind.COLLECTION))
+        assertEquals(listOf(import), source(QueueSourceKind.TRACKS))
+    }
 }
