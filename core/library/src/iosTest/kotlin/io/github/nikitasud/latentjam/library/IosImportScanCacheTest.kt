@@ -15,6 +15,7 @@ import platform.Foundation.NSFileModificationDate
 import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSUUID
 import platform.Foundation.dateWithTimeIntervalSince1970
+import platform.Foundation.timeIntervalSince1970
 import platform.Foundation.writeToFile
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -269,6 +270,49 @@ class IosImportScanCacheTest {
         assertEquals(listOf("Covered", "First song"), after.map { it.title })
         val stored = ImportScanCache.decode("7", manager.contentsAtPath("$caches/${ImportScanCache.FILE_NAME}")!!.toByteArray())
         assertEquals(setOf("Album/Covered.mp3", "Album/First song.wav"), assertNotNull(stored).map { it.relativePath }.toSet())
+    }
+
+    /** Dates the file at [path] two days back. */
+    private fun age(path: String) {
+        val old = NSDate.dateWithTimeIntervalSince1970(NSDate().timeIntervalSince1970 - 2 * 24 * 60 * 60)
+        assertTrue(manager.setAttributes(mapOf<Any?, Any?>(NSFileModificationDate to old), ofItemAtPath = path, error = null))
+    }
+
+    @Test
+    fun aCoverLeavesTheCacheFolderWithTheLastSongThatHasIt() {
+        threeFiles()
+        write("$documents/Album/Same cover.mp3", coveredMp3())
+        val library = launch()
+        val cover = pathOf(library.scan(documents).first { it.title == "Covered" }.artworkUri)
+        age(cover)
+
+        assertTrue(manager.removeItemAtPath("$documents/Album/Covered.mp3", null))
+        library.scan(documents)
+        assertTrue(manager.fileExistsAtPath(cover), "the other song of the album has it")
+
+        assertTrue(manager.removeItemAtPath("$documents/Album/Same cover.mp3", null))
+        library.scan(documents)
+        assertFalse(manager.fileExistsAtPath(cover))
+    }
+
+    @Test
+    fun onlyOldCoversThatNoSongHasAreRemovedFromTheCacheFolder() {
+        threeFiles()
+        val cover = pathOf(launch().scan(documents).titled("Covered").artworkUri)
+        val young = "$caches/artwork-1-1.img"
+        val old = "$caches/artwork-2-2.img"
+        val others = listOf("$caches/artwork-notes.txt", "$caches/map.img", "$caches/${ImportScanCache.FILE_NAME}")
+        (listOf(young, old) + others.dropLast(1)).forEach { write(it, byteArrayOf(1, 2, 3)) }
+        (listOf(cover, old) + others).forEach(::age)
+
+        // Nothing changed among the songs: a cover that was too young when its song went goes at a later launch.
+        val second = launch()
+        second.scan(documents)
+
+        assertEquals(0, second.filesRead)
+        assertFalse(manager.fileExistsAtPath(old))
+        assertTrue(manager.fileExistsAtPath(young), "it may still be on screen")
+        for (kept in others + cover) assertTrue(manager.fileExistsAtPath(kept), kept)
     }
 
     @Test
