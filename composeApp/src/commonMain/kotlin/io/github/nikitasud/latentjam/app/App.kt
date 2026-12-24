@@ -4894,7 +4894,6 @@ private suspend fun eligibleFor(
 private fun artistsHiding(track: TrackDescriptor, state: SmartExclusionState): Set<String> =
     state.artists.filterTo(LinkedHashSet()) { name -> AppGraph.engine.artistExclusion(listOf(name))(track) }
 
-/** What SMART must not suggest: excluded tracks, and excluded artists by artist keys and credit segments (X v5). */
 /** Runs [change] and says whether the exclusions are others than before it. */
 internal suspend fun SmartExclusions.changedBy(change: suspend () -> Unit): Boolean {
     val before = state.value
@@ -4902,6 +4901,7 @@ internal suspend fun SmartExclusions.changedBy(change: suspend () -> Unit): Bool
     return state.value != before
 }
 
+/** What SMART must not suggest: excluded tracks, and excluded artists by artist keys and credit segments (X v5). */
 internal fun SmartExclusionState.hidesFromSmart(): (TrackDescriptor) -> Boolean = matcher(AppGraph.engine::artistExclusion)
 
 /**
