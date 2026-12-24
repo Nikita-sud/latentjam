@@ -62,7 +62,7 @@ fn backup_rejects_mismatched_chronology_and_reads_legacy_playlist_order() {
     let mut snapshot = empty_snapshot();
     snapshot.tracks = vec![reference(&a), reference(&b)];
     snapshot.playlists = vec![BackupPlaylist {
-        added_track_reference_ids: ids(&["a", "b"]),
+        added_track_reference_ids: refs(&["a", "b"]),
         ..BackupPlaylist::new("p", "Mix", 1, ids(&["b", "a"]))
     }];
     assert_eq!(
@@ -84,7 +84,7 @@ fn backup_rejects_mismatched_chronology_and_reads_legacy_playlist_order() {
     legacy.format_version = 9;
     legacy.playlists = vec![BackupPlaylist::new("p", "Mix", 1, ids(&["b", "a"]))];
     assert_eq!(
-        ids(&["b", "a"]),
+        refs(&["b", "a"]),
         codec::decode(&codec::encode(&legacy).unwrap())
             .unwrap()
             .playlists[0]
@@ -362,7 +362,7 @@ fn group_order_rejects_invalid_duplicate_and_premature_records() {
 fn codec_imports_v1_playlists_as_not_opted_in() {
     let mut legacy = empty_snapshot();
     legacy.format_version = 1;
-    legacy.playlists = vec![BackupPlaylist::new("legacy", "Legacy mix", 2, Vec::new())];
+    legacy.playlists = vec![BackupPlaylist::new("legacy", "Legacy mix", 2, ids(&[]))];
     let decoded = codec::decode(&codec::encode(&legacy).unwrap()).unwrap();
     assert_eq!(1, decoded.format_version);
     assert!(!decoded.playlists[0].include_in_smart);
@@ -376,8 +376,8 @@ fn codec_reads_a_frozen_historical_v1_playlist_fixture() {
         P\ts6c6567616379\ts4c6567616379206d6978\t2\n";
     let decoded = codec::decode(fixture).unwrap();
     assert_eq!(1, decoded.format_version);
-    assert_eq!("legacy", decoded.playlists[0].id);
-    assert_eq!("Legacy mix", decoded.playlists[0].name);
+    assert_eq!("legacy", &*decoded.playlists[0].id);
+    assert_eq!("Legacy mix", &*decoded.playlists[0].name);
     assert!(!decoded.playlists[0].include_in_smart);
     assert!(!decoded.settings.include_novelty_mixes);
     assert!(!decoded.settings.normalize_volume);

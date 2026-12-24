@@ -230,3 +230,19 @@ fn the_menu_bar_names_the_restored_page_order() {
     assert_eq!(MENU.with(|m| m.borrow().clone()), Some(now));
     a.deps.player.shutdown();
 }
+
+#[test]
+fn a_history_too_long_for_a_backup_is_told_with_its_numbers() {
+    let told = message_text(
+        RestoreMessage::TooManyListens {
+            held: 1_234_567,
+            max: 1_000_000,
+        },
+        0,
+    );
+    assert!(told.starts_with(s::backup_failed()), "{told}");
+    assert!(
+        told.contains("1234567") && told.contains("1000000"),
+        "{told}"
+    );
+}

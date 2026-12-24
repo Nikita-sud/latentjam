@@ -176,7 +176,7 @@ fn descriptor(t: &lj_core::Track) -> lj_library::TrackDescriptor {
 
 /// Writes the backup to `path` (on a worker thread): how many kept lines it left out, and the
 /// name the phone's settings file was kept aside under when it could not be read
-/// (`ExportReport::settings_kept_aside`).
+/// (`ExportReport::settings_kept_aside`); or what to say when there is none.
 pub fn export_job(
     mut job: Job,
     now_ms: i64,
@@ -191,7 +191,10 @@ pub fn export_job(
             });
             (r.kept_lines_left_out, aside)
         })
-        .map_err(|e| e.to_string())
+        .map_err(|e| {
+            eprintln!("[backup] not written: {e}");
+            message_text(restore_outcome(&Err::<RestoreReport, _>(e)).message, 0)
+        })
 }
 
 /// Reads the picked file: a backup, or the message the phone gives for it.
@@ -289,6 +292,11 @@ fn message_text(m: RestoreMessage, unmatched: usize) -> String {
         RestoreMessage::RestoredUnmatched => s::backup_restored_unmatched(unmatched),
         RestoreMessage::Partial => s::backup_partial().to_string(),
         RestoreMessage::Failed => s::backup_failed().to_string(),
+        RestoreMessage::TooManyListens { held, max } => format!(
+            "{}\n{}",
+            s::backup_failed(),
+            crate::i18n::fmt(crate::i18n::tmpl::backup_too_many_listens(), &[&held, &max])
+        ),
         RestoreMessage::Invalid => s::backup_invalid().to_string(),
     }
 }
@@ -570,10 +578,7 @@ impl App {
                         }
                         self.show_snack(text)
                     }
-                    Err(e) => {
-                        eprintln!("[backup] not written: {e}");
-                        self.show_snack(s::backup_failed().to_string())
-                    }
+                    Err(text) => self.show_snack(text),
                 }
             }
             Bk::Import => {

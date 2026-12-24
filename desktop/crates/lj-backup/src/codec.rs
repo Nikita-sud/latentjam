@@ -8,7 +8,8 @@
 //! the listener typed is `s` and the lower-case hex of its UTF-8 bytes, `n` is "none". The first
 //! record is `LATENTJAM-LOCAL-BACKUP<TAB><version>`; versions 1 to 12 are read and 12 is written.
 //! The strict header, the record bounds and the reference checks refuse an arbitrary document
-//! before anything is changed.
+//! before anything is changed. A document is read and written field by field: neither it nor a
+//! record of it is ever held whole.
 //!
 //! The desktop carries one thing more, where the phone's reader skips it: the "K" record's key
 //! list (tolerant on the phone, `decodeAppearance` and `backupValue`) holds the lines of the
@@ -27,8 +28,9 @@
 //! of those lines than fit carries what fits ([`fit_kept`]) and says how many it left out, rather
 //! than refusing the backup.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::io::{self, Read, Write};
 use std::sync::Arc;
 
 use lj_history::linked::LinkedSet;
@@ -43,26 +45,37 @@ use crate::settings::{
     ARTIST_ALBUM_SORTS, ARTIST_VARIETY_LEVELS, DEFAULT_ALBUM_SORT, DEFAULT_ARTIST_ALBUM_SORT,
     DEFAULT_ARTIST_VARIETY, DEFAULT_SONG_SORT, MAX_CROSSFADE_SECONDS, SMART_QUEUE_LENGTH_OPTIONS,
 };
+use crate::BackupError;
 
 /// The version every export writes.
 pub const FORMAT_VERSION: i32 = 12;
 const LEGACY_FORMAT_VERSION: i32 = 1;
 const HEADER: &str = "LATENTJAM-LOCAL-BACKUP";
-/// The phone's bound on a picked document and on the text (UTF-16 units).
-pub const MAX_TEXT_CHARS: usize = 64 * 1024 * 1024;
-const MAX_TRACKS: usize = 200_000;
-const MAX_PLAYLISTS: usize = 10_000;
-const MAX_PLAYLIST_TRACKS: usize = 200_000;
-const MAX_HISTORY_EVENTS: usize = 500_000;
-const MAX_SEARCHES: usize = 100;
-const MAX_ARTIST_EXCLUSIONS: usize = 100_000;
+
+// Every bound here equals the phone's of the same name (LocalBackup.kt, LocalBackupCodec), so each
+// app reads what the other writes and writes nothing the other refuses: a change belongs in both.
+// "Chars" are Kotlin's, UTF-16 units. More than a bound allows is refused, never cut or skipped.
+
+/// The longest file; every one an app writes is ASCII, so also its bytes. It bounds the time and
+/// the storage a file can take: the memory is bounded by the counts and [`MAX_KEPT_TEXT_CHARS`].
+pub const MAX_TEXT_CHARS: usize = 1024 * 1024 * 1024;
+/// The most text a snapshot holds, each distinct one counted once ([`KeptTexts`]).
+pub const MAX_KEPT_TEXT_CHARS: usize = 64 * 1024 * 1024;
+pub const MAX_TRACKS: usize = 200_000;
+pub const MAX_PLAYLISTS: usize = 10_000;
+/// The rows of all playlists together, each counted once though it is in two orders.
+pub const MAX_PLAYLIST_TRACKS: usize = 2_000_000;
+pub const MAX_HISTORY_EVENTS: usize = 1_000_000;
+pub const MAX_SEARCHES: usize = 100;
+pub const MAX_ARTIST_EXCLUSIONS: usize = 100_000;
 /// `DuplicateDismissals.MAX_VERDICTS`: the finder keeps no more, so a file with more was not its.
 pub const MAX_DUPLICATE_VERDICTS: usize = 2_000;
-const MAX_DUPLICATE_VERDICT_MEMBERS: usize = 200_000;
-const MAX_ENCODED_FIELD_CHARS: usize = 2 * 1024 * 1024 + 1;
-const MAX_RECORD_CHARS: usize = 16 * 1024 * 1024;
-const MAX_RECENT_SEARCH_QUERY_CHARS: usize = 16 * 1024;
-const MAX_RECENT_SEARCH_QUERY_BYTES: usize = 16 * 1024;
+pub const MAX_DUPLICATE_VERDICT_MEMBERS: usize = 200_000;
+pub const MAX_ENCODED_FIELD_CHARS: usize = 2 * 1024 * 1024 + 1;
+/// The longest record (a playlist, which names each of its songs twice), its line break aside.
+pub const MAX_RECORD_CHARS: usize = 128 * 1024 * 1024;
+pub const MAX_RECENT_SEARCH_QUERY_CHARS: usize = 16 * 1024;
+pub const MAX_RECENT_SEARCH_QUERY_BYTES: usize = 16 * 1024;
 
 /// The version that brought favourites ("F") and duplicate decisions ("N").
 pub const FIRST_VERSION_WITH_FAVORITES: i32 = 9;
@@ -174,16 +187,16 @@ fn error<T>(message: impl Into<String>) -> Result<T, FormatError> {
 /// A portable identity hint, never an audio locator (`LocalBackupTrackReference`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TrackReference {
-    pub original_id: String,
-    pub title: Option<String>,
-    pub artist: Option<String>,
-    pub album: Option<String>,
+    pub original_id: Arc<str>,
+    pub title: Option<Arc<str>>,
+    pub artist: Option<Arc<str>>,
+    pub album: Option<Arc<str>>,
     pub duration_ms: Option<i64>,
 }
 
 impl TrackReference {
     /// A reference that is its id alone (the library was not readable when it was made).
-    pub fn bare(id: impl Into<String>) -> Self {
+    pub fn bare(id: impl Into<Arc<str>>) -> Self {
         TrackReference {
             original_id: id.into(),
             title: None,
@@ -197,22 +210,23 @@ impl TrackReference {
 /// `LocalBackupPlaylist`: both orders by reference id; the backup carries no cover.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BackupPlaylist {
-    pub id: String,
-    pub name: String,
+    pub id: Arc<str>,
+    pub name: Arc<str>,
     pub created_at_ms: i64,
-    pub track_reference_ids: Vec<String>,
+    pub track_reference_ids: Vec<Arc<str>>,
     pub include_in_smart: bool,
-    pub added_track_reference_ids: Vec<String>,
+    pub added_track_reference_ids: Vec<Arc<str>>,
 }
 
 impl BackupPlaylist {
     /// A playlist whose addition order is its manual order (the Kotlin default).
     pub fn new(
-        id: impl Into<String>,
-        name: impl Into<String>,
+        id: impl Into<Arc<str>>,
+        name: impl Into<Arc<str>>,
         created_at_ms: i64,
-        tracks: Vec<String>,
+        tracks: Vec<impl Into<Arc<str>>>,
     ) -> Self {
+        let tracks: Vec<Arc<str>> = tracks.into_iter().map(Into::into).collect();
         BackupPlaylist {
             id: id.into(),
             name: name.into(),
@@ -227,13 +241,13 @@ impl BackupPlaylist {
 /// `LocalBackupListenEvent`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BackupListen {
-    pub track_reference_id: String,
+    pub track_reference_id: Arc<str>,
     pub started_at_ms: i64,
     pub played_ms: i64,
     pub track_duration_ms: Option<i64>,
     pub completed: bool,
     pub skipped: bool,
-    pub shuffle_mode: Option<String>,
+    pub shuffle_mode: Option<Arc<str>>,
     /// v3 on.
     pub listened_ms: Option<i64>,
     /// v5 on; none for listens recorded before origins were logged.
@@ -241,7 +255,7 @@ pub struct BackupListen {
 }
 
 /// A whole backup (`LocalBackupSnapshot`). Hidden tracks, exclusions and excluded artists are
-/// sets: equal in any order.
+/// sets: equal in any order. A text that listens and playlist rows repeat is one text they share.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Snapshot {
     pub format_version: i32,
@@ -257,9 +271,9 @@ pub struct Snapshot {
     pub smart_excluded_track_reference_ids: LinkedSet<String>,
     pub smart_excluded_artists: LinkedSet<String>,
     /// Newest first; v9 on.
-    pub favorite_track_reference_ids: Vec<String>,
+    pub favorite_track_reference_ids: Vec<Arc<str>>,
     /// The duplicate finder's "Not duplicates", oldest first; v9 on.
-    pub duplicate_verdicts: Vec<Vec<String>>,
+    pub duplicate_verdicts: Vec<Vec<Arc<str>>>,
     /// The listening log's lines this build keeps without reading them as a listen of its own: a
     /// line it cannot read at all, and a later format's line, unknown fields and all (its listen
     /// is an "H" record too). In file order; the desktop's, in the "K" list, v11 on.
@@ -336,47 +350,116 @@ fn bit(value: bool) -> &'static str {
     }
 }
 
-fn nullable_long(value: Option<i64>) -> String {
-    value.map_or_else(|| "n".to_owned(), |v| v.to_string())
+/// Whether a field can carry `value`.
+fn fits_a_field(value: &str) -> bool {
+    !kt::longer16(value, MAX_ENCODED_FIELD_CHARS / 2)
+        && value.len() <= (MAX_ENCODED_FIELD_CHARS - 1) / 2
 }
 
-fn encode_field(value: &str) -> Result<String, FormatError> {
-    if kt::longer16(value, MAX_ENCODED_FIELD_CHARS / 2)
-        || value.len() > (MAX_ENCODED_FIELD_CHARS - 1) / 2
-    {
+fn encode_field_into(value: &str, out: &mut String) -> Result<(), FormatError> {
+    if !fits_a_field(value) {
         return error("Backup field exceeds the supported size");
     }
-    Ok(format!("s{}", kt::hex(value)))
+    out.push('s');
+    kt::hex_into(value, out);
+    Ok(())
 }
 
-fn encode_nullable_field(value: Option<&str>) -> Result<String, FormatError> {
-    match value {
-        Some(v) => encode_field(v),
-        None => Ok("n".to_owned()),
+/// Hands the document to `out` field by field, so no more than one is held (`RecordWriter`).
+struct Writer<W> {
+    out: W,
+    document: usize,
+    record: usize,
+    /// Whether the record has a field already.
+    started: bool,
+    /// The field being made, its room used again for the next.
+    encoded: String,
+}
+
+impl<W: Write> Writer<W> {
+    fn new(out: W) -> Self {
+        Writer {
+            out,
+            document: 0,
+            record: 0,
+            started: false,
+            encoded: String::new(),
+        }
     }
-}
 
-struct Writer {
-    out: String,
-}
-
-impl Writer {
-    fn record<S: AsRef<str>>(&mut self, fields: &[S]) -> Result<(), FormatError> {
-        let units: Vec<usize> = fields.iter().map(|f| kt::len16(f.as_ref())).collect();
-        if units.iter().sum::<usize>() + fields.len().saturating_sub(1) > MAX_RECORD_CHARS {
-            return error("Backup record exceeds the supported size");
+    /// The record's next field, as it is.
+    fn field(&mut self, field: &str) -> Result<(), BackupError> {
+        let units = kt::len16(field);
+        if units > MAX_ENCODED_FIELD_CHARS {
+            return Err(FormatError("Backup field exceeds the supported size".into()).into());
         }
-        if units.iter().any(|u| *u > MAX_ENCODED_FIELD_CHARS) {
-            return error("Backup field exceeds the supported size");
+        self.record += units + usize::from(self.started);
+        if self.record > MAX_RECORD_CHARS {
+            return Err(FormatError("Backup record exceeds the supported size".into()).into());
         }
-        for (index, field) in fields.iter().enumerate() {
-            if index > 0 {
-                self.out.push('\t');
-            }
-            self.out.push_str(field.as_ref());
+        if self.started {
+            self.out.write_all(b"\t")?;
         }
-        self.out.push('\n');
+        self.started = true;
+        self.out.write_all(field.as_bytes())?;
         Ok(())
+    }
+
+    fn number(&mut self, value: impl fmt::Display) -> Result<(), BackupError> {
+        self.field(&value.to_string())
+    }
+
+    fn bit(&mut self, value: bool) -> Result<(), BackupError> {
+        self.field(bit(value))
+    }
+
+    fn nullable_long(&mut self, value: Option<i64>) -> Result<(), BackupError> {
+        match value {
+            Some(v) => self.number(v),
+            None => self.field("n"),
+        }
+    }
+
+    /// A text of the listener's ([`encode_field_into`]).
+    fn text(&mut self, value: &str) -> Result<(), BackupError> {
+        let mut encoded = std::mem::take(&mut self.encoded);
+        encoded.clear();
+        encode_field_into(value, &mut encoded)?;
+        let written = self.field(&encoded);
+        self.encoded = encoded;
+        written
+    }
+
+    fn nullable_text(&mut self, value: Option<&str>) -> Result<(), BackupError> {
+        match value {
+            Some(v) => self.text(v),
+            None => self.field("n"),
+        }
+    }
+
+    fn end_record(&mut self) -> Result<(), BackupError> {
+        self.out.write_all(b"\n")?;
+        self.document += self.record + 1;
+        self.record = 0;
+        self.started = false;
+        if self.document > MAX_TEXT_CHARS {
+            return Err(FormatError("Backup exceeds the supported size".into()).into());
+        }
+        Ok(())
+    }
+
+    fn record(&mut self, fields: &[&str]) -> Result<(), BackupError> {
+        for field in fields {
+            self.field(field)?;
+        }
+        self.end_record()
+    }
+
+    /// A record of `tag` and one text.
+    fn text_record(&mut self, tag: &str, value: &str) -> Result<(), BackupError> {
+        self.field(tag)?;
+        self.text(value)?;
+        self.end_record()
     }
 }
 
@@ -436,7 +519,7 @@ fn heart_time_text(place: usize, at_ms: i64) -> String {
 fn favorite_places(snapshot: &Snapshot) -> HashMap<&str, usize> {
     let mut places = HashMap::new();
     for (i, id) in snapshot.favorite_track_reference_ids.iter().enumerate() {
-        places.entry(id.as_str()).or_insert(i);
+        places.entry(&**id).or_insert(i);
     }
     places
 }
@@ -453,11 +536,11 @@ fn encode_heart_times(snapshot: &Snapshot, times: &[(String, i64)]) -> String {
 
 /// The heart times of a "K" value, by place among `favorites`; `None` for a value no build wrote
 /// (a place out of range or given twice, a number that is not one).
-fn decode_heart_times(value: &str, favorites: &[String]) -> Option<Vec<(String, i64)>> {
+fn decode_heart_times(value: &str, favorites: &[Arc<str>]) -> Option<Vec<(String, i64)>> {
     if value.is_empty() {
         return Some(Vec::new());
     }
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     value
         .split(',')
         .map(|pair| {
@@ -470,7 +553,7 @@ fn decode_heart_times(value: &str, favorites: &[String]) -> Option<Vec<(String, 
             let place: usize = place.parse().ok()?;
             let at: i64 = at.parse().ok()?;
             let id = favorites.get(place)?;
-            seen.insert(place).then(|| (id.clone(), at))
+            seen.insert(place).then(|| (id.to_string(), at))
         })
         .collect()
 }
@@ -616,43 +699,54 @@ fn encode_look(snapshot: &Snapshot) -> String {
     look
 }
 
-/// `LocalBackupCodec.encode`: the document for `snapshot`, after [`validate`].
+/// `LocalBackupCodec.encode`: the document for `snapshot` as one text, after [`validate`]. For a
+/// small one: an export hands it to its file as it is made ([`write`]).
 pub fn encode(snapshot: &Snapshot) -> Result<String, FormatError> {
+    let mut out = Vec::new();
+    write(snapshot, &mut out).map_err(|e| match e {
+        BackupError::Format(e) => e,
+        other => FormatError(other.to_string()),
+    })?;
+    String::from_utf8(out).map_err(|e| FormatError(e.to_string()))
+}
+
+/// `LocalBackupCodec.write`: writes the document for `snapshot` to `out` as its records are made,
+/// after [`validate`], and says how long it is. A failure leaves `out` with a part of it, for the
+/// caller to discard.
+pub fn write(snapshot: &Snapshot, out: impl Write) -> Result<usize, BackupError> {
     validate(snapshot)?;
     let version = snapshot.format_version;
-    let mut w = Writer { out: String::new() };
-    w.record(&[HEADER.to_owned(), version.to_string()])?;
-    w.record(&["C".to_owned(), snapshot.created_at_ms.to_string()])?;
+    let mut w = Writer::new(out);
+    w.record(&[HEADER, &version.to_string()])?;
+    w.record(&["C", &snapshot.created_at_ms.to_string()])?;
     let s = &snapshot.settings;
-    let mut settings_fields = vec![
-        "S".to_owned(),
-        s.theme_mode.name().to_owned(),
-        s.start_page.persisted().to_owned(),
-        s.track_color_mode.persisted().to_owned(),
-        s.smart_queue_length.to_string(),
-        bit(s.save_listening_history).to_owned(),
-        bit(s.remember_searches).to_owned(),
-    ];
+    w.field("S")?;
+    w.field(s.theme_mode.name())?;
+    w.field(s.start_page.persisted())?;
+    w.field(s.track_color_mode.persisted())?;
+    w.number(s.smart_queue_length)?;
+    w.bit(s.save_listening_history)?;
+    w.bit(s.remember_searches)?;
     if version >= 3 {
-        settings_fields.push(bit(s.include_novelty_mixes).to_owned());
-        settings_fields.push(bit(s.normalize_volume).to_owned());
-        settings_fields.push(s.crossfade_seconds.to_string());
+        w.bit(s.include_novelty_mixes)?;
+        w.bit(s.normalize_volume)?;
+        w.number(s.crossfade_seconds)?;
     }
-    w.record(&settings_fields)?;
+    w.end_record()?;
     if version >= 8 {
-        w.record(&["G".to_owned(), s.group_sort_orders.encode()])?;
+        w.record(&["G", &s.group_sort_orders.encode()])?;
     }
     if version >= 4 {
-        w.record(&["L".to_owned(), s.page_layout.encode()])?;
+        w.record(&["L", &s.page_layout.encode()])?;
     }
     if version >= 6 {
-        w.record(&["V".to_owned(), s.artist_variety.to_string()])?;
+        w.record(&["V", &s.artist_variety.to_string()])?;
         // Written for v6 too: builds between the v6 and v7 bumps wrote it into v6 files.
         w.record(&[
-            "O".to_owned(),
-            encode_song_sort(s.song_sort),
-            encode_album_sort(s.album_sort),
-            encode_album_sort(s.artist_album_sort),
+            "O",
+            &encode_song_sort(s.song_sort),
+            &encode_album_sort(s.album_sort),
+            &encode_album_sort(s.artist_album_sort),
         ])?;
     }
     if version >= FIRST_VERSION_WITH_APPEARANCE {
@@ -663,92 +757,55 @@ pub fn encode(snapshot: &Snapshot) -> Result<String, FormatError> {
             || !snapshot.kept_exclusion_lines.is_empty()
             || !snapshot.kept_heart_time_lines.is_empty()
             || snapshot.heart_times.as_ref().is_some_and(|t| !t.is_empty());
-        if kept && encode_field(&look).is_err() {
-            return error(
-                "The kept lines and heart times are too large to fit in a backup (see fit_kept)",
-            );
+        if kept && !fits_a_field(&look) {
+            return Err(FormatError(
+                "The kept lines and heart times are too large to fit in a backup (see fit_kept)"
+                    .into(),
+            )
+            .into());
         }
-        w.record(&[
-            "K".to_owned(),
-            encode_field(&look)?,
-            s.page_header_style.persisted().to_owned(),
-        ])?;
+        w.field("K")?;
+        w.text(&look)?;
+        w.field(s.page_header_style.persisted())?;
+        w.end_record()?;
     }
     let mut tracks: Vec<&TrackReference> = snapshot.tracks.iter().collect();
     tracks.sort_by(|a, b| lj_library::kt::compare_utf16(&a.original_id, &b.original_id));
     for track in tracks {
-        w.record(&[
-            "T".to_owned(),
-            encode_field(&track.original_id)?,
-            encode_nullable_field(track.title.as_deref())?,
-            encode_nullable_field(track.artist.as_deref())?,
-            encode_nullable_field(track.album.as_deref())?,
-            nullable_long(track.duration_ms),
-        ])?;
+        w.field("T")?;
+        w.text(&track.original_id)?;
+        w.nullable_text(track.title.as_deref())?;
+        w.nullable_text(track.artist.as_deref())?;
+        w.nullable_text(track.album.as_deref())?;
+        w.nullable_long(track.duration_ms)?;
+        w.end_record()?;
     }
     for playlist in &snapshot.playlists {
-        let mut fields = vec![
-            "P".to_owned(),
-            encode_field(&playlist.id)?,
-            encode_field(&playlist.name)?,
-            playlist.created_at_ms.to_string(),
-        ];
+        w.field("P")?;
+        w.text(&playlist.id)?;
+        w.text(&playlist.name)?;
+        w.number(playlist.created_at_ms)?;
         if version >= 2 {
-            fields.push(bit(playlist.include_in_smart).to_owned());
+            w.bit(playlist.include_in_smart)?;
         }
         if version >= 10 {
-            fields.push(playlist.track_reference_ids.len().to_string());
+            w.number(playlist.track_reference_ids.len())?;
         }
         for id in &playlist.track_reference_ids {
-            fields.push(encode_field(id)?);
+            w.text(id)?;
         }
         if version >= 10 {
             for id in &playlist.added_track_reference_ids {
-                fields.push(encode_field(id)?);
+                w.text(id)?;
             }
         }
-        w.record(&fields)?;
+        w.end_record()?;
     }
     for event in &snapshot.listening_history {
-        let mut fields = vec![
-            "H".to_owned(),
-            encode_field(&event.track_reference_id)?,
-            event.started_at_ms.to_string(),
-            event.played_ms.to_string(),
-            nullable_long(event.track_duration_ms),
-            bit(event.completed).to_owned(),
-            bit(event.skipped).to_owned(),
-            encode_nullable_field(event.shuffle_mode.as_deref())?,
-        ];
-        if version >= 3 {
-            fields.push(nullable_long(event.listened_ms));
-        }
-        if version >= 5 {
-            // A presence bit first: a legacy listen stays distinct from one with every field unknown.
-            let origin = event.origin.as_ref();
-            fields.push(bit(origin.is_some()).to_owned());
-            fields.push(encode_nullable_field(
-                origin.and_then(|o| o.start).map(ListenStart::name),
-            )?);
-            fields.push(nullable_long(
-                origin.and_then(|o| o.smart_plan_position).map(i64::from),
-            ));
-            fields.push(encode_nullable_field(
-                origin.and_then(|o| o.parent_id.as_deref()),
-            )?);
-            if version >= FIRST_VERSION_WITH_PICK_SURFACE {
-                fields.push(encode_nullable_field(
-                    origin.and_then(|o| o.pick_surface).map(PickSurface::name),
-                )?);
-                fields.push(encode_nullable_field(
-                    origin.and_then(|o| o.personal_changed).map(bit),
-                )?);
-            }
-        }
-        w.record(&fields)?;
+        write_listen(&mut w, version, event)?;
     }
     for search in &snapshot.recent_searches {
-        w.record(&["Q".to_owned(), encode_field(search)?])?;
+        w.text_record("Q", search)?;
     }
     for (tag, set) in [
         ("D", &snapshot.hidden_track_reference_ids),
@@ -757,7 +814,7 @@ pub fn encode(snapshot: &Snapshot) -> Result<String, FormatError> {
         let mut ids: Vec<&String> = set.iter().collect();
         ids.sort_by(|a, b| lj_library::kt::compare_utf16(a, b));
         for id in ids {
-            w.record(&[tag.to_owned(), encode_field(id)?])?;
+            w.text_record(tag, id)?;
         }
     }
     let mut artists: Vec<(&String, String)> = snapshot
@@ -767,68 +824,316 @@ pub fn encode(snapshot: &Snapshot) -> Result<String, FormatError> {
         .collect();
     artists.sort_by(|a, b| lj_library::kt::compare_utf16(&a.1, &b.1));
     for (artist, _) in artists {
-        w.record(&["A".to_owned(), encode_field(artist)?])?;
+        w.text_record("A", artist)?;
     }
     // Order is meaning for both: the hearts newest first, the verdicts oldest first.
     for id in &snapshot.favorite_track_reference_ids {
-        w.record(&["F".to_owned(), encode_field(id)?])?;
+        w.text_record("F", id)?;
     }
     for verdict in &snapshot.duplicate_verdicts {
-        let mut fields = vec!["N".to_owned()];
+        w.field("N")?;
         for id in verdict {
-            fields.push(encode_field(id)?);
+            w.text(id)?;
         }
-        w.record(&fields)?;
+        w.end_record()?;
     }
-    if kt::longer16(&w.out, MAX_TEXT_CHARS) {
-        return error("Backup exceeds the supported size");
-    }
-    Ok(w.out)
+    Ok(w.document)
 }
 
-/// One record's fields, read in order (`FieldCursor`).
-struct Fields<'a> {
-    line: &'a str,
-    offset: usize,
-    done: bool,
-    count: usize,
+fn write_listen<W: Write>(
+    w: &mut Writer<W>,
+    version: i32,
+    event: &BackupListen,
+) -> Result<(), BackupError> {
+    w.field("H")?;
+    w.text(&event.track_reference_id)?;
+    w.number(event.started_at_ms)?;
+    w.number(event.played_ms)?;
+    w.nullable_long(event.track_duration_ms)?;
+    w.bit(event.completed)?;
+    w.bit(event.skipped)?;
+    w.nullable_text(event.shuffle_mode.as_deref())?;
+    if version >= 3 {
+        w.nullable_long(event.listened_ms)?;
+    }
+    if version >= 5 {
+        // A presence bit first: a legacy listen stays distinct from one with every field unknown.
+        let origin = event.origin.as_ref();
+        w.bit(origin.is_some())?;
+        w.nullable_text(origin.and_then(|o| o.start).map(ListenStart::name))?;
+        w.nullable_long(origin.and_then(|o| o.smart_plan_position).map(i64::from))?;
+        w.nullable_text(origin.and_then(|o| o.parent_id.as_deref()))?;
+        if version >= FIRST_VERSION_WITH_PICK_SURFACE {
+            w.nullable_text(origin.and_then(|o| o.pick_surface).map(PickSurface::name))?;
+            w.nullable_text(origin.and_then(|o| o.personal_changed).map(bit))?;
+        }
+    }
+    w.end_record()
+}
+
+/// Where a document's text comes from, piece by piece.
+trait Source {
+    /// Puts the next piece, UTF-8, into `out` (empty), which may end inside a character; nothing
+    /// at the end.
+    fn next(&mut self, out: &mut Vec<u8>) -> io::Result<()>;
+}
+
+/// How much of a document is held at once.
+const PIECE_BYTES: usize = 16 * 1024;
+
+impl Source for &[u8] {
+    fn next(&mut self, out: &mut Vec<u8>) -> io::Result<()> {
+        let left = *self;
+        let (piece, rest) = left.split_at(left.len().min(PIECE_BYTES));
+        out.extend_from_slice(piece);
+        *self = rest;
+        Ok(())
+    }
+}
+
+/// The text of a picked file from its bytes, as the phone reads it (`LocalBackupBytes`). A backup
+/// is ASCII, or UTF-16 with its byte order mark when an editor saved it again; a byte above ASCII
+/// is in no backup, and reads as a character that is not.
+struct Document<R> {
+    file: R,
+    bytes: Vec<u8>,
+    /// The bytes at the start of `bytes` that are not characters yet: the file's first, or half of
+    /// a UTF-16 unit.
+    held: usize,
+    started: bool,
+    /// Which byte of a UTF-16 unit is the high one; `None` for one byte a character.
+    high_byte: Option<usize>,
+    /// The first unit of a character of two, read without the second.
+    surrogate: Option<u16>,
+}
+
+fn push_char(c: char, out: &mut Vec<u8>) {
+    out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+}
+
+impl<R: Read> Document<R> {
+    fn new(file: R) -> Self {
+        Document {
+            file,
+            bytes: vec![0; PIECE_BYTES],
+            held: 0,
+            started: false,
+            high_byte: None,
+            surrogate: None,
+        }
+    }
+
+    fn push_unit(&mut self, unit: u16, out: &mut Vec<u8>) {
+        if let Some(first) = self.surrogate.take() {
+            if let Some(Ok(c)) = char::decode_utf16([first, unit]).next() {
+                return push_char(c, out);
+            }
+            push_char(char::REPLACEMENT_CHARACTER, out);
+        }
+        match char::from_u32(u32::from(unit)) {
+            Some(c) => push_char(c, out),
+            None if unit < 0xDC00 => self.surrogate = Some(unit),
+            None => push_char(char::REPLACEMENT_CHARACTER, out),
+        }
+    }
+}
+
+impl<R: Read> Source for Document<R> {
+    fn next(&mut self, out: &mut Vec<u8>) -> io::Result<()> {
+        while out.is_empty() {
+            let count = match self.file.read(&mut self.bytes[self.held..]) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                read => read?,
+            };
+            if count == 0 {
+                if self.surrogate.take().is_some() {
+                    push_char(char::REPLACEMENT_CHARACTER, out);
+                }
+                return Ok(());
+            }
+            self.held += count;
+            if self.held < 2 && !self.started {
+                continue;
+            }
+            let mut at = 0;
+            if !self.started {
+                self.started = true;
+                self.high_byte = match self.bytes[..2] {
+                    [0xFF, 0xFE] => Some(1),
+                    [0xFE, 0xFF] => Some(0),
+                    _ => None,
+                };
+                at = if self.high_byte.is_some() { 2 } else { 0 };
+            }
+            match self.high_byte {
+                None => {
+                    for part in
+                        self.bytes[at..self.held].chunk_by(|a, b| a.is_ascii() == b.is_ascii())
+                    {
+                        if part[0].is_ascii() {
+                            out.extend_from_slice(part);
+                        } else {
+                            part.iter()
+                                .for_each(|_| push_char(char::REPLACEMENT_CHARACTER, out));
+                        }
+                    }
+                    at = self.held;
+                }
+                Some(high) => {
+                    while at + 2 <= self.held {
+                        let unit =
+                            u16::from_be_bytes([self.bytes[at + high], self.bytes[at + 1 - high]]);
+                        self.push_unit(unit, out);
+                        at += 2;
+                    }
+                }
+            }
+            self.bytes.copy_within(at..self.held, 0);
+            self.held -= at;
+        }
+        Ok(())
+    }
+}
+
+/// How many UTF-16 units a piece of UTF-8 text is: one a character, two for one of four bytes,
+/// told by its first byte, so a character cut between two pieces counts once.
+fn units(piece: &[u8]) -> usize {
+    if piece.is_ascii() {
+        return piece.len();
+    }
+    piece
+        .iter()
+        .map(|b| match b {
+            0x80..=0xBF => 0,
+            0xF0.. => 2,
+            _ => 1,
+        })
+        .sum()
+}
+
+/// Reads the records of a document field by field (`RecordReader`): neither the document nor a
+/// line of it is held whole.
+struct Records<S> {
+    source: S,
+    piece: Vec<u8>,
+    at: usize,
+    document: usize,
+    record: usize,
+    field: Vec<u8>,
+    /// The line of the record being read, from 1.
     number: usize,
+    /// Whether the record has a field that was not read yet.
+    more: bool,
+    /// Whether a line break ended the record read last.
+    ends_with_line_break: bool,
+    /// Why the source could not be read; the reading ends with it.
+    failed: Option<io::Error>,
 }
 
-impl<'a> Fields<'a> {
-    fn new(line: &'a str, number: usize) -> Self {
-        Fields {
-            line,
-            offset: 0,
-            done: false,
-            count: line.bytes().filter(|b| *b == b'\t').count() + 1,
-            number,
+impl<S: Source> Records<S> {
+    fn new(source: S) -> Self {
+        Records {
+            source,
+            piece: Vec::new(),
+            at: 0,
+            document: 0,
+            record: 0,
+            field: Vec::new(),
+            number: 0,
+            more: false,
+            ends_with_line_break: false,
+            failed: None,
         }
     }
 
-    fn next(&mut self) -> Result<&'a str, FormatError> {
-        if self.done {
+    /// The next piece of the document; `false` at its end.
+    fn fill(&mut self) -> Result<bool, FormatError> {
+        self.at = 0;
+        self.piece.clear();
+        if let Err(e) = self.source.next(&mut self.piece) {
+            self.piece.clear();
+            let told = e.to_string();
+            self.failed = Some(e);
+            return error(told);
+        }
+        self.document += units(&self.piece);
+        if self.document > MAX_TEXT_CHARS {
+            return error("Backup exceeds the supported size");
+        }
+        Ok(!self.piece.is_empty())
+    }
+
+    /// Goes to the next record and returns its first field, its tag; `None` at the end.
+    fn next_record(&mut self) -> Result<Option<String>, FormatError> {
+        if self.at == self.piece.len() && !self.fill()? {
+            return Ok(None);
+        }
+        self.number += 1;
+        self.record = 0;
+        self.more = true;
+        self.ends_with_line_break = false;
+        let tag = self.next()?.to_owned();
+        if tag.is_empty() && !self.more {
+            return error(format!("Blank record at line {}", self.number));
+        }
+        Ok(Some(tag))
+    }
+
+    fn next(&mut self) -> Result<&str, FormatError> {
+        if !self.more {
             return self.invalid();
         }
-        let rest = &self.line[self.offset..];
-        let end = rest.find('\t').unwrap_or(rest.len());
-        let field = &rest[..end];
-        if kt::longer16(field, MAX_ENCODED_FIELD_CHARS) {
-            return error(format!(
-                "Backup field exceeds the supported size at line {}",
-                self.number
-            ));
+        self.field.clear();
+        let mut length = 0;
+        loop {
+            if self.at == self.piece.len() && !self.fill()? {
+                self.more = false;
+                break;
+            }
+            let rest = &self.piece[self.at..];
+            let end = rest.iter().position(|b| matches!(b, b'\t' | b'\n'));
+            let part = &rest[..end.unwrap_or(rest.len())];
+            let part_units = units(part);
+            length += part_units;
+            self.record += part_units;
+            if self.record > MAX_RECORD_CHARS {
+                return error(format!(
+                    "Backup record exceeds the supported size at line {}",
+                    self.number
+                ));
+            }
+            // One more than a field may have: the line may end in CR LF.
+            if length > MAX_ENCODED_FIELD_CHARS + 1 {
+                return self.field_too_long();
+            }
+            self.field.extend_from_slice(part);
+            self.at += part.len();
+            if let Some(end) = end {
+                if rest[end] == b'\n' {
+                    self.more = false;
+                    self.ends_with_line_break = true;
+                }
+                self.at += 1;
+                self.record += 1;
+                break;
+            }
         }
-        if end == rest.len() {
-            self.done = true;
-        } else {
-            self.offset += end + 1;
+        if !self.more && self.field.last() == Some(&b'\r') {
+            self.field.pop();
+            length -= 1;
         }
-        Ok(field)
+        if length > MAX_ENCODED_FIELD_CHARS {
+            return self.field_too_long();
+        }
+        match std::str::from_utf8(&self.field) {
+            Ok(field) => Ok(field),
+            Err(_) => error(format!("Invalid record at line {}", self.number)),
+        }
     }
 
-    fn require(&self, count: usize) -> Result<(), FormatError> {
-        if self.count != count {
+    /// Refuses a record with more fields than were read of it.
+    fn end_record(&self) -> Result<(), FormatError> {
+        if self.more {
             return self.invalid();
         }
         Ok(())
@@ -837,6 +1142,60 @@ impl<'a> Fields<'a> {
     fn invalid<T>(&self) -> Result<T, FormatError> {
         error(format!("Invalid record at line {}", self.number))
     }
+
+    fn field_too_long<T>(&self) -> Result<T, FormatError> {
+        error(format!(
+            "Backup field exceeds the supported size at line {}",
+            self.number
+        ))
+    }
+}
+
+/// The texts of a snapshot as it is read, each distinct one kept once (`KeptTexts`): a file names a
+/// song again in every listen and playlist row. Refuses more than [`MAX_KEPT_TEXT_CHARS`] of them,
+/// and more track ids than a file may describe tracks, for every id named has to be described.
+#[derive(Default)]
+struct KeptTexts {
+    track_ids: HashSet<Arc<str>>,
+    others: HashSet<Arc<str>>,
+    units: usize,
+}
+
+impl KeptTexts {
+    fn track_id(&mut self, text: &str) -> Result<Arc<str>, FormatError> {
+        if let Some(kept) = self.track_ids.get(text) {
+            return Ok(Arc::clone(kept));
+        }
+        if self.track_ids.len() >= MAX_TRACKS {
+            return error("Too many track references");
+        }
+        keep_text(text, &mut self.track_ids, &mut self.units)
+    }
+
+    fn other(&mut self, text: &str) -> Result<Arc<str>, FormatError> {
+        match self.others.get(text) {
+            Some(kept) => Ok(Arc::clone(kept)),
+            None => keep_text(text, &mut self.others, &mut self.units),
+        }
+    }
+
+    fn nullable(&mut self, text: Option<String>) -> Result<Option<Arc<str>>, FormatError> {
+        text.map(|text| self.other(&text)).transpose()
+    }
+}
+
+fn keep_text(
+    text: &str,
+    texts: &mut HashSet<Arc<str>>,
+    kept: &mut usize,
+) -> Result<Arc<str>, FormatError> {
+    *kept += kt::len16(text);
+    if *kept > MAX_KEPT_TEXT_CHARS {
+        return error("Backup exceeds the supported size");
+    }
+    let text: Arc<str> = Arc::from(text);
+    texts.insert(Arc::clone(&text));
+    Ok(text)
 }
 
 fn parse_bit(value: &str, label: &str) -> Result<bool, FormatError> {
@@ -884,14 +1243,15 @@ fn decode_nullable_field(value: &str, label: &str) -> Result<Option<String>, For
     }
 }
 
-fn decode_origin(
-    record: &mut Fields<'_>,
+fn decode_origin<S: Source>(
+    record: &mut Records<S>,
     version: i32,
+    texts: &mut KeptTexts,
 ) -> Result<Option<ListenOrigin>, FormatError> {
     let present = parse_bit(record.next()?, "history origin flag")?;
     let start = decode_nullable_field(record.next()?, "history start")?;
     let position = decode_nullable_long(record.next()?, "history plan position")?;
-    let parent = decode_nullable_field(record.next()?, "history parent")?;
+    let parent = texts.nullable(decode_nullable_field(record.next()?, "history parent")?)?;
     let (surface, personal) = if version >= FIRST_VERSION_WITH_PICK_SURFACE {
         let surface = decode_nullable_field(record.next()?, "history pick surface")?;
         let personal = match decode_nullable_field(record.next()?, "history personal flag")? {
@@ -922,7 +1282,7 @@ fn decode_origin(
         // A start or surface named by a newer build is unknown here, as in the listening log.
         start: start.as_deref().and_then(ListenStart::from_name),
         smart_plan_position,
-        parent_id: parent.map(Arc::from),
+        parent_id: parent,
         pick_surface: surface.as_deref().and_then(PickSurface::from_name),
         personal_changed: personal,
     }))
@@ -968,17 +1328,24 @@ struct LookRecord {
 /// `LocalBackupCodec.decode`: the snapshot `text` holds, or why it is no backup (a file cut short
 /// as well, told in the words of [`CutShort`]).
 pub fn decode(text: &str) -> Result<Snapshot, FormatError> {
-    match decode_text(text)? {
+    match decode_records(&mut Records::new(text.as_bytes()))? {
         Ok(snapshot) => Ok(snapshot),
         Err(cut) => Err(FormatError(cut.to_string())),
     }
 }
 
-/// [`decode`], with a file its own record counts show cut short told apart.
-pub fn decode_backup(text: &str) -> Result<Snapshot, crate::BackupError> {
-    match decode_text(text)? {
+/// `readLocalBackup`: the snapshot the bytes of a picked file hold, read piece by piece, a file
+/// its own record counts show cut short told apart. Nothing is known of it until all of it was
+/// read and checked.
+pub fn read(file: impl Read) -> Result<Snapshot, BackupError> {
+    let mut records = Records::new(Document::new(file));
+    let read = decode_records(&mut records);
+    if let Some(e) = records.failed {
+        return Err(e.into());
+    }
+    match read? {
         Ok(snapshot) => Ok(snapshot),
-        Err(cut) => Err(crate::BackupError::CutShort(cut)),
+        Err(cut) => Err(BackupError::CutShort(cut)),
     }
 }
 
@@ -988,7 +1355,7 @@ pub fn decode_backup(text: &str) -> Result<Snapshot, crate::BackupError> {
 /// carrying a pair it read), a [`CutShort`] when they do not match, and an error for a value no
 /// build wrote.
 fn check_record_counts(
-    text: &str,
+    ends_with_line_break: bool,
     value: Option<&str>,
     created_at_ms: i64,
     read: [usize; 9],
@@ -1004,7 +1371,7 @@ fn check_record_counts(
     }
     // The writer ends every record with a line break: a file that does not end with one lost the
     // end of its last line.
-    if !text.ends_with('\n') {
+    if !ends_with_line_break {
         return Ok(Err(CutShort("its last record is not whole".to_owned())));
     }
     for ((tag, written), found) in COUNTED_RECORDS.iter().zip(counts).zip(read) {
@@ -1017,21 +1384,19 @@ fn check_record_counts(
     Ok(Ok(true))
 }
 
-/// [`decode`]'s work: the snapshot, or a [`CutShort`] for a file that is whole in its form but not
-/// in its counts, or the error of a document that is no backup.
-fn decode_text(text: &str) -> Result<Result<Snapshot, CutShort>, FormatError> {
-    if kt::longer16(text, MAX_TEXT_CHARS) {
-        return error("Backup exceeds the supported size");
-    }
-    let mut lines = Records::new(text);
-    let Some(mut header) = lines.next()? else {
+/// The work of [`decode`] and [`read`]: the snapshot, or a [`CutShort`] for a file that is whole in
+/// its form but not in its counts, or the error of a document that is no backup.
+fn decode_records<S: Source>(
+    record: &mut Records<S>,
+) -> Result<Result<Snapshot, CutShort>, FormatError> {
+    let Some(header) = record.next_record()? else {
         return error("Backup is empty");
     };
-    header.require(2)?;
-    if header.next()? != HEADER {
+    if header != HEADER {
         return error("Not a LatentJam local backup");
     }
-    let version = parse_int(header.next()?, "format version")?;
+    let version = parse_int(record.next()?, "format version")?;
+    record.end_record()?;
     if !(LEGACY_FORMAT_VERSION..=FORMAT_VERSION).contains(&version) {
         return error(format!("Unsupported backup version: {version}"));
     }
@@ -1055,20 +1420,17 @@ fn decode_text(text: &str) -> Result<Result<Snapshot, CutShort>, FormatError> {
     let mut excluded_track_records = 0usize;
     let mut excluded_artist_records = 0usize;
 
-    let mut last_record: Option<&str> = None;
-    while let Some(mut record) = lines.next()? {
-        let tag = record.next()?;
-        last_record = Some(tag);
-        match tag {
+    let mut texts = KeptTexts::default();
+    let mut last_record: Option<String> = None;
+    while let Some(tag) = record.next_record()? {
+        match tag.as_str() {
             "C" => {
-                record.require(2)?;
                 if created_at_ms.is_some() {
                     return error("Duplicate creation record");
                 }
                 created_at_ms = Some(parse_long(record.next()?, "creation time")?);
             }
             "S" => {
-                record.require(if version >= 3 { 10 } else { 7 })?;
                 if settings.is_some() {
                     return error("Duplicate settings record");
                 }
@@ -1090,7 +1452,6 @@ fn decode_text(text: &str) -> Result<Result<Snapshot, CutShort>, FormatError> {
                 settings = Some(s);
             }
             "L" => {
-                record.require(2)?;
                 if version < 4 {
                     return error("Legacy backups cannot encode page layouts");
                 }
@@ -1103,7 +1464,6 @@ fn decode_text(text: &str) -> Result<Result<Snapshot, CutShort>, FormatError> {
                 );
             }
             "V" => {
-                record.require(2)?;
                 if version < 6 {
                     return error("Older backups cannot encode artist variety");
                 }
@@ -1113,7 +1473,6 @@ fn decode_text(text: &str) -> Result<Result<Snapshot, CutShort>, FormatError> {
                 artist_variety = Some(parse_int(record.next()?, "artist variety")?);
             }
             "G" => {
-                record.require(2)?;
                 if version < 8 {
                     return error("Older backups cannot encode group sort orders");
                 }
@@ -1126,7 +1485,6 @@ fn decode_text(text: &str) -> Result<Result<Snapshot, CutShort>, FormatError> {
                 );
             }
             "O" => {
-                record.require(4)?;
                 // v6 as well as v7: an interim v6 file already carries it and keeps its orders.
                 if version < 6 {
                     return error("Older backups cannot encode sort orders");
@@ -1143,7 +1501,6 @@ fn decode_text(text: &str) -> Result<Result<Snapshot, CutShort>, FormatError> {
                 sorts = Some((song, album, artist_album));
             }
             "K" => {
-                record.require(3)?;
                 if version < FIRST_VERSION_WITH_APPEARANCE {
                     return error("Older backups cannot encode appearance");
                 }
@@ -1206,67 +1563,60 @@ fn decode_text(text: &str) -> Result<Result<Snapshot, CutShort>, FormatError> {
                 });
             }
             "T" => {
-                record.require(6)?;
                 if snapshot.tracks.len() >= MAX_TRACKS {
                     return error("Too many track references");
                 }
                 snapshot.tracks.push(TrackReference {
-                    original_id: decode_field(record.next()?, "track id")?,
-                    title: decode_nullable_field(record.next()?, "track title")?,
-                    artist: decode_nullable_field(record.next()?, "track artist")?,
-                    album: decode_nullable_field(record.next()?, "track album")?,
+                    original_id: texts.track_id(&decode_field(record.next()?, "track id")?)?,
+                    title: texts.nullable(decode_nullable_field(record.next()?, "track title")?)?,
+                    artist: texts
+                        .nullable(decode_nullable_field(record.next()?, "track artist")?)?,
+                    album: texts.nullable(decode_nullable_field(record.next()?, "track album")?)?,
                     duration_ms: decode_nullable_long(record.next()?, "track duration")?,
                 });
             }
             "P" => {
-                let fixed = if version >= 10 {
-                    6
-                } else if version >= 2 {
-                    5
-                } else {
-                    4
-                };
-                let Some(membership) = record.count.checked_sub(fixed) else {
-                    return record.invalid();
-                };
-                if version >= 10 && membership % 2 != 0 {
-                    return record.invalid();
-                }
-                let count = if version >= 10 {
-                    membership / 2
-                } else {
-                    membership
-                };
                 if snapshot.playlists.len() >= MAX_PLAYLISTS {
                     return error("Too many playlists");
                 }
-                if count > MAX_PLAYLIST_TRACKS - playlist_tracks {
-                    return error("Too many playlist entries");
-                }
-                playlist_tracks += count;
-                let id = decode_field(record.next()?, "playlist id")?;
-                let name = decode_field(record.next()?, "playlist name")?;
+                let id = texts.other(&decode_field(record.next()?, "playlist id")?)?;
+                let name = texts.other(&decode_field(record.next()?, "playlist name")?)?;
                 let created = parse_long(record.next()?, "playlist creation time")?;
                 let include_in_smart =
                     version >= 2 && parse_bit(record.next()?, "playlist SMART flag")?;
-                if version >= 10
-                    && parse_int(record.next()?, "playlist size")? as i64 != count as i64
-                {
-                    return record.invalid();
-                }
-                let mut manual = Vec::with_capacity(count);
-                for _ in 0..count {
-                    manual.push(decode_field(record.next()?, "playlist track id")?);
-                }
+                let room = MAX_PLAYLIST_TRACKS - playlist_tracks;
+                // The lists grow as rows are read: the size a file claims reserves nothing.
+                let mut manual = Vec::new();
                 let added = if version >= 10 {
-                    let mut added = Vec::with_capacity(count);
+                    let Ok(count) = usize::try_from(parse_int(record.next()?, "playlist size")?)
+                    else {
+                        return record.invalid();
+                    };
+                    if count > room {
+                        return error("Too many playlist entries");
+                    }
                     for _ in 0..count {
-                        added.push(decode_field(record.next()?, "playlist addition id")?);
+                        let id = decode_field(record.next()?, "playlist track id")?;
+                        manual.push(texts.track_id(&id)?);
+                    }
+                    let mut added = Vec::with_capacity(manual.len());
+                    for _ in 0..count {
+                        let id = decode_field(record.next()?, "playlist addition id")?;
+                        added.push(texts.track_id(&id)?);
                     }
                     added
                 } else {
+                    while record.more {
+                        if manual.len() >= room {
+                            return error("Too many playlist entries");
+                        }
+                        let id = decode_field(record.next()?, "playlist track id")?;
+                        manual.push(texts.track_id(&id)?);
+                    }
                     manual.clone()
                 };
+                manual.shrink_to_fit();
+                playlist_tracks += manual.len();
                 snapshot.playlists.push(BackupPlaylist {
                     id,
                     name,
@@ -1277,32 +1627,27 @@ fn decode_text(text: &str) -> Result<Result<Snapshot, CutShort>, FormatError> {
                 });
             }
             "H" => {
-                record.require(if version >= FIRST_VERSION_WITH_PICK_SURFACE {
-                    15
-                } else if version >= 5 {
-                    13
-                } else if version >= 3 {
-                    9
-                } else {
-                    8
-                })?;
                 if snapshot.listening_history.len() >= MAX_HISTORY_EVENTS {
                     return error("Too many history events");
                 }
-                let track_reference_id = decode_field(record.next()?, "history track id")?;
+                let track_reference_id =
+                    texts.track_id(&decode_field(record.next()?, "history track id")?)?;
                 let started_at_ms = parse_long(record.next()?, "history start time")?;
                 let played_ms = parse_long(record.next()?, "history played time")?;
                 let track_duration_ms = decode_nullable_long(record.next()?, "history duration")?;
                 let completed = parse_bit(record.next()?, "history completed flag")?;
                 let skipped = parse_bit(record.next()?, "history skipped flag")?;
-                let shuffle_mode = decode_nullable_field(record.next()?, "history shuffle mode")?;
+                let shuffle_mode = texts.nullable(decode_nullable_field(
+                    record.next()?,
+                    "history shuffle mode",
+                )?)?;
                 let listened_ms = if version >= 3 {
                     decode_nullable_long(record.next()?, "history listened time")?
                 } else {
                     None
                 };
                 let origin = if version >= 5 {
-                    decode_origin(&mut record, version)?
+                    decode_origin(record, version, &mut texts)?
                 } else {
                     None
                 };
@@ -1319,82 +1664,80 @@ fn decode_text(text: &str) -> Result<Result<Snapshot, CutShort>, FormatError> {
                 });
             }
             "Q" => {
-                record.require(2)?;
                 if snapshot.recent_searches.len() >= MAX_SEARCHES {
                     return error("Too many recent searches");
                 }
-                snapshot
-                    .recent_searches
-                    .push(decode_field(record.next()?, "recent search")?);
+                let search = decode_field(record.next()?, "recent search")?;
+                texts.other(&search)?;
+                snapshot.recent_searches.push(search);
             }
             "D" => {
-                record.require(2)?;
                 if hidden_records >= MAX_TRACKS {
                     return error("Too many hidden track records");
                 }
                 hidden_records += 1;
-                snapshot
-                    .hidden_track_reference_ids
-                    .insert(decode_field(record.next()?, "hidden track id")?);
+                let text = decode_field(record.next()?, "hidden track id")?;
+                texts.track_id(&text)?;
+                snapshot.hidden_track_reference_ids.insert(text);
             }
             "X" => {
-                record.require(2)?;
                 if excluded_track_records >= MAX_TRACKS {
                     return error("Too many excluded track records");
                 }
                 excluded_track_records += 1;
-                snapshot
-                    .smart_excluded_track_reference_ids
-                    .insert(decode_field(record.next()?, "excluded track id")?);
+                let text = decode_field(record.next()?, "excluded track id")?;
+                texts.track_id(&text)?;
+                snapshot.smart_excluded_track_reference_ids.insert(text);
             }
             "A" => {
-                record.require(2)?;
                 if excluded_artist_records >= MAX_ARTIST_EXCLUSIONS {
                     return error("Too many artist exclusion records");
                 }
                 excluded_artist_records += 1;
-                snapshot
-                    .smart_excluded_artists
-                    .insert(decode_field(record.next()?, "excluded artist")?);
+                let text = decode_field(record.next()?, "excluded artist")?;
+                texts.other(&text)?;
+                snapshot.smart_excluded_artists.insert(text);
             }
             "F" => {
-                record.require(2)?;
                 if version < FIRST_VERSION_WITH_FAVORITES {
                     return error("Older backups cannot encode favourites");
                 }
                 if snapshot.favorite_track_reference_ids.len() >= MAX_TRACKS {
                     return error("Too many favourites");
                 }
+                let id = decode_field(record.next()?, "favourite track id")?;
                 snapshot
                     .favorite_track_reference_ids
-                    .push(decode_field(record.next()?, "favourite track id")?);
+                    .push(texts.track_id(&id)?);
             }
             "N" => {
                 if version < FIRST_VERSION_WITH_FAVORITES {
                     return error("Older backups cannot encode duplicate decisions");
                 }
-                // A verdict keeps at least two recordings apart; one alone says nothing.
-                let members = record.count - 1;
-                if members < 2 {
-                    return record.invalid();
-                }
                 if snapshot.duplicate_verdicts.len() >= MAX_DUPLICATE_VERDICTS {
                     return error("Too many duplicate decisions");
                 }
-                if members > MAX_DUPLICATE_VERDICT_MEMBERS - verdict_members {
-                    return error("Too many duplicate decision entries");
+                let mut verdict = Vec::new();
+                while record.more {
+                    if verdict.len() >= MAX_DUPLICATE_VERDICT_MEMBERS - verdict_members {
+                        return error("Too many duplicate decision entries");
+                    }
+                    let id = decode_field(record.next()?, "duplicate decision track id")?;
+                    verdict.push(texts.track_id(&id)?);
                 }
-                verdict_members += members;
-                let mut verdict = Vec::with_capacity(members);
-                for _ in 0..members {
-                    verdict.push(decode_field(record.next()?, "duplicate decision track id")?);
+                // A verdict keeps at least two recordings apart; one alone says nothing.
+                if verdict.len() < 2 {
+                    return record.invalid();
                 }
+                verdict_members += verdict.len();
                 snapshot.duplicate_verdicts.push(verdict);
             }
             _ => {
                 return error(format!("Unknown backup record at line {}", record.number));
             }
         }
+        record.end_record()?;
+        last_record = Some(tag);
     }
 
     snapshot.created_at_ms = created_at_ms.map_or_else(|| error("Missing creation record"), Ok)?;
@@ -1416,7 +1759,12 @@ fn decode_text(text: &str) -> Result<Result<Snapshot, CutShort>, FormatError> {
         snapshot.duplicate_verdicts.len(),
     ];
     let counts = look.as_ref().and_then(|l| l.record_counts.as_deref());
-    snapshot.complete = match check_record_counts(text, counts, snapshot.created_at_ms, read)? {
+    snapshot.complete = match check_record_counts(
+        record.ends_with_line_break,
+        counts,
+        snapshot.created_at_ms,
+        read,
+    )? {
         Ok(complete) => complete,
         Err(cut) => return Ok(Err(cut)),
     };
@@ -1449,9 +1797,8 @@ fn decode_text(text: &str) -> Result<Result<Snapshot, CutShort>, FormatError> {
     // Only a file that does not count its records needs it (one that does is whole), and only a
     // record of a section's list (one of the tracks or the settings shortens no section).
     if !snapshot.complete {
-        snapshot.last_record = last_record
-            .filter(|tag| COUNTED_RECORDS[1..].contains(tag))
-            .map(str::to_owned);
+        snapshot.last_record =
+            last_record.filter(|tag| COUNTED_RECORDS[1..].contains(&tag.as_str()));
     }
     snapshot.kept_heart_time_lines = look.kept_heart_times;
     snapshot.heart_times = match look.heart_times {
@@ -1477,7 +1824,7 @@ fn pick<T>(items: Vec<T>, kept: Option<Vec<bool>>) -> Vec<T> {
     }
 }
 
-/// The largest "K" text a field carries (`encode_field`'s bound; the look's added parts are
+/// The largest "K" text a field carries ([`fits_a_field`]'s bound; the look's added parts are
 /// ASCII, one byte and one UTF-16 unit a character).
 const MAX_LOOK_BYTES: usize = (MAX_ENCODED_FIELD_CHARS - 1) / 2;
 
@@ -1491,7 +1838,7 @@ pub fn fit_kept(snapshot: &mut Snapshot) -> usize {
     if snapshot.format_version < FIRST_VERSION_WITH_APPEARANCE {
         return 0;
     }
-    if encode_field(&encode_look(snapshot)).is_ok() {
+    if fits_a_field(&encode_look(snapshot)) {
         return 0;
     }
     let times = snapshot.heart_times.take();
@@ -1554,54 +1901,6 @@ pub fn fit_kept(snapshot: &mut Snapshot) -> usize {
     let kept = take(HISTORY_KEPT_KEY, hex_costs(&history_lines), false);
     snapshot.kept_history_lines = pick(history_lines, kept);
     left_out
-}
-
-/// Scans record boundaries without splitting the whole text first (`RecordCursor`).
-struct Records<'a> {
-    text: &'a str,
-    offset: usize,
-    next_number: usize,
-}
-
-impl<'a> Records<'a> {
-    fn new(text: &'a str) -> Self {
-        Records {
-            text,
-            offset: 0,
-            next_number: 1,
-        }
-    }
-
-    fn next(&mut self) -> Result<Option<Fields<'a>>, FormatError> {
-        if self.offset >= self.text.len() {
-            return Ok(None);
-        }
-        let start = self.offset;
-        let rest = &self.text[start..];
-        let newline = rest.find('\n');
-        let raw_end = start + newline.unwrap_or(rest.len());
-        let end = if raw_end > start && self.text.as_bytes()[raw_end - 1] == b'\r' {
-            raw_end - 1
-        } else {
-            raw_end
-        };
-        let number = self.next_number;
-        self.next_number += 1;
-        self.offset = match newline {
-            Some(_) => raw_end + 1,
-            None => self.text.len(),
-        };
-        if end == start {
-            return error(format!("Blank record at line {number}"));
-        }
-        let line = &self.text[start..end];
-        if kt::longer16(line, MAX_RECORD_CHARS) {
-            return error(format!(
-                "Backup record exceeds the supported size at line {number}"
-            ));
-        }
-        Ok(Some(Fields::new(line, number)))
-    }
 }
 
 /// `LocalBackupCodec.validate`: what a snapshot must be before it is written or applied.
@@ -1669,7 +1968,7 @@ pub fn validate(snapshot: &Snapshot) -> Result<(), FormatError> {
     }
     if let Some(times) = &snapshot.heart_times {
         let places = favorite_places(snapshot);
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         if times
             .iter()
             .any(|(id, _)| !places.contains_key(id.as_str()) || !seen.insert(id.as_str()))
@@ -1713,9 +2012,9 @@ pub fn validate(snapshot: &Snapshot) -> Result<(), FormatError> {
         return error("Too many artist exclusions");
     }
 
-    let mut known = std::collections::HashSet::with_capacity(snapshot.tracks.len());
+    let mut known = HashSet::with_capacity(snapshot.tracks.len());
     for track in &snapshot.tracks {
-        if kt::is_blank(&track.original_id) || !known.insert(track.original_id.as_str()) {
+        if kt::is_blank(&track.original_id) || !known.insert(&*track.original_id) {
             return error("Track reference ids must be non-blank and unique");
         }
     }
@@ -1726,9 +2025,9 @@ pub fn validate(snapshot: &Snapshot) -> Result<(), FormatError> {
     {
         return error("Invalid track duration");
     }
-    let mut playlist_ids = std::collections::HashSet::new();
+    let mut playlist_ids = HashSet::new();
     for playlist in &snapshot.playlists {
-        if kt::is_blank(&playlist.id) || !playlist_ids.insert(playlist.id.as_str()) {
+        if kt::is_blank(&playlist.id) || !playlist_ids.insert(&*playlist.id) {
             return error("Playlist ids must be non-blank and unique");
         }
     }
@@ -1737,7 +2036,7 @@ pub fn validate(snapshot: &Snapshot) -> Result<(), FormatError> {
             || playlist
                 .track_reference_ids
                 .iter()
-                .any(|id| !known.contains(id.as_str()))
+                .any(|id| !known.contains(&**id))
         {
             return error("Invalid playlist record");
         }
@@ -1753,7 +2052,7 @@ pub fn validate(snapshot: &Snapshot) -> Result<(), FormatError> {
     }
     for event in &snapshot.listening_history {
         let origin = event.origin.as_ref();
-        if !known.contains(event.track_reference_id.as_str())
+        if !known.contains(&*event.track_reference_id)
             || event.started_at_ms < 0
             || event.played_ms < 0
             || event.track_duration_ms.is_some_and(|d| d < 0)
@@ -1817,11 +2116,11 @@ pub fn validate(snapshot: &Snapshot) -> Result<(), FormatError> {
     if favorites.len() > MAX_TRACKS {
         return error("Too many favourites");
     }
-    let mut hearts = std::collections::HashSet::new();
+    let mut hearts = HashSet::new();
     // The store keeps each heart once; a repeat would lose which one is newer.
     if favorites
         .iter()
-        .any(|id| !known.contains(id.as_str()) || !hearts.insert(id.as_str()))
+        .any(|id| !known.contains(&**id) || !hearts.insert(&**id))
     {
         return error("Invalid favourite record");
     }
@@ -1832,28 +2131,61 @@ pub fn validate(snapshot: &Snapshot) -> Result<(), FormatError> {
         return error("Too many duplicate decision entries");
     }
     for verdict in verdicts {
-        let distinct: std::collections::HashSet<&str> =
-            verdict.iter().map(String::as_str).collect();
+        let distinct: HashSet<&str> = verdict.iter().map(|id| &**id).collect();
         if verdict.len() < 2
             || distinct.len() != verdict.len()
-            || verdict.iter().any(|id| !known.contains(id.as_str()))
+            || verdict.iter().any(|id| !known.contains(&**id))
         {
             return error("Invalid duplicate decision record");
         }
     }
+    validate_kept_texts(snapshot)
+}
+
+/// An export is held to the bound a reading has ([`KeptTexts`]), so every file written can be read.
+fn validate_kept_texts(snapshot: &Snapshot) -> Result<(), FormatError> {
+    let mut kept: usize = snapshot
+        .tracks
+        .iter()
+        .map(|t| kt::len16(&t.original_id))
+        .sum();
+    let mut others: HashSet<&str> = HashSet::new();
+    let tracks = snapshot.tracks.iter().flat_map(|t| {
+        [&t.title, &t.artist, &t.album]
+            .into_iter()
+            .filter_map(Option::as_deref)
+    });
+    let playlists = snapshot.playlists.iter().flat_map(|p| [&*p.id, &*p.name]);
+    let listens = snapshot.listening_history.iter().flat_map(|e| {
+        let parent = e.origin.as_ref().and_then(|o| o.parent_id.as_deref());
+        e.shuffle_mode.as_deref().into_iter().chain(parent)
+    });
+    let rest = snapshot
+        .recent_searches
+        .iter()
+        .chain(snapshot.smart_excluded_artists.iter())
+        .map(String::as_str);
+    for text in tracks.chain(playlists).chain(listens).chain(rest) {
+        if others.insert(text) {
+            kept += kt::len16(text);
+        }
+    }
+    if kept > MAX_KEPT_TEXT_CHARS {
+        return error("Backup exceeds the supported size");
+    }
     Ok(())
 }
 
-fn same_occurrences(a: &[String], b: &[String]) -> bool {
+fn same_occurrences(a: &[Arc<str>], b: &[Arc<str>]) -> bool {
     if a.len() != b.len() {
         return false;
     }
-    let mut counts: std::collections::HashMap<&str, i64> = std::collections::HashMap::new();
+    let mut counts: HashMap<&str, i64> = HashMap::new();
     for id in a {
-        *counts.entry(id).or_insert(0) += 1;
+        *counts.entry(&**id).or_insert(0) += 1;
     }
     for id in b {
-        *counts.entry(id).or_insert(0) -= 1;
+        *counts.entry(&**id).or_insert(0) -= 1;
     }
     counts.values().all(|c| *c == 0)
 }

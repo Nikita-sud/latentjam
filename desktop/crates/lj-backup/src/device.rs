@@ -41,7 +41,7 @@
 //! memory from before a restore is written over the restored files.
 
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -216,6 +216,46 @@ fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
     lj_core::atomic_file::sync(&file)
 }
 
+/// Opens the file at `path`; `None` when there is none.
+fn open(path: &Path) -> io::Result<Option<File>> {
+    match File::open(path) {
+        Ok(file) => Ok(Some(file)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Hands `file` to `consume` piece by piece until it answers false or the file ends.
+fn each_piece(mut file: File, mut consume: impl FnMut(&[u8]) -> bool) -> io::Result<()> {
+    let mut piece = vec![0; 64 * 1024];
+    loop {
+        match file.read(&mut piece) {
+            Ok(0) => return Ok(()),
+            Ok(count) if consume(&piece[..count]) => {}
+            Ok(_) => return Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Whether the file at `path` holds just `bytes` (`None`: whether there is no file).
+fn holds(path: &Path, bytes: Option<&[u8]>) -> io::Result<bool> {
+    let (file, mut left) = match (open(path)?, bytes) {
+        (Some(file), Some(bytes)) => (file, bytes),
+        (file, bytes) => return Ok(file.is_none() && bytes.is_none()),
+    };
+    let mut same = true;
+    each_piece(file, |piece| {
+        match left.strip_prefix(piece) {
+            Some(rest) => left = rest,
+            None => same = false,
+        }
+        same
+    })?;
+    Ok(same && left.is_empty())
+}
+
 fn current(path: &Path) -> io::Result<Option<Vec<u8>>> {
     match fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
@@ -252,20 +292,35 @@ pub(crate) struct Digest {
 }
 
 impl Digest {
+    const EMPTY: Digest = Digest {
+        len: 0,
+        hash: 0xcbf2_9ce4_8422_2325,
+    };
+
     pub(crate) fn of(bytes: &[u8]) -> Digest {
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut digest = Digest::EMPTY;
+        digest.add(bytes);
+        digest
+    }
+
+    fn add(&mut self, bytes: &[u8]) {
         for &b in bytes {
-            hash ^= u64::from(b);
-            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+            self.hash ^= u64::from(b);
+            self.hash = self.hash.wrapping_mul(0x0000_0100_0000_01b3);
         }
-        Digest {
-            len: bytes.len() as u64,
-            hash,
-        }
+        self.len += bytes.len() as u64;
     }
 
     fn of_file(path: &Path) -> io::Result<Option<Digest>> {
-        Ok(current(path)?.map(|b| Digest::of(&b)))
+        let Some(file) = open(path)? else {
+            return Ok(None);
+        };
+        let mut digest = Digest::EMPTY;
+        each_piece(file, |piece| {
+            digest.add(piece);
+            true
+        })?;
+        Ok(Some(digest))
     }
 
     pub(crate) fn encode(&self) -> String {
@@ -937,7 +992,7 @@ fn commit_with(
     if changes.is_empty() {
         let _data = lock(&DATA);
         for name in &as_it_is {
-            if current(&dir.join(name))?.as_ref() != read.get(name).and_then(Option::as_ref) {
+            if !holds(&dir.join(name), read.get(name).and_then(Option::as_deref))? {
                 return Err(CommitError::Changed);
             }
         }
@@ -971,8 +1026,8 @@ fn commit_with(
     }
     let data = lock(&DATA);
     for (name, _) in &changes {
-        match current(&dir.join(name)) {
-            Ok(now) if now.as_ref() == read.get(name).and_then(Option::as_ref) => {}
+        match holds(&dir.join(name), read.get(name).and_then(Option::as_deref)) {
+            Ok(true) => {}
             other => {
                 drop(data);
                 let _ = sweep(dir);

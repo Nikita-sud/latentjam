@@ -14,6 +14,8 @@
 //!    of the saved length, or several of which exactly one has the saved length.
 //! 3. Else, on the device that made the backup (its ids trusted), the id's track if its length is
 //!    within 2 s: the tags were edited since.
+//! 4. Else, on another device, the title and artist with the album left aside, if the one track
+//!    they fit has none: a phone names the folder of a song without an album for one.
 
 use std::collections::{HashMap, HashSet};
 
@@ -139,15 +141,16 @@ impl<'a> Resolver<'a> {
     pub fn new(tracks: &'a [TrackDescriptor], references: &'a [TrackReference]) -> Self {
         let normalized_by_id: HashMap<&str, NormalizedReference> = references
             .iter()
-            .map(|r| (r.original_id.as_str(), NormalizedReference::new(r)))
+            .map(|r| (&*r.original_id, NormalizedReference::new(r)))
             .collect();
         let requested: HashSet<MetadataKey> = normalized_by_id
             .values()
-            .filter_map(|r| {
-                r.title.as_ref().map(|title| MetadataKey {
+            .filter_map(|r| r.title.as_ref().map(|title| (r, title)))
+            .flat_map(|(r, title)| {
+                [r.album.clone(), None].map(|album| MetadataKey {
                     title: title.clone(),
                     artist: r.artist.clone(),
-                    album: r.album.clone(),
+                    album,
                 })
             })
             .collect();
@@ -244,13 +247,74 @@ impl<'a> Resolver<'a> {
         self.ids_trusted
     }
 
+    /// Every one of `references` with the track it names here, or `None` (`resolveAll`). Those
+    /// [`Self::resolve`] finds nothing for are tried once more without their album
+    /// ([`Self::without_album`]); such a match that is only near in length is dropped where another
+    /// reference leads to the same track, for then nothing says which of the two songs it is.
+    pub fn resolve_all<'r>(
+        &self,
+        references: &'r [TrackReference],
+    ) -> HashMap<&'r str, Option<String>> {
+        let mut found: HashMap<&str, Option<String>> = references
+            .iter()
+            .map(|r| (&*r.original_id, self.resolve(r)))
+            .collect();
+        // On the device that made the backup the ids tell more.
+        if self.ids_trusted {
+            return found;
+        }
+        let loose: Vec<(&str, usize)> = found
+            .iter()
+            .filter(|(_, track)| track.is_none())
+            .filter_map(|(id, _)| Some((*id, self.without_album(self.normalized_by_id.get(id)?)?)))
+            .collect();
+        let track = |index: usize| self.indexed[index].track;
+        let mut claims: HashMap<String, usize> = HashMap::new();
+        for id in found.values().flatten() {
+            *claims.entry(id.clone()).or_insert(0) += 1;
+        }
+        for (_, index) in &loose {
+            *claims.entry(track(*index).id.0.clone()).or_insert(0) += 1;
+        }
+        for (id, index) in loose {
+            let same_length = track(index).duration_ms == self.normalized_by_id[id].duration_ms;
+            let here = &track(index).id.0;
+            if same_length || claims[here] == 1 {
+                found.insert(id, Some(here.clone()));
+            }
+        }
+        found
+    }
+
+    /// The track `reference` names if its album is left aside (`withoutAlbum`): Android files a
+    /// song whose file names no album under its folder's name, which no other device gives it.
+    /// Title and artist must agree and exactly one track be near in length, any album counted,
+    /// and that track must have none (an album here is the file's own: two albums are two songs).
+    /// A title without an artist says little: there the length must be the very same.
+    fn without_album(&self, reference: &NormalizedReference) -> Option<usize> {
+        reference.album.as_ref()?;
+        let length = reference.duration_ms?;
+        let key = MetadataKey {
+            title: reference.title.clone()?,
+            artist: reference.artist.clone(),
+            album: None,
+        };
+        let index = self
+            .metadata_by_key
+            .get(&key)?
+            .unique_near(&self.indexed, Some(length))?;
+        let found = &self.indexed[index];
+        let same_length = found.track.duration_ms == Some(length);
+        (found.artist == reference.artist
+            && found.album.is_none()
+            && (same_length || found.artist.is_some()))
+        .then_some(index)
+    }
+
     /// The id of the track `reference` names here, if one does.
-    pub fn resolve(&self, reference: &TrackReference) -> Option<String> {
-        let normalized = self.normalized_by_id.get(reference.original_id.as_str())?;
-        let exact = self
-            .exact_by_id
-            .get(reference.original_id.as_str())
-            .copied();
+    fn resolve(&self, reference: &TrackReference) -> Option<String> {
+        let normalized = self.normalized_by_id.get(&*reference.original_id)?;
+        let exact = self.exact_by_id.get(&*reference.original_id).copied();
         if let Some(index) = exact {
             let matches = if normalized.has_identity() {
                 normalized.is_compatible_with(&self.indexed[index])

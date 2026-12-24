@@ -115,6 +115,11 @@ pub fn ids(values: &[&str]) -> Vec<String> {
     values.iter().map(|v| v.to_string()).collect()
 }
 
+/// [`ids`] as a backup names them.
+pub fn refs(values: &[&str]) -> Vec<std::sync::Arc<str>> {
+    values.iter().map(|v| (*v).into()).collect()
+}
+
 pub fn hid(value: &str) -> lj_history::TrackId {
     lj_history::TrackId::new(value)
 }
@@ -151,23 +156,23 @@ pub fn event(id: &str, started_at_ms: i64) -> ListenEvent {
 
 pub fn reference(track: &TrackDescriptor) -> TrackReference {
     TrackReference {
-        original_id: track.id.0.clone(),
-        title: track.title.clone(),
-        artist: track.artist.clone(),
-        album: track.album.clone(),
+        original_id: track.id.0.as_str().into(),
+        title: track.title.as_deref().map(Into::into),
+        artist: track.artist.as_deref().map(Into::into),
+        album: track.album.as_deref().map(Into::into),
         duration_ms: track.duration_ms,
     }
 }
 
 pub fn backup_event(event: &ListenEvent) -> BackupListen {
     BackupListen {
-        track_reference_id: event.track_id.as_str().to_owned(),
+        track_reference_id: event.track_id.0.clone(),
         started_at_ms: event.started_at_ms,
         played_ms: event.played_ms,
         track_duration_ms: event.track_duration_ms,
         completed: event.completed,
         skipped: event.skipped,
-        shuffle_mode: event.shuffle_mode.as_deref().map(str::to_owned),
+        shuffle_mode: event.shuffle_mode.clone(),
         listened_ms: event.listened_ms,
         origin: None,
     }

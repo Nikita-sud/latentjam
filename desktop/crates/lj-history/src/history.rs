@@ -277,7 +277,11 @@ impl<S: HistoryStore> ListeningHistory<S> {
     /// included (the log is read again first, as for [merge](Self::merge)). The listens are
     /// [events], as asked: a listen another writer recorded meanwhile is replaced like the rest.
     pub fn replace(&self, events: Vec<ListenEvent>) -> Result<()> {
-        let mut replacement: Vec<Arc<ListenEvent>> = events.into_iter().map(Arc::new).collect();
+        self.replace_shared(events.into_iter().map(Arc::new).collect())
+    }
+
+    /// [replace](Self::replace) with listens made shared already.
+    pub fn replace_shared(&self, mut replacement: Vec<Arc<ListenEvent>>) -> Result<()> {
         let (written, reread) = {
             let mut inner = self.loaded()?;
             let mut reread = false;
@@ -436,34 +440,45 @@ impl<S: HistoryStore> ListeningHistory<S> {
     }
 }
 
+/// Reads lines of a log as [ListenEvent::parse] does, each song's id (and each shuffle mode and
+/// parent) kept once however many listens name it.
+#[derive(Default)]
+pub struct ListenReader {
+    ids: HashSet<Arc<str>>,
+    texts: HashSet<Arc<str>>,
+}
+
+impl ListenReader {
+    pub fn read(&mut self, line: &str) -> Option<ListenEvent> {
+        let mut intern_id = |id: &str| TrackId(intern(&mut self.ids, id));
+        let mut intern_text = |text: &str| intern(&mut self.texts, text);
+        ListenEvent::parse_interned(line, &mut intern_id, &mut intern_text)
+    }
+}
+
 /// Reads the whole log into [inner], replacing what it held; a failed read leaves it as it was.
 fn read_log<S: HistoryStore>(inner: &mut Inner<S>) -> io::Result<()> {
     // Lines are parsed as they are read, and each song's id (and each shuffle mode and parent) is
     // kept once.
     let mut parsed: Vec<Arc<ListenEvent>> = Vec::new();
     let mut folded = ListenCounts::new();
-    let mut ids: HashSet<Arc<str>> = HashSet::new();
-    let mut texts: HashSet<Arc<str>> = HashSet::new();
+    let mut reader = ListenReader::default();
     let mut unread: Vec<Box<str>> = Vec::new();
     let mut newer: Vec<NewerLine> = Vec::new();
-    inner.store.read_each(&mut |line| {
-        let mut intern_id = |id: &str| TrackId(intern(&mut ids, id));
-        let mut intern_text = |text: &str| intern(&mut texts, text);
-        match ListenEvent::parse_interned(line, &mut intern_id, &mut intern_text) {
-            Some(event) => {
-                folded.add(&event);
-                let event = Arc::new(event);
-                if is_later_format(line) {
-                    newer.push(NewerLine {
-                        event: Arc::clone(&event),
-                        line: Box::from(line),
-                    });
-                }
-                parsed.push(event);
+    inner.store.read_each(&mut |line| match reader.read(line) {
+        Some(event) => {
+            folded.add(&event);
+            let event = Arc::new(event);
+            if is_later_format(line) {
+                newer.push(NewerLine {
+                    event: Arc::clone(&event),
+                    line: Box::from(line),
+                });
             }
-            None if line.trim().is_empty() => {}
-            None => unread.push(Box::from(line)),
+            parsed.push(event);
         }
+        None if line.trim().is_empty() => {}
+        None => unread.push(Box::from(line)),
     })?;
     inner.events = parsed;
     inner.aggregates = folded;

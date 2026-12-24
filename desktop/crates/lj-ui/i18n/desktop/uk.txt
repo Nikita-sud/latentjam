@@ -942,6 +942,13 @@ uk: Об’єднано замість заміни, бо резервна ко�
 en: The phone's settings kept here could not be read. Their file is kept as %1$s, and this backup carries the defaults for them.
 uk: Не вдалося прочитати збережені тут налаштування телефона. Їхній файл збережено як %1$s, а ця резервна копія містить замість них типові значення.
 
+[backup_too_many_listens]
+## A line after "Could not complete the backup operation." when the history holds more listens
+## than a backup can (or would, once a backup is merged into it); nothing was written. %1$s and
+## %2$s are numbers.
+en: The listening history is too long for a backup. Listens: %1$s. The most a backup can hold: %2$s.
+uk: Історія прослуховування задовга для резервної копії. Прослуховувань: %1$s. Межа для однієї копії: %2$s.
+
 [history_clear_failed]
 ## A snackbar after Clear listening history: a file of the history was in use (busy) and could
 ## not be removed or emptied, so nothing of the history was cleared; it is all still there.
