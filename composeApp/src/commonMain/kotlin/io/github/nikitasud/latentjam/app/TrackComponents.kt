@@ -220,7 +220,8 @@ internal fun TrackRow(
     val accent = currentAccent ?: MaterialTheme.colorScheme.primary
     // The badge is visual; this is the same fact for ears. Resolved before the modifier chain
     // because stringResource is composable.
-    val nowPlayingDescription = if (isCurrent) {
+    val nowPlayingShown = marksNowPlaying(isCurrent, selectionState)
+    val nowPlayingDescription = if (nowPlayingShown) {
         stringResource(Res.string.cd_now_playing)
     } else {
         null
@@ -342,7 +343,7 @@ internal fun TrackRow(
                 )
             }
         }
-        if (isCurrent && selectionState == null) {
+        if (nowPlayingShown) {
             NowPlayingIndicator(animating = isPlaying, tint = accent)
         }
         if (showDuration) {
@@ -375,6 +376,14 @@ internal fun TrackRow(
         trailingContent?.invoke()
     }
 }
+
+/**
+ * Whether a track's row says it is the playing one, by its badge and aloud. Not while selecting: a row has one spoken
+ * state, and "Now playing" took the place of "Selected" and "Not selected", so nobody heard whether the playing track
+ * would be deleted with the rest.
+ */
+internal fun marksNowPlaying(isCurrent: Boolean, selectionState: Boolean?): Boolean =
+    isCurrent && selectionState == null
 
 /** Color motion only recomposes this label, leaving artwork, gestures and search matching idle. */
 @Composable
