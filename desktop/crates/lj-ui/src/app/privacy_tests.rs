@@ -4,6 +4,8 @@
 //! The privacy switches over a data folder that takes no writes: the listener hears that the
 //! choice was not saved, as the next start would bring the old one back.
 
+#![cfg(unix)]
+
 use std::path::Path;
 
 use super::delete_tests::{finish, scratch, window};

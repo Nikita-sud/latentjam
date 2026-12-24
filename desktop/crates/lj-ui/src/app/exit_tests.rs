@@ -5,6 +5,8 @@
 //! folder: the file at hand is finished, no other is begun, and the next start says what was not
 //! done. Nothing plays.
 
+#![cfg(unix)]
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
