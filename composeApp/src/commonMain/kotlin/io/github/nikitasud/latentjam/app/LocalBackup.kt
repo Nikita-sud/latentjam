@@ -416,8 +416,19 @@ internal object LocalBackupCodec {
     private const val MAX_KEPT_TEXT_CHARS = 64L * 1024 * 1024
     private const val MAX_TRACKS = 200_000
     private const val MAX_PLAYLISTS = 10_000
-    private const val MAX_PLAYLIST_TRACKS = 200_000
-    private const val MAX_HISTORY_EVENTS = 500_000
+
+    /**
+     * The rows of all playlists together, which nothing in the app limits: every song of a library of 30,000 in 66
+     * playlists. Each row is two references to an id already kept, so at most 32 MB in memory.
+     */
+    private const val MAX_PLAYLIST_TRACKS = 2_000_000
+
+    /**
+     * Nothing stops the log from growing either. An import of listens fills it to 500,000 at most
+     * ([ListenBrainzImporter.MAX_HISTORY_EVENTS]) and playback goes on from there: another 500,000 are 13 years of 100
+     * songs a day.
+     */
+    const val MAX_HISTORY_EVENTS = 1_000_000
     private const val MAX_SEARCHES = 100
     private const val MAX_ARTIST_EXCLUSIONS = 100_000
 
@@ -1460,8 +1471,8 @@ internal class LocalBackupService(
      */
     suspend fun capture(): LocalBackupSnapshot {
         val storedPlaylists = playlists.all()
-        val recentEvents = history.recentEvents(MAX_CAPTURE_HISTORY + 1)
-        require(recentEvents.size <= MAX_CAPTURE_HISTORY) { "Listening history is too large to export" }
+        val recentEvents = history.recentEvents(LocalBackupCodec.MAX_HISTORY_EVENTS + 1)
+        require(recentEvents.size <= LocalBackupCodec.MAX_HISTORY_EVENTS) { "Listening history is too large to export" }
         val chronologicalEvents = recentEvents.asReversed()
         val searches = recentSearches.recent(Int.MAX_VALUE)
         val hiddenIds = library.hiddenTrackIds()
@@ -1675,7 +1686,7 @@ internal class LocalBackupService(
                     // Like recentSearchesApplied below, the count describes the log that was written.
                     LocalBackupRestoreMode.MERGE -> history.merge(
                         imported = imported,
-                        maxEvents = MAX_CAPTURE_HISTORY,
+                        maxEvents = LocalBackupCodec.MAX_HISTORY_EVENTS,
                         combine = ::mergeHistoryLog,
                     )
                 }
@@ -2325,8 +2336,6 @@ internal class LocalBackupService(
     )
 
     private companion object {
-        const val MAX_CAPTURE_HISTORY = 500_000
-
         /** Each attempt loses only to a heart edited in between, so a few always settle. */
         const val MAX_FAVORITE_MERGE_ATTEMPTS = 8
 

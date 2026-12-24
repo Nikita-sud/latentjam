@@ -42,6 +42,19 @@ class LocalBackupScaleTest {
         assertSurvivesAFile(snapshot(tracks = 30_000, listens = 0, playlistRows = 30_000, folder = "Исполнитель/".repeat(10)))
 
     @Test
+    fun manyLongPlaylistsAreWrittenAndReadBack() {
+        val whole = snapshot(tracks = 400, listens = 0, playlistRows = 401)
+        assertSurvivesAFile(
+            whole.copy(playlists = List(500) { whole.playlists.single().copy(id = "list-$it", name = "Mix $it") }),
+        )
+    }
+
+    /** The app stops an import of listens at 500,000 and records the next one heard all the same. */
+    @Test
+    fun oneListenMoreThanAnImportLeavesStillMakesABackup() =
+        assertSurvivesAFile(snapshot(tracks = 300, listens = ListenBrainzImporter.MAX_HISTORY_EVENTS + 1, playlistRows = 0))
+
+    @Test
     fun aFileSavedAgainAsUtf16StillReads() {
         val whole = snapshot(tracks = 30, listens = 200, playlistRows = 40)
         val text = LocalBackupCodec.encode(whole)
