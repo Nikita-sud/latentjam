@@ -27,6 +27,8 @@ import io.github.nikitasud.latentjam.playback.MAX_CROSSFADE_SECONDS
 import io.github.nikitasud.latentjam.smart.PayloadHex
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
+import io.github.nikitasud.latentjam.smart.text.UnicodeForm
+import io.github.nikitasud.latentjam.smart.text.normalizeUnicode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -2411,11 +2413,16 @@ internal fun mergedFavorites(current: List<TrackId>, restored: List<TrackId>): L
 private const val LOCAL_BACKUP_DURATION_TOLERANCE_MS = 2_000L
 private val LOCAL_BACKUP_IDENTITY_WHITESPACE = Regex("\\s+")
 
+/**
+ * A tag as two phones compare it. An untagged song is titled by its file name, which an iPhone's file system gives back
+ * with its marks written apart ("й" as two characters), so the marks are composed as well.
+ */
 private fun String?.normalizedBackupIdentity(): String? = this
     ?.trim()
     ?.lowercase()
     ?.split(LOCAL_BACKUP_IDENTITY_WHITESPACE)
     ?.joinToString(" ")
+    ?.let { normalizeUnicode(it, UnicodeForm.NFC) }
     ?.takeIf(String::isNotEmpty)
 
 private fun backupDurationsNear(first: Long, second: Long): Boolean =
