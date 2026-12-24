@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::sync::OnceLock;
 
 use lj_analysis::text::{foreign_entity, ArtistFacts};
+use lj_library::name_key::name_key;
 
 use super::artist_sets::{self, is_placeholder, KnownArtists, NoKnownArtists};
 use super::credit_segments;
@@ -377,6 +378,7 @@ impl EngineText {
         };
         ArtistExclusion {
             text: self,
+            keys: wanted.iter().filter_map(|w| name_key(Some(w))).collect(),
             wanted,
             name_keys,
         }
@@ -387,17 +389,20 @@ impl EngineText {
 pub struct ArtistExclusion<'a> {
     text: &'a EngineText,
     wanted: Vec<String>,
+    /// What the library files the names under: one of them hides every spelling filed with it.
+    keys: Vec<String>,
     name_keys: Vec<Vec<i64>>,
 }
 
 impl ArtistExclusion<'_> {
-    /// `SimilarityEngine.artistExclusion`'s display match: the trimmed credit equals a name,
-    /// ignoring case.
+    /// `SimilarityEngine.artistExclusion`'s display match: the trimmed credit is one of the
+    /// names, in any spelling the library files under it.
     fn display(&self, track: &TrackDescriptor) -> bool {
         let Some(credit) = track.artist.as_deref().map(trim).filter(|c| !c.is_empty()) else {
             return false;
         };
         self.wanted.iter().any(|w| equals_ignore_case(w, credit))
+            || name_key(Some(credit)).is_some_and(|key| self.keys.contains(&key))
     }
 
     /// Whether any of the names hides `track`.
