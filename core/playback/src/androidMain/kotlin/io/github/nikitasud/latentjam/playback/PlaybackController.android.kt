@@ -900,7 +900,17 @@ internal class AndroidPlaybackController(
         // neighbouring rows: one command each. Media3 treats removing the current item as that item
         // ending: playback advances on its own, except where [leaveRowBeforeItsRemoval] has to send it on.
         val ranges = queueRemovalRanges(List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }) { it in keep }
-        if (ranges.isEmpty()) return@withContext
+        // The source may hold a deleted song the queue does not show.
+        val source = sourceQueueAfterRetain(pool) { it.value in keep }
+        awaitingRestore.removed { it.value !in keep }
+        if (ranges.isEmpty()) {
+            if (source === pool) return@withContext
+            pool = source
+            // Every row the player holds is kept, and so is its descriptor.
+            poolById = poolById.values.filter { it.id.value in keep }.associateByIdValue()
+            pushState()
+            return@withContext
+        }
         leaveRowBeforeItsRemoval(player) { mediaIndex -> player.getMediaItemAt(mediaIndex).mediaId !in keep }
         // Every command reports the changed queue at once; the snapshot is rebuilt and published once, below.
         bulkQueueEdit = true
@@ -910,8 +920,7 @@ internal class AndroidPlaybackController(
             bulkQueueEdit = false
         }
         queueGeneration++
-        pool = pool.filter { it.id.value in keep }
-        awaitingRestore.removed { it.value !in keep }
+        pool = sourceQueueAfterRetain(pool) { it.value in keep }
         poolById = poolById.values.filter { it.id.value in keep }.associateByIdValue()
         rebuildQueueSnapshot()
         pushState()

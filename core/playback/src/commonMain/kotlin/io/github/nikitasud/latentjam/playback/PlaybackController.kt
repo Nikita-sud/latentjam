@@ -414,7 +414,8 @@ public interface PlaybackController {
      * Drops every queue entry whose id is NOT in [trackIds] — the reconciliation call for
      * tracks deleted from the device while queued. Removing the current entry behaves like
      * that track ending: playback moves on rather than clinging to a file that no longer
-     * exists. A no-op when everything queued is still present.
+     * exists. The source queue loses such entries too, also when the queue shows none of them.
+     * A no-op when everything in both is still present.
      */
     public suspend fun retainQueue(trackIds: Set<TrackId>)
 

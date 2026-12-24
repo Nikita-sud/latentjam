@@ -1245,9 +1245,15 @@ internal class IosPlaybackController(
         val survivorsBefore = queue.take(queueIndex.coerceIn(0, queue.size)).count { it.id in trackIds }
         val wasPlaying = playing
         val kept = queue.filter { it.id in trackIds }
-        if (kept.size == queue.size) return@withContext
-        pool = pool.filter { it.id in trackIds }
+        // The source may hold a deleted song the queue does not show.
+        val source = sourceQueueAfterRetain(pool) { it in trackIds }
+        val sourceChanged = source !== pool
+        pool = source
         awaitingRestore.removed { it !in trackIds }
+        if (kept.size == queue.size) {
+            if (sourceChanged) pushState()
+            return@withContext
+        }
         queue = kept
         queueGeneration++
         if (kept.isEmpty()) {

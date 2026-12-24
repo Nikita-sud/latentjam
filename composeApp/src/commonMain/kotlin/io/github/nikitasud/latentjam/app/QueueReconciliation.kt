@@ -13,7 +13,7 @@ import kotlinx.coroutines.CancellationException
 
 /**
  * Null preserves the queue; an empty set proves no remaining known track may stay in it. [queued] is the queue as the
- * player holds it: its temporary tracks (files opened from another app) are in no scan, and stay.
+ * player holds it, with its source: their temporary tracks (files opened from another app) are in no scan, and stay.
  */
 internal fun queueRetentionIds(
     snapshot: AutomaticIndexingRequest,
@@ -44,7 +44,7 @@ internal suspend fun reconcileQueue(
     hiddenTracks: List<TrackDescriptor>,
 ) {
     val now = playback.state.value
-    val known = queueRetentionIds(request, hiddenTracks, now.queue.map { it.id })
+    val known = queueRetentionIds(request, hiddenTracks, (now.queue + now.sourceQueue).map { it.id })
     if (known != null) {
         playback.retainQueue(known)
         return
@@ -67,7 +67,7 @@ internal suspend fun reconcileQueue(
 }
 
 /**
- * Takes [gone], songs whose files are certainly deleted, out of the queue and leaves every other row: also after the
+ * Takes [gone], songs whose files are certainly deleted, out of the queue and its source and leaves every other row: also after the
  * app deleted them itself, where no scan has to vouch for it. [request] is the library as last scanned: a queue
  * started from it while this waits for the player keeps its rows too.
  */
@@ -77,7 +77,8 @@ internal suspend fun dropFromQueue(
     request: AutomaticIndexingRequest?,
 ) {
     val now = playback.state.value
-    if (now.queue.none { it.id in gone && !it.id.isTemporary }) return
+    // The source too: in SMART the queue does not show it, and it is what comes back when SMART is switched off.
+    if ((now.queue + now.sourceQueue).none { it.id in gone && !it.id.isTemporary }) return
     val kept = HashSet<TrackId>()
     now.queue.mapTo(kept) { it.id }
     now.sourceQueue.mapTo(kept) { it.id }

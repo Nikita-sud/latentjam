@@ -52,6 +52,16 @@ internal fun retainedQueueIndex(
     return preceding.coerceAtMost(remaining - 1)
 }
 
+/**
+ * [source] without the songs [keep] refuses; the very same list when none of them goes. The source is looked at
+ * for itself: in SMART the queue does not show it, and a deleted song that only it still held came back into the
+ * queue when SMART was switched off.
+ */
+internal fun sourceQueueAfterRetain(
+    source: List<TrackDescriptor>,
+    keep: (TrackId) -> Boolean,
+): List<TrackDescriptor> = if (source.all { keep(it.id) }) source else source.filter { keep(it.id) }
+
 /** The row playback goes to when its own is taken out of the queue, and whether it goes on playing there. */
 internal data class RowAfterRemoval(val index: Int, val keepsPlaying: Boolean)
 

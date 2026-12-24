@@ -12,6 +12,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 internal class PlaybackQueueTransitionsTest {
@@ -795,6 +796,14 @@ internal class PlaybackQueueTransitionsTest {
         assertEquals(listOf(3), smartFutureRowsToDrop(rows, keepThrough = 2) { it in byHand })
         assertEquals(emptyList(), smartFutureRowsToDrop(rows, keepThrough = 4) { false })
         assertEquals(emptyList(), smartFutureRowsToDrop(emptyList(), keepThrough = -1) { false })
+    }
+
+    @Test
+    fun aDeletedSongLeavesTheSourceTheQueueDoesNotShow() {
+        // SMART plays "a" and its own picks; "b" of the album it was started from is deleted.
+        val source = listOf(a, b, c)
+        assertEquals(listOf(a, c), sourceQueueAfterRetain(source) { it != b.id })
+        assertSame(source, sourceQueueAfterRetain(source) { true })
     }
 
     @Test
