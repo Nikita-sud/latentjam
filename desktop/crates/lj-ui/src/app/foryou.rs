@@ -7,11 +7,11 @@
 //! its cards make (`ForYouPlayback.kt`).
 //!
 //! When it builds (App.kt's For You effect): only while the page is in view (its page open, the
-//! window on screen); coming back to the window is coming into view. A change of the library, the playlists, what SMART must not suggest, "Use
-//! SMART" or a Refresh builds it again at once; a new listen, a new day or a new part of the day
-//! only the next time the page comes into view, so the page never regroups while it is read. An
-//! empty page is built again whenever the history changed. Nothing runs on a timer: the checks
-//! are a few comparisons after each message.
+//! window on screen); coming back to the window is coming into view. A change of the library, the
+//! playlists, what SMART must not suggest, "Use SMART" or a Refresh builds it again at once; a new
+//! listen, a new day or a new part of the day only the next time the page comes into view, so the
+//! page never regroups while it is read. An empty page is built again whenever the history
+//! changed. Nothing runs on a timer: the checks are a few comparisons after each message.
 //!
 //! The library's regions ("worlds") come from the map service, which this page and the Map feed
 //! ([`App::sync_map_service`]): a change of the regions found for the loaded library builds the
