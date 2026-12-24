@@ -598,6 +598,20 @@ mod tests {
         assert_eq!(ms(&f[..]), Some(23_040));
     }
 
+    /// The bit rate changes later than the first frames, which share one.
+    #[test]
+    fn mp3_whose_rate_changes_late_has_its_frames_counted() {
+        let f = [mp3_frames(20, 64), mp3_frames(400, 128)].concat();
+        assert_eq!(ms(&f[..]), Some(420 * 1152 * 1000 / 44_100));
+        // Past what is walked frame by frame: 17 MB of one rate, then 4 MB of another.
+        let f = [mp3_frames(42_000, 128), mp3_frames(20_000, 64)].concat();
+        assert_eq!(ms(&f[..]), Some(62_000 * 1152 * 1000 / 44_100));
+        // One rate all through, with a damaged header in the middle: by its size, as ever.
+        let mut f = mp3_frames(1000, 128);
+        f[500 * 417 + 2] = 0x50;
+        assert_eq!(ms(&f[..]), Some(1000 * 417 * 8 / 128));
+    }
+
     #[test]
     fn mpeg_audio_in_a_wave_file_is_measured_as_mpeg() {
         let stream = [mp3_frames(1, 64), mp3_frames(1, 128)].concat().repeat(441);

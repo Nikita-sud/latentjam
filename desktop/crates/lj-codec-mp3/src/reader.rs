@@ -35,6 +35,11 @@ pub const DECODER_DELAY: u64 = 529;
 const WARMUP_FRAMES: u64 = 10;
 /// One index entry per this many frames.
 const INDEX_STEP: u64 = 16;
+/// How much of a stream without a frame count is looked at frame by frame for another bitrate:
+/// 17 minutes at 128 kbit/s, some milliseconds of reading.
+const WALKED: u64 = 16 << 20;
+/// In how many places of the rest a few frames are looked at.
+const PROBES: u64 = 64;
 
 /// What the stream is.
 #[derive(Debug, Clone)]
@@ -251,22 +256,42 @@ impl<R: Read + Seek> Mp3Reader<R> {
         self.out_pos
     }
 
-    /// True when the first frames' bitrates differ.
+    /// Whether the bitrate changes anywhere: every header of the first [`WALKED`] bytes is read,
+    /// and a few at [`PROBES`] places of what follows. Nothing is noted of it: the length of a
+    /// stream of one bitrate is still told from its size.
     fn looks_vbr(&mut self) -> Result<bool> {
-        let mut pos = self.info.first_frame;
+        let (start, end) = (self.info.first_frame, self.walker.region.end);
+        let walked = start.saturating_add(WALKED).min(end);
         let mut first = None;
-        for _ in 0..16 {
+        let mut pos = start;
+        while pos < walked {
             let Some(f) = self.walker.next_from(pos)? else {
-                break;
+                return Ok(false);
             };
-            match first {
-                None => first = Some(f.header.bitrate_index),
-                Some(b) if b != f.header.bitrate_index => return Ok(true),
-                _ => {}
+            if self.other_rate(&f, &mut first)? {
+                return Ok(true);
             }
             pos = f.offset + f.len as u64;
         }
+        for n in 0..PROBES {
+            let at = walked + (end - walked) / PROBES * n;
+            if at >= end {
+                break;
+            }
+            if let Some(f) = self.walker.confirmed_near(at)? {
+                if self.other_rate(&f, &mut first)? {
+                    return Ok(true);
+                }
+            }
+        }
         Ok(false)
+    }
+
+    /// Whether `f` has another bitrate than the `first` frame. One whose next header is not where
+    /// its bitrate puts it is damaged, and says nothing.
+    fn other_rate(&mut self, f: &Found, first: &mut Option<u8>) -> Result<bool> {
+        let rate = *first.get_or_insert(f.header.bitrate_index);
+        Ok(rate != f.header.bitrate_index && self.walker.chain(f.offset, 1)?)
     }
 
     /// Records a frame met while walking forward from a known frame.
