@@ -5,32 +5,47 @@
 package io.github.nikitasud.latentjam.library.tags
 
 /**
- * Whether an MP4 file names an album (`©alb`), read with positional reads of box headers only.
+ * Whether an MP4 file names an album (`©alb`), and the lists it stores as several values, read with
+ * positional reads of box headers only.
  *
  * MediaStore files a song without an album under its folder's name (issue #12), and the one-pass
  * facts reader has no MP4 path, so this answers that one question for M4A files. It walks
  * `moov` → (`udta` →) `meta` → `ilst` → `©alb` → `data` and skips every other box by its size: the
  * cover (`covr`) and the sample tables are never read, whatever their size.
+ *
+ * Of a genre or artist stored as several `data` boxes the system scanner keeps one, while the tag
+ * editor shows and saves them all, so the library reads those from here. A field with one value is
+ * left to the scanner, which reads it whole.
  */
 internal object Mp4AlbumProbe {
     /** Boxes looked at per level; a real file has a handful, a corrupt one must not loop. */
     private const val MAX_BOXES = 4_096
     private const val MAX_ALBUM_BYTES = 4 * 1024
+    private const val DATA_UTF8 = 1L
     private const val DATA_UTF16 = 2L
+
+    /** Values of one file's lists that are read; the facts keep fewer still. */
+    private const val MAX_VALUES = 64
 
     /** A day: longer is a broken header, not a track. */
     private const val MAX_DURATION_MS = 24L * 60 * 60 * 1000
 
     /**
-     * [EmbeddedTagFacts] with only [EmbeddedTagFacts.album] set; its album is null when the file is
-     * well-formed and names none. Null when [source] is not MP4 or its boxes cannot be followed:
+     * [EmbeddedTagFacts] with only [EmbeddedTagFacts.album], the length and the fields stored as lists
+     * set; its album is null when the file is well-formed and names none. Null when [source] is not MP4 or its boxes cannot be followed:
      * not knowing must not read as "no album".
      */
     fun read(source: RandomAccessSource): EmbeddedTagFacts? = try {
         // A movie header that cannot be followed costs the length only: the album answer stands as it did.
         album(source)?.let { facts ->
             val length = try { durationMs(source) } catch (_: Malformed) { null }
-            if (length == null) facts else facts.copy(durationMs = length)
+            val lists = try { lists(source) } catch (_: Malformed) { EmbeddedTagFacts() }
+            facts.copy(
+                durationMs = length,
+                genres = lists.genres,
+                artists = lists.artists,
+                albumArtist = lists.albumArtist,
+            )
         }
     } catch (_: Malformed) {
         null
@@ -59,6 +74,34 @@ internal object Mp4AlbumProbe {
         // Seconds first: duration times a thousand overflows for a long file with a fine timescale.
         val ms = duration / timescale * 1000 + duration % timescale * 1000 / timescale
         return ms.takeIf { it in 1..MAX_DURATION_MS }
+    }
+
+    /** The fields of [LISTS] that hold several values, as the facts of any other container; empty for all others. */
+    private fun lists(source: RandomAccessSource): EmbeddedTagFacts {
+        val moov = child(source, 0, source.length, "moov") ?: return EmbeddedTagFacts()
+        val metas = listOfNotNull(
+            child(source, moov.body, moov.end, "udta")?.let { child(source, it.body, it.end, "meta") },
+            child(source, moov.body, moov.end, "meta"),
+        )
+        val ilst = metas.firstNotNullOfOrNull { child(source, metaBody(source, it), it.end, "ilst") } ?: return EmbeddedTagFacts()
+        val values = ArrayList<Pair<String, String>>()
+        var looked = 0
+        var position = ilst.body
+        while (values.size < MAX_VALUES) {
+            val item = child(source, position, ilst.end, LISTS.keys) ?: break
+            var at = item.body
+            while (values.size < MAX_VALUES) {
+                if (++looked > MAX_BOXES) throw Malformed
+                val data = child(source, at, item.end, "data") ?: break
+                val type = (source.read(data.body, 4) ?: throw Malformed).u32(0) and 0xFFFFFF
+                if (type == DATA_UTF8) {
+                    text(source, data.body + 8, data.end) { it.decodeToString() }?.let { values += LISTS.getValue(item.type) to it }
+                }
+                at = data.end
+            }
+            position = item.end
+        }
+        return TagFacts.fromComments(values.filter { (key, _) -> values.count { it.first == key } > 1 })
     }
 
     private fun album(source: RandomAccessSource): EmbeddedTagFacts? {
@@ -107,13 +150,17 @@ internal object Mp4AlbumProbe {
     /** A box that runs past its parent or the file: the structure cannot be followed. */
     private object Malformed : Exception()
 
-    private class Box(val body: Long, val end: Long)
+    private class Box(val type: String, val body: Long, val end: Long)
 
     /**
      * The first box of [type] directly inside [start] until [end]; null when there is none. A box
      * that does not fit its parent throws [Malformed].
      */
-    private fun child(source: RandomAccessSource, start: Long, end: Long, type: String): Box? {
+    private fun child(source: RandomAccessSource, start: Long, end: Long, type: String): Box? =
+        child(source, start, end, setOf(type))
+
+    /** [child], for the first box of any of [types]. */
+    private fun child(source: RandomAccessSource, start: Long, end: Long, types: Set<String>): Box? {
         var position = start
         repeat(MAX_BOXES) {
             if (position == end) return null
@@ -135,7 +182,8 @@ internal object Mp4AlbumProbe {
                 else -> 8L to size32
             }
             if (size < headerSize || size > end - position) throw Malformed
-            if (header.ascii(4) == type) return Box(position + headerSize, position + size)
+            val type = header.ascii(4)
+            if (type in types) return Box(type, position + headerSize, position + size)
             position += size
         }
         throw Malformed
@@ -161,4 +209,7 @@ internal object Mp4AlbumProbe {
             .concatToString()
 
     private const val ALBUM = "©alb"
+
+    /** The items that may be lists, by the name the facts know each field by. */
+    private val LISTS = mapOf("©gen" to "GENRE", "©ART" to "ARTIST", "aART" to "ALBUMARTIST")
 }

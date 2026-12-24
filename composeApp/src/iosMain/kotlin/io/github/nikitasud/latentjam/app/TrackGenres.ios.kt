@@ -5,7 +5,6 @@
 package io.github.nikitasud.latentjam.app
 
 import io.github.nikitasud.latentjam.library.tags.EmbeddedTagFacts
-import io.github.nikitasud.latentjam.library.tags.GenreTags
 import io.github.nikitasud.latentjam.library.tags.RandomAccessSource
 import io.github.nikitasud.latentjam.library.tags.TagFacts
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
@@ -47,40 +46,9 @@ private fun readGenresFromFile(track: TrackDescriptor): EmbeddedTagFacts? {
     val path = url.path ?: return null
     val handle = NSFileHandle.fileHandleForReadingAtPath(path) ?: return null
     return try {
-        TagFacts.embedded(FileHandleByteSource(handle))
+        TagFacts.embedded(FileHandleSource(handle))
     } finally {
         handle.closeFile()
-    }
-}
-
-@OptIn(ExperimentalForeignApi::class)
-internal class FileHandleByteSource(
-    private val handle: NSFileHandle,
-) : GenreTags.ByteSource {
-
-    override fun read(count: Int): ByteArray? {
-        val bytes = handle.readDataOfLength(count.toULong()).toByteArray()
-        return bytes.takeIf { it.size == count }
-    }
-
-    override fun readUpTo(count: Int): ByteArray =
-        handle.readDataOfLength(count.toULong()).toByteArray()
-
-    override fun skip(count: Long): Boolean {
-        // NSFileHandle reads are cheap enough for metadata-scale skips, and readDataOfLength
-        // moves the offset for us — no seek bookkeeping to get wrong.
-        var remaining = count
-        while (remaining > 0) {
-            val step = minOf(remaining, SKIP_CHUNK)
-            val got = handle.readDataOfLength(step.toULong()).length.toLong()
-            if (got <= 0L) return false
-            remaining -= got
-        }
-        return true
-    }
-
-    private companion object {
-        const val SKIP_CHUNK = 1L shl 20
     }
 }
 

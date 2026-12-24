@@ -88,6 +88,21 @@ internal class Mp4AlbumProbeTest {
     }
 
     @Test
+    fun aListTheSystemScannerWouldCutIsReadWhole() {
+        val lists = file(
+            box("©gen", data("Rock"), data("Jazz"), data("Blues")), box("©ART", data("A"), data("B")),
+            box("aART", data("C"), data("D")), box("©alb", data("Help!")),
+        )
+        assertEquals(
+            EmbeddedTagFacts(genres = listOf("Rock", "Jazz", "Blues"), artists = listOf("A", "B"), albumArtist = "C", album = "Help!"),
+            Mp4AlbumProbe.read(ByteArraySource(lists)),
+        )
+        // One value is what the scanner reads by itself, and the file adds nothing to it.
+        val single = file(box("©gen", data("Rock; Jazz")), box("©ART", data("A; B")), box("aART", data("C")))
+        assertEquals(EmbeddedTagFacts(), Mp4AlbumProbe.read(ByteArraySource(single)))
+    }
+
+    @Test
     fun aCoverIsSkippedUnread() {
         val source = Counting(file(box("covr", box("data", ByteArray(1 shl 20))), box("©alb", data("Help!"))))
         assertEquals("Help!", Mp4AlbumProbe.read(source)?.album)

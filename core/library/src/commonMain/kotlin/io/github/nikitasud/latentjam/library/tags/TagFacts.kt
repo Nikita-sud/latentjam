@@ -85,8 +85,8 @@ public object TagFacts {
 
     /**
      * [embedded] over positional reads; an ID3 tag's pictures are never loaded. An MP4 file, which
-     * the one-pass reader has no path for, answers only whether it names an album
-     * ([Mp4AlbumProbe]), and so does every other file that reader does not take ([albumAlone]).
+     * the one-pass reader has no path for, answers only whether it names an album and which lists it
+     * stores ([Mp4AlbumProbe]), and so does every other file that reader does not take ([albumAlone]).
      *
      * A file that was read always gets an answer, so it is read once per revision: one whose album
      * cannot be judged says so ([EmbeddedTagFacts.albumKnown] false). Only a [source] that fails
