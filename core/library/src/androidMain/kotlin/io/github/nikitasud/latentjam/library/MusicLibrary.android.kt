@@ -49,7 +49,7 @@ import kotlin.coroutines.resume
  * is costly — it lands together with the real indexing pipeline.
  *
  * Requires `READ_MEDIA_AUDIO` (API 33+) or `READ_EXTERNAL_STORAGE` (≤32);
- * without the grant the query yields no rows and this returns an empty list.
+ * without the grant the query yields at most the files the app itself made, and the scan is not complete.
  */
 internal class MediaStoreMusicLibrary(
     private val context: Context,
@@ -298,13 +298,14 @@ internal class MediaStoreMusicLibrary(
 
     /**
      * Every audio row MediaStore holds, music or not, in the trash or still being written: a row in
-     * any of those states is a file on the device. Null when the provider could not be asked.
+     * any of those states is a file on the device. Null when the provider could not be asked, or without music
+     * access, when it names the app's own files alone ([mayReadAudio]).
      *
      * The rows in the trash and the pending ones can be asked for from Android 11 only. Before, a row that is not
      * in this set may still be such a file, and the identity registry is told so (`allRowsIncludeTrash`): it
      * supersedes no track there.
      */
-    private fun audioRowIds(): Set<TrackId>? = try {
+    private fun audioRowIds(): Set<TrackId>? = if (!mayReadAudio()) null else try {
         val projection = arrayOf(MediaStore.Audio.Media._ID)
         val cursor = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
             val arguments = android.os.Bundle().apply {
@@ -363,11 +364,21 @@ internal class MediaStoreMusicLibrary(
         return storageMayBeMissing(recentVolumes(), known)
     }
 
+    /**
+     * Whether music access is granted now. Without it a query need not fail: from Android 10 it answers with the rows
+     * of the files the app itself made (audio taken out of a video, a file added to the library) and nothing else,
+     * which looks exactly like a library of those files alone.
+     */
+    private fun mayReadAudio(): Boolean =
+        context.checkSelfPermission(audioReadPermission(android.os.Build.VERSION.SDK_INT)) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+
     private suspend fun queryTracks(): LibraryScan {
         val job = currentCoroutineContext()
         return synchronized(scanLock) {
+            val granted = mayReadAudio()
             var durable = true
-            mediaStoreLibraryScan(durable = { durable }) {
+            mediaStoreLibraryScan(granted = granted, durable = { durable }) {
                 val tracks = queryRawTracks() ?: return@mediaStoreLibraryScan null
                 val version = providerVersion()
                 val rowIds = rowIds(current = version, recorded = recordedProviderVersion())
@@ -401,7 +412,7 @@ internal class MediaStoreMusicLibrary(
                 // before, a scan that then failed would leave the next one believing ids it never checked. Not while a
                 // volume with songs on it is away either: those rows are checked by a scan that can see them. A
                 // version that cannot be kept is checked again.
-                if (version != null && recordsProviderVersion(rowIds, durable, ::storageMayBeMissing)) {
+                if (version != null && recordsProviderVersion(rowIds, durable && granted, ::storageMayBeMissing)) {
                     runCatching { providerVersionFile.atomicReplaceText(version) }
                 }
                 // Only a complete scan may tell the cover overrides which songs are gone: one that is not durable dates
@@ -830,18 +841,25 @@ private class ChannelSource(private val channel: FileChannel) : RandomAccessSour
     }
 }
 
+/** The permission that lets an app read audio other apps made: its own from Android 13, all shared storage before. */
+internal fun audioReadPermission(sdk: Int): String =
+    if (sdk >= 33) "android.permission.READ_MEDIA_AUDIO" else "android.permission.READ_EXTERNAL_STORAGE"
+
 /**
- * Converts Android's two ambiguous provider outcomes into an explicitly incomplete snapshot.
+ * Converts Android's ambiguous provider outcomes into an explicitly incomplete snapshot: no answer, a refused query,
+ * and an answer given without music access, whose rows are the app's own files alone. Those rows are still shown.
  * A successfully returned empty list remains complete and can prove that the library is empty.
  */
 internal fun mediaStoreLibraryScan(
+    /** Whether the app may read all audio; asked before [query], whose rows a grant given meanwhile does not add to. */
+    granted: Boolean = true,
     /** Asked after [query]: false when its rows go by ids the identity registry could not put on storage. */
     durable: () -> Boolean = { true },
     query: () -> List<TrackDescriptor>?,
 ): LibraryScan = try {
     val tracks = query()
     if (tracks == null) LibraryScan(tracks = emptyList(), complete = false, answered = false)
-    else LibraryScan(tracks = tracks, complete = durable())
+    else LibraryScan(tracks = tracks, complete = granted && durable())
 } catch (_: SecurityException) {
     LibraryScan(tracks = emptyList(), complete = false, answered = false)
 }

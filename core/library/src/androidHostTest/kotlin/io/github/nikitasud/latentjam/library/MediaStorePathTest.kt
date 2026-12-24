@@ -4,6 +4,8 @@
  */
 package io.github.nikitasud.latentjam.library
 
+import io.github.nikitasud.latentjam.smart.TrackDescriptor
+import io.github.nikitasud.latentjam.smart.TrackId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -58,6 +60,24 @@ class MediaStorePathTest {
         assertEquals(emptyList(), scan.tracks)
         assertFalse(scan.complete)
         assertFalse(scan.answered)
+    }
+
+    @Test
+    fun `rows given without music access are shown but are not the whole library`() {
+        // From Android 10 such a query answers with the files the app itself made, and only those.
+        val own = TrackDescriptor(TrackId("7"), title = "Sound of a video")
+        val scan = mediaStoreLibraryScan(granted = false) { listOf(own) }
+
+        assertEquals(listOf(own), scan.tracks)
+        assertFalse(scan.complete)
+        assertTrue(scan.answered)
+        assertTrue(mediaStoreLibraryScan(granted = true) { listOf(own) }.complete)
+    }
+
+    @Test
+    fun `music access is the audio permission from Android 13 and shared storage before`() {
+        for (sdk in 24..32) assertEquals("android.permission.READ_EXTERNAL_STORAGE", audioReadPermission(sdk))
+        for (sdk in 33..36) assertEquals("android.permission.READ_MEDIA_AUDIO", audioReadPermission(sdk))
     }
 
     @Test
