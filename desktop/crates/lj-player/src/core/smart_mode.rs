@@ -198,11 +198,7 @@ impl PlayerCore {
 
     /// The queue as it is now, without copying it.
     pub(super) fn queue_view(&self) -> (&[TrackDescriptor], i32) {
-        match (&self.session, &self.pending) {
-            (Some(s), _) => (s.queue(), s.index()),
-            (None, Some(p)) => (p.queue.as_slice(), p.place.row as i32),
-            (None, None) => (&[], -1),
-        }
+        super::queue_of(&self.session, &self.pending)
     }
 
     /// The phone's `queueGeneration`: moves with every queue change and every change of what

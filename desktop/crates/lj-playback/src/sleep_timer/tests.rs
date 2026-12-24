@@ -6,7 +6,6 @@
 //! runCurrent()` is [`Clock::advance`], which ticks the timer at each wake time up to the target.
 
 use super::*;
-use crate::model::TrackDescriptor;
 
 /// The Kotlin test's `FakePlayback`: it keeps the player's state, and `pause` turns it off.
 #[derive(Debug)]
@@ -40,13 +39,13 @@ fn set(timer: &mut SleepTimerController<FakePlayback>, change: impl FnOnce(&mut 
     let mut state = timer.host().state.clone();
     change(&mut state);
     timer.host_mut().state = state.clone();
-    timer.on_state(&state);
+    timer.on_state(&state, &state.queue);
 }
 
 /// `startAtEndOfTrack` reading the player's state now.
 fn arm(timer: &mut SleepTimerController<FakePlayback>) {
     let current = timer.host().state.clone();
-    timer.start_at_end_of_track(&current);
+    timer.start_at_end_of_track(&current, &current.queue);
 }
 
 /// The test scheduler's clock, starting at 0.
@@ -537,7 +536,7 @@ fn a_non_positive_countdown_cancels_and_an_idle_end_of_track_request_keeps_the_r
     assert_eq!(vec![true, false], finishing(&timer));
 
     timer.start_countdown(1, 0);
-    timer.start_at_end_of_track(&NowPlaying::new(false));
+    timer.start_at_end_of_track(&NowPlaying::new(false), &[]);
     assert_eq!(
         SleepTimerState::Countdown {
             remaining_minutes: 1

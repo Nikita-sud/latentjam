@@ -147,6 +147,18 @@ fn waiting(p: &Pending, repeat_mode: RepeatMode) -> NowPlaying {
     }
 }
 
+/// The queue and its row as they are now, lent.
+fn queue_of<'a>(
+    session: &'a Option<PlaybackSession<AppOpener>>,
+    pending: &'a Option<Pending>,
+) -> (&'a [TrackDescriptor], i32) {
+    match (session, pending) {
+        (Some(s), _) => (s.queue(), s.index()),
+        (None, Some(p)) => (p.queue.as_slice(), p.place.row as i32),
+        (None, None) => (&[], -1),
+    }
+}
+
 #[derive(Default)]
 struct SleepHost {
     pause: bool,
@@ -1745,6 +1757,7 @@ impl PlayerCore {
         }
         let starts = !tracks.is_empty();
         if starts {
+            // Those that will not play are told of as they are passed over.
             self.start_queue(tracks, 0, 0, HashMap::new(), false);
         }
         // After the start, which clears the error of what played before.
@@ -1838,7 +1851,8 @@ impl PlayerCore {
             SleepRequest::Minutes(minutes) => self.sleep.start_countdown(minutes, now),
             SleepRequest::EndOfTrack => {
                 if let Some(np) = self.now_playing() {
-                    self.sleep.start_at_end_of_track(&np);
+                    let (queue, _) = queue_of(&self.session, &self.pending);
+                    self.sleep.start_at_end_of_track(&np, queue);
                 }
             }
             SleepRequest::Cancel => self.sleep.cancel(),
@@ -1859,14 +1873,11 @@ impl PlayerCore {
         }
     }
 
-    /// The player's state with its queue, as the sleep timer reads it; `None` with nothing there.
+    /// The player's state, its queue left out; `None` with nothing there.
     fn now_playing(&self) -> Option<NowPlaying> {
         match (&self.session, &self.pending) {
-            (Some(s), _) => Some(s.now_playing()),
-            (None, Some(p)) => Some(NowPlaying {
-                queue: p.queue.clone(),
-                ..waiting(p, self.repeat)
-            }),
+            (Some(s), _) => Some(s.now_playing_without_queue()),
+            (None, Some(p)) => Some(waiting(p, self.repeat)),
             (None, None) => None,
         }
     }
@@ -1990,7 +2001,8 @@ impl PlayerCore {
         if self.sleep.state() != SleepTimerState::Off {
             self.sleep.tick(now);
             if let Some(np) = self.now_playing() {
-                self.sleep.on_state(&np);
+                let (queue, _) = queue_of(&self.session, &self.pending);
+                self.sleep.on_state(&np, queue);
             }
             self.apply_sleep_requests();
         }
@@ -2050,12 +2062,7 @@ impl PlayerCore {
     /// Volume normalization's turn (`LoudnessNormalizer`): the playing track and the row after it
     /// are measured when they need to be, and the session gets the gains whenever they change.
     fn normalize(&mut self) {
-        // The fields themselves, not `queue_view`: the rows are only looked at, not copied.
-        let (queue, index): (&[TrackDescriptor], i32) = match (&self.session, &self.pending) {
-            (Some(s), _) => (s.queue(), s.index()),
-            (None, Some(p)) => (p.queue.as_slice(), p.place.row as i32),
-            (None, None) => (&[], -1),
-        };
+        let (queue, index) = queue_of(&self.session, &self.pending);
         let row = |offset: usize| {
             usize::try_from(index)
                 .ok()
@@ -2087,13 +2094,7 @@ impl PlayerCore {
     }
 
     fn build_state(&mut self) -> PlayerState {
-        let np: NowPlaying = match &self.session {
-            Some(s) => s.now_playing_without_queue(),
-            None => match &self.pending {
-                Some(p) => waiting(p, self.repeat),
-                None => NowPlaying::new(false),
-            },
-        };
+        let np = self.now_playing().unwrap_or_else(|| NowPlaying::new(false));
         if self.queue_arc_generation != self.queue_generation {
             self.queue_arc = match (&self.session, &self.pending) {
                 (Some(s), _) => Arc::from(s.queue()),
