@@ -67,7 +67,7 @@ use iced::widget::scrollable;
 use iced::{keyboard, window, Point, Rectangle, Size, Subscription, Task};
 use lj_core::library::{Library, ScanEvent, ScanProgress, ScanStats};
 use lj_library::{AlbumSort, SongSort, SongSortDirection};
-use lj_player::{Command, PlayerState, SleepRequest, TrackDescriptor};
+use lj_player::{Command, PlayerState, SleepRequest, TrackDescriptor, TrackId};
 
 use crate::covers::{self, Covers, FileKey, Memory, Thumb};
 use crate::patch::{self, Route};
@@ -363,6 +363,8 @@ pub struct OpenMenu {
     pub width: f32,
     /// The submenu that is open: the entry's index, where its box goes.
     pub sub: Option<(usize, Point)>,
+    /// The queue's row it is of: the queue may move on under it (`queue_changed`).
+    pub queue_row: Option<(usize, TrackId)>,
 }
 
 /// The rows of the page shown, when it is a list.
@@ -431,6 +433,10 @@ pub struct App {
     pub queue_scroll: f32,
     pub queue_height: f32,
     pub queue_sel: Option<usize>,
+    /// Its song: rows move when the queue changes (`queue_changed`).
+    pub queue_sel_id: Option<TrackId>,
+    /// How many rows the queue has once the removals the player was asked for are done.
+    pub queue_due: Option<usize>,
     pub drag: Option<usize>,
     pub lyrics: Option<(String, Option<lj_tags::Lyrics>)>,
     /// How the lyrics list follows the line being sung.
@@ -597,6 +603,8 @@ impl App {
             queue_height: 600.0,
             queue_sel: None,
             drag: None,
+            queue_sel_id: None,
+            queue_due: None,
             lyrics: None,
             lyrics_follow: lyrics::Follow::default(),
             lyrics_glide: lyrics::Glide::default(),

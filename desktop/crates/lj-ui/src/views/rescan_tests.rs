@@ -70,6 +70,32 @@ fn press(a: &mut App, n: usize) {
     let _ = a.update(Message::Row(RowEvent::Press(n, Mods::default())));
 }
 
+fn key(a: &mut App, k: Action) {
+    let _ = a.update(Message::MenuAction(k));
+}
+
+/// The player's report of a queue of these songs, the row `playing` in it.
+fn queue(a: &mut App, songs: &[&str], playing: i32) {
+    let all = six();
+    let rows: Vec<TrackDescriptor> = (songs.iter())
+        .map(|q| TrackDescriptor::from(all.iter().find(|t| t.title == *q).unwrap()))
+        .collect();
+    let mut state = a.ps.clone();
+    state.track = rows.get(playing as usize).cloned();
+    state.queue = Arc::from(rows);
+    state.queue_index = playing;
+    let _ = a.update(Message::Player(Box::new(state)));
+}
+
+/// The queue's row the keys act on, by its song.
+fn queue_row(a: &App) -> Option<String> {
+    a.queue_sel.and_then(|i| a.ps.queue[i].title.clone())
+}
+
+fn hidden(a: &App) -> usize {
+    a.x.stores.hidden_set.len()
+}
+
 #[test]
 fn a_mix_keeps_its_songs_when_the_library_changes() {
     let root = scratch("rescan-mix");
@@ -158,6 +184,64 @@ fn one_selected_song_stays_selected_through_a_scan_and_a_new_order() {
 }
 
 #[test]
+fn a_row_of_the_queue_stays_in_hand_while_the_queue_changes() {
+    let root = scratch("rescan-queue");
+    let mut a = window(&root, six());
+    a.panel = Some(Panel::Queue);
+    queue(&mut a, &["A", "B", "C", "D"], 0);
+    let _ = a.update(Message::Queue(QueueEvent::Press(2)));
+    assert_eq!(queue_row(&a).as_deref(), Some("C"));
+    // A row above it goes (its file was deleted), one is added at the end.
+    queue(&mut a, &["A", "C", "D", "E"], 0);
+    assert_eq!(queue_row(&a).as_deref(), Some("C"));
+    // Another queue without it: no row of it is selected.
+    queue(&mut a, &["E", "F"], 0);
+    assert_eq!(queue_row(&a), None);
+
+    // The menu of a row: of the same song, or closed.
+    let menu = |a: &mut App, i| {
+        let _ = a.update(Message::Queue(QueueEvent::Context(i, Point::ORIGIN)));
+    };
+    let removes = |a: &App| {
+        let item = items(a).into_iter().find(|i| i.label == s::remove());
+        item.map(|i| format!("{:?}", i.action))
+    };
+    queue(&mut a, &["A", "B", "C", "D"], 0);
+    menu(&mut a, 2);
+    assert_eq!(removes(&a).as_deref(), Some("Some(QueueRemove(2))"));
+    queue(&mut a, &["B", "C", "D"], 0);
+    assert_eq!(removes(&a).as_deref(), Some("Some(QueueRemove(1))"));
+    queue(&mut a, &["B", "D"], 0);
+    assert_eq!(removes(&a), None);
+    // "Play next" is after the song that plays now, not the one before it.
+    queue(&mut a, &["A", "B", "C", "D"], 0);
+    menu(&mut a, 3);
+    queue(&mut a, &["A", "B", "C", "D"], 1);
+    let next = items(&a).into_iter().find(|i| i.label == s::play_next());
+    let next = next.map(|i| format!("{:?}", i.action));
+    assert_eq!(next.as_deref(), Some("Some(QueueMove(3, 2))"));
+
+    // Removed twice in a row: the one after them is next, however late the player says so.
+    let _ = a.update(Message::Queue(QueueEvent::Press(1)));
+    key(&mut a, Action::Delete);
+    key(&mut a, Action::Delete);
+    queue(&mut a, &["A", "C", "D"], 0);
+    queue(&mut a, &["A", "D"], 0);
+    assert_eq!(queue_row(&a).as_deref(), Some("D"));
+    queue(&mut a, &["D"], 0);
+    assert_eq!(queue_row(&a).as_deref(), Some("D"));
+
+    // A lifted row that is gone when it is let go moves nothing.
+    let _ = a.update(Message::CloseMenu);
+    queue(&mut a, &["A", "B", "C", "D"], 0);
+    let _ = a.update(Message::Queue(QueueEvent::DragStart(2)));
+    queue(&mut a, &["B", "D", "E", "F"], 0);
+    assert_eq!(a.drag, None);
+    let _ = a.update(Message::Queue(QueueEvent::Drop(2, 0)));
+    assert_eq!(queue_row(&a), None);
+}
+
+#[test]
 fn a_lifted_playlist_row_moves_itself_when_a_scan_ends_meanwhile() {
     let root = scratch("rescan-playlist");
     let mut a = window(&root, six());
@@ -242,6 +326,56 @@ fn a_scan_of_the_last_folder_taken_off_brings_nothing_back() {
         let _ = a.update(m);
     }
     assert!(a.lib.core.is_empty() && a.x.scanned.is_empty());
+}
+
+#[test]
+fn the_keys_act_on_the_list_clicked_last() {
+    let root = scratch("rescan-keys");
+    let mut a = window(&root, six());
+    let _ = a.update(Message::Go(Page::Tracks));
+    a.panel = Some(Panel::Queue);
+    queue(&mut a, &["A", "B", "C"], 0);
+    press(&mut a, 4);
+    let _ = a.update(Message::Queue(QueueEvent::Press(1)));
+    assert!(a.list.sel.is_empty(), "one list shows a selection");
+    key(&mut a, Action::DeleteFromDevice);
+    assert!(a.x.dialog.is_none(), "no song of the page is asked about");
+    key(&mut a, Action::Delete);
+    assert_eq!(hidden(&a), 0, "no song of the page is removed");
+    let _ = a.update(Message::Queue(QueueEvent::Press(1)));
+    key(&mut a, Action::Favorite);
+    let ids = &a.x.stores.favorite_list;
+    assert_eq!(ids, &[six()[1].id.0.clone()], "the queue's song");
+    // The page clicked after the queue: its song again.
+    press(&mut a, 4);
+    assert_eq!(a.queue_sel, None);
+    key(&mut a, Action::Delete);
+    assert_eq!(hidden(&a), 1);
+}
+
+#[test]
+fn over_the_big_player_no_key_reaches_the_page_behind_it() {
+    let root = scratch("rescan-big");
+    let mut a = window(&root, six());
+    let _ = a.update(Message::Go(Page::Tracks));
+    queue(&mut a, &["A", "B", "C"], 0);
+    press(&mut a, 4);
+    let _ = a.update(Message::BigPlayer(true));
+    key(&mut a, Action::Enter);
+    assert!(a.ps.source.is_none(), "nothing started from the page");
+    key(&mut a, Action::Delete);
+    key(&mut a, Action::DeleteFromDevice);
+    assert!(hidden(&a) == 0 && a.x.dialog.is_none());
+    key(&mut a, Action::SelectAll);
+    assert_eq!(a.list.sel.len(), 1);
+    key(&mut a, Action::Favorite);
+    assert_eq!(a.x.stores.favorite_list, [six()[0].id.0.clone()]);
+    key(&mut a, Action::Info);
+    assert_eq!(dialog_song(&a).as_deref(), Some("A"));
+    key(&mut a, Action::Escape);
+    key(&mut a, Action::Escape);
+    assert!(!a.big, "Esc closes what is in front");
+    assert_eq!(a.list.sel.len(), 1);
 }
 
 fn mix_of(a: &App, songs: &[usize]) -> Arc<[String]> {

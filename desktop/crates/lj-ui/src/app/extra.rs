@@ -1500,9 +1500,12 @@ impl App {
         self.update_x(X::Favorite(songs))
     }
 
-    /// What a key acts on: the selection, else the playing track.
+    /// What a key acts on: the queue's row or the page's selection, whichever was picked last,
+    /// else the playing track (over the big player the page is out of sight).
     fn songs_for_key(&mut self) -> Arc<[usize]> {
-        if self.list.sel.is_empty() {
+        if let Some(i) = self.queue_in_hand() {
+            self.queue_song(i).into_iter().collect()
+        } else if self.big || self.list.sel.is_empty() {
             self.playing_song().into_iter().collect()
         } else {
             self.selected_songs()
@@ -1510,7 +1513,13 @@ impl App {
     }
 
     pub(super) fn key_info(&mut self) -> Task<Message> {
-        let cursor = self.list.sel.cursor();
+        if let Some(i) = self.queue_in_hand() {
+            return match self.queue_song(i) {
+                Some(s) => self.update_x(X::Info(s)),
+                None => Task::none(),
+            };
+        }
+        let cursor = self.list.sel.cursor().filter(|_| !self.big);
         let song = match cursor.and_then(|n| self.list.sections.row(n)) {
             // A group has no information of its own.
             Some(_) if self.only_group().is_some() => return Task::none(),
