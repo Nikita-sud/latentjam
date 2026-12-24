@@ -31,19 +31,36 @@ internal const val PLAYING_PAST_STATED_END_TIMEOUT_MS: Int = 24 * 60 * 60 * 1000
 internal class UnderstatedLengths {
     private val known = ConcurrentHashMap.newKeySet<Pair<String, Long>>()
 
+    /** What readings that did not begin at the start of their file found, each for as long as it lasts. */
+    private val passing = ConcurrentHashMap<Any, Pair<String, Long>>()
+
     fun add(uri: String, statedUs: Long) {
         known.add(uri to statedUs)
     }
 
-    fun contains(uri: String?, statedUs: Long): Boolean =
-        known.isNotEmpty() && uri != null && statedUs != C.TIME_UNSET && (uri to statedUs) in known
+    /** Found by [reading], whose times are only near the truth: it holds until [forget]. */
+    fun addFor(reading: Any, uri: String, statedUs: Long) {
+        passing[reading] = uri to statedUs
+    }
+
+    fun forget(reading: Any) {
+        passing.remove(reading)
+    }
+
+    private fun isEmpty(): Boolean = known.isEmpty() && passing.isEmpty()
+
+    fun contains(uri: String?, statedUs: Long): Boolean {
+        if (isEmpty() || uri == null || statedUs == C.TIME_UNSET) return false
+        val file = uri to statedUs
+        return file in known || passing.containsValue(file)
+    }
 
     fun contains(window: Timeline.Window): Boolean =
-        known.isNotEmpty() && contains(window.mediaItem.localConfiguration?.uri?.toString(), window.durationUs)
+        !isEmpty() && contains(window.mediaItem.localConfiguration?.uri?.toString(), window.durationUs)
 
     /** Whether the track [player] is on runs past the length it states. */
     fun containsCurrentOf(player: Player): Boolean {
-        if (known.isEmpty()) return false
+        if (isEmpty()) return false
         val timeline = player.currentTimeline
         val index = player.currentMediaItemIndex
         return index in 0 until timeline.windowCount && contains(timeline.getWindow(index, Timeline.Window()))
@@ -55,10 +72,30 @@ internal class UnderstatedLengths {
     }
 }
 
-/** Compares the audio one opened file yields with the length it states. Loading thread only. */
+/**
+ * Compares the audio one opened file yields with the length it states. Loading thread only, but for [released].
+ *
+ * Only a reading begun at the start of the file knows its times. After a seek an MP3's are taken from the table of its
+ * Xing header, a hundred entries in steps of a 256th of the file, or from a constant bitrate: from about ten minutes
+ * on, a file that states its true length ended seconds past it. In that play the sound does end later than the
+ * position says, so no seam is placed by it; the next play of the file is judged anew.
+ */
 internal class StatedLengthCheck(private val uri: String, private val lengths: UnderstatedLengths = UnderstatedLengths.shared) {
     private var statedUs = C.TIME_UNSET
     private var furthestUs = 0L
+    private var fromStart = true
+
+    /** Reading goes on at [timeUs]. */
+    fun sought(timeUs: Long) {
+        furthestUs = 0L
+        fromStart = timeUs <= 0L
+        if (fromStart) lengths.forget(this)
+    }
+
+    /** The file is closed: its play is over. */
+    fun released() {
+        lengths.forget(this)
+    }
 
     fun stated(durationUs: Long) {
         if (durationUs == statedUs) return
@@ -75,7 +112,8 @@ internal class StatedLengthCheck(private val uri: String, private val lengths: U
 
     private fun check() {
         if (statedUs == C.TIME_UNSET || statedUs <= 0L) return
-        if (furthestUs > statedUs + STATED_LENGTH_SLACK_MS * 1000L) lengths.add(uri, statedUs)
+        if (furthestUs <= statedUs + STATED_LENGTH_SLACK_MS * 1000L) return
+        if (fromStart) lengths.add(uri, statedUs) else lengths.addFor(this, uri, statedUs)
     }
 }
 

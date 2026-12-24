@@ -96,6 +96,7 @@ internal class DecodedPcmExtractor(
     override fun read(input: ExtractorInput, seekPosition: PositionHolder): Int = inner.read(input, seekPosition)
 
     override fun seek(position: Long, timeUs: Long) {
+        length?.sought(timeUs)
         // Bytes of a packet cut off by the seek never get their metadata; drop them, and the decoder's history
         // of the signal before the seek with them.
         tracks.forEach(DecodedPcmTrackOutput::discardPending)
@@ -119,6 +120,7 @@ internal class DecodedPcmExtractor(
     }
 
     override fun release() {
+        length?.released()
         tracks.forEach(DecodedPcmTrackOutput::release)
         tracks.clear()
         inner.release()

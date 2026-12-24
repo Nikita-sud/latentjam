@@ -16,6 +16,8 @@ import androidx.media3.common.util.HandlerWrapper
 import androidx.media3.common.util.StuckPlayerDetector
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.SinglePeriodTimeline
+import androidx.media3.extractor.DefaultExtractorInput
+import androidx.media3.extractor.PositionHolder
 import androidx.media3.extractor.mp3.Mp3Extractor
 import java.io.ByteArrayOutputStream
 import java.lang.reflect.Proxy
@@ -124,6 +126,92 @@ internal class StatedLengthTest {
         assertTrue(lengths.contains(URI, statedUs))
         assertFalse(lengths.contains(URI, lastUs), "another length of the same address is another file")
         assertFalse(lengths.contains("content://media/2", statedUs))
+    }
+
+    /**
+     * [mp3] bytes behind a Xing header that states their true length, with a seek table that takes the bitrate for
+     * constant: times after a seek are off by far more than a real, merely coarse table makes them.
+     */
+    private fun withXingHeader(frames: ByteArray, count: Int): ByteArray {
+        val header = ByteArray(144 * 128 * 1000 / 44_100)
+        header[0] = 0xFF.toByte()
+        header[1] = 0xFB.toByte()
+        header[2] = (BITRATES.indexOf(128) + 1 shl 4).toByte()
+        java.nio.ByteBuffer.wrap(header).apply {
+            position(4 + 32)
+            put("Xing".toByteArray())
+            putInt(7)
+            putInt(count)
+            putInt(header.size + frames.size)
+            repeat(100) { put((it * 256 / 100).toByte()) }
+        }
+        return header + frames
+    }
+
+    /** Opens [bytes], and like the player goes on at [seekUs] once the length is known; [released] when closed. */
+    private fun play(bytes: ByteArray, lengths: UnderstatedLengths, seekUs: List<Long>, whileOpen: (Long) -> Unit): Long {
+        val output = Capture()
+        val extractor = DecodedPcmExtractor(Mp3Extractor(), length = StatedLengthCheck(URI, lengths))
+        extractor.init(output)
+        if (seekUs.isEmpty()) {
+            readToEnd(extractor, bytes, 0L)
+        } else {
+            val input = DefaultExtractorInput(ArrayReader(bytes, 0), 0L, bytes.size.toLong())
+            while (output.seekMap == null) extractor.read(input, PositionHolder())
+        }
+        for (timeUs in seekUs) {
+            val point = output.seekMap!!.getSeekPoints(timeUs).first
+            extractor.seek(point.position, timeUs)
+            readToEnd(extractor, bytes, point.position)
+        }
+        val statedUs = output.seekMap!!.durationUs
+        whileOpen(statedUs)
+        extractor.release()
+        return statedUs
+    }
+
+    @Test
+    fun whatASeekMadeOfATrueLengthIsForgottenWithThatPlay() {
+        // 26 s at 256 kbps, then 26 s at 64: half the time is four fifths of the bytes.
+        val bytes = withXingHeader(mp3(256, 256, 1_000) + mp3(64, 64, 1_000), 2_000)
+        val lengths = UnderstatedLengths()
+        val statedUs = play(bytes, lengths, seekUs = listOf(20_000_000L)) { stated ->
+            assertTrue(lengths.contains(URI, stated), "in this play the sound outlasts the position")
+        }
+        assertEquals(52L, statedUs / 1_000_000L)
+        assertFalse(lengths.contains(URI, statedUs), "the play is over")
+        play(bytes, lengths, seekUs = emptyList()) { assertFalse(lengths.contains(URI, it), "from the start its times are true") }
+        play(bytes, lengths, seekUs = listOf(20_000_000L, 0L)) {
+            assertFalse(lengths.contains(URI, it), "back at the start they are true again")
+        }
+    }
+
+    @Test
+    fun aLengthTooShortIsStillFoundAfterASeek() {
+        val bytes = mp3(firstKbps = 256, restKbps = 96, frames = 2_000)
+        val lengths = UnderstatedLengths()
+        // Two seeks: what the first found holds through the second.
+        val statedUs = play(bytes, lengths, seekUs = listOf(5_000_000L, 18_000_000L)) {
+            assertTrue(lengths.contains(URI, it))
+        }
+        // A play that ran from the start knows it for good.
+        play(bytes, lengths, seekUs = emptyList()) {}
+        assertTrue(lengths.contains(URI, statedUs))
+    }
+
+    @Test
+    fun onePlayClosedDoesNotTakeAwayWhatAnotherFound() {
+        val lengths = UnderstatedLengths()
+        val plays = List(2) { StatedLengthCheck(URI, lengths) }
+        for (play in plays) {
+            play.stated(50_000_000L)
+            play.sought(10_000_000L)
+            play.read(60_000_000L)
+        }
+        plays[0].released()
+        assertTrue(lengths.contains(URI, 50_000_000L))
+        plays[1].released()
+        assertFalse(lengths.contains(URI, 50_000_000L))
     }
 
     @Test
