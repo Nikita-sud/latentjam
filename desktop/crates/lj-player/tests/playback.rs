@@ -8,7 +8,7 @@ mod common;
 
 use common::*;
 use lj_core::{OutputEvent, PcmFormat};
-use lj_player::{Command, PlayerState, RepeatMode, TrackDescriptor};
+use lj_player::{Command, PlayerState, QueueRow, RepeatMode, TrackDescriptor};
 
 const L1: i16 = 3277; // 0.1
 const L2: i16 = 6554; // 0.2
@@ -638,7 +638,7 @@ fn the_queue_and_settings_survive_a_restart_and_a_broken_file_starts_clean() {
             index: 0,
         });
         rig.run_ms(500);
-        rig.send(Command::PlayAt(2));
+        rig.send(Command::PlayAt(QueueRow::now(2)));
         rig.run_ms(500);
         rig.send(Command::SeekTo(4_321));
         rig.run_ms(300);

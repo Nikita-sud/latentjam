@@ -18,6 +18,7 @@ use lj_playback::model::{TrackDescriptor, TrackId};
 use super::Player;
 use crate::core::{PlayerConfig, PlayerCore};
 use crate::loudness::NormalizationPhase;
+use crate::queue_row::QueueRow;
 use crate::state::{Command, PlayerState};
 
 const RATE: u32 = 48_000;
@@ -467,11 +468,14 @@ fn each_command_at_rest_wakes_the_thread_once_and_never_the_stream() {
             Box::new(|s| s.queue.len() == 2),
         ),
         (
-            Command::MoveQueueItem { from: 1, to: 0 },
+            Command::MoveQueueItem {
+                from: QueueRow::now(1),
+                to: 0,
+            },
             Box::new(|s| s.queue_index == 1),
         ),
         (
-            Command::RemoveQueueItem(0),
+            Command::RemoveQueueItem(QueueRow::now(0)),
             Box::new(|s| s.queue.len() == 1),
         ),
         (Command::SeekTo(3_000), Box::new(|s| s.position_ms == 3_000)),

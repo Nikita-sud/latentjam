@@ -40,6 +40,7 @@ use crate::opener::{probe_format, AppOpener};
 use crate::persist::{
     self, repeat_from_name, repeat_name, resume_position_ms, shuffle_mode_name, SavedPlayback,
 };
+use crate::queue_row::{entry_now, place_now, QueueRow};
 use crate::smart::SmartPlanner;
 use crate::source::QueueSource;
 use crate::state::{Command, FailedFile, PlayerState, SleepRequest};
@@ -302,6 +303,8 @@ pub struct PlayerCore {
     failed_songs: usize,
     save_path: Option<PathBuf>,
     saved: Saved,
+    /// The generation the queue was last started anew at: a row of an earlier one is of no use.
+    queue_started: u64,
     queue_generation: u64,
     queue_arc: Arc<[TrackDescriptor]>,
     queue_arc_generation: u64,
@@ -468,6 +471,7 @@ impl PlayerCore {
             save_path,
             saved: Saved::default(),
             queue_generation: 1,
+            queue_started: 0,
             queue_arc: Arc::from(Vec::new()),
             queue_arc_generation: 0,
             clock,
@@ -927,6 +931,9 @@ impl PlayerCore {
         if self.shut {
             return;
         }
+        let Some(command) = self.with_rows_now(command) else {
+            return;
+        };
         self.note_clock();
         // Many commands may come before the next tick, and each may open files: the song that
         // plays is kept fed between them.
@@ -1039,7 +1046,7 @@ impl PlayerCore {
                     .insert(from.to_string_lossy().into_owned(), track_key(&to));
                 self.adopt_library_tracks();
             }
-            Command::PlayAt(row) => {
+            Command::PlayAt(QueueRow { row, .. }) => {
                 if self.ensure_session() {
                     self.last_error = None;
                     if let Some(s) = self.session.as_mut() {
@@ -1173,8 +1180,8 @@ impl PlayerCore {
                     s.transition_fit_arrived(&outgoing, &incoming, fit);
                 }
             }
-            Command::MoveQueueItem { from, to } => self.move_row(from, to),
-            Command::RemoveQueueItem(row) => self.remove_row(row),
+            Command::MoveQueueItem { from, to } => self.move_row(from.row, to),
+            Command::RemoveQueueItem(row) => self.remove_row(row.row),
             Command::RemoveTracks(ids) => self.remove_tracks(&ids),
             Command::Rescanned { found, reach } => self.remove_gone(&found, &reach),
             Command::PlayNext(tracks) => self.insert(tracks, SourceQueueInsertion::PlayNext),
@@ -1235,6 +1242,34 @@ impl PlayerCore {
         // At rest no tick follows to publish a moved position later (a seek within half a second
         // of the last state would otherwise stay unseen): the command's result goes out whole.
         self.publish(now, !sounding);
+    }
+
+    /// `command` with the queue rows it names as they are now; `None` when what it was about has
+    /// left the queue, or another queue was started since.
+    fn with_rows_now(&self, command: Command) -> Option<Command> {
+        let find = |r: &QueueRow| match &r.seen {
+            Some((_, version)) if *version < self.queue_started => None,
+            Some((seen, version)) if *version != self.queue_generation => {
+                entry_now(seen, self.queue_view().0, r.row)
+            }
+            _ => Some(r.row),
+        };
+        Some(match command {
+            Command::PlayAt(r) => Command::PlayAt(QueueRow::now(find(&r)?)),
+            Command::RemoveQueueItem(r) => Command::RemoveQueueItem(QueueRow::now(find(&r)?)),
+            Command::MoveQueueItem { from: r, to } => {
+                let from = find(&r)?;
+                let to = match &r.seen {
+                    Some((seen, version)) if *version != self.queue_generation => {
+                        place_now(seen, self.queue_view().0, (r.row, from), to)?
+                    }
+                    _ => to,
+                };
+                let from = QueueRow::now(from);
+                Command::MoveQueueItem { from, to }
+            }
+            other => other,
+        })
     }
 
     fn set_source(&mut self, source: Option<QueueSource>) {
@@ -2073,6 +2108,7 @@ impl PlayerCore {
             position_ms: np.position_ms,
             duration_ms: np.duration_ms,
             queue: self.queue_arc.clone(),
+            queue_version: self.queue_arc_generation,
             queue_index: np.queue_index,
             source: self.queue_source.clone(),
             repeat: self.repeat,

@@ -11,7 +11,8 @@ use std::collections::HashMap;
 
 use common::*;
 use lj_player::{
-    Command, PlayerState, QueueSource, QueueSourceKind, RepeatMode, TrackDescriptor, TrackId,
+    Command, PlayerState, QueueRow, QueueSource, QueueSourceKind, RepeatMode, TrackDescriptor,
+    TrackId,
 };
 
 const L1: i16 = 3277;
@@ -118,7 +119,7 @@ fn a_start_made_while_a_planned_one_plans_wins_and_a_track_that_followed_does_no
     assert!(s.position_ms < 500, "no seek either: {}", s.position_ms);
     // A queue row tapped counts as such a start too.
     let seen = state(&mut rig).user_starts;
-    rig.send(Command::PlayAt(0));
+    rig.send(Command::PlayAt(QueueRow::now(0)));
     rig.send(planned(&all, None, Some(seen)));
     assert_eq!(ids(&state(&mut rig)), vec!["id:t5"]);
     rig.send(Command::Shutdown);
@@ -209,7 +210,7 @@ fn listens_of_a_for_you_start_log_it_as_their_parent() {
     rig.run_ms(1_300);
     // A planned start that stood down: its parent is not the next start's.
     let seen = state(&mut rig).user_starts;
-    rig.send(Command::PlayAt(1));
+    rig.send(Command::PlayAt(QueueRow::now(1)));
     rig.send(Command::NextStartFrom {
         source: Some(QueueSource::of(QueueSourceKind::ForYou)),
         surface: None,

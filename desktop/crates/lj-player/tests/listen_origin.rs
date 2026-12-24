@@ -11,8 +11,8 @@ use std::path::Path;
 
 use common::*;
 use lj_player::{
-    Command, PickSurface, QueueSource, QueueSourceKind, RepeatMode, ShuffleMode, SmartAnswer,
-    SmartPlanner, SmartRequest, TrackDescriptor,
+    Command, PickSurface, QueueRow, QueueSource, QueueSourceKind, RepeatMode, ShuffleMode,
+    SmartAnswer, SmartPlanner, SmartRequest, TrackDescriptor,
 };
 
 fn tracks(dir: &Path, n: usize) -> Vec<TrackDescriptor> {
@@ -113,7 +113,7 @@ fn every_listen_of_a_queue_names_the_collection_it_was_started_from() {
     assert_eq!(listens(&mut rig), want);
 
     start(&mut rig, playlist(), &all[..1]);
-    rig.send(Command::RemoveQueueItem(0));
+    rig.send(Command::RemoveQueueItem(QueueRow::now(0)));
     rig.send(Command::AddToQueue(vec![all[1].clone()]));
     rig.send(Command::Play);
     rig.run_ms(500);
@@ -182,7 +182,7 @@ fn a_picked_track_says_where_it_was_picked() {
     rig.run_ms(1_300);
     rig.send(Command::Next);
     rig.run_ms(700);
-    rig.send(Command::PlayAt(0));
+    rig.send(Command::PlayAt(QueueRow::now(0)));
     rig.run_ms(700);
     // A start of no known place takes none from the ones before.
     rig.send(Command::PlayTracks {
@@ -226,7 +226,7 @@ fn smarts_picks_say_whether_habits_changed_them() {
         rig.send(Command::SmartAnswer(answer));
     }
     rig.run_ms(2_500);
-    rig.send(Command::PlayAt(1));
+    rig.send(Command::PlayAt(QueueRow::now(1)));
     rig.run_ms(700);
     let want = [
         ("t0", None, None),

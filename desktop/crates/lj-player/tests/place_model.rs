@@ -14,7 +14,7 @@ use std::sync::atomic::Ordering;
 use common::*;
 use lj_core::PcmFormat;
 use lj_player::persist::{self, SavedPlayback, FILE_NAME, PLACE_FILE_NAME};
-use lj_player::{Command, RepeatMode, ShuffleMode, TrackDescriptor};
+use lj_player::{Command, QueueRow, RepeatMode, ShuffleMode, TrackDescriptor};
 
 /// The device and the files run at this rate: hours of listening cost little.
 const SLOW: u32 = 8_000;
@@ -304,7 +304,7 @@ impl World {
             }
             2 => {
                 let row = self.dice.below(rows);
-                self.send(Command::PlayAt(row));
+                self.send(Command::PlayAt(QueueRow::now(row)));
             }
             3 => self.send(Command::Next),
             4 => self.send(Command::Previous),
@@ -337,7 +337,10 @@ impl World {
             }
             17 => {
                 let (from, to) = (self.dice.below(rows), self.dice.below(rows));
-                self.send(Command::MoveQueueItem { from, to });
+                self.send(Command::MoveQueueItem {
+                    from: QueueRow::now(from),
+                    to,
+                });
             }
             18 | 19 => {
                 // Half the time the row that plays.
@@ -345,7 +348,7 @@ impl World {
                     0 => self.before.row.max(0) as usize,
                     _ => self.dice.below(rows),
                 };
-                self.send(Command::RemoveQueueItem(row));
+                self.send(Command::RemoveQueueItem(QueueRow::now(row)));
             }
             20 => {
                 let song = self.a_song();

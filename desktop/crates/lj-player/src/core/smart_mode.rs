@@ -197,7 +197,7 @@ impl PlayerCore {
     }
 
     /// The queue as it is now, without copying it.
-    fn queue_view(&self) -> (&[TrackDescriptor], i32) {
+    pub(super) fn queue_view(&self) -> (&[TrackDescriptor], i32) {
         match (&self.session, &self.pending) {
             (Some(s), _) => (s.queue(), s.index()),
             (None, Some(p)) => (p.queue.as_slice(), p.place.row as i32),
@@ -331,6 +331,7 @@ impl PlayerCore {
             self.smart.future_invalidation_pending = false;
         }
         self.queue_generation += 1;
+        self.queue_started = self.queue_generation;
         if let Some(s) = self.session.as_mut() {
             s.play_from(queue, start, position_ms);
             return;

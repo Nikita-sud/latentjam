@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use common::*;
 use lj_player::persist::{self, Place, SavedPlayback, FILE_NAME, PLACE_FILE_NAME};
-use lj_player::{Command, RepeatMode, TrackDescriptor};
+use lj_player::{Command, QueueRow, RepeatMode, TrackDescriptor};
 
 fn songs(dir: &Path, names: &[&str], seconds: f64) -> Vec<TrackDescriptor> {
     names
@@ -135,7 +135,7 @@ fn any_two_versions_of_the_files_give_a_place_of_the_queue_that_is_there() {
         Command::Next,
         Command::SeekTo(4_000),
         Command::SetVolume(0.5),
-        Command::RemoveQueueItem(0),
+        Command::RemoveQueueItem(QueueRow::now(0)),
         Command::SeekTo(5_000),
         Command::PlayTracks {
             tracks: second,
@@ -143,7 +143,7 @@ fn any_two_versions_of_the_files_give_a_place_of_the_queue_that_is_there() {
         },
         Command::Pause,
         Command::SeekTo(6_000),
-        Command::PlayAt(0),
+        Command::PlayAt(QueueRow::now(0)),
         Command::Stop,
         Command::Shutdown,
     ];

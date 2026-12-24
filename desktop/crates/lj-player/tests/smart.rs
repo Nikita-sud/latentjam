@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex};
 
 use common::*;
 use lj_player::{
-    Command, PlayerState, ShuffleMode, SmartAnswer, SmartPlanner, SmartRequest, TrackDescriptor,
-    TrackId,
+    Command, PlayerState, QueueRow, ShuffleMode, SmartAnswer, SmartPlanner, SmartRequest,
+    TrackDescriptor, TrackId,
 };
 
 /// The planner: keeps every request for the test to answer.
@@ -334,7 +334,7 @@ fn a_removed_track_stays_out_until_it_is_queued_by_hand() {
     let r = requests.only();
     rig.send(answer(&r, &all[1], 1));
     let r = requests.only();
-    rig.send(Command::RemoveQueueItem(1));
+    rig.send(Command::RemoveQueueItem(QueueRow::now(1)));
     rig.send(answer(&r, &all[2], 2));
     let r = requests.only();
     assert!(r.removed.contains(&id("t1")), "{r:?}");

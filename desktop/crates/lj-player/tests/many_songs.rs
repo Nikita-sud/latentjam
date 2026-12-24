@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use common::*;
 use lj_core::{Decoder, DecoderFactory, PcmFormat, Result};
-use lj_player::{Command, TrackDescriptor};
+use lj_player::{Command, QueueRow, TrackDescriptor};
 
 /// The app's decoders, counting the files opened.
 struct Counting(Arc<AtomicUsize>);
@@ -98,7 +98,10 @@ fn the_song_plays_on_through_a_flood_of_commands() {
     });
     rig.run_ms(500);
     for _ in 0..200 {
-        rig.core.handle(Command::MoveQueueItem { from: 1, to: 2 });
+        rig.core.handle(Command::MoveQueueItem {
+            from: QueueRow::now(1),
+            to: 2,
+        });
         // A fortieth of a second passes meanwhile.
         let mut period = vec![0f32; RATE as usize / 40 * 2];
         rig.device.callback.lock().unwrap().as_mut().unwrap()(&mut period);
