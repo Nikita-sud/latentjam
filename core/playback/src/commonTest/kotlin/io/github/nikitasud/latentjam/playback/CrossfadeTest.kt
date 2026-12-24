@@ -168,6 +168,23 @@ internal class CrossfadeTest {
     }
 
     @Test
+    fun theRowAQueueBeginsWithRisesWhateverStandsAboveItInTheList() {
+        // Album rows 3, 4, 5 in the list's order; a shuffled queue begins with the middle one.
+        val listed = queueFadeEdges(
+            listOf(track("a", 3), track("b", 4), track("c", 5)),
+            mediaIndices = listOf(0, 1, 2),
+            repeatsItself = false,
+        )
+        val edges = listed.beginningAt(1)
+        assertEquals(FadeEdges(fadeIn = true, fadeOut = false), edges[1])
+        assertEquals(listed[0], edges[0])
+        assertEquals(listed[2], edges[2])
+        // A row that rises already, and one that fades at both ends, stay as they are.
+        assertEquals(listed, listed.beginningAt(0))
+        assertEquals(listed, listed.beginningAt(9))
+    }
+
+    @Test
     fun aShortOverlapCuedForTheEndKeepsTheTrackFullUntilItBegins() {
         // Slider 12 s, a 3-minute song before a 9 s interlude: the overlap is 3 s.
         fun end(positionMs: Long) = deckEnvelope(positionMs, 180_000, 12_000, FadeEdges.BOTH, 0, false, curveMs = 3_000)

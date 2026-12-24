@@ -710,6 +710,12 @@ internal class AndroidPlaybackController(
                 player.prepare()
                 player.play()
                 rebuildQueueSnapshot()
+                if (player.shuffleModeEnabled) {
+                    // Until the service answers, the rows are known here in the list's order only, where the album's
+                    // song before this one may stand above it. This one is the first of the shuffled order, and how
+                    // it begins is settled with its first samples ([startRiseMs]), which may come before the answer.
+                    crossfade.edges = crossfade.edges.beginningAt(prepared.startIndex)
+                }
                 pushState()
 
                 // Artwork and SMART lookahead may suspend behind I/O/inference. Playback is already

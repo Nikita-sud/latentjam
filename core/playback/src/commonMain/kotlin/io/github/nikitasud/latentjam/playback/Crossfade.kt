@@ -105,6 +105,15 @@ internal fun queueFadeEdges(
     return edges
 }
 
+/**
+ * These edges with the row at [mediaIndex] as the one a queue begins with: nothing plays before it, whatever row
+ * the list has above it.
+ */
+internal fun Map<Int, FadeEdges>.beginningAt(mediaIndex: Int): Map<Int, FadeEdges> {
+    val row = this[mediaIndex]?.takeIf { !it.fadeIn } ?: return this
+    return this + (mediaIndex to row.copy(fadeIn = true))
+}
+
 /** No start settled yet: the value [startRiseMs] is first asked with. */
 internal const val START_UNSETTLED: Long = -1L
 
