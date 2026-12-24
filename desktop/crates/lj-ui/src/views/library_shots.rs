@@ -865,6 +865,27 @@ fn a_playlists_row_is_counted_once_until_the_lists_or_the_library_change() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The automatic playlists hold every song: a change of a playlist does not make them anew.
+#[test]
+fn the_automatic_playlists_are_made_when_what_they_show_changed() {
+    let root = scratch("lib-autos");
+    let mut a = window(&root, rock());
+    many_playlists(&mut a, &root, 3);
+    let _ = a.update(Message::Go(Page::Playlists));
+    let kind = AutoPlaylistKind::RecentlyAdded;
+    let made = |a: &App| a.auto(kind).expect("every song").tracks.as_ptr();
+    let first = made(&a);
+    let _ = a.update(Message::X(X::MovePlaylist("p0".into(), 2)));
+    let _ = a.update(Message::Go(Page::Playlist(PlRef::User("p1".into()))));
+    let _ = a.update(Message::Go(Page::Playlists));
+    assert_eq!(made(&a), first);
+    let apple = at(&a, "Apple");
+    let _ = a.update(Message::X(X::Favorite(Arc::from([apple]))));
+    let _ = a.update(Message::Go(Page::Playlist(PlRef::Auto(kind))));
+    assert!(a.auto(AutoPlaylistKind::Favorites).is_some());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// "Add to playlist" with more playlists than the window is high: the menu stays inside the
 /// window, and the last playlist is reached with the wheel.
 #[test]

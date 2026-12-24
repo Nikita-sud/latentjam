@@ -403,6 +403,8 @@ pub struct State {
     pub eq_scale: std::cell::Cell<f32>,
     pub plays: Arc<Plays>,
     pub autos: Vec<AutoPlaylist>,
+    /// The library, the plays and the hearts they were made of.
+    autos_of: Option<(std::sync::Weak<Lib>, Arc<Plays>, Vec<String>)>,
     pub dialog: Option<Dialog>,
     pub snack: Option<Snack>,
     /// An "Artist variety" chosen but not settled yet (shown at once).
@@ -509,6 +511,7 @@ impl State {
             eq_scale: std::cell::Cell::new(EQ_SCALE_MIN),
             plays: Arc::new(Plays::default()),
             autos: Vec::new(),
+            autos_of: None,
             dialog: None,
             snack: None,
             variety: None,
@@ -1000,6 +1003,15 @@ impl App {
 
     fn refresh_autos(&mut self) {
         let plays = &self.x.plays;
+        let favorites = &self.x.stores.favorite_list;
+        if (self.x.autos_of.as_ref()).is_some_and(|(lib, of, hearts)| {
+            std::ptr::eq(lib.as_ptr(), Arc::as_ptr(&self.lib))
+                && Arc::ptr_eq(of, plays)
+                && hearts == favorites
+        }) {
+            return;
+        }
+        let made_of = (Arc::downgrade(&self.lib), plays.clone(), favorites.clone());
         let counts: Vec<(lj_library::TrackId, i32)> = plays
             .count
             .iter()
@@ -1018,6 +1030,7 @@ impl App {
             .map(|f| lj_library::TrackId::new(f.clone()))
             .collect();
         self.x.autos = lj_library::auto_playlists::build(&self.lib.tracks, &counts, &last, &favs);
+        self.x.autos_of = Some(made_of);
     }
 
     /// A song's artists as shown; `None` when it names none.
@@ -1162,7 +1175,9 @@ impl App {
                 Some(Sections::default())
             }
             Page::Playlist(r) => {
-                self.refresh_autos();
+                if matches!(r, PlRef::Auto(_)) {
+                    self.refresh_autos();
+                }
                 self.settle_playlist_orders();
                 let order = self.playlist_sort();
                 let sortable = order.is_some();
