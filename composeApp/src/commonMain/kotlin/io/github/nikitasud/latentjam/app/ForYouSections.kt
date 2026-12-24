@@ -527,8 +527,7 @@ object ForYouBuilder {
      * Tracks whose NEWEST event left them unfinished past [MIN_RESUME_MS], within
      * [RESUME_WINDOW_MS], newest first.
      *
-     * Where it was left is [ListenEvent.leavingPositionMs]: a listener who went back goes on from there,
-     * not from the furthest point the track had reached.
+     * Where it goes on from is [resumePositionMs].
      *
      * Only the newest event of a track decides: an older interruption followed by a full play is a
      * finished recording, and offering to resume it at the old position reads as the page not
@@ -540,12 +539,19 @@ object ForYouBuilder {
             .distinctBy { it.trackId }
             .filter { event ->
                 !event.completed &&
-                    event.leavingPositionMs >= MIN_RESUME_MS &&
+                    event.resumePositionMs() >= MIN_RESUME_MS &&
                     (event.trackDurationMs ?: 0) >= MIN_RESUMABLE_DURATION_MS &&
                     // Guard against a stale position past the end of a since-replaced file.
-                    (event.trackDurationMs ?: 0) > event.leavingPositionMs &&
+                    (event.trackDurationMs ?: 0) > event.resumePositionMs() &&
                     nowMs - event.startedAtMs <= RESUME_WINDOW_MS
             }
+
+    /**
+     * Where to go on with a recording: a listener who went back goes on from there, not from the furthest point
+     * it had reached. A place before [MIN_RESUME_MS] is a restart (Previous pressed twice restarts the recording
+     * on the way to the row before), which must not cost the place that was reached.
+     */
+    private fun ListenEvent.resumePositionMs(): Long = leftAtMs?.takeIf { it >= MIN_RESUME_MS } ?: playedMs
 
     /** The most recent track abandoned past [MIN_RESUME_MS], with where it stopped. */
     private fun interrupted(
@@ -556,7 +562,7 @@ object ForYouBuilder {
     ): Pair<TrackDescriptor, Long>? =
         resumable(recentEvents, nowMs)
             .firstOrNull { event -> event.trackId !in excluded && byId.containsKey(event.trackId) }
-            ?.let { event -> byId.getValue(event.trackId) to event.leavingPositionMs }
+            ?.let { event -> byId.getValue(event.trackId) to event.resumePositionMs() }
 
     /**
      * Tracks left unfinished. Distinct from "recently played", which is memory — this is an
@@ -573,7 +579,7 @@ object ForYouBuilder {
         if (picked.isEmpty()) return null
         // Newest first, so the first event of a track is where it was last left.
         val leftAt = HashMap<TrackId, Long>()
-        for (event in left) if (event.trackId !in leftAt) leftAt[event.trackId] = event.leavingPositionMs
+        for (event in left) if (event.trackId !in leftAt) leftAt[event.trackId] = event.resumePositionMs()
         return ForYouSection(
             kind = ForYouSectionKind.CONTINUE,
             // The hero resumed, and the cards under it started the same kind of recording from 0:00.
