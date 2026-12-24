@@ -71,6 +71,9 @@ internal object DuplicateMerges {
     /** A merge and a library reload both read the payload, change it and write it back; see [DuplicateDismissals]. */
     private val updateLock = Mutex()
 
+    /** The merges whose copies the listener is being asked to delete; read and written under [updateLock]. */
+    private var awaitingDeletion: List<Pair<TrackId, TrackId>> = emptyList()
+
     fun decode(payload: String?): DuplicateMergeMap = DuplicateMergeMap(readMerges(payload))
 
     /**
@@ -97,10 +100,30 @@ internal object DuplicateMerges {
 
     fun read(settings: AppSettings): DuplicateMergeMap = decode(settings.readDuplicateMergesPayload())
 
-    /** Stores the merges a duplicate merge made; see [remember]. */
-    suspend fun rememberIn(settings: AppSettings, merged: List<Pair<TrackId, TrackId>>): Unit = updateLock.withLock {
+    /**
+     * Stores the merges a duplicate merge made; see [remember]. [deleting]: the files of the copies are to be
+     * deleted next, which [deletionEndedIn] will tell of.
+     */
+    suspend fun rememberIn(
+        settings: AppSettings,
+        merged: List<Pair<TrackId, TrackId>>,
+        deleting: Boolean = false,
+    ): Unit = updateLock.withLock {
         if (merged.isEmpty()) return@withLock
+        if (deleting) awaitingDeletion = merged
         settings.writeDuplicateMergesPayload(remember(settings.readDuplicateMergesPayload(), merged))
+    }
+
+    /**
+     * A request to delete files has ended, and the files of [deleted] are gone. While the system asked the listener
+     * their copies were still tracks of the library, neither hidden nor gone, and any look at it meanwhile dropped
+     * their merges ([forgetShownIn]): stored again here. The merge of a copy that was not deleted stays dropped.
+     */
+    suspend fun deletionEndedIn(settings: AppSettings, deleted: Set<TrackId>): Unit = updateLock.withLock {
+        val gone = awaitingDeletion.filter { (copy, _) -> copy in deleted }
+        awaitingDeletion = emptyList()
+        if (gone.isEmpty()) return@withLock
+        settings.writeDuplicateMergesPayload(remember(settings.readDuplicateMergesPayload(), gone))
     }
 
     /**

@@ -2569,7 +2569,7 @@ private fun DuplicatesSettings(
                     onCopiesMerged = { merged ->
                         // Each on its own: where the copies went is remembered whatever becomes of the mark.
                         runCatching { carrySmartExclusions(AppGraph.smartExclusions, merged) }
-                        DuplicateMerges.rememberIn(settings, merged)
+                        DuplicateMerges.rememberIn(settings, merged, deleting = delete)
                     },
                     favoriteTimes = AppGraph.favoriteTimes,
                 )

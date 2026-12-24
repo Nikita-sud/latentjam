@@ -4,7 +4,9 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -112,6 +114,32 @@ internal class DuplicateMergesTest {
         val untouched = ids("x", "kept", "x")
         assertTrue(untouched.withMergedCopies(survivorOf) === untouched)
         assertEquals(ids("x", "kept", "x"), ids("x", "copy", "x").withMergedCopies(survivorOf))
+    }
+
+    @Test
+    fun aDeletedCopyKeepsItsMergeThoughTheLibraryWasReadWhileTheSystemAsked() = runTest {
+        val settings = MergeSettings()
+        val library = listOf("gone", "spared", "kept").map { TrackDescriptor(id = id(it), title = it) }
+        DuplicateMerges.rememberIn(settings, merged("gone" to "kept", "spared" to "kept"), deleting = true)
+        // The system's prompt is up: both copies are listed, neither is hidden and both files are there.
+        DuplicateMerges.forgetShownIn(settings, library, hidden = { emptySet() }, gone = { emptySet() })
+        assertEquals(id("gone"), DuplicateMerges.read(settings).survivorOf(id("gone")))
+
+        DuplicateMerges.deletionEndedIn(settings, setOf(id("gone")))
+        assertEquals(id("kept"), DuplicateMerges.read(settings).survivorOf(id("gone")))
+        assertEquals(id("spared"), DuplicateMerges.read(settings).survivorOf(id("spared")))
+
+        // The copy that was spared is a track of its own: deleted later, it went nowhere.
+        DuplicateMerges.deletionEndedIn(settings, setOf(id("spared")))
+        assertEquals(id("spared"), DuplicateMerges.read(settings).survivorOf(id("spared")))
+    }
+
+    private class MergeSettings : AppSettings by GenreEnrichmentTest.MemorySettings() {
+        private var payload: String? = null
+        override fun readDuplicateMergesPayload(): String? = payload
+        override fun writeDuplicateMergesPayload(payload: String) {
+            this.payload = payload
+        }
     }
 
     private fun hex(value: String): String = value.encodeToByteArray().joinToString("") {

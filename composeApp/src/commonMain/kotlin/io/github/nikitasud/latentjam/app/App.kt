@@ -1871,6 +1871,8 @@ private fun AppShell(
 
         val deleteTrack = rememberTrackDeleter { report ->
             scope.launch {
+                // Before the queue lets go of a deleted copy that plays: its listen is written then.
+                runCatching { DuplicateMerges.deletionEndedIn(AppGraph.settings, report.deletedIds) }
                 if (report.deleted > 0) {
                     // The scan publishes the library, and the queue is pruned from that scan where it can vouch
                     // for what it does not show (the effect on libraryIndexingRequest). Pruned here from every track
