@@ -11,6 +11,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 
 /*
  * What a screen reader is told, for the places that only showed it. Each of these changes nothing a sighted
@@ -34,6 +36,9 @@ internal fun Modifier.named(name: String, state: String? = null): Modifier = sem
     contentDescription = name
     if (state != null) stateDescription = state
 }
+
+/** A menu row that switches something on and off, and shows which only by a tick at its end. */
+internal fun Modifier.toggled(on: Boolean): Modifier = semantics { toggleableState = ToggleableState(on) }
 
 /** The value a control stands at, or the state a row is in, in words. */
 internal fun Modifier.stated(state: String?): Modifier = if (state == null) this else semantics { stateDescription = state }

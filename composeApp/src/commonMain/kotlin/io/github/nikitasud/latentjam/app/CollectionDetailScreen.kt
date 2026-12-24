@@ -455,6 +455,7 @@ internal fun CollectionDetailScreen(
                                 onToggleSmart?.takeIf { LocalSmartEnabled.current }?.let { toggleSmart ->
                                     AppMenuItem(
                                         text = stringResource(Res.string.action_smart_keep_together),
+                                        modifier = Modifier.toggled(includeInSmart),
                                         icon = Icons.AutoMirrored.Outlined.QueueMusic,
                                         trailing = if (includeInSmart) {
                                             { Icon(Icons.Outlined.Check, null, Modifier.size(20.dp)) }

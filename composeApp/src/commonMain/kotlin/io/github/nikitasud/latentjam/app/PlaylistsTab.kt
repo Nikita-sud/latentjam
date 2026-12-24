@@ -522,6 +522,7 @@ private fun PlaylistRow(
                 )
                 if (LocalSmartEnabled.current) AppMenuItem(
                     text = stringResource(Res.string.action_smart_keep_together),
+                    modifier = Modifier.toggled(playlist.includeInSmart),
                     icon = Icons.AutoMirrored.Outlined.QueueMusic,
                     trailing = if (playlist.includeInSmart) {
                         { Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(20.dp)) }
