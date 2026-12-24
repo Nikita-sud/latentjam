@@ -40,9 +40,13 @@ internal val SelectionDestructiveAction.icon: ImageVector
         SelectionDestructiveAction.REMOVE_FROM_PLAYLIST -> Icons.Rounded.PlaylistRemove
     }
 
+/** Whether [track] has a file to hand to another app: a Music-library entry on iOS has only an address. */
+internal fun canShareTrack(track: TrackDescriptor): Boolean =
+    track.audioUri != null && !track.id.value.startsWith("ios-media:")
+
 /** Sharing hands over the files themselves, so every selected track needs one. */
 internal fun canShareSelection(selected: List<TrackDescriptor>): Boolean =
-    selected.isNotEmpty() && selected.all { it.audioUri != null }
+    selected.isNotEmpty() && selected.all(::canShareTrack)
 
 /**
  * What a multi-selection can do. App builds one per composition and hands the same object to the

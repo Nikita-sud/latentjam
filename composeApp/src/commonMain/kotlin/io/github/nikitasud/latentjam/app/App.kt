@@ -4068,7 +4068,7 @@ private fun AppShell(
                     }
                 },
                 // A temporary track's file is the app's private copy, which no other app may be handed.
-                onShare = if (target.audioUri != null && !temporary) {
+                onShare = if (canShareTrack(target) && !temporary) {
                     { shareTracks(listOf(target)) }
                 } else null,
                 isFavorite = target.id in favoriteIds,
