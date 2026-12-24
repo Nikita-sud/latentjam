@@ -400,6 +400,59 @@ pub fn separate_releases(tracks: &[Track]) -> Vec<Vec<Track>> {
     }
 }
 
+/// Tells the catalog of compilations it could not see without covers: the songs of one album title
+/// in one folder that name no album artist and are by several artists. Those get one
+/// [`TrackDescriptor::album_artwork_uri`], a name nothing opens, and are one album by it. So that
+/// they draw in no other album, every other song of such a title gets its artist's.
+pub fn mark_compilations(tracks: &mut [TrackDescriptor]) {
+    let titles: Vec<Option<String>> = (tracks.iter())
+        .map(|t| name_key(t.album.as_deref()))
+        .collect();
+    // The title and folder of a song without an album artist.
+    let place = |i: usize| -> Option<(&str, &str)> {
+        let t = &tracks[i];
+        let unnamed = t.album_artist.as_deref().is_none_or(kt::is_blank);
+        let folder = (t.folder_path.as_deref()).filter(|p| unnamed && !kt::is_blank(p))?;
+        Some((titles[i].as_deref()?, folder))
+    };
+    let mut first: HashMap<(&str, &str), String> = HashMap::new();
+    let mut mixed: HashSet<(&str, &str)> = HashSet::new();
+    for (i, track) in tracks.iter().enumerate() {
+        let Some(at) = place(i) else { continue };
+        let Some(artist) = name_key(track.artist.as_deref()) else {
+            continue;
+        };
+        match first.get(&at) {
+            Some(known) if *known == artist => {}
+            Some(_) => {
+                mixed.insert(at);
+            }
+            None => {
+                first.insert(at, artist);
+            }
+        }
+    }
+    let shared: HashSet<&str> = mixed.iter().map(|at| at.0).collect();
+    let names: Vec<Option<String>> = (tracks.iter().enumerate())
+        .map(|(i, track)| {
+            (titles[i].as_deref()).filter(|t| shared.contains(t))?;
+            let folder = place(i).filter(|at| mixed.contains(at));
+            Some(match folder {
+                Some((_, folder)) => format!("folder:{folder}"),
+                None => {
+                    let owner = name_key(album_owner(track));
+                    format!("artist:{}", owner.unwrap_or_default())
+                }
+            })
+        })
+        .collect();
+    for (track, name) in tracks.iter_mut().zip(names) {
+        if name.is_some() {
+            track.album_artwork_uri = name;
+        }
+    }
+}
+
 /// `saved`, an album's [`AlbumGroup::key`] as an earlier build wrote it, as this build writes it:
 /// its title and artist read again by today's rule. A key in no known form comes back as it is.
 pub fn current_album_key(saved: &str) -> String {

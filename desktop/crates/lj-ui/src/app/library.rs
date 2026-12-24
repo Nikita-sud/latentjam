@@ -174,7 +174,7 @@ pub(super) fn descriptor(
         // tracks), and it was one more copy of every path.
         audio_uri: None,
         // The window reads covers from the files themselves; the catalog only uses this to tell
-        // same-named albums apart, which the album artist does as well.
+        // same-named albums apart, which the album artist does as well, and `mark_compilations`.
         artwork_uri: None,
         added_at_ms: Some(t.added_ms),
         folder_path: t.path.parent().map(|p| p.to_string_lossy().into_owned()),
@@ -220,6 +220,7 @@ impl Lib {
                 d.artists = names.clone();
             }
         }
+        lj_library::catalog::mark_compilations(&mut tracks);
         let tracks: Vec<lj_library::Track> = tracks.into_iter().map(Arc::new).collect();
         let catalog = LibraryCatalog::build(&tracks, None);
         let tree = Arc::new(lj_library::FolderTree::build(&tracks));
@@ -743,6 +744,43 @@ mod tests {
             &both,
         ];
         assert_eq!(names(&l), whole);
+    }
+
+    /// Songs of several artists that name no album artist are one album where they lie in one
+    /// folder; everything else is filed, and named, as before.
+    #[test]
+    fn a_compilation_in_one_folder_is_one_album() {
+        let song = |path: &str, artist: &str, album: &str, by: Option<&str>| {
+            let mut t = track(path, artist, album, 1);
+            t.track_number = None;
+            t.album_artist = by.map(str::to_owned);
+            t
+        };
+        let l = Lib::build(Arc::from(vec![
+            song("Mix/1", "A", "Hits", None),
+            song("Mix/2", "B", " hits ", None),
+            song("Mix/3", "C", "Hits", None),
+            song("Queen/CD1/1", "Queen", "Hits", Some("Queen")),
+            song("Queen/CD2/1", "Queen", "Hits", Some("Queen")),
+            song("D/1", "D", "Hits", None),
+            song("D2/1", "D", "Hits", None),
+            song("Live A/1", "A", "Live", None),
+            song("Live B/1", "B", "Live", None),
+            song("Box/CD1/1", "X", "Box", Some("X")),
+            song("Box/CD2/1", "X with Y", "Box", Some("X")),
+            song("Duo/1", "X", "Duo", None),
+            song("Duo/2", "X feat. Y", "Duo", None),
+        ]));
+        let of = |i| l.album_key(i).unwrap();
+        for same in [&[0usize, 1, 2][..], &[3, 4], &[5, 6], &[9, 10], &[11, 12]] {
+            assert!(same.iter().all(|&i| of(i) == of(same[0])), "{same:?}");
+        }
+        assert_eq!(l.catalog.albums.len(), 7);
+        // An album whose title no compilation shares keeps the key it had.
+        for i in [7, 8, 9] {
+            assert!(of(i).contains(":artist:"), "{}", of(i));
+        }
+        assert!(l.catalog.albums.iter().all(|a| a.artwork_uri.is_none()));
     }
 
     /// "é" in one character or two, and stray spaces, are one name: shown as the first song has it.

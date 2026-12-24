@@ -101,3 +101,18 @@ fn an_album_saved_as_one_of_the_two_halves_opens_the_whole() {
         assert_eq!(c.album_by_key(key), None, "{key}");
     }
 }
+
+/// Each artist's part of a compilation was an album of its own.
+#[test]
+fn a_compilation_saved_as_one_artists_part_opens_the_whole() {
+    let mut songs = ["A", "B"].map(|a| {
+        let mut t = Arc::unwrap_or_clone(track(a, Some(a), Some("Mix"), None));
+        t.folder_path = Some("m/Mix".into());
+        t
+    });
+    lj_library::catalog::mark_compilations(&mut songs);
+    let c = LibraryCatalog::build(&songs.map(Arc::new), None);
+    assert_eq!(c.albums.len(), 1);
+    assert_eq!(c.album_by_key("album:v2:3:mix:artist:1:b"), Some(0));
+    assert_eq!(c.album_by_key("album:v2:3:mix:artist:1:c"), None);
+}
