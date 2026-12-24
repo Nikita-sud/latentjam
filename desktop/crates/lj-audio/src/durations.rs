@@ -457,8 +457,6 @@ mod tests {
         assert!(source.1.get() < 10, "{} reads", source.1.get());
     }
 
-    fn zz_measure() {
-
     #[test]
     fn an_impossible_length_is_none() {
         // `mvhd` version 1: one unit a second, and more seconds than a file can last.
