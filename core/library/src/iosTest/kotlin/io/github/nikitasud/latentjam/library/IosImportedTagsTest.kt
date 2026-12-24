@@ -14,6 +14,7 @@ import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSUUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** What a scan reads out of one imported file, format by format. Every file here is silent and made in the test. */
@@ -102,6 +103,16 @@ class IosImportedTagsTest {
     fun aDateThatNamesNoYearLeavesTheYearToTheYearComment() {
         val comments = listOf("ALBUM" to "Album", "YEAR" to "1994", "DATE" to "May 1994")
         assertEquals(1994, scanned("song.opus", silentOpus(2, comments)).year)
+    }
+
+    @Test
+    fun anOpusFileOfUnevenBitrateHasItsTrueLength() {
+        // Quiet, then loud: by the bitrate of the start alone this lasts several minutes, the other way round half of it.
+        for (packetSize in listOf<(Int) -> Int>({ if (it < 20) 3 else 600 }, { if (it < 20) 600 else 3 })) {
+            val track = scanned("song.opus", silentOpus(40, listOf("ALBUM" to "Album"), packetSize))
+            val length = assertNotNull(track.durationMs)
+            assertTrue(length in 39_900L..40_100L, "$length ms")
+        }
     }
 
     private companion object {
