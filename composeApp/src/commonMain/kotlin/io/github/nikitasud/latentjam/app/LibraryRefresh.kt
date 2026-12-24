@@ -6,10 +6,12 @@ package io.github.nikitasud.latentjam.app
 
 import androidx.compose.material3.SnackbarHostState
 import io.github.nikitasud.latentjam.app.generated.resources.Res
+import io.github.nikitasud.latentjam.app.generated.resources.settings_library_manage_failed
 import io.github.nikitasud.latentjam.app.generated.resources.snack_library_refreshed
 import io.github.nikitasud.latentjam.library.MusicLibrary
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
 
 /** What a finished library scan does with its result; see [LibraryScanOrder.finish]. */
@@ -102,15 +104,33 @@ internal class LibraryRefresher {
 /**
  * Refreshes the library for Settings through this state's [LibraryRefresher]: [scan] reads it again, after the system
  * indexed new files when [indexNewFiles] (the Refresh row; a restored track or a toggled folder is in the index
- * already). "Refreshing" is shown while a pass runs, and the snackbar comes after it.
+ * already). "Refreshing" is shown while a pass runs, and the snackbar comes after it: what became of the last pass.
  */
 internal fun LibraryScanState.requestRefresh(
     scope: CoroutineScope,
     library: MusicLibrary,
     snackbar: SnackbarHostState,
     indexNewFiles: Boolean,
-    scan: suspend () -> Unit,
+    scan: suspend () -> LibraryRead,
 ) {
+    requestRefresh(
+        scope = scope,
+        library = library,
+        tell = { snackbar.showSnackbar(getString(it)) },
+        indexNewFiles = indexNewFiles,
+        scan = scan,
+    )
+}
+
+/** The same with [tell] in place of the snackbar. */
+internal fun LibraryScanState.requestRefresh(
+    scope: CoroutineScope,
+    library: MusicLibrary,
+    tell: suspend (StringResource) -> Unit,
+    indexNewFiles: Boolean,
+    scan: suspend () -> LibraryRead,
+) {
+    var last = LibraryRead.SHOWN
     refresher.request(
         scope = scope,
         indexNewFiles = indexNewFiles,
@@ -119,9 +139,16 @@ internal fun LibraryScanState.requestRefresh(
             // Music copied in without the system being told is in no index yet (#8): the system indexes it first,
             // then the scan sees it.
             if (index) library.indexNewFiles()
-            scan()
+            last = scan()
             hasHiddenTracks = library.hasHiddenTracks()
         },
-        done = { snackbar.showSnackbar(getString(Res.string.snack_library_refreshed)) },
+        done = { refreshMessage(last)?.let { tell(it) } },
     )
+}
+
+/** What a refresh that ended with [read] says; null for a failure the scan itself has told already. */
+internal fun refreshMessage(read: LibraryRead): StringResource? = when (read) {
+    LibraryRead.SHOWN -> Res.string.snack_library_refreshed
+    LibraryRead.NO_ANSWER -> Res.string.settings_library_manage_failed
+    LibraryRead.FAILED -> null
 }

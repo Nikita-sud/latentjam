@@ -15,6 +15,18 @@ import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.CancellationException
 
+/** What became of one reading of the library; see [LibraryLoader.read]. */
+internal enum class LibraryRead {
+    /** The library on screen is this reading's, or that of a newer one which overtook it. */
+    SHOWN,
+
+    /** The scan failed; the listener was told ([LibraryLoader]'s onScanFailed), and the old library stays. */
+    FAILED,
+
+    /** The source gave no answer ([keepsShownLibrary]); nobody was told, and the old library stays. */
+    NO_ANSWER,
+}
+
 /**
  * The library the screens show, and the way it is read: a scan of the device, upgraded by what the files' own tags
  * were remembered to say ([GenreEnrichment]), without the files a tag save left mid-replace, published together with
@@ -102,6 +114,12 @@ internal class LibraryLoader(
      * one that stays on screen when this scan failed, got no answer, or was overtaken by a newer one.
      */
     suspend fun scan(): List<TrackDescriptor> {
+        read()
+        return tracks.orEmpty()
+    }
+
+    /** [scan], for a caller that tells the listener what became of it. */
+    suspend fun read(): LibraryRead {
         val scanToken = scanState.order.begin()
         val scan = try {
             library.scan()
@@ -114,20 +132,20 @@ internal class LibraryLoader(
             // stays the last one read.
             println("Library: could not scan: $failure")
             onScanFailed(failure)
-            return tracks.orEmpty()
+            return LibraryRead.FAILED
         }
         // iOS may resolve its Music-library prompt inside scan(); Android refreshes here as
         // a second line of defence around a return from system settings.
         refreshPermissions()
-        if (keepsShownLibrary(scan, tracks)) return tracks.orEmpty()
+        if (keepsShownLibrary(scan, tracks)) return LibraryRead.NO_ANSWER
         // Remembered embedded genres upgrade the scan before anything downstream sees it:
         // the system scanner keeps one genre per track, the files themselves keep them all.
         val enriched = enrichment.apply(scan.tracks)
         // Scans finish in any order: one that began before a newer one published, or before a track was hidden,
         // must not put its older library back.
         when (scanState.order.finish(scanToken)) {
-            ScanOutcome.SUPERSEDED -> return tracks.orEmpty()
-            ScanOutcome.RESCAN -> return scan()
+            ScanOutcome.SUPERSEDED -> return LibraryRead.SHOWN
+            ScanOutcome.RESCAN -> return read()
             ScanOutcome.PUBLISH -> Unit
         }
         // A file mid-replace is neither its old bytes nor its new ones: not offered until recovered.
@@ -154,7 +172,7 @@ internal class LibraryLoader(
             }
             if (relocated.isNotEmpty()) playback.refreshTracks(relocated)
         }
-        return playable
+        return LibraryRead.SHOWN
     }
 
     /**

@@ -4708,10 +4708,10 @@ private fun AppShell(
                 hasHiddenTracks = libraryScan.hasHiddenTracks,
                 canImportAudio = audioImportAvailable,
                 onRefreshLibrary = {
-                    libraryScan.requestRefresh(scope, library, snackbar, indexNewFiles = true) { scanLibrary() }
+                    libraryScan.requestRefresh(scope, library, snackbar, indexNewFiles = true) { libraryLoader.read() }
                 },
                 onLibraryChanged = {
-                    libraryScan.requestRefresh(scope, library, snackbar, indexNewFiles = false) { scanLibrary() }
+                    libraryScan.requestRefresh(scope, library, snackbar, indexNewFiles = false) { libraryLoader.read() }
                 },
                 onImportAudio = importAudio,
                 onRetryIndexing = { retryAutomaticIndexing() },

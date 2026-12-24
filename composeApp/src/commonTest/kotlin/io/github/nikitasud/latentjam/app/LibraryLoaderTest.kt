@@ -4,6 +4,9 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import io.github.nikitasud.latentjam.app.generated.resources.Res
+import io.github.nikitasud.latentjam.app.generated.resources.settings_library_manage_failed
+import io.github.nikitasud.latentjam.app.generated.resources.snack_library_refreshed
 import io.github.nikitasud.latentjam.library.LibraryScan
 import io.github.nikitasud.latentjam.library.LibrarySource
 import io.github.nikitasud.latentjam.library.MusicLibrary
@@ -24,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.jetbrains.compose.resources.StringResource
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -241,6 +245,58 @@ internal class LibraryLoaderTest {
         val first = Fixture(arrayListOf(suspend { error("provider died") }))
         assertEquals(emptyList(), first.loader.scan())
         assertNull(first.loader.tracks)
+    }
+
+    @Test
+    fun aRefreshSaysTheLibraryIsRefreshedOnlyWhenItIs() = runTest {
+        // "Library refreshed" came after every pass, also right after "Could not update the library".
+        suspend fun toldAfter(vararg second: suspend () -> LibraryScan): List<StringResource> {
+            val fixture = Fixture(arrayListOf(suspend { LibraryScan(listOf(a), complete = true) }, *second))
+            fixture.loader.scan()
+            val told = ArrayList<StringResource>()
+            repeat(second.size) {
+                fixture.loader.scanState.requestRefresh(
+                    scope = this,
+                    library = fixture.library,
+                    tell = { told += it },
+                    indexNewFiles = false,
+                    scan = fixture.loader::read,
+                )
+            }
+            runCurrent()
+            return told
+        }
+        val good = suspend { LibraryScan(listOf(a, b), complete = true) }
+        val failing: suspend () -> LibraryScan = { error("provider died") }
+        val unanswered = suspend { LibraryScan(emptyList(), complete = false, answered = false) }
+
+        assertEquals(listOf(Res.string.snack_library_refreshed), toldAfter(good))
+        // The scan tells of its failure itself (onScanFailed).
+        assertEquals(emptyList(), toldAfter(failing))
+        assertEquals(listOf(Res.string.settings_library_manage_failed), toldAfter(unanswered))
+        // A second pass follows the first in one refresh: the last one is what the listener has.
+        assertEquals(listOf(Res.string.snack_library_refreshed), toldAfter(failing, good))
+        assertEquals(emptyList(), toldAfter(good, failing))
+    }
+
+    @Test
+    fun aReadingANewerOneOvertookIsNoFailure() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val fixture = Fixture(
+            arrayListOf(
+                suspend {
+                    gate.await()
+                    LibraryScan(listOf(a), complete = true)
+                },
+                suspend { LibraryScan(listOf(a, b), complete = true) },
+            ),
+        )
+        val older = async { fixture.loader.read() }
+        runCurrent()
+        assertEquals(LibraryRead.SHOWN, fixture.loader.read())
+        gate.complete(Unit)
+        assertEquals(LibraryRead.SHOWN, older.await())
+        assertEquals(listOf(a, b), fixture.loader.tracks)
     }
 
     @Test
