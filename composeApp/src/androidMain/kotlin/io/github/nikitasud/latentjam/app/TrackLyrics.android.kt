@@ -91,6 +91,9 @@ private fun readSidecarLyrics(context: Context, track: TrackDescriptor): Lyrics?
     throw cancelled
 } catch (_: Exception) {
     null
+} catch (_: OutOfMemoryError) {
+    // As for the embedded lyrics: a song without its lyrics, not an app that ends each time the song is shown.
+    null
 }
 
 private fun readSiblingFile(audioPath: String): Lyrics? {

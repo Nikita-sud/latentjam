@@ -120,15 +120,25 @@ public object EmbeddedLyrics {
             ?: parsedSynced
     }
 
-    /** LRC or plain text into lines; null when nothing but ID tags and blanks remains. */
+    /**
+     * LRC or plain text into lines; null when nothing but ID tags and blanks remains. No more than [MAX_LINES]
+     * lines and [MAX_TEXT] characters come of any text, a line counted once for each of its stamps: a file of line
+     * breaks, or one long line under a thousand stamps, otherwise grows to many times its size. What is past the
+     * limit is left out.
+     */
     internal fun parse(value: String): Lyrics? {
         var offsetMs = 0L
         class Raw(val times: List<Long>, val text: String)
         val raws = ArrayList<Raw>()
+        var linesLeft = MAX_LINES
+        var textLeft = MAX_TEXT
+        // Blank rows show as one at most (below); a run of them is not collected to be dropped there.
+        fun afterBlank(): Boolean = raws.lastOrNull()?.let { it.times.isEmpty() && it.text.isEmpty() } ?: true
         // A byte-order mark a tag reader left at the start of the value is no character of the first line: with it
         // there, a first line that is a stamp or a tag was shown as text in brackets (trim() does not take it).
         for (rawLine in value.removePrefix("\uFEFF").lineSequence()) {
             val line = rawLine.trim()
+            if (line.isEmpty() && afterBlank()) continue
             // Only what LRC itself names is a tag. A section header of plain lyrics has the same shape ("[Chorus:
             // Rihanna]", "[Intro: Dr. Dre]"), and is a line of the lyrics.
             val idTag = ID_TAG.matchEntire(line)?.takeIf { it.groupValues[1].lowercase() in LRC_ID_TAGS }
@@ -138,18 +148,26 @@ public object EmbeddedLyrics {
                 }
                 continue
             }
-            val times = ArrayList<Long>()
+            val times = ArrayList<Long>(0)
             var cursor = 0
             while (true) {
                 val hours = HOUR_STAMP.matchAt(line, cursor)
                 val match = hours ?: TIMESTAMP.matchAt(line, cursor) ?: break
-                times += if (hours != null) hourStampMs(hours) else stampMs(match)
+                if (times.size < linesLeft) times += if (hours != null) hourStampMs(hours) else stampMs(match)
                 cursor = match.range.last + 1
                 while (cursor < line.length && line[cursor].isWhitespace()) cursor++
             }
             // Retain one original string while scanning: repeated chorus stamps must not copy
             // the entire remaining suffix once per stamp (quadratic for large embedded tags).
-            raws += Raw(times, INLINE_STAMP.replace(line.substring(cursor), "").trim())
+            val text = INLINE_STAMP.replace(line.substring(cursor), "").trim()
+            if (times.isEmpty() && text.isEmpty() && afterBlank()) continue
+            val fits = if (text.isEmpty()) linesLeft else minOf(linesLeft, textLeft / text.length)
+            val count = minOf(maxOf(times.size, 1), fits)
+            if (count == 0) break
+            raws += Raw(if (count < times.size) times.subList(0, count) else times, text)
+            linesLeft -= count
+            textLeft -= count * text.length
+            if (linesLeft == 0) break
         }
 
         // Expand chorus stamps, keep unstamped lines beside the stamped line they follow, and
@@ -239,6 +257,12 @@ public object EmbeddedLyrics {
     /** The Vorbis comments that hold lyrics, upper-cased. */
     private val PLAIN_KEYS = setOf("LYRICS", "UNSYNCEDLYRICS", "UNSYNCED LYRICS")
     private val SYNCED_KEYS = setOf("SYNCEDLYRICS", "SYNCED LYRICS")
+
+    /** A line every four seconds for 22 hours; a song has a few hundred. */
+    private const val MAX_LINES = 20_000
+
+    /** The characters of all lines together: as many as the largest lyrics file ([SidecarLyrics.MAX_BYTES]) can hold. */
+    private const val MAX_TEXT = SidecarLyrics.MAX_BYTES
 
     /** The longest lyrics read from an Ogg file: a megabyte, the bound of a FLAC file's whole comment block. */
     private const val MAX_OGG_LYRICS = 1 shl 20
