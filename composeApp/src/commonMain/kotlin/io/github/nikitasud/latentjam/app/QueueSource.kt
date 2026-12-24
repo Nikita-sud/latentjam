@@ -62,10 +62,14 @@ internal fun QueueSourceKind.fallbackLabelRes(): StringResource? = when (this) {
 internal fun QueueSource.savedName(rememberSearches: Boolean): String? =
     name.takeUnless { kind == QueueSourceKind.SEARCH && !rememberSearches }
 
-/** What a saved session's queue was started from; a kind from another build reads as unknown. */
-internal fun ResumePlayback.savedQueueSource(): QueueSource? = sourceKind
+/**
+ * What a saved session's queue was started from; a kind from another build reads as unknown. A search query stored
+ * before [rememberSearches] was switched off, by a process that ended before it could write again, is left out.
+ */
+internal fun ResumePlayback.savedQueueSource(rememberSearches: Boolean): QueueSource? = sourceKind
     ?.let { kind -> QueueSourceKind.entries.firstOrNull { it.name == kind } }
     ?.let { QueueSource(it, sourceName, sourceReference) }
+    ?.let { it.copy(name = it.savedName(rememberSearches)) }
 
 /**
  * This source after the playlist [playlistId] was renamed to [name]: the queue started from that playlist takes the

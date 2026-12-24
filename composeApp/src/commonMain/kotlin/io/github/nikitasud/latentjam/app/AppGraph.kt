@@ -388,80 +388,7 @@ object AppGraph {
             // Later empty states clear the saved queue. While playing, bucket position to 10 s
             // so the ~2 Hz ticker does not become 2 Hz disk writes; pause/seek keeps exact time.
             appScope.launch {
-                // Android's ticker reuses immutable queue snapshots between actual queue edits.
-                // Preserve their projected ids too: otherwise a 10k-row queue allocates 20k string
-                // references every half-second merely because playback position advanced.
-                var cachedLiveQueue: List<TrackDescriptor>? = null
-                var cachedLiveQueueIds: List<String> = emptyList()
-                var cachedSourceQueue: List<TrackDescriptor>? = null
-                var cachedSourceQueueIds: List<String> = emptyList()
-                combine(playback.state, queueSource) { now, source ->
-                    if (now.track == null) {
-                        // Release a stopped session's potentially 10k-row descriptor graphs.
-                        cachedLiveQueue = null
-                        cachedLiveQueueIds = emptyList()
-                        cachedSourceQueue = null
-                        cachedSourceQueueIds = emptyList()
-                    }
-                    now.track?.let { track ->
-                        val persistableLiveQueue = now.queue
-                            .takeIf { it.size in 1..MAX_RESUME_QUEUE }
-                        val liveQueueIds = if (persistableLiveQueue == null) {
-                            cachedLiveQueue = null
-                            cachedLiveQueueIds = emptyList()
-                            cachedLiveQueueIds
-                        } else if (persistableLiveQueue === cachedLiveQueue) {
-                            cachedLiveQueueIds
-                        } else {
-                            cachedLiveQueue = persistableLiveQueue
-                            persistableLiveQueue.mapTo(ArrayList(persistableLiveQueue.size)) {
-                                it.id.value
-                            }.also { cachedLiveQueueIds = it }
-                        }
-                        // Empty is a real source after every original playlist row was deleted;
-                        // null means an oversized source was deliberately omitted and restore must
-                        // use its backward-compatible fallback instead.
-                        val persistedSourceQueue = now.sourceQueue
-                            .takeIf { it.size <= MAX_RESUME_QUEUE }
-                        val sourceQueueIds = if (persistedSourceQueue == null) {
-                            cachedSourceQueue = null
-                            cachedSourceQueueIds = emptyList()
-                            cachedSourceQueueIds
-                        } else if (persistedSourceQueue === cachedSourceQueue) {
-                            cachedSourceQueueIds
-                        } else {
-                            cachedSourceQueue = persistedSourceQueue
-                            persistedSourceQueue.mapTo(ArrayList(persistedSourceQueue.size)) {
-                                it.id.value
-                            }.also { cachedSourceQueueIds = it }
-                        }
-                        ResumePlayback(
-                            trackId = track.id.value,
-                            shuffleMode = now.shuffleMode.name,
-                            positionMs = resumePositionMs(now.positionMs, now.isPlaying),
-                            sourceKind = source?.kind?.name,
-                            sourceName = source?.savedName(settings.rememberSearches.value),
-                            sourceReference = source?.reference,
-                            // The queue itself, so a restart resumes the playlist that was
-                            // actually playing. A whole-library queue is exactly what the
-                            // fallback restore rebuilds anyway, so oversized ones are skipped.
-                            queueTrackIds = liveQueueIds,
-                            queueIndex = now.queueIndex.takeIf { liveQueueIds.isNotEmpty() } ?: -1,
-                            // SMART's live queue is a generated path, not its durable source. Save
-                            // the latter independently so SMART -> OFF after restart returns to the
-                            // originating playlist/collection instead of the recommendation tail.
-                            sourceQueueTrackIds = sourceQueueIds,
-                            sourceQueuePersisted = persistedSourceQueue != null,
-                            smartContinuationIds = if (persistableLiveQueue == null) emptySet() else {
-                                now.smartContinuationIds.mapTo(HashSet()) { it.value }
-                            },
-                            smartPlanPositions = if (persistableLiveQueue == null) emptyMap() else {
-                                now.smartPlanPositions.mapKeys { (id, _) -> id.value }
-                            },
-                            queueId = now.queueId,
-                        )
-                    }
-                }
+                resumeSessions(playback.state, queueSource, settings.rememberSearches)
                     .resumePlaybackWrites(resumeQueueHold)
                     .collect(settings::setResumePlayback)
             }
@@ -1685,12 +1612,6 @@ internal class AutomaticIndexCheckpointCadence(
         tracksSinceCheckpoint = 0
     }
 }
-
-/** Queues beyond this are effectively "the whole library" and are cheaper to rebuild than store. */
-// Keep this aligned with the collision-safe decoder cap. A 10k-id source is still a modest
-// preferences value (opaque ids dominate size), and persisting it is more truthful than inferring
-// the order of a shuffled/sorted/multi-selected Tracks or Search queue after restart.
-private const val MAX_RESUME_QUEUE = 10_000
 
 
 /** Where a fade entry starts, once [FADE_ENTRIES_ON]. */

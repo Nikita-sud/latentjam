@@ -13,6 +13,7 @@ import kotlin.concurrent.Volatile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.emitAll
@@ -22,6 +23,98 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.transformWhile
+
+/** Queues beyond this are effectively "the whole library" and are cheaper to rebuild than store. */
+// Keep this aligned with the collision-safe decoder cap. A 10k-id source is still a modest
+// preferences value (opaque ids dominate size), and persisting it is more truthful than inferring
+// the order of a shuffled/sorted/multi-selected Tracks or Search queue after restart.
+private const val MAX_RESUME_QUEUE = 10_000
+
+/**
+ * The session to save as [playback] stands, null while nothing is loaded. [rememberSearches] is one of the flows and
+ * not read at each step: a paused player says nothing new, and a search query saved before the setting was switched
+ * off stayed in storage and came back with the next launch.
+ */
+internal fun resumeSessions(
+    playback: Flow<NowPlaying>,
+    source: Flow<QueueSource?>,
+    rememberSearches: Flow<Boolean>,
+): Flow<ResumePlayback?> {
+    // Android's ticker reuses immutable queue snapshots between actual queue edits.
+    // Preserve their projected ids too: otherwise a 10k-row queue allocates 20k string
+    // references every half-second merely because playback position advanced.
+    var cachedLiveQueue: List<TrackDescriptor>? = null
+    var cachedLiveQueueIds: List<String> = emptyList()
+    var cachedSourceQueue: List<TrackDescriptor>? = null
+    var cachedSourceQueueIds: List<String> = emptyList()
+    return combine(playback, source, rememberSearches) { now, from, searchesKept ->
+        if (now.track == null) {
+            // Release a stopped session's potentially 10k-row descriptor graphs.
+            cachedLiveQueue = null
+            cachedLiveQueueIds = emptyList()
+            cachedSourceQueue = null
+            cachedSourceQueueIds = emptyList()
+        }
+        now.track?.let { track ->
+            val persistableLiveQueue = now.queue
+                .takeIf { it.size in 1..MAX_RESUME_QUEUE }
+            val liveQueueIds = if (persistableLiveQueue == null) {
+                cachedLiveQueue = null
+                cachedLiveQueueIds = emptyList()
+                cachedLiveQueueIds
+            } else if (persistableLiveQueue === cachedLiveQueue) {
+                cachedLiveQueueIds
+            } else {
+                cachedLiveQueue = persistableLiveQueue
+                persistableLiveQueue.mapTo(ArrayList(persistableLiveQueue.size)) {
+                    it.id.value
+                }.also { cachedLiveQueueIds = it }
+            }
+            // Empty is a real source after every original playlist row was deleted;
+            // null means an oversized source was deliberately omitted and restore must
+            // use its backward-compatible fallback instead.
+            val persistedSourceQueue = now.sourceQueue
+                .takeIf { it.size <= MAX_RESUME_QUEUE }
+            val sourceQueueIds = if (persistedSourceQueue == null) {
+                cachedSourceQueue = null
+                cachedSourceQueueIds = emptyList()
+                cachedSourceQueueIds
+            } else if (persistedSourceQueue === cachedSourceQueue) {
+                cachedSourceQueueIds
+            } else {
+                cachedSourceQueue = persistedSourceQueue
+                persistedSourceQueue.mapTo(ArrayList(persistedSourceQueue.size)) {
+                    it.id.value
+                }.also { cachedSourceQueueIds = it }
+            }
+            ResumePlayback(
+                trackId = track.id.value,
+                shuffleMode = now.shuffleMode.name,
+                positionMs = resumePositionMs(now.positionMs, now.isPlaying),
+                sourceKind = from?.kind?.name,
+                sourceName = from?.savedName(searchesKept),
+                sourceReference = from?.reference,
+                // The queue itself, so a restart resumes the playlist that was
+                // actually playing. A whole-library queue is exactly what the
+                // fallback restore rebuilds anyway, so oversized ones are skipped.
+                queueTrackIds = liveQueueIds,
+                queueIndex = now.queueIndex.takeIf { liveQueueIds.isNotEmpty() } ?: -1,
+                // SMART's live queue is a generated path, not its durable source. Save
+                // the latter independently so SMART -> OFF after restart returns to the
+                // originating playlist/collection instead of the recommendation tail.
+                sourceQueueTrackIds = sourceQueueIds,
+                sourceQueuePersisted = persistedSourceQueue != null,
+                smartContinuationIds = if (persistableLiveQueue == null) emptySet() else {
+                    now.smartContinuationIds.mapTo(HashSet()) { it.value }
+                },
+                smartPlanPositions = if (persistableLiveQueue == null) emptyMap() else {
+                    now.smartPlanPositions.mapKeys { (id, _) -> id.value }
+                },
+                queueId = now.queueId,
+            )
+        }
+    }
+}
 
 /**
  * Startup must not erase a saved session; emptying an established queue must erase it. While [hold] keeps a

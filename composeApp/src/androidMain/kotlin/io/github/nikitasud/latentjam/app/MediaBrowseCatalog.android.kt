@@ -79,7 +79,8 @@ internal fun installMediaBrowseCatalog(context: Context) {
                 // still describes this queue; without it the player, the listening log and the
                 // next save would all lose where it came from.
                 if (AppGraph.queueSource.value == null) {
-                    AppGraph.queueSource.value = AppGraph.settings.resumePlayback.value?.savedQueueSource()
+                    AppGraph.queueSource.value = AppGraph.settings.resumePlayback.value
+                        ?.savedQueueSource(AppGraph.settings.rememberSearches.value)
                 }
                 // Only a queue the platform installs is announced: the launch restore yields to an announced
                 // resumption, so one that is only read (System UI's boot-time card) or that the widget restores

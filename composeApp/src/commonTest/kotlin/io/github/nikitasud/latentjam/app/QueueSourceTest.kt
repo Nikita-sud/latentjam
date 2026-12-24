@@ -151,10 +151,28 @@ internal class QueueSourceTest {
             sourceKind = kind, sourceName = "Road trip", sourceReference = "pl-1",
         )
 
-        assertEquals(QueueSource(QueueSourceKind.COLLECTION, "Road trip", "pl-1"), saved("COLLECTION").savedQueueSource())
+        assertEquals(QueueSource(QueueSourceKind.COLLECTION, "Road trip", "pl-1"), saved("COLLECTION").savedQueueSource(rememberSearches = true))
         // A kind from another build, or none saved at all, is simply unknown.
-        assertNull(saved("RADIO").savedQueueSource())
-        assertNull(saved(null).savedQueueSource())
+        assertNull(saved("RADIO").savedQueueSource(rememberSearches = true))
+        assertNull(saved(null).savedQueueSource(rememberSearches = true))
+    }
+
+    @Test
+    fun aStoredSearchQueryIsNotBroughtBackWhileSearchesAreNotRemembered() {
+        fun saved(kind: QueueSourceKind) = ResumePlayback(
+            trackId = "7", shuffleMode = "OFF", positionMs = 0, sourceKind = kind.name, sourceName = "late night jazz",
+        )
+
+        // The queue still counts as one from Search; only the words are gone.
+        assertEquals(QueueSource(QueueSourceKind.SEARCH), saved(QueueSourceKind.SEARCH).savedQueueSource(rememberSearches = false))
+        assertEquals(
+            QueueSource(QueueSourceKind.SEARCH, "late night jazz"),
+            saved(QueueSourceKind.SEARCH).savedQueueSource(rememberSearches = true),
+        )
+        assertEquals(
+            QueueSource(QueueSourceKind.COLLECTION, "late night jazz"),
+            saved(QueueSourceKind.COLLECTION).savedQueueSource(rememberSearches = false),
+        )
     }
 
     @Test

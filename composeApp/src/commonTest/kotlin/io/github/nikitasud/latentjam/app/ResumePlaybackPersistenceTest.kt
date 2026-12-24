@@ -4,14 +4,23 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import io.github.nikitasud.latentjam.playback.NowPlaying
+import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertSame
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class ResumePlaybackPersistenceTest {
     private val session = ResumePlayback("track", "ON", 19_537)
 
@@ -41,6 +50,46 @@ class ResumePlaybackPersistenceTest {
             listOf(session.copy(positionMs = 10_000), paused, sought),
             (playing + paused + paused + sought).asFlow().resumePlaybackWrites().toList(),
         )
+    }
+
+    @Test
+    fun `a search query leaves the saved session when searches are no longer remembered while paused`() = runTest {
+        val rows = listOf("a", "b").map { TrackDescriptor(TrackId(it)) }
+        val player = MutableStateFlow(NowPlaying(track = rows[0], positionMs = 19_537, queue = rows, queueIndex = 0, sourceQueue = rows))
+        val source = MutableStateFlow<QueueSource?>(QueueSource(QueueSourceKind.SEARCH, "late night jazz"))
+        val rememberSearches = MutableStateFlow(true)
+        val made = mutableListOf<ResumePlayback?>()
+        val written = mutableListOf<ResumePlayback?>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            resumeSessions(player, source, rememberSearches).onEach { made += it }
+                .resumePlaybackWrites(claim = SavedQueueClaim()).collect { written += it }
+        }
+        runCurrent()
+        assertEquals(listOf<String?>("late night jazz"), written.map { it?.sourceName })
+
+        rememberSearches.value = false
+        runCurrent()
+        assertEquals(listOf("late night jazz", null), written.map { it?.sourceName })
+        assertEquals(written[0]?.copy(sourceName = null), written[1])
+        // The rows did not change, so their ids are not listed again.
+        assertSame(made[0]?.queueTrackIds, made.last()?.queueTrackIds)
+        assertSame(made[0]?.sourceQueueTrackIds, made.last()?.sourceQueueTrackIds)
+    }
+
+    @Test
+    fun `the setting for searches writes nothing for a queue from elsewhere`() = runTest {
+        val rows = listOf(TrackDescriptor(TrackId("a")))
+        val player = MutableStateFlow(NowPlaying(track = rows[0], queue = rows, queueIndex = 0, sourceQueue = rows))
+        val source = MutableStateFlow<QueueSource?>(QueueSource(QueueSourceKind.COLLECTION, "Road", "pl-1"))
+        val rememberSearches = MutableStateFlow(true)
+        val written = mutableListOf<ResumePlayback?>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            resumeSessions(player, source, rememberSearches).resumePlaybackWrites(claim = SavedQueueClaim()).collect { written += it }
+        }
+        runCurrent()
+        rememberSearches.value = false
+        runCurrent()
+        assertEquals(listOf<String?>("Road"), written.map { it?.sourceName })
     }
 
     private val stored = ResumePlayback(

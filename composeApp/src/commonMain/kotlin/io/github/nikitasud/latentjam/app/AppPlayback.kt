@@ -343,7 +343,7 @@ private suspend fun restoreSavedQueue(
     ) {
         // The restored player keeps saying where its queue came from. An unknown kind
         // from another build degrades to no label, same as the mode above.
-        AppGraph.queueSource.value = saved.savedQueueSource()
+        AppGraph.queueSource.value = saved.savedQueueSource(AppGraph.settings.rememberSearches.value)
     }
 }
 
