@@ -290,3 +290,24 @@ fn a_song_found_without_its_album_is_not_also_another_song_of_that_name() {
     assert_eq!(2, report.unresolved_track_references);
     assert!(between.events().is_empty());
 }
+
+#[test]
+fn a_replace_with_the_drive_unplugged_keeps_the_marks_of_a_copy_on_it() {
+    let mut source = device(vec![kept(), copy(), other()]);
+    source.set_hearts(&["other"]);
+    merge_copies(&source);
+    exclude(&source, "copy");
+    let backup = source.export();
+    for unplugged in [true, false] {
+        let mut here = device(vec![kept(), other()]);
+        if !unplugged {
+            here.library.missing.insert(track_id("copy"));
+        }
+        here.hide("copy");
+        exclude(&here, "copy");
+        here.import(&backup, RestoreMode::Replace);
+        let expected = set(if unplugged { &["copy"] } else { &[] });
+        assert_eq!(expected, here.hidden_ids(), "unplugged: {unplugged}");
+        assert_eq!(expected, excluded(&here), "unplugged: {unplugged}");
+    }
+}

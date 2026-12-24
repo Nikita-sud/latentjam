@@ -969,23 +969,42 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
         return Err(BackupError::LibraryUnavailable);
     }
     let mut resolved = confirmed;
+    // The ids this device holds for tracks the library cannot show now. The lists that keep songs
+    // out take such a copy as itself though another copy of its song is shown: found by its tags
+    // it was taken for that one, and lost its mark.
+    let mut held: HashSet<&str> = HashSet::new();
     if replace && replaces_references && resolver.ids_trusted() {
         let shown: HashSet<&str> = current_tracks.iter().map(|t| t.id.0.as_str()).collect();
+        let kept_out = |id: &str| {
+            snapshot.hidden_track_reference_ids.contains(id)
+                || snapshot.smart_excluded_track_reference_ids.contains(id)
+        };
         let unconfirmed: Vec<&str> = resolved
             .iter()
-            .filter(|(id, track)| track.is_none() && !shown.contains(**id))
+            .filter(|(id, track)| !shown.contains(**id) && (track.is_none() || kept_out(id)))
             .map(|(id, _)| *id)
             .collect();
         for id in held_on_this_device(&stores, &unconfirmed, library)? {
-            resolved.insert(id, Some(id.to_owned()));
+            held.insert(id);
+            let track = resolved.entry(id).or_default();
+            if track.is_none() {
+                *track = Some(id.to_owned());
+            }
         }
     }
     let lookup = |id: &str| -> Option<String> { resolved.get(id).cloned().flatten() };
+    let kept_out_here = |id: &str| -> Option<String> {
+        if held.contains(id) {
+            Some(id.to_owned())
+        } else {
+            lookup(id)
+        }
+    };
     let merges = merges::decode(stores.merges.as_deref());
     let hidden_here = named_tracks(
         &snapshot.hidden_track_reference_ids,
         snapshot,
-        &lookup,
+        &kept_out_here,
         &merges,
         None,
     );
@@ -1210,7 +1229,7 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
         let tracks: LinkedSet<lj_history::TrackId> = named_tracks(
             &snapshot.smart_excluded_track_reference_ids,
             snapshot,
-            &lookup,
+            &kept_out_here,
             &merges,
             Some(&snapshot.hidden_track_reference_ids),
         )
@@ -1553,8 +1572,9 @@ fn merged_copy_survivors<'a>(
     Box::new(move |id: &str| merges.survivor_of(id, &|t| shown.contains(t)))
 }
 
-/// `heldOnThisDevice`: the unconfirmed ids this device's own lists hold today for a track the
-/// library cannot show now rather than one it can prove gone.
+/// `heldOnThisDevice`: those of `unconfirmed` (ids the library shows no track under) that this
+/// device's own lists hold today for a track the library cannot show now rather than one it can
+/// prove gone.
 fn held_on_this_device<'a, L: BackupLibrary + ?Sized>(
     stores: &Stores,
     unconfirmed: &[&'a str],
