@@ -202,7 +202,8 @@ internal class IosAudioEngine(
     }
 
     /**
-     * Attaches a fresh player -> EQ -> mixer chain and prepares it.
+     * Attaches a fresh player -> EQ -> mixer chain. It is not prepared here: that may activate the audio session
+     * (see [configureFileGraph]), and this runs when the app opens and after a media services reset.
      *
      * Also the second half of [rebuildAfterMediaServicesReset]: each fresh Audio Unit owns its
      * C++ stream, and receives the saved settings before rendering starts.
@@ -219,7 +220,6 @@ internal class IosAudioEngine(
         engine.connect(submix, equalizer, null)
         engine.connect(equalizer, engine.mainMixerNode, null)
         applySettings()
-        engine.prepare()
         applyMixerGain()
     }
 
@@ -266,7 +266,7 @@ internal class IosAudioEngine(
         val file = runCatching { AVAudioFile(forReading = fileUrl, error = null) }.getOrNull()
             ?.takeIf { it.length > 0L && supportsFormat(it) } ?: return false
         currentFile = file
-        if (!configureFileGraph(file)) { stop(); return false }
+        if (!configureFileGraph(file, prepare = false)) { stop(); return false }
         completion = onEnded
         val lastFrame = (file.length - 1L).coerceAtLeast(0L)
         val start = millisToFrame(resumePositionMs, file).coerceIn(0L, lastFrame)
@@ -314,7 +314,7 @@ internal class IosAudioEngine(
         segmentStartFrame = 0L
         pausedFrame = 0L
         completion = onEnded
-        if (!configureFileGraph(file)) {
+        if (!configureFileGraph(file, prepare = autoPlay)) {
             lastLoadFailure = RowLoad.UNSUPPORTED
             stop()
             return false
@@ -850,7 +850,13 @@ internal class IosAudioEngine(
         file.processingFormat.channelCount in 1u..32u && file.processingFormat.sampleRate > 0 &&
             file.processingFormat.sampleRate <= 768000 && lj_eq_ios_file_decodes(file) != 0
 
-    private fun configureFileGraph(file: AVAudioFile): Boolean {
+    /**
+     * Connects the stopped graph in [file]'s format. [prepare] only for a track that starts now, with the audio
+     * session active: preparing an engine "may cause the audio session to be implicitly activated" (AVAudioEngine.h),
+     * which stops another app's music, and a track cued paused must not do that. The start prepares an engine that was
+     * not; the equalizer unit keeps its settings and the level it had reached until then.
+     */
+    private fun configureFileGraph(file: AVAudioFile, prepare: Boolean): Boolean {
         // A prepared graph can allocate the AU after changing only one bus, briefly leaving its
         // old stereo output against a new mono input. Detach and set BOTH formats first.
         if (lj_eq_ios_connect_deck(engine, player, submix, playerBus, file.processingFormat) == 0) return false
@@ -861,7 +867,7 @@ internal class IosAudioEngine(
         // this one unit, so the one gain serves both.
         lj_eq_ios_set_output_gain(equalizer, if (file.processingFormat.channelCount == 1u) MONO_MAKE_UP else 1f)
         applySettings()
-        engine.prepare()
+        if (prepare) engine.prepare()
         lj_eq_ios_reset(equalizer)
         applyMixerGain()
         return true
