@@ -1746,7 +1746,7 @@ impl App {
                 if asked != self.x.plays_asked {
                     return Task::none();
                 }
-                self.x.plays = p;
+                self.x.plays = self.x.plays.followed_by(p);
                 if matches!(self.page, Page::Playlists | Page::Playlist(_)) {
                     self.rebuild();
                 }
@@ -1967,7 +1967,8 @@ impl App {
                     return Task::none();
                 }
                 // The phone asks what happens to the history there is; with none, it does not ask.
-                if self.x.plays.events == 0 {
+                // One that could not be read may be there: asked.
+                if self.x.plays.known && self.x.plays.events == 0 {
                     return self.history_off(HistoryChoice::Keep);
                 }
                 self.x.dialog = Some(Dialog::HistoryOff);
@@ -2583,7 +2584,10 @@ impl App {
             }
         }
         self.fy.forget();
-        self.x.plays = Arc::new(Plays::default());
+        self.x.plays = Arc::new(Plays {
+            known: true,
+            ..Plays::default()
+        });
         // Statistics being read from before the clearing are dropped when they come.
         self.x.stats = None;
         self.x.stats_for += 1;

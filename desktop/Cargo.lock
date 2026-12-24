@@ -1673,6 +1673,9 @@ dependencies = [
 [[package]]
 name = "lj-map"
 version = "0.1.0-alpha.2"
+dependencies = [
+ "lj-core",
+]
 
 [[package]]
 name = "lj-mkv"
@@ -1748,6 +1751,7 @@ name = "lj-smart"
 version = "0.1.0-alpha.2"
 dependencies = [
  "lj-analysis",
+ "lj-core",
  "lj-history",
  "lj-library",
  "lj-map",
@@ -1780,6 +1784,7 @@ name = "lj-tags"
 version = "0.1.0-alpha.2"
 dependencies = [
  "libc",
+ "lj-core",
  "lj-mkv",
 ]
 

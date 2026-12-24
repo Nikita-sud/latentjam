@@ -350,7 +350,7 @@ mod tests {
                     },
                 );
             }
-            assert!(out.iter().all(|&v| v == (0..200).sum()));
+            assert!(out.iter().all(|&v| v == (0..200).sum::<u32>()));
         }
     }
 

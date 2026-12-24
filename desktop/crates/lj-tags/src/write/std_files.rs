@@ -6,7 +6,7 @@
 //
 // The desktop has no Kotlin platform file of its own; these follow the Android store (names,
 // listing, deletes, free space) and the iOS replacer (rename, both directories synced, reopen and
-// force). std's `File::sync_all` is `fsync`, and `F_FULLFSYNC` on Apple platforms, as the iOS
+// force). `lj_core::atomic_file::sync` is `fsync`, and `F_FULLFSYNC` on Apple platforms, as the iOS
 // file's `force`. Not ported: the data protection class (an iOS idea).
 //
 // Not in Kotlin: a save never changes what a track's path is. The library keeps tracks that are
@@ -131,7 +131,7 @@ impl TargetFile for FileTargetFile {
     }
 
     fn force(&self) -> io::Result<()> {
-        self.file.sync_all()
+        lj_core::atomic_file::sync(&self.file)
     }
 }
 
@@ -247,7 +247,7 @@ impl RecoveryDirectory for FileRecoveryDirectory {
 /// An fsync of a directory, so the entries created, renamed and deleted in it survive a power cut.
 #[cfg(unix)]
 pub fn sync_directory(path: &Path) -> io::Result<()> {
-    File::open(path)?.sync_all()
+    lj_core::atomic_file::sync(&File::open(path)?)
 }
 
 /// Windows has no directory handle std can open. NTFS writes renames to its log, and the log is

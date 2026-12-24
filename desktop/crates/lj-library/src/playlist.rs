@@ -765,7 +765,7 @@ impl PlaylistStore for FilePlaylistStore {
     }
 
     fn write(&mut self, lines: &[String]) -> io::Result<()> {
-        crate::atomic::replace(&self.path, lines.join("\n").as_bytes())
+        lj_core::atomic_file::write(&self.path, lines.join("\n").as_bytes())
     }
 }
 

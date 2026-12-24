@@ -31,6 +31,10 @@ pub struct TagInfo {
     pub original_year: Option<i32>,
     pub genre: Option<String>,
     pub duration_ms: u64,
+    /// Part of the file could not be read just then (not: is damaged), so something may be missing
+    /// here. The file is read again by the next scan.
+    #[serde(skip)]
+    pub incomplete: bool,
 }
 
 /// One playable file of the library.
@@ -101,6 +105,7 @@ impl Track {
             original_year: self.original_year,
             genre: self.genre.clone(),
             duration_ms: self.duration_ms,
+            incomplete: false,
         }
     }
 }

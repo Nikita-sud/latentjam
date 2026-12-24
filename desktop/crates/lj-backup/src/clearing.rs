@@ -237,7 +237,7 @@ fn rewrite_note(dir: &Path, entries: &[Entry]) -> io::Result<()> {
             .open(dir.join(MARKER_FILE))
             .map_err(|_| error)?;
         file.write_all(encode(entries).as_bytes())?;
-        file.sync_all()
+        atomic_file::sync(&file)
     })
 }
 
@@ -333,7 +333,7 @@ fn remove(path: &Path, wait: bool) -> io::Result<()> {
             .write(true)
             .truncate(true)
             .open(path)
-            .and_then(|file| file.sync_all())
+            .and_then(|file| atomic_file::sync(&file))
             .map_err(|_| error),
         other => other,
     }

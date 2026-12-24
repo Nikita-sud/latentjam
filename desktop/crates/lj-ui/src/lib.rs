@@ -95,6 +95,7 @@ pub fn is_playlist_file(path: &std::path::Path) -> bool {
     path.is_file() && path.to_str().is_some_and(lj_library::m3u::is_m3u_file_name)
 }
 
+pub use covers::trim as trim_covers;
 pub use leftovers::sweep_leftover_temps;
 
 /// The title and words of the message a start shows when another copy of the program uses its

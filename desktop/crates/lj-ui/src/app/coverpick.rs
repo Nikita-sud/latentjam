@@ -386,7 +386,7 @@ pub fn store_playlist_cover(data: &Path, cover: &Prepared) -> io::Result<String>
         let written = (|| {
             let mut f = fs::File::create(&pending)?;
             f.write_all(&cover.bytes)?;
-            f.sync_all()?;
+            lj_core::atomic_file::sync(&f)?;
             fs::rename(&pending, &target)
         })();
         if written.is_err() {

@@ -385,7 +385,7 @@ pub trait IndexStore {
 pub(crate) fn sync_directory(dir: Option<&Path>) {
     if let Some(dir) = dir {
         if let Ok(handle) = std::fs::File::open(dir) {
-            let _ = handle.sync_all();
+            let _ = lj_core::atomic_file::sync(&handle);
         }
     }
 }

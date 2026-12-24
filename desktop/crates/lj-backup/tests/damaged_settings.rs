@@ -69,12 +69,14 @@ fn a_refused_restore_moves_nothing_aside() {
     let mut d = device(vec![track("a", "Song A", "Artist", "Album", 200_000)]);
     let text = d.export();
     fs::write(d.path().join(BACKUP_SETTINGS_FILE), DAMAGED).unwrap();
-    // Another data file is damaged: the restore is refused before anything is planned.
-    fs::write(d.path().join("hidden_tracks.txt"), [0xFF, 0xFE, 0x00, 0xC3]).unwrap();
     let before = d.files();
+    // Another data file cannot be read: the restore is refused before anything is planned.
+    let unreadable = d.path().join("hidden_tracks.txt");
+    fs::create_dir(&unreadable).unwrap();
     assert!(d
         .import_sections(&text, RestoreMode::Merge, Sections::default())
         .is_err());
+    fs::remove_dir(&unreadable).unwrap();
     assert_eq!(before, d.files());
 }
 
@@ -123,4 +125,30 @@ fn an_export_leaves_a_readable_settings_file_where_it_is() {
         lj_backup::settings::PageHeaderStyle::Pills,
         exported.snapshot.settings.page_header_style
     );
+}
+
+/// One damaged list of searches or hidden tracks stops neither an export nor a restore of
+/// everything else.
+#[test]
+fn damaged_searches_and_hidden_tracks_do_not_stop_a_backup_or_a_restore() {
+    for searches in [
+        &b"LATENTJAM-RECENT-SEARCHES\t1\nnot-hex\n"[..],
+        b"LATENTJAM-RECENT-SEARCHES\t2\nx\n",
+    ] {
+        let mut d = device(vec![track("a", "Song A", "Artist", "Album", 200_000)]);
+        d.set_hearts(&["a"]);
+        let good = d.export();
+        let file = |name: &str| d.path().join(name);
+        fs::write(file(lj_history::files::names::RECENT_SEARCHES), searches).unwrap();
+        fs::write(
+            file(lj_library::hidden_tracks::HIDDEN_TRACKS_FILE_NAME),
+            b"a\n\xff\xfe",
+        )
+        .unwrap();
+        d.export();
+        d.set_hearts(&[]);
+        d.import(&good, RestoreMode::Merge);
+        assert_eq!(d.hearts(), ["a"]);
+        assert!(d.hidden_ids().contains("a"));
+    }
 }

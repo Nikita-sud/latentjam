@@ -1,11 +1,13 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
+use std::cell::Cell;
+use std::io;
 use std::path::Path;
 
 use lj_core::{Error, Result, TagInfo, TagReader};
 use lj_tags::tag_values::parse_year;
-use lj_tags::FileSource;
+use lj_tags::{FileSource, RandomAccessSource};
 
 use crate::durations::duration_ms;
 
@@ -16,44 +18,127 @@ pub struct OwnTagReader;
 
 impl TagReader for OwnTagReader {
     fn read(&self, path: &Path) -> Result<TagInfo> {
-        let source = FileSource::open(path).map_err(|e| Error::Decode(e.to_string()))?;
-        let mut info = TagInfo {
-            duration_ms: duration_ms(&source).unwrap_or(0),
-            ..Default::default()
+        let source = Watched {
+            file: FileSource::open(path)?,
+            unread: Cell::new(None),
         };
-        let tags = lj_tags::read_tags(&source).map_err(|e| Error::Decode(e.to_string()))?;
-        if let Some(t) = tags {
-            info.title = t.title;
-            // The credited individuals when the tag lists them, else the one display credit.
-            info.artists = if t.artists.is_empty() {
-                t.artist.into_iter().collect()
-            } else {
-                t.artists
-            };
-            info.album = t.album;
-            info.album_artist = t.album_artist;
-            info.genre = t.genre;
-            info.year = t.year.as_deref().and_then(parse_year);
-            info.track_number = t.track_number.and_then(|n| u32::try_from(n).ok());
-            info.disc_number = t.disc_number.and_then(|n| u32::try_from(n).ok());
-        } else if let Some(t) =
-            lj_tags::matroska::read_tags(&source).map_err(|e| Error::Decode(e.to_string()))?
-        {
-            // Matroska and WebM: read only (no tag codec edits them), same field rules.
-            info.title = t.title;
-            info.artists = if t.artists.is_empty() {
-                t.artist.into_iter().collect()
-            } else {
-                t.artists
-            };
-            info.album = t.album;
-            info.album_artist = t.album_artist;
-            info.genre = t.genre;
-            info.year = t.year.as_deref().and_then(parse_year);
-            info.track_number = t.track_number.and_then(|n| u32::try_from(n).ok());
-            info.disc_number = t.disc_number.and_then(|n| u32::try_from(n).ok());
+        // The readers leave out what they cannot read: whether the file or the disk is to blame,
+        // only the reads themselves tell.
+        let read = read_from(&source);
+        match (read, source.unread.take()) {
+            (Ok(info), unread) => Ok(TagInfo {
+                incomplete: unread.is_some(),
+                ..info
+            }),
+            (Err(_), Some(e)) => Err(Error::Io(e)),
+            (Err(e), None) => Err(Error::Decode(e.to_string())),
         }
-        info.original_year = lj_tags::read_facts(&source).and_then(|f| f.original_year);
-        Ok(info)
+    }
+}
+
+/// A file that remembers a read of it that failed.
+struct Watched {
+    file: FileSource,
+    unread: Cell<Option<io::Error>>,
+}
+
+impl RandomAccessSource for Watched {
+    fn len(&self) -> u64 {
+        self.file.len()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+        self.file.read_at(offset, buf).inspect_err(|e| {
+            let copy = match e.raw_os_error() {
+                Some(code) => io::Error::from_raw_os_error(code),
+                None => e.kind().into(),
+            };
+            self.unread.set(Some(copy));
+        })
+    }
+}
+
+fn read_from(source: &dyn RandomAccessSource) -> io::Result<TagInfo> {
+    let mut info = TagInfo {
+        duration_ms: duration_ms(source).unwrap_or(0),
+        ..Default::default()
+    };
+    let tags = lj_tags::read_tags(source)?;
+    if let Some(t) = tags {
+        info.title = t.title;
+        // The credited individuals when the tag lists them, else the one display credit.
+        info.artists = if t.artists.is_empty() {
+            t.artist.into_iter().collect()
+        } else {
+            t.artists
+        };
+        info.album = t.album;
+        info.album_artist = t.album_artist;
+        info.genre = t.genre;
+        info.year = t.year.as_deref().and_then(parse_year);
+        info.track_number = t.track_number.and_then(|n| u32::try_from(n).ok());
+        info.disc_number = t.disc_number.and_then(|n| u32::try_from(n).ok());
+    } else if let Some(t) = lj_tags::matroska::read_tags(source)? {
+        // Matroska and WebM: read only (no tag codec edits them), same field rules.
+        info.title = t.title;
+        info.artists = if t.artists.is_empty() {
+            t.artist.into_iter().collect()
+        } else {
+            t.artists
+        };
+        info.album = t.album;
+        info.album_artist = t.album_artist;
+        info.genre = t.genre;
+        info.year = t.year.as_deref().and_then(parse_year);
+        info.track_number = t.track_number.and_then(|n| u32::try_from(n).ok());
+        info.disc_number = t.disc_number.and_then(|n| u32::try_from(n).ok());
+    }
+    info.original_year = lj_tags::read_facts(source).and_then(|f| f.original_year);
+    Ok(info)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_that_cannot_be_opened_or_read_is_not_called_damaged() {
+        let missing = Path::new("/no such folder/a.mp3");
+        assert!(matches!(OwnTagReader.read(missing), Err(Error::Io(_))));
+        // A folder opens as a file here, and every read of it fails.
+        #[cfg(unix)]
+        {
+            let dir = std::env::temp_dir().join(format!("lj-audio-tags-{}", std::process::id()));
+            std::fs::create_dir_all(dir.join("x")).unwrap();
+            let read = OwnTagReader.read(&dir);
+            assert!(matches!(read, Err(Error::Io(_))), "{read:?}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn a_file_cut_short_or_of_nonsense_is_read_to_its_end() {
+        let dir = std::env::temp_dir().join(format!("lj-audio-cut-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a");
+        for head in [
+            &b""[..],
+            b"x",
+            b"fLaC\0\0\0\x22",
+            b"OggS\0\x02",
+            b"RIFF\xff\xff\0\0WAVEfmt ",
+            b"\0\0\0\x20ftypM4A ",
+            b"\x1a\x45\xdf\xa3\x9f",
+            b"ID3\x03\0\0\0\0\x7f\x7fTIT2",
+            b"\xff\xfb\x90\x64",
+        ] {
+            std::fs::write(&file, head).unwrap();
+            let read = OwnTagReader.read(&file);
+            assert!(
+                !matches!(read, Err(Error::Io(_))) && !read.is_ok_and(|t| t.incomplete),
+                "{head:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

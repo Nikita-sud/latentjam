@@ -618,7 +618,7 @@ impl HistoryRecorder {
             .write(true)
             .truncate(true)
             .open(path)
-            .and_then(|file| file.sync_all())
+            .and_then(|file| lj_core::atomic_file::sync(&file))
         {
             Ok(()) => Ok(false),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),

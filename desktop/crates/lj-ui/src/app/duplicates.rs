@@ -1131,7 +1131,9 @@ impl App {
             dir: self.deps.dirs.data.clone(),
             core: self.lib.core.clone(),
             tracks: self.lib.tracks.clone(),
-            plays: self.x.plays.count.clone(),
+            plays: (self.x.plays.count.iter())
+                .map(|(id, n)| (id.clone(), *n))
+                .collect(),
             favorites: self.x.stores.favorite_set.clone(),
             playlists,
             playing: self.ps.playing,

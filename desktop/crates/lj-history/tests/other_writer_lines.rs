@@ -523,15 +523,15 @@ fn recent_searches_keep_what_another_writer_changed() {
 }
 
 #[test]
-fn recent_searches_another_writer_damaged_are_not_written_over() {
-    let dir = TempDir::new("searches-damaged");
+fn recent_searches_of_a_later_version_are_not_written_over() {
+    let dir = TempDir::new("searches-later");
     let path = dir.file(files::names::RECENT_SEARCHES);
     let searches = RecentSearches::new(RecentSearchFile::new(&path));
     searches.record("a").unwrap();
-    let damaged = "LATENTJAM-RECENT-SEARCHES\t1\nnot a record\n";
-    fs::write(&path, damaged).unwrap();
+    let later = "LATENTJAM-RECENT-SEARCHES\t2\nof another kind\n";
+    fs::write(&path, later).unwrap();
     assert!(searches.record("b").is_err());
-    assert_eq!(damaged, fs::read_to_string(&path).unwrap());
+    assert_eq!(later, fs::read_to_string(&path).unwrap());
 }
 
 #[test]
