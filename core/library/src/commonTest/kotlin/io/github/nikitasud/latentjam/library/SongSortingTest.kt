@@ -303,4 +303,35 @@ internal class SongSortingTest {
         assertEquals("wall", SongSorting.sortKey("The Wall"))
         assertEquals("кафель", SongSorting.sortKey("Кафель"))
     }
+
+    @Test
+    fun aNameWithItsMarksApartIsFiledAsTheSameNameInOnePiece() {
+        // File names from a Mac or an iPhone: "Йога" and "가방" in separate characters.
+        val yoga = "\u0418\u0306ога"
+        val bag = "\u1100\u1161\u1107\u1161\u11BC"
+        val titles = listOf(yoga, "Иа", "나라", "Игра", bag, "Йод", "カラス", "Коло", "가나", "Яма")
+        val tracks = titles.mapIndexed { index, title -> track(index.toString(), title = title) }
+        assertContentEquals(
+            listOf("Иа", "Игра", yoga, "Йод", "Коло", "Яма", "カラス", "가나", bag, "나라"),
+            SongSorting.sort(tracks, SongSort.TITLE).map { it.title },
+        )
+        assertEquals(
+            listOf("И", "Й", "К", "Я", "カ", "가", "나"),
+            SongSorting.sections(tracks, SongSort.TITLE).map { it.bucket },
+        )
+        val spellings = listOf(
+            "\u0418\u0306ога" to "\u0419ога",
+            "\u0415\u0308лка" to "\u0401лка",
+            "\u30AB\u3099\u30E9\u30B9" to "\u30AC\u30E9\u30B9",
+            "\u1100\u1161\u1102\u1161" to "\uAC00\uB098",
+            "\u0627\u0654\u0646\u0627" to "\u0623\u0646\u0627",
+            "Bjo\u0308rk" to "Bj\u00F6rk",
+            "\u00C6\u0301on" to "\u01FCon",
+        )
+        for ((apart, composed) in spellings) {
+            assertEquals(SongSorting.sortKey(composed), SongSorting.sortKey(apart), composed)
+            assertEquals(SongSorting.bucket(composed), SongSorting.bucket(apart), composed)
+        }
+        assertEquals("A", SongSorting.bucket("\u01FCon"))
+    }
 }
