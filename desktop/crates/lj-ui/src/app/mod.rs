@@ -95,8 +95,10 @@ pub enum Page {
     Settings,
     Search,
     Album(String),
-    Artist(usize),
-    Genre(usize),
+    /// By the name in the tags, `None` for the songs that name none: a place in the library is
+    /// another artist's after the next scan.
+    Artist(Option<String>),
+    Genre(Option<String>),
     Playlist(extra::PlRef),
     /// A folder of the tree, by its key.
     Folder(String),
@@ -1095,6 +1097,16 @@ impl App {
     ) -> Option<iced::widget::image::Handle> {
         let s = self.lib.songs.get(song)?;
         self.thumb_of(s.key, &self.lib.core[song].path, side, radius, false)
+    }
+
+    /// The thumbnail of a song kept outside the library's list (an open dialog's).
+    pub fn thumb_of_track(
+        &self,
+        t: &lj_core::Track,
+        (side, radius): (f32, f32),
+    ) -> Option<iced::widget::image::Handle> {
+        let key = FileKey::of(&t.path, t.file_size, t.mtime_ms);
+        self.thumb_of(key, &t.path, side, radius, false)
     }
 
     pub fn thumb_of(

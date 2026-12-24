@@ -276,6 +276,33 @@ impl Lib {
         tracks.iter().filter_map(|t| self.index_of(t)).collect()
     }
 
+    /// The artist `tag` names on a page ([`Page::Artist`](super::Page::Artist)).
+    pub fn artist_at(&self, tag: Option<&str>) -> Option<usize> {
+        match tag {
+            Some(name) => self.artist_named(name),
+            None => self.catalog.artists.iter().position(|a| a.name.is_none()),
+        }
+    }
+
+    /// The genre `tag` names on a page; the catalog joins the spellings that differ in case.
+    pub fn genre_at(&self, tag: Option<&str>) -> Option<usize> {
+        let genres = &self.catalog.genres;
+        let exact = genres.iter().position(|g| g.name.as_deref() == tag);
+        exact.or_else(|| {
+            let name = kt::lowercase(tag?);
+            (genres.iter()).position(|g| g.name.as_deref().map(kt::lowercase) == Some(name.clone()))
+        })
+    }
+
+    /// What a page of artist `i` is named by; `None` for the songs that name no artist.
+    pub fn artist_tag(&self, i: usize) -> Option<String> {
+        self.catalog.artists.get(i)?.name.clone()
+    }
+
+    pub fn genre_tag(&self, i: usize) -> Option<String> {
+        self.catalog.genres.get(i)?.name.clone()
+    }
+
     /// The artist's page.
     pub fn artist_named(&self, name: &str) -> Option<usize> {
         self.artist_index.get(&kt::lowercase(name)).copied()

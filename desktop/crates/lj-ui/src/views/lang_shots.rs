@@ -634,7 +634,7 @@ fn the_tag_sheet_shows_matroska_tags_read_only() {
     let mut a = app(&root, true, 1280.0, 800.0);
     let error = form.refused.map(str::to_string);
     a.x.dialog = Some(Dialog::Tags {
-        song: 0,
+        song: Arc::new(a.lib.core[0].clone()),
         form: Some(Box::new(form)),
         error,
         saving: false,

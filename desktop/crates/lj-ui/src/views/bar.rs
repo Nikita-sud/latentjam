@@ -524,7 +524,7 @@ pub(super) fn artist_link<'a>(
             .on_press(m)
     };
     match (artists.as_slice(), song) {
-        ([one], _) => press(line, Message::Go(Page::Artist(*one))).into(),
+        ([one], _) => press(line, Message::Go(Page::Artist(app.lib.artist_tag(*one)))).into(),
         ([_, ..], Some(song)) => anchor(press(line, Message::Nothing), move |r| {
             Message::Menu(MenuKind::Artists(song), r)
         })

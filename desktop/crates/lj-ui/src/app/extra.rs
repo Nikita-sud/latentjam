@@ -101,9 +101,10 @@ pub struct Snack {
 }
 
 /// What Information shows of a file.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Info {
-    pub song: usize,
+    /// The song as it was when asked for: its place in the library may change meanwhile.
+    pub song: Arc<lj_core::Track>,
     pub rows: Vec<(&'static str, String)>,
     pub loading: bool,
 }
@@ -129,7 +130,8 @@ pub enum Dialog {
     },
     Info(Info),
     Tags {
-        song: usize,
+        /// As for [`Info::song`].
+        song: Arc<lj_core::Track>,
         form: Option<Box<TagForm>>,
         error: Option<String>,
         saving: bool,
@@ -764,7 +766,7 @@ fn kind_of(t: &lj_tags::TagSnapshot, path: &Path) -> String {
 }
 
 /// Reads what Information shows (on a thread).
-fn read_info(song: usize, t: lj_core::Track, plays: Option<i32>) -> Info {
+fn read_info(t: Arc<lj_core::Track>, plays: Option<i32>) -> Info {
     let mut rows: Vec<(&'static str, String)> = Vec::new();
     let snap = tagform::read(&t.path).ok();
     let facts = lj_tags::FileSource::open(&t.path)
@@ -814,7 +816,7 @@ fn read_info(song: usize, t: lj_core::Track, plays: Option<i32>) -> Info {
         rows.push((s::info_lyrics(), l.text().trim().to_string()));
     }
     Info {
-        song,
+        song: t,
         rows,
         loading: false,
     }
@@ -2114,19 +2116,19 @@ impl App {
             X::RecentClear => self.clear_searches(),
             X::Info(song) => {
                 self.menu = None;
-                let Some(t) = self.lib.core.get(song).cloned() else {
+                let Some(t) = self.lib.core.get(song).cloned().map(Arc::new) else {
                     return Task::none();
                 };
                 self.x.dialog_for += 1;
                 let g = self.x.dialog_for;
                 self.x.dialog = Some(Dialog::Info(Info {
-                    song,
+                    song: t.clone(),
                     rows: Vec::new(),
                     loading: true,
                 }));
                 let plays = self.x.plays.count.get(&t.id.0).copied();
                 blocking(
-                    move || read_info(song, t, plays),
+                    move || read_info(t, plays),
                     move |i| xm(X::InfoReady(g, Box::new(i))),
                 )
             }
@@ -2140,17 +2142,17 @@ impl App {
                 self.menu = None;
                 self.x.dialog_for += 1;
                 let g = self.x.dialog_for;
-                let files: Vec<(PathBuf, String)> = songs
-                    .iter()
-                    .filter_map(|&i| self.lib.core.get(i))
+                let tracks: Vec<&lj_core::Track> =
+                    (songs.iter().filter_map(|&i| self.lib.core.get(i))).collect();
+                let files: Vec<(PathBuf, String)> = (tracks.iter())
                     .map(|t| (t.path.clone(), t.id.0.clone()))
                     .collect();
                 if files.is_empty() {
                     return Task::none();
                 }
-                if files.len() == 1 {
+                if let [song] = tracks[..] {
                     self.x.dialog = Some(Dialog::Tags {
-                        song: songs[0],
+                        song: Arc::new(song.clone()),
                         form: None,
                         error: None,
                         saving: false,
@@ -2871,8 +2873,11 @@ impl App {
                 super::MAIN_LIST,
                 operation::AbsoluteOffset { x: 0.0, y: dy },
             ),
-            PlDrag::Drop(from, to) => {
-                self.x.pl_drag = None;
+            PlDrag::Drop(_, to) => {
+                // The lifted row, wherever it is now; none when it is gone (`keep_drag`).
+                let Some(from) = self.x.pl_drag.take() else {
+                    return Task::none();
+                };
                 if self.page != Page::Playlists {
                     return self.move_playlist_row(from, to);
                 }

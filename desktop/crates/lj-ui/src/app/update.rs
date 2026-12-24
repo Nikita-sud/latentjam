@@ -251,6 +251,7 @@ impl App {
                 // An open menu names its songs by their places in the library that goes now.
                 self.menu = None;
                 let picked = self.picked_names();
+                let lifted = self.x.pl_drag.and_then(|n| self.row_name(n));
                 let old = std::mem::replace(&mut self.lib, lib);
                 let tree = self.x.folder_tree.take();
                 let folder = self.x.folder.take();
@@ -261,9 +262,23 @@ impl App {
                 self.covers.look_again();
                 self.accent_for = None;
                 self.on_player_change();
+                let left = self.keep_pages();
+                if self.page == Page::Search {
+                    self.map_results();
+                }
                 self.lay_out();
-                self.pick_names(picked);
-                let duplicates = self.duplicates_after_library();
+                self.keep_drag(lifted);
+                let left = match left {
+                    Some(scroll) => {
+                        self.list.sel.clear();
+                        self.scroll_page(scroll)
+                    }
+                    None => {
+                        self.pick_names(picked);
+                        Task::none()
+                    }
+                };
+                let duplicates = Task::batch([left, self.duplicates_after_library()]);
                 if self.scanning.is_none() && !self.x.m3u_waiting.is_empty() {
                     let waiting = std::mem::take(&mut self.x.m3u_waiting);
                     return Task::batch([
@@ -867,24 +882,74 @@ impl App {
         self.page = page;
         self.list.sel.clear();
         self.rebuild();
+        self.scroll_page(scroll)
+    }
+
+    fn scroll_top(&mut self) -> Task<Message> {
+        self.scroll_page(0.0)
+    }
+
+    fn scroll_page(&mut self, to: f32) -> Task<Message> {
+        self.list.scroll = to;
         operation::scroll_to(
             MAIN_LIST,
             AbsoluteOffset {
                 x: None,
-                y: Some(scroll),
+                y: Some(to),
             },
         )
     }
 
-    fn scroll_top(&mut self) -> Task<Message> {
-        self.list.scroll = 0.0;
-        operation::scroll_to(
-            MAIN_LIST,
-            AbsoluteOffset {
-                x: None,
-                y: Some(0.0),
-            },
-        )
+    /// The artists' and genres' pages, open and on the way back, spelled as the library has them
+    /// now. A page whose artist or genre is gone gives way to their list: the answer is where
+    /// that was scrolled to.
+    fn keep_pages(&mut self) -> Option<f32> {
+        let lib = self.lib.clone();
+        let now = |page: &Page| match page {
+            Page::Artist(tag) => {
+                let i = lib.artist_at(tag.as_deref())?;
+                Some(Page::Artist(lib.artist_tag(i)))
+            }
+            Page::Genre(tag) => {
+                let i = lib.genre_at(tag.as_deref())?;
+                Some(Page::Genre(lib.genre_tag(i)))
+            }
+            other => Some(other.clone()),
+        };
+        self.back.retain_mut(|(page, _)| match now(page) {
+            Some(p) => {
+                *page = p;
+                true
+            }
+            None => false,
+        });
+        if let Some(page) = now(&self.page) {
+            self.page = page;
+            return None;
+        }
+        self.page = match self.page {
+            Page::Artist(_) => Page::Artists,
+            _ => Page::Genres,
+        };
+        match self.back.last() {
+            Some((page, scroll)) if *page == self.page => {
+                let scroll = *scroll;
+                self.back.pop();
+                Some(scroll)
+            }
+            _ => Some(0.0),
+        }
+    }
+
+    /// The lifted row of a playlist, or of the list of playlists, after the page was laid out
+    /// again: it is found by its song, and let go when that is gone.
+    fn keep_drag(&mut self, lifted: Option<String>) {
+        if self.x.pl_drag.is_none() || self.page == Page::Playlists {
+            return;
+        }
+        let rows = self.list.sections.count();
+        self.x.pl_drag =
+            lifted.and_then(|name| (0..rows).find(|&n| self.row_name(n).as_ref() == Some(&name)));
     }
 
     /// Lays out the page's list again (new page, new sort, new library).
@@ -904,14 +969,16 @@ impl App {
                 #[cfg(not(target_os = "macos"))]
                 let shown = Task::none();
                 let steps = raise_steps(cfg!(target_os = "linux"), self.focused);
-                Task::batch(std::iter::once(shown).chain(steps.iter().map(|step| match step {
-                    RaiseStep::Restore => window::minimize(id, false),
-                    RaiseStep::Focus => window::gain_focus(id),
-                    RaiseStep::Attention => window::request_user_attention(
-                        id,
-                        Some(window::UserAttention::Informational),
-                    ),
-                })))
+                Task::batch(
+                    std::iter::once(shown).chain(steps.iter().map(|step| match step {
+                        RaiseStep::Restore => window::minimize(id, false),
+                        RaiseStep::Focus => window::gain_focus(id),
+                        RaiseStep::Attention => window::request_user_attention(
+                            id,
+                            Some(window::UserAttention::Informational),
+                        ),
+                    })),
+                )
             }
             // As closing the window: the program saves the queue once the window's loop ends.
             crate::Outside::Quit => iced::exit(),
@@ -944,7 +1011,10 @@ impl App {
                 self.group_sections(page).unwrap_or_default()
             }
             Page::Mix(key) => match &self.fy.mix {
-                Some((k, _, songs)) if k == key => one(songs.to_vec()),
+                Some((k, _, ids)) if k == key => one(ids
+                    .iter()
+                    .filter_map(|id| lib.by_id.get(id).copied())
+                    .collect()),
                 _ => Sections::default(),
             },
             Page::Artists => {
@@ -1441,7 +1511,7 @@ impl App {
                 }
             }
             Act::Album(key) => return self.go(Page::Album(key)),
-            Act::Artist(i) => return self.go(Page::Artist(i)),
+            Act::Artist(i) => return self.go(Page::Artist(self.lib.artist_tag(i))),
             Act::QueuePlay(i) => self.send(Command::PlayAt(i)),
             Act::QueueRemove(i) => self.send(Command::RemoveQueueItem(i)),
             Act::QueueMove(from, to) => {

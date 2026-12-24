@@ -16,6 +16,13 @@ use crate::ui::menu::Entry;
 use crate::ui::selection::Step;
 use crate::views::{Grid, GridItem};
 
+/// The rows selected on a page, by what they are.
+pub(super) struct Picked {
+    rows: HashSet<String>,
+    anchor: Option<String>,
+    cursor: Option<String>,
+}
+
 impl App {
     /// The page that row `n` opens, when the row is a group and not a song.
     pub(super) fn group_at(&self, n: usize) -> Option<Page> {
@@ -26,8 +33,8 @@ impl App {
         };
         match self.page {
             Page::Albums => Some(Page::Album(self.lib.catalog.albums.get(i)?.key.clone())),
-            Page::Artists => Some(Page::Artist(i)),
-            Page::Genres => Some(Page::Genre(i)),
+            Page::Artists => Some(Page::Artist(self.lib.artist_tag(i))),
+            Page::Genres => Some(Page::Genre(self.lib.genre_tag(i))),
             _ => None,
         }
     }
@@ -67,15 +74,15 @@ impl App {
                     lib.indices(&songs),
                 )]))
             }
-            Page::Artist(i) => {
+            Page::Artist(tag) => {
                 let (by, dir) = self.artist_album_sort();
-                let tracks = &lib.catalog.artists.get(*i)?.tracks;
+                let tracks = &lib.catalog.artists[lib.artist_at(tag.as_deref())?].tracks;
                 Some(library::artist_sections(lib, tracks, by, dir))
             }
             // By title, as the phone lists a genre.
-            Page::Genre(i) => Some(library::title_sections(
+            Page::Genre(tag) => Some(library::title_sections(
                 lib,
-                &lib.catalog.genres.get(*i)?.tracks,
+                &lib.catalog.genres[lib.genre_at(tag.as_deref())?].tracks,
             )),
             _ => None,
         }
@@ -165,12 +172,10 @@ impl App {
 
     // ----- a selection outlives a new order of its page -----
 
-    fn row_name(&self, n: usize) -> Option<String> {
-        let catalog = &self.lib.catalog;
+    pub(super) fn row_name(&self, n: usize) -> Option<String> {
         match self.group_at(n) {
             Some(Page::Album(key) | Page::Folder(key)) => Some(key),
-            Some(Page::Artist(i)) => Some(catalog.artists.get(i)?.name.clone().unwrap_or_default()),
-            Some(Page::Genre(i)) => Some(catalog.genres.get(i)?.name.clone().unwrap_or_default()),
+            Some(Page::Artist(tag) | Page::Genre(tag)) => Some(tag.unwrap_or_default()),
             _ => match self.list.sections.row(n)? {
                 Item::Row(_, i) => Some(self.lib.core.get(*i)?.id.0.clone()),
                 _ => None,
@@ -178,22 +183,40 @@ impl App {
         }
     }
 
-    /// What the selected rows are, when they are many or whole groups: a row's number means
-    /// another song once the page is laid out again.
-    pub(super) fn picked_names(&self) -> Option<HashSet<String>> {
-        self.picking()
-            .then(|| (self.list.sel.rows().filter_map(|n| self.row_name(n))).collect())
+    /// What the selected rows are: a row's number means another song once the page is laid out
+    /// again. `None` when no row is selected and the keyboard is on none.
+    pub(super) fn picked_names(&self) -> Option<Picked> {
+        let sel = &self.list.sel;
+        let name = |n: Option<usize>| self.row_name(n?);
+        (!sel.is_empty() || sel.cursor().is_some()).then(|| Picked {
+            rows: sel.rows().filter_map(|n| self.row_name(n)).collect(),
+            anchor: name(sel.anchor()),
+            cursor: name(sel.cursor()),
+        })
     }
 
     /// Selects the rows of `names` again; what is gone from the page is not selected any more.
-    pub(super) fn pick_names(&mut self, names: Option<HashSet<String>>) {
+    pub(super) fn pick_names(&mut self, names: Option<Picked>) {
         let Some(names) = names else {
             return;
         };
-        let rows: BTreeSet<usize> = (0..self.list.sections.count())
-            .filter(|&n| self.row_name(n).is_some_and(|name| names.contains(&name)))
-            .collect();
-        self.list.sel.put(rows);
+        let (mut anchor, mut cursor) = (None, None);
+        let mut rows = BTreeSet::new();
+        for n in 0..self.list.sections.count() {
+            let Some(name) = self.row_name(n) else {
+                continue;
+            };
+            if names.anchor.as_ref() == Some(&name) {
+                anchor = Some(n);
+            }
+            if names.cursor.as_ref() == Some(&name) {
+                cursor = Some(n);
+            }
+            if names.rows.contains(&name) {
+                rows.insert(n);
+            }
+        }
+        self.list.sel.put(rows, anchor, cursor);
     }
 
     // ----- the grid of Albums under the keyboard -----
