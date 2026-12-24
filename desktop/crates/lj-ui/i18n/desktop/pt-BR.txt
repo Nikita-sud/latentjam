@@ -132,22 +132,6 @@ pt-BR: Lendo suas músicas…
 en: Close queue
 pt-BR: Fechar fila
 
-[soon]
-en: This page is not in the desktop app yet. It comes in a later version.
-pt-BR: Esta página ainda não está no app para computador. Chega em uma versão futura.
-
-[playlists_soon]
-en: Your playlists and the automatic ones.
-pt-BR: Suas playlists e as automáticas.
-
-[folders_soon]
-en: Your music by the folders it lives in.
-pt-BR: Suas músicas pelas pastas onde estão.
-
-[statistics_soon]
-en: What you listen to, and when.
-pt-BR: O que você ouve e quando.
-
 [map_hint]
 ## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
 en: Scroll to zoom, drag to move.

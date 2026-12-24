@@ -414,7 +414,8 @@ impl App {
                 .load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    fn history_mark(&self) -> (u64, i64) {
+    /// The listening log's size and time: they move with every change of it.
+    pub(super) fn history_mark(&self) -> (u64, i64) {
         let log = self.deps.dirs.data.join(names::LISTENING_HISTORY);
         std::fs::metadata(&log).map_or((0, 0), |m| {
             let at = m
@@ -600,12 +601,12 @@ impl App {
             Mp::Select(r) => {
                 self.menu = None;
                 self.map.outside_hint = None;
-                self.map.select(r);
+                self.pick_region(r);
                 Task::none()
             }
             Mp::Label(r) => {
                 self.map.outside_hint = None;
-                self.map.select(r);
+                self.pick_region(r);
                 Task::none()
             }
             Mp::RegionMenu(anchor) => {
@@ -669,7 +670,7 @@ impl App {
                 };
                 self.map.outside_hint = region.filter(|_| !d.claimed());
                 if let Some(r) = region {
-                    self.map.select(r);
+                    self.pick_region(r);
                 }
                 Task::none()
             }
@@ -809,11 +810,17 @@ impl App {
         let d = &m.dots[i];
         if d.claimed() {
             self.map.outside_hint = None;
-            self.map.select(d.region);
+            self.pick_region(d.region);
         }
         if let Some(p) = self.map.plot() {
             self.map.view = p.centred_on(self.map.view, d.x, d.y, FOCUS_ZOOM);
         }
+    }
+
+    /// Region `r` is what the keys act on now, not the queue's row.
+    fn pick_region(&mut self, r: i32) {
+        self.map.select(r);
+        self.queue_sel = None;
     }
 
     fn map_key(&mut self, k: Key) -> Task<Message> {
@@ -844,7 +851,7 @@ impl App {
                     (None, true) => n - 1,
                 };
                 self.map.outside_hint = None;
-                self.map.select(choices[next]);
+                self.pick_region(choices[next]);
                 Task::none()
             }
             Key::Enter => {
@@ -871,7 +878,9 @@ impl App {
         {
             return None;
         }
+        // Enter plays the queue's row when that was picked last.
         super::keys::map_key(key, mods, cfg!(target_os = "macos"))
+            .filter(|k| *k != Key::Enter || self.queue_in_hand().is_none())
     }
 
     fn map_region_menu(&self) -> Vec<Entry<Act>> {

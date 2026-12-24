@@ -136,6 +136,10 @@ impl App {
     }
 
     pub(super) fn update_pages(&mut self, po: Po) -> Task<Message> {
+        if matches!(po, Po::Move(..) | Po::Choose(_) | Po::Drop(..)) {
+            // The keys act on this list's row now, not the queue's.
+            self.queue_sel = None;
+        }
         match po {
             Po::Move(page, offset) => {
                 self.page_state.chosen = Some(page);

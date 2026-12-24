@@ -132,22 +132,6 @@ fr: Lecture de votre musique…
 en: Close queue
 fr: Fermer la file d’attente
 
-[soon]
-en: This page is not in the desktop app yet. It comes in a later version.
-fr: Cette page n’est pas encore dans la version de bureau. Elle arrivera dans une prochaine version.
-
-[playlists_soon]
-en: Your playlists and the automatic ones.
-fr: Vos playlists et les playlists automatiques.
-
-[folders_soon]
-en: Your music by the folders it lives in.
-fr: Votre musique selon les dossiers où elle se trouve.
-
-[statistics_soon]
-en: What you listen to, and when.
-fr: Ce que vous écoutez, et quand.
-
 [map_hint]
 ## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
 en: Scroll to zoom, drag to move.

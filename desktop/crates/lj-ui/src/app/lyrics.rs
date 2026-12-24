@@ -306,7 +306,7 @@ pub struct Aimed {
     pub view: f32,
 }
 
-/// The list's travel to the followed line, on the window's clock (ms). Pure: it is given the time
+/// The list's travel to the followed line, on the window's steady clock (ms). Pure: it is given the time
 /// and answers offsets; the window puts them on the list at its frames.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Glide {

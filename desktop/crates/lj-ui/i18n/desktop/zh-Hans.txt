@@ -132,22 +132,6 @@ zh-Hans: 正在读取你的音乐…
 en: Close queue
 zh-Hans: 关闭队列
 
-[soon]
-en: This page is not in the desktop app yet. It comes in a later version.
-zh-Hans: 桌面版尚未提供此页面，将在以后的版本中推出。
-
-[playlists_soon]
-en: Your playlists and the automatic ones.
-zh-Hans: 你的播放列表和自动播放列表。
-
-[folders_soon]
-en: Your music by the folders it lives in.
-zh-Hans: 按所在文件夹浏览你的音乐。
-
-[statistics_soon]
-en: What you listen to, and when.
-zh-Hans: 你听了什么，何时听。
-
 [map_hint]
 ## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
 en: Scroll to zoom, drag to move.

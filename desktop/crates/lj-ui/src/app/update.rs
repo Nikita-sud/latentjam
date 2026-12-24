@@ -12,7 +12,8 @@ use lj_library::{AlbumSort, SongSortDirection};
 use lj_player::{Command, PickSurface, QueueSource, QueueSourceKind, TrackDescriptor, TrackId};
 
 use super::keys::{self, Action};
-use super::library::{self, Item, Sections};
+use super::library::{self, Item, Lib, Sections};
+use super::queue_edits::QueueEdit;
 use super::{
     Act, App, MenuKind, Message, OpenMenu, Page, Panel, QueueEvent, RowEvent, MAIN_LIST,
     QUEUE_LIST, SEARCH_FIELD, SUBMENU_MIN,
@@ -90,6 +91,10 @@ impl App {
         } else {
             Task::none()
         };
+        let unread = match self.x.unread_notice.take() {
+            Some(words) => self.tell(words),
+            None => Task::none(),
+        };
         self.sync_smart();
         // A cut-off restore the start could not finish, finished since by a write of the data
         // folder (`lj_backup::device::lock_data`, on whichever thread): said at the first message
@@ -109,6 +114,7 @@ impl App {
             task,
             held,
             refused,
+            unread,
             left_restore,
             left_clearing,
             heart_time,
@@ -162,6 +168,7 @@ impl App {
                         }
                         _ => state,
                     };
+                    let state = Task::batch([state, self.came_back()]);
                     // A list that could not be read is tried again as the listener comes back
                     // (perhaps from fixing it); a list known already costs nothing.
                     if self.x.stores.retry_unknown() {
@@ -173,6 +180,7 @@ impl App {
                 Task::none()
             }
             Message::Nothing => Task::none(),
+            Message::Returned => self.came_back(),
             Message::Frame => {
                 // Out of sight, a travel of the lyrics list is over at once.
                 let y = if self
@@ -180,7 +188,7 @@ impl App {
                     .window_shown
                     .load(std::sync::atomic::Ordering::Relaxed)
                 {
-                    self.lyrics_glide.frame(self.clock.now_ms())
+                    self.lyrics_glide.frame(self.clock.steady_ms())
                 } else {
                     self.lyrics_glide.finish()
                 };
@@ -189,7 +197,9 @@ impl App {
             Message::Player(s) => {
                 let old = self.ps.track.as_ref().map(|t| t.id.clone());
                 let (queue, playing) = (self.ps.queue.clone(), self.ps.queue_index);
-                self.ps = *s;
+                let mut s = *s;
+                self.queue_edits.lay_over(&mut s);
+                self.ps = s;
                 self.queue_changed(&queue, playing);
                 let new = self.ps.track.as_ref().map(|t| t.id.clone());
                 if self.ps.track.is_none() {
@@ -266,13 +276,13 @@ impl App {
                 let tree = self.x.folder_tree.take();
                 let folder = self.x.folder.take();
                 let folders = std::mem::take(&mut self.list.folders);
-                // The last generation's files go on another thread, and with them the memory
-                // they held goes back to the system (`release`).
-                crate::app::release::later((old, tree, folder, folders));
                 self.covers.look_again();
                 self.accent_for = None;
                 self.on_player_change();
-                let left = self.keep_pages();
+                let left = self.keep_pages(&old);
+                // The last generation's files go on another thread, and with them the memory
+                // they held goes back to the system (`release`).
+                crate::app::release::later((old, tree, folder, folders));
                 if self.page == Page::Search {
                     self.map_results();
                 }
@@ -288,7 +298,12 @@ impl App {
                         Task::none()
                     }
                 };
-                let duplicates = Task::batch([left, self.duplicates_after_library()]);
+                // Statistics count the library's songs and name them.
+                let stats = match self.page {
+                    Page::Statistics => self.load_history(),
+                    _ => Task::none(),
+                };
+                let duplicates = Task::batch([left, stats, self.duplicates_after_library()]);
                 if self.scanning.is_none() && !self.x.m3u_waiting.is_empty() {
                     let waiting = std::mem::take(&mut self.x.m3u_waiting);
                     return Task::batch([
@@ -540,13 +555,13 @@ impl App {
             Message::LyricsHand(on) => {
                 // The hand has the list from this moment: no frame moves it under it.
                 self.lyrics_glide.stop();
-                match self.lyrics_follow.hand(on, self.clock.now_ms()) {
+                match self.lyrics_follow.hand(on, self.clock.steady_ms()) {
                     Some(ms) => hold_timer(ms),
                     None => Task::none(),
                 }
             }
             Message::LyricsAimed(a) => {
-                let now = self.clock.now_ms();
+                let now = self.clock.steady_ms();
                 // Measured before a hand came, or for a panel since closed: nothing to do.
                 if self.panel != Some(Panel::Lyrics) || self.lyrics_follow.held(now) {
                     return Task::none();
@@ -564,7 +579,7 @@ impl App {
                 }
                 jump.map_or_else(Task::none, put_lyrics)
             }
-            Message::LyricsHoldOver => match self.lyrics_follow.hold_over(self.clock.now_ms()) {
+            Message::LyricsHoldOver => match self.lyrics_follow.hold_over(self.clock.steady_ms()) {
                 super::lyrics::HoldOver::Again(ms) => hold_timer(ms),
                 // `follow_lyrics`, after every message, aims at the line being sung.
                 super::lyrics::HoldOver::Follow | super::lyrics::HoldOver::Nothing => Task::none(),
@@ -715,7 +730,19 @@ impl App {
                 self.scroll_top()
             }
             Message::Search(sx) => self.update_search(sx),
-            Message::HistoryChanged => self.search_history_changed(),
+            Message::HistoryChanged => {
+                // Out of sight it waits for the return (`came_back`).
+                let seen = self
+                    .x
+                    .window_shown
+                    .load(std::sync::atomic::Ordering::Relaxed);
+                let page = if seen {
+                    self.load_history()
+                } else {
+                    Task::none()
+                };
+                Task::batch([self.search_history_changed(), page])
+            }
             Message::ForYou(m) => self.update_foryou(m),
             Message::Map(m) => self.update_map(m),
             Message::X(x) => self.update_x(x),
@@ -841,7 +868,7 @@ impl App {
             return Task::none();
         };
         let line = super::lyrics::followed(l, self.ps.position_ms);
-        match self.lyrics_follow.aim(line, self.clock.now_ms()) {
+        match self.lyrics_follow.aim(line, self.clock.steady_ms()) {
             super::lyrics::Aim::Stay => Task::none(),
             // New words from their top: nothing on screen to travel from.
             super::lyrics::Aim::Top => {
@@ -868,6 +895,10 @@ impl App {
             // The panel covers the page in a narrow window: going somewhere closes it.
             self.panel = None;
         }
+        // Asked for from what was drawn before the library changed: its list, if it is gone.
+        let page = (self.still_there(&page))
+            .or_else(|| page.section())
+            .unwrap_or(page);
         if page == self.page {
             return self.scroll_top();
         }
@@ -883,17 +914,46 @@ impl App {
         self.page = page;
         self.list.sel.clear();
         self.rebuild();
-        let load = match self.page {
-            Page::Statistics => self.load_stats(),
-            Page::Playlists | Page::Playlist(_) => self.load_plays(),
-            // The section open last time shows again (Privacy counts the listens).
-            Page::Settings => Task::batch([
-                self.update_output(super::outputs::Out::Shown),
-                self.load_plays(),
-            ]),
+        let load = self.load_page();
+        Task::batch([load, self.scroll_top()])
+    }
+
+    /// Reads what the page just opened shows.
+    fn load_page(&mut self) -> Task<Message> {
+        let sound = match self.page {
+            // The section open last time shows again.
+            Page::Settings => self.update_output(super::outputs::Out::Shown),
             _ => Task::none(),
         };
-        Task::batch([load, self.scroll_top()])
+        Task::batch([sound, self.load_history()])
+    }
+
+    /// Reads what the page open shows of the listening history: when it opens, and when the
+    /// history changes under it. The page stays as it is until that is read.
+    pub(super) fn load_history(&mut self) -> Task<Message> {
+        let load = match self.page {
+            Page::Statistics => self.load_stats(),
+            // Settings: Privacy counts the listens.
+            Page::Playlists | Page::Playlist(_) | Page::Settings => self.load_plays(),
+            _ => return Task::none(),
+        };
+        self.x.history_read = Some(self.visit_in(self.clock.zone()));
+        load
+    }
+
+    /// The listener is back at the window (it has the keyboard again, or is on screen again):
+    /// the page left open is brought up to the history, the day and the zone of now. A few
+    /// comparisons when none of them changed.
+    fn came_back(&mut self) -> Task<Message> {
+        self.fy.came_back();
+        let shows_history = matches!(
+            self.page,
+            Page::Statistics | Page::Playlists | Page::Playlist(_) | Page::Settings
+        );
+        if shows_history && self.x.history_read != Some(self.visit_in(self.clock.zone())) {
+            return self.load_history();
+        }
+        Task::none()
     }
 
     fn go_back(&mut self) -> Task<Message> {
@@ -907,10 +967,7 @@ impl App {
         self.page = page;
         self.list.sel.clear();
         self.rebuild();
-        let load = match self.page {
-            Page::Settings => self.load_plays(),
-            _ => Task::none(),
-        };
+        let load = self.load_page();
         Task::batch([load, self.scroll_page(scroll)])
     }
 
@@ -929,12 +986,12 @@ impl App {
         )
     }
 
-    /// The artists' and genres' pages, open and on the way back, spelled as the library has them
-    /// now. A page whose artist or genre is gone gives way to their list: the answer is where
-    /// that was scrolled to.
-    fn keep_pages(&mut self) -> Option<f32> {
-        let lib = self.lib.clone();
-        let now = |page: &Page| match page {
+    /// `page` as the library and the lists have it now: an artist or a genre spelled as there;
+    /// `None` when what it shows is gone.
+    fn still_there(&self, page: &Page) -> Option<Page> {
+        let lib = &self.lib;
+        match page {
+            Page::Album(key) => (lib.album_index.contains_key(key)).then(|| page.clone()),
             Page::Artist(tag) => {
                 let i = lib.artist_at(tag.as_deref())?;
                 Some(Page::Artist(lib.artist_tag(i)))
@@ -943,23 +1000,46 @@ impl App {
                 let i = lib.genre_at(tag.as_deref())?;
                 Some(Page::Genre(lib.genre_tag(i)))
             }
+            Page::Folder(key) => lib.tree.node(key).map(|_| page.clone()),
+            // Playlists that could not be read are not gone.
+            Page::Playlist(super::extra::PlRef::User(id)) => {
+                let stores = &self.x.stores;
+                (!stores.playlists_known || stores.playlist(id).is_some()).then(|| page.clone())
+            }
             other => Some(other.clone()),
+        }
+    }
+
+    /// The pages open and on the way back, as the library has them now (`old`: the one before).
+    /// An album renamed is followed by its songs, the first of them still there. A page whose
+    /// album, artist, genre, folder or playlist is gone gives way to their list: the answer is
+    /// where that was scrolled to.
+    fn keep_pages(&mut self, old: &Lib) -> Option<f32> {
+        let renamed = |app: &App, page: &Page| {
+            let Page::Album(key) = page else {
+                return None;
+            };
+            let album = &old.catalog.albums[*old.album_index.get(key)?];
+            let song = lj_library::catalog::in_album_order(&album.tracks)
+                .iter()
+                .find_map(|t| app.lib.index_of(t))?;
+            app.lib.album_key(song).map(Page::Album)
         };
-        self.back.retain_mut(|(page, _)| match now(page) {
+        let now = |app: &App, page: &Page| app.still_there(page).or_else(|| renamed(app, page));
+        let mut back = std::mem::take(&mut self.back);
+        back.retain_mut(|(page, _)| match now(self, page) {
             Some(p) => {
                 *page = p;
                 true
             }
             None => false,
         });
-        if let Some(page) = now(&self.page) {
+        self.back = back;
+        if let Some(page) = now(self, &self.page) {
             self.page = page;
             return None;
         }
-        self.page = match self.page {
-            Page::Artist(_) => Page::Artists,
-            _ => Page::Genres,
-        };
+        self.page = self.page.section().unwrap_or(Page::Tracks);
         match self.back.last() {
             Some((page, scroll)) if *page == self.page => {
                 let scroll = *scroll;
@@ -1365,12 +1445,12 @@ impl App {
         }
     }
 
-    /// Row `i` of the queue is what the keys act on now, not the page's rows.
+    /// Row `i` of the queue is what the keys act on now, not the page's rows or cards.
     fn pick_queue_row(&mut self, i: usize) {
         self.queue_sel = Some(i);
         self.queue_sel_id = self.ps.queue.get(i).map(|t| t.id.clone());
-        self.queue_due = None;
         self.list.sel.clear();
+        self.fy.cursor = None;
     }
 
     /// The queue's row the keys act on: picked last, and its list on screen.
@@ -1390,19 +1470,42 @@ impl App {
         self.lib.by_id.get(id).copied()
     }
 
+    /// Row `from` put at `to`; it stays in hand there, so the keys pressed again move it on.
     fn move_queue_row(&mut self, from: usize, to: usize) {
+        if from.max(to) >= self.ps.queue.len() {
+            return;
+        }
         self.pick_queue_row(from);
-        let row = self.ps.queue_row(from);
-        self.send(Command::MoveQueueItem { from: row, to });
-        self.queue_sel = Some(to);
+        if from != to {
+            let row = self.ps.queue_row(from);
+            self.edit_queue(
+                Command::MoveQueueItem { from: row, to },
+                QueueEdit::Move { from, to },
+            );
+            self.queue_sel = Some(to);
+        }
     }
 
-    /// Removes row `i`; the one after it is selected then.
+    /// Removes row `i`; the one after it is in hand then, and shown so: the keys pressed again
+    /// remove that one.
     fn remove_queue_row(&mut self, i: usize) {
-        let rows = self.queue_due.unwrap_or(self.ps.queue.len());
-        self.pick_queue_row(i);
-        self.queue_due = Some(rows.saturating_sub(1));
-        self.send(Command::RemoveQueueItem(self.ps.queue_row(i)));
+        if i >= self.ps.queue.len() {
+            return;
+        }
+        let row = self.ps.queue_row(i);
+        self.edit_queue(Command::RemoveQueueItem(row), QueueEdit::Remove(i));
+        match self.ps.queue.len().checked_sub(1) {
+            Some(last) => self.pick_queue_row(i.min(last)),
+            None => self.queue_sel = None,
+        }
+    }
+
+    /// Sends the listener's edit of the queue to the player and shows it at once.
+    fn edit_queue(&mut self, command: Command, edit: QueueEdit) {
+        self.send(command);
+        let (old, playing) = (self.ps.queue.clone(), self.ps.queue_index);
+        self.queue_edits.make(edit, &mut self.ps);
+        self.queue_changed(&old, playing);
     }
 
     /// The open menu is of the queue's row `i`.
@@ -1428,17 +1531,8 @@ impl App {
         };
         if moved {
             self.drag = None;
-            self.queue_sel = match (self.queue_sel, &self.queue_sel_id, self.queue_due) {
-                // The listener's own removal: the row that moved up into its place.
-                (Some(i), _, Some(rows)) => {
-                    let i = new.len().checked_sub(1).map(|last| i.min(last));
-                    if new.len() <= rows {
-                        self.queue_due = None;
-                        self.queue_sel_id = i.map(|i| new[i].id.clone());
-                    }
-                    i
-                }
-                (Some(i), Some(id), None) => find(i, id),
+            self.queue_sel = match (self.queue_sel, &self.queue_sel_id) {
+                (Some(i), Some(id)) => find(i, id),
                 _ => None,
             };
         }
@@ -1810,7 +1904,9 @@ impl App {
             Action::Rename if self.big => {}
             Action::Rename => return self.key_rename(),
             Action::Focus(_) => {}
-            Action::MoveItem(d) if self.pages_open() => self.key_move_page(d),
+            Action::MoveItem(d) if self.pages_open() && self.queue_in_hand().is_none() => {
+                self.key_move_page(d)
+            }
             Action::MoveItem(d) => {
                 let in_playlist = matches!(self.page, Page::Playlist(super::extra::PlRef::User(_)))
                     && !self.x.pl_positions.is_empty()

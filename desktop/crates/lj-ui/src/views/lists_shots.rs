@@ -101,6 +101,7 @@ fn hidden_tracks_that_cannot_be_read_are_said_once_and_read_again_when_the_windo
     assert!(!a.x.stores.hidden_known);
     a.x.snack = None;
     let _ = a.rebuild_library();
+    let _ = a.update(Message::Nothing);
     assert_eq!(
         a.x.snack.as_ref().map(|s| s.text.as_str()),
         Some(s::hidden_unreadable())
@@ -108,6 +109,7 @@ fn hidden_tracks_that_cannot_be_read_are_said_once_and_read_again_when_the_windo
     // Said once, not at every rebuild.
     a.x.snack = None;
     let _ = a.rebuild_library();
+    let _ = a.update(Message::Nothing);
     assert!(a.x.snack.is_none());
     // Coming back to the window with the file readable again reads it and rebuilds.
     std::fs::remove_dir(&hidden).unwrap();
@@ -130,10 +132,12 @@ fn exclusions_that_cannot_be_read_are_said_once_and_read_again_when_the_window_c
     a.settings.smart_enabled = true;
     a.x.snack = None;
     let _ = a.rebuild_library();
+    let _ = a.update(Message::Nothing);
     let told = |a: &App| a.x.snack.as_ref().map(|s| s.text.clone());
     assert_eq!(told(&a).as_deref(), Some(s::exclusions_unreadable()));
     a.x.snack = None;
     let _ = a.rebuild_library();
+    let _ = a.update(Message::Nothing);
     assert_eq!(told(&a), None, "said once");
     // Readable again: another program's folder gone, the file back.
     std::fs::remove_dir(&file).unwrap();
@@ -146,6 +150,7 @@ fn exclusions_that_cannot_be_read_are_said_once_and_read_again_when_the_window_c
     let _ = a.update(Message::Focus(true));
     assert!(a.x.stores.track_excluded(&song));
     let _ = a.rebuild_library();
+    let _ = a.update(Message::Nothing);
     assert_eq!(told(&a), None);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -176,5 +181,22 @@ fn an_export_that_leaves_something_out_says_how_much() {
              didn't fit in it and were left out; they stay on this computer."
         )
     );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Removing a song is the first time the library is built with SMART on and its exclusions
+/// unread: the listener is told of both, and the removal keeps its Undo.
+#[test]
+fn unread_exclusions_are_told_along_with_a_removed_song() {
+    let root = scratch("lists-exclusions-unread");
+    std::fs::create_dir_all(root.join("data").join(names::SMART_EXCLUSIONS)).unwrap();
+    let mut a = booted(&root);
+    assert!(!a.x.stores.exclusions_known);
+    let _ = a.update(Message::X(X::Hide(Arc::from([0]))));
+    let snack = a.x.snack.as_ref().expect("a line");
+    for words in [s::hidden(1), s::exclusions_unreadable().to_string()] {
+        assert!(snack.text.lines().any(|l| l == words), "{}", snack.text);
+    }
+    assert!(snack.undo.is_some());
     let _ = std::fs::remove_dir_all(&root);
 }

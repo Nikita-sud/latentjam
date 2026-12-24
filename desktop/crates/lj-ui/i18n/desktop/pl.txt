@@ -132,22 +132,6 @@ pl: Odczytywanie Twojej muzyki…
 en: Close queue
 pl: Zamknij kolejkę
 
-[soon]
-en: This page is not in the desktop app yet. It comes in a later version.
-pl: Tej strony nie ma jeszcze w aplikacji na komputer. Pojawi się w jednej z kolejnych wersji.
-
-[playlists_soon]
-en: Your playlists and the automatic ones.
-pl: Twoje playlisty i te automatyczne.
-
-[folders_soon]
-en: Your music by the folders it lives in.
-pl: Twoja muzyka według folderów, w których się znajduje.
-
-[statistics_soon]
-en: What you listen to, and when.
-pl: Czego słuchasz i kiedy.
-
 [map_hint]
 ## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
 en: Scroll to zoom, drag to move.

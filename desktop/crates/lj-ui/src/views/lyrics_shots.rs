@@ -330,6 +330,38 @@ fn the_lyrics_list_travels_to_each_line_and_wants_no_frames_once_there() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The machine's date set back an hour while a hand holds the list, or while the list travels:
+/// the hold still ends after its four seconds and the travel after its own time.
+#[test]
+fn a_date_set_back_holds_neither_the_lyrics_nor_their_travel() {
+    use crate::app::clock::Clock;
+    const HOUR: i64 = 3_600_000;
+    let root = scratch("lyrics-date");
+    let mut a = super::library_shots::window(&root, tracks());
+    let playing = TrackDescriptor::from(&tracks()[0]);
+    let id = playing.id.0.clone();
+    a.ps.track = Some(playing);
+    let _ = a.update(Message::TogglePanel(Panel::Lyrics));
+    let _ = a.update(Message::Lyrics(id, Some(song_words())));
+    let (start, zone) = (a.clock.now_ms(), a.clock.zone());
+    let _ = a.update(Message::LyricsHand(false));
+    let over = Clock::pinned(start + lyrics::HOLD_MS, zone.clone()).set_by(-HOUR);
+    a.set_clock(over);
+    let _ = a.update(Message::LyricsHoldOver);
+    let aimed = lyrics::Aimed {
+        shown: 0.0,
+        to: 120.0,
+        view: 600.0,
+    };
+    let _ = a.update(Message::LyricsAimed(aimed));
+    assert!(a.lyrics_glide.running(), "the hold is over");
+    let there = start + lyrics::HOLD_MS + lyrics::GLIDE_MS;
+    a.set_clock(Clock::pinned(there, zone).set_by(-2 * HOUR));
+    let _ = a.update(Message::Frame);
+    assert!(!a.lyrics_glide.running(), "the list is there");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn the_lyrics_button_shows_only_for_a_song_with_lyrics_or_while_the_panel_is_open() {
     let root = scratch("lyrics-button");

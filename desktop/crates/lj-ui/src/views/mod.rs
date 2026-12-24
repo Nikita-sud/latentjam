@@ -51,7 +51,11 @@ mod playlists;
 #[cfg(test)]
 mod privacy_shots;
 #[cfg(test)]
+mod queue_tests;
+#[cfg(test)]
 mod rescan_tests;
+#[cfg(test)]
+mod return_tests;
 mod rows;
 #[cfg(test)]
 mod rtl_shots;

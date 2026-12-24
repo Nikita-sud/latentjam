@@ -132,22 +132,6 @@ he: המוזיקה שלך נקראת…
 en: Close queue
 he: סגירת התור
 
-[soon]
-en: This page is not in the desktop app yet. It comes in a later version.
-he: העמוד הזה עדיין לא זמין באפליקציה למחשב. הוא יגיע בגרסה מאוחרת יותר.
-
-[playlists_soon]
-en: Your playlists and the automatic ones.
-he: הפלייליסטים שלך והפלייליסטים האוטומטיים.
-
-[folders_soon]
-en: Your music by the folders it lives in.
-he: המוזיקה שלך לפי התיקיות שבהן היא נמצאת.
-
-[statistics_soon]
-en: What you listen to, and when.
-he: מה מושמע אצלך, ומתי.
-
 [map_hint]
 ## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
 en: Scroll to zoom, drag to move.

@@ -132,22 +132,6 @@ ja: 音楽を読み込んでいます…
 en: Close queue
 ja: キューを閉じる
 
-[soon]
-en: This page is not in the desktop app yet. It comes in a later version.
-ja: このページはデスクトップ版にはまだありません。今後のバージョンで追加されます。
-
-[playlists_soon]
-en: Your playlists and the automatic ones.
-ja: あなたのプレイリストと自動プレイリスト。
-
-[folders_soon]
-en: Your music by the folders it lives in.
-ja: 保存されているフォルダごとに音楽を表示します。
-
-[statistics_soon]
-en: What you listen to, and when.
-ja: 何を、いつ聴いているか。
-
 [map_hint]
 ## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
 en: Scroll to zoom, drag to move.

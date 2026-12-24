@@ -132,22 +132,6 @@ tr: Müziğiniz okunuyor…
 en: Close queue
 tr: Sırayı kapat
 
-[soon]
-en: This page is not in the desktop app yet. It comes in a later version.
-tr: Bu sayfa masaüstü uygulamasında henüz yok. Sonraki bir sürümde gelecek.
-
-[playlists_soon]
-en: Your playlists and the automatic ones.
-tr: Çalma listeleriniz ve otomatik listeler.
-
-[folders_soon]
-en: Your music by the folders it lives in.
-tr: Müziğiniz, bulunduğu klasörlere göre.
-
-[statistics_soon]
-en: What you listen to, and when.
-tr: Ne dinlediğiniz ve ne zaman dinlediğiniz.
-
 [map_hint]
 ## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
 en: Scroll to zoom, drag to move.

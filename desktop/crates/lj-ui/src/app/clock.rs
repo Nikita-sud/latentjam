@@ -13,12 +13,15 @@ use lj_platform::LocalZone;
 pub struct Clock {
     /// A fixed instant (ms since 1970, UTC) and zone; `None` reads the machine's.
     pinned: Option<(i64, LocalZone)>,
+    /// How far a pinned clock's date was set from the time that passed.
+    #[cfg(test)]
+    set_by_ms: i64,
 }
 
 impl Clock {
     /// The machine's clock and zone.
     pub fn system() -> Clock {
-        Clock { pinned: None }
+        Clock::default()
     }
 
     /// A clock stopped at `now_ms` in `zone`.
@@ -26,6 +29,17 @@ impl Clock {
     pub fn pinned(now_ms: i64, zone: LocalZone) -> Clock {
         Clock {
             pinned: Some((now_ms, zone)),
+            set_by_ms: 0,
+        }
+    }
+
+    /// The same moment on a machine whose date was set `ms` on (back when negative).
+    #[cfg(test)]
+    pub fn set_by(self, ms: i64) -> Clock {
+        let (now, zone) = self.pinned.expect("a pinned clock");
+        Clock {
+            pinned: Some((now + ms, zone)),
+            set_by_ms: self.set_by_ms + ms,
         }
     }
 
@@ -37,6 +51,18 @@ impl Clock {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_millis() as i64),
         }
+    }
+
+    /// Milliseconds of a clock that only goes on, for waits and movements: the machine's date set
+    /// back or forward does not touch it.
+    pub fn steady_ms(&self) -> i64 {
+        #[cfg(test)]
+        if let Some((now, _)) = &self.pinned {
+            return *now - self.set_by_ms;
+        }
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        let start = START.get_or_init(std::time::Instant::now);
+        i64::try_from(start.elapsed().as_millis()).unwrap_or(i64::MAX)
     }
 
     /// The local zone, read again from the machine each time when not pinned (it may change

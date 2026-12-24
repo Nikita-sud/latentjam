@@ -132,22 +132,6 @@ it: Lettura della tua musica…
 en: Close queue
 it: Chiudi la coda
 
-[soon]
-en: This page is not in the desktop app yet. It comes in a later version.
-it: Questa pagina non è ancora nell’app desktop. Arriverà in una versione successiva.
-
-[playlists_soon]
-en: Your playlists and the automatic ones.
-it: Le tue playlist e quelle automatiche.
-
-[folders_soon]
-en: Your music by the folders it lives in.
-it: La tua musica in base alle cartelle in cui si trova.
-
-[statistics_soon]
-en: What you listen to, and when.
-it: Cosa ascolti, e quando.
-
 [map_hint]
 ## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
 en: Scroll to zoom, drag to move.

@@ -681,12 +681,11 @@ impl App {
                     Some(d) => self.take_restored_settings(d),
                     None => Task::none(),
                 };
-                self.x.stats = None;
                 self.rebuild();
                 Task::batch([
                     settings,
                     self.rebuild_library(),
-                    self.load_plays(),
+                    self.reread_history(),
                     self.show_snack(text),
                 ])
             }

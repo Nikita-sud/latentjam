@@ -460,6 +460,9 @@ pub struct State {
     pub hidden_unread_said: bool,
     /// The same for the exclusions (`exclusions_unreadable`).
     pub exclusions_unread_said: bool,
+    /// These words, to tell once the message in hand is dealt with: its own line, with its Undo,
+    /// comes first and does not cover them.
+    pub(super) unread_notice: Option<String>,
     /// [`App::settle_playlist_orders`] ran.
     orders_settled: bool,
     /// The "Clear history" sent to the player and not answered yet (the number it carries):
@@ -472,6 +475,9 @@ pub struct State {
     /// The number of the last play count read asked for ([`App::load_plays`]): an answer of an
     /// earlier one (started before a "Clear history", say) is dropped, never shown over it.
     pub plays_asked: u64,
+    /// The history, the day and the zone the open page was last read for
+    /// ([`App::load_history`]).
+    pub(super) history_read: Option<super::foryou::Visit>,
     /// The player's error the listener was last told of ([`App::tell_player_error`]), as it
     /// was keyed: told once, not again at every state until it changes or clears.
     pub error_told: Option<String>,
@@ -543,10 +549,12 @@ impl State {
             m3u_waiting: Vec::new(),
             hidden_unread_said: false,
             exclusions_unread_said: false,
+            unread_notice: None,
             orders_settled: false,
             clearing_history: None,
             history_left: false,
             plays_asked: 0,
+            history_read: None,
             error_told: None,
             file_told: None,
             smart: Default::default(),
@@ -893,11 +901,9 @@ impl App {
             eprintln!("[ui] SMART exclusions not read: SMART does not know them");
             unread.push(s::exclusions_unreadable());
         }
-        let notice = if unread.is_empty() {
-            Task::none()
-        } else {
-            self.show_snack(unread.join("\n"))
-        };
+        if !unread.is_empty() {
+            self.x.unread_notice = Some(unread.join("\n"));
+        }
         let scanned = self.x.scanned.clone();
         self.x.hidden_rows = hidden_rows(&self.x.scanned, &self.x.stores.hidden_set);
         let mut hidden = self.x.stores.hidden_set.clone();
@@ -931,7 +937,7 @@ impl App {
         let g = self.x.scanned_by;
         self.x.library_builds += 1;
         let number = self.x.library_builds;
-        let build = blocking(
+        blocking(
             move || {
                 // The player gets the same list when the library is ready (`LibraryReady`).
                 let tracks: Arc<[lj_core::Track]> = if hidden.is_empty() {
@@ -951,8 +957,7 @@ impl App {
                 lib
             },
             move |lib| Message::LibraryReady(g, lib),
-        );
-        Task::batch([build, notice])
+        )
     }
 
     /// A snackbar without Undo.
@@ -1252,9 +1257,7 @@ impl App {
                 Some(Sections::with_folders(n, vec![(String::new(), songs)]))
             }
             Page::Statistics => {
-                if self.x.stats.is_none() {
-                    // Asked for in `go`.
-                }
+                // Read by `load_history`.
                 Some(Sections::default())
             }
             _ => None,
@@ -2646,7 +2649,12 @@ impl App {
             known: true,
             ..Plays::default()
         });
-        // Statistics being read from before the clearing are dropped when they come.
+        self.reread_history()
+    }
+
+    /// The history's files were written anew (cleared, restored, imported, merged): what was read
+    /// of them before is dropped, also what still comes, and read again.
+    pub(super) fn reread_history(&mut self) -> Task<Message> {
         self.x.stats = None;
         self.x.stats_for += 1;
         let mut plays = self.load_plays();

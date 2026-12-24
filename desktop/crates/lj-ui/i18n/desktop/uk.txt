@@ -132,22 +132,6 @@ uk: Читаємо вашу музику…
 en: Close queue
 uk: Закрити чергу
 
-[soon]
-en: This page is not in the desktop app yet. It comes in a later version.
-uk: Цієї сторінки поки немає в застосунку для комп’ютера. Вона з’явиться в одній із наступних версій.
-
-[playlists_soon]
-en: Your playlists and the automatic ones.
-uk: Ваші та автоматичні плейлисти.
-
-[folders_soon]
-en: Your music by the folders it lives in.
-uk: Ваша музика за теками, у яких вона лежить.
-
-[statistics_soon]
-en: What you listen to, and when.
-uk: Що ви слухаєте і коли.
-
 [map_hint]
 ## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
 en: Scroll to zoom, drag to move.

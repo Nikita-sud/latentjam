@@ -665,7 +665,7 @@ fn groups<'a>(app: &'a App) -> El<'a> {
 fn album_page<'a>(app: &'a App, f: &Frame, key: &str) -> El<'a> {
     let p = app.look.p;
     let Some(&a) = app.lib.album_index.get(key) else {
-        return placeholder(app, &Page::Albums);
+        return gone(app, &Page::Albums);
     };
     let album = &app.lib.catalog.albums[a];
     let head: El<'a> = if app.picking() {
@@ -878,7 +878,7 @@ fn group_page<'a>(app: &'a App, f: &Frame) -> El<'a> {
                 &a.tracks[..],
                 Some(a.album_count),
             ),
-            None => return placeholder(app, &Page::Artists),
+            None => return gone(app, &Page::Artists),
         },
         Page::Genre(tag) => match app.lib.genre_at(tag.as_deref()).map(|i| &catalog.genres[i]) {
             Some(g) => (
@@ -886,9 +886,9 @@ fn group_page<'a>(app: &'a App, f: &Frame) -> El<'a> {
                 &g.tracks[..],
                 None,
             ),
-            None => return placeholder(app, &Page::Genres),
+            None => return gone(app, &Page::Genres),
         },
-        _ => return placeholder(app, &app.page),
+        _ => return gone(app, &app.page),
     };
     let items = &app.list.sections.items;
     let chapters = matches!(items.first(), Some(crate::app::library::Item::Chapter(_)));
@@ -1150,31 +1150,11 @@ pub(super) fn library_empty<'a>(app: &'a App, f: &Frame) -> El<'a> {
     main_area(app, head, body, false)
 }
 
-pub(super) fn placeholder<'a>(app: &'a App, page: &Page) -> El<'a> {
-    let p = app.look.p;
+/// A page whose album, artist or genre is not there: `keep_pages` and `go` lead to its list, so
+/// this is never seen.
+fn gone<'a>(app: &'a App, page: &Page) -> El<'a> {
     let head = header(app, Head::new(page_name(page)));
-    let line = match page {
-        Page::Playlists => s::playlists_soon(),
-        Page::Folders => s::folders_soon(),
-        Page::Statistics => s::statistics_soon(),
-        _ => "",
-    };
-    let body = column![
-        Space::new().height(Length::Fill),
-        container(icon(
-            crate::views::sidebar::page_icon(page),
-            40.0,
-            p.dim,
-            false
-        ))
-        .center_x(Length::Fill),
-        Space::new().height(16),
-        container(empty_state(p, line, s::soon(), None))
-            .height(Length::Shrink)
-            .center_x(Length::Fill),
-        Space::new().height(Length::FillPortion(2)),
-    ];
-    main_area(app, head, body.into(), false)
+    main_area(app, head, Space::new().height(Length::Fill).into(), false)
 }
 
 pub(super) fn card<'a>(app: &'a App, title: &str, inner: El<'a>) -> El<'a> {

@@ -132,22 +132,6 @@ ar: جارٍ قراءة موسيقاك…
 en: Close queue
 ar: إغلاق قائمة الانتظار
 
-[soon]
-en: This page is not in the desktop app yet. It comes in a later version.
-ar: هذه الصفحة غير متوفرة في تطبيق سطح المكتب بعد. ستتوفر في إصدار لاحق.
-
-[playlists_soon]
-en: Your playlists and the automatic ones.
-ar: قوائم تشغيلك والقوائم التلقائية.
-
-[folders_soon]
-en: Your music by the folders it lives in.
-ar: موسيقاك حسب المجلدات التي توجد فيها.
-
-[statistics_soon]
-en: What you listen to, and when.
-ar: ما تستمع إليه، ومتى.
-
 [map_hint]
 ## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
 en: Scroll to zoom, drag to move.

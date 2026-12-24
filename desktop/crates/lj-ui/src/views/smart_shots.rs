@@ -1291,7 +1291,7 @@ fn the_for_you_page_cost_on_the_stand() {
 }
 
 /// A WAV of `seconds` of silence (16-bit stereo, 44.1 kHz).
-fn silent_wav(path: &Path, seconds: f32) {
+pub(super) fn silent_wav(path: &Path, seconds: f32) {
     let frames = (44_100.0 * seconds) as u32;
     let data = frames * 4;
     let mut b = Vec::with_capacity(44 + data as usize);
