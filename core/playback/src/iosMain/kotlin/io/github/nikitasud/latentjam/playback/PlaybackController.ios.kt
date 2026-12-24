@@ -1715,7 +1715,7 @@ internal class IosPlaybackController(
         if (!loaded && previousIndex in queue.indices) {
             // Every candidate was unreadable. Keep the last real row parked rather than publishing
             // whichever dead candidate happened to be tried last.
-            restorePreviousPlayback(previousIndex, previousPositionMs, wasPlaying = false)
+            restorePreviousPlayback(previousIndex, parkedPositionMs(cause, previousPositionMs), wasPlaying = false)
         }
         pushState()
     }

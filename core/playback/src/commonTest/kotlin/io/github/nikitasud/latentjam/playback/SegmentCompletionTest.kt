@@ -122,6 +122,12 @@ class SegmentCompletionTest {
     }
 
     @Test
+    fun `a song that ended before unreadable rows is parked at its start and one left by Next where it was`() {
+        assertEquals(0L, parkedPositionMs(StartCause.AUTO_ADVANCE, positionMs = 239_990L))
+        assertEquals(61_000L, parkedPositionMs(StartCause.SKIP_NEXT, positionMs = 61_000L))
+    }
+
+    @Test
     fun `a Play on a row remembered as ended moves on when there is something to move on to`() {
         assertTrue(playsOutRememberedEnd(endRemembered = true, repeatOne = false, smart = false, rowsAhead = 1))
         assertTrue(playsOutRememberedEnd(endRemembered = true, repeatOne = true, smart = false, rowsAhead = 0))

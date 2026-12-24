@@ -82,6 +82,14 @@ internal fun itemEnd(
  */
 internal fun stopsWithNothingAhead(cause: StartCause): Boolean = cause != StartCause.SKIP_NEXT
 
+/**
+ * Where the row that was playing is cued again when no row after it could be opened. A track that ended goes back to
+ * its start, so that Play plays it: left at its end, Play sounded its last frame, met the same unreadable rows and
+ * stopped again, every time. A Next that found nothing leaves the track where it was.
+ */
+internal fun parkedPositionMs(cause: StartCause, positionMs: Long): Long =
+    if (cause == StartCause.AUTO_ADVANCE) 0L else positionMs
+
 /** The whole table: what a node's notice comes to. */
 internal enum class CompletionMeaning { IGNORE, CUE_AGAIN, ADVANCE, REMEMBER_ENDED }
 
