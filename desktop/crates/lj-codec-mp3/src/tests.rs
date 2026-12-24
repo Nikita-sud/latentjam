@@ -367,3 +367,30 @@ fn frame_decoder_matches_the_stream_reader() {
         assert!(d.decode(&[0, 1, 2, 3], &mut out).is_none());
     }
 }
+
+/// A tag frame that says "0 frames" (a writer that never came back to fill it in) says nothing:
+/// the track is played whole and has a length.
+#[test]
+fn a_tag_frame_with_no_frames_counted_does_not_end_the_track() {
+    let stream = layer3_stream(&l3(44100, GenMode::Stereo, false, 40), 9);
+    let want = decode_out(&stream);
+    let head = [0xFF, 0xFB, 0x90, 0x00];
+    let len = FrameHeader::parse(&head).unwrap().frame_len().unwrap();
+    let tag = |fill: &dyn Fn(&mut [u8])| {
+        let mut f = vec![0u8; len];
+        f[..4].copy_from_slice(&head);
+        fill(&mut f[36..]);
+        f
+    };
+    let info = tag(&|t| {
+        t[..8].copy_from_slice(b"Info\0\0\0\x01");
+        t[12..21].copy_from_slice(b"LAME3.100");
+    });
+    let vbri = tag(&|t| t[..4].copy_from_slice(b"VBRI"));
+    for tag in [info, vbri] {
+        let file = [tag, stream.clone()].concat();
+        assert!(decode_out(&file) == want);
+        let d = Mp3Decoder::new(Mp3Reader::new(Cursor::new(file)).unwrap());
+        assert!(d.duration_ms().unwrap() > 500, "{:?}", d.duration_ms());
+    }
+}

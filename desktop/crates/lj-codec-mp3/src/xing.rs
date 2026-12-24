@@ -21,7 +21,8 @@ pub enum TagKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TagInfo {
     pub kind: TagKind,
-    /// Audio frames in the stream (the tag frame itself not counted).
+    /// Audio frames in the stream (the tag frame itself not counted). `None` too when the tag
+    /// says 0: its writer never filled the count in.
     pub frames: Option<u32>,
     pub bytes: Option<u32>,
     /// The Xing seek table: 100 entries, byte position / file size * 256 at each percent.
@@ -79,7 +80,7 @@ fn parse_xing(frame: &[u8], off: usize) -> Option<TagInfo> {
         lame_crc_ok: None,
     };
     if flags & 1 != 0 {
-        t.frames = be32(frame, p);
+        t.frames = be32(frame, p).filter(|&n| n > 0);
         p += 4;
     }
     if flags & 2 != 0 {
@@ -132,7 +133,7 @@ fn parse_vbri(frame: &[u8]) -> Option<TagInfo> {
     let frames = be32(frame, off + 14)?;
     Some(TagInfo {
         kind: TagKind::Vbri,
-        frames: Some(frames),
+        frames: Some(frames).filter(|&n| n > 0),
         bytes: Some(bytes),
         toc: None,
         gapless: None,
