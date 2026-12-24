@@ -128,6 +128,8 @@ internal class HeldResumeQueue(
     val saved: ResumePlayback,
     /** For each restored row, its place in [saved]'s queue. */
     val restoredIndices: List<Int>,
+    /** The same for the source of [saved]'s queue. */
+    private val restoredSourceIndices: List<Int>,
     /** What the player said of the listener's hand when the hold was made; null where that was not taken. */
     val madeAt: ResumeHoldMoment? = null,
 ) {
@@ -172,8 +174,10 @@ internal class HeldResumeQueue(
      */
     fun storedFor(live: ResumePlayback): ResumePlayback? {
         if (!holds(live)) return null
-        val now = merged?.takeIf { it.liveIds === live.queueTrackIds && it.liveSourceIds === live.sourceQueueTrackIds }
-            ?: merge(live.queueTrackIds, live.sourceQueueTrackIds).also { merged = it }
+        // Null where the live source is too long to be saved: its rows are not known then.
+        val liveSourceIds = live.sourceQueueTrackIds.takeIf { live.sourceQueuePersisted }
+        val now = merged?.takeIf { it.liveIds === live.queueTrackIds && it.liveSourceIds === liveSourceIds }
+            ?: merge(live.queueTrackIds, liveSourceIds).also { merged = it }
         return saved.copy(
             trackId = live.trackId,
             shuffleMode = live.shuffleMode,
@@ -192,7 +196,7 @@ internal class HeldResumeQueue(
 
     private class MergedQueue(
         val liveIds: List<String>,
-        val liveSourceIds: List<String>,
+        val liveSourceIds: List<String>?,
         val ids: List<String>,
         /** For each live row, its place in [ids]. */
         val places: IntArray,
@@ -201,8 +205,27 @@ internal class HeldResumeQueue(
         val waitingPlanPositions: Map<String, Int>,
     )
 
-    private fun merge(liveIds: List<String>, liveSourceIds: List<String>): MergedQueue {
-        val stored = storedPlaces(liveIds)
+    private fun merge(liveIds: List<String>, liveSourceIds: List<String>?): MergedQueue {
+        val queue = mergeRows(saved.queueTrackIds, restoredIndices, liveIds)
+        // The source follows the listener as the queue does: a row they removed or moved stays so. A source that was
+        // not stored is built anew from its name.
+        val sourceIds = if (saved.sourceQueuePersisted && liveSourceIds != null) {
+            mergeRows(saved.sourceQueueTrackIds, restoredSourceIndices, liveSourceIds).ids
+        } else {
+            saved.sourceQueueTrackIds
+        }
+        return MergedQueue(
+            liveIds, liveSourceIds, queue.ids, queue.places, sourceIds,
+            waitingContinuations = saved.smartContinuationIds.filterTo(HashSet()) { it in queue.waitingIds },
+            waitingPlanPositions = saved.smartPlanPositions.filterKeys { it in queue.waitingIds },
+        )
+    }
+
+    private class MergedRows(val ids: List<String>, val places: IntArray, val waitingIds: Set<String>)
+
+    /** [liveIds] with the rows of [savedIds] among them that the player was not given, which is all but [restoredIndices]. */
+    private fun mergeRows(savedIds: List<String>, restoredIndices: List<Int>, liveIds: List<String>): MergedRows {
+        val stored = storedPlaces(savedIds, restoredIndices, liveIds)
         val inPlayer = liveIds.toHashSet()
         val kept = stored.toHashSet()
         val restored = restoredIndices.toHashSet()
@@ -210,7 +233,7 @@ internal class HeldResumeQueue(
         // ones behind none (-1) open the queue. A track that is in the player by now waits no longer.
         val waiting = HashMap<Int, MutableList<String>>()
         var behind = -1
-        saved.queueTrackIds.forEachIndexed { index, id ->
+        savedIds.forEachIndexed { index, id ->
             if (index in restored) {
                 if (index in kept) behind = index
             } else if (id !in inPlayer) {
@@ -239,28 +262,15 @@ internal class HeldResumeQueue(
                 for (added in row + 1 until next) places[added] += behindRow.size
             }
         }
-
-        // The source keeps its own waiting rows too, and gains what was added since.
-        val sourceIds = if (saved.sourceQueuePersisted) {
-            val known = saved.sourceQueueTrackIds.toHashSet()
-            liveSourceIds.filterNot { it in known }.let { added ->
-                if (added.isEmpty()) saved.sourceQueueTrackIds else saved.sourceQueueTrackIds + added
-            }
-        } else {
-            saved.sourceQueueTrackIds
-        }
-        return MergedQueue(
-            liveIds, liveSourceIds, ids, places, sourceIds,
-            waitingContinuations = saved.smartContinuationIds.filterTo(HashSet()) { it in waitingIds },
-            waitingPlanPositions = saved.smartPlanPositions.filterKeys { it in waitingIds },
-        )
+        return MergedRows(ids, places, waitingIds)
     }
 
     /**
-     * For each live row its place in the stored queue, -1 for one added since. Rows that stand as they did at the
+     * For each live row its place in [savedIds], -1 for one added since. Rows that stand as they did at the
      * start and at the end are those; what is left between them, where an edit was made, is told by id.
      */
-    private fun storedPlaces(liveIds: List<String>): IntArray {
+    private fun storedPlaces(savedIds: List<String>, restoredIndices: List<Int>, liveIds: List<String>): IntArray {
+        val restoredIds = restoredIndices.map { savedIds[it] }
         val places = IntArray(liveIds.size) { -1 }
         var from = 0
         while (from < liveIds.size && from < restoredIds.size && liveIds[from] == restoredIds[from]) {
@@ -293,7 +303,9 @@ internal fun heldResumeQueue(
 ): HeldResumeQueue? {
     if (authoritative || restoredIndices.isEmpty()) return null
     val shortened = restoredIndices.size < saved.queueTrackIds.size || saved.sourceQueueTrackIds.any { !known(it) }
-    return if (shortened) HeldResumeQueue(saved, restoredIndices, madeAt) else null
+    if (!shortened) return null
+    val restoredSourceIndices = saved.sourceQueueTrackIds.indices.filter { known(saved.sourceQueueTrackIds[it]) }
+    return HeldResumeQueue(saved, restoredIndices, restoredSourceIndices, madeAt)
 }
 
 /**
