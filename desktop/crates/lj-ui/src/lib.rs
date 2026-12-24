@@ -20,6 +20,7 @@ mod test_wait;
 mod theme;
 mod ui;
 mod views;
+mod writing;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -97,6 +98,18 @@ pub fn is_playlist_file(path: &std::path::Path) -> bool {
 
 pub use covers::trim as trim_covers;
 pub use leftovers::sweep_leftover_temps;
+pub use writing::Writing;
+
+/// "Saving…" in the window's language, for what the system shows while the program ends.
+pub fn saving_words() -> String {
+    strings::saving().to_string()
+}
+
+/// Returns once the window's settings asked to be saved so far are in the data folder `data`, or
+/// could not be written.
+pub fn wait_settings_saved(data: &std::path::Path) {
+    settings::Settings::wait_saved(data);
+}
 
 /// The title and words of the message a start shows when another copy of the program uses its
 /// data folder `data`, in the system's language (the settings are that copy's file, so they are
@@ -124,6 +137,8 @@ pub struct Deps {
     pub smart: Arc<lj_smart_service::SmartService>,
     /// Requests from outside the window ([`outside`]).
     pub outside: OutsideInbox,
+    /// The jobs on music files, which the end of the program waits for.
+    pub writing: Writing,
 }
 
 /// Roboto 3.015 (variable: weights 100–900, widths 75–100), Open Font License 1.1.

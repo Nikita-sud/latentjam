@@ -10,6 +10,11 @@
 //! its cross, from the taskbar or with Alt+F4 is another matter: the toolkit sees that close and
 //! `run` returns as usual.
 //!
+//! Windows waits some five seconds for the answer of a program without a visible window, then
+//! stops it. While there is a reason to wait for longer ([`session_end_waits_for`]) the program
+//! gives it to Windows, which then shows it and leaves it to the person whether to wait or to end
+//! the program all the same.
+//!
 //! An installer that is to replace the running program asks in the same two messages, with a mark
 //! on them (`ENDSESSION_CLOSEAPP`): the system's Restart Manager sends them. The uninstaller sends
 //! the same two itself. The session goes on then and nobody stops the process, so after the saving
@@ -22,6 +27,7 @@ use std::sync::{Mutex, Once, PoisonError};
 use windows_sys::core::BOOL;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Shutdown::{ShutdownBlockReasonCreate, ShutdownBlockReasonDestroy};
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, EnumWindows, GetMessageW,
@@ -37,9 +43,29 @@ pub const SESSION_END_WINDOW_CLASS: &str = "LatentJamSessionEnd";
 static HANDLER: Mutex<Option<Box<dyn Fn() + Send>>> = Mutex::new(None);
 static WINDOW: Once = Once::new();
 
+type Reason = Box<dyn Fn() -> Option<String> + Send>;
+static REASON: Mutex<Option<Reason>> = Mutex::new(None);
+
+/// `reason` is asked when the session is about to end: the words Windows shows while the handler
+/// of [`on_session_end`] takes longer than a few seconds, or `None` when it will not.
+pub fn session_end_waits_for(reason: impl Fn() -> Option<String> + Send + 'static) {
+    *REASON.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(reason));
+}
+
+/// Gives Windows the reason to wait, when there is one. On the thread of `window`, as Windows
+/// asks.
+fn ask_for_time(window: HWND) {
+    let reason = REASON.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(words) = reason.as_ref().and_then(|r| r()) {
+        let words: Vec<u16> = words.encode_utf16().chain(Some(0)).collect();
+        // SAFETY: a window of this thread; Windows copies the NUL-terminated words.
+        unsafe { ShutdownBlockReasonCreate(window, words.as_ptr()) };
+    }
+}
+
 /// Calls `handler` when Windows ends the session: signing out, restarting, shutting down. The
 /// process is stopped right after the handler returns, and Windows waits only a few seconds for
-/// it, so it saves and does nothing else.
+/// it (but see [`session_end_waits_for`]), so it saves and does nothing else.
 ///
 /// Also when an installer asks the program to make way for a new version; the program's visible
 /// windows are then closed after the handler returns, as if by their cross.
@@ -117,7 +143,10 @@ unsafe extern "system" fn window_proc(
 ) -> LRESULT {
     match message {
         // "May the session end?" Yes: the player holds nothing a person must be asked about.
-        WM_QUERYENDSESSION => 1,
+        WM_QUERYENDSESSION => {
+            ask_for_time(window);
+            1
+        }
         // "It is ending" (or, with 0, "it is not after all": somebody else said no).
         WM_ENDSESSION => {
             if wparam != 0 {
@@ -129,6 +158,8 @@ unsafe extern "system" fn window_proc(
                 {
                     handler();
                 }
+                // SAFETY: a window of this thread; without a reason given this does nothing.
+                unsafe { ShutdownBlockReasonDestroy(window) };
                 // After the saving, which a log no one reads must not hold up; then the last
                 // lines are in the log before Windows stops the process.
                 note(if make_way {
@@ -140,6 +171,9 @@ unsafe extern "system" fn window_proc(
                 if make_way {
                     close_visible_windows();
                 }
+            } else {
+                // SAFETY: as above.
+                unsafe { ShutdownBlockReasonDestroy(window) };
             }
             0
         }
@@ -252,6 +286,51 @@ mod tests {
         assert_eq!(first.load(Ordering::SeqCst), 0);
     }
 
+    /// The reason is Windows' to show from the question on, and gone once the saving is done.
+    #[test]
+    fn a_long_saving_gives_windows_its_reason() {
+        use windows_sys::Win32::System::Shutdown::ShutdownBlockReasonQuery;
+        if std::env::var_os(REASON_ENV).is_none() {
+            // The handlers are the process's: a process of its own, beside the other tests.
+            let module = module_path!().split_once("::").unwrap().1;
+            let status = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    &format!("{module}::a_long_saving_gives_windows_its_reason"),
+                ])
+                .env(REASON_ENV, "1")
+                .status()
+                .unwrap();
+            assert!(status.success(), "{status}");
+            return;
+        }
+        fn given(window: HWND) -> Option<String> {
+            let mut words = [0u16; 64];
+            let mut length = words.len() as u32;
+            // SAFETY: a live window, and a valid place of the length told.
+            let ok = unsafe { ShutdownBlockReasonQuery(window, words.as_mut_ptr(), &mut length) };
+            let end = words.iter().position(|&c| c == 0).unwrap_or(0);
+            (ok != 0).then(|| String::from_utf16_lossy(&words[..end]))
+        }
+        session_end_waits_for(|| Some("Saving…".into()));
+        let seen = Arc::new(Mutex::new(None));
+        let in_handler = seen.clone();
+        on_session_end(move || {
+            // SAFETY: takes nothing and cannot fail.
+            let window = window_of(unsafe { GetCurrentProcessId() });
+            *in_handler.lock().unwrap() = given(window);
+        });
+        // SAFETY: as in the test above.
+        let window = window_of(unsafe { GetCurrentProcessId() });
+        unsafe {
+            assert_eq!(SendMessageW(window, WM_QUERYENDSESSION, 0, 0), 1);
+            SendMessageW(window, WM_ENDSESSION, 1, 0);
+        }
+        assert_eq!(seen.lock().unwrap().as_deref(), Some("Saving…"));
+        assert_eq!(given(window), None);
+    }
+
+    const REASON_ENV: &str = "LJ_SESSION_REASON_TEST";
     const CHILD_ENV: &str = "LJ_SESSION_TEST_CHILD";
 
     /// Not a test of its own: the process the test below starts. It says when it listens and

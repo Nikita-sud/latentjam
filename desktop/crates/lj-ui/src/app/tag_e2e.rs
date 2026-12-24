@@ -51,7 +51,7 @@ fn mpeg_frames(n: usize) -> Vec<u8> {
     out
 }
 
-fn mp3(title: &str, artist: &str, album: &str) -> Vec<u8> {
+pub(super) fn mp3(title: &str, artist: &str, album: &str) -> Vec<u8> {
     let mut body = id3_text("TIT2", title);
     body.extend(id3_text("TPE1", artist));
     body.extend(id3_text("TALB", album));

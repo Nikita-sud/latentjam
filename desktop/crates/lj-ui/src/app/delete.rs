@@ -19,10 +19,11 @@ use std::sync::Arc;
 use iced::Task;
 use lj_player::Command;
 
-use super::extra::{run_blocking, Dialog, X};
+use super::extra::{Dialog, X};
 use super::{App, Message};
 use crate::i18n::{fmt, tmpl};
 use crate::strings as s;
+use crate::writing::Writing;
 
 /// What moves a file to the Trash: the system's, or a test's own.
 pub type Trash = Arc<dyn Fn(&Path) -> io::Result<()> + Send + Sync>;
@@ -38,6 +39,17 @@ impl Default for DeleteState {
             trash: Arc::new(|p: &Path| lj_platform::trash::move_to_trash(p).map(|_| ())),
         }
     }
+}
+
+/// `trash`, taking no further file once the program is ending.
+pub(super) fn until_the_end(trash: &Trash, writing: &Writing) -> Trash {
+    let (trash, writing) = (Arc::clone(trash), writing.clone());
+    Arc::new(move |p: &Path| {
+        if writing.ending() {
+            return Err(std::io::Error::other("the program is ending"));
+        }
+        trash(p)
+    })
 }
 
 /// One file to delete.
@@ -369,13 +381,18 @@ impl App {
     /// The dialog's Delete: the files go to the Trash on a thread of their own.
     pub(super) fn confirm_delete(&mut self, ask: Ask) -> Task<Message> {
         let folders = self.library.folders().to_vec();
-        let trash = Arc::clone(&self.x.delete.trash);
+        let trash = until_the_end(&self.x.delete.trash, &self.deps.writing);
         let going: HashSet<&str> = ask.targets.iter().map(|t| t.id.as_str()).collect();
         let staying = self.paths_staying(&going);
-        run_blocking(
-            move || {
+        self.run_writing(
+            move |_| {
                 let mut kept = Kept::of(staying.iter().map(PathBuf::as_path));
                 Arc::new(delete_files(&ask.targets, &folders, &mut kept, &trash))
+            },
+            |r| {
+                (r.failed > 0 || !r.shared.is_empty())
+                    .then(|| r.message())
+                    .flatten()
             },
             |r| Message::X(X::Deleted(r)),
         )

@@ -32,6 +32,7 @@ use super::{Act, App, Message, Page};
 use crate::settings::Settings;
 use crate::strings as s;
 use crate::ui::menu::{Entry, Item as MenuItem};
+use crate::writing::Writing;
 
 /// A playlist page: one of the listener's, or one the app derives.
 #[derive(Clone, Debug, PartialEq)]
@@ -663,6 +664,37 @@ pub fn run_blocking<T: Send + 'static>(
 }
 
 impl App {
+    /// [`run_blocking`] for work on music files: the end of the program waits for it. `f` is
+    /// given what says whether the program is ending, and then begins no further file; `words` is
+    /// what the next start says of it when the window is no longer there to.
+    pub(super) fn run_writing<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&Writing) -> T + Send + 'static,
+        words: impl FnOnce(&T) -> Option<String> + Send + 'static,
+        to: impl Fn(T) -> Message + Send + 'static,
+    ) -> Task<Message> {
+        let Some(job) = self.deps.writing.begin() else {
+            return Task::none();
+        };
+        let data = self.deps.dirs.data.clone();
+        blocking(
+            move || {
+                let done = f(job.writing());
+                job.done(&data, || words(&done));
+                done
+            },
+            to,
+        )
+    }
+
+    /// What the last run's work on music files had to say once its window was gone.
+    pub(super) fn tell_last_words(&mut self) -> Task<Message> {
+        match crate::writing::take_last_words(&self.deps.dirs.data) {
+            Some(words) => self.tell(words),
+            None => Task::none(),
+        }
+    }
+
     /// Saves the settings and tells the listener when they could not be written: a switch that
     /// keeps something private must not come back at the next start unsaid.
     fn save_settings_or_tell(&self) -> Task<Message> {
@@ -2588,6 +2620,10 @@ impl App {
                 self.x.variety = Some(level.clamp(0, 4));
                 let id = self.x.id();
                 self.x.variety_id = id;
+                // On disk at once: the wait is SMART's, and the program may end in it.
+                let mut chosen = self.settings.clone();
+                chosen.artist_variety = level.clamp(0, 4);
+                chosen.save(&self.deps.dirs.data);
                 blocking(
                     move || std::thread::sleep(std::time::Duration::from_millis(400)),
                     move |_| xm(X::VarietySettled(id)),
@@ -2866,12 +2902,14 @@ impl App {
                 let g = self.x.dialog_for;
                 let recovery = self.deps.dirs.data.join("tag-recovery");
                 let moved = self.reread();
-                blocking(
-                    move || {
+                let name = tagform::name_of(&path);
+                self.run_writing(
+                    move |_| {
                         let saved =
                             tagform::save_and_tell(&recovery, &path, &id, &edits, &seen, &moved);
                         vec![saved]
                     },
+                    move |r| tagform::last_words(r, &[name]),
                     move |r| xm(X::Saved(g, r)),
                 )
             }
@@ -2911,12 +2949,13 @@ impl App {
                 let recovery = self.deps.dirs.data.join("tag-recovery");
                 let moved = self.reread();
                 let (tx, rx) = iced::futures::channel::mpsc::unbounded();
-                let save = blocking(
-                    move || {
+                let names: Vec<String> = files.iter().map(|(p, _)| tagform::name_of(p)).collect();
+                let save = self.run_writing(
+                    move |writing| {
                         let mut results = Vec::with_capacity(files.len());
                         for ((p, id), seen) in files.iter().zip(&seen) {
                             // Between two files only: the one being written is always finished.
-                            if stop.load(Ordering::Relaxed) {
+                            if stop.load(Ordering::Relaxed) || writing.ending() {
                                 break;
                             }
                             let saved =
@@ -2926,6 +2965,7 @@ impl App {
                         }
                         results
                     },
+                    move |r| tagform::last_words(r, &names),
                     move |r| xm(X::Saved(g, r)),
                 );
                 // Small files are saved faster than the window draws: the newest count only.

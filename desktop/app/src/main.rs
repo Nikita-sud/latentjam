@@ -342,33 +342,50 @@ fn main() -> std::process::ExitCode {
         let smart = smart.clone();
         analysis.watch(Box::new(move |s| smart.set_analysis_running(s.active())));
     }
-    // Quit on macOS (the menu, ⌘Q, the Dock, logging out) ends the program without coming back
-    // from the window's loop, so the lines after it never run: the save is done here. A second
-    // call of `shutdown` does nothing.
-    #[cfg(target_os = "macos")]
-    {
+    // What every end of the program does, whichever way it comes. The jobs on music files are told
+    // first and waited for last: the file being written is finished, however long it takes. A
+    // second call does nothing.
+    let writing = lj_ui::Writing::default();
+    let save_and_end = {
+        let writing = writing.clone();
         let player = player.clone();
         let analysis = analysis.clone();
         let smart = smart.clone();
-        lj_platform::on_will_terminate(move || {
+        let data = dirs.data.clone();
+        move || {
+            writing.end();
+            // Saves the queue and writes the listen in progress.
             player.shutdown();
+            // Tells the analysis process to stop; what it did is saved.
             analysis.shutdown();
             smart.shutdown();
+            lj_ui::wait_settings_saved(&data);
+            writing.wait();
+        }
+    };
+    // Quit on macOS (the menu, ⌘Q, the Dock, logging out) ends the program without coming back
+    // from the window's loop, so the lines after it never run: the save is done here. The window
+    // could not answer while a file is finished: it goes first.
+    #[cfg(target_os = "macos")]
+    {
+        let save_and_end = save_and_end.clone();
+        let writing = writing.clone();
+        lj_platform::on_will_terminate(move || {
+            if writing.busy() {
+                lj_platform::hide_all_windows();
+            }
+            save_and_end();
             lj_platform::log::finish();
         });
     }
     // Signing out of Windows, restarting or shutting down stops the program without closing its
-    // window, so `run` below never returns: the save is done here as well.
+    // window, so `run` below never returns: the save is done here as well. While a music file is
+    // written Windows is asked for more than its few seconds.
     #[cfg(target_os = "windows")]
     {
-        let player = player.clone();
-        let analysis = analysis.clone();
-        let smart = smart.clone();
-        lj_platform::on_session_end(move || {
-            player.shutdown();
-            analysis.shutdown();
-            smart.shutdown();
-        });
+        let writing = writing.clone();
+        lj_platform::session_end_waits_for(move || writing.busy().then(lj_ui::saving_words));
+        lj_platform::on_session_end(save_and_end.clone());
     }
     let deps = lj_ui::Deps {
         dirs,
@@ -377,17 +394,14 @@ fn main() -> std::process::ExitCode {
         analysis: analysis.clone(),
         smart: smart.clone(),
         outside: window_inbox,
+        writing,
     };
     let result = lj_ui::run(deps);
     // The window is closed and the program is ending: a start from now on is a new first copy.
     if let Some(serving) = serving {
         serving.end();
     }
-    // Saves the queue and writes the listen in progress.
-    player.shutdown();
-    // Tells the analysis process to stop; what it did is saved.
-    analysis.shutdown();
-    smart.shutdown();
+    save_and_end();
     let code = match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {

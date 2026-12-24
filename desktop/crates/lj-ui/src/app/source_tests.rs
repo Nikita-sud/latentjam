@@ -89,6 +89,7 @@ fn app(root: &Path) -> App {
             lj_smart_service::ServiceConfig::new(dirs.data.clone()),
         )),
         outside: Default::default(),
+        writing: Default::default(),
         dirs,
     });
     let lib = Lib::build(Arc::from(tracks(root)));

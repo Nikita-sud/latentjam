@@ -61,6 +61,7 @@ pub(super) fn deps(root: &Path) -> Deps {
         analysis,
         smart,
         outside: Default::default(),
+        writing: Default::default(),
     }
 }
 

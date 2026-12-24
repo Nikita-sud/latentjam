@@ -31,7 +31,7 @@ pub use icon::{set_window_icons, set_window_icons_of};
 #[path = "windows_session.rs"]
 mod session;
 
-pub use session::{on_session_end, SESSION_END_WINDOW_CLASS};
+pub use session::{on_session_end, session_end_waits_for, SESSION_END_WINDOW_CLASS};
 
 #[path = "windows_graphics.rs"]
 mod graphics;

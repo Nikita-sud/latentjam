@@ -115,7 +115,7 @@ pub use os::{set_window_icons, set_window_icons_of};
 
 /// Saving when Windows ends the session (signing out, restarting, shutting down).
 #[cfg(target_os = "windows")]
-pub use os::{on_session_end, SESSION_END_WINDOW_CLASS};
+pub use os::{on_session_end, session_end_waits_for, SESSION_END_WINDOW_CLASS};
 /// Whether the computer has a real graphics card: `Some(false)` when Windows has only its card
 /// made of software to offer, through which a window is slower and heavier than one the processor
 /// draws directly (`ICED_BACKEND=tiny-skia`). `None` when that could not be found out, and on the
@@ -196,8 +196,8 @@ pub use os::after_this_event;
 /// The window that is closed while the app plays on, the way macOS apps do it.
 #[cfg(target_os = "macos")]
 pub use os::{
-    hide_window, on_reopen, on_title_bar_height, on_will_terminate, on_window_visibility,
-    show_window, title_bar_height, window_is_visible,
+    hide_all_windows, hide_window, on_reopen, on_title_bar_height, on_will_terminate,
+    on_window_visibility, show_window, title_bar_height, window_is_visible,
 };
 
 /// Small pictures the system lays over the window, for what moves with the music: drawing them

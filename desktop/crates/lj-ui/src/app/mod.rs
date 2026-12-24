@@ -18,6 +18,8 @@ pub mod delete;
 mod delete_tests;
 pub mod duplicates;
 pub mod eq_presets;
+#[cfg(test)]
+mod exit_tests;
 pub mod extra;
 #[cfg(test)]
 mod file_tests;
@@ -773,6 +775,8 @@ impl App {
         let left_restore = app.tell_left_restore();
         // A "Clear history" the last stop cut off that the start could not finish.
         let left_clearing = app.tell_left_clearing();
+        // What the last run's work on music files had to say once its window was gone.
+        let last_words = app.tell_last_words();
         // A duplicate merge the last stop cut off part-way: its record finishes it now, off the
         // window's thread. Nothing is read when no record is there.
         let leftover_merge = app.finish_interrupted_merges();
@@ -820,6 +824,7 @@ impl App {
                 interrupted,
                 left_restore,
                 left_clearing,
+                last_words,
                 leftover_merge,
                 tour::start(),
             ]),

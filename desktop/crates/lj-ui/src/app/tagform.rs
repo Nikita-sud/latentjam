@@ -551,6 +551,39 @@ pub enum Saved {
     Failed(String),
 }
 
+/// A file's name, as [`last_words`] says it.
+pub fn name_of(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// What the next start says of a save (`results`, in the order of its files `names`) that ended
+/// after the window had gone; nothing when every file has its edit.
+pub fn last_words(results: &[Saved], names: &[String]) -> Option<String> {
+    let failed: Vec<(&String, &String)> = names
+        .iter()
+        .zip(results)
+        .filter_map(|(name, r)| match r {
+            Saved::Failed(why) => Some((name, why)),
+            _ => None,
+        })
+        .collect();
+    let not_saved = failed.len() + names.len().saturating_sub(results.len());
+    if not_saved == 0 {
+        return None;
+    }
+    let mut lines = Vec::new();
+    if names.len() > 1 {
+        lines.push(s::bulk_result(names.len() - not_saved, names.len()));
+    }
+    // One reason stands for the rest: the note is a few lines, not the editor's list.
+    if let Some((name, why)) = failed.first() {
+        lines.push(s::bulk_file_reason(name, why));
+    }
+    Some(lines.join("\n"))
+}
+
 /// Whether `e` says that the file cannot be written where it is: no right to, or its volume takes
 /// no writes at all.
 pub fn is_read_only(e: &io::Error) -> bool {

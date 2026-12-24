@@ -277,6 +277,7 @@ fn memory_by_owner_with_smart_over_3000_tracks() {
         analysis,
         smart,
         outside: Default::default(),
+        writing: Default::default(),
     });
     let _ = app.update(Message::X(X::SmartEnabled(false)));
     app.size = Size::new(1280.0, 832.0);

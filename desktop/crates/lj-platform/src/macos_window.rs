@@ -130,6 +130,26 @@ pub fn on_will_terminate(handler: impl Fn() + Send + 'static) {
     });
 }
 
+/// Takes every window of the app off the screen at once, for an [`on_will_terminate`] handler
+/// that has to wait: the program looks ended, as it is but for its last file, and not hung. Does
+/// nothing off the main thread.
+pub fn hide_all_windows() {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    // SAFETY: `windows` is an NSArray of the app's windows, read below its count; `orderOut:`
+    // takes any sender or none.
+    unsafe {
+        let windows: Retained<AnyObject> = msg_send![&app, windows];
+        let count: usize = msg_send![&*windows, count];
+        for i in 0..count {
+            let window: Retained<AnyObject> = msg_send![&*windows, objectAtIndex: i];
+            let _: () = msg_send![&*window, orderOut: Option::<&AnyObject>::None];
+        }
+    }
+}
+
 /// Calls `handler` with whether any part of the window can be seen on a screen, at once with the
 /// answer of the moment and then each time the answer changes. It is `false` while the window is
 /// taken away by [`hide_window`], the app is hidden (⌘H), the window is in the Dock, fully
