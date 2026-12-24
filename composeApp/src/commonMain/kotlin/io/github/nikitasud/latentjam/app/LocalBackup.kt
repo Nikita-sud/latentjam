@@ -1434,15 +1434,25 @@ internal class LocalBackupService(
         }
         // A replace writes each list as the backup has it, so a reference the library cannot confirm
         // right now would leave that list for good. MERGE keeps what the lists hold already.
-        val resolved = if (mode == LocalBackupRestoreMode.REPLACE && replacesTrackReferences && resolver.idsTrusted) {
+        val resolved: Map<String, TrackId?>
+        // The same for the lists that keep songs out. There a copy on a card that is out stays itself although the
+        // library shows another copy of its song: found by its tags, it was taken for that one and lost its mark.
+        val keptOutHere: Map<String, TrackId?>
+        if (mode == LocalBackupRestoreMode.REPLACE && replacesTrackReferences && resolver.idsTrusted) {
             // Only an id the library holds no track under: one that names a track now was just judged, and refused.
             val shown = currentTracks.mapTo(HashSet(currentTracks.size * 2)) { it.id.value }
-            confirmed + heldOnThisDevice(confirmed.filterTo(HashMap()) { (id, track) -> track == null && id !in shown }.keys)
+            val keptOut = snapshot.hiddenTrackReferenceIds + snapshot.smartExcludedTrackReferenceIds
+            val held = heldOnThisDevice(
+                confirmed.filterTo(HashMap()) { (id, track) -> id !in shown && (track == null || id in keptOut) }.keys,
+            )
+            resolved = confirmed + held.filterKeys { confirmed[it] == null }
+            keptOutHere = resolved + held
         } else {
-            confirmed
+            resolved = confirmed
+            keptOutHere = confirmed
         }
         val merges = DuplicateMerges.read(settings)
-        val hiddenHere = namedTracks(snapshot.hiddenTrackReferenceIds, resolved, merges)
+        val hiddenHere = namedTracks(snapshot.hiddenTrackReferenceIds, keptOutHere, merges)
         val survivorOf = mergedCopySurvivors(
             merges, modeOf(LocalBackupSection.HIDDEN_TRACKS), sections, currentTracks, hiddenHere,
         )
@@ -1543,7 +1553,7 @@ internal class LocalBackupService(
 
             if (sections.smartExclusions) {
                 val importedTracks = namedTracks(
-                    snapshot.smartExcludedTrackReferenceIds, resolved, merges, keptOut = snapshot.hiddenTrackReferenceIds,
+                    snapshot.smartExcludedTrackReferenceIds, keptOutHere, merges, keptOut = snapshot.hiddenTrackReferenceIds,
                 )
                 val importedArtists = snapshot.smartExcludedArtists
                     .mapNotNullTo(linkedSetOf()) { it.trim().takeIf(String::isNotEmpty) }

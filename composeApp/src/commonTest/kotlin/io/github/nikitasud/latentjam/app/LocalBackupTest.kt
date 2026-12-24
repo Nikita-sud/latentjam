@@ -1353,6 +1353,27 @@ internal class LocalBackupTest {
     }
 
     @Test
+    fun aReplaceRestoreWithTheCardOutKeepsTheMarksOfACopyOnIt() = runTest {
+        val internal = track("kept", "Song", "Band", "Album", 200_000)
+        val onCard = track("copy", "Song", "Band", "Album", 200_900)
+        val other = track("other", "Else", "Band", "Album", 100_000)
+        val source = fixture(listOf(internal, onCard, other))
+        source.mergeCopies(onCard, internal)
+        source.exclusions.excludeTrack(onCard.id)
+        val backup = source.service.exportEncoded()
+
+        for (cardIsOut in listOf(true, false)) {
+            val device = fixture(listOf(internal, other), provenGone = if (cardIsOut) emptySet() else setOf(onCard.id))
+            device.library.hide(onCard.id)
+            device.exclusions.excludeTrack(onCard.id)
+            device.service.importEncoded(backup, LocalBackupRestoreMode.REPLACE)
+            val expected = if (cardIsOut) setOf(onCard.id) else emptySet()
+            assertEquals(expected, device.library.hiddenTrackIds(), "card out: $cardIsOut")
+            assertEquals(expected, device.exclusions.load().trackIds, "card out: $cardIsOut")
+        }
+    }
+
+    @Test
     fun aReplaceRestoreOnAnotherDeviceKeepsNoIdItCannotConfirm() = runTest {
         val first = track("a", "Song A", "Artist", "Album", 200_000)
         val second = track("b", "Song B", "Artist", "Album", 240_000)
