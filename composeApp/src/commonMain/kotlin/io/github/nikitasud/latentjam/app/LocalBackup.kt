@@ -2275,8 +2275,9 @@ internal class LocalBackupService(
      * duplicate instead of doubling that part of the history. [ListeningHistory.merge] hands over
      * the current log under its lock and enforces the size bound before anything is written, so
      * this function only has to keep the log ordered: a stable sort leaves listens recorded in the
-     * same millisecond in local-before-imported order. A v11 backup carries no pick surface or personal flag, so
-     * those two fields are left out of a listen's identity and the copy already on the device wins.
+     * same millisecond in local-before-imported order. A v11 backup carries no pick surface or personal flag, and
+     * no backup carries [ListenEvent.leftAtMs], so these are left out of a listen's identity and the copy already on
+     * the device wins.
      */
     private fun mergeHistoryLog(
         existing: List<ListenEvent>,
@@ -2284,8 +2285,11 @@ internal class LocalBackupService(
     ): List<ListenEvent> = (existing + imported)
         .distinctBy { event ->
             val origin = event.origin
-            if (origin?.pickSurface == null && origin?.personalChanged == null) event
-            else event.copy(origin = origin.copy(pickSurface = null, personalChanged = null))
+            if (origin?.pickSurface == null && origin?.personalChanged == null) {
+                if (event.leftAtMs == null) event else event.copy(leftAtMs = null)
+            } else {
+                event.copy(origin = origin.copy(pickSurface = null, personalChanged = null), leftAtMs = null)
+            }
         }
         .sortedBy(ListenEvent::startedAtMs)
 

@@ -133,6 +133,23 @@ internal class ListeningNormalizationTest {
     }
 
     @Test
+    fun aJoinedListenWasLeftWhereItsResumedHalfWas() {
+        val first = event("a", 10 * day, listenedMs = 90_000, playedMs = 90_000, completed = false)
+        // On from 1:30 to 2:00, then back to 1:00 and off.
+        val resumed = event("a", 10 * day + 22 * minute, listenedMs = 30_000, playedMs = 120_000, completed = false, start = null)
+        val joined = ListeningNormalization.joinResumed(listOf(first, resumed.copy(leftAtMs = 60_000))).single()
+        assertEquals(120_000, joined.playedMs)
+        assertEquals(60_000, joined.leftAtMs)
+        // The place changes nothing else of the join.
+        val without = ListeningNormalization.joinResumed(listOf(first, resumed)).single()
+        assertEquals(without, joined.copy(leftAtMs = null))
+        assertNull(without.leftAtMs)
+        // Where the first half was left is over once the listener went on.
+        val went = ListeningNormalization.joinResumed(listOf(first.copy(leftAtMs = 40_000), resumed)).single()
+        assertNull(went.leftAtMs)
+    }
+
+    @Test
     fun aCompletedListenResumedNearItsEndIsNotASecondPlay() {
         val first = event("a", 10 * day, listenedMs = 175_000, playedMs = 175_000, completed = true)
         val resumed = event("a", 10 * day + hour, listenedMs = 20_000, playedMs = 195_000, completed = true, start = null)

@@ -300,7 +300,7 @@ internal class ListeningHistoryTest {
     @Test
     fun aLineFromANewerFormatKeepsTheFieldsThisBuildKnows() {
         // Later versions only append fields; a downgrade must not drop what a newer build recorded.
-        val newer = v4Line().replaceFirst("v4|", "v6|") + "|SEARCH|1|a field from the future"
+        val newer = v4Line().replaceFirst("v4|", "v7|") + "|SEARCH|1||a field from the future"
         val read = assertNotNull(ListenEvent.parse(newer))
         assertEquals(ListenEvent.parse(v4Line())?.origin?.copy(pickSurface = PickSurface.SEARCH, personalChanged = true), read.origin)
         assertEquals(v4Line().replaceFirst("v4|", "v5|") + "|SEARCH|1", read.serialize())
@@ -320,6 +320,42 @@ internal class ListeningHistoryTest {
         // A surface this build does not know reads as unknown; a corrupt flag drops the line.
         assertEquals(null, ListenEvent.parse(line.replace("|FOR_YOU|", "|SOMEWHERE_NEW|"))?.origin?.pickSurface)
         assertNull(ListenEvent.parse(line.substringBeforeLast('|') + "|x"))
+    }
+
+    @Test
+    fun thePlaceTheListenerWentBackToRoundTripsAsV6BehindTheV5Fields() {
+        val base = assertNotNull(ListenEvent.parse(v4Line())).copy(playedMs = 9_000)
+        val v4 = base.serialize()
+        val event = base.copy(leftAtMs = 7_000)
+        // What builds up to v5 read of it: the version word of v5 and its fourteen fields, the last two unknown here.
+        assertEquals(v4.replaceFirst("v4|", "v6|") + "|||7000", event.serialize())
+        assertEquals(event, ListenEvent.parse(event.serialize()))
+        assertEquals(7_000, event.leavingPositionMs)
+        assertEquals(9_000, base.leavingPositionMs)
+
+        val picked = event.copy(origin = event.origin?.copy(pickSurface = PickSurface.SEARCH, personalChanged = true))
+        assertEquals(picked, ListenEvent.parse(picked.serialize()))
+        // A legacy listen has no origin, and gets no empty one for the sake of a place.
+        assertTrue(base.copy(origin = null, leftAtMs = 7_000).serialize().startsWith("v3|"))
+    }
+
+    @Test
+    fun aDamagedPlaceCostsThePlaceAndNotTheListen() {
+        val base = assertNotNull(ListenEvent.parse(v4Line())).copy(playedMs = 9_000)
+        val v5 = base.serialize().replaceFirst("v4|", "v6|") + "||"
+        // Cut off before the place, empty, no number, below zero, or past the furthest point.
+        for (line in listOf(v5, "$v5|", "$v5|x", "$v5|-1", "$v5|9000", "$v5|70000")) {
+            assertEquals(base, ListenEvent.parse(line), line)
+        }
+        assertNull(ListenEvent.parse(v5.substringBeforeLast('|')), "a v5 field is missing")
+    }
+
+    @Test
+    fun mergingCopiesKeepsThePlaceOfTheirListens() = runTest {
+        val left = event("copy", 1_000, played = 90_000).copy(origin = ListenOrigin(), leftAtMs = 60_000)
+        val store = FakeStore(listOf(left.serialize()))
+        DefaultListeningHistory(store).moveListens(setOf(TrackId("copy")), TrackId("kept"))
+        assertEquals(listOf(left.copy(trackId = TrackId("kept"))), DefaultListeningHistory(store).allEvents())
     }
 
     @Test
@@ -771,13 +807,13 @@ internal class ListeningHistoryTest {
         assertEquals(listOf("kept", "other"), DefaultListeningHistory(backing).allEvents().map { it.trackId.value })
     }
 
-    /** A listen as a later format would write it: the v5 fields, then one this build does not know. */
+    /** A listen as a later format would write it: the v6 fields, then one this build does not know. */
     private fun laterLine(event: ListenEvent, extra: String): String {
         val fields = event.copy(
             origin = ListenOrigin(start = ListenStart.USER_PICK, pickSurface = PickSurface.SEARCH, personalChanged = true),
         ).serialize()
         check(fields.startsWith("v5|"))
-        return fields.replaceFirst("v5|", "v6|") + "|" + extra
+        return fields.replaceFirst("v5|", "v7|") + "||" + extra
     }
 
     @Test

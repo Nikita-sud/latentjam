@@ -10,8 +10,8 @@ import io.github.nikitasud.latentjam.smart.TrackId
  * One completed listening session for one track (emitted when playback moves
  * OFF the track, not while it plays).
  *
- * @property playedMs Furthest playhead position observed. Retained for completion, resume, and
- *   compatibility with v1/v2 history.
+ * @property playedMs Furthest playhead position observed. Retained for completion and compatibility
+ *   with v1/v2 history; where the listener left the track is [leavingPositionMs].
  * @property listenedMs Elapsed time actually heard, accumulated from playing position deltas and
  *   bounded by wall time. Null only for legacy events, where [playedMs] is the best approximation.
  * @property completed Reached ≥85 % of the track duration.
@@ -20,6 +20,9 @@ import io.github.nikitasud.latentjam.smart.TrackId
  *   ("OFF"/"ON"/"SMART"), for future SMART-quality evaluation.
  * @property origin Who chose the track and from where. Null only for legacy events, recorded
  *   before origins were logged; see [ListenOrigin] for what each null field inside means.
+ * @property leftAtMs Where the playhead stood when the listen ended, if the listener had gone back
+ *   from [playedMs] by then; null when it ended there, and when unknown. Only for going on with the
+ *   track: statistics and SMART do not read it.
  */
 public data class ListenEvent(
     public val trackId: TrackId,
@@ -31,9 +34,13 @@ public data class ListenEvent(
     public val shuffleMode: String? = null,
     public val listenedMs: Long? = null,
     public val origin: ListenOrigin? = null,
+    public val leftAtMs: Long? = null,
 ) {
     /** Honest elapsed duration when recorded by v3, with a legacy playhead approximation. */
     public val effectiveListenedMs: Long get() = listenedMs ?: playedMs
+
+    /** Where the listener left the track, as far as the log knows: the place to go on from. */
+    public val leavingPositionMs: Long get() = leftAtMs ?: playedMs
 
     /**
      * Versioned line format. Arbitrary identifiers are hex-escaped before delimiters are added.
@@ -41,11 +48,13 @@ public data class ListenEvent(
      * An event with an [origin] is written as v4, or as v5 when it knows the pick surface or whether
      * the personal term changed it; one without stays v3, so a legacy event rewritten by a restore or
      * merge keeps saying that its origin is unknown rather than acquiring an empty record that would
-     * claim it was observed.
+     * claim it was observed. A [leftAtMs] makes the line v6: all of v5's fields, then this one. Builds
+     * from 0.9.3 on, which stop at v5, read such a line as its v5 prefix.
      */
     public fun serialize(): String = buildList {
-        val v5 = origin != null && (origin.pickSurface != null || origin.personalChanged != null)
-        add(if (origin == null) FORMAT_V3 else if (v5) FORMAT_V5 else FORMAT_V4)
+        val v6 = origin != null && leftAtMs != null
+        val v5 = v6 || (origin != null && (origin.pickSurface != null || origin.personalChanged != null))
+        add(if (origin == null) FORMAT_V3 else if (v6) FORMAT_V6 else if (v5) FORMAT_V5 else FORMAT_V4)
         add(trackId.value.encodeHex())
         add(startedAtMs.toString())
         add(playedMs.toString())
@@ -62,6 +71,7 @@ public data class ListenEvent(
                 add(origin.pickSurface?.name ?: "")
                 add(origin.personalChanged?.let { if (it) "1" else "0" } ?: "")
             }
+            if (v6) add(leftAtMs.toString())
         }
     }.joinToString("|")
 
@@ -71,14 +81,15 @@ public data class ListenEvent(
         private const val FORMAT_V3 = "v3"
         private const val FORMAT_V4 = "v4"
         private const val FORMAT_V5 = "v5"
+        private const val FORMAT_V6 = "v6"
         private const val V4_FIELDS = 12
         private const val V5_FIELDS = 14
 
-        private fun isLaterVersion(version: String): Boolean =
-            version.startsWith('v') && (version.drop(1).toIntOrNull() ?: 0) > 5
+        private fun isLaterVersion(version: String, than: Int): Boolean =
+            version.startsWith('v') && (version.drop(1).toIntOrNull() ?: 0) > than
 
-        /** Whether [line] is of a format later than v5: one [parse] reads may hold fields this build does not know. */
-        internal fun isLaterFormat(line: String): Boolean = isLaterVersion(line.substringBefore('|'))
+        /** Whether [line] is of a format later than v6: one [parse] reads may hold fields this build does not know. */
+        internal fun isLaterFormat(line: String): Boolean = isLaterVersion(line.substringBefore('|'), than = 6)
 
         /**
          * [line], of any format from v2 on, given to the track [id]: its second field is the track in all of them,
@@ -93,13 +104,15 @@ public data class ListenEvent(
         /**
          * Returns `null` for corrupt or unknown-version lines (they are skipped).
          *
-         * A line from a version newer than v5 is read as its v5 prefix, because later versions only
-         * append fields. After a downgrade, a listen written by the newer build then still counts here;
-         * the line itself is what a rewrite of the log puts back ([DefaultListeningHistory]).
+         * A line from a version newer than v5 is read as its v5 prefix and v6's [leftAtMs], because later
+         * versions only append fields. After a downgrade, a listen written by the newer build then still
+         * counts here; the line itself is what a rewrite of the log puts back ([DefaultListeningHistory]).
+         * A [leftAtMs] that is missing or makes no sense is unknown: it costs the place, not the listen.
          */
         public fun parse(line: String): ListenEvent? {
             val raw = line.split("|")
-            val parts = if (isLaterVersion(raw[0]) && raw.size >= V5_FIELDS) {
+            val hasV5Prefix = isLaterVersion(raw[0], than = 5) && raw.size >= V5_FIELDS
+            val parts = if (hasV5Prefix) {
                 listOf(FORMAT_V5) + raw.subList(1, V5_FIELDS)
             } else {
                 raw
@@ -158,6 +171,9 @@ public data class ListenEvent(
                 shuffleMode = mode,
                 listenedMs = listenedMs,
                 origin = origin,
+                leftAtMs = if (!hasV5Prefix) null else {
+                    raw.getOrNull(V5_FIELDS)?.toLongOrNull()?.takeIf { it in 0 until playedMs }
+                },
             )
         }
 

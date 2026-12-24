@@ -196,6 +196,8 @@ public class HistorySessionTracker(
             shuffleMode = shuffleMode,
             listenedMs = listenedMs,
             origin = ListenOrigin(start, smartPlanPosition, parentId),
+            // A clock that reads a little less is no step back, and 0 is also what a player that stopped reports.
+            leftAtMs = lastPositionMs.takeIf { it > 0 && maxPositionMs - it > MAX_POSITION_DRIFT_MS },
         )
     }
 

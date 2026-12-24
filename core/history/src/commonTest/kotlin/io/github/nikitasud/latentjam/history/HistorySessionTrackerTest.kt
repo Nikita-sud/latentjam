@@ -202,6 +202,36 @@ internal class HistorySessionTrackerTest {
         val event = assertNotNull(tracker.flush())
         assertEquals(80_000, event.playedMs)
         assertEquals(130_000, event.listenedMs)
+        assertEquals(70_000, event.leftAtMs)
+    }
+
+    @Test
+    fun aListenLeftAtItsFurthestPointNamesNoOtherPlace() {
+        val tracker = HistorySessionTracker()
+        tracker.onSnapshot(a, 0, 200_000, "OFF", nowMs = 1_000)
+        tracker.onSnapshot(a, 80_000, 200_000, "OFF", nowMs = 81_000)
+        assertNull(tracker.inProgress()?.leftAtMs)
+        // The clock of a pause reads a little less.
+        tracker.onSnapshot(a, 79_800, 200_000, "OFF", nowMs = 81_100, isPlaying = false)
+        assertNull(tracker.inProgress()?.leftAtMs)
+        // A player that lost its track reports 0.
+        tracker.onSnapshot(a, 0, 200_000, "OFF", nowMs = 82_000, isPlaying = false)
+        val event = assertNotNull(tracker.flush())
+        assertNull(event.leftAtMs)
+        assertEquals(80_000, event.leavingPositionMs)
+    }
+
+    @Test
+    fun goingBackChangesNothingButThePlace() {
+        fun listen(back: Boolean): ListenEvent {
+            val tracker = HistorySessionTracker()
+            tracker.onSnapshot(a, 0, 200_000, "OFF", nowMs = 1_000)
+            tracker.onSnapshot(a, 80_000, 200_000, "OFF", nowMs = 81_000)
+            if (back) tracker.onSnapshot(a, 20_000, 200_000, "OFF", nowMs = 81_000)
+            return assertNotNull(tracker.flush())
+        }
+        assertEquals(listen(back = false), listen(back = true).copy(leftAtMs = null))
+        assertEquals(20_000, listen(back = true).leftAtMs)
     }
 
     @Test

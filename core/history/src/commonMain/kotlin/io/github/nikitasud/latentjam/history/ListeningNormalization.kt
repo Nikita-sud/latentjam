@@ -241,12 +241,15 @@ public object ListeningNormalization {
     internal fun join(first: ListenEvent, resumed: ListenEvent): ListenEvent {
         val listened = saturatingDurationAdd(first.listenedMs ?: 0, resumed.listenedMs ?: 0)
         val completed = first.completed || resumed.completed
+        val played = maxOf(first.playedMs, resumed.playedMs)
         return first.copy(
-            playedMs = maxOf(first.playedMs, resumed.playedMs),
+            playedMs = played,
             trackDurationMs = first.trackDurationMs ?: resumed.trackDurationMs,
             completed = completed,
             skipped = !completed && listened < SKIP_THRESHOLD_MS,
             listenedMs = listened,
+            // The listener left where the resumed half ended, however far the first one had come.
+            leftAtMs = resumed.leavingPositionMs.takeIf { it < played },
         )
     }
 }

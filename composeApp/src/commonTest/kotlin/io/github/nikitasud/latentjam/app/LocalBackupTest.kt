@@ -1508,6 +1508,20 @@ internal class LocalBackupTest {
     }
 
     @Test
+    fun mergingABackupLeavesThePlaceTheListenerWentBackTo() = runTest {
+        val song = track("song", "Song", "Artist", "Album", 120_000)
+        val fixture = fixture(listOf(song))
+        val plain = event(song.id, 100).copy(origin = ListenOrigin(ListenStart.USER_PICK))
+        val listen = plain.copy(leftAtMs = plain.playedMs - 1)
+        fixture.history.record(listen)
+
+        // The backup does not carry the place; it is the same listen all the same.
+        fixture.service.importEncoded(fixture.service.exportEncoded(), LocalBackupRestoreMode.MERGE)
+
+        assertContentEquals(listOf(listen), fixture.history.recentEvents(Int.MAX_VALUE))
+    }
+
+    @Test
     fun mergingAV11BackupOfTheSameListensAddsNothing() = runTest {
         val song = track("song", "Song", "Artist", "Album", 120_000)
         val fixture = fixture(listOf(song))
