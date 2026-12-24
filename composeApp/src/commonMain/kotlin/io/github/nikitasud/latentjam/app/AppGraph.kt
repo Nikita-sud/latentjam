@@ -594,7 +594,8 @@ object AppGraph {
      * active timer while playback itself continues in the platform media session.
      */
     val sleepTimer: SleepTimerController by lazy {
-        SleepTimerController(playback = playback, scope = appScope, nowMillis = ::nowMillis)
+        // Not the settable clock: a time change would end the countdown at once or let the music play on.
+        SleepTimerController(playback = playback, scope = appScope, elapsedMillis = ::analysisElapsedMs)
     }
 
     /** Reports long-running library analysis to the platform's notification surface. */

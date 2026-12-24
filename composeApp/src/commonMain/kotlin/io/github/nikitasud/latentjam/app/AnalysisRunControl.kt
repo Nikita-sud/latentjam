@@ -279,7 +279,11 @@ internal class AnalysisRestartRules(private val nowMs: () -> Long = ::analysisEl
     }
 }
 
-/** A clock that keeps counting in deep sleep (Android's elapsedRealtime), for the heat wait's hysteresis. */
+/**
+ * Milliseconds on a clock that nobody can set and that keeps counting while the phone sleeps (Android's
+ * elapsedRealtime, Darwin's CLOCK_MONOTONIC_RAW), from an arbitrary start: for the heat wait's hysteresis and the
+ * sleep timer.
+ */
 internal expect fun analysisElapsedMs(): Long
 
 /** This platform's [AnalysisDevice]. */

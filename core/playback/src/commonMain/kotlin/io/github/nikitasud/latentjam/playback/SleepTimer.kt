@@ -34,7 +34,12 @@ public sealed interface SleepTimerState {
 public class SleepTimerController(
     private val playback: PlaybackController,
     private val scope: CoroutineScope,
-    private val nowMillis: () -> Long,
+    /**
+     * Milliseconds on a clock that counts real time since any fixed moment: it goes on while the device sleeps (a
+     * timer set and then paused runs out all the same) and does not move when the time of day is set, which would
+     * end the countdown at once or let the music play on.
+     */
+    private val elapsedMillis: () -> Long,
 ) {
     private val mutableState = MutableStateFlow<SleepTimerState>(SleepTimerState.Off)
     public val state: StateFlow<SleepTimerState> = mutableState.asStateFlow()
@@ -49,16 +54,16 @@ public class SleepTimerController(
     private var heldBy = NO_HOLD
     private var newestHold = NO_HOLD
 
-    /** Stops playback after [minutes] of wall-clock time. Non-positive values cancel the timer. */
+    /** Stops playback after [minutes] of real time, by [elapsedMillis], paused or not. Non-positive values cancel the timer. */
     public fun startCountdown(minutes: Int) {
         if (minutes <= 0) {
             cancel()
             return
         }
         replace {
-            val deadline = nowMillis() + minutes.toLong() * MILLIS_PER_MINUTE
+            val deadline = elapsedMillis() + minutes.toLong() * MILLIS_PER_MINUTE
             while (true) {
-                val remainingMs = deadline - nowMillis()
+                val remainingMs = deadline - elapsedMillis()
                 if (remainingMs <= 0L) break
                 mutableState.value = SleepTimerState.Countdown(
                     remainingMinutes = ((remainingMs + MILLIS_PER_MINUTE - 1L) /

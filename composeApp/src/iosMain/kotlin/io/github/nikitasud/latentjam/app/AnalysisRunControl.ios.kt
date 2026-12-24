@@ -11,9 +11,11 @@ internal actual fun analysisDevice(): AnalysisDevice = NoAnalysisDevice
 
 internal actual fun analysisControlStore(): AnalysisControlStore = UserDefaultsAnalysisControlStore
 
-private val analysisClockStart = kotlin.time.TimeSource.Monotonic.markNow()
-
-internal actual fun analysisElapsedMs(): Long = analysisClockStart.elapsedNow().inWholeMilliseconds
+// Named outright: of Darwin's clocks only the MONOTONIC ones go on through sleep; UPTIME (and NSProcessInfo's
+// systemUptime) stop, and what Kotlin's own TimeSource.Monotonic does there is not documented.
+@OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+internal actual fun analysisElapsedMs(): Long =
+    (platform.posix.clock_gettime_nsec_np(platform.posix.CLOCK_MONOTONIC_RAW.toUInt()) / 1_000_000uL).toLong()
 
 // iOS keeps no in-flight marker (its store leaves AnalysisControlStore.inFlight unset), so neither is asked for.
 internal actual fun analysisProcessId(): Int = 0
