@@ -174,6 +174,7 @@ import io.github.nikitasud.latentjam.history.localTimePoint
 import io.github.nikitasud.latentjam.history.epochMillis
 import io.github.nikitasud.latentjam.history.recentListens
 import io.github.nikitasud.latentjam.history.SmartExclusionState
+import io.github.nikitasud.latentjam.history.SmartExclusions
 import io.github.nikitasud.latentjam.history.matcher
 import io.github.nikitasud.latentjam.library.AlbumSort
 import io.github.nikitasud.latentjam.library.ArtistGroup
@@ -2084,14 +2085,16 @@ private fun AppShell(
         }
 
         suspend fun applySmartExclusion(change: suspend () -> Unit): Boolean {
-            try {
-                change()
+            val changed = try {
+                smartExclusions.changedBy(change)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {
                 snackbar.showSnackbar(getString(Res.string.snack_smart_exclusion_failed))
                 return false
             }
+            // An Undo of what was already put back in Settings: nothing would rebuild an emptied page.
+            if (!changed) return true
 
             invalidateSmartRecommendationCaches()
             // Recomposition will run the state-keyed synchronization effect as well. Updating the
@@ -4884,6 +4887,13 @@ private fun artistsHiding(track: TrackDescriptor, state: SmartExclusionState): S
     state.artists.filterTo(LinkedHashSet()) { name -> AppGraph.engine.artistExclusion(listOf(name))(track) }
 
 /** What SMART must not suggest: excluded tracks, and excluded artists by artist keys and credit segments (X v5). */
+/** Runs [change] and says whether the exclusions are others than before it. */
+internal suspend fun SmartExclusions.changedBy(change: suspend () -> Unit): Boolean {
+    val before = state.value
+    change()
+    return state.value != before
+}
+
 internal fun SmartExclusionState.hidesFromSmart(): (TrackDescriptor) -> Boolean = matcher(AppGraph.engine::artistExclusion)
 
 /**
