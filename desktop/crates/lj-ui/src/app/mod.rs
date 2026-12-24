@@ -42,6 +42,7 @@ mod own_use_tests;
 pub mod pace;
 pub mod page_order;
 mod picked;
+pub mod playlist_edits;
 pub mod queue_edits;
 pub mod release;
 pub mod search;
@@ -664,7 +665,10 @@ impl App {
         app.sync_smart();
         app.list.height = app.size.height;
         let player_updates = Task::run(player_rx, |s| Message::Player(Box::new(s)));
-        let analysis_updates = Task::batch([analysis_updates(&app), map_updates]);
+        let lists_written = Task::run(app.x.stores.listen_written(), |()| {
+            Message::X(extra::X::ListsWritten)
+        });
+        let analysis_updates = Task::batch([analysis_updates(&app), map_updates, lists_written]);
         let cover_results = Task::run(done_rx.ready_chunks(64), Message::Covers);
         #[cfg(target_os = "macos")]
         let menu = {

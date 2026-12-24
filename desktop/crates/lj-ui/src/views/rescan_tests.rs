@@ -203,7 +203,7 @@ fn a_folders_and_a_playlists_page_give_way_to_their_list_once_gone() {
     let _ = a.update(Message::Go(Page::Playlist(PlRef::User(list.clone()))));
     show(&mut a, six());
     assert!(matches!(a.page, Page::Playlist(_)));
-    a.x.stores.delete_playlist(&list).unwrap();
+    a.x.stores.delete_playlist(&list, false).unwrap();
     show(&mut a, six());
     assert_eq!(a.page, Page::Playlists);
 }

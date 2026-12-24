@@ -502,6 +502,8 @@ fn a_playlist_takes_a_cover_of_its_own_and_gives_it_back() {
             .custom_artwork_ref
             .clone();
     assert_ne!(first, second);
+    assert!(path.exists(), "not before the new one is saved");
+    a.settle_lists();
     assert!(!path.exists(), "the old cover is deleted");
     // Use automatic cover: the tracks' artwork again, and the picture is deleted.
     let Some(reset) = menu_action(&a.page_menu(), s::reset_playlist_cover()).cloned() else {
@@ -511,6 +513,7 @@ fn a_playlist_takes_a_cover_of_its_own_and_gives_it_back() {
         panic!("{reset:?}");
     };
     let _ = a.update(Message::X(m));
+    a.settle_lists();
     assert_eq!(
         a.x.stores.playlist(&pl.id).unwrap().custom_artwork_ref,
         None

@@ -859,7 +859,7 @@ fn the_for_you_page_draws_its_hero_its_rows_and_its_states() {
     assert!(matches!(a.page, Page::Playlist(_)), "{:?}", a.page);
     // A collection whose playlist is gone opens as a list of its own tracks.
     let id = a.x.stores.playlist_list[0].id.clone();
-    a.x.stores.delete_playlist(&id).expect("deleted");
+    a.x.stores.delete_playlist(&id, false).expect("deleted");
     let _ = a.update(Message::ForYou(Fy::OpenCollection(i, j)));
     assert!(matches!(a.page, Page::Mix(_)), "{:?}", a.page);
     // All four of the playlist's favourites, gone quiet, are in the row.

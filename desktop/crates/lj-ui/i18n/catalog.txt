@@ -260,7 +260,6 @@ m3u_imported_partial = snack_m3u_imported_partial
 m3u_import_found = m3u_import_found
 m3u_import_playlists = m3u_import_playlists
 m3u_import_skipped = m3u_import_skipped_files
-m3u_playlists_partial = m3u_import_playlists_partial
 new_playlist_count = playlist_new_count
 playlist_imported_name = playlist_imported_name
 manage_failed = settings_library_manage_failed

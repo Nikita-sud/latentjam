@@ -366,18 +366,10 @@ impl App {
                     .stores
                     .create_from_imports(&reports, s::playlist_imported_name());
                 self.rebuild();
-                let text = match made.failure {
-                    None => offer.imported_message(),
-                    Some(e) => {
-                        eprintln!("[m3u] playlists not saved: {e}");
-                        if made.created.is_empty() {
-                            s::manage_failed().to_string()
-                        } else {
-                            s::m3u_playlists_partial(made.created.len(), reports.len())
-                        }
-                    }
-                };
-                self.show_snack(text)
+                match made {
+                    Ok(()) => self.snack_of_edit(offer.imported_message(), None),
+                    Err(e) => self.not_saved("playlists", &e),
+                }
             }
             // Not held back while a restore or a duplicate merge runs (`transfer_busy`): the
             // change goes through the stores' lock, so it lands on the files a restore committed

@@ -196,6 +196,7 @@ const PLAYLISTS: &str = "playlists.txt";
 fn jammed(a: &mut App, root: &Path, act: &Message) {
     let files = [PLAYLISTS, names::FAVORITES, HIDDEN];
     let data = root.join("data");
+    a.settle_lists();
     let before = a.x.snack.take();
     loop {
         let restores = lj_backup::device::restore_generation();
@@ -209,6 +210,7 @@ fn jammed(a: &mut App, root: &Path, act: &Message) {
             let _ = a.update(Message::X(X::PlDrag(PlDrag::Start(*from))));
         }
         let _ = a.update(act.clone());
+        a.settle_lists();
         for f in files {
             std::fs::remove_dir_all(data.join(f)).unwrap();
             let _ = std::fs::rename(root.join(f), data.join(f));
@@ -248,6 +250,7 @@ fn a_heart_a_hiding_or_a_playlist_that_is_not_saved_says_so() {
     }
     let pl = a.x.stores.playlist(&mine).unwrap();
     assert_eq!(pl.track_ids, list, "nothing changed");
+    assert!(!pl.include_in_smart);
     assert!(!a.x.stores.is_favorite(&apple) && a.lib.by_id.contains_key(&apple));
     assert_eq!(a.page, Page::Playlist(go));
 
@@ -263,6 +266,7 @@ fn a_heart_a_hiding_or_a_playlist_that_is_not_saved_says_so() {
     }
     // The file writable again: the same press saves.
     let _ = a.update(Message::X(X::Submit));
+    a.settle_lists();
     assert!(a.x.dialog.is_none());
     assert_eq!(a.x.stores.playlist(&mine).unwrap().name, "Road");
 

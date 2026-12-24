@@ -129,6 +129,12 @@ pub struct Deps {
 /// Roboto 3.015 (variable: weights 100–900, widths 75–100), Open Font License 1.1.
 const ROBOTO: &[u8] = include_bytes!("../assets/fonts/Roboto-wdth-wght.ttf");
 
+/// Returns once what the window writes on threads of its own is written (or failed): called where
+/// the program ends, which would stop those threads.
+pub fn finish_writing() {
+    app::playlist_edits::wait_until_written();
+}
+
 /// Opens the window and runs until it is closed.
 pub fn run(deps: Deps) -> iced::Result {
     let (min_w, min_h) = ui::layout::MIN_WINDOW;
@@ -162,7 +168,7 @@ pub fn run(deps: Deps) -> iced::Result {
     };
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let platform_specific = window::settings::PlatformSpecific::default();
-    iced::application(move || App::boot(deps.clone()), App::update, App::view)
+    let ended = iced::application(move || App::boot(deps.clone()), App::update, App::view)
         .title(App::title)
         .font(ROBOTO)
         .default_font(theme::REGULAR)
@@ -186,5 +192,7 @@ pub fn run(deps: Deps) -> iced::Result {
         .subscription(App::subscription)
         // On macOS closing the window leaves the program in the Dock, playing (`CloseRequested`).
         .exit_on_close_request(!cfg!(target_os = "macos"))
-        .run()
+        .run();
+    finish_writing();
+    ended
 }

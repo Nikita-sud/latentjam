@@ -351,6 +351,7 @@ fn main() -> std::process::ExitCode {
         let analysis = analysis.clone();
         let smart = smart.clone();
         lj_platform::on_will_terminate(move || {
+            lj_ui::finish_writing();
             player.shutdown();
             analysis.shutdown();
             smart.shutdown();
@@ -365,6 +366,7 @@ fn main() -> std::process::ExitCode {
         let analysis = analysis.clone();
         let smart = smart.clone();
         lj_platform::on_session_end(move || {
+            lj_ui::finish_writing();
             player.shutdown();
             analysis.shutdown();
             smart.shutdown();

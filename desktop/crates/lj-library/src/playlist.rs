@@ -169,6 +169,25 @@ impl<S: PlaylistStore> DefaultPlaylists<S> {
         self.locked(|s| Ok(s.playlists.clone()))
     }
 
+    /// The playlists as the last call read or wrote them; the store is not read.
+    pub fn last_read(&self) -> Vec<Playlist> {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.playlists.clone()
+    }
+
+    /// Whether the last call found lines this version cannot read
+    /// ([`holds_unread_playlists`](Self::holds_unread_playlists)); the store is not read.
+    pub fn last_read_left_some(&self) -> bool {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        !state.unread.is_empty()
+    }
+
     /// Creates a playlist and its initial membership in one durable write; it goes first.
     pub fn create(&self, name: &str, track_ids: &[TrackId]) -> io::Result<Playlist> {
         self.locked(|s| {

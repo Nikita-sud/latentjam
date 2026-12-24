@@ -80,6 +80,7 @@ fn a_long_log_fills_every_section_and_its_songs_play() {
     listens.extend([("s02", 365), ("s02", 366), ("s02", 364), ("s03", 900)]);
     let mut stores = crate::app::data::Stores::open(&root.join("data"));
     let own = stores.create_playlist("Evenings", &["s01".into()]).unwrap();
+    stores.wait_written();
     let parent = format!("playlist:{}", own.id);
     log(&root.join("data"), now, &parent, &listens);
     let r = renderer();

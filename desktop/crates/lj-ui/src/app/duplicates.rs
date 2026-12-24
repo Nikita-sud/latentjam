@@ -489,6 +489,8 @@ impl<T: lj_duplicates::merge::MergeFavorites> lj_duplicates::merge::MergeFavorit
 fn lock_for_merge(
     history: Option<&ListeningHistory<FileHistoryStore>>,
 ) -> std::sync::MutexGuard<'static, ()> {
+    // The window's changes from before the merge first (it makes none while one runs).
+    super::playlist_edits::wait_until_written();
     let data = lj_backup::device::lock_data();
     if let Some(history) = history {
         history.reload();
