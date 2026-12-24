@@ -255,6 +255,11 @@ pl: Obrazy JPEG lub PNG
 en: Create a playlist to keep your music together.
 pl: Utwórz playlistę, aby zebrać swoją muzykę.
 
+[playlist_empty]
+## An open playlist with no songs, one's own or automatic (Favorites, Recently played).
+en: This playlist is empty.
+pl: Ta playlista jest pusta.
+
 [untitled_playlist]
 en: Untitled playlist
 pl: Playlista bez tytułu

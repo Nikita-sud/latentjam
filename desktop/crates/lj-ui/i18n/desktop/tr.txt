@@ -255,6 +255,11 @@ tr: JPEG veya PNG resimleri
 en: Create a playlist to keep your music together.
 tr: Müziğinizi bir araya getirmek için bir çalma listesi oluşturun.
 
+[playlist_empty]
+## An open playlist with no songs, one's own or automatic (Favorites, Recently played).
+en: This playlist is empty.
+tr: Bu çalma listesi boş.
+
 [untitled_playlist]
 en: Untitled playlist
 tr: Adsız çalma listesi

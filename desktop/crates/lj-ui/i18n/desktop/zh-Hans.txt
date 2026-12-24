@@ -255,6 +255,11 @@ zh-Hans: JPEG 或 PNG 图片
 en: Create a playlist to keep your music together.
 zh-Hans: 创建播放列表，将音乐整理在一起。
 
+[playlist_empty]
+## An open playlist with no songs, one's own or automatic (Favorites, Recently played).
+en: This playlist is empty.
+zh-Hans: 此播放列表为空。
+
 [untitled_playlist]
 en: Untitled playlist
 zh-Hans: 未命名播放列表

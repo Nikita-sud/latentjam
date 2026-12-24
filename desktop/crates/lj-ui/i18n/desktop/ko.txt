@@ -255,6 +255,11 @@ ko: JPEG 또는 PNG 이미지
 en: Create a playlist to keep your music together.
 ko: 플레이리스트를 만들어 음악을 모아 보세요.
 
+[playlist_empty]
+## An open playlist with no songs, one's own or automatic (Favorites, Recently played).
+en: This playlist is empty.
+ko: 이 플레이리스트는 비어 있습니다.
+
 [untitled_playlist]
 en: Untitled playlist
 ko: 제목 없는 플레이리스트

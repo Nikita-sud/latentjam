@@ -419,6 +419,212 @@ fn a_playlist_file_waits_for_the_dialog_that_holds_work() {
     }
 }
 
+#[test]
+fn a_search_result_comes_into_view_whole_under_its_caption() {
+    let root = scratch("rescan-search");
+    let r = renderer();
+    let mut a = window(&root, six());
+    a.search_run_all();
+    let _ = a.update(Message::SearchInput("Ann".into()));
+    a.search_run_all();
+    assert_eq!(titles(&a).len(), 2);
+    let texts = texts(&r, &a);
+    let y = |words: &str| {
+        let found = texts.iter().find(|(t, _)| t == words);
+        found.unwrap_or_else(|| panic!("no {words}")).1.y
+    };
+    let caption = y(&s::search_count(2));
+    // The rows start where the keyboard takes them to start.
+    assert!(caption < crate::theme::size::HEADER + a.list_top());
+    assert_eq!(a.list_top(), 28.0);
+}
+
+#[test]
+fn an_empty_playlist_says_it_is_empty() {
+    let root = scratch("rescan-empty");
+    let r = renderer();
+    let mut a = window(&root, six());
+    let mine = a.x.stores.create_playlist("Mine", &[]).unwrap().id;
+    for page in [PlRef::User(mine), PlRef::Auto(AutoPlaylistKind::Favorites)] {
+        let _ = a.update(Message::Go(Page::Playlist(page.clone())));
+        assert!(!shows(&a, &r, s::playlists_empty()), "{page:?}");
+    }
+}
+
+#[test]
+fn settings_say_all_of_why_nothing_is_analysed() {
+    use crate::i18n::Lang;
+    let root = scratch("rescan-no-models");
+    let r = renderer();
+    let mut a = window(&root, six());
+    a.x.analysis.state = lj_app_analysis::State::NoModels;
+    let _ = a.update(Message::Go(Page::Settings));
+    a.x.section = crate::app::extra::Section::Smart;
+    a.x.section_open = true;
+    a.size = Size::new(700.0, 3000.0);
+    for lang in Lang::ALL {
+        crate::i18n::set(lang);
+        let line = texts(&r, &a)
+            .into_iter()
+            .find(|(t, _)| t == s::analysis_no_models());
+        let Some((_, line)) = line else {
+            // A right-to-left paragraph is drawn line by line.
+            assert!(lang.right_to_left(), "{lang:?}");
+            continue;
+        };
+        let whole = crate::ui::widgets::clip::line(
+            s::analysis_no_models(),
+            crate::theme::BODY,
+            f32::INFINITY,
+        );
+        use iced::advanced::text::Paragraph as _;
+        let rows = (whole.min_bounds().width / line.width).ceil();
+        assert!(line.height >= rows * 18.0, "{lang:?}: {line:?}");
+    }
+    crate::i18n::set(Lang::En);
+}
+
+/// Every dialog's answers, at the narrowest window, in every language: a label is shown whole.
+#[test]
+fn a_dialogs_buttons_fit_in_every_language() {
+    use crate::app::eq_presets::EqDialog;
+    use crate::app::{add_file, backup, delete, duplicates, listens};
+    use crate::i18n::{self, Lang};
+    use iced::advanced::text::Paragraph as _;
+    let root = scratch("rescan-buttons");
+    let r = renderer();
+    let mut a = window(&root, six());
+    let _ = a.update(Message::Go(Page::Settings));
+    let read = |a: &App, names: &[&str]| {
+        let files: Vec<PathBuf> = names.iter().map(|n| root.join(n)).collect();
+        for f in &files {
+            std::fs::write(f, six()[0].path.to_string_lossy().as_bytes()).unwrap();
+        }
+        Arc::new(read_files(&files, &a.lib.tracks))
+    };
+    let (one, two) = (read(&a, &["1.m3u"]), read(&a, &["1.m3u", "2.m3u"]));
+    let tags = |discard| Dialog::Tags {
+        song: subject(),
+        form: None,
+        error: None,
+        saving: false,
+        discard,
+    };
+    let ask = |replace| {
+        Dialog::Backup(Box::new(backup::Ask {
+            path: PathBuf::new(),
+            sections: Default::default(),
+            replace,
+        }))
+    };
+    let name = |rename: Option<&str>| Dialog::Name {
+        rename: rename.map(str::to_string),
+        songs: Vec::new(),
+        value: "Road".into(),
+        failed: false,
+    };
+    let preset = || "Bass".to_string();
+    let dialogs: Vec<Box<dyn Fn() -> Dialog + '_>> = vec![
+        Box::new(|| name(None)),
+        Box::new(|| name(Some("x"))),
+        Box::new(|| tags(false)),
+        Box::new(|| tags(true)),
+        Box::new(|| Dialog::HistoryOff),
+        Box::new(|| Dialog::ClearHistory),
+        Box::new(|| Dialog::AnalysisRetry(None)),
+        Box::new(|| Dialog::Output),
+        Box::new(|| Dialog::RestoreHidden),
+        Box::new(|| Dialog::SearchesOff),
+        Box::new(|| Dialog::ClearSearches),
+        Box::new(|| Dialog::AnalysisFailures),
+        Box::new(|| Dialog::RebuildSmart),
+        Box::new(|| Dialog::EqPreset(EqDialog::Save { value: preset() })),
+        Box::new(|| Dialog::EqPreset(EqDialog::Delete { name: preset() })),
+        Box::new(|| Dialog::HowSmart),
+        Box::new(|| Dialog::M3u(one.clone())),
+        Box::new(|| Dialog::M3u(two.clone())),
+        Box::new(|| ask(false)),
+        Box::new(|| ask(true)),
+        Box::new(|| {
+            Dialog::HistoryImported(Box::new(listens::Summary {
+                report: Default::default(),
+                offer_habits: true,
+            }))
+        }),
+        Box::new(|| {
+            Dialog::Duplicates(Box::new(duplicates::Ask {
+                merges: Vec::new(),
+                delete_files: false,
+                can_delete: false,
+            }))
+        }),
+        Box::new(|| {
+            Dialog::Delete(Box::new(delete::Ask {
+                targets: Vec::new(),
+                title: None,
+            }))
+        }),
+        Box::new(|| {
+            Dialog::AddFile(Box::new(add_file::Ask {
+                file: PathBuf::new(),
+                folders: vec!["/m".into()],
+                chosen: 0,
+                copying: None,
+            }))
+        }),
+    ];
+    let mut cut = Vec::new();
+    for lang in Lang::ALL {
+        i18n::set(lang);
+        let labels = [
+            s::cancel(),
+            s::close(),
+            s::save(),
+            s::create(),
+            s::rename(),
+            s::discard(),
+            s::keep_editing(),
+            s::delete_existing(),
+            s::keep_existing(),
+            s::delete(),
+            s::clear(),
+            s::restore(),
+            s::smart_rebuild(),
+            s::analysis_retry_continue_no(),
+            s::analysis_retry_continue_yes(),
+            s::analysis_retry_all(),
+            s::add_favorite(),
+            s::new_playlist(),
+            &s::new_playlist_count(2),
+            s::backup_replace(),
+            s::backup_merge(),
+            s::history_import_habits_on(),
+            s::add_to_library(),
+        ]
+        .map(str::to_string);
+        for width in [390.0, 1280.0] {
+            a.size = Size::new(width, 800.0);
+            for (n, dialog) in dialogs.iter().enumerate() {
+                a.x.dialog = Some(dialog());
+                for (words, b) in texts(&r, &a) {
+                    // A title in the same words is larger than a button's.
+                    if b.height > 18.5 || !labels.contains(&words) {
+                        continue;
+                    }
+                    let ty = crate::theme::Type::new(13.0, 18.0, crate::theme::MEDIUM);
+                    let whole = crate::ui::widgets::clip::line(&words, ty, f32::INFINITY);
+                    // The ruler shapes a label up to 2 % wider than the button does.
+                    if whole.min_bounds().width * 0.98 > b.width + 1.0 || b.x < 0.0 {
+                        cut.push(format!("{lang:?} {width} dialog {n}: {words}"));
+                    }
+                }
+            }
+        }
+    }
+    i18n::set(Lang::En);
+    assert!(cut.is_empty(), "{cut:#?}");
+}
+
 fn mix_of(a: &App, songs: &[usize]) -> Arc<[String]> {
     a.ids(songs).into()
 }

@@ -255,6 +255,11 @@ ru: Изображения JPEG или PNG
 en: Create a playlist to keep your music together.
 ru: Создайте плейлист, чтобы собрать музыку вместе.
 
+[playlist_empty]
+## An open playlist with no songs, one's own or automatic (Favorites, Recently played).
+en: This playlist is empty.
+ru: Этот плейлист пуст.
+
 [untitled_playlist]
 en: Untitled playlist
 ru: Плейлист без названия

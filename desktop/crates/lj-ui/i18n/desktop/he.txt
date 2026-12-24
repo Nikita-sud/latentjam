@@ -255,6 +255,11 @@ he: תמונות JPEG או PNG
 en: Create a playlist to keep your music together.
 he: אפשר ליצור פלייליסט כדי לשמור את המוזיקה יחד.
 
+[playlist_empty]
+## An open playlist with no songs, one's own or automatic (Favorites, Recently played).
+en: This playlist is empty.
+he: הפלייליסט הזה ריק.
+
 [untitled_playlist]
 en: Untitled playlist
 he: פלייליסט ללא שם

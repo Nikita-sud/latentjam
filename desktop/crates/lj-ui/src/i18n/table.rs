@@ -9,7 +9,7 @@
 
 /// What this file was made from (FNV-1a 64 of the inputs; see `stamp` in the generator).
 #[cfg(test)]
-pub(super) const STAMP: u64 = 0x25c83c7d77ab509c;
+pub(super) const STAMP: u64 = 0x43509e4458c81f94;
 
 /// The languages, in the order of [`super::Lang`].
 #[rustfmt::skip]
@@ -37,8 +37,8 @@ pub(super) const CODES: [&str; 19] = [
 
 /// Texts, then 6 plural forms (zero, one, two, few, many, other) per plural.
 #[cfg(test)]
-pub(super) const COUNT: usize = 1045;
-pub(super) const PLURAL_BASE: usize = 745;
+pub(super) const COUNT: usize = 1047;
+pub(super) const PLURAL_BASE: usize = 747;
 
 /// Per language: its texts one after another.
 pub(super) static BLOB: [&str; 19] = [
@@ -282,6 +282,7 @@ pub(super) static BLOB: [&str; 19] = [
         "JPEG or PNG pictures",
         "YOUR PLAYLISTS",
         "Create a playlist to keep your music together.",
+        "This playlist is empty.",
         "Favorites",
         "Recently added",
         "Most played",
@@ -771,6 +772,7 @@ pub(super) static BLOB: [&str; 19] = [
         "LatentJam is already running with the data folder %1$s, so this copy does not start: two copies would write over each other's changes. Close the other copy first, then start LatentJam again.",
         "Duplicates are being merged. Nothing was changed; try again in a moment.",
         "The list of tracks removed from LatentJam can't be read right now, so those tracks are shown for now. SMART and the analysis wait until it can be read. The song files are not affected.",
+        "The list of tracks and artists SMART should never recommend can't be read right now, so SMART may play some of them for now.",
         "The heart is kept, but the time it was given could not be saved.",
         "The listening history could not be cleared right now because one of its files is busy. Nothing was cleared; try again in a moment.",
         "The listening history was cleared, but some of what goes with it could not be removed right now. Press “Clear listening history” again in a moment.",
@@ -1130,6 +1132,7 @@ pub(super) static BLOB: [&str; 19] = [
         "صور JPEG أو PNG",
         "قوائم التشغيل الخاصة بك",
         "أنشئ قائمة تشغيل لتجمع موسيقاك معًا.",
+        "قائمة التشغيل هذه فارغة.",
         "المفضلة",
         "المضافة حديثًا",
         "الأكثر تشغيلًا",
@@ -1619,6 +1622,7 @@ pub(super) static BLOB: [&str; 19] = [
         "\u{200f}LatentJam يعمل بالفعل باستخدام مجلد البيانات %1$s، لذلك لا تبدأ هذه النسخة: ستكتب النسختان فوق تغييرات بعضهما. أغلق النسخة الأخرى أولًا، ثم شغّل LatentJam مرة أخرى.",
         "جارٍ دمج النسخ المكررة. لم يتغير شيء؛ حاول مرة أخرى بعد قليل.",
         "لا يمكن الآن قراءة قائمة المقاطع التي أُزيلت من LatentJam، لذلك تظهر هذه المقاطع مؤقتًا. ينتظر SMART والتحليل حتى يمكن قراءة القائمة. ملفات الأغاني لم تتأثر.",
+        "لا يمكن الآن قراءة قائمة المقاطع والفنانين الذين يجب ألا يقترحهم SMART، لذلك قد يشغّل SMART بعضًا منها مؤقتًا.",
         "بقي المقطع في المفضلة، لكن تعذّر حفظ وقت إضافته.",
         "تعذّر مسح سجل الاستماع الآن لأن أحد ملفاته مشغول. لم يُمسح شيء؛ حاول مرة أخرى بعد قليل.",
         "تم مسح سجل الاستماع، لكن تعذّر الآن إزالة بعض ما يرتبط به. اضغط على «مسح سجل الاستماع» مرة أخرى بعد قليل.",
@@ -2178,6 +2182,7 @@ pub(super) static BLOB: [&str; 19] = [
         "JPEG- oder PNG-Bilder",
         "DEINE PLAYLISTS",
         "Erstelle eine Playlist, um deine Musik zu sammeln.",
+        "Diese Playlist ist leer.",
         "Favoriten",
         "Zuletzt hinzugefügt",
         "Am häufigsten gehört",
@@ -2667,6 +2672,7 @@ pub(super) static BLOB: [&str; 19] = [
         "LatentJam läuft bereits mit dem Datenordner %1$s, daher startet diese Kopie nicht: Zwei Kopien würden gegenseitig ihre Änderungen überschreiben. Schließe zuerst die andere Kopie und starte LatentJam dann erneut.",
         "Duplikate werden zusammengeführt. Es wurde nichts geändert; versuche es gleich noch einmal.",
         "Die Liste der aus LatentJam entfernten Titel kann gerade nicht gelesen werden, daher werden diese Titel vorerst angezeigt. SMART und die Analyse warten, bis sie gelesen werden kann. Die Musikdateien sind nicht betroffen.",
+        "Die Liste der Titel und Interpreten, die SMART nie empfehlen soll, kann gerade nicht gelesen werden, daher spielt SMART einige davon vorerst vielleicht trotzdem.",
         "Der Titel bleibt in den Favoriten, aber der Zeitpunkt konnte nicht gespeichert werden.",
         "Der Wiedergabeverlauf konnte gerade nicht gelöscht werden, weil eine seiner Dateien belegt ist. Es wurde nichts gelöscht; versuche es gleich noch einmal.",
         "Der Wiedergabeverlauf wurde gelöscht, aber einiges, was dazugehört, konnte gerade nicht entfernt werden. Klicke gleich noch einmal auf „Wiedergabeverlauf löschen“.",
@@ -3026,6 +3032,7 @@ pub(super) static BLOB: [&str; 19] = [
         "Imágenes JPEG o PNG",
         "TUS LISTAS",
         "Crea una lista para reunir tu música.",
+        "Esta lista está vacía.",
         "Favoritos",
         "Añadidas recientemente",
         "Más reproducidas",
@@ -3515,6 +3522,7 @@ pub(super) static BLOB: [&str; 19] = [
         "LatentJam ya se está ejecutando con la carpeta de datos %1$s, así que esta copia no se inicia: dos copias sobrescribirían cada una los cambios de la otra. Cierra primero la otra copia y vuelve a abrir LatentJam.",
         "Se están combinando los duplicados. No se ha cambiado nada; vuelve a intentarlo en un momento.",
         "La lista de canciones quitadas de LatentJam no se puede leer ahora, así que por ahora esas canciones se muestran. SMART y el análisis esperan hasta que se pueda leer. Los archivos de las canciones no se ven afectados.",
+        "La lista de canciones y artistas que SMART nunca debe recomendar no se puede leer ahora, así que por ahora SMART puede reproducir algunos de ellos.",
         "La canción sigue en favoritos, pero no se pudo guardar cuándo se marcó.",
         "No se ha podido borrar el historial de escucha ahora porque uno de sus archivos está ocupado. No se ha borrado nada; vuelve a intentarlo en un momento.",
         "Se ha borrado el historial de escucha, pero parte de lo que va con él no se ha podido eliminar ahora. Vuelve a pulsar «Borrar historial de escucha» en un momento.",
@@ -3874,6 +3882,7 @@ pub(super) static BLOB: [&str; 19] = [
         "Images JPEG ou PNG",
         "VOS PLAYLISTS",
         "Créez une playlist pour regrouper votre musique.",
+        "Cette playlist est vide.",
         "Favoris",
         "Ajoutés récemment",
         "Les plus écoutés",
@@ -4363,6 +4372,7 @@ pub(super) static BLOB: [&str; 19] = [
         "LatentJam est déjà ouvert avec le dossier de données %1$s, cette copie ne démarre donc pas\u{a0}: deux copies écraseraient mutuellement leurs modifications. Fermez d’abord l’autre copie, puis relancez LatentJam.",
         "Les doublons sont en cours de fusion. Rien n’a été modifié\u{a0}; réessayez dans un instant.",
         "La liste des morceaux retirés de LatentJam ne peut pas être lue pour le moment\u{a0}; ces morceaux sont donc affichés en attendant. SMART et l’analyse attendent qu’elle puisse être lue. Les fichiers des morceaux ne sont pas touchés.",
+        "La liste des morceaux et artistes que SMART ne doit jamais recommander ne peut pas être lue pour le moment ; SMART peut donc en jouer certains en attendant.",
         "Le morceau reste dans les favoris, mais l’heure de l’ajout n’a pas pu être enregistrée.",
         "L’historique d’écoute n’a pas pu être effacé pour l’instant, car l’un de ses fichiers est occupé. Rien n’a été effacé\u{a0}; réessayez dans un instant.",
         "L’historique d’écoute a été effacé, mais une partie de ce qui l’accompagne n’a pas pu être supprimée pour l’instant. Cliquez de nouveau sur «\u{a0}Effacer l’historique d’écoute\u{a0}» dans un instant.",
@@ -4722,6 +4732,7 @@ pub(super) static BLOB: [&str; 19] = [
         "תמונות JPEG או PNG",
         "הפלייליסטים שלך",
         "אפשר ליצור פלייליסט כדי לשמור את המוזיקה יחד.",
+        "הפלייליסט הזה ריק.",
         "מועדפים",
         "נוספו לאחרונה",
         "הכי מושמעים",
@@ -5211,6 +5222,7 @@ pub(super) static BLOB: [&str; 19] = [
         "\u{200f}LatentJam כבר פועל עם תיקיית הנתונים %1$s, ולכן עותק זה לא יופעל: שני עותקים היו כותבים זה על השינויים של זה. יש לסגור קודם את העותק השני ואז להפעיל את LatentJam שוב.",
         "מתבצע מיזוג של כפילויות. לא שונה דבר; אפשר לנסות שוב בעוד רגע.",
         "לא ניתן לקרוא כרגע את רשימת השירים שהוסרו מ־LatentJam, ולכן השירים האלה מוצגים בינתיים. SMART והניתוח ימתינו עד שאפשר יהיה לקרוא אותה. קובצי השירים לא הושפעו.",
+        "לא ניתן לקרוא כרגע את רשימת השירים והאמנים ש־SMART לעולם לא ימליץ עליהם, ולכן ייתכן ש־SMART ינגן בינתיים חלק מהם.",
         "השיר נשאר במועדפים, אבל לא ניתן היה לשמור את הזמן שבו הוא נוסף.",
         "לא ניתן היה לנקות את היסטוריית ההאזנה כעת כי אחד הקבצים שלה תפוס. דבר לא נמחק; אפשר לנסות שוב בעוד רגע.",
         "היסטוריית ההאזנה נוקתה, אך לא ניתן היה להסיר כעת חלק ממה שנלווה אליה. יש ללחוץ שוב על \"ניקוי היסטוריית ההאזנה\" בעוד רגע.",
@@ -5620,6 +5632,7 @@ pub(super) static BLOB: [&str; 19] = [
         "JPEG या PNG चित्र",
         "आपकी प्लेलिस्ट",
         "अपने संगीत को साथ रखने के लिए प्लेलिस्ट बनाएँ।",
+        "यह प्लेलिस्ट खाली है।",
         "पसंदीदा",
         "हाल ही में जोड़े गए",
         "सबसे ज़्यादा चलाए गए",
@@ -6109,6 +6122,7 @@ pub(super) static BLOB: [&str; 19] = [
         "LatentJam पहले से डेटा फ़ोल्डर %1$s के साथ चल रहा है, इसलिए यह कॉपी शुरू नहीं होगी: दो कॉपियाँ एक-दूसरे के बदलावों को मिटा देंगी। पहले दूसरी कॉपी बंद करें, फिर LatentJam दोबारा शुरू करें।",
         "डुप्लिकेट मिलाए जा रहे हैं। कुछ नहीं बदला गया; थोड़ी देर में फिर कोशिश करें।",
         "LatentJam से हटाए गए ट्रैक की सूची अभी पढ़ी नहीं जा सकती, इसलिए फ़िलहाल वे ट्रैक दिखाए जा रहे हैं। SMART और विश्लेषण तब तक रुके रहेंगे जब तक सूची पढ़ी न जा सके। गानों की फ़ाइलों पर कोई असर नहीं पड़ा है।",
+        "जिन ट्रैक और कलाकारों का सुझाव SMART को कभी नहीं देना है, उनकी सूची अभी पढ़ी नहीं जा सकती, इसलिए फ़िलहाल SMART उनमें से कुछ चला सकता है।",
         "ट्रैक पसंदीदा में बना रहेगा, लेकिन उसे पसंदीदा बनाने का समय सहेजा नहीं जा सका।",
         "सुनने का इतिहास अभी मिटाया नहीं जा सका, क्योंकि उसकी एक फ़ाइल व्यस्त है। कुछ भी नहीं मिटाया गया; थोड़ी देर में फिर कोशिश करें।",
         "सुनने का इतिहास मिटा दिया गया, लेकिन उससे जुड़ी कुछ चीज़ें अभी हटाई नहीं जा सकीं। थोड़ी देर में “सुनने का इतिहास मिटाएँ” फिर से दबाएँ।",
@@ -6468,6 +6482,7 @@ pub(super) static BLOB: [&str; 19] = [
         "Gambar JPEG atau PNG",
         "PLAYLIST ANDA",
         "Buat playlist untuk mengumpulkan musik Anda.",
+        "Playlist ini kosong.",
         "Favorit",
         "Baru ditambahkan",
         "Paling sering diputar",
@@ -6957,6 +6972,7 @@ pub(super) static BLOB: [&str; 19] = [
         "LatentJam sudah berjalan dengan folder data %1$s, jadi salinan ini tidak dimulai: dua salinan akan saling menimpa perubahan. Tutup salinan lainnya terlebih dahulu, lalu jalankan LatentJam lagi.",
         "Duplikat sedang digabungkan. Tidak ada yang diubah; coba lagi sebentar lagi.",
         "Daftar lagu yang dihapus dari LatentJam tidak dapat dibaca saat ini, jadi untuk sementara lagu-lagu itu ditampilkan. SMART dan analisis menunggu hingga daftar itu dapat dibaca. File lagu tidak terpengaruh.",
+        "Daftar lagu dan artis yang tidak boleh direkomendasikan SMART tidak dapat dibaca saat ini, jadi untuk sementara SMART mungkin memutar sebagian di antaranya.",
         "Lagu tetap di favorit, tetapi waktu menandainya tidak dapat disimpan.",
         "Riwayat dengar tidak dapat dihapus sekarang karena salah satu filenya sedang dipakai. Tidak ada yang dihapus; coba lagi sebentar lagi.",
         "Riwayat dengar sudah dihapus, tetapi sebagian hal yang terkait dengannya tidak dapat dihapus sekarang. Sebentar lagi, tekan “Hapus riwayat dengar” sekali lagi.",
@@ -7267,6 +7283,7 @@ pub(super) static BLOB: [&str; 19] = [
         "Immagini JPEG o PNG",
         "LE TUE PLAYLIST",
         "Crea una playlist per raccogliere la tua musica.",
+        "Questa playlist è vuota.",
         "Preferiti",
         "Aggiunti di recente",
         "Più ascoltati",
@@ -7756,6 +7773,7 @@ pub(super) static BLOB: [&str; 19] = [
         "LatentJam è già in esecuzione con la cartella dati %1$s, quindi questa copia non si avvia: due copie sovrascriverebbero l’una le modifiche dell’altra. Chiudi prima l’altra copia, poi avvia di nuovo LatentJam.",
         "Unione dei duplicati in corso. Non è stato modificato nulla; riprova tra un momento.",
         "L’elenco dei brani rimossi da LatentJam non si può leggere ora, quindi per ora quei brani vengono mostrati. SMART e l’analisi aspettano finché non si potrà leggere. I file dei brani non sono interessati.",
+        "L’elenco dei brani e degli artisti che SMART non deve mai consigliare non si può leggere ora, quindi per ora SMART potrebbe riprodurne alcuni.",
         "Il brano resta tra i preferiti, ma non è stato possibile salvare quando è stato aggiunto.",
         "Non è stato possibile cancellare ora la cronologia di ascolto perché uno dei suoi file è occupato. Non è stato cancellato nulla; riprova tra un momento.",
         "La cronologia di ascolto è stata cancellata, ma non è stato possibile rimuovere ora una parte di ciò che la accompagna. Tra un momento premi di nuovo “Cancella cronologia di ascolto”.",
@@ -8115,6 +8133,7 @@ pub(super) static BLOB: [&str; 19] = [
         "JPEG または PNG の画像",
         "マイプレイリスト",
         "プレイリストを作成して音楽をまとめましょう。",
+        "このプレイリストは空です。",
         "お気に入り",
         "最近追加した曲",
         "よく再生した曲",
@@ -8604,6 +8623,7 @@ pub(super) static BLOB: [&str; 19] = [
         "LatentJam はすでにデータフォルダ %1$s で実行中のため、このコピーは起動しません。2 つのコピーが互いの変更を上書きしてしまうためです。先にもう一方のコピーを閉じてから、LatentJam をもう一度起動してください。",
         "重複を統合しています。何も変更されていません。少し待ってからもう一度お試しください。",
         "LatentJam から取り除いた曲のリストを今は読み込めないため、それらの曲は当面表示されます。リストを読み込めるようになるまで、SMART と解析は待機します。曲のファイルに影響はありません。",
+        "SMART がおすすめしない曲とアーティストのリストを今は読み込めないため、当面は SMART がその一部を再生することがあります。",
         "お気に入りはそのままですが、お気に入りにした時刻を保存できませんでした。",
         "ファイルの一つが使用中のため、再生履歴を今は消去できませんでした。何も消去されていません。少し待ってからもう一度お試しください。",
         "再生履歴は消去されましたが、それに伴うデータの一部を今は削除できませんでした。少し待ってからもう一度「再生履歴を消去」を押してください。",
@@ -8914,6 +8934,7 @@ pub(super) static BLOB: [&str; 19] = [
         "JPEG 또는 PNG 이미지",
         "내 재생목록",
         "플레이리스트를 만들어 음악을 모아 보세요.",
+        "이 플레이리스트는 비어 있습니다.",
         "즐겨찾기",
         "최근 추가한 곡",
         "자주 재생한 곡",
@@ -9403,6 +9424,7 @@ pub(super) static BLOB: [&str; 19] = [
         "LatentJam이 이미 데이터 폴더 %1$s(으)로 실행 중이므로 이 사본은 시작되지 않습니다. 두 사본이 서로의 변경 사항을 덮어쓰게 됩니다. 다른 사본을 먼저 닫은 다음 LatentJam을 다시 시작하세요.",
         "중복 항목을 병합하는 중입니다. 아무것도 변경되지 않았습니다. 잠시 후 다시 시도하세요.",
         "LatentJam에서 제거한 곡의 목록을 지금 읽을 수 없어 해당 곡이 당분간 표시됩니다. 목록을 읽을 수 있을 때까지 SMART와 분석은 기다립니다. 곡 파일에는 영향이 없습니다.",
+        "SMART가 추천하지 않을 곡과 아티스트의 목록을 지금 읽을 수 없어 당분간 SMART가 그중 일부를 재생할 수 있습니다.",
         "즐겨찾기는 유지되지만 즐겨찾기한 시간을 저장할 수 없습니다.",
         "파일 중 하나가 사용 중이어서 지금은 감상 기록을 지울 수 없습니다. 아무것도 지워지지 않았습니다. 잠시 후 다시 시도하세요.",
         "감상 기록은 지워졌지만 함께 지워야 할 일부 데이터를 지금은 삭제하지 못했습니다. 잠시 후 ‘감상 기록 삭제’를 다시 누르세요.",
@@ -9713,6 +9735,7 @@ pub(super) static BLOB: [&str; 19] = [
         "Obrazy JPEG lub PNG",
         "TWOJE PLAYLISTY",
         "Utwórz playlistę, aby zebrać swoją muzykę.",
+        "Ta playlista jest pusta.",
         "Ulubione",
         "Ostatnio dodane",
         "Najczęściej odtwarzane",
@@ -10202,6 +10225,7 @@ pub(super) static BLOB: [&str; 19] = [
         "LatentJam już działa z folderem danych %1$s, więc ta kopia się nie uruchomi: dwie kopie nadpisywałyby sobie nawzajem zmiany. Najpierw zamknij drugą kopię, a potem uruchom LatentJam ponownie.",
         "Trwa scalanie duplikatów. Nic nie zostało zmienione; spróbuj ponownie za chwilę.",
         "Listy utworów usuniętych z LatentJam nie da się teraz odczytać, więc na razie te utwory są widoczne. SMART i analiza czekają, aż będzie można ją odczytać. Plików utworów to nie dotyczy.",
+        "Listy utworów i wykonawców, których SMART nigdy nie powinien polecać, nie da się teraz odczytać, więc na razie SMART może odtworzyć niektóre z nich.",
         "Utwór pozostaje w ulubionych, ale nie udało się zapisać, kiedy go dodano.",
         "Nie udało się teraz wyczyścić historii słuchania, ponieważ jeden z jej plików jest zajęty. Nic nie zostało usunięte; spróbuj ponownie za chwilę.",
         "Historia słuchania została wyczyszczona, ale części powiązanych z nią danych nie udało się teraz usunąć. Za chwilę ponownie naciśnij „Wyczyść historię słuchania”.",
@@ -10655,6 +10679,7 @@ pub(super) static BLOB: [&str; 19] = [
         "Imagens JPEG ou PNG",
         "AS SUAS PLAYLISTS",
         "Crie uma playlist para reunir as suas músicas.",
+        "Esta playlist está vazia.",
         "Favoritas",
         "Adicionadas recentemente",
         "Mais tocadas",
@@ -11144,6 +11169,7 @@ pub(super) static BLOB: [&str; 19] = [
         "O LatentJam já está em execução com a pasta de dados %1$s, por isso esta cópia não é iniciada: duas cópias substituiriam as alterações uma da outra. Feche primeiro a outra cópia e depois inicie o LatentJam novamente.",
         "Os duplicados estão a ser fundidos. Nada foi alterado; tente novamente dentro de momentos.",
         "A lista de faixas removidas do LatentJam não pode ser lida agora, por isso essas faixas são mostradas por enquanto. O SMART e a análise aguardam até a lista poder ser lida. Os ficheiros das músicas não são afetados.",
+        "A lista de faixas e artistas que o SMART nunca deve recomendar não pode ser lida agora, por isso, por enquanto, o SMART pode reproduzir alguns deles.",
         "A faixa continua nas favoritas, mas não foi possível guardar quando foi marcada.",
         "Não foi possível limpar o histórico de reprodução agora porque um dos seus ficheiros está ocupado. Nada foi apagado; tente novamente dentro de momentos.",
         "O histórico de reprodução foi limpo, mas parte do que o acompanha não pôde ser removida agora. Clique novamente em “Limpar histórico de reprodução” dentro de momentos.",
@@ -11503,6 +11529,7 @@ pub(super) static BLOB: [&str; 19] = [
         "Imagens JPEG ou PNG",
         "SUAS PLAYLISTS",
         "Crie uma playlist para reunir suas músicas.",
+        "Esta playlist está vazia.",
         "Favoritas",
         "Adicionadas recentemente",
         "Mais tocadas",
@@ -11992,6 +12019,7 @@ pub(super) static BLOB: [&str; 19] = [
         "O LatentJam já está em execução com a pasta de dados %1$s, então esta cópia não será iniciada: duas cópias sobrescreveriam as alterações uma da outra. Feche a outra cópia primeiro e depois abra o LatentJam de novo.",
         "As duplicatas estão sendo mescladas. Nada foi alterado; tente de novo em instantes.",
         "A lista de faixas removidas do LatentJam não pode ser lida agora, então essas faixas são mostradas por enquanto. O SMART e a análise esperam até que ela possa ser lida. Os arquivos das músicas não são afetados.",
+        "A lista de faixas e artistas que o SMART nunca deve recomendar não pode ser lida agora, então por enquanto o SMART pode tocar alguns deles.",
         "A faixa continua nas favoritas, mas não foi possível salvar quando ela foi marcada.",
         "Não foi possível limpar o histórico de reprodução agora porque um dos arquivos dele está em uso. Nada foi apagado; tente de novo em instantes.",
         "O histórico de reprodução foi limpo, mas parte do que vem com ele não pôde ser removida agora. Clique de novo em “Limpar histórico de reprodução” em instantes.",
@@ -12351,6 +12379,7 @@ pub(super) static BLOB: [&str; 19] = [
         "Imagini JPEG sau PNG",
         "LISTELE TALE DE REDARE",
         "Creează un playlist ca să-ți păstrezi muzica laolaltă.",
+        "Acest playlist este gol.",
         "Favorite",
         "Adăugate recent",
         "Cele mai ascultate",
@@ -12840,6 +12869,7 @@ pub(super) static BLOB: [&str; 19] = [
         "LatentJam rulează deja cu dosarul de date %1$s, așa că această copie nu pornește: două copii și-ar suprascrie reciproc modificările. Închide mai întâi cealaltă copie, apoi pornește din nou LatentJam.",
         "Duplicatele se unesc acum. Nu s-a schimbat nimic; încearcă din nou peste câteva momente.",
         "Lista pieselor eliminate din LatentJam nu poate fi citită acum, așa că deocamdată aceste piese sunt afișate. SMART și analiza așteaptă până când lista poate fi citită. Fișierele pieselor nu sunt afectate.",
+        "Lista pieselor și artiștilor pe care SMART nu trebuie să îi recomande niciodată nu poate fi citită acum, așa că deocamdată SMART poate reda unele dintre ele.",
         "Piesa rămâne la favorite, dar momentul adăugării nu a putut fi salvat.",
         "Istoricul de ascultare nu a putut fi șters acum, deoarece unul dintre fișierele lui este ocupat. Nu s-a șters nimic; încearcă din nou peste câteva momente.",
         "Istoricul de ascultare a fost șters, dar o parte din ce ține de el nu a putut fi eliminată acum. Apasă din nou „Șterge istoricul de ascultare” peste câteva momente.",
@@ -13249,6 +13279,7 @@ pub(super) static BLOB: [&str; 19] = [
         "Изображения JPEG или PNG",
         "ВАШИ ПЛЕЙЛИСТЫ",
         "Создайте плейлист, чтобы собрать музыку вместе.",
+        "Этот плейлист пуст.",
         "Любимые",
         "Недавно добавленные",
         "Самые прослушиваемые",
@@ -13738,6 +13769,7 @@ pub(super) static BLOB: [&str; 19] = [
         "LatentJam уже запущен с папкой данных %1$s, поэтому эта копия не запускается: две копии перезаписывали бы изменения друг друга. Сначала закройте другую копию, затем снова запустите LatentJam.",
         "Дубликаты объединяются. Ничего не изменено; попробуйте ещё раз через мгновение.",
         "Список треков, убранных из LatentJam, сейчас не удаётся прочитать, поэтому пока эти треки показаны. SMART и анализ ждут, пока список не прочитается. Файлы песен не затронуты.",
+        "Список треков и исполнителей, которых SMART не должен рекомендовать, сейчас не удаётся прочитать, поэтому пока SMART может включить что-то из него.",
         "Трек остаётся в любимых, но время добавления сохранить не удалось.",
         "Сейчас не удалось очистить историю прослушиваний: один из её файлов занят. Ничего не удалено; попробуйте ещё раз через мгновение.",
         "История прослушиваний очищена, но часть связанных с ней данных сейчас не удалось удалить. Через мгновение снова нажмите «Очистить историю прослушиваний».",
@@ -14191,6 +14223,7 @@ pub(super) static BLOB: [&str; 19] = [
         "JPEG veya PNG resimleri",
         "ÇALMA LİSTELERİNİZ",
         "Müziğinizi bir araya getirmek için bir çalma listesi oluşturun.",
+        "Bu çalma listesi boş.",
         "Favoriler",
         "Son eklenenler",
         "En çok dinlenenler",
@@ -14680,6 +14713,7 @@ pub(super) static BLOB: [&str; 19] = [
         "LatentJam zaten %1$s veri klasörüyle çalışıyor, bu yüzden bu kopya başlamıyor: iki kopya birbirinin değişikliklerinin üzerine yazar. Önce diğer kopyayı kapatın, ardından LatentJam’i yeniden başlatın.",
         "Kopyalar birleştiriliyor. Hiçbir şey değiştirilmedi; birazdan yeniden deneyin.",
         "LatentJam’den kaldırılan parçaların listesi şu anda okunamıyor, bu yüzden bu parçalar şimdilik gösteriliyor. SMART ve analiz, liste okunabilene kadar bekliyor. Şarkı dosyaları etkilenmedi.",
+        "SMART’ın hiçbir zaman önermemesi gereken parça ve sanatçıların listesi şu anda okunamıyor, bu yüzden SMART şimdilik bunlardan bazılarını çalabilir.",
         "Parça favorilerde kalıyor, ancak eklendiği zaman kaydedilemedi.",
         "Dinleme geçmişi şu anda temizlenemedi, çünkü dosyalarından biri kullanımda. Hiçbir şey silinmedi; birazdan yeniden deneyin.",
         "Dinleme geçmişi temizlendi, ancak onunla birlikte gidenlerin bir kısmı şu anda kaldırılamadı. Birazdan “Dinleme geçmişini temizle” düğmesine yeniden basın.",
@@ -15039,6 +15073,7 @@ pub(super) static BLOB: [&str; 19] = [
         "Зображення JPEG або PNG",
         "ВАШІ СПИСКИ ВІДТВОРЕННЯ",
         "Створіть плейлист, щоб зібрати музику разом.",
+        "Цей плейлист порожній.",
         "Улюблені",
         "Нещодавно додані",
         "Найчастіше прослухані",
@@ -15528,6 +15563,7 @@ pub(super) static BLOB: [&str; 19] = [
         "LatentJam уже запущено з текою даних %1$s, тому ця копія не запускається: дві копії перезаписували б зміни одна одної. Спершу закрийте іншу копію, а потім знову запустіть LatentJam.",
         "Дублікати об’єднуються. Нічого не змінено; спробуйте ще раз за мить.",
         "Список треків, прибраних з LatentJam, зараз не вдається прочитати, тож поки що ці треки показано. SMART і аналіз чекають, доки список не прочитається. Файли пісень не зачеплено.",
+        "Список треків і виконавців, яких SMART ніколи не має рекомендувати, зараз не вдається прочитати, тож поки що SMART може ввімкнути щось із нього.",
         "Трек лишається в улюблених, але час додавання не вдалося зберегти.",
         "Зараз не вдалося очистити історію прослуховувань: один із її файлів зайнятий. Нічого не видалено; спробуйте ще раз за мить.",
         "Історію прослуховувань очищено, але частину пов’язаних із нею даних зараз не вдалося видалити. За мить знову натисніть «Очистити історію прослуховувань».",
@@ -15981,6 +16017,7 @@ pub(super) static BLOB: [&str; 19] = [
         "JPEG 或 PNG 图片",
         "你的播放列表",
         "创建播放列表，将音乐整理在一起。",
+        "此播放列表为空。",
         "收藏",
         "最近添加",
         "最常播放",
@@ -16470,6 +16507,7 @@ pub(super) static BLOB: [&str; 19] = [
         "LatentJam 已在使用数据文件夹 %1$s 运行，因此此副本不会启动：两个副本会互相覆盖对方的更改。请先关闭另一个副本，然后再次启动 LatentJam。",
         "正在合并重复项。未做任何更改；请稍后再试。",
         "目前无法读取已从 LatentJam 移除的曲目列表，因此暂时会显示这些曲目。SMART 和分析会等到能读取该列表时再进行。歌曲文件不受影响。",
+        "目前无法读取 SMART 永不推荐的曲目和艺人列表，因此 SMART 暂时可能会播放其中一部分。",
         "收藏已保留，但无法保存收藏的时间。",
         "其中一个文件正被占用，暂时无法清除收听历史。未清除任何内容；请稍后再试。",
         "收听历史已清除，但与之相关的部分内容暂时无法删除。请稍后再次点击“清除收听历史”。",
@@ -16544,26 +16582,26 @@ pub(super) static BLOB: [&str; 19] = [
 
 /// Per language: where each text starts in its blob (and the end, last).
 #[rustfmt::skip]
-pub(super) static OFFSETS: [[u32; 1046]; 19] = [
-    [0, 7, 10, 19, 25, 31, 38, 44, 51, 61, 69, 75, 89, 93, 98, 102, 110, 117, 128, 138, 143, 147, 159, 168, 180, 195, 209, 230, 268, 284, 295, 307, 322, 333, 342, 352, 380, 409, 430, 448, 454, 461, 470, 478, 489, 492, 512, 526, 539, 552, 567, 572, 578, 614, 633, 641, 648, 653, 666, 701, 725, 786, 804, 861, 876, 1039, 1054, 1102, 1111, 1204, 1218, 1349, 1369, 1485, 1506, 1575, 1600, 1647, 1675, 1695, 1721, 1748, 1788, 1829, 1868, 1908, 1958, 1982, 2020, 2067, 2113, 2117, 2123, 2134, 2146, 2172, 2177, 2183, 2187, 2197, 2210, 2224, 2254, 2270, 2357, 2395, 2492, 2535, 2659, 2701, 2783, 2790, 2803, 2808, 2821, 2826, 2830, 2835, 2840, 2844, 2849, 2859, 2878, 2885, 2963, 3022, 3032, 3081, 3094, 3101, 3160, 3165, 3222, 3227, 3278, 3284, 3395, 3413, 3418, 3421, 3425, 3431, 3436, 3453, 3458, 3471, 3484, 3488, 3509, 3520, 3589, 3627, 3665, 3694, 3700, 3705, 3717, 3722, 3735, 3749, 3778, 3785, 3793, 3805, 3816, 3883, 3978, 4059, 4115, 4197, 4208, 4223, 4242, 4254, 4274, 4287, 4301, 4312, 4322, 4398, 4414, 4440, 4450, 4462, 4475, 4490, 4503, 4519, 4532, 4550, 4563, 4575, 4587, 4602, 4614, 4640, 4648, 4659, 4671, 4692, 4702, 4714, 4727, 4742, 4748, 4754, 4760, 4764, 4770, 4774, 4799, 4819, 4841, 4887, 4900, 4910, 4968, 4985, 5025, 5061, 5233, 5246, 5268, 5347, 5366, 5393, 5431, 5441, 5461, 5495, 5532, 5559, 5597, 5609, 5628, 5682, 5702, 5716, 5762, 5771, 5785, 5796, 5811, 5828, 5840, 5845, 5853, 5858, 5862, 5866, 5870, 5886, 5910, 5925, 5930, 5936, 5941, 5947, 5952, 5964, 5969, 5973, 5978, 5990, 5994, 6005, 6011, 6019, 6025, 6029, 6034, 6048, 6062, 6081, 6090, 6151, 6172, 6179, 6191, 6207, 6229, 6242, 6257, 6291, 6350, 6417, 6456, 6461, 6468, 6480, 6489, 6515, 6554, 6602, 6630, 6658, 6707, 6759, 6828, 6931, 7044, 7054, 7064, 7076, 7082, 7089, 7097, 7140, 7153, 7170, 7185, 7193, 7207, 7212, 7218, 7225, 7231, 7237, 7243, 7249, 7257, 7269, 7276, 7296, 7376, 7381, 7388, 7397, 7404, 7419, 7434, 7441, 7447, 7452, 7593, 7725, 7828, 7861, 7897, 7914, 7922, 7948, 7991, 8040, 8049, 8062, 8146, 8156, 8169, 8198, 8274, 8290, 8514, 8529, 8541, 8561, 8568, 8584, 8592, 8602, 8624, 8663, 8742, 8766, 8791, 8801, 8810, 8850, 8977, 9026, 9079, 9090, 9095, 9109, 9134, 9139, 9178, 9212, 9224, 9240, 9359, 9375, 9477, 9514, 9554, 9572, 9583, 9615, 9631, 9721, 9837, 9906, 10007, 10101, 10106, 10114, 10118, 10135, 10193, 10206, 10228, 10246, 10256, 10334, 10401, 10446, 10536, 10641, 10703, 10718, 10724, 10730, 10737, 10755, 10766, 10771, 10789, 10811, 10875, 10962, 10978, 11001, 11109, 11127, 11158, 11174, 11211, 11226, 11249, 11258, 11323, 11330, 11348, 11367, 11396, 11400, 11412, 11503, 11515, 11527, 11541, 11562, 11609, 11616, 11634, 11683, 11686, 11759, 11779, 11824, 11861, 11884, 11938, 11998, 12031, 12046, 12103, 12116, 12129, 12210, 12290, 12389, 12402, 12479, 12513, 12520, 12531, 12623, 12640, 12650, 12697, 12714, 12827, 13060, 13114, 13242, 13259, 13337, 13430, 13443, 13458, 13481, 13543, 13625, 13704, 13724, 13739, 13803, 13886, 13907, 13953, 13979, 14026, 14040, 14168, 14180, 14197, 14367, 14482, 14495, 14508, 14528, 14605, 14631, 14636, 14643, 14717, 14732, 14747, 14795, 14835, 14872, 14896, 14912, 15138, 15194, 15329, 15336, 15392, 15419, 15480, 15550, 15715, 15722, 15742, 15755, 15784, 15797, 15852, 15876, 15884, 15895, 15911, 16006, 16030, 16084, 16098, 16126, 16181, 16265, 16376, 16412, 16491, 16540, 16599, 16681, 16761, 16826, 16874, 16895, 16915, 16987, 17002, 17018, 17035, 17053, 17075, 17150, 17274, 17392, 17516, 17561, 17635, 17740, 17758, 17780, 17806, 17848, 17877, 17928, 17960, 17974, 17988, 18003, 18022, 18041, 18076, 18088, 18116, 18154, 18177, 18214, 18251, 18296, 18334, 18341, 18342, 18345, 18346, 18372, 18381, 18398, 18410, 18415, 18443, 18461, 18469, 18491, 18498, 18504, 18511, 18518, 18527, 18530, 18533, 18541, 18545, 18552, 18556, 18560, 18566, 18571, 18581, 18585, 18596, 18607, 18621, 18628, 18671, 18733, 18746, 18783, 18808, 18846, 18854, 18861, 18878, 18938, 19002, 19054, 19080, 19103, 19128, 19152, 19169, 19204, 19218, 19286, 19296, 19307, 19315, 19324, 19335, 19343, 19352, 19356, 19375, 19390, 19402, 19406, 19412, 19417, 19423, 19429, 19433, 19450, 19458, 19468, 19472, 19480, 19489, 19500, 19504, 19511, 19517, 19522, 19530, 19541, 19553, 19559, 19567, 19571, 19589, 19605, 19673, 19706, 19749, 19769, 19787, 19799, 19805, 19828, 19846, 19860, 19871, 19885, 19936, 19989, 20064, 20080, 20135, 20165, 20174, 20189, 20207, 20220, 20286, 20320, 20374, 20432, 20472, 20532, 20596, 20670, 20708, 20803, 20836, 20875, 20927, 20985, 21036, 21093, 21161, 21224, 21353, 21358, 21380, 21396, 21408, 21423, 21461, 21466, 21478, 21492, 21503, 21693, 21765, 21949, 22013, 22143, 22294, 22489, 22662, 22786, 22884, 22984, 23044, 23091, 23101, 23292, 23303, 23321, 23325, 23338, 23342, 23367, 23367, 23416, 23416, 23416, 23416, 23466, 23466, 23485, 23485, 23485, 23485, 23505, 23505, 23532, 23532, 23532, 23532, 23560, 23560, 23584, 23584, 23584, 23584, 23609, 23609, 23622, 23622, 23622, 23622, 23636, 23636, 23653, 23653, 23653, 23653, 23671, 23671, 23688, 23688, 23688, 23688, 23706, 23706, 23789, 23789, 23789, 23789, 23874, 23874, 23908, 23908, 23908, 23908, 23943, 23943, 24046, 24046, 24046, 24046, 24152, 24152, 24177, 24177, 24177, 24177, 24203, 24203, 24258, 24258, 24258, 24258, 24320, 24320, 24378, 24378, 24378, 24378, 24442, 24442, 24504, 24504, 24504, 24504, 24567, 24567, 24714, 24714, 24714, 24714, 24864, 24864, 24875, 24875, 24875, 24875, 24887, 24887, 24912, 24912, 24912, 24912, 24938, 24938, 24951, 24951, 24951, 24951, 24964, 24964, 24974, 24974, 24974, 24974, 24985, 24985, 24995, 24995, 24995, 24995, 25006, 25006, 25017, 25017, 25017, 25017, 25029, 25029, 25039, 25039, 25039, 25039, 25050, 25050, 25061, 25061, 25061, 25061, 25073, 25073, 25082, 25082, 25082, 25082, 25092, 25092, 25103, 25103, 25103, 25103, 25115, 25115, 25138, 25138, 25138, 25138, 25162, 25162, 25173, 25173, 25173, 25173, 25185, 25185, 25249, 25249, 25249, 25249, 25314, 25314, 25343, 25343, 25343, 25343, 25373, 25373, 25406, 25406, 25406, 25406, 25440, 25440, 25451, 25451, 25451, 25451, 25463, 25463, 25475, 25475, 25475, 25475, 25488, 25488, 25502, 25502, 25502, 25502, 25517, 25517, 25530, 25530, 25530, 25530, 25544, 25544, 25584, 25584, 25584, 25584, 25625, 25625, 25658, 25658, 25658, 25658, 25692, 25692, 25713, 25713, 25713, 25713, 25735, 25735, 25747, 25747, 25747, 25747, 25760, 25760, 25798, 25798, 25798, 25798, 25837, 25837, 25851, 25851, 25851, 25851, 25866, 25866, 25881, 25881, 25881, 25881, 25897, 25897, 25938, 25938, 25938, 25938, 25980, 25980, 26002, 26002, 26002, 26002, 26036, 26036, 26053, 26053, 26053, 26053, 26071, 26071, 26123, 26123, 26123, 26123, 26177, 26177, 26195, 26195, 26195, 26195, 26214, 26214, 26266, 26266, 26266, 26266, 26322, 26322, 26335, 26335, 26335, 26335, 26348, 26348, 26370, 26370, 26370, 26370, 26393, 26393, 26422, 26422, 26422, 26422, 26452],
-    [0, 4, 18, 43, 57, 75, 91, 105, 121, 141, 159, 165, 195, 205, 224, 236, 248, 271, 307, 326, 336, 344, 365, 388, 433, 472, 504, 534, 590, 622, 660, 696, 724, 738, 761, 786, 825, 864, 889, 913, 923, 949, 975, 985, 1004, 1014, 1050, 1076, 1104, 1128, 1165, 1192, 1217, 1284, 1323, 1339, 1362, 1367, 1388, 1433, 1478, 1571, 1607, 1708, 1729, 1948, 1974, 2044, 2064, 2201, 2228, 2430, 2462, 2640, 2682, 2810, 2845, 2937, 2991, 3025, 3070, 3115, 3169, 3223, 3279, 3335, 3400, 3448, 3525, 3612, 3686, 3703, 3731, 3752, 3777, 3837, 3851, 3863, 3873, 3898, 3923, 3950, 4022, 4054, 4181, 4251, 4397, 4483, 4649, 4711, 4856, 4866, 4892, 4902, 4927, 4935, 4943, 4953, 4963, 4971, 4977, 4989, 5021, 5035, 5155, 5259, 5276, 5358, 5383, 5404, 5520, 5525, 5611, 5621, 5710, 5718, 5886, 5911, 5925, 5935, 5945, 5955, 5965, 5988, 6002, 6021, 6042, 6052, 6089, 6127, 6249, 6309, 6375, 6411, 6425, 6448, 6472, 6484, 6507, 6546, 6618, 6628, 6638, 6670, 6695, 6793, 6928, 7082, 7174, 7296, 7322, 7351, 7374, 7398, 7448, 7477, 7502, 7528, 7556, 7660, 7682, 7715, 7729, 7753, 7767, 7790, 7804, 7816, 7837, 7871, 7894, 7915, 7936, 7957, 7982, 8013, 8032, 8059, 8086, 8116, 8141, 8173, 8205, 8252, 8273, 8279, 8289, 8295, 8305, 8315, 8363, 8404, 8438, 8508, 8531, 8549, 8645, 8670, 8731, 8804, 9067, 9092, 9143, 9273, 9308, 9341, 9387, 9404, 9432, 9489, 9546, 9587, 9666, 9689, 9725, 9810, 9830, 9873, 9939, 9953, 9980, 10007, 10038, 10077, 10096, 10110, 10120, 10143, 10153, 10161, 10171, 10190, 10224, 10262, 10268, 10278, 10292, 10304, 10318, 10341, 10351, 10361, 10380, 10407, 10424, 10451, 10476, 10486, 10500, 10510, 10533, 10558, 10584, 10617, 10639, 10725, 10770, 10780, 10807, 10826, 10861, 10887, 10908, 10965, 11068, 11197, 11244, 11256, 11270, 11304, 11321, 11354, 11431, 11503, 11545, 11583, 11679, 11756, 11867, 12040, 12197, 12221, 12240, 12252, 12262, 12275, 12290, 12357, 12400, 12425, 12442, 12480, 12497, 12520, 12530, 12546, 12564, 12578, 12597, 12622, 12634, 12659, 12671, 12701, 12834, 12844, 12856, 12873, 12885, 12906, 12923, 12932, 12940, 12950, 13177, 13433, 13619, 13665, 13717, 13764, 13785, 13830, 13917, 13989, 14006, 14025, 14164, 14177, 14189, 14236, 14346, 14392, 14758, 14772, 14784, 14832, 14844, 14865, 14877, 14907, 14942, 14998, 15121, 15153, 15197, 15214, 15231, 15316, 15535, 15639, 15710, 15728, 15744, 15773, 15809, 15819, 15884, 15949, 15963, 15988, 16184, 16209, 16372, 16413, 16467, 16506, 16528, 16583, 16606, 16728, 16882, 16965, 17116, 17289, 17308, 17320, 17326, 17353, 17450, 17482, 17522, 17568, 17602, 17707, 17823, 17872, 17995, 18128, 18223, 18261, 18273, 18285, 18299, 18328, 18341, 18349, 18386, 18424, 18517, 18691, 18738, 18776, 18920, 18948, 18983, 19018, 19082, 19098, 19134, 19161, 19260, 19293, 19320, 19361, 19421, 19429, 19454, 19579, 19600, 19620, 19656, 19699, 19797, 19807, 19832, 19910, 19920, 20062, 20096, 20161, 20214, 20254, 20343, 20458, 20528, 20545, 20636, 20665, 20688, 20798, 20894, 21030, 21059, 21176, 21227, 21241, 21264, 21406, 21438, 21457, 21517, 21561, 21736, 22075, 22153, 22322, 22345, 22476, 22635, 22685, 22723, 22753, 22856, 22983, 23075, 23108, 23146, 23270, 23444, 23489, 23579, 23645, 23729, 23765, 23952, 23988, 24018, 24329, 24563, 24599, 24639, 24690, 24819, 24875, 24881, 24895, 25069, 25118, 25173, 25242, 25303, 25371, 25409, 25431, 25759, 25844, 26069, 26079, 26171, 26213, 26326, 26439, 26663, 26677, 26719, 26744, 26791, 26816, 26891, 26920, 26948, 26967, 26997, 27139, 27182, 27255, 27283, 27322, 27388, 27494, 27685, 27750, 27872, 27953, 28073, 28191, 28322, 28417, 28492, 28522, 28547, 28663, 28699, 28722, 28747, 28773, 28812, 28957, 29146, 29351, 29578, 29642, 29750, 29885, 29933, 29983, 30023, 30090, 30135, 30228, 30286, 30308, 30326, 30361, 30394, 30421, 30466, 30480, 30517, 30576, 30601, 30691, 30779, 30863, 30950, 30973, 30975, 30977, 30979, 31011, 31017, 31048, 31065, 31076, 31132, 31153, 31176, 31218, 31238, 31245, 31259, 31272, 31292, 31302, 31312, 31324, 31334, 31342, 31350, 31358, 31381, 31391, 31407, 31413, 31439, 31473, 31503, 31517, 31598, 31743, 31792, 31848, 31907, 31967, 31977, 31990, 32015, 32131, 32243, 32317, 32372, 32411, 32452, 32499, 32549, 32620, 32666, 32738, 32749, 32770, 32784, 32799, 32822, 32841, 32856, 32862, 32897, 32922, 32947, 32953, 32959, 32986, 33011, 33025, 33033, 33061, 33084, 33114, 33126, 33138, 33166, 33194, 33211, 33234, 33244, 33261, 33271, 33285, 33311, 33321, 33331, 33352, 33391, 33424, 33521, 33567, 33624, 33656, 33689, 33705, 33723, 33772, 33818, 33848, 33863, 33893, 33973, 34074, 34202, 34226, 34345, 34397, 34424, 34458, 34499, 34523, 34606, 34662, 34746, 34835, 34893, 34979, 35070, 35180, 35234, 35376, 35441, 35508, 35610, 35714, 35813, 35914, 36035, 36141, 36355, 36369, 36405, 36442, 36461, 36493, 36576, 36590, 36621, 36652, 36684, 36965, 37074, 37346, 37433, 37589, 37777, 38068, 38317, 38496, 38624, 38759, 38845, 38910, 38928, 39196, 39219, 39245, 39255, 39271, 39275, 39340, 39423, 39502, 39585, 39669, 39749, 39829, 39862, 39895, 39932, 39967, 40004, 40037, 40087, 40137, 40191, 40243, 40297, 40347, 40411, 40475, 40547, 40615, 40687, 40751, 40777, 40803, 40831, 40857, 40883, 40909, 40934, 40959, 40988, 41017, 41046, 41071, 41108, 41145, 41188, 41225, 41262, 41299, 41448, 41597, 41751, 41904, 42057, 42206, 42270, 42334, 42412, 42474, 42538, 42602, 42773, 42945, 43122, 43297, 43472, 43643, 43672, 43701, 43734, 43767, 43800, 43829, 43910, 43985, 44072, 44155, 44236, 44317, 44389, 44459, 44537, 44613, 44689, 44761, 44866, 44971, 45080, 45189, 45298, 45403, 45672, 45941, 46219, 46494, 46771, 47044, 47059, 47074, 47093, 47108, 47125, 47140, 47164, 47188, 47216, 47242, 47266, 47290, 47314, 47338, 47366, 47392, 47416, 47440, 47462, 47484, 47514, 47540, 47570, 47592, 47607, 47622, 47641, 47660, 47679, 47694, 47707, 47720, 47737, 47754, 47771, 47784, 47795, 47806, 47821, 47836, 47851, 47862, 47875, 47888, 47905, 47922, 47939, 47952, 47963, 47974, 47989, 48004, 48019, 48030, 48045, 48060, 48079, 48094, 48111, 48126, 48177, 48228, 48287, 48342, 48401, 48452, 48480, 48508, 48538, 48568, 48596, 48624, 48748, 48872, 48996, 49120, 49244, 49368, 49430, 49492, 49562, 49628, 49698, 49760, 49820, 49880, 49948, 50012, 50080, 50140, 50156, 50172, 50192, 50210, 50230, 50246, 50264, 50282, 50304, 50324, 50346, 50364, 50382, 50400, 50422, 50442, 50464, 50482, 50500, 50518, 50540, 50562, 50580, 50598, 50664, 50730, 50796, 50862, 50928, 50994, 51039, 51084, 51133, 51180, 51229, 51274, 51311, 51348, 51389, 51428, 51469, 51506, 51519, 51532, 51549, 51564, 51577, 51590, 51653, 51716, 51781, 51846, 51909, 51972, 51994, 52016, 52046, 52072, 52102, 52124, 52146, 52168, 52198, 52222, 52252, 52274, 52320, 52366, 52416, 52464, 52514, 52560, 52606, 52642, 52687, 52735, 52785, 52831, 52853, 52875, 52900, 52926, 52956, 52978, 53081, 53184, 53290, 53397, 53506, 53611, 53633, 53655, 53681, 53705, 53731, 53753, 53817, 53881, 53955, 54023, 54091, 54155, 54170, 54185, 54200, 54215, 54230, 54245, 54275, 54305, 54341, 54375, 54409, 54439, 54487, 54535, 54587, 54637, 54689, 54737],
-    [0, 9, 14, 23, 28, 33, 42, 48, 54, 63, 76, 82, 104, 113, 118, 133, 149, 166, 190, 205, 215, 222, 238, 261, 290, 313, 339, 372, 435, 459, 468, 481, 501, 514, 529, 545, 573, 607, 630, 649, 658, 667, 677, 689, 700, 703, 728, 749, 766, 783, 799, 812, 820, 867, 894, 908, 925, 930, 945, 980, 1024, 1081, 1111, 1190, 1211, 1388, 1401, 1450, 1465, 1575, 1592, 1744, 1774, 1886, 1908, 1991, 2014, 2065, 2094, 2120, 2149, 2184, 2221, 2262, 2308, 2358, 2431, 2460, 2526, 2609, 2688, 2701, 2716, 2730, 2747, 2776, 2781, 2790, 2794, 2809, 2821, 2841, 2886, 2909, 3016, 3064, 3204, 3247, 3423, 3477, 3599, 3612, 3632, 3638, 3662, 3666, 3672, 3676, 3680, 3685, 3691, 3702, 3719, 3729, 3816, 3885, 3899, 3953, 3966, 3971, 4024, 4029, 4085, 4091, 4147, 4153, 4252, 4271, 4276, 4279, 4284, 4290, 4298, 4316, 4321, 4337, 4359, 4363, 4390, 4414, 4502, 4540, 4589, 4613, 4619, 4630, 4641, 4654, 4669, 4696, 4740, 4752, 4763, 4783, 4799, 4890, 4980, 5074, 5165, 5283, 5303, 5322, 5342, 5353, 5378, 5395, 5414, 5433, 5449, 5550, 5576, 5595, 5605, 5616, 5627, 5642, 5652, 5663, 5677, 5697, 5709, 5721, 5738, 5752, 5772, 5809, 5819, 5838, 5858, 5881, 5894, 5907, 5924, 5943, 5953, 5961, 5970, 5979, 5988, 6000, 6029, 6058, 6081, 6128, 6147, 6162, 6239, 6259, 6326, 6366, 6545, 6558, 6587, 6695, 6721, 6745, 6790, 6801, 6822, 6858, 6897, 6936, 6984, 6997, 7026, 7111, 7132, 7147, 7197, 7206, 7226, 7248, 7263, 7282, 7300, 7305, 7310, 7321, 7325, 7329, 7334, 7352, 7381, 7400, 7406, 7415, 7420, 7429, 7434, 7448, 7453, 7457, 7468, 7480, 7489, 7499, 7507, 7512, 7518, 7523, 7534, 7555, 7574, 7595, 7614, 7687, 7709, 7718, 7735, 7757, 7782, 7801, 7814, 7858, 7920, 7994, 8032, 8037, 8045, 8063, 8074, 8098, 8150, 8222, 8262, 8297, 8369, 8435, 8530, 8660, 8826, 8842, 8860, 8872, 8878, 8885, 8891, 8939, 8962, 8986, 9000, 9015, 9033, 9044, 9049, 9058, 9063, 9069, 9074, 9080, 9095, 9112, 9125, 9148, 9254, 9259, 9265, 9275, 9280, 9296, 9312, 9323, 9333, 9338, 9519, 9696, 9834, 9872, 9918, 9944, 9952, 9986, 10037, 10080, 10096, 10110, 10226, 10240, 10252, 10277, 10371, 10396, 10666, 10686, 10701, 10727, 10737, 10753, 10761, 10783, 10817, 10870, 10974, 11002, 11023, 11035, 11046, 11096, 11242, 11321, 11376, 11388, 11393, 11410, 11434, 11439, 11479, 11524, 11536, 11554, 11697, 11715, 11834, 11876, 11936, 11969, 11986, 12016, 12034, 12140, 12269, 12347, 12454, 12586, 12595, 12605, 12613, 12628, 12701, 12722, 12746, 12772, 12787, 12892, 12991, 13043, 13140, 13273, 13361, 13377, 13383, 13389, 13399, 13420, 13435, 13441, 13467, 13494, 13573, 13681, 13704, 13738, 13876, 13902, 13953, 13974, 14015, 14030, 14050, 14059, 14150, 14166, 14178, 14199, 14235, 14239, 14252, 14353, 14365, 14378, 14392, 14413, 14468, 14481, 14499, 14556, 14559, 14648, 14670, 14718, 14772, 14800, 14890, 14965, 15004, 15027, 15083, 15094, 15110, 15208, 15310, 15435, 15454, 15560, 15603, 15619, 15640, 15759, 15790, 15808, 15871, 15898, 16079, 16430, 16500, 16658, 16675, 16777, 16905, 16924, 16943, 16969, 17046, 17146, 17248, 17270, 17289, 17375, 17498, 17526, 17588, 17623, 17697, 17720, 17881, 17895, 17928, 18140, 18268, 18286, 18304, 18335, 18439, 18471, 18486, 18494, 18586, 18603, 18627, 18691, 18744, 18785, 18808, 18827, 19087, 19152, 19329, 19340, 19408, 19451, 19542, 19635, 19814, 19820, 19847, 19858, 19894, 19906, 19967, 20007, 20025, 20034, 20048, 20149, 20199, 20277, 20295, 20331, 20405, 20502, 20676, 20721, 20828, 20899, 20995, 21088, 21179, 21249, 21309, 21339, 21360, 21444, 21466, 21488, 21508, 21522, 21552, 21647, 21791, 21932, 22101, 22157, 22248, 22382, 22408, 22437, 22460, 22523, 22547, 22604, 22643, 22667, 22692, 22714, 22733, 22759, 22795, 22808, 22839, 22883, 22911, 22953, 22998, 23047, 23093, 23101, 23105, 23109, 23110, 23136, 23143, 23165, 23178, 23184, 23213, 23231, 23238, 23259, 23266, 23272, 23279, 23286, 23297, 23300, 23307, 23317, 23321, 23328, 23335, 23339, 23345, 23351, 23363, 23372, 23388, 23404, 23420, 23428, 23469, 23550, 23567, 23611, 23638, 23678, 23685, 23692, 23707, 23779, 23860, 23917, 23947, 23976, 24000, 24032, 24056, 24103, 24117, 24193, 24203, 24220, 24227, 24242, 24259, 24274, 24286, 24292, 24319, 24343, 24361, 24372, 24378, 24391, 24399, 24405, 24412, 24436, 24445, 24461, 24476, 24492, 24498, 24504, 24517, 24534, 24545, 24550, 24562, 24575, 24594, 24601, 24616, 24622, 24645, 24660, 24727, 24763, 24813, 24834, 24859, 24871, 24878, 24904, 24931, 24946, 24955, 24977, 25042, 25099, 25186, 25201, 25275, 25310, 25326, 25342, 25364, 25379, 25462, 25507, 25574, 25660, 25705, 25772, 25858, 25946, 25998, 26136, 26185, 26234, 26310, 26386, 26467, 26548, 26641, 26728, 26912, 26918, 26944, 26965, 26975, 26993, 27045, 27056, 27082, 27109, 27129, 27345, 27438, 27658, 27744, 27899, 28069, 28300, 28509, 28664, 28793, 28932, 29013, 29088, 29107, 29327, 29347, 29372, 29380, 29393, 29399, 29427, 29427, 29487, 29487, 29487, 29487, 29548, 29548, 29569, 29569, 29569, 29569, 29590, 29590, 29620, 29620, 29620, 29620, 29651, 29651, 29679, 29679, 29679, 29679, 29708, 29708, 29721, 29721, 29721, 29721, 29735, 29735, 29759, 29759, 29759, 29759, 29785, 29785, 29803, 29803, 29803, 29803, 29822, 29822, 29922, 29922, 29922, 29922, 30024, 30024, 30073, 30073, 30073, 30073, 30124, 30124, 30270, 30270, 30270, 30270, 30421, 30421, 30459, 30459, 30459, 30459, 30499, 30499, 30580, 30580, 30580, 30580, 30672, 30672, 30736, 30736, 30736, 30736, 30803, 30803, 30894, 30894, 30894, 30894, 30988, 30988, 31160, 31160, 31160, 31160, 31336, 31336, 31347, 31347, 31347, 31347, 31360, 31360, 31376, 31376, 31376, 31376, 31392, 31392, 31406, 31406, 31406, 31406, 31420, 31420, 31430, 31430, 31430, 31430, 31440, 31440, 31450, 31450, 31450, 31450, 31460, 31460, 31474, 31474, 31474, 31474, 31488, 31488, 31498, 31498, 31498, 31498, 31509, 31509, 31520, 31520, 31520, 31520, 31531, 31531, 31541, 31541, 31541, 31541, 31553, 31553, 31564, 31564, 31564, 31564, 31576, 31576, 31605, 31605, 31605, 31605, 31633, 31633, 31648, 31648, 31648, 31648, 31664, 31664, 31750, 31750, 31750, 31750, 31839, 31839, 31875, 31875, 31875, 31875, 31911, 31911, 31944, 31944, 31944, 31944, 31977, 31977, 31988, 31988, 31988, 31988, 32001, 32001, 32013, 32013, 32013, 32013, 32027, 32027, 32041, 32041, 32041, 32041, 32057, 32057, 32070, 32070, 32070, 32070, 32085, 32085, 32121, 32121, 32121, 32121, 32157, 32157, 32187, 32187, 32187, 32187, 32217, 32217, 32235, 32235, 32235, 32235, 32254, 32254, 32266, 32266, 32266, 32266, 32279, 32279, 32328, 32328, 32328, 32328, 32378, 32378, 32394, 32394, 32394, 32394, 32409, 32409, 32429, 32429, 32429, 32429, 32448, 32448, 32481, 32481, 32481, 32481, 32516, 32516, 32538, 32538, 32538, 32538, 32571, 32571, 32596, 32596, 32596, 32596, 32620, 32620, 32677, 32677, 32677, 32677, 32735, 32735, 32755, 32755, 32755, 32755, 32775, 32775, 32839, 32839, 32839, 32839, 32909, 32909, 32925, 32925, 32925, 32925, 32941, 32941, 32968, 32968, 32968, 32968, 32997, 32997, 33030, 33030, 33030, 33030, 33065],
-    [0, 7, 11, 17, 26, 34, 42, 50, 58, 71, 78, 84, 107, 117, 123, 132, 140, 163, 186, 202, 208, 214, 227, 253, 270, 306, 329, 353, 399, 418, 430, 443, 461, 473, 489, 502, 529, 555, 574, 598, 604, 609, 614, 622, 644, 655, 685, 704, 722, 741, 762, 766, 771, 809, 830, 838, 861, 866, 887, 933, 967, 1033, 1057, 1113, 1133, 1291, 1308, 1366, 1376, 1470, 1490, 1646, 1670, 1798, 1820, 1897, 1927, 1979, 2016, 2044, 2077, 2109, 2156, 2202, 2250, 2297, 2370, 2405, 2469, 2538, 2617, 2626, 2640, 2657, 2675, 2712, 2719, 2726, 2730, 2747, 2769, 2792, 2836, 2862, 2951, 3002, 3107, 3158, 3306, 3356, 3454, 3464, 3479, 3483, 3500, 3505, 3511, 3516, 3523, 3528, 3533, 3543, 3566, 3576, 3668, 3729, 3739, 3794, 3817, 3826, 3897, 3902, 3961, 3965, 4045, 4058, 4181, 4199, 4203, 4214, 4219, 4228, 4235, 4256, 4260, 4278, 4291, 4297, 4318, 4329, 4416, 4446, 4489, 4513, 4519, 4533, 4551, 4557, 4571, 4597, 4646, 4653, 4659, 4683, 4701, 4790, 4872, 4972, 5043, 5134, 5149, 5169, 5191, 5209, 5238, 5252, 5268, 5288, 5307, 5403, 5415, 5446, 5455, 5473, 5485, 5495, 5505, 5519, 5540, 5562, 5579, 5592, 5612, 5629, 5649, 5675, 5686, 5710, 5732, 5751, 5766, 5794, 5812, 5841, 5855, 5863, 5868, 5875, 5883, 5891, 5911, 5936, 5960, 6010, 6027, 6039, 6114, 6129, 6186, 6222, 6438, 6448, 6472, 6558, 6583, 6612, 6645, 6661, 6689, 6725, 6775, 6803, 6847, 6862, 6886, 6952, 6972, 6982, 7020, 7029, 7052, 7069, 7095, 7112, 7131, 7137, 7146, 7160, 7166, 7172, 7177, 7196, 7224, 7244, 7250, 7257, 7264, 7271, 7277, 7295, 7302, 7306, 7322, 7340, 7353, 7368, 7373, 7382, 7389, 7396, 7410, 7430, 7455, 7476, 7488, 7571, 7595, 7604, 7619, 7636, 7664, 7680, 7691, 7733, 7809, 7886, 7920, 7927, 7937, 7955, 7968, 7991, 8038, 8100, 8129, 8152, 8223, 8285, 8386, 8502, 8645, 8664, 8680, 8690, 8697, 8705, 8719, 8771, 8785, 8800, 8816, 8822, 8836, 8850, 8856, 8864, 8872, 8880, 8885, 8892, 8903, 8922, 8930, 8956, 9069, 9078, 9085, 9090, 9095, 9110, 9128, 9138, 9147, 9150, 9331, 9513, 9637, 9671, 9722, 9739, 9744, 9781, 9826, 9871, 9892, 9906, 10002, 10014, 10026, 10050, 10135, 10162, 10414, 10430, 10443, 10471, 10479, 10495, 10503, 10520, 10551, 10602, 10704, 10736, 10765, 10773, 10782, 10832, 10994, 11069, 11130, 11142, 11149, 11162, 11182, 11188, 11231, 11275, 11286, 11312, 11441, 11467, 11594, 11637, 11694, 11724, 11736, 11765, 11783, 11890, 12010, 12084, 12201, 12306, 12312, 12321, 12328, 12350, 12429, 12452, 12486, 12508, 12523, 12607, 12684, 12726, 12820, 12945, 13018, 13036, 13042, 13047, 13057, 13072, 13083, 13088, 13110, 13140, 13210, 13325, 13347, 13382, 13513, 13540, 13581, 13599, 13642, 13661, 13686, 13697, 13759, 13769, 13792, 13815, 13849, 13855, 13870, 13959, 13974, 13986, 14012, 14045, 14104, 14114, 14133, 14193, 14204, 14299, 14324, 14373, 14415, 14437, 14498, 14568, 14611, 14634, 14700, 14719, 14733, 14828, 14917, 15028, 15045, 15135, 15173, 15182, 15196, 15311, 15334, 15348, 15397, 15421, 15553, 15827, 15891, 16039, 16059, 16159, 16281, 16303, 16324, 16351, 16443, 16534, 16622, 16649, 16669, 16769, 16882, 16909, 16977, 17017, 17088, 17111, 17262, 17286, 17306, 17521, 17665, 17679, 17693, 17714, 17799, 17836, 17844, 17854, 17963, 17978, 17994, 18055, 18112, 18167, 18196, 18216, 18465, 18529, 18677, 18684, 18757, 18790, 18875, 18982, 19142, 19150, 19171, 19194, 19235, 19254, 19307, 19335, 19354, 19368, 19391, 19502, 19538, 19607, 19628, 19660, 19728, 19817, 19968, 20007, 20092, 20156, 20241, 20336, 20438, 20519, 20583, 20609, 20635, 20712, 20726, 20742, 20767, 20782, 20814, 20905, 21033, 21172, 21326, 21380, 21462, 21598, 21620, 21645, 21681, 21739, 21771, 21835, 21868, 21887, 21909, 21926, 21943, 21966, 22002, 22014, 22047, 22089, 22118, 22160, 22203, 22262, 22303, 22310, 22311, 22314, 22315, 22343, 22347, 22374, 22386, 22396, 22429, 22447, 22456, 22480, 22487, 22493, 22501, 22508, 22517, 22528, 22532, 22543, 22547, 22554, 22559, 22565, 22571, 22576, 22588, 22595, 22612, 22632, 22649, 22659, 22704, 22778, 22806, 22842, 22875, 22911, 22917, 22924, 22944, 23023, 23103, 23161, 23192, 23221, 23247, 23280, 23303, 23349, 23375, 23440, 23454, 23464, 23473, 23485, 23498, 23510, 23523, 23530, 23559, 23580, 23594, 23608, 23614, 23618, 23623, 23634, 23640, 23667, 23676, 23693, 23702, 23710, 23723, 23736, 23745, 23768, 23775, 23783, 23791, 23803, 23822, 23829, 23838, 23842, 23862, 23881, 23968, 24007, 24046, 24066, 24090, 24102, 24108, 24141, 24172, 24189, 24200, 24218, 24285, 24340, 24423, 24440, 24509, 24544, 24561, 24578, 24603, 24621, 24694, 24728, 24789, 24856, 24903, 24977, 25057, 25143, 25183, 25305, 25344, 25396, 25458, 25533, 25598, 25676, 25762, 25828, 25972, 25980, 26003, 26027, 26042, 26060, 26106, 26111, 26121, 26131, 26151, 26365, 26460, 26679, 26753, 26905, 27070, 27284, 27464, 27626, 27742, 27869, 27938, 27996, 28017, 28235, 28249, 28271, 28278, 28291, 28296, 28327, 28327, 28392, 28392, 28392, 28392, 28458, 28458, 28480, 28480, 28480, 28480, 28505, 28505, 28536, 28536, 28536, 28536, 28567, 28567, 28599, 28599, 28599, 28599, 28633, 28633, 28660, 28660, 28660, 28660, 28688, 28688, 28708, 28708, 28708, 28708, 28730, 28730, 28763, 28763, 28763, 28763, 28798, 28798, 28889, 28889, 28889, 28889, 28982, 28982, 29026, 29026, 29026, 29026, 29074, 29074, 29209, 29209, 29209, 29209, 29348, 29348, 29383, 29383, 29383, 29383, 29421, 29421, 29487, 29487, 29487, 29487, 29562, 29562, 29625, 29625, 29625, 29625, 29691, 29691, 29773, 29773, 29773, 29773, 29860, 29860, 30007, 30007, 30007, 30007, 30158, 30158, 30170, 30170, 30170, 30170, 30183, 30183, 30205, 30205, 30205, 30205, 30229, 30229, 30243, 30243, 30243, 30243, 30259, 30259, 30272, 30272, 30272, 30272, 30286, 30286, 30297, 30297, 30297, 30297, 30310, 30310, 30322, 30322, 30322, 30322, 30335, 30335, 30347, 30347, 30347, 30347, 30360, 30360, 30372, 30372, 30372, 30372, 30385, 30385, 30397, 30397, 30397, 30397, 30410, 30410, 30421, 30421, 30421, 30421, 30433, 30433, 30459, 30459, 30459, 30459, 30490, 30490, 30502, 30502, 30502, 30502, 30515, 30515, 30598, 30598, 30598, 30598, 30686, 30686, 30720, 30720, 30720, 30720, 30756, 30756, 30790, 30790, 30790, 30790, 30826, 30826, 30838, 30838, 30838, 30838, 30851, 30851, 30865, 30865, 30865, 30865, 30880, 30880, 30893, 30893, 30893, 30893, 30908, 30908, 30922, 30922, 30922, 30922, 30937, 30937, 30983, 30983, 30983, 30983, 31033, 31033, 31070, 31070, 31070, 31070, 31110, 31110, 31134, 31134, 31134, 31134, 31159, 31159, 31171, 31171, 31171, 31171, 31184, 31184, 31231, 31231, 31231, 31231, 31279, 31279, 31294, 31294, 31294, 31294, 31311, 31311, 31329, 31329, 31329, 31329, 31349, 31349, 31393, 31393, 31393, 31393, 31438, 31438, 31458, 31458, 31458, 31458, 31494, 31494, 31514, 31514, 31514, 31514, 31536, 31536, 31591, 31591, 31591, 31591, 31648, 31648, 31673, 31673, 31673, 31673, 31699, 31699, 31755, 31755, 31755, 31755, 31815, 31815, 31826, 31826, 31826, 31826, 31837, 31837, 31862, 31862, 31862, 31862, 31888, 31888, 31915, 31915, 31915, 31915, 31943],
-    [0, 9, 14, 23, 31, 37, 45, 51, 59, 71, 82, 92, 124, 128, 133, 140, 151, 169, 192, 210, 216, 222, 236, 248, 278, 301, 328, 358, 414, 433, 451, 471, 492, 504, 521, 537, 567, 598, 618, 643, 650, 656, 665, 676, 695, 706, 727, 742, 755, 768, 791, 807, 814, 863, 892, 906, 924, 929, 944, 979, 1021, 1084, 1107, 1184, 1207, 1386, 1399, 1454, 1468, 1577, 1599, 1756, 1782, 1922, 1949, 2041, 2071, 2128, 2162, 2191, 2224, 2258, 2299, 2340, 2387, 2434, 2501, 2539, 2616, 2696, 2774, 2787, 2803, 2820, 2837, 2873, 2878, 2885, 2891, 2905, 2925, 2944, 2985, 3014, 3120, 3170, 3290, 3353, 3506, 3575, 3685, 3695, 3711, 3717, 3735, 3740, 3746, 3751, 3756, 3761, 3766, 3775, 3800, 3813, 3897, 3961, 3969, 4028, 4047, 4055, 4130, 4135, 4210, 4216, 4305, 4319, 4434, 4455, 4460, 4471, 4475, 4483, 4490, 4505, 4510, 4527, 4545, 4548, 4575, 4601, 4699, 4743, 4795, 4826, 4832, 4840, 4856, 4864, 4883, 4906, 4965, 4975, 4988, 5011, 5026, 5133, 5236, 5339, 5400, 5523, 5539, 5561, 5586, 5602, 5629, 5643, 5659, 5677, 5694, 5788, 5808, 5838, 5847, 5863, 5873, 5889, 5901, 5910, 5925, 5946, 5960, 5974, 5995, 6012, 6039, 6066, 6076, 6099, 6122, 6141, 6153, 6170, 6188, 6208, 6216, 6225, 6231, 6242, 6249, 6256, 6281, 6305, 6331, 6383, 6398, 6413, 6495, 6513, 6571, 6617, 6849, 6862, 6893, 7004, 7033, 7065, 7109, 7134, 7158, 7202, 7241, 7270, 7317, 7336, 7368, 7442, 7460, 7473, 7522, 7529, 7548, 7566, 7586, 7605, 7624, 7629, 7635, 7643, 7646, 7658, 7663, 7686, 7717, 7737, 7744, 7751, 7756, 7763, 7768, 7786, 7791, 7797, 7811, 7829, 7842, 7859, 7866, 7872, 7878, 7885, 7893, 7909, 7928, 7949, 7966, 8051, 8081, 8091, 8112, 8132, 8160, 8176, 8188, 8233, 8316, 8406, 8455, 8463, 8472, 8489, 8506, 8532, 8582, 8642, 8673, 8699, 8774, 8835, 8931, 9069, 9219, 9236, 9259, 9271, 9278, 9286, 9290, 9334, 9356, 9378, 9397, 9406, 9431, 9439, 9445, 9453, 9459, 9465, 9471, 9477, 9486, 9505, 9512, 9529, 9645, 9649, 9654, 9665, 9669, 9684, 9706, 9717, 9727, 9740, 9951, 10159, 10304, 10346, 10397, 10415, 10423, 10483, 10540, 10589, 10604, 10619, 10720, 10732, 10745, 10768, 10862, 10886, 11187, 11203, 11222, 11243, 11253, 11277, 11293, 11312, 11338, 11383, 11494, 11522, 11554, 11564, 11576, 11636, 11799, 11870, 11935, 11948, 11955, 11977, 12000, 12003, 12046, 12090, 12102, 12129, 12283, 12310, 12437, 12475, 12531, 12569, 12582, 12620, 12637, 12752, 12883, 12952, 13075, 13202, 13217, 13226, 13234, 13256, 13326, 13341, 13370, 13393, 13413, 13511, 13603, 13653, 13756, 13889, 13976, 13992, 13997, 14003, 14016, 14034, 14047, 14052, 14085, 14115, 14196, 14321, 14354, 14386, 14547, 14569, 14610, 14638, 14684, 14706, 14728, 14738, 14830, 14843, 14865, 14884, 14914, 14920, 14936, 15039, 15051, 15064, 15087, 15117, 15180, 15190, 15208, 15261, 15272, 15364, 15387, 15435, 15477, 15500, 15570, 15658, 15705, 15728, 15793, 15812, 15830, 15927, 16020, 16144, 16161, 16253, 16298, 16307, 16321, 16444, 16471, 16490, 16543, 16571, 16728, 17045, 17120, 17280, 17302, 17411, 17525, 17547, 17569, 17603, 17701, 17802, 17895, 17923, 17943, 18043, 18158, 18190, 18255, 18296, 18360, 18385, 18571, 18588, 18609, 18855, 19010, 19032, 19055, 19086, 19185, 19223, 19232, 19241, 19361, 19381, 19402, 19478, 19530, 19585, 19620, 19641, 19896, 19968, 20134, 20141, 20204, 20239, 20337, 20431, 20607, 20614, 20630, 20649, 20691, 20709, 20769, 20802, 20821, 20832, 20853, 20980, 21017, 21100, 21124, 21157, 21239, 21347, 21491, 21535, 21643, 21704, 21815, 21912, 22033, 22123, 22187, 22211, 22240, 22338, 22354, 22372, 22393, 22408, 22444, 22547, 22697, 22864, 23043, 23090, 23167, 23297, 23317, 23343, 23367, 23423, 23458, 23531, 23567, 23590, 23616, 23633, 23650, 23677, 23720, 23733, 23765, 23817, 23842, 23894, 23947, 24011, 24061, 24068, 24069, 24072, 24073, 24098, 24102, 24120, 24133, 24145, 24190, 24209, 24217, 24245, 24252, 24258, 24265, 24272, 24283, 24295, 24301, 24313, 24321, 24329, 24335, 24341, 24346, 24350, 24363, 24374, 24401, 24420, 24441, 24450, 24496, 24593, 24617, 24659, 24697, 24727, 24733, 24740, 24759, 24830, 24916, 24976, 25012, 25038, 25062, 25091, 25114, 25156, 25174, 25253, 25270, 25282, 25290, 25302, 25320, 25333, 25345, 25352, 25384, 25411, 25429, 25442, 25452, 25468, 25475, 25482, 25488, 25515, 25524, 25537, 25544, 25555, 25574, 25591, 25604, 25622, 25631, 25638, 25649, 25661, 25681, 25689, 25708, 25725, 25753, 25767, 25855, 25900, 25946, 25968, 25998, 26011, 26018, 26049, 26079, 26095, 26107, 26126, 26191, 26248, 26335, 26354, 26423, 26466, 26476, 26499, 26523, 26540, 26614, 26657, 26725, 26803, 26846, 26914, 26992, 27086, 27136, 27261, 27305, 27349, 27420, 27491, 27556, 27621, 27716, 27810, 27987, 27992, 28017, 28050, 28066, 28089, 28138, 28143, 28154, 28168, 28192, 28408, 28502, 28739, 28834, 29001, 29216, 29473, 29713, 29887, 30004, 30138, 30212, 30273, 30287, 30509, 30527, 30553, 30561, 30574, 30582, 30608, 30608, 30688, 30688, 30688, 30688, 30769, 30769, 30789, 30789, 30789, 30789, 30811, 30811, 30845, 30845, 30845, 30845, 30879, 30879, 30908, 30908, 30908, 30908, 30939, 30939, 30952, 30952, 30952, 30952, 30966, 30966, 30986, 30986, 30986, 30986, 31008, 31008, 31030, 31030, 31030, 31030, 31054, 31054, 31168, 31168, 31168, 31168, 31285, 31285, 31330, 31330, 31330, 31330, 31378, 31378, 31520, 31520, 31520, 31520, 31671, 31671, 31712, 31712, 31712, 31712, 31754, 31754, 31834, 31834, 31834, 31834, 31926, 31926, 32009, 32009, 32009, 32009, 32101, 32101, 32183, 32183, 32183, 32183, 32269, 32269, 32452, 32452, 32452, 32452, 32644, 32644, 32656, 32656, 32656, 32656, 32669, 32669, 32687, 32687, 32687, 32687, 32705, 32705, 32720, 32720, 32720, 32720, 32735, 32735, 32747, 32747, 32747, 32747, 32760, 32760, 32770, 32770, 32770, 32770, 32781, 32781, 32793, 32793, 32793, 32793, 32806, 32806, 32816, 32816, 32816, 32816, 32827, 32827, 32839, 32839, 32839, 32839, 32852, 32852, 32864, 32864, 32864, 32864, 32877, 32877, 32888, 32888, 32888, 32888, 32900, 32900, 32935, 32935, 32935, 32935, 32969, 32969, 32981, 32981, 32981, 32981, 32994, 32994, 33084, 33084, 33084, 33084, 33178, 33178, 33210, 33210, 33210, 33210, 33244, 33244, 33276, 33276, 33276, 33276, 33310, 33310, 33323, 33323, 33323, 33323, 33337, 33337, 33353, 33353, 33353, 33353, 33370, 33370, 33386, 33386, 33386, 33386, 33402, 33402, 33416, 33416, 33416, 33416, 33431, 33431, 33481, 33481, 33481, 33481, 33534, 33534, 33573, 33573, 33573, 33573, 33613, 33613, 33637, 33637, 33637, 33637, 33662, 33662, 33674, 33674, 33674, 33674, 33687, 33687, 33735, 33735, 33735, 33735, 33784, 33784, 33802, 33802, 33802, 33802, 33822, 33822, 33841, 33841, 33841, 33841, 33863, 33863, 33907, 33907, 33907, 33907, 33952, 33952, 33972, 33972, 33972, 33972, 34007, 34007, 34027, 34027, 34027, 34027, 34049, 34049, 34111, 34111, 34111, 34111, 34174, 34174, 34200, 34200, 34200, 34200, 34227, 34227, 34289, 34289, 34289, 34289, 34360, 34360, 34373, 34373, 34373, 34373, 34387, 34387, 34415, 34415, 34415, 34415, 34445, 34445, 34480, 34480, 34480, 34480, 34517],
-    [0, 12, 18, 38, 48, 62, 72, 86, 98, 116, 128, 138, 163, 173, 183, 189, 199, 209, 228, 247, 257, 265, 294, 320, 339, 368, 393, 423, 492, 519, 540, 557, 574, 582, 603, 626, 664, 702, 724, 749, 757, 776, 793, 809, 828, 836, 864, 884, 908, 932, 958, 964, 974, 1017, 1033, 1048, 1058, 1063, 1080, 1127, 1165, 1259, 1287, 1349, 1370, 1597, 1615, 1674, 1694, 1822, 1843, 2022, 2056, 2225, 2263, 2388, 2415, 2486, 2520, 2550, 2590, 2630, 2668, 2706, 2746, 2786, 2863, 2907, 2973, 3049, 3114, 3124, 3145, 3164, 3183, 3237, 3247, 3253, 3259, 3280, 3301, 3322, 3371, 3407, 3539, 3598, 3760, 3816, 3993, 4054, 4190, 4200, 4213, 4223, 4242, 4250, 4256, 4264, 4274, 4280, 4286, 4294, 4322, 4334, 4443, 4545, 4560, 4623, 4640, 4650, 4717, 4722, 4789, 4799, 4863, 4873, 5016, 5041, 5047, 5055, 5063, 5071, 5075, 5090, 5096, 5121, 5136, 5140, 5175, 5194, 5317, 5393, 5464, 5499, 5511, 5523, 5540, 5554, 5573, 5603, 5646, 5656, 5666, 5697, 5718, 5811, 5938, 6079, 6176, 6312, 6327, 6348, 6369, 6396, 6431, 6456, 6473, 6494, 6515, 6618, 6644, 6668, 6689, 6718, 6737, 6758, 6777, 6796, 6819, 6846, 6871, 6890, 6914, 6935, 6956, 6990, 7001, 7022, 7043, 7070, 7089, 7112, 7135, 7169, 7184, 7194, 7204, 7214, 7224, 7234, 7270, 7306, 7333, 7408, 7426, 7440, 7541, 7568, 7641, 7704, 7955, 7988, 8027, 8148, 8174, 8209, 8255, 8268, 8296, 8340, 8387, 8434, 8486, 8509, 8536, 8637, 8663, 8692, 8774, 8788, 8813, 8834, 8861, 8889, 8917, 8927, 8933, 8945, 8949, 8953, 8963, 8984, 9018, 9047, 9057, 9071, 9081, 9087, 9097, 9116, 9126, 9132, 9142, 9163, 9171, 9192, 9202, 9208, 9218, 9226, 9238, 9259, 9281, 9308, 9319, 9427, 9458, 9485, 9504, 9525, 9553, 9579, 9587, 9648, 9744, 9848, 9897, 9907, 9917, 9942, 9961, 9983, 10051, 10129, 10177, 10209, 10285, 10361, 10473, 10609, 10801, 10824, 10838, 10859, 10869, 10880, 10893, 10954, 10980, 11006, 11027, 11050, 11080, 11092, 11102, 11112, 11126, 11140, 11146, 11152, 11164, 11185, 11195, 11222, 11364, 11372, 11380, 11392, 11398, 11423, 11459, 11470, 11480, 11488, 11698, 11934, 12103, 12148, 12202, 12228, 12244, 12294, 12358, 12438, 12455, 12482, 12618, 12633, 12654, 12676, 12765, 12815, 13133, 13153, 13174, 13211, 13223, 13248, 13260, 13283, 13317, 13388, 13542, 13579, 13613, 13623, 13631, 13682, 13852, 13929, 13988, 14000, 14012, 14037, 14066, 14074, 14124, 14176, 14190, 14215, 14384, 14409, 14562, 14609, 14697, 14727, 14740, 14784, 14805, 14939, 15125, 15242, 15382, 15520, 15530, 15538, 15546, 15567, 15671, 15703, 15739, 15771, 15793, 15894, 15990, 16057, 16193, 16333, 16421, 16444, 16450, 16458, 16470, 16491, 16506, 16514, 16542, 16583, 16690, 16838, 16882, 16924, 17057, 17080, 17125, 17152, 17213, 17233, 17263, 17279, 17387, 17412, 17429, 17476, 17518, 17522, 17539, 17666, 17683, 17699, 17738, 17784, 17854, 17864, 17887, 17940, 17948, 18066, 18087, 18141, 18197, 18241, 18331, 18425, 18485, 18500, 18590, 18615, 18638, 18757, 18876, 19026, 19051, 19170, 19217, 19227, 19246, 19367, 19392, 19413, 19475, 19510, 19694, 20009, 20071, 20258, 20287, 20393, 20529, 20541, 20551, 20593, 20706, 20829, 20948, 20984, 21013, 21112, 21241, 21285, 21357, 21412, 21509, 21534, 21714, 21735, 21761, 22025, 22197, 22218, 22239, 22271, 22379, 22419, 22429, 22439, 22577, 22598, 22621, 22691, 22747, 22792, 22832, 22854, 23150, 23232, 23434, 23444, 23538, 23586, 23674, 23777, 24003, 24015, 24047, 24076, 24132, 24155, 24224, 24265, 24293, 24308, 24332, 24494, 24530, 24624, 24647, 24677, 24762, 24861, 25062, 25115, 25223, 25297, 25393, 25501, 25621, 25702, 25772, 25802, 25840, 25936, 25965, 25988, 26012, 26034, 26070, 26177, 26327, 26474, 26666, 26699, 26778, 26935, 26966, 26997, 27044, 27101, 27139, 27235, 27284, 27318, 27352, 27386, 27422, 27452, 27500, 27518, 27558, 27613, 27640, 27700, 27760, 27828, 27889, 27906, 27910, 27916, 27922, 27969, 27979, 28009, 28030, 28047, 28094, 28115, 28132, 28170, 28188, 28199, 28207, 28214, 28223, 28231, 28239, 28249, 28257, 28265, 28273, 28277, 28285, 28293, 28309, 28319, 28351, 28381, 28405, 28415, 28466, 28566, 28607, 28671, 28724, 28775, 28781, 28788, 28809, 28894, 29002, 29078, 29115, 29155, 29187, 29224, 29257, 29310, 29349, 29449, 29464, 29479, 29493, 29511, 29530, 29543, 29556, 29564, 29603, 29628, 29645, 29655, 29665, 29671, 29681, 29687, 29695, 29721, 29731, 29752, 29758, 29768, 29789, 29810, 29820, 29830, 29838, 29844, 29860, 29868, 29892, 29900, 29908, 29925, 29949, 29972, 30066, 30109, 30170, 30196, 30227, 30245, 30257, 30299, 30331, 30352, 30362, 30390, 30462, 30524, 30627, 30651, 30748, 30784, 30805, 30832, 30864, 30881, 30963, 31002, 31066, 31149, 31192, 31260, 31347, 31444, 31514, 31665, 31719, 31777, 31860, 31947, 32030, 32117, 32222, 32313, 32503, 32515, 32543, 32588, 32607, 32628, 32674, 32680, 32704, 32726, 32751, 33029, 33139, 33412, 33524, 33707, 33921, 34172, 34412, 34590, 34714, 34861, 34944, 35028, 35040, 35334, 35353, 35382, 35392, 35408, 35416, 35452, 35452, 35521, 35597, 35597, 35597, 35671, 35671, 35691, 35717, 35717, 35717, 35743, 35743, 35779, 35819, 35819, 35819, 35859, 35859, 35893, 35933, 35933, 35933, 35973, 35973, 35994, 36019, 36019, 36019, 36044, 36044, 36066, 36092, 36092, 36092, 36118, 36118, 36146, 36182, 36182, 36182, 36218, 36218, 36323, 36434, 36434, 36434, 36545, 36545, 36589, 36637, 36637, 36637, 36685, 36685, 36826, 36978, 36978, 36978, 37130, 37130, 37174, 37220, 37220, 37220, 37266, 37266, 37346, 37432, 37432, 37432, 37518, 37518, 37595, 37674, 37674, 37674, 37753, 37753, 37849, 37947, 37947, 37947, 38045, 38045, 38263, 38483, 38483, 38483, 38703, 38703, 38716, 38733, 38733, 38733, 38750, 38750, 38782, 38818, 38818, 38818, 38854, 38854, 38869, 38884, 38884, 38884, 38899, 38899, 38910, 38925, 38925, 38925, 38940, 38940, 38955, 38974, 38974, 38974, 38993, 38993, 39004, 39019, 39019, 39019, 39034, 39034, 39049, 39068, 39068, 39068, 39087, 39087, 39104, 39121, 39121, 39121, 39138, 39138, 39151, 39166, 39166, 39166, 39181, 39181, 39192, 39205, 39205, 39205, 39218, 39218, 39260, 39306, 39306, 39306, 39352, 39352, 39367, 39384, 39384, 39384, 39401, 39401, 39502, 39605, 39605, 39605, 39708, 39708, 39745, 39788, 39788, 39788, 39831, 39831, 39870, 39915, 39915, 39915, 39960, 39960, 39975, 39992, 39992, 39992, 40009, 40009, 40029, 40051, 40051, 40051, 40073, 40073, 40095, 40121, 40121, 40121, 40147, 40147, 40167, 40189, 40189, 40189, 40211, 40211, 40264, 40317, 40317, 40317, 40370, 40370, 40415, 40472, 40472, 40472, 40529, 40529, 40562, 40597, 40597, 40597, 40632, 40632, 40643, 40658, 40658, 40658, 40673, 40673, 40728, 40785, 40785, 40785, 40842, 40842, 40860, 40886, 40886, 40886, 40912, 40912, 40930, 40956, 40956, 40956, 40982, 40982, 41033, 41086, 41086, 41086, 41139, 41139, 41161, 41201, 41201, 41201, 41241, 41241, 41263, 41293, 41293, 41293, 41323, 41323, 41393, 41471, 41471, 41471, 41549, 41549, 41572, 41599, 41599, 41599, 41626, 41626, 41702, 41778, 41778, 41778, 41854, 41854, 41867, 41880, 41880, 41880, 41893, 41893, 41921, 41951, 41951, 41951, 41981, 41981, 42016, 42051, 42051, 42051, 42086],
-    [0, 22, 37, 64, 76, 91, 109, 130, 151, 169, 187, 202, 255, 270, 285, 297, 312, 324, 359, 384, 406, 418, 443, 481, 522, 578, 634, 710, 819, 869, 904, 942, 992, 1013, 1057, 1107, 1166, 1228, 1260, 1304, 1319, 1348, 1380, 1401, 1432, 1441, 1502, 1539, 1573, 1604, 1650, 1662, 1688, 1776, 1811, 1830, 1842, 1847, 1878, 1942, 1993, 2136, 2177, 2293, 2341, 2706, 2731, 2829, 2870, 3099, 3139, 3476, 3527, 3819, 3879, 4054, 4125, 4232, 4310, 4361, 4433, 4508, 4598, 4691, 4790, 4892, 5021, 5079, 5220, 5400, 5565, 5593, 5627, 5661, 5702, 5785, 5803, 5821, 5830, 5871, 5909, 5958, 6043, 6099, 6319, 6419, 6713, 6823, 7166, 7260, 7518, 7555, 7606, 7615, 7663, 7675, 7690, 7702, 7711, 7720, 7732, 7750, 7798, 7825, 8002, 8112, 8140, 8259, 8294, 8316, 8465, 8470, 8602, 8611, 8745, 8757, 8999, 9020, 9038, 9047, 9062, 9083, 9095, 9151, 9169, 9197, 9225, 9234, 9302, 9337, 9507, 9631, 9771, 9834, 9852, 9864, 9899, 9914, 9951, 10020, 10146, 10178, 10213, 10263, 10314, 10506, 10731, 10969, 11157, 11389, 11431, 11475, 11515, 11550, 11600, 11648, 11689, 11708, 11742, 11914, 11943, 12001, 12029, 12064, 12095, 12129, 12157, 12185, 12225, 12273, 12310, 12348, 12387, 12421, 12481, 12552, 12583, 12637, 12691, 12735, 12772, 12806, 12850, 12910, 12935, 12953, 12968, 12986, 13011, 13049, 13106, 13173, 13211, 13307, 13372, 13401, 13544, 13590, 13722, 13824, 14252, 14283, 14355, 14574, 14644, 14728, 14857, 14899, 14950, 15054, 15134, 15199, 15318, 15343, 15433, 15593, 15624, 15664, 15786, 15807, 15856, 15910, 15956, 16015, 16043, 16058, 16070, 16111, 16120, 16132, 16144, 16205, 16289, 16321, 16346, 16368, 16386, 16404, 16419, 16453, 16465, 16474, 16502, 16527, 16555, 16580, 16606, 16618, 16642, 16657, 16698, 16729, 16771, 16826, 16868, 17016, 17055, 17073, 17117, 17146, 17191, 17236, 17267, 17387, 17538, 17682, 17746, 17755, 17770, 17801, 17820, 17871, 17985, 18146, 18214, 18275, 18411, 18578, 18806, 19063, 19350, 19382, 19408, 19439, 19450, 19462, 19484, 19582, 19641, 19680, 19719, 19741, 19786, 19798, 19813, 19831, 19846, 19867, 19888, 19909, 19934, 19979, 20001, 20046, 20262, 20271, 20283, 20298, 20307, 20326, 20364, 20385, 20405, 20411, 20793, 21217, 21485, 21579, 21673, 21741, 21768, 21871, 21993, 22088, 22114, 22146, 22387, 22416, 22447, 22508, 22704, 22762, 23363, 23391, 23431, 23478, 23487, 23532, 23563, 23605, 23661, 23754, 23968, 24023, 24094, 24116, 24132, 24259, 24616, 24729, 24833, 24869, 24884, 24922, 24965, 24980, 25081, 25174, 25192, 25251, 25562, 25621, 25920, 26010, 26144, 26211, 26250, 26339, 26376, 26581, 26844, 26990, 27194, 27459, 27474, 27499, 27517, 27573, 27767, 27839, 27897, 27975, 28039, 28231, 28459, 28571, 28787, 29074, 29224, 29278, 29296, 29308, 29335, 29387, 29422, 29437, 29501, 29564, 29783, 30014, 30079, 30159, 30437, 30490, 30566, 30601, 30682, 30721, 30775, 30805, 30998, 31019, 31074, 31123, 31183, 31192, 31223, 31481, 31515, 31539, 31582, 31632, 31749, 31786, 31811, 31926, 31935, 32151, 32206, 32315, 32408, 32493, 32651, 32862, 32946, 32995, 33125, 33162, 33199, 33401, 33624, 33890, 33928, 34126, 34207, 34232, 34267, 34482, 34533, 34568, 34685, 34741, 35065, 35584, 35696, 36019, 36060, 36252, 36477, 36521, 36571, 36631, 36776, 36967, 37132, 37196, 37228, 37396, 37589, 37640, 37743, 37805, 37958, 38012, 38341, 38378, 38447, 38887, 39164, 39214, 39255, 39342, 39538, 39604, 39622, 39637, 39826, 39880, 39949, 40084, 40180, 40251, 40318, 40352, 40867, 41004, 41349, 41374, 41482, 41557, 41774, 41958, 42247, 42268, 42325, 42368, 42442, 42476, 42601, 42662, 42690, 42715, 42775, 42995, 43073, 43189, 43239, 43286, 43408, 43590, 43948, 44045, 44249, 44393, 44619, 44812, 45038, 45199, 45336, 45387, 45433, 45610, 45658, 45705, 45754, 45784, 45860, 46065, 46404, 46717, 47030, 47144, 47329, 47608, 47670, 47739, 47779, 47932, 47986, 48131, 48249, 48275, 48304, 48346, 48385, 48440, 48510, 48536, 48620, 48717, 48783, 48879, 48960, 49052, 49134, 49150, 49156, 49162, 49171, 49220, 49226, 49267, 49293, 49314, 49357, 49375, 49397, 49463, 49470, 49482, 49497, 49504, 49513, 49522, 49528, 49549, 49570, 49588, 49606, 49615, 49633, 49645, 49681, 49699, 49739, 49777, 49816, 49831, 49918, 50063, 50117, 50221, 50270, 50347, 50359, 50366, 50397, 50578, 50754, 50904, 50984, 51055, 51109, 51160, 51195, 51269, 51312, 51480, 51514, 51535, 51553, 51576, 51607, 51635, 51662, 51677, 51736, 51801, 51839, 51854, 51869, 51881, 51907, 51925, 51937, 52016, 52040, 52071, 52083, 52098, 52132, 52163, 52191, 52203, 52224, 52236, 52257, 52278, 52325, 52340, 52365, 52390, 52435, 52478, 52644, 52719, 52813, 52839, 52891, 52918, 52930, 52990, 53038, 53088, 53110, 53151, 53275, 53386, 53571, 53601, 53777, 53866, 53911, 53954, 54013, 54054, 54182, 54264, 54371, 54534, 54632, 54755, 54934, 55159, 55298, 55637, 55717, 55813, 55947, 56097, 56255, 56429, 56680, 56862, 57249, 57258, 57309, 57376, 57407, 57452, 57546, 57558, 57599, 57643, 57681, 58122, 58320, 58812, 59016, 59342, 59692, 60164, 60604, 60897, 61175, 61465, 61634, 61752, 61770, 62221, 62274, 62326, 62341, 62354, 62370, 62448, 62448, 62574, 62574, 62574, 62574, 62706, 62706, 62762, 62762, 62762, 62762, 62812, 62812, 62885, 62885, 62885, 62885, 62958, 62958, 63010, 63010, 63010, 63010, 63062, 63062, 63094, 63094, 63094, 63094, 63126, 63126, 63169, 63169, 63169, 63169, 63221, 63221, 63260, 63260, 63260, 63260, 63299, 63299, 63513, 63513, 63513, 63513, 63724, 63724, 63822, 63822, 63822, 63822, 63932, 63932, 64207, 64207, 64207, 64207, 64499, 64499, 64568, 64568, 64568, 64568, 64643, 64643, 64792, 64792, 64792, 64792, 64944, 64944, 65134, 65134, 65134, 65134, 65345, 65345, 65517, 65517, 65517, 65517, 65695, 65695, 66085, 66085, 66085, 66085, 66493, 66493, 66519, 66519, 66519, 66519, 66545, 66545, 66595, 66595, 66595, 66595, 66645, 66645, 66672, 66672, 66672, 66672, 66699, 66699, 66716, 66716, 66716, 66716, 66733, 66733, 66753, 66753, 66753, 66753, 66773, 66773, 66796, 66796, 66796, 66796, 66819, 66819, 66836, 66836, 66836, 66836, 66862, 66862, 66888, 66888, 66888, 66888, 66914, 66914, 66934, 66934, 66934, 66934, 66960, 66960, 66977, 66977, 66977, 66977, 66994, 66994, 67051, 67051, 67051, 67051, 67111, 67111, 67138, 67138, 67138, 67138, 67165, 67165, 67318, 67318, 67318, 67318, 67471, 67471, 67546, 67546, 67546, 67546, 67618, 67618, 67690, 67690, 67690, 67690, 67756, 67756, 67780, 67780, 67780, 67780, 67810, 67810, 67837, 67837, 67837, 67837, 67864, 67864, 67897, 67897, 67897, 67897, 67930, 67930, 67957, 67957, 67957, 67957, 67984, 67984, 68072, 68072, 68072, 68072, 68160, 68160, 68232, 68232, 68232, 68232, 68304, 68304, 68345, 68345, 68345, 68345, 68392, 68392, 68409, 68409, 68409, 68409, 68426, 68426, 68509, 68509, 68509, 68509, 68592, 68592, 68622, 68622, 68622, 68622, 68649, 68649, 68682, 68682, 68682, 68682, 68712, 68712, 68793, 68793, 68793, 68793, 68880, 68880, 68922, 68922, 68922, 68922, 68979, 68979, 69028, 69028, 69028, 69028, 69071, 69071, 69195, 69195, 69195, 69195, 69322, 69322, 69379, 69379, 69379, 69379, 69439, 69439, 69585, 69585, 69585, 69585, 69746, 69746, 69770, 69770, 69770, 69770, 69794, 69794, 69848, 69848, 69848, 69848, 69911, 69911, 69974, 69974, 69974, 69974, 70037],
-    [0, 10, 14, 22, 26, 31, 36, 41, 47, 56, 63, 67, 82, 87, 91, 101, 111, 115, 138, 149, 154, 161, 173, 189, 209, 230, 250, 277, 321, 341, 351, 361, 378, 387, 395, 405, 435, 466, 486, 506, 511, 528, 546, 556, 567, 575, 594, 613, 632, 651, 673, 680, 685, 731, 746, 755, 759, 764, 778, 817, 847, 919, 940, 1002, 1018, 1182, 1197, 1244, 1257, 1360, 1373, 1511, 1538, 1678, 1695, 1773, 1797, 1851, 1885, 1909, 1937, 1966, 2001, 2037, 2075, 2114, 2167, 2199, 2250, 2305, 2368, 2375, 2383, 2395, 2408, 2437, 2442, 2447, 2452, 2471, 2485, 2501, 2549, 2571, 2680, 2720, 2843, 2890, 3010, 3053, 3167, 3175, 3189, 3193, 3205, 3211, 3216, 3222, 3227, 3233, 3238, 3246, 3266, 3273, 3368, 3425, 3436, 3490, 3503, 3509, 3566, 3571, 3627, 3631, 3685, 3691, 3796, 3816, 3820, 3824, 3830, 3835, 3840, 3853, 3857, 3869, 3881, 3885, 3906, 3919, 3993, 4029, 4072, 4107, 4112, 4121, 4134, 4142, 4155, 4179, 4219, 4227, 4235, 4260, 4273, 4338, 4413, 4504, 4563, 4655, 4669, 4685, 4697, 4717, 4749, 4771, 4787, 4807, 4827, 4908, 4921, 4945, 4953, 4973, 4982, 4992, 5002, 5016, 5028, 5046, 5056, 5067, 5085, 5099, 5116, 5151, 5162, 5175, 5189, 5207, 5220, 5233, 5246, 5265, 5275, 5280, 5284, 5290, 5295, 5303, 5326, 5352, 5379, 5430, 5448, 5457, 5519, 5533, 5576, 5615, 5812, 5824, 5854, 5938, 5963, 5989, 6020, 6030, 6054, 6094, 6131, 6158, 6201, 6212, 6235, 6290, 6310, 6323, 6367, 6374, 6390, 6411, 6423, 6443, 6456, 6461, 6467, 6479, 6483, 6488, 6494, 6517, 6551, 6568, 6577, 6584, 6589, 6594, 6599, 6610, 6615, 6620, 6630, 6640, 6650, 6660, 6665, 6671, 6677, 6681, 6693, 6706, 6726, 6741, 6753, 6832, 6848, 6853, 6871, 6884, 6905, 6923, 6935, 6975, 7047, 7119, 7157, 7163, 7168, 7193, 7204, 7224, 7270, 7322, 7350, 7371, 7428, 7487, 7571, 7684, 7794, 7806, 7825, 7835, 7841, 7848, 7863, 7904, 7924, 7941, 7964, 7976, 7998, 8007, 8011, 8016, 8021, 8026, 8034, 8039, 8046, 8063, 8071, 8095, 8219, 8224, 8228, 8233, 8237, 8247, 8262, 8274, 8285, 8293, 8460, 8623, 8730, 8760, 8802, 8833, 8841, 8891, 8945, 8997, 9016, 9032, 9134, 9146, 9155, 9183, 9262, 9288, 9539, 9552, 9564, 9589, 9595, 9609, 9614, 9630, 9654, 9698, 9804, 9851, 9882, 9891, 9900, 9961, 10097, 10157, 10216, 10226, 10231, 10248, 10272, 10277, 10314, 10353, 10364, 10380, 10518, 10534, 10656, 10694, 10743, 10767, 10777, 10811, 10828, 10919, 11020, 11081, 11183, 11281, 11285, 11294, 11303, 11319, 11390, 11405, 11429, 11452, 11467, 11542, 11603, 11647, 11735, 11842, 11907, 11922, 11928, 11933, 11940, 11956, 11969, 11973, 11990, 12017, 12083, 12177, 12203, 12225, 12366, 12384, 12417, 12433, 12469, 12486, 12509, 12518, 12579, 12585, 12602, 12625, 12665, 12668, 12680, 12784, 12796, 12808, 12822, 12843, 12888, 12896, 12910, 12958, 12966, 13058, 13076, 13127, 13163, 13183, 13234, 13299, 13333, 13349, 13420, 13432, 13444, 13538, 13637, 13753, 13769, 13850, 13897, 13905, 13919, 14013, 14038, 14057, 14104, 14128, 14266, 14544, 14594, 14744, 14758, 14844, 14964, 14984, 14998, 15018, 15100, 15182, 15258, 15282, 15299, 15378, 15487, 15510, 15561, 15591, 15644, 15661, 15809, 15823, 15843, 16021, 16145, 16160, 16174, 16197, 16284, 16310, 16319, 16324, 16409, 16426, 16445, 16496, 16542, 16582, 16602, 16615, 16871, 16932, 17086, 17094, 17148, 17179, 17256, 17346, 17510, 17517, 17537, 17549, 17583, 17596, 17642, 17667, 17680, 17691, 17707, 17809, 17841, 17898, 17917, 17943, 18001, 18080, 18206, 18240, 18336, 18397, 18480, 18556, 18652, 18728, 18780, 18807, 18829, 18913, 18933, 18952, 18970, 18986, 19015, 19096, 19232, 19364, 19507, 19550, 19621, 19731, 19757, 19784, 19807, 19857, 19883, 19943, 19980, 20002, 20025, 20046, 20065, 20090, 20129, 20143, 20173, 20218, 20248, 20297, 20349, 20400, 20459, 20466, 20467, 20470, 20472, 20502, 20509, 20530, 20544, 20551, 20582, 20600, 20611, 20634, 20641, 20649, 20654, 20661, 20670, 20674, 20680, 20688, 20694, 20702, 20707, 20710, 20716, 20721, 20731, 20737, 20750, 20761, 20777, 20782, 20818, 20896, 20913, 20948, 20972, 21012, 21018, 21025, 21042, 21110, 21194, 21252, 21273, 21299, 21329, 21360, 21393, 21439, 21453, 21528, 21540, 21553, 21560, 21576, 21595, 21610, 21626, 21630, 21655, 21671, 21684, 21689, 21693, 21700, 21705, 21712, 21719, 21739, 21746, 21756, 21766, 21776, 21790, 21805, 21812, 21816, 21822, 21826, 21836, 21845, 21856, 21863, 21873, 21877, 21896, 21910, 21976, 22012, 22061, 22079, 22101, 22114, 22118, 22154, 22181, 22195, 22211, 22234, 22285, 22348, 22430, 22450, 22516, 22548, 22557, 22570, 22585, 22597, 22663, 22706, 22763, 22831, 22874, 22931, 22999, 23075, 23119, 23241, 23278, 23315, 23380, 23445, 23520, 23595, 23677, 23750, 23908, 23915, 23938, 23966, 23978, 23997, 24046, 24052, 24074, 24097, 24110, 24303, 24379, 24584, 24653, 24787, 24950, 25153, 25319, 25440, 25542, 25651, 25719, 25771, 25787, 25991, 26001, 26025, 26033, 26046, 26053, 26081, 26081, 26081, 26081, 26081, 26081, 26131, 26131, 26131, 26131, 26131, 26131, 26148, 26148, 26148, 26148, 26148, 26148, 26175, 26175, 26175, 26175, 26175, 26175, 26204, 26204, 26204, 26204, 26204, 26204, 26217, 26217, 26217, 26217, 26217, 26217, 26235, 26235, 26235, 26235, 26235, 26235, 26253, 26253, 26253, 26253, 26253, 26253, 26345, 26345, 26345, 26345, 26345, 26345, 26386, 26386, 26386, 26386, 26386, 26386, 26505, 26505, 26505, 26505, 26505, 26505, 26532, 26532, 26532, 26532, 26532, 26532, 26602, 26602, 26602, 26602, 26602, 26602, 26662, 26662, 26662, 26662, 26662, 26662, 26724, 26724, 26724, 26724, 26724, 26724, 26868, 26868, 26868, 26868, 26868, 26868, 26880, 26880, 26880, 26880, 26880, 26880, 26905, 26905, 26905, 26905, 26905, 26905, 26925, 26925, 26925, 26925, 26925, 26925, 26934, 26934, 26934, 26934, 26934, 26934, 26944, 26944, 26944, 26944, 26944, 26944, 26954, 26954, 26954, 26954, 26954, 26954, 26964, 26964, 26964, 26964, 26964, 26964, 26975, 26975, 26975, 26975, 26975, 26975, 26984, 26984, 26994, 26994, 26994, 26994, 27004, 27004, 27004, 27004, 27004, 27004, 27036, 27036, 27036, 27036, 27036, 27036, 27057, 27057, 27057, 27057, 27057, 27057, 27127, 27127, 27127, 27127, 27127, 27127, 27159, 27159, 27159, 27159, 27159, 27159, 27189, 27189, 27189, 27189, 27189, 27189, 27203, 27203, 27203, 27203, 27203, 27203, 27217, 27217, 27217, 27217, 27217, 27217, 27232, 27232, 27232, 27232, 27232, 27232, 27247, 27247, 27247, 27247, 27247, 27247, 27296, 27296, 27296, 27296, 27296, 27296, 27337, 27337, 27337, 27337, 27337, 27337, 27356, 27356, 27356, 27356, 27356, 27356, 27365, 27365, 27365, 27365, 27365, 27365, 27412, 27412, 27412, 27412, 27412, 27412, 27426, 27426, 27426, 27426, 27426, 27426, 27441, 27441, 27441, 27441, 27441, 27441, 27491, 27491, 27491, 27491, 27491, 27491, 27523, 27523, 27523, 27523, 27523, 27523, 27544, 27544, 27544, 27544, 27544, 27544, 27596, 27596, 27596, 27596, 27596, 27596, 27612, 27612, 27612, 27612, 27612, 27612, 27671, 27671, 27671, 27671, 27671, 27671, 27687, 27687, 27687, 27687, 27687, 27687, 27710, 27710, 27710, 27710, 27710, 27710, 27735],
-    [0, 6, 11, 19, 24, 29, 36, 42, 50, 61, 73, 78, 98, 107, 112, 122, 132, 152, 185, 200, 206, 214, 227, 241, 259, 282, 304, 330, 379, 400, 415, 432, 450, 462, 476, 490, 518, 548, 568, 591, 598, 607, 618, 627, 647, 658, 681, 700, 717, 735, 764, 768, 773, 811, 828, 837, 857, 862, 887, 928, 967, 1027, 1053, 1109, 1128, 1295, 1307, 1357, 1366, 1474, 1496, 1655, 1681, 1801, 1823, 1893, 1916, 1966, 1997, 2025, 2056, 2089, 2121, 2155, 2192, 2231, 2280, 2311, 2372, 2439, 2516, 2531, 2545, 2559, 2575, 2604, 2610, 2617, 2621, 2637, 2653, 2672, 2717, 2743, 2841, 2890, 3016, 3068, 3218, 3265, 3376, 3384, 3400, 3404, 3419, 3425, 3430, 3435, 3446, 3453, 3458, 3465, 3487, 3495, 3572, 3632, 3641, 3692, 3710, 3719, 3776, 3781, 3838, 3842, 3907, 3921, 4036, 4055, 4061, 4072, 4077, 4084, 4091, 4109, 4115, 4132, 4146, 4150, 4177, 4191, 4276, 4313, 4365, 4388, 4393, 4400, 4413, 4418, 4432, 4454, 4496, 4507, 4513, 4538, 4558, 4649, 4744, 4832, 4887, 4988, 5004, 5023, 5043, 5056, 5082, 5093, 5107, 5119, 5131, 5218, 5234, 5257, 5267, 5280, 5294, 5310, 5323, 5335, 5347, 5366, 5380, 5387, 5405, 5419, 5439, 5467, 5479, 5496, 5511, 5532, 5547, 5561, 5580, 5600, 5608, 5615, 5619, 5624, 5631, 5638, 5664, 5691, 5713, 5760, 5776, 5787, 5850, 5868, 5912, 5954, 6166, 6178, 6204, 6303, 6328, 6356, 6391, 6405, 6428, 6466, 6505, 6536, 6580, 6596, 6620, 6696, 6715, 6730, 6778, 6787, 6806, 6820, 6840, 6861, 6882, 6887, 6893, 6905, 6909, 6915, 6921, 6938, 6966, 6982, 6990, 6999, 7005, 7012, 7017, 7035, 7041, 7045, 7057, 7069, 7081, 7094, 7099, 7105, 7112, 7116, 7128, 7147, 7167, 7186, 7200, 7259, 7281, 7287, 7308, 7322, 7345, 7358, 7370, 7416, 7484, 7569, 7609, 7618, 7629, 7647, 7662, 7690, 7740, 7804, 7847, 7869, 7933, 7989, 8084, 8207, 8326, 8337, 8351, 8364, 8372, 8381, 8387, 8442, 8456, 8479, 8493, 8503, 8515, 8527, 8532, 8539, 8544, 8550, 8555, 8561, 8571, 8589, 8596, 8625, 8730, 8735, 8742, 8752, 8756, 8771, 8790, 8799, 8807, 8811, 8991, 9172, 9304, 9342, 9389, 9404, 9412, 9448, 9496, 9542, 9551, 9568, 9655, 9665, 9681, 9707, 9790, 9811, 10056, 10070, 10085, 10112, 10119, 10136, 10145, 10158, 10188, 10235, 10336, 10360, 10388, 10399, 10411, 10464, 10610, 10683, 10739, 10749, 10755, 10772, 10792, 10797, 10843, 10883, 10895, 10917, 11054, 11076, 11205, 11245, 11299, 11333, 11350, 11379, 11397, 11493, 11610, 11682, 11790, 11905, 11910, 11918, 11924, 11943, 12015, 12028, 12057, 12075, 12087, 12183, 12278, 12337, 12443, 12569, 12652, 12668, 12673, 12679, 12687, 12702, 12713, 12719, 12748, 12778, 12846, 12944, 12974, 13003, 13144, 13168, 13208, 13222, 13262, 13287, 13312, 13325, 13395, 13410, 13431, 13451, 13484, 13489, 13506, 13606, 13618, 13630, 13652, 13681, 13735, 13743, 13762, 13823, 13834, 13928, 13954, 14000, 14043, 14067, 14131, 14211, 14262, 14286, 14348, 14365, 14381, 14471, 14577, 14689, 14703, 14783, 14821, 14831, 14847, 14942, 14963, 14975, 15037, 15068, 15215, 15526, 15591, 15755, 15776, 15855, 15975, 15993, 16010, 16040, 16115, 16208, 16298, 16327, 16343, 16424, 16530, 16555, 16612, 16649, 16709, 16729, 16883, 16896, 16916, 17102, 17242, 17256, 17270, 17294, 17374, 17407, 17413, 17424, 17527, 17543, 17562, 17633, 17681, 17722, 17751, 17768, 18024, 18096, 18248, 18254, 18329, 18363, 18442, 18544, 18721, 18728, 18750, 18769, 18807, 18826, 18890, 18917, 18930, 18945, 18964, 19067, 19100, 19164, 19185, 19207, 19272, 19363, 19502, 19541, 19634, 19699, 19790, 19876, 19981, 20045, 20110, 20134, 20159, 20239, 20259, 20275, 20299, 20317, 20349, 20450, 20590, 20733, 20907, 20952, 21025, 21154, 21173, 21196, 21226, 21276, 21303, 21361, 21391, 21413, 21438, 21455, 21472, 21493, 21533, 21545, 21574, 21624, 21652, 21699, 21746, 21799, 21840, 21847, 21848, 21851, 21852, 21878, 21882, 21900, 21912, 21921, 21955, 21973, 21982, 22009, 22016, 22022, 22030, 22037, 22046, 22057, 22062, 22072, 22076, 22083, 22089, 22094, 22098, 22102, 22113, 22118, 22130, 22145, 22163, 22174, 22218, 22287, 22302, 22338, 22367, 22403, 22409, 22416, 22437, 22519, 22603, 22658, 22686, 22709, 22732, 22765, 22786, 22830, 22852, 22927, 22947, 22962, 22969, 22982, 22996, 23008, 23020, 23024, 23053, 23073, 23088, 23093, 23098, 23102, 23107, 23113, 23121, 23153, 23162, 23177, 23187, 23197, 23208, 23222, 23237, 23257, 23263, 23268, 23277, 23289, 23304, 23312, 23319, 23331, 23357, 23372, 23449, 23489, 23529, 23549, 23571, 23582, 23588, 23617, 23646, 23664, 23675, 23696, 23751, 23813, 23888, 23905, 23967, 24008, 24015, 24030, 24053, 24068, 24137, 24176, 24233, 24304, 24343, 24400, 24471, 24550, 24590, 24695, 24728, 24761, 24812, 24863, 24917, 24971, 25044, 25125, 25278, 25284, 25308, 25332, 25347, 25363, 25412, 25418, 25437, 25457, 25474, 25690, 25775, 25985, 26076, 26232, 26422, 26652, 26865, 27026, 27153, 27284, 27358, 27428, 27442, 27662, 27678, 27698, 27708, 27721, 27725, 27757, 27757, 27816, 27816, 27816, 27816, 27875, 27875, 27895, 27895, 27895, 27895, 27915, 27915, 27944, 27944, 27944, 27944, 27973, 27973, 27999, 27999, 27999, 27999, 28025, 28025, 28038, 28038, 28038, 28038, 28051, 28051, 28069, 28069, 28069, 28069, 28087, 28087, 28106, 28106, 28106, 28106, 28125, 28125, 28219, 28219, 28219, 28219, 28316, 28316, 28356, 28356, 28356, 28356, 28396, 28396, 28525, 28525, 28525, 28525, 28668, 28668, 28704, 28704, 28704, 28704, 28740, 28740, 28806, 28806, 28806, 28806, 28876, 28876, 28949, 28949, 28949, 28949, 29028, 29028, 29111, 29111, 29111, 29111, 29194, 29194, 29352, 29352, 29352, 29352, 29516, 29516, 29528, 29528, 29528, 29528, 29540, 29540, 29567, 29567, 29567, 29567, 29594, 29594, 29610, 29610, 29610, 29610, 29626, 29626, 29636, 29636, 29636, 29636, 29646, 29646, 29656, 29656, 29656, 29656, 29666, 29666, 29678, 29678, 29678, 29678, 29690, 29690, 29701, 29701, 29701, 29701, 29712, 29712, 29725, 29725, 29725, 29725, 29738, 29738, 29747, 29747, 29747, 29747, 29756, 29756, 29767, 29767, 29767, 29767, 29778, 29778, 29803, 29803, 29803, 29803, 29831, 29831, 29843, 29843, 29843, 29843, 29855, 29855, 29950, 29950, 29950, 29950, 30045, 30045, 30077, 30077, 30077, 30077, 30109, 30109, 30141, 30141, 30141, 30141, 30173, 30173, 30187, 30187, 30187, 30187, 30201, 30201, 30215, 30215, 30215, 30215, 30229, 30229, 30241, 30241, 30241, 30241, 30253, 30253, 30265, 30265, 30265, 30265, 30277, 30277, 30329, 30329, 30329, 30329, 30381, 30381, 30417, 30417, 30417, 30417, 30453, 30453, 30478, 30478, 30478, 30478, 30503, 30503, 30516, 30516, 30516, 30516, 30529, 30529, 30576, 30576, 30576, 30576, 30623, 30623, 30639, 30639, 30639, 30639, 30655, 30655, 30673, 30673, 30673, 30673, 30691, 30691, 30730, 30730, 30730, 30730, 30769, 30769, 30789, 30789, 30789, 30789, 30820, 30820, 30839, 30839, 30839, 30839, 30858, 30858, 30914, 30914, 30914, 30914, 30972, 30972, 30993, 30993, 30993, 30993, 31014, 31014, 31069, 31069, 31069, 31069, 31132, 31132, 31144, 31144, 31144, 31144, 31156, 31156, 31181, 31181, 31181, 31181, 31206, 31206, 31233, 31233, 31233, 31233, 31262],
-    [0, 12, 21, 39, 42, 54, 72, 84, 96, 102, 108, 114, 138, 144, 156, 165, 174, 189, 219, 234, 243, 249, 276, 288, 306, 333, 357, 393, 447, 471, 492, 519, 537, 543, 558, 579, 612, 660, 688, 712, 718, 730, 742, 757, 781, 787, 811, 838, 859, 880, 913, 928, 934, 988, 1018, 1033, 1048, 1053, 1068, 1109, 1153, 1245, 1269, 1341, 1359, 1554, 1572, 1640, 1654, 1794, 1824, 1996, 2023, 2182, 2215, 2317, 2344, 2398, 2443, 2470, 2512, 2569, 2621, 2688, 2734, 2795, 2888, 2933, 3026, 3132, 3223, 3229, 3244, 3268, 3295, 3343, 3355, 3373, 3376, 3385, 3394, 3415, 3463, 3490, 3631, 3679, 3838, 3889, 4057, 4145, 4298, 4304, 4316, 4325, 4352, 4361, 4370, 4373, 4376, 4388, 4400, 4406, 4427, 4442, 4550, 4631, 4652, 4714, 4735, 4753, 4862, 4867, 4933, 4942, 5008, 5020, 5164, 5179, 5182, 5188, 5197, 5203, 5212, 5236, 5239, 5266, 5272, 5278, 5314, 5335, 5452, 5512, 5581, 5617, 5629, 5638, 5647, 5659, 5677, 5707, 5767, 5773, 5779, 5803, 5824, 5947, 6085, 6229, 6328, 6467, 6479, 6497, 6521, 6530, 6546, 6564, 6582, 6600, 6615, 6702, 6714, 6747, 6771, 6780, 6795, 6810, 6825, 6843, 6876, 6906, 6915, 6933, 6963, 6975, 6993, 7011, 7029, 7050, 7071, 7098, 7119, 7143, 7164, 7200, 7215, 7221, 7227, 7233, 7248, 7260, 7296, 7329, 7355, 7426, 7450, 7468, 7562, 7595, 7682, 7736, 7994, 8016, 8070, 8196, 8229, 8259, 8298, 8331, 8352, 8397, 8482, 8533, 8614, 8632, 8656, 8761, 8789, 8813, 8879, 8894, 8915, 8936, 8957, 8984, 8999, 9011, 9023, 9035, 9041, 9050, 9059, 9086, 9122, 9137, 9143, 9149, 9161, 9179, 9191, 9221, 9233, 9236, 9245, 9254, 9272, 9290, 9296, 9308, 9314, 9326, 9338, 9353, 9383, 9416, 9428, 9527, 9557, 9563, 9581, 9593, 9629, 9650, 9668, 9728, 9801, 9896, 9945, 9954, 9966, 9990, 10008, 10041, 10107, 10197, 10251, 10290, 10368, 10443, 10560, 10708, 10873, 10900, 10918, 10936, 10943, 10951, 10960, 11017, 11038, 11056, 11071, 11092, 11113, 11125, 11131, 11149, 11161, 11173, 11185, 11197, 11215, 11233, 11245, 11268, 11411, 11417, 11420, 11423, 11426, 11453, 11477, 11488, 11498, 11504, 11711, 11945, 12113, 12155, 12203, 12239, 12257, 12308, 12356, 12401, 12422, 12440, 12555, 12562, 12586, 12628, 12736, 12760, 13102, 13117, 13144, 13160, 13166, 13199, 13217, 13238, 13277, 13332, 13458, 13497, 13518, 13524, 13530, 13581, 13732, 13800, 13851, 13863, 13869, 13893, 13917, 13929, 13986, 14025, 14042, 14066, 14230, 14254, 14398, 14449, 14518, 14548, 14560, 14598, 14625, 14757, 14952, 15057, 15174, 15345, 15357, 15363, 15369, 15384, 15471, 15498, 15526, 15547, 15562, 15677, 15803, 15860, 16016, 16169, 16286, 16310, 16325, 16337, 16352, 16370, 16379, 16391, 16427, 16451, 16559, 16688, 16739, 16781, 16922, 16958, 17006, 17036, 17066, 17088, 17124, 17139, 17259, 17274, 17289, 17319, 17351, 17357, 17372, 17519, 17531, 17544, 17574, 17614, 17688, 17694, 17715, 17769, 17775, 17916, 17940, 18000, 18048, 18072, 18150, 18243, 18294, 18327, 18396, 18414, 18441, 18567, 18654, 18771, 18786, 18898, 18962, 18968, 18983, 19113, 19134, 19149, 19199, 19235, 19392, 19719, 19788, 19960, 19972, 20096, 20213, 20240, 20267, 20288, 20378, 20486, 20585, 20615, 20630, 20735, 20852, 20876, 20948, 20996, 21098, 21119, 21306, 21336, 21369, 21594, 21792, 21831, 21867, 21906, 22017, 22038, 22044, 22056, 22185, 22236, 22275, 22350, 22410, 22472, 22502, 22526, 22838, 22940, 23148, 23163, 23266, 23329, 23422, 23536, 23782, 23797, 23836, 23857, 23900, 23927, 24008, 24050, 24065, 24083, 24098, 24236, 24278, 24359, 24383, 24434, 24521, 24633, 24834, 24885, 25009, 25089, 25188, 25293, 25397, 25487, 25547, 25571, 25595, 25696, 25721, 25740, 25755, 25768, 25820, 25943, 26129, 26327, 26552, 26597, 26678, 26839, 26873, 26913, 26932, 26981, 27018, 27088, 27134, 27165, 27196, 27227, 27257, 27298, 27335, 27352, 27387, 27441, 27475, 27513, 27551, 27594, 27643, 27653, 27659, 27662, 27665, 27694, 27700, 27716, 27727, 27737, 27779, 27797, 27809, 27837, 27844, 27852, 27867, 27874, 27883, 27889, 27892, 27904, 27907, 27913, 27925, 27931, 27937, 27949, 27973, 27979, 28003, 28021, 28047, 28062, 28122, 28248, 28275, 28338, 28387, 28432, 28438, 28445, 28470, 28560, 28653, 28735, 28777, 28833, 28866, 28893, 28926, 28977, 29007, 29091, 29107, 29116, 29128, 29144, 29162, 29180, 29193, 29205, 29235, 29259, 29286, 29292, 29298, 29313, 29319, 29334, 29340, 29370, 29388, 29409, 29418, 29427, 29445, 29463, 29469, 29484, 29496, 29499, 29514, 29520, 29538, 29553, 29562, 29577, 29604, 29619, 29691, 29721, 29789, 29819, 29844, 29863, 29875, 29908, 29938, 29956, 29968, 29995, 30073, 30149, 30265, 30287, 30371, 30410, 30428, 30443, 30476, 30500, 30585, 30631, 30692, 30788, 30834, 30895, 30991, 31090, 31147, 31358, 31400, 31442, 31514, 31586, 31664, 31742, 31844, 31946, 32150, 32159, 32183, 32222, 32237, 32255, 32314, 32320, 32339, 32358, 32382, 32674, 32800, 33062, 33170, 33362, 33566, 33795, 34008, 34197, 34353, 34518, 34618, 34703, 34712, 35075, 35102, 35134, 35140, 35151, 35157, 35205, 35205, 35205, 35205, 35205, 35205, 35311, 35311, 35311, 35311, 35311, 35311, 35342, 35342, 35342, 35342, 35342, 35342, 35383, 35383, 35383, 35383, 35383, 35383, 35424, 35424, 35424, 35424, 35424, 35424, 35452, 35452, 35452, 35452, 35452, 35452, 35501, 35501, 35501, 35501, 35501, 35501, 35535, 35535, 35535, 35535, 35535, 35535, 35685, 35685, 35685, 35685, 35685, 35685, 35752, 35752, 35752, 35752, 35752, 35752, 35926, 35926, 35926, 35926, 35926, 35926, 35978, 35978, 35978, 35978, 35978, 35978, 36084, 36084, 36084, 36084, 36084, 36084, 36196, 36196, 36196, 36196, 36196, 36196, 36316, 36316, 36316, 36316, 36316, 36316, 36565, 36565, 36565, 36565, 36565, 36565, 36581, 36581, 36581, 36581, 36581, 36581, 36606, 36606, 36606, 36606, 36606, 36606, 36619, 36619, 36619, 36619, 36619, 36619, 36626, 36626, 36626, 36626, 36626, 36626, 36648, 36648, 36648, 36648, 36648, 36648, 36676, 36676, 36676, 36676, 36676, 36676, 36698, 36698, 36698, 36698, 36698, 36698, 36720, 36720, 36720, 36720, 36720, 36720, 36742, 36742, 36749, 36749, 36749, 36749, 36756, 36756, 36756, 36756, 36756, 36756, 36808, 36808, 36808, 36808, 36808, 36808, 36822, 36822, 36822, 36822, 36822, 36822, 36909, 36909, 36909, 36909, 36909, 36909, 36955, 36955, 36955, 36955, 36955, 36955, 37004, 37004, 37004, 37004, 37004, 37004, 37024, 37024, 37024, 37024, 37024, 37024, 37034, 37034, 37034, 37034, 37034, 37034, 37047, 37047, 37047, 37047, 37047, 37047, 37057, 37057, 37057, 37057, 37057, 37057, 37100, 37100, 37100, 37100, 37100, 37100, 37131, 37131, 37131, 37131, 37131, 37131, 37153, 37153, 37153, 37153, 37153, 37153, 37172, 37172, 37172, 37172, 37172, 37172, 37227, 37227, 37227, 37227, 37227, 37227, 37247, 37247, 37247, 37247, 37247, 37247, 37282, 37282, 37282, 37282, 37282, 37282, 37319, 37319, 37319, 37319, 37319, 37319, 37365, 37365, 37365, 37365, 37365, 37365, 37388, 37388, 37388, 37388, 37388, 37388, 37470, 37470, 37470, 37470, 37470, 37470, 37501, 37501, 37501, 37501, 37501, 37501, 37580, 37580, 37580, 37580, 37580, 37580, 37593, 37593, 37593, 37593, 37593, 37593, 37651, 37651, 37651, 37651, 37651, 37651, 37703],
-    [0, 6, 12, 30, 33, 39, 51, 57, 63, 69, 75, 81, 103, 109, 121, 131, 141, 147, 167, 180, 186, 192, 208, 224, 243, 271, 296, 333, 385, 407, 426, 448, 467, 473, 486, 499, 529, 565, 587, 606, 612, 625, 641, 653, 669, 672, 699, 726, 747, 768, 792, 808, 814, 859, 899, 911, 917, 922, 935, 974, 1015, 1109, 1131, 1201, 1220, 1393, 1408, 1468, 1480, 1593, 1615, 1789, 1815, 1974, 1994, 2063, 2076, 2127, 2147, 2170, 2200, 2236, 2283, 2336, 2380, 2430, 2505, 2543, 2623, 2717, 2791, 2800, 2816, 2835, 2854, 2896, 2902, 2914, 2920, 2936, 2952, 2968, 3019, 3039, 3169, 3219, 3356, 3402, 3549, 3611, 3749, 3761, 3783, 3789, 3815, 3824, 3830, 3836, 3845, 3857, 3866, 3882, 3902, 3917, 4030, 4082, 4098, 4148, 4167, 4180, 4279, 4284, 4351, 4357, 4408, 4424, 4566, 4582, 4588, 4594, 4606, 4612, 4624, 4643, 4649, 4669, 4675, 4681, 4704, 4720, 4814, 4866, 4909, 4937, 4943, 4949, 4963, 4975, 4988, 5011, 5065, 5071, 5077, 5098, 5111, 5204, 5318, 5430, 5507, 5611, 5630, 5646, 5671, 5692, 5713, 5733, 5749, 5765, 5781, 5867, 5888, 5918, 5934, 5959, 5975, 5988, 6004, 6017, 6030, 6055, 6064, 6080, 6089, 6102, 6122, 6144, 6157, 6179, 6204, 6229, 6248, 6270, 6295, 6327, 6340, 6346, 6355, 6361, 6367, 6380, 6409, 6438, 6463, 6528, 6547, 6563, 6653, 6675, 6747, 6793, 7027, 7049, 7102, 7216, 7241, 7268, 7301, 7317, 7340, 7387, 7435, 7472, 7529, 7542, 7562, 7655, 7680, 7696, 7755, 7767, 7787, 7807, 7827, 7859, 7882, 7888, 7901, 7914, 7920, 7926, 7932, 7951, 7978, 7994, 8003, 8009, 8015, 8027, 8033, 8052, 8058, 8064, 8074, 8088, 8104, 8124, 8130, 8143, 8149, 8155, 8168, 8178, 8204, 8227, 8240, 8331, 8360, 8369, 8382, 8392, 8418, 8434, 8447, 8491, 8564, 8646, 8702, 8708, 8717, 8737, 8747, 8773, 8840, 8901, 8942, 8976, 9031, 9100, 9213, 9341, 9475, 9503, 9516, 9529, 9533, 9538, 9551, 9605, 9635, 9655, 9671, 9681, 9701, 9714, 9721, 9733, 9739, 9745, 9758, 9771, 9787, 9803, 9812, 9834, 9963, 9969, 9975, 9981, 9987, 10006, 10023, 10035, 10046, 10052, 10261, 10465, 10600, 10630, 10674, 10713, 10731, 10780, 10842, 10888, 10911, 10927, 11032, 11040, 11053, 11092, 11206, 11233, 11528, 11543, 11565, 11586, 11592, 11622, 11635, 11652, 11682, 11730, 11859, 11889, 11915, 11925, 11931, 11985, 12153, 12215, 12265, 12277, 12283, 12303, 12328, 12337, 12378, 12416, 12428, 12450, 12625, 12647, 12777, 12822, 12877, 12909, 12928, 12969, 12994, 13113, 13253, 13341, 13455, 13594, 13606, 13612, 13618, 13631, 13721, 13741, 13767, 13793, 13809, 13904, 14009, 14071, 14180, 14311, 14409, 14431, 14437, 14443, 14458, 14474, 14488, 14497, 14532, 14561, 14637, 14756, 14797, 14833, 14958, 14992, 15035, 15061, 15092, 15108, 15138, 15153, 15254, 15263, 15279, 15300, 15327, 15333, 15346, 15483, 15499, 15511, 15530, 15555, 15615, 15627, 15646, 15696, 15702, 15809, 15825, 15881, 15930, 15964, 16041, 16142, 16190, 16218, 16301, 16314, 16327, 16426, 16531, 16657, 16670, 16780, 16823, 16829, 16842, 16971, 16987, 17000, 17051, 17081, 17232, 17531, 17593, 17745, 17758, 17862, 17974, 17997, 18020, 18040, 18126, 18223, 18306, 18326, 18339, 18429, 18534, 18554, 18627, 18667, 18742, 18762, 18942, 18955, 18981, 19183, 19351, 19370, 19389, 19409, 19502, 19522, 19528, 19534, 19645, 19673, 19701, 19770, 19816, 19859, 19885, 19901, 20175, 20238, 20413, 20419, 20498, 20541, 20628, 20735, 20921, 20933, 20952, 20971, 21005, 21024, 21088, 21119, 21132, 21145, 21158, 21297, 21330, 21391, 21410, 21449, 21510, 21611, 21765, 21817, 21940, 22024, 22136, 22232, 22361, 22442, 22492, 22527, 22556, 22652, 22678, 22701, 22720, 22734, 22785, 22885, 23038, 23179, 23345, 23381, 23457, 23584, 23610, 23639, 23655, 23701, 23730, 23798, 23838, 23885, 23932, 23960, 23982, 24024, 24065, 24084, 24113, 24161, 24190, 24226, 24262, 24303, 24347, 24358, 24364, 24367, 24370, 24393, 24399, 24417, 24430, 24440, 24474, 24492, 24505, 24527, 24534, 24541, 24547, 24554, 24563, 24569, 24575, 24581, 24587, 24593, 24599, 24605, 24611, 24617, 24632, 24638, 24654, 24670, 24688, 24697, 24754, 24865, 24891, 24952, 24993, 25047, 25053, 25060, 25079, 25186, 25279, 25355, 25385, 25418, 25451, 25484, 25514, 25560, 25579, 25661, 25678, 25687, 25696, 25710, 25726, 25739, 25750, 25756, 25779, 25807, 25823, 25829, 25835, 25851, 25857, 25869, 25875, 25895, 25904, 25923, 25933, 25943, 25959, 25975, 25984, 25990, 25996, 25999, 26011, 26017, 26033, 26042, 26051, 26064, 26093, 26109, 26184, 26224, 26274, 26294, 26313, 26325, 26331, 26354, 26380, 26393, 26399, 26419, 26471, 26529, 26627, 26645, 26732, 26777, 26790, 26803, 26830, 26855, 26917, 26970, 27028, 27115, 27168, 27226, 27313, 27405, 27460, 27633, 27672, 27711, 27780, 27849, 27912, 27975, 28054, 28140, 28327, 28336, 28363, 28405, 28421, 28438, 28485, 28491, 28509, 28530, 28549, 28799, 28920, 29143, 29228, 29398, 29573, 29778, 29971, 30132, 30253, 30381, 30457, 30513, 30525, 30787, 30806, 30835, 30841, 30851, 30857, 30897, 30897, 30897, 30897, 30897, 30897, 30970, 30970, 30970, 30970, 30970, 30970, 30987, 30987, 30987, 30987, 30987, 30987, 31016, 31016, 31016, 31016, 31016, 31016, 31054, 31054, 31054, 31054, 31054, 31054, 31080, 31080, 31080, 31080, 31080, 31080, 31119, 31119, 31119, 31119, 31119, 31119, 31149, 31149, 31149, 31149, 31149, 31149, 31268, 31268, 31268, 31268, 31268, 31268, 31332, 31332, 31332, 31332, 31332, 31332, 31485, 31485, 31485, 31485, 31485, 31485, 31528, 31528, 31528, 31528, 31528, 31528, 31621, 31621, 31621, 31621, 31621, 31621, 31688, 31688, 31688, 31688, 31688, 31688, 31799, 31799, 31799, 31799, 31799, 31799, 32002, 32002, 32002, 32002, 32002, 32002, 32016, 32016, 32016, 32016, 32016, 32016, 32039, 32039, 32039, 32039, 32039, 32039, 32056, 32056, 32056, 32056, 32056, 32056, 32063, 32063, 32063, 32063, 32063, 32063, 32077, 32077, 32077, 32077, 32077, 32077, 32097, 32097, 32097, 32097, 32097, 32097, 32111, 32111, 32111, 32111, 32111, 32111, 32125, 32125, 32125, 32125, 32125, 32125, 32139, 32139, 32146, 32146, 32146, 32146, 32153, 32153, 32153, 32153, 32153, 32153, 32206, 32206, 32206, 32206, 32206, 32206, 32220, 32220, 32220, 32220, 32220, 32220, 32295, 32295, 32295, 32295, 32295, 32295, 32340, 32340, 32340, 32340, 32340, 32340, 32388, 32388, 32388, 32388, 32388, 32388, 32409, 32409, 32409, 32409, 32409, 32409, 32420, 32420, 32420, 32420, 32420, 32420, 32434, 32434, 32434, 32434, 32434, 32434, 32445, 32445, 32445, 32445, 32445, 32445, 32486, 32486, 32486, 32486, 32486, 32486, 32520, 32520, 32520, 32520, 32520, 32520, 32548, 32548, 32548, 32548, 32548, 32548, 32562, 32562, 32562, 32562, 32562, 32562, 32612, 32612, 32612, 32612, 32612, 32612, 32633, 32633, 32633, 32633, 32633, 32633, 32663, 32663, 32663, 32663, 32663, 32663, 32701, 32701, 32701, 32701, 32701, 32701, 32746, 32746, 32746, 32746, 32746, 32746, 32767, 32767, 32767, 32767, 32767, 32767, 32834, 32834, 32834, 32834, 32834, 32834, 32861, 32861, 32861, 32861, 32861, 32861, 32920, 32920, 32920, 32920, 32920, 32920, 32931, 32931, 32931, 32931, 32931, 32931, 32978, 32978, 32978, 32978, 32978, 32978, 33027],
-    [0, 10, 14, 23, 29, 35, 44, 51, 58, 68, 78, 84, 103, 111, 120, 136, 152, 170, 194, 210, 217, 223, 236, 259, 275, 293, 312, 332, 375, 394, 412, 433, 448, 458, 469, 481, 504, 530, 547, 566, 571, 587, 603, 616, 635, 640, 674, 692, 706, 722, 745, 752, 764, 802, 821, 829, 847, 852, 868, 901, 938, 993, 1017, 1091, 1108, 1279, 1290, 1339, 1352, 1462, 1490, 1645, 1670, 1803, 1831, 1916, 1942, 2004, 2034, 2065, 2092, 2124, 2161, 2202, 2243, 2288, 2357, 2394, 2452, 2514, 2575, 2581, 2600, 2618, 2636, 2680, 2686, 2695, 2698, 2710, 2726, 2741, 2782, 2804, 2904, 2948, 3075, 3124, 3262, 3319, 3427, 3436, 3452, 3457, 3475, 3480, 3486, 3494, 3506, 3513, 3518, 3525, 3548, 3558, 3655, 3723, 3736, 3797, 3815, 3823, 3886, 3891, 3963, 3968, 4035, 4042, 4152, 4169, 4175, 4180, 4190, 4199, 4210, 4226, 4232, 4248, 4268, 4273, 4302, 4318, 4409, 4443, 4500, 4524, 4531, 4542, 4555, 4566, 4580, 4598, 4666, 4675, 4684, 4705, 4720, 4802, 4892, 4987, 5069, 5162, 5179, 5193, 5210, 5229, 5255, 5272, 5287, 5303, 5321, 5411, 5425, 5443, 5454, 5473, 5486, 5503, 5517, 5527, 5539, 5552, 5570, 5585, 5606, 5619, 5637, 5668, 5679, 5694, 5710, 5728, 5740, 5754, 5769, 5792, 5805, 5810, 5817, 5823, 5829, 5835, 5856, 5885, 5906, 5946, 5964, 5976, 6048, 6071, 6132, 6180, 6377, 6390, 6419, 6518, 6537, 6569, 6600, 6616, 6637, 6669, 6707, 6743, 6791, 6807, 6835, 6910, 6929, 6944, 6991, 6999, 7014, 7038, 7057, 7078, 7097, 7102, 7114, 7125, 7130, 7136, 7141, 7159, 7182, 7203, 7212, 7220, 7226, 7235, 7240, 7256, 7263, 7266, 7275, 7290, 7299, 7311, 7323, 7335, 7341, 7345, 7356, 7372, 7394, 7415, 7429, 7500, 7517, 7524, 7536, 7553, 7580, 7598, 7616, 7661, 7730, 7801, 7840, 7848, 7855, 7871, 7884, 7912, 7961, 8020, 8057, 8075, 8143, 8200, 8287, 8393, 8524, 8537, 8548, 8560, 8565, 8571, 8581, 8622, 8650, 8670, 8685, 8694, 8707, 8718, 8724, 8733, 8739, 8746, 8751, 8757, 8767, 8790, 8800, 8825, 8945, 8948, 8952, 8963, 8971, 8983, 9001, 9010, 9018, 9025, 9196, 9382, 9505, 9540, 9586, 9617, 9626, 9665, 9720, 9780, 9800, 9823, 9947, 9955, 9967, 9988, 10064, 10096, 10335, 10353, 10369, 10395, 10401, 10415, 10422, 10440, 10482, 10548, 10653, 10690, 10720, 10732, 10739, 10795, 10958, 11033, 11086, 11097, 11103, 11115, 11139, 11147, 11185, 11223, 11235, 11253, 11390, 11408, 11509, 11549, 11604, 11634, 11649, 11680, 11698, 11811, 11942, 12019, 12129, 12216, 12225, 12234, 12240, 12259, 12342, 12373, 12400, 12418, 12430, 12522, 12606, 12661, 12762, 12884, 12955, 12973, 12977, 12983, 12993, 13012, 13027, 13033, 13058, 13082, 13150, 13257, 13284, 13315, 13451, 13480, 13527, 13546, 13589, 13600, 13626, 13644, 13728, 13747, 13782, 13804, 13845, 13849, 13864, 13952, 13970, 13984, 14003, 14029, 14095, 14104, 14122, 14174, 14185, 14273, 14298, 14350, 14399, 14428, 14505, 14571, 14621, 14644, 14713, 14730, 14742, 14842, 14938, 15050, 15063, 15144, 15181, 15191, 15211, 15318, 15334, 15348, 15413, 15438, 15579, 15857, 15913, 16065, 16084, 16180, 16288, 16308, 16325, 16355, 16430, 16526, 16612, 16636, 16657, 16748, 16851, 16882, 16945, 16989, 17062, 17081, 17220, 17242, 17266, 17456, 17591, 17607, 17622, 17648, 17731, 17763, 17767, 17774, 17859, 17888, 17915, 17972, 18024, 18064, 18093, 18108, 18367, 18438, 18615, 18622, 18694, 18735, 18819, 18918, 19097, 19105, 19127, 19142, 19179, 19194, 19251, 19283, 19298, 19313, 19328, 19432, 19462, 19533, 19550, 19576, 19643, 19725, 19878, 19918, 20007, 20059, 20139, 20214, 20316, 20395, 20449, 20474, 20498, 20579, 20598, 20616, 20635, 20654, 20683, 20777, 20908, 21035, 21178, 21222, 21301, 21419, 21447, 21479, 21510, 21554, 21575, 21638, 21672, 21692, 21712, 21732, 21750, 21771, 21809, 21820, 21856, 21910, 21947, 21996, 22043, 22102, 22148, 22155, 22160, 22163, 22166, 22190, 22197, 22217, 22228, 22238, 22270, 22288, 22301, 22323, 22330, 22336, 22342, 22349, 22358, 22363, 22368, 22382, 22388, 22398, 22405, 22409, 22421, 22426, 22439, 22445, 22458, 22471, 22487, 22494, 22535, 22599, 22620, 22651, 22678, 22711, 22717, 22724, 22745, 22836, 22933, 23000, 23030, 23060, 23082, 23105, 23123, 23157, 23175, 23241, 23257, 23270, 23277, 23287, 23303, 23319, 23332, 23336, 23361, 23382, 23394, 23399, 23405, 23412, 23424, 23434, 23440, 23467, 23477, 23495, 23511, 23527, 23548, 23569, 23575, 23593, 23602, 23608, 23621, 23631, 23645, 23649, 23660, 23664, 23683, 23698, 23770, 23810, 23861, 23880, 23901, 23912, 23917, 23940, 23964, 23980, 23988, 24004, 24057, 24118, 24200, 24218, 24280, 24311, 24328, 24345, 24365, 24381, 24452, 24494, 24547, 24618, 24660, 24713, 24784, 24863, 24903, 25012, 25047, 25082, 25137, 25192, 25254, 25316, 25394, 25480, 25650, 25656, 25685, 25724, 25739, 25762, 25813, 25824, 25847, 25869, 25896, 26093, 26177, 26376, 26453, 26609, 26791, 27012, 27196, 27367, 27485, 27612, 27689, 27755, 27770, 27992, 28009, 28029, 28038, 28051, 28057, 28086, 28086, 28147, 28147, 28209, 28271, 28271, 28271, 28296, 28296, 28321, 28348, 28373, 28373, 28405, 28405, 28439, 28473, 28505, 28505, 28534, 28534, 28565, 28596, 28625, 28625, 28639, 28639, 28653, 28666, 28680, 28680, 28700, 28700, 28721, 28744, 28765, 28765, 28784, 28784, 28803, 28823, 28843, 28843, 28941, 28941, 29039, 29143, 29143, 29143, 29178, 29178, 29214, 29254, 29292, 29292, 29418, 29418, 29557, 29696, 29833, 29833, 29861, 29861, 29891, 29921, 29949, 29949, 30010, 30010, 30073, 30140, 30205, 30205, 30276, 30276, 30347, 30420, 30491, 30491, 30579, 30579, 30669, 30759, 30847, 30847, 31022, 31022, 31201, 31382, 31382, 31382, 31393, 31393, 31405, 31419, 31431, 31431, 31457, 31457, 31484, 31511, 31538, 31538, 31557, 31557, 31577, 31597, 31617, 31617, 31628, 31628, 31639, 31652, 31663, 31663, 31673, 31673, 31684, 31697, 31708, 31708, 31722, 31722, 31738, 31754, 31768, 31768, 31780, 31780, 31792, 31806, 31818, 31818, 31829, 31829, 31841, 31855, 31867, 31867, 31876, 31876, 31886, 31898, 31908, 31908, 31919, 31919, 31930, 31940, 31951, 31951, 31987, 31987, 32023, 32061, 32097, 32097, 32114, 32114, 32131, 32147, 32164, 32164, 32250, 32250, 32336, 32424, 32512, 32512, 32544, 32544, 32576, 32610, 32642, 32642, 32676, 32676, 32710, 32746, 32780, 32780, 32791, 32791, 32799, 32807, 32816, 32816, 32832, 32832, 32845, 32858, 32872, 32872, 32890, 32890, 32909, 32928, 32947, 32947, 32960, 32960, 32974, 32987, 33001, 33001, 33052, 33052, 33101, 33152, 33203, 33203, 33243, 33243, 33285, 33327, 33369, 33369, 33391, 33391, 33410, 33429, 33449, 33449, 33459, 33459, 33469, 33479, 33489, 33489, 33534, 33534, 33581, 33628, 33673, 33673, 33689, 33689, 33705, 33725, 33743, 33743, 33760, 33760, 33781, 33802, 33821, 33821, 33865, 33865, 33908, 33951, 33995, 33995, 34016, 34016, 34049, 34084, 34084, 34084, 34102, 34102, 34120, 34142, 34142, 34142, 34206, 34206, 34271, 34337, 34337, 34337, 34358, 34358, 34379, 34402, 34423, 34423, 34477, 34477, 34533, 34589, 34643, 34643, 34657, 34657, 34671, 34685, 34699, 34699, 34724, 34724, 34751, 34778, 34803, 34803, 34830, 34830, 34858, 34886, 34914],
-    [0, 7, 11, 20, 28, 35, 43, 51, 57, 70, 82, 91, 114, 124, 130, 138, 146, 162, 197, 212, 218, 224, 237, 256, 273, 294, 317, 345, 401, 424, 440, 457, 472, 485, 496, 509, 535, 563, 583, 606, 613, 628, 644, 657, 683, 693, 711, 731, 750, 770, 790, 794, 799, 844, 863, 871, 887, 892, 912, 956, 996, 1064, 1085, 1145, 1166, 1333, 1344, 1400, 1412, 1515, 1536, 1683, 1712, 1836, 1860, 1947, 1976, 2027, 2063, 2089, 2119, 2151, 2191, 2233, 2275, 2319, 2390, 2425, 2484, 2541, 2607, 2616, 2626, 2638, 2651, 2691, 2698, 2705, 2708, 2724, 2745, 2769, 2814, 2840, 2934, 2990, 3100, 3152, 3287, 3340, 3448, 3457, 3471, 3475, 3491, 3496, 3502, 3507, 3514, 3519, 3523, 3533, 3555, 3565, 3654, 3708, 3718, 3772, 3787, 3791, 3840, 3845, 3902, 3906, 3971, 3984, 4085, 4101, 4106, 4115, 4120, 4127, 4134, 4149, 4154, 4168, 4181, 4185, 4210, 4221, 4305, 4341, 4383, 4403, 4409, 4422, 4440, 4446, 4462, 4476, 4527, 4534, 4541, 4564, 4582, 4665, 4744, 4836, 4903, 5001, 5015, 5034, 5053, 5071, 5100, 5114, 5129, 5148, 5166, 5254, 5270, 5290, 5303, 5321, 5336, 5350, 5364, 5382, 5400, 5422, 5437, 5450, 5470, 5483, 5500, 5522, 5533, 5557, 5580, 5601, 5620, 5633, 5649, 5666, 5674, 5682, 5687, 5694, 5702, 5710, 5732, 5761, 5783, 5831, 5848, 5860, 5933, 5951, 6010, 6053, 6264, 6277, 6304, 6387, 6415, 6444, 6477, 6496, 6522, 6555, 6608, 6644, 6690, 6702, 6723, 6789, 6808, 6825, 6872, 6881, 6905, 6917, 6937, 6957, 6976, 6982, 6991, 7004, 7008, 7015, 7020, 7039, 7068, 7086, 7092, 7100, 7107, 7114, 7120, 7137, 7144, 7147, 7161, 7178, 7190, 7205, 7210, 7219, 7226, 7234, 7247, 7267, 7284, 7303, 7315, 7394, 7420, 7429, 7447, 7465, 7494, 7511, 7525, 7566, 7639, 7716, 7752, 7756, 7766, 7780, 7789, 7811, 7866, 7926, 7963, 7993, 8063, 8133, 8224, 8343, 8479, 8493, 8504, 8520, 8526, 8533, 8548, 8590, 8610, 8629, 8640, 8649, 8671, 8684, 8690, 8698, 8705, 8713, 8723, 8730, 8741, 8757, 8765, 8791, 8896, 8905, 8911, 8916, 8921, 8936, 8954, 8964, 8973, 8977, 9175, 9349, 9479, 9516, 9577, 9600, 9608, 9639, 9690, 9738, 9755, 9771, 9856, 9866, 9882, 9907, 9985, 10013, 10286, 10305, 10321, 10352, 10360, 10378, 10388, 10408, 10434, 10480, 10604, 10634, 10666, 10675, 10683, 10739, 10902, 10976, 11031, 11044, 11051, 11066, 11086, 11089, 11133, 11171, 11182, 11204, 11319, 11341, 11461, 11504, 11562, 11591, 11603, 11634, 11649, 11753, 11881, 11957, 12065, 12175, 12181, 12190, 12197, 12218, 12297, 12319, 12348, 12367, 12378, 12456, 12535, 12584, 12690, 12812, 12878, 12895, 12901, 12906, 12916, 12935, 12948, 12954, 12980, 13002, 13082, 13196, 13218, 13251, 13389, 13415, 13462, 13481, 13528, 13545, 13569, 13580, 13652, 13667, 13690, 13720, 13752, 13758, 13774, 13856, 13872, 13884, 13909, 13941, 13998, 14007, 14026, 14080, 14090, 14179, 14203, 14250, 14290, 14311, 14375, 14458, 14502, 14525, 14591, 14608, 14621, 14707, 14813, 14932, 14946, 15029, 15066, 15075, 15089, 15203, 15228, 15242, 15292, 15317, 15459, 15743, 15812, 15968, 15994, 16099, 16211, 16228, 16247, 16280, 16368, 16472, 16578, 16611, 16629, 16712, 16808, 16833, 16892, 16927, 16997, 17017, 17175, 17187, 17208, 17410, 17539, 17554, 17569, 17591, 17673, 17708, 17714, 17724, 17826, 17842, 17859, 17915, 17966, 18010, 18045, 18068, 18322, 18387, 18556, 18562, 18639, 18681, 18770, 18869, 19047, 19055, 19077, 19097, 19133, 19151, 19208, 19244, 19261, 19274, 19295, 19397, 19434, 19508, 19524, 19560, 19635, 19729, 19875, 19915, 20012, 20075, 20151, 20233, 20322, 20401, 20465, 20493, 20520, 20601, 20621, 20637, 20658, 20673, 20706, 20799, 20928, 21058, 21225, 21265, 21335, 21449, 21471, 21498, 21528, 21590, 21625, 21698, 21733, 21755, 21780, 21799, 21817, 21840, 21883, 21895, 21927, 21969, 22002, 22042, 22083, 22137, 22182, 22189, 22190, 22193, 22194, 22221, 22226, 22251, 22263, 22272, 22311, 22329, 22335, 22361, 22368, 22374, 22381, 22388, 22397, 22406, 22411, 22422, 22426, 22433, 22438, 22444, 22450, 22455, 22466, 22473, 22495, 22517, 22544, 22554, 22604, 22678, 22708, 22747, 22782, 22816, 22822, 22829, 22848, 22939, 23011, 23069, 23103, 23131, 23157, 23189, 23210, 23253, 23278, 23345, 23359, 23374, 23383, 23395, 23409, 23421, 23433, 23441, 23470, 23490, 23503, 23517, 23526, 23530, 23535, 23541, 23547, 23571, 23580, 23597, 23605, 23613, 23628, 23643, 23652, 23668, 23675, 23682, 23695, 23708, 23722, 23728, 23737, 23741, 23766, 23786, 23859, 23897, 23937, 23957, 23977, 23990, 23996, 24026, 24053, 24073, 24084, 24103, 24163, 24222, 24310, 24328, 24397, 24433, 24449, 24468, 24490, 24507, 24577, 24613, 24670, 24738, 24780, 24843, 24917, 24996, 25038, 25162, 25199, 25242, 25302, 25368, 25432, 25502, 25584, 25645, 25791, 25799, 25822, 25845, 25860, 25876, 25926, 25931, 25951, 25972, 25990, 26217, 26308, 26530, 26612, 26770, 26949, 27171, 27368, 27523, 27639, 27764, 27841, 27912, 27926, 28151, 28165, 28187, 28192, 28205, 28215, 28249, 28249, 28313, 28313, 28313, 28313, 28378, 28378, 28398, 28398, 28398, 28398, 28420, 28420, 28448, 28448, 28448, 28448, 28478, 28478, 28509, 28509, 28509, 28509, 28542, 28542, 28555, 28555, 28555, 28555, 28569, 28569, 28591, 28591, 28591, 28591, 28615, 28615, 28633, 28633, 28633, 28633, 28653, 28653, 28742, 28742, 28742, 28742, 28834, 28834, 28873, 28873, 28873, 28873, 28915, 28915, 29049, 29049, 29049, 29049, 29187, 29187, 29225, 29225, 29225, 29225, 29264, 29264, 29334, 29334, 29334, 29334, 29412, 29412, 29480, 29480, 29480, 29480, 29555, 29555, 29637, 29637, 29637, 29637, 29720, 29720, 29875, 29875, 29875, 29875, 30037, 30037, 30049, 30049, 30049, 30049, 30062, 30062, 30076, 30076, 30076, 30076, 30092, 30092, 30106, 30106, 30106, 30106, 30122, 30122, 30134, 30134, 30134, 30134, 30147, 30147, 30158, 30158, 30158, 30158, 30170, 30170, 30182, 30182, 30182, 30182, 30195, 30195, 30207, 30207, 30207, 30207, 30220, 30220, 30230, 30230, 30230, 30230, 30241, 30241, 30254, 30254, 30254, 30254, 30268, 30268, 30279, 30279, 30279, 30279, 30291, 30291, 30320, 30320, 30320, 30320, 30352, 30352, 30369, 30369, 30369, 30369, 30387, 30387, 30472, 30472, 30472, 30472, 30558, 30558, 30595, 30595, 30595, 30595, 30634, 30634, 30669, 30669, 30669, 30669, 30706, 30706, 30717, 30717, 30717, 30717, 30729, 30729, 30741, 30741, 30741, 30741, 30754, 30754, 30767, 30767, 30767, 30767, 30781, 30781, 30793, 30793, 30793, 30793, 30806, 30806, 30862, 30862, 30862, 30862, 30920, 30920, 30962, 30962, 30962, 30962, 31006, 31006, 31029, 31029, 31029, 31029, 31053, 31053, 31065, 31065, 31065, 31065, 31078, 31078, 31124, 31124, 31124, 31124, 31171, 31171, 31188, 31188, 31188, 31188, 31207, 31207, 31224, 31224, 31224, 31224, 31243, 31243, 31280, 31280, 31280, 31280, 31318, 31318, 31339, 31339, 31339, 31339, 31373, 31373, 31390, 31390, 31390, 31390, 31409, 31409, 31463, 31463, 31463, 31463, 31519, 31519, 31541, 31541, 31541, 31541, 31564, 31564, 31621, 31621, 31621, 31621, 31683, 31683, 31694, 31694, 31694, 31694, 31705, 31705, 31733, 31733, 31733, 31733, 31763, 31763, 31792, 31792, 31792, 31792, 31822],
-    [0, 10, 14, 23, 31, 38, 46, 54, 60, 73, 88, 94, 114, 124, 130, 138, 146, 162, 197, 212, 218, 224, 237, 256, 273, 294, 317, 345, 401, 424, 440, 457, 472, 485, 496, 509, 535, 563, 583, 605, 612, 627, 643, 652, 671, 681, 699, 719, 738, 758, 770, 774, 779, 824, 843, 851, 867, 872, 892, 936, 980, 1048, 1069, 1129, 1150, 1316, 1327, 1383, 1395, 1496, 1517, 1664, 1690, 1821, 1845, 1925, 1954, 2005, 2041, 2067, 2097, 2129, 2169, 2211, 2253, 2297, 2368, 2403, 2462, 2519, 2585, 2594, 2604, 2616, 2629, 2668, 2675, 2682, 2685, 2701, 2722, 2746, 2791, 2817, 2908, 2956, 3078, 3122, 3271, 3327, 3434, 3443, 3457, 3461, 3477, 3482, 3488, 3493, 3500, 3505, 3509, 3519, 3541, 3551, 3639, 3693, 3703, 3753, 3768, 3772, 3821, 3826, 3883, 3887, 3952, 3965, 4064, 4080, 4085, 4094, 4099, 4106, 4113, 4128, 4133, 4147, 4160, 4164, 4186, 4197, 4279, 4312, 4351, 4377, 4383, 4396, 4414, 4419, 4435, 4449, 4488, 4495, 4502, 4525, 4543, 4624, 4714, 4813, 4886, 4988, 5002, 5021, 5040, 5058, 5087, 5100, 5114, 5133, 5151, 5240, 5256, 5276, 5286, 5304, 5316, 5327, 5338, 5353, 5371, 5393, 5408, 5421, 5441, 5454, 5469, 5491, 5502, 5523, 5543, 5564, 5576, 5589, 5605, 5622, 5630, 5637, 5642, 5648, 5656, 5664, 5686, 5715, 5737, 5785, 5802, 5814, 5881, 5899, 5958, 6001, 6214, 6227, 6251, 6332, 6360, 6389, 6422, 6440, 6463, 6496, 6548, 6583, 6624, 6636, 6657, 6723, 6742, 6756, 6800, 6809, 6833, 6845, 6865, 6885, 6904, 6910, 6919, 6932, 6936, 6943, 6948, 6967, 6996, 7011, 7017, 7025, 7032, 7039, 7045, 7062, 7069, 7072, 7086, 7103, 7115, 7130, 7135, 7144, 7151, 7158, 7171, 7191, 7208, 7226, 7237, 7310, 7336, 7345, 7363, 7381, 7409, 7426, 7440, 7480, 7553, 7628, 7664, 7668, 7678, 7692, 7701, 7723, 7777, 7839, 7875, 7905, 7976, 8045, 8136, 8254, 8389, 8400, 8417, 8430, 8436, 8443, 8458, 8500, 8515, 8532, 8549, 8556, 8571, 8584, 8590, 8598, 8605, 8613, 8623, 8630, 8641, 8657, 8664, 8685, 8789, 8798, 8804, 8809, 8814, 8829, 8847, 8857, 8866, 8870, 9071, 9245, 9371, 9408, 9469, 9487, 9495, 9535, 9581, 9629, 9646, 9662, 9748, 9758, 9771, 9794, 9878, 9904, 10181, 10200, 10214, 10240, 10248, 10266, 10276, 10296, 10322, 10368, 10474, 10502, 10534, 10543, 10551, 10607, 10768, 10842, 10897, 10910, 10917, 10932, 10952, 10955, 10999, 11037, 11048, 11070, 11186, 11208, 11319, 11355, 11410, 11439, 11451, 11483, 11498, 11600, 11726, 11800, 11918, 12031, 12037, 12046, 12053, 12074, 12153, 12175, 12204, 12230, 12248, 12319, 12393, 12442, 12552, 12672, 12736, 12752, 12758, 12763, 12773, 12792, 12805, 12811, 12835, 12857, 12937, 13050, 13072, 13106, 13239, 13266, 13314, 13333, 13380, 13397, 13421, 13432, 13505, 13520, 13543, 13562, 13594, 13600, 13616, 13704, 13720, 13732, 13750, 13775, 13823, 13832, 13851, 13905, 13915, 14005, 14029, 14076, 14116, 14137, 14204, 14284, 14328, 14351, 14417, 14434, 14447, 14532, 14626, 14740, 14754, 14836, 14873, 14882, 14896, 15009, 15034, 15048, 15098, 15123, 15264, 15542, 15610, 15764, 15790, 15881, 15992, 16009, 16027, 16060, 16144, 16248, 16343, 16376, 16394, 16472, 16567, 16592, 16651, 16686, 16756, 16776, 16927, 16939, 16960, 17164, 17293, 17308, 17323, 17345, 17427, 17465, 17472, 17482, 17583, 17599, 17616, 17672, 17723, 17767, 17802, 17824, 18075, 18140, 18312, 18318, 18394, 18435, 18520, 18619, 18787, 18795, 18817, 18837, 18873, 18891, 18947, 18982, 18995, 19008, 19027, 19126, 19159, 19233, 19249, 19284, 19362, 19458, 19604, 19644, 19741, 19804, 19882, 19964, 20059, 20134, 20198, 20226, 20253, 20332, 20352, 20371, 20387, 20402, 20435, 20528, 20660, 20789, 20952, 20998, 21072, 21195, 21217, 21244, 21274, 21336, 21371, 21444, 21479, 21501, 21526, 21545, 21563, 21583, 21626, 21638, 21670, 21714, 21747, 21787, 21828, 21882, 21927, 21934, 21935, 21938, 21939, 21966, 21971, 21996, 22008, 22017, 22056, 22074, 22080, 22106, 22113, 22119, 22126, 22133, 22142, 22151, 22156, 22167, 22171, 22178, 22183, 22189, 22195, 22200, 22211, 22217, 22238, 22260, 22285, 22295, 22345, 22422, 22445, 22484, 22520, 22560, 22566, 22573, 22592, 22683, 22755, 22813, 22846, 22873, 22899, 22931, 22952, 22995, 23013, 23086, 23098, 23108, 23117, 23129, 23143, 23155, 23168, 23175, 23204, 23224, 23237, 23247, 23253, 23257, 23262, 23268, 23274, 23294, 23303, 23320, 23328, 23336, 23351, 23366, 23375, 23391, 23398, 23405, 23414, 23427, 23441, 23447, 23456, 23460, 23485, 23505, 23578, 23616, 23656, 23676, 23696, 23709, 23715, 23745, 23772, 23792, 23803, 23822, 23881, 23940, 24028, 24046, 24116, 24152, 24168, 24188, 24209, 24226, 24296, 24332, 24389, 24456, 24495, 24555, 24625, 24702, 24743, 24851, 24887, 24926, 24986, 25049, 25112, 25178, 25259, 25328, 25489, 25497, 25520, 25543, 25558, 25574, 25630, 25635, 25655, 25676, 25694, 25920, 26004, 26222, 26307, 26455, 26626, 26852, 27048, 27209, 27323, 27447, 27535, 27605, 27619, 27841, 27855, 27874, 27879, 27892, 27902, 27935, 27935, 28002, 28002, 28002, 28002, 28070, 28070, 28090, 28090, 28090, 28090, 28112, 28112, 28140, 28140, 28140, 28140, 28170, 28170, 28201, 28201, 28201, 28201, 28234, 28234, 28247, 28247, 28247, 28247, 28261, 28261, 28282, 28282, 28282, 28282, 28305, 28305, 28323, 28323, 28323, 28323, 28343, 28343, 28429, 28429, 28429, 28429, 28518, 28518, 28556, 28556, 28556, 28556, 28597, 28597, 28729, 28729, 28729, 28729, 28864, 28864, 28901, 28901, 28901, 28901, 28939, 28939, 29008, 29008, 29008, 29008, 29085, 29085, 29156, 29156, 29156, 29156, 29235, 29235, 29319, 29319, 29319, 29319, 29404, 29404, 29563, 29563, 29563, 29563, 29730, 29730, 29742, 29742, 29742, 29742, 29755, 29755, 29775, 29775, 29775, 29775, 29797, 29797, 29811, 29811, 29811, 29811, 29827, 29827, 29839, 29839, 29839, 29839, 29852, 29852, 29863, 29863, 29863, 29863, 29875, 29875, 29887, 29887, 29887, 29887, 29900, 29900, 29912, 29912, 29912, 29912, 29925, 29925, 29935, 29935, 29935, 29935, 29946, 29946, 29958, 29958, 29958, 29958, 29971, 29971, 29982, 29982, 29982, 29982, 29994, 29994, 30021, 30021, 30021, 30021, 30051, 30051, 30068, 30068, 30068, 30068, 30086, 30086, 30173, 30173, 30173, 30173, 30261, 30261, 30298, 30298, 30298, 30298, 30337, 30337, 30372, 30372, 30372, 30372, 30409, 30409, 30420, 30420, 30420, 30420, 30432, 30432, 30444, 30444, 30444, 30444, 30457, 30457, 30470, 30470, 30470, 30470, 30484, 30484, 30496, 30496, 30496, 30496, 30509, 30509, 30565, 30565, 30565, 30565, 30623, 30623, 30665, 30665, 30665, 30665, 30709, 30709, 30732, 30732, 30732, 30732, 30756, 30756, 30768, 30768, 30768, 30768, 30781, 30781, 30827, 30827, 30827, 30827, 30874, 30874, 30891, 30891, 30891, 30891, 30910, 30910, 30927, 30927, 30927, 30927, 30946, 30946, 30985, 30985, 30985, 30985, 31025, 31025, 31046, 31046, 31046, 31046, 31080, 31080, 31097, 31097, 31097, 31097, 31116, 31116, 31170, 31170, 31170, 31170, 31226, 31226, 31247, 31247, 31247, 31247, 31269, 31269, 31325, 31325, 31325, 31325, 31386, 31386, 31397, 31397, 31397, 31397, 31408, 31408, 31435, 31435, 31435, 31435, 31464, 31464, 31493, 31493, 31493, 31493, 31523],
-    [0, 11, 17, 28, 33, 39, 47, 53, 59, 69, 76, 82, 104, 109, 115, 131, 148, 164, 183, 198, 206, 213, 231, 251, 268, 288, 311, 337, 385, 404, 418, 433, 449, 460, 480, 497, 525, 550, 572, 596, 604, 617, 630, 641, 663, 668, 697, 714, 730, 744, 761, 767, 774, 820, 838, 848, 864, 869, 882, 915, 948, 1021, 1041, 1097, 1121, 1294, 1307, 1352, 1368, 1473, 1495, 1651, 1681, 1797, 1826, 1908, 1934, 2006, 2043, 2068, 2102, 2133, 2181, 2230, 2280, 2331, 2399, 2430, 2490, 2551, 2619, 2640, 2658, 2675, 2692, 2732, 2737, 2743, 2745, 2761, 2778, 2794, 2836, 2863, 2965, 3007, 3136, 3180, 3329, 3376, 3483, 3496, 3515, 3520, 3531, 3541, 3553, 3559, 3567, 3572, 3580, 3586, 3606, 3617, 3727, 3809, 3818, 3876, 3895, 3903, 3962, 3967, 4033, 4038, 4112, 4126, 4229, 4251, 4254, 4259, 4266, 4275, 4281, 4300, 4303, 4322, 4337, 4341, 4365, 4379, 4475, 4512, 4556, 4578, 4582, 4589, 4600, 4607, 4621, 4637, 4681, 4690, 4702, 4719, 4733, 4804, 4882, 4995, 5066, 5164, 5183, 5202, 5220, 5231, 5259, 5275, 5286, 5305, 5322, 5410, 5421, 5440, 5453, 5471, 5487, 5506, 5517, 5530, 5548, 5568, 5581, 5593, 5615, 5629, 5654, 5676, 5688, 5709, 5730, 5751, 5770, 5782, 5801, 5824, 5836, 5843, 5851, 5860, 5869, 5878, 5905, 5930, 5962, 6016, 6031, 6043, 6108, 6125, 6183, 6224, 6432, 6447, 6470, 6562, 6587, 6622, 6651, 6669, 6691, 6727, 6771, 6804, 6854, 6870, 6898, 6970, 6990, 7012, 7071, 7079, 7095, 7113, 7129, 7150, 7171, 7176, 7183, 7190, 7194, 7200, 7206, 7225, 7247, 7264, 7275, 7280, 7285, 7291, 7296, 7314, 7317, 7319, 7329, 7340, 7348, 7361, 7368, 7375, 7381, 7388, 7395, 7408, 7427, 7451, 7466, 7547, 7571, 7580, 7598, 7613, 7642, 7658, 7672, 7723, 7801, 7892, 7929, 7937, 7950, 7978, 7992, 8017, 8063, 8123, 8157, 8182, 8256, 8307, 8413, 8534, 8688, 8704, 8723, 8735, 8741, 8751, 8761, 8803, 8817, 8835, 8849, 8859, 8871, 8878, 8883, 8891, 8897, 8903, 8908, 8914, 8940, 8958, 8965, 8987, 9104, 9110, 9121, 9134, 9140, 9159, 9181, 9190, 9198, 9201, 9374, 9557, 9677, 9714, 9767, 9785, 9793, 9831, 9884, 9931, 9939, 9953, 10048, 10058, 10074, 10097, 10178, 10197, 10448, 10462, 10475, 10500, 10507, 10524, 10533, 10547, 10574, 10620, 10724, 10748, 10774, 10786, 10797, 10855, 11018, 11082, 11145, 11156, 11163, 11183, 11207, 11212, 11255, 11292, 11305, 11324, 11474, 11493, 11620, 11664, 11718, 11749, 11761, 11801, 11817, 11924, 12056, 12131, 12236, 12348, 12354, 12363, 12369, 12389, 12458, 12482, 12503, 12529, 12546, 12634, 12723, 12767, 12867, 12976, 13050, 13074, 13079, 13084, 13095, 13110, 13118, 13122, 13148, 13167, 13238, 13345, 13379, 13409, 13554, 13584, 13622, 13649, 13691, 13707, 13731, 13741, 13815, 13825, 13849, 13875, 13915, 13918, 13934, 14046, 14059, 14072, 14091, 14117, 14176, 14189, 14204, 14264, 14274, 14369, 14389, 14430, 14472, 14503, 14566, 14645, 14689, 14712, 14796, 14813, 14829, 14927, 15010, 15113, 15126, 15217, 15256, 15269, 15286, 15395, 15415, 15428, 15477, 15500, 15641, 15919, 15983, 16132, 16152, 16248, 16361, 16389, 16413, 16443, 16533, 16633, 16721, 16752, 16769, 16865, 16967, 16994, 17054, 17088, 17155, 17173, 17330, 17355, 17380, 17577, 17720, 17734, 17748, 17775, 17854, 17885, 17893, 17906, 18022, 18045, 18070, 18134, 18183, 18225, 18256, 18275, 18529, 18592, 18761, 18771, 18842, 18879, 18963, 19041, 19208, 19217, 19232, 19251, 19291, 19309, 19375, 19407, 19426, 19436, 19459, 19564, 19600, 19673, 19693, 19725, 19799, 19903, 20064, 20107, 20194, 20258, 20333, 20421, 20548, 20608, 20669, 20688, 20720, 20803, 20819, 20841, 20859, 20877, 20911, 21007, 21137, 21265, 21423, 21468, 21540, 21674, 21697, 21723, 21756, 21816, 21838, 21894, 21930, 21964, 21999, 22022, 22041, 22064, 22109, 22122, 22151, 22199, 22226, 22279, 22334, 22392, 22436, 22443, 22444, 22447, 22448, 22476, 22480, 22503, 22516, 22525, 22557, 22575, 22583, 22609, 22616, 22622, 22630, 22637, 22646, 22658, 22667, 22679, 22688, 22695, 22699, 22702, 22709, 22713, 22723, 22732, 22752, 22770, 22789, 22802, 22845, 22923, 22946, 22984, 23014, 23055, 23061, 23068, 23084, 23160, 23232, 23285, 23315, 23344, 23375, 23405, 23424, 23465, 23481, 23544, 23555, 23570, 23578, 23590, 23613, 23635, 23649, 23656, 23686, 23710, 23728, 23739, 23745, 23751, 23758, 23764, 23771, 23794, 23801, 23813, 23829, 23846, 23863, 23875, 23896, 23912, 23919, 23925, 23936, 23947, 23970, 23980, 23992, 23996, 24022, 24035, 24116, 24155, 24199, 24220, 24244, 24255, 24262, 24293, 24321, 24338, 24350, 24372, 24429, 24493, 24577, 24596, 24666, 24700, 24718, 24739, 24763, 24779, 24844, 24878, 24926, 24986, 25035, 25098, 25173, 25264, 25303, 25421, 25454, 25502, 25552, 25617, 25684, 25764, 25844, 25909, 26044, 26050, 26078, 26102, 26119, 26141, 26196, 26202, 26220, 26238, 26257, 26469, 26560, 26777, 26851, 27012, 27186, 27406, 27620, 27765, 27880, 28000, 28067, 28126, 28140, 28379, 28397, 28419, 28427, 28440, 28444, 28476, 28476, 28534, 28534, 28593, 28593, 28655, 28655, 28679, 28679, 28703, 28703, 28730, 28730, 28760, 28760, 28790, 28790, 28820, 28820, 28849, 28849, 28876, 28876, 28906, 28906, 28919, 28919, 28935, 28935, 28954, 28954, 28971, 28971, 28990, 28990, 29012, 29012, 29029, 29029, 29049, 29049, 29072, 29072, 29157, 29157, 29244, 29244, 29334, 29334, 29377, 29377, 29418, 29418, 29462, 29462, 29598, 29598, 29747, 29747, 29899, 29899, 29938, 29938, 29978, 29978, 30021, 30021, 30090, 30090, 30160, 30160, 30233, 30233, 30316, 30316, 30404, 30404, 30495, 30495, 30568, 30568, 30644, 30644, 30723, 30723, 30904, 30904, 31090, 31090, 31279, 31279, 31291, 31291, 31303, 31303, 31318, 31318, 31345, 31345, 31370, 31370, 31398, 31398, 31412, 31412, 31427, 31427, 31445, 31445, 31456, 31456, 31466, 31466, 31479, 31479, 31489, 31489, 31500, 31500, 31514, 31514, 31525, 31525, 31538, 31538, 31554, 31554, 31562, 31562, 31573, 31573, 31587, 31587, 31597, 31597, 31608, 31608, 31622, 31622, 31634, 31634, 31647, 31647, 31663, 31663, 31673, 31673, 31684, 31684, 31698, 31698, 31721, 31721, 31743, 31743, 31768, 31768, 31782, 31782, 31797, 31797, 31815, 31815, 31897, 31897, 31981, 31981, 32068, 32068, 32102, 32102, 32134, 32134, 32169, 32169, 32204, 32204, 32237, 32237, 32273, 32273, 32284, 32284, 32297, 32297, 32313, 32313, 32325, 32325, 32339, 32339, 32356, 32356, 32371, 32371, 32385, 32385, 32402, 32402, 32414, 32414, 32427, 32427, 32443, 32443, 32493, 32493, 32546, 32546, 32602, 32602, 32639, 32639, 32677, 32677, 32718, 32718, 32740, 32740, 32764, 32764, 32791, 32791, 32803, 32803, 32815, 32815, 32830, 32830, 32876, 32876, 32923, 32923, 32973, 32973, 32990, 32990, 33004, 33004, 33021, 33021, 33036, 33036, 33053, 33053, 33073, 33073, 33119, 33119, 33167, 33167, 33218, 33218, 33242, 33242, 33276, 33276, 33313, 33313, 33333, 33333, 33351, 33351, 33372, 33372, 33429, 33429, 33485, 33485, 33544, 33544, 33564, 33564, 33583, 33583, 33605, 33605, 33664, 33664, 33725, 33725, 33789, 33789, 33804, 33804, 33819, 33819, 33834, 33834, 33859, 33859, 33886, 33886, 33916, 33916, 33941, 33941, 33967, 33967, 33993],
-    [0, 13, 23, 41, 51, 65, 87, 97, 107, 127, 145, 155, 189, 215, 225, 252, 281, 301, 328, 349, 363, 373, 402, 435, 469, 505, 543, 592, 659, 676, 708, 748, 780, 800, 825, 854, 903, 968, 995, 1033, 1047, 1078, 1109, 1126, 1145, 1154, 1195, 1240, 1275, 1306, 1336, 1350, 1371, 1440, 1466, 1485, 1505, 1510, 1551, 1604, 1650, 1733, 1764, 1885, 1914, 2185, 2203, 2288, 2318, 2483, 2532, 2793, 2835, 3046, 3096, 3287, 3337, 3440, 3497, 3541, 3596, 3667, 3728, 3803, 3864, 3939, 4042, 4122, 4214, 4307, 4404, 4431, 4456, 4481, 4506, 4573, 4589, 4611, 4617, 4646, 4673, 4710, 4778, 4823, 4958, 5038, 5236, 5300, 5558, 5662, 5852, 5868, 5891, 5899, 5923, 5937, 5949, 5959, 5973, 5985, 5999, 6020, 6072, 6090, 6238, 6347, 6366, 6456, 6479, 6493, 6629, 6634, 6733, 6741, 6865, 6873, 7033, 7056, 7068, 7076, 7086, 7098, 7106, 7125, 7137, 7168, 7199, 7205, 7242, 7271, 7441, 7501, 7578, 7621, 7629, 7655, 7674, 7690, 7719, 7753, 7864, 7882, 7900, 7925, 7954, 8080, 8237, 8421, 8553, 8716, 8739, 8772, 8809, 8842, 8877, 8917, 8950, 8989, 9028, 9164, 9187, 9217, 9236, 9262, 9279, 9294, 9311, 9328, 9353, 9404, 9435, 9468, 9513, 9540, 9569, 9617, 9640, 9671, 9704, 9736, 9755, 9782, 9817, 9860, 9886, 9900, 9914, 9932, 9944, 9960, 10007, 10048, 10084, 10157, 10178, 10194, 10305, 10352, 10443, 10535, 10852, 10874, 10919, 11082, 11121, 11174, 11239, 11259, 11301, 11352, 11404, 11460, 11528, 11559, 11627, 11756, 11794, 11821, 11908, 11922, 11959, 11998, 12037, 12077, 12100, 12112, 12136, 12162, 12168, 12180, 12192, 12232, 12277, 12308, 12324, 12336, 12352, 12374, 12386, 12423, 12431, 12437, 12458, 12481, 12502, 12525, 12546, 12570, 12582, 12590, 12616, 12643, 12669, 12695, 12718, 12840, 12878, 12896, 12945, 12974, 13015, 13047, 13072, 13143, 13247, 13384, 13446, 13460, 13476, 13507, 13532, 13573, 13649, 13758, 13815, 13846, 13960, 14042, 14194, 14371, 14628, 14655, 14692, 14711, 14721, 14732, 14749, 14818, 14850, 14886, 14918, 14931, 14959, 14985, 14997, 15019, 15033, 15043, 15053, 15065, 15083, 15120, 15138, 15159, 15297, 15305, 15313, 15321, 15331, 15358, 15396, 15415, 15433, 15447, 15761, 16050, 16252, 16309, 16396, 16438, 16454, 16524, 16611, 16693, 16714, 16734, 16893, 16910, 16935, 16980, 17126, 17166, 17561, 17585, 17612, 17647, 17669, 17699, 17715, 17754, 17822, 17927, 18095, 18152, 18208, 18227, 18242, 18325, 18594, 18704, 18819, 18843, 18855, 18889, 18921, 18929, 18998, 19059, 19077, 19108, 19362, 19393, 19591, 19668, 19774, 19822, 19847, 19909, 19942, 20107, 20307, 20420, 20584, 20766, 20776, 20796, 20812, 20843, 21005, 21039, 21084, 21126, 21157, 21296, 21452, 21546, 21702, 21902, 22027, 22055, 22073, 22085, 22103, 22138, 22157, 22167, 22205, 22246, 22382, 22557, 22626, 22672, 22892, 22937, 23005, 23057, 23133, 23145, 23188, 23208, 23344, 23358, 23405, 23448, 23498, 23506, 23533, 23685, 23706, 23722, 23746, 23777, 23889, 23905, 23936, 24023, 24039, 24170, 24213, 24297, 24378, 24427, 24536, 24642, 24713, 24742, 24848, 24876, 24899, 25042, 25177, 25332, 25357, 25494, 25542, 25566, 25597, 25762, 25803, 25834, 25950, 25991, 26216, 26669, 26751, 26986, 27027, 27202, 27387, 27430, 27469, 27527, 27711, 27878, 28021, 28073, 28104, 28244, 28421, 28469, 28569, 28625, 28732, 28770, 29016, 29064, 29114, 29462, 29720, 29759, 29796, 29850, 29993, 30041, 30061, 30077, 30245, 30303, 30359, 30464, 30555, 30607, 30661, 30687, 31058, 31163, 31449, 31465, 31565, 31630, 31766, 31925, 32181, 32197, 32255, 32284, 32349, 32378, 32458, 32502, 32531, 32554, 32590, 32763, 32820, 32938, 32968, 33000, 33114, 33247, 33515, 33581, 33726, 33829, 33958, 34087, 34212, 34313, 34386, 34429, 34468, 34611, 34640, 34674, 34697, 34725, 34787, 34957, 35185, 35418, 35689, 35758, 35876, 36077, 36128, 36187, 36221, 36309, 36348, 36432, 36492, 36530, 36568, 36598, 36622, 36656, 36713, 36727, 36774, 36866, 36924, 36991, 37058, 37145, 37222, 37232, 37234, 37240, 37245, 37284, 37294, 37322, 37336, 37343, 37393, 37411, 37431, 37465, 37474, 37481, 37493, 37502, 37518, 37527, 37539, 37571, 37585, 37609, 37621, 37629, 37658, 37668, 37690, 37708, 37739, 37770, 37794, 37810, 37880, 38000, 38039, 38112, 38149, 38225, 38233, 38242, 38271, 38450, 38584, 38687, 38736, 38783, 38813, 38867, 38925, 39038, 39062, 39178, 39204, 39225, 39237, 39254, 39285, 39308, 39331, 39339, 39387, 39422, 39445, 39451, 39461, 39475, 39496, 39506, 39516, 39571, 39591, 39628, 39655, 39684, 39721, 39758, 39785, 39805, 39817, 39825, 39842, 39862, 39890, 39898, 39914, 39945, 39995, 40029, 40126, 40180, 40262, 40288, 40317, 40333, 40345, 40403, 40449, 40479, 40505, 40535, 40632, 40740, 40888, 40915, 41045, 41094, 41112, 41141, 41174, 41195, 41289, 41346, 41433, 41537, 41594, 41681, 41785, 41925, 41992, 42180, 42250, 42320, 42417, 42514, 42620, 42726, 42862, 43001, 43296, 43312, 43361, 43426, 43457, 43478, 43548, 43562, 43602, 43642, 43675, 44004, 44150, 44452, 44573, 44809, 45093, 45410, 45736, 45981, 46173, 46390, 46529, 46634, 46652, 46987, 47026, 47059, 47079, 47092, 47104, 47160, 47160, 47278, 47278, 47398, 47518, 47518, 47518, 47556, 47556, 47598, 47642, 47684, 47684, 47736, 47736, 47790, 47844, 47896, 47896, 47936, 47936, 47978, 48020, 48060, 48060, 48081, 48081, 48104, 48129, 48152, 48152, 48182, 48182, 48216, 48252, 48286, 48286, 48318, 48318, 48352, 48388, 48424, 48424, 48588, 48588, 48754, 48922, 48922, 48922, 48999, 48999, 49076, 49153, 49232, 49232, 49437, 49437, 49671, 49907, 50141, 50141, 50203, 50203, 50267, 50331, 50393, 50393, 50493, 50493, 50595, 50697, 50801, 50801, 50901, 50901, 51007, 51115, 51221, 51221, 51356, 51356, 51493, 51632, 51769, 51769, 52093, 52093, 52417, 52739, 52739, 52739, 52758, 52758, 52777, 52798, 52817, 52817, 52855, 52855, 52895, 52933, 52973, 52973, 52999, 52999, 53027, 53053, 53081, 53081, 53094, 53094, 53109, 53126, 53141, 53141, 53158, 53158, 53177, 53198, 53217, 53217, 53244, 53244, 53271, 53300, 53327, 53327, 53340, 53340, 53355, 53372, 53387, 53387, 53402, 53402, 53417, 53432, 53447, 53447, 53460, 53460, 53475, 53492, 53507, 53507, 53524, 53524, 53541, 53556, 53573, 53573, 53605, 53605, 53639, 53673, 53707, 53707, 53738, 53738, 53769, 53800, 53831, 53831, 53959, 53959, 54087, 54215, 54343, 54343, 54391, 54391, 54443, 54497, 54549, 54549, 54593, 54593, 54641, 54691, 54739, 54739, 54752, 54752, 54763, 54776, 54787, 54787, 54811, 54811, 54833, 54857, 54879, 54879, 54905, 54905, 54933, 54963, 54991, 54991, 55013, 55013, 55037, 55059, 55083, 55083, 55179, 55179, 55273, 55369, 55462, 55462, 55537, 55537, 55614, 55693, 55770, 55770, 55800, 55800, 55828, 55858, 55886, 55886, 55903, 55903, 55920, 55937, 55954, 55954, 56040, 56040, 56126, 56212, 56298, 56298, 56322, 56322, 56348, 56376, 56404, 56404, 56442, 56442, 56480, 56520, 56560, 56560, 56623, 56623, 56684, 56747, 56808, 56808, 56847, 56847, 56890, 56935, 56935, 56935, 56963, 56963, 56993, 57025, 57025, 57025, 57132, 57132, 57241, 57352, 57352, 57352, 57381, 57381, 57412, 57445, 57476, 57476, 57561, 57561, 57650, 57741, 57830, 57830, 57844, 57844, 57858, 57872, 57886, 57886, 57920, 57920, 57958, 57998, 58036, 58036, 58072, 58072, 58110, 58148, 58186],
-    [0, 10, 16, 32, 41, 50, 62, 69, 79, 93, 100, 103, 118, 122, 130, 137, 144, 159, 184, 198, 203, 207, 225, 246, 258, 279, 295, 320, 355, 370, 381, 396, 412, 417, 436, 453, 473, 496, 519, 531, 538, 552, 567, 575, 596, 603, 627, 647, 664, 679, 698, 703, 719, 762, 773, 781, 796, 801, 812, 847, 874, 941, 963, 1027, 1051, 1230, 1243, 1284, 1301, 1400, 1424, 1590, 1620, 1748, 1776, 1851, 1875, 1946, 1972, 2002, 2028, 2057, 2098, 2142, 2180, 2221, 2271, 2305, 2371, 2448, 2510, 2520, 2528, 2545, 2564, 2600, 2608, 2617, 2621, 2635, 2656, 2670, 2700, 2721, 2839, 2880, 2999, 3042, 3174, 3228, 3343, 3349, 3363, 3367, 3390, 3396, 3400, 3406, 3414, 3422, 3428, 3438, 3459, 3468, 3553, 3619, 3628, 3678, 3697, 3702, 3763, 3768, 3829, 3833, 3890, 3895, 4013, 4029, 4034, 4041, 4046, 4050, 4056, 4078, 4083, 4097, 4117, 4119, 4142, 4156, 4233, 4274, 4316, 4359, 4368, 4377, 4394, 4403, 4414, 4446, 4527, 4541, 4553, 4573, 4586, 4654, 4745, 4852, 4921, 5028, 5045, 5059, 5085, 5102, 5126, 5141, 5159, 5173, 5189, 5257, 5272, 5301, 5309, 5326, 5337, 5358, 5370, 5379, 5390, 5411, 5424, 5444, 5457, 5476, 5493, 5520, 5526, 5538, 5551, 5571, 5588, 5607, 5626, 5660, 5677, 5680, 5688, 5694, 5700, 5707, 5736, 5761, 5782, 5839, 5862, 5876, 5945, 5967, 6007, 6059, 6254, 6274, 6311, 6400, 6422, 6453, 6495, 6507, 6523, 6558, 6600, 6619, 6656, 6675, 6696, 6766, 6789, 6811, 6879, 6888, 6902, 6921, 6936, 6957, 6972, 6978, 6983, 7001, 7003, 7009, 7014, 7035, 7058, 7070, 7077, 7081, 7089, 7098, 7104, 7123, 7127, 7131, 7140, 7153, 7160, 7171, 7187, 7192, 7198, 7203, 7221, 7232, 7251, 7268, 7283, 7361, 7396, 7403, 7424, 7441, 7465, 7484, 7498, 7538, 7610, 7690, 7730, 7735, 7745, 7763, 7773, 7794, 7839, 7908, 7928, 7945, 7991, 8042, 8134, 8252, 8375, 8395, 8413, 8427, 8433, 8440, 8453, 8498, 8530, 8547, 8569, 8585, 8605, 8611, 8617, 8629, 8638, 8645, 8649, 8654, 8664, 8680, 8687, 8710, 8826, 8830, 8835, 8850, 8856, 8868, 8882, 8897, 8911, 8917, 9074, 9274, 9385, 9417, 9453, 9488, 9502, 9538, 9605, 9662, 9675, 9699, 9807, 9821, 9843, 9874, 9967, 9995, 10250, 10262, 10272, 10295, 10305, 10322, 10331, 10355, 10386, 10429, 10525, 10553, 10586, 10591, 10598, 10639, 10813, 10879, 10935, 10945, 10952, 10970, 10989, 10992, 11036, 11075, 11087, 11104, 11251, 11268, 11398, 11424, 11486, 11511, 11529, 11557, 11569, 11658, 11761, 11824, 11931, 12047, 12055, 12063, 12070, 12087, 12170, 12192, 12220, 12244, 12266, 12331, 12403, 12433, 12520, 12610, 12685, 12706, 12711, 12716, 12725, 12742, 12757, 12763, 12787, 12819, 12886, 12999, 13036, 13076, 13206, 13242, 13282, 13301, 13334, 13353, 13374, 13384, 13459, 13473, 13489, 13507, 13535, 13538, 13556, 13657, 13672, 13687, 13707, 13734, 13786, 13792, 13811, 13874, 13881, 13979, 13998, 14051, 14099, 14125, 14185, 14259, 14307, 14323, 14391, 14409, 14426, 14528, 14605, 14716, 14731, 14839, 14871, 14882, 14903, 15003, 15028, 15042, 15084, 15109, 15235, 15477, 15540, 15690, 15707, 15789, 15877, 15898, 15918, 15945, 16030, 16119, 16196, 16217, 16229, 16299, 16377, 16399, 16444, 16477, 16528, 16545, 16682, 16693, 16722, 16942, 17075, 17095, 17113, 17138, 17223, 17246, 17256, 17266, 17372, 17396, 17416, 17467, 17500, 17541, 17571, 17584, 17862, 17924, 18102, 18105, 18179, 18208, 18289, 18384, 18568, 18574, 18602, 18618, 18657, 18671, 18725, 18744, 18763, 18774, 18786, 18889, 18916, 18969, 18986, 19009, 19059, 19150, 19307, 19342, 19423, 19482, 19575, 19680, 19796, 19886, 19943, 19970, 19992, 20087, 20110, 20125, 20157, 20171, 20203, 20277, 20425, 20561, 20704, 20748, 20820, 20945, 20965, 20995, 21023, 21078, 21105, 21166, 21200, 21219, 21233, 21257, 21289, 21312, 21352, 21378, 21418, 21498, 21520, 21560, 21597, 21638, 21669, 21675, 21677, 21679, 21680, 21708, 21712, 21730, 21748, 21762, 21790, 21808, 21817, 21838, 21845, 21852, 21859, 21866, 21876, 21883, 21891, 21898, 21905, 21915, 21919, 21922, 21925, 21930, 21940, 21946, 21963, 21976, 21992, 22002, 22050, 22130, 22158, 22196, 22230, 22259, 22262, 22269, 22286, 22367, 22471, 22543, 22573, 22605, 22635, 22663, 22684, 22722, 22742, 22810, 22824, 22834, 22843, 22868, 22886, 22903, 22929, 22934, 22958, 22977, 22992, 23002, 23005, 23010, 23026, 23036, 23040, 23055, 23065, 23078, 23085, 23092, 23103, 23113, 23123, 23138, 23146, 23152, 23160, 23165, 23187, 23194, 23203, 23220, 23240, 23254, 23314, 23362, 23396, 23417, 23440, 23454, 23461, 23485, 23506, 23518, 23527, 23544, 23592, 23640, 23718, 23739, 23816, 23853, 23865, 23879, 23901, 23915, 23996, 24037, 24093, 24155, 24207, 24274, 24347, 24437, 24488, 24618, 24660, 24713, 24787, 24872, 24941, 25021, 25112, 25175, 25335, 25343, 25373, 25403, 25424, 25448, 25499, 25508, 25528, 25549, 25569, 25789, 25872, 26075, 26141, 26274, 26446, 26670, 26868, 27016, 27108, 27211, 27268, 27308, 27323, 27527, 27548, 27570, 27576, 27589, 27594, 27623, 27623, 27678, 27678, 27678, 27678, 27733, 27733, 27761, 27761, 27761, 27761, 27789, 27789, 27825, 27825, 27825, 27825, 27861, 27861, 27895, 27895, 27895, 27895, 27929, 27929, 27948, 27948, 27948, 27948, 27967, 27967, 27986, 27986, 27986, 27986, 28005, 28005, 28029, 28029, 28029, 28029, 28053, 28053, 28166, 28166, 28166, 28166, 28279, 28279, 28320, 28320, 28320, 28320, 28361, 28361, 28491, 28491, 28491, 28491, 28627, 28627, 28666, 28666, 28666, 28666, 28705, 28705, 28765, 28765, 28765, 28765, 28828, 28828, 28927, 28927, 28927, 28927, 29026, 29026, 29101, 29101, 29101, 29101, 29176, 29176, 29348, 29348, 29348, 29348, 29520, 29520, 29531, 29531, 29531, 29531, 29542, 29542, 29564, 29564, 29564, 29564, 29586, 29586, 29605, 29605, 29605, 29605, 29624, 29624, 29635, 29635, 29635, 29635, 29646, 29646, 29657, 29657, 29657, 29657, 29668, 29668, 29682, 29682, 29682, 29682, 29696, 29696, 29705, 29705, 29705, 29705, 29714, 29714, 29726, 29726, 29726, 29726, 29738, 29738, 29748, 29748, 29748, 29748, 29758, 29758, 29769, 29769, 29769, 29769, 29780, 29780, 29819, 29819, 29819, 29819, 29858, 29858, 29870, 29870, 29870, 29870, 29882, 29882, 29932, 29932, 29932, 29932, 29982, 29982, 30012, 30012, 30012, 30012, 30042, 30042, 30080, 30080, 30080, 30080, 30118, 30118, 30129, 30129, 30129, 30129, 30140, 30140, 30155, 30155, 30155, 30155, 30170, 30170, 30183, 30183, 30183, 30183, 30196, 30196, 30211, 30211, 30211, 30211, 30226, 30226, 30267, 30267, 30267, 30267, 30308, 30308, 30338, 30338, 30338, 30338, 30368, 30368, 30392, 30392, 30392, 30392, 30416, 30416, 30427, 30427, 30427, 30427, 30438, 30438, 30481, 30481, 30481, 30481, 30524, 30524, 30540, 30540, 30540, 30540, 30556, 30556, 30575, 30575, 30575, 30575, 30594, 30594, 30643, 30643, 30643, 30643, 30692, 30692, 30721, 30721, 30721, 30721, 30762, 30762, 30779, 30779, 30779, 30779, 30796, 30796, 30851, 30851, 30851, 30851, 30906, 30906, 30930, 30930, 30930, 30930, 30954, 30954, 31011, 31011, 31011, 31011, 31068, 31068, 31085, 31085, 31085, 31085, 31102, 31102, 31130, 31130, 31130, 31130, 31158, 31158, 31183, 31183, 31183, 31183, 31208],
-    [0, 13, 23, 41, 51, 65, 83, 93, 101, 121, 145, 155, 189, 209, 219, 246, 275, 295, 322, 343, 357, 367, 382, 421, 449, 485, 523, 572, 639, 662, 696, 734, 766, 784, 807, 834, 881, 942, 971, 1007, 1023, 1054, 1087, 1110, 1129, 1138, 1188, 1227, 1258, 1285, 1329, 1339, 1360, 1433, 1459, 1478, 1498, 1503, 1536, 1587, 1639, 1730, 1761, 1878, 1901, 2175, 2193, 2270, 2306, 2469, 2520, 2783, 2825, 3034, 3082, 3251, 3293, 3395, 3450, 3488, 3541, 3608, 3667, 3736, 3799, 3872, 3970, 4046, 4138, 4243, 4335, 4360, 4387, 4414, 4439, 4511, 4521, 4541, 4547, 4574, 4593, 4624, 4692, 4731, 4860, 4938, 5150, 5214, 5490, 5592, 5766, 5780, 5801, 5809, 5831, 5843, 5853, 5863, 5875, 5886, 5898, 5910, 5962, 5982, 6128, 6249, 6266, 6358, 6393, 6413, 6532, 6537, 6650, 6658, 6779, 6787, 6938, 6961, 6971, 6980, 6991, 7007, 7021, 7040, 7050, 7085, 7118, 7127, 7166, 7191, 7371, 7427, 7502, 7541, 7551, 7581, 7600, 7616, 7645, 7683, 7784, 7802, 7818, 7841, 7870, 8001, 8152, 8333, 8463, 8642, 8663, 8692, 8723, 8766, 8806, 8844, 8877, 8916, 8957, 9090, 9112, 9142, 9161, 9185, 9202, 9217, 9234, 9249, 9278, 9315, 9342, 9369, 9412, 9439, 9464, 9520, 9537, 9572, 9609, 9647, 9668, 9695, 9724, 9767, 9793, 9809, 9825, 9841, 9859, 9877, 9926, 9969, 10003, 10074, 10095, 10111, 10212, 10253, 10339, 10417, 10735, 10757, 10802, 10959, 11004, 11059, 11118, 11136, 11163, 11216, 11268, 11322, 11385, 11420, 11486, 11611, 11647, 11691, 11772, 11788, 11819, 11860, 11899, 11933, 11962, 11974, 11994, 12022, 12031, 12043, 12055, 12093, 12136, 12167, 12183, 12195, 12205, 12225, 12237, 12272, 12280, 12286, 12307, 12332, 12353, 12378, 12399, 12419, 12431, 12439, 12467, 12492, 12516, 12544, 12567, 12689, 12719, 12737, 12780, 12807, 12848, 12872, 12897, 12964, 13068, 13214, 13272, 13292, 13308, 13339, 13368, 13415, 13491, 13591, 13646, 13681, 13790, 13879, 14015, 14196, 14448, 14475, 14507, 14526, 14536, 14547, 14564, 14633, 14663, 14695, 14725, 14738, 14764, 14784, 14796, 14814, 14828, 14838, 14848, 14860, 14878, 14915, 14933, 14954, 15094, 15100, 15110, 15118, 15128, 15155, 15182, 15201, 15219, 15235, 15558, 15835, 16038, 16099, 16194, 16232, 16248, 16312, 16399, 16491, 16504, 16524, 16677, 16692, 16713, 16762, 16909, 16949, 17354, 17378, 17405, 17444, 17466, 17492, 17506, 17547, 17601, 17688, 17867, 17920, 17978, 17997, 18010, 18095, 18362, 18484, 18596, 18616, 18628, 18660, 18692, 18700, 18767, 18828, 18844, 18877, 19122, 19155, 19341, 19418, 19512, 19562, 19589, 19670, 19699, 19864, 20071, 20184, 20363, 20530, 20540, 20560, 20576, 20607, 20747, 20781, 20826, 20868, 20895, 21038, 21179, 21274, 21432, 21626, 21743, 21771, 21779, 21789, 21809, 21840, 21861, 21873, 21921, 21964, 22096, 22271, 22336, 22382, 22606, 22649, 22713, 22757, 22831, 22847, 22890, 22910, 23051, 23065, 23110, 23166, 23220, 23228, 23253, 23401, 23430, 23446, 23468, 23497, 23612, 23626, 23655, 23744, 23760, 23883, 23924, 24000, 24079, 24128, 24243, 24349, 24418, 24451, 24568, 24594, 24619, 24760, 24913, 25092, 25121, 25262, 25320, 25338, 25363, 25515, 25554, 25583, 25685, 25724, 25954, 26390, 26474, 26707, 26750, 26929, 27110, 27139, 27168, 27228, 27406, 27577, 27714, 27772, 27799, 27937, 28104, 28148, 28262, 28314, 28412, 28442, 28707, 28751, 28795, 29125, 29363, 29398, 29431, 29477, 29614, 29662, 29681, 29697, 29847, 29899, 29947, 30044, 30135, 30196, 30252, 30278, 30647, 30750, 31036, 31054, 31138, 31197, 31324, 31468, 31724, 31740, 31798, 31827, 31892, 31921, 31999, 32045, 32074, 32097, 32141, 32306, 32367, 32487, 32517, 32553, 32669, 32810, 33061, 33121, 33284, 33375, 33511, 33638, 33768, 33864, 33935, 33972, 34011, 34142, 34169, 34209, 34226, 34256, 34320, 34480, 34710, 34930, 35191, 35252, 35360, 35535, 35588, 35645, 35681, 35771, 35810, 35893, 35959, 36001, 36043, 36069, 36095, 36127, 36188, 36200, 36256, 36342, 36396, 36461, 36524, 36591, 36668, 36676, 36682, 36686, 36691, 36726, 36736, 36764, 36776, 36785, 36833, 36851, 36871, 36903, 36912, 36919, 36931, 36940, 36956, 36965, 36977, 37001, 37013, 37035, 37047, 37055, 37082, 37092, 37114, 37130, 37159, 37184, 37208, 37224, 37290, 37410, 37449, 37506, 37545, 37609, 37617, 37626, 37655, 37814, 37947, 38042, 38085, 38130, 38158, 38210, 38279, 38389, 38411, 38523, 38534, 38555, 38567, 38586, 38609, 38632, 38655, 38663, 38705, 38740, 38765, 38781, 38791, 38801, 38822, 38832, 38842, 38898, 38916, 38947, 38974, 39003, 39038, 39071, 39096, 39116, 39128, 39136, 39159, 39177, 39203, 39213, 39229, 39258, 39306, 39342, 39453, 39501, 39589, 39613, 39640, 39656, 39666, 39720, 39762, 39790, 39816, 39846, 39935, 40031, 40156, 40183, 40300, 40347, 40365, 40396, 40429, 40454, 40558, 40615, 40696, 40802, 40855, 40932, 41034, 41167, 41230, 41406, 41466, 41522, 41618, 41710, 41809, 41904, 42037, 42177, 42457, 42473, 42526, 42587, 42622, 42671, 42754, 42768, 42808, 42850, 42881, 43189, 43314, 43621, 43742, 43966, 44251, 44576, 44903, 45144, 45330, 45531, 45654, 45753, 45767, 46093, 46126, 46157, 46173, 46186, 46198, 46246, 46246, 46362, 46362, 46480, 46598, 46598, 46598, 46634, 46634, 46672, 46712, 46750, 46750, 46796, 46796, 46844, 46892, 46938, 46938, 46978, 46978, 47020, 47062, 47102, 47102, 47123, 47123, 47146, 47171, 47194, 47194, 47226, 47226, 47260, 47296, 47330, 47330, 47362, 47362, 47394, 47430, 47466, 47466, 47635, 47635, 47802, 47971, 47971, 47971, 48044, 48044, 48117, 48190, 48267, 48267, 48476, 48476, 48710, 48946, 49180, 49180, 49242, 49242, 49306, 49370, 49432, 49432, 49544, 49544, 49658, 49772, 49890, 49890, 49992, 49992, 50092, 50194, 50294, 50294, 50439, 50439, 50586, 50735, 50882, 50882, 51203, 51203, 51528, 51855, 51855, 51855, 51874, 51874, 51893, 51914, 51933, 51933, 51969, 51969, 52007, 52047, 52085, 52085, 52111, 52111, 52139, 52169, 52197, 52197, 52210, 52210, 52225, 52242, 52257, 52257, 52274, 52274, 52293, 52314, 52333, 52333, 52358, 52358, 52381, 52406, 52429, 52429, 52442, 52442, 52457, 52474, 52489, 52489, 52502, 52502, 52515, 52526, 52539, 52539, 52552, 52552, 52567, 52584, 52599, 52599, 52618, 52618, 52637, 52654, 52673, 52673, 52734, 52734, 52797, 52862, 52925, 52925, 52960, 52960, 52995, 53028, 53063, 53063, 53187, 53187, 53311, 53433, 53557, 53557, 53607, 53607, 53659, 53713, 53765, 53765, 53817, 53817, 53871, 53927, 53981, 53981, 53994, 53994, 54005, 54018, 54029, 54029, 54051, 54051, 54071, 54093, 54113, 54113, 54139, 54139, 54165, 54193, 54219, 54219, 54239, 54239, 54261, 54285, 54307, 54307, 54401, 54401, 54489, 54581, 54670, 54670, 54745, 54745, 54818, 54893, 54966, 54966, 54996, 54996, 55024, 55054, 55082, 55082, 55097, 55097, 55112, 55127, 55142, 55142, 55233, 55233, 55322, 55411, 55502, 55502, 55526, 55526, 55550, 55578, 55606, 55606, 55642, 55642, 55674, 55710, 55746, 55746, 55805, 55805, 55862, 55921, 55978, 55978, 56021, 56021, 56066, 56113, 56113, 56113, 56147, 56147, 56181, 56219, 56219, 56219, 56325, 56325, 56429, 56535, 56535, 56535, 56566, 56566, 56599, 56634, 56667, 56667, 56749, 56749, 56835, 56923, 57009, 57009, 57021, 57021, 57033, 57045, 57057, 57057, 57091, 57091, 57127, 57165, 57201, 57201, 57241, 57241, 57283, 57325, 57367],
-    [0, 12, 18, 30, 36, 42, 48, 54, 63, 69, 75, 81, 96, 102, 108, 117, 126, 138, 156, 162, 168, 174, 186, 201, 222, 243, 261, 282, 318, 333, 345, 357, 375, 387, 399, 411, 432, 453, 476, 494, 500, 506, 512, 518, 533, 539, 560, 572, 584, 596, 614, 626, 632, 662, 683, 692, 704, 709, 721, 751, 778, 838, 856, 908, 929, 1055, 1076, 1120, 1132, 1236, 1251, 1377, 1401, 1527, 1551, 1638, 1653, 1689, 1710, 1731, 1752, 1773, 1810, 1847, 1884, 1921, 1961, 1988, 2048, 2114, 2165, 2171, 2183, 2198, 2213, 2234, 2240, 2246, 2252, 2264, 2276, 2288, 2318, 2339, 2442, 2481, 2586, 2628, 2760, 2800, 2910, 2916, 2931, 2937, 2949, 2955, 2961, 2967, 2973, 2979, 2985, 2991, 3009, 3018, 3095, 3155, 3161, 3212, 3227, 3233, 3303, 3308, 3362, 3368, 3428, 3437, 3551, 3569, 3572, 3575, 3581, 3587, 3593, 3608, 3611, 3623, 3629, 3635, 3662, 3674, 3740, 3782, 3821, 3851, 3857, 3866, 3878, 3884, 3896, 3914, 3950, 3956, 3962, 3986, 4001, 4067, 4160, 4247, 4295, 4383, 4398, 4413, 4437, 4449, 4470, 4482, 4494, 4506, 4518, 4578, 4590, 4602, 4620, 4632, 4644, 4656, 4668, 4680, 4698, 4722, 4728, 4740, 4749, 4761, 4779, 4803, 4812, 4824, 4836, 4854, 4866, 4884, 4902, 4923, 4932, 4938, 4944, 4950, 4956, 4962, 4989, 5010, 5038, 5092, 5105, 5115, 5172, 5193, 5229, 5268, 5475, 5491, 5520, 5592, 5616, 5637, 5667, 5679, 5691, 5724, 5761, 5782, 5815, 5827, 5845, 5902, 5921, 5939, 5987, 5993, 6005, 6017, 6029, 6050, 6065, 6071, 6077, 6089, 6095, 6101, 6107, 6122, 6143, 6155, 6161, 6167, 6173, 6179, 6185, 6197, 6203, 6209, 6221, 6233, 6245, 6257, 6263, 6269, 6275, 6281, 6293, 6305, 6317, 6338, 6353, 6419, 6440, 6446, 6458, 6467, 6491, 6503, 6515, 6545, 6610, 6687, 6725, 6731, 6737, 6755, 6764, 6785, 6831, 6879, 6903, 6924, 6969, 7014, 7089, 7177, 7291, 7306, 7318, 7330, 7335, 7341, 7353, 7386, 7404, 7422, 7437, 7449, 7467, 7479, 7488, 7494, 7500, 7506, 7518, 7530, 7542, 7554, 7560, 7582, 7677, 7683, 7689, 7695, 7701, 7722, 7743, 7756, 7768, 7774, 7924, 8068, 8175, 8208, 8241, 8265, 8271, 8307, 8351, 8392, 8407, 8419, 8508, 8517, 8529, 8559, 8637, 8649, 8881, 8897, 8912, 8933, 8939, 8954, 8969, 8981, 9005, 9048, 9140, 9170, 9192, 9198, 9204, 9246, 9381, 9436, 9466, 9478, 9484, 9499, 9523, 9529, 9562, 9598, 9610, 9625, 9763, 9778, 9870, 9894, 9939, 9963, 9978, 10005, 10020, 10099, 10203, 10262, 10333, 10417, 10423, 10429, 10435, 10447, 10504, 10516, 10537, 10552, 10561, 10636, 10702, 10732, 10815, 10896, 10956, 10971, 10977, 10983, 10992, 11004, 11013, 11022, 11046, 11065, 11116, 11201, 11222, 11253, 11370, 11392, 11420, 11435, 11462, 11478, 11499, 11508, 11568, 11574, 11586, 11601, 11627, 11633, 11645, 11747, 11759, 11772, 11784, 11806, 11856, 11862, 11874, 11910, 11913, 11991, 12003, 12048, 12087, 12111, 12159, 12228, 12266, 12284, 12344, 12359, 12374, 12463, 12547, 12652, 12667, 12741, 12778, 12784, 12796, 12897, 12912, 12924, 12957, 12975, 13072, 13297, 13355, 13486, 13498, 13586, 13667, 13685, 13703, 13721, 13775, 13838, 13919, 13937, 13949, 14021, 14096, 14114, 14156, 14183, 14231, 14249, 14392, 14404, 14419, 14578, 14695, 14707, 14719, 14737, 14800, 14821, 14827, 14833, 14902, 14917, 14932, 14971, 14998, 15036, 15054, 15069, 15327, 15381, 15545, 15551, 15622, 15646, 15724, 15801, 15962, 15971, 15989, 16004, 16024, 16039, 16089, 16110, 16122, 16131, 16143, 16239, 16266, 16315, 16336, 16358, 16407, 16480, 16600, 16636, 16733, 16789, 16867, 16944, 17034, 17104, 17155, 17180, 17202, 17273, 17292, 17314, 17333, 17351, 17391, 17463, 17578, 17690, 17800, 17833, 17896, 17992, 18023, 18054, 18076, 18125, 18147, 18202, 18239, 18258, 18277, 18299, 18320, 18356, 18389, 18412, 18445, 18485, 18504, 18539, 18574, 18619, 18661, 18676, 18682, 18688, 18691, 18718, 18724, 18756, 18767, 18778, 18813, 18831, 18843, 18865, 18872, 18880, 18886, 18893, 18902, 18908, 18911, 18917, 18920, 18926, 18932, 18938, 18944, 18950, 18959, 18965, 18977, 18989, 19006, 19012, 19048, 19117, 19132, 19168, 19193, 19229, 19235, 19242, 19258, 19316, 19397, 19469, 19496, 19535, 19562, 19583, 19604, 19637, 19649, 19723, 19734, 19743, 19749, 19760, 19772, 19784, 19795, 19801, 19825, 19840, 19852, 19858, 19864, 19876, 19882, 19891, 19897, 19912, 19918, 19931, 19940, 19949, 19961, 19973, 19979, 19991, 20003, 20009, 20015, 20027, 20042, 20048, 20057, 20063, 20081, 20093, 20147, 20174, 20218, 20239, 20258, 20271, 20277, 20298, 20316, 20328, 20334, 20349, 20394, 20448, 20520, 20534, 20594, 20621, 20627, 20642, 20669, 20684, 20763, 20797, 20843, 20900, 20934, 20980, 21037, 21117, 21164, 21292, 21322, 21352, 21422, 21492, 21548, 21604, 21684, 21741, 21876, 21882, 21903, 21927, 21939, 21954, 21989, 21995, 22005, 22015, 22027, 22215, 22278, 22457, 22508, 22616, 22739, 22887, 23040, 23148, 23244, 23343, 23398, 23444, 23460, 23661, 23673, 23706, 23712, 23723, 23729, 23765, 23765, 23765, 23765, 23765, 23765, 23819, 23819, 23819, 23819, 23819, 23819, 23843, 23843, 23843, 23843, 23843, 23843, 23876, 23876, 23876, 23876, 23876, 23876, 23912, 23912, 23912, 23912, 23912, 23912, 23932, 23932, 23932, 23932, 23932, 23932, 23956, 23956, 23956, 23956, 23956, 23956, 23983, 23983, 23983, 23983, 23983, 23983, 24078, 24078, 24078, 24078, 24078, 24078, 24123, 24123, 24123, 24123, 24123, 24123, 24229, 24229, 24229, 24229, 24229, 24229, 24262, 24262, 24262, 24262, 24262, 24262, 24319, 24319, 24319, 24319, 24319, 24319, 24378, 24378, 24378, 24378, 24378, 24378, 24457, 24457, 24457, 24457, 24457, 24457, 24598, 24598, 24598, 24598, 24598, 24598, 24612, 24612, 24612, 24612, 24612, 24612, 24630, 24630, 24630, 24630, 24630, 24630, 24645, 24645, 24645, 24645, 24645, 24645, 24659, 24659, 24659, 24659, 24659, 24659, 24673, 24673, 24673, 24673, 24673, 24673, 24687, 24687, 24687, 24687, 24687, 24687, 24701, 24701, 24701, 24701, 24701, 24701, 24718, 24718, 24718, 24718, 24718, 24718, 24732, 24732, 24743, 24743, 24743, 24743, 24754, 24754, 24754, 24754, 24754, 24754, 24790, 24790, 24790, 24790, 24790, 24790, 24805, 24805, 24805, 24805, 24805, 24805, 24868, 24868, 24868, 24868, 24868, 24868, 24904, 24904, 24904, 24904, 24904, 24904, 24940, 24940, 24940, 24940, 24940, 24940, 24951, 24951, 24951, 24951, 24951, 24951, 24962, 24962, 24962, 24962, 24962, 24962, 24976, 24976, 24976, 24976, 24976, 24976, 24987, 24987, 24987, 24987, 24987, 24987, 25027, 25027, 25027, 25027, 25027, 25027, 25061, 25061, 25061, 25061, 25061, 25061, 25082, 25082, 25082, 25082, 25082, 25082, 25096, 25096, 25096, 25096, 25096, 25096, 25129, 25129, 25129, 25129, 25129, 25129, 25146, 25146, 25146, 25146, 25146, 25146, 25166, 25166, 25166, 25166, 25166, 25166, 25200, 25200, 25200, 25200, 25200, 25200, 25241, 25241, 25241, 25241, 25241, 25241, 25264, 25264, 25264, 25264, 25264, 25264, 25324, 25324, 25324, 25324, 25324, 25324, 25354, 25354, 25354, 25354, 25354, 25354, 25401, 25401, 25401, 25401, 25401, 25401, 25416, 25416, 25416, 25416, 25416, 25416, 25442, 25442, 25442, 25442, 25442, 25442, 25465],
+pub(super) static OFFSETS: [[u32; 1048]; 19] = [
+    [0, 7, 10, 19, 25, 31, 38, 44, 51, 61, 69, 75, 89, 93, 98, 102, 110, 117, 128, 138, 143, 147, 159, 168, 180, 195, 209, 230, 268, 284, 295, 307, 322, 333, 342, 352, 380, 409, 430, 448, 454, 461, 470, 478, 489, 492, 512, 526, 539, 552, 567, 572, 578, 614, 633, 641, 648, 653, 666, 701, 725, 786, 804, 861, 876, 1039, 1054, 1102, 1111, 1204, 1218, 1349, 1369, 1485, 1506, 1575, 1600, 1647, 1675, 1695, 1721, 1748, 1788, 1829, 1868, 1908, 1958, 1982, 2020, 2067, 2113, 2117, 2123, 2134, 2146, 2172, 2177, 2183, 2187, 2197, 2210, 2224, 2254, 2270, 2357, 2395, 2492, 2535, 2659, 2701, 2783, 2790, 2803, 2808, 2821, 2826, 2830, 2835, 2840, 2844, 2849, 2859, 2878, 2885, 2963, 3022, 3032, 3081, 3094, 3101, 3160, 3165, 3222, 3227, 3278, 3284, 3395, 3413, 3418, 3421, 3425, 3431, 3436, 3453, 3458, 3471, 3484, 3488, 3509, 3520, 3589, 3627, 3665, 3694, 3700, 3705, 3717, 3722, 3735, 3749, 3778, 3785, 3793, 3805, 3816, 3883, 3978, 4059, 4115, 4197, 4208, 4223, 4242, 4254, 4274, 4287, 4301, 4312, 4322, 4398, 4414, 4440, 4450, 4462, 4475, 4490, 4503, 4519, 4532, 4550, 4563, 4575, 4587, 4602, 4614, 4640, 4648, 4659, 4671, 4692, 4702, 4714, 4727, 4742, 4748, 4754, 4760, 4764, 4770, 4774, 4799, 4819, 4841, 4887, 4900, 4910, 4968, 4985, 5025, 5061, 5233, 5246, 5268, 5347, 5366, 5393, 5431, 5441, 5461, 5495, 5532, 5559, 5597, 5609, 5628, 5682, 5702, 5716, 5762, 5785, 5794, 5808, 5819, 5834, 5851, 5863, 5868, 5876, 5881, 5885, 5889, 5893, 5909, 5933, 5948, 5953, 5959, 5964, 5970, 5975, 5987, 5992, 5996, 6001, 6013, 6017, 6028, 6034, 6042, 6048, 6052, 6057, 6071, 6085, 6104, 6113, 6174, 6195, 6202, 6214, 6230, 6252, 6265, 6280, 6314, 6373, 6440, 6479, 6484, 6491, 6503, 6512, 6538, 6577, 6625, 6653, 6681, 6730, 6782, 6851, 6954, 7067, 7077, 7087, 7099, 7105, 7112, 7120, 7163, 7176, 7193, 7208, 7216, 7230, 7235, 7241, 7248, 7254, 7260, 7266, 7272, 7280, 7292, 7299, 7319, 7399, 7404, 7411, 7420, 7427, 7442, 7457, 7464, 7470, 7475, 7616, 7748, 7851, 7884, 7920, 7937, 7945, 7971, 8014, 8063, 8072, 8085, 8169, 8179, 8192, 8221, 8297, 8313, 8537, 8552, 8564, 8584, 8591, 8607, 8615, 8625, 8647, 8686, 8765, 8789, 8814, 8824, 8833, 8873, 9000, 9049, 9102, 9113, 9118, 9132, 9157, 9162, 9201, 9235, 9247, 9263, 9382, 9398, 9500, 9537, 9577, 9595, 9606, 9638, 9654, 9744, 9860, 9929, 10030, 10124, 10129, 10137, 10141, 10158, 10216, 10229, 10251, 10269, 10279, 10357, 10424, 10469, 10559, 10664, 10726, 10741, 10747, 10753, 10760, 10778, 10789, 10794, 10812, 10834, 10898, 10985, 11001, 11024, 11132, 11150, 11181, 11197, 11234, 11249, 11272, 11281, 11346, 11353, 11371, 11390, 11419, 11423, 11435, 11526, 11538, 11550, 11564, 11585, 11632, 11639, 11657, 11706, 11709, 11782, 11802, 11847, 11884, 11907, 11961, 12021, 12054, 12069, 12126, 12139, 12152, 12233, 12313, 12412, 12425, 12502, 12536, 12543, 12554, 12646, 12663, 12673, 12720, 12737, 12850, 13083, 13137, 13265, 13282, 13360, 13453, 13466, 13481, 13504, 13566, 13648, 13727, 13747, 13762, 13826, 13909, 13930, 13976, 14002, 14049, 14063, 14191, 14203, 14220, 14390, 14505, 14518, 14531, 14551, 14628, 14654, 14659, 14666, 14740, 14755, 14770, 14818, 14858, 14895, 14919, 14935, 15161, 15217, 15352, 15359, 15415, 15442, 15503, 15573, 15738, 15745, 15765, 15778, 15807, 15820, 15875, 15899, 15907, 15918, 15934, 16029, 16053, 16107, 16121, 16149, 16204, 16288, 16399, 16435, 16514, 16563, 16622, 16704, 16784, 16849, 16897, 16918, 16938, 17010, 17025, 17041, 17058, 17076, 17098, 17173, 17297, 17415, 17539, 17584, 17658, 17763, 17781, 17803, 17829, 17871, 17900, 17951, 17983, 17997, 18011, 18026, 18045, 18064, 18099, 18111, 18139, 18177, 18200, 18237, 18274, 18319, 18357, 18364, 18365, 18368, 18369, 18395, 18404, 18421, 18433, 18438, 18466, 18484, 18492, 18514, 18521, 18527, 18534, 18541, 18550, 18553, 18556, 18564, 18568, 18575, 18579, 18583, 18589, 18594, 18604, 18608, 18619, 18630, 18644, 18651, 18694, 18756, 18769, 18806, 18831, 18869, 18877, 18884, 18901, 18961, 19025, 19077, 19103, 19126, 19151, 19175, 19192, 19227, 19241, 19309, 19319, 19330, 19338, 19347, 19358, 19366, 19375, 19379, 19398, 19413, 19425, 19429, 19435, 19440, 19446, 19452, 19456, 19473, 19481, 19491, 19495, 19503, 19512, 19523, 19527, 19534, 19540, 19545, 19553, 19564, 19576, 19582, 19590, 19594, 19612, 19628, 19696, 19729, 19772, 19792, 19810, 19822, 19828, 19851, 19869, 19883, 19894, 19908, 19959, 20012, 20087, 20103, 20158, 20188, 20197, 20212, 20230, 20243, 20309, 20343, 20397, 20455, 20495, 20555, 20619, 20693, 20731, 20826, 20859, 20898, 20950, 21008, 21059, 21116, 21184, 21247, 21376, 21381, 21403, 21419, 21431, 21446, 21484, 21489, 21501, 21515, 21526, 21716, 21788, 21972, 22096, 22160, 22290, 22441, 22636, 22809, 22933, 23031, 23131, 23191, 23238, 23248, 23439, 23450, 23468, 23472, 23485, 23489, 23514, 23514, 23563, 23563, 23563, 23563, 23613, 23613, 23632, 23632, 23632, 23632, 23652, 23652, 23679, 23679, 23679, 23679, 23707, 23707, 23731, 23731, 23731, 23731, 23756, 23756, 23769, 23769, 23769, 23769, 23783, 23783, 23800, 23800, 23800, 23800, 23818, 23818, 23835, 23835, 23835, 23835, 23853, 23853, 23936, 23936, 23936, 23936, 24021, 24021, 24055, 24055, 24055, 24055, 24090, 24090, 24193, 24193, 24193, 24193, 24299, 24299, 24324, 24324, 24324, 24324, 24350, 24350, 24405, 24405, 24405, 24405, 24467, 24467, 24525, 24525, 24525, 24525, 24589, 24589, 24651, 24651, 24651, 24651, 24714, 24714, 24861, 24861, 24861, 24861, 25011, 25011, 25022, 25022, 25022, 25022, 25034, 25034, 25059, 25059, 25059, 25059, 25085, 25085, 25098, 25098, 25098, 25098, 25111, 25111, 25121, 25121, 25121, 25121, 25132, 25132, 25142, 25142, 25142, 25142, 25153, 25153, 25164, 25164, 25164, 25164, 25176, 25176, 25186, 25186, 25186, 25186, 25197, 25197, 25208, 25208, 25208, 25208, 25220, 25220, 25229, 25229, 25229, 25229, 25239, 25239, 25250, 25250, 25250, 25250, 25262, 25262, 25285, 25285, 25285, 25285, 25309, 25309, 25320, 25320, 25320, 25320, 25332, 25332, 25396, 25396, 25396, 25396, 25461, 25461, 25490, 25490, 25490, 25490, 25520, 25520, 25553, 25553, 25553, 25553, 25587, 25587, 25598, 25598, 25598, 25598, 25610, 25610, 25622, 25622, 25622, 25622, 25635, 25635, 25649, 25649, 25649, 25649, 25664, 25664, 25677, 25677, 25677, 25677, 25691, 25691, 25731, 25731, 25731, 25731, 25772, 25772, 25805, 25805, 25805, 25805, 25839, 25839, 25860, 25860, 25860, 25860, 25882, 25882, 25894, 25894, 25894, 25894, 25907, 25907, 25945, 25945, 25945, 25945, 25984, 25984, 25998, 25998, 25998, 25998, 26013, 26013, 26028, 26028, 26028, 26028, 26044, 26044, 26085, 26085, 26085, 26085, 26127, 26127, 26149, 26149, 26149, 26149, 26183, 26183, 26200, 26200, 26200, 26200, 26218, 26218, 26270, 26270, 26270, 26270, 26324, 26324, 26342, 26342, 26342, 26342, 26361, 26361, 26413, 26413, 26413, 26413, 26469, 26469, 26482, 26482, 26482, 26482, 26495, 26495, 26517, 26517, 26517, 26517, 26540, 26540, 26569, 26569, 26569, 26569, 26599],
+    [0, 4, 18, 43, 57, 75, 91, 105, 121, 141, 159, 165, 195, 205, 224, 236, 248, 271, 307, 326, 336, 344, 365, 388, 433, 472, 504, 534, 590, 622, 660, 696, 724, 738, 761, 786, 825, 864, 889, 913, 923, 949, 975, 985, 1004, 1014, 1050, 1076, 1104, 1128, 1165, 1192, 1217, 1284, 1323, 1339, 1362, 1367, 1388, 1433, 1478, 1571, 1607, 1708, 1729, 1948, 1974, 2044, 2064, 2201, 2228, 2430, 2462, 2640, 2682, 2810, 2845, 2937, 2991, 3025, 3070, 3115, 3169, 3223, 3279, 3335, 3400, 3448, 3525, 3612, 3686, 3703, 3731, 3752, 3777, 3837, 3851, 3863, 3873, 3898, 3923, 3950, 4022, 4054, 4181, 4251, 4397, 4483, 4649, 4711, 4856, 4866, 4892, 4902, 4927, 4935, 4943, 4953, 4963, 4971, 4977, 4989, 5021, 5035, 5155, 5259, 5276, 5358, 5383, 5404, 5520, 5525, 5611, 5621, 5710, 5718, 5886, 5911, 5925, 5935, 5945, 5955, 5965, 5988, 6002, 6021, 6042, 6052, 6089, 6127, 6249, 6309, 6375, 6411, 6425, 6448, 6472, 6484, 6507, 6546, 6618, 6628, 6638, 6670, 6695, 6793, 6928, 7082, 7174, 7296, 7322, 7351, 7374, 7398, 7448, 7477, 7502, 7528, 7556, 7660, 7682, 7715, 7729, 7753, 7767, 7790, 7804, 7816, 7837, 7871, 7894, 7915, 7936, 7957, 7982, 8013, 8032, 8059, 8086, 8116, 8141, 8173, 8205, 8252, 8273, 8279, 8289, 8295, 8305, 8315, 8363, 8404, 8438, 8508, 8531, 8549, 8645, 8670, 8731, 8804, 9067, 9092, 9143, 9273, 9308, 9341, 9387, 9404, 9432, 9489, 9546, 9587, 9666, 9689, 9725, 9810, 9830, 9873, 9939, 9983, 9997, 10024, 10051, 10082, 10121, 10140, 10154, 10164, 10187, 10197, 10205, 10215, 10234, 10268, 10306, 10312, 10322, 10336, 10348, 10362, 10385, 10395, 10405, 10424, 10451, 10468, 10495, 10520, 10530, 10544, 10554, 10577, 10602, 10628, 10661, 10683, 10769, 10814, 10824, 10851, 10870, 10905, 10931, 10952, 11009, 11112, 11241, 11288, 11300, 11314, 11348, 11365, 11398, 11475, 11547, 11589, 11627, 11723, 11800, 11911, 12084, 12241, 12265, 12284, 12296, 12306, 12319, 12334, 12401, 12444, 12469, 12486, 12524, 12541, 12564, 12574, 12590, 12608, 12622, 12641, 12666, 12678, 12703, 12715, 12745, 12878, 12888, 12900, 12917, 12929, 12950, 12967, 12976, 12984, 12994, 13221, 13477, 13663, 13709, 13761, 13808, 13829, 13874, 13961, 14033, 14050, 14069, 14208, 14221, 14233, 14280, 14390, 14436, 14802, 14816, 14828, 14876, 14888, 14909, 14921, 14951, 14986, 15042, 15165, 15197, 15241, 15258, 15275, 15360, 15579, 15683, 15754, 15772, 15788, 15817, 15853, 15863, 15928, 15993, 16007, 16032, 16228, 16253, 16416, 16457, 16511, 16550, 16572, 16627, 16650, 16772, 16926, 17009, 17160, 17333, 17352, 17364, 17370, 17397, 17494, 17526, 17566, 17612, 17646, 17751, 17867, 17916, 18039, 18172, 18267, 18305, 18317, 18329, 18343, 18372, 18385, 18393, 18430, 18468, 18561, 18735, 18782, 18820, 18964, 18992, 19027, 19062, 19126, 19142, 19178, 19205, 19304, 19337, 19364, 19405, 19465, 19473, 19498, 19623, 19644, 19664, 19700, 19743, 19841, 19851, 19876, 19954, 19964, 20106, 20140, 20205, 20258, 20298, 20387, 20502, 20572, 20589, 20680, 20709, 20732, 20842, 20938, 21074, 21103, 21220, 21271, 21285, 21308, 21450, 21482, 21501, 21561, 21605, 21780, 22119, 22197, 22366, 22389, 22520, 22679, 22729, 22767, 22797, 22900, 23027, 23119, 23152, 23190, 23314, 23488, 23533, 23623, 23689, 23773, 23809, 23996, 24032, 24062, 24373, 24607, 24643, 24683, 24734, 24863, 24919, 24925, 24939, 25113, 25162, 25217, 25286, 25347, 25415, 25453, 25475, 25803, 25888, 26113, 26123, 26215, 26257, 26370, 26483, 26707, 26721, 26763, 26788, 26835, 26860, 26935, 26964, 26992, 27011, 27041, 27183, 27226, 27299, 27327, 27366, 27432, 27538, 27729, 27794, 27916, 27997, 28117, 28235, 28366, 28461, 28536, 28566, 28591, 28707, 28743, 28766, 28791, 28817, 28856, 29001, 29190, 29395, 29622, 29686, 29794, 29929, 29977, 30027, 30067, 30134, 30179, 30272, 30330, 30352, 30370, 30405, 30438, 30465, 30510, 30524, 30561, 30620, 30645, 30735, 30823, 30907, 30994, 31017, 31019, 31021, 31023, 31055, 31061, 31092, 31109, 31120, 31176, 31197, 31220, 31262, 31282, 31289, 31303, 31316, 31336, 31346, 31356, 31368, 31378, 31386, 31394, 31402, 31425, 31435, 31451, 31457, 31483, 31517, 31547, 31561, 31642, 31787, 31836, 31892, 31951, 32011, 32021, 32034, 32059, 32175, 32287, 32361, 32416, 32455, 32496, 32543, 32593, 32664, 32710, 32782, 32793, 32814, 32828, 32843, 32866, 32885, 32900, 32906, 32941, 32966, 32991, 32997, 33003, 33030, 33055, 33069, 33077, 33105, 33128, 33158, 33170, 33182, 33210, 33238, 33255, 33278, 33288, 33305, 33315, 33329, 33355, 33365, 33375, 33396, 33435, 33468, 33565, 33611, 33668, 33700, 33733, 33749, 33767, 33816, 33862, 33892, 33907, 33937, 34017, 34118, 34246, 34270, 34389, 34441, 34468, 34502, 34543, 34567, 34650, 34706, 34790, 34879, 34937, 35023, 35114, 35224, 35278, 35420, 35485, 35552, 35654, 35758, 35857, 35958, 36079, 36185, 36399, 36413, 36449, 36486, 36505, 36537, 36620, 36634, 36665, 36696, 36728, 37009, 37118, 37390, 37581, 37668, 37824, 38012, 38303, 38552, 38731, 38859, 38994, 39080, 39145, 39163, 39431, 39454, 39480, 39490, 39506, 39510, 39575, 39658, 39737, 39820, 39904, 39984, 40064, 40097, 40130, 40167, 40202, 40239, 40272, 40322, 40372, 40426, 40478, 40532, 40582, 40646, 40710, 40782, 40850, 40922, 40986, 41012, 41038, 41066, 41092, 41118, 41144, 41169, 41194, 41223, 41252, 41281, 41306, 41343, 41380, 41423, 41460, 41497, 41534, 41683, 41832, 41986, 42139, 42292, 42441, 42505, 42569, 42647, 42709, 42773, 42837, 43008, 43180, 43357, 43532, 43707, 43878, 43907, 43936, 43969, 44002, 44035, 44064, 44145, 44220, 44307, 44390, 44471, 44552, 44624, 44694, 44772, 44848, 44924, 44996, 45101, 45206, 45315, 45424, 45533, 45638, 45907, 46176, 46454, 46729, 47006, 47279, 47294, 47309, 47328, 47343, 47360, 47375, 47399, 47423, 47451, 47477, 47501, 47525, 47549, 47573, 47601, 47627, 47651, 47675, 47697, 47719, 47749, 47775, 47805, 47827, 47842, 47857, 47876, 47895, 47914, 47929, 47942, 47955, 47972, 47989, 48006, 48019, 48030, 48041, 48056, 48071, 48086, 48097, 48110, 48123, 48140, 48157, 48174, 48187, 48198, 48209, 48224, 48239, 48254, 48265, 48280, 48295, 48314, 48329, 48346, 48361, 48412, 48463, 48522, 48577, 48636, 48687, 48715, 48743, 48773, 48803, 48831, 48859, 48983, 49107, 49231, 49355, 49479, 49603, 49665, 49727, 49797, 49863, 49933, 49995, 50055, 50115, 50183, 50247, 50315, 50375, 50391, 50407, 50427, 50445, 50465, 50481, 50499, 50517, 50539, 50559, 50581, 50599, 50617, 50635, 50657, 50677, 50699, 50717, 50735, 50753, 50775, 50797, 50815, 50833, 50899, 50965, 51031, 51097, 51163, 51229, 51274, 51319, 51368, 51415, 51464, 51509, 51546, 51583, 51624, 51663, 51704, 51741, 51754, 51767, 51784, 51799, 51812, 51825, 51888, 51951, 52016, 52081, 52144, 52207, 52229, 52251, 52281, 52307, 52337, 52359, 52381, 52403, 52433, 52457, 52487, 52509, 52555, 52601, 52651, 52699, 52749, 52795, 52841, 52877, 52922, 52970, 53020, 53066, 53088, 53110, 53135, 53161, 53191, 53213, 53316, 53419, 53525, 53632, 53741, 53846, 53868, 53890, 53916, 53940, 53966, 53988, 54052, 54116, 54190, 54258, 54326, 54390, 54405, 54420, 54435, 54450, 54465, 54480, 54510, 54540, 54576, 54610, 54644, 54674, 54722, 54770, 54822, 54872, 54924, 54972],
+    [0, 9, 14, 23, 28, 33, 42, 48, 54, 63, 76, 82, 104, 113, 118, 133, 149, 166, 190, 205, 215, 222, 238, 261, 290, 313, 339, 372, 435, 459, 468, 481, 501, 514, 529, 545, 573, 607, 630, 649, 658, 667, 677, 689, 700, 703, 728, 749, 766, 783, 799, 812, 820, 867, 894, 908, 925, 930, 945, 980, 1024, 1081, 1111, 1190, 1211, 1388, 1401, 1450, 1465, 1575, 1592, 1744, 1774, 1886, 1908, 1991, 2014, 2065, 2094, 2120, 2149, 2184, 2221, 2262, 2308, 2358, 2431, 2460, 2526, 2609, 2688, 2701, 2716, 2730, 2747, 2776, 2781, 2790, 2794, 2809, 2821, 2841, 2886, 2909, 3016, 3064, 3204, 3247, 3423, 3477, 3599, 3612, 3632, 3638, 3662, 3666, 3672, 3676, 3680, 3685, 3691, 3702, 3719, 3729, 3816, 3885, 3899, 3953, 3966, 3971, 4024, 4029, 4085, 4091, 4147, 4153, 4252, 4271, 4276, 4279, 4284, 4290, 4298, 4316, 4321, 4337, 4359, 4363, 4390, 4414, 4502, 4540, 4589, 4613, 4619, 4630, 4641, 4654, 4669, 4696, 4740, 4752, 4763, 4783, 4799, 4890, 4980, 5074, 5165, 5283, 5303, 5322, 5342, 5353, 5378, 5395, 5414, 5433, 5449, 5550, 5576, 5595, 5605, 5616, 5627, 5642, 5652, 5663, 5677, 5697, 5709, 5721, 5738, 5752, 5772, 5809, 5819, 5838, 5858, 5881, 5894, 5907, 5924, 5943, 5953, 5961, 5970, 5979, 5988, 6000, 6029, 6058, 6081, 6128, 6147, 6162, 6239, 6259, 6326, 6366, 6545, 6558, 6587, 6695, 6721, 6745, 6790, 6801, 6822, 6858, 6897, 6936, 6984, 6997, 7026, 7111, 7132, 7147, 7197, 7221, 7230, 7250, 7272, 7287, 7306, 7324, 7329, 7334, 7345, 7349, 7353, 7358, 7376, 7405, 7424, 7430, 7439, 7444, 7453, 7458, 7472, 7477, 7481, 7492, 7504, 7513, 7523, 7531, 7536, 7542, 7547, 7558, 7579, 7598, 7619, 7638, 7711, 7733, 7742, 7759, 7781, 7806, 7825, 7838, 7882, 7944, 8018, 8056, 8061, 8069, 8087, 8098, 8122, 8174, 8246, 8286, 8321, 8393, 8459, 8554, 8684, 8850, 8866, 8884, 8896, 8902, 8909, 8915, 8963, 8986, 9010, 9024, 9039, 9057, 9068, 9073, 9082, 9087, 9093, 9098, 9104, 9119, 9136, 9149, 9172, 9278, 9283, 9289, 9299, 9304, 9320, 9336, 9347, 9357, 9362, 9543, 9720, 9858, 9896, 9942, 9968, 9976, 10010, 10061, 10104, 10120, 10134, 10250, 10264, 10276, 10301, 10395, 10420, 10690, 10710, 10725, 10751, 10761, 10777, 10785, 10807, 10841, 10894, 10998, 11026, 11047, 11059, 11070, 11120, 11266, 11345, 11400, 11412, 11417, 11434, 11458, 11463, 11503, 11548, 11560, 11578, 11721, 11739, 11858, 11900, 11960, 11993, 12010, 12040, 12058, 12164, 12293, 12371, 12478, 12610, 12619, 12629, 12637, 12652, 12725, 12746, 12770, 12796, 12811, 12916, 13015, 13067, 13164, 13297, 13385, 13401, 13407, 13413, 13423, 13444, 13459, 13465, 13491, 13518, 13597, 13705, 13728, 13762, 13900, 13926, 13977, 13998, 14039, 14054, 14074, 14083, 14174, 14190, 14202, 14223, 14259, 14263, 14276, 14377, 14389, 14402, 14416, 14437, 14492, 14505, 14523, 14580, 14583, 14672, 14694, 14742, 14796, 14824, 14914, 14989, 15028, 15051, 15107, 15118, 15134, 15232, 15334, 15459, 15478, 15584, 15627, 15643, 15664, 15783, 15814, 15832, 15895, 15922, 16103, 16454, 16524, 16682, 16699, 16801, 16929, 16948, 16967, 16993, 17070, 17170, 17272, 17294, 17313, 17399, 17522, 17550, 17612, 17647, 17721, 17744, 17905, 17919, 17952, 18164, 18292, 18310, 18328, 18359, 18463, 18495, 18510, 18518, 18610, 18627, 18651, 18715, 18768, 18809, 18832, 18851, 19111, 19176, 19353, 19364, 19432, 19475, 19566, 19659, 19838, 19844, 19871, 19882, 19918, 19930, 19991, 20031, 20049, 20058, 20072, 20173, 20223, 20301, 20319, 20355, 20429, 20526, 20700, 20745, 20852, 20923, 21019, 21112, 21203, 21273, 21333, 21363, 21384, 21468, 21490, 21512, 21532, 21546, 21576, 21671, 21815, 21956, 22125, 22181, 22272, 22406, 22432, 22461, 22484, 22547, 22571, 22628, 22667, 22691, 22716, 22738, 22757, 22783, 22819, 22832, 22863, 22907, 22935, 22977, 23022, 23071, 23117, 23125, 23129, 23133, 23134, 23160, 23167, 23189, 23202, 23208, 23237, 23255, 23262, 23283, 23290, 23296, 23303, 23310, 23321, 23324, 23331, 23341, 23345, 23352, 23359, 23363, 23369, 23375, 23387, 23396, 23412, 23428, 23444, 23452, 23493, 23574, 23591, 23635, 23662, 23702, 23709, 23716, 23731, 23803, 23884, 23941, 23971, 24000, 24024, 24056, 24080, 24127, 24141, 24217, 24227, 24244, 24251, 24266, 24283, 24298, 24310, 24316, 24343, 24367, 24385, 24396, 24402, 24415, 24423, 24429, 24436, 24460, 24469, 24485, 24500, 24516, 24522, 24528, 24541, 24558, 24569, 24574, 24586, 24599, 24618, 24625, 24640, 24646, 24669, 24684, 24751, 24787, 24837, 24858, 24883, 24895, 24902, 24928, 24955, 24970, 24979, 25001, 25066, 25123, 25210, 25225, 25299, 25334, 25350, 25366, 25388, 25403, 25486, 25531, 25598, 25684, 25729, 25796, 25882, 25970, 26022, 26160, 26209, 26258, 26334, 26410, 26491, 26572, 26665, 26752, 26936, 26942, 26968, 26989, 26999, 27017, 27069, 27080, 27106, 27133, 27153, 27369, 27462, 27682, 27843, 27929, 28084, 28254, 28485, 28694, 28849, 28978, 29117, 29198, 29273, 29292, 29512, 29532, 29557, 29565, 29578, 29584, 29612, 29612, 29672, 29672, 29672, 29672, 29733, 29733, 29754, 29754, 29754, 29754, 29775, 29775, 29805, 29805, 29805, 29805, 29836, 29836, 29864, 29864, 29864, 29864, 29893, 29893, 29906, 29906, 29906, 29906, 29920, 29920, 29944, 29944, 29944, 29944, 29970, 29970, 29988, 29988, 29988, 29988, 30007, 30007, 30107, 30107, 30107, 30107, 30209, 30209, 30258, 30258, 30258, 30258, 30309, 30309, 30455, 30455, 30455, 30455, 30606, 30606, 30644, 30644, 30644, 30644, 30684, 30684, 30765, 30765, 30765, 30765, 30857, 30857, 30921, 30921, 30921, 30921, 30988, 30988, 31079, 31079, 31079, 31079, 31173, 31173, 31345, 31345, 31345, 31345, 31521, 31521, 31532, 31532, 31532, 31532, 31545, 31545, 31561, 31561, 31561, 31561, 31577, 31577, 31591, 31591, 31591, 31591, 31605, 31605, 31615, 31615, 31615, 31615, 31625, 31625, 31635, 31635, 31635, 31635, 31645, 31645, 31659, 31659, 31659, 31659, 31673, 31673, 31683, 31683, 31683, 31683, 31694, 31694, 31705, 31705, 31705, 31705, 31716, 31716, 31726, 31726, 31726, 31726, 31738, 31738, 31749, 31749, 31749, 31749, 31761, 31761, 31790, 31790, 31790, 31790, 31818, 31818, 31833, 31833, 31833, 31833, 31849, 31849, 31935, 31935, 31935, 31935, 32024, 32024, 32060, 32060, 32060, 32060, 32096, 32096, 32129, 32129, 32129, 32129, 32162, 32162, 32173, 32173, 32173, 32173, 32186, 32186, 32198, 32198, 32198, 32198, 32212, 32212, 32226, 32226, 32226, 32226, 32242, 32242, 32255, 32255, 32255, 32255, 32270, 32270, 32306, 32306, 32306, 32306, 32342, 32342, 32372, 32372, 32372, 32372, 32402, 32402, 32420, 32420, 32420, 32420, 32439, 32439, 32451, 32451, 32451, 32451, 32464, 32464, 32513, 32513, 32513, 32513, 32563, 32563, 32579, 32579, 32579, 32579, 32594, 32594, 32614, 32614, 32614, 32614, 32633, 32633, 32666, 32666, 32666, 32666, 32701, 32701, 32723, 32723, 32723, 32723, 32756, 32756, 32781, 32781, 32781, 32781, 32805, 32805, 32862, 32862, 32862, 32862, 32920, 32920, 32940, 32940, 32940, 32940, 32960, 32960, 33024, 33024, 33024, 33024, 33094, 33094, 33110, 33110, 33110, 33110, 33126, 33126, 33153, 33153, 33153, 33153, 33182, 33182, 33215, 33215, 33215, 33215, 33250],
+    [0, 7, 11, 17, 26, 34, 42, 50, 58, 71, 78, 84, 107, 117, 123, 132, 140, 163, 186, 202, 208, 214, 227, 253, 270, 306, 329, 353, 399, 418, 430, 443, 461, 473, 489, 502, 529, 555, 574, 598, 604, 609, 614, 622, 644, 655, 685, 704, 722, 741, 762, 766, 771, 809, 830, 838, 861, 866, 887, 933, 967, 1033, 1057, 1113, 1133, 1291, 1308, 1366, 1376, 1470, 1490, 1646, 1670, 1798, 1820, 1897, 1927, 1979, 2016, 2044, 2077, 2109, 2156, 2202, 2250, 2297, 2370, 2405, 2469, 2538, 2617, 2626, 2640, 2657, 2675, 2712, 2719, 2726, 2730, 2747, 2769, 2792, 2836, 2862, 2951, 3002, 3107, 3158, 3306, 3356, 3454, 3464, 3479, 3483, 3500, 3505, 3511, 3516, 3523, 3528, 3533, 3543, 3566, 3576, 3668, 3729, 3739, 3794, 3817, 3826, 3897, 3902, 3961, 3965, 4045, 4058, 4181, 4199, 4203, 4214, 4219, 4228, 4235, 4256, 4260, 4278, 4291, 4297, 4318, 4329, 4416, 4446, 4489, 4513, 4519, 4533, 4551, 4557, 4571, 4597, 4646, 4653, 4659, 4683, 4701, 4790, 4872, 4972, 5043, 5134, 5149, 5169, 5191, 5209, 5238, 5252, 5268, 5288, 5307, 5403, 5415, 5446, 5455, 5473, 5485, 5495, 5505, 5519, 5540, 5562, 5579, 5592, 5612, 5629, 5649, 5675, 5686, 5710, 5732, 5751, 5766, 5794, 5812, 5841, 5855, 5863, 5868, 5875, 5883, 5891, 5911, 5936, 5960, 6010, 6027, 6039, 6114, 6129, 6186, 6222, 6438, 6448, 6472, 6558, 6583, 6612, 6645, 6661, 6689, 6725, 6775, 6803, 6847, 6862, 6886, 6952, 6972, 6982, 7020, 7044, 7053, 7076, 7093, 7119, 7136, 7155, 7161, 7170, 7184, 7190, 7196, 7201, 7220, 7248, 7268, 7274, 7281, 7288, 7295, 7301, 7319, 7326, 7330, 7346, 7364, 7377, 7392, 7397, 7406, 7413, 7420, 7434, 7454, 7479, 7500, 7512, 7595, 7619, 7628, 7643, 7660, 7688, 7704, 7715, 7757, 7833, 7910, 7944, 7951, 7961, 7979, 7992, 8015, 8062, 8124, 8153, 8176, 8247, 8309, 8410, 8526, 8669, 8688, 8704, 8714, 8721, 8729, 8743, 8795, 8809, 8824, 8840, 8846, 8860, 8874, 8880, 8888, 8896, 8904, 8909, 8916, 8927, 8946, 8954, 8980, 9093, 9102, 9109, 9114, 9119, 9134, 9152, 9162, 9171, 9174, 9355, 9537, 9661, 9695, 9746, 9763, 9768, 9805, 9850, 9895, 9916, 9930, 10026, 10038, 10050, 10074, 10159, 10186, 10438, 10454, 10467, 10495, 10503, 10519, 10527, 10544, 10575, 10626, 10728, 10760, 10789, 10797, 10806, 10856, 11018, 11093, 11154, 11166, 11173, 11186, 11206, 11212, 11255, 11299, 11310, 11336, 11465, 11491, 11618, 11661, 11718, 11748, 11760, 11789, 11807, 11914, 12034, 12108, 12225, 12330, 12336, 12345, 12352, 12374, 12453, 12476, 12510, 12532, 12547, 12631, 12708, 12750, 12844, 12969, 13042, 13060, 13066, 13071, 13081, 13096, 13107, 13112, 13134, 13164, 13234, 13349, 13371, 13406, 13537, 13564, 13605, 13623, 13666, 13685, 13710, 13721, 13783, 13793, 13816, 13839, 13873, 13879, 13894, 13983, 13998, 14010, 14036, 14069, 14128, 14138, 14157, 14217, 14228, 14323, 14348, 14397, 14439, 14461, 14522, 14592, 14635, 14658, 14724, 14743, 14757, 14852, 14941, 15052, 15069, 15159, 15197, 15206, 15220, 15335, 15358, 15372, 15421, 15445, 15577, 15851, 15915, 16063, 16083, 16183, 16305, 16327, 16348, 16375, 16467, 16558, 16646, 16673, 16693, 16793, 16906, 16933, 17001, 17041, 17112, 17135, 17286, 17310, 17330, 17545, 17689, 17703, 17717, 17738, 17823, 17860, 17868, 17878, 17987, 18002, 18018, 18079, 18136, 18191, 18220, 18240, 18489, 18553, 18701, 18708, 18781, 18814, 18899, 19006, 19166, 19174, 19195, 19218, 19259, 19278, 19331, 19359, 19378, 19392, 19415, 19526, 19562, 19631, 19652, 19684, 19752, 19841, 19992, 20031, 20116, 20180, 20265, 20360, 20462, 20543, 20607, 20633, 20659, 20736, 20750, 20766, 20791, 20806, 20838, 20929, 21057, 21196, 21350, 21404, 21486, 21622, 21644, 21669, 21705, 21763, 21795, 21859, 21892, 21911, 21933, 21950, 21967, 21990, 22026, 22038, 22071, 22113, 22142, 22184, 22227, 22286, 22327, 22334, 22335, 22338, 22339, 22367, 22371, 22398, 22410, 22420, 22453, 22471, 22480, 22504, 22511, 22517, 22525, 22532, 22541, 22552, 22556, 22567, 22571, 22578, 22583, 22589, 22595, 22600, 22612, 22619, 22636, 22656, 22673, 22683, 22728, 22802, 22830, 22866, 22899, 22935, 22941, 22948, 22968, 23047, 23127, 23185, 23216, 23245, 23271, 23304, 23327, 23373, 23399, 23464, 23478, 23488, 23497, 23509, 23522, 23534, 23547, 23554, 23583, 23604, 23618, 23632, 23638, 23642, 23647, 23658, 23664, 23691, 23700, 23717, 23726, 23734, 23747, 23760, 23769, 23792, 23799, 23807, 23815, 23827, 23846, 23853, 23862, 23866, 23886, 23905, 23992, 24031, 24070, 24090, 24114, 24126, 24132, 24165, 24196, 24213, 24224, 24242, 24309, 24364, 24447, 24464, 24533, 24568, 24585, 24602, 24627, 24645, 24718, 24752, 24813, 24880, 24927, 25001, 25081, 25167, 25207, 25329, 25368, 25420, 25482, 25557, 25622, 25700, 25786, 25852, 25996, 26004, 26027, 26051, 26066, 26084, 26130, 26135, 26145, 26155, 26175, 26389, 26484, 26703, 26851, 26925, 27077, 27242, 27456, 27636, 27798, 27914, 28041, 28110, 28168, 28189, 28407, 28421, 28443, 28450, 28463, 28468, 28499, 28499, 28564, 28564, 28564, 28564, 28630, 28630, 28652, 28652, 28652, 28652, 28677, 28677, 28708, 28708, 28708, 28708, 28739, 28739, 28771, 28771, 28771, 28771, 28805, 28805, 28832, 28832, 28832, 28832, 28860, 28860, 28880, 28880, 28880, 28880, 28902, 28902, 28935, 28935, 28935, 28935, 28970, 28970, 29061, 29061, 29061, 29061, 29154, 29154, 29198, 29198, 29198, 29198, 29246, 29246, 29381, 29381, 29381, 29381, 29520, 29520, 29555, 29555, 29555, 29555, 29593, 29593, 29659, 29659, 29659, 29659, 29734, 29734, 29797, 29797, 29797, 29797, 29863, 29863, 29945, 29945, 29945, 29945, 30032, 30032, 30179, 30179, 30179, 30179, 30330, 30330, 30342, 30342, 30342, 30342, 30355, 30355, 30377, 30377, 30377, 30377, 30401, 30401, 30415, 30415, 30415, 30415, 30431, 30431, 30444, 30444, 30444, 30444, 30458, 30458, 30469, 30469, 30469, 30469, 30482, 30482, 30494, 30494, 30494, 30494, 30507, 30507, 30519, 30519, 30519, 30519, 30532, 30532, 30544, 30544, 30544, 30544, 30557, 30557, 30569, 30569, 30569, 30569, 30582, 30582, 30593, 30593, 30593, 30593, 30605, 30605, 30631, 30631, 30631, 30631, 30662, 30662, 30674, 30674, 30674, 30674, 30687, 30687, 30770, 30770, 30770, 30770, 30858, 30858, 30892, 30892, 30892, 30892, 30928, 30928, 30962, 30962, 30962, 30962, 30998, 30998, 31010, 31010, 31010, 31010, 31023, 31023, 31037, 31037, 31037, 31037, 31052, 31052, 31065, 31065, 31065, 31065, 31080, 31080, 31094, 31094, 31094, 31094, 31109, 31109, 31155, 31155, 31155, 31155, 31205, 31205, 31242, 31242, 31242, 31242, 31282, 31282, 31306, 31306, 31306, 31306, 31331, 31331, 31343, 31343, 31343, 31343, 31356, 31356, 31403, 31403, 31403, 31403, 31451, 31451, 31466, 31466, 31466, 31466, 31483, 31483, 31501, 31501, 31501, 31501, 31521, 31521, 31565, 31565, 31565, 31565, 31610, 31610, 31630, 31630, 31630, 31630, 31666, 31666, 31686, 31686, 31686, 31686, 31708, 31708, 31763, 31763, 31763, 31763, 31820, 31820, 31845, 31845, 31845, 31845, 31871, 31871, 31927, 31927, 31927, 31927, 31987, 31987, 31998, 31998, 31998, 31998, 32009, 32009, 32034, 32034, 32034, 32034, 32060, 32060, 32087, 32087, 32087, 32087, 32115],
+    [0, 9, 14, 23, 31, 37, 45, 51, 59, 71, 82, 92, 124, 128, 133, 140, 151, 169, 192, 210, 216, 222, 236, 248, 278, 301, 328, 358, 414, 433, 451, 471, 492, 504, 521, 537, 567, 598, 618, 643, 650, 656, 665, 676, 695, 706, 727, 742, 755, 768, 791, 807, 814, 863, 892, 906, 924, 929, 944, 979, 1021, 1084, 1107, 1184, 1207, 1386, 1399, 1454, 1468, 1577, 1599, 1756, 1782, 1922, 1949, 2041, 2071, 2128, 2162, 2191, 2224, 2258, 2299, 2340, 2387, 2434, 2501, 2539, 2616, 2696, 2774, 2787, 2803, 2820, 2837, 2873, 2878, 2885, 2891, 2905, 2925, 2944, 2985, 3014, 3120, 3170, 3290, 3353, 3506, 3575, 3685, 3695, 3711, 3717, 3735, 3740, 3746, 3751, 3756, 3761, 3766, 3775, 3800, 3813, 3897, 3961, 3969, 4028, 4047, 4055, 4130, 4135, 4210, 4216, 4305, 4319, 4434, 4455, 4460, 4471, 4475, 4483, 4490, 4505, 4510, 4527, 4545, 4548, 4575, 4601, 4699, 4743, 4795, 4826, 4832, 4840, 4856, 4864, 4883, 4906, 4965, 4975, 4988, 5011, 5026, 5133, 5236, 5339, 5400, 5523, 5539, 5561, 5586, 5602, 5629, 5643, 5659, 5677, 5694, 5788, 5808, 5838, 5847, 5863, 5873, 5889, 5901, 5910, 5925, 5946, 5960, 5974, 5995, 6012, 6039, 6066, 6076, 6099, 6122, 6141, 6153, 6170, 6188, 6208, 6216, 6225, 6231, 6242, 6249, 6256, 6281, 6305, 6331, 6383, 6398, 6413, 6495, 6513, 6571, 6617, 6849, 6862, 6893, 7004, 7033, 7065, 7109, 7134, 7158, 7202, 7241, 7270, 7317, 7336, 7368, 7442, 7460, 7473, 7522, 7546, 7553, 7572, 7590, 7610, 7629, 7648, 7653, 7659, 7667, 7670, 7682, 7687, 7710, 7741, 7761, 7768, 7775, 7780, 7787, 7792, 7810, 7815, 7821, 7835, 7853, 7866, 7883, 7890, 7896, 7902, 7909, 7917, 7933, 7952, 7973, 7990, 8075, 8105, 8115, 8136, 8156, 8184, 8200, 8212, 8257, 8340, 8430, 8479, 8487, 8496, 8513, 8530, 8556, 8606, 8666, 8697, 8723, 8798, 8859, 8955, 9093, 9243, 9260, 9283, 9295, 9302, 9310, 9314, 9358, 9380, 9402, 9421, 9430, 9455, 9463, 9469, 9477, 9483, 9489, 9495, 9501, 9510, 9529, 9536, 9553, 9669, 9673, 9678, 9689, 9693, 9708, 9730, 9741, 9751, 9764, 9975, 10183, 10328, 10370, 10421, 10439, 10447, 10507, 10564, 10613, 10628, 10643, 10744, 10756, 10769, 10792, 10886, 10910, 11211, 11227, 11246, 11267, 11277, 11301, 11317, 11336, 11362, 11407, 11518, 11546, 11578, 11588, 11600, 11660, 11823, 11894, 11959, 11972, 11979, 12001, 12024, 12027, 12070, 12114, 12126, 12153, 12307, 12334, 12461, 12499, 12555, 12593, 12606, 12644, 12661, 12776, 12907, 12976, 13099, 13226, 13241, 13250, 13258, 13280, 13350, 13365, 13394, 13417, 13437, 13535, 13627, 13677, 13780, 13913, 14000, 14016, 14021, 14027, 14040, 14058, 14071, 14076, 14109, 14139, 14220, 14345, 14378, 14410, 14571, 14593, 14634, 14662, 14708, 14730, 14752, 14762, 14854, 14867, 14889, 14908, 14938, 14944, 14960, 15063, 15075, 15088, 15111, 15141, 15204, 15214, 15232, 15285, 15296, 15388, 15411, 15459, 15501, 15524, 15594, 15682, 15729, 15752, 15817, 15836, 15854, 15951, 16044, 16168, 16185, 16277, 16322, 16331, 16345, 16468, 16495, 16514, 16567, 16595, 16752, 17069, 17144, 17304, 17326, 17435, 17549, 17571, 17593, 17627, 17725, 17826, 17919, 17947, 17967, 18067, 18182, 18214, 18279, 18320, 18384, 18409, 18595, 18612, 18633, 18879, 19034, 19056, 19079, 19110, 19209, 19247, 19256, 19265, 19385, 19405, 19426, 19502, 19554, 19609, 19644, 19665, 19920, 19992, 20158, 20165, 20228, 20263, 20361, 20455, 20631, 20638, 20654, 20673, 20715, 20733, 20793, 20826, 20845, 20856, 20877, 21004, 21041, 21124, 21148, 21181, 21263, 21371, 21515, 21559, 21667, 21728, 21839, 21936, 22057, 22147, 22211, 22235, 22264, 22362, 22378, 22396, 22417, 22432, 22468, 22571, 22721, 22888, 23067, 23114, 23191, 23321, 23341, 23367, 23391, 23447, 23482, 23555, 23591, 23614, 23640, 23657, 23674, 23701, 23744, 23757, 23789, 23841, 23866, 23918, 23971, 24035, 24085, 24092, 24093, 24096, 24097, 24122, 24126, 24144, 24157, 24169, 24214, 24233, 24241, 24269, 24276, 24282, 24289, 24296, 24307, 24319, 24325, 24337, 24345, 24353, 24359, 24365, 24370, 24374, 24387, 24398, 24425, 24444, 24465, 24474, 24520, 24617, 24641, 24683, 24721, 24751, 24757, 24764, 24783, 24854, 24940, 25000, 25036, 25062, 25086, 25115, 25138, 25180, 25198, 25277, 25294, 25306, 25314, 25326, 25344, 25357, 25369, 25376, 25408, 25435, 25453, 25466, 25476, 25492, 25499, 25506, 25512, 25539, 25548, 25561, 25568, 25579, 25598, 25615, 25628, 25646, 25655, 25662, 25673, 25685, 25705, 25713, 25732, 25749, 25777, 25791, 25879, 25924, 25970, 25992, 26022, 26035, 26042, 26073, 26103, 26119, 26131, 26150, 26215, 26272, 26359, 26378, 26447, 26490, 26500, 26523, 26547, 26564, 26638, 26681, 26749, 26827, 26870, 26938, 27016, 27110, 27160, 27285, 27329, 27373, 27444, 27515, 27580, 27645, 27740, 27834, 28011, 28016, 28041, 28074, 28090, 28113, 28162, 28167, 28178, 28192, 28216, 28432, 28526, 28763, 28920, 29015, 29182, 29397, 29654, 29894, 30068, 30185, 30319, 30393, 30454, 30468, 30690, 30708, 30734, 30742, 30755, 30763, 30789, 30789, 30869, 30869, 30869, 30869, 30950, 30950, 30970, 30970, 30970, 30970, 30992, 30992, 31026, 31026, 31026, 31026, 31060, 31060, 31089, 31089, 31089, 31089, 31120, 31120, 31133, 31133, 31133, 31133, 31147, 31147, 31167, 31167, 31167, 31167, 31189, 31189, 31211, 31211, 31211, 31211, 31235, 31235, 31349, 31349, 31349, 31349, 31466, 31466, 31511, 31511, 31511, 31511, 31559, 31559, 31701, 31701, 31701, 31701, 31852, 31852, 31893, 31893, 31893, 31893, 31935, 31935, 32015, 32015, 32015, 32015, 32107, 32107, 32190, 32190, 32190, 32190, 32282, 32282, 32364, 32364, 32364, 32364, 32450, 32450, 32633, 32633, 32633, 32633, 32825, 32825, 32837, 32837, 32837, 32837, 32850, 32850, 32868, 32868, 32868, 32868, 32886, 32886, 32901, 32901, 32901, 32901, 32916, 32916, 32928, 32928, 32928, 32928, 32941, 32941, 32951, 32951, 32951, 32951, 32962, 32962, 32974, 32974, 32974, 32974, 32987, 32987, 32997, 32997, 32997, 32997, 33008, 33008, 33020, 33020, 33020, 33020, 33033, 33033, 33045, 33045, 33045, 33045, 33058, 33058, 33069, 33069, 33069, 33069, 33081, 33081, 33116, 33116, 33116, 33116, 33150, 33150, 33162, 33162, 33162, 33162, 33175, 33175, 33265, 33265, 33265, 33265, 33359, 33359, 33391, 33391, 33391, 33391, 33425, 33425, 33457, 33457, 33457, 33457, 33491, 33491, 33504, 33504, 33504, 33504, 33518, 33518, 33534, 33534, 33534, 33534, 33551, 33551, 33567, 33567, 33567, 33567, 33583, 33583, 33597, 33597, 33597, 33597, 33612, 33612, 33662, 33662, 33662, 33662, 33715, 33715, 33754, 33754, 33754, 33754, 33794, 33794, 33818, 33818, 33818, 33818, 33843, 33843, 33855, 33855, 33855, 33855, 33868, 33868, 33916, 33916, 33916, 33916, 33965, 33965, 33983, 33983, 33983, 33983, 34003, 34003, 34022, 34022, 34022, 34022, 34044, 34044, 34088, 34088, 34088, 34088, 34133, 34133, 34153, 34153, 34153, 34153, 34188, 34188, 34208, 34208, 34208, 34208, 34230, 34230, 34292, 34292, 34292, 34292, 34355, 34355, 34381, 34381, 34381, 34381, 34408, 34408, 34470, 34470, 34470, 34470, 34541, 34541, 34554, 34554, 34554, 34554, 34568, 34568, 34596, 34596, 34596, 34596, 34626, 34626, 34661, 34661, 34661, 34661, 34698],
+    [0, 12, 18, 38, 48, 62, 72, 86, 98, 116, 128, 138, 163, 173, 183, 189, 199, 209, 228, 247, 257, 265, 294, 320, 339, 368, 393, 423, 492, 519, 540, 557, 574, 582, 603, 626, 664, 702, 724, 749, 757, 776, 793, 809, 828, 836, 864, 884, 908, 932, 958, 964, 974, 1017, 1033, 1048, 1058, 1063, 1080, 1127, 1165, 1259, 1287, 1349, 1370, 1597, 1615, 1674, 1694, 1822, 1843, 2022, 2056, 2225, 2263, 2388, 2415, 2486, 2520, 2550, 2590, 2630, 2668, 2706, 2746, 2786, 2863, 2907, 2973, 3049, 3114, 3124, 3145, 3164, 3183, 3237, 3247, 3253, 3259, 3280, 3301, 3322, 3371, 3407, 3539, 3598, 3760, 3816, 3993, 4054, 4190, 4200, 4213, 4223, 4242, 4250, 4256, 4264, 4274, 4280, 4286, 4294, 4322, 4334, 4443, 4545, 4560, 4623, 4640, 4650, 4717, 4722, 4789, 4799, 4863, 4873, 5016, 5041, 5047, 5055, 5063, 5071, 5075, 5090, 5096, 5121, 5136, 5140, 5175, 5194, 5317, 5393, 5464, 5499, 5511, 5523, 5540, 5554, 5573, 5603, 5646, 5656, 5666, 5697, 5718, 5811, 5938, 6079, 6176, 6312, 6327, 6348, 6369, 6396, 6431, 6456, 6473, 6494, 6515, 6618, 6644, 6668, 6689, 6718, 6737, 6758, 6777, 6796, 6819, 6846, 6871, 6890, 6914, 6935, 6956, 6990, 7001, 7022, 7043, 7070, 7089, 7112, 7135, 7169, 7184, 7194, 7204, 7214, 7224, 7234, 7270, 7306, 7333, 7408, 7426, 7440, 7541, 7568, 7641, 7704, 7955, 7988, 8027, 8148, 8174, 8209, 8255, 8268, 8296, 8340, 8387, 8434, 8486, 8509, 8536, 8637, 8663, 8692, 8774, 8807, 8821, 8846, 8867, 8894, 8922, 8950, 8960, 8966, 8978, 8982, 8986, 8996, 9017, 9051, 9080, 9090, 9104, 9114, 9120, 9130, 9149, 9159, 9165, 9175, 9196, 9204, 9225, 9235, 9241, 9251, 9259, 9271, 9292, 9314, 9341, 9352, 9460, 9491, 9518, 9537, 9558, 9586, 9612, 9620, 9681, 9777, 9881, 9930, 9940, 9950, 9975, 9994, 10016, 10084, 10162, 10210, 10242, 10318, 10394, 10506, 10642, 10834, 10857, 10871, 10892, 10902, 10913, 10926, 10987, 11013, 11039, 11060, 11083, 11113, 11125, 11135, 11145, 11159, 11173, 11179, 11185, 11197, 11218, 11228, 11255, 11397, 11405, 11413, 11425, 11431, 11456, 11492, 11503, 11513, 11521, 11731, 11967, 12136, 12181, 12235, 12261, 12277, 12327, 12391, 12471, 12488, 12515, 12651, 12666, 12687, 12709, 12798, 12848, 13166, 13186, 13207, 13244, 13256, 13281, 13293, 13316, 13350, 13421, 13575, 13612, 13646, 13656, 13664, 13715, 13885, 13962, 14021, 14033, 14045, 14070, 14099, 14107, 14157, 14209, 14223, 14248, 14417, 14442, 14595, 14642, 14730, 14760, 14773, 14817, 14838, 14972, 15158, 15275, 15415, 15553, 15563, 15571, 15579, 15600, 15704, 15736, 15772, 15804, 15826, 15927, 16023, 16090, 16226, 16366, 16454, 16477, 16483, 16491, 16503, 16524, 16539, 16547, 16575, 16616, 16723, 16871, 16915, 16957, 17090, 17113, 17158, 17185, 17246, 17266, 17296, 17312, 17420, 17445, 17462, 17509, 17551, 17555, 17572, 17699, 17716, 17732, 17771, 17817, 17887, 17897, 17920, 17973, 17981, 18099, 18120, 18174, 18230, 18274, 18364, 18458, 18518, 18533, 18623, 18648, 18671, 18790, 18909, 19059, 19084, 19203, 19250, 19260, 19279, 19400, 19425, 19446, 19508, 19543, 19727, 20042, 20104, 20291, 20320, 20426, 20562, 20574, 20584, 20626, 20739, 20862, 20981, 21017, 21046, 21145, 21274, 21318, 21390, 21445, 21542, 21567, 21747, 21768, 21794, 22058, 22230, 22251, 22272, 22304, 22412, 22452, 22462, 22472, 22610, 22631, 22654, 22724, 22780, 22825, 22865, 22887, 23183, 23265, 23467, 23477, 23571, 23619, 23707, 23810, 24036, 24048, 24080, 24109, 24165, 24188, 24257, 24298, 24326, 24341, 24365, 24527, 24563, 24657, 24680, 24710, 24795, 24894, 25095, 25148, 25256, 25330, 25426, 25534, 25654, 25735, 25805, 25835, 25873, 25969, 25998, 26021, 26045, 26067, 26103, 26210, 26360, 26507, 26699, 26732, 26811, 26968, 26999, 27030, 27077, 27134, 27172, 27268, 27317, 27351, 27385, 27419, 27455, 27485, 27533, 27551, 27591, 27646, 27673, 27733, 27793, 27861, 27922, 27939, 27943, 27949, 27955, 28002, 28012, 28042, 28063, 28080, 28127, 28148, 28165, 28203, 28221, 28232, 28240, 28247, 28256, 28264, 28272, 28282, 28290, 28298, 28306, 28310, 28318, 28326, 28342, 28352, 28384, 28414, 28438, 28448, 28499, 28599, 28640, 28704, 28757, 28808, 28814, 28821, 28842, 28927, 29035, 29111, 29148, 29188, 29220, 29257, 29290, 29343, 29382, 29482, 29497, 29512, 29526, 29544, 29563, 29576, 29589, 29597, 29636, 29661, 29678, 29688, 29698, 29704, 29714, 29720, 29728, 29754, 29764, 29785, 29791, 29801, 29822, 29843, 29853, 29863, 29871, 29877, 29893, 29901, 29925, 29933, 29941, 29958, 29982, 30005, 30099, 30142, 30203, 30229, 30260, 30278, 30290, 30332, 30364, 30385, 30395, 30423, 30495, 30557, 30660, 30684, 30781, 30817, 30838, 30865, 30897, 30914, 30996, 31035, 31099, 31182, 31225, 31293, 31380, 31477, 31547, 31698, 31752, 31810, 31893, 31980, 32063, 32150, 32255, 32346, 32536, 32548, 32576, 32621, 32640, 32661, 32707, 32713, 32737, 32759, 32784, 33062, 33172, 33445, 33640, 33752, 33935, 34149, 34400, 34640, 34818, 34942, 35089, 35172, 35256, 35268, 35562, 35581, 35610, 35620, 35636, 35644, 35680, 35680, 35749, 35825, 35825, 35825, 35899, 35899, 35919, 35945, 35945, 35945, 35971, 35971, 36007, 36047, 36047, 36047, 36087, 36087, 36121, 36161, 36161, 36161, 36201, 36201, 36222, 36247, 36247, 36247, 36272, 36272, 36294, 36320, 36320, 36320, 36346, 36346, 36374, 36410, 36410, 36410, 36446, 36446, 36551, 36662, 36662, 36662, 36773, 36773, 36817, 36865, 36865, 36865, 36913, 36913, 37054, 37206, 37206, 37206, 37358, 37358, 37402, 37448, 37448, 37448, 37494, 37494, 37574, 37660, 37660, 37660, 37746, 37746, 37823, 37902, 37902, 37902, 37981, 37981, 38077, 38175, 38175, 38175, 38273, 38273, 38491, 38711, 38711, 38711, 38931, 38931, 38944, 38961, 38961, 38961, 38978, 38978, 39010, 39046, 39046, 39046, 39082, 39082, 39097, 39112, 39112, 39112, 39127, 39127, 39138, 39153, 39153, 39153, 39168, 39168, 39183, 39202, 39202, 39202, 39221, 39221, 39232, 39247, 39247, 39247, 39262, 39262, 39277, 39296, 39296, 39296, 39315, 39315, 39332, 39349, 39349, 39349, 39366, 39366, 39379, 39394, 39394, 39394, 39409, 39409, 39420, 39433, 39433, 39433, 39446, 39446, 39488, 39534, 39534, 39534, 39580, 39580, 39595, 39612, 39612, 39612, 39629, 39629, 39730, 39833, 39833, 39833, 39936, 39936, 39973, 40016, 40016, 40016, 40059, 40059, 40098, 40143, 40143, 40143, 40188, 40188, 40203, 40220, 40220, 40220, 40237, 40237, 40257, 40279, 40279, 40279, 40301, 40301, 40323, 40349, 40349, 40349, 40375, 40375, 40395, 40417, 40417, 40417, 40439, 40439, 40492, 40545, 40545, 40545, 40598, 40598, 40643, 40700, 40700, 40700, 40757, 40757, 40790, 40825, 40825, 40825, 40860, 40860, 40871, 40886, 40886, 40886, 40901, 40901, 40956, 41013, 41013, 41013, 41070, 41070, 41088, 41114, 41114, 41114, 41140, 41140, 41158, 41184, 41184, 41184, 41210, 41210, 41261, 41314, 41314, 41314, 41367, 41367, 41389, 41429, 41429, 41429, 41469, 41469, 41491, 41521, 41521, 41521, 41551, 41551, 41621, 41699, 41699, 41699, 41777, 41777, 41800, 41827, 41827, 41827, 41854, 41854, 41930, 42006, 42006, 42006, 42082, 42082, 42095, 42108, 42108, 42108, 42121, 42121, 42149, 42179, 42179, 42179, 42209, 42209, 42244, 42279, 42279, 42279, 42314],
+    [0, 22, 37, 64, 76, 91, 109, 130, 151, 169, 187, 202, 255, 270, 285, 297, 312, 324, 359, 384, 406, 418, 443, 481, 522, 578, 634, 710, 819, 869, 904, 942, 992, 1013, 1057, 1107, 1166, 1228, 1260, 1304, 1319, 1348, 1380, 1401, 1432, 1441, 1502, 1539, 1573, 1604, 1650, 1662, 1688, 1776, 1811, 1830, 1842, 1847, 1878, 1942, 1993, 2136, 2177, 2293, 2341, 2706, 2731, 2829, 2870, 3099, 3139, 3476, 3527, 3819, 3879, 4054, 4125, 4232, 4310, 4361, 4433, 4508, 4598, 4691, 4790, 4892, 5021, 5079, 5220, 5400, 5565, 5593, 5627, 5661, 5702, 5785, 5803, 5821, 5830, 5871, 5909, 5958, 6043, 6099, 6319, 6419, 6713, 6823, 7166, 7260, 7518, 7555, 7606, 7615, 7663, 7675, 7690, 7702, 7711, 7720, 7732, 7750, 7798, 7825, 8002, 8112, 8140, 8259, 8294, 8316, 8465, 8470, 8602, 8611, 8745, 8757, 8999, 9020, 9038, 9047, 9062, 9083, 9095, 9151, 9169, 9197, 9225, 9234, 9302, 9337, 9507, 9631, 9771, 9834, 9852, 9864, 9899, 9914, 9951, 10020, 10146, 10178, 10213, 10263, 10314, 10506, 10731, 10969, 11157, 11389, 11431, 11475, 11515, 11550, 11600, 11648, 11689, 11708, 11742, 11914, 11943, 12001, 12029, 12064, 12095, 12129, 12157, 12185, 12225, 12273, 12310, 12348, 12387, 12421, 12481, 12552, 12583, 12637, 12691, 12735, 12772, 12806, 12850, 12910, 12935, 12953, 12968, 12986, 13011, 13049, 13106, 13173, 13211, 13307, 13372, 13401, 13544, 13590, 13722, 13824, 14252, 14283, 14355, 14574, 14644, 14728, 14857, 14899, 14950, 15054, 15134, 15199, 15318, 15343, 15433, 15593, 15624, 15664, 15786, 15843, 15864, 15913, 15967, 16013, 16072, 16100, 16115, 16127, 16168, 16177, 16189, 16201, 16262, 16346, 16378, 16403, 16425, 16443, 16461, 16476, 16510, 16522, 16531, 16559, 16584, 16612, 16637, 16663, 16675, 16699, 16714, 16755, 16786, 16828, 16883, 16925, 17073, 17112, 17130, 17174, 17203, 17248, 17293, 17324, 17444, 17595, 17739, 17803, 17812, 17827, 17858, 17877, 17928, 18042, 18203, 18271, 18332, 18468, 18635, 18863, 19120, 19407, 19439, 19465, 19496, 19507, 19519, 19541, 19639, 19698, 19737, 19776, 19798, 19843, 19855, 19870, 19888, 19903, 19924, 19945, 19966, 19991, 20036, 20058, 20103, 20319, 20328, 20340, 20355, 20364, 20383, 20421, 20442, 20462, 20468, 20850, 21274, 21542, 21636, 21730, 21798, 21825, 21928, 22050, 22145, 22171, 22203, 22444, 22473, 22504, 22565, 22761, 22819, 23420, 23448, 23488, 23535, 23544, 23589, 23620, 23662, 23718, 23811, 24025, 24080, 24151, 24173, 24189, 24316, 24673, 24786, 24890, 24926, 24941, 24979, 25022, 25037, 25138, 25231, 25249, 25308, 25619, 25678, 25977, 26067, 26201, 26268, 26307, 26396, 26433, 26638, 26901, 27047, 27251, 27516, 27531, 27556, 27574, 27630, 27824, 27896, 27954, 28032, 28096, 28288, 28516, 28628, 28844, 29131, 29281, 29335, 29353, 29365, 29392, 29444, 29479, 29494, 29558, 29621, 29840, 30071, 30136, 30216, 30494, 30547, 30623, 30658, 30739, 30778, 30832, 30862, 31055, 31076, 31131, 31180, 31240, 31249, 31280, 31538, 31572, 31596, 31639, 31689, 31806, 31843, 31868, 31983, 31992, 32208, 32263, 32372, 32465, 32550, 32708, 32919, 33003, 33052, 33182, 33219, 33256, 33458, 33681, 33947, 33985, 34183, 34264, 34289, 34324, 34539, 34590, 34625, 34742, 34798, 35122, 35641, 35753, 36076, 36117, 36309, 36534, 36578, 36628, 36688, 36833, 37024, 37189, 37253, 37285, 37453, 37646, 37697, 37800, 37862, 38015, 38069, 38398, 38435, 38504, 38944, 39221, 39271, 39312, 39399, 39595, 39661, 39679, 39694, 39883, 39937, 40006, 40141, 40237, 40308, 40375, 40409, 40924, 41061, 41406, 41431, 41539, 41614, 41831, 42015, 42304, 42325, 42382, 42425, 42499, 42533, 42658, 42719, 42747, 42772, 42832, 43052, 43130, 43246, 43296, 43343, 43465, 43647, 44005, 44102, 44306, 44450, 44676, 44869, 45095, 45256, 45393, 45444, 45490, 45667, 45715, 45762, 45811, 45841, 45917, 46122, 46461, 46774, 47087, 47201, 47386, 47665, 47727, 47796, 47836, 47989, 48043, 48188, 48306, 48332, 48361, 48403, 48442, 48497, 48567, 48593, 48677, 48774, 48840, 48936, 49017, 49109, 49191, 49207, 49213, 49219, 49228, 49277, 49283, 49324, 49350, 49371, 49414, 49432, 49454, 49520, 49527, 49539, 49554, 49561, 49570, 49579, 49585, 49606, 49627, 49645, 49663, 49672, 49690, 49702, 49738, 49756, 49796, 49834, 49873, 49888, 49975, 50120, 50174, 50278, 50327, 50404, 50416, 50423, 50454, 50635, 50811, 50961, 51041, 51112, 51166, 51217, 51252, 51326, 51369, 51537, 51571, 51592, 51610, 51633, 51664, 51692, 51719, 51734, 51793, 51858, 51896, 51911, 51926, 51938, 51964, 51982, 51994, 52073, 52097, 52128, 52140, 52155, 52189, 52220, 52248, 52260, 52281, 52293, 52314, 52335, 52382, 52397, 52422, 52447, 52492, 52535, 52701, 52776, 52870, 52896, 52948, 52975, 52987, 53047, 53095, 53145, 53167, 53208, 53332, 53443, 53628, 53658, 53834, 53923, 53968, 54011, 54070, 54111, 54239, 54321, 54428, 54591, 54689, 54812, 54991, 55216, 55355, 55694, 55774, 55870, 56004, 56154, 56312, 56486, 56737, 56919, 57306, 57315, 57366, 57433, 57464, 57509, 57603, 57615, 57656, 57700, 57738, 58179, 58377, 58869, 59199, 59403, 59729, 60079, 60551, 60991, 61284, 61562, 61852, 62021, 62139, 62157, 62608, 62661, 62713, 62728, 62741, 62757, 62835, 62835, 62961, 62961, 62961, 62961, 63093, 63093, 63149, 63149, 63149, 63149, 63199, 63199, 63272, 63272, 63272, 63272, 63345, 63345, 63397, 63397, 63397, 63397, 63449, 63449, 63481, 63481, 63481, 63481, 63513, 63513, 63556, 63556, 63556, 63556, 63608, 63608, 63647, 63647, 63647, 63647, 63686, 63686, 63900, 63900, 63900, 63900, 64111, 64111, 64209, 64209, 64209, 64209, 64319, 64319, 64594, 64594, 64594, 64594, 64886, 64886, 64955, 64955, 64955, 64955, 65030, 65030, 65179, 65179, 65179, 65179, 65331, 65331, 65521, 65521, 65521, 65521, 65732, 65732, 65904, 65904, 65904, 65904, 66082, 66082, 66472, 66472, 66472, 66472, 66880, 66880, 66906, 66906, 66906, 66906, 66932, 66932, 66982, 66982, 66982, 66982, 67032, 67032, 67059, 67059, 67059, 67059, 67086, 67086, 67103, 67103, 67103, 67103, 67120, 67120, 67140, 67140, 67140, 67140, 67160, 67160, 67183, 67183, 67183, 67183, 67206, 67206, 67223, 67223, 67223, 67223, 67249, 67249, 67275, 67275, 67275, 67275, 67301, 67301, 67321, 67321, 67321, 67321, 67347, 67347, 67364, 67364, 67364, 67364, 67381, 67381, 67438, 67438, 67438, 67438, 67498, 67498, 67525, 67525, 67525, 67525, 67552, 67552, 67705, 67705, 67705, 67705, 67858, 67858, 67933, 67933, 67933, 67933, 68005, 68005, 68077, 68077, 68077, 68077, 68143, 68143, 68167, 68167, 68167, 68167, 68197, 68197, 68224, 68224, 68224, 68224, 68251, 68251, 68284, 68284, 68284, 68284, 68317, 68317, 68344, 68344, 68344, 68344, 68371, 68371, 68459, 68459, 68459, 68459, 68547, 68547, 68619, 68619, 68619, 68619, 68691, 68691, 68732, 68732, 68732, 68732, 68779, 68779, 68796, 68796, 68796, 68796, 68813, 68813, 68896, 68896, 68896, 68896, 68979, 68979, 69009, 69009, 69009, 69009, 69036, 69036, 69069, 69069, 69069, 69069, 69099, 69099, 69180, 69180, 69180, 69180, 69267, 69267, 69309, 69309, 69309, 69309, 69366, 69366, 69415, 69415, 69415, 69415, 69458, 69458, 69582, 69582, 69582, 69582, 69709, 69709, 69766, 69766, 69766, 69766, 69826, 69826, 69972, 69972, 69972, 69972, 70133, 70133, 70157, 70157, 70157, 70157, 70181, 70181, 70235, 70235, 70235, 70235, 70298, 70298, 70361, 70361, 70361, 70361, 70424],
+    [0, 10, 14, 22, 26, 31, 36, 41, 47, 56, 63, 67, 82, 87, 91, 101, 111, 115, 138, 149, 154, 161, 173, 189, 209, 230, 250, 277, 321, 341, 351, 361, 378, 387, 395, 405, 435, 466, 486, 506, 511, 528, 546, 556, 567, 575, 594, 613, 632, 651, 673, 680, 685, 731, 746, 755, 759, 764, 778, 817, 847, 919, 940, 1002, 1018, 1182, 1197, 1244, 1257, 1360, 1373, 1511, 1538, 1678, 1695, 1773, 1797, 1851, 1885, 1909, 1937, 1966, 2001, 2037, 2075, 2114, 2167, 2199, 2250, 2305, 2368, 2375, 2383, 2395, 2408, 2437, 2442, 2447, 2452, 2471, 2485, 2501, 2549, 2571, 2680, 2720, 2843, 2890, 3010, 3053, 3167, 3175, 3189, 3193, 3205, 3211, 3216, 3222, 3227, 3233, 3238, 3246, 3266, 3273, 3368, 3425, 3436, 3490, 3503, 3509, 3566, 3571, 3627, 3631, 3685, 3691, 3796, 3816, 3820, 3824, 3830, 3835, 3840, 3853, 3857, 3869, 3881, 3885, 3906, 3919, 3993, 4029, 4072, 4107, 4112, 4121, 4134, 4142, 4155, 4179, 4219, 4227, 4235, 4260, 4273, 4338, 4413, 4504, 4563, 4655, 4669, 4685, 4697, 4717, 4749, 4771, 4787, 4807, 4827, 4908, 4921, 4945, 4953, 4973, 4982, 4992, 5002, 5016, 5028, 5046, 5056, 5067, 5085, 5099, 5116, 5151, 5162, 5175, 5189, 5207, 5220, 5233, 5246, 5265, 5275, 5280, 5284, 5290, 5295, 5303, 5326, 5352, 5379, 5430, 5448, 5457, 5519, 5533, 5576, 5615, 5812, 5824, 5854, 5938, 5963, 5989, 6020, 6030, 6054, 6094, 6131, 6158, 6201, 6212, 6235, 6290, 6310, 6323, 6367, 6387, 6394, 6410, 6431, 6443, 6463, 6476, 6481, 6487, 6499, 6503, 6508, 6514, 6537, 6571, 6588, 6597, 6604, 6609, 6614, 6619, 6630, 6635, 6640, 6650, 6660, 6670, 6680, 6685, 6691, 6697, 6701, 6713, 6726, 6746, 6761, 6773, 6852, 6868, 6873, 6891, 6904, 6925, 6943, 6955, 6995, 7067, 7139, 7177, 7183, 7188, 7213, 7224, 7244, 7290, 7342, 7370, 7391, 7448, 7507, 7591, 7704, 7814, 7826, 7845, 7855, 7861, 7868, 7883, 7924, 7944, 7961, 7984, 7996, 8018, 8027, 8031, 8036, 8041, 8046, 8054, 8059, 8066, 8083, 8091, 8115, 8239, 8244, 8248, 8253, 8257, 8267, 8282, 8294, 8305, 8313, 8480, 8643, 8750, 8780, 8822, 8853, 8861, 8911, 8965, 9017, 9036, 9052, 9154, 9166, 9175, 9203, 9282, 9308, 9559, 9572, 9584, 9609, 9615, 9629, 9634, 9650, 9674, 9718, 9824, 9871, 9902, 9911, 9920, 9981, 10117, 10177, 10236, 10246, 10251, 10268, 10292, 10297, 10334, 10373, 10384, 10400, 10538, 10554, 10676, 10714, 10763, 10787, 10797, 10831, 10848, 10939, 11040, 11101, 11203, 11301, 11305, 11314, 11323, 11339, 11410, 11425, 11449, 11472, 11487, 11562, 11623, 11667, 11755, 11862, 11927, 11942, 11948, 11953, 11960, 11976, 11989, 11993, 12010, 12037, 12103, 12197, 12223, 12245, 12386, 12404, 12437, 12453, 12489, 12506, 12529, 12538, 12599, 12605, 12622, 12645, 12685, 12688, 12700, 12804, 12816, 12828, 12842, 12863, 12908, 12916, 12930, 12978, 12986, 13078, 13096, 13147, 13183, 13203, 13254, 13319, 13353, 13369, 13440, 13452, 13464, 13558, 13657, 13773, 13789, 13870, 13917, 13925, 13939, 14033, 14058, 14077, 14124, 14148, 14286, 14564, 14614, 14764, 14778, 14864, 14984, 15004, 15018, 15038, 15120, 15202, 15278, 15302, 15319, 15398, 15507, 15530, 15581, 15611, 15664, 15681, 15829, 15843, 15863, 16041, 16165, 16180, 16194, 16217, 16304, 16330, 16339, 16344, 16429, 16446, 16465, 16516, 16562, 16602, 16622, 16635, 16891, 16952, 17106, 17114, 17168, 17199, 17276, 17366, 17530, 17537, 17557, 17569, 17603, 17616, 17662, 17687, 17700, 17711, 17727, 17829, 17861, 17918, 17937, 17963, 18021, 18100, 18226, 18260, 18356, 18417, 18500, 18576, 18672, 18748, 18800, 18827, 18849, 18933, 18953, 18972, 18990, 19006, 19035, 19116, 19252, 19384, 19527, 19570, 19641, 19751, 19777, 19804, 19827, 19877, 19903, 19963, 20000, 20022, 20045, 20066, 20085, 20110, 20149, 20163, 20193, 20238, 20268, 20317, 20369, 20420, 20479, 20486, 20487, 20490, 20492, 20522, 20529, 20550, 20564, 20571, 20602, 20620, 20631, 20654, 20661, 20669, 20674, 20681, 20690, 20694, 20700, 20708, 20714, 20722, 20727, 20730, 20736, 20741, 20751, 20757, 20770, 20781, 20797, 20802, 20838, 20916, 20933, 20968, 20992, 21032, 21038, 21045, 21062, 21130, 21214, 21272, 21293, 21319, 21349, 21380, 21413, 21459, 21473, 21548, 21560, 21573, 21580, 21596, 21615, 21630, 21646, 21650, 21675, 21691, 21704, 21709, 21713, 21720, 21725, 21732, 21739, 21759, 21766, 21776, 21786, 21796, 21810, 21825, 21832, 21836, 21842, 21846, 21856, 21865, 21876, 21883, 21893, 21897, 21916, 21930, 21996, 22032, 22081, 22099, 22121, 22134, 22138, 22174, 22201, 22215, 22231, 22254, 22305, 22368, 22450, 22470, 22536, 22568, 22577, 22590, 22605, 22617, 22683, 22726, 22783, 22851, 22894, 22951, 23019, 23095, 23139, 23261, 23298, 23335, 23400, 23465, 23540, 23615, 23697, 23770, 23928, 23935, 23958, 23986, 23998, 24017, 24066, 24072, 24094, 24117, 24130, 24323, 24399, 24604, 24760, 24829, 24963, 25126, 25329, 25495, 25616, 25718, 25827, 25895, 25947, 25963, 26167, 26177, 26201, 26209, 26222, 26229, 26257, 26257, 26257, 26257, 26257, 26257, 26307, 26307, 26307, 26307, 26307, 26307, 26324, 26324, 26324, 26324, 26324, 26324, 26351, 26351, 26351, 26351, 26351, 26351, 26380, 26380, 26380, 26380, 26380, 26380, 26393, 26393, 26393, 26393, 26393, 26393, 26411, 26411, 26411, 26411, 26411, 26411, 26429, 26429, 26429, 26429, 26429, 26429, 26521, 26521, 26521, 26521, 26521, 26521, 26562, 26562, 26562, 26562, 26562, 26562, 26681, 26681, 26681, 26681, 26681, 26681, 26708, 26708, 26708, 26708, 26708, 26708, 26778, 26778, 26778, 26778, 26778, 26778, 26838, 26838, 26838, 26838, 26838, 26838, 26900, 26900, 26900, 26900, 26900, 26900, 27044, 27044, 27044, 27044, 27044, 27044, 27056, 27056, 27056, 27056, 27056, 27056, 27081, 27081, 27081, 27081, 27081, 27081, 27101, 27101, 27101, 27101, 27101, 27101, 27110, 27110, 27110, 27110, 27110, 27110, 27120, 27120, 27120, 27120, 27120, 27120, 27130, 27130, 27130, 27130, 27130, 27130, 27140, 27140, 27140, 27140, 27140, 27140, 27151, 27151, 27151, 27151, 27151, 27151, 27160, 27160, 27170, 27170, 27170, 27170, 27180, 27180, 27180, 27180, 27180, 27180, 27212, 27212, 27212, 27212, 27212, 27212, 27233, 27233, 27233, 27233, 27233, 27233, 27303, 27303, 27303, 27303, 27303, 27303, 27335, 27335, 27335, 27335, 27335, 27335, 27365, 27365, 27365, 27365, 27365, 27365, 27379, 27379, 27379, 27379, 27379, 27379, 27393, 27393, 27393, 27393, 27393, 27393, 27408, 27408, 27408, 27408, 27408, 27408, 27423, 27423, 27423, 27423, 27423, 27423, 27472, 27472, 27472, 27472, 27472, 27472, 27513, 27513, 27513, 27513, 27513, 27513, 27532, 27532, 27532, 27532, 27532, 27532, 27541, 27541, 27541, 27541, 27541, 27541, 27588, 27588, 27588, 27588, 27588, 27588, 27602, 27602, 27602, 27602, 27602, 27602, 27617, 27617, 27617, 27617, 27617, 27617, 27667, 27667, 27667, 27667, 27667, 27667, 27699, 27699, 27699, 27699, 27699, 27699, 27720, 27720, 27720, 27720, 27720, 27720, 27772, 27772, 27772, 27772, 27772, 27772, 27788, 27788, 27788, 27788, 27788, 27788, 27847, 27847, 27847, 27847, 27847, 27847, 27863, 27863, 27863, 27863, 27863, 27863, 27886, 27886, 27886, 27886, 27886, 27886, 27911],
+    [0, 6, 11, 19, 24, 29, 36, 42, 50, 61, 73, 78, 98, 107, 112, 122, 132, 152, 185, 200, 206, 214, 227, 241, 259, 282, 304, 330, 379, 400, 415, 432, 450, 462, 476, 490, 518, 548, 568, 591, 598, 607, 618, 627, 647, 658, 681, 700, 717, 735, 764, 768, 773, 811, 828, 837, 857, 862, 887, 928, 967, 1027, 1053, 1109, 1128, 1295, 1307, 1357, 1366, 1474, 1496, 1655, 1681, 1801, 1823, 1893, 1916, 1966, 1997, 2025, 2056, 2089, 2121, 2155, 2192, 2231, 2280, 2311, 2372, 2439, 2516, 2531, 2545, 2559, 2575, 2604, 2610, 2617, 2621, 2637, 2653, 2672, 2717, 2743, 2841, 2890, 3016, 3068, 3218, 3265, 3376, 3384, 3400, 3404, 3419, 3425, 3430, 3435, 3446, 3453, 3458, 3465, 3487, 3495, 3572, 3632, 3641, 3692, 3710, 3719, 3776, 3781, 3838, 3842, 3907, 3921, 4036, 4055, 4061, 4072, 4077, 4084, 4091, 4109, 4115, 4132, 4146, 4150, 4177, 4191, 4276, 4313, 4365, 4388, 4393, 4400, 4413, 4418, 4432, 4454, 4496, 4507, 4513, 4538, 4558, 4649, 4744, 4832, 4887, 4988, 5004, 5023, 5043, 5056, 5082, 5093, 5107, 5119, 5131, 5218, 5234, 5257, 5267, 5280, 5294, 5310, 5323, 5335, 5347, 5366, 5380, 5387, 5405, 5419, 5439, 5467, 5479, 5496, 5511, 5532, 5547, 5561, 5580, 5600, 5608, 5615, 5619, 5624, 5631, 5638, 5664, 5691, 5713, 5760, 5776, 5787, 5850, 5868, 5912, 5954, 6166, 6178, 6204, 6303, 6328, 6356, 6391, 6405, 6428, 6466, 6505, 6536, 6580, 6596, 6620, 6696, 6715, 6730, 6778, 6803, 6812, 6831, 6845, 6865, 6886, 6907, 6912, 6918, 6930, 6934, 6940, 6946, 6963, 6991, 7007, 7015, 7024, 7030, 7037, 7042, 7060, 7066, 7070, 7082, 7094, 7106, 7119, 7124, 7130, 7137, 7141, 7153, 7172, 7192, 7211, 7225, 7284, 7306, 7312, 7333, 7347, 7370, 7383, 7395, 7441, 7509, 7594, 7634, 7643, 7654, 7672, 7687, 7715, 7765, 7829, 7872, 7894, 7958, 8014, 8109, 8232, 8351, 8362, 8376, 8389, 8397, 8406, 8412, 8467, 8481, 8504, 8518, 8528, 8540, 8552, 8557, 8564, 8569, 8575, 8580, 8586, 8596, 8614, 8621, 8650, 8755, 8760, 8767, 8777, 8781, 8796, 8815, 8824, 8832, 8836, 9016, 9197, 9329, 9367, 9414, 9429, 9437, 9473, 9521, 9567, 9576, 9593, 9680, 9690, 9706, 9732, 9815, 9836, 10081, 10095, 10110, 10137, 10144, 10161, 10170, 10183, 10213, 10260, 10361, 10385, 10413, 10424, 10436, 10489, 10635, 10708, 10764, 10774, 10780, 10797, 10817, 10822, 10868, 10908, 10920, 10942, 11079, 11101, 11230, 11270, 11324, 11358, 11375, 11404, 11422, 11518, 11635, 11707, 11815, 11930, 11935, 11943, 11949, 11968, 12040, 12053, 12082, 12100, 12112, 12208, 12303, 12362, 12468, 12594, 12677, 12693, 12698, 12704, 12712, 12727, 12738, 12744, 12773, 12803, 12871, 12969, 12999, 13028, 13169, 13193, 13233, 13247, 13287, 13312, 13337, 13350, 13420, 13435, 13456, 13476, 13509, 13514, 13531, 13631, 13643, 13655, 13677, 13706, 13760, 13768, 13787, 13848, 13859, 13953, 13979, 14025, 14068, 14092, 14156, 14236, 14287, 14311, 14373, 14390, 14406, 14496, 14602, 14714, 14728, 14808, 14846, 14856, 14872, 14967, 14988, 15000, 15062, 15093, 15240, 15551, 15616, 15780, 15801, 15880, 16000, 16018, 16035, 16065, 16140, 16233, 16323, 16352, 16368, 16449, 16555, 16580, 16637, 16674, 16734, 16754, 16908, 16921, 16941, 17127, 17267, 17281, 17295, 17319, 17399, 17432, 17438, 17449, 17552, 17568, 17587, 17658, 17706, 17747, 17776, 17793, 18049, 18121, 18273, 18279, 18354, 18388, 18467, 18569, 18746, 18753, 18775, 18794, 18832, 18851, 18915, 18942, 18955, 18970, 18989, 19092, 19125, 19189, 19210, 19232, 19297, 19388, 19527, 19566, 19659, 19724, 19815, 19901, 20006, 20070, 20135, 20159, 20184, 20264, 20284, 20300, 20324, 20342, 20374, 20475, 20615, 20758, 20932, 20977, 21050, 21179, 21198, 21221, 21251, 21301, 21328, 21386, 21416, 21438, 21463, 21480, 21497, 21518, 21558, 21570, 21599, 21649, 21677, 21724, 21771, 21824, 21865, 21872, 21873, 21876, 21877, 21903, 21907, 21925, 21937, 21946, 21980, 21998, 22007, 22034, 22041, 22047, 22055, 22062, 22071, 22082, 22087, 22097, 22101, 22108, 22114, 22119, 22123, 22127, 22138, 22143, 22155, 22170, 22188, 22199, 22243, 22312, 22327, 22363, 22392, 22428, 22434, 22441, 22462, 22544, 22628, 22683, 22711, 22734, 22757, 22790, 22811, 22855, 22877, 22952, 22972, 22987, 22994, 23007, 23021, 23033, 23045, 23049, 23078, 23098, 23113, 23118, 23123, 23127, 23132, 23138, 23146, 23178, 23187, 23202, 23212, 23222, 23233, 23247, 23262, 23282, 23288, 23293, 23302, 23314, 23329, 23337, 23344, 23356, 23382, 23397, 23474, 23514, 23554, 23574, 23596, 23607, 23613, 23642, 23671, 23689, 23700, 23721, 23776, 23838, 23913, 23930, 23992, 24033, 24040, 24055, 24078, 24093, 24162, 24201, 24258, 24329, 24368, 24425, 24496, 24575, 24615, 24720, 24753, 24786, 24837, 24888, 24942, 24996, 25069, 25150, 25303, 25309, 25333, 25357, 25372, 25388, 25437, 25443, 25462, 25482, 25499, 25715, 25800, 26010, 26155, 26246, 26402, 26592, 26822, 27035, 27196, 27323, 27454, 27528, 27598, 27612, 27832, 27848, 27868, 27878, 27891, 27895, 27927, 27927, 27986, 27986, 27986, 27986, 28045, 28045, 28065, 28065, 28065, 28065, 28085, 28085, 28114, 28114, 28114, 28114, 28143, 28143, 28169, 28169, 28169, 28169, 28195, 28195, 28208, 28208, 28208, 28208, 28221, 28221, 28239, 28239, 28239, 28239, 28257, 28257, 28276, 28276, 28276, 28276, 28295, 28295, 28389, 28389, 28389, 28389, 28486, 28486, 28526, 28526, 28526, 28526, 28566, 28566, 28695, 28695, 28695, 28695, 28838, 28838, 28874, 28874, 28874, 28874, 28910, 28910, 28976, 28976, 28976, 28976, 29046, 29046, 29119, 29119, 29119, 29119, 29198, 29198, 29281, 29281, 29281, 29281, 29364, 29364, 29522, 29522, 29522, 29522, 29686, 29686, 29698, 29698, 29698, 29698, 29710, 29710, 29737, 29737, 29737, 29737, 29764, 29764, 29780, 29780, 29780, 29780, 29796, 29796, 29806, 29806, 29806, 29806, 29816, 29816, 29826, 29826, 29826, 29826, 29836, 29836, 29848, 29848, 29848, 29848, 29860, 29860, 29871, 29871, 29871, 29871, 29882, 29882, 29895, 29895, 29895, 29895, 29908, 29908, 29917, 29917, 29917, 29917, 29926, 29926, 29937, 29937, 29937, 29937, 29948, 29948, 29973, 29973, 29973, 29973, 30001, 30001, 30013, 30013, 30013, 30013, 30025, 30025, 30120, 30120, 30120, 30120, 30215, 30215, 30247, 30247, 30247, 30247, 30279, 30279, 30311, 30311, 30311, 30311, 30343, 30343, 30357, 30357, 30357, 30357, 30371, 30371, 30385, 30385, 30385, 30385, 30399, 30399, 30411, 30411, 30411, 30411, 30423, 30423, 30435, 30435, 30435, 30435, 30447, 30447, 30499, 30499, 30499, 30499, 30551, 30551, 30587, 30587, 30587, 30587, 30623, 30623, 30648, 30648, 30648, 30648, 30673, 30673, 30686, 30686, 30686, 30686, 30699, 30699, 30746, 30746, 30746, 30746, 30793, 30793, 30809, 30809, 30809, 30809, 30825, 30825, 30843, 30843, 30843, 30843, 30861, 30861, 30900, 30900, 30900, 30900, 30939, 30939, 30959, 30959, 30959, 30959, 30990, 30990, 31009, 31009, 31009, 31009, 31028, 31028, 31084, 31084, 31084, 31084, 31142, 31142, 31163, 31163, 31163, 31163, 31184, 31184, 31239, 31239, 31239, 31239, 31302, 31302, 31314, 31314, 31314, 31314, 31326, 31326, 31351, 31351, 31351, 31351, 31376, 31376, 31403, 31403, 31403, 31403, 31432],
+    [0, 12, 21, 39, 42, 54, 72, 84, 96, 102, 108, 114, 138, 144, 156, 165, 174, 189, 219, 234, 243, 249, 276, 288, 306, 333, 357, 393, 447, 471, 492, 519, 537, 543, 558, 579, 612, 660, 688, 712, 718, 730, 742, 757, 781, 787, 811, 838, 859, 880, 913, 928, 934, 988, 1018, 1033, 1048, 1053, 1068, 1109, 1153, 1245, 1269, 1341, 1359, 1554, 1572, 1640, 1654, 1794, 1824, 1996, 2023, 2182, 2215, 2317, 2344, 2398, 2443, 2470, 2512, 2569, 2621, 2688, 2734, 2795, 2888, 2933, 3026, 3132, 3223, 3229, 3244, 3268, 3295, 3343, 3355, 3373, 3376, 3385, 3394, 3415, 3463, 3490, 3631, 3679, 3838, 3889, 4057, 4145, 4298, 4304, 4316, 4325, 4352, 4361, 4370, 4373, 4376, 4388, 4400, 4406, 4427, 4442, 4550, 4631, 4652, 4714, 4735, 4753, 4862, 4867, 4933, 4942, 5008, 5020, 5164, 5179, 5182, 5188, 5197, 5203, 5212, 5236, 5239, 5266, 5272, 5278, 5314, 5335, 5452, 5512, 5581, 5617, 5629, 5638, 5647, 5659, 5677, 5707, 5767, 5773, 5779, 5803, 5824, 5947, 6085, 6229, 6328, 6467, 6479, 6497, 6521, 6530, 6546, 6564, 6582, 6600, 6615, 6702, 6714, 6747, 6771, 6780, 6795, 6810, 6825, 6843, 6876, 6906, 6915, 6933, 6963, 6975, 6993, 7011, 7029, 7050, 7071, 7098, 7119, 7143, 7164, 7200, 7215, 7221, 7227, 7233, 7248, 7260, 7296, 7329, 7355, 7426, 7450, 7468, 7562, 7595, 7682, 7736, 7994, 8016, 8070, 8196, 8229, 8259, 8298, 8331, 8352, 8397, 8482, 8533, 8614, 8632, 8656, 8761, 8789, 8813, 8879, 8918, 8933, 8954, 8975, 8996, 9023, 9038, 9050, 9062, 9074, 9080, 9089, 9098, 9125, 9161, 9176, 9182, 9188, 9200, 9218, 9230, 9260, 9272, 9275, 9284, 9293, 9311, 9329, 9335, 9347, 9353, 9365, 9377, 9392, 9422, 9455, 9467, 9566, 9596, 9602, 9620, 9632, 9668, 9689, 9707, 9767, 9840, 9935, 9984, 9993, 10005, 10029, 10047, 10080, 10146, 10236, 10290, 10329, 10407, 10482, 10599, 10747, 10912, 10939, 10957, 10975, 10982, 10990, 10999, 11056, 11077, 11095, 11110, 11131, 11152, 11164, 11170, 11188, 11200, 11212, 11224, 11236, 11254, 11272, 11284, 11307, 11450, 11456, 11459, 11462, 11465, 11492, 11516, 11527, 11537, 11543, 11750, 11984, 12152, 12194, 12242, 12278, 12296, 12347, 12395, 12440, 12461, 12479, 12594, 12601, 12625, 12667, 12775, 12799, 13141, 13156, 13183, 13199, 13205, 13238, 13256, 13277, 13316, 13371, 13497, 13536, 13557, 13563, 13569, 13620, 13771, 13839, 13890, 13902, 13908, 13932, 13956, 13968, 14025, 14064, 14081, 14105, 14269, 14293, 14437, 14488, 14557, 14587, 14599, 14637, 14664, 14796, 14991, 15096, 15213, 15384, 15396, 15402, 15408, 15423, 15510, 15537, 15565, 15586, 15601, 15716, 15842, 15899, 16055, 16208, 16325, 16349, 16364, 16376, 16391, 16409, 16418, 16430, 16466, 16490, 16598, 16727, 16778, 16820, 16961, 16997, 17045, 17075, 17105, 17127, 17163, 17178, 17298, 17313, 17328, 17358, 17390, 17396, 17411, 17558, 17570, 17583, 17613, 17653, 17727, 17733, 17754, 17808, 17814, 17955, 17979, 18039, 18087, 18111, 18189, 18282, 18333, 18366, 18435, 18453, 18480, 18606, 18693, 18810, 18825, 18937, 19001, 19007, 19022, 19152, 19173, 19188, 19238, 19274, 19431, 19758, 19827, 19999, 20011, 20135, 20252, 20279, 20306, 20327, 20417, 20525, 20624, 20654, 20669, 20774, 20891, 20915, 20987, 21035, 21137, 21158, 21345, 21375, 21408, 21633, 21831, 21870, 21906, 21945, 22056, 22077, 22083, 22095, 22224, 22275, 22314, 22389, 22449, 22511, 22541, 22565, 22877, 22979, 23187, 23202, 23305, 23368, 23461, 23575, 23821, 23836, 23875, 23896, 23939, 23966, 24047, 24089, 24104, 24122, 24137, 24275, 24317, 24398, 24422, 24473, 24560, 24672, 24873, 24924, 25048, 25128, 25227, 25332, 25436, 25526, 25586, 25610, 25634, 25735, 25760, 25779, 25794, 25807, 25859, 25982, 26168, 26366, 26591, 26636, 26717, 26878, 26912, 26952, 26971, 27020, 27057, 27127, 27173, 27204, 27235, 27266, 27296, 27337, 27374, 27391, 27426, 27480, 27514, 27552, 27590, 27633, 27682, 27692, 27698, 27701, 27704, 27733, 27739, 27755, 27766, 27776, 27818, 27836, 27848, 27876, 27883, 27891, 27906, 27913, 27922, 27928, 27931, 27943, 27946, 27952, 27964, 27970, 27976, 27988, 28012, 28018, 28042, 28060, 28086, 28101, 28161, 28287, 28314, 28377, 28426, 28471, 28477, 28484, 28509, 28599, 28692, 28774, 28816, 28872, 28905, 28932, 28965, 29016, 29046, 29130, 29146, 29155, 29167, 29183, 29201, 29219, 29232, 29244, 29274, 29298, 29325, 29331, 29337, 29352, 29358, 29373, 29379, 29409, 29427, 29448, 29457, 29466, 29484, 29502, 29508, 29523, 29535, 29538, 29553, 29559, 29577, 29592, 29601, 29616, 29643, 29658, 29730, 29760, 29828, 29858, 29883, 29902, 29914, 29947, 29977, 29995, 30007, 30034, 30112, 30188, 30304, 30326, 30410, 30449, 30467, 30482, 30515, 30539, 30624, 30670, 30731, 30827, 30873, 30934, 31030, 31129, 31186, 31397, 31439, 31481, 31553, 31625, 31703, 31781, 31883, 31985, 32189, 32198, 32222, 32261, 32276, 32294, 32353, 32359, 32378, 32397, 32421, 32713, 32839, 33101, 33273, 33381, 33573, 33777, 34006, 34219, 34408, 34564, 34729, 34829, 34914, 34923, 35286, 35313, 35345, 35351, 35362, 35368, 35416, 35416, 35416, 35416, 35416, 35416, 35522, 35522, 35522, 35522, 35522, 35522, 35553, 35553, 35553, 35553, 35553, 35553, 35594, 35594, 35594, 35594, 35594, 35594, 35635, 35635, 35635, 35635, 35635, 35635, 35663, 35663, 35663, 35663, 35663, 35663, 35712, 35712, 35712, 35712, 35712, 35712, 35746, 35746, 35746, 35746, 35746, 35746, 35896, 35896, 35896, 35896, 35896, 35896, 35963, 35963, 35963, 35963, 35963, 35963, 36137, 36137, 36137, 36137, 36137, 36137, 36189, 36189, 36189, 36189, 36189, 36189, 36295, 36295, 36295, 36295, 36295, 36295, 36407, 36407, 36407, 36407, 36407, 36407, 36527, 36527, 36527, 36527, 36527, 36527, 36776, 36776, 36776, 36776, 36776, 36776, 36792, 36792, 36792, 36792, 36792, 36792, 36817, 36817, 36817, 36817, 36817, 36817, 36830, 36830, 36830, 36830, 36830, 36830, 36837, 36837, 36837, 36837, 36837, 36837, 36859, 36859, 36859, 36859, 36859, 36859, 36887, 36887, 36887, 36887, 36887, 36887, 36909, 36909, 36909, 36909, 36909, 36909, 36931, 36931, 36931, 36931, 36931, 36931, 36953, 36953, 36960, 36960, 36960, 36960, 36967, 36967, 36967, 36967, 36967, 36967, 37019, 37019, 37019, 37019, 37019, 37019, 37033, 37033, 37033, 37033, 37033, 37033, 37120, 37120, 37120, 37120, 37120, 37120, 37166, 37166, 37166, 37166, 37166, 37166, 37215, 37215, 37215, 37215, 37215, 37215, 37235, 37235, 37235, 37235, 37235, 37235, 37245, 37245, 37245, 37245, 37245, 37245, 37258, 37258, 37258, 37258, 37258, 37258, 37268, 37268, 37268, 37268, 37268, 37268, 37311, 37311, 37311, 37311, 37311, 37311, 37342, 37342, 37342, 37342, 37342, 37342, 37364, 37364, 37364, 37364, 37364, 37364, 37383, 37383, 37383, 37383, 37383, 37383, 37438, 37438, 37438, 37438, 37438, 37438, 37458, 37458, 37458, 37458, 37458, 37458, 37493, 37493, 37493, 37493, 37493, 37493, 37530, 37530, 37530, 37530, 37530, 37530, 37576, 37576, 37576, 37576, 37576, 37576, 37599, 37599, 37599, 37599, 37599, 37599, 37681, 37681, 37681, 37681, 37681, 37681, 37712, 37712, 37712, 37712, 37712, 37712, 37791, 37791, 37791, 37791, 37791, 37791, 37804, 37804, 37804, 37804, 37804, 37804, 37862, 37862, 37862, 37862, 37862, 37862, 37914],
+    [0, 6, 12, 30, 33, 39, 51, 57, 63, 69, 75, 81, 103, 109, 121, 131, 141, 147, 167, 180, 186, 192, 208, 224, 243, 271, 296, 333, 385, 407, 426, 448, 467, 473, 486, 499, 529, 565, 587, 606, 612, 625, 641, 653, 669, 672, 699, 726, 747, 768, 792, 808, 814, 859, 899, 911, 917, 922, 935, 974, 1015, 1109, 1131, 1201, 1220, 1393, 1408, 1468, 1480, 1593, 1615, 1789, 1815, 1974, 1994, 2063, 2076, 2127, 2147, 2170, 2200, 2236, 2283, 2336, 2380, 2430, 2505, 2543, 2623, 2717, 2791, 2800, 2816, 2835, 2854, 2896, 2902, 2914, 2920, 2936, 2952, 2968, 3019, 3039, 3169, 3219, 3356, 3402, 3549, 3611, 3749, 3761, 3783, 3789, 3815, 3824, 3830, 3836, 3845, 3857, 3866, 3882, 3902, 3917, 4030, 4082, 4098, 4148, 4167, 4180, 4279, 4284, 4351, 4357, 4408, 4424, 4566, 4582, 4588, 4594, 4606, 4612, 4624, 4643, 4649, 4669, 4675, 4681, 4704, 4720, 4814, 4866, 4909, 4937, 4943, 4949, 4963, 4975, 4988, 5011, 5065, 5071, 5077, 5098, 5111, 5204, 5318, 5430, 5507, 5611, 5630, 5646, 5671, 5692, 5713, 5733, 5749, 5765, 5781, 5867, 5888, 5918, 5934, 5959, 5975, 5988, 6004, 6017, 6030, 6055, 6064, 6080, 6089, 6102, 6122, 6144, 6157, 6179, 6204, 6229, 6248, 6270, 6295, 6327, 6340, 6346, 6355, 6361, 6367, 6380, 6409, 6438, 6463, 6528, 6547, 6563, 6653, 6675, 6747, 6793, 7027, 7049, 7102, 7216, 7241, 7268, 7301, 7317, 7340, 7387, 7435, 7472, 7529, 7542, 7562, 7655, 7680, 7696, 7755, 7801, 7813, 7833, 7853, 7873, 7905, 7928, 7934, 7947, 7960, 7966, 7972, 7978, 7997, 8024, 8040, 8049, 8055, 8061, 8073, 8079, 8098, 8104, 8110, 8120, 8134, 8150, 8170, 8176, 8189, 8195, 8201, 8214, 8224, 8250, 8273, 8286, 8377, 8406, 8415, 8428, 8438, 8464, 8480, 8493, 8537, 8610, 8692, 8748, 8754, 8763, 8783, 8793, 8819, 8886, 8947, 8988, 9022, 9077, 9146, 9259, 9387, 9521, 9549, 9562, 9575, 9579, 9584, 9597, 9651, 9681, 9701, 9717, 9727, 9747, 9760, 9767, 9779, 9785, 9791, 9804, 9817, 9833, 9849, 9858, 9880, 10009, 10015, 10021, 10027, 10033, 10052, 10069, 10081, 10092, 10098, 10307, 10511, 10646, 10676, 10720, 10759, 10777, 10826, 10888, 10934, 10957, 10973, 11078, 11086, 11099, 11138, 11252, 11279, 11574, 11589, 11611, 11632, 11638, 11668, 11681, 11698, 11728, 11776, 11905, 11935, 11961, 11971, 11977, 12031, 12199, 12261, 12311, 12323, 12329, 12349, 12374, 12383, 12424, 12462, 12474, 12496, 12671, 12693, 12823, 12868, 12923, 12955, 12974, 13015, 13040, 13159, 13299, 13387, 13501, 13640, 13652, 13658, 13664, 13677, 13767, 13787, 13813, 13839, 13855, 13950, 14055, 14117, 14226, 14357, 14455, 14477, 14483, 14489, 14504, 14520, 14534, 14543, 14578, 14607, 14683, 14802, 14843, 14879, 15004, 15038, 15081, 15107, 15138, 15154, 15184, 15199, 15300, 15309, 15325, 15346, 15373, 15379, 15392, 15529, 15545, 15557, 15576, 15601, 15661, 15673, 15692, 15742, 15748, 15855, 15871, 15927, 15976, 16010, 16087, 16188, 16236, 16264, 16347, 16360, 16373, 16472, 16577, 16703, 16716, 16826, 16869, 16875, 16888, 17017, 17033, 17046, 17097, 17127, 17278, 17577, 17639, 17791, 17804, 17908, 18020, 18043, 18066, 18086, 18172, 18269, 18352, 18372, 18385, 18475, 18580, 18600, 18673, 18713, 18788, 18808, 18988, 19001, 19027, 19229, 19397, 19416, 19435, 19455, 19548, 19568, 19574, 19580, 19691, 19719, 19747, 19816, 19862, 19905, 19931, 19947, 20221, 20284, 20459, 20465, 20544, 20587, 20674, 20781, 20967, 20979, 20998, 21017, 21051, 21070, 21134, 21165, 21178, 21191, 21204, 21343, 21376, 21437, 21456, 21495, 21556, 21657, 21811, 21863, 21986, 22070, 22182, 22278, 22407, 22488, 22538, 22573, 22602, 22698, 22724, 22747, 22766, 22780, 22831, 22931, 23084, 23225, 23391, 23427, 23503, 23630, 23656, 23685, 23701, 23747, 23776, 23844, 23884, 23931, 23978, 24006, 24028, 24070, 24111, 24130, 24159, 24207, 24236, 24272, 24308, 24349, 24393, 24404, 24410, 24413, 24416, 24439, 24445, 24463, 24476, 24486, 24520, 24538, 24551, 24573, 24580, 24587, 24593, 24600, 24609, 24615, 24621, 24627, 24633, 24639, 24645, 24651, 24657, 24663, 24678, 24684, 24700, 24716, 24734, 24743, 24800, 24911, 24937, 24998, 25039, 25093, 25099, 25106, 25125, 25232, 25325, 25401, 25431, 25464, 25497, 25530, 25560, 25606, 25625, 25707, 25724, 25733, 25742, 25756, 25772, 25785, 25796, 25802, 25825, 25853, 25869, 25875, 25881, 25897, 25903, 25915, 25921, 25941, 25950, 25969, 25979, 25989, 26005, 26021, 26030, 26036, 26042, 26045, 26057, 26063, 26079, 26088, 26097, 26110, 26139, 26155, 26230, 26270, 26320, 26340, 26359, 26371, 26377, 26400, 26426, 26439, 26445, 26465, 26517, 26575, 26673, 26691, 26778, 26823, 26836, 26849, 26876, 26901, 26963, 27016, 27074, 27161, 27214, 27272, 27359, 27451, 27506, 27679, 27718, 27757, 27826, 27895, 27958, 28021, 28100, 28186, 28373, 28382, 28409, 28451, 28467, 28484, 28531, 28537, 28555, 28576, 28595, 28845, 28966, 29189, 29339, 29424, 29594, 29769, 29974, 30167, 30328, 30449, 30577, 30653, 30709, 30721, 30983, 31002, 31031, 31037, 31047, 31053, 31093, 31093, 31093, 31093, 31093, 31093, 31166, 31166, 31166, 31166, 31166, 31166, 31183, 31183, 31183, 31183, 31183, 31183, 31212, 31212, 31212, 31212, 31212, 31212, 31250, 31250, 31250, 31250, 31250, 31250, 31276, 31276, 31276, 31276, 31276, 31276, 31315, 31315, 31315, 31315, 31315, 31315, 31345, 31345, 31345, 31345, 31345, 31345, 31464, 31464, 31464, 31464, 31464, 31464, 31528, 31528, 31528, 31528, 31528, 31528, 31681, 31681, 31681, 31681, 31681, 31681, 31724, 31724, 31724, 31724, 31724, 31724, 31817, 31817, 31817, 31817, 31817, 31817, 31884, 31884, 31884, 31884, 31884, 31884, 31995, 31995, 31995, 31995, 31995, 31995, 32198, 32198, 32198, 32198, 32198, 32198, 32212, 32212, 32212, 32212, 32212, 32212, 32235, 32235, 32235, 32235, 32235, 32235, 32252, 32252, 32252, 32252, 32252, 32252, 32259, 32259, 32259, 32259, 32259, 32259, 32273, 32273, 32273, 32273, 32273, 32273, 32293, 32293, 32293, 32293, 32293, 32293, 32307, 32307, 32307, 32307, 32307, 32307, 32321, 32321, 32321, 32321, 32321, 32321, 32335, 32335, 32342, 32342, 32342, 32342, 32349, 32349, 32349, 32349, 32349, 32349, 32402, 32402, 32402, 32402, 32402, 32402, 32416, 32416, 32416, 32416, 32416, 32416, 32491, 32491, 32491, 32491, 32491, 32491, 32536, 32536, 32536, 32536, 32536, 32536, 32584, 32584, 32584, 32584, 32584, 32584, 32605, 32605, 32605, 32605, 32605, 32605, 32616, 32616, 32616, 32616, 32616, 32616, 32630, 32630, 32630, 32630, 32630, 32630, 32641, 32641, 32641, 32641, 32641, 32641, 32682, 32682, 32682, 32682, 32682, 32682, 32716, 32716, 32716, 32716, 32716, 32716, 32744, 32744, 32744, 32744, 32744, 32744, 32758, 32758, 32758, 32758, 32758, 32758, 32808, 32808, 32808, 32808, 32808, 32808, 32829, 32829, 32829, 32829, 32829, 32829, 32859, 32859, 32859, 32859, 32859, 32859, 32897, 32897, 32897, 32897, 32897, 32897, 32942, 32942, 32942, 32942, 32942, 32942, 32963, 32963, 32963, 32963, 32963, 32963, 33030, 33030, 33030, 33030, 33030, 33030, 33057, 33057, 33057, 33057, 33057, 33057, 33116, 33116, 33116, 33116, 33116, 33116, 33127, 33127, 33127, 33127, 33127, 33127, 33174, 33174, 33174, 33174, 33174, 33174, 33223],
+    [0, 10, 14, 23, 29, 35, 44, 51, 58, 68, 78, 84, 103, 111, 120, 136, 152, 170, 194, 210, 217, 223, 236, 259, 275, 293, 312, 332, 375, 394, 412, 433, 448, 458, 469, 481, 504, 530, 547, 566, 571, 587, 603, 616, 635, 640, 674, 692, 706, 722, 745, 752, 764, 802, 821, 829, 847, 852, 868, 901, 938, 993, 1017, 1091, 1108, 1279, 1290, 1339, 1352, 1462, 1490, 1645, 1670, 1803, 1831, 1916, 1942, 2004, 2034, 2065, 2092, 2124, 2161, 2202, 2243, 2288, 2357, 2394, 2452, 2514, 2575, 2581, 2600, 2618, 2636, 2680, 2686, 2695, 2698, 2710, 2726, 2741, 2782, 2804, 2904, 2948, 3075, 3124, 3262, 3319, 3427, 3436, 3452, 3457, 3475, 3480, 3486, 3494, 3506, 3513, 3518, 3525, 3548, 3558, 3655, 3723, 3736, 3797, 3815, 3823, 3886, 3891, 3963, 3968, 4035, 4042, 4152, 4169, 4175, 4180, 4190, 4199, 4210, 4226, 4232, 4248, 4268, 4273, 4302, 4318, 4409, 4443, 4500, 4524, 4531, 4542, 4555, 4566, 4580, 4598, 4666, 4675, 4684, 4705, 4720, 4802, 4892, 4987, 5069, 5162, 5179, 5193, 5210, 5229, 5255, 5272, 5287, 5303, 5321, 5411, 5425, 5443, 5454, 5473, 5486, 5503, 5517, 5527, 5539, 5552, 5570, 5585, 5606, 5619, 5637, 5668, 5679, 5694, 5710, 5728, 5740, 5754, 5769, 5792, 5805, 5810, 5817, 5823, 5829, 5835, 5856, 5885, 5906, 5946, 5964, 5976, 6048, 6071, 6132, 6180, 6377, 6390, 6419, 6518, 6537, 6569, 6600, 6616, 6637, 6669, 6707, 6743, 6791, 6807, 6835, 6910, 6929, 6944, 6991, 7015, 7023, 7038, 7062, 7081, 7102, 7121, 7126, 7138, 7149, 7154, 7160, 7165, 7183, 7206, 7227, 7236, 7244, 7250, 7259, 7264, 7280, 7287, 7290, 7299, 7314, 7323, 7335, 7347, 7359, 7365, 7369, 7380, 7396, 7418, 7439, 7453, 7524, 7541, 7548, 7560, 7577, 7604, 7622, 7640, 7685, 7754, 7825, 7864, 7872, 7879, 7895, 7908, 7936, 7985, 8044, 8081, 8099, 8167, 8224, 8311, 8417, 8548, 8561, 8572, 8584, 8589, 8595, 8605, 8646, 8674, 8694, 8709, 8718, 8731, 8742, 8748, 8757, 8763, 8770, 8775, 8781, 8791, 8814, 8824, 8849, 8969, 8972, 8976, 8987, 8995, 9007, 9025, 9034, 9042, 9049, 9220, 9406, 9529, 9564, 9610, 9641, 9650, 9689, 9744, 9804, 9824, 9847, 9971, 9979, 9991, 10012, 10088, 10120, 10359, 10377, 10393, 10419, 10425, 10439, 10446, 10464, 10506, 10572, 10677, 10714, 10744, 10756, 10763, 10819, 10982, 11057, 11110, 11121, 11127, 11139, 11163, 11171, 11209, 11247, 11259, 11277, 11414, 11432, 11533, 11573, 11628, 11658, 11673, 11704, 11722, 11835, 11966, 12043, 12153, 12240, 12249, 12258, 12264, 12283, 12366, 12397, 12424, 12442, 12454, 12546, 12630, 12685, 12786, 12908, 12979, 12997, 13001, 13007, 13017, 13036, 13051, 13057, 13082, 13106, 13174, 13281, 13308, 13339, 13475, 13504, 13551, 13570, 13613, 13624, 13650, 13668, 13752, 13771, 13806, 13828, 13869, 13873, 13888, 13976, 13994, 14008, 14027, 14053, 14119, 14128, 14146, 14198, 14209, 14297, 14322, 14374, 14423, 14452, 14529, 14595, 14645, 14668, 14737, 14754, 14766, 14866, 14962, 15074, 15087, 15168, 15205, 15215, 15235, 15342, 15358, 15372, 15437, 15462, 15603, 15881, 15937, 16089, 16108, 16204, 16312, 16332, 16349, 16379, 16454, 16550, 16636, 16660, 16681, 16772, 16875, 16906, 16969, 17013, 17086, 17105, 17244, 17266, 17290, 17480, 17615, 17631, 17646, 17672, 17755, 17787, 17791, 17798, 17883, 17912, 17939, 17996, 18048, 18088, 18117, 18132, 18391, 18462, 18639, 18646, 18718, 18759, 18843, 18942, 19121, 19129, 19151, 19166, 19203, 19218, 19275, 19307, 19322, 19337, 19352, 19456, 19486, 19557, 19574, 19600, 19667, 19749, 19902, 19942, 20031, 20083, 20163, 20238, 20340, 20419, 20473, 20498, 20522, 20603, 20622, 20640, 20659, 20678, 20707, 20801, 20932, 21059, 21202, 21246, 21325, 21443, 21471, 21503, 21534, 21578, 21599, 21662, 21696, 21716, 21736, 21756, 21774, 21795, 21833, 21844, 21880, 21934, 21971, 22020, 22067, 22126, 22172, 22179, 22184, 22187, 22190, 22214, 22221, 22241, 22252, 22262, 22294, 22312, 22325, 22347, 22354, 22360, 22366, 22373, 22382, 22387, 22392, 22406, 22412, 22422, 22429, 22433, 22445, 22450, 22463, 22469, 22482, 22495, 22511, 22518, 22559, 22623, 22644, 22675, 22702, 22735, 22741, 22748, 22769, 22860, 22957, 23024, 23054, 23084, 23106, 23129, 23147, 23181, 23199, 23265, 23281, 23294, 23301, 23311, 23327, 23343, 23356, 23360, 23385, 23406, 23418, 23423, 23429, 23436, 23448, 23458, 23464, 23491, 23501, 23519, 23535, 23551, 23572, 23593, 23599, 23617, 23626, 23632, 23645, 23655, 23669, 23673, 23684, 23688, 23707, 23722, 23794, 23834, 23885, 23904, 23925, 23936, 23941, 23964, 23988, 24004, 24012, 24028, 24081, 24142, 24224, 24242, 24304, 24335, 24352, 24369, 24389, 24405, 24476, 24518, 24571, 24642, 24684, 24737, 24808, 24887, 24927, 25036, 25071, 25106, 25161, 25216, 25278, 25340, 25418, 25504, 25674, 25680, 25709, 25748, 25763, 25786, 25837, 25848, 25871, 25893, 25920, 26117, 26201, 26400, 26558, 26635, 26791, 26973, 27194, 27378, 27549, 27667, 27794, 27871, 27937, 27952, 28174, 28191, 28211, 28220, 28233, 28239, 28268, 28268, 28329, 28329, 28391, 28453, 28453, 28453, 28478, 28478, 28503, 28530, 28555, 28555, 28587, 28587, 28621, 28655, 28687, 28687, 28716, 28716, 28747, 28778, 28807, 28807, 28821, 28821, 28835, 28848, 28862, 28862, 28882, 28882, 28903, 28926, 28947, 28947, 28966, 28966, 28985, 29005, 29025, 29025, 29123, 29123, 29221, 29325, 29325, 29325, 29360, 29360, 29396, 29436, 29474, 29474, 29600, 29600, 29739, 29878, 30015, 30015, 30043, 30043, 30073, 30103, 30131, 30131, 30192, 30192, 30255, 30322, 30387, 30387, 30458, 30458, 30529, 30602, 30673, 30673, 30761, 30761, 30851, 30941, 31029, 31029, 31204, 31204, 31383, 31564, 31564, 31564, 31575, 31575, 31587, 31601, 31613, 31613, 31639, 31639, 31666, 31693, 31720, 31720, 31739, 31739, 31759, 31779, 31799, 31799, 31810, 31810, 31821, 31834, 31845, 31845, 31855, 31855, 31866, 31879, 31890, 31890, 31904, 31904, 31920, 31936, 31950, 31950, 31962, 31962, 31974, 31988, 32000, 32000, 32011, 32011, 32023, 32037, 32049, 32049, 32058, 32058, 32068, 32080, 32090, 32090, 32101, 32101, 32112, 32122, 32133, 32133, 32169, 32169, 32205, 32243, 32279, 32279, 32296, 32296, 32313, 32329, 32346, 32346, 32432, 32432, 32518, 32606, 32694, 32694, 32726, 32726, 32758, 32792, 32824, 32824, 32858, 32858, 32892, 32928, 32962, 32962, 32973, 32973, 32981, 32989, 32998, 32998, 33014, 33014, 33027, 33040, 33054, 33054, 33072, 33072, 33091, 33110, 33129, 33129, 33142, 33142, 33156, 33169, 33183, 33183, 33234, 33234, 33283, 33334, 33385, 33385, 33425, 33425, 33467, 33509, 33551, 33551, 33573, 33573, 33592, 33611, 33631, 33631, 33641, 33641, 33651, 33661, 33671, 33671, 33716, 33716, 33763, 33810, 33855, 33855, 33871, 33871, 33887, 33907, 33925, 33925, 33942, 33942, 33963, 33984, 34003, 34003, 34047, 34047, 34090, 34133, 34177, 34177, 34198, 34198, 34231, 34266, 34266, 34266, 34284, 34284, 34302, 34324, 34324, 34324, 34388, 34388, 34453, 34519, 34519, 34519, 34540, 34540, 34561, 34584, 34605, 34605, 34659, 34659, 34715, 34771, 34825, 34825, 34839, 34839, 34853, 34867, 34881, 34881, 34906, 34906, 34933, 34960, 34985, 34985, 35012, 35012, 35040, 35068, 35096],
+    [0, 7, 11, 20, 28, 35, 43, 51, 57, 70, 82, 91, 114, 124, 130, 138, 146, 162, 197, 212, 218, 224, 237, 256, 273, 294, 317, 345, 401, 424, 440, 457, 472, 485, 496, 509, 535, 563, 583, 606, 613, 628, 644, 657, 683, 693, 711, 731, 750, 770, 790, 794, 799, 844, 863, 871, 887, 892, 912, 956, 996, 1064, 1085, 1145, 1166, 1333, 1344, 1400, 1412, 1515, 1536, 1683, 1712, 1836, 1860, 1947, 1976, 2027, 2063, 2089, 2119, 2151, 2191, 2233, 2275, 2319, 2390, 2425, 2484, 2541, 2607, 2616, 2626, 2638, 2651, 2691, 2698, 2705, 2708, 2724, 2745, 2769, 2814, 2840, 2934, 2990, 3100, 3152, 3287, 3340, 3448, 3457, 3471, 3475, 3491, 3496, 3502, 3507, 3514, 3519, 3523, 3533, 3555, 3565, 3654, 3708, 3718, 3772, 3787, 3791, 3840, 3845, 3902, 3906, 3971, 3984, 4085, 4101, 4106, 4115, 4120, 4127, 4134, 4149, 4154, 4168, 4181, 4185, 4210, 4221, 4305, 4341, 4383, 4403, 4409, 4422, 4440, 4446, 4462, 4476, 4527, 4534, 4541, 4564, 4582, 4665, 4744, 4836, 4903, 5001, 5015, 5034, 5053, 5071, 5100, 5114, 5129, 5148, 5166, 5254, 5270, 5290, 5303, 5321, 5336, 5350, 5364, 5382, 5400, 5422, 5437, 5450, 5470, 5483, 5500, 5522, 5533, 5557, 5580, 5601, 5620, 5633, 5649, 5666, 5674, 5682, 5687, 5694, 5702, 5710, 5732, 5761, 5783, 5831, 5848, 5860, 5933, 5951, 6010, 6053, 6264, 6277, 6304, 6387, 6415, 6444, 6477, 6496, 6522, 6555, 6608, 6644, 6690, 6702, 6723, 6789, 6808, 6825, 6872, 6898, 6907, 6931, 6943, 6963, 6983, 7002, 7008, 7017, 7030, 7034, 7041, 7046, 7065, 7094, 7112, 7118, 7126, 7133, 7140, 7146, 7163, 7170, 7173, 7187, 7204, 7216, 7231, 7236, 7245, 7252, 7260, 7273, 7293, 7310, 7329, 7341, 7420, 7446, 7455, 7473, 7491, 7520, 7537, 7551, 7592, 7665, 7742, 7778, 7782, 7792, 7806, 7815, 7837, 7892, 7952, 7989, 8019, 8089, 8159, 8250, 8369, 8505, 8519, 8530, 8546, 8552, 8559, 8574, 8616, 8636, 8655, 8666, 8675, 8697, 8710, 8716, 8724, 8731, 8739, 8749, 8756, 8767, 8783, 8791, 8817, 8922, 8931, 8937, 8942, 8947, 8962, 8980, 8990, 8999, 9003, 9201, 9375, 9505, 9542, 9603, 9626, 9634, 9665, 9716, 9764, 9781, 9797, 9882, 9892, 9908, 9933, 10011, 10039, 10312, 10331, 10347, 10378, 10386, 10404, 10414, 10434, 10460, 10506, 10630, 10660, 10692, 10701, 10709, 10765, 10928, 11002, 11057, 11070, 11077, 11092, 11112, 11115, 11159, 11197, 11208, 11230, 11345, 11367, 11487, 11530, 11588, 11617, 11629, 11660, 11675, 11779, 11907, 11983, 12091, 12201, 12207, 12216, 12223, 12244, 12323, 12345, 12374, 12393, 12404, 12482, 12561, 12610, 12716, 12838, 12904, 12921, 12927, 12932, 12942, 12961, 12974, 12980, 13006, 13028, 13108, 13222, 13244, 13277, 13415, 13441, 13488, 13507, 13554, 13571, 13595, 13606, 13678, 13693, 13716, 13746, 13778, 13784, 13800, 13882, 13898, 13910, 13935, 13967, 14024, 14033, 14052, 14106, 14116, 14205, 14229, 14276, 14316, 14337, 14401, 14484, 14528, 14551, 14617, 14634, 14647, 14733, 14839, 14958, 14972, 15055, 15092, 15101, 15115, 15229, 15254, 15268, 15318, 15343, 15485, 15769, 15838, 15994, 16020, 16125, 16237, 16254, 16273, 16306, 16394, 16498, 16604, 16637, 16655, 16738, 16834, 16859, 16918, 16953, 17023, 17043, 17201, 17213, 17234, 17436, 17565, 17580, 17595, 17617, 17699, 17734, 17740, 17750, 17852, 17868, 17885, 17941, 17992, 18036, 18071, 18094, 18348, 18413, 18582, 18588, 18665, 18707, 18796, 18895, 19073, 19081, 19103, 19123, 19159, 19177, 19234, 19270, 19287, 19300, 19321, 19423, 19460, 19534, 19550, 19586, 19661, 19755, 19901, 19941, 20038, 20101, 20177, 20259, 20348, 20427, 20491, 20519, 20546, 20627, 20647, 20663, 20684, 20699, 20732, 20825, 20954, 21084, 21251, 21291, 21361, 21475, 21497, 21524, 21554, 21616, 21651, 21724, 21759, 21781, 21806, 21825, 21843, 21866, 21909, 21921, 21953, 21995, 22028, 22068, 22109, 22163, 22208, 22215, 22216, 22219, 22220, 22247, 22252, 22277, 22289, 22298, 22337, 22355, 22361, 22387, 22394, 22400, 22407, 22414, 22423, 22432, 22437, 22448, 22452, 22459, 22464, 22470, 22476, 22481, 22492, 22499, 22521, 22543, 22570, 22580, 22630, 22704, 22734, 22773, 22808, 22842, 22848, 22855, 22874, 22965, 23037, 23095, 23129, 23157, 23183, 23215, 23236, 23279, 23304, 23371, 23385, 23400, 23409, 23421, 23435, 23447, 23459, 23467, 23496, 23516, 23529, 23543, 23552, 23556, 23561, 23567, 23573, 23597, 23606, 23623, 23631, 23639, 23654, 23669, 23678, 23694, 23701, 23708, 23721, 23734, 23748, 23754, 23763, 23767, 23792, 23812, 23885, 23923, 23963, 23983, 24003, 24016, 24022, 24052, 24079, 24099, 24110, 24129, 24189, 24248, 24336, 24354, 24423, 24459, 24475, 24494, 24516, 24533, 24603, 24639, 24696, 24764, 24806, 24869, 24943, 25022, 25064, 25188, 25225, 25268, 25328, 25394, 25458, 25528, 25610, 25671, 25817, 25825, 25848, 25871, 25886, 25902, 25952, 25957, 25977, 25998, 26016, 26243, 26334, 26556, 26706, 26788, 26946, 27125, 27347, 27544, 27699, 27815, 27940, 28017, 28088, 28102, 28327, 28341, 28363, 28368, 28381, 28391, 28425, 28425, 28489, 28489, 28489, 28489, 28554, 28554, 28574, 28574, 28574, 28574, 28596, 28596, 28624, 28624, 28624, 28624, 28654, 28654, 28685, 28685, 28685, 28685, 28718, 28718, 28731, 28731, 28731, 28731, 28745, 28745, 28767, 28767, 28767, 28767, 28791, 28791, 28809, 28809, 28809, 28809, 28829, 28829, 28918, 28918, 28918, 28918, 29010, 29010, 29049, 29049, 29049, 29049, 29091, 29091, 29225, 29225, 29225, 29225, 29363, 29363, 29401, 29401, 29401, 29401, 29440, 29440, 29510, 29510, 29510, 29510, 29588, 29588, 29656, 29656, 29656, 29656, 29731, 29731, 29813, 29813, 29813, 29813, 29896, 29896, 30051, 30051, 30051, 30051, 30213, 30213, 30225, 30225, 30225, 30225, 30238, 30238, 30252, 30252, 30252, 30252, 30268, 30268, 30282, 30282, 30282, 30282, 30298, 30298, 30310, 30310, 30310, 30310, 30323, 30323, 30334, 30334, 30334, 30334, 30346, 30346, 30358, 30358, 30358, 30358, 30371, 30371, 30383, 30383, 30383, 30383, 30396, 30396, 30406, 30406, 30406, 30406, 30417, 30417, 30430, 30430, 30430, 30430, 30444, 30444, 30455, 30455, 30455, 30455, 30467, 30467, 30496, 30496, 30496, 30496, 30528, 30528, 30545, 30545, 30545, 30545, 30563, 30563, 30648, 30648, 30648, 30648, 30734, 30734, 30771, 30771, 30771, 30771, 30810, 30810, 30845, 30845, 30845, 30845, 30882, 30882, 30893, 30893, 30893, 30893, 30905, 30905, 30917, 30917, 30917, 30917, 30930, 30930, 30943, 30943, 30943, 30943, 30957, 30957, 30969, 30969, 30969, 30969, 30982, 30982, 31038, 31038, 31038, 31038, 31096, 31096, 31138, 31138, 31138, 31138, 31182, 31182, 31205, 31205, 31205, 31205, 31229, 31229, 31241, 31241, 31241, 31241, 31254, 31254, 31300, 31300, 31300, 31300, 31347, 31347, 31364, 31364, 31364, 31364, 31383, 31383, 31400, 31400, 31400, 31400, 31419, 31419, 31456, 31456, 31456, 31456, 31494, 31494, 31515, 31515, 31515, 31515, 31549, 31549, 31566, 31566, 31566, 31566, 31585, 31585, 31639, 31639, 31639, 31639, 31695, 31695, 31717, 31717, 31717, 31717, 31740, 31740, 31797, 31797, 31797, 31797, 31859, 31859, 31870, 31870, 31870, 31870, 31881, 31881, 31909, 31909, 31909, 31909, 31939, 31939, 31968, 31968, 31968, 31968, 31998],
+    [0, 10, 14, 23, 31, 38, 46, 54, 60, 73, 88, 94, 114, 124, 130, 138, 146, 162, 197, 212, 218, 224, 237, 256, 273, 294, 317, 345, 401, 424, 440, 457, 472, 485, 496, 509, 535, 563, 583, 605, 612, 627, 643, 652, 671, 681, 699, 719, 738, 758, 770, 774, 779, 824, 843, 851, 867, 872, 892, 936, 980, 1048, 1069, 1129, 1150, 1316, 1327, 1383, 1395, 1496, 1517, 1664, 1690, 1821, 1845, 1925, 1954, 2005, 2041, 2067, 2097, 2129, 2169, 2211, 2253, 2297, 2368, 2403, 2462, 2519, 2585, 2594, 2604, 2616, 2629, 2668, 2675, 2682, 2685, 2701, 2722, 2746, 2791, 2817, 2908, 2956, 3078, 3122, 3271, 3327, 3434, 3443, 3457, 3461, 3477, 3482, 3488, 3493, 3500, 3505, 3509, 3519, 3541, 3551, 3639, 3693, 3703, 3753, 3768, 3772, 3821, 3826, 3883, 3887, 3952, 3965, 4064, 4080, 4085, 4094, 4099, 4106, 4113, 4128, 4133, 4147, 4160, 4164, 4186, 4197, 4279, 4312, 4351, 4377, 4383, 4396, 4414, 4419, 4435, 4449, 4488, 4495, 4502, 4525, 4543, 4624, 4714, 4813, 4886, 4988, 5002, 5021, 5040, 5058, 5087, 5100, 5114, 5133, 5151, 5240, 5256, 5276, 5286, 5304, 5316, 5327, 5338, 5353, 5371, 5393, 5408, 5421, 5441, 5454, 5469, 5491, 5502, 5523, 5543, 5564, 5576, 5589, 5605, 5622, 5630, 5637, 5642, 5648, 5656, 5664, 5686, 5715, 5737, 5785, 5802, 5814, 5881, 5899, 5958, 6001, 6214, 6227, 6251, 6332, 6360, 6389, 6422, 6440, 6463, 6496, 6548, 6583, 6624, 6636, 6657, 6723, 6742, 6756, 6800, 6826, 6835, 6859, 6871, 6891, 6911, 6930, 6936, 6945, 6958, 6962, 6969, 6974, 6993, 7022, 7037, 7043, 7051, 7058, 7065, 7071, 7088, 7095, 7098, 7112, 7129, 7141, 7156, 7161, 7170, 7177, 7184, 7197, 7217, 7234, 7252, 7263, 7336, 7362, 7371, 7389, 7407, 7435, 7452, 7466, 7506, 7579, 7654, 7690, 7694, 7704, 7718, 7727, 7749, 7803, 7865, 7901, 7931, 8002, 8071, 8162, 8280, 8415, 8426, 8443, 8456, 8462, 8469, 8484, 8526, 8541, 8558, 8575, 8582, 8597, 8610, 8616, 8624, 8631, 8639, 8649, 8656, 8667, 8683, 8690, 8711, 8815, 8824, 8830, 8835, 8840, 8855, 8873, 8883, 8892, 8896, 9097, 9271, 9397, 9434, 9495, 9513, 9521, 9561, 9607, 9655, 9672, 9688, 9774, 9784, 9797, 9820, 9904, 9930, 10207, 10226, 10240, 10266, 10274, 10292, 10302, 10322, 10348, 10394, 10500, 10528, 10560, 10569, 10577, 10633, 10794, 10868, 10923, 10936, 10943, 10958, 10978, 10981, 11025, 11063, 11074, 11096, 11212, 11234, 11345, 11381, 11436, 11465, 11477, 11509, 11524, 11626, 11752, 11826, 11944, 12057, 12063, 12072, 12079, 12100, 12179, 12201, 12230, 12256, 12274, 12345, 12419, 12468, 12578, 12698, 12762, 12778, 12784, 12789, 12799, 12818, 12831, 12837, 12861, 12883, 12963, 13076, 13098, 13132, 13265, 13292, 13340, 13359, 13406, 13423, 13447, 13458, 13531, 13546, 13569, 13588, 13620, 13626, 13642, 13730, 13746, 13758, 13776, 13801, 13849, 13858, 13877, 13931, 13941, 14031, 14055, 14102, 14142, 14163, 14230, 14310, 14354, 14377, 14443, 14460, 14473, 14558, 14652, 14766, 14780, 14862, 14899, 14908, 14922, 15035, 15060, 15074, 15124, 15149, 15290, 15568, 15636, 15790, 15816, 15907, 16018, 16035, 16053, 16086, 16170, 16274, 16369, 16402, 16420, 16498, 16593, 16618, 16677, 16712, 16782, 16802, 16953, 16965, 16986, 17190, 17319, 17334, 17349, 17371, 17453, 17491, 17498, 17508, 17609, 17625, 17642, 17698, 17749, 17793, 17828, 17850, 18101, 18166, 18338, 18344, 18420, 18461, 18546, 18645, 18813, 18821, 18843, 18863, 18899, 18917, 18973, 19008, 19021, 19034, 19053, 19152, 19185, 19259, 19275, 19310, 19388, 19484, 19630, 19670, 19767, 19830, 19908, 19990, 20085, 20160, 20224, 20252, 20279, 20358, 20378, 20397, 20413, 20428, 20461, 20554, 20686, 20815, 20978, 21024, 21098, 21221, 21243, 21270, 21300, 21362, 21397, 21470, 21505, 21527, 21552, 21571, 21589, 21609, 21652, 21664, 21696, 21740, 21773, 21813, 21854, 21908, 21953, 21960, 21961, 21964, 21965, 21992, 21997, 22022, 22034, 22043, 22082, 22100, 22106, 22132, 22139, 22145, 22152, 22159, 22168, 22177, 22182, 22193, 22197, 22204, 22209, 22215, 22221, 22226, 22237, 22243, 22264, 22286, 22311, 22321, 22371, 22448, 22471, 22510, 22546, 22586, 22592, 22599, 22618, 22709, 22781, 22839, 22872, 22899, 22925, 22957, 22978, 23021, 23039, 23112, 23124, 23134, 23143, 23155, 23169, 23181, 23194, 23201, 23230, 23250, 23263, 23273, 23279, 23283, 23288, 23294, 23300, 23320, 23329, 23346, 23354, 23362, 23377, 23392, 23401, 23417, 23424, 23431, 23440, 23453, 23467, 23473, 23482, 23486, 23511, 23531, 23604, 23642, 23682, 23702, 23722, 23735, 23741, 23771, 23798, 23818, 23829, 23848, 23907, 23966, 24054, 24072, 24142, 24178, 24194, 24214, 24235, 24252, 24322, 24358, 24415, 24482, 24521, 24581, 24651, 24728, 24769, 24877, 24913, 24952, 25012, 25075, 25138, 25204, 25285, 25354, 25515, 25523, 25546, 25569, 25584, 25600, 25656, 25661, 25681, 25702, 25720, 25946, 26030, 26248, 26389, 26474, 26622, 26793, 27019, 27215, 27376, 27490, 27614, 27702, 27772, 27786, 28008, 28022, 28041, 28046, 28059, 28069, 28102, 28102, 28169, 28169, 28169, 28169, 28237, 28237, 28257, 28257, 28257, 28257, 28279, 28279, 28307, 28307, 28307, 28307, 28337, 28337, 28368, 28368, 28368, 28368, 28401, 28401, 28414, 28414, 28414, 28414, 28428, 28428, 28449, 28449, 28449, 28449, 28472, 28472, 28490, 28490, 28490, 28490, 28510, 28510, 28596, 28596, 28596, 28596, 28685, 28685, 28723, 28723, 28723, 28723, 28764, 28764, 28896, 28896, 28896, 28896, 29031, 29031, 29068, 29068, 29068, 29068, 29106, 29106, 29175, 29175, 29175, 29175, 29252, 29252, 29323, 29323, 29323, 29323, 29402, 29402, 29486, 29486, 29486, 29486, 29571, 29571, 29730, 29730, 29730, 29730, 29897, 29897, 29909, 29909, 29909, 29909, 29922, 29922, 29942, 29942, 29942, 29942, 29964, 29964, 29978, 29978, 29978, 29978, 29994, 29994, 30006, 30006, 30006, 30006, 30019, 30019, 30030, 30030, 30030, 30030, 30042, 30042, 30054, 30054, 30054, 30054, 30067, 30067, 30079, 30079, 30079, 30079, 30092, 30092, 30102, 30102, 30102, 30102, 30113, 30113, 30125, 30125, 30125, 30125, 30138, 30138, 30149, 30149, 30149, 30149, 30161, 30161, 30188, 30188, 30188, 30188, 30218, 30218, 30235, 30235, 30235, 30235, 30253, 30253, 30340, 30340, 30340, 30340, 30428, 30428, 30465, 30465, 30465, 30465, 30504, 30504, 30539, 30539, 30539, 30539, 30576, 30576, 30587, 30587, 30587, 30587, 30599, 30599, 30611, 30611, 30611, 30611, 30624, 30624, 30637, 30637, 30637, 30637, 30651, 30651, 30663, 30663, 30663, 30663, 30676, 30676, 30732, 30732, 30732, 30732, 30790, 30790, 30832, 30832, 30832, 30832, 30876, 30876, 30899, 30899, 30899, 30899, 30923, 30923, 30935, 30935, 30935, 30935, 30948, 30948, 30994, 30994, 30994, 30994, 31041, 31041, 31058, 31058, 31058, 31058, 31077, 31077, 31094, 31094, 31094, 31094, 31113, 31113, 31152, 31152, 31152, 31152, 31192, 31192, 31213, 31213, 31213, 31213, 31247, 31247, 31264, 31264, 31264, 31264, 31283, 31283, 31337, 31337, 31337, 31337, 31393, 31393, 31414, 31414, 31414, 31414, 31436, 31436, 31492, 31492, 31492, 31492, 31553, 31553, 31564, 31564, 31564, 31564, 31575, 31575, 31602, 31602, 31602, 31602, 31631, 31631, 31660, 31660, 31660, 31660, 31690],
+    [0, 11, 17, 28, 33, 39, 47, 53, 59, 69, 76, 82, 104, 109, 115, 131, 148, 164, 183, 198, 206, 213, 231, 251, 268, 288, 311, 337, 385, 404, 418, 433, 449, 460, 480, 497, 525, 550, 572, 596, 604, 617, 630, 641, 663, 668, 697, 714, 730, 744, 761, 767, 774, 820, 838, 848, 864, 869, 882, 915, 948, 1021, 1041, 1097, 1121, 1294, 1307, 1352, 1368, 1473, 1495, 1651, 1681, 1797, 1826, 1908, 1934, 2006, 2043, 2068, 2102, 2133, 2181, 2230, 2280, 2331, 2399, 2430, 2490, 2551, 2619, 2640, 2658, 2675, 2692, 2732, 2737, 2743, 2745, 2761, 2778, 2794, 2836, 2863, 2965, 3007, 3136, 3180, 3329, 3376, 3483, 3496, 3515, 3520, 3531, 3541, 3553, 3559, 3567, 3572, 3580, 3586, 3606, 3617, 3727, 3809, 3818, 3876, 3895, 3903, 3962, 3967, 4033, 4038, 4112, 4126, 4229, 4251, 4254, 4259, 4266, 4275, 4281, 4300, 4303, 4322, 4337, 4341, 4365, 4379, 4475, 4512, 4556, 4578, 4582, 4589, 4600, 4607, 4621, 4637, 4681, 4690, 4702, 4719, 4733, 4804, 4882, 4995, 5066, 5164, 5183, 5202, 5220, 5231, 5259, 5275, 5286, 5305, 5322, 5410, 5421, 5440, 5453, 5471, 5487, 5506, 5517, 5530, 5548, 5568, 5581, 5593, 5615, 5629, 5654, 5676, 5688, 5709, 5730, 5751, 5770, 5782, 5801, 5824, 5836, 5843, 5851, 5860, 5869, 5878, 5905, 5930, 5962, 6016, 6031, 6043, 6108, 6125, 6183, 6224, 6432, 6447, 6470, 6562, 6587, 6622, 6651, 6669, 6691, 6727, 6771, 6804, 6854, 6870, 6898, 6970, 6990, 7012, 7071, 7095, 7103, 7119, 7137, 7153, 7174, 7195, 7200, 7207, 7214, 7218, 7224, 7230, 7249, 7271, 7288, 7299, 7304, 7309, 7315, 7320, 7338, 7341, 7343, 7353, 7364, 7372, 7385, 7392, 7399, 7405, 7412, 7419, 7432, 7451, 7475, 7490, 7571, 7595, 7604, 7622, 7637, 7666, 7682, 7696, 7747, 7825, 7916, 7953, 7961, 7974, 8002, 8016, 8041, 8087, 8147, 8181, 8206, 8280, 8331, 8437, 8558, 8712, 8728, 8747, 8759, 8765, 8775, 8785, 8827, 8841, 8859, 8873, 8883, 8895, 8902, 8907, 8915, 8921, 8927, 8932, 8938, 8964, 8982, 8989, 9011, 9128, 9134, 9145, 9158, 9164, 9183, 9205, 9214, 9222, 9225, 9398, 9581, 9701, 9738, 9791, 9809, 9817, 9855, 9908, 9955, 9963, 9977, 10072, 10082, 10098, 10121, 10202, 10221, 10472, 10486, 10499, 10524, 10531, 10548, 10557, 10571, 10598, 10644, 10748, 10772, 10798, 10810, 10821, 10879, 11042, 11106, 11169, 11180, 11187, 11207, 11231, 11236, 11279, 11316, 11329, 11348, 11498, 11517, 11644, 11688, 11742, 11773, 11785, 11825, 11841, 11948, 12080, 12155, 12260, 12372, 12378, 12387, 12393, 12413, 12482, 12506, 12527, 12553, 12570, 12658, 12747, 12791, 12891, 13000, 13074, 13098, 13103, 13108, 13119, 13134, 13142, 13146, 13172, 13191, 13262, 13369, 13403, 13433, 13578, 13608, 13646, 13673, 13715, 13731, 13755, 13765, 13839, 13849, 13873, 13899, 13939, 13942, 13958, 14070, 14083, 14096, 14115, 14141, 14200, 14213, 14228, 14288, 14298, 14393, 14413, 14454, 14496, 14527, 14590, 14669, 14713, 14736, 14820, 14837, 14853, 14951, 15034, 15137, 15150, 15241, 15280, 15293, 15310, 15419, 15439, 15452, 15501, 15524, 15665, 15943, 16007, 16156, 16176, 16272, 16385, 16413, 16437, 16467, 16557, 16657, 16745, 16776, 16793, 16889, 16991, 17018, 17078, 17112, 17179, 17197, 17354, 17379, 17404, 17601, 17744, 17758, 17772, 17799, 17878, 17909, 17917, 17930, 18046, 18069, 18094, 18158, 18207, 18249, 18280, 18299, 18553, 18616, 18785, 18795, 18866, 18903, 18987, 19065, 19232, 19241, 19256, 19275, 19315, 19333, 19399, 19431, 19450, 19460, 19483, 19588, 19624, 19697, 19717, 19749, 19823, 19927, 20088, 20131, 20218, 20282, 20357, 20445, 20572, 20632, 20693, 20712, 20744, 20827, 20843, 20865, 20883, 20901, 20935, 21031, 21161, 21289, 21447, 21492, 21564, 21698, 21721, 21747, 21780, 21840, 21862, 21918, 21954, 21988, 22023, 22046, 22065, 22088, 22133, 22146, 22175, 22223, 22250, 22303, 22358, 22416, 22460, 22467, 22468, 22471, 22472, 22500, 22504, 22527, 22540, 22549, 22581, 22599, 22607, 22633, 22640, 22646, 22654, 22661, 22670, 22682, 22691, 22703, 22712, 22719, 22723, 22726, 22733, 22737, 22747, 22756, 22776, 22794, 22813, 22826, 22869, 22947, 22970, 23008, 23038, 23079, 23085, 23092, 23108, 23184, 23256, 23309, 23339, 23368, 23399, 23429, 23448, 23489, 23505, 23568, 23579, 23594, 23602, 23614, 23637, 23659, 23673, 23680, 23710, 23734, 23752, 23763, 23769, 23775, 23782, 23788, 23795, 23818, 23825, 23837, 23853, 23870, 23887, 23899, 23920, 23936, 23943, 23949, 23960, 23971, 23994, 24004, 24016, 24020, 24046, 24059, 24140, 24179, 24223, 24244, 24268, 24279, 24286, 24317, 24345, 24362, 24374, 24396, 24453, 24517, 24601, 24620, 24690, 24724, 24742, 24763, 24787, 24803, 24868, 24902, 24950, 25010, 25059, 25122, 25197, 25288, 25327, 25445, 25478, 25526, 25576, 25641, 25708, 25788, 25868, 25933, 26068, 26074, 26102, 26126, 26143, 26165, 26220, 26226, 26244, 26262, 26281, 26493, 26584, 26801, 26967, 27041, 27202, 27376, 27596, 27810, 27955, 28070, 28190, 28257, 28316, 28330, 28569, 28587, 28609, 28617, 28630, 28634, 28666, 28666, 28724, 28724, 28783, 28783, 28845, 28845, 28869, 28869, 28893, 28893, 28920, 28920, 28950, 28950, 28980, 28980, 29010, 29010, 29039, 29039, 29066, 29066, 29096, 29096, 29109, 29109, 29125, 29125, 29144, 29144, 29161, 29161, 29180, 29180, 29202, 29202, 29219, 29219, 29239, 29239, 29262, 29262, 29347, 29347, 29434, 29434, 29524, 29524, 29567, 29567, 29608, 29608, 29652, 29652, 29788, 29788, 29937, 29937, 30089, 30089, 30128, 30128, 30168, 30168, 30211, 30211, 30280, 30280, 30350, 30350, 30423, 30423, 30506, 30506, 30594, 30594, 30685, 30685, 30758, 30758, 30834, 30834, 30913, 30913, 31094, 31094, 31280, 31280, 31469, 31469, 31481, 31481, 31493, 31493, 31508, 31508, 31535, 31535, 31560, 31560, 31588, 31588, 31602, 31602, 31617, 31617, 31635, 31635, 31646, 31646, 31656, 31656, 31669, 31669, 31679, 31679, 31690, 31690, 31704, 31704, 31715, 31715, 31728, 31728, 31744, 31744, 31752, 31752, 31763, 31763, 31777, 31777, 31787, 31787, 31798, 31798, 31812, 31812, 31824, 31824, 31837, 31837, 31853, 31853, 31863, 31863, 31874, 31874, 31888, 31888, 31911, 31911, 31933, 31933, 31958, 31958, 31972, 31972, 31987, 31987, 32005, 32005, 32087, 32087, 32171, 32171, 32258, 32258, 32292, 32292, 32324, 32324, 32359, 32359, 32394, 32394, 32427, 32427, 32463, 32463, 32474, 32474, 32487, 32487, 32503, 32503, 32515, 32515, 32529, 32529, 32546, 32546, 32561, 32561, 32575, 32575, 32592, 32592, 32604, 32604, 32617, 32617, 32633, 32633, 32683, 32683, 32736, 32736, 32792, 32792, 32829, 32829, 32867, 32867, 32908, 32908, 32930, 32930, 32954, 32954, 32981, 32981, 32993, 32993, 33005, 33005, 33020, 33020, 33066, 33066, 33113, 33113, 33163, 33163, 33180, 33180, 33194, 33194, 33211, 33211, 33226, 33226, 33243, 33243, 33263, 33263, 33309, 33309, 33357, 33357, 33408, 33408, 33432, 33432, 33466, 33466, 33503, 33503, 33523, 33523, 33541, 33541, 33562, 33562, 33619, 33619, 33675, 33675, 33734, 33734, 33754, 33754, 33773, 33773, 33795, 33795, 33854, 33854, 33915, 33915, 33979, 33979, 33994, 33994, 34009, 34009, 34024, 34024, 34049, 34049, 34076, 34076, 34106, 34106, 34131, 34131, 34157, 34157, 34183],
+    [0, 13, 23, 41, 51, 65, 87, 97, 107, 127, 145, 155, 189, 215, 225, 252, 281, 301, 328, 349, 363, 373, 402, 435, 469, 505, 543, 592, 659, 676, 708, 748, 780, 800, 825, 854, 903, 968, 995, 1033, 1047, 1078, 1109, 1126, 1145, 1154, 1195, 1240, 1275, 1306, 1336, 1350, 1371, 1440, 1466, 1485, 1505, 1510, 1551, 1604, 1650, 1733, 1764, 1885, 1914, 2185, 2203, 2288, 2318, 2483, 2532, 2793, 2835, 3046, 3096, 3287, 3337, 3440, 3497, 3541, 3596, 3667, 3728, 3803, 3864, 3939, 4042, 4122, 4214, 4307, 4404, 4431, 4456, 4481, 4506, 4573, 4589, 4611, 4617, 4646, 4673, 4710, 4778, 4823, 4958, 5038, 5236, 5300, 5558, 5662, 5852, 5868, 5891, 5899, 5923, 5937, 5949, 5959, 5973, 5985, 5999, 6020, 6072, 6090, 6238, 6347, 6366, 6456, 6479, 6493, 6629, 6634, 6733, 6741, 6865, 6873, 7033, 7056, 7068, 7076, 7086, 7098, 7106, 7125, 7137, 7168, 7199, 7205, 7242, 7271, 7441, 7501, 7578, 7621, 7629, 7655, 7674, 7690, 7719, 7753, 7864, 7882, 7900, 7925, 7954, 8080, 8237, 8421, 8553, 8716, 8739, 8772, 8809, 8842, 8877, 8917, 8950, 8989, 9028, 9164, 9187, 9217, 9236, 9262, 9279, 9294, 9311, 9328, 9353, 9404, 9435, 9468, 9513, 9540, 9569, 9617, 9640, 9671, 9704, 9736, 9755, 9782, 9817, 9860, 9886, 9900, 9914, 9932, 9944, 9960, 10007, 10048, 10084, 10157, 10178, 10194, 10305, 10352, 10443, 10535, 10852, 10874, 10919, 11082, 11121, 11174, 11239, 11259, 11301, 11352, 11404, 11460, 11528, 11559, 11627, 11756, 11794, 11821, 11908, 11943, 11957, 11994, 12033, 12072, 12112, 12135, 12147, 12171, 12197, 12203, 12215, 12227, 12267, 12312, 12343, 12359, 12371, 12387, 12409, 12421, 12458, 12466, 12472, 12493, 12516, 12537, 12560, 12581, 12605, 12617, 12625, 12651, 12678, 12704, 12730, 12753, 12875, 12913, 12931, 12980, 13009, 13050, 13082, 13107, 13178, 13282, 13419, 13481, 13495, 13511, 13542, 13567, 13608, 13684, 13793, 13850, 13881, 13995, 14077, 14229, 14406, 14663, 14690, 14727, 14746, 14756, 14767, 14784, 14853, 14885, 14921, 14953, 14966, 14994, 15020, 15032, 15054, 15068, 15078, 15088, 15100, 15118, 15155, 15173, 15194, 15332, 15340, 15348, 15356, 15366, 15393, 15431, 15450, 15468, 15482, 15796, 16085, 16287, 16344, 16431, 16473, 16489, 16559, 16646, 16728, 16749, 16769, 16928, 16945, 16970, 17015, 17161, 17201, 17596, 17620, 17647, 17682, 17704, 17734, 17750, 17789, 17857, 17962, 18130, 18187, 18243, 18262, 18277, 18360, 18629, 18739, 18854, 18878, 18890, 18924, 18956, 18964, 19033, 19094, 19112, 19143, 19397, 19428, 19626, 19703, 19809, 19857, 19882, 19944, 19977, 20142, 20342, 20455, 20619, 20801, 20811, 20831, 20847, 20878, 21040, 21074, 21119, 21161, 21192, 21331, 21487, 21581, 21737, 21937, 22062, 22090, 22108, 22120, 22138, 22173, 22192, 22202, 22240, 22281, 22417, 22592, 22661, 22707, 22927, 22972, 23040, 23092, 23168, 23180, 23223, 23243, 23379, 23393, 23440, 23483, 23533, 23541, 23568, 23720, 23741, 23757, 23781, 23812, 23924, 23940, 23971, 24058, 24074, 24205, 24248, 24332, 24413, 24462, 24571, 24677, 24748, 24777, 24883, 24911, 24934, 25077, 25212, 25367, 25392, 25529, 25577, 25601, 25632, 25797, 25838, 25869, 25985, 26026, 26251, 26704, 26786, 27021, 27062, 27237, 27422, 27465, 27504, 27562, 27746, 27913, 28056, 28108, 28139, 28279, 28456, 28504, 28604, 28660, 28767, 28805, 29051, 29099, 29149, 29497, 29755, 29794, 29831, 29885, 30028, 30076, 30096, 30112, 30280, 30338, 30394, 30499, 30590, 30642, 30696, 30722, 31093, 31198, 31484, 31500, 31600, 31665, 31801, 31960, 32216, 32232, 32290, 32319, 32384, 32413, 32493, 32537, 32566, 32589, 32625, 32798, 32855, 32973, 33003, 33035, 33149, 33282, 33550, 33616, 33761, 33864, 33993, 34122, 34247, 34348, 34421, 34464, 34503, 34646, 34675, 34709, 34732, 34760, 34822, 34992, 35220, 35453, 35724, 35793, 35911, 36112, 36163, 36222, 36256, 36344, 36383, 36467, 36527, 36565, 36603, 36633, 36657, 36691, 36748, 36762, 36809, 36901, 36959, 37026, 37093, 37180, 37257, 37267, 37269, 37275, 37280, 37319, 37329, 37357, 37371, 37378, 37428, 37446, 37466, 37500, 37509, 37516, 37528, 37537, 37553, 37562, 37574, 37606, 37620, 37644, 37656, 37664, 37693, 37703, 37725, 37743, 37774, 37805, 37829, 37845, 37915, 38035, 38074, 38147, 38184, 38260, 38268, 38277, 38306, 38485, 38619, 38722, 38771, 38818, 38848, 38902, 38960, 39073, 39097, 39213, 39239, 39260, 39272, 39289, 39320, 39343, 39366, 39374, 39422, 39457, 39480, 39486, 39496, 39510, 39531, 39541, 39551, 39606, 39626, 39663, 39690, 39719, 39756, 39793, 39820, 39840, 39852, 39860, 39877, 39897, 39925, 39933, 39949, 39980, 40030, 40064, 40161, 40215, 40297, 40323, 40352, 40368, 40380, 40438, 40484, 40514, 40540, 40570, 40667, 40775, 40923, 40950, 41080, 41129, 41147, 41176, 41209, 41230, 41324, 41381, 41468, 41572, 41629, 41716, 41820, 41960, 42027, 42215, 42285, 42355, 42452, 42549, 42655, 42761, 42897, 43036, 43331, 43347, 43396, 43461, 43492, 43513, 43583, 43597, 43637, 43677, 43710, 44039, 44185, 44487, 44746, 44867, 45103, 45387, 45704, 46030, 46275, 46467, 46684, 46823, 46928, 46946, 47281, 47320, 47353, 47373, 47386, 47398, 47454, 47454, 47572, 47572, 47692, 47812, 47812, 47812, 47850, 47850, 47892, 47936, 47978, 47978, 48030, 48030, 48084, 48138, 48190, 48190, 48230, 48230, 48272, 48314, 48354, 48354, 48375, 48375, 48398, 48423, 48446, 48446, 48476, 48476, 48510, 48546, 48580, 48580, 48612, 48612, 48646, 48682, 48718, 48718, 48882, 48882, 49048, 49216, 49216, 49216, 49293, 49293, 49370, 49447, 49526, 49526, 49731, 49731, 49965, 50201, 50435, 50435, 50497, 50497, 50561, 50625, 50687, 50687, 50787, 50787, 50889, 50991, 51095, 51095, 51195, 51195, 51301, 51409, 51515, 51515, 51650, 51650, 51787, 51926, 52063, 52063, 52387, 52387, 52711, 53033, 53033, 53033, 53052, 53052, 53071, 53092, 53111, 53111, 53149, 53149, 53189, 53227, 53267, 53267, 53293, 53293, 53321, 53347, 53375, 53375, 53388, 53388, 53403, 53420, 53435, 53435, 53452, 53452, 53471, 53492, 53511, 53511, 53538, 53538, 53565, 53594, 53621, 53621, 53634, 53634, 53649, 53666, 53681, 53681, 53696, 53696, 53711, 53726, 53741, 53741, 53754, 53754, 53769, 53786, 53801, 53801, 53818, 53818, 53835, 53850, 53867, 53867, 53899, 53899, 53933, 53967, 54001, 54001, 54032, 54032, 54063, 54094, 54125, 54125, 54253, 54253, 54381, 54509, 54637, 54637, 54685, 54685, 54737, 54791, 54843, 54843, 54887, 54887, 54935, 54985, 55033, 55033, 55046, 55046, 55057, 55070, 55081, 55081, 55105, 55105, 55127, 55151, 55173, 55173, 55199, 55199, 55227, 55257, 55285, 55285, 55307, 55307, 55331, 55353, 55377, 55377, 55473, 55473, 55567, 55663, 55756, 55756, 55831, 55831, 55908, 55987, 56064, 56064, 56094, 56094, 56122, 56152, 56180, 56180, 56197, 56197, 56214, 56231, 56248, 56248, 56334, 56334, 56420, 56506, 56592, 56592, 56616, 56616, 56642, 56670, 56698, 56698, 56736, 56736, 56774, 56814, 56854, 56854, 56917, 56917, 56978, 57041, 57102, 57102, 57141, 57141, 57184, 57229, 57229, 57229, 57257, 57257, 57287, 57319, 57319, 57319, 57426, 57426, 57535, 57646, 57646, 57646, 57675, 57675, 57706, 57739, 57770, 57770, 57855, 57855, 57944, 58035, 58124, 58124, 58138, 58138, 58152, 58166, 58180, 58180, 58214, 58214, 58252, 58292, 58330, 58330, 58366, 58366, 58404, 58442, 58480],
+    [0, 10, 16, 32, 41, 50, 62, 69, 79, 93, 100, 103, 118, 122, 130, 137, 144, 159, 184, 198, 203, 207, 225, 246, 258, 279, 295, 320, 355, 370, 381, 396, 412, 417, 436, 453, 473, 496, 519, 531, 538, 552, 567, 575, 596, 603, 627, 647, 664, 679, 698, 703, 719, 762, 773, 781, 796, 801, 812, 847, 874, 941, 963, 1027, 1051, 1230, 1243, 1284, 1301, 1400, 1424, 1590, 1620, 1748, 1776, 1851, 1875, 1946, 1972, 2002, 2028, 2057, 2098, 2142, 2180, 2221, 2271, 2305, 2371, 2448, 2510, 2520, 2528, 2545, 2564, 2600, 2608, 2617, 2621, 2635, 2656, 2670, 2700, 2721, 2839, 2880, 2999, 3042, 3174, 3228, 3343, 3349, 3363, 3367, 3390, 3396, 3400, 3406, 3414, 3422, 3428, 3438, 3459, 3468, 3553, 3619, 3628, 3678, 3697, 3702, 3763, 3768, 3829, 3833, 3890, 3895, 4013, 4029, 4034, 4041, 4046, 4050, 4056, 4078, 4083, 4097, 4117, 4119, 4142, 4156, 4233, 4274, 4316, 4359, 4368, 4377, 4394, 4403, 4414, 4446, 4527, 4541, 4553, 4573, 4586, 4654, 4745, 4852, 4921, 5028, 5045, 5059, 5085, 5102, 5126, 5141, 5159, 5173, 5189, 5257, 5272, 5301, 5309, 5326, 5337, 5358, 5370, 5379, 5390, 5411, 5424, 5444, 5457, 5476, 5493, 5520, 5526, 5538, 5551, 5571, 5588, 5607, 5626, 5660, 5677, 5680, 5688, 5694, 5700, 5707, 5736, 5761, 5782, 5839, 5862, 5876, 5945, 5967, 6007, 6059, 6254, 6274, 6311, 6400, 6422, 6453, 6495, 6507, 6523, 6558, 6600, 6619, 6656, 6675, 6696, 6766, 6789, 6811, 6879, 6902, 6911, 6925, 6944, 6959, 6980, 6995, 7001, 7006, 7024, 7026, 7032, 7037, 7058, 7081, 7093, 7100, 7104, 7112, 7121, 7127, 7146, 7150, 7154, 7163, 7176, 7183, 7194, 7210, 7215, 7221, 7226, 7244, 7255, 7274, 7291, 7306, 7384, 7419, 7426, 7447, 7464, 7488, 7507, 7521, 7561, 7633, 7713, 7753, 7758, 7768, 7786, 7796, 7817, 7862, 7931, 7951, 7968, 8014, 8065, 8157, 8275, 8398, 8418, 8436, 8450, 8456, 8463, 8476, 8521, 8553, 8570, 8592, 8608, 8628, 8634, 8640, 8652, 8661, 8668, 8672, 8677, 8687, 8703, 8710, 8733, 8849, 8853, 8858, 8873, 8879, 8891, 8905, 8920, 8934, 8940, 9097, 9297, 9408, 9440, 9476, 9511, 9525, 9561, 9628, 9685, 9698, 9722, 9830, 9844, 9866, 9897, 9990, 10018, 10273, 10285, 10295, 10318, 10328, 10345, 10354, 10378, 10409, 10452, 10548, 10576, 10609, 10614, 10621, 10662, 10836, 10902, 10958, 10968, 10975, 10993, 11012, 11015, 11059, 11098, 11110, 11127, 11274, 11291, 11421, 11447, 11509, 11534, 11552, 11580, 11592, 11681, 11784, 11847, 11954, 12070, 12078, 12086, 12093, 12110, 12193, 12215, 12243, 12267, 12289, 12354, 12426, 12456, 12543, 12633, 12708, 12729, 12734, 12739, 12748, 12765, 12780, 12786, 12810, 12842, 12909, 13022, 13059, 13099, 13229, 13265, 13305, 13324, 13357, 13376, 13397, 13407, 13482, 13496, 13512, 13530, 13558, 13561, 13579, 13680, 13695, 13710, 13730, 13757, 13809, 13815, 13834, 13897, 13904, 14002, 14021, 14074, 14122, 14148, 14208, 14282, 14330, 14346, 14414, 14432, 14449, 14551, 14628, 14739, 14754, 14862, 14894, 14905, 14926, 15026, 15051, 15065, 15107, 15132, 15258, 15500, 15563, 15713, 15730, 15812, 15900, 15921, 15941, 15968, 16053, 16142, 16219, 16240, 16252, 16322, 16400, 16422, 16467, 16500, 16551, 16568, 16705, 16716, 16745, 16965, 17098, 17118, 17136, 17161, 17246, 17269, 17279, 17289, 17395, 17419, 17439, 17490, 17523, 17564, 17594, 17607, 17885, 17947, 18125, 18128, 18202, 18231, 18312, 18407, 18591, 18597, 18625, 18641, 18680, 18694, 18748, 18767, 18786, 18797, 18809, 18912, 18939, 18992, 19009, 19032, 19082, 19173, 19330, 19365, 19446, 19505, 19598, 19703, 19819, 19909, 19966, 19993, 20015, 20110, 20133, 20148, 20180, 20194, 20226, 20300, 20448, 20584, 20727, 20771, 20843, 20968, 20988, 21018, 21046, 21101, 21128, 21189, 21223, 21242, 21256, 21280, 21312, 21335, 21375, 21401, 21441, 21521, 21543, 21583, 21620, 21661, 21692, 21698, 21700, 21702, 21703, 21731, 21735, 21753, 21771, 21785, 21813, 21831, 21840, 21861, 21868, 21875, 21882, 21889, 21899, 21906, 21914, 21921, 21928, 21938, 21942, 21945, 21948, 21953, 21963, 21969, 21986, 21999, 22015, 22025, 22073, 22153, 22181, 22219, 22253, 22282, 22285, 22292, 22309, 22390, 22494, 22566, 22596, 22628, 22658, 22686, 22707, 22745, 22765, 22833, 22847, 22857, 22866, 22891, 22909, 22926, 22952, 22957, 22981, 23000, 23015, 23025, 23028, 23033, 23049, 23059, 23063, 23078, 23088, 23101, 23108, 23115, 23126, 23136, 23146, 23161, 23169, 23175, 23183, 23188, 23210, 23217, 23226, 23243, 23263, 23277, 23337, 23385, 23419, 23440, 23463, 23477, 23484, 23508, 23529, 23541, 23550, 23567, 23615, 23663, 23741, 23762, 23839, 23876, 23888, 23902, 23924, 23938, 24019, 24060, 24116, 24178, 24230, 24297, 24370, 24460, 24511, 24641, 24683, 24736, 24810, 24895, 24964, 25044, 25135, 25198, 25358, 25366, 25396, 25426, 25447, 25471, 25522, 25531, 25551, 25572, 25592, 25812, 25895, 26098, 26262, 26328, 26461, 26633, 26857, 27055, 27203, 27295, 27398, 27455, 27495, 27510, 27714, 27735, 27757, 27763, 27776, 27781, 27810, 27810, 27865, 27865, 27865, 27865, 27920, 27920, 27948, 27948, 27948, 27948, 27976, 27976, 28012, 28012, 28012, 28012, 28048, 28048, 28082, 28082, 28082, 28082, 28116, 28116, 28135, 28135, 28135, 28135, 28154, 28154, 28173, 28173, 28173, 28173, 28192, 28192, 28216, 28216, 28216, 28216, 28240, 28240, 28353, 28353, 28353, 28353, 28466, 28466, 28507, 28507, 28507, 28507, 28548, 28548, 28678, 28678, 28678, 28678, 28814, 28814, 28853, 28853, 28853, 28853, 28892, 28892, 28952, 28952, 28952, 28952, 29015, 29015, 29114, 29114, 29114, 29114, 29213, 29213, 29288, 29288, 29288, 29288, 29363, 29363, 29535, 29535, 29535, 29535, 29707, 29707, 29718, 29718, 29718, 29718, 29729, 29729, 29751, 29751, 29751, 29751, 29773, 29773, 29792, 29792, 29792, 29792, 29811, 29811, 29822, 29822, 29822, 29822, 29833, 29833, 29844, 29844, 29844, 29844, 29855, 29855, 29869, 29869, 29869, 29869, 29883, 29883, 29892, 29892, 29892, 29892, 29901, 29901, 29913, 29913, 29913, 29913, 29925, 29925, 29935, 29935, 29935, 29935, 29945, 29945, 29956, 29956, 29956, 29956, 29967, 29967, 30006, 30006, 30006, 30006, 30045, 30045, 30057, 30057, 30057, 30057, 30069, 30069, 30119, 30119, 30119, 30119, 30169, 30169, 30199, 30199, 30199, 30199, 30229, 30229, 30267, 30267, 30267, 30267, 30305, 30305, 30316, 30316, 30316, 30316, 30327, 30327, 30342, 30342, 30342, 30342, 30357, 30357, 30370, 30370, 30370, 30370, 30383, 30383, 30398, 30398, 30398, 30398, 30413, 30413, 30454, 30454, 30454, 30454, 30495, 30495, 30525, 30525, 30525, 30525, 30555, 30555, 30579, 30579, 30579, 30579, 30603, 30603, 30614, 30614, 30614, 30614, 30625, 30625, 30668, 30668, 30668, 30668, 30711, 30711, 30727, 30727, 30727, 30727, 30743, 30743, 30762, 30762, 30762, 30762, 30781, 30781, 30830, 30830, 30830, 30830, 30879, 30879, 30908, 30908, 30908, 30908, 30949, 30949, 30966, 30966, 30966, 30966, 30983, 30983, 31038, 31038, 31038, 31038, 31093, 31093, 31117, 31117, 31117, 31117, 31141, 31141, 31198, 31198, 31198, 31198, 31255, 31255, 31272, 31272, 31272, 31272, 31289, 31289, 31317, 31317, 31317, 31317, 31345, 31345, 31370, 31370, 31370, 31370, 31395],
+    [0, 13, 23, 41, 51, 65, 83, 93, 101, 121, 145, 155, 189, 209, 219, 246, 275, 295, 322, 343, 357, 367, 382, 421, 449, 485, 523, 572, 639, 662, 696, 734, 766, 784, 807, 834, 881, 942, 971, 1007, 1023, 1054, 1087, 1110, 1129, 1138, 1188, 1227, 1258, 1285, 1329, 1339, 1360, 1433, 1459, 1478, 1498, 1503, 1536, 1587, 1639, 1730, 1761, 1878, 1901, 2175, 2193, 2270, 2306, 2469, 2520, 2783, 2825, 3034, 3082, 3251, 3293, 3395, 3450, 3488, 3541, 3608, 3667, 3736, 3799, 3872, 3970, 4046, 4138, 4243, 4335, 4360, 4387, 4414, 4439, 4511, 4521, 4541, 4547, 4574, 4593, 4624, 4692, 4731, 4860, 4938, 5150, 5214, 5490, 5592, 5766, 5780, 5801, 5809, 5831, 5843, 5853, 5863, 5875, 5886, 5898, 5910, 5962, 5982, 6128, 6249, 6266, 6358, 6393, 6413, 6532, 6537, 6650, 6658, 6779, 6787, 6938, 6961, 6971, 6980, 6991, 7007, 7021, 7040, 7050, 7085, 7118, 7127, 7166, 7191, 7371, 7427, 7502, 7541, 7551, 7581, 7600, 7616, 7645, 7683, 7784, 7802, 7818, 7841, 7870, 8001, 8152, 8333, 8463, 8642, 8663, 8692, 8723, 8766, 8806, 8844, 8877, 8916, 8957, 9090, 9112, 9142, 9161, 9185, 9202, 9217, 9234, 9249, 9278, 9315, 9342, 9369, 9412, 9439, 9464, 9520, 9537, 9572, 9609, 9647, 9668, 9695, 9724, 9767, 9793, 9809, 9825, 9841, 9859, 9877, 9926, 9969, 10003, 10074, 10095, 10111, 10212, 10253, 10339, 10417, 10735, 10757, 10802, 10959, 11004, 11059, 11118, 11136, 11163, 11216, 11268, 11322, 11385, 11420, 11486, 11611, 11647, 11691, 11772, 11813, 11829, 11860, 11901, 11940, 11974, 12003, 12015, 12035, 12063, 12072, 12084, 12096, 12134, 12177, 12208, 12224, 12236, 12246, 12266, 12278, 12313, 12321, 12327, 12348, 12373, 12394, 12419, 12440, 12460, 12472, 12480, 12508, 12533, 12557, 12585, 12608, 12730, 12760, 12778, 12821, 12848, 12889, 12913, 12938, 13005, 13109, 13255, 13313, 13333, 13349, 13380, 13409, 13456, 13532, 13632, 13687, 13722, 13831, 13920, 14056, 14237, 14489, 14516, 14548, 14567, 14577, 14588, 14605, 14674, 14704, 14736, 14766, 14779, 14805, 14825, 14837, 14855, 14869, 14879, 14889, 14901, 14919, 14956, 14974, 14995, 15135, 15141, 15151, 15159, 15169, 15196, 15223, 15242, 15260, 15276, 15599, 15876, 16079, 16140, 16235, 16273, 16289, 16353, 16440, 16532, 16545, 16565, 16718, 16733, 16754, 16803, 16950, 16990, 17395, 17419, 17446, 17485, 17507, 17533, 17547, 17588, 17642, 17729, 17908, 17961, 18019, 18038, 18051, 18136, 18403, 18525, 18637, 18657, 18669, 18701, 18733, 18741, 18808, 18869, 18885, 18918, 19163, 19196, 19382, 19459, 19553, 19603, 19630, 19711, 19740, 19905, 20112, 20225, 20404, 20571, 20581, 20601, 20617, 20648, 20788, 20822, 20867, 20909, 20936, 21079, 21220, 21315, 21473, 21667, 21784, 21812, 21820, 21830, 21850, 21881, 21902, 21914, 21962, 22005, 22137, 22312, 22377, 22423, 22647, 22690, 22754, 22798, 22872, 22888, 22931, 22951, 23092, 23106, 23151, 23207, 23261, 23269, 23294, 23442, 23471, 23487, 23509, 23538, 23653, 23667, 23696, 23785, 23801, 23924, 23965, 24041, 24120, 24169, 24284, 24390, 24459, 24492, 24609, 24635, 24660, 24801, 24954, 25133, 25162, 25303, 25361, 25379, 25404, 25556, 25595, 25624, 25726, 25765, 25995, 26431, 26515, 26748, 26791, 26970, 27151, 27180, 27209, 27269, 27447, 27618, 27755, 27813, 27840, 27978, 28145, 28189, 28303, 28355, 28453, 28483, 28748, 28792, 28836, 29166, 29404, 29439, 29472, 29518, 29655, 29703, 29722, 29738, 29888, 29940, 29988, 30085, 30176, 30237, 30293, 30319, 30688, 30791, 31077, 31095, 31179, 31238, 31365, 31509, 31765, 31781, 31839, 31868, 31933, 31962, 32040, 32086, 32115, 32138, 32182, 32347, 32408, 32528, 32558, 32594, 32710, 32851, 33102, 33162, 33325, 33416, 33552, 33679, 33809, 33905, 33976, 34013, 34052, 34183, 34210, 34250, 34267, 34297, 34361, 34521, 34751, 34971, 35232, 35293, 35401, 35576, 35629, 35686, 35722, 35812, 35851, 35934, 36000, 36042, 36084, 36110, 36136, 36168, 36229, 36241, 36297, 36383, 36437, 36502, 36565, 36632, 36709, 36717, 36723, 36727, 36732, 36767, 36777, 36805, 36817, 36826, 36874, 36892, 36912, 36944, 36953, 36960, 36972, 36981, 36997, 37006, 37018, 37042, 37054, 37076, 37088, 37096, 37123, 37133, 37155, 37171, 37200, 37225, 37249, 37265, 37331, 37451, 37490, 37547, 37586, 37650, 37658, 37667, 37696, 37855, 37988, 38083, 38126, 38171, 38199, 38251, 38320, 38430, 38452, 38564, 38575, 38596, 38608, 38627, 38650, 38673, 38696, 38704, 38746, 38781, 38806, 38822, 38832, 38842, 38863, 38873, 38883, 38939, 38957, 38988, 39015, 39044, 39079, 39112, 39137, 39157, 39169, 39177, 39200, 39218, 39244, 39254, 39270, 39299, 39347, 39383, 39494, 39542, 39630, 39654, 39681, 39697, 39707, 39761, 39803, 39831, 39857, 39887, 39976, 40072, 40197, 40224, 40341, 40388, 40406, 40437, 40470, 40495, 40599, 40656, 40737, 40843, 40896, 40973, 41075, 41208, 41271, 41447, 41507, 41563, 41659, 41751, 41850, 41945, 42078, 42218, 42498, 42514, 42567, 42628, 42663, 42712, 42795, 42809, 42849, 42891, 42922, 43230, 43355, 43662, 43914, 44035, 44259, 44544, 44869, 45196, 45437, 45623, 45824, 45947, 46046, 46060, 46386, 46419, 46450, 46466, 46479, 46491, 46539, 46539, 46655, 46655, 46773, 46891, 46891, 46891, 46927, 46927, 46965, 47005, 47043, 47043, 47089, 47089, 47137, 47185, 47231, 47231, 47271, 47271, 47313, 47355, 47395, 47395, 47416, 47416, 47439, 47464, 47487, 47487, 47519, 47519, 47553, 47589, 47623, 47623, 47655, 47655, 47687, 47723, 47759, 47759, 47928, 47928, 48095, 48264, 48264, 48264, 48337, 48337, 48410, 48483, 48560, 48560, 48769, 48769, 49003, 49239, 49473, 49473, 49535, 49535, 49599, 49663, 49725, 49725, 49837, 49837, 49951, 50065, 50183, 50183, 50285, 50285, 50385, 50487, 50587, 50587, 50732, 50732, 50879, 51028, 51175, 51175, 51496, 51496, 51821, 52148, 52148, 52148, 52167, 52167, 52186, 52207, 52226, 52226, 52262, 52262, 52300, 52340, 52378, 52378, 52404, 52404, 52432, 52462, 52490, 52490, 52503, 52503, 52518, 52535, 52550, 52550, 52567, 52567, 52586, 52607, 52626, 52626, 52651, 52651, 52674, 52699, 52722, 52722, 52735, 52735, 52750, 52767, 52782, 52782, 52795, 52795, 52808, 52819, 52832, 52832, 52845, 52845, 52860, 52877, 52892, 52892, 52911, 52911, 52930, 52947, 52966, 52966, 53027, 53027, 53090, 53155, 53218, 53218, 53253, 53253, 53288, 53321, 53356, 53356, 53480, 53480, 53604, 53726, 53850, 53850, 53900, 53900, 53952, 54006, 54058, 54058, 54110, 54110, 54164, 54220, 54274, 54274, 54287, 54287, 54298, 54311, 54322, 54322, 54344, 54344, 54364, 54386, 54406, 54406, 54432, 54432, 54458, 54486, 54512, 54512, 54532, 54532, 54554, 54578, 54600, 54600, 54694, 54694, 54782, 54874, 54963, 54963, 55038, 55038, 55111, 55186, 55259, 55259, 55289, 55289, 55317, 55347, 55375, 55375, 55390, 55390, 55405, 55420, 55435, 55435, 55526, 55526, 55615, 55704, 55795, 55795, 55819, 55819, 55843, 55871, 55899, 55899, 55935, 55935, 55967, 56003, 56039, 56039, 56098, 56098, 56155, 56214, 56271, 56271, 56314, 56314, 56359, 56406, 56406, 56406, 56440, 56440, 56474, 56512, 56512, 56512, 56618, 56618, 56722, 56828, 56828, 56828, 56859, 56859, 56892, 56927, 56960, 56960, 57042, 57042, 57128, 57216, 57302, 57302, 57314, 57314, 57326, 57338, 57350, 57350, 57384, 57384, 57420, 57458, 57494, 57494, 57534, 57534, 57576, 57618, 57660],
+    [0, 12, 18, 30, 36, 42, 48, 54, 63, 69, 75, 81, 96, 102, 108, 117, 126, 138, 156, 162, 168, 174, 186, 201, 222, 243, 261, 282, 318, 333, 345, 357, 375, 387, 399, 411, 432, 453, 476, 494, 500, 506, 512, 518, 533, 539, 560, 572, 584, 596, 614, 626, 632, 662, 683, 692, 704, 709, 721, 751, 778, 838, 856, 908, 929, 1055, 1076, 1120, 1132, 1236, 1251, 1377, 1401, 1527, 1551, 1638, 1653, 1689, 1710, 1731, 1752, 1773, 1810, 1847, 1884, 1921, 1961, 1988, 2048, 2114, 2165, 2171, 2183, 2198, 2213, 2234, 2240, 2246, 2252, 2264, 2276, 2288, 2318, 2339, 2442, 2481, 2586, 2628, 2760, 2800, 2910, 2916, 2931, 2937, 2949, 2955, 2961, 2967, 2973, 2979, 2985, 2991, 3009, 3018, 3095, 3155, 3161, 3212, 3227, 3233, 3303, 3308, 3362, 3368, 3428, 3437, 3551, 3569, 3572, 3575, 3581, 3587, 3593, 3608, 3611, 3623, 3629, 3635, 3662, 3674, 3740, 3782, 3821, 3851, 3857, 3866, 3878, 3884, 3896, 3914, 3950, 3956, 3962, 3986, 4001, 4067, 4160, 4247, 4295, 4383, 4398, 4413, 4437, 4449, 4470, 4482, 4494, 4506, 4518, 4578, 4590, 4602, 4620, 4632, 4644, 4656, 4668, 4680, 4698, 4722, 4728, 4740, 4749, 4761, 4779, 4803, 4812, 4824, 4836, 4854, 4866, 4884, 4902, 4923, 4932, 4938, 4944, 4950, 4956, 4962, 4989, 5010, 5038, 5092, 5105, 5115, 5172, 5193, 5229, 5268, 5475, 5491, 5520, 5592, 5616, 5637, 5667, 5679, 5691, 5724, 5761, 5782, 5815, 5827, 5845, 5902, 5921, 5939, 5987, 6011, 6017, 6029, 6041, 6053, 6074, 6089, 6095, 6101, 6113, 6119, 6125, 6131, 6146, 6167, 6179, 6185, 6191, 6197, 6203, 6209, 6221, 6227, 6233, 6245, 6257, 6269, 6281, 6287, 6293, 6299, 6305, 6317, 6329, 6341, 6362, 6377, 6443, 6464, 6470, 6482, 6491, 6515, 6527, 6539, 6569, 6634, 6711, 6749, 6755, 6761, 6779, 6788, 6809, 6855, 6903, 6927, 6948, 6993, 7038, 7113, 7201, 7315, 7330, 7342, 7354, 7359, 7365, 7377, 7410, 7428, 7446, 7461, 7473, 7491, 7503, 7512, 7518, 7524, 7530, 7542, 7554, 7566, 7578, 7584, 7606, 7701, 7707, 7713, 7719, 7725, 7746, 7767, 7780, 7792, 7798, 7948, 8092, 8199, 8232, 8265, 8289, 8295, 8331, 8375, 8416, 8431, 8443, 8532, 8541, 8553, 8583, 8661, 8673, 8905, 8921, 8936, 8957, 8963, 8978, 8993, 9005, 9029, 9072, 9164, 9194, 9216, 9222, 9228, 9270, 9405, 9460, 9490, 9502, 9508, 9523, 9547, 9553, 9586, 9622, 9634, 9649, 9787, 9802, 9894, 9918, 9963, 9987, 10002, 10029, 10044, 10123, 10227, 10286, 10357, 10441, 10447, 10453, 10459, 10471, 10528, 10540, 10561, 10576, 10585, 10660, 10726, 10756, 10839, 10920, 10980, 10995, 11001, 11007, 11016, 11028, 11037, 11046, 11070, 11089, 11140, 11225, 11246, 11277, 11394, 11416, 11444, 11459, 11486, 11502, 11523, 11532, 11592, 11598, 11610, 11625, 11651, 11657, 11669, 11771, 11783, 11796, 11808, 11830, 11880, 11886, 11898, 11934, 11937, 12015, 12027, 12072, 12111, 12135, 12183, 12252, 12290, 12308, 12368, 12383, 12398, 12487, 12571, 12676, 12691, 12765, 12802, 12808, 12820, 12921, 12936, 12948, 12981, 12999, 13096, 13321, 13379, 13510, 13522, 13610, 13691, 13709, 13727, 13745, 13799, 13862, 13943, 13961, 13973, 14045, 14120, 14138, 14180, 14207, 14255, 14273, 14416, 14428, 14443, 14602, 14719, 14731, 14743, 14761, 14824, 14845, 14851, 14857, 14926, 14941, 14956, 14995, 15022, 15060, 15078, 15093, 15351, 15405, 15569, 15575, 15646, 15670, 15748, 15825, 15986, 15995, 16013, 16028, 16048, 16063, 16113, 16134, 16146, 16155, 16167, 16263, 16290, 16339, 16360, 16382, 16431, 16504, 16624, 16660, 16757, 16813, 16891, 16968, 17058, 17128, 17179, 17204, 17226, 17297, 17316, 17338, 17357, 17375, 17415, 17487, 17602, 17714, 17824, 17857, 17920, 18016, 18047, 18078, 18100, 18149, 18171, 18226, 18263, 18282, 18301, 18323, 18344, 18380, 18413, 18436, 18469, 18509, 18528, 18563, 18598, 18643, 18685, 18700, 18706, 18712, 18715, 18742, 18748, 18780, 18791, 18802, 18837, 18855, 18867, 18889, 18896, 18904, 18910, 18917, 18926, 18932, 18935, 18941, 18944, 18950, 18956, 18962, 18968, 18974, 18983, 18989, 19001, 19013, 19030, 19036, 19072, 19141, 19156, 19192, 19217, 19253, 19259, 19266, 19282, 19340, 19421, 19493, 19520, 19559, 19586, 19607, 19628, 19661, 19673, 19747, 19758, 19767, 19773, 19784, 19796, 19808, 19819, 19825, 19849, 19864, 19876, 19882, 19888, 19900, 19906, 19915, 19921, 19936, 19942, 19955, 19964, 19973, 19985, 19997, 20003, 20015, 20027, 20033, 20039, 20051, 20066, 20072, 20081, 20087, 20105, 20117, 20171, 20198, 20242, 20263, 20282, 20295, 20301, 20322, 20340, 20352, 20358, 20373, 20418, 20472, 20544, 20558, 20618, 20645, 20651, 20666, 20693, 20708, 20787, 20821, 20867, 20924, 20958, 21004, 21061, 21141, 21188, 21316, 21346, 21376, 21446, 21516, 21572, 21628, 21708, 21765, 21900, 21906, 21927, 21951, 21963, 21978, 22013, 22019, 22029, 22039, 22051, 22239, 22302, 22481, 22597, 22648, 22756, 22879, 23027, 23180, 23288, 23384, 23483, 23538, 23584, 23600, 23801, 23813, 23846, 23852, 23863, 23869, 23905, 23905, 23905, 23905, 23905, 23905, 23959, 23959, 23959, 23959, 23959, 23959, 23983, 23983, 23983, 23983, 23983, 23983, 24016, 24016, 24016, 24016, 24016, 24016, 24052, 24052, 24052, 24052, 24052, 24052, 24072, 24072, 24072, 24072, 24072, 24072, 24096, 24096, 24096, 24096, 24096, 24096, 24123, 24123, 24123, 24123, 24123, 24123, 24218, 24218, 24218, 24218, 24218, 24218, 24263, 24263, 24263, 24263, 24263, 24263, 24369, 24369, 24369, 24369, 24369, 24369, 24402, 24402, 24402, 24402, 24402, 24402, 24459, 24459, 24459, 24459, 24459, 24459, 24518, 24518, 24518, 24518, 24518, 24518, 24597, 24597, 24597, 24597, 24597, 24597, 24738, 24738, 24738, 24738, 24738, 24738, 24752, 24752, 24752, 24752, 24752, 24752, 24770, 24770, 24770, 24770, 24770, 24770, 24785, 24785, 24785, 24785, 24785, 24785, 24799, 24799, 24799, 24799, 24799, 24799, 24813, 24813, 24813, 24813, 24813, 24813, 24827, 24827, 24827, 24827, 24827, 24827, 24841, 24841, 24841, 24841, 24841, 24841, 24858, 24858, 24858, 24858, 24858, 24858, 24872, 24872, 24883, 24883, 24883, 24883, 24894, 24894, 24894, 24894, 24894, 24894, 24930, 24930, 24930, 24930, 24930, 24930, 24945, 24945, 24945, 24945, 24945, 24945, 25008, 25008, 25008, 25008, 25008, 25008, 25044, 25044, 25044, 25044, 25044, 25044, 25080, 25080, 25080, 25080, 25080, 25080, 25091, 25091, 25091, 25091, 25091, 25091, 25102, 25102, 25102, 25102, 25102, 25102, 25116, 25116, 25116, 25116, 25116, 25116, 25127, 25127, 25127, 25127, 25127, 25127, 25167, 25167, 25167, 25167, 25167, 25167, 25201, 25201, 25201, 25201, 25201, 25201, 25222, 25222, 25222, 25222, 25222, 25222, 25236, 25236, 25236, 25236, 25236, 25236, 25269, 25269, 25269, 25269, 25269, 25269, 25286, 25286, 25286, 25286, 25286, 25286, 25306, 25306, 25306, 25306, 25306, 25306, 25340, 25340, 25340, 25340, 25340, 25340, 25381, 25381, 25381, 25381, 25381, 25381, 25404, 25404, 25404, 25404, 25404, 25404, 25464, 25464, 25464, 25464, 25464, 25464, 25494, 25494, 25494, 25494, 25494, 25494, 25541, 25541, 25541, 25541, 25541, 25541, 25556, 25556, 25556, 25556, 25556, 25556, 25582, 25582, 25582, 25582, 25582, 25582, 25605],
 ];
 
 /// The plain texts: no placeholders, the language's own words as they are.
@@ -17728,2002 +17766,2007 @@ pub mod text {
     pub fn playlists_empty() -> &'static str {
         super::super::get(237)
     }
+    /// This playlist is empty.
+    #[inline]
+    pub fn playlist_empty() -> &'static str {
+        super::super::get(238)
+    }
     /// Favorites
     #[inline]
     pub fn auto_favorites() -> &'static str {
-        super::super::get(238)
+        super::super::get(239)
     }
     /// Recently added
     #[inline]
     pub fn auto_recently_added() -> &'static str {
-        super::super::get(239)
+        super::super::get(240)
     }
     /// Most played
     #[inline]
     pub fn auto_most_played() -> &'static str {
-        super::super::get(240)
+        super::super::get(241)
     }
     /// Recently played
     #[inline]
     pub fn auto_recently_played() -> &'static str {
-        super::super::get(241)
+        super::super::get(242)
     }
     /// Untitled playlist
     #[inline]
     pub fn untitled_playlist() -> &'static str {
-        super::super::get(242)
+        super::super::get(243)
     }
     /// Custom order
     #[inline]
     pub fn sort_custom() -> &'static str {
-        super::super::get(243)
+        super::super::get(244)
     }
     /// Album
     #[inline]
     pub fn sort_album() -> &'static str {
-        super::super::get(244)
+        super::super::get(245)
     }
     /// Duration
     #[inline]
     pub fn sort_duration() -> &'static str {
-        super::super::get(245)
+        super::super::get(246)
     }
     /// Plays
     #[inline]
     pub fn sort_plays() -> &'static str {
-        super::super::get(246)
+        super::super::get(247)
     }
     /// Name
     #[inline]
     pub fn sort_name() -> &'static str {
-        super::super::get(247)
+        super::super::get(248)
     }
     /// Tree
     #[inline]
     pub fn folders_tree() -> &'static str {
-        super::super::get(248)
+        super::super::get(249)
     }
     /// List
     #[inline]
     pub fn folders_list() -> &'static str {
-        super::super::get(249)
+        super::super::get(250)
     }
     /// Show as an album
     #[inline]
     pub fn show_as_album() -> &'static str {
-        super::super::get(250)
+        super::super::get(251)
     }
     /// Stop showing as an album
     #[inline]
     pub fn stop_as_album() -> &'static str {
-        super::super::get(251)
+        super::super::get(252)
     }
     /// RECENT SEARCHES
     #[inline]
     pub fn recent_searches() -> &'static str {
-        super::super::get(252)
+        super::super::get(253)
     }
     /// Clear
     #[inline]
     pub fn clear() -> &'static str {
-        super::super::get(253)
+        super::super::get(254)
     }
     /// Forget
     #[inline]
     pub fn forget() -> &'static str {
-        super::super::get(254)
+        super::super::get(255)
     }
     /// Title
     #[inline]
     pub fn info_title() -> &'static str {
-        super::super::get(255)
+        super::super::get(256)
     }
     /// Artist
     #[inline]
     pub fn info_artist() -> &'static str {
-        super::super::get(256)
+        super::super::get(257)
     }
     /// Album
     #[inline]
     pub fn info_album() -> &'static str {
-        super::super::get(257)
+        super::super::get(258)
     }
     /// Album artist
     #[inline]
     pub fn info_album_artist() -> &'static str {
-        super::super::get(258)
+        super::super::get(259)
     }
     /// Genre
     #[inline]
     pub fn info_genre() -> &'static str {
-        super::super::get(259)
+        super::super::get(260)
     }
     /// Year
     #[inline]
     pub fn info_year() -> &'static str {
-        super::super::get(260)
+        super::super::get(261)
     }
     /// Track
     #[inline]
     pub fn info_track() -> &'static str {
-        super::super::get(261)
+        super::super::get(262)
     }
     /// Total tracks
     #[inline]
     pub fn info_track_total() -> &'static str {
-        super::super::get(262)
+        super::super::get(263)
     }
     /// Disc
     #[inline]
     pub fn info_disc() -> &'static str {
-        super::super::get(263)
+        super::super::get(264)
     }
     /// Total discs
     #[inline]
     pub fn info_disc_total() -> &'static str {
-        super::super::get(264)
+        super::super::get(265)
     }
     /// Lyrics
     #[inline]
     pub fn info_lyrics() -> &'static str {
-        super::super::get(265)
+        super::super::get(266)
     }
     /// Duration
     #[inline]
     pub fn info_duration() -> &'static str {
-        super::super::get(266)
+        super::super::get(267)
     }
     /// Format
     #[inline]
     pub fn info_format() -> &'static str {
-        super::super::get(267)
+        super::super::get(268)
     }
     /// File
     #[inline]
     pub fn info_file() -> &'static str {
-        super::super::get(268)
+        super::super::get(269)
     }
     /// Plays
     #[inline]
     pub fn info_plays() -> &'static str {
-        super::super::get(269)
+        super::super::get(270)
     }
     /// First released
     #[inline]
     pub fn info_first_released() -> &'static str {
-        super::super::get(270)
+        super::super::get(271)
     }
     /// Not played yet
     #[inline]
     pub fn info_not_played() -> &'static str {
-        super::super::get(271)
+        super::super::get(272)
     }
     /// Reading the file…
     #[inline]
     pub fn reading_file() -> &'static str {
-        super::super::get(272)
+        super::super::get(273)
     }
     /// Saving…
     #[inline]
     pub fn saving() -> &'static str {
-        super::super::get(273)
+        super::super::get(274)
     }
     /// Saved into the file itself, so every app sees the correction.
     #[inline]
     pub fn edit_note() -> &'static str {
-        super::super::get(274)
+        super::super::get(275)
     }
     /// Discard your changes?
     #[inline]
     pub fn discard_title() -> &'static str {
-        super::super::get(275)
+        super::super::get(276)
     }
     /// Discard
     #[inline]
     pub fn discard() -> &'static str {
-        super::super::get(276)
+        super::super::get(277)
     }
     /// Keep editing
     #[inline]
     pub fn keep_editing() -> &'static str {
-        super::super::get(277)
+        super::super::get(278)
     }
     /// Different values
     #[inline]
     pub fn bulk_different() -> &'static str {
-        super::super::get(278)
+        super::super::get(279)
     }
     /// Remove from every file
     #[inline]
     pub fn bulk_remove_field() -> &'static str {
-        super::super::get(279)
+        super::super::get(280)
     }
     /// Keep as it is
     #[inline]
     pub fn bulk_keep_field() -> &'static str {
-        super::super::get(280)
+        super::super::get(281)
     }
     /// will be removed
     #[inline]
     pub fn bulk_will_remove() -> &'static str {
-        super::super::get(281)
+        super::super::get(282)
     }
     /// None of these files can be edited.
     #[inline]
     pub fn bulk_nothing() -> &'static str {
-        super::super::get(282)
+        super::super::get(283)
     }
     /// Track and disc numbers must be whole numbers from 1 to 999.
     #[inline]
     pub fn tag_bad_number() -> &'static str {
-        super::super::get(283)
+        super::super::get(284)
     }
     /// The year must be four digits, like 1999, or a date like 1999-05-03.
     #[inline]
     pub fn tag_bad_year() -> &'static str {
-        super::super::get(284)
+        super::super::get(285)
     }
     /// The picture is not a JPEG or PNG image.
     #[inline]
     pub fn tag_bad_image() -> &'static str {
-        super::super::get(285)
+        super::super::get(286)
     }
     /// Cover
     #[inline]
     pub fn info_cover() -> &'static str {
-        super::super::get(286)
+        super::super::get(287)
     }
     /// Replace
     #[inline]
     pub fn cover_replace() -> &'static str {
-        super::super::get(287)
+        super::super::get(288)
     }
     /// Keep current
     #[inline]
     pub fn cover_keep() -> &'static str {
-        super::super::get(288)
+        super::super::get(289)
     }
     /// New cover
     #[inline]
     pub fn cover_new() -> &'static str {
-        super::super::get(289)
+        super::super::get(290)
     }
     /// The cover will be removed.
     #[inline]
     pub fn cover_removed() -> &'static str {
-        super::super::get(290)
+        super::super::get(291)
     }
     /// LatentJam can't edit this kind of file.
     #[inline]
     pub fn tag_unsupported() -> &'static str {
-        super::super::get(291)
+        super::super::get(292)
     }
     /// This file looks damaged, so it is left as it is.
     #[inline]
     pub fn tag_damaged() -> &'static str {
-        super::super::get(292)
+        super::super::get(293)
     }
     /// This file could not be read.
     #[inline]
     pub fn tag_unreadable() -> &'static str {
-        super::super::get(293)
+        super::super::get(294)
     }
     /// The file is no longer there.
     #[inline]
     pub fn tag_missing() -> &'static str {
-        super::super::get(294)
+        super::super::get(295)
     }
     /// This file is on storage that can't be written to.
     #[inline]
     pub fn tag_read_only() -> &'static str {
-        super::super::get(295)
+        super::super::get(296)
     }
     /// Could not write to this file. It was left as it was.
     #[inline]
     pub fn tag_failed() -> &'static str {
-        super::super::get(296)
+        super::super::get(297)
     }
     /// Not enough free space to save these tags safely. Nothing was changed.
     #[inline]
     pub fn tag_no_space() -> &'static str {
-        super::super::get(297)
+        super::super::get(298)
     }
     /// Saving was interrupted. LatentJam will finish or undo it the next time it is allowed to write the file.
     #[inline]
     pub fn tag_recovery_pending() -> &'static str {
-        super::super::get(298)
+        super::super::get(299)
     }
     /// This file's tags changed after the form was opened. Close the form and open it again to see them as they are now.
     #[inline]
     pub fn tag_changed_since() -> &'static str {
-        super::super::get(299)
+        super::super::get(300)
     }
     /// Tags saved
     #[inline]
     pub fn tags_saved() -> &'static str {
-        super::super::get(300)
+        super::super::get(301)
     }
     /// You lately
     #[inline]
     pub fn stats_lately() -> &'static str {
-        super::super::get(301)
+        super::super::get(302)
     }
     /// Your numbers
     #[inline]
     pub fn stats_numbers() -> &'static str {
-        super::super::get(302)
+        super::super::get(303)
     }
     /// 7 days
     #[inline]
     pub fn stats_week() -> &'static str {
-        super::super::get(303)
+        super::super::get(304)
     }
     /// 30 days
     #[inline]
     pub fn stats_month() -> &'static str {
-        super::super::get(304)
+        super::super::get(305)
     }
     /// All time
     #[inline]
     pub fn stats_all() -> &'static str {
-        super::super::get(305)
+        super::super::get(306)
     }
     /// Nothing has been played in this period yet.
     #[inline]
     pub fn stats_empty() -> &'static str {
-        super::super::get(306)
+        super::super::get(307)
     }
     /// On repeat now
     #[inline]
     pub fn stats_on_repeat() -> &'static str {
-        super::super::get(307)
+        super::super::get(308)
     }
     /// Your daily rhythm
     #[inline]
     pub fn stats_rhythm() -> &'static str {
-        super::super::get(308)
+        super::super::get(309)
     }
     /// When you listen
     #[inline]
     pub fn stats_when() -> &'static str {
-        super::super::get(309)
+        super::super::get(310)
     }
     /// Your top
     #[inline]
     pub fn stats_top() -> &'static str {
-        super::super::get(310)
+        super::super::get(311)
     }
     /// How you listen
     #[inline]
     pub fn stats_how() -> &'static str {
-        super::super::get(311)
+        super::super::get(312)
     }
     /// Plays
     #[inline]
     pub fn stats_plays() -> &'static str {
-        super::super::get(312)
+        super::super::get(313)
     }
     /// Tracks
     #[inline]
     pub fn stats_tracks() -> &'static str {
-        super::super::get(313)
+        super::super::get(314)
     }
     /// Artists
     #[inline]
     pub fn stats_artists() -> &'static str {
-        super::super::get(314)
+        super::super::get(315)
     }
     /// Albums
     #[inline]
     pub fn stats_albums() -> &'static str {
-        super::super::get(315)
+        super::super::get(316)
     }
     /// Genres
     #[inline]
     pub fn stats_genres() -> &'static str {
-        super::super::get(316)
+        super::super::get(317)
     }
     /// Streak
     #[inline]
     pub fn stats_streak() -> &'static str {
-        super::super::get(317)
+        super::super::get(318)
     }
     /// Record
     #[inline]
     pub fn stats_record() -> &'static str {
-        super::super::get(318)
+        super::super::get(319)
     }
     /// Finished
     #[inline]
     pub fn stats_finished() -> &'static str {
-        super::super::get(319)
+        super::super::get(320)
     }
     /// Partly heard
     #[inline]
     pub fn stats_partly() -> &'static str {
-        super::super::get(320)
+        super::super::get(321)
     }
     /// Skipped
     #[inline]
     pub fn stats_skipped() -> &'static str {
-        super::super::get(321)
+        super::super::get(322)
     }
     /// Played in SMART mode
     #[inline]
     pub fn stats_smart_mode() -> &'static str {
-        super::super::get(322)
+        super::super::get(323)
     }
     /// Shares of all starts. Finished = heard to 85%, skipped = left in the first 30 s.
     #[inline]
     pub fn stats_finish_note() -> &'static str {
-        super::super::get(323)
+        super::super::get(324)
     }
     /// Night
     #[inline]
     pub fn stats_night() -> &'static str {
-        super::super::get(324)
+        super::super::get(325)
     }
     /// Morning
     #[inline]
     pub fn stats_morning() -> &'static str {
-        super::super::get(325)
+        super::super::get(326)
     }
     /// Afternoon
     #[inline]
     pub fn stats_afternoon() -> &'static str {
-        super::super::get(326)
+        super::super::get(327)
     }
     /// Evening
     #[inline]
     pub fn stats_evening() -> &'static str {
-        super::super::get(327)
+        super::super::get(328)
     }
     /// Typical session
     #[inline]
     pub fn stats_typical() -> &'static str {
-        super::super::get(328)
+        super::super::get(329)
     }
     /// Longest session
     #[inline]
     pub fn stats_longest() -> &'static str {
-        super::super::get(329)
+        super::super::get(330)
     }
     /// Show 10
     #[inline]
     pub fn stats_show_10() -> &'static str {
-        super::super::get(330)
+        super::super::get(331)
     }
     /// Show 5
     #[inline]
     pub fn stats_show_5() -> &'static str {
-        super::super::get(331)
+        super::super::get(332)
     }
     /// Today
     #[inline]
     pub fn stats_today() -> &'static str {
-        super::super::get(332)
+        super::super::get(333)
     }
     /// Listening history is paused. Your saved statistics are still here; new listens won’t be added until history is enabled in Privacy settings.
     #[inline]
     pub fn stats_paused() -> &'static str {
-        super::super::get(333)
+        super::super::get(334)
     }
     /// Based on saved history, in this device’s time zone; updated when a track ends or changes. Lists show tracks still in your library.
     #[inline]
     pub fn stats_note() -> &'static str {
-        super::super::get(334)
+        super::super::get(335)
     }
     /// Based on saved history. Days and hours are counted in UTC: this computer's time zone could not be read.
     #[inline]
     pub fn stats_note_utc() -> &'static str {
-        super::super::get(335)
+        super::super::get(336)
     }
     /// Reading your listening history…
     #[inline]
     pub fn stats_loading() -> &'static str {
-        super::super::get(336)
+        super::super::get(337)
     }
     /// Could not load listening statistics.
     #[inline]
     pub fn stats_load_failed() -> &'static str {
-        super::super::get(337)
+        super::super::get(338)
     }
     /// Artists on repeat
     #[inline]
     pub fn stats_artists_on_repeat() -> &'static str {
-        super::super::get(338)
+        super::super::get(339)
     }
     /// Playlist
     #[inline]
     pub fn stats_playlist() -> &'static str {
-        super::super::get(339)
+        super::super::get(340)
     }
     /// More appears as you listen
     #[inline]
     pub fn stats_more_appears() -> &'static str {
-        super::super::get(340)
+        super::super::get(341)
     }
     /// On repeat now — after a week of listening
     #[inline]
     pub fn stats_unlock_on_repeat() -> &'static str {
-        super::super::get(341)
+        super::super::get(342)
     }
     /// Slipping away — after three months of listening
     #[inline]
     pub fn stats_unlock_slipping() -> &'static str {
-        super::super::get(342)
+        super::super::get(343)
     }
     /// Over time
     #[inline]
     pub fn stats_over_time() -> &'static str {
-        super::super::get(343)
+        super::super::get(344)
     }
     /// Slipping away
     #[inline]
     pub fn stats_slipping_away() -> &'static str {
-        super::super::get(344)
+        super::super::get(345)
     }
     /// Favourites you often chose yourself, not played in LatentJam for two months or more.
     #[inline]
     pub fn stats_slipping_note() -> &'static str {
-        super::super::get(345)
+        super::super::get(346)
     }
     /// A year ago
     #[inline]
     pub fn stats_year_ago() -> &'static str {
-        super::super::get(346)
+        super::super::get(347)
     }
     /// Your patterns
     #[inline]
     pub fn stats_patterns() -> &'static str {
-        super::super::get(347)
+        super::super::get(348)
     }
     /// Picking the same artist again
     #[inline]
     pub fn stats_same_artist() -> &'static str {
-        super::super::get(348)
+        super::super::get(349)
     }
     /// When you pick the next track yourself. Includes starting an artist’s page.
     #[inline]
     pub fn stats_same_artist_note() -> &'static str {
-        super::super::get(349)
+        super::super::get(350)
     }
     /// Often heard next
     #[inline]
     pub fn stats_heard_next() -> &'static str {
-        super::super::get(350)
+        super::super::get(351)
     }
     /// Tracks you pick or let play to the end, in at least three separate sessions. Album and playlist order doesn’t count; skips weaken a link. Marked links are ones SMART itself put next, which it doesn’t treat as your habit.
     #[inline]
     pub fn stats_heard_next_note() -> &'static str {
-        super::super::get(351)
+        super::super::get(352)
     }
     /// placed by SMART
     #[inline]
     pub fn stats_smart_placed() -> &'static str {
-        super::super::get(352)
+        super::super::get(353)
     }
     /// Your library
     #[inline]
     pub fn stats_library() -> &'static str {
-        super::super::get(353)
+        super::super::get(354)
     }
     /// Played at least once
     #[inline]
     pub fn stats_played_once() -> &'static str {
-        super::super::get(354)
+        super::super::get(355)
     }
     /// Decades
     #[inline]
     pub fn stats_decades() -> &'static str {
-        super::super::get(355)
+        super::super::get(356)
     }
     /// New and familiar
     #[inline]
     pub fn stats_new_and_familiar() -> &'static str {
-        super::super::get(356)
+        super::super::get(357)
     }
     /// Familiar
     #[inline]
     pub fn stats_familiar() -> &'static str {
-        super::super::get(357)
+        super::super::get(358)
     }
     /// New to you
     #[inline]
     pub fn stats_new_tracks() -> &'static str {
-        super::super::get(358)
+        super::super::get(359)
     }
     /// New artists that stuck
     #[inline]
     pub fn stats_stuck() -> &'static str {
-        super::super::get(359)
+        super::super::get(360)
     }
     /// New artists that stuck · last 3 months
     #[inline]
     pub fn stats_stuck_recent() -> &'static str {
-        super::super::get(360)
+        super::super::get(361)
     }
     /// New to you = first played in LatentJam. Your library may be older than the app.
     #[inline]
     pub fn stats_new_note() -> &'static str {
-        super::super::get(361)
+        super::super::get(362)
     }
     /// Your listening over time
     #[inline]
     pub fn stats_activity_over_time() -> &'static str {
-        super::super::get(362)
+        super::super::get(363)
     }
     /// By year · listening time
     #[inline]
     pub fn stats_activity_years() -> &'static str {
-        super::super::get(363)
+        super::super::get(364)
     }
     /// This month
     #[inline]
     pub fn stats_this_month() -> &'static str {
-        super::super::get(364)
+        super::super::get(365)
     }
     /// This year
     #[inline]
     pub fn stats_this_year() -> &'static str {
-        super::super::get(365)
+        super::super::get(366)
     }
     /// No listening in these calendar days yet.
     #[inline]
     pub fn stats_recent_empty() -> &'static str {
-        super::super::get(366)
+        super::super::get(367)
     }
     /// Plays from each playlist. Tracks SMART added and listens from before LatentJam recorded where a track was started do not count.
     #[inline]
     pub fn stats_playlists_note() -> &'static str {
-        super::super::get(367)
+        super::super::get(368)
     }
     /// Share of plays started with SMART shuffle enabled
     #[inline]
     pub fn stats_smart_detail() -> &'static str {
-        super::super::get(368)
+        super::super::get(369)
     }
     /// Appears after a few listening sessions in this period
     #[inline]
     pub fn stats_locked_sessions() -> &'static str {
-        super::super::get(369)
+        super::super::get(370)
     }
     /// PREFERENCES
     #[inline]
     pub fn set_preferences() -> &'static str {
-        super::super::get(370)
+        super::super::get(371)
     }
     /// MUSIC
     #[inline]
     pub fn set_music() -> &'static str {
-        super::super::get(371)
+        super::super::get(372)
     }
     /// DATA & SUPPORT
     #[inline]
     pub fn set_data() -> &'static str {
-        super::super::get(372)
+        super::super::get(373)
     }
     /// Theme, shape and language
     #[inline]
     pub fn set_appearance_sub() -> &'static str {
-        super::super::get(373)
+        super::super::get(374)
     }
     /// Sound
     #[inline]
     pub fn set_sound() -> &'static str {
-        super::super::get(374)
+        super::super::get(375)
     }
     /// Equalizer, output level and transitions
     #[inline]
     pub fn set_sound_sub() -> &'static str {
-        super::super::get(375)
+        super::super::get(376)
     }
     /// Folders, refresh and hidden tracks
     #[inline]
     pub fn set_library_sub() -> &'static str {
-        super::super::get(376)
+        super::super::get(377)
     }
     /// SMART engine
     #[inline]
     pub fn set_smart() -> &'static str {
-        super::super::get(377)
+        super::super::get(378)
     }
     /// Library analysis
     #[inline]
     pub fn set_smart_sub() -> &'static str {
-        super::super::get(378)
+        super::super::get(379)
     }
     /// SMART builds the queue from how your tracks sound. Each track is listened to once, on this computer; nothing leaves it.
     #[inline]
     pub fn set_smart_body() -> &'static str {
-        super::super::get(379)
+        super::super::get(380)
     }
     /// Library analysis
     #[inline]
     pub fn analysis() -> &'static str {
-        super::super::get(380)
+        super::super::get(381)
     }
     /// This copy of LatentJam came without the analysis models, so nothing is analysed. Music plays as usual.
     #[inline]
     pub fn analysis_no_models() -> &'static str {
-        super::super::get(381)
+        super::super::get(382)
     }
     /// Starts when the library has been read
     #[inline]
     pub fn analysis_waiting_library() -> &'static str {
-        super::super::get(382)
+        super::super::get(383)
     }
     /// Add a music folder to analyse its tracks
     #[inline]
     pub fn analysis_no_tracks() -> &'static str {
-        super::super::get(383)
+        super::super::get(384)
     }
     /// Syncing library…
     #[inline]
     pub fn analysis_syncing() -> &'static str {
-        super::super::get(384)
+        super::super::get(385)
     }
     /// Starting…
     #[inline]
     pub fn analysis_starting() -> &'static str {
-        super::super::get(385)
+        super::super::get(386)
     }
     /// Waiting: continues when charging
     #[inline]
     pub fn analysis_waiting_battery() -> &'static str {
-        super::super::get(386)
+        super::super::get(387)
     }
     /// Analysis stopped
     #[inline]
     pub fn analysis_stopped() -> &'static str {
-        super::super::get(387)
+        super::super::get(388)
     }
     /// LatentJam was updated while it was running. Quit it and start it again to go on analysing.
     #[inline]
     pub fn analysis_stopped_updated() -> &'static str {
-        super::super::get(388)
+        super::super::get(389)
     }
     /// The analysis models could not be loaded. Quit LatentJam and start it again; if that does not help, install it again.
     #[inline]
     pub fn analysis_stopped_models() -> &'static str {
-        super::super::get(389)
+        super::super::get(390)
     }
     /// The analysis could not be started. Quit LatentJam and start it again.
     #[inline]
     pub fn analysis_stopped_start() -> &'static str {
-        super::super::get(390)
+        super::super::get(391)
     }
     /// The analysis stopped unexpectedly several times. It is tried again the next time you start LatentJam.
     #[inline]
     pub fn analysis_stopped_crashes() -> &'static str {
-        super::super::get(391)
+        super::super::get(392)
     }
     /// Several files in a row took too long to read. The drive with your music may not be responding.
     #[inline]
     pub fn analysis_stopped_no_answer() -> &'static str {
-        super::super::get(392)
+        super::super::get(393)
     }
     /// Pause
     #[inline]
     pub fn analysis_pause() -> &'static str {
-        super::super::get(393)
+        super::super::get(394)
     }
     /// Continue
     #[inline]
     pub fn analysis_continue() -> &'static str {
-        super::super::get(394)
+        super::super::get(395)
     }
     /// Show
     #[inline]
     pub fn analysis_show() -> &'static str {
-        super::super::get(395)
+        super::super::get(396)
     }
     /// Analysis problems
     #[inline]
     pub fn analysis_problems() -> &'static str {
-        super::super::get(396)
+        super::super::get(397)
     }
     /// Tracks SMART could not analyse. Your music stays playable.
     #[inline]
     pub fn analysis_problems_body() -> &'static str {
-        super::super::get(397)
+        super::super::get(398)
     }
     /// Try all again
     #[inline]
     pub fn analysis_retry_all() -> &'static str {
-        super::super::get(398)
+        super::super::get(399)
     }
     /// Continue analysis too?
     #[inline]
     pub fn analysis_retry_continue_title() -> &'static str {
-        super::super::get(399)
+        super::super::get(400)
     }
     /// Retry and continue
     #[inline]
     pub fn analysis_retry_continue_yes() -> &'static str {
-        super::super::get(400)
+        super::super::get(401)
     }
     /// Only retry
     #[inline]
     pub fn analysis_retry_continue_no() -> &'static str {
-        super::super::get(401)
+        super::super::get(402)
     }
     /// The analysis stopped on this file twice. The file is skipped until it changes.
     #[inline]
     pub fn analysis_file_skipped() -> &'static str {
-        super::super::get(402)
+        super::super::get(403)
     }
     /// This file took too long to analyse. It is skipped until it changes.
     #[inline]
     pub fn analysis_file_too_long() -> &'static str {
-        super::super::get(403)
+        super::super::get(404)
     }
     /// Could not be analysed when it was last tried.
     #[inline]
     pub fn analysis_file_earlier() -> &'static str {
-        super::super::get(404)
+        super::super::get(405)
     }
     /// The file could not be read. It may be missing, or LatentJam may not be allowed to read it.
     #[inline]
     pub fn analysis_file_unreadable() -> &'static str {
-        super::super::get(405)
+        super::super::get(406)
     }
     /// Its sound could not be analysed. The file may be damaged, too short or in a format that is not supported.
     #[inline]
     pub fn analysis_file_unusable() -> &'static str {
-        super::super::get(406)
+        super::super::get(407)
     }
     /// The analysis failed on this file. The file itself may be fine.
     #[inline]
     pub fn analysis_file_other() -> &'static str {
-        super::super::get(407)
+        super::super::get(408)
     }
     /// Analysis paused
     #[inline]
     pub fn analysis_sidebar_paused() -> &'static str {
-        super::super::get(408)
+        super::super::get(409)
     }
     /// Status
     #[inline]
     pub fn smart_status() -> &'static str {
-        super::super::get(409)
+        super::super::get(410)
     }
     /// Engine
     #[inline]
     pub fn smart_engine() -> &'static str {
-        super::super::get(410)
+        super::super::get(411)
     }
     /// Library
     #[inline]
     pub fn smart_library() -> &'static str {
-        super::super::get(411)
+        super::super::get(412)
     }
     /// Sound fingerprints
     #[inline]
     pub fn smart_fingerprints() -> &'static str {
-        super::super::get(412)
+        super::super::get(413)
     }
     /// Not started
     #[inline]
     pub fn smart_not_started() -> &'static str {
-        super::super::get(413)
+        super::super::get(414)
     }
     /// Ready
     #[inline]
     pub fn smart_ready() -> &'static str {
-        super::super::get(414)
+        super::super::get(415)
     }
     /// Loading library…
     #[inline]
     pub fn smart_library_loading() -> &'static str {
-        super::super::get(415)
+        super::super::get(416)
     }
     /// Rebuild SMART analysis
     #[inline]
     pub fn smart_rebuild() -> &'static str {
-        super::super::get(416)
+        super::super::get(417)
     }
     /// Delete local fingerprints and analyse the visible library again.
     #[inline]
     pub fn smart_rebuild_body() -> &'static str {
-        super::super::get(417)
+        super::super::get(418)
     }
     /// Rebuild all SMART analysis? Music files, playlists and listening history are unchanged.
     #[inline]
     pub fn smart_rebuild_confirm() -> &'static str {
-        super::super::get(418)
+        super::super::get(419)
     }
     /// Pause to rebuild
     #[inline]
     pub fn smart_pause_to_rebuild() -> &'static str {
-        super::super::get(419)
+        super::super::get(420)
     }
     /// Export SMART log (test)
     #[inline]
     pub fn smart_log_export() -> &'static str {
-        super::super::get(420)
+        super::super::get(421)
     }
     /// What SMART offered and what became of each track, kept only on this device. Saves a copy for product checks.
     #[inline]
     pub fn smart_log_export_body() -> &'static str {
-        super::super::get(421)
+        super::super::get(422)
     }
     /// SMART log exported
     #[inline]
     pub fn smart_log_exported() -> &'static str {
-        super::super::get(422)
+        super::super::get(423)
     }
     /// Could not export the SMART log.
     #[inline]
     pub fn smart_log_failed() -> &'static str {
-        super::super::get(423)
+        super::super::get(424)
     }
     /// Privacy and data
     #[inline]
     pub fn set_privacy() -> &'static str {
-        super::super::get(424)
+        super::super::get(425)
     }
     /// Listening history and recent searches
     #[inline]
     pub fn set_privacy_sub() -> &'static str {
-        super::super::get(425)
+        super::super::get(426)
     }
     /// About LatentJam
     #[inline]
     pub fn set_about() -> &'static str {
-        super::super::get(426)
+        super::super::get(427)
     }
     /// License and source code
     #[inline]
     pub fn set_about_sub() -> &'static str {
-        super::super::get(427)
+        super::super::get(428)
     }
     /// Equalizer
     #[inline]
     pub fn equalizer() -> &'static str {
-        super::super::get(428)
+        super::super::get(429)
     }
     /// Choose a preset to turn it on, or adjust the bands to your taste.
     #[inline]
     pub fn eq_note() -> &'static str {
-        super::super::get(429)
+        super::super::get(430)
     }
     /// Presets
     #[inline]
     pub fn presets() -> &'static str {
-        super::super::get(430)
+        super::super::get(431)
     }
     /// Frequency response
     #[inline]
     pub fn freq_response() -> &'static str {
-        super::super::get(431)
+        super::super::get(432)
     }
     /// Frequency in Hz · gain in dB
     #[inline]
     pub fn freq_note() -> &'static str {
-        super::super::get(433)
+        super::super::get(434)
     }
     /// Bass
     #[inline]
     pub fn bass() -> &'static str {
-        super::super::get(434)
+        super::super::get(435)
     }
     /// Output level
     #[inline]
     pub fn output_level() -> &'static str {
-        super::super::get(435)
+        super::super::get(436)
     }
     /// Lowers everything that plays, before the equalizer: room for raised bands without clipping.
     #[inline]
     pub fn output_level_note() -> &'static str {
-        super::super::get(436)
+        super::super::get(437)
     }
     /// Audio output
     #[inline]
     pub fn output_title() -> &'static str {
-        super::super::get(437)
+        super::super::get(438)
     }
     /// System default
     #[inline]
     pub fn output_system_default() -> &'static str {
-        super::super::get(439)
+        super::super::get(440)
     }
     /// Not connected — playing on the system default
     #[inline]
     pub fn output_not_connected() -> &'static str {
-        super::super::get(441)
+        super::super::get(442)
     }
     /// Refresh
     #[inline]
     pub fn output_refresh() -> &'static str {
-        super::super::get(442)
+        super::super::get(443)
     }
     /// Smooth transitions
     #[inline]
     pub fn transitions() -> &'static str {
-        super::super::get(443)
+        super::super::get(444)
     }
     /// The end of a track overlaps the start of the next
     #[inline]
     pub fn transitions_note() -> &'static str {
-        super::super::get(444)
+        super::super::get(445)
     }
     /// Off
     #[inline]
     pub fn transitions_off() -> &'static str {
-        super::super::get(445)
+        super::super::get(446)
     }
     /// With transitions off, albums made to play without gaps play without gaps.
     #[inline]
     pub fn gapless_note() -> &'static str {
-        super::super::get(446)
+        super::super::get(447)
     }
     /// Volume normalization
     #[inline]
     pub fn normalize_volume() -> &'static str {
-        super::super::get(447)
+        super::super::get(448)
     }
     /// Reduces loud tracks toward a consistent level
     #[inline]
     pub fn normalize_volume_note() -> &'static str {
-        super::super::get(448)
+        super::super::get(449)
     }
     /// Play a track to measure its loudness.
     #[inline]
     pub fn normalization_waiting() -> &'static str {
-        super::super::get(449)
+        super::super::get(450)
     }
     /// Measuring this track…
     #[inline]
     pub fn normalization_measuring() -> &'static str {
-        super::super::get(450)
+        super::super::get(451)
     }
     /// Could not measure this track. Original volume is used.
     #[inline]
     pub fn normalization_unavailable() -> &'static str {
-        super::super::get(451)
+        super::super::get(452)
     }
     /// This track needs no reduction. Quiet tracks are not boosted.
     #[inline]
     pub fn normalization_unchanged() -> &'static str {
-        super::super::get(452)
+        super::super::get(453)
     }
     /// Smart crossfade
     #[inline]
     pub fn adaptive_crossfade() -> &'static str {
-        super::super::get(454)
+        super::super::get(455)
     }
     /// Longer for similar tracks, shorter when the sound changes
     #[inline]
     pub fn adaptive_crossfade_note() -> &'static str {
-        super::super::get(455)
+        super::super::get(456)
     }
     /// Music folders
     #[inline]
     pub fn folders_in_library() -> &'static str {
-        super::super::get(456)
+        super::super::get(457)
     }
     /// Remove folder
     #[inline]
     pub fn remove_folder() -> &'static str {
-        super::super::get(457)
+        super::super::get(458)
     }
     /// Removing a folder only stops LatentJam reading it; its files stay where they are.
     #[inline]
     pub fn folder_remove_note() -> &'static str {
-        super::super::get(458)
+        super::super::get(459)
     }
     /// Can't be read right now. Its songs and their analysis are kept until it is back.
     #[inline]
     pub fn folder_away() -> &'static str {
-        super::super::get(459)
+        super::super::get(460)
     }
     /// Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
     #[inline]
     pub fn folder_emptied() -> &'static str {
-        super::super::get(460)
+        super::super::get(461)
     }
     /// Hidden tracks
     #[inline]
     pub fn hidden_tracks() -> &'static str {
-        super::super::get(461)
+        super::super::get(462)
     }
     /// Tracks hidden only in LatentJam. Restore any track without changing its file.
     #[inline]
     pub fn hidden_tracks_body() -> &'static str {
-        super::super::get(462)
+        super::super::get(463)
     }
     /// No tracks are hidden in LatentJam.
     #[inline]
     pub fn hidden_tracks_empty() -> &'static str {
-        super::super::get(463)
+        super::super::get(464)
     }
     /// Restore
     #[inline]
     pub fn restore() -> &'static str {
-        super::super::get(464)
+        super::super::get(465)
     }
     /// Restore all
     #[inline]
     pub fn restore_all() -> &'static str {
-        super::super::get(465)
+        super::super::get(466)
     }
     /// Return every track removed from LatentJam to the library. Files on the device are unchanged.
     #[inline]
     pub fn restore_all_body() -> &'static str {
-        super::super::get(466)
+        super::super::get(467)
     }
     /// Interrupted saves
     #[inline]
     pub fn interrupted_saves() -> &'static str {
-        super::super::get(467)
+        super::super::get(468)
     }
     /// Finish now
     #[inline]
     pub fn interrupted_finish() -> &'static str {
-        super::super::get(468)
+        super::super::get(469)
     }
     /// Being repaired: not played until it is finished
     #[inline]
     pub fn interrupted_being_repaired() -> &'static str {
-        super::super::get(469)
+        super::super::get(470)
     }
     /// Forget this save?
     #[inline]
     pub fn interrupted_forget_title() -> &'static str {
-        super::super::get(470)
+        super::super::get(471)
     }
     /// The file stays exactly as it is now, and LatentJam stops trying to finish or undo the save. This can't be undone.
     #[inline]
     pub fn interrupted_forget_body() -> &'static str {
-        super::super::get(471)
+        super::super::get(472)
     }
     /// This save stopped partway through and could not be finished. The file may be damaged and may not play. Before LatentJam stops trying, it puts a whole copy of the song beside the file, named “… (original)”. This can't be undone.
     #[inline]
     pub fn interrupted_forget_keep_body() -> &'static str {
-        super::super::get(472)
+        super::super::get(473)
     }
     /// Nothing was forgotten: a whole copy of the song could not be put beside the file, so LatentJam keeps what it needs to repair it.
     #[inline]
     pub fn interrupted_forget_refused() -> &'static str {
-        super::super::get(474)
+        super::super::get(475)
     }
     /// Listening history
     #[inline]
     pub fn listening_history() -> &'static str {
-        super::super::get(475)
+        super::super::get(476)
     }
     /// Remember plays and skips on this device for For You and SMART recommendations.
     #[inline]
     pub fn history_body() -> &'static str {
-        super::super::get(476)
+        super::super::get(477)
     }
     /// Stop saving new listening activity. What should happen to the history already on this device?
     #[inline]
     pub fn history_off_body() -> &'static str {
-        super::super::get(477)
+        super::super::get(478)
     }
     /// Keep existing
     #[inline]
     pub fn keep_existing() -> &'static str {
-        super::super::get(478)
+        super::super::get(479)
     }
     /// Delete existing
     #[inline]
     pub fn delete_existing() -> &'static str {
-        super::super::get(479)
+        super::super::get(480)
     }
     /// Clear listening history
     #[inline]
     pub fn clear_history() -> &'static str {
-        super::super::get(480)
+        super::super::get(481)
     }
     /// Remove play and skip data used to personalize recommendations.
     #[inline]
     pub fn clear_history_body() -> &'static str {
-        super::super::get(481)
+        super::super::get(482)
     }
     /// Clear all listening history? Recommendations will start learning your taste again.
     #[inline]
     pub fn clear_history_confirm() -> &'static str {
-        super::super::get(482)
+        super::super::get(483)
     }
     /// Deleting the history also deletes any damaged copies of it that were set aside.
     #[inline]
     pub fn clear_history_copies() -> &'static str {
-        super::super::get(483)
+        super::super::get(484)
     }
     /// No listening history
     #[inline]
     pub fn history_empty() -> &'static str {
-        super::super::get(484)
+        super::super::get(485)
     }
     /// Recent searches
     #[inline]
     pub fn remember_searches() -> &'static str {
-        super::super::get(485)
+        super::super::get(486)
     }
     /// Save queries on this device so they appear when search is empty.
     #[inline]
     pub fn remember_searches_body() -> &'static str {
-        super::super::get(486)
+        super::super::get(487)
     }
     /// Stop saving new queries. What should happen to the searches already on this device?
     #[inline]
     pub fn searches_off_body() -> &'static str {
-        super::super::get(487)
+        super::super::get(488)
     }
     /// Clear recent searches
     #[inline]
     pub fn clear_searches() -> &'static str {
-        super::super::get(488)
+        super::super::get(489)
     }
     /// Remove the queries shown when search is empty.
     #[inline]
     pub fn clear_searches_body() -> &'static str {
-        super::super::get(489)
+        super::super::get(490)
     }
     /// Clear all recent searches?
     #[inline]
     pub fn clear_searches_confirm() -> &'static str {
-        super::super::get(490)
+        super::super::get(491)
     }
     /// Could not clear this on-device data. Try again.
     #[inline]
     pub fn privacy_clear_failed() -> &'static str {
-        super::super::get(491)
+        super::super::get(492)
     }
     /// On-device data
     #[inline]
     pub fn on_device() -> &'static str {
-        super::super::get(492)
+        super::super::get(493)
     }
     /// Your library, listening history and SMART data stay on this device. LatentJam has no account and sends none of this to a server.
     #[inline]
     pub fn on_device_body() -> &'static str {
-        super::super::get(493)
+        super::super::get(494)
     }
     /// Local backup
     #[inline]
     pub fn set_backup() -> &'static str {
-        super::super::get(494)
+        super::super::get(495)
     }
     /// Export or restore
     #[inline]
     pub fn set_backup_sub() -> &'static str {
-        super::super::get(495)
+        super::super::get(496)
     }
     /// Export or restore playlists, favorites, preferences, history, hidden tracks, SMART exclusions and duplicate finder decisions. Music files and model data are not included.
     #[inline]
     pub fn backup_body() -> &'static str {
-        super::super::get(496)
+        super::super::get(497)
     }
     /// The backup contains private app data. A cloud or third-party destination selected in the system picker may sync it.
     #[inline]
     pub fn backup_destination() -> &'static str {
-        super::super::get(497)
+        super::super::get(498)
     }
     /// Export backup
     #[inline]
     pub fn backup_export() -> &'static str {
-        super::super::get(498)
+        super::super::get(499)
     }
     /// Import backup
     #[inline]
     pub fn backup_import() -> &'static str {
-        super::super::get(499)
+        super::super::get(500)
     }
     /// Restore local backup
     #[inline]
     pub fn backup_import_title() -> &'static str {
-        super::super::get(500)
+        super::super::get(501)
     }
     /// Choose how imported data should be combined with data already on this device.
     #[inline]
     pub fn backup_import_body() -> &'static str {
-        super::super::get(501)
+        super::super::get(502)
     }
     /// Duplicate finder decisions
     #[inline]
     pub fn backup_duplicate_decisions() -> &'static str {
-        super::super::get(502)
+        super::super::get(503)
     }
     /// Merge
     #[inline]
     pub fn backup_merge() -> &'static str {
-        super::super::get(503)
+        super::super::get(504)
     }
     /// Replace
     #[inline]
     pub fn backup_replace() -> &'static str {
-        super::super::get(504)
+        super::super::get(505)
     }
     /// Replace selected app data with this backup? Music files are never changed.
     #[inline]
     pub fn backup_replace_warning() -> &'static str {
-        super::super::get(505)
+        super::super::get(506)
     }
     /// Backup exported
     #[inline]
     pub fn backup_exported() -> &'static str {
-        super::super::get(506)
+        super::super::get(507)
     }
     /// Backup restored
     #[inline]
     pub fn backup_restored() -> &'static str {
-        super::super::get(507)
+        super::super::get(508)
     }
     /// Some data was restored before an error occurred.
     #[inline]
     pub fn backup_partial() -> &'static str {
-        super::super::get(508)
+        super::super::get(509)
     }
     /// Could not complete the backup operation.
     #[inline]
     pub fn backup_failed() -> &'static str {
-        super::super::get(509)
+        super::super::get(510)
     }
     /// This is not a valid LatentJam backup.
     #[inline]
     pub fn backup_invalid() -> &'static str {
-        super::super::get(510)
+        super::super::get(511)
     }
     /// Import listening history
     #[inline]
     pub fn history_import_section() -> &'static str {
-        super::super::get(511)
+        super::super::get(512)
     }
     /// Choose a file…
     #[inline]
     pub fn history_import() -> &'static str {
-        super::super::get(512)
+        super::super::get(513)
     }
     /// Load the export from listenbrainz.org (Settings → Export) — ZIP or JSON — or a Last.fm history saved as CSV, for example with “last.fm to csv”. Listens are matched to songs in your library; nothing leaves the device.
     #[inline]
     pub fn history_import_body() -> &'static str {
-        super::super::get(513)
+        super::super::get(514)
     }
     /// This export is very large; only its first part was read.
     #[inline]
     pub fn history_import_truncated() -> &'static str {
-        super::super::get(514)
+        super::super::get(515)
     }
     /// Statistics and For You use these listens now. SMART learns from them once “Learn from my habits” is on (Settings → SMART engine).
     #[inline]
     pub fn history_import_habits_hint() -> &'static str {
-        super::super::get(515)
+        super::super::get(516)
     }
     /// Turn on
     #[inline]
     pub fn history_import_habits_on() -> &'static str {
-        super::super::get(516)
+        super::super::get(517)
     }
     /// This file is not a ListenBrainz export or a Last.fm CSV.
     #[inline]
     pub fn history_import_invalid() -> &'static str {
-        super::super::get(517)
+        super::super::get(518)
     }
     /// Could not import this file.
     #[inline]
     pub fn history_import_failed() -> &'static str {
-        super::super::get(518)
+        super::super::get(519)
     }
     /// Your library has no songs yet, so no listen could be matched.
     #[inline]
     pub fn history_import_empty_library() -> &'static str {
-        super::super::get(519)
+        super::super::get(520)
     }
     /// An on-device music player. Free software under the Apache License 2.0.
     #[inline]
     pub fn about_body() -> &'static str {
-        super::super::get(520)
+        super::super::get(521)
     }
     /// The icons are Material Symbols (Apache-2.0) and the font is Roboto (SIL Open Font License 1.1). Every component and its license is listed under Third-party licenses.
     #[inline]
     pub fn about_licenses() -> &'static str {
-        super::super::get(521)
+        super::super::get(522)
     }
     /// License
     #[inline]
     pub fn doc_license() -> &'static str {
-        super::super::get(522)
+        super::super::get(523)
     }
     /// Third-party licenses
     #[inline]
     pub fn doc_third_party() -> &'static str {
-        super::super::get(523)
+        super::super::get(524)
     }
     /// License texts
     #[inline]
     pub fn doc_texts() -> &'static str {
-        super::super::get(524)
+        super::super::get(525)
     }
     /// Rust standard library notices
     #[inline]
     pub fn doc_rust() -> &'static str {
-        super::super::get(525)
+        super::super::get(526)
     }
     /// Model license
     #[inline]
     pub fn doc_model() -> &'static str {
-        super::super::get(526)
+        super::super::get(527)
     }
     /// This copy of LatentJam was installed without this file.
     #[inline]
     pub fn doc_missing() -> &'static str {
-        super::super::get(527)
+        super::super::get(528)
     }
     /// Could not open the file.
     #[inline]
     pub fn doc_open_failed() -> &'static str {
-        super::super::get(528)
+        super::super::get(529)
     }
     /// Show log
     #[inline]
     pub fn log_show() -> &'static str {
-        super::super::get(529)
+        super::super::get(530)
     }
     /// Source code
     #[inline]
     pub fn source_code() -> &'static str {
-        super::super::get(530)
+        super::super::get(531)
     }
     /// Report a problem
     #[inline]
     pub fn report_problem() -> &'static str {
-        super::super::get(531)
+        super::super::get(532)
     }
     /// The log can contain song titles and folder paths. Look through it before you send it to anyone.
     #[inline]
     pub fn log_hint() -> &'static str {
-        super::super::get(532)
+        super::super::get(533)
     }
     /// There is no log to show.
     #[inline]
     pub fn log_missing() -> &'static str {
-        super::super::get(533)
+        super::super::get(534)
     }
     /// Show in folder
     #[inline]
     pub fn show_in_folder() -> &'static str {
-        super::super::get(535)
+        super::super::get(536)
     }
     /// There is no music folder to copy the song to. Add a music folder, or connect the drive it is on, and try again.
     #[inline]
     pub fn add_file_no_folder() -> &'static str {
-        super::super::get(539)
+        super::super::get(540)
     }
     /// This song is already in your library
     #[inline]
     pub fn already_in_library() -> &'static str {
-        super::super::get(540)
+        super::super::get(541)
     }
     /// A restore that was cut off has been finished.
     #[inline]
     pub fn backup_cut_off_done() -> &'static str {
-        super::super::get(560)
+        super::super::get(561)
     }
     /// A restore that was cut off has been undone. Your data is as it was before.
     #[inline]
     pub fn backup_cut_off_undone() -> &'static str {
-        super::super::get(561)
+        super::super::get(562)
     }
     /// < 1 min
     #[inline]
     pub fn under_minute() -> &'static str {
-        super::super::get(584)
+        super::super::get(585)
     }
     /// h
     #[inline]
     pub fn hours_short() -> &'static str {
-        super::super::get(585)
+        super::super::get(586)
     }
     /// min
     #[inline]
     pub fn minutes_short() -> &'static str {
-        super::super::get(586)
+        super::super::get(587)
     }
     /// d
     #[inline]
     pub fn days_short() -> &'static str {
-        super::super::get(587)
+        super::super::get(588)
     }
     /// Yesterday
     #[inline]
     pub fn yesterday() -> &'static str {
-        super::super::get(589)
+        super::super::get(590)
     }
     /// LISTENED
     #[inline]
     pub fn listened() -> &'static str {
-        super::super::get(595)
+        super::super::get(596)
     }
     /// Version
     #[inline]
     pub fn version() -> &'static str {
-        super::super::get(599)
+        super::super::get(600)
     }
     /// Off
     #[inline]
     pub fn variety_off() -> &'static str {
-        super::super::get(602)
+        super::super::get(603)
     }
     /// Low
     #[inline]
     pub fn variety_low() -> &'static str {
-        super::super::get(603)
+        super::super::get(604)
     }
     /// Balanced
     #[inline]
     pub fn variety_balanced() -> &'static str {
-        super::super::get(604)
+        super::super::get(605)
     }
     /// High
     #[inline]
     pub fn variety_high() -> &'static str {
-        super::super::get(605)
+        super::super::get(606)
     }
     /// Maximum
     #[inline]
     pub fn variety_max() -> &'static str {
-        super::super::get(606)
+        super::super::get(607)
     }
     /// Flat
     #[inline]
     pub fn preset_flat() -> &'static str {
-        super::super::get(607)
+        super::super::get(608)
     }
     /// Bass
     #[inline]
     pub fn preset_bass() -> &'static str {
-        super::super::get(608)
+        super::super::get(609)
     }
     /// Treble
     #[inline]
     pub fn preset_treble() -> &'static str {
-        super::super::get(609)
+        super::super::get(610)
     }
     /// Vocal
     #[inline]
     pub fn preset_vocal() -> &'static str {
-        super::super::get(610)
+        super::super::get(611)
     }
     /// Electronic
     #[inline]
     pub fn preset_electronic() -> &'static str {
-        super::super::get(611)
+        super::super::get(612)
     }
     /// Save
     #[inline]
     pub fn eq_preset_save() -> &'static str {
-        super::super::get(612)
+        super::super::get(613)
     }
     /// Save preset
     #[inline]
     pub fn eq_preset_save_title() -> &'static str {
-        super::super::get(613)
+        super::super::get(614)
     }
     /// Preset name
     #[inline]
     pub fn eq_preset_name() -> &'static str {
-        super::super::get(614)
+        super::super::get(615)
     }
     /// Replace
     #[inline]
     pub fn eq_preset_replace() -> &'static str {
-        super::super::get(616)
+        super::super::get(617)
     }
     /// The preset with this name will be replaced.
     #[inline]
     pub fn eq_preset_replace_note() -> &'static str {
-        super::super::get(617)
+        super::super::get(618)
     }
     /// Rename preset
     #[inline]
     pub fn eq_preset_rename_title() -> &'static str {
-        super::super::get(619)
+        super::super::get(620)
     }
     /// Another preset already has this name.
     #[inline]
     pub fn eq_preset_name_taken() -> &'static str {
-        super::super::get(620)
+        super::super::get(621)
     }
     /// The sound playing now does not change.
     #[inline]
     pub fn eq_preset_delete_body() -> &'static str {
-        super::super::get(622)
+        super::super::get(623)
     }
     /// Language
     #[inline]
     pub fn language() -> &'static str {
-        super::super::get(623)
+        super::super::get(624)
     }
     /// Looking for music files…
     #[inline]
     pub fn scan_looking() -> &'static str {
-        super::super::get(629)
+        super::super::get(630)
     }
     /// Slower while music plays
     #[inline]
     pub fn analysis_slower_playing() -> &'static str {
-        super::super::get(632)
+        super::super::get(633)
     }
     /// Slower on battery
     #[inline]
     pub fn analysis_slower_battery() -> &'static str {
-        super::super::get(633)
+        super::super::get(634)
     }
     /// Slower while music plays on battery
     #[inline]
     pub fn analysis_slower_playing_battery() -> &'static str {
-        super::super::get(634)
+        super::super::get(635)
     }
     /// System default
     #[inline]
     pub fn language_system() -> &'static str {
-        super::super::get(635)
+        super::super::get(636)
     }
     /// LatentJam follows your system's language unless you choose one here.
     #[inline]
     pub fn language_note() -> &'static str {
-        super::super::get(636)
+        super::super::get(637)
     }
     /// Settings…
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_settings() -> &'static str {
-        super::super::get(638)
+        super::super::get(639)
     }
     /// Services
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_services() -> &'static str {
-        super::super::get(639)
+        super::super::get(640)
     }
     /// Hide Others
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_hide_others() -> &'static str {
-        super::super::get(641)
+        super::super::get(642)
     }
     /// Show All
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_show_all() -> &'static str {
-        super::super::get(642)
+        super::super::get(643)
     }
     /// File
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_file() -> &'static str {
-        super::super::get(644)
+        super::super::get(645)
     }
     /// Add Music Folder…
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_add_folder() -> &'static str {
-        super::super::get(645)
+        super::super::get(646)
     }
     /// Refresh Library
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_refresh() -> &'static str {
-        super::super::get(646)
+        super::super::get(647)
     }
     /// Close Window
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_close_window() -> &'static str {
-        super::super::get(647)
+        super::super::get(648)
     }
     /// View
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_view() -> &'static str {
-        super::super::get(648)
+        super::super::get(649)
     }
     /// Search
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_search() -> &'static str {
-        super::super::get(649)
+        super::super::get(650)
     }
     /// Queue
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_queue() -> &'static str {
-        super::super::get(650)
+        super::super::get(651)
     }
     /// Lyrics
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_lyrics() -> &'static str {
-        super::super::get(651)
+        super::super::get(652)
     }
     /// Player
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_player() -> &'static str {
-        super::super::get(652)
+        super::super::get(653)
     }
     /// Back
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_back() -> &'static str {
-        super::super::get(653)
+        super::super::get(654)
     }
     /// Enter Full Screen
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_full_screen() -> &'static str {
-        super::super::get(654)
+        super::super::get(655)
     }
     /// Controls
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_controls() -> &'static str {
-        super::super::get(655)
+        super::super::get(656)
     }
     /// Play/Pause
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_play_pause() -> &'static str {
-        super::super::get(656)
+        super::super::get(657)
     }
     /// Next
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_next() -> &'static str {
-        super::super::get(657)
+        super::super::get(658)
     }
     /// Previous
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_previous() -> &'static str {
-        super::super::get(658)
+        super::super::get(659)
     }
     /// Volume Up
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_volume_up() -> &'static str {
-        super::super::get(659)
+        super::super::get(660)
     }
     /// Volume Down
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_volume_down() -> &'static str {
-        super::super::get(660)
+        super::super::get(661)
     }
     /// Mute
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_mute() -> &'static str {
-        super::super::get(661)
+        super::super::get(662)
     }
     /// Shuffle
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_shuffle() -> &'static str {
-        super::super::get(662)
+        super::super::get(663)
     }
     /// Repeat
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_repeat() -> &'static str {
-        super::super::get(663)
+        super::super::get(664)
     }
     /// Track
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_track() -> &'static str {
-        super::super::get(664)
+        super::super::get(665)
     }
     /// Favorite
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_favorite() -> &'static str {
-        super::super::get(665)
+        super::super::get(666)
     }
     /// Information
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_information() -> &'static str {
-        super::super::get(666)
+        super::super::get(667)
     }
     /// Edit Tags…
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_edit_tags() -> &'static str {
-        super::super::get(667)
+        super::super::get(668)
     }
     /// Window
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_window() -> &'static str {
-        super::super::get(668)
+        super::super::get(669)
     }
     /// Minimize
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_minimize() -> &'static str {
-        super::super::get(669)
+        super::super::get(670)
     }
     /// Zoom
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_zoom() -> &'static str {
-        super::super::get(670)
+        super::super::get(671)
     }
     /// Bring All to Front
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_bring_all_to_front() -> &'static str {
-        super::super::get(671)
+        super::super::get(672)
     }
     /// Audio duplicates
     #[inline]
     pub fn dup_title() -> &'static str {
-        super::super::get(672)
+        super::super::get(673)
     }
     /// Finds copies of the same recording by sound, whatever their tags say
     #[inline]
     pub fn dup_body() -> &'static str {
-        super::super::get(673)
+        super::super::get(674)
     }
     /// Comparing every pair of tracks…
     #[inline]
     pub fn dup_scanning() -> &'static str {
-        super::super::get(674)
+        super::super::get(675)
     }
     /// No duplicates — every track sounds unique
     #[inline]
     pub fn dup_empty() -> &'static str {
-        super::super::get(675)
+        super::super::get(676)
     }
     /// Groups
     #[inline]
     pub fn dup_groups() -> &'static str {
-        super::super::get(679)
+        super::super::get(680)
     }
     /// Keep recommended copies
     #[inline]
     pub fn dup_keep_recommended() -> &'static str {
-        super::super::get(680)
+        super::super::get(681)
     }
     /// Keep selected copy
     #[inline]
     pub fn dup_keep_selected() -> &'static str {
-        super::super::get(681)
+        super::super::get(682)
     }
     /// Not duplicates
     #[inline]
     pub fn dup_not_duplicates() -> &'static str {
-        super::super::get(682)
+        super::super::get(683)
     }
     /// Recommended
     #[inline]
     pub fn dup_recommended() -> &'static str {
-        super::super::get(683)
+        super::super::get(684)
     }
     /// Hide this copy
     #[inline]
     pub fn dup_hide_copy() -> &'static str {
-        super::super::get(684)
+        super::super::get(685)
     }
     /// Hide the other copies; the files stay on the device
     #[inline]
     pub fn dup_hide_files() -> &'static str {
-        super::super::get(685)
+        super::super::get(686)
     }
     /// Duplicates merged: playlists now point at the kept copy
     #[inline]
     pub fn dup_merged() -> &'static str {
-        super::super::get(689)
+        super::super::get(690)
     }
     /// Marked as different recordings
     #[inline]
     pub fn dup_dismissed() -> &'static str {
-        super::super::get(690)
+        super::super::get(691)
     }
     /// Try again
     #[inline]
     pub fn retry() -> &'static str {
-        super::super::get(691)
+        super::super::get(692)
     }
     /// Find duplicates
     #[inline]
     pub fn dup_find() -> &'static str {
-        super::super::get(692)
+        super::super::get(693)
     }
     /// Delete this track?
     #[inline]
     pub fn delete_track_title() -> &'static str {
-        super::super::get(693)
+        super::super::get(694)
     }
     /// Track deleted
     #[inline]
     pub fn track_deleted() -> &'static str {
-        super::super::get(694)
+        super::super::get(695)
     }
     /// Could not move the file to the Trash. Nothing was deleted.
     #[inline]
     pub fn delete_failed_trash() -> &'static str {
-        super::super::get(698)
+        super::super::get(699)
     }
     /// Could not move the file to the Recycle Bin. Nothing was deleted.
     #[inline]
     pub fn delete_failed_bin() -> &'static str {
-        super::super::get(701)
+        super::super::get(702)
     }
     /// Another program is using the file, so LatentJam left it as it is. Close it there and try again.
     #[inline]
     pub fn file_in_use() -> &'static str {
-        super::super::get(704)
+        super::super::get(705)
     }
     /// Move the other files to the Trash
     #[inline]
     pub fn dup_trash_files() -> &'static str {
-        super::super::get(705)
+        super::super::get(706)
     }
     /// Move the other files to the Recycle Bin
     #[inline]
     pub fn dup_bin_files() -> &'static str {
-        super::super::get(706)
+        super::super::get(707)
     }
     /// The merge stopped part-way; what it did not reach is unchanged.
     #[inline]
     pub fn dup_stopped() -> &'static str {
-        super::super::get(712)
+        super::super::get(713)
     }
     /// A merge left part-way was not finished; what it did not reach is unchanged. You can merge those copies again in Audio duplicates.
     #[inline]
     pub fn dup_set_aside() -> &'static str {
-        super::super::get(713)
+        super::super::get(714)
     }
     /// Pages
     #[inline]
     pub fn pages() -> &'static str {
-        super::super::get(714)
+        super::super::get(715)
     }
     /// Order and opening page
     #[inline]
     pub fn pages_sub() -> &'static str {
-        super::super::get(715)
+        super::super::get(716)
     }
     /// Drag to reorder.
     #[inline]
     pub fn pages_body() -> &'static str {
-        super::super::get(716)
+        super::super::get(717)
     }
     /// Opening page
     #[inline]
     pub fn start_page() -> &'static str {
-        super::super::get(717)
+        super::super::get(718)
     }
     /// Opens on launch
     #[inline]
     pub fn opens_on_launch() -> &'static str {
-        super::super::get(718)
+        super::super::get(719)
     }
     /// Used the next time you open LatentJam.
     #[inline]
     pub fn start_page_body() -> &'static str {
-        super::super::get(719)
+        super::super::get(720)
     }
     /// Order
     #[inline]
     pub fn pages_order() -> &'static str {
-        super::super::get(720)
+        super::super::get(721)
     }
     /// Reset pages
     #[inline]
     pub fn pages_reset() -> &'static str {
-        super::super::get(723)
+        super::super::get(724)
     }
     /// Duplicates are being merged. Nothing was changed; try again in a moment.
     #[inline]
     pub fn lists_busy() -> &'static str {
-        super::super::get(725)
+        super::super::get(726)
     }
     /// The list of tracks removed from LatentJam can't be read right now, so those tracks are shown for now. SMART and the analysis wait until it can be read. The song files are not affected.
     #[inline]
@@ -19733,67 +19776,67 @@ pub mod text {
     /// The heart is kept, but the time it was given could not be saved.
     #[inline]
     pub fn heart_time_failed() -> &'static str {
-        super::super::get(727)
+        super::super::get(729)
     }
     /// The listening history could not be cleared right now because one of its files is busy. Nothing was cleared; try again in a moment.
     #[inline]
     pub fn history_clear_failed() -> &'static str {
-        super::super::get(728)
+        super::super::get(730)
     }
     /// The listening history was cleared, but some of what goes with it could not be removed right now. Press “Clear listening history” again in a moment.
     #[inline]
     pub fn history_clear_partial() -> &'static str {
-        super::super::get(729)
+        super::super::get(731)
     }
     /// The last clearing of the listening history was cut off, and some of the history could not be cleared yet. LatentJam will try again by itself, or you can press “Clear listening history” again.
     #[inline]
     pub fn history_clear_unfinished() -> &'static str {
-        super::super::get(730)
+        super::super::get(732)
     }
     /// The last clearing of the listening history was cut off, and some of the history was kept because it may be newer. To clear it too, press “Clear listening history” again.
     #[inline]
     pub fn history_clear_kept() -> &'static str {
-        super::super::get(731)
+        super::super::get(733)
     }
     /// Nothing can play: the sound device could not be opened or was disconnected. Check that speakers or headphones are connected.
     #[inline]
     pub fn sound_device_failed() -> &'static str {
-        super::super::get(732)
+        super::super::get(734)
     }
     /// A song could not be played. Its file may be missing, damaged or in a format that is not supported.
     #[inline]
     pub fn file_cannot_play() -> &'static str {
-        super::super::get(733)
+        super::super::get(735)
     }
     /// Songs could not be played. Their files may be missing, damaged or in a format that is not supported.
     #[inline]
     pub fn files_cannot_play() -> &'static str {
-        super::super::get(734)
+        super::super::get(736)
     }
     /// The window for choosing a file or folder could not be opened: this system has no program that shows it. Install xdg-desktop-portal with the backend for your desktop, or zenity, and try again.
     #[inline]
     pub fn file_chooser_missing() -> &'static str {
-        super::super::get(738)
+        super::super::get(740)
     }
     /// Edit artist
     #[inline]
     pub fn edit_artist() -> &'static str {
-        super::super::get(739)
+        super::super::get(741)
     }
     /// Stop
     #[inline]
     pub fn bulk_stop() -> &'static str {
-        super::super::get(741)
+        super::super::get(743)
     }
     /// Done
     #[inline]
     pub fn done() -> &'static str {
-        super::super::get(743)
+        super::super::get(745)
     }
     /// Stopped before this file.
     #[inline]
     pub fn tag_stopped() -> &'static str {
-        super::super::get(744)
+        super::super::get(746)
     }
 }
 
@@ -19832,505 +19875,505 @@ pub mod tmpl {
     /// Preview at %1$s kHz
     #[inline]
     pub fn freq_preview() -> &'static str {
-        super::super::get(432)
+        super::super::get(433)
     }
     /// Output: %1$s
     #[inline]
     pub fn output_route() -> &'static str {
-        super::super::get(438)
+        super::super::get(439)
     }
     /// System default (%1$s)
     #[inline]
     pub fn output_system_default_named() -> &'static str {
-        super::super::get(440)
+        super::super::get(441)
     }
     /// This track is reduced by %1$s dB.
     #[inline]
     pub fn normalization_reduced() -> &'static str {
-        super::super::get(453)
+        super::super::get(454)
     }
     /// A whole copy of the song was put beside the file: %1$s
     #[inline]
     pub fn interrupted_forget_kept() -> &'static str {
-        super::super::get(473)
+        super::super::get(474)
     }
     /// Could not open the file manager. The log is here: %1$s
     #[inline]
     pub fn log_show_failed() -> &'static str {
-        super::super::get(534)
+        super::super::get(535)
     }
     /// The file was not found: %1$s
     #[inline]
     pub fn file_not_found() -> &'static str {
-        super::super::get(536)
+        super::super::get(537)
     }
     /// Could not open the file manager. The file is here: %1$s
     #[inline]
     pub fn file_show_failed() -> &'static str {
-        super::super::get(537)
+        super::super::get(538)
     }
     /// A copy of “%1$s” is put into the folder below. The original file is not changed.
     #[inline]
     pub fn add_file_body() -> &'static str {
-        super::super::get(538)
+        super::super::get(539)
     }
     /// This song is in your library but hidden. “%1$s” in Settings brings it back.
     #[inline]
     pub fn hidden_in_library() -> &'static str {
-        super::super::get(541)
+        super::super::get(542)
     }
     /// Not enough free space in %1$s. Nothing was added.
     #[inline]
     pub fn add_file_no_space() -> &'static str {
-        super::super::get(542)
+        super::super::get(543)
     }
     /// %1$d of %2$s across %3$s. Click one to hear what’s in it.
     #[inline]
     pub fn map_headline_worlds_partial() -> &'static str {
-        super::super::get(543)
+        super::super::get(544)
     }
     /// Within mapped regions, half of all plays come from %1$s — %2$d% of their tracks.
     #[inline]
     pub fn map_headline_plays() -> &'static str {
-        super::super::get(544)
+        super::super::get(545)
     }
     /// In mapped regions, %1$d of %2$s have never been played. %3$s is %4$d% untouched.
     #[inline]
     pub fn map_headline_never_played() -> &'static str {
-        super::super::get(545)
+        super::super::get(546)
     }
     /// You bail out of %1$s more than anywhere else — %2$d% of starts.
     #[inline]
     pub fn map_headline_skips() -> &'static str {
-        super::super::get(546)
+        super::super::get(547)
     }
     /// Mapped regions: %2$s · No recorded plays: %1$d.
     #[inline]
     pub fn map_headline_unplayed_total() -> &'static str {
-        super::super::get(547)
+        super::super::get(548)
     }
     /// Not played here: %1$d
     #[inline]
     pub fn map_region_unplayed() -> &'static str {
-        super::super::get(548)
+        super::super::get(549)
     }
     /// Closest region: %1$s
     #[inline]
     pub fn map_dot_outside_hint() -> &'static str {
-        super::super::get(549)
+        super::super::get(550)
     }
     /// Your library has %1$s — more than the %2$s the map can currently draw.
     #[inline]
     pub fn map_too_large() -> &'static str {
-        super::super::get(550)
+        super::super::get(551)
     }
     /// ON REPEAT: %1$s
     #[inline]
     pub fn for_you_on_repeat() -> &'static str {
-        super::super::get(551)
+        super::super::get(552)
     }
     /// If you like %1$s
     #[inline]
     pub fn for_you_if_you_like() -> &'static str {
-        super::super::get(552)
+        super::super::get(553)
     }
     /// Playing from %1$s
     #[inline]
     pub fn playing_from() -> &'static str {
-        super::super::get(553)
+        super::super::get(554)
     }
     /// %1$d min remaining
     #[inline]
     pub fn sleep_remaining() -> &'static str {
-        super::super::get(554)
+        super::super::get(555)
     }
     /// No matches for "%1$s".
     #[inline]
     pub fn search_none() -> &'static str {
-        super::super::get(555)
+        super::super::get(556)
     }
     /// Backup restored; %1$d track references could not be matched on this device.
     #[inline]
     pub fn backup_restored_unmatched() -> &'static str {
-        super::super::get(556)
+        super::super::get(557)
     }
     /// Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
     #[inline]
     pub fn backup_sections_kept() -> &'static str {
-        super::super::get(557)
+        super::super::get(558)
     }
     /// Merged instead of replaced, as the backup may have been cut short there: %1$s. What was only on this computer is kept.
     #[inline]
     pub fn backup_sections_merged() -> &'static str {
-        super::super::get(558)
+        super::super::get(559)
     }
     /// The phone's settings kept here could not be read. Their file is kept as %1$s, and this backup carries the defaults for them.
     #[inline]
     pub fn backup_settings_aside() -> &'static str {
-        super::super::get(559)
+        super::super::get(560)
     }
     /// %1$s changed after the restore stopped, so it stays as it is. Its other versions are kept beside it: %2$s
     #[inline]
     pub fn backup_cut_off_kept() -> &'static str {
-        super::super::get(562)
+        super::super::get(563)
     }
     /// Listens read: %1$d
     #[inline]
     pub fn history_import_progress() -> &'static str {
-        super::super::get(563)
+        super::super::get(564)
     }
     /// Listens imported: %1$d
     #[inline]
     pub fn history_import_imported() -> &'static str {
-        super::super::get(564)
+        super::super::get(565)
     }
     /// Songs they belong to: %1$d
     #[inline]
     pub fn history_import_songs() -> &'static str {
-        super::super::get(565)
+        super::super::get(566)
     }
     /// Listens of songs not in your library: %1$d
     #[inline]
     pub fn history_import_not_in_library() -> &'static str {
-        super::super::get(566)
+        super::super::get(567)
     }
     /// Already in your history: %1$d
     #[inline]
     pub fn history_import_already_present() -> &'static str {
-        super::super::get(567)
+        super::super::get(568)
     }
     /// Oldest listens left out (the history is full): %1$d
     #[inline]
     pub fn history_import_over_limit() -> &'static str {
-        super::super::get(568)
+        super::super::get(569)
     }
     /// Unreadable entries skipped: %1$d
     #[inline]
     pub fn history_import_unreadable() -> &'static str {
-        super::super::get(569)
+        super::super::get(570)
     }
     /// Created "%1$s"
     #[inline]
     pub fn playlist_created() -> &'static str {
-        super::super::get(570)
+        super::super::get(571)
     }
     /// Deleted "%1$s"
     #[inline]
     pub fn playlist_deleted() -> &'static str {
-        super::super::get(571)
+        super::super::get(572)
     }
     /// Added to "%1$s"
     #[inline]
     pub fn added_to_playlist() -> &'static str {
-        super::super::get(572)
+        super::super::get(573)
     }
     /// Removed from "%1$s"
     #[inline]
     pub fn removed_from_playlist() -> &'static str {
-        super::super::get(573)
+        super::super::get(574)
     }
     /// Saved %1$d of %2$d.
     #[inline]
     pub fn bulk_result() -> &'static str {
-        super::super::get(574)
+        super::super::get(575)
     }
     /// %1$d of %2$d · about %3$d min left
     #[inline]
     pub fn analysis_progress_eta() -> &'static str {
-        super::super::get(575)
+        super::super::get(576)
     }
     /// %1$d of %2$d
     #[inline]
     pub fn analysis_progress() -> &'static str {
-        super::super::get(576)
+        super::super::get(577)
     }
     /// %1$d of %2$d tracks analysed
     #[inline]
     pub fn analysis_done() -> &'static str {
-        super::super::get(577)
+        super::super::get(578)
     }
     /// Paused by you · %1$d of %2$d analysed
     #[inline]
     pub fn analysis_paused() -> &'static str {
-        super::super::get(578)
+        super::super::get(579)
     }
     /// Could not analyse: %1$d
     #[inline]
     pub fn analysis_failed() -> &'static str {
-        super::super::get(579)
+        super::super::get(580)
     }
     /// %1$s more than the previous %2$d days
     #[inline]
     pub fn comparison_more() -> &'static str {
-        super::super::get(580)
+        super::super::get(581)
     }
     /// %1$s less than the previous %2$d days
     #[inline]
     pub fn comparison_less() -> &'static str {
-        super::super::get(581)
+        super::super::get(582)
     }
     /// Same listening time as the previous %1$d days
     #[inline]
     pub fn comparison_same() -> &'static str {
-        super::super::get(582)
+        super::super::get(583)
     }
     /// No listening in the previous %1$d days
     #[inline]
     pub fn comparison_first() -> &'static str {
-        super::super::get(583)
+        super::super::get(584)
     }
     /// On %1$d of the last 7 days
     #[inline]
     pub fn week_days() -> &'static str {
-        super::super::get(588)
+        super::super::get(589)
     }
     /// %1$d of 100 picks
     #[inline]
     pub fn stats_of_100() -> &'static str {
-        super::super::get(590)
+        super::super::get(591)
     }
     /// %1$s of %2$s
     #[inline]
     pub fn stats_x_of_y() -> &'static str {
-        super::super::get(591)
+        super::super::get(592)
     }
     /// %1$ds
     #[inline]
     pub fn stats_decade() -> &'static str {
-        super::super::get(592)
+        super::super::get(593)
     }
     /// Previous %1$d days: %2$s new
     #[inline]
     pub fn stats_new_previous() -> &'static str {
-        super::super::get(593)
+        super::super::get(594)
     }
     /// %1$s: %2$s · %3$s
     #[inline]
     pub fn stats_bar_summary() -> &'static str {
-        super::super::get(594)
+        super::super::get(595)
     }
     /// Level reserve: %1$s dB
     #[inline]
     pub fn level_reserve() -> &'static str {
-        super::super::get(596)
+        super::super::get(597)
     }
     /// %1$s dB
     #[inline]
     pub fn db_value() -> &'static str {
-        super::super::get(597)
+        super::super::get(598)
     }
     /// %1$d s
     #[inline]
     pub fn seconds() -> &'static str {
-        super::super::get(598)
+        super::super::get(599)
     }
     /// %1$s MB
     #[inline]
     pub fn megabytes() -> &'static str {
-        super::super::get(600)
+        super::super::get(601)
     }
     /// %1$d kbps
     #[inline]
     pub fn kbps() -> &'static str {
-        super::super::get(601)
+        super::super::get(602)
     }
     /// My preset %1$d
     #[inline]
     pub fn eq_preset_default_name() -> &'static str {
-        super::super::get(615)
+        super::super::get(616)
     }
     /// You can keep up to %1$d presets. Delete one to save a new one.
     #[inline]
     pub fn eq_preset_full() -> &'static str {
-        super::super::get(618)
+        super::super::get(619)
     }
     /// Delete preset “%1$s”?
     #[inline]
     pub fn eq_preset_delete_title() -> &'static str {
-        super::super::get(621)
+        super::super::get(622)
     }
     /// %1$s KB
     #[inline]
     pub fn kilobytes() -> &'static str {
-        super::super::get(624)
+        super::super::get(625)
     }
     /// Source code: %1$s
     #[inline]
     pub fn source_line() -> &'static str {
-        super::super::get(625)
+        super::super::get(626)
     }
     /// Playback mode: %1$s. Click to change, right-click to choose.
     #[inline]
     pub fn mode_tooltip() -> &'static str {
-        super::super::get(626)
+        super::super::get(627)
     }
     /// %1$d of %2$d tracks analysed; SMART picks by tags until %3$d are
     #[inline]
     pub fn mode_smart_learning_tags() -> &'static str {
-        super::super::get(627)
+        super::super::get(628)
     }
     /// %1$d of %2$d tracks analysed; SMART picks among them
     #[inline]
     pub fn mode_smart_learning_mixed() -> &'static str {
-        super::super::get(628)
+        super::super::get(629)
     }
     /// %1$d of %2$d files read
     #[inline]
     pub fn scan_progress() -> &'static str {
-        super::super::get(630)
+        super::super::get(631)
     }
     /// Analysing · %1$d of %2$d
     #[inline]
     pub fn analysis_sidebar() -> &'static str {
-        super::super::get(631)
+        super::super::get(632)
     }
     /// About %1$s
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_about() -> &'static str {
-        super::super::get(637)
+        super::super::get(638)
     }
     /// Hide %1$s
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_hide() -> &'static str {
-        super::super::get(640)
+        super::super::get(641)
     }
     /// Quit %1$s
     #[inline]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn menu_quit() -> &'static str {
-        super::super::get(643)
+        super::super::get(644)
     }
     /// Groups: %1$d · %2$s
     #[inline]
     pub fn dup_summary() -> &'static str {
-        super::super::get(676)
+        super::super::get(677)
     }
     /// Extra copies: %1$d
     #[inline]
     pub fn dup_extra() -> &'static str {
-        super::super::get(677)
+        super::super::get(678)
     }
     /// Copies: %1$d
     #[inline]
     pub fn dup_copies() -> &'static str {
-        super::super::get(678)
+        super::super::get(679)
     }
     /// The recommended copy will be kept in all %1$d groups.
     #[inline]
     pub fn dup_merge_all() -> &'static str {
-        super::super::get(686)
+        super::super::get(687)
     }
     /// Playlists and favorites will point at the kept copy. The other %1$d copies:
     #[inline]
     pub fn dup_merge_body() -> &'static str {
-        super::super::get(687)
+        super::super::get(688)
     }
     /// %1$s reclaimable
     #[inline]
     pub fn dup_reclaimable() -> &'static str {
-        super::super::get(688)
+        super::super::get(689)
     }
     /// Deleted: %1$d. Access denied: %2$d. Failed: %3$d. Cancelled: %4$d.
     #[inline]
     pub fn track_delete_summary() -> &'static str {
-        super::super::get(695)
+        super::super::get(696)
     }
     /// "%1$s" will be moved to the Trash.
     #[inline]
     pub fn delete_track_trash() -> &'static str {
-        super::super::get(696)
+        super::super::get(697)
     }
     /// The selected tracks (%1$d) will be moved to the Trash.
     #[inline]
     pub fn delete_tracks_trash() -> &'static str {
-        super::super::get(697)
+        super::super::get(698)
     }
     /// "%1$s" will be moved to the Recycle Bin.
     #[inline]
     pub fn delete_track_bin() -> &'static str {
-        super::super::get(699)
+        super::super::get(700)
     }
     /// The selected tracks (%1$d) will be moved to the Recycle Bin.
     #[inline]
     pub fn delete_tracks_bin() -> &'static str {
-        super::super::get(700)
+        super::super::get(701)
     }
     /// Files kept because another track in the library plays the same file: %1$d.
     #[inline]
     pub fn delete_kept_same() -> &'static str {
-        super::super::get(702)
+        super::super::get(703)
     }
     /// Files in use by another program: %1$d.
     #[inline]
     pub fn delete_in_use() -> &'static str {
-        super::super::get(703)
+        super::super::get(704)
     }
     /// Copies merged: %1$d. Files moved to the Trash: %2$d.
     #[inline]
     pub fn dup_result_trash() -> &'static str {
-        super::super::get(707)
+        super::super::get(708)
     }
     /// Copies merged: %1$d. Files moved to the Recycle Bin: %2$d.
     #[inline]
     pub fn dup_result_bin() -> &'static str {
-        super::super::get(708)
+        super::super::get(709)
     }
     /// Files the Trash did not take, hidden instead: %1$d.
     #[inline]
     pub fn dup_kept_trash() -> &'static str {
-        super::super::get(709)
+        super::super::get(710)
     }
     /// Files the Recycle Bin did not take, hidden instead: %1$d.
     #[inline]
     pub fn dup_kept_bin() -> &'static str {
-        super::super::get(710)
+        super::super::get(711)
     }
     /// Files another track in the library also plays, hidden instead: %1$d.
     #[inline]
     pub fn dup_kept_same() -> &'static str {
-        super::super::get(711)
+        super::super::get(712)
     }
     /// Move %1$s up
     #[inline]
     pub fn page_move_up() -> &'static str {
-        super::super::get(721)
+        super::super::get(722)
     }
     /// Move %1$s down
     #[inline]
     pub fn page_move_down() -> &'static str {
-        super::super::get(722)
+        super::super::get(723)
     }
     /// LatentJam is already running with the data folder %1$s, so this copy does not start: two copies would write over each other's changes. Close the other copy first, then start LatentJam again.
     #[inline]
     pub fn second_copy() -> &'static str {
-        super::super::get(724)
+        super::super::get(725)
     }
     /// Cannot play "%1$s": this device does not support its format.
     #[inline]
     pub fn song_unsupported() -> &'static str {
-        super::super::get(735)
+        super::super::get(737)
     }
     /// Cannot play "%1$s": the file could not be read.
     #[inline]
     pub fn song_unreadable() -> &'static str {
-        super::super::get(736)
+        super::super::get(738)
     }
     /// Next: %1$s
     #[inline]
     pub fn next_up() -> &'static str {
-        super::super::get(737)
+        super::super::get(739)
     }
     /// Saved %1$d of %2$d
     #[inline]
     pub fn bulk_saving() -> &'static str {
-        super::super::get(740)
+        super::super::get(742)
     }
     /// %1$s — %2$s
     #[inline]
     pub fn bulk_file_reason() -> &'static str {
-        super::super::get(742)
+        super::super::get(744)
     }
     /// No supported music was found in %1$d music folders
     #[inline]
@@ -20586,7 +20629,7 @@ pub mod tmpl {
 
 /// Every key, for the tests: (name, index, is a plural).
 #[cfg(test)]
-pub(super) static KEYS: [(&str, usize, bool); 795] = [
+pub(super) static KEYS: [(&str, usize, bool); 797] = [
     ("tab_for_you", 0, false),
     ("tab_map", 1, false),
     ("tab_playlists", 2, false),
@@ -20825,513 +20868,515 @@ pub(super) static KEYS: [(&str, usize, bool); 795] = [
     ("image_files", 235, false),
     ("your_playlists", 236, false),
     ("playlists_empty", 237, false),
-    ("auto_favorites", 238, false),
-    ("auto_recently_added", 239, false),
-    ("auto_most_played", 240, false),
-    ("auto_recently_played", 241, false),
-    ("untitled_playlist", 242, false),
-    ("sort_custom", 243, false),
-    ("sort_album", 244, false),
-    ("sort_duration", 245, false),
-    ("sort_plays", 246, false),
-    ("sort_name", 247, false),
-    ("folders_tree", 248, false),
-    ("folders_list", 249, false),
-    ("show_as_album", 250, false),
-    ("stop_as_album", 251, false),
-    ("recent_searches", 252, false),
-    ("clear", 253, false),
-    ("forget", 254, false),
-    ("info_title", 255, false),
-    ("info_artist", 256, false),
-    ("info_album", 257, false),
-    ("info_album_artist", 258, false),
-    ("info_genre", 259, false),
-    ("info_year", 260, false),
-    ("info_track", 261, false),
-    ("info_track_total", 262, false),
-    ("info_disc", 263, false),
-    ("info_disc_total", 264, false),
-    ("info_lyrics", 265, false),
-    ("info_duration", 266, false),
-    ("info_format", 267, false),
-    ("info_file", 268, false),
-    ("info_plays", 269, false),
-    ("info_first_released", 270, false),
-    ("info_not_played", 271, false),
-    ("reading_file", 272, false),
-    ("saving", 273, false),
-    ("edit_note", 274, false),
-    ("discard_title", 275, false),
-    ("discard", 276, false),
-    ("keep_editing", 277, false),
-    ("bulk_different", 278, false),
-    ("bulk_remove_field", 279, false),
-    ("bulk_keep_field", 280, false),
-    ("bulk_will_remove", 281, false),
-    ("bulk_nothing", 282, false),
-    ("tag_bad_number", 283, false),
-    ("tag_bad_year", 284, false),
-    ("tag_bad_image", 285, false),
-    ("info_cover", 286, false),
-    ("cover_replace", 287, false),
-    ("cover_keep", 288, false),
-    ("cover_new", 289, false),
-    ("cover_removed", 290, false),
-    ("tag_unsupported", 291, false),
-    ("tag_damaged", 292, false),
-    ("tag_unreadable", 293, false),
-    ("tag_missing", 294, false),
-    ("tag_read_only", 295, false),
-    ("tag_failed", 296, false),
-    ("tag_no_space", 297, false),
-    ("tag_recovery_pending", 298, false),
-    ("tag_changed_since", 299, false),
-    ("tags_saved", 300, false),
-    ("stats_lately", 301, false),
-    ("stats_numbers", 302, false),
-    ("stats_week", 303, false),
-    ("stats_month", 304, false),
-    ("stats_all", 305, false),
-    ("stats_empty", 306, false),
-    ("stats_on_repeat", 307, false),
-    ("stats_rhythm", 308, false),
-    ("stats_when", 309, false),
-    ("stats_top", 310, false),
-    ("stats_how", 311, false),
-    ("stats_plays", 312, false),
-    ("stats_tracks", 313, false),
-    ("stats_artists", 314, false),
-    ("stats_albums", 315, false),
-    ("stats_genres", 316, false),
-    ("stats_streak", 317, false),
-    ("stats_record", 318, false),
-    ("stats_finished", 319, false),
-    ("stats_partly", 320, false),
-    ("stats_skipped", 321, false),
-    ("stats_smart_mode", 322, false),
-    ("stats_finish_note", 323, false),
-    ("stats_night", 324, false),
-    ("stats_morning", 325, false),
-    ("stats_afternoon", 326, false),
-    ("stats_evening", 327, false),
-    ("stats_typical", 328, false),
-    ("stats_longest", 329, false),
-    ("stats_show_10", 330, false),
-    ("stats_show_5", 331, false),
-    ("stats_today", 332, false),
-    ("stats_paused", 333, false),
-    ("stats_note", 334, false),
-    ("stats_note_utc", 335, false),
-    ("stats_loading", 336, false),
-    ("stats_load_failed", 337, false),
-    ("stats_artists_on_repeat", 338, false),
-    ("stats_playlist", 339, false),
-    ("stats_more_appears", 340, false),
-    ("stats_unlock_on_repeat", 341, false),
-    ("stats_unlock_slipping", 342, false),
-    ("stats_over_time", 343, false),
-    ("stats_slipping_away", 344, false),
-    ("stats_slipping_note", 345, false),
-    ("stats_year_ago", 346, false),
-    ("stats_patterns", 347, false),
-    ("stats_same_artist", 348, false),
-    ("stats_same_artist_note", 349, false),
-    ("stats_heard_next", 350, false),
-    ("stats_heard_next_note", 351, false),
-    ("stats_smart_placed", 352, false),
-    ("stats_library", 353, false),
-    ("stats_played_once", 354, false),
-    ("stats_decades", 355, false),
-    ("stats_new_and_familiar", 356, false),
-    ("stats_familiar", 357, false),
-    ("stats_new_tracks", 358, false),
-    ("stats_stuck", 359, false),
-    ("stats_stuck_recent", 360, false),
-    ("stats_new_note", 361, false),
-    ("stats_activity_over_time", 362, false),
-    ("stats_activity_years", 363, false),
-    ("stats_this_month", 364, false),
-    ("stats_this_year", 365, false),
-    ("stats_recent_empty", 366, false),
-    ("stats_playlists_note", 367, false),
-    ("stats_smart_detail", 368, false),
-    ("stats_locked_sessions", 369, false),
-    ("set_preferences", 370, false),
-    ("set_music", 371, false),
-    ("set_data", 372, false),
-    ("set_appearance_sub", 373, false),
-    ("set_sound", 374, false),
-    ("set_sound_sub", 375, false),
-    ("set_library_sub", 376, false),
-    ("set_smart", 377, false),
-    ("set_smart_sub", 378, false),
-    ("set_smart_body", 379, false),
-    ("analysis", 380, false),
-    ("analysis_no_models", 381, false),
-    ("analysis_waiting_library", 382, false),
-    ("analysis_no_tracks", 383, false),
-    ("analysis_syncing", 384, false),
-    ("analysis_starting", 385, false),
-    ("analysis_waiting_battery", 386, false),
-    ("analysis_stopped", 387, false),
-    ("analysis_stopped_updated", 388, false),
-    ("analysis_stopped_models", 389, false),
-    ("analysis_stopped_start", 390, false),
-    ("analysis_stopped_crashes", 391, false),
-    ("analysis_stopped_no_answer", 392, false),
-    ("analysis_pause", 393, false),
-    ("analysis_continue", 394, false),
-    ("analysis_show", 395, false),
-    ("analysis_problems", 396, false),
-    ("analysis_problems_body", 397, false),
-    ("analysis_retry_all", 398, false),
-    ("analysis_retry_continue_title", 399, false),
-    ("analysis_retry_continue_yes", 400, false),
-    ("analysis_retry_continue_no", 401, false),
-    ("analysis_file_skipped", 402, false),
-    ("analysis_file_too_long", 403, false),
-    ("analysis_file_earlier", 404, false),
-    ("analysis_file_unreadable", 405, false),
-    ("analysis_file_unusable", 406, false),
-    ("analysis_file_other", 407, false),
-    ("analysis_sidebar_paused", 408, false),
-    ("smart_status", 409, false),
-    ("smart_engine", 410, false),
-    ("smart_library", 411, false),
-    ("smart_fingerprints", 412, false),
-    ("smart_not_started", 413, false),
-    ("smart_ready", 414, false),
-    ("smart_library_loading", 415, false),
-    ("smart_rebuild", 416, false),
-    ("smart_rebuild_body", 417, false),
-    ("smart_rebuild_confirm", 418, false),
-    ("smart_pause_to_rebuild", 419, false),
-    ("smart_log_export", 420, false),
-    ("smart_log_export_body", 421, false),
-    ("smart_log_exported", 422, false),
-    ("smart_log_failed", 423, false),
-    ("set_privacy", 424, false),
-    ("set_privacy_sub", 425, false),
-    ("set_about", 426, false),
-    ("set_about_sub", 427, false),
-    ("equalizer", 428, false),
-    ("eq_note", 429, false),
-    ("presets", 430, false),
-    ("freq_response", 431, false),
-    ("freq_preview", 432, false),
-    ("freq_note", 433, false),
-    ("bass", 434, false),
-    ("output_level", 435, false),
-    ("output_level_note", 436, false),
-    ("output_title", 437, false),
-    ("output_route", 438, false),
-    ("output_system_default", 439, false),
-    ("output_system_default_named", 440, false),
-    ("output_not_connected", 441, false),
-    ("output_refresh", 442, false),
-    ("transitions", 443, false),
-    ("transitions_note", 444, false),
-    ("transitions_off", 445, false),
-    ("gapless_note", 446, false),
-    ("normalize_volume", 447, false),
-    ("normalize_volume_note", 448, false),
-    ("normalization_waiting", 449, false),
-    ("normalization_measuring", 450, false),
-    ("normalization_unavailable", 451, false),
-    ("normalization_unchanged", 452, false),
-    ("normalization_reduced", 453, false),
-    ("adaptive_crossfade", 454, false),
-    ("adaptive_crossfade_note", 455, false),
-    ("folders_in_library", 456, false),
-    ("remove_folder", 457, false),
-    ("folder_remove_note", 458, false),
-    ("folder_away", 459, false),
-    ("folder_emptied", 460, false),
-    ("hidden_tracks", 461, false),
-    ("hidden_tracks_body", 462, false),
-    ("hidden_tracks_empty", 463, false),
-    ("restore", 464, false),
-    ("restore_all", 465, false),
-    ("restore_all_body", 466, false),
-    ("interrupted_saves", 467, false),
-    ("interrupted_finish", 468, false),
-    ("interrupted_being_repaired", 469, false),
-    ("interrupted_forget_title", 470, false),
-    ("interrupted_forget_body", 471, false),
-    ("interrupted_forget_keep_body", 472, false),
-    ("interrupted_forget_kept", 473, false),
-    ("interrupted_forget_refused", 474, false),
-    ("listening_history", 475, false),
-    ("history_body", 476, false),
-    ("history_off_body", 477, false),
-    ("keep_existing", 478, false),
-    ("delete_existing", 479, false),
-    ("clear_history", 480, false),
-    ("clear_history_body", 481, false),
-    ("clear_history_confirm", 482, false),
-    ("clear_history_copies", 483, false),
-    ("history_empty", 484, false),
-    ("remember_searches", 485, false),
-    ("remember_searches_body", 486, false),
-    ("searches_off_body", 487, false),
-    ("clear_searches", 488, false),
-    ("clear_searches_body", 489, false),
-    ("clear_searches_confirm", 490, false),
-    ("privacy_clear_failed", 491, false),
-    ("on_device", 492, false),
-    ("on_device_body", 493, false),
-    ("set_backup", 494, false),
-    ("set_backup_sub", 495, false),
-    ("backup_body", 496, false),
-    ("backup_destination", 497, false),
-    ("backup_export", 498, false),
-    ("backup_import", 499, false),
-    ("backup_import_title", 500, false),
-    ("backup_import_body", 501, false),
-    ("backup_duplicate_decisions", 502, false),
-    ("backup_merge", 503, false),
-    ("backup_replace", 504, false),
-    ("backup_replace_warning", 505, false),
-    ("backup_exported", 506, false),
-    ("backup_restored", 507, false),
-    ("backup_partial", 508, false),
-    ("backup_failed", 509, false),
-    ("backup_invalid", 510, false),
-    ("history_import_section", 511, false),
-    ("history_import", 512, false),
-    ("history_import_body", 513, false),
-    ("history_import_truncated", 514, false),
-    ("history_import_habits_hint", 515, false),
-    ("history_import_habits_on", 516, false),
-    ("history_import_invalid", 517, false),
-    ("history_import_failed", 518, false),
-    ("history_import_empty_library", 519, false),
-    ("about_body", 520, false),
-    ("about_licenses", 521, false),
-    ("doc_license", 522, false),
-    ("doc_third_party", 523, false),
-    ("doc_texts", 524, false),
-    ("doc_rust", 525, false),
-    ("doc_model", 526, false),
-    ("doc_missing", 527, false),
-    ("doc_open_failed", 528, false),
-    ("log_show", 529, false),
-    ("source_code", 530, false),
-    ("report_problem", 531, false),
-    ("log_hint", 532, false),
-    ("log_missing", 533, false),
-    ("log_show_failed", 534, false),
-    ("show_in_folder", 535, false),
-    ("file_not_found", 536, false),
-    ("file_show_failed", 537, false),
-    ("add_file_body", 538, false),
-    ("add_file_no_folder", 539, false),
-    ("already_in_library", 540, false),
-    ("hidden_in_library", 541, false),
-    ("add_file_no_space", 542, false),
-    ("map_headline_worlds_partial", 543, false),
-    ("map_headline_plays", 544, false),
-    ("map_headline_never_played", 545, false),
-    ("map_headline_skips", 546, false),
-    ("map_headline_unplayed_total", 547, false),
-    ("map_region_unplayed", 548, false),
-    ("map_dot_outside_hint", 549, false),
-    ("map_too_large", 550, false),
-    ("for_you_on_repeat", 551, false),
-    ("for_you_if_you_like", 552, false),
-    ("playing_from", 553, false),
-    ("sleep_remaining", 554, false),
-    ("search_none", 555, false),
-    ("backup_restored_unmatched", 556, false),
-    ("backup_sections_kept", 557, false),
-    ("backup_sections_merged", 558, false),
-    ("backup_settings_aside", 559, false),
-    ("backup_cut_off_done", 560, false),
-    ("backup_cut_off_undone", 561, false),
-    ("backup_cut_off_kept", 562, false),
-    ("history_import_progress", 563, false),
-    ("history_import_imported", 564, false),
-    ("history_import_songs", 565, false),
-    ("history_import_not_in_library", 566, false),
-    ("history_import_already_present", 567, false),
-    ("history_import_over_limit", 568, false),
-    ("history_import_unreadable", 569, false),
-    ("playlist_created", 570, false),
-    ("playlist_deleted", 571, false),
-    ("added_to_playlist", 572, false),
-    ("removed_from_playlist", 573, false),
-    ("bulk_result", 574, false),
-    ("analysis_progress_eta", 575, false),
-    ("analysis_progress", 576, false),
-    ("analysis_done", 577, false),
-    ("analysis_paused", 578, false),
-    ("analysis_failed", 579, false),
-    ("comparison_more", 580, false),
-    ("comparison_less", 581, false),
-    ("comparison_same", 582, false),
-    ("comparison_first", 583, false),
-    ("under_minute", 584, false),
-    ("hours_short", 585, false),
-    ("minutes_short", 586, false),
-    ("days_short", 587, false),
-    ("week_days", 588, false),
-    ("yesterday", 589, false),
-    ("stats_of_100", 590, false),
-    ("stats_x_of_y", 591, false),
-    ("stats_decade", 592, false),
-    ("stats_new_previous", 593, false),
-    ("stats_bar_summary", 594, false),
-    ("listened", 595, false),
-    ("level_reserve", 596, false),
-    ("db_value", 597, false),
-    ("seconds", 598, false),
-    ("version", 599, false),
-    ("megabytes", 600, false),
-    ("kbps", 601, false),
-    ("variety_off", 602, false),
-    ("variety_low", 603, false),
-    ("variety_balanced", 604, false),
-    ("variety_high", 605, false),
-    ("variety_max", 606, false),
-    ("preset_flat", 607, false),
-    ("preset_bass", 608, false),
-    ("preset_treble", 609, false),
-    ("preset_vocal", 610, false),
-    ("preset_electronic", 611, false),
-    ("eq_preset_save", 612, false),
-    ("eq_preset_save_title", 613, false),
-    ("eq_preset_name", 614, false),
-    ("eq_preset_default_name", 615, false),
-    ("eq_preset_replace", 616, false),
-    ("eq_preset_replace_note", 617, false),
-    ("eq_preset_full", 618, false),
-    ("eq_preset_rename_title", 619, false),
-    ("eq_preset_name_taken", 620, false),
-    ("eq_preset_delete_title", 621, false),
-    ("eq_preset_delete_body", 622, false),
-    ("language", 623, false),
-    ("kilobytes", 624, false),
-    ("source_line", 625, false),
-    ("mode_tooltip", 626, false),
-    ("mode_smart_learning_tags", 627, false),
-    ("mode_smart_learning_mixed", 628, false),
-    ("scan_looking", 629, false),
-    ("scan_progress", 630, false),
-    ("analysis_sidebar", 631, false),
-    ("analysis_slower_playing", 632, false),
-    ("analysis_slower_battery", 633, false),
-    ("analysis_slower_playing_battery", 634, false),
-    ("language_system", 635, false),
-    ("language_note", 636, false),
-    ("menu_about", 637, false),
-    ("menu_settings", 638, false),
-    ("menu_services", 639, false),
-    ("menu_hide", 640, false),
-    ("menu_hide_others", 641, false),
-    ("menu_show_all", 642, false),
-    ("menu_quit", 643, false),
-    ("menu_file", 644, false),
-    ("menu_add_folder", 645, false),
-    ("menu_refresh", 646, false),
-    ("menu_close_window", 647, false),
-    ("menu_view", 648, false),
-    ("menu_search", 649, false),
-    ("menu_queue", 650, false),
-    ("menu_lyrics", 651, false),
-    ("menu_player", 652, false),
-    ("menu_back", 653, false),
-    ("menu_full_screen", 654, false),
-    ("menu_controls", 655, false),
-    ("menu_play_pause", 656, false),
-    ("menu_next", 657, false),
-    ("menu_previous", 658, false),
-    ("menu_volume_up", 659, false),
-    ("menu_volume_down", 660, false),
-    ("menu_mute", 661, false),
-    ("menu_shuffle", 662, false),
-    ("menu_repeat", 663, false),
-    ("menu_track", 664, false),
-    ("menu_favorite", 665, false),
-    ("menu_information", 666, false),
-    ("menu_edit_tags", 667, false),
-    ("menu_window", 668, false),
-    ("menu_minimize", 669, false),
-    ("menu_zoom", 670, false),
-    ("menu_bring_all_to_front", 671, false),
-    ("dup_title", 672, false),
-    ("dup_body", 673, false),
-    ("dup_scanning", 674, false),
-    ("dup_empty", 675, false),
-    ("dup_summary", 676, false),
-    ("dup_extra", 677, false),
-    ("dup_copies", 678, false),
-    ("dup_groups", 679, false),
-    ("dup_keep_recommended", 680, false),
-    ("dup_keep_selected", 681, false),
-    ("dup_not_duplicates", 682, false),
-    ("dup_recommended", 683, false),
-    ("dup_hide_copy", 684, false),
-    ("dup_hide_files", 685, false),
-    ("dup_merge_all", 686, false),
-    ("dup_merge_body", 687, false),
-    ("dup_reclaimable", 688, false),
-    ("dup_merged", 689, false),
-    ("dup_dismissed", 690, false),
-    ("retry", 691, false),
-    ("dup_find", 692, false),
-    ("delete_track_title", 693, false),
-    ("track_deleted", 694, false),
-    ("track_delete_summary", 695, false),
-    ("delete_track_trash", 696, false),
-    ("delete_tracks_trash", 697, false),
-    ("delete_failed_trash", 698, false),
-    ("delete_track_bin", 699, false),
-    ("delete_tracks_bin", 700, false),
-    ("delete_failed_bin", 701, false),
-    ("delete_kept_same", 702, false),
-    ("delete_in_use", 703, false),
-    ("file_in_use", 704, false),
-    ("dup_trash_files", 705, false),
-    ("dup_bin_files", 706, false),
-    ("dup_result_trash", 707, false),
-    ("dup_result_bin", 708, false),
-    ("dup_kept_trash", 709, false),
-    ("dup_kept_bin", 710, false),
-    ("dup_kept_same", 711, false),
-    ("dup_stopped", 712, false),
-    ("dup_set_aside", 713, false),
-    ("pages", 714, false),
-    ("pages_sub", 715, false),
-    ("pages_body", 716, false),
-    ("start_page", 717, false),
-    ("opens_on_launch", 718, false),
-    ("start_page_body", 719, false),
-    ("pages_order", 720, false),
-    ("page_move_up", 721, false),
-    ("page_move_down", 722, false),
-    ("pages_reset", 723, false),
-    ("second_copy", 724, false),
-    ("lists_busy", 725, false),
-    ("hidden_unreadable", 726, false),
-    ("heart_time_failed", 727, false),
-    ("history_clear_failed", 728, false),
-    ("history_clear_partial", 729, false),
-    ("history_clear_unfinished", 730, false),
-    ("history_clear_kept", 731, false),
-    ("sound_device_failed", 732, false),
-    ("file_cannot_play", 733, false),
-    ("files_cannot_play", 734, false),
-    ("song_unsupported", 735, false),
-    ("song_unreadable", 736, false),
-    ("next_up", 737, false),
-    ("file_chooser_missing", 738, false),
-    ("edit_artist", 739, false),
-    ("bulk_saving", 740, false),
-    ("bulk_stop", 741, false),
-    ("bulk_file_reason", 742, false),
-    ("done", 743, false),
-    ("tag_stopped", 744, false),
+    ("playlist_empty", 238, false),
+    ("auto_favorites", 239, false),
+    ("auto_recently_added", 240, false),
+    ("auto_most_played", 241, false),
+    ("auto_recently_played", 242, false),
+    ("untitled_playlist", 243, false),
+    ("sort_custom", 244, false),
+    ("sort_album", 245, false),
+    ("sort_duration", 246, false),
+    ("sort_plays", 247, false),
+    ("sort_name", 248, false),
+    ("folders_tree", 249, false),
+    ("folders_list", 250, false),
+    ("show_as_album", 251, false),
+    ("stop_as_album", 252, false),
+    ("recent_searches", 253, false),
+    ("clear", 254, false),
+    ("forget", 255, false),
+    ("info_title", 256, false),
+    ("info_artist", 257, false),
+    ("info_album", 258, false),
+    ("info_album_artist", 259, false),
+    ("info_genre", 260, false),
+    ("info_year", 261, false),
+    ("info_track", 262, false),
+    ("info_track_total", 263, false),
+    ("info_disc", 264, false),
+    ("info_disc_total", 265, false),
+    ("info_lyrics", 266, false),
+    ("info_duration", 267, false),
+    ("info_format", 268, false),
+    ("info_file", 269, false),
+    ("info_plays", 270, false),
+    ("info_first_released", 271, false),
+    ("info_not_played", 272, false),
+    ("reading_file", 273, false),
+    ("saving", 274, false),
+    ("edit_note", 275, false),
+    ("discard_title", 276, false),
+    ("discard", 277, false),
+    ("keep_editing", 278, false),
+    ("bulk_different", 279, false),
+    ("bulk_remove_field", 280, false),
+    ("bulk_keep_field", 281, false),
+    ("bulk_will_remove", 282, false),
+    ("bulk_nothing", 283, false),
+    ("tag_bad_number", 284, false),
+    ("tag_bad_year", 285, false),
+    ("tag_bad_image", 286, false),
+    ("info_cover", 287, false),
+    ("cover_replace", 288, false),
+    ("cover_keep", 289, false),
+    ("cover_new", 290, false),
+    ("cover_removed", 291, false),
+    ("tag_unsupported", 292, false),
+    ("tag_damaged", 293, false),
+    ("tag_unreadable", 294, false),
+    ("tag_missing", 295, false),
+    ("tag_read_only", 296, false),
+    ("tag_failed", 297, false),
+    ("tag_no_space", 298, false),
+    ("tag_recovery_pending", 299, false),
+    ("tag_changed_since", 300, false),
+    ("tags_saved", 301, false),
+    ("stats_lately", 302, false),
+    ("stats_numbers", 303, false),
+    ("stats_week", 304, false),
+    ("stats_month", 305, false),
+    ("stats_all", 306, false),
+    ("stats_empty", 307, false),
+    ("stats_on_repeat", 308, false),
+    ("stats_rhythm", 309, false),
+    ("stats_when", 310, false),
+    ("stats_top", 311, false),
+    ("stats_how", 312, false),
+    ("stats_plays", 313, false),
+    ("stats_tracks", 314, false),
+    ("stats_artists", 315, false),
+    ("stats_albums", 316, false),
+    ("stats_genres", 317, false),
+    ("stats_streak", 318, false),
+    ("stats_record", 319, false),
+    ("stats_finished", 320, false),
+    ("stats_partly", 321, false),
+    ("stats_skipped", 322, false),
+    ("stats_smart_mode", 323, false),
+    ("stats_finish_note", 324, false),
+    ("stats_night", 325, false),
+    ("stats_morning", 326, false),
+    ("stats_afternoon", 327, false),
+    ("stats_evening", 328, false),
+    ("stats_typical", 329, false),
+    ("stats_longest", 330, false),
+    ("stats_show_10", 331, false),
+    ("stats_show_5", 332, false),
+    ("stats_today", 333, false),
+    ("stats_paused", 334, false),
+    ("stats_note", 335, false),
+    ("stats_note_utc", 336, false),
+    ("stats_loading", 337, false),
+    ("stats_load_failed", 338, false),
+    ("stats_artists_on_repeat", 339, false),
+    ("stats_playlist", 340, false),
+    ("stats_more_appears", 341, false),
+    ("stats_unlock_on_repeat", 342, false),
+    ("stats_unlock_slipping", 343, false),
+    ("stats_over_time", 344, false),
+    ("stats_slipping_away", 345, false),
+    ("stats_slipping_note", 346, false),
+    ("stats_year_ago", 347, false),
+    ("stats_patterns", 348, false),
+    ("stats_same_artist", 349, false),
+    ("stats_same_artist_note", 350, false),
+    ("stats_heard_next", 351, false),
+    ("stats_heard_next_note", 352, false),
+    ("stats_smart_placed", 353, false),
+    ("stats_library", 354, false),
+    ("stats_played_once", 355, false),
+    ("stats_decades", 356, false),
+    ("stats_new_and_familiar", 357, false),
+    ("stats_familiar", 358, false),
+    ("stats_new_tracks", 359, false),
+    ("stats_stuck", 360, false),
+    ("stats_stuck_recent", 361, false),
+    ("stats_new_note", 362, false),
+    ("stats_activity_over_time", 363, false),
+    ("stats_activity_years", 364, false),
+    ("stats_this_month", 365, false),
+    ("stats_this_year", 366, false),
+    ("stats_recent_empty", 367, false),
+    ("stats_playlists_note", 368, false),
+    ("stats_smart_detail", 369, false),
+    ("stats_locked_sessions", 370, false),
+    ("set_preferences", 371, false),
+    ("set_music", 372, false),
+    ("set_data", 373, false),
+    ("set_appearance_sub", 374, false),
+    ("set_sound", 375, false),
+    ("set_sound_sub", 376, false),
+    ("set_library_sub", 377, false),
+    ("set_smart", 378, false),
+    ("set_smart_sub", 379, false),
+    ("set_smart_body", 380, false),
+    ("analysis", 381, false),
+    ("analysis_no_models", 382, false),
+    ("analysis_waiting_library", 383, false),
+    ("analysis_no_tracks", 384, false),
+    ("analysis_syncing", 385, false),
+    ("analysis_starting", 386, false),
+    ("analysis_waiting_battery", 387, false),
+    ("analysis_stopped", 388, false),
+    ("analysis_stopped_updated", 389, false),
+    ("analysis_stopped_models", 390, false),
+    ("analysis_stopped_start", 391, false),
+    ("analysis_stopped_crashes", 392, false),
+    ("analysis_stopped_no_answer", 393, false),
+    ("analysis_pause", 394, false),
+    ("analysis_continue", 395, false),
+    ("analysis_show", 396, false),
+    ("analysis_problems", 397, false),
+    ("analysis_problems_body", 398, false),
+    ("analysis_retry_all", 399, false),
+    ("analysis_retry_continue_title", 400, false),
+    ("analysis_retry_continue_yes", 401, false),
+    ("analysis_retry_continue_no", 402, false),
+    ("analysis_file_skipped", 403, false),
+    ("analysis_file_too_long", 404, false),
+    ("analysis_file_earlier", 405, false),
+    ("analysis_file_unreadable", 406, false),
+    ("analysis_file_unusable", 407, false),
+    ("analysis_file_other", 408, false),
+    ("analysis_sidebar_paused", 409, false),
+    ("smart_status", 410, false),
+    ("smart_engine", 411, false),
+    ("smart_library", 412, false),
+    ("smart_fingerprints", 413, false),
+    ("smart_not_started", 414, false),
+    ("smart_ready", 415, false),
+    ("smart_library_loading", 416, false),
+    ("smart_rebuild", 417, false),
+    ("smart_rebuild_body", 418, false),
+    ("smart_rebuild_confirm", 419, false),
+    ("smart_pause_to_rebuild", 420, false),
+    ("smart_log_export", 421, false),
+    ("smart_log_export_body", 422, false),
+    ("smart_log_exported", 423, false),
+    ("smart_log_failed", 424, false),
+    ("set_privacy", 425, false),
+    ("set_privacy_sub", 426, false),
+    ("set_about", 427, false),
+    ("set_about_sub", 428, false),
+    ("equalizer", 429, false),
+    ("eq_note", 430, false),
+    ("presets", 431, false),
+    ("freq_response", 432, false),
+    ("freq_preview", 433, false),
+    ("freq_note", 434, false),
+    ("bass", 435, false),
+    ("output_level", 436, false),
+    ("output_level_note", 437, false),
+    ("output_title", 438, false),
+    ("output_route", 439, false),
+    ("output_system_default", 440, false),
+    ("output_system_default_named", 441, false),
+    ("output_not_connected", 442, false),
+    ("output_refresh", 443, false),
+    ("transitions", 444, false),
+    ("transitions_note", 445, false),
+    ("transitions_off", 446, false),
+    ("gapless_note", 447, false),
+    ("normalize_volume", 448, false),
+    ("normalize_volume_note", 449, false),
+    ("normalization_waiting", 450, false),
+    ("normalization_measuring", 451, false),
+    ("normalization_unavailable", 452, false),
+    ("normalization_unchanged", 453, false),
+    ("normalization_reduced", 454, false),
+    ("adaptive_crossfade", 455, false),
+    ("adaptive_crossfade_note", 456, false),
+    ("folders_in_library", 457, false),
+    ("remove_folder", 458, false),
+    ("folder_remove_note", 459, false),
+    ("folder_away", 460, false),
+    ("folder_emptied", 461, false),
+    ("hidden_tracks", 462, false),
+    ("hidden_tracks_body", 463, false),
+    ("hidden_tracks_empty", 464, false),
+    ("restore", 465, false),
+    ("restore_all", 466, false),
+    ("restore_all_body", 467, false),
+    ("interrupted_saves", 468, false),
+    ("interrupted_finish", 469, false),
+    ("interrupted_being_repaired", 470, false),
+    ("interrupted_forget_title", 471, false),
+    ("interrupted_forget_body", 472, false),
+    ("interrupted_forget_keep_body", 473, false),
+    ("interrupted_forget_kept", 474, false),
+    ("interrupted_forget_refused", 475, false),
+    ("listening_history", 476, false),
+    ("history_body", 477, false),
+    ("history_off_body", 478, false),
+    ("keep_existing", 479, false),
+    ("delete_existing", 480, false),
+    ("clear_history", 481, false),
+    ("clear_history_body", 482, false),
+    ("clear_history_confirm", 483, false),
+    ("clear_history_copies", 484, false),
+    ("history_empty", 485, false),
+    ("remember_searches", 486, false),
+    ("remember_searches_body", 487, false),
+    ("searches_off_body", 488, false),
+    ("clear_searches", 489, false),
+    ("clear_searches_body", 490, false),
+    ("clear_searches_confirm", 491, false),
+    ("privacy_clear_failed", 492, false),
+    ("on_device", 493, false),
+    ("on_device_body", 494, false),
+    ("set_backup", 495, false),
+    ("set_backup_sub", 496, false),
+    ("backup_body", 497, false),
+    ("backup_destination", 498, false),
+    ("backup_export", 499, false),
+    ("backup_import", 500, false),
+    ("backup_import_title", 501, false),
+    ("backup_import_body", 502, false),
+    ("backup_duplicate_decisions", 503, false),
+    ("backup_merge", 504, false),
+    ("backup_replace", 505, false),
+    ("backup_replace_warning", 506, false),
+    ("backup_exported", 507, false),
+    ("backup_restored", 508, false),
+    ("backup_partial", 509, false),
+    ("backup_failed", 510, false),
+    ("backup_invalid", 511, false),
+    ("history_import_section", 512, false),
+    ("history_import", 513, false),
+    ("history_import_body", 514, false),
+    ("history_import_truncated", 515, false),
+    ("history_import_habits_hint", 516, false),
+    ("history_import_habits_on", 517, false),
+    ("history_import_invalid", 518, false),
+    ("history_import_failed", 519, false),
+    ("history_import_empty_library", 520, false),
+    ("about_body", 521, false),
+    ("about_licenses", 522, false),
+    ("doc_license", 523, false),
+    ("doc_third_party", 524, false),
+    ("doc_texts", 525, false),
+    ("doc_rust", 526, false),
+    ("doc_model", 527, false),
+    ("doc_missing", 528, false),
+    ("doc_open_failed", 529, false),
+    ("log_show", 530, false),
+    ("source_code", 531, false),
+    ("report_problem", 532, false),
+    ("log_hint", 533, false),
+    ("log_missing", 534, false),
+    ("log_show_failed", 535, false),
+    ("show_in_folder", 536, false),
+    ("file_not_found", 537, false),
+    ("file_show_failed", 538, false),
+    ("add_file_body", 539, false),
+    ("add_file_no_folder", 540, false),
+    ("already_in_library", 541, false),
+    ("hidden_in_library", 542, false),
+    ("add_file_no_space", 543, false),
+    ("map_headline_worlds_partial", 544, false),
+    ("map_headline_plays", 545, false),
+    ("map_headline_never_played", 546, false),
+    ("map_headline_skips", 547, false),
+    ("map_headline_unplayed_total", 548, false),
+    ("map_region_unplayed", 549, false),
+    ("map_dot_outside_hint", 550, false),
+    ("map_too_large", 551, false),
+    ("for_you_on_repeat", 552, false),
+    ("for_you_if_you_like", 553, false),
+    ("playing_from", 554, false),
+    ("sleep_remaining", 555, false),
+    ("search_none", 556, false),
+    ("backup_restored_unmatched", 557, false),
+    ("backup_sections_kept", 558, false),
+    ("backup_sections_merged", 559, false),
+    ("backup_settings_aside", 560, false),
+    ("backup_cut_off_done", 561, false),
+    ("backup_cut_off_undone", 562, false),
+    ("backup_cut_off_kept", 563, false),
+    ("history_import_progress", 564, false),
+    ("history_import_imported", 565, false),
+    ("history_import_songs", 566, false),
+    ("history_import_not_in_library", 567, false),
+    ("history_import_already_present", 568, false),
+    ("history_import_over_limit", 569, false),
+    ("history_import_unreadable", 570, false),
+    ("playlist_created", 571, false),
+    ("playlist_deleted", 572, false),
+    ("added_to_playlist", 573, false),
+    ("removed_from_playlist", 574, false),
+    ("bulk_result", 575, false),
+    ("analysis_progress_eta", 576, false),
+    ("analysis_progress", 577, false),
+    ("analysis_done", 578, false),
+    ("analysis_paused", 579, false),
+    ("analysis_failed", 580, false),
+    ("comparison_more", 581, false),
+    ("comparison_less", 582, false),
+    ("comparison_same", 583, false),
+    ("comparison_first", 584, false),
+    ("under_minute", 585, false),
+    ("hours_short", 586, false),
+    ("minutes_short", 587, false),
+    ("days_short", 588, false),
+    ("week_days", 589, false),
+    ("yesterday", 590, false),
+    ("stats_of_100", 591, false),
+    ("stats_x_of_y", 592, false),
+    ("stats_decade", 593, false),
+    ("stats_new_previous", 594, false),
+    ("stats_bar_summary", 595, false),
+    ("listened", 596, false),
+    ("level_reserve", 597, false),
+    ("db_value", 598, false),
+    ("seconds", 599, false),
+    ("version", 600, false),
+    ("megabytes", 601, false),
+    ("kbps", 602, false),
+    ("variety_off", 603, false),
+    ("variety_low", 604, false),
+    ("variety_balanced", 605, false),
+    ("variety_high", 606, false),
+    ("variety_max", 607, false),
+    ("preset_flat", 608, false),
+    ("preset_bass", 609, false),
+    ("preset_treble", 610, false),
+    ("preset_vocal", 611, false),
+    ("preset_electronic", 612, false),
+    ("eq_preset_save", 613, false),
+    ("eq_preset_save_title", 614, false),
+    ("eq_preset_name", 615, false),
+    ("eq_preset_default_name", 616, false),
+    ("eq_preset_replace", 617, false),
+    ("eq_preset_replace_note", 618, false),
+    ("eq_preset_full", 619, false),
+    ("eq_preset_rename_title", 620, false),
+    ("eq_preset_name_taken", 621, false),
+    ("eq_preset_delete_title", 622, false),
+    ("eq_preset_delete_body", 623, false),
+    ("language", 624, false),
+    ("kilobytes", 625, false),
+    ("source_line", 626, false),
+    ("mode_tooltip", 627, false),
+    ("mode_smart_learning_tags", 628, false),
+    ("mode_smart_learning_mixed", 629, false),
+    ("scan_looking", 630, false),
+    ("scan_progress", 631, false),
+    ("analysis_sidebar", 632, false),
+    ("analysis_slower_playing", 633, false),
+    ("analysis_slower_battery", 634, false),
+    ("analysis_slower_playing_battery", 635, false),
+    ("language_system", 636, false),
+    ("language_note", 637, false),
+    ("menu_about", 638, false),
+    ("menu_settings", 639, false),
+    ("menu_services", 640, false),
+    ("menu_hide", 641, false),
+    ("menu_hide_others", 642, false),
+    ("menu_show_all", 643, false),
+    ("menu_quit", 644, false),
+    ("menu_file", 645, false),
+    ("menu_add_folder", 646, false),
+    ("menu_refresh", 647, false),
+    ("menu_close_window", 648, false),
+    ("menu_view", 649, false),
+    ("menu_search", 650, false),
+    ("menu_queue", 651, false),
+    ("menu_lyrics", 652, false),
+    ("menu_player", 653, false),
+    ("menu_back", 654, false),
+    ("menu_full_screen", 655, false),
+    ("menu_controls", 656, false),
+    ("menu_play_pause", 657, false),
+    ("menu_next", 658, false),
+    ("menu_previous", 659, false),
+    ("menu_volume_up", 660, false),
+    ("menu_volume_down", 661, false),
+    ("menu_mute", 662, false),
+    ("menu_shuffle", 663, false),
+    ("menu_repeat", 664, false),
+    ("menu_track", 665, false),
+    ("menu_favorite", 666, false),
+    ("menu_information", 667, false),
+    ("menu_edit_tags", 668, false),
+    ("menu_window", 669, false),
+    ("menu_minimize", 670, false),
+    ("menu_zoom", 671, false),
+    ("menu_bring_all_to_front", 672, false),
+    ("dup_title", 673, false),
+    ("dup_body", 674, false),
+    ("dup_scanning", 675, false),
+    ("dup_empty", 676, false),
+    ("dup_summary", 677, false),
+    ("dup_extra", 678, false),
+    ("dup_copies", 679, false),
+    ("dup_groups", 680, false),
+    ("dup_keep_recommended", 681, false),
+    ("dup_keep_selected", 682, false),
+    ("dup_not_duplicates", 683, false),
+    ("dup_recommended", 684, false),
+    ("dup_hide_copy", 685, false),
+    ("dup_hide_files", 686, false),
+    ("dup_merge_all", 687, false),
+    ("dup_merge_body", 688, false),
+    ("dup_reclaimable", 689, false),
+    ("dup_merged", 690, false),
+    ("dup_dismissed", 691, false),
+    ("retry", 692, false),
+    ("dup_find", 693, false),
+    ("delete_track_title", 694, false),
+    ("track_deleted", 695, false),
+    ("track_delete_summary", 696, false),
+    ("delete_track_trash", 697, false),
+    ("delete_tracks_trash", 698, false),
+    ("delete_failed_trash", 699, false),
+    ("delete_track_bin", 700, false),
+    ("delete_tracks_bin", 701, false),
+    ("delete_failed_bin", 702, false),
+    ("delete_kept_same", 703, false),
+    ("delete_in_use", 704, false),
+    ("file_in_use", 705, false),
+    ("dup_trash_files", 706, false),
+    ("dup_bin_files", 707, false),
+    ("dup_result_trash", 708, false),
+    ("dup_result_bin", 709, false),
+    ("dup_kept_trash", 710, false),
+    ("dup_kept_bin", 711, false),
+    ("dup_kept_same", 712, false),
+    ("dup_stopped", 713, false),
+    ("dup_set_aside", 714, false),
+    ("pages", 715, false),
+    ("pages_sub", 716, false),
+    ("pages_body", 717, false),
+    ("start_page", 718, false),
+    ("opens_on_launch", 719, false),
+    ("start_page_body", 720, false),
+    ("pages_order", 721, false),
+    ("page_move_up", 722, false),
+    ("page_move_down", 723, false),
+    ("pages_reset", 724, false),
+    ("second_copy", 725, false),
+    ("lists_busy", 726, false),
+    ("hidden_unreadable", 727, false),
+    ("exclusions_unreadable", 728, false),
+    ("heart_time_failed", 729, false),
+    ("history_clear_failed", 730, false),
+    ("history_clear_partial", 731, false),
+    ("history_clear_unfinished", 732, false),
+    ("history_clear_kept", 733, false),
+    ("sound_device_failed", 734, false),
+    ("file_cannot_play", 735, false),
+    ("files_cannot_play", 736, false),
+    ("song_unsupported", 737, false),
+    ("song_unreadable", 738, false),
+    ("next_up", 739, false),
+    ("file_chooser_missing", 740, false),
+    ("edit_artist", 741, false),
+    ("bulk_saving", 742, false),
+    ("bulk_stop", 743, false),
+    ("bulk_file_reason", 744, false),
+    ("done", 745, false),
+    ("tag_stopped", 746, false),
     ("library_no_music_folders", 0, true),
     ("m3u_imported_all", 1, true),
     ("m3u_imported_partial", 2, true),

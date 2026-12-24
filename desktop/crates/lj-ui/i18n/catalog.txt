@@ -301,6 +301,8 @@ playlist_cover_error = playlist_cover_error
 image_files : JPEG or PNG pictures
 your_playlists = playlists_yours upper
 playlists_empty : Create a playlist to keep your music together.
+## An open playlist with no songs, one's own or automatic (Favorites, Recently played).
+playlist_empty : This playlist is empty.
 auto_favorites = auto_playlist_favorites
 auto_recently_added = auto_playlist_recently_added
 auto_most_played = auto_playlist_most_played

@@ -255,6 +255,11 @@ ja: JPEG または PNG の画像
 en: Create a playlist to keep your music together.
 ja: プレイリストを作成して音楽をまとめましょう。
 
+[playlist_empty]
+## An open playlist with no songs, one's own or automatic (Favorites, Recently played).
+en: This playlist is empty.
+ja: このプレイリストは空です。
+
 [untitled_playlist]
 en: Untitled playlist
 ja: 無題のプレイリスト

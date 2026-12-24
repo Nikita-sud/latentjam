@@ -255,6 +255,11 @@ uk: Зображення JPEG або PNG
 en: Create a playlist to keep your music together.
 uk: Створіть плейлист, щоб зібрати музику разом.
 
+[playlist_empty]
+## An open playlist with no songs, one's own or automatic (Favorites, Recently played).
+en: This playlist is empty.
+uk: Цей плейлист порожній.
+
 [untitled_playlist]
 en: Untitled playlist
 uk: Плейлист без назви

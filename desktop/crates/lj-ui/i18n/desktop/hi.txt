@@ -255,6 +255,11 @@ hi: JPEG या PNG चित्र
 en: Create a playlist to keep your music together.
 hi: अपने संगीत को साथ रखने के लिए प्लेलिस्ट बनाएँ।
 
+[playlist_empty]
+## An open playlist with no songs, one's own or automatic (Favorites, Recently played).
+en: This playlist is empty.
+hi: यह प्लेलिस्ट खाली है।
+
 [untitled_playlist]
 en: Untitled playlist
 hi: बिना शीर्षक प्लेलिस्ट

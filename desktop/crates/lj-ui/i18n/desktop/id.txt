@@ -255,6 +255,11 @@ id: Gambar JPEG atau PNG
 en: Create a playlist to keep your music together.
 id: Buat playlist untuk mengumpulkan musik Anda.
 
+[playlist_empty]
+## An open playlist with no songs, one's own or automatic (Favorites, Recently played).
+en: This playlist is empty.
+id: Playlist ini kosong.
+
 [untitled_playlist]
 en: Untitled playlist
 id: Playlist tanpa judul

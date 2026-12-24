@@ -255,6 +255,11 @@ ar: صور JPEG أو PNG
 en: Create a playlist to keep your music together.
 ar: أنشئ قائمة تشغيل لتجمع موسيقاك معًا.
 
+[playlist_empty]
+## An open playlist with no songs, one's own or automatic (Favorites, Recently played).
+en: This playlist is empty.
+ar: قائمة التشغيل هذه فارغة.
+
 [untitled_playlist]
 en: Untitled playlist
 ar: قائمة تشغيل بلا عنوان

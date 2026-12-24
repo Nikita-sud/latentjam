@@ -4,6 +4,7 @@
 //! Dialogs over the window (New playlist / Rename, Information, Edit tags, the history
 //! questions) and the snackbar with Undo.
 
+use iced::alignment::Horizontal;
 use iced::widget::{
     center, column, container, mouse_area, opaque, row, scrollable, text, text_editor, text_input,
     Space,
@@ -82,14 +83,12 @@ pub(super) fn title<'a>(app: &'a App, t: &str) -> El<'a> {
     )
 }
 
+/// A dialog's answers at its end side; those that do not fit in a line go under it.
 pub(super) fn buttons<'a>(items: Vec<El<'a>>) -> El<'a> {
-    let mut r = row![Space::new().width(Length::Fill)]
-        .spacing(8)
-        .align_y(Alignment::Center);
-    for i in items {
-        r = r.push(i);
-    }
-    r.into()
+    let line = row(items).spacing(8).align_y(Alignment::Center).wrap();
+    container(line.vertical_spacing(8).align_x(Horizontal::Right))
+        .align_right(Length::Fill)
+        .into()
 }
 
 /// A 40 px field with its caption 12 px above.

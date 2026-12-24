@@ -1432,7 +1432,7 @@ fn analysis<'a>(app: &'a App) -> El<'a> {
         }
         _ => None,
     };
-    let mut words = column![label(line, BODY, p.on)].spacing(4);
+    let mut words = column![para(line, BODY, p.on)].spacing(4);
     if let Some(sub) = sub {
         words = words.push(para(sub, SECONDARY, p.dim));
     }

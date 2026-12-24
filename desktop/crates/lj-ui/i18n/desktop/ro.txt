@@ -255,6 +255,11 @@ ro: Imagini JPEG sau PNG
 en: Create a playlist to keep your music together.
 ro: Creează un playlist ca să-ți păstrezi muzica laolaltă.
 
+[playlist_empty]
+## An open playlist with no songs, one's own or automatic (Favorites, Recently played).
+en: This playlist is empty.
+ro: Acest playlist este gol.
+
 [untitled_playlist]
 en: Untitled playlist
 ro: Playlist fără titlu

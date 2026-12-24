@@ -1044,15 +1044,18 @@ fn search<'a>(app: &'a App, f: &Frame) -> El<'a> {
         p.dim,
     ))
     .padding(Padding::from([0.0, 14.0]))
-    .height(Length::Fixed(28.0))
-    .center_y(Length::Fixed(28.0));
+    .height(Length::Fixed(size::SEARCH_CAPTION))
+    .center_y(Length::Fixed(size::SEARCH_CAPTION));
     let album_w = f
         .album_column(false)
         .then(|| (f.list_width(false) * 0.3).round());
     let offsets = app.item_offsets();
-    let list = virtual_list(app, &offsets, Some((caption.into(), 28.0)), |i| {
-        item(app, i, |n, song| song_row(app, n, song, album_w, true))
-    });
+    let list = virtual_list(
+        app,
+        &offsets,
+        Some((caption.into(), size::SEARCH_CAPTION)),
+        |i| item(app, i, |n, song| song_row(app, n, song, album_w, true)),
+    );
     let body = progress_over(app, list_body(app, list, false, &offsets));
     main_area(app, head, body, true)
 }

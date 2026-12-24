@@ -1138,6 +1138,7 @@ impl App {
                 self.hero_height()
             }
             Page::Folders | Page::Folder(_) => crate::views::folder_top(self),
+            Page::Search => size::SEARCH_CAPTION,
             _ => 0.0,
         }
     }

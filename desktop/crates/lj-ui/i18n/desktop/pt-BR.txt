@@ -255,6 +255,11 @@ pt-BR: Imagens JPEG ou PNG
 en: Create a playlist to keep your music together.
 pt-BR: Crie uma playlist para reunir suas músicas.
 
+[playlist_empty]
+## An open playlist with no songs, one's own or automatic (Favorites, Recently played).
+en: This playlist is empty.
+pt-BR: Esta playlist está vazia.
+
 [untitled_playlist]
 en: Untitled playlist
 pt-BR: Playlist sem título
