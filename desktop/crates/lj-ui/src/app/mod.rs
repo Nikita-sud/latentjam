@@ -890,6 +890,14 @@ impl App {
         self.deps.player.send(c);
     }
 
+    /// Tells the player of a file written anew, from any thread.
+    fn reread(&self) -> impl Fn(&std::path::Path) + Send + 'static {
+        let player = self.deps.player.sender();
+        move |path| {
+            let _ = player.send(Command::Reread(vec![path.to_path_buf()]));
+        }
+    }
+
     /// SMART can be chosen: "Use SMART" is on and this copy has the analysis models.
     pub fn smart_available(&self) -> bool {
         self.settings.smart_enabled

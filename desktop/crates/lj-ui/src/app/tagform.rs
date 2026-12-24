@@ -638,12 +638,17 @@ fn still_shows(file: &dyn RandomAccessSource, edits: &TagEdits, seen: &TagSnapsh
 /// file must still show `seen` in each field the save leaves alone; one that does not (an
 /// interrupted save was finished into it, or another program changed it) is not saved into, and
 /// the form is to be opened again.
-pub fn save(
+///
+/// `moved` is told of the file once its bytes may lie elsewhere in it than before (it was
+/// written anew, not only patched), however the save ended: a decoder that has it open must open
+/// it again.
+pub fn save_and_tell(
     recovery: &Path,
     path: &Path,
     key: &str,
     edits: &TagEdits,
     seen: &TagSnapshot,
+    moved: &dyn Fn(&Path),
 ) -> Saved {
     if !edits.numbers_are_valid() {
         return Saved::Failed(s::tag_bad_number().to_string());
@@ -682,20 +687,40 @@ pub fn save(
     let mut finished_forward = false;
     if waiting {
         use super::interrupted::{settle_key, Finished};
-        match settle_key(recovery, key, path) {
+        let settled = settle_key(recovery, key, path);
+        moved(path);
+        match settled {
             Finished::Waiting => return Saved::Failed(s::tag_recovery_pending().to_string()),
             Finished::Recovered => finished_forward = true,
             _ => {}
         }
     }
     match open() {
-        Ok(file) => write_into(file, &dir, path, key, edits, seen, finished_forward),
+        Ok(file) => {
+            let (saved, anew) = write_into(file, &dir, path, key, edits, seen, finished_forward);
+            if anew {
+                moved(path);
+            }
+            saved
+        }
         Err(saved) => saved,
     }
 }
 
-/// The last part of [`save`], on the open file. `finished_forward`: an earlier save of it was
-/// just closed as done.
+/// [`save_and_tell`] with nobody to tell.
+#[cfg(test)]
+pub fn save(
+    recovery: &Path,
+    path: &Path,
+    key: &str,
+    edits: &TagEdits,
+    seen: &TagSnapshot,
+) -> Saved {
+    save_and_tell(recovery, path, key, edits, seen, &|_| {})
+}
+
+/// The last part of [`save_and_tell`], on the open file, and whether the file was written anew.
+/// `finished_forward`: an earlier save of it was just closed as done.
 fn write_into(
     file: impl TargetFile,
     dir: &FileRecoveryDirectory,
@@ -704,10 +729,10 @@ fn write_into(
     edits: &TagEdits,
     seen: &TagSnapshot,
     finished_forward: bool,
-) -> Saved {
+) -> (Saved, bool) {
     let file = Watched::new(file);
     if !still_shows(&file, edits, seen) {
-        return Saved::Failed(s::tag_changed_since().to_string());
+        return (Saved::Failed(s::tag_changed_since().to_string()), false);
     }
     let mut n = 0u64;
     let stamp = std::time::SystemTime::now()
@@ -722,7 +747,16 @@ fn write_into(
         None,
     );
     let path_text = path.to_string_lossy();
-    match writer.write(key, &file, edits, None, Some(&path_text)) {
+    let written = writer.write(key, &file, edits, None, Some(&path_text));
+    let anew = matches!(
+        written,
+        WriteResult::Saved {
+            rewritten: true,
+            ..
+        } | WriteResult::Failed { touched: true, .. }
+            | WriteResult::RecoveryPending(_)
+    );
+    let saved = match written {
         WriteResult::Saved { .. } => Saved::Done,
         // The earlier save, closed as done, already holds this edit.
         WriteResult::NoChange if finished_forward => Saved::Done,
@@ -735,7 +769,8 @@ fn write_into(
         WriteResult::NotEnoughSpace => Saved::Failed(s::tag_no_space().to_string()),
         WriteResult::Failed { .. } => Saved::Failed(s::tag_failed().to_string()),
         WriteResult::RecoveryPending(_) => Saved::Failed(s::tag_recovery_pending().to_string()),
-    }
+    };
+    (saved, anew)
 }
 
 #[cfg(test)]

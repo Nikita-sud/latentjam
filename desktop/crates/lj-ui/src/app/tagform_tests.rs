@@ -520,7 +520,8 @@ fn a_save_refused_because_another_program_has_the_file_says_so() {
                 uses: uses.clone(),
             };
             let dir = FileRecoveryDirectory::new(recovery(&root));
-            let saved = super::write_into(file, &dir, &track(&root), KEY, &edits, &seen, false);
+            let (saved, _) =
+                super::write_into(file, &dir, &track(&root), KEY, &edits, &seen, false);
             let now = fs::read(track(&root)).unwrap();
             // Refused while the new file was being copied over the track: the record stays, and
             // the next look at it, the other program gone, makes the file whole.

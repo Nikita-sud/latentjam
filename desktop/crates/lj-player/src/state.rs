@@ -157,6 +157,10 @@ pub enum Command {
     PlayNext(Vec<TrackDescriptor>),
     /// Puts the tracks at the end of the queue.
     AddToQueue(Vec<TrackDescriptor>),
+    /// These files were written anew (their tags saved): what the player has open of them, the
+    /// playing song or the one after it, is opened again where it is (`rereadFiles`,
+    /// PlaybackController.kt).
+    Reread(Vec<PathBuf>),
     /// The equalizer's curve and the output level of the output in use.
     SetEqualizer(EqSettings),
     /// The equalizer's curve only (on or off, the bands, the bass); the output level in it is

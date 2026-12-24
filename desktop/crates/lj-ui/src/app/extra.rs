@@ -2776,8 +2776,13 @@ impl App {
                 });
                 let g = self.x.dialog_for;
                 let recovery = self.deps.dirs.data.join("tag-recovery");
+                let moved = self.reread();
                 blocking(
-                    move || vec![tagform::save(&recovery, &path, &id, &edits, &seen)],
+                    move || {
+                        let saved =
+                            tagform::save_and_tell(&recovery, &path, &id, &edits, &seen, &moved);
+                        vec![saved]
+                    },
                     move |r| xm(X::Saved(g, r)),
                 )
             }
@@ -2815,6 +2820,7 @@ impl App {
                 });
                 let g = self.x.dialog_for;
                 let recovery = self.deps.dirs.data.join("tag-recovery");
+                let moved = self.reread();
                 let (tx, rx) = iced::futures::channel::mpsc::unbounded();
                 let save = blocking(
                     move || {
@@ -2824,7 +2830,9 @@ impl App {
                             if stop.load(Ordering::Relaxed) {
                                 break;
                             }
-                            results.push(tagform::save(&recovery, p, id, &edits, seen));
+                            let saved =
+                                tagform::save_and_tell(&recovery, p, id, &edits, seen, &moved);
+                            results.push(saved);
                             let _ = tx.unbounded_send(results.len());
                         }
                         results

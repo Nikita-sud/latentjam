@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use lj_core::{DecoderFactory, Track, TrackId};
-use lj_player::{Command, Player, PlayerConfig, PlayerCore};
+use lj_player::{Command, Player, PlayerConfig, PlayerCore, TrackDescriptor};
 
 use super::delete::{delete_files, Kept, Target, Trash};
 use super::tagform::{self, Field, Saved, TagForm};
@@ -217,4 +217,213 @@ fn no_other_reading_of_a_song_by_the_program_holds_up_a_save_or_a_delete() {
         drop(held);
         let _ = std::fs::remove_dir_all(&root);
     }
+}
+
+/// A device the test turns by hand: a period, then the player's turn.
+#[derive(Clone, Default)]
+struct ByHand(Arc<Mutex<Option<lj_core::RenderCallback>>>);
+
+const RATE: u32 = 48_000;
+
+impl lj_core::AudioOutput for ByHand {
+    fn open(&mut self, preferred: lj_core::PcmFormat) -> lj_core::Result<lj_core::PcmFormat> {
+        self.device_format(preferred)
+    }
+    fn device_format(&mut self, _: lj_core::PcmFormat) -> lj_core::Result<lj_core::PcmFormat> {
+        Ok(lj_core::PcmFormat {
+            sample_rate: RATE,
+            channels: 1,
+        })
+    }
+    fn start(&mut self, render: lj_core::RenderCallback) -> lj_core::Result<()> {
+        *self.0.lock().unwrap() = Some(render);
+        Ok(())
+    }
+    fn set_paused(&mut self, _: bool) {}
+    fn stop(&mut self) {
+        *self.0.lock().unwrap() = None;
+    }
+    fn poll_event(&mut self) -> Option<lj_core::OutputEvent> {
+        None
+    }
+}
+
+/// Plays `songs` to the end of the queue, a second and a half in saving tags into the song
+/// `edited` that make its file 300 kB longer. What was heard.
+fn heard_through_a_save(root: &Path, songs: &[PathBuf], edited: &Path) -> Vec<f32> {
+    let device = ByHand::default();
+    let config = PlayerConfig {
+        equalizer: false,
+        ..PlayerConfig::default()
+    };
+    let mut core = PlayerCore::new(
+        config,
+        Arc::new(lj_audio::AppDecoders),
+        Box::new(device.clone()),
+    );
+    let tracks = songs.iter().enumerate().map(|(i, path)| {
+        let id = TrackId(format!("song {i}"));
+        TrackDescriptor {
+            audio_uri: Some(path.to_string_lossy().into_owned()),
+            ..TrackDescriptor::new(id)
+        }
+    });
+    core.handle(Command::PlayTracks {
+        tracks: tracks.collect(),
+        index: 0,
+    });
+    let mut heard = Vec::new();
+    let mut saved = false;
+    while heard.len() < 120 * RATE as usize {
+        if !saved && heard.len() > RATE as usize * 3 / 2 {
+            saved = true;
+            let seen = tagform::read(edited).expect("the tags read");
+            let mut form = TagForm::new(edited.to_path_buf(), "song".into(), &seen);
+            form.set(Field::Title, "A longer title ".repeat(20_000));
+            let moved = std::cell::RefCell::new(Vec::new());
+            let ended = tagform::save_and_tell(
+                &root.join("tag-recovery"),
+                edited,
+                "song",
+                &form.edits(),
+                &form.seen,
+                &|p| moved.borrow_mut().push(p.to_path_buf()),
+            );
+            assert_eq!(ended, Saved::Done);
+            core.handle(Command::Reread(moved.into_inner()));
+        }
+        let mut period = [0f32; 480];
+        if let Some(render) = device.0.lock().unwrap().as_mut() {
+            render(&mut period);
+        }
+        heard.extend(period);
+        core.tick();
+        if !core.publish_now().playing {
+            break;
+        }
+    }
+    heard
+}
+
+/// An `.m4a` whose index comes before its sound, as a song from a shop has it: ALAC, its packets
+/// stored as they are, second `n` at the level `(first + n) / 100`.
+fn m4a(first: usize, seconds: usize) -> Vec<u8> {
+    const FRAME: usize = 4_800;
+    fn boxed(kind: &[u8; 4], parts: &[&[u8]]) -> Vec<u8> {
+        let body = parts.concat();
+        let mut b = (body.len() as u32 + 8).to_be_bytes().to_vec();
+        b.extend(kind);
+        b.extend(body);
+        b
+    }
+    fn words(values: &[u32]) -> Vec<u8> {
+        values.iter().flat_map(|v| v.to_be_bytes()).collect()
+    }
+    let packets = seconds * RATE as usize / FRAME;
+    let packet = |n: usize| {
+        let level = ((first + n * FRAME / RATE as usize) as f32 / 100.0 * 32_768.0) as i16;
+        // One channel, not compressed: 23 bits of header, the samples, the end's mark.
+        let mut bits: Vec<bool> = vec![false; 22];
+        bits.push(true);
+        for _ in 0..FRAME {
+            bits.extend((0..16).rev().map(|b| level >> b & 1 == 1));
+        }
+        bits.extend([true; 3]);
+        let byte = |b: &[bool]| (0..8).fold(0, |v, i| v << 1 | u8::from(b.get(i) == Some(&true)));
+        bits.chunks(8).map(byte).collect::<Vec<u8>>()
+    };
+    let sound: Vec<Vec<u8>> = (0..packets).map(packet).collect();
+    let size = sound[0].len() as u32;
+    let total = (packets * FRAME) as u32;
+    let config = [
+        words(&[0, FRAME as u32]),
+        vec![0, 16, 40, 10, 14, 1, 0, 255],
+        words(&[0, 0, RATE]),
+    ]
+    .concat();
+    let mut entry = vec![
+        0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 16, 0, 0, 0, 0,
+    ];
+    entry.extend(words(&[RATE << 16]));
+    let entry = boxed(b"alac", &[&entry, &boxed(b"alac", &[&config])]);
+    let identity = [0x1_0000, 0, 0, 0, 0x1_0000, 0, 0, 0, 0x4000_0000];
+    let moov = |at: u32| {
+        let table = boxed(
+            b"stbl",
+            &[
+                &boxed(b"stsd", &[&words(&[0, 1]), &entry]),
+                &boxed(b"stts", &[&words(&[0, 1, packets as u32, FRAME as u32])]),
+                &boxed(b"stsc", &[&words(&[0, 1, 1, packets as u32, 1])]),
+                &boxed(b"stsz", &[&words(&[0, size, packets as u32])]),
+                &boxed(b"stco", &[&words(&[0, 1, at])]),
+            ],
+        );
+        let source = boxed(
+            b"dref",
+            &[&words(&[0, 1]), &boxed(b"url ", &[&words(&[1])])],
+        );
+        let info = boxed(
+            b"minf",
+            &[
+                &boxed(b"smhd", &[&words(&[0, 0])]),
+                &boxed(b"dinf", &[&source]),
+                &table,
+            ],
+        );
+        let media = boxed(
+            b"mdia",
+            &[
+                &boxed(b"mdhd", &[&words(&[0, 0, 0, RATE, total, 0x55C4_0000])]),
+                &boxed(b"hdlr", &[&words(&[0, 0]), b"soun", &[0; 13]]),
+                &info,
+            ],
+        );
+        let mut head = words(&[7, 0, 0, 1, 0, total, 0, 0, 0, 0x0100_0000]);
+        head.extend(words(&identity));
+        head.extend(words(&[0, 0]));
+        let track = boxed(b"trak", &[&boxed(b"tkhd", &[&head]), &media]);
+        let mut head = words(&[0, 0, 0, RATE, total, 0x1_0000, 0x0100_0000, 0, 0]);
+        head.extend(words(&identity));
+        head.extend(words(&[0, 0, 0, 0, 0, 0, 2]));
+        boxed(b"moov", &[&boxed(b"mvhd", &[&head]), &track])
+    };
+    let kind = boxed(b"ftyp", &[b"M4A \0\0\0\0M4A mp42isom"]);
+    let at = (kind.len() + moov(0).len() + 8) as u32;
+    let sound = sound.concat();
+    [kind, moov(at), boxed(b"mdat", &[&sound])].concat()
+}
+
+/// The levels heard for a tenth of a second or longer, in hundredths.
+fn steady_levels(heard: &[f32]) -> Vec<i32> {
+    let mut levels: Vec<i32> = Vec::new();
+    for part in heard.chunks(RATE as usize / 10) {
+        let level = (part[0] * 100.0).round() as i32;
+        let steady = part.iter().all(|s| (s - part[0]).abs() < 1e-4);
+        if steady && level != 0 && levels.last() != Some(&level) {
+            levels.push(level);
+        }
+    }
+    levels
+}
+
+/// A save that makes the file longer moves the sound in it: the song that plays goes on where it
+/// was, and the one made ready after it begins at its beginning.
+#[test]
+fn a_song_whose_file_grows_under_a_save_plays_on_from_where_it_was() {
+    let (root, _) = scratch("grows");
+    let songs = [root.join("music/one.m4a"), root.join("music/two.m4a")];
+    for edited in &songs {
+        std::fs::write(&songs[0], m4a(1, 6)).unwrap();
+        std::fs::write(&songs[1], m4a(7, 6)).unwrap();
+        let heard = heard_through_a_save(&root, &songs, edited);
+        let every: Vec<i32> = (1..=12).collect();
+        assert_eq!(steady_levels(&heard), every, "{edited:?}");
+    }
+    // An MP3's decoder reads on at its old place: earlier in the song by what the tags grew.
+    let song = root.join("music/three.mp3");
+    std::fs::write(&song, mp3(8)).unwrap();
+    let heard = heard_through_a_save(&root, std::slice::from_ref(&song), &song);
+    let seconds = heard.len() as f32 / RATE as f32;
+    assert!((7.5..8.5).contains(&seconds), "{seconds}");
+    let _ = std::fs::remove_dir_all(&root);
 }

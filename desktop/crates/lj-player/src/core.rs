@@ -1179,6 +1179,16 @@ impl PlayerCore {
             Command::Rescanned { found, reach } => self.remove_gone(&found, &reach),
             Command::PlayNext(tracks) => self.insert(tracks, SourceQueueInsertion::PlayNext),
             Command::AddToQueue(tracks) => self.insert(tracks, SourceQueueInsertion::Append),
+            Command::Reread(paths) => {
+                if let Some(s) = self.session.as_mut() {
+                    // Which song plays now, before one is taken for it.
+                    s.poll();
+                    s.reread(|t| {
+                        let uri = t.audio_uri.as_deref().map(Path::new);
+                        uri.is_some_and(|uri| paths.iter().any(|p| p == uri))
+                    });
+                }
+            }
             Command::SetEqualizer(settings) => {
                 if settings.preamp != self.equalizer.preamp {
                     let level = self.levels.table.set(&self.route_key, settings.preamp);
