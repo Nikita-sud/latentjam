@@ -691,6 +691,7 @@ internal fun SettingsScreen(
                     )
                     SettingsPage.ABOUT -> AboutSettings(
                         listState = aboutListState,
+                        snackbarHostState = snackbarHostState,
                         onOpenLicenses = { open(SettingsPage.ABOUT, SettingsPage.LICENSES) },
                     )
                     SettingsPage.LICENSES -> LicensesSettings()
@@ -3797,9 +3798,23 @@ private fun ConfirmSettingsAction(
 
 // --------------------------------------------------------------- about
 
+/**
+ * Opens [address] through [open]. A device without a browser (none installed, or switched off) refuses it with an
+ * exception; [showInstead] is then given the address itself, which can still be read and typed elsewhere.
+ */
+internal fun openLink(address: String, open: (String) -> Unit, showInstead: (String) -> Unit) {
+    try {
+        open(address)
+    } catch (_: Exception) {
+        showInstead(address)
+    }
+}
+
 @Composable
-private fun AboutSettings(listState: LazyListState, onOpenLicenses: () -> Unit) {
+private fun AboutSettings(listState: LazyListState, snackbarHostState: SnackbarHostState, onOpenLicenses: () -> Unit) {
     val uriHandler = LocalUriHandler.current
+    val scope = rememberCoroutineScope()
+    fun open(address: String) = openLink(address, uriHandler::openUri) { scope.launch { snackbarHostState.showSnackbar(it) } }
     val version = rememberAppVersion()
     FadingLazyColumn(
         state = listState,
@@ -3824,12 +3839,12 @@ private fun AboutSettings(listState: LazyListState, onOpenLicenses: () -> Unit) 
                 SettingsActionRow(
                     title = stringResource(Res.string.settings_open_source),
                     subtitle = stringResource(Res.string.settings_open_source_body),
-                    onClick = { uriHandler.openUri(SOURCE_URL) },
+                    onClick = { open(SOURCE_URL) },
                 )
                 SettingsActionRow(
                     title = stringResource(Res.string.settings_report_issue),
                     subtitle = null,
-                    onClick = { uriHandler.openUri(ISSUES_URL) },
+                    onClick = { open(ISSUES_URL) },
                 )
             }
         }
