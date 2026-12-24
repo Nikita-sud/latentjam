@@ -65,11 +65,17 @@ pub enum Scan {
     Dropped,
 }
 
+/// The most one read counts for against the wall budget. No clock of the standard library's leaves
+/// out the computer's sleep on every system (on Windows it goes on), and a read that came back has
+/// not stalled: a long one was a sleep, or a drive that had to spin up. One that goes on being
+/// slow still uses the budget up.
+const LONGEST_STEP: Duration = Duration::from_secs(1);
+
 /// Measures the whole file at `path` (`AndroidIntegratedLoudnessMeter.measure`): the meter takes
 /// the decoded PCM at the file's own rate and channels (one or two; others are refused, as on the
 /// phone), in chunks of [`LoudnessScanLimits::CHUNK_FRAMES`]. The scan must reach the end of the
 /// file and be complete for the length the container (else the library) gives
-/// ([`LoudnessScanLimits::complete`]), within the wall and stall budgets. `keep` is asked before
+/// ([`LoudnessScanLimits::complete`]), within the wall budget. `keep` is asked before
 /// each read: false stops the scan ([`Scan::Dropped`]).
 pub fn scan_file(
     factory: &dyn DecoderFactory,
@@ -77,9 +83,20 @@ pub fn scan_file(
     duration_ms: Option<i64>,
     keep: &dyn Fn() -> bool,
 ) -> Scan {
-    let started = Instant::now();
+    scan_by(factory, path, duration_ms, keep, &Instant::now)
+}
+
+/// [`scan_file`] by the clock `now`.
+fn scan_by(
+    factory: &dyn DecoderFactory,
+    path: &Path,
+    duration_ms: Option<i64>,
+    keep: &dyn Fn() -> bool,
+    now: &dyn Fn() -> Instant,
+) -> Scan {
+    let mut looked = now();
+    let mut ran = Duration::ZERO;
     let wall = Duration::from_millis(LoudnessScanLimits::WALL_BUDGET_MS as u64);
-    let idle = Duration::from_millis(LoudnessScanLimits::IDLE_BUDGET_MS as u64);
     if duration_ms.is_some_and(|d| d > LoudnessScanLimits::MAX_DURATION_MS) {
         return Scan::Failed;
     }
@@ -108,18 +125,16 @@ pub fn scan_file(
         if !keep() {
             return Scan::Dropped;
         }
-        if started.elapsed() > wall {
+        let at = now();
+        ran += (at - looked).min(LONGEST_STEP);
+        looked = at;
+        if ran > wall {
             return Scan::Failed;
         }
-        let read_at = Instant::now();
         let n = match decoder.read(&mut block) {
             Ok(n) => n,
             Err(_) => return Scan::Failed,
         };
-        // A decoder that took this long over one block has stalled.
-        if read_at.elapsed() > idle {
-            return Scan::Failed;
-        }
         if n == 0 {
             break;
         }

@@ -247,3 +247,33 @@ fn a_file_from_outside_and_an_unreadable_one_play_at_their_own_level() {
     assert!(n.in_flight.is_empty(), "not scanned again");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// On some systems the clock goes on while the computer sleeps. A drive that is slow all the time
+/// still runs out of it.
+#[test]
+fn the_computer_sleeping_during_a_scan_fails_no_file() {
+    let dir = scratch("asleep");
+    let path = dir.join("tone.wav");
+    tone(&path, 2, 0.1, 30.0);
+    // Each look at the clock is `each` ms after the last, the 50th `at_once`.
+    let scan = |each: u64, at_once: u64| {
+        let (began, looks) = (Instant::now(), std::cell::Cell::new(0));
+        let ran = std::cell::Cell::new(Duration::ZERO);
+        let now = || {
+            looks.set(looks.get() + 1);
+            let step = if looks.get() == 50 { at_once } else { each };
+            ran.set(ran.get() + Duration::from_millis(step));
+            began + ran.get()
+        };
+        let scan = scan_by(decoders().as_ref(), &path, None, &|| true, &now);
+        assert!(looks.get() >= 50, "{} looks", looks.get());
+        scan
+    };
+    measured(scan(1, 1));
+    // A nap, and a night.
+    measured(scan(1, 20_000));
+    measured(scan(1, 8 * 3_600_000));
+    assert_eq!(scan(900, 900), Scan::Failed);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
