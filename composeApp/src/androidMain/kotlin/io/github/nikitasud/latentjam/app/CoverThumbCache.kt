@@ -10,6 +10,7 @@ import android.graphics.BitmapFactory
 import java.io.File
 import java.io.OutputStream
 import java.security.MessageDigest
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -132,6 +133,10 @@ internal class CoverThumbCache(context: Context) {
 }
 
 private const val MARKER_SUFFIX = ".none"
+private const val PARTIAL_SUFFIX = ".part"
+
+/** Far longer than a thumbnail takes to write: an older partial file is of a process that ended meanwhile. */
+private const val STALE_PARTIAL_MS = 60L * 60 * 1000
 
 /**
  * The size a cover of [width] by [height] is scaled down to for a square of [target] px cut from its middle: its
@@ -143,9 +148,13 @@ internal fun coverThumbSize(width: Int, height: Int, target: Int): Pair<Int, Int
     return (width.toLong() * target / short).toInt() to (height.toLong() * target / short).toInt()
 }
 
+/**
+ * Stores what [write] produces as [file]; false when it could not. Written beside it and renamed into place, so a
+ * crash mid-write leaves no half file to serve, and under a name of its own: a list row and the mini player may store
+ * one cover at the same time, and through a shared name one put the other's half-written picture into place.
+ */
 internal fun writeCoverThumb(file: File, write: (OutputStream) -> Boolean): Boolean {
-    // Written beside and renamed into place: a crash mid-write leaves no half file to serve.
-    val partial = File(file.parentFile, file.name + ".part")
+    val partial = File(file.parentFile, "${file.name}.${UUID.randomUUID()}$PARTIAL_SUFFIX")
     val written = runCatching { partial.outputStream().use(write) }.getOrDefault(false)
     if (written && partial.renameTo(file)) return true
     partial.delete()
@@ -153,7 +162,8 @@ internal fun writeCoverThumb(file: File, write: (OutputStream) -> Boolean): Bool
 }
 
 /**
- * Tidies the cover cache in [directory]: first every "no cover" marker older than [markerTtlMs], then, while what is
+ * Tidies the cover cache in [directory]: first every "no cover" marker older than [markerTtlMs] and every
+ * file a writer left unfinished, then, while what is
  * left weighs more than [maxBytes], the files unused longest until it is back at four fifths of that.
  *
  * A marker is only ever read under the locator it was made for, and a locator that changed (a new revision) is never
@@ -172,7 +182,12 @@ internal fun pruneCoverThumbs(files: List<File>, now: Long, maxBytes: Long, mark
     class Seen(val file: File, val modified: Long, val bytes: Long)
     val kept = files.mapNotNull { file ->
         val modified = file.lastModified()
-        if (file.name.endsWith(MARKER_SUFFIX) && now - modified > markerTtlMs && file.delete()) null
+        val expired = when {
+            file.name.endsWith(MARKER_SUFFIX) -> now - modified > markerTtlMs
+            file.name.endsWith(PARTIAL_SUFFIX) -> now - modified > STALE_PARTIAL_MS
+            else -> false
+        }
+        if (expired && file.delete()) null
         else Seen(file, modified, file.length())
     }
     var total = kept.sumOf { it.bytes }
