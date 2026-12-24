@@ -18,6 +18,9 @@ internal class InterruptionResume {
     var pending: Boolean = false
         private set
 
+    /** The interruption ended and the start is still to be made: nothing decided otherwise since. */
+    val due: Boolean get() = pending && !interrupted
+
     /**
      * The system took the audio session. [playing] is what the app meant at that moment; [pauseFading]: a pause was
      * still fading out, which is a pause. A second interruption that finds the music already silenced changes nothing.

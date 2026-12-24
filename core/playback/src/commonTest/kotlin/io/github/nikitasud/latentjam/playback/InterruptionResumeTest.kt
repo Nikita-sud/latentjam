@@ -84,6 +84,20 @@ class InterruptionResumeTest {
     }
 
     @Test
+    fun `while the output is awaited after the call a pause or a new call decides`() {
+        interruptedWhilePlaying()
+        assertFalse(resume.due)
+        resume.ended(shouldResume = true)
+        assertTrue(resume.due)
+        // Another call: not now, but at its end.
+        resume.began(playing = false, pauseFading = false)
+        assertFalse(resume.due)
+        assertTrue(resume.ended(shouldResume = true))
+        resume.callOff()
+        assertFalse(resume.due)
+    }
+
+    @Test
     fun `a start refused with no interruption going on is owed nothing`() {
         resume.playRefused()
         assertFalse(resume.pending)

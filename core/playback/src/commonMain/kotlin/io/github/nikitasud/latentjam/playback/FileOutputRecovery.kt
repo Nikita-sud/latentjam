@@ -26,6 +26,15 @@ internal fun privateOutputLost(before: Set<OutputPort>, now: Set<OutputPort>): B
     return before.any { !it.builtIn && it.uid !in present }
 }
 
+/**
+ * Whether starting again after an interruption would bring the music out of the phone's own speaker although it was
+ * sounding elsewhere: the headphones went away during the call. Stricter than [privateOutputLost], since a headset may
+ * have another id during a call than for music: any output but the phone's own is good enough, and a route that names
+ * no output at this moment proves nothing.
+ */
+internal fun resumesOnPhoneSpeaker(before: Set<OutputPort>, now: Set<OutputPort>): Boolean =
+    now.isNotEmpty() && now.all { it.builtIn } && privateOutputLost(before, now)
+
 /** What the periodic look at the file player finds. */
 internal enum class FileOutputCheck {
     /** As it should be, or a recovery already under way decides. */

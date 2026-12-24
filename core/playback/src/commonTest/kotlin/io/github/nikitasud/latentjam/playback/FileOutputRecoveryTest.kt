@@ -36,6 +36,29 @@ class FileOutputRecoveryTest {
     }
 
     @Test
+    fun `headphones that went away during a call keep the music off the speaker`() {
+        val earpiece = OutputPort("Built-In Receiver", builtIn = true)
+        assertTrue(resumesOnPhoneSpeaker(before = setOf(headphones), now = setOf(speaker)))
+        assertTrue(resumesOnPhoneSpeaker(before = setOf(airPods), now = setOf(earpiece)))
+        assertTrue(resumesOnPhoneSpeaker(before = setOf(carKit), now = setOf(speaker)))
+    }
+
+    @Test
+    fun `an output that is still there or only changed its id lets the music come back after a call`() {
+        val airPodsInCall = OutputPort("AA-BB-tsco", builtIn = false)
+        val airPlay = OutputPort("AirPlay-1", builtIn = false)
+        assertFalse(resumesOnPhoneSpeaker(before = setOf(headphones), now = setOf(headphones)))
+        assertFalse(resumesOnPhoneSpeaker(before = setOf(airPods), now = setOf(airPodsInCall)))
+        assertFalse(resumesOnPhoneSpeaker(before = setOf(airPodsInCall), now = setOf(airPods)))
+        assertFalse(resumesOnPhoneSpeaker(before = setOf(airPlay), now = setOf(airPlay)))
+        assertFalse(resumesOnPhoneSpeaker(before = setOf(airPods), now = setOf(carKit)))
+        // It was on the speaker before, or nothing is known on one side.
+        assertFalse(resumesOnPhoneSpeaker(before = setOf(speaker), now = setOf(speaker)))
+        assertFalse(resumesOnPhoneSpeaker(before = emptySet(), now = setOf(speaker)))
+        assertFalse(resumesOnPhoneSpeaker(before = setOf(airPods), now = emptySet()))
+    }
+
+    @Test
     fun `a graph the system stopped under a playing track is restarted not reported paused`() {
         assertEquals(
             FileOutputCheck.RECOVER,

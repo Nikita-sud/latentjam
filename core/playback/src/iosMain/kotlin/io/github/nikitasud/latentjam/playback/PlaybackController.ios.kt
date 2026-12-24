@@ -2022,6 +2022,8 @@ internal class IosPlaybackController(
             audioEngine.refreshOutputRoute()
         } else {
             interruption.playRefused()
+            // A Play is the listener's word for the output in use now, not for the one the music was on before.
+            playingRoute = currentOutputPorts()
         }
         return audioSessionActive
     }
@@ -2257,12 +2259,22 @@ internal class IosPlaybackController(
                 audioSessionActive = false
                 if (playing || transportFade.pausePending) pauseFromSystem(deactivateSession = false)
             } else {
+                if (!interruption.ended(shouldResume)) return@launch
+                // Headphones that went away during the call: the music stays paused instead of coming out of the
+                // speaker. A headset may take a moment to return from the call, so the route gets some time first.
+                var looks = 0
+                while (resumesOnPhoneSpeaker(playingRoute, currentOutputPorts())) {
+                    if (++looks > INTERRUPTION_ROUTE_LOOKS) {
+                        interruption.callOff()
+                        return@launch
+                    }
+                    delay(INTERRUPTION_ROUTE_LOOK_MS)
+                    // A pause, a start or another interruption came meanwhile and decides instead.
+                    if (!interruption.due) return@launch
+                }
                 // A Music-library song never starts by itself where it would be a jump in level (loadMediaLibraryItem).
                 audioEngine.refreshOutputRoute()
-                if (
-                    interruption.ended(shouldResume) && queue.isNotEmpty() &&
-                    (fileBackend || !libraryLoudJumpNow())
-                ) {
+                if (queue.isNotEmpty() && (activeBackend == PlaybackBackend.FILE || !libraryLoudJumpNow())) {
                     playing = playActiveBackend()
                     if (!playing) deactivateAudioSession()
                     lastSystemTransportChange = uptimeSeconds()
@@ -2982,6 +2994,10 @@ internal class IosPlaybackController(
          * toggle, far shorter than any real double-press of a headphone button.
          */
         const val DUPLICATE_TRANSPORT_WINDOW_S = 0.6
+
+        /** How long a headset has to return from a call before the music is taken to have lost it: one second. */
+        const val INTERRUPTION_ROUTE_LOOKS = 10
+        const val INTERRUPTION_ROUTE_LOOK_MS = 100L
 
     }
 
