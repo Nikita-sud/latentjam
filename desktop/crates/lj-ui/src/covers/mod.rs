@@ -11,7 +11,8 @@
 //! A track that holds no picture shows the one its folder keeps (`cover.jpg`:
 //! `lj_core::library::folder_picture`). That one is kept on disk under the picture's own key,
 //! once for the whole album, and sent under the track's. What was found beside the tracks is
-//! remembered and looked at again when the library was read anew ([`Covers::look_again`]).
+//! remembered and looked at again when the library was read anew ([`Covers::look_again`]), and so
+//! is a file that could not be read (its drive asleep or away).
 
 pub mod sampler;
 
@@ -70,7 +71,8 @@ pub enum Done {
     None { key: FileKey },
     /// The accent picked from the picture (`None`: a picture without a usable colour).
     Accent { key: FileKey, seed: Option<[u8; 3]> },
-    /// The picture in these tracks' folder came, went or changed: what is known of them is old.
+    /// The picture in these tracks' folder came, went or changed, or the files could not be read
+    /// before: what is known of them is old.
     Changed { keys: Vec<FileKey> },
 }
 
@@ -103,7 +105,10 @@ struct Queue {
     /// Files found to have no picture. The window asks here instead of being told: a message
     /// per file was a frame per file, and nothing on screen changes (the placeholder stays).
     none: HashSet<FileKey>,
-    /// The folders' pictures are to be looked at again.
+    /// Files that could not be read when their picture was asked for: asked for again when the
+    /// library was read anew.
+    unread: HashSet<FileKey>,
+    /// The folders' pictures, and the files not read, are to be looked at again.
     again: bool,
     stop: bool,
 }
@@ -187,7 +192,8 @@ impl Covers {
 
 impl Covers {
     /// The library was read anew: a worker looks whether the pictures the folders keep are still
-    /// the ones shown, and tells of those that are not ([`Done::Changed`]).
+    /// the ones shown, and tells of those that are not, and of the files that could not be read
+    /// ([`Done::Changed`]).
     pub fn look_again(&self) {
         self.shared
             .queue
@@ -237,8 +243,9 @@ fn worker(shared: &Shared, dir: &Path, tx: &UnboundedSender<Done>) {
                 }
                 if std::mem::take(&mut q.again) {
                     drop(q);
-                    let keys = changed_beside(shared);
+                    let mut keys = changed_beside(shared);
                     q = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+                    keys.extend(q.unread.drain());
                     if !keys.is_empty() {
                         q.none.retain(|k| !keys.contains(k));
                         let keys = keys.into_iter().collect();
@@ -270,12 +277,15 @@ fn worker(shared: &Shared, dir: &Path, tx: &UnboundedSender<Done>) {
             }
         };
         let thumb = job.thumb;
-        let results = run_or_beside(&job, shared, dir, &mut decoded);
+        let (results, unread) = run_or_beside(&job, shared, dir, &mut decoded);
         // Off the waiting set before the window sees the result: a request made after that (the
         // image was dropped from memory again) must queue a new job, not be taken for this one.
         {
             let mut q = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
             q.queued.remove(&thumb);
+            if unread {
+                q.unread.insert(thumb.key);
+            }
             for d in &results {
                 if let Done::None { key } = d {
                     q.none.insert(*key);
@@ -457,15 +467,18 @@ fn changed_beside(shared: &Shared) -> HashSet<FileKey> {
     keys
 }
 
-/// The job's own picture, else the one its folder keeps, sent as the track's.
-fn run_or_beside(job: &Job, shared: &Shared, dir: &Path, decoded: &mut bool) -> Vec<Done> {
-    let own = run(job, dir, decoded);
+/// The job's own picture, else the one its folder keeps, sent as the track's; and whether one of
+/// them could not be read.
+fn run_or_beside(job: &Job, shared: &Shared, dir: &Path, decoded: &mut bool) -> (Vec<Done>, bool) {
     let track = job.thumb.key;
+    let own = run(job, dir, decoded);
+    let unread = own.is_err();
+    let own = own.unwrap_or_else(|_| vec![Done::None { key: track }]);
     if job.plain || !matches!(own[..], [Done::None { .. }]) {
-        return own;
+        return (own, unread);
     }
     let Some(folder) = job.path.parent() else {
-        return own;
+        return (own, unread);
     };
     let lock = || shared.beside.lock().unwrap_or_else(|e| e.into_inner());
     let known = lock().get_mut(folder).map(|b| {
@@ -483,7 +496,7 @@ fn run_or_beside(job: &Job, shared: &Shared, dir: &Path, decoded: &mut bool) -> 
         b.picture.clone()
     });
     let Some((path, key)) = picture else {
-        return own;
+        return (own, unread);
     };
     let beside = Job {
         thumb: Thumb { key, ..job.thumb },
@@ -491,8 +504,10 @@ fn run_or_beside(job: &Job, shared: &Shared, dir: &Path, decoded: &mut bool) -> 
         accent: job.accent,
         plain: true,
     };
-    run(&beside, dir, decoded)
-        .into_iter()
+    let Ok(shown) = run(&beside, dir, decoded) else {
+        return (own, true);
+    };
+    let shown = (shown.into_iter())
         .map(|d| match d {
             Done::Image { rgba, .. } => Done::Image {
                 thumb: job.thumb,
@@ -501,14 +516,16 @@ fn run_or_beside(job: &Job, shared: &Shared, dir: &Path, decoded: &mut bool) -> 
             Done::Accent { seed, .. } => Done::Accent { key: track, seed },
             _ => Done::None { key: track },
         })
-        .collect()
+        .collect();
+    (shown, unread)
 }
 
-fn run(job: &Job, dir: &Path, decoded: &mut bool) -> Vec<Done> {
+/// An error when the file could not be read: whether it has a picture is not known then.
+fn run(job: &Job, dir: &Path, decoded: &mut bool) -> io::Result<Vec<Done>> {
     let key = job.thumb.key;
     let meta = read_meta(dir, key);
     if meta == Some(Meta::NoPicture) {
-        return vec![Done::None { key }];
+        return Ok(vec![Done::None { key }]);
     }
     let mut out = Vec::new();
     let file = dir.join(job.thumb.file_name());
@@ -520,22 +537,17 @@ fn run(job: &Job, dir: &Path, decoded: &mut bool) -> Vec<Done> {
             thumb: job.thumb,
             rgba: Arc::new(rgba),
         });
-        return out;
+        return Ok(out);
     }
     *decoded = true;
     let img = if job.plain {
-        decode_picture(&job.path)
+        decode_picture(&job.path)?
     } else {
-        decode(&job.path)
+        decode(&job.path)?
     };
-    let img = match img {
-        Ok(Some(img)) => img,
-        Ok(None) => {
-            write_meta(dir, key, Meta::NoPicture);
-            return vec![Done::None { key }];
-        }
-        // Busy or away for a moment: none now, and looked for again at the next start.
-        Err(_) => return vec![Done::None { key }],
+    let Some(img) = img else {
+        write_meta(dir, key, Meta::NoPicture);
+        return Ok(vec![Done::None { key }]);
     };
     let seed = match meta {
         Some(Meta::Picture(seed)) => seed,
@@ -555,7 +567,7 @@ fn run(job: &Job, dir: &Path, decoded: &mut bool) -> Vec<Done> {
         thumb: job.thumb,
         rgba: Arc::new(rgba),
     });
-    out
+    Ok(out)
 }
 
 /// The picture in a track; `None` when it has none that decodes, an error when the file could not
@@ -947,15 +959,65 @@ mod tests {
         };
         for plain in [false, true] {
             job.plain = plain;
-            let done = run(&job, &root, &mut false);
-            assert!(matches!(done[..], [Done::None { .. }]));
+            assert!(run(&job, &root, &mut false).is_err());
             assert_eq!(read_meta(&root, FileKey(7)), None);
         }
         job.plain = false;
         fs::write(&job.path, b"no tags here").unwrap();
-        run(&job, &root, &mut false);
+        let done = run(&job, &root, &mut false).unwrap();
+        assert!(matches!(done[..], [Done::None { .. }]));
         assert_eq!(read_meta(&root, FileKey(7)), Some(Meta::NoPicture));
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A file that could not be read is asked for again once the library was read anew, and one
+    /// that holds no picture is not.
+    #[test]
+    fn an_unread_cover_is_looked_for_again_after_a_rescan() {
+        let root = std::env::temp_dir().join(format!("lj-covers-back-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let (covers, mut told) = Covers::start(&root.join("cache"));
+        let thumb = |n: u64| Thumb {
+            key: FileKey(n),
+            px: 8,
+            radius: 0,
+        };
+        let until = |what: &str, done: &mut dyn FnMut() -> bool| {
+            let start = std::time::Instant::now();
+            while !done() {
+                assert!(start.elapsed() < Duration::from_secs(30), "{what}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let (away, bare) = (root.join("away.png"), root.join("bare.mp3"));
+        fs::write(&bare, b"no tags here").unwrap();
+        covers.request_picture(thumb(1), &away);
+        covers.request(thumb(2), &bare, false);
+        until("both answered", &mut || {
+            covers.has_no_picture(FileKey(1)) && covers.has_no_picture(FileKey(2))
+        });
+        // At rest nothing is tried again.
+        assert!(told.try_recv().is_err());
+
+        image::RgbImage::from_pixel(9, 9, image::Rgb([200, 10, 10]))
+            .save(&away)
+            .unwrap();
+        covers.look_again();
+        let mut next = || {
+            let mut got = None;
+            until("an answer", &mut || {
+                got = told.try_recv().ok();
+                got.is_some()
+            });
+            got.unwrap()
+        };
+        assert!(matches!(next(), Done::Changed { keys } if keys == [FileKey(1)]));
+        assert!(!covers.has_no_picture(FileKey(1)) && covers.has_no_picture(FileKey(2)));
+        covers.request_picture(thumb(1), &away);
+        assert!(matches!(next(), Done::Image { thumb: t, .. } if t == thumb(1)));
+        drop(covers);
+        let _ = fs::remove_dir_all(&root);
     }
 
     /// Two tracks without a picture, in an album's folder that gets one, then another, then none.
@@ -986,7 +1048,8 @@ mod tests {
             }
         };
         let colour = |job: &Job| {
-            let done = run_or_beside(job, &shared, &dir, &mut false);
+            let (done, unread) = run_or_beside(job, &shared, &dir, &mut false);
+            assert!(!unread);
             match &done[..] {
                 [Done::None { key }] if *key == job.thumb.key => None,
                 [Done::Accent { key, .. }, Done::Image { thumb, rgba }] => {
