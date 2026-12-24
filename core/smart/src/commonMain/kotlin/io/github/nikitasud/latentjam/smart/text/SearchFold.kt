@@ -38,6 +38,12 @@ public object SearchFold {
             if (isAsciiPunctuation(ch)) continue
             // Tatweel only stretches an Arabic word across a line; it is no letter of it.
             if (ch == '\u0640') continue
+            // A sigma at the end of a word is written ς, and lowercasing capitals writes it too: a search typed up to a
+            // sigma in the middle of the word ("ΜΟΥΣ" for "Μουσική") would not find it.
+            if (ch == 'ς') {
+                stripped.append('σ')
+                continue
+            }
             val plain = LATIN_FOLD[ch]
             if (plain != null) stripped.append(plain) else stripped.append(ch)
         }

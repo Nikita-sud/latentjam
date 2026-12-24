@@ -86,4 +86,12 @@ internal class SearchFoldTest {
         val once = SearchFold.fold("Гурцкая")
         assertEquals(once, SearchFold.fold(once))
     }
+
+    @Test
+    fun aGreekWordTypedInCapitalsUpToASigmaIsFound() {
+        assertTrue(matches("ΜΟΥΣ", "Μουσική"))
+        assertTrue(matches("μους", "Μουσική"))
+        assertTrue(matches("ΟΔΟΣ", "Οδός Ονείρων"))
+        assertEquals(SearchFold.fold("ΟΔΟΣ"), SearchFold.fold("οδοσ"))
+    }
 }
