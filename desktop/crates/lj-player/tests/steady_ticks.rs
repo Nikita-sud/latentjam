@@ -343,7 +343,7 @@ fn random_listening_sounds_and_is_told_the_same() {
                     [RepeatMode::Off, RepeatMode::All, RepeatMode::One][dice(3) as usize],
                 ),
                 13 => Command::RemoveQueueItem(dice(8) as usize),
-                14 => Command::AddToQueue(songs[dice(6) as usize].clone()),
+                14 => Command::AddToQueue(vec![songs[dice(6) as usize].clone()]),
                 _ => Command::SleepTimer(SleepRequest::EndOfTrack),
             };
             script.push((at, command));

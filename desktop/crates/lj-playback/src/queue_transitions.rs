@@ -239,25 +239,26 @@ pub fn source_queue_after_manual_insert(
     track: &TrackDescriptor,
     insertion: SourceQueueInsertion,
 ) -> Vec<TrackDescriptor> {
+    source_queue_after_manual_inserts(source, current_id, std::slice::from_ref(track), insertion)
+}
+
+/// [`source_queue_after_manual_insert`] for several tracks at once, which stay in their order.
+pub fn source_queue_after_manual_inserts(
+    source: &[TrackDescriptor],
+    current_id: Option<&TrackId>,
+    tracks: &[TrackDescriptor],
+    insertion: SourceQueueInsertion,
+) -> Vec<TrackDescriptor> {
     let mut seen = HashSet::new();
-    let mut stable: Vec<TrackDescriptor> = source
-        .iter()
-        .filter(|t| seen.insert(t.id.clone()))
-        .cloned()
-        .collect();
-    if stable.iter().any(|t| t.id == track.id) {
-        return stable;
-    }
-    if insertion == SourceQueueInsertion::Append {
-        stable.push(track.clone());
-        return stable;
-    }
+    let mut new = |t: &&TrackDescriptor| seen.insert(t.id.clone());
+    let mut stable: Vec<TrackDescriptor> = source.iter().filter(&mut new).cloned().collect();
+    let added: Vec<TrackDescriptor> = tracks.iter().filter(&mut new).cloned().collect();
     let current_index = current_id.and_then(|id| stable.iter().position(|t| &t.id == id));
     let insert_at = match current_index {
-        Some(i) => i + 1,
-        None => stable.len(),
+        Some(i) if insertion == SourceQueueInsertion::PlayNext => i + 1,
+        _ => stable.len(),
     };
-    stable.insert(insert_at, track.clone());
+    stable.splice(insert_at..insert_at, added);
     stable
 }
 

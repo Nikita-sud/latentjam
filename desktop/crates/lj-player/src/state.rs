@@ -153,8 +153,10 @@ pub enum Command {
         found: Arc<[lj_core::Track]>,
         reach: Arc<lj_core::ScanReach>,
     },
-    PlayNext(TrackDescriptor),
-    AddToQueue(TrackDescriptor),
+    /// Puts the tracks right behind the playing one, in their order.
+    PlayNext(Vec<TrackDescriptor>),
+    /// Puts the tracks at the end of the queue.
+    AddToQueue(Vec<TrackDescriptor>),
     /// The equalizer's curve and the output level of the output in use.
     SetEqualizer(EqSettings),
     /// The equalizer's curve only (on or off, the bands, the bass); the output level in it is

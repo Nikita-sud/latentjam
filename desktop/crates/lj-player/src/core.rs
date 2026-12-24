@@ -24,7 +24,7 @@ use lj_playback::model::{
 };
 use lj_playback::preamp_routes::{EqualizerPreampRoutes, PreampRouteTable};
 use lj_playback::queue_transitions::{
-    row_after_removing_current, source_queue_after_manual_insert,
+    row_after_removing_current, source_queue_after_manual_inserts,
     source_queue_after_visible_reorder, SourceQueueInsertion,
 };
 use lj_playback::random::{shuffle, KotlinRandom};
@@ -928,6 +928,11 @@ impl PlayerCore {
             return;
         }
         self.note_clock();
+        // Many commands may come before the next tick, and each may open files: the song that
+        // plays is kept fed between them.
+        if let Some(s) = self.session.as_mut() {
+            s.feed();
+        }
         if matches!(command, Command::Shutdown) {
             self.shutdown();
             return;
@@ -1172,8 +1177,8 @@ impl PlayerCore {
             Command::RemoveQueueItem(row) => self.remove_row(row),
             Command::RemoveTracks(ids) => self.remove_tracks(&ids),
             Command::Rescanned { found, reach } => self.remove_gone(&found, &reach),
-            Command::PlayNext(track) => self.insert(track, SourceQueueInsertion::PlayNext),
-            Command::AddToQueue(track) => self.insert(track, SourceQueueInsertion::Append),
+            Command::PlayNext(tracks) => self.insert(tracks, SourceQueueInsertion::PlayNext),
+            Command::AddToQueue(tracks) => self.insert(tracks, SourceQueueInsertion::Append),
             Command::SetEqualizer(settings) => {
                 if settings.preamp != self.equalizer.preamp {
                     let level = self.levels.table.set(&self.route_key, settings.preamp);
@@ -1330,25 +1335,28 @@ impl PlayerCore {
     }
 
     /// Play next / Add to queue (playNext / addToQueue, PlaybackController.ios.kt).
-    fn insert(&mut self, track: TrackDescriptor, insertion: SourceQueueInsertion) {
+    fn insert(&mut self, tracks: Vec<TrackDescriptor>, insertion: SourceQueueInsertion) {
+        if tracks.is_empty() {
+            return;
+        }
         let (mut queue, index) = self.queue_and_index();
         let current_id = (index >= 0)
             .then(|| queue.get(index as usize))
             .flatten()
             .map(|t| t.id.clone());
-        self.source_queue = source_queue_after_manual_insert(
+        self.source_queue = source_queue_after_manual_inserts(
             &self.source_queue,
             current_id.as_ref(),
-            &track,
+            &tracks,
             insertion,
         );
+        let ids: Vec<TrackId> = tracks.iter().map(|t| t.id.clone()).collect();
         let was_empty = queue.is_empty();
-        match insertion {
-            SourceQueueInsertion::PlayNext if index >= 0 => {
-                queue.insert((index as usize + 1).min(queue.len()), track.clone())
-            }
-            _ => queue.push(track.clone()),
-        }
+        let at = match insertion {
+            SourceQueueInsertion::PlayNext if index >= 0 => (index as usize + 1).min(queue.len()),
+            _ => queue.len(),
+        };
+        queue.splice(at..at, tracks);
         if was_empty {
             // A queue built by hand comes from no place.
             self.set_source(None);
@@ -1370,9 +1378,11 @@ impl PlayerCore {
             let index = index.max(0);
             self.apply_queue(queue, index);
         }
-        self.smart.release(&track.id);
-        if let Some(s) = self.session.as_mut() {
-            s.ledger_mut().queued_by_hand(track.id);
+        for id in ids {
+            self.smart.release(&id);
+            if let Some(s) = self.session.as_mut() {
+                s.ledger_mut().queued_by_hand(id);
+            }
         }
     }
 
@@ -1395,18 +1405,14 @@ impl PlayerCore {
         {
             return;
         }
+        self.source_queue = source_queue_after_manual_inserts(
+            &self.source_queue,
+            None,
+            &tracks,
+            SourceQueueInsertion::Append,
+        );
         for track in tracks {
             queue.push(track.clone());
-            let current_id = (index >= 0)
-                .then(|| queue.get(index as usize))
-                .flatten()
-                .map(|t| t.id.clone());
-            self.source_queue = source_queue_after_manual_insert(
-                &self.source_queue,
-                current_id.as_ref(),
-                &track,
-                SourceQueueInsertion::Append,
-            );
             self.smart.release(&track.id);
             if let Some(&p) = positions.get(&track.id) {
                 self.smart.set_plan_position(track.id.clone(), p);
@@ -1543,14 +1549,23 @@ impl PlayerCore {
     /// [`Command::RemoveTracks`]: the other rows from the last, then the playing one.
     fn remove_tracks(&mut self, ids: &std::collections::HashSet<TrackId>) {
         let (queue, index) = self.queue_and_index();
-        let playing_goes = queue
-            .get(usize::try_from(index).unwrap_or(usize::MAX))
-            .is_some_and(|t| ids.contains(&t.id));
-        let rows: Vec<usize> = (0..queue.len())
-            .filter(|&r| ids.contains(&queue[r].id) && r as i32 != index)
+        let playing = usize::try_from(index).ok().filter(|r| *r < queue.len());
+        let playing_goes = playing.is_some_and(|r| ids.contains(&queue[r].id));
+        let stays = |r: usize| Some(r) == playing || !ids.contains(&queue[r].id);
+        let kept: Vec<TrackDescriptor> = (0..queue.len())
+            .filter(|r| stays(*r))
+            .map(|r| queue[r].clone())
             .collect();
-        for &row in rows.iter().rev() {
-            self.remove_row(row);
+        if kept.len() != queue.len() {
+            // As in `remove_row`, all of them at once: the queue changes one time.
+            for (_, gone) in queue.iter().enumerate().filter(|(r, _)| !stays(*r)) {
+                self.smart.removed(gone.id.clone());
+                if let Some(s) = self.session.as_mut() {
+                    s.ledger_mut().unqueued(&gone.id);
+                }
+            }
+            let index = playing.map_or(index, |p| (0..p).filter(|r| stays(*r)).count() as i32);
+            self.apply_queue(kept, index);
         }
         if playing_goes {
             let (_, index) = self.queue_and_index();

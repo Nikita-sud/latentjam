@@ -153,7 +153,7 @@ fn a_row_gets_its_continuation_only_while_the_queue_is_still_the_row_and_repeat_
 
     // The queue changed since the row started (a track queued by hand): nothing appended.
     rig.send(Command::SetRepeat(RepeatMode::Off));
-    rig.send(Command::AddToQueue(all[4].clone()));
+    rig.send(Command::AddToQueue(vec![all[4].clone()]));
     rig.send(append());
     assert_eq!(
         ids(&state(&mut rig)),

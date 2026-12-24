@@ -353,11 +353,11 @@ impl World {
             }
             21 => {
                 let song = self.a_song();
-                self.send(Command::PlayNext(song));
+                self.send(Command::PlayNext(vec![song]));
             }
             22 => {
                 let song = self.a_song();
-                self.send(Command::AddToQueue(song));
+                self.send(Command::AddToQueue(vec![song]));
             }
             23 => {
                 self.told.push("quit".into());
@@ -441,7 +441,7 @@ impl World {
             let ms = self.dice.below(15_000) as i64;
             self.told.push(format!("no writes for {ms} ms"));
             let song = self.a_song();
-            self.rig.core.handle(Command::AddToQueue(song));
+            self.rig.core.handle(Command::AddToQueue(vec![song]));
             for _ in 0..ms / 250 {
                 self.rig.block = SLOW as usize / 4;
                 self.rig.render_block();

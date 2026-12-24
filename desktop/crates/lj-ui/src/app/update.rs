@@ -1414,17 +1414,8 @@ impl App {
         match a {
             Act::Play(songs, i) => self.play(songs, i),
             Act::Shuffle(songs) => self.shuffle(songs),
-            Act::PlayNext(songs) => {
-                // Inserted one by one after the playing track: the last first keeps their order.
-                for d in self.descriptors(&songs).into_iter().rev() {
-                    self.send(Command::PlayNext(d));
-                }
-            }
-            Act::AddToQueue(songs) => {
-                for d in self.descriptors(&songs) {
-                    self.send(Command::AddToQueue(d));
-                }
-            }
+            Act::PlayNext(songs) => self.send(Command::PlayNext(self.descriptors(&songs))),
+            Act::AddToQueue(songs) => self.send(Command::AddToQueue(self.descriptors(&songs))),
             Act::Album(key) => return self.go(Page::Album(key)),
             Act::Artist(i) => return self.go(Page::Artist(i)),
             Act::QueuePlay(i) => self.send(Command::PlayAt(i)),

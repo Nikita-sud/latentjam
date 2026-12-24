@@ -55,7 +55,7 @@ fn files_gone_after_a_rescan_leave_the_queue_and_an_unplugged_drive_empties_noth
         tracks: songs.to_vec(),
         index: 1,
     });
-    rig.send(Command::AddToQueue(outside));
+    rig.send(Command::AddToQueue(vec![outside]));
     rig.run_ms(300);
     rig.send(rescan(&folders, &cache));
     assert_eq!(titles(&mut rig), ["a", "b", "c", "d", "outside"]);
@@ -109,7 +109,7 @@ fn an_opened_file_stays_after_a_rescan() {
     let mut rig = Rig::new(config(None));
     let path = PathBuf::from(opened.audio_uri.unwrap());
     rig.send(Command::OpenFiles(vec![path.clone()]));
-    rig.send(Command::AddToQueue(kept));
+    rig.send(Command::AddToQueue(vec![kept]));
     rig.run_ms(300);
     let before = titles(&mut rig);
     std::fs::remove_file(path).unwrap();

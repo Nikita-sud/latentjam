@@ -91,7 +91,7 @@ fn every_listen_of_a_queue_names_the_collection_it_was_started_from() {
     let all = tracks(&dir, 6);
     let mut rig = Rig::new(config(Some(dir.join("data"))));
     start(&mut rig, playlist(), &all[..2]);
-    rig.send(Command::PlayNext(all[2].clone()));
+    rig.send(Command::PlayNext(vec![all[2].clone()]));
     rig.send(Command::SetRepeat(RepeatMode::All));
     rig.run_ms(3_500);
     let mut want = of(Some("playlist:p-7"), &["t0", "t2", "t1", "t0"]);
@@ -114,7 +114,7 @@ fn every_listen_of_a_queue_names_the_collection_it_was_started_from() {
 
     start(&mut rig, playlist(), &all[..1]);
     rig.send(Command::RemoveQueueItem(0));
-    rig.send(Command::AddToQueue(all[1].clone()));
+    rig.send(Command::AddToQueue(vec![all[1].clone()]));
     rig.send(Command::Play);
     rig.run_ms(500);
     want = listens(&mut rig);

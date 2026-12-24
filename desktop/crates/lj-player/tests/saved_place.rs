@@ -306,7 +306,7 @@ fn a_setting_is_written_once_it_rests_and_never_lost() {
     rig.send(Command::SetRepeat(RepeatMode::All));
     assert_eq!(big(&data).repeat, "OFF");
     let again = songs(&dir, &["b"], 1.0);
-    rig.send(Command::AddToQueue(again[0].clone()));
+    rig.send(Command::AddToQueue(vec![again[0].clone()]));
     assert_eq!(
         (big(&data).repeat.as_str(), big(&data).queue.len()),
         ("ALL", 2)
