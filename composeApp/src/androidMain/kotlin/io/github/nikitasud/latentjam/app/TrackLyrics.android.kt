@@ -98,7 +98,7 @@ private fun readSidecarLyrics(context: Context, track: TrackDescriptor): Lyrics?
 
 private fun readSiblingFile(audioPath: String): Lyrics? {
     val audio = File(audioPath)
-    for (name in SidecarLyrics.candidateNames(audio.name)) {
+    for (name in SidecarLyrics.candidateNames(audio.name, everyForm = true)) {
         val sidecar = File(audio.parentFile, name)
         if (!sidecar.isFile) continue
         if (sidecar.length() > SidecarLyrics.MAX_BYTES) continue
@@ -150,8 +150,8 @@ internal actual fun rememberSidecarFingerprints(): suspend (List<TrackDescriptor
  *
  * - Android 10+ with no folder of the device's storage granted: nothing. No sidecar is
  *   reachable, every song is known to have none, and no query runs.
- * - Android 9 and older: one MediaStore query for every song's path, then two `stat`s per song
- *   ([siblingFingerprint]) — microseconds each, no file opened.
+ * - Android 9 and older: one MediaStore query for every song's path, then two `stat`s per song,
+ *   four for a name with marked letters ([siblingFingerprint]) — microseconds each, no file opened.
  * - Android 10+ with folders granted: the same MediaStore query, then one children query per
  *   folder that holds songs inside a granted tree — once per folder even when nested grants both
  *   cover it, and never per song or per candidate name, which for a few thousand songs would be

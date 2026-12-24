@@ -4,6 +4,9 @@
  */
 package io.github.nikitasud.latentjam.library.tags
 
+import io.github.nikitasud.latentjam.smart.text.UnicodeForm
+import io.github.nikitasud.latentjam.smart.text.normalizeUnicode
+
 /**
  * Lyrics from a `.lrc` file sitting next to the song — `Song.mp3` beside `Song.lrc` — which is
  * how most lyrics downloaders and many desktop players leave them.
@@ -24,14 +27,28 @@ public object SidecarLyrics {
      * The names to look for beside [audioFileName]: its extension replaced by `.lrc`, in the two
      * spellings files actually carry. Empty for a blank name, and for a `.lrc` itself, which is
      * never the song.
+     *
+     * With [everyForm], a name with marked letters is also looked for with its marks written the other way, "é" as one
+     * character or as "e" and a mark: a song copied from a Mac and a `.lrc` saved elsewhere differ in that, and some
+     * storage compares names character by character. The song's own spelling comes first, and a name without such
+     * letters keeps its two candidates. Not needed on iOS, whose file system does not tell the forms apart.
      */
-    public fun candidateNames(audioFileName: String): List<String> {
+    public fun candidateNames(audioFileName: String, everyForm: Boolean = false): List<String> {
         if (audioFileName.isBlank()) return emptyList()
         val dot = audioFileName.lastIndexOf('.')
         if (dot > 0 && audioFileName.substring(dot + 1).equals("lrc", ignoreCase = true)) return emptyList()
         val stem = if (dot > 0) audioFileName.substring(0, dot) else audioFileName
-        return listOf("$stem.lrc", "$stem.LRC")
+        val stems = if (everyForm) spellings(stem) else listOf(stem)
+        return stems.flatMap { listOf("$it.lrc", "$it.LRC") }
     }
+
+    /** [name] as it is, then composed and decomposed where that differs. */
+    private fun spellings(name: String): List<String> =
+        if (name.all { it.code < FIRST_COMPOSED }) {
+            listOf(name)
+        } else {
+            listOf(name, normalizeUnicode(name, UnicodeForm.NFC), normalizeUnicode(name, UnicodeForm.NFD)).distinct()
+        }
 
     /**
      * The file's lyrics, or null. A byte order mark names the encoding (UTF-8 or UTF-16 either
@@ -70,6 +87,9 @@ public object SidecarLyrics {
 
     private fun ByteArray.startsWith(prefix: ByteArray): Boolean =
         size >= prefix.size && prefix.indices.all { this[it] == prefix[it] }
+
+    /** U+00C0: below it no character is a mark, and none has another form. */
+    private const val FIRST_COMPOSED = 0xC0
 
     private val UTF8_BOM = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
     private val UTF16_LE_BOM = byteArrayOf(0xFF.toByte(), 0xFE.toByte())

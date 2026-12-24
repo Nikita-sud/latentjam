@@ -53,7 +53,7 @@ internal fun sidecarDocumentIds(treeDocumentId: String, audioDocumentId: String)
         (treeDocumentId.endsWith(':') && folder.startsWith(treeDocumentId))
     if (!covered) return emptyList()
     val prefix = if (folder.endsWith(':')) folder else "$folder/"
-    return SidecarLyrics.candidateNames(fileName).map { prefix + it }
+    return SidecarLyrics.candidateNames(fileName, everyForm = true).map { prefix + it }
 }
 
 /**
@@ -92,12 +92,12 @@ internal fun listingFingerprint(candidates: List<String>, listing: Map<String, L
 /**
  * The fingerprint of the `.lrc` candidates beside the file at [audioPath] (Android 9 and older,
  * which read them directly): each present one's name, size and modification time, "" when there
- * is none. Two stats per song and no read of either file.
+ * is none. Two stats per song, four for a name with marked letters, and no read of either file.
  */
 internal fun siblingFingerprint(audioPath: String): String {
     val audio = File(audioPath)
     val folder = audio.parentFile ?: return ""
-    return SidecarLyrics.candidateNames(audio.name).mapNotNull { name ->
+    return SidecarLyrics.candidateNames(audio.name, everyForm = true).mapNotNull { name ->
         val sidecar = File(folder, name)
         if (sidecar.isFile) "$name:${sidecar.length()}:${sidecar.lastModified()}" else null
     }.joinToString("|")

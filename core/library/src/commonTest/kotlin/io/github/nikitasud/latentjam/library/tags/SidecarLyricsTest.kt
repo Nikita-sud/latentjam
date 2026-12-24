@@ -103,6 +103,23 @@ class SidecarLyricsTest {
         assertEquals(emptyList(), SidecarLyrics.candidateNames("Song.lrc"))
     }
 
+    @Test
+    fun aNameWithMarkedLettersIsAlsoLookedForInItsOtherForm() {
+        val composed = "Caf\u00E9"
+        val apart = "Cafe\u0301"
+        for ((song, other) in listOf(composed to apart, apart to composed)) {
+            assertEquals(
+                listOf("$song.lrc", "$song.LRC", "$other.lrc", "$other.LRC"),
+                SidecarLyrics.candidateNames("$song.mp3", everyForm = true),
+            )
+            assertEquals(listOf("$song.lrc", "$song.LRC"), SidecarLyrics.candidateNames("$song.mp3"))
+        }
+        // Nothing to compose or take apart: no further file is asked for.
+        for (plain in listOf("Song", "Кафель", "東京")) {
+            assertEquals(listOf("$plain.lrc", "$plain.LRC"), SidecarLyrics.candidateNames("$plain.mp3", everyForm = true))
+        }
+    }
+
     private val plainEmbedded = Lyrics(listOf(LyricLine(null, "embedded plain")))
     private val syncedEmbedded = Lyrics(listOf(LyricLine(1_000L, "embedded synced")))
     private val plainSidecar = Lyrics(listOf(LyricLine(null, "sidecar plain")))
