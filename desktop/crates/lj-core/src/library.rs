@@ -226,9 +226,9 @@ struct CacheEntry {
     /// more, and stands until that read succeeds.
     #[serde(default)]
     original_read: bool,
-    /// Of a file [`length_was_guessed`] names: read by a version that measures it. An entry
-    /// without it is read once more, as above.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// Read by a version that measures every length; an entry without it is read once more, as
+    /// above, when [`CacheEntry::length_may_be_wrong`].
+    #[serde(default)]
     length_read: bool,
     /// When the song joined the library, unless that is `mtime_ms`: a second copy of what
     /// [`added`] keeps, for when that file is lost.
@@ -236,17 +236,21 @@ struct CacheEntry {
     added_ms: Option<i64>,
 }
 
-/// Raw AAC and AIFF, whose lengths earlier versions took from bytes that looked like an MP3
-/// header.
-fn length_was_guessed(path: &Path) -> bool {
-    path.extension().is_some_and(|e| {
-        ["aac", "aif", "aiff", "aifc"]
-            .iter()
-            .any(|k| e.eq_ignore_ascii_case(k))
-    })
-}
-
 impl CacheEntry {
+    /// Whether an earlier version may have got the length of `path` wrong: of raw AAC and AIFF
+    /// always, of MP3, Ogg and WAVE files in some forms only the content tells apart. FLAC was
+    /// right or had none.
+    fn length_may_be_wrong(&self, path: &Path) -> bool {
+        const KINDS: [&str; 9] = [
+            "aac", "aif", "aiff", "aifc", "mp3", "ogg", "oga", "opus", "wav",
+        ];
+        let is = |kind: &str| {
+            path.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case(kind))
+        };
+        KINDS.into_iter().any(is) || self.tags.duration_ms == 0 && is("flac")
+    }
+
     fn added(&self) -> i64 {
         self.added_ms.unwrap_or(self.mtime_ms)
     }
@@ -327,7 +331,7 @@ fn scan_dated(
         match entry {
             Some(mut e) if e.size == f.size && e.mtime_ms == f.mtime_ms => {
                 e.key = key;
-                if e.original_read && (e.length_read || !length_was_guessed(&f.path)) {
+                if e.original_read && (e.length_read || !e.length_may_be_wrong(&f.path)) {
                     entries.push(Some(e));
                 } else {
                     entries.push(None);
@@ -499,7 +503,7 @@ fn read_tags_parallel(
                     tags,
                     failed,
                     original_read: true,
-                    length_read: length_was_guessed(&f.path),
+                    length_read: true,
                     added_ms: None,
                 };
                 out.lock().unwrap().push((i, entry));
@@ -925,14 +929,17 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
-    /// A cache written when the lengths of raw AAC and AIFF files were guesses: those files are
-    /// read once more, the others are not.
+    /// A cache written when some kinds of file could have a wrong length: those are read once
+    /// more, and so is a FLAC file without one; the others are not.
     #[test]
     fn lengths_once_guessed_are_read_again_once() {
         let root = temp_dir("guessed-lengths");
         let music = root.join("music");
         fs::create_dir_all(&music).unwrap();
-        for name in ["a.AAC", "b.aif", "c.aiff", "d.aifc", "e.mp3", "f.flac"] {
+        let suspect = [
+            "a.AAC", "b.aif", "c.aiff", "d.aifc", "e.mp3", "f.ogg", "g.oga", "h.opus", "i.wav",
+        ];
+        for name in suspect.iter().chain(&["j.flac", "k.m4a", "l.mka"]) {
             fs::write(music.join(name), b"x").unwrap();
         }
         let cache = root.join("cache");
@@ -942,8 +949,17 @@ pub(crate) mod tests {
         assert_eq!(scan_of(folders, &cache, &reader).stats.tags_read, 0);
         let file = cache.join(CACHE_FILE);
         let text = fs::read_to_string(&file).unwrap();
-        fs::write(&file, text.replace(",\"length_read\":true", "")).unwrap();
-        assert_eq!(scan_of(folders, &cache, &reader).stats.tags_read, 4);
+        let older = text.replace(",\"length_read\":true", "");
+        fs::write(&file, &older).unwrap();
+        let read = scan_of(folders, &cache, &reader).stats.tags_read;
+        assert_eq!(read, suspect.len());
+        assert_eq!(scan_of(folders, &cache, &reader).stats.tags_read, 0);
+
+        // Every length unknown.
+        let older = older.replace("\"duration_ms\":1000", "\"duration_ms\":0");
+        fs::write(&file, &older).unwrap();
+        let read = scan_of(folders, &cache, &reader).stats.tags_read;
+        assert_eq!(read, suspect.len() + 1);
         assert_eq!(scan_of(folders, &cache, &reader).stats.tags_read, 0);
         let _ = fs::remove_dir_all(root);
     }
