@@ -88,6 +88,9 @@ internal class IosMusicLibrary(
     private val writeCover: (NSData, String) -> Boolean = { cover, path -> cover.writeToFile(path, true) },
 ) : MusicLibrary {
 
+    /** One read of the Music.app half at a time: it pauses between slices, and a second caller takes its result. */
+    private val deviceMutex = Mutex()
+
     /** Guards [cache] — [tracks] may be called from several screens at once. */
     private val scanMutex = Mutex()
 
@@ -446,54 +449,71 @@ internal class IosMusicLibrary(
      * moment after the grant, before its query has loaded, and `lastModifiedDate` does not change
      * when the songs arrive — so it is asked again instead of being cached and hiding the library.
      */
-    private fun cachedDeviceLibrary(): List<TrackDescriptor> {
-        val revision = MPMediaLibrary.defaultMediaLibrary().lastModifiedDate.timeIntervalSince1970
-        if (deviceCache.isNotEmpty() && deviceCacheRevision == revision) return deviceCache
-        val scanned = scanDeviceLibrary()
-        if (scanned.isNotEmpty()) {
-            deviceCache = scanned
-            deviceCacheRevision = revision
+    private suspend fun cachedDeviceLibrary(): List<TrackDescriptor> {
+        deviceMutex.withLock {
+            val library = MPMediaLibrary.defaultMediaLibrary()
+            val revision = { library.lastModifiedDate.timeIntervalSince1970 }
+            if (deviceCache.isNotEmpty() && deviceCacheRevision == revision()) return deviceCache
+            val scanned = scanDeviceLibrary(revision)
+            if (scanned.items.isNotEmpty()) {
+                deviceCache = scanned.items
+                // None when the library went on changing under the read: it is read again when next asked for.
+                deviceCacheRevision = scanned.steadyAt
+            }
+            return scanned.items
         }
+    }
+
+    /**
+     * Converts the Music.app library into the same descriptors used by app-owned files, on the main thread like the
+     * query, but in slices: some ten properties of each of tens of thousands of songs, read in one go, held up the app.
+     */
+    @OptIn(ExperimentalForeignApi::class)
+    private suspend fun scanDeviceLibrary(revision: () -> Double): SlicedRead<TrackDescriptor, Double> {
+        var seen = HashSet<ULong>()
+        val scanned = readInSlices(
+            revision = revision,
+            query = {
+                seen = HashSet()
+                MPMediaQuery.songsQuery().items.orEmpty()
+            },
+        ) { song ->
+            (song as? MPMediaItem)?.takeIf { seen.add(it.persistentID) }?.let(::deviceTrack)
+        }
+        // Counts are useful for physical-device diagnosis without exposing private titles.
+        println("IOS_LIBRARY: songs=${scanned.items.size}")
         return scanned
     }
 
-    /** Converts the Music.app library into the same descriptors used by app-owned files. */
     @OptIn(ExperimentalForeignApi::class)
-    private fun scanDeviceLibrary(): List<TrackDescriptor> {
-        val songs = MPMediaQuery.songsQuery().items.orEmpty()
-            .mapNotNull { it as? MPMediaItem }
-        // Counts are useful for physical-device diagnosis without exposing private titles.
-        println("IOS_LIBRARY: songs=${songs.size}")
-        return songs.distinctBy { it.persistentID }
-            .map { item ->
-                val persistentId = item.persistentID.toString()
-                TrackDescriptor(
-                    id = TrackId("$MEDIA_ID_PREFIX$persistentId"),
-                    // An untitled Music.app item stays null rather than becoming an English literal
-                    // here: the library has no locale, so the UI draws its own localized fallback
-                    // (`track_untitled`), exactly as it already does for a null title from anywhere
-                    // else. The tag readers' own fallback for imported files is their file name.
-                    title = item.title.knownOrNull(),
-                    artist = item.artist.knownOrNull(),
-                    album = item.albumTitle.knownOrNull(),
-                    genre = item.genre.knownOrNull()?.let(::cleanGenre),
-                    durationMs = item.playbackDuration
-                        .takeIf { it.isFinite() && it > 0.0 }
-                        ?.times(1000.0)
-                        ?.toLong(),
-                    // Protected downloads intentionally leave this null. The text encoder still
-                    // indexes them, and the playback controller resolves the persistent ID.
-                    audioUri = item.assetURL?.absoluteString,
-                    artworkUri = null,
-                    // When the song joined the Music library; Music keeps no modification date of its own.
-                    addedAtMs = (item.dateAdded.timeIntervalSince1970 * 1000).toLong().takeIf { it > 0 },
-                    folderPath = "Music",
-                    year = releaseYear(item.releaseDate),
-                    trackNumber = item.albumTrackNumber.toInt().takeIf { it in 1..MAX_TRACK_NUMBER },
-                    discNumber = item.discNumber.toInt().takeIf { it in 1..MAX_TRACK_NUMBER },
-                    albumArtist = item.albumArtist.knownOrNull(),
-                )
-            }
+    private fun deviceTrack(item: MPMediaItem): TrackDescriptor {
+        val persistentId = item.persistentID.toString()
+        return TrackDescriptor(
+            id = TrackId("$MEDIA_ID_PREFIX$persistentId"),
+            // An untitled Music.app item stays null rather than becoming an English literal
+            // here: the library has no locale, so the UI draws its own localized fallback
+            // (`track_untitled`), exactly as it already does for a null title from anywhere
+            // else. The tag readers' own fallback for imported files is their file name.
+            title = item.title.knownOrNull(),
+            artist = item.artist.knownOrNull(),
+            album = item.albumTitle.knownOrNull(),
+            genre = item.genre.knownOrNull()?.let(::cleanGenre),
+            durationMs = item.playbackDuration
+                .takeIf { it.isFinite() && it > 0.0 }
+                ?.times(1000.0)
+                ?.toLong(),
+            // Protected downloads intentionally leave this null. The text encoder still
+            // indexes them, and the playback controller resolves the persistent ID.
+            audioUri = item.assetURL?.absoluteString,
+            artworkUri = null,
+            // When the song joined the Music library; Music keeps no modification date of its own.
+            addedAtMs = (item.dateAdded.timeIntervalSince1970 * 1000).toLong().takeIf { it > 0 },
+            folderPath = "Music",
+            year = releaseYear(item.releaseDate),
+            trackNumber = item.albumTrackNumber.toInt().takeIf { it in 1..MAX_TRACK_NUMBER },
+            discNumber = item.discNumber.toInt().takeIf { it in 1..MAX_TRACK_NUMBER },
+            albumArtist = item.albumArtist.knownOrNull(),
+        )
     }
 
     /** The music under [documents], files unchanged since the last walk taken from [cache]. Internal for its test. */
