@@ -78,6 +78,7 @@ fn ending_in_a_bulk_save_finishes_the_file_at_hand_and_the_next_start_says_the_r
     let held = interrupted::store();
     let save = a.update(Message::X(X::Submit));
     let task = std::thread::spawn(move || finish(save));
+    a.deps.writing.wait_for_a_file();
     a.deps.writing.end();
     assert!(a.deps.writing.busy());
     drop(held);

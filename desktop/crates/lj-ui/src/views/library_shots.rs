@@ -858,7 +858,7 @@ fn a_playlists_row_is_counted_once_until_the_lists_or_the_library_change() {
     let two = |a: &App| {
         texts(&r, a)
             .iter()
-            .any(|(t, _)| t.starts_with(&s::tracks(2)))
+            .any(|(t, _)| t.starts_with(&format!("{} \u{2022}", s::tracks(2))))
     };
     assert!(two(&a), "the new count");
     let without: Vec<Track> = (a.lib.core.iter())

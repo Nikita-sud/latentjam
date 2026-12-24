@@ -29,13 +29,8 @@ fn vorbis_comment(comments: &[&str]) -> Vec<u8> {
 }
 
 fn ogg_prefix(comments: &[&str]) -> Vec<u8> {
-    [
-        &b"OggS"[..],
-        &[0u8; 24],
-        b"OpusTags",
-        &vorbis_comment(comments),
-    ]
-    .concat()
+    let packet = [&b"OpusTags"[..], &vorbis_comment(comments)].concat();
+    paged_ogg(&packet, 4080)
 }
 
 fn read(bytes: &[u8]) -> Option<Lyrics> {
@@ -127,24 +122,21 @@ fn lyricsless_and_unknown_containers_decline() {
     assert_eq!(None, read(b"RIFFjunkjunk"));
 }
 
-/// Wraps a payload into real Ogg pages (27-byte header + segment table), like encoders do.
+/// Wraps a packet into real Ogg pages (27-byte header + segment table), like encoders do: only its
+/// last segment is shorter than 255, and the pages after the first say that they go on.
 fn paged_ogg(payload: &[u8], page_size: usize) -> Vec<u8> {
+    let mut lacing = vec![255u8; payload.len() / 255];
+    lacing.push((payload.len() % 255) as u8);
     let mut out = Vec::new();
     let mut offset = 0;
-    while offset < payload.len() {
-        let chunk = page_size.min(payload.len() - offset);
-        let mut segments = Vec::new();
-        let mut remaining = chunk;
-        while remaining >= 255 {
-            segments.push(255u8);
-            remaining -= 255;
-        }
-        segments.push(remaining as u8);
+    for segments in lacing.chunks(page_size / 255) {
+        let chunk: usize = segments.iter().map(|&n| usize::from(n)).sum();
         let mut header = [0u8; 27];
         header[..4].copy_from_slice(b"OggS");
+        header[5] = u8::from(offset > 0);
         header[26] = segments.len() as u8;
         out.extend(header);
-        out.extend(&segments);
+        out.extend(segments);
         out.extend_from_slice(&payload[offset..offset + chunk]);
         offset += chunk;
     }
@@ -422,10 +414,10 @@ fn a_line_with_thousands_of_times_does_not_fill_the_memory() {
     assert_eq!(Some(1_000), lyrics.lines.first().unwrap().time_ms);
     assert_eq!("the end", lyrics.lines.last().unwrap().text);
     let held: usize = lyrics.lines.iter().map(|l| l.text.len()).sum();
-    assert!(held < 2 * line.len(), "{held} bytes of {}", line.len());
+    assert!(held < line.len() + 256 * 1024, "{held} bytes");
     // Short words: the lines themselves are bounded.
     let many = parse(&format!("{}la", "[00:01.00]".repeat(100_000))).unwrap();
-    assert!(many.lines.len() < 10_000, "{} lines", many.lines.len());
+    assert!(many.lines.len() < 25_000, "{} lines", many.lines.len());
 }
 
 #[test]

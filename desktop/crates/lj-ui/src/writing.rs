@@ -20,6 +20,9 @@ const LAST_WORDS: &str = "last-words.txt";
 struct State {
     ending: bool,
     jobs: usize,
+    /// How often a job asked whether it may go on.
+    #[cfg(test)]
+    asked: usize,
 }
 
 /// The jobs on music files under way, and whether the program is ending; every clone is the same.
@@ -43,7 +46,21 @@ impl Writing {
 
     /// Whether the program is ending: a job begins no further file.
     pub(crate) fn ending(&self) -> bool {
-        self.state().ending
+        #[cfg_attr(not(test), allow(unused_mut))]
+        let mut state = self.state();
+        #[cfg(test)]
+        {
+            state.asked += 1;
+        }
+        state.ending
+    }
+
+    /// Returns once a job was told that it may go on to a file.
+    #[cfg(test)]
+    pub(crate) fn wait_for_a_file(&self) {
+        while self.state().asked == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     }
 
     /// The program is ending: no job starts from now on, and one under way stops after the file

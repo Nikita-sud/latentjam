@@ -46,8 +46,8 @@ const OGG_MAGIC: &[u8; 4] = b"OggS";
 const MAX_ID3_PREFIX: i32 = 8 * 1024 * 1024;
 
 /// Room for the words of lines sung more than once, each repeat written out with its stamp. The
-/// words of a whole song are a few kilobytes; 64 KiB is as much of them as the lyrics search reads.
-const MAX_REPEATED_BYTES: usize = 64 * 1024;
+/// words of a whole song are a few kilobytes; a short chorus at ten thousand times still fits.
+const MAX_REPEATED_BYTES: usize = 256 * 1024;
 /// `[mm:ss.xx]`.
 const STAMP_BYTES: usize = 10;
 

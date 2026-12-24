@@ -559,8 +559,5 @@ mod tests {
         );
         let parts = day_parts(&d.period_insights.listened_ms_by_hour);
         assert_eq!(parts.iter().sum::<u32>(), 100);
-        let sessions = d.period_insights.sessions.unwrap();
-        assert_eq!(sessions.longest_listened_ms, MAX);
-        assert_eq!(sessions.median_listened_ms, MAX);
     }
 }

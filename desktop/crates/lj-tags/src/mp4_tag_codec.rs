@@ -1009,8 +1009,8 @@ fn set_joined(items: &mut Vec<Mp4Box>, kind: &[u8; 4], value: Option<&str>, sepa
         return;
     }
     // Not by way of set_text, which keeps an item whose first value is this one, and the others.
-    let values = Some(v)
-        .filter(|_| separate)
+    let values = separate
+        .then_some(v)
         .and_then(JoinedValues::of)
         .unwrap_or_else(|| vec![v.to_string()]);
     let boxes = values
