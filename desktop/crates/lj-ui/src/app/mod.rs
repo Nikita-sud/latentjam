@@ -829,11 +829,12 @@ impl App {
             keyboard::listen().filter_map(|e| match e {
                 keyboard::Event::KeyPressed {
                     key,
+                    modified_key,
                     physical_key,
                     modifiers,
                     ..
                 } => Some(Message::Key(
-                    keys::layout_free(key, physical_key),
+                    keys::layout_free(key, &modified_key, physical_key, modifiers),
                     modifiers,
                 )),
                 _ => None,
