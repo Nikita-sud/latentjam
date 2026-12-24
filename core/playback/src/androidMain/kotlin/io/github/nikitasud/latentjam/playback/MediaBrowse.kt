@@ -38,6 +38,8 @@ public class MediaPlaybackResume(
     public val smartContinuationIds: Set<TrackId> = emptySet(),
     /** SMART's plan position for rows of [tracks] it recommended; see [NowPlaying.smartPlanPositions]. */
     public val smartPlanPositions: Map<TrackId, Int> = emptyMap(),
+    /** Tracks the listener queued by hand while this queue was being read; they are among [tracks]. */
+    public val handQueuedIds: Set<TrackId> = emptySet(),
 )
 
 /**

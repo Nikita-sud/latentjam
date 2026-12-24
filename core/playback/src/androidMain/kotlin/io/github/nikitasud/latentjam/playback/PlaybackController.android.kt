@@ -96,7 +96,7 @@ internal class AndroidPlaybackController(
     private val playRequests = PlayRequests()
 
     /** Rows queued by hand that a restore of the saved queue has to keep; main thread only. */
-    private val awaitingRestore = RowsAwaitingRestore()
+    private val awaitingRestore = AndroidRowsAwaitingRestore
 
     private val userInteractionRevision = AtomicLong()
     override val userPlaybackRevision: Long get() = userInteractionRevision.get()
@@ -1703,6 +1703,8 @@ internal class AndroidPlaybackController(
         val actualIds = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
         val expectedIds = resume.tracks.map { it.id.value }
         if (actualIds.isNotEmpty() && actualIds != expectedIds) {
+            // The rows that queue brings along are all this controller sees yet: it is still on its way.
+            if (actualIds.all { TrackId(it) in resume.handQueuedIds }) return
             MediaBrowseRegistry.clearActiveResumption(resume)
             anticipatedResumption = null
             return
@@ -1724,6 +1726,7 @@ internal class AndroidPlaybackController(
         smartPlanPositions.putAll(resume.smartPlanPositions.filterKeys { it in resumedIds })
         smartRemovedIds.clear()
         AndroidPlaybackStarts.forgetQueued()
+        resume.handQueuedIds.forEach(AndroidPlaybackStarts::queuedByHand)
         awaitingRestore.clear()
         anticipatedResumption = resume.takeIf { actualIds.isEmpty() }
         // Ownership has moved into this controller's pool/pending state; release the global URI

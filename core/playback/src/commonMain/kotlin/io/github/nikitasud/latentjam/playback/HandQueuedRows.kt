@@ -49,6 +49,9 @@ internal class RowsAwaitingRestore {
         return alone
     }
 
+    /** The rows a queue taking the player now has to bring along; none once the listener plays them ([awaitsSavedQueue]). */
+    fun waiting(playing: Boolean): List<HandQueuedRow> = if (awaitsSavedQueue(playing)) rows.toList() else emptyList()
+
     /** The player's queue changed and holds the tracks [inQueue] by now. */
     fun shown(inQueue: () -> Set<TrackId>) {
         if (onTheirWay.isEmpty()) return

@@ -22,14 +22,38 @@ internal fun loadedQueueAsItStands(): MediaSession.MediaItemsWithStartPosition =
     MediaSession.MediaItemsWithStartPosition(listOf(KeepLoadedQueue), C.INDEX_UNSET, C.TIME_UNSET)
 
 /**
- * What a play press on an empty player installs once the saved queue was read: [saved], unless the player holds
- * [loadedRows] by then. Media3 installs the answer whatever happened meanwhile, so a song tapped while the saved queue
- * was being read was replaced by it.
+ * One for the process: the app's controller records the rows, and the service asks for them when a headset or a car
+ * starts the saved queue ([resumptionToInstall]). Main thread only.
  */
-internal fun resumedUnlessLoaded(
-    loadedRows: Int,
-    saved: () -> MediaSession.MediaItemsWithStartPosition,
-): MediaSession.MediaItemsWithStartPosition = if (loadedRows > 0) loadedQueueAsItStands() else saved()
+internal val AndroidRowsAwaitingRestore: RowsAwaitingRestore = RowsAwaitingRestore()
+
+/**
+ * What a play press on an empty player installs once the saved queue was read: [saved], unless the player holds
+ * [loadedRows] by then; null leaves it as it is. Media3 installs the answer whatever happened meanwhile, so a song
+ * tapped while the saved queue was being read was replaced by it. Rows that were only queued by hand ([waiting], all
+ * that was put there) are no such choice: kept as they were, they replaced the saved queue for good. They join it.
+ */
+internal fun resumptionToInstall(saved: MediaPlaybackResume, loadedRows: Int, waiting: List<HandQueuedRow>): MediaPlaybackResume? =
+    when {
+        loadedRows == 0 -> saved
+        waiting.isEmpty() -> null
+        else -> saved.withHandQueued(waiting)
+    }
+
+private fun MediaPlaybackResume.withHandQueued(queued: List<HandQueuedRow>): MediaPlaybackResume {
+    val ids = queued.mapTo(HashSet()) { it.track.id }
+    return MediaPlaybackResume(
+        tracks = tracks.withHandQueued(startIndex, queued) { it },
+        startIndex = startIndex,
+        positionMs = positionMs,
+        shuffleMode = shuffleMode,
+        sourceTracks = sourceTracks?.let { sourceWithHandQueued(it, tracks.getOrNull(startIndex)?.id, queued) },
+        // The listener's own rows now, whatever SMART had made of the same tracks.
+        smartContinuationIds = smartContinuationIds - ids,
+        smartPlanPositions = smartPlanPositions - ids,
+        handQueuedIds = ids,
+    )
+}
 
 /**
  * The session's player, which takes a set of [KeepLoadedQueue] as a request to leave its queue

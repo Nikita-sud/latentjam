@@ -6,10 +6,13 @@ package io.github.nikitasud.latentjam.playback
 
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
-import androidx.media3.session.MediaSession
+import io.github.nikitasud.latentjam.smart.TrackDescriptor
+import io.github.nikitasud.latentjam.smart.TrackId
 import java.lang.reflect.Proxy
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 
 internal class LoadedQueueKeeperTest {
@@ -40,16 +43,45 @@ internal class LoadedQueueKeeperTest {
         assertEquals(emptyList(), calls)
     }
 
+    private fun track(id: String) = TrackDescriptor(TrackId(id))
+
+    private val saved = MediaPlaybackResume(
+        tracks = listOf("a", "b", "c").map(::track),
+        startIndex = 1,
+        positionMs = 5_000L,
+        shuffleMode = ShuffleMode.SMART,
+        sourceTracks = listOf("b", "z").map(::track),
+        smartContinuationIds = setOf(TrackId("c"), TrackId("x")),
+        smartPlanPositions = mapOf(TrackId("a") to 1),
+    )
+
     @Test
     fun aQueueLoadedWhileTheSavedOneWasReadIsKept() {
-        val saved = MediaSession.MediaItemsWithStartPosition(
-            listOf(MediaItem.Builder().setMediaId("18").build()), 0, 5_000L,
-        )
-        assertSame(saved, resumedUnlessLoaded(loadedRows = 0) { saved })
-        val kept = resumedUnlessLoaded(loadedRows = 3) { error("the saved queue must not be installed over a tap") }
+        assertSame(saved, resumptionToInstall(saved, loadedRows = 0, waiting = emptyList()))
+        assertNull(resumptionToInstall(saved, loadedRows = 3, waiting = emptyList()), "a tapped song is not replaced")
+        val kept = loadedQueueAsItStands()
         assertSame(KeepLoadedQueue, kept.mediaItems.single())
         keeper.setMediaItems(kept.mediaItems, true)
         assertEquals(emptyList(), calls)
+    }
+
+    @Test
+    fun rowsOnlyQueuedWhileTheSavedQueueWasReadJoinIt() {
+        val rows = RowsAwaitingRestore()
+        rows.queued(track("x"), SourceQueueInsertion.PLAY_NEXT, playerWasEmpty = true)
+        rows.queued(track("y"), SourceQueueInsertion.APPEND, playerWasEmpty = false)
+
+        val queue = resumptionToInstall(saved, loadedRows = 2, waiting = rows.waiting(playing = false))
+
+        assertNotNull(queue)
+        assertEquals(listOf("a", "b", "x", "c", "y"), queue.tracks.map { it.id.value })
+        assertEquals(listOf("b", "x", "z", "y"), queue.sourceTracks?.map { it.id.value })
+        assertEquals(1, queue.startIndex)
+        assertEquals(5_000L, queue.positionMs)
+        assertEquals(setOf(TrackId("c")), queue.smartContinuationIds)
+        assertEquals(setOf(TrackId("x"), TrackId("y")), queue.handQueuedIds)
+        // Once the listener plays them they are the queue they chose.
+        assertNull(resumptionToInstall(saved, loadedRows = 2, waiting = rows.waiting(playing = true)))
     }
 
     @Test

@@ -718,13 +718,20 @@ public class PlaybackService : MediaLibraryService() {
 
     /** The saved queue for Media3 to install and play, or the one a tap loaded while it was read. */
     private fun installedResumption(resume: MediaPlaybackResume): MediaSession.MediaItemsWithStartPosition {
-        val loadedRows = playbackPlayer?.mediaItemCount ?: 0
-        // Not installed after all: the app's controller must not wait for it.
-        if (loadedRows > 0) MediaBrowseRegistry.clearActiveResumption(resume)
-        return resumedUnlessLoaded(loadedRows) {
-            pendingResumptionMode = resume.shuffleMode
-            resumedItems(resume)
+        val player = playbackPlayer
+        val queue = resumptionToInstall(
+            saved = resume,
+            loadedRows = player?.mediaItemCount ?: 0,
+            waiting = AndroidRowsAwaitingRestore.waiting(playing = player?.playWhenReady == true),
+        )
+        if (queue !== resume) {
+            // Not installed as it was announced: the app's controller must not wait for it, but for what is.
+            MediaBrowseRegistry.clearActiveResumption(resume)
+            queue?.let(MediaBrowseRegistry::announceActiveResumption)
         }
+        if (queue == null) return loadedQueueAsItStands()
+        pendingResumptionMode = queue.shuffleMode
+        return resumedItems(queue)
     }
 
     private fun resumedItems(resume: MediaPlaybackResume) = MediaSession.MediaItemsWithStartPosition(
