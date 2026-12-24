@@ -130,6 +130,20 @@ pub(super) fn texts(r: &iced::Renderer, app: &App) -> Vec<(String, Rectangle)> {
 
 /// The messages a click at `at` gives (a press and a release of the left button).
 pub(super) fn click(r: &iced::Renderer, app: &App, at: Point) -> Vec<Message> {
+    let events = [
+        mouse::Event::CursorMoved { position: at },
+        mouse::Event::ButtonPressed(mouse::Button::Left),
+        mouse::Event::ButtonReleased(mouse::Button::Left),
+    ];
+    hear(r, app, &events.map(|e| (e, at)))
+}
+
+/// What the window as it is says to these events, the pointer at the place given with each.
+pub(super) fn hear(
+    r: &iced::Renderer,
+    app: &App,
+    events: &[(mouse::Event, Point)],
+) -> Vec<Message> {
     let mut root = app.view();
     let mut tree = Tree::new(&root);
     let node = root
@@ -137,17 +151,13 @@ pub(super) fn click(r: &iced::Renderer, app: &App, at: Point) -> Vec<Message> {
         .layout(&mut tree, r, &Limits::new(Size::ZERO, app.size));
     let viewport = Rectangle::with_size(app.size);
     let mut messages = Vec::new();
-    for event in [
-        iced::Event::Mouse(mouse::Event::CursorMoved { position: at }),
-        iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
-        iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
-    ] {
+    for (event, at) in events {
         let mut shell = Shell::new(&mut messages);
         root.as_widget_mut().update(
             &mut tree,
-            &event,
+            &iced::Event::Mouse(*event),
             Layout::new(&node),
-            mouse::Cursor::Available(at),
+            mouse::Cursor::Available(*at),
             r,
             &mut clipboard::Null,
             &mut shell,

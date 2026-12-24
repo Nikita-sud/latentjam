@@ -23,8 +23,9 @@
 //! Kotlin walks the string by UTF-16 unit and Rust by `char`. That changes nothing: every table and
 //! block the fold consults lies in the BMP, and a supplementary character is kept whole either way.
 //! Kotlin's `lowercase()` is `toLowerCase(Locale.ROOT)`; Rust's `to_lowercase` applies the same
-//! locale-free mappings (`İ` → `i` + U+0307, final sigma `ς`). They can differ only in where a
-//! final sigma is detected (Java bounds the look-around by word breaks, Rust by cased letters).
+//! locale-free mappings (`İ` → `i` + U+0307, final sigma `ς`). They differ only in where a final
+//! sigma is detected (Java bounds the look-around by word breaks, Rust by cased letters), which
+//! the fold evens out: every sigma folds to `σ`.
 
 // BEGIN gen_tables.py
 // import sys, unicodedata as u
@@ -120,7 +121,7 @@ pub fn fold(text: &str) -> String {
         if ch == '\u{640}' {
             continue;
         }
-        match latin_fold(ch) {
+        match plain_letter(ch) {
             Some(plain) => stripped.push_str(plain),
             None => stripped.push(ch),
         }
@@ -149,10 +150,10 @@ fn collapse_ph(value: String) -> String {
     }
 }
 
-/// Latin letters that are a letter and its mark in one, with no decomposition to strip the mark
-/// from: without this, Turkish `ı` stayed while its capital `I` folded to `i`, and "MØ", "Łódź"
-/// and "Straße" were reached only by typing those letters.
-fn latin_fold(ch: char) -> Option<&'static str> {
+/// The final sigma, and Latin letters that are a letter and its mark in one, with no
+/// decomposition to strip the mark from: without this, Turkish `ı` stayed while its capital `I`
+/// folded to `i`, and "MØ", "Łódź" and "Straße" were reached only by typing those letters.
+fn plain_letter(ch: char) -> Option<&'static str> {
     Some(match ch {
         'ı' => "i",
         'ø' => "o",
@@ -163,6 +164,9 @@ fn latin_fold(ch: char) -> Option<&'static str> {
         'ß' => "ss",
         'æ' => "ae",
         'œ' => "oe",
+        // Lowering ends a word typed so far ("ΜΟΥΣ") with the final form, which its whole word
+        // ("Μουσική") does not have there.
+        'ς' => "σ",
         _ => return None,
     })
 }

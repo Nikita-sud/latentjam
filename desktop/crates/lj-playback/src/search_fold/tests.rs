@@ -119,12 +119,17 @@ fn accents_are_marks_of_the_accent_blocks_only() {
 }
 
 #[test]
-fn final_sigma_and_dotted_capital_i_lowercase_as_the_root_locale() {
+fn sigma_folds_alike_everywhere_and_a_dotted_capital_i_to_i() {
     // Root-locale lowering of İ is i + combining dot above, which the fold strips.
     assert_eq!("istanbul", fold("İstanbul"));
-    // A word-final capital sigma lowers to the final form, as Java's root locale does.
-    assert_eq!("\u{3bf}\u{3b4}\u{3bf}\u{3c2}", fold("ΟΔΟΣ"));
+    // Lowering gives a sigma that ends a word its own form, but the beginning of a word typed so
+    // far ends nowhere.
+    assert_eq!("\u{3bf}\u{3b4}\u{3bf}\u{3c3}", fold("ΟΔΟΣ"));
+    assert_eq!(fold("ΟΔΟΣ"), fold("οδός"));
     assert_eq!("\u{3c3}\u{3bf}", fold("ΣΟ"));
+    assert!(matches("ΜΟΥΣ", "Μουσική"));
+    assert!(matches("μους", "Μουσική"));
+    assert!(matches("δρομοσ", "Ο Δρόμος"));
 }
 
 #[test]

@@ -413,8 +413,13 @@ impl App {
                 self.menu = None;
                 Task::none()
             }
-            Message::Submenu(i) => {
-                self.open_submenu(i);
+            Message::Submenu(i) => self.open_submenu(i),
+            Message::MenuScrolled(y) => {
+                if let Some(menu) = &mut self.menu {
+                    menu.scroll = y;
+                    // It hung at an entry that has moved.
+                    menu.sub = None;
+                }
                 Task::none()
             }
             Message::Act(a) => {
@@ -1101,6 +1106,12 @@ impl App {
         self.pick_names(picked);
     }
 
+    /// [`App::rebuild`], for a test of another module.
+    #[cfg(test)]
+    pub(crate) fn rebuild_now(&mut self) {
+        self.rebuild();
+    }
+
     fn lay_out(&mut self) {
         let lib = self.lib.clone();
         let one = |songs: Vec<usize>| Sections::from_groups(vec![(String::new(), songs)]);
@@ -1269,10 +1280,8 @@ impl App {
             self.x.stores.record_search(&q);
         }
         self.start_from(source);
-        self.send(Command::PlayTracks {
-            tracks: self.descriptors(&songs),
-            index: index.min(songs.len() - 1),
-        });
+        let index = index.min(songs.len() - 1);
+        self.send_songs(&songs, move |tracks| Command::PlayTracks { tracks, index });
     }
 
     fn shuffle(&mut self, songs: Arc<[usize]>) {
@@ -1603,7 +1612,7 @@ impl App {
             return;
         }
         let width = menu::width(&entries, width, self.window_size().width);
-        let size = Size::new(width, menu::height(&entries));
+        let size = menu::size_in(&entries, width, self.window_size());
         let at = self
             .before_mirror(Rectangle::new(at, Size::ZERO))
             .position();
@@ -1612,6 +1621,7 @@ impl App {
             entries,
             at,
             width,
+            scroll: 0.0,
             sub: None,
             queue_row: None,
         });
@@ -1628,13 +1638,14 @@ impl App {
             return;
         }
         let width = menu::width(&entries, width, self.window_size().width);
-        let size = Size::new(width, menu::height(&entries));
+        let size = menu::size_in(&entries, width, self.window_size());
         let anchor = self.before_mirror(anchor);
         let at = menu::place_under(anchor, size, self.window_size(), end);
         self.menu = Some(OpenMenu {
             entries,
             at,
             width,
+            scroll: 0.0,
             sub: None,
             queue_row: None,
         });
@@ -1687,20 +1698,20 @@ impl App {
         }
     }
 
-    fn open_submenu(&mut self, i: usize) {
+    fn open_submenu(&mut self, i: usize) -> Task<Message> {
         let window = self.window_size();
         let Some(m) = self.menu.as_mut() else {
-            return;
+            return Task::none();
         };
         if m.sub.map(|s| s.0) == Some(i) {
             m.sub = None;
-            return;
+            return Task::none();
         }
         let Some(Entry::Item(item)) = m.entries.get(i) else {
-            return;
+            return Task::none();
         };
         let Some(sub) = &item.submenu else {
-            return;
+            return Task::none();
         };
         let y = m.at.y
             + 1.0
@@ -1711,21 +1722,28 @@ impl App {
                     Entry::Item(_) => size::MENU_ITEM,
                     Entry::Divider => size::MENU_DIVIDER,
                 })
-                .sum::<f32>();
-        let parent = Rectangle::new(m.at, Size::new(m.width, menu::height(&m.entries)));
-        let sub_size = Size::new(
-            menu::width(sub, SUBMENU_MIN, window.width),
-            menu::height(sub),
-        );
-        m.sub = Some((i, menu::place_submenu(parent, y, sub_size, window)));
+                .sum::<f32>()
+            - m.scroll;
+        let parent = Rectangle::new(m.at, menu::size_in(&m.entries, m.width, window));
+        let width = menu::width(sub, SUBMENU_MIN, window.width);
+        let sub_size = menu::size_in(sub, width, window);
+        m.sub = Some((i, menu::place_submenu(parent, y, sub_size, window), width));
+        // From its first entry, wherever the one open before it was scrolled to.
+        operation::scroll_to(
+            super::SUBMENU_LIST,
+            AbsoluteOffset {
+                x: None,
+                y: Some(0.0),
+            },
+        )
     }
 
     fn act(&mut self, a: Act) -> Task<Message> {
         match a {
             Act::Play(songs, i) => self.play(songs, i),
             Act::Shuffle(songs) => self.shuffle(songs),
-            Act::PlayNext(songs) => self.send(Command::PlayNext(self.descriptors(&songs))),
-            Act::AddToQueue(songs) => self.send(Command::AddToQueue(self.descriptors(&songs))),
+            Act::PlayNext(songs) => self.send_songs(&songs, Command::PlayNext),
+            Act::AddToQueue(songs) => self.send_songs(&songs, Command::AddToQueue),
             Act::Album(key) => return self.go(Page::Album(key)),
             Act::Artist(i) => return self.go(Page::Artist(self.lib.artist_tag(i))),
             Act::QueuePlay(i) => self.send(Command::PlayAt(self.ps.queue_row(i))),

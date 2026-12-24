@@ -275,6 +275,19 @@ fn exclusions_that_could_not_be_read_are_read_before_the_next_plan() {
     service.exclusions_changed();
     let _ = service.plan_queue("t0", 5);
     assert_eq!(*service.not_recommended().1, excluded);
+    // And what changed meanwhile is read before the next queue once the file can be read again.
+    std::fs::remove_dir(&file).unwrap();
+    let exclusions = SmartExclusions::new(LinesFile::new(file));
+    for id in ["t2", "t4"] {
+        exclusions
+            .exclude_track(&lj_history::types::TrackId::new(id))
+            .unwrap();
+    }
+    let _ = service.plan_queue("t0", 5);
+    assert_eq!(
+        *service.not_recommended().1,
+        HashSet::from(["t2".to_string(), "t4".to_string()])
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

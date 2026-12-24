@@ -196,6 +196,7 @@ const PLAYLISTS: &str = "playlists.txt";
 fn jammed(a: &mut App, root: &Path, act: &Message) {
     let files = [PLAYLISTS, names::FAVORITES, HIDDEN];
     let data = root.join("data");
+    a.settle_lists();
     let before = a.x.snack.take();
     loop {
         let restores = lj_backup::device::restore_generation();
@@ -209,6 +210,7 @@ fn jammed(a: &mut App, root: &Path, act: &Message) {
             let _ = a.update(Message::X(X::PlDrag(PlDrag::Start(*from))));
         }
         let _ = a.update(act.clone());
+        a.settle_lists();
         for f in files {
             std::fs::remove_dir_all(data.join(f)).unwrap();
             let _ = std::fs::rename(root.join(f), data.join(f));
@@ -248,6 +250,7 @@ fn a_heart_a_hiding_or_a_playlist_that_is_not_saved_says_so() {
     }
     let pl = a.x.stores.playlist(&mine).unwrap();
     assert_eq!(pl.track_ids, list, "nothing changed");
+    assert!(!pl.include_in_smart);
     assert!(!a.x.stores.is_favorite(&apple) && a.lib.by_id.contains_key(&apple));
     assert_eq!(a.page, Page::Playlist(go));
 
@@ -263,6 +266,7 @@ fn a_heart_a_hiding_or_a_playlist_that_is_not_saved_says_so() {
     }
     // The file writable again: the same press saves.
     let _ = a.update(Message::X(X::Submit));
+    a.settle_lists();
     assert!(a.x.dialog.is_none());
     assert_eq!(a.x.stores.playlist(&mine).unwrap().name, "Road");
 
@@ -794,6 +798,180 @@ fn playlists_have_a_menu_and_are_dragged_into_a_new_order() {
     let one = a.x.stores.playlist_list[1].id.clone();
     assert_eq!(a.page, Page::Playlist(PlRef::User(one)));
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// `count` playlists of one song each, "List 000" first.
+fn many_playlists(a: &mut App, root: &Path, count: usize) {
+    let apple = id(a, "Apple");
+    let lines: Vec<String> = (0..count)
+        .map(|n| {
+            let songs = vec![apple.clone()];
+            let list = lj_library::Playlist::new(format!("p{n}"), format!("List {n:03}"), songs);
+            lj_library::playlist::PlaylistSerializer::serialize(&list)
+        })
+        .collect();
+    std::fs::write(root.join("data").join(PLAYLISTS), lines.join("\n")).unwrap();
+    a.x.stores = Stores::open(&root.join("data"));
+}
+
+fn lists_drawn(a: &App, r: &iced::Renderer) -> Vec<String> {
+    (texts(r, a).into_iter().map(|(t, _)| t))
+        .filter(|t| t.starts_with("List "))
+        .collect()
+}
+
+#[test]
+fn only_the_playlists_near_the_window_are_built() {
+    let root = scratch("lib-pl-many");
+    let r = renderer();
+    let mut a = window(&root, rock());
+    many_playlists(&mut a, &root, 500);
+    let _ = a.update(Message::Go(Page::Playlists));
+    let drawn = lists_drawn(&a, &r);
+    assert_eq!(drawn[0], "List 000");
+    assert!((10..60).contains(&drawn.len()), "{} rows", drawn.len());
+    // Scrolled down, the rows there; the last one is reached.
+    a.list.scroll = 200.0 * size::GROUP_ROW;
+    let drawn = lists_drawn(&a, &r);
+    assert!((10..60).contains(&drawn.len()), "{} rows", drawn.len());
+    assert!(drawn.contains(&"List 200".to_string()), "{drawn:?}");
+    a.list.scroll = 500.0 * size::GROUP_ROW;
+    assert!(lists_drawn(&a, &r).contains(&"List 499".to_string()));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_playlists_row_is_counted_once_until_the_lists_or_the_library_change() {
+    let root = scratch("lib-pl-counts");
+    let r = renderer();
+    let mut a = window(&root, rock());
+    many_playlists(&mut a, &root, 500);
+    let _ = a.update(Message::Go(Page::Playlists));
+    let made = |a: &App| a.x.playlist_summaries.borrow().made;
+    let rows = lists_drawn(&a, &r).len();
+    assert_eq!(made(&a), rows);
+    let _ = lists_drawn(&a, &r);
+    assert_eq!(made(&a), rows, "counted again for a redraw");
+    let cherry = at(&a, "Cherry");
+    let _ = a.update(Message::X(X::AddTo("p0".into(), Arc::from([cherry]))));
+    let two = |a: &App| {
+        texts(&r, a)
+            .iter()
+            .any(|(t, _)| t.starts_with(&s::tracks(2)))
+    };
+    assert!(two(&a), "the new count");
+    let without: Vec<Track> = (a.lib.core.iter())
+        .filter(|t| t.title != "Cherry")
+        .cloned()
+        .collect();
+    show(&mut a, without);
+    assert!(!two(&a), "a song gone from the library");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The automatic playlists hold every song: a change of a playlist does not make them anew.
+#[test]
+fn the_automatic_playlists_are_made_when_what_they_show_changed() {
+    let root = scratch("lib-autos");
+    let mut a = window(&root, rock());
+    many_playlists(&mut a, &root, 3);
+    let _ = a.update(Message::Go(Page::Playlists));
+    let kind = AutoPlaylistKind::RecentlyAdded;
+    let made = |a: &App| a.auto(kind).expect("every song").tracks.as_ptr();
+    let first = made(&a);
+    let _ = a.update(Message::X(X::MovePlaylist("p0".into(), 2)));
+    let _ = a.update(Message::Go(Page::Playlist(PlRef::User("p1".into()))));
+    let _ = a.update(Message::Go(Page::Playlists));
+    assert_eq!(made(&a), first);
+    let apple = at(&a, "Apple");
+    let _ = a.update(Message::X(X::Favorite(Arc::from([apple]))));
+    let _ = a.update(Message::Go(Page::Playlist(PlRef::Auto(kind))));
+    assert!(a.auto(AutoPlaylistKind::Favorites).is_some());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The key of a file opened from outside the library is asked for at every redraw.
+#[test]
+fn a_file_opened_from_outside_is_looked_at_once() {
+    let root = scratch("lib-outside-key");
+    let mut a = window(&root, rock());
+    let file = root.join("opened.mp3");
+    std::fs::write(&file, b"sound").unwrap();
+    let mut track = a.descriptors(&[0])[0].clone();
+    track.id = lj_player::TrackId("opened".into());
+    track.audio_uri = Some(file.to_string_lossy().into_owned());
+    a.ps.track = Some(track.clone());
+    a.on_player_change();
+    let key = a.playing_key();
+    assert!(key.is_some());
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(a.playing_key(), key);
+    // Played anew: looked at again.
+    a.ps.track = None;
+    a.on_player_change();
+    a.ps.track = Some(track);
+    a.on_player_change();
+    assert_eq!(a.playing_key(), None);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// "Add to playlist" with more playlists than the window is high: the menu stays inside the
+/// window, and the last playlist is reached with the wheel.
+#[test]
+fn every_playlist_of_a_long_menu_is_reached() {
+    use iced::mouse::{Button, Event as Mouse, ScrollDelta};
+    let root = scratch("lib-pl-menu");
+    let r = renderer();
+    let mut a = window(&root, rock());
+    many_playlists(&mut a, &root, 200);
+    let height = a.size.height;
+    for (at, corner) in [(100.0, "top"), (height - 20.0, "bottom")] {
+        a.menu = None;
+        let at = Point::new(a.size.width - 30.0, at);
+        let _ = a.update(Message::Row(RowEvent::Context(0, at)));
+        let n = items_at(&a, s::add_to_playlist());
+        let _ = a.update(Message::Submenu(n));
+        let entry = |name: &str| {
+            texts(&r, &a)
+                .into_iter()
+                .find(|(t, _)| t == name)
+                .unwrap()
+                .1
+        };
+        let first = entry(s::new_playlist());
+        assert!((0.0..height).contains(&first.y), "{corner}: {first:?}");
+        let over = first.center();
+        let mut messages = Vec::new();
+        for y in [height - 30.0, height - 50.0] {
+            let last = Point::new(over.x, y);
+            let mut events = vec![(Mouse::CursorMoved { position: over }, over)];
+            let delta = ScrollDelta::Lines {
+                x: 0.0,
+                y: -10_000.0,
+            };
+            events.push((Mouse::WheelScrolled { delta }, over));
+            events.push((Mouse::CursorMoved { position: last }, last));
+            events.push((Mouse::ButtonPressed(Button::Left), last));
+            events.push((Mouse::ButtonReleased(Button::Left), last));
+            messages.extend(super::sound_shots::hear(&r, &a, &events));
+        }
+        assert!(
+            messages.iter().any(|m| matches!(
+                m,
+                Message::Act(Act::X(X::AddTo(id, _))) if id == "p199"
+            )),
+            "{corner}: {messages:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The place in the open menu of the entry called `label`.
+fn items_at(a: &App, label: &str) -> usize {
+    let entries = &a.menu.as_ref().expect("a menu").entries;
+    (entries.iter())
+        .position(|e| matches!(e, Entry::Item(i) if i.label == label))
+        .expect("the entry")
 }
 
 #[test]

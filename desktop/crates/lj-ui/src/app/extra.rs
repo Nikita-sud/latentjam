@@ -26,6 +26,7 @@ use lj_player::{ClearOutcome, Command, PlayerErrorKind};
 use super::data::{Plays, Stores};
 use super::library::{Lib, Sections};
 use super::m3u::M3;
+use super::playlist_edits::{Done, Edit, Written};
 use super::stats::{Period, StatsData};
 use super::tagform::{self, BulkForm, BulkResult, Field, Saved, TagForm};
 use super::{Act, App, Message, Page};
@@ -100,6 +101,9 @@ pub struct Snack {
     pub id: u64,
     pub text: String,
     pub undo: Option<Undo>,
+    /// The change of the playlists it speaks of, while its writing was not heard of
+    /// ([`Stores::last_edit`]).
+    pub edit: Option<u64>,
 }
 
 /// What Information shows of a file.
@@ -339,6 +343,8 @@ pub enum X {
     BulkStop,
     SnackAction,
     SnackGone(u64),
+    /// Changes of the playlists were written, or could not be.
+    ListsWritten,
     /// The analysis' status changed.
     Analysis(Box<lj_app_analysis::Status>),
     AnalysisPause(bool),
@@ -407,6 +413,8 @@ pub struct State {
     pub eq_scale: std::cell::Cell<f32>,
     pub plays: Arc<Plays>,
     pub autos: Vec<AutoPlaylist>,
+    /// The library, the plays and the hearts they were made of.
+    autos_of: Option<(std::sync::Weak<Lib>, Arc<Plays>, Vec<String>)>,
     pub dialog: Option<Dialog>,
     pub snack: Option<Snack>,
     /// An "Artist variety" chosen but not settled yet (shown at once).
@@ -424,6 +432,8 @@ pub struct State {
     /// In a narrow window: a section is open (else the list of sections).
     pub section_open: bool,
     pub pl_drag: Option<usize>,
+    /// What the Playlists page's rows say.
+    pub playlist_summaries: std::cell::RefCell<crate::views::playlists::Summaries>,
     /// The scan `scanned` is from (`scan_generation` then).
     pub scanned_by: u64,
     /// Libraries begun to be built (`Lib::build`).
@@ -511,6 +521,7 @@ impl State {
             eq_scale: std::cell::Cell::new(EQ_SCALE_MIN),
             plays: Arc::new(Plays::default()),
             autos: Vec::new(),
+            autos_of: None,
             dialog: None,
             snack: None,
             variety: None,
@@ -525,6 +536,7 @@ impl State {
             section: Section::Appearance,
             section_open: false,
             pl_drag: None,
+            playlist_summaries: Default::default(),
             scanned_by: 0,
             library_builds: 0,
             m3u_held: None,
@@ -1042,15 +1054,128 @@ impl App {
 
     pub(crate) fn snack(&mut self, text: String, undo: Option<Undo>) -> Task<Message> {
         let id = self.x.id();
-        self.x.snack = Some(Snack { id, text, undo });
+        self.x.snack = Some(Snack {
+            id,
+            text,
+            undo,
+            edit: None,
+        });
         blocking(
             move || std::thread::sleep(std::time::Duration::from_secs(6)),
             move |_| xm(X::SnackGone(id)),
         )
     }
 
+    /// A snackbar about the change of the playlists just made: should its writing fail, the
+    /// words go ([`App::lists_written`]).
+    pub(super) fn snack_of_edit(&mut self, text: String, undo: Option<Undo>) -> Task<Message> {
+        let task = self.snack(text, undo);
+        if let Some(snack) = &mut self.x.snack {
+            snack.edit = self.x.stores.last_edit();
+        }
+        task
+    }
+
+    /// Changes of the playlists are in their file, or could not be written: then the window shows
+    /// what the file holds again, and says so.
+    pub(super) fn lists_written(&mut self) -> Task<Message> {
+        let (written, other) = self.x.stores.take_written();
+        if other && matches!(self.page, Page::Playlists | Page::Playlist(_)) {
+            self.list.sel.clear();
+            self.rebuild();
+        }
+        let tasks: Vec<Task<Message>> = written.into_iter().map(|w| self.edit_written(w)).collect();
+        Task::batch(tasks)
+    }
+
+    /// Waits until the playlists are written, and hears how it went.
+    #[cfg(test)]
+    pub(crate) fn settle_lists(&mut self) {
+        self.x.stores.wait_written();
+        let _ = self.lists_written();
+    }
+
+    fn edit_written(&mut self, w: Written) -> Task<Message> {
+        let its_words =
+            |snack: &Option<Snack>| (snack.as_ref()).is_some_and(|s| s.edit == Some(w.number));
+        let why = match (w.result, &*w.edit) {
+            (Err(e), _) => e,
+            // Changed in the file by someone else: what was removed is not put back over that,
+            // and a new playlist does not take the place of one that has its id.
+            (Ok(Done::No), Edit::PutBack(..) | Edit::Create { .. }) => "changed since".into(),
+            (Ok(done), edit) => {
+                // Nothing when its playlist is gone from the file.
+                let saved = done != Done::No;
+                if its_words(&self.x.snack) {
+                    if let Some(snack) = &mut self.x.snack {
+                        snack.edit = None;
+                        // Undo gives back what the file held.
+                        match (&mut snack.undo, done) {
+                            (Some(Undo::Removed(_, was)), Done::Removed(change)) => *was = change,
+                            (Some(Undo::Playlist(was, place)), Done::Deleted(playlist, at)) => {
+                                (*was, *place) = (playlist, at);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                self.playlist_cover_written(edit, saved);
+                return Task::none();
+            }
+        };
+        if its_words(&self.x.snack) {
+            self.x.snack = None;
+        }
+        let e = std::io::Error::other(why);
+        match &*w.edit {
+            Edit::Artwork { .. } => {
+                eprintln!("[ui] playlist cover not saved: {e}");
+                self.playlist_cover_written(&w.edit, false);
+                self.show_snack(s::playlist_cover_error().to_string())
+            }
+            // The dialog comes back with the name typed, and says so.
+            Edit::Create { new, named: true } if self.x.dialog.is_none() && !new.is_empty() => {
+                eprintln!("[ui] playlist not created: {e}");
+                self.x.dialog = Some(Dialog::Name {
+                    rename: None,
+                    songs: new[0].track_ids.clone(),
+                    value: new[0].name.clone(),
+                    failed: true,
+                });
+                operation::focus(DIALOG_FIELD)
+            }
+            Edit::Rename { id, name } if self.x.dialog.is_none() => {
+                eprintln!("[ui] playlist not renamed: {e}");
+                self.x.dialog = Some(Dialog::Name {
+                    rename: Some(id.clone()),
+                    songs: Vec::new(),
+                    value: name.clone(),
+                    failed: true,
+                });
+                operation::focus(DIALOG_FIELD)
+            }
+            // It was open: there it is again.
+            Edit::Delete { id, open: true } if self.page == Page::Playlists => {
+                let back = self.go_to(Page::Playlist(PlRef::User(id.clone())));
+                Task::batch([back, self.not_saved("playlist", &e)])
+            }
+            _ => self.not_saved("playlist", &e),
+        }
+    }
+
+    /// The automatic playlists made anew when the library, the plays or the hearts changed since
+    /// they were made: they hold every song.
     fn refresh_autos(&mut self) {
         let plays = &self.x.plays;
+        let favorites = &self.x.stores.favorite_list;
+        if (self.x.autos_of.as_ref()).is_some_and(|(lib, of, hearts)| {
+            std::ptr::eq(lib.as_ptr(), Arc::as_ptr(&self.lib))
+                && Arc::ptr_eq(of, plays)
+                && hearts == favorites
+        }) {
+            return;
+        }
+        let made_of = (Arc::downgrade(&self.lib), plays.clone(), favorites.clone());
         let counts: Vec<(lj_library::TrackId, i32)> = plays
             .count
             .iter()
@@ -1069,6 +1194,7 @@ impl App {
             .map(|f| lj_library::TrackId::new(f.clone()))
             .collect();
         self.x.autos = lj_library::auto_playlists::build(&self.lib.tracks, &counts, &last, &favs);
+        self.x.autos_of = Some(made_of);
     }
 
     /// A song's artists as shown; `None` when it names none.
@@ -1213,7 +1339,9 @@ impl App {
                 Some(Sections::default())
             }
             Page::Playlist(r) => {
-                self.refresh_autos();
+                if matches!(r, PlRef::Auto(_)) {
+                    self.refresh_autos();
+                }
                 self.settle_playlist_orders();
                 let order = self.playlist_sort();
                 let sortable = order.is_some();
@@ -1746,7 +1874,7 @@ impl App {
                         if self.page == Page::Playlist(PlRef::User(id)) {
                             self.rebuild();
                         }
-                        self.snack(s::added_to_playlist(&name), None)
+                        self.snack_of_edit(s::added_to_playlist(&name), None)
                     }
                     Err(e) => self.not_saved("playlist", &e),
                 }
@@ -1796,16 +1924,18 @@ impl App {
             }
             X::DeletePlaylist(id) => {
                 self.menu = None;
-                match self.x.stores.delete_playlist(&id) {
+                let open = self.page == Page::Playlist(PlRef::User(id.clone()));
+                match self.x.stores.delete_playlist(&id, open) {
                     Ok(Some((pl, at))) => {
                         let text = s::playlist_deleted(&pl.name);
-                        let go = if self.page == Page::Playlist(PlRef::User(id)) {
+                        let go = if open {
                             self.go_to(Page::Playlists)
                         } else {
                             self.rebuild();
                             Task::none()
                         };
-                        let snack = self.snack(text, Some(Undo::Playlist(Box::new(pl), at)));
+                        let snack =
+                            self.snack_of_edit(text, Some(Undo::Playlist(Box::new(pl), at)));
                         Task::batch([go, snack])
                     }
                     Ok(None) => Task::none(),
@@ -1822,7 +1952,7 @@ impl App {
                     .playlist(&id)
                     .is_some_and(|p| p.include_in_smart);
                 if on {
-                    return self.snack(s::keep_together_note().to_string(), None);
+                    return self.snack_of_edit(s::keep_together_note().to_string(), None);
                 }
                 Task::none()
             }
@@ -2427,6 +2557,7 @@ impl App {
                 Task::none()
             }
             X::Saved(g, results) => {
+                self.forget_outside_key();
                 // The save's files are closed: the journal is read again, and swept.
                 if g == self.x.dialog_for {
                     if let Some(Dialog::Tags { saving, .. }) | Some(Dialog::Bulk { saving, .. }) =
@@ -2542,6 +2673,7 @@ impl App {
                     None => Task::none(),
                 }
             }
+            X::ListsWritten => self.lists_written(),
             X::SnackGone(id) => {
                 if self.x.snack.as_ref().is_some_and(|s| s.id == id) {
                     self.x.snack = None;
@@ -2871,7 +3003,7 @@ impl App {
                             if self.page == Page::Playlists {
                                 self.rebuild();
                             }
-                            self.snack(s::playlist_created(&pl.name), None)
+                            self.snack_of_edit(s::playlist_created(&pl.name), None)
                         }
                         Err(e) => {
                             eprintln!("[ui] playlist not created: {e}");
@@ -3077,7 +3209,7 @@ impl App {
             Ok(Some(change)) => {
                 self.list.sel.clear();
                 self.rebuild();
-                self.snack(
+                self.snack_of_edit(
                     s::removed_from_playlist(&name),
                     Some(Undo::Removed(id, Box::new(change))),
                 )

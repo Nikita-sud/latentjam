@@ -934,31 +934,31 @@ impl App {
 
     /// `playLibraryFrom`: the track and the library on from it in the Tracks page's order.
     fn foryou_without_smart(&mut self, seed: Row, resume_at_ms: Option<i64>) {
-        let sections =
-            super::library::track_sections(&self.lib, self.track_sort.0, self.track_sort.1);
-        let songs: Vec<usize> = sections
-            .items
-            .iter()
-            .filter_map(|it| match it {
-                super::library::Item::Row(_, s) => Some(*s),
-                _ => None,
-            })
-            .collect();
-        let index = songs
-            .iter()
-            .position(|&s| self.lib.core[s].id.0 == seed.id.0);
-        let (tracks, index) = match index {
-            Some(i) => (self.descriptors(&songs), i),
-            None => (vec![seed], 0),
-        };
         self.start_from(Some(QueueSource::of(QueueSourceKind::ForYou)));
-        self.send(Command::PlayPlanned {
-            tracks,
-            index,
-            positions: HashMap::new(),
-            resume_at_ms,
-            unless_started_since: None,
-            smart_mode: false,
+        let (lib, (by, dir)) = (Arc::clone(&self.lib), self.track_sort);
+        self.outbox.send_made(self.lib.core.len(), move || {
+            let sections = super::library::track_sections(&lib, by, dir);
+            let songs: Vec<usize> = sections
+                .items
+                .iter()
+                .filter_map(|it| match it {
+                    super::library::Item::Row(_, s) => Some(*s),
+                    _ => None,
+                })
+                .collect();
+            let index = songs.iter().position(|&s| lib.core[s].id.0 == seed.id.0);
+            let (tracks, index) = match index {
+                Some(i) => (lib.descriptors(&songs), i),
+                None => (vec![seed], 0),
+            };
+            Command::PlayPlanned {
+                tracks,
+                index,
+                positions: HashMap::new(),
+                resume_at_ms,
+                unless_started_since: None,
+                smart_mode: false,
+            }
         });
     }
 

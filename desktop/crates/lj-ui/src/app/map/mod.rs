@@ -940,10 +940,8 @@ impl App {
             return;
         }
         self.start_from(Some(QueueSource::named(QueueSourceKind::Map, from)));
-        self.send(Command::PlayTracks {
-            tracks: self.descriptors(&songs),
-            index: index.min(songs.len() - 1),
-        });
+        let index = index.min(songs.len() - 1);
+        self.send_songs(&songs, move |tracks| Command::PlayTracks { tracks, index });
     }
 
     /// `onSmartFromRegion`: SMART plans from the region's representative, then it and the plan

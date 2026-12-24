@@ -1353,6 +1353,7 @@ fn a_heart_given_while_a_merge_ends_keeps_the_merge() {
     a.x.stores
         .add_to_playlist(&pl, std::slice::from_ref(&other))
         .expect("row");
+    a.settle_lists();
     for m in done {
         let _ = a.update(m);
     }

@@ -37,12 +37,14 @@ pub mod lyrics;
 pub mod m3u;
 pub mod map;
 mod menus;
+pub mod outbox;
 pub mod outputs;
 #[cfg(test)]
 mod own_use_tests;
 pub mod pace;
 pub mod page_order;
 mod picked;
+pub mod playlist_edits;
 #[cfg(test)]
 mod privacy_tests;
 pub mod queue_edits;
@@ -268,6 +270,8 @@ pub enum Message {
     Menu(MenuKind, Rectangle),
     CloseMenu,
     Submenu(usize),
+    /// The open menu's entries were scrolled, to this offset.
+    MenuScrolled(f32),
     Act(Act),
     Toggle,
     Next,
@@ -369,8 +373,10 @@ pub struct OpenMenu {
     pub entries: Vec<Entry<Act>>,
     pub at: Point,
     pub width: f32,
-    /// The submenu that is open: the entry's index, where its box goes.
-    pub sub: Option<(usize, Point)>,
+    /// How far its entries are scrolled, when they are more than the window holds.
+    pub scroll: f32,
+    /// The submenu that is open: the entry's index, where its box goes and how wide it is.
+    pub sub: Option<(usize, Point, f32)>,
     /// The queue's row it is of: the queue may move on under it (`queue_changed`).
     pub queue_row: Option<(usize, TrackId)>,
 }
@@ -392,12 +398,20 @@ pub struct ListState {
 /// A submenu is this wide at least; wider when an item needs it ([`crate::ui::menu::width`]).
 pub const SUBMENU_MIN: f32 = 220.0;
 pub const MAIN_LIST: &str = "main-list";
+/// The entries of the open menu and of its submenu, where they scroll.
+pub const MENU_LIST: &str = "menu-list";
+pub const SUBMENU_LIST: &str = "submenu-list";
 pub const QUEUE_LIST: &str = "queue-list";
 pub const LYRICS_LIST: &str = "lyrics-list";
 pub const SEARCH_FIELD: &str = "search-field";
 
 pub struct App {
     pub deps: Deps,
+    /// The commands to the player ([`App::send`]).
+    outbox: outbox::Outbox,
+    /// The file opened from outside the library that plays, and its key, looked at on the disk
+    /// once: the pages ask at every redraw.
+    outside_key: std::cell::RefCell<Option<(String, Option<FileKey>)>>,
     pub library: Library,
     pub lib: Arc<Lib>,
     pub scanning: Option<ScanProgress>,
@@ -578,6 +592,8 @@ impl App {
         let (map_service, map_updates) = start_map_service(&deps.dirs.data, &deps.player);
         let mut app = App {
             ps: deps.player.state(),
+            outbox: outbox::Outbox::new(deps.player.sender()),
+            outside_key: Default::default(),
             deps,
             library,
             lib: Arc::new(Lib::default()),
@@ -653,7 +669,10 @@ impl App {
         app.sync_smart();
         app.list.height = app.size.height;
         let player_updates = Task::run(player_rx, |s| Message::Player(Box::new(s)));
-        let analysis_updates = Task::batch([analysis_updates(&app), map_updates]);
+        let lists_written = Task::run(app.x.stores.listen_written(), |()| {
+            Message::X(extra::X::ListsWritten)
+        });
+        let analysis_updates = Task::batch([analysis_updates(&app), map_updates, lists_written]);
         let cover_results = Task::run(done_rx.ready_chunks(64), Message::Covers);
         #[cfg(target_os = "macos")]
         let menu = {
@@ -914,7 +933,18 @@ impl App {
     }
 
     pub fn send(&self, c: Command) {
-        self.deps.player.send(c);
+        self.outbox.send(c);
+    }
+
+    /// [`App::send`] of a command that names `songs`.
+    pub fn send_songs(
+        &self,
+        songs: &Arc<[usize]>,
+        command: impl FnOnce(Vec<TrackDescriptor>) -> Command + Send + 'static,
+    ) {
+        let (lib, songs) = (Arc::clone(&self.lib), Arc::clone(songs));
+        self.outbox
+            .send_made(songs.len(), move || command(lib.descriptors(&songs)));
     }
 
     /// Tells the player of a file written anew, from any thread.
@@ -1194,6 +1224,7 @@ impl App {
             return;
         }
         self.accent_for = id.clone().map(|i| (i, known));
+        self.forget_outside_key();
         let seed = self.seed_for_playing();
         match seed {
             Some(s) => self
@@ -1210,13 +1241,7 @@ impl App {
                     } else {
                         // A file opened from outside the library: its own path names it.
                         let path = PathBuf::from(t.audio_uri.clone().unwrap_or_default());
-                        if let Ok(meta) = std::fs::metadata(&path) {
-                            let mtime = meta
-                                .modified()
-                                .ok()
-                                .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
-                                .map_or(0, |d| d.as_millis() as i64);
-                            let key = FileKey::of(&path, meta.len(), mtime);
+                        if let Some(key) = self.playing_key() {
                             let thumb = self.thumb_key(key, BAR_COVER.0, BAR_COVER.1);
                             self.covers.request(thumb, &path, true);
                         }
@@ -1249,14 +1274,28 @@ impl App {
         if let Some(&i) = self.lib.by_id.get(&t.id.0) {
             return Some(self.lib.songs[i].key);
         }
-        let path = PathBuf::from(t.audio_uri.as_deref()?);
-        let meta = std::fs::metadata(&path).ok()?;
-        let mtime = meta
-            .modified()
-            .ok()
-            .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_millis() as i64);
-        Some(FileKey::of(&path, meta.len(), mtime))
+        let uri = t.audio_uri.as_deref()?;
+        if let Some((of, key)) = &*self.outside_key.borrow() {
+            if of == uri {
+                return *key;
+            }
+        }
+        let path = PathBuf::from(uri);
+        let key = std::fs::metadata(&path).ok().map(|meta| {
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_millis() as i64);
+            FileKey::of(&path, meta.len(), mtime)
+        });
+        *self.outside_key.borrow_mut() = Some((uri.to_string(), key));
+        key
+    }
+
+    /// The file may have changed: looked at again when next asked for.
+    pub(super) fn forget_outside_key(&self) {
+        *self.outside_key.borrow_mut() = None;
     }
 
     /// The playing track's length: the player's word, else the tags'.
@@ -1285,12 +1324,9 @@ impl App {
         self.thumb_of(key, &path, side, radius, false)
     }
 
+    #[cfg(test)]
     pub fn descriptors(&self, songs: &[usize]) -> Vec<TrackDescriptor> {
-        songs
-            .iter()
-            .filter_map(|&i| self.lib.core.get(i))
-            .map(TrackDescriptor::from)
-            .collect()
+        self.lib.descriptors(songs)
     }
 
     /// Song index of the playing track, when it is in the library.

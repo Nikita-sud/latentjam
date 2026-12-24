@@ -237,6 +237,7 @@ fn playing_from_comes_back_after_a_restart_and_opens_its_source() {
         let _ = a.update(Message::Row(RowEvent::Double(0)));
     });
     a.deps.player.shutdown();
+    a.settle_lists();
     drop(a);
 
     let mut a = app(&root);
@@ -252,7 +253,7 @@ fn playing_from_comes_back_after_a_restart_and_opens_its_source() {
     a.big = true;
     let _ = a.update(Message::OpenSource);
     assert_eq!((&a.page, a.big), (&page, false));
-    a.x.stores.delete_playlist(&list).unwrap();
+    a.x.stores.delete_playlist(&list, false).unwrap();
     assert_eq!(a.playing_from(), "Evening");
     let _ = a.update(Message::Go(Page::Tracks));
     let _ = a.update(Message::OpenSource);

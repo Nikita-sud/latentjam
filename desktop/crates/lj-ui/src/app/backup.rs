@@ -182,6 +182,7 @@ pub fn export_job(
     now_ms: i64,
     path: &Path,
 ) -> Result<(usize, Option<String>), String> {
+    super::playlist_edits::wait_until_written();
     export_to_path(&job.data, &mut job.library, &job.desktop, now_ms, path)
         .map(|r| {
             let aside = r.settings_kept_aside.as_deref().map(|p| {
@@ -210,6 +211,7 @@ pub fn read_job(path: &Path) -> Result<(), RestoreMessage> {
 
 /// Restores the backup at `path` (on a worker thread).
 pub fn restore_job(mut job: Job, path: &Path, mode: RestoreMode, sections: Sections) -> Restored {
+    super::playlist_edits::wait_until_written();
     let result = restore_from_path(
         path,
         &job.data,

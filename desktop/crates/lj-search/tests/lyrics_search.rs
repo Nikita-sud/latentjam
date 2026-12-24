@@ -38,6 +38,13 @@ fn contractions_accents_and_partial_last_words_work() {
 }
 
 #[test]
+fn a_greek_word_is_found_by_its_beginning_in_capitals() {
+    let document = LyricSearchDocument::build("όλη η μουσική του κόσμου").unwrap();
+    assert!(document.snippet("ΜΟΥΣ").is_some());
+    assert!(document.snippet("μους").is_some());
+}
+
+#[test]
 fn a_word_keeps_its_vowel_signs() {
     let document = LyricSearchDocument::build("दिल से").unwrap();
     assert!(document.snippet("दिल").is_some());
@@ -126,6 +133,7 @@ struct MemoryStorage {
     write_attempts: usize,
     read_out_of_memory: bool,
     read_attempts: usize,
+    saved_entries: usize,
 }
 
 impl LyricsSearchStorage for MemoryStorage {
@@ -146,6 +154,7 @@ impl LyricsSearchStorage for MemoryStorage {
             return Err(io::Error::other("check failed"));
         }
         self.payload = Some(payload.to_owned());
+        self.saved_entries = payload.matches('\n').count() - 1;
         Ok(())
     }
 }
@@ -618,6 +627,110 @@ fn a_cache_that_does_not_fit_in_memory_when_read_back_is_rebuilt_not_fatal() {
     .unwrap();
     assert_eq!(reads.get(), 0);
     assert_eq!(storage.read_attempts, 1);
+}
+
+#[test]
+fn a_large_library_read_for_the_first_time_rewrites_its_cache_few_times_and_loses_little() {
+    let songs: Vec<LyricsTrack> = (0..30_000).map(|i| lyrics_track(&i.to_string())).collect();
+    let storage = RefCell::new(MemoryStorage::default());
+    let (mut reads, mut most_unsaved) = (0, 0);
+    let started = std::time::Instant::now();
+    LyricsSearchCache::with_clock(move || started)
+        .load(
+            &songs,
+            &mut Shared(&storage),
+            LoadInputs {
+                read_lyrics: &mut |_| {
+                    // What a program that ends here has read and not kept.
+                    let unsaved = reads - storage.borrow().saved_entries;
+                    if unsaved > (reads / 4).max(320) {
+                        most_unsaved = most_unsaved.max(unsaved);
+                    }
+                    reads += 1;
+                    Ok(None)
+                },
+                sources_revision: "",
+                sidecar_fingerprints: &mut |_| Ok(HashMap::new()),
+                reading: &mut |_| {},
+                publish: &mut |_| {},
+                cancelled: &|| false,
+                gone: &|_| true,
+            },
+        )
+        .unwrap();
+    let storage = storage.borrow();
+    assert!(
+        storage.write_attempts < 40,
+        "{} writes of the whole cache",
+        storage.write_attempts
+    );
+    assert_eq!(most_unsaved, 0, "songs an end would lose");
+    assert_eq!(storage.saved_entries, songs.len());
+}
+
+/// A storage the reader looks at too.
+struct Shared<'a>(&'a RefCell<MemoryStorage>);
+
+impl LyricsSearchStorage for Shared<'_> {
+    fn read(&mut self) -> io::Result<Option<String>> {
+        self.0.borrow_mut().read()
+    }
+
+    fn write(&mut self, payload: &str) -> io::Result<()> {
+        self.0.borrow_mut().write(payload)
+    }
+}
+
+#[test]
+fn a_slow_read_is_saved_by_the_minute_however_large_the_cache_already_is() {
+    let started = std::time::Instant::now();
+    let passed = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let cache = || {
+        let passed = passed.clone();
+        LyricsSearchCache::with_clock(move || {
+            started
+                + std::time::Duration::from_millis(
+                    passed.load(std::sync::atomic::Ordering::Relaxed),
+                )
+        })
+    };
+    let mut songs: Vec<LyricsTrack> = (0..20_000).map(|i| lyrics_track(&i.to_string())).collect();
+    let mut storage = MemoryStorage::default();
+    load(&mut cache(), &songs, &mut storage, |_| Ok(None), "", |_| {}).unwrap();
+    let before = storage.write_attempts;
+    // 3,000 songs were added, far from a quarter of the cache, and each takes a tenth of a second.
+    songs.extend((0..3_000).map(|i| lyrics_track(&format!("new {i}"))));
+    let slow = |_: &LyricsTrack| {
+        passed.fetch_add(100, std::sync::atomic::Ordering::Relaxed);
+        Ok(None)
+    };
+    load(&mut cache(), &songs, &mut storage, slow, "", |_| {}).unwrap();
+    let writes = storage.write_attempts - before;
+    assert!((4..=6).contains(&writes), "{writes} writes in five minutes");
+    assert_eq!(storage.saved_entries, 23_000);
+}
+
+#[test]
+fn work_left_unsaved_by_a_cancelled_pass_counts_toward_the_next_save() {
+    let mut cache = LyricsSearchCache::new();
+    let mut storage = MemoryStorage::default();
+    let songs: Vec<LyricsTrack> = (0..600).map(|i| lyrics_track(&i.to_string())).collect();
+    let mut reads = 0;
+    let mut pass = |storage: &mut MemoryStorage, until: usize| {
+        let reader = |_: &LyricsTrack| {
+            if reads == until {
+                return Err(ReadFailure::Cancelled);
+            }
+            reads += 1;
+            Ok(None)
+        };
+        load(&mut cache, &songs, storage, reader, "", |_| {}).unwrap_err()
+    };
+    pass(&mut storage, 250);
+    assert_eq!(storage.write_attempts, 0);
+    // 64 songs into the next pass 314 are unsaved.
+    pass(&mut storage, 320);
+    assert_eq!(storage.saved_entries, 314);
 }
 
 #[test]

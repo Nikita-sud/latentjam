@@ -47,7 +47,7 @@ mod page_order;
 mod page_shots;
 mod pages;
 mod panel;
-mod playlists;
+pub mod playlists;
 #[cfg(test)]
 mod privacy_shots;
 #[cfg(test)]
@@ -69,6 +69,8 @@ mod smart_page_shots;
 mod smart_shots;
 #[cfg(test)]
 mod sound_shots;
+#[cfg(test)]
+mod speed_probe;
 mod stats;
 #[cfg(test)]
 mod stats_shots;
@@ -76,13 +78,14 @@ mod stats_shots;
 mod transfer_shots;
 
 use iced::widget::{column, container, mouse_area, pin, row, stack, Space};
-use iced::{Element, Length};
+use iced::{Element, Length, Point, Size};
 
-use crate::app::{App, Message};
+use crate::app::{App, Message, MENU_LIST, SUBMENU_LIST};
 use crate::patch;
 use crate::theme::styles;
 use crate::ui::components::menu_box;
 use crate::ui::layout::Mode;
+use crate::ui::menu;
 use crate::ui::widgets::hole::punched;
 use crate::ui::widgets::mirror::mirror;
 use crate::ui::widgets::row::tracker;
@@ -92,6 +95,17 @@ pub(crate) use folders::folder_top;
 pub(crate) use pages::{album_grid, Grid, GridItem};
 
 pub type El<'a> = Element<'a, Message>;
+
+/// A menu of `size` at `at`: in a window made smaller since it opened, where all of it is seen.
+fn placed(menu: El<'_>, at: Point, size: Size, window: Size) -> El<'_> {
+    let at = menu::clamp(at, size, window);
+    pin(menu)
+        .x(at.x)
+        .y(at.y)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
 
 impl App {
     pub fn view(&self) -> El<'_> {
@@ -165,39 +179,33 @@ impl App {
                     .on_right_press(Message::CloseMenu)
                     .into(),
             );
-            let open_sub = m.sub.map(|s| s.0);
-            layers.push(
-                pin(menu_box(
-                    self.look,
-                    &m.entries,
-                    m.width,
-                    open_sub,
-                    Message::Act,
-                    Message::Submenu,
-                ))
-                .x(m.at.x)
-                .y(m.at.y)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .into(),
+            let size = menu::size_in(&m.entries, m.width, self.size);
+            let entries = menu_box(
+                self.look,
+                &m.entries,
+                (MENU_LIST, size),
+                m.sub.map(|s| s.0),
+                Message::MenuScrolled,
+                Message::Act,
+                Message::Submenu,
             );
-            if let Some((i, at)) = m.sub {
-                if let Some(crate::ui::menu::Entry::Item(item)) = m.entries.get(i) {
-                    if let Some(sub) = &item.submenu {
-                        let width =
-                            crate::ui::menu::width(sub, crate::app::SUBMENU_MIN, self.size.width);
-                        layers.push(
-                            pin(menu_box(self.look, sub, width, None, Message::Act, |_| {
-                                Message::Nothing
-                            }))
-                            .x(at.x)
-                            .y(at.y)
-                            .width(Length::Fill)
-                            .height(Length::Fill)
-                            .into(),
-                        );
-                    }
-                }
+            layers.push(placed(entries, m.at, size, self.size));
+            let sub = m.sub.and_then(|(i, at, width)| match m.entries.get(i) {
+                Some(menu::Entry::Item(item)) => Some((item.submenu.as_ref()?, at, width)),
+                _ => None,
+            });
+            if let Some((sub, at, width)) = sub {
+                let size = menu::size_in(sub, width, self.size);
+                let entries = menu_box(
+                    self.look,
+                    sub,
+                    (SUBMENU_LIST, size),
+                    None,
+                    |_| Message::Nothing,
+                    Message::Act,
+                    |_| Message::Nothing,
+                );
+                layers.push(placed(entries, at, size, self.size));
             }
         }
         tracker(mirror(

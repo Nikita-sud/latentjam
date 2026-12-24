@@ -342,9 +342,6 @@ pub fn m3u_import_playlists(n: usize) -> String {
 pub fn m3u_import_skipped(n: usize) -> String {
     count(tmpl::m3u_import_skipped, n)
 }
-pub fn m3u_playlists_partial(made: usize, of: usize) -> String {
-    f(tmpl::m3u_playlists_partial(), &[&made, &of])
-}
 pub fn new_playlist_count(n: usize) -> String {
     count(tmpl::new_playlist_count, n)
 }

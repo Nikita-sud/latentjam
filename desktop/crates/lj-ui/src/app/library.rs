@@ -189,6 +189,15 @@ pub(super) fn descriptor(
 }
 
 impl Lib {
+    /// These songs as the player takes them.
+    pub fn descriptors(&self, songs: &[usize]) -> Vec<lj_player::TrackDescriptor> {
+        songs
+            .iter()
+            .filter_map(|&i| self.core.get(i))
+            .map(lj_player::TrackDescriptor::from)
+            .collect()
+    }
+
     /// Builds everything; seconds of work for a large library, so never on the window's thread.
     #[cfg(test)]
     pub fn build(core: Arc<[lj_core::Track]>) -> Lib {

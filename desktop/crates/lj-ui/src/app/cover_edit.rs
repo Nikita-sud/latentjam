@@ -15,6 +15,7 @@ use iced::Task;
 
 use super::coverpick::{self, PLAYLIST_RULE, TAG_RULE};
 use super::extra::{run_blocking, Dialog, X};
+use super::playlist_edits::Edit;
 use super::tagform::{CoverChoice, CoverField, PickedCover};
 use super::{App, Message};
 use crate::covers::FileKey;
@@ -213,21 +214,10 @@ impl App {
         }
     }
 
-    /// Saves the playlist's cover, then lets go of the picture it named before (App.kt
-    /// `savePlaylistCover`); a new picture that was not saved is let go of instead.
+    /// Gives the playlist another cover, or its automatic one again (App.kt `savePlaylistCover`).
     fn set_playlist_cover(&mut self, id: &str, reference: Option<String>) -> Task<Message> {
-        let previous = self
-            .x
-            .stores
-            .playlist(id)
-            .and_then(|p| p.custom_artwork_ref.clone());
         match self.x.stores.set_playlist_artwork(id, reference.as_deref()) {
-            Ok(true) => {
-                if previous != reference {
-                    self.discard_unused_cover(previous.as_deref());
-                }
-                Task::none()
-            }
+            Ok(true) => Task::none(),
             Ok(false) => {
                 self.discard_unused_cover(reference.as_deref());
                 Task::none()
@@ -237,6 +227,20 @@ impl App {
                 self.discard_unused_cover(reference.as_deref());
                 self.show_snack(s::playlist_cover_error().to_string())
             }
+        }
+    }
+
+    /// The playlist's cover was saved: the picture it named before is let go of; one that was
+    /// not saved is let go of instead.
+    pub(super) fn playlist_cover_written(&self, edit: &Edit, saved: bool) {
+        if let Edit::Artwork {
+            reference,
+            previous,
+            ..
+        } = edit
+        {
+            let unused = if saved { previous } else { reference };
+            self.discard_unused_cover(unused.as_deref());
         }
     }
 

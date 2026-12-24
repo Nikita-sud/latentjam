@@ -360,6 +360,7 @@ fn main() -> std::process::ExitCode {
             analysis.shutdown();
             smart.shutdown();
             lj_ui::wait_settings_saved(&data);
+            lj_ui::finish_writing();
             writing.wait();
         }
     };

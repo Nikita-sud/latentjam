@@ -132,6 +132,13 @@ pub fn height<A>(entries: &[Entry<A>]) -> f32 {
             .sum::<f32>()
 }
 
+/// The size of a menu of `entries` and `width` in a `window`: one with more entries than fit is
+/// as high as the window less its margins, and its entries scroll.
+pub fn size_in<A>(entries: &[Entry<A>], width: f32, window: Size) -> Size {
+    let most = (window.height - 2.0 * MARGIN).max(size::MENU_ITEM);
+    Size::new(width, height(entries).min(most))
+}
+
 /// Keeps a menu this far from the window's edges.
 pub const MARGIN: f32 = 8.0;
 
@@ -179,7 +186,8 @@ pub fn place_submenu(parent: Rectangle, item_y: f32, menu: Size, window: Size) -
     clamp(Point::new(x, item_y - size::MENU_PAD - 1.0), menu, window)
 }
 
-fn clamp(p: Point, menu: Size, window: Size) -> Point {
+/// `p`, or the place nearest to it where all of the menu is inside the window.
+pub fn clamp(p: Point, menu: Size, window: Size) -> Point {
     let max_x = (window.width - MARGIN - menu.width).max(MARGIN);
     let max_y = (window.height - MARGIN - menu.height).max(MARGIN);
     Point::new(p.x.clamp(MARGIN, max_x), p.y.clamp(MARGIN, max_y))
@@ -245,6 +253,21 @@ mod tests {
         let p = place_submenu(parent, 200.0, sub, WIN);
         assert_eq!(p.x, 338.0);
         assert_eq!(p.y, 200.0 - size::MENU_PAD - 1.0);
+    }
+
+    #[test]
+    fn a_menu_longer_than_the_window_is_as_high_as_it() {
+        let entries: Vec<Entry<()>> = (0..60)
+            .map(|i| Item::new(i.to_string(), Icon::PlaylistAdd, Some(())).into())
+            .collect();
+        let size = size_in(&entries, 240.0, WIN);
+        assert_eq!(size, Size::new(240.0, 700.0 - 2.0 * MARGIN));
+        let parent = Rectangle::new(Point::new(700.0, 100.0), Size::new(240.0, 300.0));
+        assert_eq!(place_submenu(parent, 400.0, size, WIN).y, MARGIN);
+        assert_eq!(
+            size_in(&entries[..3], 240.0, WIN).height,
+            height(&entries[..3])
+        );
     }
 
     #[test]

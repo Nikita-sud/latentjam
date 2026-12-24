@@ -3,11 +3,13 @@
 
 //! The listener's own lists, in the phone's files and formats inside the data folder:
 //! favorites (`favorites.txt`), playlists (`playlists.txt`), tracks hidden with "Remove from
-//! LatentJam" (`hidden_tracks.txt`) and recent searches (`recent_searches.txt`). Each is small
-//! and replaced whole (written beside, then renamed over), so the window writes it at once.
-//! The window keeps a copy in memory; a failed write leaves the copy as the file is.
+//! LatentJam" (`hidden_tracks.txt`) and recent searches (`recent_searches.txt`). Each is
+//! replaced whole (written beside, then renamed over). The window keeps a copy in memory; a
+//! failed write leaves the copy as the file is. They are small and written at once, but the
+//! playlists, which may hold tens of thousands of songs: those are changed in the copy and
+//! written on a thread of their own (`playlist_edits`).
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, MutexGuard};
@@ -19,7 +21,9 @@ use lj_history::recent_searches::{RecentSearchFile, RecentSearches};
 use lj_history::smart_exclusions::{SmartExclusionState, SmartExclusions};
 use lj_history::types::{TrackId as HistoryId, TrackStats};
 use lj_library::hidden_tracks::HiddenTracks;
-use lj_library::{DefaultPlaylists, FilePlaylistStore, Playlist, PlaylistTrackChange, TrackId};
+use lj_library::{kt, DefaultPlaylists, FilePlaylistStore, Playlist, PlaylistTrackChange, TrackId};
+
+use super::playlist_edits::{Done, Edit, FilePlaylists, Writer, Written};
 
 /// How many recent searches the page shows (the phone's `DEFAULT_LIMIT`).
 pub const RECENT_SHOWN: usize = 8;
@@ -29,7 +33,17 @@ pub struct Stores {
     /// [`lj_backup::device::restore_generation`] when the files were read.
     generation: u64,
     favorites: Favorites<LinesFile>,
-    playlists: DefaultPlaylists<FilePlaylistStore>,
+    playlists: Arc<FilePlaylists>,
+    /// Writes the changes of the playlists.
+    writer: Writer,
+    /// The changes made in [`Stores::playlist_list`] whose writing was not heard of yet, with
+    /// their numbers.
+    unwritten: VecDeque<(u64, Arc<Edit>)>,
+    /// The playlists were read anew while some were unwritten, so it is not known which of them
+    /// that read had: read once more when all are written.
+    read_again: bool,
+    /// The playlists' file holds one this version cannot read.
+    unread_playlists: bool,
     hidden: HiddenTracks,
     recent: RecentSearches<RecentSearchFile>,
     exclusions_file: SmartExclusions<LinesFile>,
@@ -78,7 +92,11 @@ impl Stores {
             dir: dir.to_path_buf(),
             generation,
             favorites: Favorites::new(LinesFile::new(dir.join(names::FAVORITES))),
-            playlists: DefaultPlaylists::new(FilePlaylistStore::in_dir(dir)),
+            playlists: Arc::new(DefaultPlaylists::new(FilePlaylistStore::in_dir(dir))),
+            writer: Writer::default(),
+            unwritten: VecDeque::new(),
+            read_again: false,
+            unread_playlists: false,
             hidden: HiddenTracks::in_dir(dir),
             recent: RecentSearches::new(RecentSearchFile::new(dir.join(names::RECENT_SEARCHES))),
             exclusions_file: SmartExclusions::new(LinesFile::new(
@@ -119,6 +137,9 @@ impl Stores {
             s.exclusions = before.exclusions.clone();
             s.exclusions_known = true;
         }
+        s.writer = before.writer.clone();
+        s.unwritten = before.unwritten.clone();
+        s.with_unwritten();
         s
     }
 
@@ -170,13 +191,7 @@ impl Stores {
     /// copy from before a merge is not written over the merged files either. Refused while
     /// [`Stores::held`].
     fn fresh(&mut self) -> io::Result<MutexGuard<'static, ()>> {
-        if self.held {
-            self.refused = true;
-            return Err(io::Error::new(
-                io::ErrorKind::ResourceBusy,
-                "duplicates are being merged; the lists are not changed meanwhile",
-            ));
-        }
+        self.not_held()?;
         let data = lj_backup::device::lock_data();
         if lj_backup::device::restore_generation() != self.generation {
             let (lists, exclusions) = (self.lists_revision, self.exclusions_revision);
@@ -188,6 +203,17 @@ impl Stores {
             self.refused = refused;
         }
         Ok(data)
+    }
+
+    fn not_held(&mut self) -> io::Result<()> {
+        if !self.held {
+            return Ok(());
+        }
+        self.refused = true;
+        Err(io::Error::new(
+            io::ErrorKind::ResourceBusy,
+            "duplicates are being merged; the lists are not changed meanwhile",
+        ))
     }
 
     /// For the recent searches, which no merge writes: while one runs ([`Stores::held`]) they are
@@ -350,10 +376,20 @@ impl Stores {
             Ok(all) => {
                 self.playlist_list = all;
                 self.playlists_known = true;
+                self.unread_playlists = self.playlists.last_read_left_some();
+                self.with_unwritten();
             }
             Err(e) => eprintln!("[stores] playlists: {e}"),
         }
         self.lists_revision += 1;
+    }
+
+    /// The changes on their way to the file, made in the list just read from it.
+    fn with_unwritten(&mut self) {
+        for (_, edit) in &self.unwritten {
+            edit.apply(&mut self.playlist_list);
+        }
+        self.read_again |= !self.unwritten.is_empty();
     }
 
     fn reload_recent(&mut self) {
@@ -477,96 +513,157 @@ impl Stores {
         self.playlist_list.iter().find(|p| p.id == id)
     }
 
-    fn after<T>(&mut self, r: io::Result<T>) -> io::Result<T> {
-        self.reload_playlists();
-        r
+    /// Makes `edit` in the window's list and has it written; refused while [`Stores::held`]. How
+    /// the writing went comes with [`Stores::take_written`].
+    fn edit(&mut self, edit: Edit) -> io::Result<Done> {
+        self.not_held()?;
+        let done = edit.apply(&mut self.playlist_list);
+        if done != Done::No {
+            let edit = Arc::new(edit);
+            let number = self.writer.push(&self.playlists, Arc::clone(&edit));
+            self.unwritten.push_back((number, edit));
+            self.lists_revision += 1;
+        }
+        Ok(done)
+    }
+
+    /// The number of the last change made of the playlists, as in [`Written::number`].
+    pub fn last_edit(&self) -> Option<u64> {
+        self.unwritten.back().map(|(number, _)| *number)
+    }
+
+    /// Rings when [`Stores::take_written`] has something to say.
+    pub fn listen_written(&self) -> iced::futures::channel::mpsc::UnboundedReceiver<()> {
+        self.writer.listen()
+    }
+
+    /// How the changes written since the last call went. A list that turned out other than the
+    /// window's (a change that failed, or another writer's) is the window's now, with what is
+    /// still to be written; the second value says it is.
+    pub fn take_written(&mut self) -> (Vec<Written>, bool) {
+        let mut all = self.writer.take_written();
+        let mut other = false;
+        for written in &mut all {
+            while (self.unwritten.front()).is_some_and(|(number, _)| *number <= written.number) {
+                self.unwritten.pop_front();
+            }
+            self.playlists_known |= written.known;
+            self.unread_playlists = written.unread;
+            if let Some(list) = written.list.take().filter(|_| !self.read_again) {
+                self.playlist_list = list;
+                for (_, edit) in &self.unwritten {
+                    edit.apply(&mut self.playlist_list);
+                }
+                self.lists_revision += 1;
+                other = true;
+            }
+        }
+        if self.read_again && self.unwritten.is_empty() {
+            self.read_again = false;
+            self.reload_playlists();
+            other = true;
+        }
+        (all, other)
+    }
+
+    /// Waits until every change made is written, or failed.
+    #[cfg(test)]
+    pub fn wait_written(&self) {
+        while !self.writer.idle() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    /// [`Stores::wait_written`], and how it went.
+    #[cfg(test)]
+    pub fn settle(&mut self) -> Vec<Written> {
+        self.wait_written();
+        self.take_written().0
     }
 
     pub fn create_playlist(&mut self, name: &str, ids: &[String]) -> io::Result<Playlist> {
-        let _data = self.fresh()?;
-        let ids: Vec<TrackId> = ids.iter().map(TrackId::new).collect();
-        let r = self.playlists.create(name, &ids);
-        self.after(r)
+        let ids = ids.iter().map(TrackId::new).collect();
+        let new = Edit::new_playlists(&self.playlist_list, vec![(name.to_string(), ids)]);
+        let made = new.first().cloned();
+        self.edit(Edit::Create { new, named: true })?;
+        made.ok_or_else(|| io::Error::other("no playlist was made"))
     }
 
-    /// One playlist per imported M3U file that found tracks, in order; a failure stops the run
-    /// and keeps what was made (`create_playlists_from_imports`).
+    /// One playlist per imported M3U file that found tracks, in order; none when the lists are
+    /// held.
     pub fn create_from_imports(
         &mut self,
         reports: &[lj_library::m3u::ImportReport],
         fallback_name: &str,
-    ) -> lj_library::m3u::PlaylistsCreated {
-        let _data = match self.fresh() {
-            Ok(data) => data,
-            Err(e) => {
-                return lj_library::m3u::PlaylistsCreated {
-                    created: Vec::new(),
-                    failure: Some(e),
-                }
-            }
-        };
-        let made =
-            lj_library::m3u::create_playlists_from_imports(&self.playlists, reports, fallback_name);
-        self.reload_playlists();
-        made
+    ) -> io::Result<()> {
+        let new = (reports.iter())
+            .map(|r| {
+                (
+                    r.name.as_deref().unwrap_or(fallback_name).to_string(),
+                    r.tracks(),
+                )
+            })
+            .filter(|(_, tracks)| !tracks.is_empty())
+            .collect();
+        let new = Edit::new_playlists(&self.playlist_list, new);
+        self.edit(Edit::Create { new, named: false }).map(|_| ())
     }
 
     pub fn rename_playlist(&mut self, id: &str, name: &str) -> io::Result<()> {
-        let _data = self.fresh()?;
-        let r = self.playlists.rename(id, name);
-        self.after(r)
+        let (id, name) = (id.to_string(), name.to_string());
+        self.edit(Edit::Rename { id, name }).map(|_| ())
     }
 
-    /// Deletes and returns the playlist with its place, for Undo.
-    pub fn delete_playlist(&mut self, id: &str) -> io::Result<Option<(Playlist, usize)>> {
-        let _data = self.fresh()?;
-        let Some(i) = self.playlist_list.iter().position(|p| p.id == id) else {
-            return Ok(None);
-        };
-        let pl = self.playlist_list[i].clone();
-        let r = self.playlists.delete(id).map(|_| Some((pl, i)));
-        self.after(r)
+    /// Deletes and returns the playlist with its place, for Undo; `open`: its page is shown.
+    pub fn delete_playlist(
+        &mut self,
+        id: &str,
+        open: bool,
+    ) -> io::Result<Option<(Playlist, usize)>> {
+        let id = id.to_string();
+        Ok(match self.edit(Edit::Delete { id, open })? {
+            Done::Deleted(playlist, at) => Some((*playlist, at)),
+            _ => None,
+        })
     }
 
-    pub fn restore_playlist(&mut self, pl: &Playlist, index: usize) -> io::Result<bool> {
-        let _data = self.fresh()?;
-        let r = self.playlists.restore(pl, index as i64);
-        self.after(r)
+    pub fn restore_playlist(&mut self, pl: &Playlist, index: usize) -> io::Result<()> {
+        self.edit(Edit::Restore(Box::new(pl.clone()), index))
+            .map(|_| ())
     }
 
     /// Names a stored cover as the playlist's (`None`: its tracks' artwork again); false when
     /// the playlist is gone.
     pub fn set_playlist_artwork(&mut self, id: &str, reference: Option<&str>) -> io::Result<bool> {
-        let _data = self.fresh()?;
-        let r = self.playlists.set_artwork(id, reference);
-        self.after(r)
+        let edit = Edit::Artwork {
+            id: id.to_string(),
+            reference: (reference.map(kt::trim))
+                .filter(|r| !r.is_empty())
+                .map(str::to_string),
+            previous: self.playlist(id).and_then(|p| p.custom_artwork_ref.clone()),
+        };
+        Ok(self.edit(edit)? != Done::No)
     }
 
     /// Whether the list is every playlist there is: read, and none in it this version cannot
     /// read.
     pub fn playlists_complete(&self) -> bool {
-        self.playlists_known && !self.playlists.holds_unread_playlists().unwrap_or(true)
+        self.playlists_known && !self.unread_playlists
     }
 
-    /// The covers the playlists name, read from the store; `None` while it holds a playlist this
-    /// version cannot read, which may name any of them.
+    /// The covers the playlists name; `None` while they are not all known
+    /// ([`Stores::playlists_complete`]): one that is not may name any of them.
     pub fn playlist_cover_refs(&self) -> Option<HashSet<String>> {
-        if self.playlists.holds_unread_playlists().unwrap_or(true) {
-            return None;
-        }
-        let all = self.playlists.all().ok()?;
-        Some(
-            all.into_iter()
-                .filter_map(|p| p.custom_artwork_ref)
-                .collect(),
-        )
+        self.playlists_complete().then(|| {
+            (self.playlist_list.iter())
+                .filter_map(|p| p.custom_artwork_ref.clone())
+                .collect()
+        })
     }
 
     pub fn add_to_playlist(&mut self, id: &str, ids: &[String]) -> io::Result<()> {
-        let _data = self.fresh()?;
-        let ids: Vec<TrackId> = ids.iter().map(TrackId::new).collect();
-        let r = self.playlists.add_tracks(id, &ids);
-        self.after(r)
+        let (id, tracks) = (id.to_string(), ids.to_vec());
+        self.edit(Edit::Add { id, tracks }).map(|_| ())
     }
 
     pub fn remove_from_playlist(
@@ -574,46 +671,47 @@ impl Stores {
         id: &str,
         ids: &[String],
     ) -> io::Result<Option<PlaylistTrackChange>> {
-        let _data = self.fresh()?;
-        let ids: Vec<TrackId> = ids.iter().map(TrackId::new).collect();
-        let r = self.playlists.remove_tracks(id, &ids);
-        self.after(r)
+        let (id, tracks) = (id.to_string(), ids.to_vec());
+        Ok(match self.edit(Edit::Remove { id, tracks })? {
+            Done::Removed(change) => Some(*change),
+            _ => None,
+        })
     }
 
+    /// Puts removed tracks back; false when the playlist changed since.
     pub fn undo_remove(&mut self, id: &str, change: &PlaylistTrackChange) -> io::Result<bool> {
-        let _data = self.fresh()?;
-        let r = self.playlists.restore_tracks_if_unchanged(id, change);
-        self.after(r)
+        let edit = Edit::PutBack(id.to_string(), Box::new(change.clone()));
+        Ok(self.edit(edit)? != Done::No)
     }
 
     /// Moves the track at `from` of the playlist's own order to `to`; only while the playlist
     /// still holds what the window shows.
     pub fn move_in_playlist(&mut self, id: &str, from: usize, to: usize) -> io::Result<bool> {
-        let _data = self.fresh()?;
-        let Some(pl) = self.playlist(id) else {
+        let track = self.playlist(id).and_then(|p| p.track_ids.get(from));
+        let Some(track) = track.cloned() else {
             return Ok(false);
         };
-        let before: Vec<TrackId> = pl.track_ids.iter().map(TrackId::new).collect();
-        let Some(after) = moved(&before, from, to) else {
-            return Ok(false);
+        let id = id.to_string();
+        let edit = Edit::MoveTrack {
+            id,
+            track,
+            from,
+            to,
         };
-        let r = self
-            .playlists
-            .replace_tracks_if_unchanged(id, &before, &after, None, None);
-        self.after(r)
+        Ok(self.edit(edit)? != Done::No)
     }
 
     /// Gives the playlist another place in the list.
     pub fn move_playlist(&mut self, id: &str, to: usize) -> io::Result<()> {
-        let _data = self.fresh()?;
-        let r = self.playlists.move_to(id, to as i64);
-        self.after(r)
+        let id = id.to_string();
+        self.edit(Edit::Move { id, to }).map(|_| ())
     }
 
+    /// Whether SMART keeps the playlist's tracks together, the other way round; what it is now.
     pub fn toggle_smart(&mut self, id: &str) -> io::Result<bool> {
-        let _data = self.fresh()?;
-        let r = self.playlists.toggle_include_in_smart(id);
-        self.after(r)
+        let on = self.playlist(id).is_some_and(|p| !p.include_in_smart);
+        let id = id.to_string();
+        Ok(self.edit(Edit::Smart { id, on })? != Done::No && on)
     }
 
     // ----- recent searches -----
@@ -650,17 +748,6 @@ impl Stores {
         self.reload_recent();
         cleared.is_ok()
     }
-}
-
-/// `list` with the item at `from` moved to `to`; none when either is outside it.
-pub fn moved<T: Clone>(list: &[T], from: usize, to: usize) -> Option<Vec<T>> {
-    if from >= list.len() || to >= list.len() {
-        return None;
-    }
-    let mut v = list.to_vec();
-    let x = v.remove(from);
-    v.insert(to, x);
-    Some(v)
 }
 
 /// What the history says of each track, as the phone counts it ([`TrackStats`]): a listen paused
@@ -928,10 +1015,11 @@ mod tests {
         );
         assert!(s.toggle_smart(&pl.id).unwrap());
         s.rename_playlist(&pl.id, "Long road").unwrap();
-        let (gone, at) = s.delete_playlist(&pl.id).unwrap().unwrap();
+        let (gone, at) = s.delete_playlist(&pl.id, false).unwrap().unwrap();
         assert_eq!(at, 1);
         assert!(s.playlist(&pl.id).is_none());
-        assert!(s.restore_playlist(&gone, at).unwrap());
+        s.restore_playlist(&gone, at).unwrap();
+        assert!(s.settle().iter().all(|w| w.result.is_ok()));
         // Read back from the file as a new window would, in the phone's v5 lines.
         let again = Stores::open(&d);
         let back = again.playlist(&pl.id).unwrap();
@@ -948,6 +1036,7 @@ mod tests {
         let d = scratch("pl-other-writer");
         let mut s = Stores::open(&d);
         let mine = s.create_playlist("Mine", &["/m/a".into()]).unwrap();
+        s.settle();
         // Written by someone the window is not told of (another copy of the program on a folder
         // the system cannot lock): no restore generation moves.
         let theirs = lj_library::playlist::PlaylistSerializer::serialize(&Playlist::new(
@@ -959,6 +1048,7 @@ mod tests {
         let text = fs::read_to_string(&path).unwrap();
         fs::write(&path, format!("{text}\n{theirs}")).unwrap();
         s.add_to_playlist(&mine.id, &["/m/b".into()]).unwrap();
+        s.settle();
         let again = Stores::open(&d);
         assert_eq!(
             again.playlist(&mine.id).unwrap().track_ids,
@@ -966,6 +1056,124 @@ mod tests {
         );
         assert_eq!(again.playlist("theirs").unwrap().track_ids, ["/m/x"]);
         assert!(s.playlist("theirs").is_some(), "the window shows it too");
+        let _ = fs::remove_dir_all(d);
+    }
+
+    /// Holds the data folder as a merge or a slow write does, while `act` is done, for at most
+    /// five seconds; whether `act` was done before it let go.
+    fn done_while_held(act: impl FnOnce()) -> bool {
+        use std::sync::mpsc::channel;
+        let (locked, is_locked) = channel();
+        let (finish, finished) = channel::<()>();
+        let holder = std::thread::spawn(move || {
+            let _data = lj_backup::device::lock_data();
+            locked.send(()).unwrap();
+            finished
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .is_ok()
+        });
+        is_locked.recv().unwrap();
+        act();
+        let _ = finish.send(());
+        holder.join().unwrap()
+    }
+
+    #[test]
+    fn a_playlist_is_changed_without_waiting_for_the_disk() {
+        let d = scratch("pl-no-wait");
+        let mut s = Stores::open(&d);
+        assert!(
+            done_while_held(|| {
+                s.create_playlist("Mine", &["/m/a".into()]).unwrap();
+            }),
+            "the change waited for the data folder"
+        );
+        assert_eq!(s.playlist_list[0].track_ids, ["/m/a"]);
+        s.wait_written();
+        assert_eq!(Stores::open(&d).playlist_list, s.playlist_list);
+        let _ = fs::remove_dir_all(d);
+    }
+
+    /// Many changes made faster than the first is written: all are in the file, in their order,
+    /// with what another writer put there meanwhile.
+    #[test]
+    fn quick_changes_all_land_in_their_order() {
+        let d = scratch("pl-quick");
+        let mut s = Stores::open(&d);
+        let mine = s.create_playlist("Mine", &["/m/0".into()]).unwrap().id;
+        s.settle();
+        let revision = s.lists_revision;
+        assert!(done_while_held(|| {
+            let theirs = lj_library::playlist::PlaylistSerializer::serialize(&Playlist::new(
+                "theirs",
+                "Theirs",
+                vec!["/m/x".into()],
+            ));
+            let path = d.join("playlists.txt");
+            let text = fs::read_to_string(&path).unwrap();
+            fs::write(&path, format!("{text}\n{theirs}")).unwrap();
+            for i in 1..40 {
+                s.add_to_playlist(&mine, &[format!("/m/{i}")]).unwrap();
+            }
+            let change = s.remove_from_playlist(&mine, &["/m/3".into()]);
+            s.rename_playlist(&mine, "Other").unwrap();
+            assert!(
+                !s.undo_remove(&mine, &no_change()).unwrap(),
+                "changed since"
+            );
+            assert!(s.undo_remove(&mine, &change.unwrap().unwrap()).unwrap());
+            assert!(s.move_in_playlist(&mine, 0, 39).unwrap());
+            assert!(!s.move_in_playlist(&mine, 0, 40).unwrap());
+            let new = s.create_playlist("New", &[]).unwrap().id;
+            s.add_to_playlist(&new, &["/m/a".into()]).unwrap();
+            s.move_playlist(&new, 1).unwrap();
+        }));
+        assert_eq!(s.lists_revision, revision + 46, "one for each change");
+        assert!(s.settle().iter().all(|w| w.result.is_ok()));
+        let names = |s: &Stores| -> Vec<String> {
+            s.playlist_list.iter().map(|p| p.name.clone()).collect()
+        };
+        assert_eq!(names(&s), ["Other", "New", "Theirs"]);
+        let want: Vec<String> = (1..40).chain([0]).map(|i| format!("/m/{i}")).collect();
+        assert_eq!(s.playlist(&mine).unwrap().track_ids, want);
+        assert_eq!(Stores::open(&d).playlist_list, s.playlist_list);
+        let _ = fs::remove_dir_all(d);
+    }
+
+    fn no_change() -> PlaylistTrackChange {
+        PlaylistTrackChange::new(Vec::new(), Vec::new())
+    }
+
+    /// Lists read anew (a restore, a merge) while changes are on their way to the file keep them.
+    #[test]
+    fn lists_read_anew_keep_the_changes_not_yet_written() {
+        let d = scratch("pl-reopened");
+        let mut s = Stores::open(&d);
+        let mine = s.create_playlist("Mine", &["/m/a".into()]).unwrap().id;
+        s.settle();
+        assert!(done_while_held(|| {
+            s.add_to_playlist(&mine, &["/m/b".into()]).unwrap();
+            s = Stores::reopened(&d, &s);
+            assert_eq!(s.playlist(&mine).unwrap().track_ids, ["/m/a", "/m/b"]);
+            s.rename_playlist(&mine, "Other").unwrap();
+        }));
+        s.settle();
+        assert_eq!(s.playlist(&mine).unwrap().name, "Other");
+        assert_eq!(Stores::open(&d).playlist_list, s.playlist_list);
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn the_end_of_the_program_waits_for_a_playlist_being_written() {
+        let d = scratch("pl-end");
+        let mut s = Stores::open(&d);
+        done_while_held(|| {
+            for i in 0..20 {
+                s.create_playlist(&format!("{i}"), &[]).unwrap();
+            }
+        });
+        crate::finish_writing();
+        assert_eq!(Stores::open(&d).playlist_list.len(), 20);
         let _ = fs::remove_dir_all(d);
     }
 
@@ -1199,12 +1407,5 @@ mod tests {
         let last: Vec<&String> = p.last.iter().map(|(id, _)| id).collect();
         assert_eq!(last, ids.iter().collect::<Vec<_>>());
         let _ = fs::remove_dir_all(d);
-    }
-
-    #[test]
-    fn moved_keeps_everything() {
-        assert_eq!(moved(&[1, 2, 3, 4], 0, 3).unwrap(), [2, 3, 4, 1]);
-        assert_eq!(moved(&[1, 2, 3, 4], 3, 1).unwrap(), [1, 4, 2, 3]);
-        assert!(moved(&[1], 0, 1).is_none());
     }
 }
