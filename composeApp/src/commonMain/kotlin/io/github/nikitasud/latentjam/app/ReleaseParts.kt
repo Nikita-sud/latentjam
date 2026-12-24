@@ -23,6 +23,7 @@ internal class ReleaseParts(private val tracks: List<TrackDescriptor>) {
     private val byFolder by lazy { tracks.groupBy { folderOf(it) } }
     private val facts = HashMap<TrackId, Facts>()
     private val fileNames = HashMap<Folder, Set<String>>()
+    private val numberedNames = HashMap<Folder, List<NumberedName>>()
 
     /**
      * True when [a] and [b] are different parts:
@@ -44,7 +45,23 @@ internal class ReleaseParts(private val tracks: List<TrackDescriptor>) {
             if (samePlace == false && (left.liesWith(right) || left.isTitledApartFrom(right))) return true
             if (differOnlyInPart(left, right, left.title, right.title)) return true
         }
-        return samePlace != true && left.folder == right.folder && differOnlyInPart(left, right, left.file, right.file)
+        return samePlace != true && left.folder == right.folder &&
+            differOnlyInPart(left, right, left.file, right.file) && !differOnlyInBitrate(left, right)
+    }
+
+    /**
+     * Whether the file names, in one folder, differ only in the bitrate they end in ("Song 128", "Song 320"). A book
+     * has a part 128 and a part 160 too, but then the folder holds parts whose numbers are no bitrates.
+     */
+    private fun differOnlyInBitrate(left: Facts, right: Facts): Boolean {
+        val leftName = left.file ?: return false
+        val rightName = right.file ?: return false
+        if (!leftName.endsInBitrate || !rightName.endsInBitrate) return false
+        if (leftName.differsOnlyInNumberFrom(rightName, exceptLast = true)) return false
+        val neighbours = numberedNames.getOrPut(left.folder) {
+            byFolder[left.folder].orEmpty().mapNotNull { track -> track.fileName?.let { NumberedName(stemOf(it)) } }
+        }
+        return neighbours.none { !it.endsInBitrate && it.differsOnlyInNumberFrom(leftName, exceptLast = false) }
     }
 
     private fun factsOf(id: TrackId): Facts? =
@@ -115,7 +132,8 @@ internal class ReleaseParts(private val tracks: List<TrackDescriptor>) {
 /**
  * A name as its text and the numbers in it, to tell "Part 001" from "Part 002". Marks of a copy at its end are left
  * out first: "song (1)", "song copy" and "song - Copy (2)" are all "song". A number that is no part's stays text:
- * one of more than [MAX_PART_DIGITS] digits (a date, an id) and a bitrate ("320 kbps").
+ * one of more than [MAX_PART_DIGITS] digits (a date, an id), a bitrate ("320 kbps") and the count of the day's messages
+ * in a file WhatsApp saved ("AUD-20240101-WA0007").
  */
 internal class NumberedName(name: String) {
     private val text: String
@@ -123,6 +141,9 @@ internal class NumberedName(name: String) {
 
     /** The name without the number it ends in, null when it ends in none: the original's, where the number marks a copy. */
     val withoutLastNumber: String?
+
+    /** Whether the name ends in a number that is a usual bitrate, with no unit to say that it is one. */
+    val endsInBitrate: Boolean
 
     init {
         val plain = withoutCopyMarks(name.trim().lowercase())
@@ -137,7 +158,7 @@ internal class NumberedName(name: String) {
             var end = at
             while (end < plain.length && isDigit(plain[end])) end++
             val number = plain.substring(at, end).trimStart('0')
-            if (number.length > MAX_PART_DIGITS || isRate(plain, end)) {
+            if (number.length > MAX_PART_DIGITS || isRate(plain, end) || words.endsWith(MESSAGE_COUNT)) {
                 words.append(number)
             } else {
                 words.append(NUMBER)
@@ -152,6 +173,7 @@ internal class NumberedName(name: String) {
         } else {
             null
         }
+        endsInBitrate = numbers.lastOrNull() in BITRATES && text.substringAfterLast(NUMBER).none { it.isLetterOrDigit() }
     }
 
     /** Whether the two are one text with other numbers in it; [exceptLast] leaves the last number of both out. */
@@ -170,6 +192,10 @@ internal class NumberedName(name: String) {
         val COPY_MARK = Regex("(?:\\s*\\([0-9]+\\)|[\\s_-]+copy(?:[\\s_]*[0-9]+)?)\$")
 
         val RATE_UNITS = setOf("k", "kb", "kbps", "kbit", "kbits", "khz", "bit")
+
+        val BITRATES = setOf("64", "96", "128", "160", "192", "224", "256", "320")
+
+        const val MESSAGE_COUNT = "-wa"
 
         fun isDigit(c: Char): Boolean = c in '0'..'9'
 
