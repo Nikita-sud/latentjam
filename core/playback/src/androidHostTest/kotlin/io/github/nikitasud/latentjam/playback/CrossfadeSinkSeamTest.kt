@@ -108,9 +108,9 @@ internal class CrossfadeSinkSeamTest {
         })
     }
 
-    private fun format(rate: Int) = Format.Builder()
+    private fun format(rate: Int, delay: Int = 0, padding: Int = 0) = Format.Builder()
         .setSampleMimeType(MimeTypes.AUDIO_RAW).setPcmEncoding(C.ENCODING_PCM_16BIT)
-        .setSampleRate(rate).setChannelCount(2).build()
+        .setSampleRate(rate).setChannelCount(2).setEncoderDelay(delay).setEncoderPadding(padding).build()
 
     /** Feeds frames [from] until [to] at [rate], [chunk] frames a buffer, renderer time from [offsetUs]. */
     private fun feed(rate: Int, offsetUs: Long, from: Long, to: Long, chunk: Int, sample: (Long) -> Int) {
@@ -200,6 +200,56 @@ internal class CrossfadeSinkSeamTest {
         for (i in 1 until ruler.size) worst = maxOf(worst, abs(ruler[i] - ruler[i - 1]))
         assertTrue(worst <= 2, "largest step between samples: $worst ms")
         assertTrue(abs(ruler.last() - 25_000) <= 2, "B ended at ${ruler.last()} ms")
+    }
+
+    /**
+     * A 48 kHz track, then an album of three 44.1 kHz ones cut from one 100 Hz tone, played on by
+     * themselves with no fade between them: the largest step of the sound from the first cut on.
+     */
+    private fun albumAt48(delay: Int, padding: Int): Int {
+        val lengthUs = 1_000_000L
+        val tracks = (0 until 4).map { PcmStream(1_000_000_000_000L + it * lengthUs, "t$it", { lengthUs }, { it }) }
+        settings.edges = (0 until 4).associateWith { FadeEdges(fadeIn = false, fadeOut = false) }
+        val cut = 44_100L
+        val tone = { frame: Long -> (16_000 * kotlin.math.sin(2 * Math.PI * 100.0 * frame / 44_100)).toInt() }
+        streams.current = tracks[0]
+        sink.flush()
+        sink.configure(format(48_000), 0, null)
+        sink.setOutputStreamOffsetUs(tracks[0].key)
+        sink.play()
+        feed(48_000, tracks[0].key, 0, 48_000, 960) { 0 }
+        for (i in 1..3) {
+            sink.configure(format(44_100, delay, padding), 0, null)
+            streams.current = tracks[i]
+            sink.setOutputStreamOffsetUs(tracks[i].key)
+            sink.handleDiscontinuity()
+            // As a decoder of a padded format hands it over: the music with the codec's own frames around it.
+            feed(44_100, tracks[i].key, 0, cut + delay + padding, 1152) { tone((i - 1) * cut + it - delay) }
+            // Recorded from inside the first of them.
+            recording = true
+        }
+        assertEquals(emptyList(), errors.map { it.message })
+        val positionUs = sink.getCurrentPositionUs(false) - tracks[3].key
+        assertTrue(abs(positionUs - lengthUs) < 30_000L, "position in the last track: $positionUs")
+        // Two tracks' worth, short of the end still held back.
+        assertTrue(playedCount in 2 * 48_000 - 1_000..2 * 48_000 + 1_000, "played $playedCount")
+        var worst = 0
+        for (i in 1 until playedCount) worst = maxOf(worst, abs(played[i] - played[i - 1]))
+        return worst
+    }
+
+    // 100 Hz at 16 000 moves at most 210 between two frames at 48 kHz.
+    @Test
+    fun anAlbumPlayedAtAnotherRateRunsOnWithoutAStep() {
+        val worst = albumAt48(delay = 0, padding = 0)
+        assertTrue(worst <= 215, "largest step: $worst")
+    }
+
+    @Test
+    fun anAlbumOfPaddedTracksPlayedAtAnotherRateRunsOnWithoutAStep() {
+        // One frame of rounding either way at the cut.
+        val worst = albumAt48(delay = 1_105, padding = 600)
+        assertTrue(worst <= 2 * 215, "largest step: $worst")
     }
 
     @Test

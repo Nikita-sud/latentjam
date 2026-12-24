@@ -30,6 +30,9 @@ internal class PcmResampler(
     /** Half the filter's length, in input frames. */
     private val halfWidth: Int
 
+    /** Input frames at the end of what was pushed that no output has reached yet, short of [end]. */
+    val heldBack: Int get() = halfWidth + 1
+
     /** The kernel from distance 0 to [halfWidth] input frames, [TABLE_STEPS] points per frame. */
     private val kernel: FloatArray
     private val weights: FloatArray

@@ -31,6 +31,10 @@ import java.nio.ByteOrder
  * of these at the same rate ([CrossfadeIntroCapture]), so its frames are the ones the player
  * produces at the join.
  *
+ * The filter needs the frames after the one it puts out, so a track's last ones wait in it. Where
+ * resampled tracks run on it is kept across the join ([runsOn]) and the next track's frames bring
+ * them out; in a track with encoder padding they are padding, and that much less is trimmed.
+ *
  * With [streams] (the main player) that rule applies and the rate chosen is published as
  * [CrossfadeSettings.outputRate]; without (the capture) every PCM16 stream is brought to
  * [targetRate], 0 for its own. Playback thread only.
@@ -45,6 +49,9 @@ internal class SeamResamplingAudioSink(
     private var inputRate = 0
     private var outputRate = 0
     private var channels = 0
+
+    /** The track configured last ends in frames the sink is to trim. */
+    private var padded = false
     private var samples = ShortArray(0)
     private var converted = ShortArray(0)
     private var pending: ByteBuffer? = null
@@ -67,6 +74,7 @@ internal class SeamResamplingAudioSink(
             outputRate = rate
             settings.outputRate = rate
         }
+        val kept = resampler?.takeIf { pcm16 && runsOn(it, inputFormat, rate) }
         dropPending()
         if (!pcm16 || rate == own) {
             resampler = null
@@ -75,15 +83,30 @@ internal class SeamResamplingAudioSink(
         }
         inputRate = own
         channels = inputFormat.channelCount
-        resampler = PcmResampler(own, rate, channels)
+        padded = inputFormat.encoderPadding > 0
+        val resampler = kept ?: PcmResampler(own, rate, channels)
+        this.resampler = resampler
         val scaled = inputFormat.buildUpon()
             .setSampleRate(rate)
             // Gapless trimming counts frames of the rate the sink is told.
             .setEncoderDelay(scaleFrames(inputFormat.encoderDelay, own, rate))
-            .setEncoderPadding(scaleFrames(inputFormat.encoderPadding, own, rate))
+            // The padding's last frames never leave the filter: trimming them too would take music.
+            .setEncoderPadding(scaleFrames(inputFormat.encoderPadding - resampler.heldBack, own, rate))
             .build()
         super.configure(scaled, specifiedBufferSize, outputChannels)
     }
+
+    /**
+     * Whether a track of [format] continues what [current] converts, so the join sounds as inside
+     * one track: the same conversion, nothing to trim on either side, and no overlap planned, being
+     * decoded or heard at this seam — its opening was captured through a conversion of its own,
+     * and the join must produce those very frames. A reposition flushes, which starts afresh.
+     */
+    private fun runsOn(current: PcmResampler, format: Format, rate: Int): Boolean =
+        streams != null && pendingFor == null &&
+            format.sampleRate == inputRate && rate == current.outputRate && format.channelCount == channels &&
+            !padded && format.encoderDelay <= 0 &&
+            settings.preparingFor == null && settings.plan == null && settings.mixing == null && settings.heardOpening == null
 
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
         val resampler = resampler ?: return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)

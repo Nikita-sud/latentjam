@@ -52,9 +52,9 @@ internal class SeamResamplingAudioSinkTest {
         } as AudioSink
     }
 
-    private fun format(rate: Int, delay: Int = 0) = Format.Builder()
+    private fun format(rate: Int, delay: Int = 0, padding: Int = 0) = Format.Builder()
         .setSampleMimeType(MimeTypes.AUDIO_RAW).setPcmEncoding(C.ENCODING_PCM_16BIT)
-        .setSampleRate(rate).setChannelCount(2).setEncoderDelay(delay).build()
+        .setSampleRate(rate).setChannelCount(2).setEncoderDelay(delay).setEncoderPadding(padding).build()
 
     private fun tone(frames: Int, rate: Int) = ShortArray(frames * 2) { i ->
         (12_000 * sin(2 * PI * 440.0 * (i / 2) / rate)).toInt().toShort()
@@ -154,5 +154,109 @@ internal class SeamResamplingAudioSinkTest {
         val frames = minOf(main.written.size, capture.written.size)
         assertTrue(frames > 2 * 27_000)
         assertContentEquals(capture.written.take(frames), main.written.take(frames))
+    }
+
+    /** A sink whose output runs at 48 kHz, about to be moved on to 44.1 kHz tracks. */
+    private fun heldAt48(delegate: Delegate) = SeamResamplingAudioSink(delegate.sink, settings, streams).apply {
+        configure(format(48_000), 0, null)
+        played()
+    }
+
+    @Test
+    fun resampledTracksThatRunOnMeetAsIfTheyWereOneRecording() {
+        val whole = tone(40_000, 44_100)
+        val cut = 20_011
+        val joined = Delegate()
+        heldAt48(joined).apply {
+            configure(format(44_100), 0, null)
+            feed(this, whole.copyOfRange(0, cut * 2), chunkFrames = 1_152)
+            played()
+            configure(format(44_100), 0, null)
+            feed(this, whole.copyOfRange(cut * 2, whole.size), chunkFrames = 1_152)
+        }
+        val unbroken = Delegate()
+        heldAt48(unbroken).apply {
+            configure(format(44_100), 0, null)
+            feed(this, whole, chunkFrames = 1_152)
+        }
+        assertEquals(unbroken.written.size, joined.written.size, "no frame is lost at the join")
+        assertContentEquals(unbroken.written, joined.written)
+    }
+
+    @Test
+    fun aPaddedTrackKeepsItsLastFramesWhenItsPaddingIsTrimmed() {
+        // Lengths of every phase: what is left after the sink's trimming is the music, to a frame.
+        for ((from, to) in listOf(44_100 to 48_000, 48_000 to 44_100, 96_000 to 48_000)) {
+            for (music in 20_000 until 20_160 step 7) {
+                val delegate = Delegate()
+                val sink = SeamResamplingAudioSink(delegate.sink, settings, targetRate = to)
+                sink.configure(format(from, delay = 1_105, padding = 600), 0, null)
+                feed(sink, tone(1_105 + music + 600, from), chunkFrames = 1_152)
+                val told = delegate.formats.last()
+                val left = delegate.written.size / 2 - told.encoderDelay - told.encoderPadding
+                val wanted = music.toDouble() * to / from
+                assertTrue(kotlin.math.abs(left - wanted) <= 2.0, "$from to $to, $music frames: $left left of $wanted")
+            }
+        }
+    }
+
+    @Test
+    fun aTrackWhoseOpeningIsOverlappedStartsItsConversionAfresh() {
+        val opening = tone(30_000, 44_100).also { it.reverse() }
+        val capture = Delegate()
+        SeamResamplingAudioSink(capture.sink, settings, targetRate = 48_000).apply {
+            configure(format(44_100), 0, null)
+            feed(this, opening, chunkFrames = 4_096)
+        }
+        val plan = OverlapPlan("a", "b", 1_000_000L, 48_000, 2, ByteBuffer.allocateDirect(4), 1)
+        val overlaps = listOf<Pair<String, CrossfadeSettings.() -> Unit>>(
+            "planned" to { this.plan = plan },
+            "sounding" to { mixing = plan },
+            "let go after it was heard" to { heardOpening = HeardOpening("b", 500_000L) },
+            "being decoded" to { preparingFor = "a" },
+        )
+        for ((name, arrange) in overlaps) {
+            settings.apply { this.plan = null; mixing = null; heardOpening = null; preparingFor = null }
+            val main = Delegate()
+            val sink = heldAt48(main)
+            sink.configure(format(44_100), 0, null)
+            feed(sink, tone(20_011, 44_100), chunkFrames = 1_152)
+            played()
+            settings.arrange()
+            main.written.clear()
+            sink.configure(format(44_100), 0, null)
+            feed(sink, opening, chunkFrames = 1_152)
+            val frames = minOf(main.written.size, capture.written.size)
+            assertTrue(frames > 2 * 30_000)
+            assertContentEquals(capture.written.take(frames), main.written.take(frames), name)
+        }
+    }
+
+    @Test
+    fun aRepositionOrAnotherShapeStartsTheConversionAfresh() {
+        val second = tone(20_000, 44_100)
+        val fresh = Delegate()
+        SeamResamplingAudioSink(fresh.sink, settings, targetRate = 48_000).apply {
+            configure(format(44_100), 0, null)
+            feed(this, second, chunkFrames = 1_152)
+        }
+        // A flush (every reposition makes one) forgets the track before.
+        val main = Delegate()
+        val sink = heldAt48(main)
+        sink.configure(format(44_100), 0, null)
+        feed(sink, tone(20_011, 44_100), chunkFrames = 1_152)
+        played()
+        sink.flush()
+        main.written.clear()
+        sink.configure(format(44_100), 0, null)
+        feed(sink, second, chunkFrames = 1_152)
+        assertContentEquals(fresh.written, main.written)
+        // A track with frames to trim at its start is trimmed by its own count, from its own start.
+        played()
+        main.written.clear()
+        sink.configure(format(44_100, delay = 441), 0, null)
+        feed(sink, second, chunkFrames = 1_152)
+        assertEquals(480, main.formats.last().encoderDelay)
+        assertContentEquals(fresh.written, main.written)
     }
 }
