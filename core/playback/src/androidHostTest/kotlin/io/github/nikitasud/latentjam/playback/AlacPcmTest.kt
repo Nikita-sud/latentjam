@@ -72,6 +72,56 @@ class AlacPcmTest {
     }
 
     @Test
+    fun aDamagedPacketAfterAGoodOneIsSilenceAndTheTrackGoesOn() {
+        val file = resource("alac16.m4a")
+        val packets = extract("alac16.m4a").packets
+        val frame = 4096 * 4
+        for (broken in listOf(1, packets.lastIndex)) {
+            // Its element type is one ALAC does not have.
+            val damaged = file.copyOf()
+            damaged.fill(0xA0.toByte(), indexOf(file, packets[broken]), indexOf(file, packets[broken]) + packets[broken].size)
+            val wrapped = Capture().also { runExtractor(DecodedPcmExtractor(Mp4Extractor()), damaged, it) }
+            val expected = resource("alac16.pcm")
+            // The last packet is a short one: the length the container states ends its silence.
+            expected.fill(0, broken * frame, minOf(expected.size, (broken + 1) * frame))
+            assertContentEquals(expected, wrapped.tracks.values.single().data.toByteArray(), "packet $broken")
+        }
+    }
+
+    @Test
+    fun aDamagedShortPacketIsSilenceOfTheLengthItsHeaderNames() {
+        val result = extract("alac16.m4a")
+        val short = result.packets.last()
+        assertNotNull(AlacPacketDecoder.open(result.cookie)).use { decoder ->
+            val length = assertNotNull(decoder.decode(short, 0, short.size)).length
+            assertTrue(length in 1 until decoder.maxOutputBytes)
+            // Cut off after its header.
+            val silence = assertNotNull(decoder.decode(short, 0, 40))
+            assertTrue(silence.damaged)
+            assertEquals(length, silence.length)
+            assertTrue(silence.bytes.take(length).all { it == 0.toByte() })
+        }
+    }
+
+    @Test
+    fun aStreamThatIsDamagedThroughoutStillFails() {
+        val result = extract("alac16.m4a")
+        // An element type ALAC does not have, an end without any sound before it, noise.
+        val noise = Random(7).nextBytes(500).also { it[0] = 0 }
+        for (packet in listOf(ByteArray(500) { 0xA0.toByte() }, ByteArray(500) { 0xFF.toByte() }, noise)) {
+            assertNotNull(AlacPacketDecoder.open(result.cookie)).use { decoder ->
+                repeat(5) { assertNull(decoder.decode(packet, 0, packet.size)) }
+            }
+            val output = DecodedPcmTrackOutput(Track())
+            output.format(Format.Builder().setSampleMimeType(MimeTypes.AUDIO_ALAC).setChannelCount(2).setSampleRate(44100)
+                .setInitializationData(listOf(result.cookie)).build())
+            output.sampleData(ParsableByteArray(packet), packet.size, TrackOutput.SAMPLE_DATA_PART_MAIN)
+            val failure = runCatching { output.sampleMetadata(0, C.BUFFER_FLAG_KEY_FRAME, packet.size, 0, null) }
+            assertTrue(failure.exceptionOrNull() is androidx.media3.common.ParserException, "${failure.exceptionOrNull()}")
+        }
+    }
+
+    @Test
     fun sumsPastThirtyTwoBitsWrapAround() {
         // A 32-bit packet whose prediction runs past the range on purpose; the format takes the low 32 bits. An
         // optimising compiler that may assume such sums never happen decodes it wrong.
@@ -81,6 +131,10 @@ class AlacPcmTest {
             assertContentEquals(resource("wrap32.pcm"), pcm.bytes.copyOf(pcm.length))
         }
     }
+
+    /** Where [part] starts in [whole]. */
+    private fun indexOf(whole: ByteArray, part: ByteArray): Int =
+        (0..whole.size - part.size).first { at -> part.indices.all { whole[at + it] == part[it] } }
 
     @Test
     fun anUnreadableConfigurationOpensNoDecoder() {

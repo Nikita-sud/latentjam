@@ -187,6 +187,12 @@ internal class DecodedPcmTrackOutput(private val inner: TrackOutput, private val
     /** After a seek: PCM that ends at or before this time is warm-up and is not passed on. */
     private var dropBeforeUs = C.TIME_UNSET
 
+    /** The track's length as its container states it. */
+    private var durationUs = C.TIME_UNSET
+
+    /** Whether the container names samples to cut off the end: its length is then the one after the cut. */
+    private var cutAtEnd = false
+
     fun dropBefore(timeUs: Long) {
         if (seekWarmUpUs > 0) dropBeforeUs = timeUs
     }
@@ -210,6 +216,7 @@ internal class DecodedPcmTrackOutput(private val inner: TrackOutput, private val
         decoder = opened
         seekWarmUpUs = opened.seekWarmUpUs
         unproven = format
+        cutAtEnd = format.encoderPadding > 0
         if (opened.formatKnown) inner.format(pcmFormat(format, opened)) else undeclared = format
     }
 
@@ -255,7 +262,10 @@ internal class DecodedPcmTrackOutput(private val inner: TrackOutput, private val
         return builder.build()
     }
 
-    override fun durationUs(durationUs: Long) = inner.durationUs(durationUs)
+    override fun durationUs(durationUs: Long) {
+        this.durationUs = durationUs
+        inner.durationUs(durationUs)
+    }
 
     override fun sampleData(input: DataReader, length: Int, allowEndOfInput: Boolean, sampleDataPart: Int): Int {
         if (decoder == null) return inner.sampleData(input, length, allowEndOfInput, sampleDataPart)
@@ -325,15 +335,25 @@ internal class DecodedPcmTrackOutput(private val inner: TrackOutput, private val
                 inner.format(pcmFormat(it, decoder))
             }
             if (!isWarmUp(timeUs, pcm.length, decoder)) {
-                scratch.reset(pcm.bytes, pcm.length)
-                inner.sampleData(scratch, pcm.length, TrackOutput.SAMPLE_DATA_PART_MAIN)
-                inner.sampleMetadata(timeUs, flags or C.BUFFER_FLAG_KEY_FRAME, pcm.length, 0, null)
-                meter?.let { it.bytes += pcm.length }
+                val length = if (pcm.damaged && decoder is AlacPacketDecoder) silenceLength(timeUs, pcm.length, decoder) else pcm.length
+                scratch.reset(pcm.bytes, length)
+                inner.sampleData(scratch, length, TrackOutput.SAMPLE_DATA_PART_MAIN)
+                inner.sampleMetadata(timeUs, flags or C.BUFFER_FLAG_KEY_FRAME, length, 0, null)
+                meter?.let { it.bytes += length }
             }
         }
         // Keep only the bytes after the packet: they belong to the next one.
         System.arraycopy(pending, end, pending, 0, pendingLength - end)
         pendingLength -= end
+    }
+
+    /** The bytes of silence for a damaged packet at [timeUs]: the last packet may be a short one, and ends with the track. */
+    private fun silenceLength(timeUs: Long, pcmBytes: Int, decoder: PacketPcmDecoder): Int {
+        val leftUs = durationUs - timeUs
+        if (durationUs == C.TIME_UNSET || cutAtEnd || leftUs !in 1..C.MICROS_PER_SECOND * 60) return pcmBytes
+        val frames = (leftUs * decoder.sampleRate + C.MICROS_PER_SECOND / 2) / C.MICROS_PER_SECOND
+        val bytes = maxOf(frames, 1L) * Util.getPcmFrameSize(decoder.pcmEncoding, decoder.channels)
+        return minOf(bytes, pcmBytes.toLong()).toInt()
     }
 
     /** Whether a packet's PCM ends at or before the target of the last seek. The first that does not ends the warm-up. */
@@ -378,7 +398,12 @@ internal class DecodedPcmTrackOutput(private val inner: TrackOutput, private val
     }
 }
 
-/** One track's native ALAC decoder; [decode] returns interleaved little-endian PCM. */
+/**
+ * One track's native ALAC decoder; [decode] returns interleaved little-endian PCM.
+ *
+ * A packet that cannot be read is null while none has been: nothing shows yet that this is a stream it reads. After a
+ * good one it is a frame of silence, marked as damaged, as AAC's is, so that the rest of the track plays on in time.
+ */
 internal class AlacPacketDecoder private constructor(private var handle: Long) : PacketPcmDecoder {
     val frameLength: Int
     val bitDepth: Int
@@ -413,13 +438,39 @@ internal class AlacPacketDecoder private constructor(private var handle: Long) :
     private val output = ByteArray(maxOutputBytes)
     private var input = ByteArray(0)
 
+    /** A packet of the stream has been decoded. */
+    private var proven = false
+
     override fun decode(source: ByteArray, offset: Int, length: Int): PacketPcmDecoder.Pcm? {
         check(handle != 0L) { "ALAC decoder closed" }
         if (length < 1) return null
         if (input.size < length) input = ByteArray(length)
         System.arraycopy(source, offset, input, 0, length)
         val written = NativeAlacJni.decode(handle, input, length, output)
-        return if (written < 0) null else PacketPcmDecoder.Pcm(output, written)
+        if (written >= 0) {
+            proven = true
+            return PacketPcmDecoder.Pcm(output, written)
+        }
+        if (!proven) return null
+        val silence = namedFrames(length) * channels * bytesPerSample
+        output.fill(0, 0, silence)
+        return PacketPcmDecoder.Pcm(output, silence, damaged = true)
+    }
+
+    /**
+     * The samples per channel the packet in [input] says it holds, where its header can still be read; else a whole
+     * frame. The header: element type (3 bits), instance (4), 12 zero bits, whether a count follows (1), the bytes
+     * shifted off (2), whether it is uncompressed (1), the count (32).
+     */
+    private fun namedFrames(length: Int): Int {
+        if (length < 7) return frameLength
+        fun byte(at: Int) = input[at].toLong() and 255
+        val header = (byte(0) shl 16) or (byte(1) shl 8) or byte(2)
+        val type = (header shr 21).toInt()
+        val audio = type == 0 || type == 1 || type == 3 // one channel, a pair, the low-frequency channel
+        if (!audio || (header shr 5) and 0xFFF != 0L || (header shr 4) and 1 == 0L) return frameLength
+        val count = ((header and 1) shl 31) or (byte(3) shl 23) or (byte(4) shl 15) or (byte(5) shl 7) or (byte(6) shr 1)
+        return if (count in 1..frameLength.toLong()) count.toInt() else frameLength
     }
 
     override fun close() {
