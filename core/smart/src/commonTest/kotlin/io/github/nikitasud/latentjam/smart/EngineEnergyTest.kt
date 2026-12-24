@@ -148,6 +148,28 @@ class EngineEnergyTest {
     }
 
     @Test
+    fun aVerifiedTagEditKeepsTheStoredEnergyAcrossARestart() = runTest {
+        val store = FakeIndexStore()
+        val energyStore = FakeIndexStore()
+        val before = scoredLibrary(store, energyStore)
+        val backend = HeadBackend().also { it.fake.vectors.putAll(before.fake.vectors) }
+        val engine = engine(backend, store, energyStore)
+        engine.initialize().getOrThrow()
+        val edited = near.copy(sourceRevision = "r2", sizeBytes = 12)
+        val library = listOf(seed, edited, far)
+
+        val result = engine.carryOverAudio(library, listOf(AudioCarryOver(near.id, near.sourceRevision, 12)))
+        assertEquals(setOf(near.id), result.applied)
+        assertEquals(0, engine.synchronizeLibrary(library))
+
+        val next = HeadBackend().also { it.fake.vectors.putAll(before.fake.vectors) }
+        val relaunched = engine(next, store, energyStore)
+        relaunched.initialize().getOrThrow()
+        assertEquals(3 to 3, relaunched.energyCoverage())
+        assertEquals(0, next.classified)
+    }
+
+    @Test
     fun aColdProcessPlansWithTheStoredEnergyWithoutLoadingTheHead() = runTest {
         // The snapshot's width: vectors whose first two values carry the head's energy.high / energy.low.
         val dim = io.github.nikitasud.latentjam.smart.chain.SmartSnapshot.AUDIO_DIM
