@@ -5,6 +5,7 @@
 package io.github.nikitasud.latentjam.app
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -254,12 +255,17 @@ private fun BulkTagEditorSheetContent(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    // Always here, empty until there is a result: a screen reader speaks what changes in a node it
+                    // knows, and need not speak one that first appears together with its words.
+                    Box(Modifier.readAsOne().announced()) {
+                        result?.let { ResultLine(it, Modifier.padding(top = 12.dp)) }
+                    }
+                    result?.let { ResultFiles(it, tracks, access) }
                 }
                 val shownResult = result
                 val shownTargets = targets
                 when {
                     shownResult != null -> {
-                        ResultList(shownResult, tracks, access)
                         // Still listed: the result counts only the files that could be edited, and without this
                         // list "Saved 9 of 10" stood under a header of 12 files with the other two unexplained.
                         if (shownTargets?.notEditable?.isNotEmpty() == true) NotEditableList(shownTargets.notEditable)
@@ -522,24 +528,29 @@ private fun NotEditableList(files: List<Pair<TrackDescriptor, TagProblem>>) {
 }
 
 @Composable
-private fun ResultList(result: BulkResult, tracks: List<TrackDescriptor>, access: TagWriteAccess?) {
+private fun ResultLine(result: BulkResult, modifier: Modifier) {
+    Text(
+        stringResource(Res.string.bulk_result, result.savedCount, result.total),
+        style = MaterialTheme.typography.bodyLarge,
+        modifier = modifier,
+    )
+}
+
+/** Under [ResultLine]: how many files were not changed, and which. */
+@Composable
+private fun ResultFiles(result: BulkResult, tracks: List<TrackDescriptor>, access: TagWriteAccess?) {
     val byKey = remember(tracks, access) { tracks.associateBy { access?.keyOf(it) ?: it.id.value } }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    val notChanged = result.notChangedCount
+    if (notChanged <= 0) return
+    Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
-            stringResource(Res.string.bulk_result, result.savedCount, result.total),
-            style = MaterialTheme.typography.bodyLarge,
+            pluralStringResource(Res.plurals.bulk_not_changed, notChanged, notChanged),
+            style = MaterialTheme.typography.bodyMedium,
         )
-        val notChanged = result.notChangedCount
-        if (notChanged > 0) {
-            Text(
-                pluralStringResource(Res.plurals.bulk_not_changed, notChanged, notChanged),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            result.notChanged.forEach { entry ->
-                FileReasonLine(trackLabel(byKey[entry.key], entry.key), entry.problem?.let { tagProblemText(it) }.orEmpty())
-            }
-            MoreFiles(notChanged - result.notChanged.size)
+        result.notChanged.forEach { entry ->
+            FileReasonLine(trackLabel(byKey[entry.key], entry.key), entry.problem?.let { tagProblemText(it) }.orEmpty())
         }
+        MoreFiles(notChanged - result.notChanged.size)
     }
 }
 
