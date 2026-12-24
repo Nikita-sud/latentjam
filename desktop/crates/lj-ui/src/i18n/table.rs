@@ -19771,7 +19771,12 @@ pub mod text {
     /// The list of tracks removed from LatentJam can't be read right now, so those tracks are shown for now. SMART and the analysis wait until it can be read. The song files are not affected.
     #[inline]
     pub fn hidden_unreadable() -> &'static str {
-        super::super::get(726)
+        super::super::get(727)
+    }
+    /// The list of tracks and artists SMART should never recommend can't be read right now, so SMART may play some of them for now.
+    #[inline]
+    pub fn exclusions_unreadable() -> &'static str {
+        super::super::get(728)
     }
     /// The heart is kept, but the time it was given could not be saved.
     #[inline]

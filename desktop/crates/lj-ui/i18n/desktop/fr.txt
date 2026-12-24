@@ -901,6 +901,13 @@ fr.other: Sauvegarde exportée. %1$d lignes de l’historique d’écoute, des p
 en: The list of tracks removed from LatentJam can't be read right now, so those tracks are shown for now. SMART and the analysis wait until it can be read. The song files are not affected.
 fr: La liste des morceaux retirés de LatentJam ne peut pas être lue pour le moment ; ces morceaux sont donc affichés en attendant. SMART et l’analyse attendent qu’elle puisse être lue. Les fichiers des morceaux ne sont pas touchés.
 
+[exclusions_unreadable]
+## A snackbar: the list of tracks and artists kept out of SMART could not be read (and was never
+## read since the program started), so SMART does not know them. Nothing is changed; it is read
+## again on the next change of the library and when the window comes back to the front.
+en: The list of tracks and artists SMART should never recommend can't be read right now, so SMART may play some of them for now.
+fr: La liste des morceaux et artistes que SMART ne doit jamais recommander ne peut pas être lue pour le moment ; SMART peut donc en jouer certains en attendant.
+
 [backup_sections_kept]
 ## A line after "Backup restored" when a replace left sections as they were: the backup has
 ## nothing for them and does not count its records (a phone's, or an older desktop's), so it may

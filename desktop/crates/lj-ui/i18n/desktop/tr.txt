@@ -901,6 +901,13 @@ tr.other: Yedek dışa aktarıldı. Dinleme geçmişi, çalma listeleri veya fav
 en: The list of tracks removed from LatentJam can't be read right now, so those tracks are shown for now. SMART and the analysis wait until it can be read. The song files are not affected.
 tr: LatentJam’den kaldırılan parçaların listesi şu anda okunamıyor, bu yüzden bu parçalar şimdilik gösteriliyor. SMART ve analiz, liste okunabilene kadar bekliyor. Şarkı dosyaları etkilenmedi.
 
+[exclusions_unreadable]
+## A snackbar: the list of tracks and artists kept out of SMART could not be read (and was never
+## read since the program started), so SMART does not know them. Nothing is changed; it is read
+## again on the next change of the library and when the window comes back to the front.
+en: The list of tracks and artists SMART should never recommend can't be read right now, so SMART may play some of them for now.
+tr: SMART’ın hiçbir zaman önermemesi gereken parça ve sanatçıların listesi şu anda okunamıyor, bu yüzden SMART şimdilik bunlardan bazılarını çalabilir.
+
 [backup_sections_kept]
 ## A line after "Backup restored" when a replace left sections as they were: the backup has
 ## nothing for them and does not count its records (a phone's, or an older desktop's), so it may

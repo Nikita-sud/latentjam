@@ -458,6 +458,8 @@ pub struct State {
     /// The library was last built while the hidden tracks could not be read (never read in this
     /// run): the listener was told so once (`hidden_unreadable`), not at every rebuild.
     pub hidden_unread_said: bool,
+    /// The same for the exclusions (`exclusions_unreadable`).
+    pub exclusions_unread_said: bool,
     /// [`App::settle_playlist_orders`] ran.
     orders_settled: bool,
     /// The "Clear history" sent to the player and not answered yet (the number it carries):
@@ -540,6 +542,7 @@ impl State {
             dropped: Vec::new(),
             m3u_waiting: Vec::new(),
             hidden_unread_said: false,
+            exclusions_unread_said: false,
             orders_settled: false,
             clearing_history: None,
             history_left: false,
@@ -874,14 +877,26 @@ impl App {
         // them for now (nothing of the listener's is hidden without a word), the analysis and
         // SMART are not given this library until the list reads, and the listener is told.
         let hidden_known = self.x.stores.hidden_known;
-        let notice = if hidden_known {
+        let mut unread = Vec::new();
+        if hidden_known {
             self.x.hidden_unread_said = false;
-            Task::none()
-        } else if std::mem::replace(&mut self.x.hidden_unread_said, true) {
+        } else if !std::mem::replace(&mut self.x.hidden_unread_said, true) {
+            eprintln!("[ui] hidden tracks not read: the analysis and SMART wait for them");
+            unread.push(s::hidden_unreadable());
+        }
+        // SMART does not know what to leave out: the listener is told once, while it is on.
+        if self.x.stores.exclusions_known {
+            self.x.exclusions_unread_said = false;
+        } else if self.settings.smart_enabled
+            && !std::mem::replace(&mut self.x.exclusions_unread_said, true)
+        {
+            eprintln!("[ui] SMART exclusions not read: SMART does not know them");
+            unread.push(s::exclusions_unreadable());
+        }
+        let notice = if unread.is_empty() {
             Task::none()
         } else {
-            eprintln!("[ui] hidden tracks not read: the analysis and SMART wait for them");
-            self.show_snack(s::hidden_unreadable().to_string())
+            self.show_snack(unread.join("\n"))
         };
         let scanned = self.x.scanned.clone();
         self.x.hidden_rows = hidden_rows(&self.x.scanned, &self.x.stores.hidden_set);
