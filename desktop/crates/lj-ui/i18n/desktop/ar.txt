@@ -255,6 +255,11 @@ ar: صور JPEG أو PNG
 en: Create a playlist to keep your music together.
 ar: أنشئ قائمة تشغيل لتجمع موسيقاك معًا.
 
+[playlist_empty]
+## An open playlist with no songs, one's own or automatic (Favorites, Recently played).
+en: This playlist is empty.
+ar: قائمة التشغيل هذه فارغة.
+
 [untitled_playlist]
 en: Untitled playlist
 ar: قائمة تشغيل بلا عنوان
@@ -915,6 +920,13 @@ ar.other: تم تصدير النسخة الاحتياطية. %1$d سطر من س
 ## of the library and when the window comes back to the front.
 en: The list of tracks removed from LatentJam can't be read right now, so those tracks are shown for now. SMART and the analysis wait until it can be read. The song files are not affected.
 ar: لا يمكن الآن قراءة قائمة المقاطع التي أُزيلت من LatentJam، لذلك تظهر هذه المقاطع مؤقتًا. ينتظر SMART والتحليل حتى يمكن قراءة القائمة. ملفات الأغاني لم تتأثر.
+
+[exclusions_unreadable]
+## A snackbar: the list of tracks and artists kept out of SMART could not be read (and was never
+## read since the program started), so SMART does not know them. Nothing is changed; it is read
+## again on the next change of the library and when the window comes back to the front.
+en: The list of tracks and artists SMART should never recommend can't be read right now, so SMART may play some of them for now.
+ar: لا يمكن الآن قراءة قائمة المقاطع والفنانين الذين يجب ألا يقترحهم SMART، لذلك قد يشغّل SMART بعضًا منها مؤقتًا.
 
 [backup_sections_kept]
 ## A line after "Backup restored" when a replace left sections as they were: the backup has

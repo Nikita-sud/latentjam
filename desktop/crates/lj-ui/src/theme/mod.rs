@@ -322,6 +322,8 @@ pub mod size {
     pub const SIDEBAR: f32 = 220.0;
     pub const RAIL: f32 = 64.0;
     pub const HEADER: f32 = 64.0;
+    /// The line over the search's results that counts them.
+    pub const SEARCH_CAPTION: f32 = 28.0;
     pub const ROW: f32 = 52.0;
     pub const LETTER: f32 = 24.0;
     /// An album's title over its songs, on an artist's page.

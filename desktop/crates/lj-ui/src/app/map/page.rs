@@ -26,10 +26,8 @@ use super::labels::{build_macro_labels, MacroLabel};
 /// [`MapDot::region`] of a track no region claimed (`MapDot.NO_REGION`).
 pub const NO_REGION: i32 = -1;
 
-/// No library song behind a dot (a track the layout has that the library lost).
-pub const NO_SONG: u32 = u32::MAX;
-
-/// One track's position and listening signal (`MapDot`).
+/// One track's position and listening signal (`MapDot`). Its song is looked up by `id` when it is
+/// asked for (`App::map_song`): the page outlives the library it was built from.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MapDot {
     pub id: Arc<str>,
@@ -41,17 +39,11 @@ pub struct MapDot {
     pub skip_rate: f32,
     /// The starts that were not skipped: what the Plays lens shades by.
     pub listens: i32,
-    /// The library song (`Lib::songs` index), [`NO_SONG`] when there is none.
-    pub song: u32,
 }
 
 impl MapDot {
     pub fn claimed(&self) -> bool {
         self.region != NO_REGION
-    }
-
-    pub fn song(&self) -> Option<usize> {
-        (self.song != NO_SONG).then_some(self.song as usize)
     }
 }
 
@@ -455,17 +447,14 @@ impl DotIndex {
 /// macro labels, the grid (`MapPageGeometry`).
 #[derive(Debug)]
 pub struct Geometry {
-    /// Where each dot is (re-normalized to the box around the cloud), its region and its song.
+    /// Where each dot is (re-normalized to the box around the cloud), and its region.
     pub xy: Vec<[f32; 2]>,
     pub ids: Vec<Arc<str>>,
     pub region_of: Vec<i32>,
-    pub songs: Vec<u32>,
     /// Width over height of the box around the cloud.
     pub aspect: f32,
     pub names: Vec<String>,
     pub regions: Arc<[LibraryWorld]>,
-    /// Library songs of each region, in the world's order (its representative first).
-    pub region_songs: Vec<Arc<[usize]>>,
     pub centroids: Vec<(i32, [f32; 2])>,
     pub macros: Vec<MacroLabel>,
     pub outside: usize,
@@ -517,13 +506,8 @@ impl MapModel {
 }
 
 /// Builds the geometry: the layout's points re-normalized to their box, each tagged with the
-/// region that claimed it (region ids are indices into `worlds`) and its library song.
-pub fn geometry(
-    layout: &MapLayout,
-    worlds: &Arc<[LibraryWorld]>,
-    songs: &dyn Fn(&str) -> Option<usize>,
-    discovery: &str,
-) -> Geometry {
+/// region that claimed it (region ids are indices into `worlds`).
+pub fn geometry(layout: &MapLayout, worlds: &Arc<[LibraryWorld]>, discovery: &str) -> Geometry {
     let n = layout.ids.len().min(layout.xy.len());
     let mut region_of_id: HashMap<&str, i32> = HashMap::new();
     for (i, w) in worlds.iter().enumerate() {
@@ -570,20 +554,12 @@ pub fn geometry(
         .iter()
         .map(|id| region_of_id.get(&**id).copied().unwrap_or(NO_REGION))
         .collect();
-    let song_of: Vec<u32> = ids
-        .iter()
-        .map(|id| songs(id).map_or(NO_SONG, |s| s as u32))
-        .collect();
     let by_id = ids
         .iter()
         .enumerate()
         .map(|(i, id)| (id.clone(), i as u32))
         .collect();
     let names = region_display_names(worlds, discovery, &HashMap::new());
-    let region_songs = worlds
-        .iter()
-        .map(|w| w.tracks.iter().filter_map(|t| songs(&t.id)).collect())
-        .collect();
     let plain: Vec<MapDot> = (0..n)
         .map(|i| MapDot {
             id: ids[i].clone(),
@@ -593,7 +569,6 @@ pub fn geometry(
             plays: 0,
             skip_rate: 0.0,
             listens: 0,
-            song: song_of[i],
         })
         .collect();
     let centroids = largest_region_centroids(&plain, usize::MAX);
@@ -604,11 +579,9 @@ pub fn geometry(
         xy,
         ids,
         region_of,
-        songs: song_of,
         aspect: (bw / bh).clamp(0.2, 5.0),
         names,
         regions: worlds.clone(),
-        region_songs,
         centroids,
         macros,
         outside,
@@ -634,7 +607,6 @@ pub fn model(geometry: Arc<Geometry>, stats: &LinkedMap<HistoryId, TrackStats>) 
                     _ => 0.0,
                 },
                 listens: s.map_or(0, |s| s.listens),
-                song: g.songs[i],
             }
         })
         .collect();

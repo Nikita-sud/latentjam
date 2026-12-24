@@ -334,7 +334,7 @@ impl App {
             key => Some(item(s::go_to_album(), Icon::Album, key.map(Act::Album)).into()),
         };
         let to_artist = match self.lib.artists_of(song)[..] {
-            [only] if here(Page::Artist(only)) => None,
+            [only] if here(Page::Artist(self.lib.artist_tag(only))) => None,
             _ => Some(self.go_to_artist(Some(song)).into()),
         };
         let smart_from = self

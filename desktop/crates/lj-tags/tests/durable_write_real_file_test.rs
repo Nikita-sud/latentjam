@@ -255,3 +255,13 @@ fn every_file_is_saved_durably() {
         panic!("{} failures:\n{}", failures.len(), failures.join("\n"));
     }
 }
+
+/// macOS cannot flush the drive's own cache on every volume (some network ones): there a plain
+/// fsync is what a save gets, not a failure. `/dev` is such a volume on every Mac.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_volume_without_a_full_flush_is_still_synced() {
+    let dev = std::path::Path::new("/dev");
+    assert!(std::fs::File::open(dev).unwrap().sync_all().is_err());
+    lj_tags::write::sync_directory(dev).unwrap();
+}

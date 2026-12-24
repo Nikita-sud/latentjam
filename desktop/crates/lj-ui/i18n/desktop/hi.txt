@@ -255,6 +255,11 @@ hi: JPEG या PNG चित्र
 en: Create a playlist to keep your music together.
 hi: अपने संगीत को साथ रखने के लिए प्लेलिस्ट बनाएँ।
 
+[playlist_empty]
+## An open playlist with no songs, one's own or automatic (Favorites, Recently played).
+en: This playlist is empty.
+hi: यह प्लेलिस्ट खाली है।
+
 [untitled_playlist]
 en: Untitled playlist
 hi: बिना शीर्षक प्लेलिस्ट
@@ -895,6 +900,13 @@ hi.other: बैकअप निर्यात हो गया। सुनन
 ## of the library and when the window comes back to the front.
 en: The list of tracks removed from LatentJam can't be read right now, so those tracks are shown for now. SMART and the analysis wait until it can be read. The song files are not affected.
 hi: LatentJam से हटाए गए ट्रैक की सूची अभी पढ़ी नहीं जा सकती, इसलिए फ़िलहाल वे ट्रैक दिखाए जा रहे हैं। SMART और विश्लेषण तब तक रुके रहेंगे जब तक सूची पढ़ी न जा सके। गानों की फ़ाइलों पर कोई असर नहीं पड़ा है।
+
+[exclusions_unreadable]
+## A snackbar: the list of tracks and artists kept out of SMART could not be read (and was never
+## read since the program started), so SMART does not know them. Nothing is changed; it is read
+## again on the next change of the library and when the window comes back to the front.
+en: The list of tracks and artists SMART should never recommend can't be read right now, so SMART may play some of them for now.
+hi: जिन ट्रैक और कलाकारों का सुझाव SMART को कभी नहीं देना है, उनकी सूची अभी पढ़ी नहीं जा सकती, इसलिए फ़िलहाल SMART उनमें से कुछ चला सकता है।
 
 [backup_sections_kept]
 ## A line after "Backup restored" when a replace left sections as they were: the backup has

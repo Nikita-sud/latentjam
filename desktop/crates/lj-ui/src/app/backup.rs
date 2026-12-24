@@ -604,7 +604,7 @@ impl App {
                 self.backup.busy = false;
                 match r {
                     Ok(()) => {
-                        if self.x.dialog.as_ref().is_some_and(|d| d.has_changes()) {
+                        if self.x.dialog.as_ref().is_some_and(|d| d.holds_work()) {
                             return Task::none();
                         }
                         self.menu = None;

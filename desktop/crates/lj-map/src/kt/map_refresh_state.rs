@@ -509,7 +509,7 @@ impl FileMapRefreshStateStore {
         let mut file = fs::File::create(path)?;
         file.write_all(bytes)?;
         file.flush()?;
-        file.sync_all()
+        lj_core::atomic_file::sync(&file)
     }
 }
 

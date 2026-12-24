@@ -62,15 +62,21 @@ struct Seen {
     cancels: AtomicUsize,
     /// Pauses the passes took: from then on no track starts until a resume.
     pauses: AtomicUsize,
+    /// "Processes" done with their input; they stay while `stays` is set.
+    ending: AtomicUsize,
+    stays: AtomicBool,
     /// Analysis "processes" whose thread has ended and said so.
     exits: AtomicUsize,
     /// Tracks after which nothing more starts until a cancel, 0 for all of them: a pass that is
     /// to be stopped half way does not end first, however late the test is on a busy machine.
     hold_after: AtomicUsize,
-    /// Files named "hang" are read like any other from now on, and so are those named "bad".
+    /// Files named "hang" are read like any other from now on, and so are those named "bad" or
+    /// "away".
     unhung: AtomicBool,
     /// `prepare` fails while this is set.
     no_models: AtomicBool,
+    /// `prepare` makes a folder of this name: a file of the name can be neither read nor written.
+    block: Mutex<Option<PathBuf>>,
 }
 
 struct FakeEngine {
@@ -125,6 +131,9 @@ impl Engine for FakeEngine {
     }
     fn prepare(&mut self, _: &Path) -> Result<(), String> {
         self.seen.prepared.fetch_add(1, Ordering::SeqCst);
+        if let Some(path) = self.seen.block.lock().unwrap().take() {
+            std::fs::create_dir_all(path).unwrap();
+        }
         if self.seen.no_models.load(Ordering::SeqCst) {
             return Err("no memory (test)".into());
         }
@@ -268,6 +277,11 @@ impl Engine for FakeEngine {
                         let result = if name.contains("bad") && !seen.unhung.load(Ordering::SeqCst)
                         {
                             Err(AudioError::Invalid("broken file".into()))
+                        } else if name.contains("away") && !seen.unhung.load(Ordering::SeqCst) {
+                            Err(AudioError::Unavailable {
+                                detail: "no such file".into(),
+                                track_local: false,
+                            })
                         } else {
                             Ok(vector_for(&t.id))
                         };
@@ -414,6 +428,10 @@ impl Backend for InProcess {
         let (d, s, seen) = (Arc::clone(&dead), Arc::clone(&sink), Arc::clone(&self.seen));
         std::thread::spawn(move || {
             serve(&rx, &mut engine, &emit);
+            seen.ending.fetch_add(1, Ordering::SeqCst);
+            while seen.stays.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
             if !d.swap(true, Ordering::SeqCst) {
                 (s.lock().unwrap())(WorkerEvent::Exited { clean: true });
             }
@@ -487,15 +505,28 @@ fn rig_limited(
     seen: Arc<Seen>,
     limit: Duration,
 ) -> Rig {
+    rig_tuned(data, delay, power, seen, |c| {
+        c.models_dir = c.models_dir.take().filter(|_| models);
+        c.track_limit = limit;
+    })
+}
+
+fn rig_tuned(
+    data: &Path,
+    delay: Duration,
+    power: Arc<Mutex<Option<Power>>>,
+    seen: Arc<Seen>,
+    tune: impl FnOnce(&mut Config),
+) -> Rig {
     let spawned = Arc::new(AtomicUsize::new(0));
     let backend = InProcess {
         seen: Arc::clone(&seen),
         delay,
         spawned: Arc::clone(&spawned),
     };
-    let config = Config {
+    let mut config = Config {
         data_dir: data.to_path_buf(),
-        models_dir: models.then(|| data.join("models")),
+        models_dir: Some(data.join("models")),
         backend: Box::new(backend),
         workers: 3,
         memory: None,
@@ -504,8 +535,9 @@ fn rig_limited(
         linger: Duration::from_millis(300),
         restart_delay: Duration::from_millis(20),
         save_every_ms: None,
-        track_limit: limit,
+        track_limit: crate::limit::TRACK_LIMIT,
     };
+    tune(&mut config);
     Rig {
         seen,
         spawned,
@@ -623,7 +655,10 @@ fn new_changed_and_removed_files_are_reconciled_by_the_file_revision() {
     assert_eq!(planned(&first), (3, 0, vec![], 3, 0));
     assert!(matches!(
         first.last(),
-        Some(FromWorker::Done { cancelled: false })
+        Some(FromWorker::Done {
+            cancelled: false,
+            complete: true
+        })
     ));
     assert_eq!(Library::open_dir(&data.0).counts()[0], 3);
 
@@ -1332,7 +1367,10 @@ fn an_analysis_that_cannot_go_on_says_which_way() {
         sink(WorkerEvent::Message(FromWorker::ModelsFailed {
             error: "audio model: truncated (test)".into(),
         }));
-        sink(WorkerEvent::Message(FromWorker::Done { cancelled: false }));
+        sink(WorkerEvent::Message(FromWorker::Done {
+            cancelled: false,
+            complete: false,
+        }));
     };
     let crash: fn(Sink) = |mut sink| sink(WorkerEvent::Exited { clean: false });
     for (name, says, reason) in [
@@ -1486,13 +1524,16 @@ fn a_pause_is_not_counted_as_the_files_time() {
     let seen = Arc::new(Seen::default());
     // Slow enough that the pause comes while there is work left. The limit is thirty times a file's
     // time, for a busy machine that lets a process wait; the pause is longer than the limit.
-    let r = rig_limited(
+    // The process stays through the pause.
+    let r = rig_tuned(
         &data.0,
         Duration::from_millis(100),
-        true,
         Arc::new(Mutex::new(None)),
         Arc::clone(&seen),
-        Duration::from_secs(3),
+        |c| {
+            c.track_limit = Duration::from_secs(3);
+            c.linger = Duration::from_secs(600);
+        },
     );
     let names: Vec<String> = (0..60).map(|i| format!("rest{i:02}.mp3")).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -1872,4 +1913,384 @@ fn a_song_asked_for_that_ends_the_process_or_hangs_is_given_up() {
         assert!(answer_of(&ask_first(&r, t)).is_none());
         assert_eq!(starts(&seen, t), 1);
     }
+}
+
+// ----- a pass that could not do all its work -----
+
+/// The file the stored sound vectors are found by, in `data`.
+fn vectors_file(data: &Path) -> PathBuf {
+    let scratch = Scratch::new("names");
+    let tracks = library(&scratch.0, &["a.mp3"]);
+    run_one(&job(&scratch.0, &tracks, &[], true), &Arc::default());
+    let name = std::fs::read_dir(&scratch.0)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .find(|n| n.starts_with("smart_index") && n.ends_with(".manifest.bin"))
+        .unwrap();
+    data.join(name)
+}
+
+/// A song that could not be read is no finished work: tried again at the next start and the next
+/// scan, once each.
+#[test]
+fn a_song_whose_drive_was_away_is_tried_again_with_the_same_library() {
+    let music = Scratch::new("away-music");
+    let data = Scratch::new("away-data");
+    let tracks = library(&music.0, &["a.mp3", "away.mp3"]);
+    let r = rig(&data.0, Duration::from_millis(1));
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert_eq!((s.done, s.failures.len()), (1, 1));
+    assert_eq!(s.failures[0].reason, FailureReason::Unreadable);
+    // Tried once: nothing starts by itself for a file that stays away.
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(r.spawned.load(Ordering::SeqCst), 1);
+    assert_eq!(starts(&r.seen, &tracks[1]), 1);
+    drop(r);
+    let r = rig(&data.0, Duration::from_millis(1));
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    wait_for(&r.analysis, "done again", |s| s.state == State::Done);
+    assert_eq!(starts(&r.seen, &tracks[1]), 1, "tried at the next start");
+    assert_eq!(starts(&r.seen, &tracks[0]), 0);
+    // The drive is back, and the library is scanned again in the same run.
+    r.seen.unhung.store(true, Ordering::SeqCst);
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    let s = wait_for(&r.analysis, "all", |s| {
+        s.state == State::Done && s.done == 2
+    });
+    assert!(s.failures.is_empty());
+    drop(r);
+    // Everything is done now: no process.
+    let r = rig(&data.0, Duration::from_millis(1));
+    r.analysis.set_library(tracks.into(), [], true);
+    wait_for(&r.analysis, "still done", |s| s.state == State::Done);
+    assert_eq!(r.spawned.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_pass_whose_last_save_failed_is_done_again_at_the_next_start() {
+    let music = Scratch::new("nosave-music");
+    let data = Scratch::new("nosave-data");
+    let tracks = library(&music.0, &["a.mp3"]);
+    let r = rig(&data.0, Duration::from_millis(1));
+    let file = vectors_file(&data.0);
+    *r.seen.block.lock().unwrap() = Some(file.clone());
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    drop(r);
+    // There is room again.
+    std::fs::remove_dir(&file).unwrap();
+    assert_eq!(Library::open_dir(&data.0).counts()[0], 0);
+    let r = rig(&data.0, Duration::from_millis(1));
+    r.analysis.set_library(tracks.into(), [], true);
+    wait_for(&r.analysis, "done again", |s| s.state == State::Done);
+    drop(r);
+    assert_eq!(Library::open_dir(&data.0).counts()[0], 1);
+}
+
+#[test]
+fn a_pass_that_could_not_read_the_stored_analysis_is_done_at_the_next_start() {
+    let music = Scratch::new("noread-music");
+    let data = Scratch::new("noread-data");
+    let tracks = library(&music.0, &["a.mp3", "b.mp3"]);
+    let r = rig(&data.0, Duration::from_millis(1));
+    r.analysis
+        .set_library(tracks[..1].to_vec().into(), [], true);
+    wait_for(&r.analysis, "the first song", |s| s.state == State::Done);
+    drop(r);
+    let file = vectors_file(&data.0);
+    let aside = data.0.join("aside");
+    std::fs::rename(&file, &aside).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    let r = rig(&data.0, Duration::from_millis(1));
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    wait_for(&r.analysis, "the end", |s| s.state == State::Done);
+    assert_eq!(starts(&r.seen, &tracks[1]), 0);
+    drop(r);
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::rename(&aside, &file).unwrap();
+    let r = rig(&data.0, Duration::from_millis(1));
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert_eq!(s.done, 2);
+    assert_eq!(starts(&r.seen, &tracks[0]), 0);
+}
+
+// ----- songs under way at a crash that are no longer analysed -----
+
+/// The scheduler's file with `strikes` in it.
+fn write_strikes(data: &Path, strikes: &[(&lj_core::Track, u32)]) {
+    let path = data.join(crate::service::STATE_FILE);
+    let mut kept: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    kept["strikes"] = strikes
+        .iter()
+        .map(|(t, n)| (t.id.0.clone(), serde_json::Value::from(*n)))
+        .collect::<serde_json::Map<_, _>>()
+        .into();
+    std::fs::write(&path, serde_json::to_vec(&kept).unwrap()).unwrap();
+}
+
+fn strikes_kept(data: &Path) -> usize {
+    let kept = std::fs::read(data.join(crate::service::STATE_FILE)).unwrap();
+    let kept: serde_json::Value = serde_json::from_slice(&kept).unwrap();
+    kept["strikes"].as_object().unwrap().len()
+}
+
+#[test]
+fn a_crash_on_a_song_no_longer_analysed_starts_no_process() {
+    let music = Scratch::new("struck-music");
+    let outside = library(&music.0, &["gone.mp3"]).remove(0);
+    // (what the scan vouches for, a hidden song struck instead of one not listed, strikes left)
+    for (name, reach, hidden, left) in [
+        ("gone", true, false, 0),
+        ("away", false, false, 1),
+        ("hidden", true, true, 1),
+    ] {
+        let data = Scratch::new(&format!("struck-{name}"));
+        let tracks = library(&music.0, &["a.mp3", "b.mp3"]);
+        let hide = || hidden.then(|| tracks[1].id.0.clone());
+        let r = rig(&data.0, Duration::from_millis(1));
+        r.analysis.set_library(tracks.clone().into(), hide(), reach);
+        wait_for(&r.analysis, "done", |s| s.state == State::Done);
+        drop(r);
+        let struck = if hidden { &tracks[1] } else { &outside };
+        write_strikes(&data.0, &[(struck, 1)]);
+        let r = rig(&data.0, Duration::from_millis(1));
+        r.analysis.set_library(tracks.clone().into(), hide(), reach);
+        wait_for(&r.analysis, "still done", |s| s.state == State::Done);
+        assert_eq!(r.spawned.load(Ordering::SeqCst), 0, "{name}");
+        drop(r);
+        assert_eq!(strikes_kept(&data.0), left, "{name}");
+    }
+}
+
+/// A song that is to be given up stays so while its folder is away, whatever passes run.
+#[test]
+fn a_song_given_up_in_a_folder_away_is_still_given_up_when_it_is_back() {
+    let music = Scratch::new("struck-back-music");
+    let data = Scratch::new("struck-back-data");
+    let tracks = library(&music.0, &["a.mp3", "crash.mp3"]);
+    let r = rig(&data.0, Duration::from_millis(1));
+    r.analysis
+        .set_library(tracks[..1].to_vec().into(), [], false);
+    wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    drop(r);
+    write_strikes(&data.0, &[(&tracks[1], 2)]);
+    // A pass over a library that changed, then the folder is back.
+    let r = rig(&data.0, Duration::from_millis(1));
+    let mut changed = tracks.clone();
+    changed[0].mtime_ms = 7;
+    r.analysis
+        .set_library(changed[..1].to_vec().into(), [], false);
+    wait_for(&r.analysis, "done without it", |s| s.state == State::Done);
+    r.analysis.set_library(changed.into(), [], false);
+    let s = wait_for(&r.analysis, "done with it", |s| {
+        s.state == State::Done && s.total == 2
+    });
+    assert_eq!(s.failures.len(), 1);
+    assert_eq!(s.failures[0].reason, FailureReason::Skipped);
+    assert_eq!(starts(&r.seen, &tracks[1]), 0);
+}
+
+// ----- after a stop, and between two processes -----
+
+/// After a stop for a drive that did not answer, a new scan is a new start: again three files.
+#[test]
+fn a_scan_after_no_answer_gives_the_drive_three_files_again() {
+    let music = Scratch::new("dead-again-music");
+    let data = Scratch::new("dead-again-data");
+    let names: Vec<String> = (0..9).map(|i| format!("hang{i}.mp3")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let tracks = library(&music.0, &names);
+    let r = limited(&data.0, &Arc::new(Seen::default()));
+    let stopped = State::Stopped(StopReason::NoAnswer);
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    let s = wait_for(&r.analysis, "the stop", |s| s.state == stopped);
+    assert_eq!(s.failures.len(), 3);
+    r.analysis.set_library(tracks.into(), [], true);
+    let s = wait_for(&r.analysis, "the next stop", |s| {
+        s.state == stopped && s.failures.len() > 3
+    });
+    assert_eq!(s.failures.len(), 6);
+}
+
+/// Pause pressed after the process crashed and before the next one starts holds the pass.
+#[test]
+fn a_pause_between_a_crash_and_the_restart_is_kept() {
+    let music = Scratch::new("gap-music");
+    let data = Scratch::new("gap-data");
+    let tracks = library(&music.0, &["crash.mp3", "b.mp3", "c.mp3"]);
+    let r = rig_tuned(
+        &data.0,
+        Duration::from_millis(5),
+        Arc::new(Mutex::new(None)),
+        Arc::new(Seen::default()),
+        |c| c.restart_delay = Duration::from_secs(5),
+    );
+    r.analysis.set_library(tracks.into(), [], true);
+    // The crash is written down as it is handled.
+    let kept = || std::fs::read_to_string(data.0.join(crate::service::STATE_FILE));
+    wait_until("the crash", || {
+        kept().is_ok_and(|k| k.contains("crash.mp3\":1") || k.contains("CRASH.MP3\":1"))
+    });
+    r.analysis.set_paused(true);
+    let s = wait_for(&r.analysis, "the pause", |s| {
+        matches!(s.state, State::Paused | State::Done)
+    });
+    assert_eq!(s.state, State::Paused);
+    // Over the restart too.
+    wait_until("the restart", || r.spawned.load(Ordering::SeqCst) == 2);
+    wait_for(&r.analysis, "still paused", |s| s.state == State::Paused);
+    r.analysis.set_paused(false);
+    let s = wait_for(&r.analysis, "going on", |s| s.done > 0);
+    assert_ne!(s.state, State::Paused);
+}
+
+// ----- a process that does not end -----
+
+/// The first process takes everything, answers nothing and cannot be ended; the next ones work.
+struct DeafFirst(InProcess);
+
+struct Deaf;
+
+impl WorkerHandle for Deaf {
+    fn send(&mut self, _: &ToWorker) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn close(&mut self) {}
+    fn kill(&mut self) {}
+}
+
+impl Backend for DeafFirst {
+    fn spawn(&mut self, sink: Sink) -> std::io::Result<Box<dyn WorkerHandle>> {
+        if self.0.spawned.load(Ordering::SeqCst) > 0 {
+            return self.0.spawn(sink);
+        }
+        self.0.spawned.fetch_add(1, Ordering::SeqCst);
+        Ok(Box::new(Deaf))
+    }
+}
+
+#[test]
+fn smart_switched_on_again_does_not_wait_for_a_process_that_hangs() {
+    let music = Scratch::new("deaf-music");
+    let data = Scratch::new("deaf-data");
+    let seen = Arc::new(Seen::default());
+    let r = rig_tuned(
+        &data.0,
+        Duration::from_millis(1),
+        Arc::new(Mutex::new(None)),
+        Arc::clone(&seen),
+        |c| {
+            c.backend = Box::new(DeafFirst(InProcess {
+                seen: Arc::clone(&seen),
+                delay: Duration::from_millis(1),
+                spawned: Arc::default(),
+            }));
+        },
+    );
+    r.analysis
+        .set_library(library(&music.0, &["a.mp3"]).into(), [], true);
+    wait_for(&r.analysis, "the pass", |s| s.state == State::Syncing);
+    r.analysis.set_enabled(false);
+    wait_for(&r.analysis, "off", |s| s.state == State::Off);
+    r.analysis.set_enabled(true);
+    let s = wait_for(&r.analysis, "the next pass", |s| s.state == State::Done);
+    assert_eq!(s.done, 1);
+}
+
+/// A scan that ends while the idle process goes is not lost.
+#[test]
+fn a_library_given_while_the_idle_process_ends_is_analysed() {
+    let music = Scratch::new("ending-music");
+    let data = Scratch::new("ending-data");
+    let mut tracks = library(&music.0, &["a.mp3"]);
+    let r = rig(&data.0, Duration::from_millis(1));
+    r.seen.stays.store(true, Ordering::SeqCst);
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    wait_until("the end of the idle time", || {
+        r.seen.ending.load(Ordering::SeqCst) == 1
+    });
+    tracks[0].mtime_ms = 2;
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    std::thread::sleep(Duration::from_millis(100));
+    r.seen.stays.store(false, Ordering::SeqCst);
+    wait_until("the changed file", || starts(&r.seen, &tracks[0]) == 2);
+    wait_for(&r.analysis, "done again", |s| s.state == State::Done);
+}
+
+// ----- a long pause -----
+
+/// Returns once the scheduler's loop stood still for longer than a second.
+fn wait_for_rest(a: &Analysis) {
+    wait_until("the scheduler at rest", || {
+        let before = a.turns();
+        std::thread::sleep(Duration::from_millis(1500));
+        a.turns() == before
+    });
+}
+
+/// A pause lets the process and its models go after a while, with all it did saved, and then
+/// nothing runs on a clock; the pass goes on from there.
+#[test]
+fn a_long_pause_ends_the_process_and_loses_nothing() {
+    let music = Scratch::new("long-pause-music");
+    let data = Scratch::new("long-pause-data");
+    let tracks = many(&music.0, 20);
+    let r = rig(&data.0, Duration::from_millis(5));
+    r.seen.hold_after.store(4, Ordering::SeqCst);
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    wait_for(&r.analysis, "running", |s| s.done == 4);
+    r.analysis.set_paused(true);
+    wait_for_rest(&r.analysis);
+    assert_eq!(r.seen.exits.load(Ordering::SeqCst), 1);
+    let s = r.analysis.status();
+    assert_eq!((s.state, s.done, s.total), (State::Paused, 4, 20));
+    assert_eq!(Library::open_dir(&data.0).counts()[0], 4);
+    // A song asked for first gets a process for itself and is counted; the pause stays.
+    r.seen.hold_after.store(0, Ordering::SeqCst);
+    let last = last_in_order(&tracks);
+    assert!(answer_of(&ask_first(&r, &last)).is_some());
+    let s = wait_for(&r.analysis, "the count", |s| s.done == 5);
+    assert_eq!(s.state, State::Paused);
+    wait_for_rest(&r.analysis);
+    assert_eq!(r.seen.exits.load(Ordering::SeqCst), 2);
+    // A pause pressed again changes nothing; its end goes on.
+    r.analysis.set_paused(true);
+    r.analysis.set_paused(false);
+    let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert_eq!((s.done, s.total), (20, 20));
+    assert!(tracks.iter().all(|t| starts(&r.seen, t) == 1));
+}
+
+#[test]
+fn a_long_wait_for_power_ends_the_process_and_power_starts_it_again() {
+    let music = Scratch::new("long-battery-music");
+    let data = Scratch::new("long-battery-data");
+    let power = Arc::new(Mutex::new(Some(Power {
+        on_battery: true,
+        percent: Some(10),
+    })));
+    let r = rig_with(
+        &data.0,
+        Duration::from_millis(1),
+        true,
+        Arc::clone(&power),
+        Arc::new(Seen::default()),
+    );
+    r.analysis.set_library(many(&music.0, 5).into(), [], true);
+    wait_until("the process ending", || {
+        r.seen.exits.load(Ordering::SeqCst) == 1
+    });
+    assert_eq!(r.analysis.status().state, State::WaitingBattery);
+    assert_eq!(r.seen.prepared.load(Ordering::SeqCst), 0);
+    *power.lock().unwrap() = Some(Power {
+        on_battery: false,
+        percent: Some(10),
+    });
+    let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert_eq!(s.done, 5);
+    assert_eq!(r.spawned.load(Ordering::SeqCst), 2);
 }

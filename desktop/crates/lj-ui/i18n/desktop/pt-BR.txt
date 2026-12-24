@@ -255,6 +255,11 @@ pt-BR: Imagens JPEG ou PNG
 en: Create a playlist to keep your music together.
 pt-BR: Crie uma playlist para reunir suas músicas.
 
+[playlist_empty]
+## An open playlist with no songs, one's own or automatic (Favorites, Recently played).
+en: This playlist is empty.
+pt-BR: Esta playlist está vazia.
+
 [untitled_playlist]
 en: Untitled playlist
 pt-BR: Playlist sem título
@@ -895,6 +900,13 @@ pt-BR.other: Backup exportado. %1$d linhas do histórico de reprodução, das pl
 ## of the library and when the window comes back to the front.
 en: The list of tracks removed from LatentJam can't be read right now, so those tracks are shown for now. SMART and the analysis wait until it can be read. The song files are not affected.
 pt-BR: A lista de faixas removidas do LatentJam não pode ser lida agora, então essas faixas são mostradas por enquanto. O SMART e a análise esperam até que ela possa ser lida. Os arquivos das músicas não são afetados.
+
+[exclusions_unreadable]
+## A snackbar: the list of tracks and artists kept out of SMART could not be read (and was never
+## read since the program started), so SMART does not know them. Nothing is changed; it is read
+## again on the next change of the library and when the window comes back to the front.
+en: The list of tracks and artists SMART should never recommend can't be read right now, so SMART may play some of them for now.
+pt-BR: A lista de faixas e artistas que o SMART nunca deve recomendar não pode ser lida agora, então por enquanto o SMART pode tocar alguns deles.
 
 [backup_sections_kept]
 ## A line after "Backup restored" when a replace left sections as they were: the backup has

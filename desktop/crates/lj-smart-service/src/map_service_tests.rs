@@ -576,3 +576,124 @@ fn a_layout_takes_the_analysis_workers_and_one_thread_with_music_or_on_battery()
     mains.store(false, Ordering::Relaxed);
     assert_eq!(threads().now(), 1);
 }
+
+/// The service's worker without its thread: a rebuild is asked for, every input was long ago.
+fn waiting_worker(dir: &Path, on_mains: &Arc<AtomicBool>) -> Worker {
+    let shared = Arc::new(Shared {
+        snapshot: Mutex::new(Arc::new(MapSnapshot::default())),
+        epoch: AtomicU64::new(0),
+        map_active: AtomicBool::new(false),
+        for_you_active: AtomicBool::new(false),
+        stopping: AtomicBool::new(false),
+        library: AtomicU64::new(0),
+        sent: Mutex::new(Sent::default()),
+    });
+    let mut config = MapServiceConfig::new(dir.to_path_buf());
+    config.work_budget_bytes = Some(512 * 1024 * 1024);
+    let mains = Arc::clone(on_mains);
+    config.on_mains = Some(Arc::new(move || mains.load(Ordering::Relaxed)));
+    config.idle_rebuild_after = IDLE;
+    let mut w = Worker::new(config, shared);
+    w.requests
+        .requested(true, 1_000, &mut || {}, &mut w.request_file, true);
+    w
+}
+
+const IDLE: Duration = Duration::from_millis(20);
+
+fn give_tracks(w: &mut Worker, n: usize) {
+    let tracks = (0..n)
+        .map(|i| TrackDescriptor::new(format!("t{i}")))
+        .collect();
+    assert!(w.handle(Input::Library {
+        generation: 1,
+        tracks: LibraryTracks::Descriptors(tracks),
+        albums: Vec::new(),
+    }));
+}
+
+/// One turn of the thread after the quiet spell; when it wakes next without an input.
+fn turn(w: &mut Worker) -> Option<Instant> {
+    std::thread::sleep(IDLE * 2);
+    w.step();
+    w.next_wake()
+}
+
+#[test]
+fn a_rebuild_that_cannot_run_now_does_not_keep_the_thread_awake() {
+    let dir = temp_dir("idle-wait");
+    let mains = Arc::new(AtomicBool::new(false));
+    let mut w = waiting_worker(&dir, &mains);
+    // No library yet, or an empty one: its arrival is an input.
+    assert_eq!(turn(&mut w), None);
+    give_tracks(&mut w, 0);
+    assert_eq!(turn(&mut w), None);
+    // On battery: looked at again after another quiet spell, not at once.
+    give_tracks(&mut w, 3);
+    let before = Instant::now();
+    let next = turn(&mut w).expect("the power supply is looked at again");
+    assert!(next >= before + IDLE * 3, "{:?}", next - before);
+    // The analysis at work: its end is an input.
+    let mut analysis = complete();
+    analysis.running = true;
+    assert!(w.handle(Input::Analysis(analysis)));
+    assert_eq!(turn(&mut w), None);
+    assert!(w.handle(Input::Analysis(complete())));
+    assert!(w.next_wake().is_some());
+    // Plugged in: the rebuild runs (nothing is stored to rebuild, so nothing waits after it).
+    mains.store(true, Ordering::Relaxed);
+    assert_eq!(turn(&mut w), None);
+    assert_eq!(w.requests.requested_at_ms(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_rebuild_that_was_not_ready_waits_for_an_input() {
+    let dir = temp_dir("idle-not-ready");
+    let row = StoredRow {
+        id: "t0".into(),
+        vector: vec![1.0; lj_smart::snapshot::AUDIO_DIM],
+        identity: None,
+    };
+    write_rows(&dir, &[row], &[]);
+    // The stored rows cannot be read: a folder has the name of their file.
+    let manifest = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            let name = p.file_name().unwrap().to_string_lossy().into_owned();
+            name.starts_with("smart_index") && name.ends_with(".manifest.bin")
+        })
+        .unwrap();
+    std::fs::remove_file(&manifest).unwrap();
+    std::fs::create_dir(&manifest).unwrap();
+    let mut w = waiting_worker(&dir, &Arc::new(AtomicBool::new(true)));
+    give_tracks(&mut w, 1);
+    assert_eq!(turn(&mut w), None);
+    assert_ne!(w.requests.requested_at_ms(), 0, "still asked for");
+    assert!(w.handle(Input::Analysis(complete())));
+    assert!(w.next_wake().is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn unchanged_rows_are_not_looked_at_again_at_once() {
+    let dir = temp_dir("reload-wait");
+    let mut w = waiting_worker(&dir, &Arc::new(AtomicBool::new(true)));
+    give_tracks(&mut w, 2);
+    let mut analysis = complete();
+    analysis.running = true;
+    analysis.complete = false;
+    assert!(w.handle(Input::Analysis(analysis)));
+    w.shared.map_active.store(true, Ordering::Release);
+    assert!(w.handle(Input::Pages));
+    w.step();
+    let Some(long_ago) = Instant::now().checked_sub(RELOAD_EVERY) else {
+        eprintln!("note: the computer started a moment ago; skipped");
+        return;
+    };
+    w.vectors.as_mut().expect("the rows").loaded_at = long_ago;
+    w.step();
+    assert!(w.next_wake().expect("a later look") > Instant::now());
+    let _ = std::fs::remove_dir_all(&dir);
+}

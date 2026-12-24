@@ -57,3 +57,34 @@ fn writes_sorted_lines_without_a_final_newline() {
     assert_eq!(fs::read_to_string(h.path()).unwrap(), "");
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn bytes_that_are_not_text_spoil_only_their_own_line() {
+    let dir = scratch("not-text");
+    let h = HiddenTracks::in_dir(&dir);
+    fs::write(h.path(), b"/m/a.mp3\n/m/\xff.mp3").unwrap();
+    assert!(h.load().unwrap().contains("/m/a.mp3"));
+    h.hide(&["/m/b.mp3".into()]).unwrap();
+    h.unhide(&["/m/a.mp3".into()]).unwrap();
+    let ids = h.load().unwrap();
+    assert!(ids.contains("/m/b.mp3") && !ids.contains("/m/a.mp3"));
+    let _ = fs::remove_dir_all(dir);
+}
+
+/// A file name may hold a line break (Linux, macOS): it stays one track, and never hides the one
+/// its first line names.
+#[test]
+fn an_id_with_a_line_break_stays_one_id() {
+    let dir = scratch("line-break");
+    let h = HiddenTracks::in_dir(&dir);
+    let ids: Vec<String> = vec![
+        "/m/a\nb.mp3".into(),
+        "/m/c\rd.mp3".into(),
+        "/m/%250A".into(),
+    ];
+    h.hide(&ids).unwrap();
+    assert_eq!(h.load().unwrap(), ids.iter().cloned().collect());
+    h.unhide(&ids).unwrap();
+    assert!(h.load().unwrap().is_empty());
+    let _ = fs::remove_dir_all(dir);
+}

@@ -141,20 +141,12 @@ fn a_start_from_every_page_tells_the_history_its_collection() {
     let row = |a: &mut App| {
         let _ = a.update(Message::Row(RowEvent::Double(0)));
     };
-    let untagged = (a.lib.catalog.artists.iter())
-        .position(|g| g.name.is_none())
-        .unwrap();
-    let ann = (a.lib.catalog.artists.iter())
-        .position(|g| g.name.as_deref() == Some("Ann"))
-        .unwrap();
-    let jazz = (a.lib.catalog.genres.iter())
-        .position(|g| g.name.as_deref() == Some("Jazz"))
-        .unwrap();
+    let (ann, jazz) = (Some("Ann".to_string()), Some("Jazz".to_string()));
     for (page, parent) in [
         (Page::Tracks, "-".to_string()),
         (Page::Album(album.clone()), format!("album:{album}")),
         (Page::Artist(ann), "artist:Ann".into()),
-        (Page::Artist(untagged), "artist:".into()),
+        (Page::Artist(None), "artist:".into()),
         (Page::Genre(jazz), "genre:Jazz".into()),
         (
             Page::Playlist(PlRef::User(list.clone())),
@@ -292,8 +284,8 @@ fn playing_from_comes_back_after_a_restart_and_opens_its_source() {
             lj_library::auto_playlists::AutoPlaylistKind::MostPlayed,
         )),
     ];
-    pages.extend((0..a.lib.catalog.artists.len()).map(Page::Artist));
-    pages.extend((0..a.lib.catalog.genres.len()).map(Page::Genre));
+    pages.extend((0..a.lib.catalog.artists.len()).map(|i| Page::Artist(a.lib.artist_tag(i))));
+    pages.extend((0..a.lib.catalog.genres.len()).map(|i| Page::Genre(a.lib.genre_tag(i))));
     for page in pages {
         let _ = a.update(Message::Go(page.clone()));
         let source = match &page {

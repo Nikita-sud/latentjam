@@ -137,6 +137,30 @@ pub fn decode(contents: &str) -> io::Result<Vec<String>> {
     Ok(result)
 }
 
+/// [`decode`] for the file as it is stored: a damaged record (or one too large) is left out and the
+/// others stay, so one of them never takes the searches, or a backup of everything, with it. An
+/// error only for a later version's file, which is not guessed at.
+pub fn decode_stored(contents: &str) -> io::Result<Vec<String>> {
+    let strict = decode(contents);
+    if strict.is_ok() {
+        return strict;
+    }
+    let mut lines = contents.lines().peekable();
+    let versioned = lines.next_if(|first| *first == HEADER).is_some();
+    if !versioned && contents.starts_with(VERSIONED_HEADER_PREFIX) {
+        return strict;
+    }
+    let read = |line: &str| {
+        let one = if versioned {
+            decode(&format!("{HEADER}\n{line}\n"))
+        } else {
+            decode(line)
+        };
+        one.unwrap_or_default()
+    };
+    Ok(lines.flat_map(read).take(MAX_QUERIES).collect())
+}
+
 fn decode_legacy(units: &[u16]) -> io::Result<Vec<String>> {
     let mut result = Vec::new();
     let mut offset = 0;
@@ -191,7 +215,7 @@ impl RecentSearchFile {
 impl LinesStore for RecentSearchFile {
     fn read(&mut self) -> io::Result<Vec<String>> {
         match self.file.read_all()? {
-            Some(bytes) => decode(&String::from_utf8_lossy(&bytes)),
+            Some(bytes) => decode_stored(&String::from_utf8_lossy(&bytes)),
             None => Ok(Vec::new()),
         }
     }
@@ -333,8 +357,18 @@ impl<S: LinesStore> RecentSearches<S> {
         })
     }
 
+    /// Forgets every query, also those of a file this build cannot make out.
     pub fn clear(&self) -> io::Result<()> {
-        self.change(|_| Some(Vec::new()))
+        match self.change(|_| Some(Vec::new())) {
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => {
+                let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+                inner.store.write(&[])?;
+                inner.queries.clear();
+                inner.loaded = true;
+                Ok(())
+            }
+            done => done,
+        }
     }
 
     /// Replaces the local list with [queries], newest first.

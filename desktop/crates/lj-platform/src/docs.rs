@@ -217,12 +217,10 @@ fn os_open(path: &Path, editor: bool) -> std::io::Result<()> {
 
 #[cfg(windows)]
 fn os_open(path: &Path, editor: bool) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    let wide = |s: &std::ffi::OsStr| s.encode_wide().chain(Some(0)).collect::<Vec<u16>>();
-    let file = wide(path.as_os_str());
-    let verb = wide("open".as_ref());
+    let file = lj_core::pathcodec::shell_units(path);
+    let verb: Vec<u16> = "open".encode_utf16().chain(Some(0)).collect();
     // SAFETY: every pointer is to a NUL-terminated UTF-16 string that outlives the call, or null.
     let done = unsafe {
         ShellExecuteW(
@@ -241,10 +239,19 @@ fn os_open(path: &Path, editor: bool) -> std::io::Result<()> {
     if !editor {
         return Err(std::io::Error::other(format!("ShellExecuteW: {done}")));
     }
-    let notepad = std::process::Command::new("notepad.exe").arg(path).spawn();
+    let notepad = std::process::Command::new("notepad.exe")
+        .arg(plain_name(&file))
+        .spawn();
     notepad
         .map(|_| ())
         .map_err(|_| std::io::Error::other(format!("ShellExecuteW: {done}")))
+}
+
+/// The name in `shell_units`, for another program's command line: many take no `\\?\` either.
+#[cfg(windows)]
+fn plain_name(shell_units: &[u16]) -> std::ffi::OsString {
+    use std::os::windows::ffi::OsStringExt;
+    std::ffi::OsString::from_wide(shell_units.strip_suffix(&[0]).unwrap_or(shell_units))
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
@@ -296,6 +303,25 @@ mod tests {
         ] {
             assert!(!super::is_web_address(bad), "{bad}");
         }
+    }
+
+    /// `find` gives names as `canonicalize` writes them, `\\?\C:\…`.
+    #[cfg(windows)]
+    #[test]
+    fn another_program_is_given_a_plain_name() {
+        let plain = |p: &str| super::plain_name(&lj_core::pathcodec::shell_units(Path::new(p)));
+        assert_eq!(
+            plain(r"\\?\C:\Program Files\LatentJam\LICENSE.txt"),
+            r"C:\Program Files\LatentJam\LICENSE.txt"
+        );
+        assert_eq!(
+            plain(r"\\?\UNC\server\share\LICENSE.txt"),
+            r"\\server\share\LICENSE.txt"
+        );
+        let found = super::find(Doc::Licence, None).expect("the repository's licence");
+        let given = plain(found.to_str().unwrap());
+        assert!(!given.to_string_lossy().starts_with(r"\\?\"), "{given:?}");
+        assert!(Path::new(&given).is_file(), "{given:?}");
     }
 
     #[test]

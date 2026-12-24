@@ -7,16 +7,17 @@
 //! and replaced whole (written beside, then renamed over), so the window writes it at once.
 //! The window keeps a copy in memory; a failed write leaves the copy as the file is.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, MutexGuard};
 
 use lj_history::favorites::{Favorites, FavoritesChange};
 use lj_history::files::{names, LinesFile};
+use lj_history::linked::LinkedMap;
 use lj_history::recent_searches::{RecentSearchFile, RecentSearches};
 use lj_history::smart_exclusions::{SmartExclusionState, SmartExclusions};
-use lj_history::types::TrackId as HistoryId;
+use lj_history::types::{TrackId as HistoryId, TrackStats};
 use lj_library::hidden_tracks::HiddenTracks;
 use lj_library::{DefaultPlaylists, FilePlaylistStore, Playlist, PlaylistTrackChange, TrackId};
 
@@ -38,13 +39,14 @@ pub struct Stores {
     pub lists_revision: u64,
     /// Changes whenever the exclusions do.
     pub exclusions_revision: u64,
-    /// Whether the favourites, the playlists and the hidden tracks were read (once is enough:
+    /// Whether the favourites, the playlists, the hidden tracks and the exclusions were read (once is enough:
     /// a later failed read keeps the lists as last read). Until then their lists are empty only
     /// because nothing could be read, and nothing may be diffed against them or written from
     /// them as if they were the listener's (no heart time dropped, no merge record forgotten).
     pub favorites_known: bool,
     pub playlists_known: bool,
     pub hidden_known: bool,
+    pub exclusions_known: bool,
     /// The favourites as they were first read, until the window takes them
     /// ([`Stores::take_first_favorites`]): when that read came with a change (a heart given while
     /// they were not yet known), the change is diffed against this list, not taken for part of
@@ -88,6 +90,7 @@ impl Stores {
             favorites_known: false,
             playlists_known: false,
             hidden_known: false,
+            exclusions_known: false,
             first_favorites: None,
             held: false,
             refused: false,
@@ -103,19 +106,23 @@ impl Stores {
     }
 
     /// The files read anew (after a restore or a duplicate merge wrote them), keeping what this
-    /// run last read of the hidden tracks when they cannot be read now: a list that once read is
-    /// not taken for an empty one (which would show the removed tracks, have them analysed and
-    /// let SMART queue them).
+    /// run last read of the hidden tracks and of the exclusions when they cannot be read now: a
+    /// list that once read is not taken for an empty one (which would show the removed tracks,
+    /// have them analysed and let SMART queue them).
     pub fn reopened(dir: &Path, before: &Stores) -> Stores {
         let mut s = Stores::open(dir);
         if !s.hidden_known && before.hidden_known {
             s.hidden_set = before.hidden_set.clone();
             s.hidden_known = true;
         }
+        if !s.exclusions_known && before.exclusions_known {
+            s.exclusions = before.exclusions.clone();
+            s.exclusions_known = true;
+        }
         s
     }
 
-    /// Reads again the favourites, the playlists and the hidden tracks that were never read in
+    /// Reads again the favourites, the playlists, the hidden tracks and the exclusions never read in
     /// this run (their files could not be): at natural moments (a rebuild of the library, the
     /// window come back to the front), never on a timer. Nothing is read for a list already
     /// known, so this costs nothing at rest. Not while a duplicate merge holds the lists
@@ -138,6 +145,10 @@ impl Stores {
         if !self.hidden_known {
             self.reload_hidden();
             read |= self.hidden_known;
+        }
+        if !self.exclusions_known {
+            self.reload_exclusions();
+            read |= self.exclusions_known;
         }
         read
     }
@@ -191,10 +202,13 @@ impl Stores {
 
     fn reload_exclusions(&mut self) {
         match self.exclusions_file.load() {
-            Ok(e) => self.exclusions = e,
+            Ok(e) => {
+                self.exclusions = e;
+                self.exclusions_known = true;
+                self.exclusions_revision += 1;
+            }
             Err(e) => eprintln!("[stores] SMART exclusions: {e}"),
         }
-        self.exclusions_revision += 1;
     }
 
     /// The window's copy after a change of the exclusions, kept to what the file holds: the
@@ -204,9 +218,12 @@ impl Stores {
     /// it cannot be read the window takes the store's own state, which holds what the change
     /// did write (a toggle of several ids that failed part way), not its copy from before.
     fn exclusions_changed(&mut self, written: bool) {
+        // A change that went through read the file first.
+        self.exclusions_known |= written;
         if !written {
-            if let Err(e) = self.exclusions_file.load() {
-                eprintln!("[stores] SMART exclusions: {e}");
+            match self.exclusions_file.load() {
+                Ok(_) => self.exclusions_known = true,
+                Err(e) => eprintln!("[stores] SMART exclusions: {e}"),
             }
         }
         self.exclusions = self.exclusions_file.state();
@@ -643,12 +660,19 @@ pub fn moved<T: Clone>(list: &[T], from: usize, to: usize) -> Option<Vec<T>> {
     Some(v)
 }
 
-/// What the history says of each track: plays (listens not skipped) and the last start.
+/// What the history says of each track, as the phone counts it ([`TrackStats`]): a listen paused
+/// and taken up again is one, and a start skipped within 30 seconds is no play and not the last.
+/// Both lists are in the order the tracks were first heard, which is what decides between tracks
+/// with as many plays.
 #[derive(Clone, Debug, Default)]
 pub struct Plays {
-    pub count: HashMap<String, i32>,
-    pub last: HashMap<String, i64>,
+    pub count: LinkedMap<String, i32>,
+    /// The last listen's start; 0 for a track that was only skipped.
+    pub last: LinkedMap<String, i64>,
+    /// Every start, skipped ones too: what "Clear history" would forget.
     pub events: usize,
+    /// The log was read; one that never was is not an empty one.
+    pub known: bool,
     /// "Clear history" has something to clear, listens or not: one of its files holds anything
     /// (what an earlier clearing had to leave, heart times, offers, lines this version cannot
     /// read), or a damaged copy of one was set aside.
@@ -656,28 +680,36 @@ pub struct Plays {
 }
 
 impl Plays {
-    pub fn of(events: &[Arc<lj_history::types::ListenEvent>]) -> Plays {
-        let mut p = Plays {
-            events: events.len(),
-            ..Default::default()
-        };
-        for e in events {
-            let id = e.track_id.as_str();
-            if !e.skipped {
-                *p.count.entry(id.to_string()).or_default() += 1;
-            }
-            let last = p.last.entry(id.to_string()).or_insert(e.started_at_ms);
-            *last = (*last).max(e.started_at_ms);
+    fn of(stats: &LinkedMap<HistoryId, TrackStats>) -> Plays {
+        let id = |id: &HistoryId| id.as_str().to_string();
+        Plays {
+            count: stats.iter().map(|(t, s)| (id(t), s.listens)).collect(),
+            last: (stats.iter())
+                .map(|(t, s)| (id(t), s.last_listened_at_ms))
+                .collect(),
+            events: stats.values().map(|s| s.plays.max(0) as usize).sum(),
+            known: true,
+            to_clear: false,
         }
-        p
+    }
+
+    /// `newer`, unless its log could not be read: then these counts stay, the last good ones.
+    pub fn followed_by(&self, newer: Arc<Plays>) -> Arc<Plays> {
+        if newer.known {
+            return newer;
+        }
+        Arc::new(Plays {
+            to_clear: newer.to_clear,
+            ..self.clone()
+        })
     }
 
     pub fn read(dir: &Path) -> Plays {
         let history = lj_history::ListeningHistory::new(
             lj_history::files::FileHistoryStore::in_directory(dir),
         );
-        let mut plays = match history.all_events() {
-            Ok(ev) => Plays::of(&ev),
+        let mut plays = match history.stats() {
+            Ok(stats) => Plays::of(&stats),
             Err(e) => {
                 eprintln!("[stores] listening history: {e}");
                 Plays::default()
@@ -1093,6 +1125,76 @@ mod tests {
         assert!(s.clear_searches());
         assert_eq!(s.recent_total, 0);
         assert!(s.recent_list.is_empty());
+        let _ = fs::remove_dir_all(d);
+    }
+
+    fn listen(id: &str, started_at_ms: i64, listened_ms: i64) -> lj_history::types::ListenEvent {
+        lj_history::types::ListenEvent {
+            track_id: HistoryId::new(id),
+            started_at_ms,
+            played_ms: listened_ms,
+            track_duration_ms: Some(300_000),
+            skipped: listened_ms < 30_000,
+            listened_ms: Some(listened_ms),
+            origin: Some(lj_history::types::ListenOrigin::new(
+                Some(lj_history::types::ListenStart::UserPick),
+                None,
+                None,
+            )),
+            ..Default::default()
+        }
+    }
+
+    fn log(dir: &Path, events: Vec<lj_history::types::ListenEvent>) {
+        let store = lj_history::files::FileHistoryStore::in_directory(dir);
+        lj_history::ListeningHistory::new(store)
+            .replace(events)
+            .unwrap();
+    }
+
+    #[test]
+    fn a_paused_listen_is_one_play_and_a_skipped_start_is_not_the_last_one() {
+        let d = scratch("plays");
+        // Paused for ten minutes after 100 s, then played on: two lines, one listen.
+        let first = listen("a", 1_000_000, 100_000);
+        let rest = lj_history::types::ListenEvent {
+            played_ms: 250_000,
+            listened_ms: Some(150_000),
+            origin: Some(lj_history::types::ListenOrigin::new(None, None, None)),
+            ..listen("a", 1_700_000, 150_000)
+        };
+        log(
+            &d,
+            vec![
+                first,
+                rest,
+                listen("b", 3_000_000, 200_000),
+                listen("a", 4_000_000, 5_000),
+                listen("c", 5_000_000, 5_000),
+            ],
+        );
+        let p = Plays::read(&d);
+        assert_eq!(p.count.get("a"), Some(&1), "the two halves are one play");
+        assert_eq!(p.last.get("a"), Some(&1_700_000), "not the skipped start");
+        assert_eq!(p.count.get("c").copied().unwrap_or(0), 0);
+        assert_eq!(p.last.get("c").copied().unwrap_or(0), 0, "only skipped");
+        assert_eq!(p.events, 4, "every start, the halves of one joined");
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn plays_keep_the_order_the_songs_were_first_heard_in() {
+        let d = scratch("plays-order");
+        let ids: Vec<String> = (0..40).map(|i| format!("s{}", (i * 17) % 40)).collect();
+        let events = (ids.iter().enumerate())
+            .map(|(i, id)| listen(id, 1_000_000 * (i as i64 + 1), 200_000))
+            .collect();
+        log(&d, events);
+        let p = Plays::read(&d);
+        let counted: Vec<&String> = p.count.iter().map(|(id, _)| id).collect();
+        assert_eq!(counted, ids.iter().collect::<Vec<_>>());
+        let last: Vec<&String> = p.last.iter().map(|(id, _)| id).collect();
+        assert_eq!(last, ids.iter().collect::<Vec<_>>());
         let _ = fs::remove_dir_all(d);
     }
 

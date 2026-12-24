@@ -1,0 +1,642 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! The window while the library or the queue changes under it (a scan ends, a song is removed, the
+//! player goes on): what is open, selected or held stays on the same songs, and the keys act on
+//! the list the listener used last.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use iced::{Point, Size};
+use lj_core::library::{ScanProgress, ScanStats};
+use lj_core::{ScanReach, Track};
+use lj_library::AutoPlaylistKind;
+use lj_player::TrackDescriptor;
+
+use super::library_shots::{at, items, press_at, show, shows, song, window};
+use super::sound_shots::{renderer, scratch, texts};
+use super::transfer_shots::finish;
+use crate::app::extra::{Dialog, PlDrag, PlRef, X};
+use crate::app::keys::Action;
+use crate::app::m3u::{read_files, M3};
+use crate::app::{App, Message, Page, Panel, QueueEvent, RowEvent};
+use crate::strings as s;
+use crate::ui::selection::Mods;
+
+/// Six songs of three artists and three genres, "A" to "F" by title.
+fn six() -> Vec<Track> {
+    [
+        ("A", "Ann", "Blues"),
+        ("B", "Ann", "Blues"),
+        ("C", "Bob", "Jazz"),
+        ("D", "Bob", "Jazz"),
+        ("E", "Cid", "Rock"),
+        ("F", "Cid", "Rock"),
+    ]
+    .into_iter()
+    .zip(1..)
+    .map(|((title, artist, genre), n)| Track {
+        genre: Some(genre.into()),
+        ..song(artist, title, &[artist], artist, n, 2000)
+    })
+    .collect()
+}
+
+/// The library read again without the songs of these titles.
+fn lose(a: &mut App, gone: &[&str]) {
+    let left = a.lib.core.iter().filter(|t| !gone.contains(&&*t.title));
+    let left = left.cloned().collect();
+    show(a, left);
+}
+
+fn titles(a: &App) -> Vec<String> {
+    (a.page_songs().iter())
+        .map(|&i| a.lib.title(i).to_string())
+        .collect()
+}
+
+fn picked(a: &App) -> Vec<String> {
+    (a.list.picked.1.iter())
+        .map(|&i| a.lib.title(i).to_string())
+        .collect()
+}
+
+fn open(a: &mut App, n: usize) {
+    let _ = a.update(Message::Row(RowEvent::Open(n, Mods::default())));
+}
+
+fn press(a: &mut App, n: usize) {
+    let _ = a.update(Message::Row(RowEvent::Press(n, Mods::default())));
+}
+
+fn key(a: &mut App, k: Action) {
+    let _ = a.update(Message::MenuAction(k));
+}
+
+/// The player's report of a queue of these songs, the row `playing` in it.
+fn queue(a: &mut App, songs: &[&str], playing: i32) {
+    let all = six();
+    let rows: Vec<TrackDescriptor> = (songs.iter())
+        .map(|q| TrackDescriptor::from(all.iter().find(|t| t.title == *q).unwrap()))
+        .collect();
+    let mut state = a.ps.clone();
+    state.track = rows.get(playing as usize).cloned();
+    state.queue = Arc::from(rows);
+    state.queue_index = playing;
+    let _ = a.update(Message::Player(Box::new(state)));
+}
+
+/// The queue's row the keys act on, by its song.
+fn queue_row(a: &App) -> Option<String> {
+    a.queue_sel.and_then(|i| a.ps.queue[i].title.clone())
+}
+
+fn hidden(a: &App) -> usize {
+    a.x.stores.hidden_set.len()
+}
+
+#[test]
+fn a_mix_keeps_its_songs_when_the_library_changes() {
+    let root = scratch("rescan-mix");
+    let r = renderer();
+    let mut a = window(&root, six());
+    let songs = [at(&a, "D"), at(&a, "F")];
+    a.fy.mix = Some(("m".into(), "Mix".into(), mix_of(&a, &songs)));
+    let _ = a.update(Message::Go(Page::Mix("m".into())));
+    assert_eq!(titles(&a), ["D", "F"]);
+    lose(&mut a, &["A"]);
+    assert_eq!(titles(&a), ["D", "F"]);
+    lose(&mut a, &["B", "C", "D"]);
+    let _ = texts(&r, &a);
+    assert_eq!(titles(&a), ["F"]);
+    // Back from the hidden ones: a song that returns is in the mix again.
+    show(&mut a, six());
+    assert_eq!(titles(&a), ["D", "F"]);
+}
+
+#[test]
+fn an_artists_and_a_genres_page_stay_theirs_or_give_way_to_the_list() {
+    for (list, name) in [(Page::Artists, "artist"), (Page::Genres, "genre")] {
+        let root = scratch(&format!("rescan-{name}"));
+        let mut a = window(&root, six());
+        let _ = a.update(Message::Go(list.clone()));
+        open(&mut a, 1);
+        assert_eq!(titles(&a), ["C", "D"], "{name}");
+        let page = a.page.clone();
+        // The first of the list goes: every later one moves up.
+        lose(&mut a, &["A", "B"]);
+        assert_eq!(titles(&a), ["C", "D"], "{name}");
+        // On the way back as well.
+        let album = a.lib.album_key(at(&a, "C")).unwrap();
+        let _ = a.update(Message::Go(Page::Album(album)));
+        show(&mut a, six());
+        let _ = a.update(Message::Back);
+        assert_eq!((titles(&a), &a.page), (vec!["C".into(), "D".into()], &page));
+        // Its songs gone, its list opens, and Back does not come to it again.
+        lose(&mut a, &["C", "D"]);
+        assert_eq!(a.page, list);
+        assert!(a.back.iter().all(|(p, _)| *p != page), "{:?}", a.back);
+    }
+}
+
+#[test]
+fn information_and_the_tag_editor_name_the_song_they_were_opened_for() {
+    let root = scratch("rescan-dialogs");
+    let r = renderer();
+    let mut a = window(&root, six());
+    let e = at(&a, "E");
+    let read = a.update(Message::X(X::Info(e)));
+    lose(&mut a, &["A"]);
+    for m in finish(read) {
+        let _ = a.update(m);
+    }
+    let _ = a.update(Message::Go(Page::Settings));
+    assert!(shows(&a, &r, s::info_file()));
+    let edit = texts(&r, &a).into_iter().find(|(t, _)| t == s::edit_tags());
+    let edit = edit.expect("Edit tags").1;
+    lose(&mut a, &["B"]);
+    press_at(&mut a, &r, Point::new(edit.center_x(), edit.center_y()));
+    assert!(matches!(a.x.dialog, Some(Dialog::Tags { .. })));
+    assert_eq!(dialog_song(&a).as_deref(), Some("E"));
+    lose(&mut a, &["C"]);
+    assert_eq!(dialog_song(&a).as_deref(), Some("E"));
+    lose(&mut a, &["E"]);
+    assert_eq!(dialog_song(&a).as_deref(), Some("E"));
+}
+
+#[test]
+fn one_selected_song_stays_selected_through_a_scan_and_a_new_order() {
+    let root = scratch("rescan-one");
+    let mut a = window(&root, six());
+    let _ = a.update(Message::Go(Page::Tracks));
+    press(&mut a, 3);
+    assert_eq!(picked(&a), ["D"]);
+    lose(&mut a, &["A"]);
+    assert_eq!(picked(&a), ["D"]);
+    assert_eq!(a.list.sel.cursor(), Some(2));
+    let _ = a.update(Message::ToggleSortDir);
+    assert_eq!(picked(&a), ["D"]);
+    // Gone itself: nothing is selected, not its neighbour.
+    lose(&mut a, &["D"]);
+    assert_eq!(picked(&a), Vec::<String>::new());
+    assert_eq!(a.list.sel.cursor(), None);
+}
+
+#[test]
+fn a_row_of_the_queue_stays_in_hand_while_the_queue_changes() {
+    let root = scratch("rescan-queue");
+    let mut a = window(&root, six());
+    a.panel = Some(Panel::Queue);
+    queue(&mut a, &["A", "B", "C", "D"], 0);
+    let _ = a.update(Message::Queue(QueueEvent::Press(2)));
+    assert_eq!(queue_row(&a).as_deref(), Some("C"));
+    // A row above it goes (its file was deleted), one is added at the end.
+    queue(&mut a, &["A", "C", "D", "E"], 0);
+    assert_eq!(queue_row(&a).as_deref(), Some("C"));
+    // Another queue without it: no row of it is selected.
+    queue(&mut a, &["E", "F"], 0);
+    assert_eq!(queue_row(&a), None);
+
+    // The menu of a row: of the same song, or closed.
+    let menu = |a: &mut App, i| {
+        let _ = a.update(Message::Queue(QueueEvent::Context(i, Point::ORIGIN)));
+    };
+    let removes = |a: &App| {
+        let item = items(a).into_iter().find(|i| i.label == s::remove());
+        item.map(|i| format!("{:?}", i.action))
+    };
+    queue(&mut a, &["A", "B", "C", "D"], 0);
+    menu(&mut a, 2);
+    assert_eq!(removes(&a).as_deref(), Some("Some(QueueRemove(2))"));
+    queue(&mut a, &["B", "C", "D"], 0);
+    assert_eq!(removes(&a).as_deref(), Some("Some(QueueRemove(1))"));
+    queue(&mut a, &["B", "D"], 0);
+    assert_eq!(removes(&a), None);
+    // "Play next" is after the song that plays now, not the one before it.
+    queue(&mut a, &["A", "B", "C", "D"], 0);
+    menu(&mut a, 3);
+    queue(&mut a, &["A", "B", "C", "D"], 1);
+    let next = items(&a).into_iter().find(|i| i.label == s::play_next());
+    let next = next.map(|i| format!("{:?}", i.action));
+    assert_eq!(next.as_deref(), Some("Some(QueueMove(3, 2))"));
+
+    // Removed twice in a row: the one after them is next, however late the player says so.
+    let _ = a.update(Message::Queue(QueueEvent::Press(1)));
+    key(&mut a, Action::Delete);
+    key(&mut a, Action::Delete);
+    queue(&mut a, &["A", "C", "D"], 0);
+    queue(&mut a, &["A", "D"], 0);
+    assert_eq!(queue_row(&a).as_deref(), Some("D"));
+    queue(&mut a, &["D"], 0);
+    assert_eq!(queue_row(&a).as_deref(), Some("D"));
+
+    // A lifted row that is gone when it is let go moves nothing.
+    let _ = a.update(Message::CloseMenu);
+    queue(&mut a, &["A", "B", "C", "D"], 0);
+    let _ = a.update(Message::Queue(QueueEvent::DragStart(2)));
+    queue(&mut a, &["B", "D", "E", "F"], 0);
+    assert_eq!(a.drag, None);
+    let _ = a.update(Message::Queue(QueueEvent::Drop(2, 0)));
+    assert_eq!(queue_row(&a), None);
+}
+
+#[test]
+fn a_lifted_playlist_row_moves_itself_when_a_scan_ends_meanwhile() {
+    let root = scratch("rescan-playlist");
+    let mut a = window(&root, six());
+    let songs: Vec<usize> = ["A", "B", "C", "D"].iter().map(|t| at(&a, t)).collect();
+    let ids = a.ids(&songs);
+    let list = a.x.stores.create_playlist("One", &ids).unwrap().id;
+    let _ = a.update(Message::Go(Page::Playlist(PlRef::User(list.clone()))));
+    let _ = a.update(Message::X(X::PlDrag(PlDrag::Start(2))));
+    lose(&mut a, &["A"]);
+    assert_eq!(titles(&a), ["B", "C", "D"]);
+    let _ = a.update(Message::X(X::PlDrag(PlDrag::Drop(2, 0))));
+    assert_eq!(titles(&a), ["C", "B", "D"]);
+}
+
+#[test]
+fn an_older_library_does_not_replace_a_newer_one() {
+    let root = scratch("rescan-order");
+    let mut a = window(&root, six());
+    let hide = |a: &mut App, title: &str| {
+        let id = a.lib.core[at(a, title)].id.0.clone();
+        a.x.stores.hide(&[id]).unwrap();
+        a.rebuild_library()
+    };
+    let first = hide(&mut a, "A");
+    let second = hide(&mut a, "B");
+    for task in [second, first] {
+        for m in finish(task) {
+            let _ = a.update(m);
+        }
+    }
+    assert_eq!(a.lib.core.len(), 4, "both songs stay hidden");
+}
+
+#[test]
+fn a_song_removed_during_a_scan_does_not_end_it() {
+    let root = scratch("rescan-scanning");
+    let mut a = window(&root, six());
+    // As `start_scan` leaves it, with no scan behind it.
+    a.scan_generation += 1;
+    a.scanning = Some(ScanProgress::default());
+    let id = a.lib.core[0].id.0.clone();
+    a.x.stores.hide(&[id]).unwrap();
+    for m in finish(a.rebuild_library()) {
+        let _ = a.update(m);
+    }
+    assert_eq!(a.lib.core.len(), 5);
+    assert!(a.scanning.is_some(), "the scan goes on");
+    let done = Message::ScanFinished(
+        a.scan_generation,
+        Arc::from(six()),
+        Arc::new(ScanStats::default()),
+        Arc::new(ScanReach::nowhere()),
+    );
+    for m in finish(a.update(done)) {
+        let _ = a.update(m);
+    }
+    assert!(a.scanning.is_none());
+}
+
+#[test]
+fn a_scan_of_the_last_folder_taken_off_brings_nothing_back() {
+    let root = scratch("rescan-folder");
+    let mut a = window(&root, six());
+    let music = root.join("music");
+    std::fs::create_dir_all(&music).unwrap();
+    a.library.add_folder(music.clone()).unwrap();
+    let folder = a.library.folders()[0].clone();
+    a.scan_generation += 1;
+    a.scanning = Some(ScanProgress::default());
+    let late = Message::ScanFinished(
+        a.scan_generation,
+        Arc::from(six()),
+        Arc::new(ScanStats::default()),
+        Arc::new(ScanReach::nowhere()),
+    );
+    let gone = a.update(Message::X(X::RemoveFolder(folder)));
+    for m in finish(gone) {
+        let _ = a.update(m);
+    }
+    assert!(a.scanning.is_none(), "no scan is waited for");
+    for m in finish(a.update(late)) {
+        let _ = a.update(m);
+    }
+    assert!(a.lib.core.is_empty() && a.x.scanned.is_empty());
+}
+
+#[test]
+fn the_keys_act_on_the_list_clicked_last() {
+    let root = scratch("rescan-keys");
+    let mut a = window(&root, six());
+    let _ = a.update(Message::Go(Page::Tracks));
+    a.panel = Some(Panel::Queue);
+    queue(&mut a, &["A", "B", "C"], 0);
+    press(&mut a, 4);
+    let _ = a.update(Message::Queue(QueueEvent::Press(1)));
+    assert!(a.list.sel.is_empty(), "one list shows a selection");
+    key(&mut a, Action::DeleteFromDevice);
+    assert!(a.x.dialog.is_none(), "no song of the page is asked about");
+    key(&mut a, Action::Delete);
+    assert_eq!(hidden(&a), 0, "no song of the page is removed");
+    let _ = a.update(Message::Queue(QueueEvent::Press(1)));
+    key(&mut a, Action::Favorite);
+    let ids = &a.x.stores.favorite_list;
+    assert_eq!(ids, &[six()[1].id.0.clone()], "the queue's song");
+    // The page clicked after the queue: its song again.
+    press(&mut a, 4);
+    assert_eq!(a.queue_sel, None);
+    key(&mut a, Action::Delete);
+    assert_eq!(hidden(&a), 1);
+}
+
+#[test]
+fn over_the_big_player_no_key_reaches_the_page_behind_it() {
+    let root = scratch("rescan-big");
+    let mut a = window(&root, six());
+    let _ = a.update(Message::Go(Page::Tracks));
+    queue(&mut a, &["A", "B", "C"], 0);
+    press(&mut a, 4);
+    let _ = a.update(Message::BigPlayer(true));
+    key(&mut a, Action::Enter);
+    assert!(a.ps.source.is_none(), "nothing started from the page");
+    key(&mut a, Action::Delete);
+    key(&mut a, Action::DeleteFromDevice);
+    assert!(hidden(&a) == 0 && a.x.dialog.is_none());
+    key(&mut a, Action::SelectAll);
+    assert_eq!(a.list.sel.len(), 1);
+    key(&mut a, Action::Favorite);
+    assert_eq!(a.x.stores.favorite_list, [six()[0].id.0.clone()]);
+    key(&mut a, Action::Info);
+    assert_eq!(dialog_song(&a).as_deref(), Some("A"));
+    key(&mut a, Action::Escape);
+    key(&mut a, Action::Escape);
+    assert!(!a.big, "Esc closes what is in front");
+    assert_eq!(a.list.sel.len(), 1);
+}
+
+/// "Import M3U"'s answer for one file that holds the song "A".
+fn offer(a: &App, root: &std::path::Path, name: &str) -> Message {
+    let file: PathBuf = root.join(name);
+    std::fs::write(&file, format!("#EXTM3U\n{}\n", six()[0].path.display())).unwrap();
+    Message::M3u(M3::Read(Arc::new(read_files(&[file], &a.lib.tracks))))
+}
+
+#[test]
+fn a_playlist_file_waits_for_the_dialog_that_holds_work() {
+    use crate::app::tagform::{Field, TagForm};
+    let root = scratch("rescan-m3u");
+    let mut a = window(&root, six());
+    let editor = |a: &mut App, saving: bool| {
+        let tags = lj_tags::TagSnapshot::new(lj_tags::TagFormat::Flac, "FLAC");
+        let mut form = TagForm::new(PathBuf::new(), six()[0].id.0.clone(), &tags);
+        form.set(Field::Title, "Typed".into());
+        a.x.dialog = Some(Dialog::Tags {
+            song: subject(),
+            form: Some(Box::new(form)),
+            error: None,
+            saving,
+            discard: false,
+        });
+    };
+    for saving in [true, false] {
+        editor(&mut a, saving);
+        for name in ["one.m3u", "two.m3u"] {
+            let m = offer(&a, &root, name);
+            let _ = a.update(m);
+            assert!(matches!(a.x.dialog, Some(Dialog::Tags { .. })), "{saving}");
+        }
+        let _ = a.update(Message::X(X::Discard));
+        let Some(Dialog::M3u(offer)) = &a.x.dialog else {
+            panic!("the files waited, saving: {saving}");
+        };
+        assert_eq!(offer.files.len(), 2);
+        let _ = a.update(Message::X(X::Cancel));
+        assert!(a.x.dialog.is_none());
+    }
+}
+
+#[test]
+fn a_search_result_comes_into_view_whole_under_its_caption() {
+    let root = scratch("rescan-search");
+    let r = renderer();
+    let mut a = window(&root, six());
+    a.search_run_all();
+    let _ = a.update(Message::SearchInput("Ann".into()));
+    a.search_run_all();
+    assert_eq!(titles(&a).len(), 2);
+    let texts = texts(&r, &a);
+    let y = |words: &str| {
+        let found = texts.iter().find(|(t, _)| t == words);
+        found.unwrap_or_else(|| panic!("no {words}")).1.y
+    };
+    let caption = y(&s::search_count(2));
+    // The rows start where the keyboard takes them to start.
+    assert!(caption < crate::theme::size::HEADER + a.list_top());
+    assert_eq!(a.list_top(), 28.0);
+}
+
+#[test]
+fn an_empty_playlist_says_it_is_empty() {
+    let root = scratch("rescan-empty");
+    let r = renderer();
+    let mut a = window(&root, six());
+    let mine = a.x.stores.create_playlist("Mine", &[]).unwrap().id;
+    for page in [PlRef::User(mine), PlRef::Auto(AutoPlaylistKind::Favorites)] {
+        let _ = a.update(Message::Go(Page::Playlist(page.clone())));
+        assert!(!shows(&a, &r, s::playlists_empty()), "{page:?}");
+    }
+}
+
+#[test]
+fn settings_say_all_of_why_nothing_is_analysed() {
+    use crate::i18n::Lang;
+    let root = scratch("rescan-no-models");
+    let r = renderer();
+    let mut a = window(&root, six());
+    a.x.analysis.state = lj_app_analysis::State::NoModels;
+    let _ = a.update(Message::Go(Page::Settings));
+    a.x.section = crate::app::extra::Section::Smart;
+    a.x.section_open = true;
+    a.size = Size::new(700.0, 3000.0);
+    for lang in Lang::ALL {
+        crate::i18n::set(lang);
+        let line = texts(&r, &a)
+            .into_iter()
+            .find(|(t, _)| t == s::analysis_no_models());
+        let Some((_, line)) = line else {
+            // A right-to-left paragraph is drawn line by line.
+            assert!(lang.right_to_left(), "{lang:?}");
+            continue;
+        };
+        let whole = crate::ui::widgets::clip::line(
+            s::analysis_no_models(),
+            crate::theme::BODY,
+            f32::INFINITY,
+        );
+        use iced::advanced::text::Paragraph as _;
+        let rows = (whole.min_bounds().width / line.width).ceil();
+        assert!(line.height >= rows * 18.0, "{lang:?}: {line:?}");
+    }
+    crate::i18n::set(Lang::En);
+}
+
+/// Every dialog's answers, at the narrowest window, in every language: a label is shown whole.
+#[test]
+fn a_dialogs_buttons_fit_in_every_language() {
+    use crate::app::eq_presets::EqDialog;
+    use crate::app::{add_file, backup, delete, duplicates, listens};
+    use crate::i18n::{self, Lang};
+    use iced::advanced::text::Paragraph as _;
+    let root = scratch("rescan-buttons");
+    let r = renderer();
+    let mut a = window(&root, six());
+    let _ = a.update(Message::Go(Page::Settings));
+    let read = |a: &App, names: &[&str]| {
+        let files: Vec<PathBuf> = names.iter().map(|n| root.join(n)).collect();
+        for f in &files {
+            std::fs::write(f, six()[0].path.to_string_lossy().as_bytes()).unwrap();
+        }
+        Arc::new(read_files(&files, &a.lib.tracks))
+    };
+    let (one, two) = (read(&a, &["1.m3u"]), read(&a, &["1.m3u", "2.m3u"]));
+    let tags = |discard| Dialog::Tags {
+        song: subject(),
+        form: None,
+        error: None,
+        saving: false,
+        discard,
+    };
+    let ask = |replace| {
+        Dialog::Backup(Box::new(backup::Ask {
+            path: PathBuf::new(),
+            sections: Default::default(),
+            replace,
+        }))
+    };
+    let name = |rename: Option<&str>| Dialog::Name {
+        rename: rename.map(str::to_string),
+        songs: Vec::new(),
+        value: "Road".into(),
+        failed: false,
+    };
+    let preset = || "Bass".to_string();
+    let dialogs: Vec<Box<dyn Fn() -> Dialog + '_>> = vec![
+        Box::new(|| name(None)),
+        Box::new(|| name(Some("x"))),
+        Box::new(|| tags(false)),
+        Box::new(|| tags(true)),
+        Box::new(|| Dialog::HistoryOff),
+        Box::new(|| Dialog::ClearHistory),
+        Box::new(|| Dialog::AnalysisRetry(None)),
+        Box::new(|| Dialog::Output),
+        Box::new(|| Dialog::RestoreHidden),
+        Box::new(|| Dialog::SearchesOff),
+        Box::new(|| Dialog::ClearSearches),
+        Box::new(|| Dialog::AnalysisFailures),
+        Box::new(|| Dialog::RebuildSmart),
+        Box::new(|| Dialog::EqPreset(EqDialog::Save { value: preset() })),
+        Box::new(|| Dialog::EqPreset(EqDialog::Delete { name: preset() })),
+        Box::new(|| Dialog::HowSmart),
+        Box::new(|| Dialog::M3u(one.clone())),
+        Box::new(|| Dialog::M3u(two.clone())),
+        Box::new(|| ask(false)),
+        Box::new(|| ask(true)),
+        Box::new(|| {
+            Dialog::HistoryImported(Box::new(listens::Summary {
+                report: Default::default(),
+                offer_habits: true,
+            }))
+        }),
+        Box::new(|| {
+            Dialog::Duplicates(Box::new(duplicates::Ask {
+                merges: Vec::new(),
+                delete_files: false,
+                can_delete: false,
+            }))
+        }),
+        Box::new(|| {
+            Dialog::Delete(Box::new(delete::Ask {
+                targets: Vec::new(),
+                title: None,
+            }))
+        }),
+        Box::new(|| {
+            Dialog::AddFile(Box::new(add_file::Ask {
+                file: PathBuf::new(),
+                folders: vec!["/m".into()],
+                chosen: 0,
+                copying: None,
+            }))
+        }),
+    ];
+    let mut cut = Vec::new();
+    for lang in Lang::ALL {
+        i18n::set(lang);
+        let labels = [
+            s::cancel(),
+            s::close(),
+            s::save(),
+            s::create(),
+            s::rename(),
+            s::discard(),
+            s::keep_editing(),
+            s::delete_existing(),
+            s::keep_existing(),
+            s::delete(),
+            s::clear(),
+            s::restore(),
+            s::smart_rebuild(),
+            s::analysis_retry_continue_no(),
+            s::analysis_retry_continue_yes(),
+            s::analysis_retry_all(),
+            s::add_favorite(),
+            s::new_playlist(),
+            &s::new_playlist_count(2),
+            s::backup_replace(),
+            s::backup_merge(),
+            s::history_import_habits_on(),
+            s::add_to_library(),
+        ]
+        .map(str::to_string);
+        for width in [390.0, 1280.0] {
+            a.size = Size::new(width, 800.0);
+            for (n, dialog) in dialogs.iter().enumerate() {
+                a.x.dialog = Some(dialog());
+                for (words, b) in texts(&r, &a) {
+                    // A title in the same words is larger than a button's.
+                    if b.height > 18.5 || !labels.contains(&words) {
+                        continue;
+                    }
+                    let ty = crate::theme::Type::new(13.0, 18.0, crate::theme::MEDIUM);
+                    let whole = crate::ui::widgets::clip::line(&words, ty, f32::INFINITY);
+                    // The ruler shapes a label up to 2 % wider than the button does.
+                    if whole.min_bounds().width * 0.98 > b.width + 1.0 || b.x < 0.0 {
+                        cut.push(format!("{lang:?} {width} dialog {n}: {words}"));
+                    }
+                }
+            }
+        }
+    }
+    i18n::set(Lang::En);
+    assert!(cut.is_empty(), "{cut:#?}");
+}
+
+fn mix_of(a: &App, songs: &[usize]) -> Arc<[String]> {
+    a.ids(songs).into()
+}
+
+fn subject() -> Arc<Track> {
+    Arc::new(six().remove(0))
+}
+
+fn dialog_song(a: &App) -> Option<String> {
+    match a.x.dialog.as_ref()? {
+        Dialog::Info(info) => Some(info.song.title.clone()),
+        Dialog::Tags { song, .. } => Some(song.title.clone()),
+        _ => None,
+    }
+}

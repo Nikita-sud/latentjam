@@ -349,7 +349,7 @@ pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
     if songs.is_empty() {
         let body = column![
             hero,
-            container(empty_state(p, s::playlists_empty(), "", None)).height(Length::Fixed(160.0))
+            container(empty_state(p, s::playlist_empty(), "", None)).height(Length::Fixed(160.0))
         ];
         return main_area(
             app,

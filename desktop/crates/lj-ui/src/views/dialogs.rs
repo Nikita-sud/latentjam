@@ -4,6 +4,7 @@
 //! Dialogs over the window (New playlist / Rename, Information, Edit tags, the history
 //! questions) and the snackbar with Undo.
 
+use iced::alignment::Horizontal;
 use iced::widget::{
     center, column, container, mouse_area, opaque, row, scrollable, text, text_editor, text_input,
     Space,
@@ -82,14 +83,12 @@ pub(super) fn title<'a>(app: &'a App, t: &str) -> El<'a> {
     )
 }
 
+/// A dialog's answers at its end side; those that do not fit in a line go under it.
 pub(super) fn buttons<'a>(items: Vec<El<'a>>) -> El<'a> {
-    let mut r = row![Space::new().width(Length::Fill)]
-        .spacing(8)
-        .align_y(Alignment::Center);
-    for i in items {
-        r = r.push(i);
-    }
-    r.into()
+    let line = row(items).spacing(8).align_y(Alignment::Center).wrap();
+    container(line.vertical_spacing(8).align_x(Horizontal::Right))
+        .align_right(Length::Fill)
+        .into()
 }
 
 /// A 40 px field with its caption 12 px above.
@@ -258,16 +257,10 @@ fn eq_preset_dialog<'a>(
 fn info_dialog<'a>(app: &'a App, f: &Frame, info: &'a crate::app::extra::Info) -> El<'a> {
     let p = app.look.p;
     let look = app.look;
-    let song = app.lib.songs.get(info.song);
-    let picture = song.and_then(|_| app.thumb(info.song, (96.0, 12.0)));
-    let (t, a) = song
-        .map(|_| {
-            (
-                app.lib.title(info.song).to_string(),
-                app.lib.artist(info.song).to_string(),
-            )
-        })
-        .unwrap_or_default();
+    let picture = app.thumb_of_track(&info.song, (96.0, 12.0));
+    let (t, a) = (info.song.title.clone(), info.song.artist_line());
+    // Where the song is now; gone, there is nothing to edit.
+    let song = app.lib.by_id.get(&info.song.id.0).copied();
     let head = row![
         cover(p, picture, 96.0, app.look.r(12.0), 1.0),
         column![
@@ -292,7 +285,7 @@ fn info_dialog<'a>(app: &'a App, f: &Frame, info: &'a crate::app::extra::Info) -
             .spacing(12),
         );
     }
-    let can_edit = !info.loading;
+    let edit = song.filter(|_| !info.loading);
     let body = column![
         head,
         container(bar_at_end(
@@ -308,7 +301,7 @@ fn info_dialog<'a>(app: &'a App, f: &Frame, info: &'a crate::app::extra::Info) -
                 s::edit_tags(),
                 None,
                 40.0,
-                can_edit.then(|| x(X::EditTags(std::sync::Arc::from([info.song]))))
+                edit.map(|i| x(X::EditTags(std::sync::Arc::from([i]))))
             ),
             kind_button(
                 look,
@@ -533,30 +526,24 @@ fn box_style(p: Pal, r: f32, bad: bool, status: text_input::Status) -> text_inpu
 fn tags_dialog<'a>(
     app: &'a App,
     f: &Frame,
-    song: usize,
+    song: &lj_core::Track,
     form: Option<&'a TagForm>,
     error: Option<&'a str>,
     saving: bool,
 ) -> El<'a> {
     let p = app.look.p;
     let look = app.look;
-    let current = app.thumb(song, PREVIEW);
+    let current = app.thumb_of_track(song, PREVIEW);
     let picture = match form {
         Some(f) => cover_picture(current, &f.cover),
         None => current,
     };
-    let path = app
-        .lib
-        .core
-        .get(song)
-        .map(|t| t.path.display().to_string())
-        .unwrap_or_default();
     // "Saved into the file itself" is not said of a file nothing is saved into.
     let read_only = form.is_some_and(|f| f.refused.is_some());
     let mut words = column![
         title(app, s::edit_tags()),
-        clip(app.lib.title(song).to_string(), BODY).color(p.dim),
-        clip(path, CAPTION).color(p.dim),
+        clip(song.title.clone(), BODY).color(p.dim),
+        clip(song.path.display().to_string(), CAPTION).color(p.dim),
     ]
     .spacing(2)
     .width(Length::Fill);
@@ -872,7 +859,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
             error,
             saving,
             ..
-        } => tags_dialog(app, f, *song, form.as_deref(), error.as_deref(), *saving),
+        } => tags_dialog(app, f, song, form.as_deref(), error.as_deref(), *saving),
         Dialog::Bulk {
             count,
             scope,

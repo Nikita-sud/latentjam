@@ -614,7 +614,7 @@ impl FileStore {
                 use std::io::Write;
                 let mut f = fs::File::create(&staged).ok()?;
                 f.write_all(&encoded).ok()?;
-                f.sync_all().ok()?;
+                lj_core::atomic_file::sync(&f).ok()?;
             }
             let back = fs::read(&staged).ok()?;
             let mut read = RowHash::new();
