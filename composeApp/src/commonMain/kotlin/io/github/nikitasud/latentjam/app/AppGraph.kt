@@ -185,7 +185,7 @@ object AppGraph {
             smartUserPlaylists.value = saved.smartUserPlaylists()
             smartPersonalPlaylists.value = saved.smartPersonalPlaylists()
             smartCompanionGroups.value = saved.smartCompanionMemberships()
-            playback.setSmartLibrary(eligible)
+            startSmartWithoutScreens(playback, settings.smartQueueLength.value, eligible)
             smartLibraryTracks.value = eligible
         }
     }
@@ -1505,6 +1505,23 @@ sealed interface AnalysisNotice {
     data class PausedAt(val done: Int, val total: Int) : AnalysisNotice
     data object PauseAction : AnalysisNotice
     data object ContinueAction : AnalysisNotice
+}
+
+/**
+ * What a process with no screen open tells playback of SMART: the library, and the queue length the listener chose,
+ * which only a screen gave it. Each of the two tops the queue up at once. A length under the default goes first, or
+ * the library would fill the queue past it; a longer one goes after, or its rows would be chosen from the short list
+ * the queue was started from.
+ */
+internal suspend fun startSmartWithoutScreens(
+    playback: PlaybackController,
+    queueLength: Int,
+    eligible: List<TrackDescriptor>,
+) {
+    val shorter = queueLength < DEFAULT_SMART_QUEUE_LENGTH
+    if (shorter) playback.setSmartQueueLength(queueLength)
+    playback.setSmartLibrary(eligible)
+    if (!shorter) playback.setSmartQueueLength(queueLength)
 }
 
 /** The last library and texts handed to analysis, for relaunches the UI does not drive. */

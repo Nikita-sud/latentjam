@@ -150,43 +150,46 @@ class QueueReconciliationTest {
         override suspend fun sources(): List<LibrarySource> = emptyList()
         override suspend fun setSourceEnabled(sourceId: String, enabled: Boolean) = Unit
     }
+}
 
-    /** A player that only keeps its queue. */
-    private class QueuePlayback(queue: List<TrackDescriptor>) : PlaybackController {
-        private val mutableState = MutableStateFlow(NowPlaying(queue = queue))
-        override val state: StateFlow<NowPlaying> = mutableState
-        val retained = ArrayList<Set<TrackId>>()
+/** A player that only keeps its queue. */
+internal class QueuePlayback(queue: List<TrackDescriptor>) : PlaybackController {
+    private val mutableState = MutableStateFlow(NowPlaying(queue = queue))
+    override val state: StateFlow<NowPlaying> = mutableState
+    val retained = ArrayList<Set<TrackId>>()
 
-        override suspend fun retainQueue(trackIds: Set<TrackId>) {
-            retained += trackIds
-            mutableState.value = NowPlaying(queue = mutableState.value.queue.filter { it.id in trackIds })
-        }
-        override suspend fun refreshTracks(tracks: List<TrackDescriptor>) = Unit
-        override suspend fun play(tracks: List<TrackDescriptor>, startIndex: Int, smartPlanPositions: Map<TrackId, Int>) = Unit
-        override suspend fun appendSmartPlan(tracks: List<TrackDescriptor>, smartPlanPositions: Map<TrackId, Int>) = Unit
-        override suspend fun setSmartLibrary(tracks: List<TrackDescriptor>) = Unit
-        override suspend fun setSmartQueueLength(length: Int) = Unit
-        override suspend fun invalidateSmartFuture() = Unit
-        override suspend fun togglePlayPause() = Unit
-        override suspend fun pause() = Unit
-        override suspend fun next() = Unit
-        override suspend fun previous() = Unit
-        override suspend fun seekTo(positionMs: Long) = Unit
-        override suspend fun playAt(queueIndex: Int) = Unit
-        override suspend fun cycleShuffleMode() = ShuffleMode.OFF
-        override suspend fun setShuffleMode(mode: ShuffleMode) = Unit
-        override suspend fun restoreQueue(
-            tracks: List<TrackDescriptor>,
-            startIndex: Int,
-            positionMs: Long,
-            sourceTracks: List<TrackDescriptor>?,
-            smartContinuationIds: Set<TrackId>,
-            smartPlanPositions: Map<TrackId, Int>,
-        ) = Unit
-        override suspend fun cycleRepeatMode() = RepeatMode.OFF
-        override suspend fun playNext(track: TrackDescriptor) = Unit
-        override suspend fun addToQueue(track: TrackDescriptor) = Unit
-        override suspend fun moveQueueItem(from: Int, to: Int) = Unit
-        override suspend fun removeQueueItem(index: Int) = Unit
+    /** What SMART was told, in order. */
+    val smart = ArrayList<Any>()
+
+    override suspend fun retainQueue(trackIds: Set<TrackId>) {
+        retained += trackIds
+        mutableState.value = NowPlaying(queue = mutableState.value.queue.filter { it.id in trackIds })
     }
+    override suspend fun refreshTracks(tracks: List<TrackDescriptor>) = Unit
+    override suspend fun play(tracks: List<TrackDescriptor>, startIndex: Int, smartPlanPositions: Map<TrackId, Int>) = Unit
+    override suspend fun appendSmartPlan(tracks: List<TrackDescriptor>, smartPlanPositions: Map<TrackId, Int>) = Unit
+    override suspend fun setSmartLibrary(tracks: List<TrackDescriptor>) { smart.add(tracks) }
+    override suspend fun setSmartQueueLength(length: Int) { smart.add(length) }
+    override suspend fun invalidateSmartFuture() = Unit
+    override suspend fun togglePlayPause() = Unit
+    override suspend fun pause() = Unit
+    override suspend fun next() = Unit
+    override suspend fun previous() = Unit
+    override suspend fun seekTo(positionMs: Long) = Unit
+    override suspend fun playAt(queueIndex: Int) = Unit
+    override suspend fun cycleShuffleMode() = ShuffleMode.OFF
+    override suspend fun setShuffleMode(mode: ShuffleMode) = Unit
+    override suspend fun restoreQueue(
+        tracks: List<TrackDescriptor>,
+        startIndex: Int,
+        positionMs: Long,
+        sourceTracks: List<TrackDescriptor>?,
+        smartContinuationIds: Set<TrackId>,
+        smartPlanPositions: Map<TrackId, Int>,
+    ) = Unit
+    override suspend fun cycleRepeatMode() = RepeatMode.OFF
+    override suspend fun playNext(track: TrackDescriptor) = Unit
+    override suspend fun addToQueue(track: TrackDescriptor) = Unit
+    override suspend fun moveQueueItem(from: Int, to: Int) = Unit
+    override suspend fun removeQueueItem(index: Int) = Unit
 }
