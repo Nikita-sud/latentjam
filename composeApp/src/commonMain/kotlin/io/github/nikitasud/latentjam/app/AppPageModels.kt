@@ -631,6 +631,9 @@ internal class ShellSheets {
     var showSelectionRemoval by mutableStateOf(false)
     var worldTarget by mutableStateOf<ForYouCard?>(null)
 
+    /** The order of a selection made on the Artists or the Genres tab. */
+    val groupSelection = GroupSelectionOrder()
+
     // A playlist file read and matched, waiting for the listener to choose where it goes.
     var m3uImportOffer by mutableStateOf<M3uImportOffer?>(null)
 }

@@ -1373,21 +1373,28 @@ private fun AppShell(
         }
         val selectedTracks = remember(
             catalog, groupSortOrders, albumTabTracks, songsBrowse, selectedTrackIds,
-            selectedCollection, selectedTab,
+            selectedCollection, selectedTab, artistAlbumSortChoice,
         ) {
             // Selection is empty during ordinary browsing. Avoid duplicating the Songs list's
             // whole-library O(n log n) sort on every direction change just to produce emptyList().
-            if (selectedTrackIds.isEmpty()) return@remember emptyList()
+            if (selectedTrackIds.isEmpty()) {
+                sheets.groupSelection.forget()
+                return@remember emptyList()
+            }
             // On a group tab the selection was made album-by-album (folder-by-folder, …), so it
             // plays in group order — a selected album keeps its own track order instead of being
-            // reshuffled into the Songs sort.
+            // reshuffled into the Songs sort, and a selected artist or genre that of its page.
             val groupOrderedSource = selectedCollection
                 ?.takeIf { it.allowsTrackSelection }
                 ?.tracks
                 ?: when (selectedTab) {
                     StartPage.ALBUMS -> albumTabTracks
-                    StartPage.ARTISTS -> groupOrderedCatalog?.artists?.flatMap { it.tracks }
-                    StartPage.GENRES -> groupOrderedCatalog?.genres?.flatMap { it.tracks }
+                    StartPage.ARTISTS -> groupOrderedCatalog?.let { shown ->
+                        sheets.groupSelection.artists(shown.artists, artistAlbumSortChoice, selectedTrackIds)
+                    }
+                    StartPage.GENRES -> groupOrderedCatalog?.let { shown ->
+                        sheets.groupSelection.genres(shown.genres, selectedTrackIds)
+                    }
                     StartPage.FOLDERS -> groupOrderedCatalog?.let { shown ->
                         folderTabSelectionOrder(shown, groupSortOrders.folders, selectedTrackIds, settings.folderView.value)
                     }
