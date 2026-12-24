@@ -507,12 +507,21 @@ internal class PlaylistsState {
     /** Whether [playCounts] came from the history (it starts empty, before the first read). */
     var playCountsLoaded by mutableStateOf(false)
         private set
-    private var favoritesFollowedWithCounts = false
+
+    /** Whether a refresh of an open page of one kind ran to its end with loaded counts. */
+    private class PlaysOrder {
+        var followedWithCounts = false
+    }
+    private val favoritesOrder = PlaysOrder()
+    private val playlistOrder = PlaysOrder()
 
     fun publishStats(plays: Map<TrackId, Int>, lastListenedAt: Map<TrackId, Long>) {
         // A first read with no listens equals the empty counts every page was sorted with so far, and
         // re-runs nothing that would record it.
-        if (!playCountsLoaded && plays.isEmpty()) favoritesFollowedWithCounts = true
+        if (!playCountsLoaded && plays.isEmpty()) {
+            favoritesOrder.followedWithCounts = true
+            playlistOrder.followedWithCounts = true
+        }
         playCounts = plays
         lastPlayedAt = lastListenedAt
         playCountsLoaded = true
@@ -523,12 +532,17 @@ internal class PlaylistsState {
      * only when the previous refresh already had loaded counts, so the page was sorted with them. A page
      * opened before the first read was sorted with every count at 0, so it re-sorts once when they arrive.
      */
-    suspend fun favoritesPlaysOrderSettled(): Boolean {
-        val settled = favoritesFollowedWithCounts
+    suspend fun favoritesPlaysOrderSettled(): Boolean = settled(favoritesOrder)
+
+    /** The same for an open playlist's page, on a refresh that follows the playlist. */
+    suspend fun playlistPlaysOrderSettled(): Boolean = settled(playlistOrder)
+
+    private suspend fun settled(order: PlaysOrder): Boolean {
+        val settled = order.followedWithCounts
         val loaded = playCountsLoaded
         // Counted only for a refresh that ran to its end: one cancelled by the next sorted nothing.
         currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
-            if (cause == null && loaded) favoritesFollowedWithCounts = true
+            if (cause == null && loaded) order.followedWithCounts = true
         }
         return settled
     }

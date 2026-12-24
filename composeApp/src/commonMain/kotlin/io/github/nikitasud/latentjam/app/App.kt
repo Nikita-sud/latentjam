@@ -1571,7 +1571,15 @@ private fun AppShell(
 
         fun tracksOf(playlist: Playlist): List<TrackDescriptor> =
             playlist.trackIds.mapNotNull { tracksById[TrackId(it)] }
-        LaunchedEffect(playlistsState.playlists, tracks, selectedCollection?.playlistId, libraryIndexingRequest?.shadowed) {
+        LaunchedEffect(
+            playlistsState.playlists,
+            tracks,
+            selectedCollection?.playlistId,
+            libraryIndexingRequest?.shadowed,
+            // A page opened before the first read of the counts was sorted without them.
+            playlistsState.playCountsLoaded,
+        ) {
+            val playsSettled = playlistsState.playlistPlaysOrderSettled()
             val songs = tracks ?: return@LaunchedEffect
             if (!playlistsState.playlistsLoaded) return@LaunchedEffect
             val openPage = selectedCollection?.takeIf { it.playlistId != null } ?: return@LaunchedEffect
@@ -1585,7 +1593,7 @@ private fun AppShell(
                 playlist = playlist,
                 resolved = resolved,
                 customArtworkUri = playlistCoverUri(playlist.customArtworkRef),
-                byPlays = orders.forPlaylist(playlist.id).sort == io.github.nikitasud.latentjam.library.PlaylistSort.PLAYS,
+                byPlays = playsSettled && orders.forPlaylist(playlist.id).sort == io.github.nikitasud.latentjam.library.PlaylistSort.PLAYS,
             ) { page ->
                 page.inChosenOrder(
                     orders,

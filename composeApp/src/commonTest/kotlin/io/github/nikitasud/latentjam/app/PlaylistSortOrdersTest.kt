@@ -225,6 +225,19 @@ internal class PlaylistSortOrdersTest {
         assertEquals(false, async { other.favoritesPlaysOrderSettled() }.await())
     }
 
+    /** A pinned shortcut opens its playlist on a cold start before the history is read. */
+    @Test
+    fun aPlaylistPageOpenedBeforeTheCountsReSortsOnceWhenTheyArrive() = runTest {
+        val state = PlaylistsState()
+        suspend fun refresh(): Boolean = async { state.playlistPlaysOrderSettled() }.await()
+        assertEquals(false, refresh(), "opened before the counts: sorted with every count at 0")
+        state.publishStats(mapOf(TrackId("a") to 1), emptyMap())
+        async { state.favoritesPlaysOrderSettled() }.await()
+        assertEquals(false, refresh(), "the counts arrive: the page re-sorts once, whatever Favorites did")
+        state.publishStats(mapOf(TrackId("a") to 2), emptyMap())
+        assertEquals(true, refresh(), "a listen after that keeps the order")
+    }
+
     @Test
     fun aFirstReadWithNoListensSettlesTheFavoritesOrderAtOnce() = runTest {
         // No listens yet: the empty counts re-run nothing, and every page was sorted with them already.
