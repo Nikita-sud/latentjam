@@ -806,6 +806,12 @@ hi: जो फ़ाइलें रीसायकल बिन ने नह�
 en: Files another track in the library also plays, hidden instead: %1$d.
 hi: जिन फ़ाइलों का इस्तेमाल लाइब्रेरी का कोई दूसरा ट्रैक भी करता है, उन्हें इसके बजाय छिपाया गया: %1$d।
 
+[dup_kept_unread]
+## After dup_result_trash: files that were not moved because the copy to keep, checked right before,
+## was not there or could not be read; %1$d is how many.
+en: Files kept because the copy to keep could not be read: %1$d.
+hi: रखी गई फ़ाइलें, क्योंकि रखी जाने वाली कॉपी पढ़ी नहीं जा सकी: %1$d।
+
 [dup_stopped]
 ## Before dup_result_trash when the merge stopped part-way (a playlist or the hearts changed
 ## meanwhile, or could not be written).

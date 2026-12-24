@@ -803,6 +803,12 @@ ko: 휴지통으로 옮기지 못해 대신 숨긴 파일: %1$d개.
 en: Files another track in the library also plays, hidden instead: %1$d.
 ko: 라이브러리의 다른 곡도 사용하므로 대신 숨긴 파일: %1$d개.
 
+[dup_kept_unread]
+## After dup_result_trash: files that were not moved because the copy to keep, checked right before,
+## was not there or could not be read; %1$d is how many.
+en: Files kept because the copy to keep could not be read: %1$d.
+ko: 남길 사본을 읽을 수 없어 그대로 둔 파일: %1$d개
+
 [dup_stopped]
 ## Before dup_result_trash when the merge stopped part-way (a playlist or the hearts changed
 ## meanwhile, or could not be written).

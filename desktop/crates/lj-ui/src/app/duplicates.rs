@@ -170,6 +170,9 @@ pub fn trash_merge_note(m: &Merged, report: &super::delete::Report) -> String {
             words.push(fmt(tmpl::dup_kept_same(), &[&report.shared.len()]));
         }
     }
+    if report.unread > 0 {
+        words.push(fmt(tmpl::dup_kept_unread(), &[&report.unread]));
+    }
     words.join(" ")
 }
 
@@ -543,7 +546,10 @@ impl Drop for ListsLock {
 }
 
 struct DeleteJob {
+    /// Each copy that goes, by its id.
     paths: HashMap<String, PathBuf>,
+    /// Each kept track, by its id: its file must be there and read before a copy of it goes.
+    keep: HashMap<String, PathBuf>,
     folders: Vec<PathBuf>,
     /// The files of every track that stays: the kept copies and the rest of the library. A copy
     /// whose file one of them plays (through a link, or as another name of it) is not trashed.
@@ -737,10 +743,27 @@ enum Fit {
     Unknown,
 }
 
+/// The kept tracks of the merge left in `dir`, if there is one, whose files cannot be read now:
+/// it is not finished into them ([`its_stores`]). Asked before the data folder's lock is taken: a
+/// slow drive holds up no listen and no list.
+fn left_unread(dir: &Path) -> HashSet<String> {
+    let Ok(Pending::Merge(record)) = pending::read(dir) else {
+        return HashSet::new();
+    };
+    record
+        .groups
+        .into_iter()
+        .map(|(kept, _)| kept)
+        .filter(|kept| {
+            !lj_core::pathcodec::decode(kept).is_some_and(|p| super::delete::can_be_read(&p))
+        })
+        .collect()
+}
+
 /// Whether the merge of `record` is still the listener's to finish over the stores as they are.
-/// Every kept track must still be in the library (its file there, not hidden): references are
-/// not moved onto a track the library no longer has. A merge that stopped with the program
-/// running is finished only over the copies as it left them: one shown again, hearted, put in a
+/// Every kept track must still be in the library (its file there and read, so not one of
+/// `unread`, and not hidden): references are not moved onto a track the library no longer has.
+/// A merge that stopped with the program running is finished only over the copies as it left them: one shown again, hearted, put in a
 /// playlist, played or marked since, or brought back by a restore, is the listener's doing,
 /// which a finish would undo. A record the program stopped in is the stores as the stop left
 /// them: no one could change them since.
@@ -748,13 +771,14 @@ fn its_stores(
     dir: &Path,
     history: &ListeningHistory<FileHistoryStore>,
     record: &PendingMerge,
+    unread: &HashSet<String>,
 ) -> Fit {
     let Ok(hidden) = HiddenTracks::in_dir(dir).load() else {
         return Fit::Unknown;
     };
     for (kept, _) in &record.groups {
-        if !lj_core::pathcodec::decode(kept).is_some_and(|p| p.is_file()) {
-            return Fit::Not("a kept track's file is not there");
+        if unread.contains(kept) {
+            return Fit::Not("a kept track's file is not there or cannot be read");
         }
         if hidden.contains(kept) {
             return Fit::Not("a kept track is hidden");
@@ -801,10 +825,11 @@ fn finish_record(
     log: &Log<'_>,
     hearts: &super::hearts::HeartTimes,
     record: PendingMerge,
+    unread: &HashSet<String>,
 ) -> Leftover {
     let copies = record.pairs().len();
     let history = log.history;
-    match its_stores(dir, history, &record) {
+    match its_stores(dir, history, &record, unread) {
         Fit::Its => {}
         Fit::Not(why) => {
             eprintln!("[duplicates] a merge left part-way is not finished: {why}");
@@ -846,10 +871,16 @@ fn finish_record(
 }
 
 /// Under the data folder's lock: finishes the merge whose record is in `dir`, if there is one.
-fn finish_left(dir: &Path, log: &Log<'_>, hearts: &super::hearts::HeartTimes) -> Leftover {
+/// `unread`: [`left_unread`], from before the lock.
+fn finish_left(
+    dir: &Path,
+    log: &Log<'_>,
+    hearts: &super::hearts::HeartTimes,
+    unread: &HashSet<String>,
+) -> Leftover {
     match pending::read(dir) {
         Ok(Pending::None) => Leftover::None,
-        Ok(Pending::Merge(record)) => finish_record(dir, log, hearts, record),
+        Ok(Pending::Merge(record)) => finish_record(dir, log, hearts, record, unread),
         Ok(Pending::Damaged) => {
             // Logged by `keep_aside`; one that cannot be moved stays where it is, never written over.
             let _ = lj_core::atomic_file::keep_aside(
@@ -871,8 +902,9 @@ fn finish_logged(dir: &Path, log: &Log<'_>, hearts: &super::hearts::HeartTimes) 
     if !pending::exists(dir) {
         return Leftover::None;
     }
+    let unread = left_unread(dir);
     let _data = ListsLock::take(log.history);
-    finish_left(dir, log, hearts)
+    finish_left(dir, log, hearts, &unread)
 }
 
 /// For the start: a duplicate merge the program did not see to its end (stopped, or a store that
@@ -915,12 +947,14 @@ struct Recorded {
 /// record stays because it could not be finished, this one changes nothing, as its record would
 /// go over that one. A record whose merge is whole but that could not be taken away is gone over.
 /// A merge that stopped before it changed anything takes its record away; one that stopped after
-/// writes down what the stores hold of its copies ([`note_stopped`]).
+/// writes down what the stores hold of its copies ([`note_stopped`]). `unread`: [`left_unread`],
+/// from before the lock.
 fn merge_recorded(
     dir: &Path,
     log: &Log<'_>,
     merges: &[(DuplicateGroup, String)],
     hearts: &super::hearts::HeartTimes,
+    unread: &HashSet<String>,
 ) -> Recorded {
     let refused = |e: String, aside: bool| Recorded {
         outcome: MergeOutcome {
@@ -930,7 +964,7 @@ fn merge_recorded(
         pending: None,
         aside,
     };
-    let before = finish_left(dir, log, hearts);
+    let before = finish_left(dir, log, hearts, unread);
     let aside = before == Leftover::SetAside;
     let blocked = match before {
         Leftover::None | Leftover::Finished(_) => false,
@@ -979,6 +1013,12 @@ fn merge_recorded(
 /// the Trash refused, or one a kept track plays, is merged and hidden with an Undo, as without
 /// the Trash. None for a copy whose file went: its file is in the Trash.
 ///
+/// No copy goes unless the file of the track that stands for it can be read, asked of the file
+/// itself and not of the library's list. It is asked first, before a store changes: a group whose
+/// kept file cannot be read is left out, its files, rows and hearts as they were, and the other
+/// groups go on. It is asked again right before each copy's file goes, as a drive can go away
+/// meanwhile: a copy left by that is merged and hidden with an Undo, as one the Trash refused.
+///
 /// A merge that stops in its first part moves no file: what it merged has an Undo, as without
 /// the Trash. A program stopped after the first part leaves a merge without the Trash, the
 /// copies hidden; stopped among the files, some files in the Trash, each of a copy whose rows,
@@ -999,19 +1039,22 @@ fn merge_job(job: MergeJob) -> Merged {
         #[cfg(test)]
         before: before.as_deref(),
     };
-    let keys = merges.iter().map(|(g, _)| g.key()).collect();
+    let keys_of = |merges: &[(DuplicateGroup, String)]| -> Vec<String> {
+        merges.iter().map(|(g, _)| g.key()).collect()
+    };
+    let unread = left_unread(&dir);
     let Some(d) = delete else {
         let _data = ListsLock::take(&history);
         let Recorded {
             outcome,
             pending,
             aside,
-        } = merge_recorded(&dir, &log, &merges, &hearts);
+        } = merge_recorded(&dir, &log, &merges, &hearts, &unread);
         return Merged {
             ok: outcome.error.is_none(),
             merged: outcome.journal.merged.len(),
             journal: outcome.journal,
-            keys,
+            keys: keys_of(&merges),
             deleted: None,
             pending,
             aside,
@@ -1024,8 +1067,34 @@ fn merge_job(job: MergeJob) -> Merged {
             ok: false,
             merged: 0,
             journal: MergeJournal::default(),
-            keys,
+            keys: keys_of(&merges),
             deleted: Some(super::delete::Report::default()),
+            pending: None,
+            aside: false,
+        };
+    }
+    let (merges, left_out): (Vec<_>, Vec<_>) = merges.into_iter().partition(|(_, kept)| {
+        (d.keep.get(kept)).is_some_and(|p| super::delete::can_stand_for_copies(p))
+    });
+    let keys = keys_of(&merges);
+    let copies_left_out = lj_duplicates::duplicate_copies_to_remove(&left_out);
+    let mut report = super::delete::Report {
+        unread: copies_left_out.len(),
+        ..Default::default()
+    };
+    if !left_out.is_empty() {
+        eprintln!(
+            "[duplicates] {} groups left as they are: the copy to keep cannot be read",
+            left_out.len()
+        );
+    }
+    if merges.is_empty() {
+        return Merged {
+            ok: true,
+            merged: 0,
+            journal: MergeJournal::default(),
+            keys,
+            deleted: Some(report),
             pending: None,
             aside: false,
         };
@@ -1036,7 +1105,7 @@ fn merge_job(job: MergeJob) -> Merged {
         aside,
     } = {
         let _data = ListsLock::take(&history);
-        merge_recorded(&dir, &log, &merges, &hearts)
+        merge_recorded(&dir, &log, &merges, &hearts, &unread)
     };
     if all.error.is_some() {
         return Merged {
@@ -1044,7 +1113,7 @@ fn merge_job(job: MergeJob) -> Merged {
             merged: all.journal.merged.len(),
             journal: all.journal,
             keys,
-            deleted: Some(super::delete::Report::default()),
+            deleted: Some(report),
             pending,
             aside,
         };
@@ -1061,7 +1130,16 @@ fn merge_job(job: MergeJob) -> Merged {
         })
         .collect();
     let mut kept = super::delete::Kept::of(d.staying.iter().map(PathBuf::as_path));
-    let report = super::delete::delete_files(&targets, &d.folders, &mut kept, &d.trash);
+    // The copies of the groups left out are tracks that stay, too.
+    for path in copies_left_out.iter().filter_map(|t| d.paths.get(&t.id.0)) {
+        kept.add(path);
+    }
+    let keep: HashMap<String, PathBuf> = (all.journal.merged.iter())
+        .filter_map(|(copy, to)| d.keep.get(to).map(|p| (copy.clone(), p.clone())))
+        .collect();
+    let left_out = report.unread;
+    report = super::delete::delete_copies(&targets, &d.folders, &mut kept, &keep, &d.trash);
+    report.unread += left_out;
     let went: HashSet<String> = report.deleted.iter().cloned().collect();
     let journal = {
         let _data = ListsLock::take(&history);
@@ -1173,8 +1251,13 @@ impl App {
                 .into_iter()
                 .map(|t| t.id.0)
                 .collect();
+            let keep: HashSet<&str> = merges.iter().map(|(_, kept)| kept.as_str()).collect();
             DeleteJob {
                 paths: self.copy_paths(&merges),
+                keep: (self.lib.core.iter())
+                    .filter(|t| keep.contains(t.id.0.as_str()))
+                    .map(|t| (t.id.0.clone(), t.path.clone()))
+                    .collect(),
                 folders: self.library.folders().to_vec(),
                 staying: self.paths_staying(&going.iter().map(String::as_str).collect()),
                 trash: super::delete::until_the_end(&self.x.delete.trash, &self.deps.writing),

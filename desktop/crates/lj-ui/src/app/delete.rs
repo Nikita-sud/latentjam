@@ -11,8 +11,8 @@
 //! the covers are left to that scan, as the phone leaves them; files beside a track (an `.lrc`)
 //! stay, because the phone has no rule for them.
 
-use std::collections::HashSet;
-use std::io;
+use std::collections::{HashMap, HashSet};
+use std::io::{self, Read as _, Seek as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -77,6 +77,9 @@ pub struct Report {
     /// The ids whose files stayed because another track of the library plays the same file
     /// ([`Kept`]).
     pub shared: Vec<String>,
+    /// How many copies of a duplicates merge stayed because the file of the copy to keep could
+    /// not be read ([`delete_copies`]); none in a plain delete.
+    pub unread: usize,
 }
 
 impl Report {
@@ -178,13 +181,25 @@ pub fn inside_folders(path: &Path, folders: &[PathBuf]) -> bool {
     })
 }
 
-/// Which file a path plays, links followed: the device and inode on Unix, the volume serial
-/// number and file index on Windows. `None` when it cannot be told.
-fn file_identity(path: &Path) -> Option<(u64, u64)> {
+/// Which file a path plays, links followed: the system's numbers for it, never its name, size or
+/// date (two copies on an exFAT drive may share all three).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct FileId {
+    /// The device and inode on Unix, the volume serial number and file index on Windows.
+    id: (u64, u64),
+    /// How many names (hard links) the file has.
+    links: u64,
+}
+
+/// The [`FileId`] of a path; `None` when it cannot be told.
+fn file_identity(path: &Path) -> Option<FileId> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        std::fs::metadata(path).ok().map(|m| (m.dev(), m.ino()))
+        std::fs::metadata(path).ok().map(|m| FileId {
+            id: (m.dev(), m.ino()),
+            links: m.nlink(),
+        })
     }
     #[cfg(windows)]
     {
@@ -204,11 +219,12 @@ fn file_identity(path: &Path) -> Option<(u64, u64)> {
         // SAFETY: the handle is open for the call; the structure is plain data the call fills.
         let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
         let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut info) };
-        (ok != 0).then(|| {
-            (
+        (ok != 0).then(|| FileId {
+            id: (
                 u64::from(info.dwVolumeSerialNumber),
                 (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
-            )
+            ),
+            links: u64::from(info.nNumberOfLinks),
         })
     }
     #[cfg(not(any(unix, windows)))]
@@ -218,11 +234,39 @@ fn file_identity(path: &Path) -> Option<(u64, u64)> {
     }
 }
 
+/// Whether the file at `path` is there and can be read: a file (links followed) that is not
+/// empty, opened now and read at both ends. The library's list alone does not say so: the file may
+/// have gone, or its drive, since the last scan. Waits as long as the drive does: not for the
+/// window's thread, nor under a lock.
+pub fn can_be_read(path: &Path) -> bool {
+    let read = || -> io::Result<()> {
+        // Asked before it is opened: opening a pipe would wait for its other end.
+        if !std::fs::metadata(path)?.is_file() {
+            return Err(io::Error::other("not a file"));
+        }
+        let mut file = std::fs::File::open(path)?;
+        let len = file.metadata()?.len();
+        if len == 0 {
+            return Err(io::Error::other("an empty file"));
+        }
+        let mut part = vec![0u8; len.min(4096) as usize];
+        file.read_exact(&mut part)?;
+        file.seek(io::SeekFrom::Start(len - part.len() as u64))?;
+        file.read_exact(&mut part)
+    };
+    read()
+        .inspect_err(|e| eprintln!("[delete] {} cannot be read: {e}", path.display()))
+        .is_ok()
+}
+
+/// Whether copies of the track at `path` may go: its file can be read, and which file it is can
+/// be told, so that a copy that is the same file is seen.
+pub fn can_stand_for_copies(path: &Path) -> bool {
+    can_be_read(path) && file_identity(path).is_some()
+}
+
 /// `path` as one spelling: its folder resolved, its own name as it is (a link stays the link).
-fn spelled(
-    path: &Path,
-    folders: &mut std::collections::HashMap<PathBuf, Option<PathBuf>>,
-) -> Option<PathBuf> {
+fn spelled(path: &Path, folders: &mut HashMap<PathBuf, Option<PathBuf>>) -> Option<PathBuf> {
     let (parent, name) = (path.parent()?, path.file_name()?);
     let parent = folders
         .entry(parent.to_path_buf())
@@ -238,11 +282,64 @@ fn spelled(
 /// spelling of the same name cannot be told from a second name. A link itself may go: the
 /// Trash takes the link, not what it points at (`lj_platform::trash` names the path without
 /// resolving it), unless a kept track's own link chain passes through it.
+///
+/// A drive that does not number its files (some network ones) gives every one the same number, or
+/// zero. There a file is told by its place instead: two places are two files, unless it has
+/// several names, or its name is met again on another share, which may show the same folder.
 #[derive(Default)]
 pub struct Kept {
-    files: HashSet<(u64, u64)>,
+    /// The paths of the files, by their numbers.
+    files: HashMap<(u64, u64), Vec<PathBuf>>,
+    /// The files on drives that do not number them, by [`place`]: filled when first asked for.
+    places: HashSet<Place>,
+    identify: Identify,
     names: HashSet<PathBuf>,
-    folders: std::collections::HashMap<PathBuf, Option<PathBuf>>,
+    folders: HashMap<PathBuf, Option<PathBuf>>,
+}
+
+/// What tells a file's [`FileId`]: the system, or a test's own.
+struct Identify(fn(&Path) -> Option<FileId>);
+
+impl Default for Identify {
+    fn default() -> Self {
+        Identify(file_identity)
+    }
+}
+
+impl Identify {
+    /// Whether `id`, the number of the file at `path`, says nothing: zero, or its folder's too.
+    fn says_nothing(&self, path: &Path, id: (u64, u64)) -> bool {
+        id.1 == 0
+            || path
+                .canonicalize()
+                .ok()
+                .and_then(|p| (self.0)(p.parent()?))
+                .is_some_and(|folder| folder.id == id)
+    }
+}
+
+/// Where a file is, links followed, whatever the case it is spelled in.
+#[derive(PartialEq, Eq, Hash)]
+struct Place {
+    /// The drive or share its path starts with (Windows; empty elsewhere).
+    share: String,
+    path: String,
+    name: String,
+}
+
+fn place(path: &Path) -> Option<Place> {
+    let lower = |s: &std::ffi::OsStr| s.to_string_lossy().to_lowercase();
+    let path = path.canonicalize().ok()?;
+    // Before the case goes: "UNC" in small letters is no longer read as a share.
+    let share = match path.components().next() {
+        Some(std::path::Component::Prefix(p)) => lower(p.as_os_str()),
+        _ => String::new(),
+    };
+    Some(Place {
+        share,
+        path: lower(path.as_os_str()),
+        name: lower(path.file_name()?),
+    })
 }
 
 impl Kept {
@@ -257,8 +354,11 @@ impl Kept {
 
     /// One more track that stays.
     pub fn add(&mut self, path: &Path) {
-        if let Some(id) = file_identity(path) {
-            self.files.insert(id);
+        if let Some(file) = (self.identify.0)(path) {
+            self.files
+                .entry(file.id)
+                .or_default()
+                .push(path.to_path_buf());
         }
         // The links on the way (a link to a link to the file): each one a name it needs.
         let mut at = path.to_path_buf();
@@ -284,17 +384,32 @@ impl Kept {
     }
 
     /// Whether moving `path` to the Trash would take away what a kept track plays.
-    pub fn needs(&self, path: &Path) -> bool {
+    pub fn needs(&mut self, path: &Path) -> bool {
         let Ok(meta) = std::fs::symlink_metadata(path) else {
             return false;
         };
-        if spelled(path, &mut std::collections::HashMap::new())
-            .is_some_and(|name| self.names.contains(&name))
-        {
+        if spelled(path, &mut HashMap::new()).is_some_and(|name| self.names.contains(&name)) {
             return true;
         }
-        !meta.file_type().is_symlink()
-            && file_identity(path).is_some_and(|id| self.files.contains(&id))
+        if meta.file_type().is_symlink() {
+            return false;
+        }
+        let Some(file) = (self.identify.0)(path) else {
+            return false;
+        };
+        let Some(same_number) = self.files.get_mut(&file.id) else {
+            return false;
+        };
+        if file.links > 1 || !self.identify.says_nothing(path, file.id) {
+            return true;
+        }
+        self.places
+            .extend(same_number.drain(..).filter_map(|p| place(&p)));
+        let Some(at) = place(path) else {
+            return true;
+        };
+        self.places.contains(&at)
+            || (self.places.iter()).any(|p| p.share != at.share && p.name == at.name)
     }
 }
 
@@ -306,6 +421,30 @@ pub fn delete_files(
     targets: &[Target],
     folders: &[PathBuf],
     kept: &mut Kept,
+    trash: &Trash,
+) -> Report {
+    move_files(targets, folders, kept, None, trash)
+}
+
+/// [`delete_files`] for the copies of a duplicates merge, `keep` naming for each (by its id) the
+/// file of the track that stands for it. Right before a copy goes that file is read
+/// ([`can_stand_for_copies`]): where it cannot be, or its path is not known, the copy stays, as it
+/// may be the last one. So does a copy of which it cannot be told whether it is that same file.
+pub fn delete_copies(
+    targets: &[Target],
+    folders: &[PathBuf],
+    kept: &mut Kept,
+    keep: &HashMap<String, PathBuf>,
+    trash: &Trash,
+) -> Report {
+    move_files(targets, folders, kept, Some(keep), trash)
+}
+
+fn move_files(
+    targets: &[Target],
+    folders: &[PathBuf],
+    kept: &mut Kept,
+    keep: Option<&HashMap<String, PathBuf>>,
     trash: &Trash,
 ) -> Report {
     let mut report = Report::default();
@@ -321,6 +460,33 @@ pub fn delete_files(
             report.failed += 1;
             kept.add(&t.path);
             continue;
+        }
+        if let Some(keep) = keep {
+            match keep.get(&t.id).filter(|p| can_stand_for_copies(p)) {
+                // As it is now: it may have become a link to this copy since `kept` was made.
+                Some(path) => kept.add(path),
+                None => {
+                    eprintln!(
+                        "[delete] {} stays: the copy to keep cannot be read",
+                        t.path.display()
+                    );
+                    report.unread += 1;
+                    kept.add(&t.path);
+                    continue;
+                }
+            }
+            if !is_link(&t)
+                && std::fs::symlink_metadata(&t.path).is_ok()
+                && file_identity(&t.path).is_none()
+            {
+                eprintln!(
+                    "[delete] {} stays: which file it is cannot be told",
+                    t.path.display()
+                );
+                report.failed += 1;
+                kept.add(&t.path);
+                continue;
+            }
         }
         if kept.needs(&t.path) {
             eprintln!(
@@ -502,6 +668,7 @@ mod tests {
             failed,
             in_use: 0,
             shared: Vec::new(),
+            unread: 0,
         };
         assert_eq!(r(0, 0).message(), None);
         assert_eq!(r(1, 0).message().as_deref(), Some(s::track_deleted()));
@@ -584,14 +751,14 @@ mod tests {
         std::fs::write(&other, "another sound").unwrap();
 
         // The link kept: the file it points at is needed, through either spelling.
-        let kept = Kept::of([link.as_path()]);
+        let mut kept = Kept::of([link.as_path()]);
         assert!(kept.needs(&real));
         assert!(kept.needs(&music.join("a").join("..").join("b").join("x.mp3")));
         assert!(!kept.needs(&other));
         // The file kept: a link to it may go, as only the link goes.
         assert!(!Kept::of([real.as_path()]).needs(&link));
         // A link to the link kept: the link in the middle is needed, and the file.
-        let kept = Kept::of([chain.as_path()]);
+        let mut kept = Kept::of([chain.as_path()]);
         assert!(kept.needs(&link) && kept.needs(&real));
         // Another name of the same file (a hard link) counts as the same file.
         assert!(Kept::of([hard.as_path()]).needs(&real));
@@ -639,6 +806,64 @@ mod tests {
             .unwrap()
             .file_type()
             .is_symlink());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A drive that gives every file and folder one number, zero or not: two copies of the same
+    /// name, size and date in two folders are two files; the kept file itself, however spelled,
+    /// and a file of several names stay.
+    #[test]
+    fn on_a_drive_that_does_not_number_its_files_two_places_are_two_files() {
+        let root = std::env::temp_dir().join(format!("lj-delete-numbers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for sub in ["a", "b", "c"] {
+            std::fs::create_dir_all(root.join(sub)).unwrap();
+        }
+        let [kept_file, copy, other] = ["a", "b", "c"].map(|sub| root.join(sub).join("x.mp3"));
+        let date = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        for p in [&kept_file, &copy, &other] {
+            std::fs::write(p, "the sound").unwrap();
+            let file = std::fs::File::options().write(true).open(p).unwrap();
+            file.set_modified(date).unwrap();
+        }
+        let all: [fn(&Path) -> Option<FileId>; 2] = [
+            |_| {
+                Some(FileId {
+                    id: (5, 0),
+                    links: 1,
+                })
+            },
+            |_| {
+                Some(FileId {
+                    id: (5, 7),
+                    links: 1,
+                })
+            },
+        ];
+        for identify in all {
+            let mut kept = Kept {
+                identify: Identify(identify),
+                ..Kept::default()
+            };
+            kept.add(&other);
+            kept.add(&kept_file);
+            assert!(!kept.needs(&copy), "a file of its own goes");
+            assert!(kept.needs(&kept_file) && kept.needs(&other));
+            assert!(kept.needs(&root.join("b").join("..").join("a").join("x.mp3")));
+        }
+        let mut kept = Kept {
+            identify: Identify(|_| {
+                Some(FileId {
+                    id: (5, 0),
+                    links: 2,
+                })
+            }),
+            ..Kept::default()
+        };
+        kept.add(&kept_file);
+        assert!(kept.needs(&copy), "it may be another name of a kept file");
+        // The system's own numbers: two files, too.
+        assert!(!Kept::of([kept_file.as_path()]).needs(&copy));
         let _ = std::fs::remove_dir_all(&root);
     }
 
