@@ -212,6 +212,41 @@ internal class ArtistAlbumSectionsTest {
         assertEquals(2, artistAlbumSections(remaining.tracks, order, "Unknown album", remaining.albumKeys).size)
     }
 
+    /** X's "Hits" as two albums, told apart by their covers because Y has a "Hits" too: the page's rows. */
+    private fun rowsOfHits(chapters: List<TrackDescriptor>, order: SortChoice<AlbumSort>): List<String> {
+        val library = chapters + albumTrack("other", "Hits", "Y", 1, artworkUri = "cover://other")
+        val x = LibraryCatalog.build(library).artists.single { it.name == "X" }
+        val sections = artistAlbumSections(x.tracks, order, "Unknown album", x.albumKeysById())
+        assertEquals(2, sections.size)
+        return sections.map { it.tracks.single().id.value }
+    }
+
+    @Test
+    fun theDiscsOfOneAlbumStandInDiscOrderWhicheverWayThePageIsSorted() {
+        // One title and one year: only the last tie-break tells the two chapters apart. It was the order of their
+        // first titles, so disc 2, holding "alpha", stood and played before disc 1.
+        val discs = listOf(
+            albumTrack("zeta", "Hits", "X", 1, artworkUri = "cover://cd1").copy(discNumber = 1, year = 1981),
+            albumTrack("alpha", "Hits", "X", 1, artworkUri = "cover://cd2").copy(discNumber = 2, year = 1981),
+        )
+        for (sort in listOf(AlbumSort.YEAR, AlbumSort.TITLE)) for (direction in SongSortDirection.entries) {
+            val order = SortChoice(sort, direction)
+            assertEquals(listOf("zeta", "alpha"), rowsOfHits(discs, order), order.toString())
+        }
+    }
+
+    @Test
+    fun chaptersOfOneTitleWithoutDiscNumbersKeepTheirOrder() {
+        val releases = listOf(
+            albumTrack("zeta", "Hits", "X", 1, artworkUri = "cover://early"),
+            albumTrack("alpha", "Hits", "X", 1, artworkUri = "cover://late"),
+        )
+        for (sort in listOf(AlbumSort.YEAR, AlbumSort.TITLE)) for (direction in SongSortDirection.entries) {
+            val order = SortChoice(sort, direction)
+            assertEquals(listOf("alpha", "zeta"), rowsOfHits(releases, order), order.toString())
+        }
+    }
+
     @Test
     fun aTrackThatNamesNoAlbumIsInNoAlbumOfThePage() {
         val x = LibraryCatalog.build(twoLives + track("loose", album = " ").copy(artist = "X")).artists.single { it.name == "X" }
