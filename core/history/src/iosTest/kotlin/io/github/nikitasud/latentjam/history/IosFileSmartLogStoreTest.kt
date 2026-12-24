@@ -11,6 +11,7 @@ import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSUUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** The impression log's iOS file (stdio streaming): torn tails, the trim, the cap through [SmartImpressionLog]. */
@@ -34,6 +35,18 @@ class IosFileSmartLogStoreTest {
         assertEquals(listOf("one", "two"), lines(store))
         store.append("three\n")
         assertEquals(listOf("one", "two", "tor", "three"), lines(store))
+    }
+
+    @Test
+    fun aReadErrorIsNotTheEndOfTheLog() = withPath { path ->
+        // A directory opens for reading like a file, and every read of it fails.
+        assertTrue(NSFileManager.defaultManager.createDirectoryAtPath(path, true, null, null))
+        assertFailsWith<IllegalStateException> { lines(FileSmartLogStore { path }) }
+    }
+
+    @Test
+    fun aLogThatIsNotThereHasNoLines() = withPath { path ->
+        assertEquals(emptyList(), lines(FileSmartLogStore { path }))
     }
 
     @Test
