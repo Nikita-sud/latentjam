@@ -32,6 +32,17 @@ class KeptCopyCheckTest {
     }
 
     @Test
+    fun copiesOfOneNameAndDateOnACardAreTwoFiles() {
+        // exFAT and FAT keep no change time of their own: it is the modification time again, the same for both copies.
+        fun onCard(inode: Long, path: String?) = opened(stamp(inode, path, modifiedAt = 100, changedAt = 100))
+        val song = onCard(1, "/storage/1234-ABCD/Music/Album/Song.mp3")
+        assertTrue(isSafeToKeepOnly(song, listOf(onCard(2, "/storage/1234-ABCD/Music/Best of/Song.mp3"))))
+        // Seen through another mount, or at a place nobody told, it may still be the one file.
+        assertFalse(isSafeToKeepOnly(song, listOf(onCard(2, "/mnt/media_rw/1234-ABCD/Music/Album/Song.mp3"))))
+        assertFalse(isSafeToKeepOnly(song, listOf(onCard(2, null))))
+    }
+
+    @Test
     fun aKeptFileThatIsGoneOrCannotBeReadKeepsEveryCopy() {
         val copy = opened(stamp(2, "/storage/emulated/0/Download/Song.mp3"))
         assertFalse(isSafeToKeepOnly(CopyFile.Gone, listOf(copy)))

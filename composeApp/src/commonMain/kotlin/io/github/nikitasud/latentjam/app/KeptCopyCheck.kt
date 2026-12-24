@@ -35,9 +35,18 @@ internal data class FileStamp(
         if (path != null && path.equals(other.path, ignoreCase = true)) return true
         if (sizeBytes != other.sizeBytes) return false
         if (inode == other.inode) return true
+        // On a card (exFAT, FAT) the change time is the modification time again and tells nothing; two places on one
+        // volume do. Through two mounts one file has two places, so there only the times are left to go by.
+        if (modifiedAt == changedAt && other.modifiedAt == other.changedAt && isOnVolumeOf(other)) return false
         val name = path?.substringAfterLast('/')
         return modifiedAt == other.modifiedAt && changedAt == other.changedAt &&
             (name == null || other.path == null || name.equals(other.path.substringAfterLast('/'), ignoreCase = true))
+    }
+
+    /** Whether both paths are known and start at one storage volume, "/storage/1234-ABCD". */
+    private fun isOnVolumeOf(other: FileStamp): Boolean {
+        val volume = path?.split('/', limit = 4)?.takeIf { it.size == 4 && it[1] == "storage" }?.get(2) ?: return false
+        return other.path?.startsWith("/storage/$volume/", ignoreCase = true) == true
     }
 }
 
