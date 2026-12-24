@@ -92,6 +92,8 @@ pub struct AlacReader<R> {
     next: usize,
     /// Raw sample position below which decoded samples are dropped (after a seek).
     skip_to: u64,
+    /// A packet with sound in it has been read: the stream is one this decoder reads.
+    proven: bool,
     buf: Vec<u8>,
     raw: Vec<i32>,
     trims: (u64, u64),
@@ -126,6 +128,7 @@ impl<R: Read + Seek> AlacReader<R> {
             total: 0,
             next: 0,
             skip_to: 0,
+            proven: false,
             buf: Vec::new(),
             raw: Vec::new(),
             trims,
@@ -235,8 +238,36 @@ impl<R: Read + Seek> AlacReader<R> {
             .map_err(|e| Error::Decode(format!("lj-codec-alac: packet {i}: {e}")))
     }
 
+    /// The frames of packet `i`, which starts at sample `s` and cannot be decoded: as long as the
+    /// container says, all silent, so that what follows stays in its place.
+    ///
+    /// The error itself when it is the first packet, or when that one cannot be read either:
+    /// nothing shows then that this is a stream to be read at all.
+    fn silence(&mut self, i: usize, s: u64, error: Error) -> Result<usize> {
+        if i == 0 || !self.first_packet_reads() {
+            return Err(error);
+        }
+        let (t, duration) = self.src.time(i);
+        let long = self
+            .to_samples(t.saturating_add(duration))
+            .saturating_sub(s);
+        let n = long.min(u64::from(self.dec.config().frame_length)) as usize;
+        self.raw.clear();
+        self.raw.resize(n * self.channels, 0);
+        Ok(n)
+    }
+
+    fn first_packet_reads(&mut self) -> bool {
+        if !self.proven {
+            let mut raw = Vec::new();
+            self.proven = self.decode_packet_raw(0, &mut raw).is_ok() && self.dec.found_sound();
+        }
+        self.proven
+    }
+
     /// The next block as exact integers (sign-extended from the stream's bit depth), interleaved
-    /// in the output channel order. `Ok(None)` at the end.
+    /// in the output channel order. `Ok(None)` at the end. A damaged packet behind a good one is
+    /// silence.
     pub fn read_i32(&mut self, out: &mut Vec<i32>) -> Result<Option<Frames>> {
         let end = self.start_trim + self.total;
         let ch = self.channels;
@@ -253,10 +284,16 @@ impl<R: Read + Seek> AlacReader<R> {
             }
             self.src.read_packet(i, &mut self.buf)?;
             self.next += 1;
-            let n = self
-                .dec
-                .decode(&self.buf, &mut self.raw)
-                .map_err(|e| Error::Decode(format!("lj-codec-alac: packet {i}: {e}")))?;
+            let n = match self.dec.decode(&self.buf, &mut self.raw) {
+                Ok(n) => {
+                    self.proven |= self.dec.found_sound();
+                    n
+                }
+                Err(e) => {
+                    let error = Error::Decode(format!("lj-codec-alac: packet {i}: {e}"));
+                    self.silence(i, s, error)?
+                }
+            };
             let lo = s.max(self.start_trim).max(self.skip_to);
             let hi = (s + n as u64).min(end);
             if lo >= hi {

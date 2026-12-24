@@ -1104,3 +1104,77 @@ fn surround_comes_out_in_the_canonical_order_with_its_speakers() {
     odd.channel_layout_tag = Some((121 << 16) | 6);
     assert_eq!(odd.channel_layout().mask, 0);
 }
+
+/// A packet no reading makes sense of: it begins with an element ALAC does not have.
+fn spoil(packet: &mut [u8]) {
+    packet.fill(0xA0);
+}
+
+#[test]
+fn a_damaged_packet_is_silence_and_the_song_goes_on() {
+    let mut rng = Rng(41);
+    for (ch, depth) in [(2u8, 16u8), (6, 24)] {
+        let cfg = config(4096, depth, ch, 48000);
+        let n = 4096 * 4 + 1000;
+        let x = signal(1, n, ch as usize, depth as u32, &mut rng);
+        let (packets, durs) = encode_track(cfg, &x, &mut rng);
+        let want = reorder(&cfg, &x);
+        // In the middle, two in a row, and the last, which is a short one.
+        for broken in [&[1][..], &[2, 3], &[4]] {
+            let mut damaged = packets.clone();
+            let mut want = want.clone();
+            for &k in broken {
+                spoil(&mut damaged[k]);
+                let end = want.len().min((k + 1) * 4096 * ch as usize);
+                want[k * 4096 * ch as usize..end].fill(0);
+            }
+            for o in [
+                Mp4Opts::default(),
+                Mp4Opts {
+                    timescale: Some(96000),
+                    ..Mp4Opts::default()
+                },
+            ] {
+                let file = mp4(&cfg, &damaged, &durs, &o);
+                let mut r = reader_from(Cursor::new(file.clone())).unwrap();
+                assert_eq!(r.total_frames(), n as u64);
+                assert_eq!(read_all(&mut r), want, "{ch} channels, packets {broken:?}");
+                // The first thing read after a seek into the damage.
+                let mut r = reader_from(Cursor::new(file)).unwrap();
+                let at = broken[0] * 4096 + 100;
+                r.seek_frame(at as u64).unwrap();
+                let mut out = Vec::new();
+                let f = r.read_i32(&mut out).unwrap().unwrap();
+                assert_eq!(f.start, at as u64);
+                assert!(out.iter().all(|&v| v == 0));
+            }
+            let file = caf(&cfg, &damaged, n as u64, 0, 4096 * 5 - n as u32);
+            let mut r = reader_from(Cursor::new(file)).unwrap();
+            assert_eq!(read_all(&mut r), want, "CAF, packets {broken:?}");
+        }
+    }
+}
+
+#[test]
+fn a_song_whose_first_packet_is_damaged_still_fails() {
+    let mut rng = Rng(43);
+    let cfg = config(4096, 16, 2, 44100);
+    let x = signal(1, 4096 * 4, 2, 16, &mut rng);
+    let (packets, durs) = encode_track(cfg, &x, &mut rng);
+    let first_error = |packets: &[Vec<u8>]| {
+        let file = mp4(&cfg, packets, &durs, &Mp4Opts::default());
+        let mut r = reader_from(Cursor::new(file)).unwrap();
+        let mut out = Vec::new();
+        (0..packets.len()).find(|_| r.read_i32(&mut out).is_err())
+    };
+    assert_eq!(first_error(&packets), None);
+    let mut first = packets.clone();
+    spoil(&mut first[0]);
+    assert_eq!(first_error(&first), Some(0));
+    // Nothing in it is sound: an end where the first element belongs proves no more.
+    let mut all = packets.clone();
+    all.iter_mut().for_each(|p| spoil(p));
+    assert_eq!(first_error(&all), Some(0));
+    all[0].fill(0xFF);
+    assert_eq!(first_error(&all), Some(1));
+}
