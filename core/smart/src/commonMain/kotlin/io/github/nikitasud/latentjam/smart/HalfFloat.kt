@@ -72,7 +72,7 @@ public object HalfFloat {
 
 /** A heap [RowStore] of halves: half the memory of [HeapRowStore]; rows read back the rounded floats. */
 public class HalfRowStore(override val dim: Int) : RowStore {
-    private val rows = ArrayList<ShortArray?>()
+    private var rows = ArrayList<ShortArray?>()
 
     override val rowCount: Int get() = rows.size
 
@@ -91,8 +91,7 @@ public class HalfRowStore(override val dim: Int) : RowStore {
     override fun compact(rows: IntArray) {
         val kept = ArrayList<ShortArray?>(rows.size)
         for (r in rows) kept += this.rows[r]
-        this.rows.clear()
-        this.rows.addAll(kept)
+        this.rows = kept
     }
 
     override fun clear() {

@@ -66,4 +66,49 @@ internal class RowStoreIndexTest {
         assertNull(copying.storedRow(TrackId("t1")))
         for ((row, floats) in held) assertContentEquals(floats.map(Float::toRawBits), row.toFloatArray().map(Float::toRawBits))
     }
+
+    private fun vectorOf(i: Int) = FloatArray(dim) { d -> if (d == i % dim) 1f else (i + 1) / 10_000f }
+
+    @Test
+    fun aStoreThatCannotCompactLeavesEveryIdItsOwnVector() {
+        val store = CopyingRowStore(dim)
+        val index = InMemoryVectorIndex(dim, store)
+        val expected = InMemoryVectorIndex(dim)
+        for (i in 0 until 3_000) {
+            index.upsert(TrackId("t$i"), vectorOf(i))
+            expected.upsert(TrackId("t$i"), vectorOf(i))
+        }
+        store.failures = 1
+        fun check(from: Int) {
+            for (i in from until 3_000) {
+                assertContentEquals(expected.vector(TrackId("t$i")), index.vector(TrackId("t$i")), "t$i")
+            }
+        }
+        // Compaction is due at the 1,500th removal and fails; it is only an optimisation, so the removal stands.
+        for (i in 0 until 1_600) assertTrue(index.remove(TrackId("t$i")))
+        assertEquals(1, store.compactionsTried, "a failed compaction is not repeated at every removal")
+        assertEquals(0, store.compactions)
+        check(1_600)
+        // Later it is tried again, from numbers that are still right.
+        for (i in 1_600 until 2_999) assertTrue(index.remove(TrackId("t$i")))
+        index.upsert(TrackId("t2999"), vectorOf(2_999))
+        for (i in 0 until 1_100) index.upsert(TrackId("t2999"), vectorOf(2_999))
+        assertTrue(store.compactions > 0)
+        check(2_999)
+    }
+
+    @Test
+    fun anIndexIsEmptiedEvenWhenItsStoreCannotStartAfresh() {
+        val store = CopyingRowStore(dim)
+        val index = InMemoryVectorIndex(dim, store)
+        for (i in 0 until 2_000) index.upsert(TrackId("t$i"), vectorOf(i))
+        store.failures = 1
+        index.clear()
+        assertEquals(0, index.size)
+        // The rows left behind count as dead, so the next compaction reclaims them.
+        index.upsert(TrackId("a"), vectorOf(1))
+        index.upsert(TrackId("a"), vectorOf(2))
+        assertEquals(1, store.rowCount)
+        assertContentEquals(InMemoryVectorIndex(dim).also { it.upsert(TrackId("a"), vectorOf(2)) }.vector(TrackId("a")), index.vector(TrackId("a")))
+    }
 }

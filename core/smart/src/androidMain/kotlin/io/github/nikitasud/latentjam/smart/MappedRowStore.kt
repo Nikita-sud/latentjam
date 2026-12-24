@@ -44,7 +44,7 @@ internal class MappedRowStore(
     private val segmentBytes = segmentFloats.toLong() * Float.SIZE_BYTES
 
     private var file: RandomAccessFile = openScratch()
-    private val segments = ArrayList<FloatBuffer>()
+    private var segments = ArrayList<FloatBuffer>()
     private var rows = 0
     private var sealed = false
 
@@ -70,12 +70,32 @@ internal class MappedRowStore(
 
     override fun compact(rows: IntArray) {
         val kept = rows.map { row(it) }
-        restart()
         val scratch = FloatArray(dim)
-        for (row in kept) {
-            row.copyInto(scratch)
-            append(scratch)
+        val oldFile = file
+        val oldSegments = segments
+        val oldRows = this.rows
+        val wasSealed = sealed
+        val newSegments = ArrayList<FloatBuffer>()
+        file = openScratch()
+        segments = newSegments
+        this.rows = 0
+        sealed = false
+        try {
+            for (row in kept) {
+                row.copyInto(scratch)
+                append(scratch)
+            }
+        } catch (failure: Throwable) {
+            // Back to the old file, whose rows were never touched; the new one has no name and goes with its descriptor.
+            val abandoned = file
+            file = oldFile
+            segments = oldSegments
+            this.rows = oldRows
+            sealed = wasSealed
+            runCatching { abandoned.close() }
+            throw failure
         }
+        runCatching { oldFile.close() }
     }
 
     override fun clear() {
@@ -90,8 +110,9 @@ internal class MappedRowStore(
     /** Moves to a fresh file; the old one's mappings stay valid for the rows already handed out. */
     private fun restart() {
         val old = file
+        val fresh = ArrayList<FloatBuffer>()
         file = openScratch()
-        segments.clear()
+        segments = fresh
         rows = 0
         sealed = false
         runCatching { old.close() }
@@ -113,10 +134,9 @@ internal class MappedRowStore(
     private fun openScratch(): RandomAccessFile {
         directory.mkdirs()
         val path = File.createTempFile("$name-", ".rows", directory)
-        val access = RandomAccessFile(path, "rw")
-        // The mappings and the descriptor keep the bytes; the name is not needed (and would outlive a crash).
-        path.delete()
-        return access
+        // The mappings and the descriptor keep the bytes; the name is not needed (and would outlive a crash), nor is
+        // the file when it cannot be opened.
+        return try { RandomAccessFile(path, "rw") } finally { path.delete() }
     }
 
     private class MappedRow(
@@ -169,7 +189,7 @@ internal class MappedHalfRowStore(
     private val segmentBytes = segmentHalves.toLong() * Short.SIZE_BYTES
 
     private var file: RandomAccessFile = openScratch()
-    private val segments = ArrayList<ShortBuffer>()
+    private var segments = ArrayList<ShortBuffer>()
     private var rows = 0
     private var sealed = false
     private val encoded = ShortArray(dim)
@@ -197,12 +217,32 @@ internal class MappedHalfRowStore(
 
     override fun compact(rows: IntArray) {
         val kept = rows.map { row(it) }
-        restart()
         val scratch = FloatArray(dim)
-        for (row in kept) {
-            row.copyInto(scratch)
-            append(scratch)
+        val oldFile = file
+        val oldSegments = segments
+        val oldRows = this.rows
+        val wasSealed = sealed
+        val newSegments = ArrayList<ShortBuffer>()
+        file = openScratch()
+        segments = newSegments
+        this.rows = 0
+        sealed = false
+        try {
+            for (row in kept) {
+                row.copyInto(scratch)
+                append(scratch)
+            }
+        } catch (failure: Throwable) {
+            // Back to the old file, whose rows were never touched; the new one has no name and goes with its descriptor.
+            val abandoned = file
+            file = oldFile
+            segments = oldSegments
+            this.rows = oldRows
+            sealed = wasSealed
+            runCatching { abandoned.close() }
+            throw failure
         }
+        runCatching { oldFile.close() }
     }
 
     override fun clear() {
@@ -216,8 +256,9 @@ internal class MappedHalfRowStore(
 
     private fun restart() {
         val old = file
+        val fresh = ArrayList<ShortBuffer>()
         file = openScratch()
-        segments.clear()
+        segments = fresh
         rows = 0
         sealed = false
         runCatching { old.close() }
@@ -235,9 +276,7 @@ internal class MappedHalfRowStore(
     private fun openScratch(): RandomAccessFile {
         directory.mkdirs()
         val path = File.createTempFile("$name-", ".rows", directory)
-        val access = RandomAccessFile(path, "rw")
-        path.delete()
-        return access
+        return try { RandomAccessFile(path, "rw") } finally { path.delete() }
     }
 
     private class MappedHalfRow(

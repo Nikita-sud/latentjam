@@ -56,7 +56,8 @@ public interface RowStore {
 
     /**
      * Renumbers the store to only [rows], in that order: afterwards row `i` is what row `rows[i]` was. Lets an index
-     * reclaim the space of replaced and removed rows; rows handed out before keep reading what they read.
+     * reclaim the space of replaced and removed rows; rows handed out before keep reading what they read. All or
+     * nothing: when it throws, the store's rows and their numbers are what they were.
      */
     public fun compact(rows: IntArray)
 
@@ -80,7 +81,7 @@ public fun interface RowStoreFactory {
 
 /** The Java-heap [RowStore]: the arrays themselves. */
 public class HeapRowStore(override val dim: Int) : RowStore {
-    private val rows = ArrayList<FloatArray?>()
+    private var rows = ArrayList<FloatArray?>()
 
     override val rowCount: Int get() = rows.size
 
@@ -100,8 +101,7 @@ public class HeapRowStore(override val dim: Int) : RowStore {
     override fun compact(rows: IntArray) {
         val kept = ArrayList<FloatArray?>(rows.size)
         for (r in rows) kept += this.rows[r]
-        this.rows.clear()
-        this.rows.addAll(kept)
+        this.rows = kept
     }
 
     override fun clear() {

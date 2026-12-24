@@ -46,6 +46,9 @@ public class InMemoryVectorIndex(
     /** Rows of [store] no id refers to any more (removed or replaced ids); reclaimed by [compactIfSparse]. */
     private var deadRows = 0
 
+    /** Dead rows at which a compaction is tried; raised after one that failed, so it is not repeated at every removal. */
+    private var compactAt = COMPACT_AT
+
     override val size: Int
         get() = vectors.size
 
@@ -130,18 +133,28 @@ public class InMemoryVectorIndex(
         return true
     }
 
-    /** Rewrites the store without the rows of removed ids once they outnumber the live ones (and 1,024). */
+    /**
+     * Rewrites the store without the rows of removed ids once they outnumber the live ones (and 1,024). The ids get
+     * their new row numbers only after the store has been rewritten: a store that could not be (no room for the new
+     * file, no memory) still has its old rows under their old numbers. Compaction only saves space, so such a failure
+     * is no failure of the removal; it is tried again once the dead rows have doubled.
+     */
     private fun compactIfSparse() {
-        if (deadRows < 1_024 || deadRows < vectors.size) return
-        val live = IntArray(vectors.size)
-        var i = 0
-        vectors.forEachEntry { _, row, slot ->
-            live[i] = row
-            vectors.setValue(slot, i)
-            i++
+        if (deadRows < compactAt || deadRows < vectors.size) return
+        try {
+            val live = IntArray(vectors.size)
+            var i = 0
+            vectors.forEachEntry { _, row, _ -> live[i++] = row }
+            store.compact(live)
+        } catch (failure: Throwable) {
+            compactAt = deadRows * 2
+            println("SMART: the vector index was not compacted (${failure::class.simpleName}), $deadRows rows stay unused")
+            return
         }
-        store.compact(live)
+        var i = 0
+        vectors.forEachEntry { _, _, slot -> vectors.setValue(slot, i++) }
         deadRows = 0
+        compactAt = COMPACT_AT
     }
 
     override fun nearest(query: FloatArray, k: Int, exclude: Set<TrackId>): List<ScoredTrack> {
@@ -198,8 +211,15 @@ public class InMemoryVectorIndex(
 
     override fun clear() {
         vectors.clear()
-        store.clear()
-        deadRows = 0
+        // A store that cannot start afresh keeps rows no id refers to: they are dead until the next compaction.
+        deadRows = try {
+            store.clear()
+            0
+        } catch (failure: Throwable) {
+            println("SMART: the vector index kept its old rows when emptied (${failure::class.simpleName})")
+            store.rowCount
+        }
+        compactAt = COMPACT_AT
     }
 
     private fun validate(id: TrackId, vector: FloatArray) {
@@ -228,5 +248,10 @@ public class InMemoryVectorIndex(
         var accumulator = 0f
         for (i in a.indices) accumulator += a[i] * b[i]
         return accumulator
+    }
+
+    private companion object {
+        /** Fewer dead rows than this are never worth rewriting the store. */
+        const val COMPACT_AT = 1_024
     }
 }

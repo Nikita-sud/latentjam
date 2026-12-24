@@ -8,6 +8,9 @@ package io.github.nikitasud.latentjam.smart
 internal class CopyingRowStore(override val dim: Int) : RowStore {
     var rows = ArrayList<FloatArray?>()
     var compactions = 0
+    var compactionsTried = 0
+    /** Compactions and clears that still fail, as a mapped store's do when its new file cannot be made. */
+    var failures = 0
     override val rowCount: Int get() = rows.size
     override fun append(values: FloatArray): Int {
         rows += values.copyOf()
@@ -27,10 +30,19 @@ internal class CopyingRowStore(override val dim: Int) : RowStore {
         }
     }
     override fun compact(rows: IntArray) {
+        compactionsTried++
+        failIfAsked()
         compactions++
         this.rows = ArrayList(rows.map { this.rows[it] })
     }
     override fun clear() {
+        failIfAsked()
         rows = ArrayList()
+    }
+    private fun failIfAsked() {
+        if (failures > 0) {
+            failures--
+            throw IllegalStateException("no space left on device")
+        }
     }
 }
