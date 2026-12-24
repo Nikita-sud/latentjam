@@ -390,7 +390,7 @@ internal fun SearchScreen(
             ) {
                     BasicTextField(
                         value = queryField,
-                        onValueChange = { queryField = it },
+                        onValueChange = { queryField = it.withinSearchLimit() },
                         enabled = active && readyForInput,
                         modifier = Modifier.weight(1f).padding(start = 14.dp)
                             .heightIn(min = 48.dp).focusRequester(focusRequester),
@@ -1397,3 +1397,9 @@ private const val SEMANTIC_CANDIDATE_LIMIT = 200
 private const val SEMANTIC_RESULT_LIMIT = 24
 private const val SEARCH_RESULT_LIMIT = 80
 private const val CANCELLATION_CHECK_INTERVAL = 32
+
+/** The query is kept in the saved state, which a pasted book would overflow; no title is near this long. */
+internal const val MAX_SEARCH_QUERY = 1_000
+
+internal fun TextFieldValue.withinSearchLimit(): TextFieldValue =
+    if (text.length <= MAX_SEARCH_QUERY) this else TextFieldValue(text.take(MAX_SEARCH_QUERY), TextRange(MAX_SEARCH_QUERY))
