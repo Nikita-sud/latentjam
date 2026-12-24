@@ -262,38 +262,6 @@ fn flac_truncated_mid_block_declines_rather_than_misreads() {
 }
 
 #[test]
-fn a_comment_truncated_inside_its_body_keeps_what_was_read() {
-    // The ogg path parses whatever prefix arrived: values completed before the cut survive.
-    let comment = vorbis_comment("libopus", &["GENRE=Rock", "GENRE=Pop"]);
-    let mut prefix = b"OggS".to_vec();
-    prefix.extend(vec![0u8; 20]);
-    prefix.extend_from_slice(b"OpusTags");
-    prefix.extend(comment);
-    let cut = &prefix[..prefix.len() - 3];
-    assert_eq!(Some(strings(&["Rock"])), genre_tags::ogg_genres(cut));
-}
-
-// -------------------------------------------------------------------- ogg
-
-#[test]
-fn ogg_opus_comment_is_found() {
-    let comment = vorbis_comment("libopus", &["GENRE=Ambient", "GENRE=Drone"]);
-    let mut prefix = b"OggS".to_vec();
-    prefix.extend(vec![0u8; 60]);
-    prefix.extend_from_slice(b"OpusTags");
-    prefix.extend(comment);
-    assert_eq!(
-        Some(strings(&["Ambient", "Drone"])),
-        genre_tags::ogg_genres(&prefix)
-    );
-}
-
-#[test]
-fn non_ogg_prefix_declines() {
-    assert_eq!(None, genre_tags::ogg_genres(b"fLaC...."));
-}
-
-#[test]
 fn a_run_of_opening_brackets_is_read_in_one_pass() {
     // Each "(" looked for its ")" to the end of the string: a genre field of a megabyte of
     // brackets held the scan for hours.

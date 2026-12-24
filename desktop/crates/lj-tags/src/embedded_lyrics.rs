@@ -9,6 +9,7 @@ use crate::genre_tags::{self, ByteSource};
 use crate::id3_tags;
 use crate::kt;
 use crate::mp4_tag_codec;
+use crate::ogg_comment_reader;
 use crate::tag_io::{RandomAccessSource, Reader, Source};
 
 /// One line of lyrics; `time_ms` is where it starts when the file carries LRC timing.
@@ -42,7 +43,6 @@ impl Lyrics {
 
 const FLAC_MAGIC: &[u8; 4] = b"fLaC";
 const OGG_MAGIC: &[u8; 4] = b"OggS";
-const OGG_PREFIX_BYTES: i64 = 512 * 1024;
 const MAX_ID3_PREFIX: i32 = 8 * 1024 * 1024;
 
 /// Room for the words of lines sung more than once, each repeat written out with its stamp. The
@@ -82,9 +82,7 @@ fn read_sequential(source: &mut dyn ByteSource) -> Option<Lyrics> {
         return from_comments(genre_tags::flac_comments_after_magic(source).as_deref());
     }
     if magic == OGG_MAGIC {
-        let mut prefix = magic;
-        prefix.extend(source.read_up_to(OGG_PREFIX_BYTES));
-        return from_comments(genre_tags::ogg_comments(&prefix).as_deref());
+        return from_comments(ogg_comment_reader::read_after_magic(source).as_deref());
     }
     if magic.len() == 4 && magic.get(..3) == Some(b"ID3") {
         let header_rest = source.read(i64::from(id3_tags::HEADER_SIZE) - 4)?;

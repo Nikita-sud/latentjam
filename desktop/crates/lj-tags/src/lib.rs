@@ -39,6 +39,7 @@ pub mod matroska;
 pub mod mp4_album_probe;
 pub mod mp4_boxes;
 pub mod mp4_tag_codec;
+mod ogg_comment_reader;
 pub mod ogg_pages;
 pub mod ogg_tag_codec;
 pub mod pictures;
