@@ -35,6 +35,10 @@ import kotlinx.coroutines.CancellationException
  * that went is superseded by its copy ([superseded]), and the app moves what it keeps per track. The registry only
  * says so, beside itself (see [readSidecar]): the entry of the track that went stays what release 0.9.6 would have
  * left, so a row that comes back is the track it was.
+ *
+ * When MediaStore's database is replaced, a number that names another file now says nothing of where its former file
+ * is. Such a track loses its row but keeps its evidence for a while ([waits]): it is looked for among the new rows
+ * like a track that is gone, in the same scan as far as the scan may read, and by superseding afterwards.
  */
 internal class AndroidTrackIdentities(
     private val read: () -> Reader?,
@@ -112,9 +116,18 @@ internal class AndroidTrackIdentities(
          * row is among them, and for a row no scan has missed yet. A file may be out of the library long before
          * it is gone (the system's trash holds it for thirty days), and a move is dated by this day, not by that
          * one ([mayFollow]). A row that is back has not left. Kept beside the registry.
+         *
+         * An entry with no row has one only while it [waits].
          */
         val left: Long = 0,
     ) {
+        /**
+         * Whether this is a track whose number a new database gave to another file, and whose own file is still
+         * looked for: it has no row, and [left] says since when. Its evidence is kept until then plus
+         * [SUPERSEDING_WINDOW_MS] and a scan that could look for it (see [resolve]).
+         */
+        val waits: Boolean get() = source.isEmpty() && left > 0
+
         val duration: Long? get() = durationValue.takeIf { it != NO_DURATION }
 
         /** Whether the file was read for its mark at [revision]. */
@@ -275,11 +288,17 @@ internal class AndroidTrackIdentities(
     fun needsRelocationProbe(tracks: List<TrackDescriptor>, rowIds: RowIds = RowIds.UNVERSIONED): Boolean {
         val known = load()
         val records = supersedings
+        // Evidence whose time is up is dropped by a scan that could still have used it: one that is told of all rows.
+        val time = now()
+        if (known.values.any { waitedTooLong(it, time) }) return true
+        val renumbered = renumbered(known, sourceAliases, tracks, rowIds)
         val ids = tracks.mapTo(HashSet()) { it.id.value }
         var standing = standing(records)
         var back = emptySet<String>()
         if (standing.isNotEmpty()) {
-            back = standing.keys.filterTo(HashSet()) { id -> known[id]?.source.orEmpty().let { it.isNotEmpty() && it in ids } }
+            back = standing.keys.filterTo(HashSet()) { id ->
+                id !in renumbered && known[id]?.source.orEmpty().let { it.isNotEmpty() && it in ids }
+            }
             if (back.isNotEmpty()) standing = standing - back
         }
         val pairs = standing
@@ -287,6 +306,7 @@ internal class AndroidTrackIdentities(
                 !pair.told && lastSuccessor(pairs, pair)?.let(known::get)?.source.orEmpty().let { it.isNotEmpty() && it in ids }
             }
         ) return true
+        if (renumbered.values.any { it.id !in standing && mayBeSought(it, time) }) return true
         val missing = known.values.filter {
             it.source !in ids && (it.tags?.releaseTrack != null || it.markSize > 0) && it.id !in standing
         }
@@ -318,7 +338,7 @@ internal class AndroidTrackIdentities(
         standing: Map<String, Superseding>,
         back: Set<String>,
     ): Boolean {
-        val candidates = missing.filter { it.source.isNotEmpty() }
+        val candidates = missing.filter { it.source.isNotEmpty() || it.waits }
         if (candidates.isEmpty()) return false
         val time = now()
         val tagKeys = candidates.mapNotNullTo(HashSet()) { lastReleaseTrack(it) }
@@ -398,6 +418,31 @@ internal class AndroidTrackIdentities(
         return before == null || now == null || kotlin.math.abs(before - now) <= SAME_FILE_DURATION_MS
     }
 
+    /**
+     * The registered entries, by id, whose numbers rows of [tracks] have now and whose files those rows are not, as far
+     * as the rows are judged under a new database ([rowIdsFor]). Their numbers mean nothing any more. Empty for a row
+     * judged in any other way: there a number that names another file is what it always was.
+     */
+    private fun renumbered(
+        known: Map<String, Entry>,
+        aliases: Map<String, String>,
+        tracks: List<TrackDescriptor>,
+        scan: RowIds,
+    ): Map<String, Entry> {
+        if (scan != RowIds.NEW_DATABASE) {
+            // The ordinary scan judges no row anew, and is not gone through for it.
+            val waiting = unchecked()
+            val anew = if (waiting == null) scan == RowIds.SAME_DATABASE else waiting.isNotEmpty()
+            if (!anew) return emptyMap()
+        }
+        val found = HashMap<String, Entry>()
+        for (track in tracks) {
+            val entry = entryForSource(known, aliases, track.id.value) ?: continue
+            if (rowIdsFor(entry.source, scan) == RowIds.NEW_DATABASE && !sameFile(entry, track, scan)) found[entry.id] = entry
+        }
+        return found
+    }
+
     /** Query and this call must be serialized by the library, so an older query cannot win. */
     @Synchronized
     fun resolve(
@@ -419,6 +464,8 @@ internal class AndroidTrackIdentities(
         fun bySource(source: String): Entry? = entryForSource(previous, aliases, source)
         fun retained(track: TrackDescriptor): Entry? = bySource(track.id.value)?.takeIf { sameFile(it, track, rowIds) }
         val unknown = tracks.filter { retained(it) == null }
+        val time = now()
+        val renumbered = renumbered(previous, aliases, tracks, rowIds)
         // The superseded pairs that stand after this scan. A pair ends when the row number of the track that went
         // names a row again, in this scan or among all the audio rows (which a scan is told while a pair waits
         // for the app, [needsRelocationProbe], or when it has something else to look for): with the file it was registered for
@@ -426,6 +473,8 @@ internal class AndroidTrackIdentities(
         // that left the audio table and came back did so too), and with any other file, or as a row that is not
         // music or lies in the trash, nothing says any more that it is gone. Either way its entry was never
         // changed, and from here on it is the known duplicate it was. What the app already moved stays moved.
+        // Not when a new database gave its number to another file of the library: that says nothing of the track.
+        // It is as gone as it was, its pair stands, and it must not veto its successor, renumbered too.
         val recorded = supersedings
         val standingBefore = standing(recorded)
         var standing = standingBefore
@@ -434,7 +483,7 @@ internal class AndroidTrackIdentities(
         if (standingBefore.isNotEmpty()) {
             val back = standingBefore.keys.filterTo(HashSet()) { id ->
                 val source = previous[id]?.source.orEmpty()
-                source.isNotEmpty() && (source in currentIds || allAudioIds?.contains(source) == true)
+                id !in renumbered && source.isNotEmpty() && (source in currentIds || allAudioIds?.contains(source) == true)
             }
             if (back.isNotEmpty()) {
                 standing = standingBefore - back
@@ -450,8 +499,21 @@ internal class AndroidTrackIdentities(
         val missing = previous.values.filter { it.source !in currentIds && counts(it) }
         // Gone for certain: no audio row of any kind is left of them (a file in the system's trash still has one),
         // and no storage that may hold them is away.
-        val gone = if (storageAvailable && allAudioIds != null) missing.filter { it.source !in allAudioIds } else emptyList()
-        val tagged = gone.any { it.tags?.releaseTrack != null }
+        val allSeen = storageAvailable && allAudioIds != null
+        val goneByNumber =
+            if (storageAvailable && allAudioIds != null) missing.filter { it.source !in allAudioIds } else emptyList()
+        // And, under a new database, a track whose number is another file of the library now. Its file may lie under
+        // any number, so it is looked for like one that is gone. A number that is now a row outside the library is
+        // not enough for that: after an update of the provider, which keeps the numbers, it is the track's own file
+        // in the trash. That track keeps its row and its evidence.
+        val sought = renumbered.filterValues { counts(it) && mayBeSought(it, time) }
+        val soughtNow: Map<String, Entry> = if (allSeen) sought else emptyMap()
+        val gone = if (soughtNow.isEmpty()) goneByNumber else goneByNumber + soughtNow.values
+        // Not for a renumbered track alone: with a whole library numbered anew this would open every file for its
+        // tags, under the scan's lock. Such a track is followed by its release-track id once the background pass has
+        // read the new rows. Only a file opened for its mark is asked for its ids too, where such a track has any.
+        val tagged = goneByNumber.any { it.tags?.releaseTrack != null }
+        val soughtWithIds = soughtNow.values.any { hasIds(it.tags) }
         // What a file must weigh, to the byte, to hold the bytes of one that is gone.
         val goneSizes = markSizes(gone)
         val canRelocate = unknown.isNotEmpty() && (tagged || unknown.any { goneSizes.mayBe(revision(it).bytes) })
@@ -477,11 +539,15 @@ internal class AndroidTrackIdentities(
                 val current = revision(track)
                 val tagsCached = old?.checked != null && !current.isEmpty() && old.checked == current
                 val markCached = old != null && old.marked && !current.isEmpty() && old.revision == current
-                val wantTags = tagged && !tagsCached
                 val wantMark = !markCached && goneSizes.mayBe(current.bytes) && markReads > 0
+                val wantTags = !tagsCached && (tagged || (wantMark && soughtWithIds))
                 if (wantMark) markReads--
                 val read = if (wantTags || wantMark) safelyRead(track, mark = wantMark, tags = wantTags) else null
-                if (tagged) facts[track.id.value] = if (tagsCached) old!!.tags else read?.tags
+                if (tagged) {
+                    facts[track.id.value] = if (tagsCached) old!!.tags else read?.tags
+                } else if (wantTags) {
+                    read?.tags?.let { facts[track.id.value] = it }
+                }
                 read?.mark?.let { marks[track.id.value] = it }
             }
         }
@@ -506,7 +572,9 @@ internal class AndroidTrackIdentities(
         }
         // A registered file that is gone may also have its successor among the rows that were registered before
         // this scan: see below.
-        val canSupersede = gone.any { it.source.isNotEmpty() && (it.tags?.releaseTrack != null || it.markSize > 0) }
+        // Not of a track renumbered in this very scan: its file is a row the registry does not know yet.
+        fun mayHaveSuccessor(old: Entry): Boolean = if (old.source.isEmpty()) old.waits else old.id !in soughtNow
+        val canSupersede = gone.any { mayHaveSuccessor(it) && (it.tags?.releaseTrack != null || it.markSize > 0) }
         val matching = canRelocate || canSupersede
         // By release-track id: the registered and the current files that carry each, and the current files whose
         // tags are not known (see [Unread]).
@@ -543,13 +611,14 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
             }
         }
         /**
-         * What a match asks of the two files whatever the evidence: [old]'s row is gone from the device, and [track]
-         * is on its volume, in its format and as long, both lengths known, and their recording ids do not differ.
+         * What a match asks of the two files whatever the evidence: [old]'s row is gone from the device (or its number
+         * is another file's under a new database), and [track] is on its volume, in its format and as long, both
+         * lengths known, and their recording ids do not differ.
          */
         fun fits(old: Entry, track: TrackDescriptor, recording: String?): Boolean {
             val duration = track.durationMs
             val oldDuration = old.duration
-            return !(allAudioIds == null || old.source in allAudioIds ||
+            return !(allAudioIds == null || (old.source in allAudioIds && old.id !in soughtNow) ||
                 old.volume.isEmpty() || old.volume != volume(track) ||
                 old.extension.isEmpty() || old.extension != extension(track) ||
                 oldDuration == null || duration == null || oldDuration <= 0 || duration <= 0 ||
@@ -570,8 +639,11 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
                     }
                 }
                 val byMark = markOf(track)?.takeIf { it.size > 0 }?.let { key ->
-                    oldByMark[key]?.singleOrNull()?.takeIf { old ->
+                    oldByMark[key]?.let(::onlyHolder)?.takeIf { old ->
                         newByMark[key]?.size == 1 && fits(old, track, tags?.recording) &&
+                            // A track that waited its time out is no longer looked for among new files, and one
+                            // renumbered in this scan is matched only when its ids, if it has any, are the file's.
+                            !waitedTooLong(old, time) && (old.id !in soughtNow || !hasIds(old.tags) || old.tags == tags) &&
                             unreadMarks[volume(track)]?.mayHoldACopyOf(key.size) != true
                     }
                 }
@@ -609,7 +681,6 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
         // songs one release-track id and one recording id. So the id of the track that went counts only as read at
         // its last known revision ([lastReleaseTrack]), and it is not enough when both files have a content mark
         // and the marks differ: those are different bytes, and one's history is not the other's.
-        val time = now()
         val superseded = HashMap<String, Entry>()
         if (canSupersede) {
             val relocated = matches.values.mapTo(HashSet()) { it.id }
@@ -628,7 +699,7 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
                 }
             }
             for (old in gone) {
-                if (old.source.isEmpty() || old.id in relocated) continue
+                if (!mayHaveSuccessor(old) || old.id in relocated) continue
                 val tagKey = lastReleaseTrack(old)
                 val byTag = tagKey?.let { key ->
                     successor(old, oldByTag[key], newByTag[key]) { track ->
@@ -661,6 +732,21 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
                 timesChanged = true
             }
         }
+        // The evidence of a renumbered track is not kept for ever: after its time the first scan that could have used
+        // it, this one, drops it. Not while a row that may hold its bytes is unread, for then it was not tried.
+        val overdue = if (allSeen) previous.values.filter { waitedTooLong(it, time) } else emptyList()
+        if (overdue.isNotEmpty()) {
+            val unread = UnreadSizes()
+            for (track in tracks) if (markOf(track) == null) unread.add(revision(track).bytes)
+            for (entry in overdue) {
+                if (counts(entry) && entry.markSize > 0 && unread.mayHoldACopyOf(entry.markSize)) continue
+                next[entry.id] = entry.copy(markSize = UNMARKED, markHigh = 0, markLow = 0, left = 0)
+                timesChanged = true
+            }
+        }
+        // The tracks that get a new row in this scan. One of them may have had the number of another: its entry is
+        // made anew at its own new row, before or after this number is come to, and must not be emptied here.
+        val followed = matches.values.mapTo(HashSet()) { it.id }
         // IDs taken: every registered one, every current source, and those minted in this pass.
         val minted = HashSet<String>()
         val rows = arrayOfNulls<Entry>(tracks.size)
@@ -676,9 +762,14 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
             if (id != source && id !in previous) minted += id
             // A source number reappearing on a different volume, or for another file, must not steal an old app ID.
             // The mark goes with the row: it is kept for a row at a revision, and an entry with no row has none
-            // after a restart either.
-            bySource(source)?.takeIf { it.id != id }?.let {
-                next[it.id] = it.copy(source = "", markSize = UNMARKED, markHigh = 0, markLow = 0, left = 0)
+            // after a restart either. But a track that a new database left without its number keeps its mark, and the
+            // day it was missed, until its file was looked for ([Entry.waits]); with no clock there is no such day.
+            bySource(source)?.takeIf { it.id != id && it.id !in followed }?.let {
+                next[it.id] = if (time > 0 && it.id in sought) {
+                    it.copy(source = "", left = if (it.left > 0) it.left else time)
+                } else {
+                    it.copy(source = "", markSize = UNMARKED, markHigh = 0, markLow = 0, left = 0)
+                }
             }
             val tags = if (facts.containsKey(source)) facts[source] else old?.tags
             val read = marks[source]
@@ -1001,7 +1092,13 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
         val saved = savedSidecar() ?: return
         val changed = ArrayList<Entry>()
         for (entry in known.values) {
-            if (entry.source.isEmpty()) continue
+            if (entry.source.isEmpty()) {
+                // A track that waits for its file is kept under a name of its own; any other without a row has nothing.
+                val row = saved.rows[waitingName(entry.id)]?.takeIf { it.id == entry.id && it.left > 0 } ?: continue
+                val mark = row.mark?.takeIf { row.revision == entry.revision }
+                changed += (mark?.let(entry::marked) ?: entry).copy(firstSeen = row.firstSeen, left = row.left)
+                continue
+            }
             // What is saved for a row is saved for the track that had it: after a rebuilt database the number may be
             // another track's, and a file that could not be written since still speaks of the old one.
             val row = saved.rows[entry.source]?.takeIf { it.id == entry.id }
@@ -1203,6 +1300,31 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
         fun lastReleaseTrack(entry: Entry): String? =
             entry.tags?.releaseTrack?.takeIf { !entry.revision.isEmpty() && entry.checked == entry.revision }
 
+        /**
+         * Whether the file of [entry], whose number a new database gave to another file, is worth looking for at [time]:
+         * there is evidence to know it by, and it left the library just now or within [SUPERSEDING_WINDOW_MS] (the
+         * scans before may have missed it while the provider was still indexing). A file that was gone long before is
+         * not: nothing ties a new file to it, and its number was all it had.
+         */
+        fun mayBeSought(entry: Entry, time: Long): Boolean =
+            (entry.markSize > 0 || lastReleaseTrack(entry) != null) &&
+                (entry.left == 0L || (time > 0 && kotlin.math.abs(time - entry.left) <= SUPERSEDING_WINDOW_MS))
+
+        /** Whether [entry] waits for its file ([Entry.waits]) for longer than a move takes, by a clock at [time]. */
+        fun waitedTooLong(entry: Entry, time: Long): Boolean =
+            entry.waits && time > 0 && kotlin.math.abs(time - entry.left) > SUPERSEDING_WINDOW_MS
+
+        fun hasIds(tags: TrackIdentityTags?): Boolean = tags?.releaseTrack != null || tags?.recording != null
+
+        /**
+         * The one of [holders], the registered entries with one content mark, that a new file with this mark can be;
+         * null when that is not certain. One that waits for its file is a second holder like any other, but not beside
+         * a track that was in the library until this scan: that one's file went and came between two scans, and it is
+         * followed as it would be had the other's mark not been kept.
+         */
+        fun onlyHolder(holders: List<Entry>): Entry? = holders.singleOrNull()
+            ?: holders.filter { !it.waits }.takeIf { it.size < holders.size }?.singleOrNull()?.takeIf { it.left == 0L }
+
         /** The pairs of [all] that stand: all of them, but for the few that ended. */
         fun standing(all: Map<String, Superseding>): Map<String, Superseding> =
             if (all.values.none { it.ended }) all else all.filterValues { !it.ended }
@@ -1224,7 +1346,8 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
          * back. By then the app may have moved what was kept for it to [gone], and with [gone] going it must find
          * its way back: 0.9.6 never moved it, and the track that returned had everything. So for these two the
          * times are not asked ([mayFollow]), which would refuse it: the track that came back is the older one.
-         * Every other rule of a superseding holds. On every device: where a pair can be made (below Android 11
+         * Every other rule of a superseding holds. Not for a [gone] that lost its number to a new database: its file
+         * may only not be indexed yet. On every device: where a pair can be made (below Android 11
          * only for the rows of one scan), what it moved must be able to come back.
          */
         fun returnedFrom(
@@ -1233,7 +1356,8 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
             successor: Entry,
             /** The tracks whose pairs the scan at hand ends, where [records] do not say so yet. */
             endingNow: Set<String> = emptySet(),
-        ): Boolean = records[successor.id]?.let { (it.ended || successor.id in endingNow) && it.successor == gone.id } == true
+        ): Boolean = gone.source.isNotEmpty() &&
+            records[successor.id]?.let { (it.ended || successor.id in endingNow) && it.successor == gone.id } == true
 
         /** Whether two files are known to hold different bytes: both have a mark, and the marks differ. */
         fun differentBytes(one: ContentMark?, other: ContentMark?): Boolean =
@@ -1247,11 +1371,15 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
          * it is the first to miss it). Before that day, the usual order, or after it, while the original still lay
          * in a trash. A clock that went back behind either time says nothing of how far apart they are, and
          * nothing is superseded then.
+         *
+         * The file of a track that lost its number to a new database ([Entry.waits]) comes back as a row that no scan
+         * before knew: a track first seen earlier is a copy that was kept beside it, not its file.
          */
         fun mayFollow(gone: Entry, successor: Entry, time: Long): Boolean {
             val seen = successor.firstSeen
             if (seen <= SEEN_BEFORE_RECORDS || seen == SEEN_UNKNOWN) return false
             if (seen <= gone.firstSeen) return false
+            if (gone.source.isEmpty() && seen < gone.left) return false
             val left = if (gone.left > 0) gone.left else time
             if (time < seen || time < left) return false
             return kotlin.math.abs(left - seen) <= SUPERSEDING_WINDOW_MS
@@ -1344,21 +1472,27 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
          * `r|source|id|seen|left` for an entry with a row, and `|revision|size|high|low` after it when the row was
          * read for its mark at that revision (the digest's halves as signed decimals). `id` is empty for a track
          * that goes by its row's number, which nearly all do, and written as the registry writes its fields
-         * otherwise. `seen` is the time in milliseconds, `0` for a track from before times were kept and `-` for a
+         * otherwise. A track that waits for its file has the name [waitingName] gives it for `source`, which is no
+         * row's: release 0.9.9 reads such a line, finds no row for it, and leaves it out of what it writes.
+         * `seen` is the time in milliseconds, `0` for a track from before times were kept and `-` for a
          * time that is not known; `left` is the time the row left the library, empty for one that is in it. Null
-         * for an entry with no row, or one this plain line cannot hold: such a track has no known time when it is
+         * for an entry with neither, or one this plain line cannot hold: such a track has no known time when it is
          * read back.
          */
         fun rowLine(entry: Entry): String? {
-            if (entry.source.isEmpty() || !plain(entry.source)) return null
+            val source = if (entry.waits) waitingName(entry.id) else entry.source
+            if (source.isEmpty() || !plain(source)) return null
             val seen = if (entry.firstSeen == SEEN_UNKNOWN || entry.firstSeen < 0) "-" else entry.firstSeen.toString()
             val id = if (entry.id == entry.source) "" else PayloadHex.encode(entry.id)
-            val row = "r|${entry.source}|$id|$seen|${if (entry.left > 0) entry.left.toString() else ""}"
+            val row = "r|$source|$id|$seen|${if (entry.left > 0) entry.left.toString() else ""}"
             if (!entry.marked || entry.revision.isEmpty()) return row
             val revision = entry.revision.toString()
             if (!plain(revision)) return row
             return "$row|$revision|${entry.markSize}|${entry.markHigh}|${entry.markLow}"
         }
+
+        /** What stands for the row of a track that waits for its file, by its [id]: MediaStore's numbers are digits. */
+        fun waitingName(id: String): String = "gone:${PayloadHex.encode(id)}"
 
         /**
          * `p|gone|successor|state`, the two ids as the registry writes its fields; the state is 0 for a pair that
@@ -1368,11 +1502,11 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
             "p|${PayloadHex.encode(gone)}|${PayloadHex.encode(pair.successor)}|${if (pair.ended) 2 else if (pair.told) 1 else 0}"
 
         /**
-         * `SIDECAR_HEADER \n sha256(body) \n body`: one [rowLine] per entry with a row, sorted by ID, then one
+         * `SIDECAR_HEADER \n sha256(body) \n body`: one [rowLine] per entry with a row or waiting for one, sorted by ID, then one
          * [pairLine] per pair, sorted by the track that went. Two passes, as [encode].
          */
         fun encodeSidecar(values: Collection<Entry>, pairs: Map<String, Superseding>, writer: Writer) {
-            val sorted = values.filter { it.source.isNotEmpty() }.sortedBy { it.id }
+            val sorted = values.filter { it.source.isNotEmpty() || it.waits }.sortedBy { it.id }
             val gone = pairs.keys.sorted()
             fun lines(each: (String) -> Unit) {
                 for (entry in sorted) rowLine(entry)?.let(each)
