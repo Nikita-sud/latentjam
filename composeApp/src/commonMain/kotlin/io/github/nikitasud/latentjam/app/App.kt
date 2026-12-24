@@ -1479,6 +1479,8 @@ private fun AppShell(
         }
 
         LaunchedEffect(Unit) { refreshPlaylistsWithFeedback() }
+        // Another window of the app may have changed them meanwhile: a playlist opened from a file manager is imported in one.
+        PlatformForegroundEffect { scope.launch { refreshPlaylistMembershipsBestEffort() } }
         // Auto playlists are derived from listening, so refresh them whenever
         // the user comes back to the tab rather than only at startup.
         LaunchedEffect(selectedTab) {
