@@ -728,7 +728,8 @@ impl Worker {
         worker
     }
 
-    /// Reads the exclusions; a file that cannot be read keeps those held.
+    /// Reads the exclusions; a file that cannot be read keeps those held, and is read again
+    /// before the next song is chosen.
     fn read_exclusions(&mut self) {
         let file = self
             .data_dir
@@ -738,11 +739,15 @@ impl Worker {
                 self.exclusions = read;
                 self.exclusions_known = true;
             }
-            Err(e) => eprintln!("[smart] the exclusions could not be read: {e}"),
+            Err(e) => {
+                self.exclusions_known = false;
+                eprintln!("[smart] the exclusions could not be read: {e}");
+            }
         }
     }
 
-    /// Exclusions never read in this run are read before a song is chosen, if they can be now.
+    /// Exclusions the last read of which failed are read before a song is chosen, if they can be
+    /// now.
     fn retry_exclusions(&mut self) {
         if self.exclusions_known {
             return;
