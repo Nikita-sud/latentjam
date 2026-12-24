@@ -259,3 +259,26 @@ fn a_stream_that_dies_under_a_pause_lets_the_player_rest() {
     rig.run_ms(5_000);
     assert!(rig.core.idle(), "ticks for ever");
 }
+
+/// A command that comes just after a seam, before the player has heard of it, is no jump back to
+/// the start of the song that ended.
+#[test]
+fn a_command_just_after_a_seam_makes_no_second_listen_of_the_song_before() {
+    for crossfade in [0, 1] {
+        let dir = temp_dir("away-seam");
+        let all = [song(&dir, "a", L1, 40.0), song(&dir, "b", L2, 6.0)];
+        let mut rig = Rig::new(config(Some(dir.join("data"))));
+        rig.send(Command::SetCrossfadeSeconds(crossfade));
+        play(&mut rig, &all, 0);
+        let seam = 40_000 - i64::from(crossfade) * 1_000;
+        rig.run_ms(seam - 150);
+        // The seam passes, 300 ms in all, and no tick comes.
+        let mut out = vec![0f32; RATE as usize * 3 / 10 * 2];
+        rig.device.callback.lock().unwrap().as_mut().unwrap()(&mut out);
+        rig.clock.fetch_add(300, Ordering::SeqCst);
+        rig.core.handle(Command::SetVolume(0.9));
+        rig.run_ms(1_000);
+        let log: Vec<String> = listens(&mut rig).into_iter().map(|l| l.0).collect();
+        assert_eq!(log, ["a", "b"], "crossfade {crossfade}");
+    }
+}

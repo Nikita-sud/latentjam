@@ -375,6 +375,8 @@ pub struct PlaybackSession<O: SourceOpener> {
     opening: Option<Opening>,
     /// The [`SourceOpener::open_ahead`]s asked for so far.
     requests: u64,
+    /// The position last seen, and the deck it was of.
+    seen: (u64, i64),
     /// Decks queued and taken back that the renderer has not handed over yet: it may have begun
     /// one before it heard.
     withdrawn: Vec<LiveDeck>,
@@ -564,6 +566,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
             queued: None,
             opening: None,
             requests: 0,
+            seen: (0, 0),
             withdrawn: Vec::new(),
             rest: None,
             resumes_sent: 0,
@@ -1085,11 +1088,27 @@ impl<O: SourceOpener> PlaybackSession<O> {
         let Some(current) = self.current.as_ref() else {
             return self.rest.as_ref().map_or(0, |rest| rest.position_ms);
         };
-        if self.status.current_seq.load(Ordering::Acquire) != current.seq {
-            return current.start_ms;
-        }
+        let sounds = self.status.current_seq.load(Ordering::Acquire);
         let frames = self.status.position_frames.load(Ordering::Acquire);
-        (frames * 1000 / self.format.sample_rate.max(1) as u64) as i64
+        let position_ms = (frames * 1000 / self.format.sample_rate.max(1) as u64) as i64;
+        if sounds == current.seq {
+            return position_ms;
+        }
+        let last_seen = match self.seen {
+            (seq, position_ms) if seq == current.seq => position_ms,
+            _ => current.start_ms,
+        };
+        // The renderer has gone on to the track behind this one, which is not known here yet: this
+        // one is at its end, or as far into the overlap as the other.
+        let next = self.queued.iter().chain(&self.withdrawn);
+        match next.into_iter().find(|deck| deck.seq == sounds) {
+            Some(next) => current.duration_ms.map_or(last_seen, |duration_ms| {
+                let into_ms = position_ms.min(next.overlap_ms);
+                (duration_ms - next.overlap_ms + into_ms).max(last_seen)
+            }),
+            // Not heard yet.
+            None => last_seen,
+        }
     }
 
     /// The state the UI shows.
@@ -1188,6 +1207,9 @@ impl<O: SourceOpener> PlaybackSession<O> {
     /// Keeps the decoders fed and nothing else: what the renderer did stays unread
     /// ([`poll`](Self::poll)).
     pub fn feed(&mut self) {
+        if let Some(seq) = self.current.as_ref().map(|deck| deck.seq) {
+            self.seen = (seq, self.position_ms());
+        }
         let failures = &mut self.failures;
         self.pumps.retain_mut(|entry| {
             entry.pump.pump();
