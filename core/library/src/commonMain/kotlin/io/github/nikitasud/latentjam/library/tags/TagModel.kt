@@ -137,7 +137,7 @@ public enum class TagRefusal {
     INVALID_NUMBER,
 
     /**
-     * Only a total was edited, but the file's number beside it is one no reader takes as a number
+     * Only a total was entered, but the file's number beside it is one no reader takes as a number
      * (a vinyl side such as "A1", or one past 999). ID3 keeps both in one frame, so writing the
      * total would erase that position.
      */

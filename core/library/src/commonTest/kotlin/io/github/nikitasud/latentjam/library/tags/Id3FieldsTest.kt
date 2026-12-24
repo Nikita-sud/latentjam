@@ -102,7 +102,9 @@ internal class Id3FieldsTest {
         for (position in listOf("A1", "B2/12", "1200/1300")) {
             val base = file(3, TestFrame("TRCK", latin1Body(position)), TestFrame("TPOS", latin1Body(position)))
             assertNull(updateId3Tag(base, TagEdits(trackTotal = "12")), position)
-            assertNull(updateId3Tag(base, TagEdits(discTotal = "")), position)
+            assertNull(updateId3Tag(base, TagEdits(discTotal = "2")), position)
+            // Clearing the total takes nothing from the position beside it.
+            assertEquals(position.substringBefore('/'), fields(edit(base, TagEdits(discTotal = ""))).disc)
             // Replacing the number itself is a deliberate choice, and allowed.
             assertEquals("5/12", fields(edit(base, TagEdits(trackNumber = "5", trackTotal = "12"))).track)
         }

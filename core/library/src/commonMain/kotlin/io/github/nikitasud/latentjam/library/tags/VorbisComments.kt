@@ -261,6 +261,10 @@ internal object VorbisFields {
     private fun reuse(entries: List<VorbisEntry>, key: String, value: String): VorbisEntry =
         entries.firstOrNull { it.key == key && it.value == value } ?: VorbisEntry.of(key, value)
 
+    /** The entry [read] takes the number from: the first that says anything. */
+    private fun storedNumber(entries: List<VorbisEntry>, numberKey: String): String? =
+        entries.firstOrNull { it.key == numberKey && it.value.isNotEmpty() }?.value
+
     private fun numbers(
         entries: List<VorbisEntry>,
         numberKey: String,
@@ -269,7 +273,7 @@ internal object VorbisFields {
         total: String?,
     ): List<VorbisEntry> {
         if (number == null && total == null) return entries
-        val currentRaw = entries.firstOrNull { it.key == numberKey }?.value
+        val currentRaw = storedNumber(entries, numberKey)
         val embedded = embeddedTotal(currentRaw)
         val totals = entries.filter { it.key in names(totalKey) }
         val hasTotalField = totals.isNotEmpty()
@@ -294,7 +298,7 @@ internal object VorbisFields {
         total: String?,
     ): List<VorbisEntry> {
         if (number == null && total == null) return entries
-        val currentRaw = entries.firstOrNull { it.key == numberKey }?.value
+        val currentRaw = storedNumber(entries, numberKey)
         val embedded = embeddedTotal(currentRaw)
         val hasTotalField = entries.any { it.key in names(totalKey) }
         var out = entries
@@ -303,8 +307,9 @@ internal object VorbisFields {
             // "3/12" carried its total inside; keep it when the total itself was not edited.
             if (total == null && embedded != null && !hasTotalField) out = set(out, totalKey, embedded.toString())
         } else if (currentRaw != null && currentRaw.contains('/')) {
-            // The total is about to live in its own field: the pair must not keep a stale copy.
-            TrackNumbers.parse(currentRaw)?.let { out = set(out, numberKey, it.toString()) }
+            // The total is about to live in its own field, or to go: the pair must not keep a stale copy. What stands
+            // before it stays even when it is no number ("A1", a vinyl side); with nothing there the entry goes.
+            out = set(out, numberKey, TrackNumbers.parse(currentRaw)?.toString() ?: currentRaw.substringBefore('/').trim())
         }
         if (total != null) out = set(out, totalKey, total)
         return out

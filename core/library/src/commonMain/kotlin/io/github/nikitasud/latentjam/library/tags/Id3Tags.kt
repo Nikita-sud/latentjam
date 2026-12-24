@@ -474,9 +474,8 @@ public object Id3Tags {
      * change alone. A total without a number is kept as "0/total": zero is no number to any reader,
      * and the total is not lost with it. With neither half the frame goes.
      * A pair that already reads as the requested numbers ("03/09" for 3 and 9, "/12" for a total
-     * alone) is kept as written.
-     * Callers refuse first when a total alone would erase an unreadable number (see
-     * [erasesUnreadableNumber]).
+     * alone) is kept as written, and so is a number no reader takes as one ("A1") when only its total is cleared.
+     * Callers refuse first when a new total alone would erase such a number (see [erasesUnreadableNumber]).
      */
     internal fun composeNumber(current: String?, number: String?, total: String?): String? {
         if (number == null && total == null) return null
@@ -486,26 +485,32 @@ public object Id3Tags {
         val t = if (total == null) currentTotal else TagNumbers.strict(total)
         return when {
             current != null && (n != null || t != null) && n == currentNumber && t == currentTotal -> current
-            n == null -> if (t == null) "" else "0/$t"
+            n == null && t == null -> if (number == null) unreadableNumber(current).orEmpty() else ""
+            n == null -> "0/$t"
             t == null -> "$n"
             else -> "$n/$t"
         }
     }
 
     /**
-     * True when [edits] change a total but not its number, and the number in the same TRCK/TPOS frame
-     * is text no reader takes as one ("A1", or past 999): [composeNumber] would erase it.
+     * True when [edits] enter a total but not its number, and the number in the same TRCK/TPOS frame
+     * is text no reader takes as one ("A1", or past 999): [composeNumber] would erase it. Clearing the
+     * total leaves that text where it is.
      */
     private fun erasesUnreadableNumber(version: Id3Version, frames: List<Id3RawFrame>, edits: TagEdits): Boolean =
         erasesUnreadableNumber(textIn(version, frames, FRAME_TRACK), edits.trackNumber, edits.trackTotal) ||
             erasesUnreadableNumber(textIn(version, frames, FRAME_DISC), edits.discNumber, edits.discTotal)
 
     private fun erasesUnreadableNumber(current: String?, number: String?, total: String?): Boolean {
-        if (number != null || total == null || current == null) return false
-        val written = current.substringBefore('/').trim()
-        // Blank and zero are no number at all; there is nothing to lose.
-        return written.any { it != '0' } && TrackNumbers.parse(current) == null
+        if (number != null || total.isNullOrEmpty()) return false
+        return unreadableNumber(current) != null
     }
+
+    /** What stands before the "/" of [current] when it is text no reader takes as a number, else null. */
+    private fun unreadableNumber(current: String?): String? =
+        current?.substringBefore('/')?.trim()
+            // Blank and zero are no number at all; there is nothing to lose.
+            ?.takeIf { written -> written.any { it != '0' } && TrackNumbers.parse(current) == null }
 
     /** Why [edits] cannot be applied to the tag in [prefix] although the tag itself is fine; null when they can. */
     internal fun editRefusal(prefix: ByteArray, edits: TagEdits): TagRefusal? {
