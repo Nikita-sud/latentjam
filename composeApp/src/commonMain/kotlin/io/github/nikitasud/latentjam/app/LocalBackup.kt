@@ -1542,7 +1542,9 @@ internal class LocalBackupService(
             }
 
             if (sections.smartExclusions) {
-                val importedTracks = namedTracks(snapshot.smartExcludedTrackReferenceIds, resolved, merges)
+                val importedTracks = namedTracks(
+                    snapshot.smartExcludedTrackReferenceIds, resolved, merges, keptOut = snapshot.hiddenTrackReferenceIds,
+                )
                 val importedArtists = snapshot.smartExcludedArtists
                     .mapNotNullTo(linkedSetOf()) { it.trim().takeIf(String::isNotEmpty) }
                 val imported = SmartExclusionState(importedTracks, importedArtists)
@@ -1734,15 +1736,19 @@ internal class LocalBackupService(
      * heart or a listen of a copy whose file is gone belongs to the copy that is left, and [resolved] says so. "Not
      * this file" does not: a hidden copy found only by its tags hid the very track its duplicates were merged into.
      * So a reference under another id than its own does not count where the backup names that track by a reference
-     * outside this list too, or where this device merged the copy into it.
+     * outside this list too, or where this device merged the copy into it. A reference that is [keptOut] by another
+     * list says nothing here: the hidden copy of a song is no sign that the song itself is wanted.
      */
     private fun namedTracks(
         references: Set<String>,
         resolved: Map<String, TrackId?>,
         merges: DuplicateMergeMap,
+        keptOut: Set<String> = emptySet(),
     ): Set<TrackId> {
         val namedOutside = HashSet<TrackId>()
-        for ((id, track) in resolved) if (track != null && id !in references) namedOutside += track
+        for ((id, track) in resolved) {
+            if (track != null && id !in references && id !in keptOut) namedOutside += track
+        }
         return references.mapNotNullTo(linkedSetOf()) { id ->
             resolved[id]?.takeIf { track ->
                 track.value == id || (track !in namedOutside && merges.survivorOf(TrackId(id)) != track)

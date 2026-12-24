@@ -196,6 +196,24 @@ internal class LocalBackupTest {
     }
 
     @Test
+    fun aKeptCopyThatIsItselfOutOfSmartStaysOutBesideItsHiddenOne() = runTest {
+        val kept = track("kept", "Song", "Band", "Album", 200_000)
+        val copy = track("copy", "Song", "Band", "Album", 200_900)
+        val other = track("other", "Else", "Band", "Album", 100_000)
+        val source = fixture(listOf(kept, copy, other))
+        source.mergeCopies(copy, kept)
+        source.exclusions.excludeTrack(kept.id)
+        val backup = source.service.exportEncoded()
+
+        for (mode in LocalBackupRestoreMode.entries) {
+            val device = fixture(listOf(kept.copy(id = TrackId("901")), other))
+            device.service.importEncoded(backup, mode)
+            assertEquals(setOf(TrackId("901")), device.exclusions.load().trackIds, "$mode")
+            assertEquals(emptySet(), device.library.hiddenTrackIds(), "$mode")
+        }
+    }
+
+    @Test
     fun aSongWhoseMergedCopyWasDeletedStandsInARestoredPlaylistOnce() = runTest {
         val copy = track("copy", "Song", "Band", "Album", 200_900)
         val kept = track("kept", "Song", "Band", "Album", 200_000)
