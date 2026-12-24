@@ -412,3 +412,28 @@ fn a_byte_order_mark_left_at_the_start_of_an_embedded_value_is_not_part_of_its_f
         texts(&parse("\u{FEFF}[ar:Someone]\nwords").unwrap())
     );
 }
+
+#[test]
+fn a_line_with_thousands_of_times_does_not_fill_the_memory() {
+    let words = "la ".repeat(10_000);
+    let line = format!("{}{words}\n[00:09.00]the end", "[00:01.00]".repeat(2_000));
+    let lyrics = parse(&line).unwrap();
+    // Every line is there at least once, in its order.
+    assert_eq!(Some(1_000), lyrics.lines.first().unwrap().time_ms);
+    assert_eq!("the end", lyrics.lines.last().unwrap().text);
+    let held: usize = lyrics.lines.iter().map(|l| l.text.len()).sum();
+    assert!(held < 2 * line.len(), "{held} bytes of {}", line.len());
+    // Short words: the lines themselves are bounded.
+    let many = parse(&format!("{}la", "[00:01.00]".repeat(100_000))).unwrap();
+    assert!(many.lines.len() < 10_000, "{} lines", many.lines.len());
+}
+
+#[test]
+fn a_chorus_sung_many_times_is_at_every_one_of_them() {
+    let stamps: String = (0..200)
+        .map(|i| format!("[{:02}:{:02}.00]", i / 60, i % 60))
+        .collect();
+    let lyrics = parse(&format!("{stamps}{}", "a line of a chorus ".repeat(5))).unwrap();
+    assert_eq!(200, lyrics.lines.len());
+    assert_eq!(Some(199_000), lyrics.lines.last().unwrap().time_ms);
+}
