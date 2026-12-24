@@ -280,11 +280,11 @@ mod tests {
     const AC_OFF: (&str, &[(&str, &str)]) = ("AC", &[("type", "Mains"), ("online", "0")]);
     const AC_ON: (&str, &[(&str, &str)]) = ("AC", &[("type", "Mains"), ("online", "1")]);
     const PORT_OFF: (&str, &[(&str, &str)]) = (
-        "ucsi-source-psy-USBC000:001",
+        "ucsi-source-psy-USBC000-1",
         &[("type", "USB"), ("scope", "System"), ("online", "0")],
     );
     const PORT_ON: (&str, &[(&str, &str)]) = (
-        "ucsi-source-psy-USBC000:002",
+        "ucsi-source-psy-USBC000-2",
         &[("type", "USB"), ("scope", "System"), ("online", "1")],
     );
     const DRAINING: (&str, &[(&str, &str)]) = (
