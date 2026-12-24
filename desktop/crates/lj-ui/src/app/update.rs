@@ -1106,6 +1106,12 @@ impl App {
         self.pick_names(picked);
     }
 
+    /// [`App::rebuild`], for a test of another module.
+    #[cfg(test)]
+    pub(crate) fn rebuild_now(&mut self) {
+        self.rebuild();
+    }
+
     fn lay_out(&mut self) {
         let lib = self.lib.clone();
         let one = |songs: Vec<usize>| Sections::from_groups(vec![(String::new(), songs)]);

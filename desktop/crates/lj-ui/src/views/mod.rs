@@ -69,6 +69,8 @@ mod smart_page_shots;
 mod smart_shots;
 #[cfg(test)]
 mod sound_shots;
+#[cfg(test)]
+mod speed_probe;
 mod stats;
 #[cfg(test)]
 mod stats_shots;
