@@ -2,11 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Kotlin: the string rules LocalBackup.kt leans on (String.length, toLongOrNull, digitToIntOrNull,
-// trim, isBlank, PayloadHex), and readImportedText (ImportedText.kt) for the document's bytes.
+// trim, isBlank, PayloadHex).
 
 //! Kotlin's string rules as the backup codec needs them. Lengths are UTF-16 units, numbers are
-//! parsed as `toLongOrNull` parses them (an optional sign, any Unicode decimal digit), and a
-//! document's bytes are read as the phone's picker reads them.
+//! parsed as `toLongOrNull` parses them (an optional sign, any Unicode decimal digit).
 
 use lj_history::kotlin;
 
@@ -100,12 +99,18 @@ const HEX: &[u8; 16] = b"0123456789abcdef";
 
 /// Lower-case hex of the UTF-8 bytes (`PayloadHex.encode`, the codec's field body).
 pub fn hex(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() * 2);
+    let mut out = String::new();
+    hex_into(s, &mut out);
+    out
+}
+
+/// [`hex`], added to `out`.
+pub fn hex_into(s: &str, out: &mut String) {
+    out.reserve(s.len() * 2);
     for byte in s.bytes() {
         out.push(char::from(HEX[usize::from(byte >> 4)]));
         out.push(char::from(HEX[usize::from(byte & 0x0f)]));
     }
-    out
 }
 
 /// `PayloadHex.decode`: even-length ASCII hex (either case) of well-formed UTF-8, else `None`.
@@ -160,19 +165,6 @@ pub fn normalized_identity(value: Option<&str>) -> Option<String> {
     (!collapsed.is_empty()).then_some(collapsed)
 }
 
-/// The text of a picked document as `readImportedText` reads it: a UTF-16 byte order mark
-/// decides, then strict UTF-8 (a UTF-8 mark stays in the text, so such a file is no backup), then
-/// Windows-1252.
-pub fn document_text(bytes: &[u8]) -> String {
-    use lj_library::m3u::{decode_playlist_bytes, TextEncoding};
-    let decoded = decode_playlist_bytes(bytes);
-    if decoded.encoding == TextEncoding::Utf8Bom {
-        format!("\u{FEFF}{}", decoded.text)
-    } else {
-        decoded.text
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,12 +190,5 @@ mod tests {
         assert_eq!(to_long_hex("-"), None);
         assert_eq!(to_long_hex("ffffffffffffffff"), None);
         assert_eq!(to_long_hex("\u{FF26}"), Some(15));
-    }
-
-    #[test]
-    fn a_utf8_mark_stays_and_utf16_is_read() {
-        assert_eq!(document_text(b"\xEF\xBB\xBFab"), "\u{FEFF}ab");
-        assert_eq!(document_text(b"\xFF\xFEa\0b\0"), "ab");
-        assert_eq!(document_text(b"a\x80"), "a\u{20AC}");
     }
 }

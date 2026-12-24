@@ -228,10 +228,10 @@ fn phone_backup() -> String {
     settings.normalize_volume = true;
     let mut snap = Snapshot::empty(1_797_000_000_000, settings);
     let reference = |id: &str, i: usize| TrackReference {
-        original_id: id.to_string(),
-        title: Some(format!("Song {}", i + 1)),
-        artist: Some(format!("Artist {}", i % 5)),
-        album: Some(format!("Album {}", i / 4 + 1)),
+        original_id: id.into(),
+        title: Some(format!("Song {}", i + 1).into()),
+        artist: Some(format!("Artist {}", i % 5).into()),
+        album: Some(format!("Album {}", i / 4 + 1).into()),
         duration_ms: Some(200_000 + i as i64 * 1_000),
     };
     snap.tracks = vec![
@@ -250,7 +250,7 @@ fn phone_backup() -> String {
         "pl-1",
         "Road trip",
         1_796_000_000_000,
-        vec!["phone:1".into(), "phone:3".into(), "phone:gone".into()],
+        vec!["phone:1", "phone:3", "phone:gone"],
     )];
     snap.favorite_track_reference_ids = vec!["phone:2".into(), "phone:1".into()];
     snap.listening_history = vec![BackupListen {

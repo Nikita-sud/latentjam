@@ -141,7 +141,7 @@ impl<'a> Resolver<'a> {
     pub fn new(tracks: &'a [TrackDescriptor], references: &'a [TrackReference]) -> Self {
         let normalized_by_id: HashMap<&str, NormalizedReference> = references
             .iter()
-            .map(|r| (r.original_id.as_str(), NormalizedReference::new(r)))
+            .map(|r| (&*r.original_id, NormalizedReference::new(r)))
             .collect();
         let requested: HashSet<MetadataKey> = normalized_by_id
             .values()
@@ -313,11 +313,8 @@ impl<'a> Resolver<'a> {
 
     /// The id of the track `reference` names here, if one does.
     fn resolve(&self, reference: &TrackReference) -> Option<String> {
-        let normalized = self.normalized_by_id.get(reference.original_id.as_str())?;
-        let exact = self
-            .exact_by_id
-            .get(reference.original_id.as_str())
-            .copied();
+        let normalized = self.normalized_by_id.get(&*reference.original_id)?;
+        let exact = self.exact_by_id.get(&*reference.original_id).copied();
         if let Some(index) = exact {
             let matches = if normalized.has_identity() {
                 normalized.is_compatible_with(&self.indexed[index])

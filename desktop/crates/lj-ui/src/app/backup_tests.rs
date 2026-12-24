@@ -212,3 +212,19 @@ fn a_restore_the_program_was_stopped_in_gives_the_settings_an_uninterrupted_one_
     let _ = std::fs::remove_dir_all(&whole);
     let _ = std::fs::remove_dir_all(&stopped);
 }
+
+#[test]
+fn a_history_too_long_for_a_backup_is_told_with_its_numbers() {
+    let told = message_text(
+        RestoreMessage::TooManyListens {
+            held: 1_234_567,
+            max: 1_000_000,
+        },
+        0,
+    );
+    assert!(told.starts_with(s::backup_failed()), "{told}");
+    assert!(
+        told.contains("1234567") && told.contains("1000000"),
+        "{told}"
+    );
+}

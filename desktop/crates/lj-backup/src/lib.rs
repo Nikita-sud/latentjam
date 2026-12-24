@@ -37,7 +37,7 @@ pub mod settings;
 
 use std::collections::HashSet;
 use std::fmt;
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use lj_library::{TrackDescriptor, TrackId};
@@ -52,8 +52,6 @@ pub use engine::{
 pub const FILE_EXTENSION: &str = "ljbackup";
 /// Its media type (`LOCAL_BACKUP_MIME_TYPE`).
 pub const MIME_TYPE: &str = "application/vnd.latentjam.backup";
-/// The largest document a restore reads, in bytes (`MAX_LOCAL_BACKUP_DOCUMENT_CHARS`).
-pub const MAX_DOCUMENT_BYTES: u64 = 64 * 1024 * 1024;
 /// How many times a restore is computed again when a file changes under it.
 const MAX_RESTORE_ATTEMPTS: usize = 8;
 
@@ -111,6 +109,13 @@ pub enum BackupError {
     /// A replace would have dropped every track reference: the library matched none of them
     /// (`LocalBackupLibraryUnavailableException`).
     LibraryUnavailable,
+    /// The listening history, this device's for an export or what a merge would make of it, holds
+    /// more listens than a backup may ([`codec::MAX_HISTORY_EVENTS`]). None is left out unsaid:
+    /// nothing was written.
+    TooManyListens {
+        held: usize,
+        max: usize,
+    },
     /// The data kept changing while the restore was computed.
     KeptChanging,
     /// A restore stopped with some of its files written and could be brought neither back nor
@@ -127,6 +132,10 @@ impl fmt::Display for BackupError {
             BackupError::CutShort(e) => write!(f, "{e}"),
             BackupError::LibraryUnavailable => f.write_str(
                 "The device library matched none of the snapshot track references, so a replace restore was refused",
+            ),
+            BackupError::TooManyListens { held, max } => write!(
+                f,
+                "The listening history holds {held} listens, more than the {max} a backup may hold"
             ),
             BackupError::KeptChanging => {
                 f.write_str("The data kept changing while a backup was restored")
@@ -154,10 +163,9 @@ impl From<lj_history::Error> for BackupError {
     fn from(e: lj_history::Error) -> Self {
         match e {
             lj_history::Error::Io(e) => BackupError::Io(e),
-            other => BackupError::Io(io::Error::new(
-                io::ErrorKind::InvalidData,
-                other.to_string(),
-            )),
+            lj_history::Error::TooManyEvents { held, max } => {
+                BackupError::TooManyListens { held, max }
+            }
         }
     }
 }
@@ -201,12 +209,35 @@ pub struct Exported {
 /// The backup document of the data in `data_dir` (`exportEncoded`), the snapshot it holds, how
 /// many kept lines and heart times did not fit in it ([`codec::fit_kept`]): the backup is made
 /// all the same, with what fits; and where an unreadable [`BACKUP_SETTINGS_FILE`] was kept aside.
+/// The whole document in memory: a file is written by [`export_to_path`].
 pub fn export_text<L: BackupLibrary + ?Sized>(
     data_dir: &Path,
     library: &mut L,
     desktop: &DesktopSettings,
     now_ms: i64,
 ) -> Result<Exported, BackupError> {
+    let captured = capture(data_dir, library, desktop, now_ms)?;
+    Ok(Exported {
+        text: codec::encode(&captured.snapshot)?,
+        snapshot: captured.snapshot,
+        kept_lines_left_out: captured.kept_lines_left_out,
+        settings_kept_aside: captured.settings_kept_aside,
+    })
+}
+
+/// What a backup of a data folder is to hold.
+struct Captured {
+    snapshot: Snapshot,
+    kept_lines_left_out: usize,
+    settings_kept_aside: Option<PathBuf>,
+}
+
+fn capture<L: BackupLibrary + ?Sized>(
+    data_dir: &Path,
+    library: &mut L,
+    desktop: &DesktopSettings,
+    now_ms: i64,
+) -> Result<Captured, BackupError> {
     // A restore a stop interrupted is finished first: the backup is of one state, never a mix.
     device::recover(data_dir)?;
     // And a "Clear history" still to be finished: the backup carries nothing that was to go.
@@ -227,10 +258,9 @@ pub fn export_text<L: BackupLibrary + ?Sized>(
         }
         // What could not be cleared yet is not carried either.
         let files = clearing::without_cleared(data_dir, &files)?.unwrap_or(files);
-        let mut snapshot = engine::capture(&files, library, desktop, now_ms)?;
+        let mut snapshot = engine::capture(files, library, desktop, now_ms)?;
         let kept_lines_left_out = codec::fit_kept(&mut snapshot);
-        return Ok(Exported {
-            text: codec::encode(&snapshot)?,
+        return Ok(Captured {
             snapshot,
             kept_lines_left_out,
             settings_kept_aside,
@@ -239,7 +269,8 @@ pub fn export_text<L: BackupLibrary + ?Sized>(
     Err(BackupError::KeptChanging)
 }
 
-/// Writes the backup of `data_dir` to `path`, replacing it whole.
+/// Writes the backup of `data_dir` to `path`, record by record into a temporary file beside it
+/// that replaces it whole at the end: one that fails leaves what was there.
 pub fn export_to_path<L: BackupLibrary + ?Sized>(
     data_dir: &Path,
     library: &mut L,
@@ -247,10 +278,22 @@ pub fn export_to_path<L: BackupLibrary + ?Sized>(
     now_ms: i64,
     path: &Path,
 ) -> Result<ExportReport, BackupError> {
-    let exported = export_text(data_dir, library, desktop, now_ms)?;
-    lj_history::files::atomic_replace_text(path, &exported.text)?;
+    let exported = capture(data_dir, library, desktop, now_ms)?;
+    let mut written = Ok(0);
+    lj_history::files::atomic_replace(path, |out| {
+        written = codec::write(&exported.snapshot, out);
+        match &written {
+            Ok(_) => Ok(()),
+            Err(e) => Err(io::Error::other(e.to_string())),
+        }
+    })
+    // Why the document could not be made, if that is what failed.
+    .map_err(|e| match std::mem::replace(&mut written, Ok(0)) {
+        Err(why) => why,
+        Ok(_) => e.into(),
+    })?;
     Ok(ExportReport {
-        bytes: exported.text.len(),
+        bytes: written?,
         tracks: exported.snapshot.tracks.len(),
         playlists: exported.snapshot.playlists.len(),
         listening_events: exported.snapshot.listening_history.len(),
@@ -259,21 +302,10 @@ pub fn export_to_path<L: BackupLibrary + ?Sized>(
     })
 }
 
-/// The text of a picked document, as the phone reads one: at most [`MAX_DOCUMENT_BYTES`], a
-/// UTF-16 byte order mark decides, then UTF-8, then Windows-1252.
-pub fn read_document(path: &Path) -> Result<String, BackupError> {
-    let file = std::fs::File::open(path)?;
-    let mut bytes = Vec::new();
-    file.take(MAX_DOCUMENT_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
-        return Err(FormatError("Backup exceeds the supported size".into()).into());
-    }
-    Ok(kt::document_text(&bytes))
-}
-
-/// Reads and checks a backup without applying it (to show what it holds before a restore).
+/// Reads and checks a backup without applying it (to show what it holds before a restore), piece
+/// by piece ([`codec::read`]).
 pub fn read_backup(path: &Path) -> Result<Snapshot, BackupError> {
-    codec::decode_backup(&read_document(path)?)
+    codec::read(std::fs::File::open(path)?)
 }
 
 /// Applies `snapshot` to `data_dir`: every chosen section, or none.
@@ -414,6 +446,11 @@ pub enum RestoreMessage {
     /// files written and could put them neither back nor forward ([`BackupError::Unfinished`]).
     Partial,
     Failed,
+    /// Failed for a history too long for a backup ([`BackupError::TooManyListens`]).
+    TooManyListens {
+        held: usize,
+        max: usize,
+    },
     /// The document is no backup.
     Invalid,
 }
@@ -455,9 +492,14 @@ pub fn restore_outcome(result: &Result<RestoreReport, BackupError>) -> RestoreOu
             unmatched_track_references: 0,
             duplicate_decisions_not_kept: 0,
         },
-        Err(_) => RestoreOutcome {
+        Err(e) => RestoreOutcome {
             reload_app: false,
-            message: RestoreMessage::Failed,
+            message: match *e {
+                BackupError::TooManyListens { held, max } => {
+                    RestoreMessage::TooManyListens { held, max }
+                }
+                _ => RestoreMessage::Failed,
+            },
             unmatched_track_references: 0,
             duplicate_decisions_not_kept: 0,
         },
@@ -481,6 +523,18 @@ mod tests {
         let o = restore_outcome(&Err(BackupError::Unfinished(io::Error::other("held"))));
         assert!(o.reload_app);
         assert_eq!(o.message, RestoreMessage::Partial);
+    }
+
+    /// A merge that would make a history too long for any backup says so, with both numbers.
+    #[test]
+    fn a_merge_past_the_most_listens_a_backup_holds_is_told_as_that() {
+        let e = lj_history::Error::TooManyEvents { held: 3, max: 2 };
+        let o = restore_outcome(&Err(e.into()));
+        assert!(!o.reload_app);
+        assert_eq!(
+            o.message,
+            RestoreMessage::TooManyListens { held: 3, max: 2 }
+        );
     }
 
     /// A library that notes, when the restore asks it for its tracks, whether the restore says it

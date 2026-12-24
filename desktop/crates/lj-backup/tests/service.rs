@@ -1063,11 +1063,11 @@ fn disabled_source_tracks_keep_portable_metadata_and_restore_their_references() 
     let encoded = source.export();
     let captured = codec::decode(&encoded).unwrap();
     assert_eq!(
-        Some("Deep Cut".to_string()),
+        Some("Deep Cut".into()),
         captured
             .tracks
             .iter()
-            .find(|t| t.original_id == "disabled")
+            .find(|t| &*t.original_id == "disabled")
             .unwrap()
             .title
     );
@@ -1088,9 +1088,9 @@ fn described(
 ) -> TrackReference {
     TrackReference {
         original_id: id.into(),
-        title: title.map(String::from),
-        artist: artist.map(String::from),
-        album: album.map(String::from),
+        title: title.map(Into::into),
+        artist: artist.map(Into::into),
+        album: album.map(Into::into),
         duration_ms: duration,
     }
 }

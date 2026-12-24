@@ -737,6 +737,10 @@ backup_sections_merged : Merged instead of replaced, as the backup may have been
 ## A line after "Backup exported" when the file of the phone's settings could not be read: it
 ## was kept under the name %1$s in the data folder, and the backup carries the defaults for them.
 backup_settings_aside : The phone's settings kept here could not be read. Their file is kept as %1$s, and this backup carries the defaults for them.
+## A line after "Could not complete the backup operation." when the history holds more listens
+## than a backup can (or would, once a backup is merged into it); nothing was written. %1$s and
+## %2$s are numbers.
+backup_too_many_listens : The listening history is too long for a backup. Listens: %1$s. The most a backup can hold: %2$s.
 ## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
 ## start finished it (every restored file is in place). Also later in the same run, when the
 ## start could not finish it (backup_partial) and a later save of the data finished it.

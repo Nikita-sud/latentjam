@@ -958,6 +958,13 @@ ru: Объединены вместо замены, так как резервн
 en: The phone's settings kept here could not be read. Their file is kept as %1$s, and this backup carries the defaults for them.
 ru: Не удалось прочитать сохранённые здесь настройки телефона. Их файл сохранён как %1$s, а в эту резервную копию вместо них попали значения по умолчанию.
 
+[backup_too_many_listens]
+## A line after "Could not complete the backup operation." when the history holds more listens
+## than a backup can (or would, once a backup is merged into it); nothing was written. %1$s and
+## %2$s are numbers.
+en: The listening history is too long for a backup. Listens: %1$s. The most a backup can hold: %2$s.
+ru: История прослушивания слишком длинная для резервной копии. Прослушиваний: %1$s. Предел для одной копии: %2$s.
+
 [history_clear_failed]
 ## A snackbar after Clear listening history: a file of the history was in use (busy) and could
 ## not be removed or emptied, so nothing of the history was cleared; it is all still there.

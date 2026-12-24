@@ -97,7 +97,7 @@ fn a_backup_carries_the_heart_times_by_the_hearts_place_and_the_unread_lines_as_
     let mut source = source();
     let text = source.export();
     let snapshot = codec::decode(&text).unwrap();
-    assert_eq!(vec!["c", "a"], snapshot.favorite_track_reference_ids);
+    assert_eq!(refs(&["c", "a"]), snapshot.favorite_track_reference_ids);
     // The current hearts' times in the order they were recorded; "b" is no heart.
     assert_eq!(
         Some(vec![("a".to_owned(), 100), ("c".to_owned(), 300)]),

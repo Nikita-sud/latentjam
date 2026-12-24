@@ -948,6 +948,13 @@ zh-Hans: 已合并而非替换，因为备份可能在此处被截断：%1$s。�
 en: The phone's settings kept here could not be read. Their file is kept as %1$s, and this backup carries the defaults for them.
 zh-Hans: 无法读取此处保存的手机设置。其文件已保留为 %1$s，此备份中使用的是默认设置。
 
+[backup_too_many_listens]
+## A line after "Could not complete the backup operation." when the history holds more listens
+## than a backup can (or would, once a backup is merged into it); nothing was written. %1$s and
+## %2$s are numbers.
+en: The listening history is too long for a backup. Listens: %1$s. The most a backup can hold: %2$s.
+zh-Hans: 收听记录过长，无法放入备份。收听次数：%1$s。一个备份最多可容纳：%2$s。
+
 [history_clear_failed]
 ## A snackbar after Clear listening history: a file of the history was in use (busy) and could
 ## not be removed or emptied, so nothing of the history was cleared; it is all still there.

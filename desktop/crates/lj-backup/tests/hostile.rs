@@ -13,7 +13,7 @@ use lj_backup::codec;
 use lj_backup::settings::*;
 use lj_backup::{
     read_backup, restore_from_path, restore_outcome, suggested_file_name, BackupError,
-    RestoreMessage, RestoreMode, Sections, MAX_DOCUMENT_BYTES,
+    RestoreMessage, RestoreMode, Sections,
 };
 
 /// A device with something in every file, and its backup's text.
@@ -96,7 +96,8 @@ fn an_oversized_document_is_refused_before_it_is_read() {
     let file = TempDir::new("hostile-big");
     let path = file.path().join("big.ljbackup");
     let handle = fs::File::create(&path).unwrap();
-    handle.set_len(MAX_DOCUMENT_BYTES + 1).unwrap();
+    // One field without an end, longer than any may be.
+    handle.set_len(16 * 1024 * 1024).unwrap();
     drop(handle);
     let before = d.files();
     let result = restore_from_path(
@@ -108,7 +109,7 @@ fn an_oversized_document_is_refused_before_it_is_read() {
         &Sections::default(),
     );
     match result {
-        Err(BackupError::Format(e)) => assert_eq!("Backup exceeds the supported size", e.0),
+        Err(BackupError::Format(e)) => assert!(e.0.contains("exceeds the supported size"), "{e}"),
         other => panic!("{other:?}"),
     }
     assert_eq!(before, d.files());

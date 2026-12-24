@@ -953,6 +953,13 @@ de: Zusammengeführt statt ersetzt, da das Backup dort möglicherweise abgeschni
 en: The phone's settings kept here could not be read. Their file is kept as %1$s, and this backup carries the defaults for them.
 de: Die hier gespeicherten Einstellungen des Telefons konnten nicht gelesen werden. Ihre Datei bleibt als %1$s erhalten, und dieses Backup enthält dafür die Standardwerte.
 
+[backup_too_many_listens]
+## A line after "Could not complete the backup operation." when the history holds more listens
+## than a backup can (or would, once a backup is merged into it); nothing was written. %1$s and
+## %2$s are numbers.
+en: The listening history is too long for a backup. Listens: %1$s. The most a backup can hold: %2$s.
+de: Der Hörverlauf ist zu lang für ein Backup. Wiedergaben: %1$s. Ein Backup fasst höchstens: %2$s.
+
 [history_clear_failed]
 ## A snackbar after Clear listening history: a file of the history was in use (busy) and could
 ## not be removed or emptied, so nothing of the history was cleared; it is all still there.

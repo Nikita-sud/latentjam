@@ -8,6 +8,8 @@
 
 mod common;
 
+use std::sync::Arc;
+
 use common::*;
 use lj_backup::codec::{self, TrackReference};
 use lj_backup::engine::{self, merged_favorites};
@@ -41,6 +43,11 @@ fn verdicts(values: &[&[&str]]) -> Vec<Vec<String>> {
     values.iter().map(|v| ids(v)).collect()
 }
 
+/// [`verdicts`] as a backup names them.
+fn verdict_refs(values: &[&[&str]]) -> Vec<Vec<Arc<str>>> {
+    values.iter().map(|v| refs(v)).collect()
+}
+
 #[test]
 fn codec_round_trips_favorites_newest_first_and_duplicate_decisions_in_v9() {
     let kino = "file:\nКИНО\t1";
@@ -48,15 +55,15 @@ fn codec_round_trips_favorites_newest_first_and_duplicate_decisions_in_v9() {
     snapshot.tracks = ["b", "c", "d", kino]
         .iter()
         .map(|id| TrackReference {
-            original_id: id.to_string(),
-            title: Some(format!("Title {id}")),
+            original_id: (*id).into(),
+            title: Some(format!("Title {id}").into()),
             artist: Some("Artist".into()),
             album: None,
             duration_ms: Some(200_000),
         })
         .collect();
-    snapshot.favorite_track_reference_ids = ids(&["c", kino, "b"]);
-    snapshot.duplicate_verdicts = verdicts(&[&["b", "c"], &[kino, "c", "d"]]);
+    snapshot.favorite_track_reference_ids = refs(&["c", kino, "b"]);
+    snapshot.duplicate_verdicts = verdict_refs(&[&["b", "c"], &[kino, "c", "d"]]);
 
     let encoded = codec::encode(&snapshot).unwrap();
 
@@ -97,8 +104,8 @@ fn a_frozen_v9_file_reads_its_favorites_and_decisions() {
         F\ts61\n\
         N\ts61\ts62\n";
     let decoded = codec::decode(fixture).unwrap();
-    assert_eq!(ids(&["b", "a"]), decoded.favorite_track_reference_ids);
-    assert_eq!(verdicts(&[&["a", "b"]]), decoded.duplicate_verdicts);
+    assert_eq!(refs(&["b", "a"]), decoded.favorite_track_reference_ids);
+    assert_eq!(verdict_refs(&[&["a", "b"]]), decoded.duplicate_verdicts);
 }
 
 #[test]
@@ -131,10 +138,10 @@ fn favorites_and_decisions_are_v9_records_that_every_malformed_shape_fails_whole
     base.tracks = vec![TrackReference::bare("a"), TrackReference::bare("b")];
     let mut v8_hearts = base.clone();
     v8_hearts.format_version = 8;
-    v8_hearts.favorite_track_reference_ids = ids(&["a"]);
+    v8_hearts.favorite_track_reference_ids = refs(&["a"]);
     assert!(codec::encode(&v8_hearts).is_err());
     let mut too_many = base.clone();
-    too_many.duplicate_verdicts = vec![ids(&["a", "b"]); 2_001];
+    too_many.duplicate_verdicts = vec![refs(&["a", "b"]); 2_001];
     assert!(codec::validate(&too_many).is_err());
 }
 
@@ -207,7 +214,7 @@ fn every_older_version_still_reads_and_carries_no_favorites_or_decisions() {
         },
         v8.settings.group_sort_orders
     );
-    assert_eq!(ids(&["t"]), v8.playlists[0].track_reference_ids);
+    assert_eq!(refs(&["t"]), v8.playlists[0].track_reference_ids);
 }
 
 #[test]

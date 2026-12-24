@@ -36,7 +36,7 @@ pub mod tracker;
 pub mod types;
 
 pub use error::{Error, Result};
-pub use history::{ChangeWatch, HistoryStore, ListeningHistory, MemoryHistoryStore};
+pub use history::{ChangeWatch, HistoryStore, ListenReader, ListeningHistory, MemoryHistoryStore};
 pub use normalization::{normalize, NormalizedHistory};
 pub use time::{FixedOffset, LocalOffset, LocalTimePoint};
 pub use tracker::{HistorySessionTracker, ListenStartSignal, Snapshot};
