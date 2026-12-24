@@ -68,6 +68,23 @@ internal class AndroidPlaybackStartsTest {
     }
 
     @Test
+    fun aPlayingFileThatMovedGoesOnBeingTheSamePlay() {
+        val item = MediaItem.Builder().setMediaId("moved-file").build()
+        AndroidPlaybackStarts.onMediaItemTransition(untouchedPlayer, item, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+        val before = assertNotNull(AndroidPlaybackStarts.current.value)
+
+        // Under repeat one the player leaves the replaced row for the first one, and is sent back.
+        AndroidPlaybackStarts.whileRowsAreReplaced {
+            val first = MediaItem.Builder().setMediaId("first-row").build()
+            AndroidPlaybackStarts.onMediaItemTransition(untouchedPlayer, first, Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED)
+            AndroidPlaybackStarts.onPositionDiscontinuity(position(first, 0), position(item, 40_000), Player.DISCONTINUITY_REASON_SEEK)
+            AndroidPlaybackStarts.onMediaItemTransition(untouchedPlayer, item, Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED)
+        }
+
+        assertEquals(before, AndroidPlaybackStarts.current.value)
+    }
+
+    @Test
     fun tappingThePlayingRowRecordsItsReplayWithoutAMediaItemTransition() {
         val item = MediaItem.Builder().setMediaId("replayed-queue-row").build()
         AndroidPlaybackStarts.onMediaItemTransition(untouchedPlayer, item, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)

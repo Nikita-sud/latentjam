@@ -907,6 +907,8 @@ public class PlaybackService : MediaLibraryService() {
                     playNext = marker.getString(AndroidQueueCommand.OPERATION) == AndroidQueueCommand.PLAY_NEXT,
                 )
             }
+            AndroidQueueCommand.CHANGE -> AndroidQueueChanges.take(marker.getLong(AndroidQueueCommand.CHANGE_ID))
+                ?.let { change -> AndroidPlaybackStarts.whileRowsAreReplaced { change(player) } }
             AndroidQueueCommand.T_PAUSE -> transportFades?.pause(deferrable = true)
             AndroidQueueCommand.T_NEXT -> transportFades?.next(deferrable = true, appOp = true) {
                 player.seekToNextMediaItem()

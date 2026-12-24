@@ -8,6 +8,7 @@ import android.net.Uri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
+import io.github.nikitasud.latentjam.smart.TrackId
 
 /**
  * Tag-only updates retain the local configuration, so Media3 need not prepare again. A relocated
@@ -51,6 +52,29 @@ internal fun Player.refreshTrackAt(
     if (resumePosition != null) seekTo(index, resumePosition)
 }
 
+/** Tracks with new tags, covers or addresses ([updates]), and the same tracks as the app held them before. */
+internal class QueueRefresh(
+    val updates: Map<TrackId, TrackDescriptor>,
+    val previous: Map<TrackId, TrackDescriptor?>,
+)
+
+/**
+ * Refreshes this player's rows of the tracks in [refresh]. The rows are found here, by id: this has to be the service's
+ * own player, whose queue is the real one ([AndroidQueueChanges]).
+ */
+internal fun Player.refreshQueue(
+    refresh: QueueRefresh,
+    sourceOf: (MediaItem) -> String? = { it.localConfiguration?.uri?.toString() },
+) {
+    val ids = List(mediaItemCount) { getMediaItemAt(it).mediaId }
+    val previousArtworkUris = refresh.previous.mapValues { it.value?.artworkUri }
+    val rows = refreshedItems(ids, previousArtworkUris, refresh.updates, refresh.previous).map { (index, coverChanged) ->
+        val id = TrackId(ids[index])
+        QueueRowRefresh(index, refresh.updates.getValue(id), coverChanged, refresh.previous[id]?.audioUri)
+    }
+    if (rows.isNotEmpty()) refreshTracksAt(rows, sourceOf)
+}
+
 /** One queue row to refresh; see [refreshTrackAt] for what each part is for. */
 internal class QueueRowRefresh(
     val index: Int,
@@ -60,8 +84,8 @@ internal class QueueRowRefresh(
 )
 
 /**
- * Refreshes [rows] of the queue in few player commands: each one rebuilds the whole timeline, in the controller and in
- * the player, so one per row held the main thread for seconds when many rows of a long queue were retagged at once.
+ * Refreshes [rows] of the queue in few player commands: each one rebuilds the whole timeline, so one per row held the
+ * main thread for seconds when many rows of a long queue were retagged at once.
  *
  * Near rows go in one range together with the unchanged rows between them (see [refreshRanges]), under Media3's rules:
  *  - A range whose every row keeps its address is updated in place: no source, loaded period or shuffle position
@@ -69,8 +93,8 @@ internal class QueueRowRefresh(
  *    as it was, and a row whose address the player does not tell ([sourceOf]) is never sent unchanged.
  *  - One relocated row gives every row of its range a new source, at a random place in a shuffled order. Under
  *    shuffle such a range therefore holds relocated rows only; otherwise it leaves out the row loaded ahead.
- *  - MediaController shows a replaced range as removed at first: with the playing row in it, another song would show
- *    as playing. That row always goes alone, and last.
+ *  - The playing row always goes alone, and last: no other row may cost it its source, and one whose own file moved
+ *    needs its position back.
  */
 internal fun Player.refreshTracksAt(
     rows: List<QueueRowRefresh>,

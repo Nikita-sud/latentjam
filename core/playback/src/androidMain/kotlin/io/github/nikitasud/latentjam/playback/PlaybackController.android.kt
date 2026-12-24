@@ -912,7 +912,6 @@ internal class AndroidPlaybackController(
         // Capture before swapping or yielding: publishing a fresh library can schedule an update
         // of smartById too. The queue's old URI is needed if MediaController hides its source.
         val previousTracks = updates.keys.associateWith { trackById(it.value) }
-        val previousArtworkUris = previousTracks.mapValues { it.value?.artworkUri }
         refreshedTracks(pool, updates)?.let { pool = it }
         refreshedTracks(smartLibrary, updates)?.let { smartLibrary = it }
         poolById = poolById.values.map { updates[it.id] ?: it }.associateByIdValue()
@@ -921,25 +920,21 @@ internal class AndroidPlaybackController(
         // only bridge the moments before Media3 installs a restored queue and are dropped once it
         // has; the durable resume snapshot stores ids and is resolved against the live library.
         val player = controller
-        if (player != null) {
-            val queueIds = List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }
-            val rows = refreshedItems(queueIds, previousArtworkUris, updates, previousTracks).map { (index, coverChanged) ->
-                val id = TrackId(queueIds[index])
-                QueueRowRefresh(index, updates.getValue(id), coverChanged, previousTracks[id]?.audioUri)
-            }
-            // As in [retainQueue]: the snapshot is rebuilt and published once, below, not after every command.
-            bulkQueueEdit = true
-            try {
-                player.refreshTracksAt(rows)
-            } finally {
-                bulkQueueEdit = false
-            }
+        val changed = updates.filter { (id, fresh) -> previousTracks[id] != fresh }
+        if (player != null && player.mediaItemCount > 0 && changed.isNotEmpty()) {
+            val refresh = QueueRefresh(changed, previousTracks)
+            player.enqueueQueueChange { it.refreshQueue(refresh) }
         }
         rebuildQueueSnapshot()
         pushState()
         // A removed or unreadable cover leaves the playing item without one; it gets the generated
         // cover a coverless track gets. Launched, because the latent colour can wait on indexing.
-        player?.currentMediaItem?.let { current -> mainScope.launch { decorateCoverlessTrack(current) } }
+        // Asked of the item as the service is about to make it: this controller still holds the old one.
+        player?.currentMediaItem?.let { held ->
+            val id = TrackId(held.mediaId)
+            val current = changed[id]?.let { held.withRefreshedTrack(it, previousTracks[id]?.artworkUri != it.artworkUri) } ?: held
+            mainScope.launch { decorateCoverlessTrack(current) }
+        }
     }
 
     override suspend fun rereadFiles(audioUris: Set<String>): Unit = withContext(Dispatchers.Main.immediate) {

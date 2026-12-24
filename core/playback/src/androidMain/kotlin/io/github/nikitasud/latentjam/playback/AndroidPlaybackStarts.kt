@@ -127,13 +127,29 @@ internal object AndroidPlaybackStarts {
         ledger.announce(StartCause.USER_PICK, TrackId(start.mediaId))
     }
 
+    private var replacingRows = false
+
+    /**
+     * Rows are replaced in place by [change], and what plays goes on playing. A row whose file moved gets a new source,
+     * so the player leaves it for another row (the first one under repeat one, any under shuffle) and is sent back:
+     * that is neither the end of this play nor the start of another.
+     */
+    fun whileRowsAreReplaced(change: () -> Unit) {
+        replacingRows = true
+        try {
+            change()
+        } finally {
+            replacingRows = false
+        }
+    }
+
     /** From the service player's listener: a skip between rows or an announced in-place replay. */
     fun onPositionDiscontinuity(
         oldPosition: Player.PositionInfo,
         newPosition: Player.PositionInfo,
         reason: Int,
     ) {
-        if (reason != Player.DISCONTINUITY_REASON_SEEK) return
+        if (replacingRows || reason != Player.DISCONTINUITY_REASON_SEEK) return
         if (oldPosition.mediaItemIndex != newPosition.mediaItemIndex) {
             pendingSeek = SeekBetweenRows(oldPosition.mediaItemIndex, newPosition.mediaItemIndex)
         } else if (newPosition.positionMs == 0L) {
@@ -144,6 +160,7 @@ internal object AndroidPlaybackStarts {
 
     /** From the service player's listener: [player] made [mediaItem] current because of [reason]. */
     fun onMediaItemTransition(player: Player, mediaItem: MediaItem?, reason: Int) {
+        if (replacingRows) return
         val seek = pendingSeek
         pendingSeek = null
         val trackId = mediaItem?.mediaId?.let(::TrackId) ?: return
