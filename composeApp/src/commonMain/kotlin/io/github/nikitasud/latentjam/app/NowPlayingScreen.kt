@@ -1592,7 +1592,9 @@ private fun SleepTimerDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(Res.string.sleep_timer)) },
         text = {
-            Column {
+            // The dialog gives its text what is left and no scroll: on a phone held sideways the last rows,
+            // "Turn off" among them, were cut off.
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 SLEEP_TIMER_MINUTES.forEach { minutes ->
                     SleepTimerChoice(
                         label = pluralStringResource(
