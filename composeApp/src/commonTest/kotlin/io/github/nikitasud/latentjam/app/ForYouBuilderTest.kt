@@ -234,6 +234,26 @@ class ForYouBuilderTest {
     }
 
     @Test
+    fun `a recording restarted on the way to the row before keeps the place it had reached`() {
+        val book = track("1")
+        val music = track("2", artist = "B")
+        val length = 12 * hour
+        val began = now - day
+        val tracker = HistorySessionTracker()
+        // Previous restarts the recording, and pressed again within three seconds it goes to the row before.
+        tracker.onSnapshot(book.id, 0, length, "OFF", nowMs = began)
+        tracker.onSnapshot(book.id, hour, length, "OFF", nowMs = began + hour)
+        tracker.onSnapshot(book.id, 0, length, "OFF", nowMs = began + hour + 100)
+        tracker.onSnapshot(book.id, 400, length, "OFF", nowMs = began + hour + 500)
+        val left = tracker.onSnapshot(music.id, 0, 200_000, "OFF", nowMs = began + hour + 600)
+
+        val result = page(library = listOf(book, music), events = listOfNotNull(left))
+
+        assertEquals(book.id, result.hero?.track?.id)
+        assertEquals(hour, result.hero?.resumeAtMs)
+    }
+
+    @Test
     fun `a recording finished after it was abandoned is no longer resumable`() {
         val set = track("1")
         val result = page(
