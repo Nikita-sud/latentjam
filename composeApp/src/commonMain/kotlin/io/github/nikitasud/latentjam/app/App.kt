@@ -506,7 +506,7 @@ private fun AppShell(
         val sheets = remember { ShellSheets() }
         // Only identities, and those outside saved instance state: a draft seeded with the whole queue would not
         // fit into it. A draft whose tracks a restarted process lost is dropped rather than created empty.
-        var pendingPlaylistTrackIds by rememberRetainedSelection(RetainedSelections.pendingPlaylistTrackIds, emptyList()) {
+        var pendingPlaylistTrackIds by rememberRetainedSelection(emptyList<String>()) {
             showCreatePlaylist = false
         }
         var selectedTrackIds by remember { mutableStateOf<Set<TrackId>>(emptySet()) }
@@ -588,7 +588,7 @@ private fun AppShell(
                 afterOpen()
             }
         }
-        var bulkEditIds by rememberRetainedSelection(RetainedSelections.bulkEditIds, null)
+        var bulkEditIds by rememberRetainedSelection<List<String>?>(null)
         var bulkEditScope by rememberSaveable { mutableStateOf(BulkEditScope.SELECTION) }
 
         /** One song gets the full editor, with the per-track fields the N-track editor leaves out. */
