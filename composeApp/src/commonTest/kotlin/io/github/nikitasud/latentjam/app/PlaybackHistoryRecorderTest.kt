@@ -570,6 +570,71 @@ internal class PlaybackHistoryRecorderTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
+    fun `a listen that could not be written at the start waits for a later write or the next start`() = runTest {
+        val left = ListenEvent(a.id, startedAtMs = 1_000_000, playedMs = 180_000, trackDurationMs = 240_000,
+            completed = false, skipped = false, listenedMs = 180_000, origin = ListenOrigin())
+        // The disk is full: the first write of the process fails.
+        val history = FailFirstListeningHistory()
+        val checkpoints = MemoryCheckpoints(left.serialize())
+        val second = Process(this, history, checkpoints, startedAtMs = 2_000_000)
+        runCurrent()
+        assertTrue(history.recorded.isEmpty())
+        assertEquals(left.serialize(), checkpoints.payload)
+        // Another track plays for minutes: its own note does not take the place of the one listen still owed.
+        for (step in 0..12) {
+            second.at(b, step * 10_000L, afterMs = 10_000)
+            runCurrent()
+        }
+        assertEquals(left.serialize(), checkpoints.payload)
+        // The process ends here: the next one finds the listen.
+        val copy = FailFirstListeningHistory().apply { attempts = 1 }
+        Process(this, copy, MemoryCheckpoints(checkpoints.payload), startedAtMs = 3_000_000).also { runCurrent() }.dies()
+        assertEquals(listOf(left), copy.recorded)
+
+        // It goes on instead, and the track ends with room on the disk again: both are written, in order, once.
+        second.at(a, 0, afterMs = 10_000)
+        runCurrent()
+        assertEquals(listOf(a.id, b.id), history.recorded.map(ListenEvent::trackId))
+        assertEquals(left, history.recorded.first())
+        assertNull(checkpoints.payload)
+        // Notes go on as usual from there.
+        for (step in 1..4) {
+            second.at(a, step * 10_000L, afterMs = 10_000)
+            runCurrent()
+        }
+        assertNotNull(checkpoints.payload)
+        second.dies()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a listen still owed goes with a cleared history and with history switched off`() = runTest {
+        val left = ListenEvent(a.id, startedAtMs = 1_000_000, playedMs = 180_000, trackDurationMs = 240_000,
+            completed = false, skipped = false, listenedMs = 180_000, origin = ListenOrigin())
+        for (clear in listOf(true, false)) {
+            val history = FailFirstListeningHistory()
+            val checkpoints = MemoryCheckpoints(left.serialize())
+            val process = Process(this, history, checkpoints, startedAtMs = 2_000_000)
+            runCurrent()
+            if (clear) process.clearing.tryEmit(Unit) else process.enabled.value = false
+            runCurrent()
+            assertNull(checkpoints.payload)
+            process.enabled.value = true
+            process.at(b, 0, afterMs = 1_000)
+            runCurrent()
+            for (step in 1..5) {
+                process.at(b, step * 10_000L, afterMs = 10_000)
+                runCurrent()
+            }
+            process.at(a, 0, afterMs = 1_000)
+            runCurrent()
+            assertTrue(history.recorded.none { it.startedAtMs == left.startedAtMs }, "${history.recorded}")
+            process.dies()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
     fun `nothing is checkpointed while history is off`() = runTest {
         val history = log()
         val checkpoints = MemoryCheckpoints()

@@ -83,18 +83,26 @@ fun CoroutineScope.launchPlaybackHistoryRecorder(
     val checkpoint = checkpoints?.let { ListenCheckpoint(it, annotate) }
     // First, before any snapshot of this process: the listen the last one did not live to write. With the switch as
     // it is now; a listen noted while history was on is not written after it was switched off.
-    checkpoint?.left()?.takeIf { enabled.value }?.let { left ->
+    // [owed] until the log has it: one that could not be written (a full disk) keeps its record, and is tried again
+    // with the next listen that ends, or by the next process.
+    var owed = checkpoint?.left()?.takeIf { enabled.value }
+    suspend fun writeOwed(again: Boolean) {
+        val left = owed ?: return
         try {
             val written = left.copy(trackId = runCatching { writtenAs(left.trackId) }.getOrDefault(left.trackId))
             // A process can end between writing a listen and removing its checkpoint: that listen is in the log.
-            val inLog = history.recentEvents(CHECKPOINT_LOOK_BACK)
-                .any { it.trackId == written.trackId && it.startedAtMs == written.startedAtMs }
-            if (!inLog) {
-                history.record(written)
+            fun List<ListenEvent>.holdIt() = any { it.trackId == written.trackId && it.startedAtMs == written.startedAtMs }
+            if (!history.recentEvents(CHECKPOINT_LOOK_BACK).holdIt()) {
+                if (again) {
+                    // Not appended: the append that failed may have left its line in the file, unknown to this
+                    // process, and a second one would count the listen twice. The whole log is written anew instead.
+                    history.merge(listOf(written), Int.MAX_VALUE) { existing, listen -> existing + listen }
+                } else {
+                    history.record(written)
+                }
                 onRecorded()
             }
-            // Not onListen: what follows the queue was told of this play, if at all, by the process that played it.
-            gate.countedAtLaunch(left)
+            owed = null
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {
@@ -104,7 +112,12 @@ fun CoroutineScope.launchPlaybackHistoryRecorder(
             )
         }
     }
-    checkpoint?.clear()
+    owed?.let { left ->
+        writeOwed(again = false)
+        // Not onListen: what follows the queue was told of this play, if at all, by the process that played it.
+        gate.countedAtLaunch(left)
+    }
+    if (owed == null) checkpoint?.clear()
     // One merged stream, one collector: snapshots and flushes are serialized through the same
     // coroutine, so the gate needs no synchronization.
     merge(
@@ -140,6 +153,11 @@ fun CoroutineScope.launchPlaybackHistoryRecorder(
                 null
             }
         }
+        if (owed != null) {
+            // Cleared or switched off, the history wants no listen from before; otherwise the owed one goes first.
+            if (command is HistoryCommand.Forget || (command is HistoryCommand.Snapshot && !command.enabled)) owed = null
+            else if (finished != null) writeOwed(again = true)
+        }
         finished?.let(annotate)?.let { event ->
             try {
                 val written = runCatching { writtenAs(event.trackId) }.getOrDefault(event.trackId)
@@ -159,8 +177,9 @@ fun CoroutineScope.launchPlaybackHistoryRecorder(
                 )
             }
         }
-        // After the log: a listen just written is no longer in progress, and its checkpoint goes only now.
-        checkpoint?.let { note ->
+        // After the log: a listen just written is no longer in progress, and its checkpoint goes only now. While a
+        // listen is still owed the one record there is stays its own.
+        checkpoint?.takeIf { owed == null }?.let { note ->
             val atMs = when (command) {
                 is HistoryCommand.Snapshot -> command.atMs
                 is HistoryCommand.Flush -> command.nowMs
