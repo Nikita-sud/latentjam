@@ -76,7 +76,8 @@ internal data class SeamAnchors(val outgoingEndMs: Long, val incomingStartMs: Lo
  * an edge longer than [MAX_SOUND_TRIM_MS] or a span that does not fit the track is not trusted.
  */
 internal fun seamAnchors(outgoingDurationMs: Long, outgoing: SoundSpan?, incoming: SoundSpan?): SeamAnchors {
-    val end = outgoing?.takeIf { it.isValid() && outgoingDurationMs > 0L && it.endMs <= outgoingDurationMs + SPAN_SLACK_MS }
+    val end = outgoing
+        ?.takeIf { it.isValid() && outgoingDurationMs > 0L && it.endMs <= outgoingDurationMs + STATED_LENGTH_SLACK_MS }
         ?.let { span ->
             val trail = outgoingDurationMs - (span.endMs + SOUND_EDGE_GUARD_MS)
             if (trail in MIN_SOUND_TRIM_MS..MAX_SOUND_TRIM_MS) outgoingDurationMs - trail else null
@@ -104,5 +105,5 @@ internal const val MIN_SOUND_TRIM_MS: Long = 300L
 /** Longer silence at an edge is not taken out: the measurement or the file is not what it seems. */
 internal const val MAX_SOUND_TRIM_MS: Long = 30_000L
 
-/** A measured end may run this far past the file's declared duration (container rounding). */
-private const val SPAN_SLACK_MS: Long = 2_000L
+/** Audio may run this far past the file's declared duration (container rounding); further, that duration is wrong. */
+internal const val STATED_LENGTH_SLACK_MS: Long = 2_000L

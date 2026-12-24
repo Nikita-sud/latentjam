@@ -207,9 +207,13 @@ internal class PcmStream(
     val mediaId: String?,
     private val duration: () -> Long,
     private val windowIndex: () -> Int = { C.INDEX_UNSET },
+    private val understated: () -> Boolean = { false },
 ) {
     /** The window's duration, [C.TIME_UNSET] while unknown. Read on the playback thread. */
     val durationUs: Long get() = duration()
+
+    /** The track plays on past [durationUs], which then says nothing about its end; see [UnderstatedLengths]. */
+    val isUnderstated: Boolean get() = understated()
 
     /** The row's current player index, after any queue edit; null once it left the queue. */
     val mediaIndex: Int? get() = windowIndex().takeIf { it != C.INDEX_UNSET }
@@ -484,7 +488,9 @@ internal class CrossfadeAudioProcessor(
         val rate = inputAudioFormat.sampleRate
         val fadeMs = settings.fadeMs
         val mediaId = segment.stream?.mediaId
-        val durationUs = segment.stream?.durationUs?.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
+        // A length the track is known to outlast counts as none: it plays to its real end at its own level.
+        val understated = segment.stream?.isUnderstated == true
+        val durationUs = segment.stream?.durationUs?.takeIf { it > 0L && it != C.TIME_UNSET && !understated } ?: 0L
         val durationMs = durationUs / 1000L
         val edges = settings.edgesAt(segment.stream?.mediaIndex)
         val targetGain = settings.gainOf(mediaId)
@@ -514,6 +520,7 @@ internal class CrossfadeAudioProcessor(
             segment.fittedFadeMs = fittedMs
         }
         if (segment.end == End.FADE && !edges.fadeOut) segment.end = End.NONE
+        if (understated) segment.dropSeam()
         val mix = segment.mix
         if (mix != null && !mix.cancelled && (livePlan !== mix.plan || fadeMs <= 0L)) mix.cancelled = true
         var incomingGain = Float.NaN
@@ -550,7 +557,12 @@ internal class CrossfadeAudioProcessor(
             var introIndex = -1
             if (activeMix != null && index >= activeMix.startFrame) {
                 val progress = (index - activeMix.startFrame).toFloat() / activeMix.overlapFrames
-                envelope *= if (progress >= 1f) 0f else if (activeMix.plan.holdsOutgoing) 1f else overlapOutGain(progress)
+                envelope *= when {
+                    understated -> 1f
+                    progress >= 1f -> 0f
+                    activeMix.plan.holdsOutgoing -> 1f
+                    else -> overlapOutGain(progress)
+                }
                 if (incomingGain.isNaN()) incomingGain = settings.gainOf(activeMix.plan.incomingId)
                 val introTarget = if (activeMix.cancelled) 0f else overlapInGain(progress) * incomingGain
                 // Rising never faster than a cancel falls: a mix begun late comes in over that
@@ -700,6 +712,20 @@ internal class CrossfadeAudioProcessor(
                 rampElapsed = -1L
             }
             return gain
+        }
+
+        /**
+         * The track outlasts the length its seam was settled by. The next track's opening, if it had begun, is let go;
+         * once silent it is forgotten, so the next track plays from its start when this one really ends.
+         */
+        fun dropSeam() {
+            val sounding = mix ?: return
+            sounding.cancelled = true
+            if (sounding.introGain > 0f) return
+            if (settings.mixing === sounding.plan) settings.mixing = null
+            if (settings.heardOpening?.mediaId == sounding.plan.incomingId) settings.heardOpening = null
+            mix = null
+            end = End.NONE
         }
 
         /**

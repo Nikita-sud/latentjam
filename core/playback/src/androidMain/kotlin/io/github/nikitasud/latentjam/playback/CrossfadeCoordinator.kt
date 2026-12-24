@@ -30,6 +30,7 @@ internal class CrossfadeCoordinator(
      * end only once the player has moved on, and its pause then let the next track's opening sound.
      */
     private val pauseAtItemEnd: (Boolean) -> Unit = {},
+    private val understated: UnderstatedLengths = UnderstatedLengths.shared,
 ) {
     private val handler = Handler(player.applicationLooper)
     private var pausesAtItemEnd = false
@@ -142,7 +143,9 @@ internal class CrossfadeCoordinator(
         val rule = settings.fadeEntryRule
         val fade = current?.let { item -> rule?.let { settings.fadeEnds[item.mediaId] } }
         val wanted = if (fadeMs > 0L && !settings.finishingTrack && current != null &&
-            next?.localConfiguration != null && settings.edgesAt(player.currentMediaItemIndex).fadeOut
+            next?.localConfiguration != null && settings.edgesAt(player.currentMediaItemIndex).fadeOut &&
+            // Where such a track ends is not known: no seam is planned, and one planned before that came out goes.
+            !understated.containsCurrentOf(player)
         ) Seam(current.mediaId, next.mediaId, plannedFadeMs(seamMs), rule.takeIf { fade != null }) else null
         if (seam != wanted) {
             if (settings.mixing != null && settings.mixing === settings.plan) {

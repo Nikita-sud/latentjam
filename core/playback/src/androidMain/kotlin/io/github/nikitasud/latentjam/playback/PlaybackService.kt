@@ -458,7 +458,7 @@ public class PlaybackService : MediaLibraryService() {
             MediaSession.MediaItemsWithStartPosition(
                 resume.tracks.map(::playableItem),
                 resume.startIndex,
-                resume.positionMs,
+                resume.startPositionMs(),
             )
         }
     }
@@ -719,7 +719,7 @@ public class PlaybackService : MediaLibraryService() {
             MediaSession.MediaItemsWithStartPosition(
                 resume.tracks.map(::playableItem),
                 resume.startIndex,
-                resume.positionMs,
+                resume.startPositionMs(),
             )
         }
     }
@@ -990,6 +990,7 @@ public class PlaybackService : MediaLibraryService() {
             .setAudioAttributes(AudioAttributes.DEFAULT, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
             .setMaxSeekToPreviousPositionMs(PREVIOUS_RESTART_THRESHOLD_MS)
+            .setStuckPlayingNotEndingTimeoutMs(PLAYING_PAST_STATED_END_TIMEOUT_MS)
             .build()
         // Media3 dispatches session commands on the player's looper. A command whose caller has
         // no package name would crash there before any callback below could refuse it.

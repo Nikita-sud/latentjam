@@ -1152,7 +1152,7 @@ internal class AndroidPlaybackController(
             AndroidPlaybackStarts.forgetExternalQueue()
             curatedTailId = null
             anticipatedResumption = null
-            val startPositionMs = positionMs.coerceAtLeast(0L)
+            val startPositionMs = reachableStartMs(positionMs.coerceAtLeast(0L), live.tracks[live.startIndex].durationMs)
             player.setMediaItems(live.fullQueue!!, live.startIndex, startPositionMs)
             // Saved ON rows already are traversal order. Install identity in the same command
             // sequence, after media-item resolution, so restoring cannot shuffle them again.

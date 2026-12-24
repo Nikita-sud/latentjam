@@ -30,8 +30,8 @@ internal class CrossfadeAudioProcessorTest {
     }
     private var nextKey = 1L
 
-    private fun stream(id: String, durationMs: Long, row: Int = -1) =
-        PcmStream(nextKey++, id, duration = { durationMs * 1000L }, windowIndex = { row })
+    private fun stream(id: String, durationMs: Long, row: Int = -1, understated: () -> Boolean = { false }) =
+        PcmStream(nextKey++, id, duration = { durationMs * 1000L }, windowIndex = { row }, understated = understated)
 
     /** A seek, a skip or the first start: the renderer flushes the sink. */
     private fun reposition(stream: PcmStream, atMs: Long = 0L) {
@@ -763,6 +763,48 @@ internal class CrossfadeAudioProcessorTest {
         val middle = outgoing.subList(1_800, 2_200)
         assertTrue(middle.all { it < 32_700 }, "mid-overlap peak ${middle.max()} hit the rail")
         assertTrue(middle.all { it > 29_000 }, "the limit is soft, not a dip: ${middle.min()}")
+    }
+
+    @Test
+    fun aTrackThatOutlastsItsStatedLengthPlaysOnAtItsOwnLevel() {
+        settings.fadeMs = 4_000
+        // An MP3 that states 99 s and holds 240, found out by the loader long before the stated end.
+        reposition(stream("a", 99_000, understated = { true }))
+        val heard = feed(loud, 0, 240_000)
+        assertTrue(heard.drop(4_000).all { it == 1000 }, "no fade towards the stated end, no silence after it")
+        // The next track starts when this one really ends, from its first frame, with its plain rise.
+        assertEquals(0L, join(stream("b", 20_000)))
+        assertEquals(ramp(8_000), feed(ramp, 0, 8_001).last())
+    }
+
+    @Test
+    fun aFadeToAStatedEndIsTakenBackWhenTheTrackTurnsOutLonger() {
+        settings.fadeMs = 2_000
+        var understated = false
+        reposition(stream("a", 10_000, understated = { understated }), atMs = 7_000)
+        assertEquals(500, feed(loud, 7_000, 9_001).last())
+        understated = true
+        val after = feed(loud, 9_001, 20_000)
+        assertTrue(after.all { it >= 500 }, "never on down to silence: ${after.min()}")
+        assertTrue(after.drop(400).all { it == 1000 })
+    }
+
+    @Test
+    fun anOverlapAtAStatedEndIsLetGoWhenTheTrackTurnsOutLonger() {
+        settings.fadeMs = 2_000
+        settings.plan = plan("a", "b", overlapMs = 2_000, frames = 4_000) { 3000 }
+        var understated = false
+        reposition(stream("a", 10_000, understated = { understated }), atMs = 7_000)
+        feed(loud, 7_000, 9_000)
+        assertNotNull(settings.mixing)
+        understated = true
+        val after = feed(loud, 9_000, 20_000)
+        assertTrue(after.drop(400).all { it == 1000 }, "this track alone, at its own level")
+        assertNull(settings.mixing, "Next lands at the start of the next track again")
+        assertNull(settings.heardOpening)
+        // What was heard of the next track in the middle of this one is not taken off its start.
+        assertEquals(0L, join(stream("b", 20_000)))
+        assertEquals(20_000, feed(ramp, 0, 20_000).size)
     }
 
     private companion object {

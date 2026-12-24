@@ -41,7 +41,7 @@ internal class DecodedPcmExtractorsFactory(
     override fun createExtractors(): Array<Extractor> = inner.createExtractors().wrap()
 
     override fun createExtractors(uri: Uri, responseHeaders: Map<String, List<String>>): Array<Extractor> =
-        inner.createExtractors(uri, responseHeaders).wrap()
+        inner.createExtractors(uri, responseHeaders).wrap(uri.toString())
 
     override fun experimentalSetTextTrackTranscodingEnabled(enabled: Boolean): ExtractorsFactory =
         DecodedPcmExtractorsFactory(inner.experimentalSetTextTrackTranscodingEnabled(enabled), meter)
@@ -52,7 +52,8 @@ internal class DecodedPcmExtractorsFactory(
     override fun experimentalSetCodecsToParseWithinGopSampleDependencies(codecs: Int): ExtractorsFactory =
         DecodedPcmExtractorsFactory(inner.experimentalSetCodecsToParseWithinGopSampleDependencies(codecs), meter)
 
-    private fun Array<Extractor>.wrap(): Array<Extractor> = Array(size) { DecodedPcmExtractor(this[it], meter) }
+    private fun Array<Extractor>.wrap(uri: String? = null): Array<Extractor> =
+        Array(size) { DecodedPcmExtractor(this[it], meter, uri?.let(::StatedLengthCheck)) }
 }
 
 /** How much PCM a file's tracks have put in the queue so far. Written and read on the loading thread only. */
@@ -62,7 +63,11 @@ internal class PcmMeter {
 
 /** [inner], with every ALAC and AAC track it outputs decoded to PCM. */
 @OptIn(UnstableApi::class)
-internal class DecodedPcmExtractor(private val inner: Extractor, private val meter: PcmMeter? = null) : Extractor {
+internal class DecodedPcmExtractor(
+    private val inner: Extractor,
+    private val meter: PcmMeter? = null,
+    private val length: StatedLengthCheck? = null,
+) : Extractor {
     // Read by the seek map on the playback thread while the loading thread adds tracks.
     private val tracks = CopyOnWriteArrayList<DecodedPcmTrackOutput>()
 
@@ -77,11 +82,14 @@ internal class DecodedPcmExtractor(private val inner: Extractor, private val met
             override fun track(id: Int, type: Int): TrackOutput {
                 val track = output.track(id, type)
                 if (type != C.TRACK_TYPE_AUDIO && type != C.TRACK_TYPE_UNKNOWN) return track
-                return DecodedPcmTrackOutput(track, meter).also(tracks::add)
+                return DecodedPcmTrackOutput(track, meter, length).also(tracks::add)
             }
 
             override fun endTracks() = output.endTracks()
-            override fun seekMap(seekMap: SeekMap) = output.seekMap(WarmUpSeekMap(seekMap))
+            override fun seekMap(seekMap: SeekMap) {
+                length?.stated(seekMap.durationUs)
+                output.seekMap(WarmUpSeekMap(seekMap))
+            }
         })
     }
 
@@ -165,7 +173,11 @@ internal interface PacketPcmDecoder : AutoCloseable {
  * in [sampleMetadata], after its data.
  */
 @OptIn(UnstableApi::class)
-internal class DecodedPcmTrackOutput(private val inner: TrackOutput, private val meter: PcmMeter? = null) : TrackOutput {
+internal class DecodedPcmTrackOutput(
+    private val inner: TrackOutput,
+    private val meter: PcmMeter? = null,
+    private val length: StatedLengthCheck? = null,
+) : TrackOutput {
     private var decoder: PacketPcmDecoder? = null
 
     /** The source's format while the decoder's output format waits for its first packet. */
@@ -287,6 +299,7 @@ internal class DecodedPcmTrackOutput(private val inner: TrackOutput, private val
     }
 
     override fun sampleMetadata(timeUs: Long, flags: Int, size: Int, offset: Int, cryptoData: TrackOutput.CryptoData?) {
+        length?.read(timeUs)
         val decoder = decoder ?: return inner.sampleMetadata(timeUs, flags, size, offset, cryptoData)
         // The packet is the [size] bytes that end [offset] bytes before the newest data.
         val end = pendingLength - offset

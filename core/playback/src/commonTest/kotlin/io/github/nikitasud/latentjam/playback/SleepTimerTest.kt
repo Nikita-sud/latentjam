@@ -113,6 +113,34 @@ class SleepTimerTest {
     }
 
     @Test
+    fun `a pause well past a stated length that is too short is no end of the track`() = runTest {
+        // An MP3 that states 99 s and plays 240: paused by hand at 150 the timer must still be waiting.
+        val track = TrackDescriptor(TrackId("long"))
+        val playback = FakePlayback(
+            initial = NowPlaying(
+                track = track,
+                isPlaying = true,
+                positionMs = 60_000,
+                durationMs = 99_000,
+                queue = listOf(track),
+                queueIndex = 0,
+            ),
+        )
+        val timer = SleepTimerController(playback, backgroundScope) { testScheduler.currentTime }
+
+        timer.startAtEndOfTrack()
+        runCurrent()
+        playback.mutableState.value = playback.mutableState.value.copy(isPlaying = false, positionMs = 150_000)
+        runCurrent()
+        assertEquals(SleepTimerState.EndOfTrack, timer.state.value)
+
+        // The player's own word that it stopped at the real end still counts.
+        playback.mutableState.value = playback.mutableState.value.copy(positionMs = 240_000, pausedAtItemEnd = true)
+        runCurrent()
+        assertEquals(SleepTimerState.Off, timer.state.value)
+    }
+
+    @Test
     fun `end of track stops repeat one when the playhead wraps`() = runTest {
         val track = TrackDescriptor(TrackId("loop"))
         val playback = FakePlayback(

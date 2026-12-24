@@ -317,6 +317,7 @@ internal class StreamTaggingAudioRenderer(
                 mediaId,
                 duration = { windowOf(uid)?.durationUs ?: C.TIME_UNSET },
                 windowIndex = { windowIndexOf(uid) },
+                understated = { windowOf(uid)?.let(UnderstatedLengths.shared::contains) == true },
             ),
         )
         while (read.size > MAX_READ_STREAMS) read.removeFirst()

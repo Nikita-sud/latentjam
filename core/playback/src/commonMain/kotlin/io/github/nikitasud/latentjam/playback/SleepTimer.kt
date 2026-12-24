@@ -153,10 +153,12 @@ public class SleepTimerController(
 
     /**
      * The position within reach of the known length, or the player's own word that it stopped at the end of the
-     * row: see [awaitEndOfTrack].
+     * row: see [awaitEndOfTrack]. Well past that length the file outlasts what it states, and the position tells
+     * nothing: a pause by hand there is no end of the row.
      */
     private fun NowPlaying.isAtEndOfRow(): Boolean =
-        pausedAtItemEnd || (durationMs > 0L && positionMs >= (durationMs - END_TOLERANCE_MS).coerceAtLeast(0L))
+        pausedAtItemEnd || (durationMs > 0L && positionMs >= (durationMs - END_TOLERANCE_MS).coerceAtLeast(0L) &&
+            positionMs <= durationMs + STATED_LENGTH_SLACK_MS)
 
     /**
      * Holds playback to its last track for the end-of-track timer [generation]. Timers run on the
