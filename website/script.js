@@ -2,10 +2,12 @@ import { pickDownload } from "./pick-download.js";
 
 const $ = (id) => document.getElementById(id);
 
+const ANDROID = { label: "Download for Android", other: ["Or use F-Droid", "fdroid"] };
+
 // What the button says, the line under it, and the neighbour worth offering.
 const OFFERS = {
-  "android-arm64": { label: "Download for Android", other: ["Or use F-Droid", "fdroid"] },
-  "android-armv7": { label: "Download for Android", other: ["Or use F-Droid", "fdroid"] },
+  "android-arm64": { ...ANDROID, note: "Android 7 or newer, arm64: right for almost any phone. If it refuses to install, take the 32-bit file from the list. Beta." },
+  "android-armv7": { ...ANDROID, note: "Android 7 or newer, the file for 32-bit phones. Beta." },
   iphone: { label: "Install on your iPhone", href: "#iphone-help", note: "Not on the App Store: you sideload it with your Apple ID." },
   "macos-arm64": { label: "Download for Mac", note: "Apple silicon only (M1 or newer), macOS 14.2+. Early alpha." },
   "windows-x64": { label: "Download for Windows", note: "For Intel and AMD processors. Early alpha.", other: ["ARM processor? Get the arm64 version", "windows-arm64"] },
@@ -15,7 +17,7 @@ const OFFERS = {
 
 // Shown when there is no file that would certainly run.
 const REASONS = {
-  ipad: "There is no iPad version. LatentJam runs on iPhone, Android and computers.",
+  ipad: "This looks like an iPad, which has no version of its own. If it is an iPhone showing the desktop site, choose iPhone from the list.",
   "ios-old": "LatentJam needs iOS 15.1 or newer.",
   "android-old": "LatentJam needs Android 7 or newer.",
   "android-x86": "There is no ready APK for Android on an Intel or AMD processor. F-Droid may have one that fits.",
@@ -24,6 +26,7 @@ const REASONS = {
   "windows-old": "The Windows version needs Windows 10 version 1809 or newer.",
   "windows-32": "The Windows version needs 64-bit Windows.",
   "linux-arm": "This looks like Linux on ARM. The Linux version is for x86-64 only.",
+  "maybe-android": "This looks like an Android phone showing the desktop site, or Linux on ARM. There are files for Android, but none for Linux on ARM.",
   "linux-other": "The Linux version is for x86-64 only.",
   chromeos: "There is no version for ChromeOS.",
   unknown: "",
@@ -55,7 +58,10 @@ async function offer() {
   const { label, note, href, other } = OFFERS[file];
   $("get-label").textContent = label;
   $("get").href = href ?? link(file);
-  $("get-note").textContent = `${note ?? "Android 7 or newer. Beta."} ${row(file).dataset.about}`;
+  const about = document.createElement("span");
+  about.className = "nobr";
+  about.textContent = row(file).dataset.about;
+  $("get-note").replaceChildren(`${note} `, about);
   if (other) {
     const [text, target] = other;
     const extra = document.createElement("a");
@@ -81,10 +87,9 @@ $("get").addEventListener("click", () => setTimeout(openTarget));
 
 // The chosen record colours the page.
 const theme = document.querySelector('meta[name="theme-color"]');
-$("wall").addEventListener("click", (event) => {
-  const cover = event.target.closest("button");
-  if (!cover) return;
-  for (const other of $("wall").children) other.setAttribute("aria-pressed", String(other === cover));
+$("wall").disabled = false;
+$("wall-hint").hidden = false;
+$("wall").addEventListener("change", ({ target: cover }) => {
   document.documentElement.style.setProperty("--field", cover.dataset.field);
   document.documentElement.style.setProperty("--ink", cover.dataset.ink);
   theme.content = cover.dataset.field;

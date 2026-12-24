@@ -80,8 +80,8 @@ def covers():
     buttons = []
     for index, (name, album, artist, field, ink) in enumerate(COVERS):
         label = html.escape(f"{album} by {artist}")
-        buttons.append(f'<button type="button" aria-pressed="{str(index == 0).lower()}" data-field="{field}" data-ink="{ink}">'
-                       f'<img src="assets/covers/{name}.webp" width="320" height="320" alt="{label}" loading="lazy"></button>')
+        buttons.append(f'<label><input type="radio" name="record" data-field="{field}" data-ink="{ink}"{" checked" if index == 0 else ""}>'
+                       f'<img src="assets/covers/{name}.webp" width="320" height="320" alt="{label}" loading="lazy"></label>')
     return "".join(buttons)
 
 

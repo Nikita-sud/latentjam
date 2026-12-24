@@ -43,6 +43,7 @@ code { font: .9em/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; overflo
 
 /* First screen: one field in the colour of the record */
 .stage { background: linear-gradient(var(--field) 72%, var(--black)); }
+.top-band { background: var(--field); }
 .top { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding-block: 1.4rem; }
 .brand svg { width: 2rem; }
 .brand { display: inline-flex; align-items: center; gap: .65rem; font-size: 1.2rem; font-weight: 600; text-decoration: none; }
@@ -53,9 +54,10 @@ nav a:hover { text-decoration: underline; }
 .hero { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 7fr); gap: clamp(2rem, 5vw, 5rem); align-items: center; padding-block: clamp(1.5rem, 3vw, 2.5rem) clamp(2.5rem, 5vw, 4rem); }
 .lead { margin-top: 1.6rem; font-size: 1.2rem; line-height: 1.55; max-width: 30em; }
 .get { display: flex; flex-wrap: wrap; align-items: center; gap: .9rem 1.5rem; margin-top: 2.2rem; }
-.button { display: inline-flex; align-items: center; min-height: 3.5rem; padding: .7rem 1.9rem; border-radius: 1.75rem; background: var(--ink); color: #0b0b0b; font-size: 1.12rem; font-weight: 600; text-decoration: none; transition: border-radius .2s; }
+.button { display: inline-flex; align-items: center; min-height: 3.5rem; padding: .7rem 1.9rem; border: 1px solid transparent; border-radius: 1.75rem; background: var(--ink); color: #0b0b0b; font-size: 1.12rem; font-weight: 600; text-decoration: none; transition: border-radius .2s; }
 /* The app's Play button is a circle that turns into a rounded square; this one follows it. */
 .button:hover { border-radius: 1rem; }
+.quiet { min-height: 3rem; padding: .5rem 1.5rem; background: none; border-color: var(--ink); color: var(--text); font-size: 1.0625rem; }
 .more { padding-block: .5rem; }
 .get p { flex-basis: 100%; color: var(--soft); color: color-mix(in srgb, var(--text) 78%, var(--field)); font-size: .97rem; }
 
@@ -73,11 +75,14 @@ nav a:hover { text-decoration: underline; }
 .records-text { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 1rem 3rem; margin-bottom: 1.8rem; }
 .records-text p { max-width: 27em; }
 .wall { display: grid; grid-template-columns: repeat(12, 1fr); }
-.wall button { position: relative; padding: 0; border: 0; background: none; cursor: pointer; }
-.wall img { width: 100%; }
-.wall button:hover { z-index: 1; outline: 3px solid var(--text); }
-.wall button[aria-pressed="true"] { z-index: 1; outline: 4px solid var(--ink); }
-.wall button:focus-visible { z-index: 2; outline: 4px solid var(--text); outline-offset: 0; border-radius: 0; }
+.wall { border: 0; margin: 0; padding: 0; min-width: 0; }
+.wall label { position: relative; }
+.wall input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; }
+.wall:enabled input { cursor: pointer; }
+.wall img { position: relative; width: 100%; pointer-events: none; }
+.wall:enabled input:hover + img { z-index: 1; outline: 3px solid var(--text); }
+.wall:enabled input:checked + img { z-index: 1; outline: 4px solid var(--ink); }
+.wall input:focus-visible + img { z-index: 2; outline: 4px solid var(--text); }
 .small { padding-block: 1rem 0; color: var(--soft); font-size: .92rem; max-width: none; }
 
 /* SMART */
@@ -128,6 +133,7 @@ h3 span { margin-left: .5rem; font-size: 1.0625rem; font-weight: 400; color: var
 .files .is-yours { background: #fff; border-radius: 14px; box-shadow: 0 0 0 2px #00697a; margin-block: .5rem; padding-block: .8rem; }
 .files .is-yours::after { display: none; }
 .yours { grid-column: 1; justify-self: start; padding: .1rem .7rem; border-radius: 1rem; background: #00697a; color: #fff; font-size: .88rem; font-weight: 500; }
+.files .is-yours { border: 1px solid transparent; }
 .warn { margin-block: 1.4rem .6rem; max-width: 46em; }
 details { border-bottom: 1px solid #c9c9d0; }
 summary { padding-block: .95rem; font-size: 1.08rem; font-weight: 500; cursor: pointer; }

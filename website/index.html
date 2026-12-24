@@ -19,8 +19,8 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
-<div class="stage">
-  <header class="top wrap">
+<header class="top-band">
+  <div class="top wrap">
     <a class="brand" href="#main"><svg class="sign" viewBox="19 19 62 66" aria-hidden="true"><path d="M30 30v45h15" opacity=".45"/><path d="M30 30c20 0 20 20 40 20M70 50c0 20-10 25-25 25"/><circle cx="30" cy="30" r="8"/><circle cx="70" cy="50" r="8"/><circle cx="45" cy="75" r="8"/></svg>LatentJam</a>
     <nav aria-label="Page">
       <a href="#smart">SMART</a>
@@ -28,13 +28,15 @@
       <a href="#computer">Computer</a>
       <a href="#download">Download</a>
     </nav>
-  </header>
+  </div>
+</header>
 
-  <main id="main">
+<main id="main">
+<div class="stage">
     <section class="hero wrap" aria-labelledby="title">
       <div class="hero-text">
         <h1 id="title">Pick one song. Hear what goes&nbsp;with&nbsp;it.</h1>
-        <p class="lead">LatentJam plays the music files you own. Its SMART shuffle has listened to all of them, so the queue that follows your song sounds like it belongs there.</p>
+        <p class="lead">LatentJam plays the music files you own. SMART shuffle listens to them on your device, so the queue that follows your song sounds like it belongs there.</p>
         <div class="get">
           <a class="button" id="get" href="#download"><span id="get-label">Choose your download</span></a>
           <a class="more" id="get-other" href="#download">See all downloads</a>
@@ -46,31 +48,30 @@
         {{shot:phone-player}}
       </div>
     </section>
-  </main>
 
   <section class="records" aria-labelledby="records-title">
     <div class="wrap records-text">
       <h2 id="records-title">Put a record on</h2>
-      <p>In LatentJam the colour comes from the cover of whatever is playing. This page does the same: choose an album.</p>
+      <p>In LatentJam the colour comes from the cover of whatever is playing.<span id="wall-hint" hidden> This page does the same: choose an album.</span></p>
     </div>
-    <div class="wall" id="wall">{{covers}}</div>
+    <fieldset class="wall" id="wall" aria-label="Albums that colour this page" disabled>{{covers}}</fieldset>
     <p class="wrap small">The albums, artists and listening history on this page are made up. The screenshots are of the real app.</p>
   </section>
 </div>
 
 <section class="smart wrap" id="smart" aria-labelledby="smart-title">
   <div class="smart-text">
-    <h2 id="smart-title"><svg class="sign mark" viewBox="19 19 62 66" aria-hidden="true"><path d="M30 30v45h15" opacity=".45"/><path d="M30 30c20 0 20 20 40 20M70 50c0 20-10 25-25 25"/><circle cx="30" cy="30" r="8"/><circle cx="70" cy="50" r="8"/><circle cx="45" cy="75" r="8"/></svg>SMART is shuffle that has heard your music</h2>
+    <h2 id="smart-title"><svg class="sign mark" viewBox="19 19 62 66" aria-hidden="true"><path d="M30 30v45h15" opacity=".45"/><path d="M30 30c20 0 20 20 40 20M70 50c0 20-10 25-25 25"/><circle cx="30" cy="30" r="8"/><circle cx="70" cy="50" r="8"/><circle cx="45" cy="75" r="8"/></svg>SMART: a shuffle that has heard your music</h2>
     <p>Ordinary shuffle rolls dice. SMART starts from the song you picked and stays near it, moving gently from track to track. Start from an obscure record and you stay in that corner of your library, instead of sliding back to the songs you play most.</p>
     <dl>
       <dt>The sound</dt>
-      <dd>A small model listens to every track once, in the background, and remembers what it sounds like.</dd>
+      <dd>A small model listens to every track once and remembers what it sounds like.</dd>
       <dt>The tags</dt>
-      <dd>Genre, artist, language and original year, read from your files.</dd>
+      <dd>Genre, artist, language and original year from your files. If the language or year is missing, the artist or the title can give a hint.</dd>
       <dt>The artist</dt>
       <dd>An offline pack that ships with the app knows about 350,000 artists by name.</dd>
     </dl>
-    <p>All of it is worked out on your device. The first pass over a library takes a while; you can play music meanwhile, and SMART gets better as it goes.</p>
+    <p>All of it is worked out on your device. The first pass over a library takes a while; you can play music meanwhile, and SMART gets better as it goes. On an iPhone, leave the app open until it finishes.</p>
   </div>
   {{shot:phone-queue}}
 </section>
@@ -80,15 +81,16 @@
     <div class="half-text">
       <h2 id="phone-title">On your phone</h2>
       <p class="state">Android 7 or newer, iPhone with iOS 15.1 or newer. Version {{phone.version}}, still a beta.</p>
-      <p>The original LatentJam. The player slides up over your library, the cover flips over to show the track’s details, and the seek bar shows the lyric line you are about to land on.</p>
+      <p>The original LatentJam. The player slides up over your library, the cover flips over to show the track’s details, and dragging the seek bar shows the lyric at that point.</p>
       <ul>
         <li>For You brings back what you own and forgot: favourites gone quiet, songs left unfinished, mixes grouped by sound.</li>
         <li>Timed lyrics follow the song. Tap a line to jump there.</li>
         <li>Tag editing for MP3, FLAC, M4A, Ogg and Opus, one song or a whole selection.</li>
         <li>Equaliser, crossfade, volume normalisation and a sleep timer.</li>
         <li>On Android, home-screen widgets, a Quick Settings tile and Android Auto.</li>
+        <li>On an iPhone, tag editing, the equaliser, crossfade and normalisation work on files you import, not on songs in the Music library.</li>
       </ul>
-      <p><a href="#get-phone">Get it for your phone</a></p>
+      <p><a class="button quiet" href="#get-phone">Get it for your phone</a></p>
     </div>
     <div class="shots">{{shot:phone-for-you}}{{shot:phone-lyrics}}</div>
   </div>
@@ -107,7 +109,7 @@
         <li>Equaliser, crossfade, volume normalisation and a sleep timer.</li>
       </ul>
       <p>It is young. It passes its automated tests on all three systems, but nobody has tried this version by hand on a real Windows or Linux computer yet, so <a href="https://github.com/Nikita-sud/latentjam/issues">tell us what breaks</a>.</p>
-      <p><a href="#get-computer">Get it for your computer</a></p>
+      <p><a class="button quiet" href="#get-computer">Get it for your computer</a></p>
     </div>
     <div class="shots">{{shot:desktop-player}}</div>
   </div>
@@ -116,7 +118,7 @@
 <section class="map wrap" aria-labelledby="map-title">
   <div>
     <h2 id="map-title">Your library as a map</h2>
-    <p>Songs that sound alike sit close together, so your genres turn into islands. Tap one to see what lives there and play it. On the phone, turn the map on in Settings, under Pages.</p>
+    <p>Songs that sound alike sit close together, so similar music forms islands. Tap one to see what lives there and play it. On the phone, turn the map on in Settings, under Pages.</p>
   </div>
   {{shot:phone-map}}
 </section>
@@ -165,6 +167,7 @@
         <summary>Installing on Android</summary>
         <p>Open the APK on the phone, allow installing unknown apps when asked, and tap through Play Protect’s warning.</p>
         <p>The APK, F-Droid and Google Play versions are signed with different keys and can’t update one another. To switch, export your data in Settings, under Local backup, uninstall, install the other one and restore.</p>
+        <p>Version 1.0.0 will be signed with a new key, so the APK from this page will need that same reinstall once. F-Droid and Google Play installs are not affected.</p>
       </details>
       <details id="iphone-help">
         <summary>Installing on an iPhone</summary>
@@ -179,7 +182,7 @@
       <ul class="files">
         <li data-file="windows-x64">
           <a class="file" href="{{windows-x64.url}}">Windows <b>Intel and AMD, x64</b></a>
-          <p>Windows 10 version 1809 or newer, 64-bit. {{windows-x64.size}}</p>
+          <p>Windows 10 version 1809 or newer, <span class="nobr">64-bit</span>. {{windows-x64.size}}</p>
         </li>
         <li data-file="windows-arm64">
           <a class="file" href="{{windows-arm64.url}}">Windows <b>ARM, arm64</b></a>
@@ -187,13 +190,14 @@
         </li>
         <li data-file="macos-arm64">
           <a class="file" href="{{macos-arm64.url}}">macOS <b>Apple silicon</b></a>
-          <p>M1 or newer, macOS 14.2 or newer. It does not run on Intel Macs. {{macos-arm64.size}}</p>
+          <p>M1 or newer, macOS 14.2 or newer. So far started only on macOS&nbsp;27. It does not run on Intel Macs. {{macos-arm64.size}}</p>
         </li>
         <li data-file="linux-x64">
           <a class="file" href="{{linux-x64.url}}">Linux <b>x86-64, tar.gz</b></a>
           <p>glibc 2.35 or newer: Ubuntu 22.04, Debian 12 and later. There is no ARM build. {{linux-x64.size}}</p>
         </li>
       </ul>
+      <p class="warn"><strong>Have the first alpha?</strong> Close it and install this version over it: the first one could remove tags from your music files when you edited several songs at once.</p>
       <p class="warn">These packages are not signed, so Windows and macOS will warn you before the first start. The alpha does not update itself. Keep a backup of anything you care about, and look through the <a href="{{desktop.page}}">release notes</a> for known limits and checksums.</p>
       <details id="windows-help">
         <summary>Installing on Windows</summary>
@@ -207,7 +211,7 @@
       <details id="linux-help">
         <summary>Installing on Linux</summary>
         <p>Unpack the archive and run <code>./install.sh</code> inside it. It installs under <code>~/.local</code>; <code>./uninstall.sh</code> removes it.</p>
-        <p>Sound goes through ALSA. On a PipeWire system you need the <code>pipewire-alsa</code> package.</p>
+        <p>Sound goes through ALSA. On a PipeWire system you need the <code>pipewire-alsa</code> package. The “add folder” window needs an XDG desktop portal or <code>zenity</code>.</p>
       </details>
     </div>
   </div>
@@ -225,6 +229,7 @@
     </div>
   </div>
 </section>
+</main>
 
 <footer>
   <div class="wrap">

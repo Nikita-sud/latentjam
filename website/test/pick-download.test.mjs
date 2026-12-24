@@ -25,6 +25,9 @@ const cases = [
   ["Android 6", { userAgent: chrome("Linux; Android 6.0.1; Nexus 5", "Chrome/90.0.4430.91 Mobile Safari/537.36"), platform: "Linux armv7l", maxTouchPoints: 5 }, null, "android-old"],
   ["Android on x86", { userAgent: "Mozilla/5.0 (Android 13; Mobile; rv:146.0) Gecko/146.0 Firefox/146.0", platform: "Linux x86_64", maxTouchPoints: 5 }, null, "android-x86"],
   ["Chrome on Android, desktop site", { userAgent: chrome(LINUX), platform: "Linux armv81", maxTouchPoints: 5 }, "android-arm64"],
+  ["Desktop site on a phone that names its processor", { userAgent: chrome(LINUX), platform: "Linux aarch64", maxTouchPoints: 5 }, null, "maybe-android"],
+  ["Desktop site on a 32-bit phone", { userAgent: chrome(LINUX), platform: "Linux armv7l", maxTouchPoints: 5 }, null, "maybe-android"],
+  ["Cubot phone", { userAgent: chrome("Linux; Android 9; CUBOT"), platform: "Linux aarch64", maxTouchPoints: 5 }, "android-arm64"],
   // iPhone and iPad
   ["Safari on iPhone", { userAgent: iphone("18_6"), platform: "iPhone", maxTouchPoints: 5 }, "iphone"],
   ["Chrome on iPhone", { userAgent: iphone("18_7").replace("Version/26.0", "CriOS/143.0.7499.92"), platform: "iPhone", maxTouchPoints: 5 }, "iphone"],

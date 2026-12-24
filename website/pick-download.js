@@ -19,9 +19,9 @@ export function pickDownload({ userAgent = "", platform = "", maxTouchPoints = 0
   const ua = userAgent;
   const architecture = hints.architecture || "";
 
-  // Systems whose strings contain the name of another one.
+  // Systems whose strings contain the name of another one. ("Cubot" is a phone, not a crawler.)
   if (/Windows Phone|Xbox|Tizen|Web0S|webOS|SmartTV|SMART-TV|OpenHarmony|KAIOS|PlayStation|Nintendo/i.test(ua)) return { reason: "unknown" };
-  if (/bot\b|crawler|spider/i.test(ua)) return { reason: "unknown" };
+  if (/(^|[^u])bot\b|crawler|spider/i.test(ua)) return { reason: "unknown" };
   if (/\bCrOS\b/.test(ua)) return { reason: "chromeos" };
 
   if (/\bAndroid\b/.test(ua)) {
@@ -63,6 +63,7 @@ export function pickDownload({ userAgent = "", platform = "", maxTouchPoints = 0
   if (/\bLinux\b/.test(ua) && /X11|Wayland/.test(ua)) {
     // Chrome on Android asks for desktop pages as "X11; Linux x86_64" and keeps this platform.
     if (platform === "Linux armv81" || (/^Linux armv8/.test(platform) && maxTouchPoints > 0)) return { file: "android-arm64" };
+    if (maxTouchPoints > 0 && /aarch64|arm/i.test(platform)) return { reason: "maybe-android" };
     if (architecture === "arm" || /aarch64|arm/i.test(ua + platform)) return { reason: "linux-arm" };
     if (/x86_64/.test(ua)) return { file: "linux-x64" };
     return { reason: "linux-other" };
