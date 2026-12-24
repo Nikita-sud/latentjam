@@ -3148,4 +3148,125 @@ internal class LocalBackupTest {
         phone.service.importEncoded(source.service.exportEncoded(), LocalBackupRestoreMode.REPLACE)
         assertEquals(listOf("Song.mp3"), phone.playlists.all().single().trackIds)
     }
+
+    /** What 0.9.9 on an iPhone wrote for [songs]: a playlist, hearts and a listen of each, the first one hidden and out of SMART. */
+    private suspend fun backupOf099(songs: List<TrackDescriptor>): String {
+        val source = fixture(songs)
+        val playlist = source.playlists.create("Mix")
+        source.playlists.addTracks(playlist.id, songs.map { it.id })
+        source.favorites.replace(songs.map { it.id })
+        songs.forEachIndexed { index, song -> source.history.record(event(song.id, 1_001L + index)) }
+        source.library.hide(songs.first().id)
+        source.exclusions.excludeTrack(songs.first().id)
+        return countless(source.service.exportEncoded())
+    }
+
+    /** Every list of the device after a restore of [backupOf099], as ids in the backup's order. */
+    private suspend fun Fixture.assertHoldsAll(songs: List<TrackDescriptor>, message: String) {
+        val ids = songs.map { it.id }
+        assertEquals(ids.map { it.value }, playlists.all().single().trackIds, message)
+        assertEquals(ids, favorites.all(), message)
+        assertEquals(ids, history.allEvents().map { it.trackId }, message)
+        assertEquals(setOf(ids.first()), library.hiddenTrackIds(), message)
+        assertEquals(setOf(ids.first()), exclusions.load().trackIds, message)
+    }
+
+    @Test
+    fun anOggSongWhoseLengthWasGuessedByAnOlderVersionKeepsItsPlacesInARestore() = runTest {
+        val opus = track("Imported/a.opus", "Song A", "Artist", "Album", 243_800)
+        val ogg = track("Imported/c.OGG", "Song C", "Artist", "Album", 968_500)
+        val mp3 = track("Imported/b.mp3", "song b (live", "Artist", "Album", 200_000)
+        val songs = listOf(opus, ogg, mp3)
+        val old = backupOf099(songs)
+
+        // The same phone later: true lengths, and the MP3's tags corrected, which only trusted ids get over.
+        val now = listOf(opus.copy(durationMs = 240_000), ogg.copy(durationMs = 240_000), mp3.copy(title = "Song B (Live)"))
+        for (mode in LocalBackupRestoreMode.entries) {
+            val phone = fixture(now)
+            val report = phone.service.importEncoded(old, mode)
+            assertEquals(0, report.unresolvedTrackReferences, "$mode")
+            phone.assertHoldsAll(songs, "$mode")
+        }
+    }
+
+    @Test
+    fun anOggSongWithoutTagsKeepsItsPlacesOnlyWhereThePhoneShowsItIsTheSame() = runTest {
+        val song = TrackDescriptor(TrackId("Imported/Track 01.ogg"), title = "Track 01", durationMs = 243_800)
+        val old = backupOf099(listOf(song))
+        val now = listOf(song.copy(durationMs = 240_000))
+
+        // This phone's own log has the listen the backup has.
+        val phone = fixture(now)
+        phone.history.record(event(song.id, 1_001))
+        phone.service.importEncoded(old, LocalBackupRestoreMode.REPLACE)
+        phone.assertHoldsAll(listOf(song), "own log")
+
+        // Another song whose length did not change shows that the ids are this phone's.
+        val steady = track("Imported/b.mp3", "Song B", "Artist", "Album", 200_000)
+        val withNeighbour = fixture(now + steady)
+        withNeighbour.service.importEncoded(backupOf099(listOf(song, steady)), LocalBackupRestoreMode.REPLACE)
+        withNeighbour.assertHoldsAll(listOf(song, steady), "neighbour")
+
+        // Another phone has another "Track 01.ogg": a file name says nothing.
+        val other = fixture(now)
+        other.history.record(event(song.id, 5_005))
+        other.service.importEncoded(old, LocalBackupRestoreMode.MERGE)
+        assertEquals(emptyList(), other.playlists.all().single().trackIds)
+        assertEquals(emptyList(), other.favorites.all())
+        assertEquals(1, other.history.allEvents().size)
+    }
+
+    @Test
+    fun onlyAnOlderVersionsOggLengthIsPassedOver() = runTest {
+        suspend fun heartsAfter(saved: TrackDescriptor, encode: (String) -> String, vararg here: TrackDescriptor): List<String> {
+            val source = fixture(listOf(saved))
+            source.favorites.replace(listOf(saved.id))
+            val phone = fixture(here.toList())
+            phone.service.importEncoded(encode(source.service.exportEncoded()), LocalBackupRestoreMode.MERGE)
+            return phone.favorites.all().map { it.value }
+        }
+        val opus = track("Imported/a.opus", "Song A", "Artist", "Album", 243_800)
+        assertEquals(listOf("Imported/a.opus"), heartsAfter(opus, ::countless, opus.copy(durationMs = 240_000)))
+        // A newer file has true lengths: another length is another recording.
+        assertEquals(emptyList(), heartsAfter(opus, { it }, opus.copy(durationMs = 240_000)))
+        // Another song under the id.
+        assertEquals(emptyList(), heartsAfter(opus, ::countless, track("Imported/a.opus", "Song Z", "Artist", "Album", 240_000)))
+        // Every other format always had its length, and Android's ids are numbers the system gives out again.
+        for (id in listOf("Imported/a.mp3", "77")) {
+            val saved = opus.copy(id = TrackId(id))
+            assertEquals(emptyList(), heartsAfter(saved, ::countless, saved.copy(durationMs = 240_000)), id)
+        }
+    }
+
+    @Test
+    fun twoOggSongsOfTheSameTagsAreStillToldApartByTheirLength() = runTest {
+        // Imported in the other order, the two have each other's names on another phone.
+        val short = track("Imported/Interlude.ogg", "Interlude", "Artist", "Album", 40_000)
+        val long = track("Imported/Interlude (2).ogg", "Interlude", "Artist", "Album", 60_000)
+        val old = backupOf099(listOf(short, long))
+        val both = fixture(listOf(short.copy(durationMs = 60_000), long.copy(durationMs = 40_000)))
+        both.service.importEncoded(old, LocalBackupRestoreMode.REPLACE)
+        assertEquals(listOf(long.id.value, short.id.value), both.playlists.all().single().trackIds)
+
+        val one = fixture(listOf(short.copy(durationMs = 60_000)))
+        val report = one.service.importEncoded(old, LocalBackupRestoreMode.REPLACE)
+        assertEquals(1, report.unresolvedTrackReferences)
+        assertEquals(listOf(1_002L), one.history.allEvents().map { it.startedAtMs })
+    }
+
+    @Test
+    fun aListenFromAnotherServiceImportedAtBothLengthsIsOneListenAfterAMerge() = runTest {
+        fun imported(track: TrackDescriptor) = ListenEvent(
+            track.id, startedAtMs = 7_000, playedMs = track.durationMs!!, trackDurationMs = track.durationMs,
+            completed = true, skipped = false,
+        )
+        val guessed = track("Imported/a.opus", "Song A", "Artist", "Album", 243_800)
+        val source = fixture(listOf(guessed))
+        source.history.record(imported(guessed))
+        val song = guessed.copy(durationMs = 240_000)
+        val phone = fixture(listOf(song))
+        phone.history.record(imported(song))
+        phone.service.importEncoded(countless(source.service.exportEncoded()), LocalBackupRestoreMode.MERGE)
+        assertEquals(listOf(imported(song)), phone.history.allEvents())
+    }
 }
