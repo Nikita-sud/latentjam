@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -92,6 +92,8 @@ pub fn lyrics_identity(
 /// Bumped when reading a file's own lyrics changes what it finds, so every entry cached by the
 /// older reader is read again once (`LYRICS_READER_VERSION`).
 pub const LYRICS_READER_VERSION: &str = "read2";
+/// The same for Ogg files, whose lyrics after a large cover were once not found.
+const OGG_READER_VERSION: &str = "read3";
 
 /// How long a sidecar check of the whole library stays fresh in this process
 /// (`SIDECAR_RECHECK`).
@@ -368,10 +370,26 @@ impl LyricsSearchCache {
     }
 }
 
-/// The file's identity, [`LYRICS_READER_VERSION`], and `sources_revision` when anything beyond the
+/// The version of the reader of the file with this identity ([`lyrics_identity`]).
+fn reader_version(identity: &str) -> &'static str {
+    let path = identity.split('\u{0}').next().unwrap_or_default();
+    let ogg = Path::new(path).extension().is_some_and(|extension| {
+        ["ogg", "opus", "oga"]
+            .iter()
+            .any(|e| extension.eq_ignore_ascii_case(e))
+    });
+    if ogg {
+        OGG_READER_VERSION
+    } else {
+        LYRICS_READER_VERSION
+    }
+}
+
+/// The file's identity, the version of its reader, and `sources_revision` when anything beyond the
 /// file can supply lyrics.
 fn lyrics_revision(track: &LyricsTrack, sources_revision: &str) -> String {
-    let mut r = format!("{}\u{0}{LYRICS_READER_VERSION}", track.identity);
+    let version = reader_version(&track.identity);
+    let mut r = format!("{}\u{0}{version}", track.identity);
     if !sources_revision.is_empty() {
         r.push('\u{0}');
         r.push_str(sources_revision);
@@ -439,4 +457,27 @@ fn decode(payload: Option<&str>) -> HashMap<String, Entry> {
         );
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Lyrics cached of an Ogg file by the older reader are read again; no other file's are.
+    #[test]
+    fn only_ogg_files_are_read_again() {
+        let revision = |path: &str| {
+            let track = LyricsTrack {
+                id: "a".into(),
+                identity: lyrics_identity(Some(path), None, Some(10), Some(20)),
+            };
+            lyrics_revision(&track, "")
+        };
+        for path in ["m/a.ogg", "m/a.OPUS", "m/a.b.Oga"] {
+            assert_eq!(revision(path), format!("{path}\u{0}10:20\u{0}read3"));
+        }
+        for path in ["m/a.flac", "m/a.mp3", "m.ogg/a.m4a", "m/ogg", ""] {
+            assert_eq!(revision(path), format!("{path}\u{0}10:20\u{0}read2"));
+        }
+    }
 }
