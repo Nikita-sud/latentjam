@@ -4,7 +4,13 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import io.github.nikitasud.latentjam.library.LibrarySource
+import io.github.nikitasud.latentjam.library.MusicLibrary
+import io.github.nikitasud.latentjam.smart.TrackDescriptor
+import io.github.nikitasud.latentjam.smart.TrackId
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -34,5 +40,65 @@ class AudioImporterTest {
         assertFalse(isInsideDirectory("/tmp/Song.mp3", ""))
         assertFalse(isInsideDirectory("/tmp/Song.mp3", "/"))
         assertFalse(isInsideDirectory("tmp/Song.mp3", "tmp"))
+    }
+
+    private class HiddenSongs(vararg ids: String, private val writable: Boolean = true) : MusicLibrary {
+        val hidden = ids.toMutableSet()
+        override suspend fun tracks(): List<TrackDescriptor> = emptyList()
+        override suspend fun hide(trackId: TrackId) { hidden += trackId.value }
+        override suspend fun unhide(trackId: TrackId) {
+            check(writable) { "no room" }
+            hidden -= trackId.value
+        }
+        override suspend fun hiddenTracks(): List<TrackDescriptor> = emptyList()
+        override suspend fun hiddenTrackIds(): Set<TrackId> = hidden.mapTo(linkedSetOf()) { TrackId(it) }
+        override suspend fun hasHiddenTracks(): Boolean = hidden.isNotEmpty()
+        override suspend fun unhideAll() { hidden.clear() }
+        override suspend fun sources(): List<LibrarySource> = emptyList()
+        override suspend fun setSourceEnabled(sourceId: String, enabled: Boolean) = Unit
+    }
+
+    private fun AudioImportResult.counts() = Triple(imported, skipped, failed)
+
+    @Test
+    fun `a song imported under the name of a hidden one is shown`() = runTest {
+        val library = HiddenSongs("Imported/Track 01.mp3", "Imported/Other.mp3")
+        val result = AudioImportResult(1, 0, 1, importedIds = setOf("Imported/Track 01.mp3"))
+        // The other hidden song stays hidden, whether it failed to import just now or was not picked at all.
+        assertEquals(Triple(1, 0, 1), library.showImported(result).counts())
+        assertEquals(setOf("Imported/Other.mp3"), library.hidden)
+    }
+
+    @Test
+    fun `a hidden song that is there already comes back and counts as imported`() = runTest {
+        val library = HiddenSongs("Imported/Hidden.mp3")
+        val result = AudioImportResult(0, 2, 0, presentIds = setOf("Imported/Hidden.mp3", "Imported/Shown.mp3"))
+        assertEquals(Triple(1, 1, 0), library.showImported(result).counts())
+        assertEquals(emptySet(), library.hidden)
+    }
+
+    @Test
+    fun `a file picked twice at once is one imported song`() = runTest {
+        val ids = setOf("Imported/Track 01.mp3")
+        val library = HiddenSongs("Imported/Track 01.mp3")
+        val result = AudioImportResult(1, 1, 0, importedIds = ids, presentIds = ids)
+        assertEquals(Triple(1, 1, 0), library.showImported(result).counts())
+        assertEquals(emptySet(), library.hidden)
+    }
+
+    @Test
+    fun `a name is found in either spelling of its letters`() = runTest {
+        val library = HiddenSongs("Imported/Cafe\u0301.mp3")
+        val result = AudioImportResult(1, 0, 0, importedIds = setOf("Imported/Caf\u00e9.mp3"))
+        assertEquals(Triple(1, 0, 0), library.showImported(result).counts())
+        assertEquals(emptySet(), library.hidden)
+    }
+
+    @Test
+    fun `a song that could not be shown is not reported as imported`() = runTest {
+        val library = HiddenSongs("Imported/A.mp3", "Imported/B.mp3", writable = false)
+        val result = AudioImportResult(2, 1, 0, importedIds = setOf("Imported/A.mp3", "Imported/C.mp3"), presentIds = setOf("Imported/B.mp3"))
+        assertEquals(Triple(1, 0, 2), library.showImported(result).counts())
+        assertEquals(setOf("Imported/A.mp3", "Imported/B.mp3"), library.hidden)
     }
 }

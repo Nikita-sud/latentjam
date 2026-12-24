@@ -143,6 +143,18 @@ internal class LibraryLoader(
         return tracks.orEmpty()
     }
 
+    /** [scan] after an import. It may have shown hidden songs again ([showImported]), so Settings asks anew for them. */
+    suspend fun scanAfterImport() {
+        read()
+        try {
+            scanState.hasHiddenTracks = library.hasHiddenTracks()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Throwable) {
+            println("Library: could not read hidden tracks: $failure")
+        }
+    }
+
     /** [scan], for a caller that tells the listener what became of it. */
     suspend fun read(): LibraryRead {
         readsUnderWay++

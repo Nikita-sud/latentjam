@@ -95,7 +95,7 @@ internal actual fun rememberAudioImporter(
         AudioPickerDelegate { urls ->
             scope.launch {
                 val result = withContext(Dispatchers.Default) { copyIntoDocuments(urls) }
-                currentOnResult.value(result)
+                currentOnResult.value(AppGraph.library.showImported(result))
             }
         }
     }
@@ -148,26 +148,37 @@ private fun copyIntoDocuments(urls: List<NSURL>): AudioImportResult {
     var imported = 0
     var skipped = 0
     var failed = 0
+    val importedIds = linkedSetOf<String>()
+    val presentIds = linkedSetOf<String>()
 
     // With `asCopy` the picker hands over private copies in this app's temporary directory, and nothing removes them
     // for the app: kept, every imported file was on the phone twice. Only a file really in there is consumed.
     val temporary = NSURL.fileURLWithPath(NSTemporaryDirectory(), isDirectory = true).URLByResolvingSymlinksInPath?.path
     urls.forEach { source ->
         val pickersCopy = isInsideDirectory(source.URLByResolvingSymlinksInPath?.path, temporary)
+        // The library's id of a file is its path under Documents.
+        var id: String? = null
+        val onPlace = { name: String -> id = "$IMPORTED_DIRECTORY/$name" }
         val outcome = if (isVideoFileName(source.lastPathComponent)) {
-            importSoundOfVideo(manager, destinationDirectory, source, consumeSource = pickersCopy)
+            importSoundOfVideo(manager, destinationDirectory, source, consumeSource = pickersCopy, onPlace = onPlace)
         } else {
-            importOne(manager, destinationDirectory, source, consumeSource = pickersCopy)
+            importOne(manager, destinationDirectory, source, consumeSource = pickersCopy, onPlace = onPlace)
         }
         when (outcome) {
-            ImportOutcome.IMPORTED -> imported += 1
-            ImportOutcome.ALREADY_PRESENT -> skipped += 1
+            ImportOutcome.IMPORTED -> {
+                imported += 1
+                id?.let { importedIds += it }
+            }
+            ImportOutcome.ALREADY_PRESENT -> {
+                skipped += 1
+                id?.let { presentIds += it }
+            }
             ImportOutcome.FAILED -> failed += 1
         }
     }
     // Counts only: imported file names are user content and do not belong in device logs.
     println("IOS_IMPORT: imported=$imported skipped=$skipped failed=$failed")
-    return AudioImportResult(imported, skipped, failed)
+    return AudioImportResult(imported, skipped, failed, importedIds, presentIds)
 }
 
 /** What one picked file did, i.e. which counter of [AudioImportResult] it feeds. */
@@ -185,6 +196,8 @@ internal enum class ImportOutcome { IMPORTED, ALREADY_PRESENT, FAILED }
  *
  * With [consumeSource] the source is the picker's private copy: it is moved into place rather than
  * copied, and whatever the outcome it is gone afterwards.
+ *
+ * [onPlace] is told the name the song has in the folder, whether placed now or found there; a failure tells nothing.
  */
 @OptIn(ExperimentalForeignApi::class)
 internal fun importOne(
@@ -192,8 +205,9 @@ internal fun importOne(
     destinationDirectory: NSURL,
     source: NSURL,
     consumeSource: Boolean = false,
+    onPlace: (String) -> Unit = {},
 ): ImportOutcome = try {
-    placeOne(manager, destinationDirectory, source, consumeSource)
+    placeOne(manager, destinationDirectory, source, consumeSource, onPlace)
 } finally {
     if (consumeSource) source.path?.let { if (manager.fileExistsAtPath(it)) manager.removeItemAtPath(it, null) }
 }
@@ -212,6 +226,7 @@ internal fun importSoundOfVideo(
     destinationDirectory: NSURL,
     source: NSURL,
     consumeSource: Boolean = false,
+    onPlace: (String) -> Unit = {},
 ): ImportOutcome = try {
     val staging = NSTemporaryDirectory().trimEnd('/') + "/latentjam-video-audio-${NSUUID().UUIDString}"
     try {
@@ -220,7 +235,7 @@ internal fun importSoundOfVideo(
             manager.createDirectoryAtPath(staging, withIntermediateDirectories = true, attributes = null, error = null) &&
             exportAudioTrack(source, staged)
         ) {
-            importOne(manager, destinationDirectory, staged, consumeSource = true)
+            importOne(manager, destinationDirectory, staged, consumeSource = true, onPlace = onPlace)
         } else {
             ImportOutcome.FAILED
         }
@@ -308,6 +323,7 @@ private fun placeOne(
     destinationDirectory: NSURL,
     source: NSURL,
     moveSource: Boolean,
+    onPlace: (String) -> Unit,
 ): ImportOutcome {
     val sourcePath = source.path
     val name = source.lastPathComponent
@@ -323,9 +339,11 @@ private fun placeOne(
     }
 
     var destinationPath: String? = null
+    var destinationName: String = name
     for (attempt in 1..MAX_NAME_ATTEMPTS) {
+        destinationName = nameOfAttempt(name, attempt)
         val candidate = destinationDirectory
-            .URLByAppendingPathComponent(nameOfAttempt(name, attempt))
+            .URLByAppendingPathComponent(destinationName)
             ?.path
         if (candidate == null) break
         if (!manager.fileExistsAtPath(candidate)) {
@@ -335,8 +353,10 @@ private fun placeOne(
         val existingSize = fileSize(manager, candidate)
         when {
             // The complete file is already here: the import is a no-op, as it always was.
-            existingSize == sourceSize && hasEqualPrefix(candidate, sourcePath, sourceSize) ->
+            existingSize == sourceSize && hasEqualPrefix(candidate, sourcePath, sourceSize) -> {
+                onPlace(destinationName)
                 return ImportOutcome.ALREADY_PRESENT
+            }
 
             // A different file owns this name. Leave it alone and try " (2)", " (3)", ...
             else -> Unit
@@ -349,6 +369,7 @@ private fun placeOne(
         return ImportOutcome.FAILED
     }
     return copyAtomically(manager, source, target, moveSource)
+        .also { if (it == ImportOutcome.IMPORTED) onPlace(destinationName) }
 }
 
 /**

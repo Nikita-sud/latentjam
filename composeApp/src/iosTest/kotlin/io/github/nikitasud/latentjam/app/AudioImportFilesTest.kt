@@ -163,6 +163,24 @@ class AudioImportFilesTest {
     }
 
     @Test
+    fun theNameASongHasInTheFolderIsToldAndNoneAfterAFailure() = withFiles { source, target ->
+        val directory = NSURL.fileURLWithPath(target, isDirectory = true)
+        fun namesOf(file: String): List<String> = buildList {
+            importOne(manager, directory, NSURL.fileURLWithPath("$source/$file"), onPlace = { add(it) })
+        }
+        write("$source/song.mp3", byteArrayOf(1, 2, 3))
+        write("$source/a.wma", byteArrayOf(1, 2, 3))
+        // Placed, then found; beside another song of that name, the name it got, then found under it.
+        assertEquals(listOf("song.mp3"), namesOf("song.mp3"))
+        assertEquals(listOf("song.mp3"), namesOf("song.mp3"))
+        write("$source/song.mp3", byteArrayOf(4, 5, 6))
+        assertEquals(listOf("song (2).mp3"), namesOf("song.mp3"))
+        assertEquals(listOf("song (2).mp3"), namesOf("song.mp3"))
+        assertEquals(emptyList(), namesOf("a.wma"))
+        assertEquals(emptyList(), namesOf("missing.mp3"))
+    }
+
+    @Test
     fun anUnreadableSourceLeavesExistingFilesAlone() = withFiles { source, target ->
         write("$target/song.mp3", byteArrayOf(1, 2))
         assertEquals(ImportOutcome.FAILED, importFile(source, target))

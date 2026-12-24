@@ -761,7 +761,7 @@ private fun AppShell(
 
         val importAudio = rememberAudioImporter { result ->
             scope.launch {
-                scanLibrary()
+                libraryLoader.scanAfterImport()
                 val message = when {
                     result.failed > 0 || result.skipped > 0 -> getString(
                         Res.string.library_import_partial,
