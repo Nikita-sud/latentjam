@@ -45,8 +45,12 @@ pub fn duration_ms(source: &dyn RandomAccessSource) -> Option<u64> {
     } else {
         adts(source).or_else(|| mpeg(source))
     }?;
-    (ms > 0).then_some(ms)
+    (1..=LONGEST_MS).contains(&ms).then_some(ms)
 }
+
+/// Thirty years: a longer time is a damaged header, and nine million songs of this one still add
+/// up in an i64.
+const LONGEST_MS: u64 = 1_000_000_000_000;
 
 /// The source as a stream, for the codecs' own readers.
 struct Stream<'a> {
@@ -165,6 +169,10 @@ fn wav(source: &dyn RandomAccessSource) -> Option<u64> {
     let mut format = 0u64;
     while pos.checked_add(8)? <= len {
         let chunk = read(source, pos, 8)?;
+        // Not a chunk, as the decoder has it: zeros would lead on through the file by eight bytes.
+        if !chunk[..4].iter().all(|c| (0x20..=0x7E).contains(c)) {
+            return None;
+        }
         let size = u32le(&chunk, 4)?;
         if chunk.starts_with(b"fmt ") {
             let fmt = read(source, pos + 8, 16)?;
@@ -428,6 +436,47 @@ mod tests {
         f.extend(16_000u32.to_le_bytes());
         f.extend(vec![0u8; 16_000]);
         assert_eq!(ms(&f[..]), Some(500));
+    }
+
+    #[test]
+    fn zeros_after_a_wav_header_are_not_walked_through() {
+        struct Counting(Vec<u8>, std::cell::Cell<usize>);
+        impl RandomAccessSource for Counting {
+            fn len(&self) -> u64 {
+                self.0.len() as u64
+            }
+            fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+                self.1.set(self.1.get() + 1);
+                (&self.0[..]).read_at(offset, buf)
+            }
+        }
+        let mut f = b"RIFF\0\0\0\0WAVE".to_vec();
+        f.resize(1 << 20, 0);
+        let source = Counting(f, std::cell::Cell::new(0));
+        assert_eq!(duration_ms(&source), None);
+        assert!(source.1.get() < 10, "{} reads", source.1.get());
+    }
+
+    fn zz_measure() {
+
+    #[test]
+    fn an_impossible_length_is_none() {
+        // `mvhd` version 1: one unit a second, and more seconds than a file can last.
+        let mp4 = |units: u64| {
+            let mut mvhd = vec![1, 0, 0, 0];
+            mvhd.extend([0; 16]);
+            mvhd.extend(1u32.to_be_bytes());
+            mvhd.extend(units.to_be_bytes());
+            let mut f = b"\0\0\0\x08ftyp".to_vec();
+            f.extend((16 + mvhd.len() as u32).to_be_bytes());
+            f.extend(b"moov");
+            f.extend((8 + mvhd.len() as u32).to_be_bytes());
+            f.extend(b"mvhd");
+            f.extend(mvhd);
+            f
+        };
+        assert_eq!(ms(&mp4(360_000)[..]), Some(360_000_000));
+        assert_eq!(ms(&mp4(u64::MAX / 1000)[..]), None);
     }
 
     /// `n` MPEG-1 Layer III frames of 44.1 kHz stereo with nothing in them; `kbps` is 64 or 128.
