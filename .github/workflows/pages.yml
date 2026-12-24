@@ -16,8 +16,16 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: actions/configure-pages@v5
+      - name: Links match the newest releases
+        run: python3 tools/site_releases.py --check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Test download choice and page
+        run: |
+          node --test website/test/pick-download.test.mjs
+          python3 -m unittest discover -s tools/site -p "test_*.py"
       - name: Build public website
-        run: python3 tools/build_site.py
+        run: python3 tools/build_site.py --release
       - uses: actions/upload-pages-artifact@v4
         with:
           path: build/site
