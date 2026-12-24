@@ -31,6 +31,9 @@ windows-core = "0.62"
 [dev-dependencies]
 # The BS.1770 meter, to measure what the downmix does to loudness.
 lj-dsp = { path = "../lj-dsp" }
+# Their stream writers, for files to measure.
+lj-codecs = { workspace = true, features = ["testenc"] }
+lj-codec-alac = { workspace = true, features = ["testenc"] }
 lj-mkv = { workspace = true, features = ["mux"] }
 # Its route keys, to show a device's name and kind make one.
 lj-playback = { path = "../lj-playback" }

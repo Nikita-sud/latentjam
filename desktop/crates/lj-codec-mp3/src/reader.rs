@@ -53,6 +53,8 @@ pub struct StreamInfo {
     pub gapless: Option<(u32, u32)>,
     /// Offset of the first audio frame.
     pub first_frame: u64,
+    /// Where the frames end in the file: the tags after them are left out.
+    pub audio_end: u64,
 }
 
 /// One decoded frame on the raw timeline.
@@ -162,6 +164,7 @@ impl<R: Read + Seek> Mp3Reader<R> {
             tag,
             gapless,
             first_frame: first_audio,
+            audio_end: region.end,
         };
         let mut r = Mp3Reader {
             walker,
