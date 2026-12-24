@@ -3123,6 +3123,19 @@ private fun ExclusionRow(
 
 // ------------------------------------------------------------------- backup
 
+/** The name of a backup section, as the restore dialog lists it. */
+private val LocalBackupSection.label: StringResource
+    get() = when (this) {
+        LocalBackupSection.SETTINGS -> Res.string.settings_title
+        LocalBackupSection.PLAYLISTS -> Res.string.tab_playlists
+        LocalBackupSection.FAVORITES -> Res.string.auto_playlist_favorites
+        LocalBackupSection.LISTENING_HISTORY -> Res.string.privacy_listening_history
+        LocalBackupSection.RECENT_SEARCHES -> Res.string.privacy_recent_searches
+        LocalBackupSection.HIDDEN_TRACKS -> Res.string.settings_hidden_tracks
+        LocalBackupSection.SMART_EXCLUSIONS -> Res.string.intelligence_manage_exclusions
+        LocalBackupSection.DUPLICATE_DECISIONS -> Res.string.backup_section_duplicate_decisions
+    }
+
 @Composable
 private fun BackupSettings(
     settings: AppSettings,
@@ -3224,15 +3237,23 @@ private fun BackupSettings(
                         LocalBackupRestoreMessage.INVALID -> invalidMessage
                     }
                     val notKept = outcome.duplicateDecisionsNotKept
+                    // "Merge: Playlists, Favorites": what a replace kept of this device's, in the words of the dialog
+                    // where the listener chose between the two.
+                    val merged = outcome.sectionsMergedInstead.map { org.jetbrains.compose.resources.getString(it.label) }
+                    val mergedNote = if (merged.isEmpty()) {
+                        ""
+                    } else {
+                        "\n" + org.jetbrains.compose.resources.getString(Res.string.backup_merge) + ": " + merged.joinToString(", ")
+                    }
                     // The flag goes down before the message comes up (see showAfterBusy): showSnackbar returns only
                     // when the message has left, and until then the progress bar ran over a finished restore.
                     busy = false
                     lowered = true
                     snackbarHostState.showSnackbar(
                         if (notKept == 0) {
-                            message
+                            message + mergedNote
                         } else {
-                            message + "\n" + org.jetbrains.compose.resources.getPluralString(
+                            message + mergedNote + "\n" + org.jetbrains.compose.resources.getPluralString(
                                 Res.plurals.backup_import_decisions_not_kept,
                                 notKept,
                                 notKept,

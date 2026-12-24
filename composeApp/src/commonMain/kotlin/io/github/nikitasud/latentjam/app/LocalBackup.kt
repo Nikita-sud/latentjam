@@ -184,6 +184,14 @@ internal data class LocalBackupSnapshot(
      * [favoriteTrackReferenceIds].
      */
     val duplicateVerdicts: List<List<String>> = emptyList(),
+    /**
+     * Whether the file is known to hold everything its writer put into it: one just captured, or one whose record
+     * counts it matches. False for a file without counts (every phone up to 0.9.9), which reads as a whole and
+     * shorter backup when it was cut at the end of a line.
+     */
+    val complete: Boolean = true,
+    /** The kind of the last record of a file that is not [complete]: the only kind a cut can have left shortened. */
+    val lastRecord: String? = null,
 ) {
     /** Whether this snapshot speaks for favourites and duplicate decisions at all (v9 on). */
     val carriesFavoritesAndDuplicateDecisions: Boolean
@@ -233,6 +241,12 @@ internal data class LocalBackupRestoreReport(
      * device's ids the record outgrew the store's bound, or a merge found the store full.
      */
     val duplicateDecisionsNotKept: Int = 0,
+    /**
+     * The sections a replace left with this device's data beside the file's, as a merge does: the file does not
+     * count its records ([LocalBackupSnapshot.complete]), and for all it shows it may have been cut short there.
+     * The ones it has nothing at all for are not among [completedSections].
+     */
+    val sectionsMergedInstead: Set<LocalBackupSection> = emptySet(),
 )
 
 /** A restore stopped after [completedSections] had already been durably requested. */
@@ -257,6 +271,8 @@ internal data class LocalBackupRestoreOutcome(
     val unmatchedTrackReferences: Int = 0,
     /** Restored duplicate finder decisions this device could not keep; said beside [message]. */
     val duplicateDecisionsNotKept: Int = 0,
+    /** Sections a replace merged instead ([LocalBackupRestoreReport.sectionsMergedInstead]); said beside [message]. */
+    val sectionsMergedInstead: Set<LocalBackupSection> = emptySet(),
 )
 
 internal fun localBackupRestoreOutcome(result: Result<LocalBackupRestoreReport>): LocalBackupRestoreOutcome {
@@ -278,6 +294,7 @@ internal fun localBackupRestoreOutcome(result: Result<LocalBackupRestoreReport>)
         },
         unmatchedTrackReferences = report.unresolvedTrackReferences,
         duplicateDecisionsNotKept = report.duplicateDecisionsNotKept,
+        sectionsMergedInstead = report.sectionsMergedInstead,
     )
 }
 
@@ -379,7 +396,8 @@ internal object LocalBackupCodec {
                                 encodeBackupSwitches(smartEnabled, learnFromHabits, adaptiveCrossfade) +
                                 encodeAlbumFolders(albumFolders) +
                                 encodeOutputLevels(outputLevels) +
-                                encodeCustomEqualizerPresets(customEqualizerPresets)
+                                encodeCustomEqualizerPresets(customEqualizerPresets) +
+                                encodeRecordCounts(snapshot)
                             ).encodeField(),
                         pageHeaderStyle.persistedValue,
                     )
@@ -477,6 +495,8 @@ internal object LocalBackupCodec {
         var albumFolders: Set<String>? = null
         var outputLevels: String? = null
         var customEqualizerPresets: List<CustomEqualizerPreset>? = null
+        var recordCounts: String? = null
+        var lastRecord: String? = null
         val tracks = mutableListOf<LocalBackupTrackReference>()
         val playlists = mutableListOf<LocalBackupPlaylist>()
         val history = mutableListOf<LocalBackupListenEvent>()
@@ -494,7 +514,9 @@ internal object LocalBackupCodec {
 
         while (true) {
             val record = records.next() ?: break
-            when (record.nextField()) {
+            val tag = record.nextField()
+            lastRecord = tag
+            when (tag) {
                 "C" -> {
                     record.requireFieldCount(2)
                     if (createdAtMs != null) formatError("Duplicate creation record")
@@ -601,6 +623,7 @@ internal object LocalBackupCodec {
                             else -> null
                         }
                     }
+                    recordCounts = encodedAppearance.backupValue(RECORD_COUNTS_KEY)
                     // Tolerant like the appearance: a header style from a later build falls back to
                     // the default instead of refusing the whole restore.
                     val style = pageHeaderStyleFromPersisted(record.nextField())
@@ -717,10 +740,24 @@ internal object LocalBackupCodec {
             }
         }
 
+        val created = createdAtMs ?: formatError("Missing creation record")
+        val storedSettings = settings ?: formatError("Missing settings record")
+        // Every writer of these versions writes the look before the lists: a file without it lost every line from
+        // there on.
+        if (version >= FIRST_VERSION_WITH_APPEARANCE && look == null) formatError("Backup is cut short: it has no look record")
+        val complete = matchesRecordCounts(
+            encoded = encoded,
+            value = recordCounts,
+            createdAtMs = created,
+            read = listOf(
+                tracks.size, playlists.size, history.size, searches.size, hiddenRecordCount,
+                excludedTrackRecordCount, excludedArtistRecordCount, favorites.size, verdicts.size,
+            ),
+        )
         val snapshot = LocalBackupSnapshot(
             formatVersion = version,
-            createdAtMs = createdAtMs ?: formatError("Missing creation record"),
-            settings = (settings ?: formatError("Missing settings record"))
+            createdAtMs = created,
+            settings = storedSettings
                 .copy(
                     pageLayout = pageLayout ?: PageLayout(),
                     artistVariety = artistVariety ?: DEFAULT_ARTIST_VARIETY,
@@ -746,6 +783,8 @@ internal object LocalBackupCodec {
             smartExcludedArtists = excludedArtists,
             favoriteTrackReferenceIds = favorites,
             duplicateVerdicts = verdicts,
+            complete = complete,
+            lastRecord = lastRecord.takeUnless { complete },
         )
         validate(snapshot)
         return snapshot
@@ -1141,6 +1180,54 @@ internal object LocalBackupCodec {
     private fun isOutputLevels(text: String): Boolean =
         text.isNotEmpty() && text.length <= MAX_OUTPUT_LEVELS_CHARS && text.all { it in OUTPUT_LEVELS_CHARS }
 
+    private const val RECORD_COUNTS_KEY = "record_counts"
+
+    /** The records [RECORD_COUNTS_KEY] counts, in the order it lists them. */
+    private val COUNTED_RECORDS = listOf("T", "P", "H", "Q", "D", "X", "A", "F", "N")
+
+    /**
+     * How many records of each kind follow the "K" record, as one more `;key=value` pair of its list:
+     * `<creation time>:T<n>,P<n>,H<n>,Q<n>,D<n>,X<n>,A<n>,F<n>,N<n>`. Every record a cut at the end of a line can
+     * take away follows the "K" record, so the counts are the file's end marker too. The desktop writes and checks
+     * the same pair, and refuses a file it does not match; older phones skip it.
+     */
+    private fun encodeRecordCounts(snapshot: LocalBackupSnapshot): String {
+        val written = with(snapshot) {
+            listOf(
+                tracks.size, playlists.size, listeningHistory.size, recentSearches.size, hiddenTrackReferenceIds.size,
+                smartExcludedTrackReferenceIds.size, smartExcludedArtists.size, favoriteTrackReferenceIds.size,
+                duplicateVerdicts.size,
+            )
+        }
+        val counts = COUNTED_RECORDS.zip(written).joinToString(",") { (tag, count) -> "$tag$count" }
+        return ";$RECORD_COUNTS_KEY=${snapshot.createdAtMs}:$counts"
+    }
+
+    /**
+     * Whether the file [encoded] is whole by its own record counts ([value], as [encodeRecordCounts] writes them)
+     * against the records [read] of each kind. False when it gives none, or another file's: an older desktop
+     * carried a pair it did not know into its next backup, which has a creation time of its own. A file that its
+     * own counts show cut short, or a value no version wrote, is refused.
+     */
+    private fun matchesRecordCounts(encoded: String, value: String?, createdAtMs: Long, read: List<Int>): Boolean {
+        if (value == null) return false
+        fun String.count(): Long? = takeIf { it.isNotEmpty() && it.all { char -> char in '0'..'9' } }?.toLongOrNull()
+        val made = value.substringBefore(':').count()
+        val counts = value.substringAfter(':', "").split(',').mapIndexed { index, pair ->
+            COUNTED_RECORDS.getOrNull(index)?.takeIf(pair::startsWith)?.let { pair.substring(it.length).count() }
+        }
+        if (made == null || counts.size != COUNTED_RECORDS.size || null in counts) formatError("Invalid record counts")
+        if (made != createdAtMs) return false
+        // The writer ends every record with a line break: without it the last line lost its end.
+        if (!encoded.endsWith('\n')) formatError("Backup is cut short: its last record is not whole")
+        COUNTED_RECORDS.forEachIndexed { index, tag ->
+            if (counts[index] != read[index].toLong()) {
+                formatError("Backup is cut short: it says it holds ${counts[index]} \"$tag\" records and holds ${read[index]}")
+            }
+        }
+        return true
+    }
+
     /** The text after [key] in a "K" record's key list; null when the key is absent. */
     private fun String.backupValue(key: String): String? = split(';').firstNotNullOfOrNull { pair ->
         pair.takeIf { it.startsWith("$key=") }?.substring(key.length + 1)
@@ -1278,9 +1365,16 @@ internal class LocalBackupService(
     private suspend fun restoreLocked(
         snapshot: LocalBackupSnapshot,
         mode: LocalBackupRestoreMode,
-        sections: LocalBackupSections,
+        chosenSections: LocalBackupSections,
     ): LocalBackupRestoreReport {
         LocalBackupCodec.validate(snapshot)
+        val unproven = if (mode == LocalBackupRestoreMode.REPLACE && !snapshot.complete) {
+            unprovenSections(snapshot, chosenSections)
+        } else {
+            UnprovenSections()
+        }
+        val sections = chosenSections.without(unproven.missing)
+        fun modeOf(section: LocalBackupSection) = if (section == unproven.last) LocalBackupRestoreMode.MERGE else mode
         val currentTracks = library.allKnownTracks().distinctBy { it.id }
         val resolver = TrackReferenceResolver(currentTracks, snapshot.tracks)
         val confirmed = snapshot.tracks.associate { reference ->
@@ -1317,7 +1411,9 @@ internal class LocalBackupService(
         } else {
             confirmed
         }
-        val survivorOf = mergedCopySurvivors(snapshot, mode, sections, currentTracks, resolved)
+        val survivorOf = mergedCopySurvivors(
+            snapshot, modeOf(LocalBackupSection.HIDDEN_TRACKS), sections, currentTracks, resolved,
+        )
         val completed = linkedSetOf<LocalBackupSection>()
         var playlistsApplied = 0
         var historyApplied = 0
@@ -1346,7 +1442,7 @@ internal class LocalBackupService(
                 // One locked step: the restore outlives its page, and a playlist edited while it runs is part of
                 // what it merges into, not written over by a list read a moment earlier.
                 playlists.update { stored ->
-                    when (mode) {
+                    when (modeOf(LocalBackupSection.PLAYLISTS)) {
                         // A backup carries no cover: a playlist that is on this device keeps the one it has.
                         LocalBackupRestoreMode.REPLACE -> stored.associate { it.id to it.customArtworkRef }.let { covers ->
                             imported.map { it.copy(customArtworkRef = covers[it.id]) }
@@ -1362,7 +1458,7 @@ internal class LocalBackupService(
             if (sections.favorites && newSections) {
                 // Two references can resolve to one track; the first, newer one keeps its place.
                 val imported = snapshot.favoriteTrackReferenceIds.mapNotNull { resolved[it]?.let(survivorOf) }.distinct()
-                when (mode) {
+                when (modeOf(LocalBackupSection.FAVORITES)) {
                     LocalBackupRestoreMode.REPLACE -> favorites.replace(imported)
                     LocalBackupRestoreMode.MERGE -> mergeFavorites(imported)
                 }
@@ -1374,7 +1470,7 @@ internal class LocalBackupService(
                 val imported = snapshot.listeningHistory.mapNotNull { event ->
                     resolved[event.trackReferenceId]?.let { trackId -> event.toListenEvent(survivorOf(trackId)) }
                 }
-                historyApplied = when (mode) {
+                historyApplied = when (modeOf(LocalBackupSection.LISTENING_HISTORY)) {
                     LocalBackupRestoreMode.REPLACE -> {
                         history.replace(imported)
                         imported.size
@@ -1392,7 +1488,7 @@ internal class LocalBackupService(
             }
 
             if (sections.recentSearches) {
-                when (mode) {
+                when (modeOf(LocalBackupSection.RECENT_SEARCHES)) {
                     LocalBackupRestoreMode.REPLACE -> recentSearches.replace(snapshot.recentSearches)
                     LocalBackupRestoreMode.MERGE -> recentSearches.merge(snapshot.recentSearches)
                 }
@@ -1402,7 +1498,7 @@ internal class LocalBackupService(
 
             if (sections.hiddenTracks) {
                 val imported = snapshot.hiddenTrackReferenceIds.mapNotNullTo(linkedSetOf()) { resolved[it] }
-                when (mode) {
+                when (modeOf(LocalBackupSection.HIDDEN_TRACKS)) {
                     LocalBackupRestoreMode.REPLACE -> library.replaceHidden(imported)
                     // Added to what is hidden, by the library's own locked step.
                     LocalBackupRestoreMode.MERGE -> library.hide(imported)
@@ -1417,7 +1513,7 @@ internal class LocalBackupService(
                 val importedArtists = snapshot.smartExcludedArtists
                     .mapNotNullTo(linkedSetOf()) { it.trim().takeIf(String::isNotEmpty) }
                 val imported = SmartExclusionState(importedTracks, importedArtists)
-                when (mode) {
+                when (modeOf(LocalBackupSection.SMART_EXCLUSIONS)) {
                     LocalBackupRestoreMode.REPLACE -> smartExclusions.replace(imported)
                     LocalBackupRestoreMode.MERGE -> smartExclusions.merge(imported)
                 }
@@ -1435,7 +1531,7 @@ internal class LocalBackupService(
                 duplicateDecisionsApplied = DuplicateDismissals.restore(
                     settings = settings,
                     imported = imported,
-                    replace = mode == LocalBackupRestoreMode.REPLACE,
+                    replace = modeOf(LocalBackupSection.DUPLICATE_DECISIONS) == LocalBackupRestoreMode.REPLACE,
                 )
                 duplicateDecisionsNotKept = imported.size - duplicateDecisionsApplied
                 completed += LocalBackupSection.DUPLICATE_DECISIONS
@@ -1517,8 +1613,78 @@ internal class LocalBackupService(
             favoritesApplied = favoritesApplied,
             duplicateDecisionsApplied = duplicateDecisionsApplied,
             duplicateDecisionsNotKept = duplicateDecisionsNotKept,
+            sectionsMergedInstead = unproven.missing + setOfNotNull(unproven.last),
         )
     }
+
+    /** What a replace may not take from a file that does not show it is whole; see [unprovenSections]. */
+    private class UnprovenSections(
+        /** The file has no record of these: left as they are. */
+        val missing: Set<LocalBackupSection> = emptySet(),
+        /** The one the file ends in: merged. */
+        val last: LocalBackupSection? = null,
+    )
+
+    /**
+     * The sections of [sections] in which a replace from [snapshot], a file that does not count its records, could
+     * take away what the file held before it was cut short: cut at the end of a line, it reads as a whole backup
+     * without the records after the cut. Those it has no record of stay as they are on this device, and the one its
+     * last record is in, which the cut may have shortened, is merged. Every section before that one is whole. Only
+     * where this device holds something: there is nothing to lose elsewhere. The desktop judges the same way.
+     */
+    private suspend fun unprovenSections(snapshot: LocalBackupSnapshot, sections: LocalBackupSections): UnprovenSections {
+        val last = when (snapshot.lastRecord) {
+            "P" -> LocalBackupSection.PLAYLISTS
+            "H" -> LocalBackupSection.LISTENING_HISTORY
+            "Q" -> LocalBackupSection.RECENT_SEARCHES
+            "D" -> LocalBackupSection.HIDDEN_TRACKS
+            "X", "A" -> LocalBackupSection.SMART_EXCLUSIONS
+            "F" -> LocalBackupSection.FAVORITES
+            "N" -> LocalBackupSection.DUPLICATE_DECISIONS
+            else -> null
+        }
+        val missing = linkedSetOf<LocalBackupSection>()
+        var merged: LocalBackupSection? = null
+        suspend fun judge(section: LocalBackupSection, chosen: Boolean, inFile: Boolean, held: suspend () -> Boolean) {
+            if (!chosen || (inFile && section != last) || !held()) return
+            if (inFile) merged = section else missing += section
+        }
+        val newSections = snapshot.carriesFavoritesAndDuplicateDecisions
+        judge(LocalBackupSection.PLAYLISTS, sections.playlists, snapshot.playlists.isNotEmpty()) {
+            playlists.all().isNotEmpty()
+        }
+        judge(
+            LocalBackupSection.FAVORITES, sections.favorites && newSections, snapshot.favoriteTrackReferenceIds.isNotEmpty(),
+        ) { favorites.all().isNotEmpty() }
+        judge(LocalBackupSection.LISTENING_HISTORY, sections.listeningHistory, snapshot.listeningHistory.isNotEmpty()) {
+            history.recentEvents(1).isNotEmpty()
+        }
+        judge(LocalBackupSection.RECENT_SEARCHES, sections.recentSearches, snapshot.recentSearches.isNotEmpty()) {
+            recentSearches.recent(1).isNotEmpty()
+        }
+        judge(LocalBackupSection.HIDDEN_TRACKS, sections.hiddenTracks, snapshot.hiddenTrackReferenceIds.isNotEmpty()) {
+            library.hiddenTrackIds().isNotEmpty()
+        }
+        judge(
+            LocalBackupSection.SMART_EXCLUSIONS, sections.smartExclusions,
+            snapshot.smartExcludedTrackReferenceIds.isNotEmpty() || snapshot.smartExcludedArtists.isNotEmpty(),
+        ) { smartExclusions.load() != SmartExclusionState() }
+        judge(
+            LocalBackupSection.DUPLICATE_DECISIONS, sections.duplicateDecisions && newSections,
+            snapshot.duplicateVerdicts.isNotEmpty(),
+        ) { DuplicateDismissals.verdicts(settings.readDuplicateDismissalsPayload()).isNotEmpty() }
+        return UnprovenSections(missing, merged)
+    }
+
+    private fun LocalBackupSections.without(missing: Set<LocalBackupSection>): LocalBackupSections = copy(
+        playlists = playlists && LocalBackupSection.PLAYLISTS !in missing,
+        listeningHistory = listeningHistory && LocalBackupSection.LISTENING_HISTORY !in missing,
+        recentSearches = recentSearches && LocalBackupSection.RECENT_SEARCHES !in missing,
+        hiddenTracks = hiddenTracks && LocalBackupSection.HIDDEN_TRACKS !in missing,
+        smartExclusions = smartExclusions && LocalBackupSection.SMART_EXCLUSIONS !in missing,
+        favorites = favorites && LocalBackupSection.FAVORITES !in missing,
+        duplicateDecisions = duplicateDecisions && LocalBackupSection.DUPLICATE_DECISIONS !in missing,
+    )
 
     /**
      * Where a restored playlist row, heart or listen lands: on its own track, or, for a copy a duplicate merge

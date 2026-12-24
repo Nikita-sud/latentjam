@@ -23,6 +23,8 @@ import io.github.nikitasud.latentjam.library.AlbumSort
 import io.github.nikitasud.latentjam.library.DefaultPlaylists
 import io.github.nikitasud.latentjam.library.LibrarySource
 import io.github.nikitasud.latentjam.library.MusicLibrary
+import io.github.nikitasud.latentjam.library.Playlist
+import io.github.nikitasud.latentjam.library.PlaylistSort
 import io.github.nikitasud.latentjam.library.PlaylistStore
 import io.github.nikitasud.latentjam.library.SongSort
 import io.github.nikitasud.latentjam.library.SongSortDirection
@@ -795,7 +797,8 @@ internal class LocalBackupTest {
 
         assertTrue(encoded.startsWith("LATENTJAM-LOCAL-BACKUP\t6\n"))
         assertContains(encoded, "O\trecent:ascending\ttitle:ascending\tyear:descending\n")
-        assertEquals(pinned, LocalBackupCodec.decode(encoded))
+        // A file of that version has no counts to show it whole.
+        assertEquals(pinned.copy(complete = false, lastRecord = "O"), LocalBackupCodec.decode(encoded))
     }
 
     @Test
@@ -2205,6 +2208,214 @@ internal class LocalBackupTest {
             ),
             localBackupRestoreOutcome(Result.success(restoreReport(unresolvedTrackReferences = 3))),
         )
+    }
+
+    /**
+     * A backup of the desktop app, byte for byte as its own writer made it (desktop/crates/lj-backup, c7c880fcf)
+     * from the data [desktopTwin] holds.
+     */
+    private val desktopBackup: String =
+        "LATENTJAM-LOCAL-BACKUP\t12\n" +
+            "C\t1001\n" +
+            "S\tSYSTEM\ttracks\tdynamic\t20\t1\t1\t0\t0\t0\n" +
+            "G\tASCENDING,ASCENDING,ASCENDING\n" +
+            "L\tLJPL1|for_you,map,playlists,tracks,albums,artists,genres,folders,statistics|map,statistics\n" +
+            "V\t2\n" +
+            "O\ttitle:ascending\ttitle:ascending\tyear:descending\n" +
+            "K\t" +
+            "s4c4a4150317c616363656e743d66666438333433663b626c61636b3d66616c73653b636c6f75643d6e6f726d616c3b6d6f7" +
+            "4696f6e3d747275653b706c617965723d636c6f75643b73686170653d726f756e643b6d696e693d636172643b6c6566743d6" +
+            "6616c73653b616c62756d733d303b736d6172743d747275653b6861626974733d747275653b61646170746976655f63726f7" +
+            "373666164653d66616c73653b616c62756d5f666f6c646572733d3b65715f707265736574733d3b706c61796c6973745f6f7" +
+            "2646572733d34633461353035333331376337303663363137393733336136343635373336333635366536343639366536373" +
+            "7633336336137303364333133623763336133643734363937343663363533613631373336333635366536343639366536373" +
+            "3623b7265636f72645f636f756e74733d313030313a54322c50312c48322c51312c44312c58312c41312c46322c4e313b686" +
+            "56172745f74696d65733d" +
+            "\tdots\n" +
+            "T\ts61\ts536f6e672041\ts417274697374\ts416c62756d\t200000\n" +
+            "T\ts62\ts536f6e672042\ts417274697374\ts416c62756d\t240000\n" +
+            "P\ts703d313b7c3a\ts4d6978\t0\t0\t2\ts61\ts62\ts62\ts61\n" +
+            "H\ts61\t100\t60000\t120000\t0\t0\ts534d415254\tn\t0\tn\tn\tn\tn\tn\n" +
+            "H\ts62\t200\t60000\t120000\t0\t0\ts534d415254\tn\t0\tn\tn\tn\tn\tn\n" +
+            "Q\tsd092d0b8d0bad182d0bed18020d0a6d0bed0b9\n" +
+            "D\ts62\n" +
+            "X\ts61\n" +
+            "A\ts566172696f75732041727469737473\n" +
+            "F\ts62\n" +
+            "F\ts61\n" +
+            "N\ts61\ts62\n"
+
+    private suspend fun desktopTwin(filled: Boolean = true): Fixture {
+        val a = track("a", "Song A", "Artist", "Album", 200_000)
+        val b = track("b", "Song B", "Artist", "Album", 240_000)
+        val device = fixture(listOf(a, b))
+        if (!filled) return device
+        device.playlists.replaceAll(listOf(Playlist("p=1;|:", "Mix", listOf("a", "b"), createdAtMs = 0, addedTrackIds = listOf("b", "a"))))
+        device.history.replace(listOf(event(a.id, 100), event(b.id, 200)))
+        device.searches.record("Виктор Цой")
+        device.library.hide(b.id)
+        device.exclusions.excludeTrack(a.id)
+        device.exclusions.excludeArtist("Various Artists")
+        device.favorites.replace(listOf(b.id, a.id))
+        DuplicateDismissals.rememberIn(device.settings, listOf(a.id, b.id))
+        return device
+    }
+
+    /** Everything a restore of the lists may touch, to compare before and after. */
+    private suspend fun Fixture.held(): List<Any?> = listOf(
+        playlists.all(), history.allEvents(), searches.recent(Int.MAX_VALUE), library.hiddenTrackIds(), exclusions.load(),
+        favorites.all(), DuplicateDismissals.verdicts(settings.readDuplicateDismissalsPayload()),
+    )
+
+    private fun lookOf(text: String): String =
+        text.lineSequence().single { it.startsWith("K\t") }.split('\t')[1].drop(1).chunked(2)
+            .map { it.toInt(16).toByte() }.toByteArray().decodeToString()
+
+    /** [text] with its look's key list rewritten. */
+    private fun withLook(text: String, rewrite: (String) -> String): String = text.lineSequence().joinToString("\n") { line ->
+        if (line.startsWith("K\t")) "K\ts${rewrite(lookOf(text)).hex()}\t${line.split('\t')[2]}" else line
+    }
+
+    private fun withoutKey(text: String, key: String): String = withLook(text) { look ->
+        look.split(';').filterNot { it.startsWith("$key=") }.joinToString(";")
+    }
+
+    /** [text] as every phone up to 0.9.9 wrote it. */
+    private fun countless(text: String): String = withoutKey(withoutKey(text, "record_counts"), "playlist_orders")
+
+    /** [text] up to the end of its first line of the kind [tag], as a copy cut there. */
+    private fun cutAfterFirst(text: String, tag: String): String {
+        val start = text.indexOf("\n$tag\t") + 1
+        check(start > 0)
+        return text.substring(0, text.indexOf('\n', start) + 1)
+    }
+
+    @Test
+    fun aBackupCutShortAnywhereIsRefusedAndChangesNothing() = runTest {
+        val own = desktopTwin().service.exportEncoded()
+        for (text in listOf(own, desktopBackup)) {
+            val ends = text.indices.filter { text[it] == '\n' }.map { it + 1 }
+            assertTrue(ends.size > 12)
+            // Every line end but the last, then the last line without its break, and without a byte or two of its id.
+            val cuts = ends.dropLast(1) + (text.length - 1) + (text.length - 2) + (text.length - 3)
+            val device = desktopTwin()
+            val before = device.held()
+            for (cut in cuts) for (mode in LocalBackupRestoreMode.entries) {
+                val failure = assertFailsWith<LocalBackupFormatException>("cut at $cut, $mode") {
+                    device.service.importEncoded(text.substring(0, cut), mode)
+                }
+                assertEquals(LocalBackupRestoreMessage.INVALID, localBackupRestoreOutcome(Result.failure(failure)).message)
+                assertEquals(before, device.held(), "cut at $cut, $mode")
+            }
+            device.service.importEncoded(text, LocalBackupRestoreMode.REPLACE)
+            assertEquals(before, device.held())
+        }
+    }
+
+    @Test
+    fun recordCountsAreCheckedAsTheDesktopChecksThem() {
+        assertContains(lookOf(desktopBackup), ";record_counts=1001:T2,P1,H2,Q1,D1,X1,A1,F2,N1")
+        fun counted(value: String) = withLook(desktopBackup) { look ->
+            look.split(';').joinToString(";") { if (it.startsWith("record_counts=")) "record_counts=$value" else it }
+        }
+        for (refused in listOf(
+            "1001:T2,P1,H2,Q1,D1,X1,A1,F2,N2", // one more than the file holds
+            "1001:T2x,P1,H2,Q1,D1,X1,A1,F2,N1",
+            "1001:T2,P1,H2,Q1,D1,X1,A1,F2",
+            "1001:T2,P1,H2,Q1,D1,X1,A1,F2,N1,Z1",
+            "1001:P1,T2,H2,Q1,D1,X1,A1,F2,N1",
+            "1001:T+2,P1,H2,Q1,D1,X1,A1,F2,N1",
+            ":T2,P1,H2,Q1,D1,X1,A1,F2,N1",
+            "",
+        )) assertFailsWith<LocalBackupFormatException>(refused) { LocalBackupCodec.decode(counted(refused)) }
+        // Counts of another moment are another file's, which an older desktop carried over: they say nothing here.
+        assertEquals(2, LocalBackupCodec.decode(counted("5:T9,P9,H9,Q9,D9,X9,A9,F9,N9")).favoriteTrackReferenceIds.size)
+        // Every writer of v11 and v12 writes the look before the lists.
+        for (version in listOf(11, 12)) assertFailsWith<LocalBackupFormatException> {
+            LocalBackupCodec.decode("LATENTJAM-LOCAL-BACKUP\t$version\nC\t1\nS\tSYSTEM\ttracks\tdynamic\t20\t1\t1\t0\t0\t0\n")
+        }
+    }
+
+    @Test
+    fun aReplaceFromACutBackupWithoutCountsKeepsWhatTheFileCannotShowItHeld() = runTest {
+        val old = countless(desktopBackup)
+        val c = TrackId("c")
+        suspend fun device(): Fixture {
+            val songs = listOf("a", "b", "c").map { track(it, "Song ${it.uppercase()}", "Artist", "Album", if (it == "a") 200_000 else 240_000) }
+            return fixture(songs).also {
+                it.playlists.replaceAll(listOf(Playlist("own", "Own", listOf("c"))))
+                it.history.record(event(c, 999))
+                it.searches.record("typed here")
+                it.library.hide(c)
+                it.exclusions.excludeArtist("Own artist")
+                it.favorites.replace(listOf(c))
+                DuplicateDismissals.rememberIn(it.settings, listOf(TrackId("b"), c))
+            }
+        }
+        suspend fun Fixture.starts() = history.allEvents().map { it.startedAtMs }
+        suspend fun Fixture.playlistIds() = playlists.all().map { it.id }.toSet()
+
+        // Cut after the tracks: the file shows nothing of any list.
+        var target = device()
+        var before = target.held()
+        val lists = LocalBackupSection.entries.toSet() - LocalBackupSection.SETTINGS
+        var report = target.service.importEncoded(cutAfterFirst(old, "T"), LocalBackupRestoreMode.REPLACE)
+        assertEquals(before, target.held())
+        assertEquals(lists, report.sectionsMergedInstead)
+        assertEquals(setOf(LocalBackupSection.SETTINGS), report.completedSections)
+        // The listener is told which lists were not replaced.
+        assertEquals(lists, localBackupRestoreOutcome(Result.success(report)).sectionsMergedInstead)
+        // Only of the sections chosen; and a merge is what it says it is.
+        report = target.service.importEncoded(
+            cutAfterFirst(old, "T"), LocalBackupRestoreMode.REPLACE, noSections().copy(favorites = true),
+        )
+        assertEquals(setOf(LocalBackupSection.FAVORITES), report.sectionsMergedInstead)
+        report = target.service.importEncoded(cutAfterFirst(old, "T"), LocalBackupRestoreMode.MERGE)
+        assertEquals(emptySet(), report.sectionsMergedInstead)
+
+        // Cut inside the listens: the playlists before them are whole, the listens may not be, the rest is missing.
+        target = device()
+        before = target.held()
+        target.service.importEncoded(cutAfterFirst(old, "H"), LocalBackupRestoreMode.REPLACE)
+        assertEquals(setOf("p=1;|:"), target.playlistIds())
+        assertEquals(listOf(100L, 999L), target.starts())
+        assertEquals(before.drop(2), target.held().drop(2))
+
+        // Cut inside the hearts.
+        target = device()
+        report = target.service.importEncoded(cutAfterFirst(old, "F"), LocalBackupRestoreMode.REPLACE)
+        assertEquals(setOf(LocalBackupSection.FAVORITES, LocalBackupSection.DUPLICATE_DECISIONS), report.sectionsMergedInstead)
+        assertEquals(listOf(100L, 200L), target.starts())
+        assertEquals(listOf("Виктор Цой"), target.searches.recent(Int.MAX_VALUE))
+        assertEquals(setOf(TrackId("b")), target.library.hiddenTrackIds())
+        assertEquals(setOf("Various Artists"), target.exclusions.load().artists)
+        assertEquals(listOf(c, TrackId("b")), target.favorites.all())
+        assertEquals(1, DuplicateDismissals.verdicts(target.settings.readDuplicateDismissalsPayload()).size)
+
+        // Between the two kinds of SMART exclusions: one section.
+        target = device()
+        target.service.importEncoded(cutAfterFirst(old, "X"), LocalBackupRestoreMode.REPLACE)
+        assertEquals(setOf("Own artist"), target.exclusions.load().artists)
+        assertEquals(setOf(TrackId("a")), target.exclusions.load().trackIds)
+
+        // A device with nothing of its own takes the whole old file as it always did.
+        val fresh = desktopTwin(filled = false)
+        report = fresh.service.importEncoded(old, LocalBackupRestoreMode.REPLACE)
+        assertEquals(emptySet(), report.sectionsMergedInstead)
+        assertEquals(desktopTwin().held(), fresh.held())
+    }
+
+    @Test
+    fun aReplaceFromAWholeBackupStillEmptiesTheListsItHasNothingFor() = runTest {
+        val empty = desktopTwin(filled = false).service.exportEncoded()
+        val device = desktopTwin()
+        val report = device.service.importEncoded(empty, LocalBackupRestoreMode.REPLACE)
+        assertEquals(emptySet(), report.sectionsMergedInstead)
+        assertEquals(desktopTwin(filled = false).held(), device.held())
+        // Without the counts nothing shows that the file is whole.
+        val kept = desktopTwin()
+        kept.service.importEncoded(countless(empty), LocalBackupRestoreMode.REPLACE)
+        assertEquals(desktopTwin().held(), kept.held())
     }
 
     private fun restoreReport(unresolvedTrackReferences: Int) = LocalBackupRestoreReport(
