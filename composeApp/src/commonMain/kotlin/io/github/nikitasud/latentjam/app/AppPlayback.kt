@@ -65,6 +65,7 @@ internal fun PlaybackRestoreEffect(
                 // The list on screen leaves out more than deleted files: a file whose save is being repaired, a
                 // hidden track, a folder switched off. The library still knows those.
                 onDevice = { id -> (library.allKnownTracks() + library.shadowedTracks()).any { it.id.value == id } },
+                missing = library::missingTrackIds,
             )
         }
     }
@@ -232,6 +233,8 @@ private suspend fun restoreSavedQueue(
      * ([resumeStart]). The default says it is there, which keeps the queue as it is stored.
      */
     onDevice: suspend (String) -> Boolean = { true },
+    /** Which songs are certainly not on the device ([savedTrackIsGone]). The default is certain of none. */
+    missing: suspend (Collection<TrackId>) -> Set<TrackId> = { emptySet() },
 ) {
     val assignHold = stillWanted == null
     // The mode is the more important half — restore it even when the track is gone
@@ -250,7 +253,8 @@ private suspend fun restoreSavedQueue(
     }
     val savedQueue = resolvedSavedQueue.map { it.second }
     val trackKnown = saved.trackId in byId || onDevice(saved.trackId)
-    val start = resumeStart(saved, resolvedSavedQueue, authoritative, trackKnown)
+    val trackGone = savedTrackIsGone(saved.trackId, authoritative, trackKnown, missing)
+    val start = resumeStart(saved, resolvedSavedQueue, authoritative = trackGone, trackKnown = trackKnown)
     val savedQueueIndex = start?.index ?: -1
     // Oversized sources are omitted from frequently-written preferences. Tracks rebuild
     // from the library; a stable playlist id rebuilds current membership. A deleted

@@ -288,6 +288,21 @@ class ResumePlaybackPersistenceTest {
     }
 
     @Test
+    fun `a saved track the device is certain is gone does not take its queue with it`() = runTest {
+        // An iPhone without Music access: no scan can vouch for itself, and "b" was deleted.
+        val rows = listOf(0 to song("a"), 2 to song("c"), 3 to song("d"))
+        suspend fun startWhen(authoritative: Boolean, trackKnown: Boolean, missing: Set<String>): ResumeStart? {
+            val gone = savedTrackIsGone(queued.trackId, authoritative, trackKnown) { ids -> ids.filterTo(HashSet()) { it.value in missing } }
+            return resumeStart(queued, rows, authoritative = gone, trackKnown = trackKnown)
+        }
+        assertEquals(1, startWhen(authoritative = false, trackKnown = false, missing = setOf("b"))!!.index)
+        // Not certain (a card that is out, a query without an answer), or only out of sight: the queue waits.
+        assertEquals(null, startWhen(authoritative = false, trackKnown = false, missing = emptySet()))
+        assertEquals(null, startWhen(authoritative = false, trackKnown = true, missing = setOf("b")))
+        assertEquals(1, startWhen(authoritative = true, trackKnown = false, missing = emptySet())!!.index)
+    }
+
+    @Test
     fun `a saved track that may only be out of sight is not replaced by another row`() {
         // A card that is out: the stored queue is kept for when it is back.
         val rows = listOf(0 to song("a"), 2 to song("c"), 3 to song("d"))

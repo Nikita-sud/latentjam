@@ -8,6 +8,7 @@ import io.github.nikitasud.latentjam.playback.NowPlaying
 import io.github.nikitasud.latentjam.playback.PlaybackController
 import io.github.nikitasud.latentjam.playback.PlaybackStart
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
+import io.github.nikitasud.latentjam.smart.TrackId
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -318,7 +319,8 @@ internal class ResumeStart(val index: Int, val positionMs: Long)
  * Where [saved]'s queue starts when it is restored with [resolved], its stored rows the library still has (each
  * with its place in the stored queue): on the saved row, at the saved place ([restoredPositionMs]). Null when the
  * saved row is not among them, with one exception. A saved track that is gone for good (the scan can vouch for
- * itself, [authoritative], and the library does not have it at all, not [trackKnown]) took the whole queue with
+ * itself, [authoritative], or the device was asked for this one, [savedTrackIsGone], and the library does not have
+ * it at all, not [trackKnown]) took the whole queue with
  * it: the player was empty at every launch until another queue was started. The rest of the queue starts on the
  * row that followed it, from the beginning, or on the last row when none followed. A track the library has but
  * does not show now (hidden, its folder switched off, its file being repaired after an interrupted save) is
@@ -338,6 +340,19 @@ internal fun resumeStart(
     if (!authoritative || trackKnown || resolved.isEmpty() || saved.queueIndex < 0) return null
     return ResumeStart(resolved.count { it.first < saved.queueIndex }.coerceAtMost(resolved.lastIndex), 0L)
 }
+
+/**
+ * Whether the saved track [id] may be taken for gone by [resumeStart]: the scan can vouch for itself
+ * ([authoritative]), or the track is not [trackKnown] and the device is certain of this one ([missing],
+ * MusicLibrary.missingTrackIds). On an iPhone without Music access, or without a Music song, no scan ever vouches
+ * for itself: with the deleted song still saved as the current one, every launch had an empty player.
+ */
+internal suspend fun savedTrackIsGone(
+    id: String,
+    authoritative: Boolean,
+    trackKnown: Boolean,
+    missing: suspend (Collection<TrackId>) -> Set<TrackId>,
+): Boolean = authoritative || (!trackKnown && TrackId(id).let { it in missing(listOf(it)) })
 
 /**
  * What the player said of the listener's hand at one moment: how many requests this app had made of it
