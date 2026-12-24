@@ -363,7 +363,8 @@ pub mod flac {
     }
 
     pub fn audio() -> Vec<u8> {
-        let mut out = vec![0xFFu8, 0xF8];
+        // A frame header, its checksum last.
+        let mut out = vec![0xFF, 0xF8, 0x90, 0x60, 0, 0xD6];
         out.extend((0..3000).map(|i| (i * 7 % 256) as u8));
         out
     }

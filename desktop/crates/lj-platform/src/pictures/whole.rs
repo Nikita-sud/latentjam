@@ -48,11 +48,8 @@
 /// Whether `bytes` is a PNG, JPEG, GIF, BMP or WebP that ends before its structure does.
 /// `false` for a whole one and for anything else: that is for the decoder to judge.
 pub fn cut_short(bytes: &[u8]) -> bool {
-    if let Some(rest) = bytes.strip_prefix(b"\x89PNG\r\n\x1a\n") {
-        return png_cut(rest);
-    }
-    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xD8]) {
-        return jpeg_cut(rest);
+    if let Some(cut) = png_or_jpeg_cut(bytes) {
+        return cut;
     }
     if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
         return gif_cut(bytes);
@@ -64,6 +61,14 @@ pub fn cut_short(bytes: &[u8]) -> bool {
         return webp_cut(bytes);
     }
     false
+}
+
+/// The same of a PNG or JPEG alone; `None` for anything else.
+fn png_or_jpeg_cut(bytes: &[u8]) -> Option<bool> {
+    if let Some(rest) = bytes.strip_prefix(b"\x89PNG\r\n\x1a\n") {
+        return Some(png_cut(rest));
+    }
+    bytes.strip_prefix(&[0xFF, 0xD8]).map(jpeg_cut)
 }
 
 /// The chunks after a PNG's signature: whether the chain stops before `IEND`.
@@ -278,8 +283,9 @@ fn bmp_cut(bytes: &[u8]) -> bool {
         }
         (1, 8) => rle_cut(&bytes[data_at..], height, false),
         (2, 4) => rle_cut(&bytes[data_at..], height, true),
-        // A JPEG or PNG inside: judged as one.
-        (4 | 5, 0) if !os2 => cut_short(&bytes[data_at..]),
+        // A JPEG or PNG inside: judged as one. Nothing else belongs there; another BMP would only
+        // lead from one header to the next, as deep as the file is long.
+        (4 | 5, 0) if !os2 => png_or_jpeg_cut(&bytes[data_at..]).unwrap_or(false),
         _ => false,
     }
 }
@@ -705,6 +711,20 @@ mod tests {
         assert!(cut_short(&whole[..whole.len() - 4]));
         // Compressions the walk does not know: for the decoder.
         assert!(!cut_short(&bmp(4, 4, 24, 9, &[], &[])));
+    }
+
+    #[test]
+    fn bmps_inside_one_another_do_not_use_up_the_stack() {
+        // Each says that its pixels are a picture of their own: the next one's header.
+        let one = bmp(1, 1, 0, 4, &[], &[]);
+        let nested = one.repeat(8 * 1024 * 1024 / one.len());
+        let judged = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || cut_short(&nested))
+            .unwrap()
+            .join()
+            .unwrap();
+        assert!(!judged);
     }
 
     // ----- WebP -----

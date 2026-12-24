@@ -39,6 +39,7 @@ pub mod matroska;
 pub mod mp4_album_probe;
 pub mod mp4_boxes;
 pub mod mp4_tag_codec;
+mod ogg_comment_reader;
 pub mod ogg_pages;
 pub mod ogg_tag_codec;
 pub mod pictures;
@@ -76,13 +77,21 @@ pub fn read_facts(source: &dyn RandomAccessSource) -> Option<EmbeddedTagFacts> {
     reader.finish(facts).ok()
 }
 
-/// The file's tags as the editor shows them, or `None` when no codec recognises it.
+/// The file's tags as the library takes them, or `None` when no codec recognises it: as the editor
+/// shows them, but the first value only where an MP4 file stores a genre or an artist as a list.
 pub fn read_tags(source: &dyn RandomAccessSource) -> std::io::Result<Option<TagSnapshot>> {
-    tag_codec::read(source)
+    match tag_codec::for_source(source)? {
+        Some(tag_codec::Codec::Mp4) => {
+            let reader = tag_io::Reader::new(source);
+            let tags = mp4_tag_codec::read_first_values(&reader);
+            reader.finish(Some(tags))
+        }
+        _ => tag_codec::read(source),
+    }
 }
 
-/// The file's tags as the editor shows them: [`read_tags`], else a Matroska or WebM file's,
-/// which are read only ([`matroska::read_snapshot`]: refused, so nothing offers to save them).
+/// The file's tags as the editor shows them, else a Matroska or WebM file's, which are read only
+/// ([`matroska::read_snapshot`]: refused, so nothing offers to save them).
 pub fn read_tags_to_show(source: &dyn RandomAccessSource) -> std::io::Result<Option<TagSnapshot>> {
     match tag_codec::read(source)? {
         Some(t) => Ok(Some(t)),

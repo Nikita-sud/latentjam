@@ -133,8 +133,22 @@ pub mod flac {
         (0..34).map(|i| (i + 1) as u8).collect()
     }
 
+    /// The checksum of a frame header.
+    pub fn crc8(bytes: &[u8]) -> u8 {
+        bytes.iter().fold(0, |crc, &b| {
+            (0..8).fold(crc ^ b, |c: u8, _| (c << 1) ^ if c > 127 { 7 } else { 0 })
+        })
+    }
+
+    /// The header of frame `number` (up to 127): 512 samples, 7 channels, the rest as STREAMINFO.
+    pub fn frame_header(number: u8) -> Vec<u8> {
+        let mut out = vec![0xFF, 0xF8, 0x90, 0x60, number];
+        out.push(crc8(&out));
+        out
+    }
+
     pub fn audio() -> Vec<u8> {
-        let mut out = vec![0xFF, 0xF8];
+        let mut out = frame_header(0);
         out.extend((0..3000u32).map(|i| (i * 7 % 256) as u8));
         out
     }

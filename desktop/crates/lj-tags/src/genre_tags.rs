@@ -7,6 +7,7 @@ use crate::id3_codec;
 use crate::id3_facts_prefix;
 use crate::id3_tags;
 use crate::kt;
+use crate::ogg_comment_reader;
 use crate::tag_io::Source;
 
 /// Canonical list separator inside a joined genre string.
@@ -32,12 +33,9 @@ const FLAC_STREAMINFO_LENGTH: i64 = 34;
 /// Metadata blocks walked before a chain is taken for damaged; the tag codec's own bound.
 const FLAC_MAX_BLOCKS: usize = 10_000;
 const OGG_MAGIC: &[u8; 4] = b"OggS";
-const OPUS_TAGS: &[u8] = b"OpusTags";
-const VORBIS_COMMENT_HEADER: &[u8] = b"\x03vorbis";
-const MAX_COMMENT_BLOCK: i64 = 1 << 20;
-const OGG_PREFIX_BYTES: i64 = 64 * 1024;
+pub(crate) const MAX_COMMENT_BLOCK: i64 = 1 << 20;
 pub const MAX_ID3_PREFIX: i32 = 8 * 1024 * 1024;
-const MAX_COMMENT_COUNT: i64 = 512;
+pub(crate) const MAX_COMMENT_COUNT: i64 = 512;
 const MAX_SANE_U32: i64 = i32::MAX as i64 - 8;
 
 /// The ID3v1 genre table (0–79) plus the Winamp extensions (80–125).
@@ -308,9 +306,7 @@ pub fn embedded_comments_stream(source: &mut dyn ByteSource) -> Option<Vec<(Stri
         return flac_comments_after_magic(source);
     }
     if magic == OGG_MAGIC {
-        let mut prefix = magic;
-        prefix.extend(source.read_up_to(OGG_PREFIX_BYTES));
-        return ogg_comments(&prefix);
+        return ogg_comment_reader::read_after_magic(source);
     }
     if magic.len() == 4 && magic.get(..3) == Some(b"ID3") {
         let header_rest = source.read(i64::from(id3_tags::HEADER_SIZE) - 4)?;
@@ -419,60 +415,6 @@ pub fn flac_comments_after_magic(source: &mut dyn ByteSource) -> Option<Vec<(Str
     None
 }
 
-/// Genres from an Ogg prefix.
-pub fn ogg_genres(prefix: &[u8]) -> Option<Vec<String>> {
-    genre_values(ogg_comments(prefix))
-}
-
-/// The comments of an Ogg (Vorbis/Opus) prefix: the comment header found in the reassembled page
-/// payloads, else in the flat bytes.
-pub fn ogg_comments(prefix: &[u8]) -> Option<Vec<(String, String)>> {
-    if prefix.len() < 8 || !prefix.starts_with(OGG_MAGIC) {
-        return None;
-    }
-    let reassembled = ogg_payload(prefix);
-    let candidates: Vec<&[u8]> = if reassembled.is_empty() {
-        vec![prefix]
-    } else {
-        vec![&reassembled, prefix]
-    };
-    for bytes in candidates {
-        if let Some(opus) = index_of_sequence(bytes, OPUS_TAGS) {
-            return vorbis_comments(bytes, opus + OPUS_TAGS.len());
-        }
-        if let Some(vorbis) = index_of_sequence(bytes, VORBIS_COMMENT_HEADER) {
-            return vorbis_comments(bytes, vorbis + VORBIS_COMMENT_HEADER.len());
-        }
-    }
-    None
-}
-
-/// Concatenated page payloads of an Ogg prefix; a trailing page cut by the prefix gives what it holds.
-fn ogg_payload(prefix: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut at = 0usize;
-    while at + 27 <= prefix.len() {
-        if prefix.get(at..at + 4) != Some(OGG_MAGIC.as_slice()) {
-            break;
-        }
-        let segments = usize::from(prefix.get(at + 26).copied().unwrap_or(0));
-        let header_end = at + 27 + segments;
-        if header_end > prefix.len() {
-            break;
-        }
-        let payload: usize = prefix
-            .get(at + 27..header_end)
-            .unwrap_or(&[])
-            .iter()
-            .map(|&b| usize::from(b))
-            .sum();
-        let end = prefix.len().min(header_end + payload);
-        out.extend_from_slice(prefix.get(header_end..end).unwrap_or(&[]));
-        at = header_end + payload;
-    }
-    out
-}
-
 /// Genres from an ID3v2 tag prefix, split from the flattened `TCON` text.
 pub fn id3_genres(prefix: &[u8]) -> Option<Vec<String>> {
     let genre = id3_tags::read(prefix)?.genre?;
@@ -532,13 +474,6 @@ fn read_le_u32(bytes: &[u8], offset: i64) -> Option<i64> {
     // Kotlin assembles an Int: a value with the top bit set is negative and fails the range.
     let value = i64::from(i32::from_le_bytes([x[0], x[1], x[2], x[3]]));
     (0..=MAX_SANE_U32).contains(&value).then_some(value)
-}
-
-fn index_of_sequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if haystack.len() < needle.len() {
-        return None;
-    }
-    haystack.windows(needle.len()).position(|w| w == needle)
 }
 
 fn is_unknown(value: &str) -> bool {

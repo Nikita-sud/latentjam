@@ -92,3 +92,19 @@ pub fn ogg_crc(bytes: &[u8]) -> u32 {
     }
     crc
 }
+
+/// The checksum that ends a FLAC frame header: polynomial 0x07, initial value 0.
+pub fn flac_crc8(bytes: &[u8]) -> u8 {
+    let mut crc = 0u8;
+    for &b in bytes {
+        crc ^= b;
+        for _ in 0..8 {
+            crc = if crc & 0x80 != 0 {
+                (crc << 1) ^ 0x07
+            } else {
+                crc << 1
+            };
+        }
+    }
+    crc
+}

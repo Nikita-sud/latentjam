@@ -156,6 +156,11 @@ impl FrameDecoder {
         self.features
     }
 
+    /// Whether the last packet held any channel: one that ends before that decodes as silence.
+    pub(crate) fn found_sound(&self) -> bool {
+        self.features.sce + self.features.cpe + self.features.lfe > 0
+    }
+
     fn ag(&self, pb_factor: u32) -> AgParams {
         AgParams {
             mb: self.cfg.mb as u32,

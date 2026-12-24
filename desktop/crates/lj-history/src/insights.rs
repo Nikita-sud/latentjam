@@ -343,7 +343,9 @@ fn median(values: &mut [i64]) -> i64 {
     if values.len() % 2 == 1 {
         values[middle]
     } else {
-        values[middle - 1].wrapping_add(values[middle]) / 2
+        // None is negative, and two of a damaged log may not add up in an i64.
+        let (low, high) = (values[middle - 1], values[middle]);
+        low + (high - low) / 2
     }
 }
 
@@ -1503,6 +1505,13 @@ mod tests {
         }
         assert_eq!(decay(14), 0.5);
         assert_eq!(decay(28), 0.25);
+    }
+
+    #[test]
+    fn the_median_of_absurd_times_is_one_of_them() {
+        assert_eq!(median(&mut [i64::MAX, i64::MAX]), i64::MAX);
+        assert_eq!(median(&mut [4, 1]), 2);
+        assert_eq!(median(&mut [7, 3, 5]), 5);
     }
 
     #[test]

@@ -91,7 +91,8 @@ fn flac_of(title_and_more: &str) -> Vec<u8> {
     out.push(0x80 | 4);
     out.extend_from_slice(&(vc.len() as u32).to_be_bytes()[1..]);
     out.extend(vc);
-    out.extend_from_slice(&[0xFF, 0xF8, 0x69, 0x18]);
+    // A frame header, its checksum last.
+    out.extend_from_slice(&[0xFF, 0xF8, 0x69, 0x18, 0, 0xFF, 0x4C]);
     out.extend((0..20_000).map(|k| (k % 253) as u8));
     out
 }

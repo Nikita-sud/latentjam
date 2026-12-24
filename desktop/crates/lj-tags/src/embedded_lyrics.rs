@@ -9,6 +9,7 @@ use crate::genre_tags::{self, ByteSource};
 use crate::id3_tags;
 use crate::kt;
 use crate::mp4_tag_codec;
+use crate::ogg_comment_reader;
 use crate::tag_io::{RandomAccessSource, Reader, Source};
 
 /// One line of lyrics; `time_ms` is where it starts when the file carries LRC timing.
@@ -42,8 +43,13 @@ impl Lyrics {
 
 const FLAC_MAGIC: &[u8; 4] = b"fLaC";
 const OGG_MAGIC: &[u8; 4] = b"OggS";
-const OGG_PREFIX_BYTES: i64 = 512 * 1024;
 const MAX_ID3_PREFIX: i32 = 8 * 1024 * 1024;
+
+/// Room for the words of lines sung more than once, each repeat written out with its stamp. The
+/// words of a whole song are a few kilobytes; 64 KiB is as much of them as the lyrics search reads.
+const MAX_REPEATED_BYTES: usize = 64 * 1024;
+/// `[mm:ss.xx]`.
+const STAMP_BYTES: usize = 10;
 
 /// The ID tags of LRC files and their common extensions.
 const LRC_ID_TAGS: [&str; 15] = [
@@ -76,9 +82,7 @@ fn read_sequential(source: &mut dyn ByteSource) -> Option<Lyrics> {
         return from_comments(genre_tags::flac_comments_after_magic(source).as_deref());
     }
     if magic == OGG_MAGIC {
-        let mut prefix = magic;
-        prefix.extend(source.read_up_to(OGG_PREFIX_BYTES));
-        return from_comments(genre_tags::ogg_comments(&prefix).as_deref());
+        return from_comments(ogg_comment_reader::read_after_magic(source).as_deref());
     }
     if magic.len() == 4 && magic.get(..3) == Some(b"ID3") {
         let header_rest = source.read(i64::from(id3_tags::HEADER_SIZE) - 4)?;
@@ -214,6 +218,7 @@ pub fn parse(value: &str) -> Option<Lyrics> {
     // Expand chorus stamps, keep unstamped lines beside the stamped line they follow, sort by time.
     let mut keyed: Vec<Keyed> = Vec::new();
     let mut last_key: i64 = 0;
+    let mut repeats_left = MAX_REPEATED_BYTES;
     for raw in raws {
         if raw.times.is_empty() {
             let order = keyed.len();
@@ -226,7 +231,14 @@ pub fn parse(value: &str) -> Option<Lyrics> {
                 order,
             });
         } else {
-            for &time in &raw.times {
+            for (sung, &time) in raw.times.iter().enumerate() {
+                if sung > 0 {
+                    // A damaged file may give one long line any number of times.
+                    let Some(left) = repeats_left.checked_sub(raw.text.len() + STAMP_BYTES) else {
+                        break;
+                    };
+                    repeats_left = left;
+                }
                 let shifted = if offset_ms >= time {
                     0
                 } else if offset_ms < 0 && time > i64::MAX + offset_ms {

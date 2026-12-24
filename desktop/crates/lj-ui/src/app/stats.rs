@@ -313,7 +313,8 @@ pub fn percent_of(share: f32) -> u32 {
 /// down, and the points left over go to the parts that lost the most, the larger part first on a
 /// tie. All zeros when there is nothing to share.
 pub fn whole_percents(parts: &[i64]) -> Vec<u32> {
-    let total: i64 = parts.iter().map(|p| (*p).max(0)).sum();
+    // Wider than the parts: a damaged history's times may be as long as an i64 holds.
+    let total: i128 = parts.iter().map(|p| i128::from((*p).max(0))).sum();
     if total <= 0 {
         return vec![0; parts.len()];
     }
@@ -324,8 +325,9 @@ pub fn whole_percents(parts: &[i64]) -> Vec<u32> {
     let mut order: Vec<usize> = (0..parts.len()).collect();
     let lost = |i: usize| exact[i] - exact[i].trunc();
     order.sort_by(|&a, &b| (lost(b).total_cmp(&lost(a))).then(exact[b].total_cmp(&exact[a])));
-    let left = 100 - out.iter().sum::<u32>() as usize;
-    for i in order.iter().cycle().take(left) {
+    // Rounded down, the parts leave less than a point each.
+    let left = 100u32.saturating_sub(out.iter().sum()) as usize;
+    for i in order.iter().take(left) {
         out[*i] += 1;
     }
     out
@@ -357,7 +359,9 @@ pub fn decade_shares(decades: &[insights::DecadePlays]) -> Vec<(i32, u32)> {
 /// Shares of the day's parts in listening time: night 0–6, morning 6–12, afternoon 12–18,
 /// evening 18–24 (the phone's buckets), in whole percents that add up to 100.
 pub fn day_parts(by_hour: &[i64]) -> [u32; 4] {
-    let part = |i: usize| by_hour.iter().skip(i * 6).take(6).sum::<i64>();
+    let part = |i: usize| {
+        (by_hour.iter().skip(i * 6).take(6)).fold(0i64, |sum, ms| sum.saturating_add(*ms))
+    };
     let percents = whole_percents(&[part(0), part(1), part(2), part(3)]);
     [percents[0], percents[1], percents[2], percents[3]]
 }
@@ -502,5 +506,37 @@ mod tests {
         h[19] = 30;
         assert_eq!(day_parts(&h), [25, 0, 0, 75]);
         assert_eq!(day_parts(&[0; 24]), [0; 4]);
+    }
+
+    #[test]
+    fn absurd_times_still_share_a_hundred() {
+        const MAX: i64 = i64::MAX;
+        assert_eq!(whole_percents(&[MAX, MAX]), [50, 50]);
+        assert_eq!(
+            whole_percents(&[MAX, 1, MAX, MAX, MAX]),
+            [25, 0, 25, 25, 25]
+        );
+        assert_eq!(whole_percents(&[MAX, i64::MIN]), [100, 0]);
+        assert_eq!(day_parts(&[MAX; 24]), [25; 4]);
+        // As a damaged history or a backup brings them.
+        let now = 1_800_000_000_000;
+        let events: Vec<_> = (0..12)
+            .map(|i| ev("a", now - i * DAY_MS / 4, MAX, true, false))
+            .collect();
+        let none_else = Extras::default();
+        let d = compute(
+            &events,
+            &HashMap::from([(TrackId::new("a"), TrackDescriptor::new(TrackId::new("a")))]),
+            Period::Week,
+            now,
+            &|_| 0,
+            true,
+            &none_else,
+        );
+        let parts = day_parts(&d.period_insights.listened_ms_by_hour);
+        assert_eq!(parts.iter().sum::<u32>(), 100);
+        let sessions = d.period_insights.sessions.unwrap();
+        assert_eq!(sessions.longest_listened_ms, MAX);
+        assert_eq!(sessions.median_listened_ms, MAX);
     }
 }

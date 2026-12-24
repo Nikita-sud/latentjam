@@ -463,6 +463,11 @@ fn part(
     vec![part.to_string()]
 }
 
+/// The most parts between COND cuts asked for as one name (the whole credit was asked for before):
+/// far more than any artist's name has, and a tag of thousands of names is still split at once.
+/// A credit of no more parts than this has every segment asked for.
+const MAX_NAME_PARTS: usize = 32;
+
 /// Fewest-segment segmentation at COND cuts into known artists, longest first segment on ties;
 /// `None` = whole (`condSplit`).
 fn cond_split(part: &str, known: &dyn KnownArtists, as2: bool) -> Option<Vec<String>> {
@@ -481,13 +486,17 @@ fn cond_split(part: &str, known: &dyn KnownArtists, as2: bool) -> Option<Vec<Str
         .chain(std::iter::once(chars.len()))
         .collect();
     let n = bounds.len();
-    let mut best: Vec<Option<Vec<String>>> = vec![None; n + 1];
-    best[n] = Some(Vec::new());
+    // From each part to the end: how many segments, and the part after the first of them.
+    let mut best: Vec<Option<(usize, usize)>> = vec![None; n + 1];
+    best[n] = Some((0, n));
     for i in (0..n).rev() {
-        for j in (i..n).rev() {
-            let Some(rest) = best[j + 1].clone() else {
+        for j in (i..n.min(i + MAX_NAME_PARTS)).rev() {
+            let Some((rest, _)) = best[j + 1] else {
                 continue;
             };
+            if best[i].is_some_and(|(count, _)| count <= rest + 1) {
+                continue;
+            }
             let segment = slice(&chars, bounds[i], ends[j]);
             let seg = strip(&segment);
             if seg.is_empty() || !is_known(seg, known) || is_placeholder(seg, as2) {
@@ -496,18 +505,18 @@ fn cond_split(part: &str, known: &dyn KnownArtists, as2: bool) -> Option<Vec<Str
             if as2 && generic(seg) {
                 continue;
             }
-            let mut candidate = vec![seg.to_string()];
-            candidate.extend(rest);
-            let better = match &best[i] {
-                None => true,
-                Some(b) => candidate.len() < b.len(),
-            };
-            if better {
-                best[i] = Some(candidate);
-            }
+            best[i] = Some((rest + 1, j + 1));
         }
     }
-    best[0].take().filter(|b| b.len() >= 2)
+    let (count, _) = best[0].filter(|&(count, _)| count >= 2)?;
+    let mut names = Vec::with_capacity(count);
+    let mut i = 0;
+    while i < n {
+        let (_, next) = best[i]?;
+        names.push(strip(&slice(&chars, bounds[i], ends[next - 1])).to_string());
+        i = next;
+    }
+    Some(names)
 }
 
 /// The bracket characters `[\(\[（［]`.
@@ -803,5 +812,66 @@ mod memo_tests {
         forget_normalized();
         assert_eq!(NORMALIZED.with(|memo| memo.borrow().capacity()), 0);
         assert_eq!(normalize(Some("The Émigrés")), "emigres");
+    }
+}
+
+#[cfg(test)]
+mod many_names_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    /// Knows some names, and counts how often it is asked.
+    struct Counting {
+        names: HashSet<i64>,
+        asked: Cell<usize>,
+    }
+
+    impl Counting {
+        fn of(names: &[String]) -> Counting {
+            let key = |n: &String| key_hash(&normalize(Some(n)));
+            Counting {
+                names: names.iter().map(key).collect(),
+                asked: Cell::new(0),
+            }
+        }
+    }
+
+    impl KnownArtists for Counting {
+        fn canonical(&self, match_key: i64) -> Option<i64> {
+            self.asked.set(self.asked.get() + 1);
+            self.names.contains(&match_key).then_some(match_key)
+        }
+    }
+
+    #[test]
+    fn a_credit_of_very_many_names_is_split_with_a_bounded_number_of_questions() {
+        let mut names: Vec<String> = (0..300).map(|i| format!("Name {i}")).collect();
+        names[150] = "Earth, Wind & Fire".into();
+        let known = Counting::of(&names);
+        let set = parse_credit(Some(&names.join(", ")), None, &known);
+        assert_eq!(set.rules, ["cond_split"]);
+        let keys: Vec<i64> = names
+            .iter()
+            .map(|n| key_hash(&normalize(Some(n))))
+            .collect();
+        assert_eq!(set.artists, keys);
+        assert!(known.asked.get() < 300 * 40, "{} times", known.asked.get());
+    }
+
+    #[test]
+    fn the_fewest_and_then_the_longest_first_names_are_taken() {
+        let known =
+            |names: &[&str]| Counting::of(&names.iter().map(|n| n.to_string()).collect::<Vec<_>>());
+        let k = known(&["A1", "B1", "C1", "A1, B1", "B1, C1"]);
+        assert_eq!(
+            cond_split("A1, B1, C1", &k, false),
+            Some(vec!["A1, B1".into(), "C1".into()])
+        );
+        let k = known(&["A1", "B1", "C1", "D1", "B1, C1, D1", "A1, B1"]);
+        assert_eq!(
+            cond_split("A1, B1, C1, D1", &k, false),
+            Some(vec!["A1".into(), "B1, C1, D1".into()])
+        );
+        assert_eq!(cond_split("A1, Nobody", &k, false), None);
     }
 }
