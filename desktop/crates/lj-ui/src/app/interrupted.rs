@@ -288,7 +288,7 @@ fn finish_key(recovery: &Path, key: &str, path: &Path, settle: bool) -> Finished
     {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Finished::Missing,
-        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Finished::ReadOnly,
+        Err(e) if super::tagform::is_read_only(&e) => return Finished::ReadOnly,
         Err(_) => return Finished::Failed,
     };
     let outcomes: Vec<Outcome> = records

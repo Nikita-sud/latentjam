@@ -551,6 +551,28 @@ pub enum Saved {
     Failed(String),
 }
 
+/// Whether `e` says that the file cannot be written where it is: no right to, or its volume takes
+/// no writes at all.
+pub fn is_read_only(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+    )
+}
+
+/// Why a file could not be opened for a save.
+fn not_opened(e: &io::Error) -> &'static str {
+    if e.kind() == io::ErrorKind::NotFound {
+        s::tag_missing()
+    } else if is_read_only(e) {
+        s::tag_read_only()
+    } else if lj_platform::in_use::is(e) {
+        s::file_in_use()
+    } else {
+        s::tag_unreadable()
+    }
+}
+
 /// A file that remembers whether the system refused any use of it because another program has
 /// it: what reads and writes tags puts such an error into words, or takes it for the file's end.
 struct Watched<F> {
@@ -662,21 +684,13 @@ pub fn save_and_tell(
     // Saves, recoveries and the journal's sweep never overlap (`TagWriteStoreLock`).
     let _lock = super::interrupted::store();
     let dir = FileRecoveryDirectory::new(recovery);
-    let open = || match std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(path)
-        .and_then(FileTargetFile::new)
-    {
-        Ok(f) => Ok(f),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            Err(Saved::Failed(s::tag_missing().to_string()))
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-            Err(Saved::Failed(s::tag_read_only().to_string()))
-        }
-        Err(e) if lj_platform::in_use::is(&e) => Err(Saved::Failed(s::file_in_use().to_string())),
-        Err(_) => Err(Saved::Failed(s::tag_unreadable().to_string())),
+    let open = || {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .and_then(FileTargetFile::new)
+            .map_err(|e| Saved::Failed(not_opened(&e).to_string()))
     };
     // An earlier save of this file was interrupted: it is closed first, then this one is saved on
     // a fresh handle (TagWriteCoordinator.kt `attempt`). A store that cannot be listed is left to
@@ -789,6 +803,25 @@ mod tests {
         t.year = Some("2002".into());
         t.track_number = Some(5);
         t
+    }
+
+    /// A volume that takes no writes (a locked card, a disc): the refusal says that, for a save
+    /// and for "Finish now".
+    #[test]
+    fn a_volume_that_takes_no_writes_is_told_as_read_only() {
+        // EROFS; ERROR_WRITE_PROTECT.
+        let refused = io::Error::from_raw_os_error(if cfg!(windows) { 19 } else { 30 });
+        assert_eq!(not_opened(&refused), s::tag_read_only());
+        assert!(is_read_only(&refused));
+        assert_eq!(
+            not_opened(&io::ErrorKind::PermissionDenied.into()),
+            s::tag_read_only()
+        );
+        assert_eq!(
+            not_opened(&io::ErrorKind::NotFound.into()),
+            s::tag_missing()
+        );
+        assert_eq!(not_opened(&io::Error::other("x")), s::tag_unreadable());
     }
 
     #[test]
