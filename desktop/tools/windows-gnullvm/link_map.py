@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """What the linker put into a program besides Rust's own objects, from LLD's map of it.
 
-    python link_map.py MAP FOLDER...
+    python link_map.py [--known LIST] MAP FOLDER...
 
 MAP is what LLD writes with `-Map=`. It names the object of every piece of the program, but not the
 archive the object came from, so the archives (`*.a`, `*.lib`, `*.rlib`) and loose objects (`*.o`) in the
@@ -11,8 +11,9 @@ Printed for each: the archives that have an object of this name, its pieces and 
 program, and the names the map gives there. Import libraries leave no piece of their own: what is
 taken from them is in the import table (pe_imports.py).
 
-It judges nothing: which licence each of these objects is under is for a person to read. Status 1
-only when the map holds no object at all, or no Rust one: then it was not read right.
+Which licence each of these objects is under is for a person to read; LIST (objects.txt) is what was
+read. With it, status 1 when the program holds an object that is not in the list. Without it nothing
+is judged, and status 1 only when the map holds no Rust object: then it was not read right.
 """
 
 import os
@@ -26,6 +27,8 @@ PIECE = re.compile(r"^(.*):\(([^()]*)\)$")
 RUST = re.compile(r"(\.rcgu\.o|[\\/]symbols\.o)$")
 # LLD's own name for what it makes of app/windows/latentjam.res.
 RESOURCES = "internal .obj file created from .res files"
+# mingw-w64 puts the processor's name before the library's: lib64_libmingw32_a-merr.o.
+PROCESSOR = re.compile(r"^lib(64|arm64)_(?=lib)")
 SHOWN = 12
 
 
@@ -79,7 +82,13 @@ def members(path):
     return found
 
 
-def main(path, folders):
+def read_known(path):
+    """The names of the objects in a list like objects.txt."""
+    with open(path, encoding="utf-8") as f:
+        return {line.split()[0] for line in f if line.strip() and not line.startswith("#")}
+
+
+def main(path, folders, known=None):
     where = {}
     for folder in folders:
         for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
@@ -110,10 +119,25 @@ def main(path, folders):
     if not rust:
         print("\nFAILED: no object of rustc in the map")
         return 1
+    if known is None:
+        return 0
+    found = {PROCESSOR.sub("", base(name)): name for name in objects if name not in rust and name != RESOURCES}
+    unknown = sorted(found[name] for name in found.keys() - known)
+    if unknown:
+        print(f"\nFAILED: not in the list of objects whose licence was read: {', '.join(unknown)}")
+        return 1
+    # None at all is no program of this toolchain: its start-up object is always there.
+    if not found:
+        print("\nFAILED: no object of the toolchain's libraries in the map")
+        return 1
+    print(f"\nok: all {len(found)} objects that are not rustc's are in the list")
     return 0
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 3:
+    arguments, listed = sys.argv[1:], None
+    if arguments[:1] == ["--known"] and len(arguments) > 1:
+        listed, arguments = read_known(arguments[1]), arguments[2:]
+    if len(arguments) < 2:
         sys.exit(__doc__)
-    sys.exit(main(sys.argv[1], sys.argv[2:]))
+    sys.exit(main(arguments[0], arguments[1:], listed))

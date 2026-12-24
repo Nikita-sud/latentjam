@@ -1,0 +1,59 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# The objects of the Rust toolchain's own C libraries that the linker puts into the Windows program:
+# object, source file, licence. link_map.py --known fails the build for any object that is not here,
+# and third_party_licenses.py writes the notices from this list.
+#
+# Read for the toolchains 1.98.0-{x86_64,aarch64}-pc-windows-gnullvm. Their libraries come from
+# llvm-mingw 20251104: mingw-w64 at commit 287a0d4d478e3575d082ba37ce4dcba86524fc9e; libunwind is
+# that of LLVM 21.1.5. Another toolchain: find its versions, read the files again.
+#
+# public-domain: the file itself says so. ZPL-2.1: the file says nothing of its licence, or names
+# the package's disclaimer only, so the package's COPYING applies.
+# libunwind: by its LICENSE.TXT, which says that a file under other terms names them at its top; the
+# five files themselves were not opened.
+# An object's name is without the lib64_ or libarm64_ in front of it.
+
+crt2.o                                               mingw-w64-crt/crt/crtexe.c                               public-domain
+libmingw32_a-CRT_fp10.o                              mingw-w64-crt/crt/CRT_fp10.c                             public-domain
+libmingw32_a-_newmode.o                              mingw-w64-crt/crt/_newmode.c                             public-domain
+libmingw32_a-cinitexe.o                              mingw-w64-crt/crt/cinitexe.c                             ZPL-2.1
+libmingw32_a-crt_handler.o                           mingw-w64-crt/crt/crt_handler.c                          public-domain
+libmingw32_a-dllargv.o                               mingw-w64-crt/crt/dllargv.c                              public-domain
+libmingw32_a-gccmain.o                               mingw-w64-crt/crt/gccmain.c                              public-domain
+libmingw32_a-merr.o                                  mingw-w64-crt/crt/merr.c                                 public-domain
+libmingw32_a-mingw_helpers.o                         mingw-w64-crt/crt/mingw_helpers.c                        public-domain
+libmingw32_a-natstart.o                              mingw-w64-crt/crt/natstart.c                             public-domain
+libmingw32_a-pesect.o                                mingw-w64-crt/crt/pesect.c                               public-domain
+libmingw32_a-pseudo-reloc-list.o                     mingw-w64-crt/crt/pseudo-reloc-list.c                    public-domain
+libmingw32_a-pseudo-reloc.o                          mingw-w64-crt/crt/pseudo-reloc.c                         public-domain
+libmingw32_a-tlsmcrt.o                               mingw-w64-crt/crt/tlsmcrt.c                              public-domain
+libmingw32_a-tlssup.o                                mingw-w64-crt/crt/tlssup.c                               public-domain
+libmingw32_a-tlsthrd.o                               mingw-w64-crt/crt/tlsthrd.c                              public-domain
+libmingw32_a-usermatherr.o                           mingw-w64-crt/crt/usermatherr.c                          public-domain
+libmingw32_a-wildcard.o                              mingw-w64-crt/crt/wildcard.c                             public-domain
+libmingw32_a-xncommod.o                              mingw-w64-crt/crt/xncommod.c                             public-domain
+libmingw32_a-xthdloc.o                               mingw-w64-crt/crt/xthdloc.c                              public-domain
+libmingw32_a-xtxtmode.o                              mingw-w64-crt/crt/xtxtmode.c                             public-domain
+libmingwex_a-loadcfg.o                               mingw-w64-crt/crt/loadcfg.S                              public-domain
+libmingwex_a-guard_dispatch.o                        mingw-w64-crt/cfguard/guard_dispatch.S                   public-domain
+libmingwex_a-mingw_cfguard_support.o                 mingw-w64-crt/cfguard/mingw_cfguard_support.c            public-domain
+libmingwex_a-hypotf.o                                mingw-w64-crt/math/hypotf.c                              ZPL-2.1
+libmingwex_a-sincos.o                                mingw-w64-crt/math/sincos.c                              public-domain
+libucrt_extra_a-sincos.o                             mingw-w64-crt/math/sincos.c                              public-domain
+libmingwex_a-sincosf.o                               mingw-w64-crt/math/sincosf.c                             public-domain
+libucrt_extra_a-sincosf.o                            mingw-w64-crt/math/sincosf.c                             public-domain
+libmingwex_a-mingw_matherr.o                         mingw-w64-crt/misc/mingw_matherr.c                       ZPL-2.1
+libucrt_extra_a-__initenv.o                          mingw-w64-crt/misc/__initenv.c                           public-domain
+libucrt_extra_a-__p___initenv.o                      mingw-w64-crt/misc/__p___initenv.c                       public-domain
+libucrt_extra_a-ucrt__getmainargs.o                  mingw-w64-crt/misc/ucrt__getmainargs.c                   public-domain
+libucrt_extra_a-ucrt_amsg_exit.o                     mingw-w64-crt/misc/ucrt_amsg_exit.c                      public-domain
+libucrt_extra_a-ucrt___local_stdio_printf_options.o  mingw-w64-crt/stdio/ucrt___local_stdio_printf_options.c  public-domain
+libucrt_extra_a-ucrt_fprintf.o                       mingw-w64-crt/stdio/ucrt_fprintf.c                       public-domain
+libucrt_extra_a-ucrt_vfprintf.o                      mingw-w64-crt/stdio/ucrt_vfprintf.c                      public-domain
+Unwind-seh.cpp.obj                                   libunwind/src/Unwind-seh.cpp                             Apache-2.0-WITH-LLVM-exception
+UnwindLevel1-gcc-ext.c.obj                           libunwind/src/UnwindLevel1-gcc-ext.c                     Apache-2.0-WITH-LLVM-exception
+UnwindLevel1.c.obj                                   libunwind/src/UnwindLevel1.c                             Apache-2.0-WITH-LLVM-exception
+UnwindRegistersSave.S.obj                            libunwind/src/UnwindRegistersSave.S                      Apache-2.0-WITH-LLVM-exception
+libunwind.cpp.obj                                    libunwind/src/libunwind.cpp                              Apache-2.0-WITH-LLVM-exception

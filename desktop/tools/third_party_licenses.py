@@ -47,8 +47,8 @@ NOTICES_FILE = "THIRD-PARTY-NOTICES.txt"
 TARGETS = [
     ("Linux", "aarch64-unknown-linux-gnu"),
     ("Linux", "x86_64-unknown-linux-gnu"),
-    ("Windows", "x86_64-pc-windows-msvc"),
-    ("Windows", "aarch64-pc-windows-msvc"),
+    ("Windows", "x86_64-pc-windows-gnullvm"),
+    ("Windows", "aarch64-pc-windows-gnullvm"),
     ("macOS", "aarch64-apple-darwin"),
 ]
 PLATFORMS = ["Linux", "Windows", "macOS"]
@@ -183,6 +183,40 @@ SYSTEM_LIBRARIES = """Not crates, but loaded by the Linux binary at run time fro
 (alsa-lib, LGPL-2.1+, linked dynamically through the `alsa-sys` crate), and, opened with dlopen when
 present: libdbus-1 (folder dialog portal), libxkbcommon, libX11/libxcb, libwayland-client, libvulkan,
 libEGL/libGL. None of them is shipped with the app."""
+
+
+WINDOWS_OBJECTS = "tools/windows-gnullvm/objects.txt"
+
+
+def windows_objects():
+    """{licence: [source files]} of the C libraries' objects in the Windows program (objects.txt)."""
+    found = {}
+    for line in read(WINDOWS_OBJECTS).split("\n"):
+        if line.strip() and not line.startswith("#"):
+            _, source, licence = line.split()
+            files = found.setdefault(licence, [])
+            if source not in files:
+                files.append(source)
+    if set(found) != {"public-domain", "ZPL-2.1", "Apache-2.0-WITH-LLVM-exception"}:
+        sys.exit(f"{WINDOWS_OBJECTS} names other licences than the notices explain: {', '.join(found)}")
+    return found
+
+
+def windows_section():
+    files = windows_objects()
+    names = lambda licence: ", ".join(f"`{f}`" for f in files[licence])
+    return "\n".join([
+        "## Start-up code and unwinder of the Windows program\n",
+        wrap("Not crates: small parts of two C libraries that the Rust toolchain for Windows"
+             " (`*-pc-windows-gnullvm`) brings and its linker puts into the program."
+             f" `{WINDOWS_OBJECTS}` lists every object, and the build fails if the program holds another.",
+             "") + "\n",
+        wrap("- mingw-w64 runtime (commit 287a0d4d), the program's start-up code. Public domain:"
+             f" {names('public-domain')}. Zope Public License 2.1, the package's own:"
+             f" {names('ZPL-2.1')}.", "  "),
+        wrap("- LLVM libunwind (LLVM 21.1.5): Apache-2.0 WITH LLVM-exception:"
+             f" {names('Apache-2.0-WITH-LLVM-exception')}.", "  "),
+    ]) + "\n"
 
 
 def choices(expr):
@@ -793,8 +827,9 @@ def notices(rows, build_rows, registry, report, standins):
         w(wrap(para, ""))
         w("")
     w("Contents: 1. Crates linked into the program. 2. Build-time crates whose output is compiled into")
-    w("the program. 3. Not shipped. 4. The Rust standard library. 5. Code ported into LatentJam's own")
-    w("crates, bundled assets, and LatentJam's stand-ins for two crates. 6. Texts.")
+    w("the program. 3. Not shipped. 4. The Rust standard library, and what the Windows toolchain adds.")
+    w("5. Code ported into LatentJam's own crates, bundled assets, and LatentJam's stand-ins for two")
+    w("crates. 6. Texts.")
     w("")
     w("")
     w("1. CRATES LINKED INTO THE PROGRAM")
@@ -827,11 +862,11 @@ def notices(rows, build_rows, registry, report, standins):
            " THIRD-PARTY-LICENSES.md lists them with their licences.", ""))
     w("")
     w(SYSTEM_LIBRARIES.replace("`", ""))
-    w(wrap("On Windows the program uses the system's C runtime (vcruntime140.dll, the Universal C Runtime);"
+    w(wrap("On Windows the program uses the system's C runtime (the Universal C Runtime);"
            " on macOS the system's libraries and frameworks. None of them is shipped with the app.", ""))
     w("")
     w("")
-    w("4. THE RUST STANDARD LIBRARY")
+    w("4. THE RUST STANDARD LIBRARY, AND WHAT THE WINDOWS TOOLCHAIN ADDS")
     w("")
     w(wrap("Every Rust program contains parts of the Rust standard library (core, alloc, std and the crates"
            " they are built from), which the Rust toolchain compiles into it. It is licensed under"
@@ -840,6 +875,21 @@ def notices(rows, build_rows, registry, report, standins):
            " file: the packages copy it from the toolchain that built the program"
            " (share/doc/rust/COPYRIGHT-library.html under `rustc --print sysroot`).", ""))
     texts.apache_origins.append("the Rust standard library")
+    w("")
+    w(wrap("The Windows program also contains small parts of two C libraries that the Rust toolchain for"
+           " Windows brings (THIRD-PARTY-LICENSES.md names the source files). The program for Linux and the"
+           " one for macOS do not.", ""))
+    w("")
+    copying, disclaimer, unwind = (read(f"tools/licence-texts/{name}") for name in (
+        "mingw-w64-COPYING.txt", "mingw-w64-DISCLAIMER.PD.txt", "libunwind-LICENSE.txt"))
+    w(wrap("- the mingw-w64 runtime, the program's start-up code: under the package's own licence, the Zope"
+           f" Public License 2.1 {texts._ref(copying, 'mingw-w64 runtime (Windows)')}; most of the files are"
+           " in the public domain, with the disclaimer"
+           f" {texts._ref(disclaimer, 'mingw-w64 runtime (Windows), the files in the public domain')}. None of"
+           " the package's parts under other licences, which its licence file mentions, is in the program.",
+           "  "))
+    w(wrap("- LLVM's libunwind: under the Apache License 2.0 with the LLVM exceptions"
+           f" {texts._ref(unwind, 'LLVM libunwind (Windows)')}.", "  "))
     w("")
     w("")
     w("5. CODE PORTED INTO LATENTJAM'S OWN CRATES, BUNDLED ASSETS, AND STAND-INS")
@@ -925,6 +975,7 @@ def licence_list(rows, build_rows, registry, flagged, report):
         w("")
     w(PORTED)
     w(BUNDLED)
+    w(windows_section())
     w(report["protocols"])
     w(report["copyleft"])
     w("## Flagged\n")

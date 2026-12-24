@@ -7,7 +7,7 @@ script, and so does anything the copyleft check below finds without a stated exc
 texts, copyright lines and notices themselves are in `THIRD-PARTY-NOTICES.txt`, which ships beside
 this file. Two crates of the Linux build are LatentJam's own stand-ins for crates.io crates; they are
 not in the tables but described after them. Targets:
-`aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`, `aarch64-apple-darwin`.
+`aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-gnu`, `x86_64-pc-windows-gnullvm`, `aarch64-pc-windows-gnullvm`, `aarch64-apple-darwin`.
 
 Not crates, but loaded by the Linux binary at run time from the system: `libasound.so.2`
 (alsa-lib, LGPL-2.1+, linked dynamically through the `alsa-sys` crate), and, opened with dlopen when
@@ -282,8 +282,8 @@ libEGL/libGL. None of them is shipped with the app.
 | windows-sys | 0.61.2 | MIT OR Apache-2.0 | Apache-2.0 | Windows |
 | windows-targets | 0.52.6 | MIT OR Apache-2.0 | Apache-2.0 | Windows |
 | windows-threading | 0.2.1 | MIT OR Apache-2.0 | Apache-2.0 | Windows |
-| windows_aarch64_msvc | 0.52.6 | MIT OR Apache-2.0 | Apache-2.0 | Windows |
-| windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 | Apache-2.0 | Windows |
+| windows_aarch64_gnullvm | 0.52.6 | MIT OR Apache-2.0 | Apache-2.0 | Windows |
+| windows_x86_64_gnullvm | 0.52.6 | MIT OR Apache-2.0 | Apache-2.0 | Windows |
 | winit | 0.30.13 | Apache-2.0 |  | Linux, Windows, macOS |
 | x11-dl | 2.21.0 | MIT |  | Linux |
 | x11rb | 0.13.2 | MIT OR Apache-2.0 | Apache-2.0 | Linux |
@@ -391,6 +391,33 @@ Files embedded in the `lj-ui` crate (and so in the binary), not crates:
 - Material Symbols Rounded, 57 SVG icons from google/material-design-icons (commit 10ecc147,
   `symbols/web/`), (c) Google: Apache-2.0 (`crates/lj-ui/assets/icons/LICENSE`); and
   `chevron_left.svg`, made here from `chevron_right.svg` by mirroring its path (same licence).
+
+## Start-up code and unwinder of the Windows program
+
+Not crates: small parts of two C libraries that the Rust toolchain for Windows
+(`*-pc-windows-gnullvm`) brings and its linker puts into the program.
+`tools/windows-gnullvm/objects.txt` lists every object, and the build fails if the program holds
+another.
+
+- mingw-w64 runtime (commit 287a0d4d), the program's start-up code. Public domain:
+  `mingw-w64-crt/crt/crtexe.c`, `mingw-w64-crt/crt/CRT_fp10.c`, `mingw-w64-crt/crt/_newmode.c`,
+  `mingw-w64-crt/crt/crt_handler.c`, `mingw-w64-crt/crt/dllargv.c`, `mingw-w64-crt/crt/gccmain.c`,
+  `mingw-w64-crt/crt/merr.c`, `mingw-w64-crt/crt/mingw_helpers.c`, `mingw-w64-crt/crt/natstart.c`,
+  `mingw-w64-crt/crt/pesect.c`, `mingw-w64-crt/crt/pseudo-reloc-list.c`,
+  `mingw-w64-crt/crt/pseudo-reloc.c`, `mingw-w64-crt/crt/tlsmcrt.c`, `mingw-w64-crt/crt/tlssup.c`,
+  `mingw-w64-crt/crt/tlsthrd.c`, `mingw-w64-crt/crt/usermatherr.c`, `mingw-w64-crt/crt/wildcard.c`,
+  `mingw-w64-crt/crt/xncommod.c`, `mingw-w64-crt/crt/xthdloc.c`, `mingw-w64-crt/crt/xtxtmode.c`,
+  `mingw-w64-crt/crt/loadcfg.S`, `mingw-w64-crt/cfguard/guard_dispatch.S`,
+  `mingw-w64-crt/cfguard/mingw_cfguard_support.c`, `mingw-w64-crt/math/sincos.c`,
+  `mingw-w64-crt/math/sincosf.c`, `mingw-w64-crt/misc/__initenv.c`,
+  `mingw-w64-crt/misc/__p___initenv.c`, `mingw-w64-crt/misc/ucrt__getmainargs.c`,
+  `mingw-w64-crt/misc/ucrt_amsg_exit.c`, `mingw-w64-crt/stdio/ucrt___local_stdio_printf_options.c`,
+  `mingw-w64-crt/stdio/ucrt_fprintf.c`, `mingw-w64-crt/stdio/ucrt_vfprintf.c`. Zope Public License
+  2.1, the package's own: `mingw-w64-crt/crt/cinitexe.c`, `mingw-w64-crt/math/hypotf.c`,
+  `mingw-w64-crt/misc/mingw_matherr.c`.
+- LLVM libunwind (LLVM 21.1.5): Apache-2.0 WITH LLVM-exception: `libunwind/src/Unwind-seh.cpp`,
+  `libunwind/src/UnwindLevel1-gcc-ext.c`, `libunwind/src/UnwindLevel1.c`,
+  `libunwind/src/UnwindRegistersSave.S`, `libunwind/src/libunwind.cpp`.
 
 ## Protocol descriptions
 
