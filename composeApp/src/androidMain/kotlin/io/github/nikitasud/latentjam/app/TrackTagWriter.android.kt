@@ -83,6 +83,7 @@ internal fun tagWriteStrategy(sdkInt: Int): TagWriteStrategy = when {
  */
 internal object AndroidTagWrites {
     private const val CHECKPOINT = "tag-writes"
+    private const val SEEN = "tag-writes-seen"
     private val checkpoints = CheckpointFanOut()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var coordinator: TagWriteCoordinator<IntentSender>? = null
@@ -90,6 +91,9 @@ internal object AndroidTagWrites {
     /** [handle]'s checkpoint restores only the coordinator it creates; a later handle just receives checkpoints. */
     fun attach(context: Context, handle: SavedStateHandle, owner: Any): TagWriteCoordinator<IntentSender> {
         checkpoints.attach(owner) { handle[CHECKPOINT] = ArrayList(it) }
+        // A state that is being restored may still name an editor's draft, however old; a fresh one names none.
+        val restores = handle.contains(SEEN)
+        handle[SEEN] = true
         coordinator?.let { return it }
         val backend = AndroidTagWriteBackend(context.applicationContext)
         val created = TagWriteCoordinator(
@@ -109,6 +113,7 @@ internal object AndroidTagWrites {
             } catch (_: Exception) {
                 // Retried by the first save, which fails if it fails again.
             }
+            if (!restores) pruneStaleTagDrafts()
         }
         return created
     }

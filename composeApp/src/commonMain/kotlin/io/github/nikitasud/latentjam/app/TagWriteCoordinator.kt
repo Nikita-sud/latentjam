@@ -133,8 +133,8 @@ internal data class TagWriteRequest(
      */
     val interrupted: Boolean = false,
     /**
-     * Its keys (and cover) are in the backend's files. Until then no checkpoint names it and none of
-     * its files is written: after a restart nothing could name them.
+     * Its keys (and cover, and long texts) are in the backend's files. Until then no checkpoint names
+     * it and none of its files is written: after a restart nothing could name them.
      */
     val persisted: Boolean = true,
     /** Computed once, when the keys are first named; a copy carries it. The checkpoint checks the key file against it. */
@@ -311,7 +311,7 @@ internal class TagWriteCoordinator<C>(
         val id = freshId()
         requests = requests + TagWriteRequest(id, TagWriteKind.EDIT, distinct, edits, persisted = !checkpoints)
         checkpoint()
-        persist(id, distinct, edits.cover as? CoverEdit.Replace)
+        persist(id, distinct, edits)
         return id
     }
 
@@ -323,7 +323,7 @@ internal class TagWriteCoordinator<C>(
         val id = freshId()
         requests = requests + TagWriteRequest(id, TagWriteKind.RECOVER, targets, TagEdits(), persisted = !checkpoints)
         checkpoint()
-        persist(id, targets, cover = null)
+        persist(id, targets, TagEdits())
         return id
     }
 
@@ -464,11 +464,11 @@ internal class TagWriteCoordinator<C>(
         mutableCompleted.value = null
         checkpoint()
         // Once no checkpoint names it: a request the saved state still names must still find its files.
-        val cover = first.edits.cover is CoverEdit.Replace
+        val stashed = stashNamesOf(first.id, first.edits)
         if (checkpoints) scope.launch {
             keyFiles.withLock {
                 withContext(io) {
-                    if (cover) safely { backend.drop(coverName(id)) }
+                    for (name in stashed) safely { backend.drop(name) }
                     safely { backend.dropKeys(id) }
                 }
             }
@@ -555,17 +555,18 @@ internal class TagWriteCoordinator<C>(
                 val loaded = withContext(io) {
                     saved.mapNotNull { entry ->
                         val cover = if (entry.replacesCover) unstash(coverName(entry.id)) else null
-                        entry.toRequest(loadKeys(entry.id), cover)
+                        val texts = if (entry.textsInFile) unstash(textName(entry.id)) else null
+                        entry.toRequest(loadKeys(entry.id), cover, texts)
                     }
                 }
                 loadedIds = loaded.mapTo(HashSet()) { it.id }
                 // Requests enqueued meanwhile go after the restored ones, and their files are kept.
                 requests = loaded + requests
                 val ids = requests.mapTo(HashSet()) { it.id }
-                val covers = requests.filter { it.edits.cover is CoverEdit.Replace }.mapTo(HashSet()) { coverName(it.id) }
+                val stashed = requests.flatMapTo(HashSet()) { stashNamesOf(it.id, it.edits) }
                 withContext(io) {
                     for (id in storedKeyIds()) if (id !in ids) safely { backend.dropKeys(id) }
-                    for (name in stashNames()) if (name !in covers) safely { backend.drop(name) }
+                    for (name in stashNames()) if (name !in stashed) safely { backend.drop(name) }
                 }
             }
             restoring = false
@@ -608,10 +609,10 @@ internal class TagWriteCoordinator<C>(
     }
 
     /**
-     * Saves the keys (and cover) on [io] before any checkpoint names the request; then it may run.
+     * Saves the keys (and cover, and long texts) on [io] before any checkpoint names the request; then it may run.
      * Without checkpoints there is nothing to save, and it may run at once.
      */
-    private fun persist(id: Long, keys: List<String>, cover: CoverEdit.Replace?) {
+    private fun persist(id: Long, keys: List<String>, edits: TagEdits) {
         if (!checkpoints) {
             resume()
             return
@@ -621,7 +622,9 @@ internal class TagWriteCoordinator<C>(
                 withContext(io) {
                     // If this fails the request still runs, but does not survive a restart.
                     safely { backend.saveKeys(id, keys) }
-                    cover?.let { safely { backend.stash(coverName(id), it.bytes) } }
+                    (edits.cover as? CoverEdit.Replace)?.let { safely { backend.stash(coverName(id), it.bytes) } }
+                    val texts = edits.texts()
+                    if (outgrowsSavedState(texts)) safely { backend.stash(textName(id), encodeTexts(texts)) }
                 }
             }
             val index = requests.indexOfFirst { it.id == id }
@@ -1019,6 +1022,34 @@ internal class TagWriteCoordinator<C>(
 
 internal fun coverName(id: Long): String = "cover-$id"
 
+private fun textName(id: Long): String = "text-$id"
+
+/** The backend's stashed files a request with [edits] needs: its cover's bytes, and its texts when they are long. */
+private fun stashNamesOf(id: Long, edits: TagEdits): List<String> = listOfNotNull(
+    coverName(id).takeIf { edits.cover is CoverEdit.Replace },
+    textName(id).takeIf { outgrowsSavedState(edits.texts()) },
+)
+
+private const val TEXT_FIELDS = 11
+
+/** The text fields in the order the checkpoint keeps them. */
+private fun TagEdits.texts(): List<String?> = listOf(
+    title, artist, album, genre, year, albumArtist, trackNumber, trackTotal, discNumber, discTotal, lyrics,
+)
+
+/** "0" for a field that is kept, "1" and its text for one that is written. */
+private fun encodeText(text: String?): String = if (text == null) "0" else "1$text"
+
+private fun decodeText(saved: String): String? = if (saved == "0") null else saved.removePrefix("1")
+
+private fun encodeTexts(texts: List<String?>): ByteArray = encodeTagWriteKeys(texts.map(::encodeText))
+
+private fun decodeTexts(bytes: ByteArray): List<String?>? = try {
+    decodeTagWriteKeys(bytes).takeIf { it.size == TEXT_FIELDS }?.map(::decodeText)
+} catch (_: IllegalStateException) {
+    null
+}
+
 /**
  * One lock for every coordinator in the process, held while files are written or recovered and by
  * every sweep. Per instance it would not do: a coordinator left over from a recreated owner may
@@ -1113,6 +1144,8 @@ private val STATUS_BY_CODE: Map<Char, FileWriteStatus> = FileWriteStatus.entries
  * - results are one string per request that names each key by its index;
  * - the batch is stored as its size, since it is always the first files still to do;
  * - a replaced cover is stashed under [coverName], and only its mime is written here;
+ * - texts too long for the saved state ([outgrowsSavedState]) are stashed under [textName], and each
+ *   field is [TEXT_IN_FILE] here. Only then is the version 6, which an older app does not read;
  * - [TagEdits.originalFollowsYear] is "1"/"0" after the cover (version 5 on).
  */
 internal fun encodeTagWriteRequests(
@@ -1120,14 +1153,13 @@ internal fun encodeTagWriteRequests(
     results: EncodedResults = EncodedResults(),
 ): List<String> = buildList {
     results.retain(requests.mapTo(HashSet()) { it.id })
-    add(CHECKPOINT_VERSION)
+    add(if (requests.any { outgrowsSavedState(it.edits.texts()) }) CHECKPOINT_VERSION_WITH_TEXT_FILES else CHECKPOINT_VERSION)
     add(requests.size.toString())
     for (r in requests) {
         addAll(listOf(r.id.toString(), r.kind.name, r.stage.name, r.consented.toString(),
             r.permissionRequested.toString(), r.stopRequested.toString(), r.interrupted.toString()))
-        addAll(listOf(r.edits.title, r.edits.artist, r.edits.album, r.edits.genre, r.edits.year, r.edits.albumArtist,
-            r.edits.trackNumber, r.edits.trackTotal, r.edits.discNumber, r.edits.discTotal, r.edits.lyrics)
-            .map { if (it == null) "0" else "1$it" })
+        val texts = r.edits.texts()
+        addAll(if (outgrowsSavedState(texts)) texts.map { TEXT_IN_FILE } else texts.map(::encodeText))
         add(when (val cover = r.edits.cover) {
             CoverEdit.Keep -> "k"
             CoverEdit.Remove -> "r"
@@ -1141,7 +1173,7 @@ internal fun encodeTagWriteRequests(
     }
 }
 
-/** One request as the checkpoint holds it: everything but its keys and cover bytes, which are files. */
+/** One request as the checkpoint holds it: everything but its keys, cover bytes and long texts, which are files. */
 internal class SavedTagWrite(
     val id: Long,
     private val kind: TagWriteKind,
@@ -1150,7 +1182,8 @@ internal class SavedTagWrite(
     private val permissionRequested: Boolean,
     private val stopRequested: Boolean,
     private val interrupted: Boolean,
-    private val fields: List<String?>,
+    /** The text fields, or null when they are in a file. */
+    private val fields: List<String?>?,
     private val coverCode: String,
     private val originalFollowsYear: Boolean,
     private val keyCount: Int,
@@ -1159,12 +1192,13 @@ internal class SavedTagWrite(
     private val results: String,
 ) {
     val replacesCover: Boolean get() = coverCode.startsWith("c")
+    val textsInFile: Boolean get() = fields == null
 
     /**
      * The request, or null when its keys were lost or are not the ones saved: its files cannot be
      * named, and running it against another request's files would save the edit into the wrong ones.
      */
-    fun toRequest(keys: List<String>?, coverBytes: ByteArray?): TagWriteRequest? {
+    fun toRequest(keys: List<String>?, coverBytes: ByteArray?, textBytes: ByteArray? = null): TagWriteRequest? {
         if (keys == null || keys.size != keyCount || tagWriteKeysCrc(keys) != keysCrc) return null
         return try {
             val results = if (results.isEmpty()) emptyList() else results.split(',').map { decodeResult(it, keys) }
@@ -1175,13 +1209,15 @@ internal class SavedTagWrite(
                 coverBytes != null -> CoverEdit.Replace(coverBytes, coverCode.removePrefix("c"))
                 else -> null
             }
-            val edits = TagEdits(fields[0], fields[1], fields[2], fields[3], fields[4], fields[5], fields[6],
-                fields[7], fields[8], fields[9], fields[10], cover ?: CoverEdit.Keep, originalFollowsYear)
+            val texts = fields ?: textBytes?.let(::decodeTexts)
+            val f = texts ?: List(TEXT_FIELDS) { null }
+            val edits = TagEdits(f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], f[10],
+                cover ?: CoverEdit.Keep, originalFollowsYear)
             val request = TagWriteRequest(id, kind, keys, edits, stage, consented, permissionRequested,
                 batch = emptyList(), results = results, stopRequested = stopRequested, interrupted = interrupted, keysCrc = keysCrc)
                 .let { it.copy(batch = it.remaining.take(batchSize)) }
-            // A cover whose bytes were lost must not be saved as "keep": finish the rest as failed.
-            if (cover == null) {
+            // A cover or texts whose file was lost must not be saved as "keep": finish the rest as failed.
+            if (cover == null || texts == null) {
                 request.copy(stage = TagWriteStage.READY, batch = emptyList(),
                     results = results + request.remaining.map { FileWriteResult(it, FileWriteStatus.FAILED) })
             } else request
@@ -1197,7 +1233,8 @@ internal fun parseTagWriteCheckpoint(saved: List<String>?): List<SavedTagWrite> 
     return try {
         val values = saved.iterator()
         val version = values.next()
-        check(version == CHECKPOINT_VERSION || version == CHECKPOINT_VERSION_WITHOUT_ORIGINALS)
+        check(version == CHECKPOINT_VERSION || version == CHECKPOINT_VERSION_WITH_TEXT_FILES ||
+            version == CHECKPOINT_VERSION_WITHOUT_ORIGINALS)
         List(values.next().toInt()) {
             SavedTagWrite(
                 id = values.next().toLong(),
@@ -1207,11 +1244,12 @@ internal fun parseTagWriteCheckpoint(saved: List<String>?): List<SavedTagWrite> 
                 permissionRequested = values.next().toBooleanStrict(),
                 stopRequested = values.next().toBooleanStrict(),
                 interrupted = values.next().toBooleanStrict(),
-                fields = List(11) { values.next().let { v -> if (v == "0") null else v.removePrefix("1") } },
+                fields = List(TEXT_FIELDS) { values.next() }
+                    .let { saved -> if (saved.all { it == TEXT_IN_FILE }) null else saved.map(::decodeText) },
                 coverCode = values.next(),
                 // Unknown before version 5: a restored request moves no original date rather than
                 // risk overwriting real ones (a bulk year over files whose years differed).
-                originalFollowsYear = if (version == CHECKPOINT_VERSION) values.next().toBooleanFlag() else false,
+                originalFollowsYear = if (version != CHECKPOINT_VERSION_WITHOUT_ORIGINALS) values.next().toBooleanFlag() else false,
                 keyCount = values.next().toInt(),
                 keysCrc = values.next().toLong(),
                 batchSize = values.next().toInt(),
@@ -1229,10 +1267,20 @@ internal fun decodeTagWriteRequests(
     unstash: (String) -> ByteArray?,
     loadKeys: (Long) -> List<String>?,
 ): List<TagWriteRequest> = parseTagWriteCheckpoint(saved).mapNotNull {
-    it.toRequest(loadKeys(it.id), if (it.replacesCover) unstash(coverName(it.id)) else null)
+    it.toRequest(
+        loadKeys(it.id),
+        if (it.replacesCover) unstash(coverName(it.id)) else null,
+        if (it.textsInFile) unstash(textName(it.id)) else null,
+    )
 }
 
 private const val CHECKPOINT_VERSION = "5"
+
+/** [CHECKPOINT_VERSION] with the texts of at least one request in a file. */
+private const val CHECKPOINT_VERSION_WITH_TEXT_FILES = "6"
+
+/** In place of each text of such a request; no text is saved so, as each opens with "0" or "1". */
+private const val TEXT_IN_FILE = "2"
 
 /** The checkpoint before [TagEdits.originalFollowsYear] was saved; still read. */
 private const val CHECKPOINT_VERSION_WITHOUT_ORIGINALS = "4"

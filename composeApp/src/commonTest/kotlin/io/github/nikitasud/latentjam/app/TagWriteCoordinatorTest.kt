@@ -4,7 +4,9 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import io.github.nikitasud.latentjam.library.tags.ByteArraySource
 import io.github.nikitasud.latentjam.library.tags.CoverEdit
+import io.github.nikitasud.latentjam.library.tags.TagCodecs
 import io.github.nikitasud.latentjam.library.tags.TagEdits
 import io.github.nikitasud.latentjam.library.tags.TagRefusal
 import io.github.nikitasud.latentjam.library.tags.write.DurableWriter
@@ -520,6 +522,32 @@ internal class TagWriteCoordinatorTest {
         assertEquals("2001", restored.edits.year)
         assertFalse(restored.edits.originalFollowsYear)
         assertEquals(request.copy(edits = request.edits.copy(originalFollowsYear = false)), restored)
+    }
+
+    @Test
+    fun aVeryLongTextStaysOutOfTheCheckpointAndSurvivesProcessDeath() = runTest {
+        val backend = TestTagWriteBackend(TagWriteStrategy.SYSTEM_WRITE_REQUEST)
+        backend.files.put("a", testMp3())
+        val first = Harness(backend, this)
+        val edits = TagEdits(title = "New", album = "", lyrics = "word ".repeat(60_000).trim())
+        first.enqueue(listOf("a"), edits)
+        runCurrent()
+        assertTrue(first.saved.sumOf { it.length } < 40_000, "checkpoint of ${first.saved.sumOf { it.length }} chars")
+        val restored = first.recreate()
+        runCurrent()
+        assertEquals(edits, decodeTagWriteRequests(restored.saved, backend::unstash, backend::loadKeys).single().edits)
+        assertEquals(1, backend.stashNames().size, "its file is kept while the request is")
+        // Texts that were lost are not taken for "leave these fields": the save fails, as with a lost cover.
+        val lost = decodeTagWriteRequests(restored.saved, { null }, backend::loadKeys).single()
+        assertEquals(listOf(FileWriteStatus.FAILED), lost.results.map { it.status })
+        // The save lands with the whole text, and its file goes with the request.
+        restored.approvePrompt()
+        runCurrent()
+        restored.deliver()
+        runCurrent()
+        val written = ByteArraySource(backend.files.bytes("a"))
+        assertEquals(edits.lyrics, TagCodecs.forSource(written)?.read(written)?.lyrics)
+        assertEquals(emptyList(), backend.stashNames())
     }
 
     @Test

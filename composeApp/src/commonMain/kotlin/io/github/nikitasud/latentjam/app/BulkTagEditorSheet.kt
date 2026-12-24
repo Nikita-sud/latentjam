@@ -92,9 +92,9 @@ import org.jetbrains.compose.resources.stringResource
 /** Where an N-track edit was opened from: it names the sheet and puts that field first. */
 internal enum class BulkEditScope { ALBUM, ARTIST, SELECTION }
 
-private val BulkFormSaver = Saver<BulkTagForm, List<String>>(
-    save = { it.toSaveable() },
-    restore = { BulkTagForm.fromSaveable(it) },
+private fun bulkFormSaver(draft: TagDraft) = Saver<BulkTagForm, List<String>>(
+    save = { draft.save(it.toSaveable()) },
+    restore = { BulkTagForm.fromSaveable(draft.restore(it)) },
 )
 
 private val BulkResultSaver = Saver<BulkResult?, List<String>>(
@@ -144,7 +144,8 @@ private fun BulkTagEditorSheetContent(
     val baseline = remember(targets) { targets?.let { BulkBaseline.of(it.editable.map { (_, snapshot) -> snapshot }) } }
     val editable = remember(targets) { targets?.editable?.map { it.first }.orEmpty() }
 
-    var form by rememberSaveable(trackIds, stateSaver = BulkFormSaver) { mutableStateOf(BulkTagForm()) }
+    val draft = remember(trackIds) { TagDraft(tagDraftFiles) }
+    var form by rememberSaveable(trackIds, stateSaver = bulkFormSaver(draft)) { mutableStateOf(BulkTagForm()) }
     var result by rememberSaveable(trackIds, stateSaver = BulkResultSaver) { mutableStateOf(null) }
     var failure by remember(trackIds) { mutableStateOf<TagProblem?>(null) }
 
@@ -168,6 +169,7 @@ private fun BulkTagEditorSheetContent(
         }
         if (finished.notChanged.isEmpty()) {
             forgetPickedCover()
+            draft.forget()
             onDismiss()
         } else {
             result = BulkResult.of(finished)
@@ -203,6 +205,7 @@ private fun BulkTagEditorSheetContent(
     val discard = {
         askDiscard = false
         forgetPickedCover()
+        draft.forget()
         onDismiss()
     }
     // Back, the scrim, a drag or a stray key: never mid-save, and never past unsaved changes unasked.
@@ -319,6 +322,7 @@ private fun BulkTagEditorSheetContent(
                 result != null -> Button(
                     onClick = {
                         forgetPickedCover()
+                        draft.forget()
                         onDismiss()
                     },
                     modifier = actions.fillMaxWidth().heightIn(min = 48.dp),

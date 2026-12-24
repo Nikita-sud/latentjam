@@ -149,14 +149,17 @@ private fun TrackInfoSheetContent(
     }
     val snapshot = (read as? TagFileRead.Ready)?.snapshot
     val fileForm = remember(snapshot) { snapshot?.let(TagEditorForm::of) }
-    val formSaver = Saver<TagEditorForm?, List<String>>(
-        save = { it?.toSaveable() ?: emptyList() },
-        restore = { TagEditorForm.fromSaveable(it) },
+    // Both hold the whole lyrics, and a book's text would not fit in the saved state ([TagDraft]).
+    val formDraft = remember(track.id.value) { TagDraft(tagDraftFiles) }
+    val baselineDraft = remember(track.id.value) { TagDraft(tagDraftFiles) }
+    fun formSaver(draft: TagDraft) = Saver<TagEditorForm?, List<String>>(
+        save = { it?.let { form -> draft.save(form.toSaveable()) } ?: emptyList() },
+        restore = { TagEditorForm.fromSaveable(draft.restore(it)) },
     )
-    var form by rememberSaveable(track.id.value, stateSaver = formSaver) { mutableStateOf(null) }
+    var form by rememberSaveable(track.id.value, stateSaver = formSaver(formDraft)) { mutableStateOf(null) }
     // The file as it was when the form was built from it. Edits are measured against this, never
     // against a newer reading, so a field the user did not touch is never written.
-    var baseline by rememberSaveable(track.id.value, stateSaver = formSaver) { mutableStateOf(null) }
+    var baseline by rememberSaveable(track.id.value, stateSaver = formSaver(baselineDraft)) { mutableStateOf(null) }
     // A restored form keeps the user's typing; a fresh one starts from what the file holds. When
     // the file changed since (a rescan, another app, a finished recovery), untouched fields follow it.
     LaunchedEffect(fileForm) {
@@ -173,6 +176,13 @@ private fun TrackInfoSheetContent(
         (form?.cover as? CoverChoice.Replace)?.let { AppGraph.appScope.launch { deleteTagCover(it.reference) } }
     }
 
+    // The editor is left for good: nothing will be restored from here.
+    fun forgetEdit() {
+        forgetPickedCover()
+        formDraft.forget()
+        baselineDraft.forget()
+    }
+
     // The track's revision when Save was tapped, kept across recreation (see onSaved).
     var tappedRevision by rememberSaveable(track.id.value) { mutableStateOf<String?>(null) }
     var revisionTapped by rememberSaveable(track.id.value) { mutableStateOf(false) }
@@ -181,7 +191,7 @@ private fun TrackInfoSheetContent(
         when {
             entry == null -> failure = if (result.lost) TagProblem.LOST else TagProblem.FAILED
             entry.saved -> {
-                forgetPickedCover()
+                forgetEdit()
                 onSaved(if (revisionTapped) track.asSavedFrom(tappedRevision) else track, result)
                 onDismiss()
             }
@@ -222,7 +232,7 @@ private fun TrackInfoSheetContent(
     val sheetState = rememberEditorSheetState(busy = sheetBusy, unsaved = unsaved, onUnsaved = { askDiscard = true })
     val discard = {
         askDiscard = false
-        forgetPickedCover()
+        forgetEdit()
         onDismiss()
     }
     // A vetoed drag can be left resting part-way down; keeping the edit puts the sheet back up.
@@ -243,7 +253,7 @@ private fun TrackInfoSheetContent(
             // Opened to edit: there is no info view to go back to.
             discard()
         } else {
-            forgetPickedCover()
+            forgetEdit()
             form = fileForm
             baseline = fileForm
             failure = null
