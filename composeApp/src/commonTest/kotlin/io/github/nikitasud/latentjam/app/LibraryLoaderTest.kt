@@ -18,8 +18,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -339,6 +341,63 @@ internal class LibraryLoaderTest {
         loader.enrich(published)
         assertSame(published, loader.indexingRequest)
         assertEquals(1L, loader.enrichedRevision)
+    }
+
+    @Test
+    fun aPassCutShortByAHiddenSongStillShowsWhatItLearned() = runTest {
+        // The song is hidden while the pass saves what it read last: the list without it holds no tag facts yet, and
+        // the pass over that list finds every file read already.
+        val settings = WatchedSettings()
+        val fixture = Fixture(arrayListOf(suspend { LibraryScan(listOf(a, b), complete = true) }), settings = settings) {
+            EmbeddedTagFacts(genres = listOf("Rock", "Pop"))
+        }
+        val loader = fixture.loader
+        loader.scan()
+        settings.reads = 0
+        val cut = launch {
+            settings.onRead = {
+                // The look at what is remembered, then the save.
+                if (settings.reads == 2) {
+                    loader.publish(listOf(a), authoritative = true, notShown = setOf(b.id))
+                    coroutineContext.cancel()
+                }
+            }
+            loader.enrich(loader.indexingRequest!!)
+        }
+        cut.join()
+        settings.onRead = {}
+        assertEquals(listOf(a), loader.tracks)
+
+        loader.enrich(loader.indexingRequest!!)
+        val richer = listOf(a.copy(genre = "Rock; Pop"))
+        assertEquals(richer, loader.tracks)
+        assertEquals(AutomaticIndexingRequest(richer, true, setOf(b.id)), loader.indexingRequest)
+
+        // Once: the pass over the richer list has nothing left to show.
+        val published = loader.indexingRequest!!
+        loader.enrich(published)
+        assertSame(published, loader.indexingRequest)
+    }
+
+    @Test
+    fun aPassCutShortWithNothingToShowPublishesNothing() = runTest {
+        val settings = WatchedSettings()
+        val fixture = Fixture(arrayListOf(suspend { LibraryScan(listOf(a, b), complete = true) }), settings = settings)
+        val loader = fixture.loader
+        loader.scan()
+        val request = loader.indexingRequest!!
+        settings.reads = 0
+        val cut = launch {
+            settings.onRead = { coroutineContext.cancel() }
+            loader.enrich(request)
+        }
+        cut.join()
+        settings.onRead = {}
+        assertEquals(1, settings.reads)
+
+        loader.enrich(request)
+        assertSame(request, loader.indexingRequest)
+        assertEquals(0L, loader.enrichedRevision)
     }
 
     @Test

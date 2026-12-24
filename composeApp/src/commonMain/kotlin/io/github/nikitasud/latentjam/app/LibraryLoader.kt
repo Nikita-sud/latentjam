@@ -137,17 +137,31 @@ internal class LibraryLoader(
     }
 
     /**
+     * A pass over the files was cancelled before the list it read them for was shown again. What it learned is
+     * remembered, and the next pass finds those files read: it learns nothing from them, and shows them all the same.
+     */
+    private var passCutShort = false
+
+    /**
      * Reads the embedded tags of [request]'s files not yet read (or retagged since); anything learned republishes
      * the same snapshot, richer. The identity checks keep a superseding scan from being overwritten with an older
      * list. Run for every new [indexingRequest], and cancelled by the next one.
      */
     suspend fun enrich(request: AutomaticIndexingRequest) {
         if (request.tracks.isEmpty()) return
-        if (enrichment.backfill(request.tracks) && indexingRequest === request) {
+        val cutShortBefore = passCutShort
+        passCutShort = true
+        val learned = enrichment.backfill(request.tracks)
+        // Nothing to show, now or from before: this pass is done.
+        if (!learned && !cutShortBefore) passCutShort = false
+        else if (indexingRequest === request) {
             val richer = enrichment.apply(request.tracks)
             // apply reads the cache off the main thread: a scan or a hide may have published a
             // newer library meanwhile, which this older one must not replace.
             if (indexingRequest !== request) return
+            passCutShort = false
+            // The pass before had learned nothing this list lacks.
+            if (!learned && richer === request.tracks) return
             // With no file under repair the scan's list IS the published one; replace both, or
             // the scan state keeps the whole pre-enrichment library alive beside the new one.
             if (scanState.scannedTracks === request.tracks) scanState.scannedTracks = richer
