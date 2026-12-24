@@ -119,6 +119,23 @@ class AudioImportFilesTest {
     }
 
     @Test
+    fun aFileTheLibraryWouldNotListFailsAndLeavesNothing() = withFiles { source, target ->
+        // The picker offers every kind of audio; the scan lists files by extension. "1 imported", and no song.
+        val directory = NSURL.fileURLWithPath(target, isDirectory = true)
+        for (name in listOf("a.wma", "tone.m4r", "no extension")) {
+            write("$source/$name", byteArrayOf(1, 2, 3))
+            val file = NSURL.fileURLWithPath("$source/$name")
+            assertEquals(ImportOutcome.FAILED, importOne(manager, directory, file), name)
+            assertEquals(ImportOutcome.FAILED, importOne(manager, directory, file, consumeSource = true), name)
+            // The picker's copy goes, as after every other failure.
+            assertFalse(manager.fileExistsAtPath("$source/$name"), name)
+        }
+        assertEquals(emptyList<Any?>(), manager.contentsOfDirectoryAtPath(target, null))
+        write("$source/LOUD.FLAC", byteArrayOf(1, 2, 3))
+        assertEquals(ImportOutcome.IMPORTED, importOne(manager, directory, NSURL.fileURLWithPath("$source/LOUD.FLAC")))
+    }
+
+    @Test
     fun aPickersCopyOfASongAlreadyImportedIsRemoved() = withFiles { source, target ->
         val bytes = ByteArray(150_000) { (it % 251).toByte() }
         write("$source/song.mp3", bytes)
