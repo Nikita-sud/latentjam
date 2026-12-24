@@ -4,9 +4,10 @@
 //! File names made from text the user typed. Windows has the strictest rules, so they apply on
 //! every OS: a file saved on Linux or macOS can then be copied to a Windows disk unchanged.
 
-/// Longest name we produce, in UTF-16 code units. Windows allows 255 per name; the rest is room
-/// for an extension or a " (2)" the caller may add.
-const MAX_UTF16: usize = 240;
+/// Longest name we produce, in bytes of UTF-8. Linux allows 255 bytes per name, Windows and macOS
+/// 255 UTF-16 units (never more than the bytes); the rest is room for an extension or a " (2)"
+/// the caller may add.
+const MAX_BYTES: usize = 240;
 
 /// Names Windows keeps for devices, whatever extension follows them.
 const RESERVED: &[&str] = &[
@@ -25,7 +26,7 @@ pub fn safe_file_name(text: &str) -> String {
     if is_reserved(&name) {
         name.insert(0, '_');
     }
-    let name = trim_ends(cap_utf16(&name, MAX_UTF16)).to_string();
+    let name = trim_ends(cap_bytes(&name, MAX_BYTES)).to_string();
     if name.is_empty() {
         "_".to_string()
     } else {
@@ -51,26 +52,18 @@ fn is_reserved(name: &str) -> bool {
     RESERVED.contains(&upper.as_str())
 }
 
-/// The longest prefix of `s` that fits in `max` UTF-16 code units, cut between chars so a
-/// surrogate pair is never split.
-fn cap_utf16(s: &str, max: usize) -> &str {
-    let mut units = 0;
-    for (i, c) in s.char_indices() {
-        units += c.len_utf16();
-        if units > max {
-            return &s[..i];
-        }
+/// The longest prefix of `s` that fits in `max` bytes, cut between chars.
+pub(crate) fn cap_bytes(s: &str, max: usize) -> &str {
+    let mut end = s.len().min(max);
+    while !s.is_char_boundary(end) {
+        end -= 1;
     }
-    s
+    &s[..end]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn utf16_len(s: &str) -> usize {
-        s.encode_utf16().count()
-    }
 
     #[test]
     fn forbidden_characters_become_underscores() {
@@ -146,23 +139,23 @@ mod tests {
     }
 
     #[test]
-    fn long_names_are_cut_to_240_utf16_units() {
+    fn long_names_are_cut_to_240_bytes() {
         let long = "a".repeat(300);
         assert_eq!(safe_file_name(&long), "a".repeat(240));
         assert_eq!(safe_file_name(&"a".repeat(240)), "a".repeat(240));
     }
 
     #[test]
-    fn cut_never_splits_a_surrogate_pair() {
-        // 239 units, then an emoji of 2 units that would end at 241.
+    fn cut_never_splits_a_character() {
+        // 239 bytes, then an emoji of 4 that would end at 243.
         let s = format!("{}🎵tail", "a".repeat(239));
         let out = safe_file_name(&s);
         assert_eq!(out, "a".repeat(239));
-        // Emoji only: 120 fit exactly in 240 units.
+        // Emoji only: 60 fit exactly in 240 bytes.
         let emoji = "🎵".repeat(130);
         let out = safe_file_name(&emoji);
-        assert_eq!(out, "🎵".repeat(120));
-        assert_eq!(utf16_len(&out), 240);
+        assert_eq!(out, "🎵".repeat(60));
+        assert_eq!(out.len(), 240);
     }
 
     #[test]
@@ -181,7 +174,7 @@ mod tests {
         let s = format!("nul.{}", "a".repeat(300));
         let out = safe_file_name(&s);
         assert!(out.starts_with("_nul."));
-        assert_eq!(utf16_len(&out), 240);
+        assert_eq!(out.len(), 240);
     }
 
     #[test]
@@ -215,7 +208,17 @@ mod tests {
             let once = safe_file_name(s);
             assert_eq!(safe_file_name(&once), once, "input {s:?}");
             assert!(!once.is_empty());
-            assert!(utf16_len(&once) <= MAX_UTF16);
+            assert!(once.len() <= MAX_BYTES);
+        }
+    }
+
+    /// Linux counts bytes, 255 a name, and a Cyrillic letter is two of them, a Chinese one three.
+    #[test]
+    fn long_names_leave_room_for_an_ending_in_bytes_too() {
+        for s in ["п", "東", "🎵"] {
+            let out = safe_file_name(&s.repeat(200));
+            assert!(out.len() <= 240, "{} bytes", out.len());
+            assert!(out.len() > 236 && out.replace(s, "").is_empty());
         }
     }
 }

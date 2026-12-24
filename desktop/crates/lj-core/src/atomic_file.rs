@@ -393,13 +393,24 @@ fn retry<T>(
 /// The end of every temporary file's name.
 const TEMP_END: &str = ".ljtmp";
 
+/// How much of a stored file's name its temporary name repeats: a name has 255 bytes on Linux, and
+/// the dots, the process, the number and [`TEMP_END`] take at most 39.
+const TEMP_STORED_BYTES: usize = 200;
+
 static TEMPS: AtomicU64 = AtomicU64::new(0);
 
 /// A new temporary name beside `path`: `.<name>.<process>.<number>.ljtmp`, unique to this write
-/// among the writes of this process, and to this process among those running.
+/// among the writes of this process, and to this process among those running. Of a long name only
+/// the start is taken: the whole must fit where the file's own name does.
 pub(crate) fn temp_path(path: &Path) -> PathBuf {
     let mut name = OsString::from(".");
-    name.push(path.file_name().unwrap_or_default());
+    let stored = path.file_name().unwrap_or_default();
+    if stored.len() <= TEMP_STORED_BYTES {
+        name.push(stored);
+    } else {
+        let stored = stored.to_string_lossy();
+        name.push(crate::filename::cap_bytes(&stored, TEMP_STORED_BYTES));
+    }
     name.push(format!(
         ".{}.{}{TEMP_END}",
         std::process::id(),
@@ -1012,6 +1023,21 @@ mod tests {
             ".bad.99999999999999999999",
         ] {
             assert!(!is_kept_suffix(suffix), "{suffix}");
+        }
+    }
+
+    #[test]
+    fn a_temporary_name_fits_beside_the_longest_name_a_disk_takes() {
+        let long = [
+            format!("{}.m3u8", "a".repeat(250)),
+            format!("{}.m3u8", "п".repeat(125)),
+        ];
+        for name in long {
+            assert_eq!(name.len(), 255);
+            let temp = temp_path(&Path::new("/m").join(&name));
+            let temp = temp.file_name().unwrap();
+            assert!(temp.len() <= 255, "{} bytes", temp.len());
+            assert_eq!(temp_owner(temp), Some(std::process::id()));
         }
     }
 }
