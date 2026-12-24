@@ -22,7 +22,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
       - name: Test download choice and page
         run: |
-          node --test website/test/pick-download.test.mjs
+          node --test website/test/pick-download.test.mjs website/test/pick-language.test.mjs
           python3 -m unittest discover -s tools/site -p "test_*.py"
       - name: Build public website
         run: python3 tools/build_site.py --release

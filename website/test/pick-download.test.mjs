@@ -89,7 +89,6 @@ test("every file the picker names is released and has a row on the page", () => 
 });
 
 test("every reason has an explanation on the page", () => {
-  for (const reason of new Set(cases.map((c) => c[3]).filter(Boolean))) {
-    assert.ok(new RegExp(`"?${reason}"?: `).test(script), `no text for ${reason}`);
-  }
+  const texts = JSON.parse(readFileSync(new URL("../text/en.json", import.meta.url), "utf8"));
+  for (const [, reason] of source.matchAll(/reason: "([\w-]+)"/g)) assert.ok(reason === "unknown" || texts[`no-${reason}`], `no text for ${reason}`);
 });

@@ -1,33 +1,37 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{lang}}" dir="{{dir}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>LatentJam: a player for the music you own</title>
-  <meta name="description" content="A free, open-source player for your own music files, on phones and computers. Pick a song and SMART shuffle lines up others from your library that go with it. No account, and nothing is uploaded.">
+  <title>{{t:title}}</title>
+  <meta name="description" content="{{t:description}}">
   <meta name="theme-color" content="#112536">
-  <meta property="og:title" content="LatentJam: a player for the music you own">
-  <meta property="og:description" content="Pick a song and SMART shuffle lines up others from your library that go with it. For phones and computers.">
+  <meta property="og:title" content="{{t:title}}">
+  <meta property="og:description" content="{{t:og-description}}">
   <meta property="og:image" content="https://latentjam.com/assets/records.jpg">
-  <meta property="og:url" content="https://latentjam.com/">
-  <link rel="canonical" href="https://latentjam.com/">
-  <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
-  <link rel="preload" href="assets/Roboto-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="styles.css">
-  <script type="module" src="script.js"></script>
+  <meta property="og:url" content="{{address}}">
+  <link rel="canonical" href="{{address}}">
+  {{alternates}}
+  <link rel="icon" type="image/svg+xml" href="/assets/logo.svg">
+  <link rel="preload" href="/assets/Roboto-latin.woff2" as="font" type="font/woff2" crossorigin>
+  {{more-letters}}<link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/script.js"></script>
 </head>
 <body>
-<a class="skip" href="#main">Skip to content</a>
+<a class="skip" href="#main">{{t:skip}}</a>
+
+<p class="offer" id="offer" hidden></p>
 
 <header class="top-band">
   <div class="top wrap">
     <a class="brand" href="#main"><svg class="sign" viewBox="19 19 62 66" aria-hidden="true"><path d="M30 30v45h15" opacity=".45"/><path d="M30 30c20 0 20 20 40 20M70 50c0 20-10 25-25 25"/><circle cx="30" cy="30" r="8"/><circle cx="70" cy="50" r="8"/><circle cx="45" cy="75" r="8"/></svg>LatentJam</a>
-    <nav aria-label="Page">
+    <nav aria-label="{{t:nav}}">
       <a href="#smart">SMART</a>
-      <a href="#phone">Phone</a>
-      <a href="#computer">Computer</a>
-      <a href="#download">Download</a>
+      <a href="#phone">{{t:nav-phone}}</a>
+      <a href="#computer">{{t:nav-computer}}</a>
+      <a href="#download">{{t:nav-download}}</a>
     </nav>
+    {{languages}}
   </div>
 </header>
 
@@ -35,12 +39,12 @@
 <div class="stage">
     <section class="hero wrap" aria-labelledby="title">
       <div class="hero-text">
-        <h1 id="title">Pick one song. Hear what goes&nbsp;with&nbsp;it.</h1>
-        <p class="lead">LatentJam plays the music files you own. SMART shuffle listens to them on your device, so the queue that follows your song sounds like it belongs there.</p>
+        <h1 id="title">{{t:hero-title}}</h1>
+        <p class="lead">{{t:hero-lead}}</p>
         <div class="get">
-          <a class="button" id="get" href="#download"><span id="get-label">Choose your download</span></a>
-          <a class="more" id="get-other" href="#download">See all downloads</a>
-          <p id="get-note">Android, iPhone, Windows, macOS and Linux. Free and open source.</p>
+          <a class="button" id="get" href="#download"><span id="get-label">{{t:get-choose}}</span></a>
+          <a class="more" id="get-other" href="#download">{{t:get-all}}</a>
+          <p id="get-note">{{t:get-note}}</p>
         </div>
       </div>
       <div class="hero-shots">
@@ -51,27 +55,27 @@
 
   <section class="records" aria-labelledby="records-title">
     <div class="wrap records-text">
-      <h2 id="records-title">Put a record on</h2>
-      <p>In LatentJam the colour comes from the cover of whatever is playing.<span id="wall-hint" hidden> This page does the same: choose an album.</span></p>
+      <h2 id="records-title">{{t:records-title}}</h2>
+      <p>{{t:records-text}}<span id="wall-hint" hidden> {{t:records-hint}}</span></p>
     </div>
-    <fieldset class="wall" id="wall" aria-label="Albums that colour this page" disabled>{{covers}}</fieldset>
-    <p class="wrap small">The albums, artists and listening history on this page are made up. The screenshots are of the real app.</p>
+    <fieldset class="wall" id="wall" aria-label="{{t:records-label}}" disabled>{{covers}}</fieldset>
+    <p class="wrap small">{{t:records-small}}{{shots-language}}</p>
   </section>
 </div>
 
 <section class="smart wrap" id="smart" aria-labelledby="smart-title">
   <div class="smart-text">
-    <h2 id="smart-title"><svg class="sign mark" viewBox="19 19 62 66" aria-hidden="true"><path d="M30 30v45h15" opacity=".45"/><path d="M30 30c20 0 20 20 40 20M70 50c0 20-10 25-25 25"/><circle cx="30" cy="30" r="8"/><circle cx="70" cy="50" r="8"/><circle cx="45" cy="75" r="8"/></svg>SMART: a shuffle that has heard your music</h2>
-    <p>Ordinary shuffle rolls dice. SMART starts from the song you picked and stays near it, moving gently from track to track. Start from an obscure record and you stay in that corner of your library, instead of sliding back to the songs you play most.</p>
+    <h2 id="smart-title"><svg class="sign mark" viewBox="19 19 62 66" aria-hidden="true"><path d="M30 30v45h15" opacity=".45"/><path d="M30 30c20 0 20 20 40 20M70 50c0 20-10 25-25 25"/><circle cx="30" cy="30" r="8"/><circle cx="70" cy="50" r="8"/><circle cx="45" cy="75" r="8"/></svg>{{t:smart-title}}</h2>
+    <p>{{t:smart-text}}</p>
     <dl>
-      <dt>The sound</dt>
-      <dd>A small model listens to every track once and remembers what it sounds like.</dd>
-      <dt>The tags</dt>
-      <dd>Genre, artist, language and original year from your files. If the language or year is missing, the artist or the title can give a hint.</dd>
-      <dt>The artist</dt>
-      <dd>An offline pack that ships with the app knows about 350,000 artists by name.</dd>
+      <dt>{{t:smart-sound}}</dt>
+      <dd>{{t:smart-sound-text}}</dd>
+      <dt>{{t:smart-tags}}</dt>
+      <dd>{{t:smart-tags-text}}</dd>
+      <dt>{{t:smart-artist}}</dt>
+      <dd>{{t:smart-artist-text}}</dd>
     </dl>
-    <p>All of it is worked out on your device. The first pass over a library takes a while; you can play music meanwhile, and SMART gets better as it goes. On an iPhone, leave the app open until it finishes.</p>
+    <p>{{t:smart-device}}</p>
   </div>
   {{shot:phone-queue}}
 </section>
@@ -79,18 +83,18 @@
 <section class="half phone" id="phone" aria-labelledby="phone-title">
   <div class="wrap">
     <div class="half-text">
-      <h2 id="phone-title">On your phone</h2>
-      <p class="state">Android 7 or newer, iPhone with iOS 15.1 or newer. Version {{phone.version}}, still a beta.</p>
-      <p>The original LatentJam. The player slides up over your library, the cover flips over to show the track’s details, and dragging the seek bar shows the lyric at that point.</p>
+      <h2 id="phone-title">{{t:phone-title}}</h2>
+      <p class="state">{{t:phone-state|phone.version}}</p>
+      <p>{{t:phone-text}}</p>
       <ul>
-        <li>For You brings back what you own and forgot: favourites gone quiet, songs left unfinished, mixes grouped by sound.</li>
-        <li>Timed lyrics follow the song. Tap a line to jump there.</li>
-        <li>Tag editing for MP3, FLAC, M4A, Ogg and Opus, one song or a whole selection.</li>
-        <li>Equaliser, crossfade, volume normalisation and a sleep timer.</li>
-        <li>On Android, home-screen widgets, a Quick Settings tile and Android Auto.</li>
-        <li>On an iPhone, tag editing, the equaliser, crossfade and normalisation work on files you import, not on songs in the Music library.</li>
+        <li>{{t:phone-for-you}}</li>
+        <li>{{t:phone-lyrics}}</li>
+        <li>{{t:phone-tags}}</li>
+        <li>{{t:sound-tools}}</li>
+        <li>{{t:phone-android}}</li>
+        <li>{{t:phone-iphone}}</li>
       </ul>
-      <p><a class="button quiet" href="#get-phone">Get it for your phone</a></p>
+      <p><a class="button quiet" href="#get-phone">{{t:phone-get}}</a></p>
     </div>
     <div class="shots">{{shot:phone-for-you}}{{shot:phone-lyrics}}</div>
   </div>
@@ -99,17 +103,17 @@
 <section class="half computer" id="computer" aria-labelledby="computer-title">
   <div class="wrap">
     <div class="half-text">
-      <h2 id="computer-title">On your computer</h2>
-      <p class="state">Windows, macOS on Apple silicon, Linux. Version <span class="nobr">{{desktop.version}}</span>, an early alpha.</p>
-      <p>A program of its own, written in Rust for a big window and a mouse. It plays the files in your music folders and builds SMART queues from them, with the same idea of what belongs together.</p>
+      <h2 id="computer-title">{{t:computer-title}}</h2>
+      <p class="state">{{t:computer-state|desktop.version}}</p>
+      <p>{{t:computer-text}}</p>
       <ul>
-        <li>For You, the map, timed lyrics and listening statistics are here too.</li>
-        <li>Select albums, artists or folders with Ctrl or ⌘ and a click, then play, queue or edit them together.</li>
-        <li>Tag editing for one file or many, and playlists with M3U import and export.</li>
-        <li>Equaliser, crossfade, volume normalisation and a sleep timer.</li>
+        <li>{{t:computer-pages}}</li>
+        <li>{{t:computer-select}}</li>
+        <li>{{t:computer-tags}}</li>
+        <li>{{t:sound-tools}}</li>
       </ul>
-      <p>It is young. It passes its automated tests on all three systems, but nobody has tried this version by hand on a real Windows or Linux computer yet, so <a href="https://github.com/Nikita-sud/latentjam/issues">tell us what breaks</a>.</p>
-      <p><a class="button quiet" href="#get-computer">Get it for your computer</a></p>
+      <p>{{t:computer-young|https://github.com/Nikita-sud/latentjam/issues}}</p>
+      <p><a class="button quiet" href="#get-computer">{{t:computer-get}}</a></p>
     </div>
     <div class="shots">{{shot:desktop-player}}</div>
   </div>
@@ -117,101 +121,101 @@
 
 <section class="map wrap" aria-labelledby="map-title">
   <div>
-    <h2 id="map-title">Your library as a map</h2>
-    <p>Songs that sound alike sit close together, so similar music forms islands. Tap one to see what lives there and play it. On the phone, turn the map on in Settings, under Pages.</p>
+    <h2 id="map-title">{{t:map-title}}</h2>
+    <p>{{t:map-text}}</p>
   </div>
   {{shot:phone-map}}
 </section>
 
 <section class="private" id="privacy" aria-labelledby="private-title">
   <div class="wrap">
-    <h2 id="private-title">It never needs to go online</h2>
+    <h2 id="private-title">{{t:private-title}}</h2>
     <div class="private-text">
-      <p>The Android app does not even ask for permission to use the internet. There is no account, no ads, no analytics and no server of ours for your music to go to. The desktop program makes no network requests either.</p>
-      <p>Your listening history stays on the device, where you can clear it or switch it off. It isn’t used to train anything.</p>
-      <p><a href="https://github.com/Nikita-sud/latentjam/blob/main/PRIVACY.md">Privacy policy of the phone app</a></p>
+      <p>{{t:private-network}}</p>
+      <p>{{t:private-history}}</p>
+      <p><a href="https://github.com/Nikita-sud/latentjam/blob/main/PRIVACY.md">{{t:private-policy}}</a></p>
     </div>
   </div>
 </section>
 
 <section class="download" id="download" aria-labelledby="download-title">
   <div class="wrap">
-    <h2 id="download-title">Download</h2>
+    <h2 id="download-title">{{t:nav-download}}</h2>
     <p class="fit" id="fit" hidden></p>
 
     <div class="group" id="get-phone">
-      <h3>Phone <span>{{phone.version}}, beta</span></h3>
+      <h3>{{t:nav-phone}} <span>{{t:beta|phone.version}}</span></h3>
       <ul class="files">
         <li data-file="android-arm64">
           <a class="file" href="{{android-arm64.url}}">Android <b>APK, arm64</b></a>
-          <p>For almost any phone from the last ten years. Android 7 or newer. {{android-arm64.size}}</p>
+          <p>{{t:file-arm64}} {{android-arm64.size}}</p>
         </li>
         <li data-file="android-armv7">
-          <a class="file" href="{{android-armv7.url}}">Android, old 32-bit phones <b>APK, armv7</b></a>
-          <p>Only if the arm64 file refuses to install. Android 7 or newer. {{android-armv7.size}}</p>
+          <a class="file" href="{{android-armv7.url}}">{{t:file-armv7-name}}</a>
+          <p>{{t:file-armv7}} {{android-armv7.size}}</p>
         </li>
         <li data-link="fdroid">
           <a class="file" href="https://f-droid.org/packages/io.github.nikitasud.latentjam.kmp/">Android <b>F-Droid</b></a>
-          <p>F-Droid updates the app for you, but can be a version behind the APK.</p>
+          <p>{{t:file-fdroid}}</p>
         </li>
         <li data-link="play">
-          <a class="file" href="https://github.com/Nikita-sud/latentjam/issues/30">Android <b>Google Play closed test</b></a>
-          <p>Not public yet: Google asks for twelve testers over two weeks first. The link explains how to join.</p>
+          <a class="file" href="https://github.com/Nikita-sud/latentjam/issues/30">{{t:file-play-name}}</a>
+          <p>{{t:file-play}}</p>
         </li>
         <li data-file="iphone">
-          <a class="file" href="{{iphone.url}}">iPhone <b>IPA, unsigned</b></a>
-          <p>Not on the App Store. AltStore Classic, SideStore or Sideloadly signs it with your Apple&nbsp;ID. iOS 15.1 or newer. {{iphone.size}}</p>
+          <a class="file" href="{{iphone.url}}">{{t:file-iphone-name}}</a>
+          <p>{{t:file-iphone}} {{iphone.size}}</p>
         </li>
       </ul>
       <details id="android-help">
-        <summary>Installing on Android</summary>
-        <p>Open the APK on the phone, allow installing unknown apps when asked, and tap through Play Protect’s warning.</p>
-        <p>The APK, F-Droid and Google Play versions are signed with different keys and can’t update one another. To switch, export your data in Settings, under Local backup, uninstall, install the other one and restore.</p>
-        <p>Version 1.0.0 will be signed with a new key, so the APK from this page will need that same reinstall once. F-Droid and Google Play installs are not affected.</p>
+        <summary>{{t:android-help}}</summary>
+        <p>{{t:android-help-1}}</p>
+        <p>{{t:android-help-2}}</p>
+        <p>{{t:android-help-3}}</p>
       </details>
       <details id="iphone-help">
-        <summary>Installing on an iPhone</summary>
-        <p>With AltStore Classic or SideStore, add this source and new versions will show up as updates:</p>
+        <summary>{{t:iphone-help}}</summary>
+        <p>{{t:iphone-help-1}}</p>
         <p><code>https://raw.githubusercontent.com/Nikita-sud/latentjam/main/website/altstore.json</code></p>
-        <p>With a free Apple&nbsp;ID the app has to be refreshed every seven days. AltStore PAL can’t install it.</p>
+        <p>{{t:iphone-help-2}}</p>
       </details>
     </div>
 
     <div class="group" id="get-computer">
-      <h3>Computer <span>{{desktop.version}}, early alpha</span></h3>
+      <h3>{{t:nav-computer}} <span>{{t:alpha|desktop.version}}</span></h3>
       <ul class="files">
         <li data-file="windows-x64">
-          <a class="file" href="{{windows-x64.url}}">Windows <b>Intel and AMD, x64</b></a>
-          <p>Windows 10 version 1809 or newer, <span class="nobr">64-bit</span>. {{windows-x64.size}}</p>
+          <a class="file" href="{{windows-x64.url}}">{{t:file-windows-x64-name}}</a>
+          <p>{{t:file-windows-x64}} {{windows-x64.size}}</p>
         </li>
         <li data-file="windows-arm64">
           <a class="file" href="{{windows-arm64.url}}">Windows <b>ARM, arm64</b></a>
-          <p>For PCs with an ARM processor, such as Snapdragon. Version 1809 or newer. {{windows-arm64.size}}</p>
+          <p>{{t:file-windows-arm64}} {{windows-arm64.size}}</p>
         </li>
         <li data-file="macos-arm64">
           <a class="file" href="{{macos-arm64.url}}">macOS <b>Apple silicon</b></a>
-          <p>M1 or newer, macOS 14.2 or newer. So far started only on macOS&nbsp;27. It does not run on Intel Macs. {{macos-arm64.size}}</p>
+          <p>{{t:file-macos}} {{macos-arm64.size}}</p>
         </li>
         <li data-file="linux-x64">
           <a class="file" href="{{linux-x64.url}}">Linux <b>x86-64, tar.gz</b></a>
-          <p>glibc 2.35 or newer: Ubuntu 22.04, Debian 12 and later. There is no ARM build. {{linux-x64.size}}</p>
+          <p>{{t:file-linux}} {{linux-x64.size}}</p>
         </li>
       </ul>
-      <p class="warn"><strong>Have the first alpha?</strong> Close it and install this version over it: the first one could remove tags from your music files when you edited several songs at once.</p>
-      <p class="warn">These packages are not signed, so Windows and macOS will warn you before the first start. The alpha does not update itself. Keep a backup of anything you care about, and look through the <a href="{{desktop.page}}">release notes</a> for known limits and checksums.</p>
+      <p class="warn">{{t:first-alpha}}</p>
+      <p class="warn">{{t:unsigned|desktop.page}}</p>
       <details id="windows-help">
-        <summary>Installing on Windows</summary>
-        <p>SmartScreen shows “Windows protected your PC”. Press <b>More info</b>, then <b>Run anyway</b>.</p>
-        <p>If the app doesn’t start and Windows names <code>VCRUNTIME140.dll</code>, install Microsoft’s Visual C++ Redistributable (2015–2022) for your processor and try again.</p>
+        <summary>{{t:windows-help}}</summary>
+        <p>{{t:windows-help-1}}</p>
+        <p>{{t:windows-help-2}}</p>
       </details>
       <details id="macos-help">
-        <summary>Installing on macOS</summary>
-        <p>The first start is stopped with “Apple could not verify…”. Open System Settings, then Privacy &amp; Security, scroll down, press <b>Open Anyway</b> next to LatentJam and confirm.</p>
+        <summary>{{t:macos-help}}</summary>
+        <p>{{t:macos-help-1}}</p>
       </details>
       <details id="linux-help">
-        <summary>Installing on Linux</summary>
-        <p>Unpack the archive and run <code>./install.sh</code> inside it. It installs under <code>~/.local</code>; <code>./uninstall.sh</code> removes it.</p>
-        <p>Sound goes through ALSA. On a PipeWire system you need the <code>pipewire-alsa</code> package. The “add folder” window needs an XDG desktop portal or <code>zenity</code>.</p>
+        <summary>{{t:linux-help}}</summary>
+        <p>{{t:linux-help-1}}</p>
+        <p>{{t:linux-help-2}}</p>
       </details>
     </div>
   </div>
@@ -219,13 +223,13 @@
 
 <section class="questions" aria-labelledby="questions-title">
   <div class="wrap">
-    <h2 id="questions-title">Questions</h2>
+    <h2 id="questions-title">{{t:questions}}</h2>
     <div>
-      <details><summary>Does it stream or download music?</summary><p>No. It plays the files you already have. There is no catalogue.</p></details>
-      <details><summary>What does it cost?</summary><p>Nothing. There is no paid tier. If you want to support the work, there are <a href="https://github.com/sponsors/Nikita-sud">GitHub Sponsors</a>, <a href="https://ko-fi.com/latentjam">Ko-fi</a> and <a href="https://paypal.me/NichitaBulgaru">PayPal</a>.</p></details>
-      <details><summary>Some songs are missing on Android. Why?</summary><p>The app shows what Android’s own media index knows about. Try Refresh library in Settings, under Library. If songs are still missing, look for a hidden <code>.nomedia</code> file in their folder.</p></details>
-      <details><summary>Does it work with Apple Music?</summary><p>On an iPhone, songs downloaded to your Music library can be played and searched. Protected Apple Music downloads can’t be analysed by sound, so SMART works best with files you import or bought without protection.</p></details>
-      <details><summary>Where is the source code?</summary><p>On <a href="https://github.com/Nikita-sud/latentjam">GitHub</a>, under the Apache 2.0 licence. The desktop program is in the <a href="https://github.com/Nikita-sud/latentjam/tree/feat/desktop-linux/desktop">feat/desktop-linux branch</a>. Bugs and ideas go to the <a href="https://github.com/Nikita-sud/latentjam/issues">issue tracker</a>.</p></details>
+      <details><summary>{{t:q-stream}}</summary><p>{{t:a-stream}}</p></details>
+      <details><summary>{{t:q-cost}}</summary><p>{{t:a-cost|https://github.com/sponsors/Nikita-sud|https://ko-fi.com/latentjam|https://paypal.me/NichitaBulgaru}}</p></details>
+      <details><summary>{{t:q-missing}}</summary><p>{{t:a-missing}}</p></details>
+      <details><summary>{{t:q-apple}}</summary><p>{{t:a-apple}}</p></details>
+      <details><summary>{{t:q-source}}</summary><p>{{t:a-source|https://github.com/Nikita-sud/latentjam|https://github.com/Nikita-sud/latentjam/tree/feat/desktop-linux/desktop|https://github.com/Nikita-sud/latentjam/issues}}</p></details>
     </div>
   </div>
 </section>
@@ -237,11 +241,12 @@
     <ul>
       <li><a href="https://github.com/Nikita-sud/latentjam">GitHub</a></li>
       <li><a href="mailto:founder@latentjam.com">founder@latentjam.com</a></li>
-      <li><a href="https://github.com/Nikita-sud/latentjam/blob/main/PRIVACY.md">Privacy</a></li>
+      <li><a href="https://github.com/Nikita-sud/latentjam/blob/main/PRIVACY.md">{{t:footer-privacy}}</a></li>
       <li><a href="https://github.com/Nikita-sud/latentjam/blob/main/LICENSE">Apache 2.0</a></li>
     </ul>
-    <p>This page has no trackers and loads nothing from other sites. GitHub hosts it and the downloads.</p>
-  </div>
+    <p>{{t:footer-host}}</p>
+{{translation-note}}  </div>
 </footer>
+<script type="application/json" id="texts">{{texts}}</script>
 </body>
 </html>
