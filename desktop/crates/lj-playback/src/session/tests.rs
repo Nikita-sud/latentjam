@@ -17,7 +17,7 @@ const RATE: u64 = 48_000;
 const SCALE: f32 = 16_777_216.0;
 
 #[derive(Clone, Copy)]
-enum Signal {
+pub(super) enum Signal {
     /// Frame f of the track sounds `(base + f) / 2^24` (exact in f32), the right channel negated.
     Ramp(u32),
     /// A constant level, both channels.
@@ -25,17 +25,17 @@ enum Signal {
 }
 
 #[derive(Clone, Copy)]
-struct Spec {
-    frames: u64,
-    signal: Signal,
+pub(super) struct Spec {
+    pub(super) frames: u64,
+    pub(super) signal: Signal,
     /// Whether the opener tells the length (an overlap needs it).
-    known_length: bool,
-    fails: bool,
+    pub(super) known_length: bool,
+    pub(super) fails: bool,
 }
 
 #[derive(Default)]
-struct TestOpener {
-    specs: HashMap<String, Spec>,
+pub(super) struct TestOpener {
+    pub(super) specs: HashMap<String, Spec>,
     opened: Vec<(String, i64)>,
     /// Sources opened and not yet dropped, wherever they are (a kept command, the renderer).
     live: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -63,7 +63,7 @@ impl Drop for Counted {
 }
 
 impl TestOpener {
-    fn with(mut self, id: &str, spec: Spec) -> TestOpener {
+    pub(super) fn with(mut self, id: &str, spec: Spec) -> TestOpener {
         self.specs.insert(id.to_string(), spec);
         self
     }
@@ -78,7 +78,7 @@ fn ramp(frames: u64, base: u32) -> Spec {
     }
 }
 
-fn level(frames: u64, value: f32) -> Spec {
+pub(super) fn level(frames: u64, value: f32) -> Spec {
     Spec {
         frames,
         signal: Signal::Level(value),
@@ -133,7 +133,7 @@ impl SourceOpener for TestOpener {
     }
 }
 
-fn config(equalizer: bool) -> SessionConfig {
+pub(super) fn config(equalizer: bool) -> SessionConfig {
     SessionConfig {
         format: PcmFormat {
             sample_rate: RATE as u32,
@@ -145,13 +145,13 @@ fn config(equalizer: bool) -> SessionConfig {
     }
 }
 
-fn track(id: &str) -> TrackDescriptor {
+pub(super) fn track(id: &str) -> TrackDescriptor {
     TrackDescriptor::titled(id, id)
 }
 
 /// Renders `frames` frames in blocks of `block` frames, polling the control side between blocks
 /// as the player thread would. Returns the interleaved output.
-fn run(
+pub(super) fn run(
     session: &mut PlaybackSession<TestOpener>,
     renderer: &mut SessionRenderer,
     frames: usize,
@@ -171,7 +171,7 @@ fn run(
     out
 }
 
-fn left(stereo: &[f32]) -> Vec<f32> {
+pub(super) fn left(stereo: &[f32]) -> Vec<f32> {
     stereo.iter().step_by(2).copied().collect()
 }
 
@@ -620,10 +620,10 @@ fn a_song_chosen_while_paused_plays() {
 }
 
 /// An opener during whose work the device goes on taking blocks, as with a slow disk.
-struct SlowOpener {
-    inner: TestOpener,
-    device: Arc<std::sync::Mutex<Option<SessionRenderer>>>,
-    heard: Arc<std::sync::Mutex<Vec<f32>>>,
+pub(super) struct SlowOpener {
+    pub(super) inner: TestOpener,
+    pub(super) device: Arc<std::sync::Mutex<Option<SessionRenderer>>>,
+    pub(super) heard: Arc<std::sync::Mutex<Vec<f32>>>,
 }
 
 impl SourceOpener for SlowOpener {

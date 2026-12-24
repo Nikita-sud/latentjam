@@ -4,7 +4,7 @@
 //! Changing covers: the Edit tags forms' cover row (TrackInfoSheet.kt, BulkTagEditorSheet.kt,
 //! TagEditorFields.kt `CoverEditRow`) and a playlist's own cover (App.kt `changePlaylistCover`,
 //! `resetPlaylistCover`). Pictures are made ready by [`super::coverpick`]; a track's new cover is
-//! written with the form's other fields by the tag writer's journalled save (`tagform::save`),
+//! written with the form's other fields by the tag writer's journalled save (`tagform::save_and_tell`),
 //! after which the library scan reads the changed files again and every view's thumbnails follow
 //! (they are keyed by the file's size and time).
 

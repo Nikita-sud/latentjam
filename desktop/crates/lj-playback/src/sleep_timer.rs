@@ -102,6 +102,11 @@ impl<H: SleepTimerHost> SleepTimerController<H> {
         self.state
     }
 
+    /// Whether playback is held to its current track, for a player made anew to be told.
+    pub fn holding(&self) -> bool {
+        self.held_by != NO_HOLD
+    }
+
     /// When the countdown next wants [`tick`](Self::tick); `None` when no countdown runs.
     pub fn next_wake_ms(&self) -> Option<i64> {
         match self.job {

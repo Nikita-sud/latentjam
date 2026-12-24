@@ -8,8 +8,9 @@
 //!
 //! As on the phone: the journal is read off the window's thread, when the program starts, when
 //! the section opens and after every save, Finish or Forget, never on a timer. A save of a file
-//! with an interrupted save finishes that one first (`tagform::save`). One lock ([`store`]) keeps
-//! saves, recovery and the sweep of the journal's folder apart (`TagWriteStoreLock`).
+//! with an interrupted save finishes that one first (`tagform::save_and_tell`). One lock
+//! ([`store`]) keeps saves, recovery and the sweep of the journal's folder apart
+//! (`TagWriteStoreLock`).
 //!
 //! Unlike the phone, which marks only a file caught mid-replace: a file is under repair whenever
 //! the save may have left it torn — mid-patch (`PatchPrepared`), mid-roll-back (`RollingBack`)
@@ -708,8 +709,17 @@ impl App {
                     return Task::none();
                 }
                 self.interrupted.busy = true;
+                let moved = self.reread();
                 run_blocking(
-                    move || Arc::new(finish(&recovery, &files)),
+                    move || {
+                        let done = finish(&recovery, &files);
+                        for ((_, path), (_, f)) in files.iter().zip(&done) {
+                            if !matches!(f, Finished::Unchanged | Finished::Missing) {
+                                moved(path);
+                            }
+                        }
+                        Arc::new(done)
+                    },
                     |r| is(Is::Finished(r)),
                 )
             }
@@ -763,9 +773,14 @@ impl App {
                     .filter(|r| r.target == target)
                     .find_map(|r| path_of(r, &paths));
                 self.interrupted.busy = true;
+                let moved = self.reread();
                 run_blocking(
                     move || {
                         let forgot = forget(&recovery, &target, path.as_deref());
+                        // It may have been finished on the way.
+                        if let Some(path) = &path {
+                            moved(path);
+                        }
                         (target, Arc::new(forgot))
                     },
                     |(t, f)| is(Is::Forgotten(t, f)),

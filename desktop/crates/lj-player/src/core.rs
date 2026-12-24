@@ -20,15 +20,15 @@ use lj_playback::adaptive_crossfade::{NoTransitionFits, TransitionFitSource};
 use lj_playback::crossfade::sanitize_crossfade_seconds;
 use lj_playback::equalizer::EqualizerOutputKind;
 use lj_playback::model::{
-    NowPlaying, PlaybackFailure, PlaybackStart, RepeatMode, TrackDescriptor, TrackId,
+    NowPlaying, PlaybackFailure, RepeatMode, StartCause, TrackDescriptor, TrackId,
 };
 use lj_playback::preamp_routes::{EqualizerPreampRoutes, PreampRouteTable};
 use lj_playback::queue_transitions::{
-    row_after_removing_current, source_queue_after_manual_insert,
+    row_after_removing_current, source_queue_after_manual_inserts,
     source_queue_after_visible_reorder, SourceQueueInsertion,
 };
 use lj_playback::random::{shuffle, KotlinRandom};
-use lj_playback::session::{PlaybackSession, SessionConfig};
+use lj_playback::session::{Place, PlaybackSession, SessionConfig};
 use lj_playback::sleep_timer::{SleepTimerController, SleepTimerHost, SleepTimerState};
 use lj_playback::starts::{moved_toward_playhead, PlaybackStartLedger};
 use lj_playback::temporary::{is_temporary_track_id, temporary_track_id};
@@ -40,6 +40,7 @@ use crate::opener::{probe_format, AppOpener};
 use crate::persist::{
     self, repeat_from_name, repeat_name, resume_position_ms, shuffle_mode_name, SavedPlayback,
 };
+use crate::queue_row::{entry_now, place_now, QueueRow};
 use crate::smart::SmartPlanner;
 use crate::source::QueueSource;
 use crate::state::{Command, FailedFile, PlayerState, SleepRequest};
@@ -59,6 +60,9 @@ pub type Listener = Box<dyn FnMut(&PlayerState) + Send>;
 /// The output stream is paused after the session has been silent this long, so a paused player
 /// costs no CPU.
 const QUIET_MS: i64 = 500;
+/// Told to pause, the session is silent well within this; a stream that no longer runs (its
+/// device died) never says so.
+const STOPPING_MS: i64 = 2_000;
 /// How often the player ticks while something may happen at any moment: a track's end or a change
 /// close by, a fade, the half second of quiet before the stream pauses.
 const BUSY_TICK_MS: i64 = 20;
@@ -122,11 +126,25 @@ impl Default for PlayerConfig {
 /// A queue waiting for the session (restored at launch, or carried over a device change).
 struct Pending {
     queue: Vec<TrackDescriptor>,
-    index: usize,
-    position_ms: i64,
+    place: Place,
     play: bool,
     ledger: Option<PlaybackStartLedger>,
-    start: Option<PlaybackStart>,
+}
+
+/// The state of a player whose queue waits for its session.
+fn waiting(p: &Pending, repeat_mode: RepeatMode) -> NowPlaying {
+    let track = p.queue.get(p.place.row).cloned();
+    let known = track.as_ref().and_then(|t| t.duration_ms);
+    NowPlaying {
+        track,
+        repeat_mode,
+        position_ms: p.place.position_ms,
+        duration_ms: p.place.duration_ms.or(known).unwrap_or(0),
+        queue_index: p.place.row as i32,
+        playback_start: p.ledger.as_ref().and_then(|l| l.current().cloned()),
+        paused_at_item_end: p.place.over,
+        ..NowPlaying::new(false)
+    }
 }
 
 #[derive(Default)]
@@ -245,6 +263,8 @@ pub struct PlayerCore {
     format: Option<PcmFormat>,
     output_paused: bool,
     quiet_since: Option<i64>,
+    /// Since when the session, no longer playing, still sounds.
+    stopping_since: Option<i64>,
     retry_at: Option<i64>,
     pending: Option<Pending>,
     repeat: RepeatMode,
@@ -283,6 +303,8 @@ pub struct PlayerCore {
     failed_songs: usize,
     save_path: Option<PathBuf>,
     saved: Saved,
+    /// The generation the queue was last started anew at: a row of an earlier one is of no use.
+    queue_started: u64,
     queue_generation: u64,
     queue_arc: Arc<[TrackDescriptor]>,
     queue_arc_generation: u64,
@@ -420,6 +442,7 @@ impl PlayerCore {
             format: None,
             output_paused: false,
             quiet_since: None,
+            stopping_since: None,
             retry_at: None,
             pending: None,
             repeat: RepeatMode::Off,
@@ -448,6 +471,7 @@ impl PlayerCore {
             save_path,
             saved: Saved::default(),
             queue_generation: 1,
+            queue_started: 0,
             queue_arc: Arc::from(Vec::new()),
             queue_arc_generation: 0,
             clock,
@@ -666,11 +690,9 @@ impl PlayerCore {
             }
             self.pending = Some(Pending {
                 queue,
-                index,
-                position_ms,
+                place: Place::new(index, position_ms, None),
                 play: false,
                 ledger: None,
-                start: None,
             });
         }
     }
@@ -687,7 +709,7 @@ impl PlayerCore {
         }
         let pending = self.pending.take();
         let mut preferred = self.config.preferred_format;
-        if let Some(track) = pending.as_ref().and_then(|p| p.queue.get(p.index)) {
+        if let Some(track) = pending.as_ref().and_then(|p| p.queue.get(p.place.row)) {
             if let Some(f) = probe_format(self.factory.as_ref(), track) {
                 preferred.sample_rate = f.sample_rate;
             }
@@ -746,6 +768,7 @@ impl PlayerCore {
         session.set_adaptive_crossfade(self.adaptive_crossfade);
         session.set_track_volumes(self.normalizer.volumes());
         session.set_volume(self.volume);
+        session.set_finishing_current_track(self.sleep.holding());
         if let Some(eq) = session.equalizer() {
             eq.set_settings(&self.equalizer);
         }
@@ -753,6 +776,7 @@ impl PlayerCore {
         self.format = Some(format);
         self.output_paused = false;
         self.quiet_since = None;
+        self.stopping_since = None;
         Ok(())
     }
 
@@ -762,16 +786,8 @@ impl PlayerCore {
         };
         if let Some(ledger) = p.ledger {
             *s.ledger_mut() = ledger;
-            if let Some(start) = p.start.as_ref() {
-                // The same play goes on: it keeps its number and its cause.
-                s.ledger_mut()
-                    .announce_return(start.track_id.clone(), Some(start));
-            }
         }
-        s.load_paused(p.queue, p.index, p.position_ms);
-        if p.play {
-            s.resume();
-        }
+        s.load(p.queue, p.place, p.play);
         self.queue_generation += 1;
     }
 
@@ -788,14 +804,14 @@ impl PlayerCore {
         let pending = match self.session.as_mut() {
             Some(s) => {
                 s.poll();
-                let start = s.now_playing_without_queue().playback_start;
+                let row = s.index().max(0) as usize;
+                let place =
+                    (s.place()).unwrap_or_else(|| Place::new(row, 0, Some(StartCause::UserPick)));
                 let queue = s.queue().to_vec();
                 (!queue.is_empty()).then(|| Pending {
-                    index: s.index().max(0) as usize,
-                    position_ms: s.position_ms(),
+                    place,
                     play: s.is_playing(),
-                    ledger: Some(s.ledger_mut().clone()),
-                    start,
+                    ledger: Some(s.ledger().clone()),
                     queue,
                 })
             }
@@ -850,6 +866,7 @@ impl PlayerCore {
     /// takes what was kept for it before its first block.
     fn wake_output(&mut self) {
         self.quiet_since = None;
+        self.stopping_since = None;
         if self.output_paused {
             if let Some(s) = self.session.as_mut() {
                 s.unpark();
@@ -889,6 +906,7 @@ impl PlayerCore {
             self.published_at = self.published_at.min(now);
             for at in [
                 self.quiet_since.as_mut(),
+                self.stopping_since.as_mut(),
                 self.saved.failed_at.as_mut(),
                 self.saved.resting.as_mut().map(|(_, since)| since),
                 self.media_published.as_mut().map(|(_, at)| at),
@@ -913,7 +931,15 @@ impl PlayerCore {
         if self.shut {
             return;
         }
+        let Some(command) = self.with_rows_now(command) else {
+            return;
+        };
         self.note_clock();
+        // Many commands may come before the next tick, and each may open files: the song that
+        // plays is kept fed between them.
+        if let Some(s) = self.session.as_mut() {
+            s.feed();
+        }
         if matches!(command, Command::Shutdown) {
             self.shutdown();
             return;
@@ -983,10 +1009,10 @@ impl PlayerCore {
         }
         match command {
             Command::PlayTracks { tracks, index } => {
-                self.start_queue(tracks, index, HashMap::new(), false)
+                self.start_queue(tracks, index, 0, HashMap::new(), false)
             }
             Command::PlayInOrder { tracks, index } => {
-                self.start_queue(tracks, index, HashMap::new(), true)
+                self.start_queue(tracks, index, 0, HashMap::new(), true)
             }
             Command::PlayPlanned {
                 tracks,
@@ -999,10 +1025,8 @@ impl PlayerCore {
                 if smart_mode && self.smart.available {
                     self.enter_smart_for_plan();
                 }
-                self.start_queue(tracks, index, positions, false);
-                if let Some(at) = resume_at_ms {
-                    self.seek(at);
-                }
+                let at = resume_at_ms.unwrap_or(0).max(0);
+                self.start_queue(tracks, index, at, positions, false);
             }
             Command::AppendSmartPlan {
                 tracks,
@@ -1022,7 +1046,7 @@ impl PlayerCore {
                     .insert(from.to_string_lossy().into_owned(), track_key(&to));
                 self.adopt_library_tracks();
             }
-            Command::PlayAt(row) => {
+            Command::PlayAt(QueueRow { row, .. }) => {
                 if self.ensure_session() {
                     self.last_error = None;
                     if let Some(s) = self.session.as_mut() {
@@ -1156,12 +1180,22 @@ impl PlayerCore {
                     s.transition_fit_arrived(&outgoing, &incoming, fit);
                 }
             }
-            Command::MoveQueueItem { from, to } => self.move_row(from, to),
-            Command::RemoveQueueItem(row) => self.remove_row(row),
+            Command::MoveQueueItem { from, to } => self.move_row(from.row, to),
+            Command::RemoveQueueItem(row) => self.remove_row(row.row),
             Command::RemoveTracks(ids) => self.remove_tracks(&ids),
             Command::Rescanned { found, reach } => self.remove_gone(&found, &reach),
-            Command::PlayNext(track) => self.insert(track, SourceQueueInsertion::PlayNext),
-            Command::AddToQueue(track) => self.insert(track, SourceQueueInsertion::Append),
+            Command::PlayNext(tracks) => self.insert(tracks, SourceQueueInsertion::PlayNext),
+            Command::AddToQueue(tracks) => self.insert(tracks, SourceQueueInsertion::Append),
+            Command::Reread(paths) => {
+                if let Some(s) = self.session.as_mut() {
+                    // Which song plays now, before one is taken for it.
+                    s.poll();
+                    s.reread(|t| {
+                        let uri = t.audio_uri.as_deref().map(Path::new);
+                        uri.is_some_and(|uri| paths.iter().any(|p| p == uri))
+                    });
+                }
+            }
             Command::SetEqualizer(settings) => {
                 if settings.preamp != self.equalizer.preamp {
                     let level = self.levels.table.set(&self.route_key, settings.preamp);
@@ -1210,6 +1244,34 @@ impl PlayerCore {
         self.publish(now, !sounding);
     }
 
+    /// `command` with the queue rows it names as they are now; `None` when what it was about has
+    /// left the queue, or another queue was started since.
+    fn with_rows_now(&self, command: Command) -> Option<Command> {
+        let find = |r: &QueueRow| match &r.seen {
+            Some((_, version)) if *version < self.queue_started => None,
+            Some((seen, version)) if *version != self.queue_generation => {
+                entry_now(seen, self.queue_view().0, r.row)
+            }
+            _ => Some(r.row),
+        };
+        Some(match command {
+            Command::PlayAt(r) => Command::PlayAt(QueueRow::now(find(&r)?)),
+            Command::RemoveQueueItem(r) => Command::RemoveQueueItem(QueueRow::now(find(&r)?)),
+            Command::MoveQueueItem { from: r, to } => {
+                let from = find(&r)?;
+                let to = match &r.seen {
+                    Some((seen, version)) if *version != self.queue_generation => {
+                        place_now(seen, self.queue_view().0, (r.row, from), to)?
+                    }
+                    _ => to,
+                };
+                let from = QueueRow::now(from);
+                Command::MoveQueueItem { from, to }
+            }
+            other => other,
+        })
+    }
+
     fn set_source(&mut self, source: Option<QueueSource>) {
         self.queue_parent = source
             .as_ref()
@@ -1232,7 +1294,10 @@ impl PlayerCore {
     fn play(&mut self) {
         if self.session.is_none() {
             if let Some(p) = self.pending.as_mut() {
+                // It plays as soon as it is loaded.
                 p.play = true;
+                self.ensure_session();
+                return;
             }
         }
         if self.ensure_session() {
@@ -1258,7 +1323,8 @@ impl PlayerCore {
             Some(s) => s.seek_to(ms),
             None => {
                 if let Some(p) = self.pending.as_mut() {
-                    p.position_ms = ms.max(0);
+                    p.place.position_ms = ms.max(0);
+                    p.place.over = false;
                 }
             }
         }
@@ -1275,7 +1341,7 @@ impl PlayerCore {
     fn queue_and_index(&self) -> (Vec<TrackDescriptor>, i32) {
         match (&self.session, &self.pending) {
             (Some(s), _) => (s.queue().to_vec(), s.index()),
-            (None, Some(p)) => (p.queue.clone(), p.index as i32),
+            (None, Some(p)) => (p.queue.clone(), p.place.row as i32),
             (None, None) => (Vec::new(), -1),
         }
     }
@@ -1290,7 +1356,7 @@ impl PlayerCore {
                     self.pending = None;
                 } else {
                     p.queue = queue;
-                    p.index = index.max(0) as usize;
+                    p.place.row = index.max(0) as usize;
                 }
             }
             (None, None) => {}
@@ -1314,25 +1380,28 @@ impl PlayerCore {
     }
 
     /// Play next / Add to queue (playNext / addToQueue, PlaybackController.ios.kt).
-    fn insert(&mut self, track: TrackDescriptor, insertion: SourceQueueInsertion) {
+    fn insert(&mut self, tracks: Vec<TrackDescriptor>, insertion: SourceQueueInsertion) {
+        if tracks.is_empty() {
+            return;
+        }
         let (mut queue, index) = self.queue_and_index();
         let current_id = (index >= 0)
             .then(|| queue.get(index as usize))
             .flatten()
             .map(|t| t.id.clone());
-        self.source_queue = source_queue_after_manual_insert(
+        self.source_queue = source_queue_after_manual_inserts(
             &self.source_queue,
             current_id.as_ref(),
-            &track,
+            &tracks,
             insertion,
         );
+        let ids: Vec<TrackId> = tracks.iter().map(|t| t.id.clone()).collect();
         let was_empty = queue.is_empty();
-        match insertion {
-            SourceQueueInsertion::PlayNext if index >= 0 => {
-                queue.insert((index as usize + 1).min(queue.len()), track.clone())
-            }
-            _ => queue.push(track.clone()),
-        }
+        let at = match insertion {
+            SourceQueueInsertion::PlayNext if index >= 0 => (index as usize + 1).min(queue.len()),
+            _ => queue.len(),
+        };
+        queue.splice(at..at, tracks);
         if was_empty {
             // A queue built by hand comes from no place.
             self.set_source(None);
@@ -1340,11 +1409,9 @@ impl PlayerCore {
             self.queue_generation += 1;
             self.pending = Some(Pending {
                 queue,
-                index: 0,
-                position_ms: 0,
+                place: Place::new(0, 0, None),
                 play: false,
                 ledger: None,
-                start: None,
             });
             if self.session.is_some() {
                 let p = self.pending.take();
@@ -1356,9 +1423,11 @@ impl PlayerCore {
             let index = index.max(0);
             self.apply_queue(queue, index);
         }
-        self.smart.release(&track.id);
-        if let Some(s) = self.session.as_mut() {
-            s.ledger_mut().queued_by_hand(track.id);
+        for id in ids {
+            self.smart.release(&id);
+            if let Some(s) = self.session.as_mut() {
+                s.ledger_mut().queued_by_hand(id);
+            }
         }
     }
 
@@ -1381,18 +1450,14 @@ impl PlayerCore {
         {
             return;
         }
+        self.source_queue = source_queue_after_manual_inserts(
+            &self.source_queue,
+            None,
+            &tracks,
+            SourceQueueInsertion::Append,
+        );
         for track in tracks {
             queue.push(track.clone());
-            let current_id = (index >= 0)
-                .then(|| queue.get(index as usize))
-                .flatten()
-                .map(|t| t.id.clone());
-            self.source_queue = source_queue_after_manual_insert(
-                &self.source_queue,
-                current_id.as_ref(),
-                &track,
-                SourceQueueInsertion::Append,
-            );
             self.smart.release(&track.id);
             if let Some(&p) = positions.get(&track.id) {
                 self.smart.set_plan_position(track.id.clone(), p);
@@ -1480,7 +1545,8 @@ impl PlayerCore {
             }
             s.play_row(target, None, play);
         } else if let Some(p) = self.pending.as_mut() {
-            p.position_ms = 0;
+            p.place = Place::new(target, 0, None);
+            p.play &= after.keeps_playing;
         }
     }
 
@@ -1528,14 +1594,23 @@ impl PlayerCore {
     /// [`Command::RemoveTracks`]: the other rows from the last, then the playing one.
     fn remove_tracks(&mut self, ids: &std::collections::HashSet<TrackId>) {
         let (queue, index) = self.queue_and_index();
-        let playing_goes = queue
-            .get(usize::try_from(index).unwrap_or(usize::MAX))
-            .is_some_and(|t| ids.contains(&t.id));
-        let rows: Vec<usize> = (0..queue.len())
-            .filter(|&r| ids.contains(&queue[r].id) && r as i32 != index)
+        let playing = usize::try_from(index).ok().filter(|r| *r < queue.len());
+        let playing_goes = playing.is_some_and(|r| ids.contains(&queue[r].id));
+        let stays = |r: usize| Some(r) == playing || !ids.contains(&queue[r].id);
+        let kept: Vec<TrackDescriptor> = (0..queue.len())
+            .filter(|r| stays(*r))
+            .map(|r| queue[r].clone())
             .collect();
-        for &row in rows.iter().rev() {
-            self.remove_row(row);
+        if kept.len() != queue.len() {
+            // As in `remove_row`, all of them at once: the queue changes one time.
+            for (_, gone) in queue.iter().enumerate().filter(|(r, _)| !stays(*r)) {
+                self.smart.removed(gone.id.clone());
+                if let Some(s) = self.session.as_mut() {
+                    s.ledger_mut().unqueued(&gone.id);
+                }
+            }
+            let index = playing.map_or(index, |p| (0..p).filter(|r| stays(*r)).count() as i32);
+            self.apply_queue(kept, index);
         }
         if playing_goes {
             let (_, index) = self.queue_and_index();
@@ -1616,9 +1691,6 @@ impl PlayerCore {
                 if let Some(l) = p.ledger.as_mut() {
                     l.rename(from, to);
                 }
-                if let Some(start) = p.start.as_mut().filter(|s| &s.track_id == from) {
-                    start.track_id = to.clone();
-                }
             }
             if let Some(h) = self.history.as_mut() {
                 h.rename(from, to);
@@ -1673,7 +1745,7 @@ impl PlayerCore {
         }
         let starts = !tracks.is_empty();
         if starts {
-            self.start_queue(tracks, 0, HashMap::new(), false);
+            self.start_queue(tracks, 0, 0, HashMap::new(), false);
         }
         // After the start, which clears the error of what played before.
         if !failed.is_empty() {
@@ -1765,8 +1837,7 @@ impl PlayerCore {
         match request {
             SleepRequest::Minutes(minutes) => self.sleep.start_countdown(minutes, now),
             SleepRequest::EndOfTrack => {
-                if let Some(s) = self.session.as_ref() {
-                    let np = s.now_playing();
+                if let Some(np) = self.now_playing() {
                     self.sleep.start_at_end_of_track(&np);
                 }
             }
@@ -1782,9 +1853,21 @@ impl PlayerCore {
             if let Some(f) = finishing {
                 s.set_finishing_current_track(f);
             }
-            if pause {
-                s.pause();
-            }
+        }
+        if pause {
+            self.pause();
+        }
+    }
+
+    /// The player's state with its queue, as the sleep timer reads it; `None` with nothing there.
+    fn now_playing(&self) -> Option<NowPlaying> {
+        match (&self.session, &self.pending) {
+            (Some(s), _) => Some(s.now_playing()),
+            (None, Some(p)) => Some(NowPlaying {
+                queue: p.queue.clone(),
+                ..waiting(p, self.repeat)
+            }),
+            (None, None) => None,
         }
     }
 
@@ -1891,9 +1974,11 @@ impl PlayerCore {
             let Some(s) = self.session.as_ref() else {
                 return;
             };
-            let busy = s.is_playing() || s.status().sounding();
-            if busy {
+            let sounding = s.status().sounding();
+            if s.is_playing() {
                 self.wake_output();
+            } else if sounding && now - *self.stopping_since.get_or_insert(now) < STOPPING_MS {
+                self.quiet_since = None;
             } else {
                 let since = *self.quiet_since.get_or_insert(now);
                 if !self.output_paused && now - since >= QUIET_MS {
@@ -1904,8 +1989,7 @@ impl PlayerCore {
         self.let_go_of_gone();
         if self.sleep.state() != SleepTimerState::Off {
             self.sleep.tick(now);
-            if let Some(s) = self.session.as_ref() {
-                let np = s.now_playing();
+            if let Some(np) = self.now_playing() {
                 self.sleep.on_state(&np);
             }
             self.apply_sleep_requests();
@@ -1969,7 +2053,7 @@ impl PlayerCore {
         // The fields themselves, not `queue_view`: the rows are only looked at, not copied.
         let (queue, index): (&[TrackDescriptor], i32) = match (&self.session, &self.pending) {
             (Some(s), _) => (s.queue(), s.index()),
-            (None, Some(p)) => (p.queue.as_slice(), p.index as i32),
+            (None, Some(p)) => (p.queue.as_slice(), p.place.row as i32),
             (None, None) => (&[], -1),
         };
         let row = |offset: usize| {
@@ -2006,17 +2090,7 @@ impl PlayerCore {
         let np: NowPlaying = match &self.session {
             Some(s) => s.now_playing_without_queue(),
             None => match &self.pending {
-                Some(p) => NowPlaying {
-                    track: p.queue.get(p.index).cloned(),
-                    position_ms: p.position_ms,
-                    duration_ms: p
-                        .queue
-                        .get(p.index)
-                        .and_then(|t| t.duration_ms)
-                        .unwrap_or(0),
-                    queue_index: p.index as i32,
-                    ..NowPlaying::new(false)
-                },
+                Some(p) => waiting(p, self.repeat),
                 None => NowPlaying::new(false),
             },
         };
@@ -2034,6 +2108,7 @@ impl PlayerCore {
             position_ms: np.position_ms,
             duration_ms: np.duration_ms,
             queue: self.queue_arc.clone(),
+            queue_version: self.queue_arc_generation,
             queue_index: np.queue_index,
             source: self.queue_source.clone(),
             repeat: self.repeat,

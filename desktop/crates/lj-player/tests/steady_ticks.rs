@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use common::*;
 use lj_core::{Decoder, DecoderFactory, PcmFormat};
-use lj_player::{Command, PlayerState, RepeatMode, SleepRequest, TrackDescriptor};
+use lj_player::{Command, PlayerState, QueueRow, RepeatMode, SleepRequest, TrackDescriptor};
 
 /// Ten milliseconds, the step the test moves by.
 const BLOCK: usize = 480;
@@ -258,14 +258,14 @@ fn longer_sleeps_change_no_sound_and_delay_no_news() {
             (5_000, Command::Pause),
             (7_000, Command::SeekTo(1_000)),
             (7_500, Command::Play),
-            (9_110, Command::PlayAt(3)),
+            (9_110, Command::PlayAt(QueueRow::now(3))),
             (9_200, Command::Previous),
-            (9_300, Command::PlayAt(3)),
+            (9_300, Command::PlayAt(QueueRow::now(3))),
             (11_000, Command::SetVolume(0.5)),
             (11_250, Command::SetCrossfadeSeconds(4)),
             (12_000, Command::SetRepeat(RepeatMode::One)),
             (30_000, Command::SetRepeat(RepeatMode::Off)),
-            (31_000, Command::RemoveQueueItem(4)),
+            (31_000, Command::RemoveQueueItem(QueueRow::now(4))),
             (34_000, Command::Stop),
             (36_000, Command::Play),
         ],
@@ -332,7 +332,7 @@ fn random_listening_sounds_and_is_told_the_same() {
                     tracks: (0..8).map(|_| songs[dice(6) as usize].clone()).collect(),
                     index: dice(8) as usize,
                 },
-                0 => Command::PlayAt(dice(8) as usize),
+                0 => Command::PlayAt(QueueRow::now(dice(8) as usize)),
                 1 => Command::Next,
                 2 => Command::Previous,
                 3 | 4 if seed % 2 == 0 => Command::SeekTo(dice(9_000) as i64),
@@ -342,8 +342,8 @@ fn random_listening_sounds_and_is_told_the_same() {
                 12 => Command::SetRepeat(
                     [RepeatMode::Off, RepeatMode::All, RepeatMode::One][dice(3) as usize],
                 ),
-                13 => Command::RemoveQueueItem(dice(8) as usize),
-                14 => Command::AddToQueue(songs[dice(6) as usize].clone()),
+                13 => Command::RemoveQueueItem(QueueRow::now(dice(8) as usize)),
+                14 => Command::AddToQueue(vec![songs[dice(6) as usize].clone()]),
                 _ => Command::SleepTimer(SleepRequest::EndOfTrack),
             };
             script.push((at, command));

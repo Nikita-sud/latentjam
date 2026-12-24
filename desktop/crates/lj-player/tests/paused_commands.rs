@@ -12,7 +12,7 @@ mod common;
 use std::sync::atomic::Ordering;
 
 use common::*;
-use lj_player::{Command, PlayerState, RepeatMode, SleepRequest, SleepTimerState};
+use lj_player::{Command, PlayerState, QueueRow, RepeatMode, SleepRequest, SleepTimerState};
 
 fn state(rig: &mut Rig) -> PlayerState {
     rig.core.publish_now().clone()
@@ -125,11 +125,14 @@ fn no_command_at_rest_resumes_the_stream_and_play_goes_on_from_where_they_left_i
             source: None,
             surface: None,
         },
-        Command::AddToQueue(appended.clone()),
-        Command::PlayNext(next.clone()),
-        Command::MoveQueueItem { from: 2, to: 3 },
-        Command::RemoveQueueItem(4),
-        Command::RemoveQueueItem(1),
+        Command::AddToQueue(vec![appended.clone()]),
+        Command::PlayNext(vec![next.clone()]),
+        Command::MoveQueueItem {
+            from: QueueRow::now(2),
+            to: 3,
+        },
+        Command::RemoveQueueItem(QueueRow::now(4)),
+        Command::RemoveQueueItem(QueueRow::now(1)),
         Command::Next,
         Command::Previous,
         Command::SleepTimer(SleepRequest::Cancel),

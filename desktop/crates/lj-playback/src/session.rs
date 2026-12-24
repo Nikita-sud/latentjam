@@ -24,6 +24,14 @@
 //! empty. The one exception: should the event channel be full, a source the renderer hands back is
 //! dropped where it is (an allocator call); [`SessionStatus::dropped_events`] counts that.
 //!
+//! Each side acts on what it last heard of the other, and what it hears may be old: the renderer
+//! goes from one track into the next on its own while the control side changes the queue. So every
+//! deck has a number, and a message says which deck it is about. [`Command::Queue`] and
+//! [`Command::Unqueue`] name the deck they are meant to follow, and mean nothing once another one
+//! plays; an event names the deck it tells of. A deck the renderer began just before it was taken
+//! back is then taken as the current one ([`PlaybackSession`] keeps those it took back until the
+//! renderer hands them over), and one that ran out before its successor came goes on with it.
+//!
 //! Every source must deliver the session's own format (rate and channels): converting is the
 //! opener's job.
 
@@ -44,7 +52,9 @@ use crate::crossfade::{
     overlap_out_gain, sanitize_crossfade_seconds, soft_clip, NORMALIZATION_RAMP_MS,
 };
 use crate::model::{NowPlaying, PlaybackFailure, RepeatMode, StartCause, TrackDescriptor, TrackId};
-use crate::queue_transitions::{playback_error_recovery_traversal, previous_playback_queue_index};
+use crate::queue_transitions::{
+    playback_error_recovery_traversal, playback_queue_traversal, previous_playback_queue_index,
+};
 use crate::source::{DecoderPump, PcmSource};
 use crate::starts::PlaybackStartLedger;
 use crate::transport_fade::{ManualChange, TransportFadeState};
@@ -191,9 +201,18 @@ struct Deck {
     gain_from: f32,
     gain_to: f32,
     gain_elapsed: u64,
+    /// [`Event::Started`] was sent for it.
+    announced: bool,
 }
 
 impl Deck {
+    /// Moves to the normalisation gain `gain` over the ramp, from the one it has.
+    fn move_gain(&mut self, gain: f32, rate: u64) {
+        self.gain_from = self.gain(0, rate);
+        self.gain_to = gain;
+        self.gain_elapsed = 0;
+    }
+
     /// The normalisation gain of the frame `offset` frames on, per `normalizationRampVolume`.
     fn gain(&self, offset: u64, rate: u64) -> f32 {
         if self.gain_from == self.gain_to {
@@ -224,11 +243,12 @@ enum Command {
     /// Plays `deck` now, nothing else sounding; `false` loads it paused.
     Start(Deck, bool),
     /// A change by hand: the sound leaves, `deck` replaces the current track, the sound comes back.
-    Change(Deck, ManualChange),
-    /// The track after the current one.
-    Queue(Deck),
-    /// Forget the queued track.
-    Unqueue,
+    /// The flag says whether to play where nothing plays any more (the track had just run out).
+    Change(Deck, ManualChange, bool),
+    /// The track after the deck of the number given (nothing, if another one plays by now).
+    Queue(Deck, u64),
+    /// Forget the track queued after the deck of this number.
+    Unqueue(u64),
     Pause,
     Resume,
     /// Silence at once; every track is handed back.
@@ -242,12 +262,23 @@ enum Event {
     Started(u64),
     /// The deck `seq` played to its end.
     Finished(u64),
-    /// The last track ended with nothing queued.
-    QueueEnded,
+    /// The deck `seq` ended with nothing queued, `resumes` [`Command::Resume`]s having come
+    /// before that. Sent again when a track that might have followed it is taken back.
+    QueueEnded { seq: u64, resumes: u64 },
     /// A pause reached silence.
     Paused,
-    /// A source the control thread must drop.
-    Release(Box<dyn PcmSource>),
+    /// A deck the renderer is done with: its number, and its source, which the control thread
+    /// must drop.
+    Release(u64, Box<dyn PcmSource>),
+}
+
+/// The deck the renderer ran out of with nothing queued behind it. One queued late still follows.
+#[derive(Clone, Copy)]
+struct RanOut {
+    seq: u64,
+    resumes: u64,
+    /// Paused before or since: a late one waits for Play.
+    paused: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -269,6 +300,9 @@ pub struct SessionRenderer {
     outgoing: Option<(Deck, u64)>,
     next: Option<Deck>,
     change: Option<(Deck, ManualChange)>,
+    ran_out: Option<RanOut>,
+    /// The [`Command::Resume`]s taken so far.
+    resumes: u64,
     state: RunState,
     fade: TransportFadeState,
     fade_gain: f32,
@@ -302,8 +336,13 @@ pub struct PlaybackSession<O: SourceOpener> {
     next_seq: u64,
     current: Option<LiveDeck>,
     queued: Option<LiveDeck>,
-    /// The track the queue ended on: playback rests at its end, the row still current.
-    ended: Option<LiveDeck>,
+    /// Decks queued and taken back that the renderer has not handed over yet: it may have begun
+    /// one before it heard.
+    withdrawn: Vec<LiveDeck>,
+    /// Where playback rests with no track open.
+    rest: Option<Place>,
+    /// The [`Command::Resume`]s sent so far.
+    resumes_sent: u64,
     track_volumes: HashMap<TrackId, f32>,
     /// Smart crossfade: each seam's length, fitted by SMART to the pair (off until switched on).
     seams: SeamCrossfades<Box<dyn TransitionFitSource + Send>>,
@@ -334,12 +373,76 @@ struct LiveDeck {
     duration_ms: Option<i64>,
     cause: Option<StartCause>,
     start_ms: i64,
-    /// A start of the track (not a seek within it) once it sounds.
-    announce: bool,
+    /// The listen it belongs to is in the ledger: it sounded, or is a seek within one that did.
+    begun: bool,
     /// The opener's name for the source, for joining the next track onto it.
     link: Option<u64>,
     /// How long it sounds together with the track before it (a crossfade), when it was queued.
     overlap_ms: i64,
+    /// The deck it was queued behind (0: none).
+    after: u64,
+}
+
+/// A row of the queue and where playback is in it, to go on from there: in the same session, with
+/// no track open, or in another one ([`PlaybackSession::load`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Place {
+    pub row: usize,
+    pub position_ms: i64,
+    pub duration_ms: Option<i64>,
+    /// The queue ended on this row: Play moves on to the one after it.
+    pub over: bool,
+    /// The listen is under way: going on with it is no new start.
+    pub begun: bool,
+    /// How the listen starts, when it does.
+    pub cause: Option<StartCause>,
+}
+
+impl Place {
+    /// `row` at `position_ms`, its listen not begun.
+    pub fn new(row: usize, position_ms: i64, cause: Option<StartCause>) -> Place {
+        Place {
+            row,
+            position_ms,
+            duration_ms: None,
+            over: false,
+            begun: false,
+            cause,
+        }
+    }
+}
+
+/// Which way rows are tried when one will not open.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Search {
+    /// The rows after it.
+    Onward,
+    /// The rows after it, round to the first under repeat-all (Next).
+    Next,
+    /// The rows before it, round to the last under repeat-all (Previous).
+    Previous,
+}
+
+/// Where row `row` of `old` is in the edited queue `new`, whose playing row went from `from` to
+/// `to`; `None` when it is no longer there. Of several rows of the same track, the nearest to
+/// where it was.
+fn row_after_edit(
+    old: &[TrackDescriptor],
+    new: &[TrackDescriptor],
+    row: i32,
+    (from, to): (i32, i32),
+) -> Option<i32> {
+    if row == from {
+        return Some(to);
+    }
+    let track = old.get(row as usize)?;
+    // A track may have got another id with the edit (an opened file now found in the library).
+    let same = |t: &TrackDescriptor| {
+        t.id == track.id || (t.audio_uri.is_some() && t.audio_uri == track.audio_uri)
+    };
+    (0..new.len() as i32)
+        .filter(|i| *i != to && same(&new[*i as usize]))
+        .min_by_key(|i| (i - to - (row - from)).abs())
 }
 
 impl<O: SourceOpener> PlaybackSession<O> {
@@ -372,6 +475,8 @@ impl<O: SourceOpener> PlaybackSession<O> {
             outgoing: None,
             next: None,
             change: None,
+            ran_out: None,
+            resumes: 0,
             state: RunState::Stopped,
             fade: TransportFadeState::new(),
             fade_gain: 1.0,
@@ -401,7 +506,9 @@ impl<O: SourceOpener> PlaybackSession<O> {
             next_seq: 1,
             current: None,
             queued: None,
-            ended: None,
+            withdrawn: Vec::new(),
+            rest: None,
+            resumes_sent: 0,
             track_volumes: HashMap::new(),
             seams: SeamCrossfades::new(Box::new(NoTransitionFits)),
             ledger: PlaybackStartLedger::new(),
@@ -456,51 +563,106 @@ impl<O: SourceOpener> PlaybackSession<O> {
 
     /// Plays `tracks` from `start_index`.
     pub fn play(&mut self, tracks: Vec<TrackDescriptor>, start_index: usize) {
+        self.play_from(tracks, start_index, 0);
+    }
+
+    /// Plays `tracks` from `position_ms` of the row `start_index`.
+    pub fn play_from(
+        &mut self,
+        tracks: Vec<TrackDescriptor>,
+        start_index: usize,
+        position_ms: i64,
+    ) {
         self.queue = tracks;
         self.failed_ahead.clear();
         self.ledger.forget_queued();
-        self.play_row_on(start_index as i32, Some(StartCause::UserPick));
+        let place = Place::new(start_index, position_ms, Some(StartCause::UserPick));
+        if !self.play_row_on(&place) {
+            self.stop();
+            self.rest_at(place);
+        }
     }
 
-    /// Plays the queue's row `index`.
+    /// Plays the queue's row `index`. When neither it nor a row after it opens, playback stays as
+    /// it is.
     pub fn play_at(&mut self, index: usize) {
-        self.play_row_on(index as i32, Some(StartCause::UserPick));
+        self.play_row_on(&Place::new(index, 0, Some(StartCause::UserPick)));
     }
 
-    /// Starts row `row` and plays, paused or not before. A renderer that is paused, or fading
-    /// into a pause, is told so just before it gets the row ([`reopen`](Self::reopen)): a change
-    /// of its track alone leaves it paused, and told earlier it would play the old one while the
-    /// new one opens.
-    fn play_row_on(&mut self, row: i32, cause: Option<StartCause>) {
-        self.resume_with_row = !self.playing && self.current.is_some();
+    /// Starts `place` and plays, paused or not before; false when nothing opened, and playback is
+    /// as it was. A renderer that is paused, or fading into a pause, is told so just before it
+    /// gets the row ([`reopen`](Self::reopen)): a change of its track alone leaves it paused, and
+    /// told earlier it would play the old one while the new one opens.
+    fn play_row_on(&mut self, place: &Place) -> bool {
+        let was_playing = self.playing;
+        self.resume_with_row = !was_playing && self.current.is_some();
         self.playing = true;
-        self.start_row(row, cause);
+        let started = self.start_row(place, Search::Onward);
         self.resume_with_row = false;
+        self.playing = started || was_playing;
+        started
     }
 
-    /// Puts `tracks` in place with row `index` loaded at `position_ms`, paused (a queue restored at
-    /// launch, or rebuilt on another device). The start has no cause: nobody chose it now. A row
-    /// that will not open passes to the next, as a start does.
+    /// Puts `tracks` in place with row `index` loaded at `position_ms`, paused, as
+    /// [`load`](Self::load).
     pub fn load_paused(&mut self, tracks: Vec<TrackDescriptor>, index: usize, position_ms: i64) {
+        self.load(tracks, Place::new(index, position_ms, None), false);
+    }
+
+    /// Puts `tracks` in place at `place`, playing or paused (a queue restored at launch, or carried
+    /// to another device). A row that will not open passes to the next, as a start does; when none
+    /// opens, playback rests at `place`, and Play tries it again.
+    pub fn load(&mut self, tracks: Vec<TrackDescriptor>, place: Place, play: bool) {
         self.queue = tracks;
         self.failed_ahead.clear();
         self.playing = false;
         self.stop_sound();
-        let size = self.queue.len() as i32;
-        let mut row = index as i32;
-        let mut start_ms = position_ms.max(0);
-        while row >= 0 && row < size {
-            if self.reopen(row, start_ms, None, ManualChange::Track, true) {
+        if self.queue.is_empty() {
+            self.index = -1;
+            return;
+        }
+        let place = Place {
+            row: place.row.min(self.queue.len() - 1),
+            position_ms: place.position_ms.max(0),
+            ..place
+        };
+        if !place.over {
+            self.playing = play;
+            if self.start_row(&place, Search::Onward) {
                 return;
             }
-            row += 1;
-            start_ms = 0;
+            self.playing = false;
         }
-        self.index = if size > 0 {
-            (index as i32).min(size - 1)
-        } else {
-            -1
+        let over = place.over;
+        self.rest_at(place);
+        if over && play {
+            self.resume();
+        }
+    }
+
+    /// Rests at `place` with nothing open.
+    fn rest_at(&mut self, place: Place) {
+        self.index = place.row as i32;
+        let known = self.queue.get(place.row).and_then(|t| t.duration_ms);
+        self.rest = Some(Place {
+            duration_ms: place.duration_ms.or(known),
+            ..place
+        });
+    }
+
+    /// Where playback is, to go on from there in another session. `None`: nothing is loaded.
+    pub fn place(&self) -> Option<Place> {
+        let Some(current) = self.current.as_ref() else {
+            return self.rest.clone();
         };
+        Some(Place {
+            row: current.index.max(0) as usize,
+            position_ms: self.position_ms(),
+            duration_ms: current.duration_ms,
+            over: false,
+            begun: current.begun,
+            cause: current.cause,
+        })
     }
 
     /// Plays row `row` from its start, or loads it paused (`play` false), with the start's cause
@@ -510,11 +672,19 @@ impl<O: SourceOpener> PlaybackSession<O> {
             // Without a fade: the rest of a queue that ended under the listener's hand.
             self.stop_sound();
         }
-        if play {
-            self.play_row_on(row as i32, cause);
+        let place = Place::new(row, 0, cause);
+        let started = if play {
+            self.play_row_on(&place)
         } else {
             self.playing = false;
-            self.start_row(row as i32, cause);
+            self.start_row(&place, Search::Onward)
+        };
+        // At the end of another row, one that will not open changes nothing.
+        let at_an_end = |rest: &Place| rest.over && rest.row != row;
+        if !started && !self.rest.as_ref().is_some_and(at_an_end) {
+            // What sounds, if anything, is no longer the queue's.
+            self.stop();
+            self.rest_at(place);
         }
     }
 
@@ -544,29 +714,42 @@ impl<O: SourceOpener> PlaybackSession<O> {
         if self.playing {
             return;
         }
-        if self.current.is_none() {
-            if !self.queue.is_empty() {
-                self.playing = true;
-                let size = self.queue.len() as i32;
-                let row = self.index.clamp(0, size - 1);
-                if self.ended.is_some() {
-                    // Resting at the end of a row the queue ended on: Play moves on to the row after
-                    // it, or starts the last row again when there is none.
-                    let (next, cause) = if row + 1 < size {
-                        (row + 1, StartCause::AutoAdvance)
-                    } else if self.repeat_mode == RepeatMode::All {
-                        (0, StartCause::AutoAdvance)
-                    } else {
-                        (row, StartCause::UserPick)
-                    };
-                    self.start_row(next, Some(cause));
-                } else {
-                    self.start_row(row, Some(StartCause::UserPick));
-                }
-            }
+        if self.current.is_some() {
+            self.playing = true;
+            self.send_resume();
             return;
         }
+        if self.queue.is_empty() {
+            return;
+        }
+        let last = self.queue.len() - 1;
+        let place = match self.rest.clone() {
+            // Play moves on to the row after the one the queue ended on, or starts the last row
+            // again when there is none.
+            Some(rest) if rest.over => match rest.row {
+                row if row < last => Place::new(row + 1, 0, Some(StartCause::AutoAdvance)),
+                _ if self.repeat_mode == RepeatMode::All => {
+                    Place::new(0, 0, Some(StartCause::AutoAdvance))
+                }
+                row => Place::new(row.min(last), 0, Some(StartCause::UserPick)),
+            },
+            Some(rest) => rest,
+            None => {
+                let row = self.index.clamp(0, last as i32) as usize;
+                Place::new(row, 0, Some(StartCause::UserPick))
+            }
+        };
         self.playing = true;
+        if !self.start_row(&place, Search::Onward) {
+            self.playing = false;
+            if self.rest.is_none() {
+                self.rest_at(place);
+            }
+        }
+    }
+
+    fn send_resume(&mut self) {
+        self.resumes_sent += 1;
         self.send(Command::Resume);
     }
 
@@ -582,7 +765,8 @@ impl<O: SourceOpener> PlaybackSession<O> {
         self.playing
     }
 
-    /// The next row (repeat-all wraps); false at the end of the queue.
+    /// The next row that opens (repeat-all wraps); false when there is none, and playback stays as
+    /// it is.
     pub fn skip_next(&mut self) -> bool {
         let size = self.queue.len() as i32;
         if size == 0 {
@@ -595,12 +779,12 @@ impl<O: SourceOpener> PlaybackSession<O> {
         } else {
             return false;
         };
-        self.start_row(target, Some(StartCause::SkipNext));
-        true
+        let place = Place::new(target as usize, 0, Some(StartCause::SkipNext));
+        self.start_row(&place, Search::Next)
     }
 
     /// Previous: the row before, or the current one again past three seconds
-    /// (`previousPlaybackQueueIndex`).
+    /// (`previousPlaybackQueueIndex`). When no row before it opens, playback stays as it is.
     pub fn previous(&mut self) {
         let position = self.position_ms();
         let target = previous_playback_queue_index(
@@ -615,34 +799,52 @@ impl<O: SourceOpener> PlaybackSession<O> {
         if target == self.index {
             self.seek_to(0);
         } else {
-            self.start_row(target, Some(StartCause::SkipPrevious));
+            let place = Place::new(target as usize, 0, Some(StartCause::SkipPrevious));
+            self.start_row(&place, Search::Previous);
         }
     }
 
     /// Moves within the current track.
     pub fn seek_to(&mut self, position_ms: i64) {
-        let Some(current) = self.current.clone() else {
-            // At rest at the end of the queue: the row is loaded again, paused, at the new place.
-            if let Some(ended) = self.ended.clone() {
-                let target = match ended.duration_ms {
-                    Some(duration) if duration > 0 => position_ms.clamp(0, duration),
-                    _ => position_ms.max(0),
-                };
-                self.reopen(ended.index, target, None, ManualChange::Seek, false);
-            }
+        let Some(place) = self.place() else {
             return;
         };
-        let target = match current.duration_ms {
+        let target = match place.duration_ms {
             Some(duration) if duration > 0 => position_ms.clamp(0, duration),
             _ => position_ms.max(0),
         };
-        self.reopen(
-            current.index,
-            target,
-            current.cause,
-            ManualChange::Seek,
-            false,
-        );
+        // At rest the row is loaded again, paused, at the new place.
+        let place = Place {
+            position_ms: target,
+            ..place
+        };
+        if !self.reopen(&place, ManualChange::Seek) {
+            if let Some(rest) = self.rest.as_mut().filter(|rest| !rest.over) {
+                rest.position_ms = target;
+            }
+        }
+    }
+
+    /// The files `changed` says yes to were written anew: what is open of them is opened again
+    /// where it is, since a decoder goes by where things were in the file.
+    pub fn reread(&mut self, changed: impl Fn(&TrackDescriptor) -> bool) {
+        let hit = |deck: &Option<LiveDeck>| {
+            let row = deck.as_ref().map(|d| d.index as usize);
+            row.and_then(|row| self.queue.get(row))
+                .is_some_and(&changed)
+        };
+        let (current, queued) = (hit(&self.current), hit(&self.queued));
+        let again = |t: &&TrackDescriptor| changed(t);
+        for track in self.queue.iter().filter(again) {
+            self.failed_ahead.remove(&track.id);
+        }
+        if current {
+            if let Some(place) = self.place() {
+                self.reopen(&place, ManualChange::Seek);
+            }
+        } else if queued {
+            self.requeue();
+        }
     }
 
     pub fn set_repeat_mode(&mut self, mode: RepeatMode) {
@@ -774,13 +976,17 @@ impl<O: SourceOpener> PlaybackSession<O> {
     /// Replaces the queue, keeping the playing row at `current_index` (an edit on the queue page).
     /// The track queued behind the current one is chosen again.
     pub fn edit_queue(&mut self, tracks: Vec<TrackDescriptor>, current_index: i32) {
+        let moved = (self.index, current_index);
+        for deck in self.withdrawn.iter_mut().chain(self.queued.as_mut()) {
+            deck.index = row_after_edit(&self.queue, &tracks, deck.index, moved).unwrap_or(-1);
+        }
         self.queue = tracks;
         self.index = current_index;
         if let Some(current) = self.current.as_mut() {
             current.index = current_index;
         }
-        if let Some(ended) = self.ended.as_mut() {
-            ended.index = current_index;
+        if let Some(rest) = self.rest.as_mut() {
+            rest.row = current_index.max(0) as usize;
         }
         self.requeue();
     }
@@ -803,18 +1009,15 @@ impl<O: SourceOpener> PlaybackSession<O> {
     fn stop_sound(&mut self) {
         self.current = None;
         self.queued = None;
-        self.ended = None;
+        self.withdrawn.clear();
+        self.rest = None;
         self.send(Command::Stop);
     }
 
     /// The current position in the playing track.
     pub fn position_ms(&self) -> i64 {
         let Some(current) = self.current.as_ref() else {
-            return self
-                .ended
-                .as_ref()
-                .and_then(|ended| ended.duration_ms)
-                .unwrap_or(0);
+            return self.rest.as_ref().map_or(0, |rest| rest.position_ms);
         };
         if self.status.current_seq.load(Ordering::Acquire) != current.seq {
             return current.start_ms;
@@ -834,11 +1037,13 @@ impl<O: SourceOpener> PlaybackSession<O> {
     /// [`now_playing`](Self::now_playing) with an empty `queue`: what a caller that asks every few
     /// milliseconds needs, without copying a queue of thousands of rows each time.
     pub fn now_playing_without_queue(&self) -> NowPlaying {
-        let deck = self.current.as_ref().or(self.ended.as_ref());
-        let track = deck
-            .and_then(|deck| self.queue.get(deck.index as usize))
-            .cloned();
-        let duration_ms = deck.and_then(|deck| deck.duration_ms).unwrap_or(0);
+        let (row, duration_ms) = match (&self.current, &self.rest) {
+            (Some(deck), _) => (Some(deck.index as usize), deck.duration_ms),
+            (None, Some(rest)) => (Some(rest.row), rest.duration_ms),
+            (None, None) => (None, None),
+        };
+        let track = row.and_then(|row| self.queue.get(row)).cloned();
+        let duration_ms = duration_ms.unwrap_or(0);
         NowPlaying {
             track,
             repeat_mode: self.repeat_mode,
@@ -846,7 +1051,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
             duration_ms,
             queue_index: self.index,
             playback_start: self.ledger.current().cloned(),
-            paused_at_item_end: self.current.is_none() && self.ended.is_some(),
+            paused_at_item_end: self.rest.as_ref().is_some_and(|rest| rest.over),
             ..NowPlaying::new(self.playing)
         }
     }
@@ -883,15 +1088,21 @@ impl<O: SourceOpener> PlaybackSession<O> {
             match event {
                 Event::Started(seq) => self.on_started(seq),
                 Event::Finished(seq) => self.pumps.retain(|entry| entry.seq != seq),
-                Event::QueueEnded => {
-                    self.playing = false;
-                    self.ended = self.current.take();
-                    self.queued = None;
-                }
+                Event::QueueEnded { seq, resumes } => self.on_queue_ended(seq, resumes),
                 Event::Paused => {}
-                Event::Release(source) => drop(source),
+                Event::Release(seq, source) => {
+                    self.withdrawn.retain(|deck| deck.seq != seq);
+                    drop(source);
+                }
             }
         }
+        self.feed();
+        self.flush_backlog();
+    }
+
+    /// Keeps the decoders fed and nothing else: what the renderer did stays unread
+    /// ([`poll`](Self::poll)).
+    pub fn feed(&mut self) {
         let failures = &mut self.failures;
         self.pumps.retain_mut(|entry| {
             entry.pump.pump();
@@ -906,78 +1117,148 @@ impl<O: SourceOpener> PlaybackSession<O> {
             }
             !entry.pump.done()
         });
-        self.flush_backlog();
     }
 
     fn on_started(&mut self, seq: u64) {
-        if let Some(queued) = self.queued.take() {
-            if queued.seq == seq {
-                self.index = queued.index;
-                self.begin(&queued);
-                self.current = Some(queued);
-                self.requeue();
+        if let Some(next) = self.queued.take_if(|deck| deck.seq == seq) {
+            self.go_on_with(next);
+        } else if let Some(at) = self.withdrawn.iter().position(|deck| deck.seq == seq) {
+            // Taken back too late: it had begun.
+            let next = self.withdrawn.remove(at);
+            if next.index < 0 {
+                self.leave_removed();
                 return;
             }
-            self.queued = Some(queued);
-        }
-        if let Some(current) = self.current.clone() {
-            if current.seq == seq && current.announce {
-                self.begin(&current);
+            let track = self.queue.get(next.index as usize);
+            let gain = track.map_or(1.0, |t| self.gain_of(&t.id));
+            self.go_on_with(next);
+            self.send(Command::SetGain(seq, gain));
+        } else if let Some(current) = self.current.clone() {
+            // (Any other number is of a deck a later command has replaced.)
+            if current.seq == seq && !current.begun {
+                self.begin(current);
             }
         }
     }
 
-    fn begin(&mut self, deck: &LiveDeck) {
+    /// The renderer went on by itself to `next`.
+    fn go_on_with(&mut self, next: LiveDeck) {
+        self.index = next.index;
+        self.begin(next);
+        self.requeue();
+    }
+
+    /// `deck`, the current one from now on, began to sound.
+    fn begin(&mut self, deck: LiveDeck) {
         if let Some(track) = self.queue.get(deck.index as usize) {
-            let id = track.id.clone();
-            self.ledger.begin(id, deck.cause);
+            self.ledger.begin(track.id.clone(), deck.cause);
         }
+        self.current = Some(LiveDeck {
+            begun: true,
+            ..deck
+        });
+    }
+
+    /// The renderer went on to a row that has just left the queue: the row that follows the
+    /// current one now takes its place, or the queue has ended.
+    fn leave_removed(&mut self) {
+        for (row, cause) in self.following_rows() {
+            let place = Place::new(row as usize, 0, Some(cause));
+            if self.reopen(&place, ManualChange::Track) {
+                return;
+            }
+        }
+        let last = self.current.take();
+        self.stop();
+        self.rest_after(last);
+    }
+
+    fn on_queue_ended(&mut self, seq: u64, resumes: u64) {
+        if self.current.as_ref().map(|deck| deck.seq) != Some(seq) {
+            // A later command has replaced that track.
+            return;
+        }
+        // A track queued behind it is on its way there and will follow; of one taken back too,
+        // the renderer is still to say whether it began.
+        if self.queued.is_some() || self.withdrawn.iter().any(|deck| deck.after == seq) {
+            return;
+        }
+        // Play was pressed after the end (under a pause) and before this news: it is meant.
+        let pressed = self.playing && self.resumes_sent > resumes;
+        self.playing = false;
+        let last = self.current.take();
+        self.rest_after(last);
+        if pressed {
+            self.resume();
+        }
+    }
+
+    /// Rests at the end of `last`, the row the queue ended on.
+    fn rest_after(&mut self, last: Option<LiveDeck>) {
+        self.rest = last.map(|deck| Place {
+            row: deck.index.max(0) as usize,
+            position_ms: deck.duration_ms.unwrap_or(0),
+            duration_ms: deck.duration_ms,
+            over: true,
+            begun: deck.begun,
+            cause: deck.cause,
+        });
     }
 
     fn gain_of(&self, id: &TrackId) -> f32 {
         self.track_volumes.get(id).copied().unwrap_or(1.0)
     }
 
-    /// Opens row `row` (or the first row after it that opens) and plays it.
-    fn start_row(&mut self, row: i32, cause: Option<StartCause>) {
+    /// Opens `place`, or the first row that opens from it on as `search` says, from its start. When
+    /// none does, false, and everything stays as it is: what sounds goes on.
+    fn start_row(&mut self, place: &Place, search: Search) -> bool {
         let size = self.queue.len() as i32;
-        let mut candidate = row;
-        while candidate >= 0 && candidate < size {
-            // A row passed over because it would not open was chosen by nobody.
-            let cause = if candidate == row { cause } else { None };
-            if self.reopen(candidate, 0, cause, ManualChange::Track, true) {
-                return;
+        let row = place.row as i32;
+        let direction = if search == Search::Previous { -1 } else { 1 };
+        let wrap = search != Search::Onward && self.repeat_mode == RepeatMode::All;
+        for candidate in playback_queue_traversal(size, row, direction, wrap) {
+            let opened = if candidate == row {
+                self.reopen(place, ManualChange::Track)
+            } else if candidate == self.index && self.current.is_some() {
+                // Round to the row that plays: it goes on.
+                return false;
+            } else {
+                // A row passed over because it would not open was chosen by nobody.
+                self.reopen(
+                    &Place::new(candidate as usize, 0, None),
+                    ManualChange::Track,
+                )
+            };
+            if opened {
+                return true;
             }
-            candidate += 1;
         }
-        self.stop();
+        false
     }
 
-    fn reopen(
-        &mut self,
-        row: i32,
-        start_ms: i64,
-        cause: Option<StartCause>,
-        kind: ManualChange,
-        announce: bool,
-    ) -> bool {
-        let Some(track) = self.queue.get(row as usize).cloned() else {
+    /// Opens `place` and makes it the current track; false, and nothing changed, when it will not
+    /// open.
+    fn reopen(&mut self, place: &Place, kind: ManualChange) -> bool {
+        let Some(track) = self.queue.get(place.row).cloned() else {
             return false;
         };
-        let Some((deck, mut live)) = self.open_deck(&track, row, start_ms, cause, None) else {
+        let row = place.row as i32;
+        let opened = self.open_deck(&track, row, place.position_ms, place.cause, None);
+        let Some((deck, mut live)) = opened else {
             return false;
         };
-        live.announce = announce;
+        live.begun = place.begun;
         let sounding = self.current.is_some();
         self.index = row;
         self.queued = None;
-        self.ended = None;
+        self.withdrawn.clear();
+        self.rest = None;
         self.current = Some(live);
         if sounding {
             if self.resume_with_row {
-                self.send(Command::Resume);
+                self.send_resume();
             }
-            self.send(Command::Change(deck, kind));
+            self.send(Command::Change(deck, kind, self.playing));
         } else {
             self.send(Command::Start(deck, self.playing));
         }
@@ -1023,6 +1304,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
                     gain_from: gain,
                     gain_to: gain,
                     gain_elapsed: 0,
+                    announced: false,
                 };
                 let live = LiveDeck {
                     seq,
@@ -1030,9 +1312,10 @@ impl<O: SourceOpener> PlaybackSession<O> {
                     duration_ms,
                     cause,
                     start_ms: opened.start_ms,
-                    announce: true,
+                    begun: false,
                     link: opened.link,
                     overlap_ms: 0,
+                    after: 0,
                 };
                 Some((deck, live))
             }
@@ -1071,16 +1354,27 @@ impl<O: SourceOpener> PlaybackSession<O> {
         }
     }
 
-    /// Chooses the track behind the current one again (after any change of queue or settings).
+    /// Chooses the track behind the current one again (after any change of queue or settings). The
+    /// one queued stays with the renderer until the new one is open: the current track may end
+    /// meanwhile.
     fn requeue(&mut self) {
-        if self.queued.take().is_some() {
-            self.send(Command::Unqueue);
+        let old = self.queued.take();
+        let had = old.as_ref().map(|deck| deck.after);
+        self.withdrawn.extend(old);
+        if !self.queue_next() {
+            if let Some(after) = had {
+                self.send(Command::Unqueue(after));
+            }
         }
+    }
+
+    /// Opens and queues the track behind the current one; false when there is none.
+    fn queue_next(&mut self) -> bool {
         let Some(current) = self.current.clone() else {
-            return;
+            return false;
         };
         let Some(previous) = self.queue.get(current.index as usize).cloned() else {
-            return;
+            return false;
         };
         let rate = self.format.sample_rate as u64;
         for (row, cause) in self.following_rows() {
@@ -1111,15 +1405,17 @@ impl<O: SourceOpener> PlaybackSession<O> {
                         deck.overlap_frames = overlap_ms.max(0) as u64 * rate / 1000;
                         live.overlap_ms = overlap_ms.max(0);
                     }
+                    live.after = current.seq;
                     self.queued = Some(live);
-                    self.send(Command::Queue(deck));
-                    return;
+                    self.send(Command::Queue(deck, current.seq));
+                    return true;
                 }
                 None => {
                     self.failed_ahead.insert(next.id.clone());
                 }
             }
         }
+        false
     }
 
     fn send(&mut self, command: Command) {
@@ -1147,17 +1443,19 @@ impl<O: SourceOpener> PlaybackSession<O> {
     fn hold(&mut self, command: Command) {
         let supersedes: fn(&Command) -> bool = match &command {
             Command::Start(..) | Command::Stop => {
+                let resumes = |c: &&Command| matches!(c, Command::Resume);
+                self.resumes_sent -= self.backlog.iter().filter(resumes).count() as u64;
                 self.backlog.clear();
                 |_| false
             }
             Command::Change(..) => |c| {
                 matches!(
                     c,
-                    Command::Change(..) | Command::Queue(_) | Command::Unqueue
+                    Command::Change(..) | Command::Queue(..) | Command::Unqueue(_)
                 )
             },
-            Command::Queue(_) | Command::Unqueue => {
-                |c| matches!(c, Command::Queue(_) | Command::Unqueue)
+            Command::Queue(..) | Command::Unqueue(_) => {
+                |c| matches!(c, Command::Queue(..) | Command::Unqueue(_))
             }
             _ => |_| false,
         };
@@ -1169,7 +1467,9 @@ impl<O: SourceOpener> PlaybackSession<O> {
                 kept if supersedes(kept) => {
                     // Dropped here: its file closes on this thread, and its decoder's pump stops
                     // at the next poll (nobody reads its ring).
-                    self.backlog.remove(row);
+                    if let Some(Command::Queue(deck, _)) = self.backlog.remove(row) {
+                        self.withdrawn.retain(|live| live.seq != deck.seq);
+                    }
                 }
                 _ => {}
             }
@@ -1271,7 +1571,7 @@ impl SessionRenderer {
     }
 
     fn release(&self, deck: Deck) {
-        self.emit(Event::Release(deck.source));
+        self.emit(Event::Release(deck.seq, deck.source));
     }
 
     fn now_ms(&self) -> i64 {
@@ -1283,18 +1583,10 @@ impl SessionRenderer {
             match command {
                 Command::Start(deck, playing) => {
                     self.drop_all();
-                    let seq = deck.seq;
-                    self.current = Some(deck);
-                    self.fade.reset();
-                    self.fade_gain = 1.0;
-                    if playing {
-                        self.state = RunState::Playing;
-                        self.emit(Event::Started(seq));
-                    } else {
-                        self.state = RunState::Paused;
-                    }
+                    self.begin_anew(deck, playing);
                 }
-                Command::Change(deck, kind) => {
+                Command::Change(deck, kind, playing) => {
+                    self.ran_out = None;
                     if let Some(next) = self.next.take() {
                         self.release(next);
                     }
@@ -1309,27 +1601,39 @@ impl SessionRenderer {
                         let now = self.now_ms();
                         self.fade.begin_change(now, kind.out_ms());
                         self.change = Some((deck, kind));
+                    } else if self.state == RunState::Stopped {
+                        self.begin_anew(deck, playing);
                     } else {
                         // Nothing sounds: the change is made at once, and the state stays.
-                        if self.state == RunState::Stopped {
-                            self.state = RunState::Playing;
-                            self.fade.reset();
-                            self.fade_gain = 1.0;
-                        }
                         self.swap_in(deck);
                     }
                 }
-                Command::Queue(deck) => {
-                    if let Some(old) = self.next.replace(deck) {
+                Command::Queue(deck, after) => {
+                    if let Some(over) = self.ran_out.filter(|over| over.seq == after) {
+                        // Late: the track before it is over already.
+                        self.begin_anew(deck, !over.paused);
+                    } else if self.last_seq() != Some(after) {
+                        self.release(deck);
+                    } else if let Some(old) = self.next.replace(deck) {
                         self.release(old);
                     }
                 }
-                Command::Unqueue => {
-                    if let Some(old) = self.next.take() {
-                        self.release(old);
+                Command::Unqueue(after) => {
+                    if let Some(over) = self.ran_out.filter(|over| over.seq == after) {
+                        self.emit(Event::QueueEnded {
+                            seq: over.seq,
+                            resumes: over.resumes,
+                        });
+                    } else if self.last_seq() == Some(after) {
+                        if let Some(old) = self.next.take() {
+                            self.release(old);
+                        }
                     }
                 }
                 Command::Pause => {
+                    if let Some(over) = self.ran_out.as_mut() {
+                        over.paused = true;
+                    }
                     if self.state == RunState::Playing {
                         if let Some((deck, _)) = self.change.take() {
                             self.swap_in(deck);
@@ -1339,6 +1643,10 @@ impl SessionRenderer {
                     }
                 }
                 Command::Resume => {
+                    self.resumes += 1;
+                    if let Some(over) = self.ran_out.as_mut() {
+                        over.paused = false;
+                    }
                     if self.change.is_some() {
                         self.fade.forget_pause();
                     } else if self.current.is_some() && self.state != RunState::Stopped {
@@ -1346,6 +1654,7 @@ impl SessionRenderer {
                         self.fade.begin_resume(now, true);
                         self.fade_gain = self.fade.gain_at(now);
                         self.state = RunState::Playing;
+                        self.announce();
                     }
                 }
                 Command::Stop => {
@@ -1355,23 +1664,56 @@ impl SessionRenderer {
                 }
                 Command::SetGain(seq, gain) => {
                     let rate = self.rate;
-                    for deck in [self.current.as_mut(), self.next.as_mut()]
+                    let changing = self.change.as_mut().map(|(deck, _)| deck);
+                    for deck in [self.current.as_mut(), self.next.as_mut(), changing]
                         .into_iter()
                         .flatten()
+                        .filter(|deck| deck.seq == seq)
                     {
-                        if deck.seq == seq {
-                            let now = deck.gain(0, rate);
-                            deck.gain_from = now;
-                            deck.gain_to = gain;
-                            deck.gain_elapsed = 0;
-                        }
+                        deck.move_gain(gain, rate);
                     }
                 }
             }
         }
     }
 
+    /// The number of the deck a queued one would follow: that of the change under way, if any.
+    fn last_seq(&self) -> Option<u64> {
+        let changing = self.change.as_ref().map(|(deck, _)| deck);
+        changing.or(self.current.as_ref()).map(|deck| deck.seq)
+    }
+
+    /// `deck` with nothing before it, playing or paused at its start. In the middle of a track the
+    /// sound comes in over the resume's fade.
+    fn begin_anew(&mut self, deck: Deck, playing: bool) {
+        let within = deck.position > 0;
+        self.ran_out = None;
+        self.current = Some(deck);
+        self.fade.reset();
+        self.fade_gain = 1.0;
+        if playing {
+            self.state = RunState::Playing;
+            if within {
+                self.fade.begin_resume(self.now_ms(), true);
+                self.fade_gain = 0.0;
+            }
+            self.announce();
+        } else {
+            self.state = RunState::Paused;
+        }
+    }
+
+    /// Tells, once, that the current track sounds.
+    fn announce(&mut self) {
+        if let Some(deck) = self.current.as_mut().filter(|deck| !deck.announced) {
+            deck.announced = true;
+            let seq = deck.seq;
+            self.emit(Event::Started(seq));
+        }
+    }
+
     fn drop_all(&mut self) {
+        self.ran_out = None;
         for deck in [self.current.take(), self.next.take()]
             .into_iter()
             .flatten()
@@ -1388,7 +1730,6 @@ impl SessionRenderer {
 
     /// Replaces the current track (and any overlap) by `deck`.
     fn swap_in(&mut self, deck: Deck) {
-        let seq = deck.seq;
         if let Some(old) = self.current.replace(deck) {
             self.release(old);
         }
@@ -1396,7 +1737,7 @@ impl SessionRenderer {
             self.release(old);
         }
         if self.state == RunState::Playing {
-            self.emit(Event::Started(seq));
+            self.announce();
         }
     }
 
@@ -1431,12 +1772,14 @@ impl SessionRenderer {
             if !self.fade.active() {
                 if self.fade.change_pending() {
                     if let Some((deck, kind)) = self.change.take() {
-                        self.swap_in(deck);
                         if self.fade.pause_pending() {
-                            // Changed while the pause faded out: it stays silent.
+                            // Changed while the pause faded out: it stays silent, and has not
+                            // begun until Play.
                             self.state = RunState::Paused;
+                            self.swap_in(deck);
                             self.emit(Event::Paused);
                         } else {
+                            self.swap_in(deck);
                             self.fade.end_change(now, kind.in_ms(), true);
                         }
                         self.fade_gain = 0.0;
@@ -1550,6 +1893,7 @@ impl SessionRenderer {
             if got_frames < count {
                 if current.source.ended() {
                     // The track is over: the next one carries on in the same sample (gapless).
+                    let over = self.current.as_ref().map(|deck| deck.seq);
                     if let Some(ended) = self.current.take() {
                         let seq = ended.seq;
                         self.release(ended);
@@ -1562,14 +1906,21 @@ impl SessionRenderer {
                     }
                     match self.next.take() {
                         Some(next) => {
-                            let next_seq = next.seq;
                             self.current = Some(next);
-                            self.emit(Event::Started(next_seq));
+                            self.announce();
                         }
                         None => {
                             out[filled * channels..].fill(0.0);
                             self.state = RunState::Stopped;
-                            self.emit(Event::QueueEnded);
+                            if let Some(seq) = over {
+                                self.ran_out = Some(RanOut {
+                                    seq,
+                                    resumes: self.resumes,
+                                    paused: self.fade.pause_pending(),
+                                });
+                                let resumes = self.resumes;
+                                self.emit(Event::QueueEnded { seq, resumes });
+                            }
                             return;
                         }
                     }
@@ -1588,14 +1939,17 @@ impl SessionRenderer {
 
     fn begin_overlap(&mut self) {
         if let Some(next) = self.next.take() {
-            let seq = next.seq;
             if let Some(leaving) = self.current.replace(next) {
                 self.outgoing = Some((leaving, 0));
             }
-            self.emit(Event::Started(seq));
+            self.announce();
         }
     }
 }
 
+#[cfg(test)]
+mod late_news_tests;
+#[cfg(test)]
+mod model_tests;
 #[cfg(test)]
 mod tests;

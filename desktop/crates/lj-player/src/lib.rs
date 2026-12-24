@@ -16,14 +16,16 @@ pub mod loudness;
 pub mod opener;
 pub mod persist;
 mod player;
+pub mod queue_row;
 pub mod smart;
-pub mod source;
+mod source;
 mod state;
 
 pub use crate::core::{
     expand_opened, read_artwork, Clock, Listener, PlayerConfig, PlayerCore, OPEN_DEPTH, OPEN_LIMIT,
 };
 pub use player::Player;
+pub use queue_row::QueueRow;
 pub use smart::{ChannelPlanner, SmartAnswer, SmartPlanner, SmartRequest};
 pub use source::{QueueSource, QueueSourceKind};
 pub use state::{

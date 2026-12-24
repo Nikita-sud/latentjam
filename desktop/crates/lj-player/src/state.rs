@@ -17,6 +17,7 @@ use lj_playback::sleep_timer::SleepTimerState;
 use lj_playback::adaptive_crossfade::TransitionFit;
 
 use crate::loudness::NormalizationStatus;
+use crate::queue_row::QueueRow;
 use crate::smart::SmartAnswer;
 use crate::source::QueueSource;
 
@@ -81,7 +82,7 @@ pub enum Command {
         from: PathBuf,
         to: PathBuf,
     },
-    PlayAt(usize),
+    PlayAt(QueueRow),
     Toggle,
     Play,
     Pause,
@@ -136,12 +137,12 @@ pub enum Command {
         incoming: TrackId,
         fit: Option<TransitionFit>,
     },
-    /// Moves row `from` so it ends up at `to`.
+    /// Moves row `from` so it ends up at `to` of the queue the listener saw.
     MoveQueueItem {
-        from: usize,
+        from: QueueRow,
         to: usize,
     },
-    RemoveQueueItem(usize),
+    RemoveQueueItem(QueueRow),
     /// Every row of these tracks leaves the queue: their files were deleted (`retainQueue`,
     /// PlaybackController.kt:412). The playing one goes last, as if it ended: what plays next is
     /// none of them.
@@ -153,8 +154,14 @@ pub enum Command {
         found: Arc<[lj_core::Track]>,
         reach: Arc<lj_core::ScanReach>,
     },
-    PlayNext(TrackDescriptor),
-    AddToQueue(TrackDescriptor),
+    /// Puts the tracks right behind the playing one, in their order.
+    PlayNext(Vec<TrackDescriptor>),
+    /// Puts the tracks at the end of the queue.
+    AddToQueue(Vec<TrackDescriptor>),
+    /// These files were written anew (their tags saved): what the player has open of them, the
+    /// playing song or the one after it, is opened again where it is (`rereadFiles`,
+    /// PlaybackController.kt).
+    Reread(Vec<PathBuf>),
     /// The equalizer's curve and the output level of the output in use.
     SetEqualizer(EqSettings),
     /// The equalizer's curve only (on or off, the bands, the bass); the output level in it is
@@ -257,6 +264,8 @@ pub struct PlayerState {
     pub duration_ms: i64,
     /// Shared: a new one only when the queue changed.
     pub queue: Arc<[TrackDescriptor]>,
+    /// Which queue `queue` is, for [`PlayerState::queue_row`].
+    pub queue_version: u64,
     /// -1: no row.
     pub queue_index: i32,
     /// What the queue was started from ("Playing from"), when that is known; it comes back with
@@ -319,6 +328,14 @@ pub struct PlayerState {
 }
 
 impl PlayerState {
+    /// Row `row` of this queue, for a command about it.
+    pub fn queue_row(&self, row: usize) -> QueueRow {
+        QueueRow {
+            row,
+            seen: Some((self.queue.clone(), self.queue_version)),
+        }
+    }
+
     /// What [`last_error`](Self::last_error) is about: the sound device when it begins with
     /// [`DEVICE_ERROR`], else a file (one that would not play, or opened files that failed).
     pub fn last_error_kind(&self) -> Option<PlayerErrorKind> {
@@ -339,6 +356,7 @@ impl Default for PlayerState {
             position_ms: 0,
             duration_ms: 0,
             queue: Arc::from(Vec::new()),
+            queue_version: 0,
             queue_index: -1,
             source: None,
             repeat: RepeatMode::Off,

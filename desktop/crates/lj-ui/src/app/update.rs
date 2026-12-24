@@ -1325,7 +1325,7 @@ impl App {
             }
             QueueEvent::Double(i) => {
                 self.pick_queue_row(i);
-                self.send(Command::PlayAt(i));
+                self.send(Command::PlayAt(self.ps.queue_row(i)));
                 Task::none()
             }
             QueueEvent::Context(i, at) => {
@@ -1392,7 +1392,8 @@ impl App {
 
     fn move_queue_row(&mut self, from: usize, to: usize) {
         self.pick_queue_row(from);
-        self.send(Command::MoveQueueItem { from, to });
+        let row = self.ps.queue_row(from);
+        self.send(Command::MoveQueueItem { from: row, to });
         self.queue_sel = Some(to);
     }
 
@@ -1401,7 +1402,7 @@ impl App {
         let rows = self.queue_due.unwrap_or(self.ps.queue.len());
         self.pick_queue_row(i);
         self.queue_due = Some(rows.saturating_sub(1));
-        self.send(Command::RemoveQueueItem(i));
+        self.send(Command::RemoveQueueItem(self.ps.queue_row(i)));
     }
 
     /// The open menu is of the queue's row `i`.
@@ -1629,20 +1630,11 @@ impl App {
         match a {
             Act::Play(songs, i) => self.play(songs, i),
             Act::Shuffle(songs) => self.shuffle(songs),
-            Act::PlayNext(songs) => {
-                // Inserted one by one after the playing track: the last first keeps their order.
-                for d in self.descriptors(&songs).into_iter().rev() {
-                    self.send(Command::PlayNext(d));
-                }
-            }
-            Act::AddToQueue(songs) => {
-                for d in self.descriptors(&songs) {
-                    self.send(Command::AddToQueue(d));
-                }
-            }
+            Act::PlayNext(songs) => self.send(Command::PlayNext(self.descriptors(&songs))),
+            Act::AddToQueue(songs) => self.send(Command::AddToQueue(self.descriptors(&songs))),
             Act::Album(key) => return self.go(Page::Album(key)),
             Act::Artist(i) => return self.go(Page::Artist(self.lib.artist_tag(i))),
-            Act::QueuePlay(i) => self.send(Command::PlayAt(i)),
+            Act::QueuePlay(i) => self.send(Command::PlayAt(self.ps.queue_row(i))),
             Act::QueueRemove(i) => self.remove_queue_row(i),
             Act::QueueMove(from, to) => self.move_queue_row(from, to),
             Act::Sleep(r) => self.send(Command::SleepTimer(r)),
@@ -1777,7 +1769,7 @@ impl App {
             }
             Action::Enter => {
                 if let Some(i) = self.queue_in_hand() {
-                    self.send(Command::PlayAt(i));
+                    self.send(Command::PlayAt(self.ps.queue_row(i)));
                 } else if self.big {
                     // The page is out of sight.
                 } else if self.page == Page::ForYou {

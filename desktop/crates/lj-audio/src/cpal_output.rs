@@ -112,6 +112,15 @@ struct Events {
 }
 
 impl Events {
+    /// The stream can no longer play, and must be made again.
+    fn lose(&self, e: &cpal::Error) {
+        if let Ok(mut why) = self.why.lock() {
+            *why = Some(e.to_string());
+        }
+        self.lost.store(true, Ordering::Release);
+        self.wake();
+    }
+
     fn wake(&self) {
         if let Ok(wake) = self.wake.lock() {
             if let Some(wake) = wake.as_ref() {
@@ -278,21 +287,13 @@ where
             // says so when the default device changes (headphones plugged in, another output
             // chosen): a stream there stays on the device it was opened on.
             cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated => {
-                if let Ok(mut why) = events.why.lock() {
-                    *why = Some(e.to_string());
-                }
-                events.lost.store(true, Ordering::Release);
+                events.lose(&e);
             }
             // cpal keeps the stream running after everything else (an underrun, or the
             // PulseAudio ALSA plugin failing a delay query).
             _ => {}
         }
-        if matches!(
-            e.kind(),
-            cpal::ErrorKind::DeviceChanged
-                | cpal::ErrorKind::DeviceNotAvailable
-                | cpal::ErrorKind::StreamInvalidated
-        ) {
+        if e.kind() == cpal::ErrorKind::DeviceChanged {
             events.wake();
         }
         if reported < 5 {
@@ -377,6 +378,7 @@ impl AudioOutput for CpalOutput {
             return Err(Error::Device("start before open".into()));
         };
         let events = self.events.clone();
+        let trouble = self.events.clone();
         let (ctl_tx, ctl_rx) = mpsc::channel::<Ctl>();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<()>>();
         let thread = std::thread::Builder::new()
@@ -414,9 +416,14 @@ impl AudioOutput for CpalOutput {
                 while let Ok(c) = ctl_rx.recv() {
                     match c {
                         Ctl::Play => {
-                            let _ = stream.play();
+                            // A device that will not start again is as good as gone: the
+                            // player opens one anew.
+                            if let Err(e) = stream.play() {
+                                trouble.lose(&e);
+                            }
                         }
                         Ctl::Pause => {
+                            // Some ALSA devices cannot pause: they play the silence.
                             let _ = stream.pause();
                         }
                         Ctl::Stop => break,

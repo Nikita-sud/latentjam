@@ -1,0 +1,295 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! Commands given while the renderer's news waits unread, and rows that will not open: single
+//! cases. [`super::model_tests`] plays them at random.
+
+use super::tests::*;
+use super::*;
+
+/// Renders `frames` frames in blocks of 48 with nobody reading the news.
+fn unheard(renderer: &mut SessionRenderer, frames: usize) -> Vec<f32> {
+    let mut out = vec![0f32; frames * 2];
+    for block in out.chunks_mut(96) {
+        renderer.render(block);
+    }
+    left(&out)
+}
+
+fn shown(session: &PlaybackSession<TestOpener>) -> (bool, i32, Option<String>) {
+    let now = session.now_playing_without_queue();
+    (now.is_playing, now.queue_index, now.track.map(|t| t.id.0))
+}
+
+fn cause(session: &PlaybackSession<TestOpener>) -> Option<(String, Option<StartCause>, i64)> {
+    let start = session.ledger().current()?;
+    Some((start.track_id.0.clone(), start.cause, start.sequence))
+}
+
+fn broken() -> Spec {
+    Spec {
+        fails: true,
+        ..level(480, 0.0)
+    }
+}
+
+#[test]
+fn a_queue_edit_just_after_a_seam_keeps_the_song_that_began() {
+    let opener = TestOpener::default()
+        .with("a", level(4_800, 0.1))
+        .with("b", level(48_000, 0.2))
+        .with("c", level(48_000, 0.3));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.play(vec![track("a"), track("b")], 0);
+    run(&mut session, &mut renderer, 4_320, 48);
+    // b begins, and the queue is edited before that is known here.
+    unheard(&mut renderer, 960);
+    session.edit_queue(vec![track("a"), track("b"), track("c")], 0);
+    let out = left(&run(&mut session, &mut renderer, 48, 48));
+    assert_eq!(out[47], 0.2);
+    assert_eq!(shown(&session), (true, 1, Some("b".into())));
+    assert_eq!(
+        cause(&session),
+        Some(("b".into(), Some(StartCause::AutoAdvance), 2))
+    );
+    // b once to its end, then c.
+    let out = left(&run(&mut session, &mut renderer, 72_000, 48));
+    let b = out.iter().filter(|s| **s == 0.2).count();
+    assert_eq!(b, 48_000 - 480 - 48);
+    assert_eq!(out[71_999], 0.3);
+    assert_eq!(shown(&session), (true, 2, Some("c".into())));
+}
+
+#[test]
+fn a_song_taken_out_of_the_queue_as_it_begins_gives_way_to_the_one_after_it() {
+    for (rows, then) in [(3, Some("c")), (2, None)] {
+        let opener = TestOpener::default()
+            .with("a", level(4_800, 0.1))
+            .with("b", level(48_000, 0.2))
+            .with("c", level(48_000, 0.3));
+        let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+        let mut queue = vec![track("a"), track("b"), track("c")];
+        queue.truncate(rows);
+        session.play(queue.clone(), 0);
+        run(&mut session, &mut renderer, 4_320, 48);
+        unheard(&mut renderer, 960);
+        queue.remove(1);
+        session.edit_queue(queue, 0);
+        let out = left(&run(&mut session, &mut renderer, 14_400, 48));
+        match then {
+            Some(id) => {
+                assert_eq!(out[14_399], 0.3);
+                assert_eq!(shown(&session), (true, 1, Some(id.into())));
+            }
+            None => {
+                assert_eq!(out[14_399], 0.0);
+                assert_eq!(shown(&session), (false, 0, Some("a".into())));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_move_made_as_the_last_song_ends_plays_and_says_so() {
+    type Move = fn(&mut PlaybackSession<TestOpener>);
+    let moves: [(&str, Move, i32); 3] = [
+        ("a seek", |s| s.seek_to(50), 1),
+        ("a row", |s| s.play_at(0), 0),
+        ("previous", |s| s.previous(), 0),
+    ];
+    for (what, make, row) in moves {
+        let opener = TestOpener::default()
+            .with("a", level(48_000, 0.1))
+            .with("b", level(48_000, 0.2));
+        let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+        session.play(vec![track("a"), track("b")], 1);
+        run(&mut session, &mut renderer, 47_520, 48);
+        unheard(&mut renderer, 960);
+        make(&mut session);
+        let out = left(&run(&mut session, &mut renderer, 24_000, 48));
+        assert_eq!(out[23_999], 0.1 * (row + 1) as f32, "{what}");
+        let (playing, index, _) = shown(&session);
+        assert_eq!((playing, index), (true, row), "{what}");
+    }
+}
+
+/// The song ends while its pause still fades: a move made then stays silent, and a press of Play
+/// is not lost.
+#[test]
+fn a_song_that_ends_under_a_pause_stays_paused_until_play() {
+    for seek in [true, false] {
+        let opener = TestOpener::default().with("a", level(48_000, 0.1));
+        let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+        session.play(vec![track("a")], 0);
+        run(&mut session, &mut renderer, 47_520, 48);
+        session.pause();
+        unheard(&mut renderer, 960);
+        if seek {
+            session.seek_to(100);
+            let out = left(&run(&mut session, &mut renderer, 4_800, 48));
+            assert!(out.iter().all(|s| *s == 0.0), "sounds while paused");
+            assert!(!session.is_playing());
+        }
+        session.resume();
+        let out = left(&run(&mut session, &mut renderer, 24_000, 48));
+        assert_eq!(out[23_999], 0.1, "seek {seek}");
+        assert!(session.is_playing(), "seek {seek}");
+    }
+}
+
+/// The song ends while the one after it is being opened again.
+#[test]
+fn a_slow_file_behind_a_song_that_ends_still_follows_it() {
+    let device = Arc::new(std::sync::Mutex::new(None));
+    let opener = SlowOpener {
+        inner: TestOpener::default()
+            .with("a", level(4_800, 0.1))
+            .with("b", level(48_000, 0.2))
+            .with("c", level(48_000, 0.3)),
+        device: device.clone(),
+        heard: Default::default(),
+    };
+    let (mut session, renderer) = PlaybackSession::new(opener, config(false));
+    session.play(vec![track("a"), track("b"), track("c")], 0);
+    *device.lock().unwrap() = Some(renderer);
+    // Opening takes 200 blocks of 48 frames: a ends meanwhile.
+    session.edit_queue(vec![track("a"), track("c")], 0);
+    let mut last = 0.0;
+    for _ in 0..300 {
+        session.poll();
+        let mut block = [0f32; 96];
+        device.lock().unwrap().as_mut().unwrap().render(&mut block);
+        last = block[94];
+    }
+    assert!(last == 0.3, "{last}");
+    let now = session.now_playing_without_queue();
+    assert_eq!((now.is_playing, now.queue_index), (true, 1));
+}
+
+#[test]
+fn a_move_onto_files_that_will_not_open_leaves_the_song_playing() {
+    let opener = TestOpener::default()
+        .with("x", broken())
+        .with("a", level(480_000, 0.1))
+        .with("y", broken());
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.play(vec![track("x"), track("a"), track("y")], 1);
+    run(&mut session, &mut renderer, 48_000, 48);
+    session.skip_next();
+    session.previous();
+    session.play_at(2);
+    let out = left(&run(&mut session, &mut renderer, 24_000, 48));
+    assert!(out.iter().all(|s| *s == 0.1), "the song was cut");
+    assert_eq!(shown(&session), (true, 1, Some("a".into())));
+    assert_eq!(session.position_ms(), 1_500);
+    // Paused, it stays paused, at its place.
+    session.pause();
+    run(&mut session, &mut renderer, 24_000, 48);
+    let at = session.position_ms();
+    session.play_at(2);
+    run(&mut session, &mut renderer, 4_800, 48);
+    assert_eq!(shown(&session), (false, 1, Some("a".into())));
+    assert_eq!(session.position_ms(), at);
+}
+
+#[test]
+fn previous_passes_over_a_broken_row_backwards() {
+    let opener = TestOpener::default()
+        .with("a", level(480_000, 0.1))
+        .with("x", broken())
+        .with("c", level(480_000, 0.3));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.play(vec![track("a"), track("x"), track("c")], 2);
+    run(&mut session, &mut renderer, 4_800, 48);
+    session.previous();
+    let out = left(&run(&mut session, &mut renderer, 24_000, 48));
+    assert_eq!(out[23_999], 0.1);
+    assert_eq!(shown(&session), (true, 0, Some("a".into())));
+}
+
+/// A queue whose drive is not there: its place waits, and plays once the drive is back.
+#[test]
+fn a_place_whose_files_are_not_there_is_kept() {
+    let opener = TestOpener::default();
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.load_paused(vec![track("a"), track("b"), track("c")], 1, 700);
+    session.resume();
+    run(&mut session, &mut renderer, 480, 48);
+    assert_eq!(shown(&session), (false, 1, Some("b".into())));
+    assert_eq!(session.position_ms(), 700);
+    for (id, value) in [("a", 0.1), ("b", 0.2), ("c", 0.3)] {
+        let specs = &mut session.opener_mut().specs;
+        specs.insert(id.into(), level(480_000, value));
+    }
+    session.resume();
+    let out = left(&run(&mut session, &mut renderer, 48_000, 48));
+    assert_eq!(out[47_999], 0.2);
+    assert_eq!(session.position_ms(), 1_700);
+}
+
+#[test]
+fn a_start_made_at_rest_keeps_its_cause_until_it_sounds() {
+    for parked in [false, true] {
+        let opener = TestOpener::default()
+            .with("a", level(480_000, 0.1))
+            .with("b", level(480_000, 0.2));
+        let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+        session.play(vec![track("a"), track("b")], 0);
+        run(&mut session, &mut renderer, 4_800, 48);
+        session.pause();
+        run(&mut session, &mut renderer, 24_000, 48);
+        if parked {
+            session.park();
+        }
+        session.ledger_mut().queued_by_hand(TrackId("b".into()));
+        assert!(session.skip_next());
+        assert_eq!(cause(&session).unwrap().0, "a", "nothing began yet");
+        session.unpark();
+        session.resume();
+        run(&mut session, &mut renderer, 24_000, 48);
+        assert_eq!(
+            cause(&session),
+            Some(("b".into(), Some(StartCause::SkipNext), 2)),
+            "parked {parked}"
+        );
+        assert!(!session.ledger().is_queued_by_hand(&TrackId("b".into())));
+        // A pause within it is no new start.
+        session.pause();
+        run(&mut session, &mut renderer, 24_000, 48);
+        session.resume();
+        run(&mut session, &mut renderer, 24_000, 48);
+        assert_eq!(cause(&session).unwrap().2, 2);
+    }
+}
+
+/// A start and a seek at once ("continue" at a moment of the song) are one start.
+#[test]
+fn a_seek_made_before_a_start_is_heard_keeps_its_cause() {
+    let opener = TestOpener::default().with("a", level(480_000, 0.1));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.play(vec![track("a")], 0);
+    session.seek_to(5_000);
+    run(&mut session, &mut renderer, 24_000, 48);
+    assert_eq!(
+        cause(&session),
+        Some(("a".into(), Some(StartCause::UserPick), 1))
+    );
+    session.seek_to(1_000);
+    run(&mut session, &mut renderer, 24_000, 48);
+    assert_eq!(cause(&session).unwrap().2, 1);
+}
+
+#[test]
+fn a_gain_that_comes_during_a_change_by_hand_is_taken() {
+    let opener = TestOpener::default()
+        .with("a", level(480_000, 0.1))
+        .with("b", level(480_000, 0.5));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.play(vec![track("a"), track("b")], 0);
+    run(&mut session, &mut renderer, 4_800, 48);
+    assert!(session.skip_next());
+    run(&mut session, &mut renderer, 480, 48);
+    session.set_track_volumes(HashMap::from([(TrackId("b".into()), 0.5)]));
+    let out = left(&run(&mut session, &mut renderer, 48_000, 48));
+    assert_eq!(out[47_999], 0.25);
+}

@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex};
 
 use common::*;
 use lj_player::{
-    Command, PlayerState, ShuffleMode, SmartAnswer, SmartPlanner, SmartRequest, TrackDescriptor,
-    TrackId,
+    Command, PlayerState, QueueRow, ShuffleMode, SmartAnswer, SmartPlanner, SmartRequest,
+    TrackDescriptor, TrackId,
 };
 
 /// The planner: keeps every request for the test to answer.
@@ -142,7 +142,7 @@ fn an_answer_for_a_queue_that_changed_is_dropped() {
     });
     let first = requests.only();
     // The listener adds a track by hand while SMART chooses.
-    rig.send(Command::AddToQueue(all[3].clone()));
+    rig.send(Command::AddToQueue(vec![all[3].clone()]));
     rig.send(answer(&first, &all[1], 1));
     assert_eq!(ids(&state(&mut rig)), vec!["id:t0", "id:t3"]);
     // The pass after it plans from the new tail.
@@ -272,7 +272,7 @@ fn a_curated_start_keeps_its_rows_and_a_policy_change_drops_only_smart_rows() {
     );
     rig.send(answer(&first, &all[5], 1));
     let second = requests.only();
-    rig.send(Command::AddToQueue(all[7].clone()));
+    rig.send(Command::AddToQueue(vec![all[7].clone()]));
     rig.send(answer(&second, &all[6], 2));
     let _ = requests.take();
     assert_eq!(
@@ -305,7 +305,7 @@ fn smart_rows_that_left_the_eligible_library_go() {
         let r = requests.only();
         rig.send(answer(&r, &all[pick], pick as i32));
     }
-    rig.send(Command::AddToQueue(all[5].clone()));
+    rig.send(Command::AddToQueue(vec![all[5].clone()]));
     let _ = requests.take();
     // t1 is excluded now; t5 too, but the listener queued it.
     let eligible: HashSet<TrackId> = [0, 2, 3, 4].iter().map(|i| all[*i].id.clone()).collect();
@@ -334,13 +334,13 @@ fn a_removed_track_stays_out_until_it_is_queued_by_hand() {
     let r = requests.only();
     rig.send(answer(&r, &all[1], 1));
     let r = requests.only();
-    rig.send(Command::RemoveQueueItem(1));
+    rig.send(Command::RemoveQueueItem(QueueRow::now(1)));
     rig.send(answer(&r, &all[2], 2));
     let r = requests.only();
     assert!(r.removed.contains(&id("t1")), "{r:?}");
     // Queued by hand while SMART chooses: the answer is for another queue, and the next request,
     // made at once, no longer holds the track out.
-    rig.send(Command::AddToQueue(all[1].clone()));
+    rig.send(Command::AddToQueue(vec![all[1].clone()]));
     let next = requests.only();
     assert_eq!(next.seed.id, id("t1"));
     assert!(next.removed.is_empty(), "{next:?}");
@@ -417,8 +417,8 @@ fn an_opened_file_is_not_among_smarts_recent_tracks() {
     let (mut rig, requests) = smart_rig(None);
     rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
     rig.send(Command::OpenFiles(vec![outside]));
-    rig.send(Command::AddToQueue(all[0].clone()));
-    rig.send(Command::AddToQueue(all[1].clone()));
+    rig.send(Command::AddToQueue(vec![all[0].clone()]));
+    rig.send(Command::AddToQueue(vec![all[1].clone()]));
     rig.run_ms(300);
     let r = requests
         .take()
@@ -597,7 +597,7 @@ fn rows_planned_without_the_seeds_sound_are_planned_again_only_while_it_plays() 
         let r = requests.only();
         rig.send(answer(&r, &all[pick], pick as i32));
     }
-    rig.send(Command::AddToQueue(all[5].clone()));
+    rig.send(Command::AddToQueue(vec![all[5].clone()]));
     rig.send(Command::ReplanSmartFrom(id("t1")));
     assert_eq!(
         ids(&state(&mut rig)),
