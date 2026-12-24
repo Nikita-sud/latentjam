@@ -251,6 +251,33 @@ fn smart_may_recommend_the_library_less_hidden_and_excluded_tracks() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// An exclusions file that cannot be read (a folder has its name here) is not an empty one: it is
+/// read again before the next queue is planned, and what was read before stays in force.
+#[test]
+fn exclusions_that_could_not_be_read_are_read_before_the_next_plan() {
+    let dir = temp_dir("exclusions-unread");
+    let file = dir.join("smart_exclusions.txt");
+    std::fs::create_dir(&file).unwrap();
+    let (service, rx) = start(&dir, SmartSettings::default());
+    service.set_library(library(12), HashSet::new(), true);
+    eligible_of(&rx);
+    std::fs::remove_dir(&file).unwrap();
+    SmartExclusions::new(LinesFile::new(file.clone()))
+        .exclude_track(&lj_history::types::TrackId::new("t2"))
+        .unwrap();
+    let excluded = HashSet::from(["t2".to_string()]);
+    let _ = service.plan_queue("t0", 5);
+    assert_eq!(*service.not_recommended().1, excluded);
+    assert!(!eligible_of(&rx).contains("t2"));
+    // Unreadable again: the exclusions read before are kept.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    service.exclusions_changed();
+    let _ = service.plan_queue("t0", 5);
+    assert_eq!(*service.not_recommended().1, excluded);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_new_artist_variety_or_marked_playlist_replans_the_smart_rows_ahead() {
     let dir = temp_dir("replan");

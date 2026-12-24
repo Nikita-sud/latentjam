@@ -418,6 +418,7 @@ struct Vectors {
     /// The audio store could not be read (`audioIndexUnreadable`).
     unreadable: bool,
     signature: Signature,
+    /// When the files were last read, or last found unchanged.
     loaded_at: Instant,
     generation: u64,
 }
@@ -567,7 +568,10 @@ struct Worker {
     pages: (bool, bool),
     /// Bumped whenever a page opens (the effects' keys).
     visits: u64,
+    /// The last input, or the last try of the idle rebuild.
     last_input: Instant,
+    /// The idle rebuild could not run with what there is: it waits for an input.
+    idle_not_ready: bool,
     vectors: Option<Vectors>,
     vectors_loaded: u64,
     coverage: Option<((u64, u64), Option<LibraryVectorCoverage>)>,
@@ -762,6 +766,7 @@ impl Worker {
             pages: (false, false),
             visits: 0,
             last_input: Instant::now(),
+            idle_not_ready: false,
             vectors: None,
             vectors_loaded: 0,
             coverage: None,
@@ -834,7 +839,7 @@ impl Worker {
                 take(v.loaded_at + RELOAD_EVERY);
             }
         }
-        if self.requests.requested_at_ms() != 0 && self.smart && self.pages == (false, false) {
+        if self.idle_rebuild_waits() && self.pages == (false, false) {
             take(self.last_input + self.idle_after);
         }
         at
@@ -842,6 +847,7 @@ impl Worker {
 
     fn handle(&mut self, input: Input) -> bool {
         self.last_input = Instant::now();
+        self.idle_not_ready = false;
         match input {
             Input::Shutdown => return false,
             Input::Library {
@@ -923,9 +929,16 @@ impl Worker {
             self.run_rebuild("asked", Need::Asked);
         }
         if !map && !for_you {
-            if self.idle_rebuild_due() {
-                self.run_rebuild("idle", Need::Regions);
-                // Whatever came of it, the next try waits for another quiet spell.
+            if self.idle_rebuild_waits() && self.last_input.elapsed() >= self.idle_after {
+                if (self.on_mains)() {
+                    let outcome = self.run_rebuild("idle", Need::Regions);
+                    self.idle_not_ready = matches!(
+                        outcome,
+                        MapRebuildOutcome::NotReady | MapRebuildOutcome::Failed
+                    );
+                }
+                // Whatever came of it, and on battery too, the next try waits for another quiet
+                // spell.
                 self.last_input = Instant::now();
             }
             // Only the two pages read the rows: the memory goes back while neither is open.
@@ -998,12 +1011,13 @@ impl Worker {
     /// Reads the stored rows when none are held or the files changed: at once after the
     /// analysis stopped, at most every [`RELOAD_EVERY`] while it runs (as SMART does).
     fn ensure_vectors(&mut self) {
-        if let Some(v) = &self.vectors {
+        if let Some(v) = &mut self.vectors {
             let running = self.analysis.is_some_and(|a| a.running);
             if running && v.loaded_at.elapsed() < RELOAD_EVERY {
                 return;
             }
             if stores_signature(&self.data_dir) == v.signature {
+                v.loaded_at = Instant::now();
                 return;
             }
         }
@@ -1514,16 +1528,18 @@ impl Worker {
         }
     }
 
-    fn idle_rebuild_due(&self) -> bool {
+    /// Whether the asked-for rebuild waits only for a quiet spell on mains. What else it may lack
+    /// (a library, the end of the analysis) comes as an input, so no time is waited for then.
+    fn idle_rebuild_waits(&self) -> bool {
         self.requests.requested_at_ms() != 0
             && self.smart
+            && !self.idle_not_ready
+            && self.lib.as_ref().is_some_and(|l| !l.tracks.is_empty())
             && !self.analysis.is_some_and(|a| a.running)
-            && self.last_input.elapsed() >= self.idle_after
-            && (self.on_mains)()
     }
 
     /// `MapRebuild.run`: the rebuild, then what is left waiting.
-    fn run_rebuild(&mut self, trigger: &str, need: Need) {
+    fn run_rebuild(&mut self, trigger: &str, need: Need) -> MapRebuildOutcome {
         let started = Instant::now();
         let at_start = self.requests.run_started();
         let outcome = self.rebuild(need);
@@ -1534,6 +1550,7 @@ impl Worker {
             "[map] rebuild ({trigger}): {outcome:?} in {} ms",
             started.elapsed().as_millis()
         );
+        outcome
     }
 
     /// `MapRebuild.rebuild`: regions rediscovered with identity, then a full layout build that
