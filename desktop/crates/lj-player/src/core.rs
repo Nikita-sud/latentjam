@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use lj_audio::{OutputChoice, OutputDevice, OutputSelection};
 use lj_core::{
@@ -323,6 +324,8 @@ pub struct PlayerCore {
     clock: Clock,
     /// The clock's last time ([`Self::note_clock`]).
     clock_seen: i64,
+    /// The time of the last [`Self::tick`].
+    ticked_at: i64,
     state: PlayerState,
     published_at: i64,
     media: Option<Box<dyn MediaControls>>,
@@ -488,6 +491,7 @@ impl PlayerCore {
             queue_arc_generation: 0,
             clock,
             clock_seen: now,
+            ticked_at: now,
             state: PlayerState::default(),
             published_at: i64::MIN / 2,
             media: None,
@@ -615,11 +619,15 @@ impl PlayerCore {
 
     /// How the thread that drives the player learns of news from other threads, so that while
     /// [`idle`](Self::idle) it can sleep with no timer: `wake` is called when the device reports
-    /// or the list of devices changes, when a loudness scan ends and when a cover read for the
-    /// media controls is ready. The thread answers with a [`tick`](Self::tick).
+    /// or the list of devices changes, when a loudness scan ends, when the file of the next track is
+    /// open (from now on another thread opens it) and when a cover read for the media controls is
+    /// ready. The thread answers with a [`tick`](Self::tick).
     pub fn set_wake(&mut self, wake: Wake) {
         self.output.set_wake(wake.clone());
         self.normalizer.set_wake(wake.clone());
+        if let Some(s) = self.session.as_mut() {
+            s.opener_mut().set_wake(wake.clone());
+        }
         self.wake = Some(wake);
     }
 
@@ -764,7 +772,10 @@ impl PlayerCore {
             equalizer: self.config.equalizer,
             ring_frames,
         };
-        let opener = AppOpener::new(self.factory.clone(), format, ring_frames);
+        let mut opener = AppOpener::new(self.factory.clone(), format, ring_frames);
+        if let Some(wake) = &self.wake {
+            opener.set_wake(wake.clone());
+        }
         let (mut session, mut renderer) = PlaybackSession::new(opener, config);
         if let Err(e) = self
             .output
@@ -1938,6 +1949,8 @@ impl PlayerCore {
             return;
         }
         let now = self.note_clock();
+        let passed = Duration::from_millis(now.saturating_sub(self.ticked_at).max(0) as u64);
+        self.ticked_at = now;
         while let Some(event) = self.output.poll_event() {
             match event {
                 OutputEvent::DeviceChanged => {
@@ -1981,6 +1994,8 @@ impl PlayerCore {
             self.ensure_session();
         }
         if let Some(s) = self.session.as_mut() {
+            s.opener_mut().time_passed(passed);
+        }
         self.hear_session();
         if let Some(s) = self.session.as_mut() {
             let failures = s.take_failures();

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Commands given while the renderer's news waits unread, and rows that will not open: single
-//! cases. [`super::model_tests`] plays them at random.
+//! cases, and tracks that open late. [`super::model_tests`] plays them at random.
 
 use super::tests::*;
 use super::*;
@@ -17,12 +17,14 @@ fn unheard(renderer: &mut SessionRenderer, frames: usize) -> Vec<f32> {
     left(&out)
 }
 
-fn shown(session: &PlaybackSession<TestOpener>) -> (bool, i32, Option<String>) {
+fn shown<O: SourceOpener>(session: &PlaybackSession<O>) -> (bool, i32, Option<String>) {
     let now = session.now_playing_without_queue();
     (now.is_playing, now.queue_index, now.track.map(|t| t.id.0))
 }
 
-fn cause(session: &PlaybackSession<TestOpener>) -> Option<(String, Option<StartCause>, i64)> {
+fn cause<O: SourceOpener>(
+    session: &PlaybackSession<O>,
+) -> Option<(String, Option<StartCause>, i64)> {
     let start = session.ledger().current()?;
     Some((start.track_id.0.clone(), start.cause, start.sequence))
 }
@@ -337,3 +339,138 @@ fn a_row_picked_as_the_song_ends_under_its_pause_plays() {
     }
 }
 
+/// Opens the track to follow when the test says, as another thread does.
+#[derive(Default)]
+struct Elsewhere {
+    inner: TestOpener,
+    asked: Vec<(u64, String)>,
+    done: VecDeque<(u64, String)>,
+}
+
+impl Elsewhere {
+    fn with(songs: &[(&str, Spec)]) -> Elsewhere {
+        let with = |o: TestOpener, (id, spec): &(&str, Spec)| o.with(id, *spec);
+        Elsewhere {
+            inner: songs.iter().fold(TestOpener::default(), with),
+            ..Elsewhere::default()
+        }
+    }
+
+    /// The `n`th file asked for is open now.
+    fn finish(&mut self, n: usize) {
+        self.done.push_back(self.asked[n].clone());
+    }
+
+    fn asked(&self) -> Vec<&str> {
+        self.asked.iter().map(|(_, id)| id.as_str()).collect()
+    }
+}
+
+impl SourceOpener for Elsewhere {
+    fn open(&mut self, track: &TrackDescriptor, start_ms: i64) -> lj_core::Result<OpenedSource> {
+        self.inner.open(track, start_ms)
+    }
+    fn open_ahead(
+        &mut self,
+        request: u64,
+        track: &TrackDescriptor,
+        _after: Option<u64>,
+    ) -> Option<lj_core::Result<OpenedSource>> {
+        self.asked.push((request, track.id.0.clone()));
+        None
+    }
+    fn opened_ahead(&mut self) -> Option<(u64, lj_core::Result<OpenedSource>)> {
+        let (request, id) = self.done.pop_front()?;
+        Some((request, self.inner.open(&track(&id), 0)))
+    }
+}
+
+fn row(ids: &[&str]) -> Vec<TrackDescriptor> {
+    ids.iter().map(|id| track(id)).collect()
+}
+
+#[test]
+fn a_file_no_longer_wanted_is_dropped_when_it_opens() {
+    let opener = Elsewhere::with(&[
+        ("a", level(48_000, 0.1)),
+        ("b", level(48_000, 0.2)),
+        ("c", level(48_000, 0.3)),
+    ]);
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.play(row(&["a", "b", "c"]), 0);
+    session.edit_queue(row(&["a", "c", "b"]), 0);
+    // Changes that leave c the next song do not ask for it again.
+    session.edit_queue(row(&["a", "c"]), 0);
+    session.set_repeat_mode(RepeatMode::All);
+    assert_eq!(session.opener_mut().asked(), ["b", "c"]);
+    // The later one opens first.
+    session.opener_mut().finish(1);
+    session.opener_mut().finish(0);
+    let out = left(&run(&mut session, &mut renderer, 72_000, 48));
+    assert!(out[..48_000].iter().all(|s| *s == 0.1));
+    assert!(out[48_000..].iter().all(|s| *s == 0.3), "c, with no gap");
+    assert_eq!(shown(&session), (true, 1, Some("c".into())));
+    // Written anew, it is.
+    let before = session.opener_mut().asked.len();
+    session.reread(|t| t.id.0 == "a");
+    session.reread(|t| t.id.0 == "b");
+    assert_eq!(session.opener_mut().asked.len(), before + 1);
+}
+
+/// The song ends while the next is being opened: it is waited for, whatever comes of it.
+#[test]
+fn a_song_that_opens_late_or_not_at_all() {
+    for (opens, then) in [(true, 0.2), (false, 0.0)] {
+        let b = if opens { level(48_000, 0.2) } else { broken() };
+        let opener = Elsewhere::with(&[("a", level(4_800, 0.1)), ("b", b)]);
+        let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+        session.play(row(&["a", "b"]), 0);
+        run(&mut session, &mut renderer, 9_600, 48);
+        assert_eq!(shown(&session), (true, 0, Some("a".into())));
+        assert_eq!(session.position_ms(), 100);
+        session.opener_mut().finish(0);
+        let out = left(&run(&mut session, &mut renderer, 4_800, 48));
+        assert_eq!(out[4_799], then);
+        let row = i32::from(opens);
+        assert_eq!((shown(&session).0, shown(&session).1), (opens, row));
+        assert_eq!(session.take_failures().len(), usize::from(!opens));
+    }
+}
+
+#[test]
+fn a_song_taken_out_does_not_begin_while_the_one_after_it_opens() {
+    let opener = Elsewhere::with(&[
+        ("a", level(4_800, 0.1)),
+        ("b", level(48_000, 0.2)),
+        ("c", level(48_000, 0.3)),
+    ]);
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.play(row(&["a", "b", "c"]), 0);
+    session.opener_mut().finish(0);
+    run(&mut session, &mut renderer, 480, 48);
+    session.edit_queue(row(&["a", "c"]), 0);
+    let out = left(&run(&mut session, &mut renderer, 9_600, 48));
+    assert!(!out.contains(&0.2), "b began");
+    session.opener_mut().finish(1);
+    let out = left(&run(&mut session, &mut renderer, 480, 48));
+    assert_eq!(out[479], 0.3);
+}
+
+/// Files that fail one after another are told of together.
+#[test]
+fn a_row_of_broken_files_is_told_of_at_once() {
+    let opener = Elsewhere::with(&[
+        ("a", level(48_000, 0.1)),
+        ("x", broken()),
+        ("y", broken()),
+        ("b", level(48_000, 0.2)),
+    ]);
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.play(row(&["a", "x", "y", "b"]), 0);
+    for (n, told) in [(0, 0), (1, 0), (2, 2)] {
+        session.opener_mut().finish(n);
+        run(&mut session, &mut renderer, 480, 48);
+        assert_eq!(session.take_failures().len(), told, "file {n}");
+    }
+    assert_eq!(session.opener_mut().asked(), ["x", "y", "b"]);
+}

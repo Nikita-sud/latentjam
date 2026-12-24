@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Random listening: commands, blocks of sound and reads of the renderer's news in any order,
-//! blocks sounding while a file opens too. Each round then settles and is played out, and what is
+//! blocks sounding while a file opens too, and the file of the next song opened late, after others
+//! asked for since, or not at all. Each round then settles and is played out, and what is
 //! heard is held against what is shown. The seeds are fixed; the "device" is a loop here.
 
 use std::sync::Mutex;
@@ -42,6 +43,8 @@ struct Files {
     device: Device,
     lengths: Vec<u64>,
     dice: Dice,
+    /// Being opened elsewhere, those no longer wanted too: they come back in any order.
+    elsewhere: Vec<(u64, TrackDescriptor)>,
 }
 
 fn song(track: &TrackDescriptor) -> usize {
@@ -73,6 +76,28 @@ impl SourceOpener for Files {
             link: None,
         })
     }
+
+    fn open_ahead(
+        &mut self,
+        request: u64,
+        track: &TrackDescriptor,
+        _after: Option<u64>,
+    ) -> Option<lj_core::Result<OpenedSource>> {
+        if self.dice.roll(3) == 0 {
+            return Some(self.open(track, 0));
+        }
+        self.elsewhere.push((request, track.clone()));
+        None
+    }
+
+    fn opened_ahead(&mut self) -> Option<(u64, lj_core::Result<OpenedSource>)> {
+        if self.elsewhere.is_empty() || self.dice.roll(5) > 0 {
+            return None;
+        }
+        let which = self.dice.roll(self.elsewhere.len() as u64) as usize;
+        let (request, track) = self.elsewhere.swap_remove(which);
+        Some((request, self.open(&track, 0)))
+    }
 }
 
 struct Room {
@@ -102,6 +127,7 @@ impl Room {
             device: device.clone(),
             lengths,
             dice: Dice(seed | 1),
+            elsewhere: Vec::new(),
         };
         let config = SessionConfig {
             format: PcmFormat {
@@ -256,10 +282,15 @@ fn round(seed: u64) {
     // Whatever was done: the row shown is the row that sounds, and silence is shown as such.
     room.session.set_crossfade_seconds(0);
     room.settle(1_500);
+    while room.session.opening.is_some() {
+        room.settle(10);
+    }
     let before = (room.shown(), room.session.index());
     let playing = room.session.is_playing();
     let heard = room.heard();
-    if (room.shown(), room.session.index()) == before && room.session.is_playing() == playing {
+    // (A short song may have ended since, with the next one still to be opened.)
+    let same = (room.shown(), room.session.index()) == before && room.session.opening.is_none();
+    if same && room.session.is_playing() == playing {
         let expected = playing.then_some(room.shown()).flatten();
         assert_eq!(heard, expected, "heard, shown; {}", context(&room));
         if let Some(n) = heard {
@@ -269,11 +300,11 @@ fn round(seed: u64) {
     }
     // At a seam of songs shorter than a file takes to open, the two may differ for a moment.
     let agree = |room: &Room| room.session.status().sounding() == room.session.is_playing();
-    for _ in 0..5 {
-        if !agree(&room) {
-            sound(&room.device, 1);
-            room.session.poll();
-        }
+    let mut looks = 0;
+    while !agree(&room) && looks < 5 {
+        looks += i32::from(room.session.opening.is_none());
+        sound(&room.device, 1);
+        room.session.poll();
     }
     assert!(agree(&room), "sounding, playing; {}", context(&room));
 

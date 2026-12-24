@@ -3,17 +3,35 @@
 
 //! Opens queue rows for the session: the app's decoders, converted to the session's format
 //! through a [`Chain`], so the next track of a gapless join goes through the same resampler.
+//!
+//! The track to follow the one that plays is opened on a thread of its own, there for that one
+//! open: a disk that has to spin up, or a share that no longer answers, would else hold up the
+//! thread that feeds the current one. One file at a time is opened so. One that never comes back
+//! is given up after a while ([`WANTED_FOR`], [`UNWANTED_FOR`]) and its thread left to itself.
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
+use std::time::Duration;
 
-use lj_core::{Decoder, DecoderFactory, Error, PcmFormat, Result, SeekWarmup};
+use lj_core::{ChannelLayout, Decoder, DecoderFactory, Error, PcmFormat, Result, SeekWarmup, Wake};
 use lj_playback::model::TrackDescriptor;
 use lj_playback::session::{OpenedSource, SourceOpener};
-use lj_playback::source::DecoderPump;
+use lj_playback::source::{DecoderPump, RingSource};
 
-use crate::chain::{Chain, SegmentReader, WeakChain};
+use crate::chain::{Chain, WeakChain};
+
+/// How long the track to follow may take to open before the row after it is tried. A disk spins up
+/// in some seconds; a long MP3 file without a frame count is read whole, on a slow share for much
+/// of a minute. Doubled for every open given up that has not come back: a drive that is gone gets
+/// ever fewer threads.
+const WANTED_FOR: Duration = Duration::from_secs(60);
+/// How long one that is no longer wanted may hold up the one that is.
+const UNWANTED_FOR: Duration = Duration::from_secs(10);
+/// The most one step of time counts for: a longer one is a computer that slept, or a player at
+/// rest, which nobody asks for the time.
+const LONGEST_STEP: Duration = Duration::from_secs(1);
 
 /// The app's decoders as the session's [`SourceOpener`].
 pub struct AppOpener {
@@ -24,6 +42,148 @@ pub struct AppOpener {
     /// place in it. Entries of chains that are gone are dropped at the next open.
     links: HashMap<u64, (WeakChain, u64)>,
     next_link: u64,
+    /// Tells the player's thread that a file is open.
+    wake: Option<Wake>,
+    under_way: Option<UnderWay>,
+    /// Asked for while another file was being opened.
+    waiting: Option<Order>,
+    /// The opens given up that have not come back.
+    lost: Vec<Receiver<Result<Ahead>>>,
+}
+
+/// A track to be opened ahead: the number it was asked for under, and the source it is joined onto.
+struct Order {
+    request: u64,
+    track: TrackDescriptor,
+    after: Option<u64>,
+}
+
+/// The open going on now.
+struct UnderWay {
+    request: u64,
+    after: Option<u64>,
+    answer: Receiver<Result<Ahead>>,
+    ran: Duration,
+    wanted: bool,
+}
+
+/// What the opening thread gives.
+enum Ahead {
+    /// Of the kind the track before it is: it can go through the same chain.
+    Joins(Box<dyn Decoder>, Option<i64>),
+    Alone(Converted),
+}
+
+/// A track being converted, the start of it already in its ring.
+struct Converted {
+    source: RingSource,
+    pump: DecoderPump,
+    chain: WeakChain,
+    segment: u64,
+    duration_ms: Option<i64>,
+    start_ms: i64,
+}
+
+/// Queues `decoder` into `chain` and makes its first sound, so the renderer has some as soon as
+/// the track is handed over.
+fn convert(
+    chain: &Chain,
+    decoder: Box<dyn Decoder>,
+    (format, ring_frames): (PcmFormat, usize),
+    duration_ms: Option<i64>,
+    start_ms: i64,
+) -> Result<Converted> {
+    let reader = chain.attach(decoder);
+    let (_, segment) = reader.chain();
+    let (mut pump, source) = DecoderPump::with_producer(Box::new(reader), format, ring_frames)?;
+    pump.pump();
+    Ok(Converted {
+        source,
+        pump,
+        chain: chain.downgrade(),
+        segment,
+        duration_ms,
+        start_ms,
+    })
+}
+
+/// A chain of its own for the tracks `decoder` is the first of.
+fn chain_for(decoder: &dyn Decoder, format: PcmFormat) -> Result<Chain> {
+    Chain::with_layout(decoder.format(), decoder.channel_layout(), format)
+}
+
+fn decoder_of(factory: &dyn DecoderFactory, track: &TrackDescriptor) -> Result<Box<dyn Decoder>> {
+    let path = track
+        .audio_uri
+        .as_deref()
+        .ok_or_else(|| Error::Unsupported("the track has no file".into()))?;
+    let mut decoder = factory.open(Path::new(path))?;
+    decoder.set_seek_warmup(SeekWarmup::Full);
+    Ok(decoder)
+}
+
+/// Opens `track`, on any thread. `joins`: what it has to be like to go on in the chain of the
+/// track before it.
+fn open_ahead(
+    factory: &dyn DecoderFactory,
+    track: &TrackDescriptor,
+    joins: Option<(PcmFormat, ChannelLayout)>,
+    to: (PcmFormat, usize),
+) -> Result<Ahead> {
+    let decoder = decoder_of(factory, track)?;
+    let duration_ms = duration_of(decoder.as_ref(), track);
+    if joins == Some((decoder.format(), decoder.channel_layout())) {
+        return Ok(Ahead::Joins(Box::new(Begun::new(decoder)), duration_ms));
+    }
+    let chain = chain_for(decoder.as_ref(), to.0)?;
+    convert(&chain, decoder, to, duration_ms, 0).map(Ahead::Alone)
+}
+
+/// A decoder whose first block has been read.
+struct Begun {
+    decoder: Box<dyn Decoder>,
+    first: Option<Result<usize>>,
+    block: Vec<f32>,
+}
+
+impl Begun {
+    fn new(mut decoder: Box<dyn Decoder>) -> Begun {
+        let mut block = Vec::new();
+        let first = Some(decoder.read(&mut block));
+        Begun {
+            decoder,
+            first,
+            block,
+        }
+    }
+}
+
+impl Decoder for Begun {
+    fn format(&self) -> PcmFormat {
+        self.decoder.format()
+    }
+    fn duration_ms(&self) -> Option<u64> {
+        self.decoder.duration_ms()
+    }
+    fn read(&mut self, out: &mut Vec<f32>) -> Result<usize> {
+        match self.first.take() {
+            Some(first) => {
+                *out = std::mem::take(&mut self.block);
+                first
+            }
+            None => self.decoder.read(out),
+        }
+    }
+    fn seek(&mut self, ms: u64) -> Result<u64> {
+        self.first = None;
+        self.decoder.seek(ms)
+    }
+    fn channel_layout(&self) -> ChannelLayout {
+        self.decoder.channel_layout()
+    }
+    fn set_seek_warmup(&mut self, warmup: SeekWarmup) {
+        self.decoder.set_seek_warmup(warmup);
+    }
 }
 
 impl AppOpener {
@@ -39,41 +199,101 @@ impl AppOpener {
             ring_frames,
             links: HashMap::new(),
             next_link: 1,
+            wake: None,
+            under_way: None,
+            waiting: None,
+            lost: Vec::new(),
         }
     }
 
-    fn decoder(&self, track: &TrackDescriptor) -> Result<Box<dyn Decoder>> {
-        let path = track
-            .audio_uri
-            .as_deref()
-            .ok_or_else(|| Error::Unsupported("the track has no file".into()))?;
-        let mut decoder = self.factory.open(Path::new(path))?;
-        decoder.set_seek_warmup(SeekWarmup::Full);
-        Ok(decoder)
+    /// From now on the track to follow is opened on a thread of its own, which calls `wake` when
+    /// it is done. Without a wake there is nobody to tell, and it is opened where it is asked for.
+    pub fn set_wake(&mut self, wake: Wake) {
+        self.wake = Some(wake);
     }
 
-    fn opened(
-        &mut self,
-        reader: SegmentReader,
-        duration_ms: Option<i64>,
-        start_ms: i64,
-    ) -> Result<OpenedSource> {
-        let (chain, segment) = reader.chain();
-        let (mut pump, source) =
-            DecoderPump::with_producer(Box::new(reader), self.format, self.ring_frames)?;
-        // The first block now, so the renderer has sound as soon as the track is handed over.
-        pump.pump();
+    /// `step` has passed since the last call, for the limits on an open that does not come back.
+    pub fn time_passed(&mut self, step: Duration) {
+        if let Some(open) = self.under_way.as_mut() {
+            open.ran += step.min(LONGEST_STEP);
+        }
+    }
+
+    fn opened(&mut self, converted: Converted) -> OpenedSource {
         self.links.retain(|_, (chain, _)| chain.upgrade().is_some());
         let link = self.next_link;
         self.next_link += 1;
-        self.links.insert(link, (chain.downgrade(), segment));
-        Ok(OpenedSource {
-            source: Box::new(source),
-            pump: Some(pump),
-            duration_ms,
-            start_ms,
+        self.links
+            .insert(link, (converted.chain, converted.segment));
+        OpenedSource {
+            source: Box::new(converted.source),
+            pump: Some(converted.pump),
+            duration_ms: converted.duration_ms,
+            start_ms: converted.start_ms,
             link: Some(link),
-        })
+        }
+    }
+
+    /// `decoder` behind the source `after`: in its chain if it can still join that one.
+    fn joined(
+        &mut self,
+        decoder: Box<dyn Decoder>,
+        duration_ms: Option<i64>,
+        after: Option<u64>,
+    ) -> Result<OpenedSource> {
+        let joined = after
+            .and_then(|link| self.links.get(&link))
+            .and_then(|(chain, segment)| Some((chain.upgrade()?, *segment)))
+            .filter(|(chain, segment)| {
+                chain.can_join(*segment, decoder.format(), decoder.channel_layout())
+            })
+            .map(|(chain, _)| chain);
+        let chain: Chain = match joined {
+            Some(chain) => chain,
+            None => chain_for(decoder.as_ref(), self.format)?,
+        };
+        let to = (self.format, self.ring_frames);
+        let converted = convert(&chain, decoder, to, duration_ms, 0)?;
+        Ok(self.opened(converted))
+    }
+
+    /// Opens the file on a thread of its own; when there can be none, here.
+    fn start(&mut self, order: Order, wake: Wake) -> Option<Result<OpenedSource>> {
+        let joins = order.after.and_then(|link| self.links.get(&link));
+        let joins = joins.and_then(|(chain, _)| chain.upgrade());
+        let joins = joins.map(|chain| chain.takes());
+        let (tell, answer) = mpsc::channel();
+        let (factory, track) = (self.factory.clone(), order.track.clone());
+        let to = (self.format, self.ring_frames);
+        let thread = std::thread::Builder::new()
+            .name("next-song".into())
+            .spawn(move || {
+                // Without the player nobody listens any more.
+                if tell
+                    .send(open_ahead(factory.as_ref(), &track, joins, to))
+                    .is_ok()
+                {
+                    wake();
+                }
+            });
+        if thread.is_err() {
+            return Some(self.open_here(&order.track, order.after));
+        }
+        self.under_way = Some(UnderWay {
+            request: order.request,
+            after: order.after,
+            answer,
+            ran: Duration::ZERO,
+            wanted: true,
+        });
+        None
+    }
+
+    fn open_here(&mut self, track: &TrackDescriptor, after: Option<u64>) -> Result<OpenedSource> {
+        match after {
+            Some(link) => self.open_after(track, link),
+            None => self.open(track, 0),
+        }
     }
 }
 
@@ -86,35 +306,91 @@ fn duration_of(decoder: &dyn Decoder, track: &TrackDescriptor) -> Option<i64> {
 
 impl SourceOpener for AppOpener {
     fn open(&mut self, track: &TrackDescriptor, start_ms: i64) -> Result<OpenedSource> {
-        let mut decoder = self.decoder(track)?;
+        let mut decoder = decoder_of(self.factory.as_ref(), track)?;
         let duration_ms = duration_of(decoder.as_ref(), track);
         let start_ms = if start_ms > 0 {
             decoder.seek(start_ms as u64)?.min(i64::MAX as u64) as i64
         } else {
             0
         };
-        let chain = Chain::with_layout(decoder.format(), decoder.channel_layout(), self.format)?;
-        let reader = chain.attach(decoder);
-        self.opened(reader, duration_ms, start_ms)
+        let chain = chain_for(decoder.as_ref(), self.format)?;
+        let to = (self.format, self.ring_frames);
+        let converted = convert(&chain, decoder, to, duration_ms, start_ms)?;
+        Ok(self.opened(converted))
     }
 
     fn open_after(&mut self, track: &TrackDescriptor, link: u64) -> Result<OpenedSource> {
-        let decoder = self.decoder(track)?;
+        let decoder = decoder_of(self.factory.as_ref(), track)?;
         let duration_ms = duration_of(decoder.as_ref(), track);
-        let joined = self
-            .links
-            .get(&link)
-            .and_then(|(chain, segment)| Some((chain.upgrade()?, *segment)))
-            .filter(|(chain, segment)| {
-                chain.can_join(*segment, decoder.format(), decoder.channel_layout())
-            })
-            .map(|(chain, _)| chain);
-        let chain: Chain = match joined {
-            Some(chain) => chain,
-            None => Chain::with_layout(decoder.format(), decoder.channel_layout(), self.format)?,
+        self.joined(decoder, duration_ms, Some(link))
+    }
+
+    fn open_ahead(
+        &mut self,
+        request: u64,
+        track: &TrackDescriptor,
+        after: Option<u64>,
+    ) -> Option<Result<OpenedSource>> {
+        let Some(wake) = self.wake.clone() else {
+            return Some(self.open_here(track, after));
         };
-        let reader = chain.attach(decoder);
-        self.opened(reader, duration_ms, 0)
+        let order = Order {
+            request,
+            track: track.clone(),
+            after,
+        };
+        if let Some(open) = self.under_way.as_mut() {
+            open.wanted = false;
+            self.waiting = Some(order);
+            return None;
+        }
+        self.start(order, wake)
+    }
+
+    fn opened_ahead(&mut self) -> Option<(u64, Result<OpenedSource>)> {
+        // One that came back after it was given up: its file is closed here.
+        self.lost
+            .retain(|lost| matches!(lost.try_recv(), Err(TryRecvError::Empty)));
+        let answer = match self.under_way.as_ref()?.answer.try_recv() {
+            Ok(answer) => Some(answer),
+            Err(TryRecvError::Disconnected) => {
+                Some(Err(Error::Decode("the file could not be opened".into())))
+            }
+            Err(TryRecvError::Empty) => None,
+        };
+        let open = self.under_way.take()?;
+        if answer.is_none() {
+            let limit = match open.wanted {
+                true => WANTED_FOR * (1 << self.lost.len().min(6)),
+                false => UNWANTED_FOR,
+            };
+            if open.ran < limit {
+                self.under_way = Some(open);
+                return None;
+            }
+            self.lost.push(open.answer);
+        }
+        if open.wanted {
+            let given_up = || Err(Error::Io(std::io::ErrorKind::TimedOut.into()));
+            let opened = match answer.unwrap_or_else(given_up) {
+                Ok(Ahead::Alone(converted)) => Ok(self.opened(converted)),
+                Ok(Ahead::Joins(decoder, duration_ms)) => {
+                    self.joined(decoder, duration_ms, open.after)
+                }
+                Err(error) => Err(error),
+            };
+            return Some((open.request, opened));
+        }
+        let (order, wake) = (self.waiting.take()?, self.wake.clone()?);
+        let request = order.request;
+        Some((request, self.start(order, wake)?))
+    }
+
+    fn forget_ahead(&mut self) {
+        self.waiting = None;
+        if let Some(open) = self.under_way.as_mut() {
+            open.wanted = false;
+        }
     }
 }
 
