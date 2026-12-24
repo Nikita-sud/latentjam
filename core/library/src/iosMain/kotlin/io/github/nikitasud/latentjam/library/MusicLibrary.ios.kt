@@ -12,8 +12,10 @@ import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.autoreleasepool
 import kotlinx.cinterop.readBytes
+import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -34,6 +36,7 @@ import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataReleaseDate
 import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataUserGenre
 import platform.AVFoundation.AVMetadataItem
 import platform.AVFoundation.AVURLAsset
+import platform.AVFoundation.AVURLAssetPreferPreciseDurationAndTimingKey
 import platform.AVFoundation.commonKey
 import platform.AVFoundation.commonMetadata
 import platform.AVFoundation.dataValue
@@ -61,6 +64,12 @@ import platform.MediaPlayer.MPMediaLibraryAuthorizationStatusAuthorized
 import platform.MediaPlayer.MPMediaLibraryAuthorizationStatusDenied
 import platform.MediaPlayer.MPMediaLibraryAuthorizationStatusRestricted
 import platform.MediaPlayer.MPMediaQuery
+import platform.posix.O_RDONLY
+import platform.posix.SEEK_END
+import platform.posix.lseek
+import platform.posix.pread
+import platform.posix.close as posixClose
+import platform.posix.open as posixOpen
 import kotlin.coroutines.resume
 
 /**
@@ -729,7 +738,7 @@ internal class IosMusicLibrary(
         filesRead++
         coverNotWritten -= relativePath
         val url = fileUrl(absolutePath)
-        val asset = AVURLAsset(url, null)
+        val asset = AVURLAsset(url, lengthOptions(absolutePath))
 
         var title: String? = null
         var artist: String? = null
@@ -782,6 +791,20 @@ internal class IosMusicLibrary(
             albumArtist = metadata.rawString("ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST", "ALBUM%20ARTIST", "TPE2", "aART"),
             coverFile = artwork?.let { cacheArtwork(it, onNotWritten = { coverNotWritten += relativePath }) },
         )
+    }
+
+    /**
+     * How the file at [path] is opened: with precise timing for the Ogg formats, whose length the system otherwise
+     * guesses from the bitrate it first meets (a song that starts quietly read several times too long).
+     *
+     * Not for the others, whose lengths are right without it: the length is part of what a song's analysis is filed
+     * under, and any change of it, however small, has the song analysed again. Nor for a file that [endsBlank]:
+     * finding its length means searching all the blank for one more page, seconds in a large file.
+     */
+    private fun lengthOptions(path: String): Map<Any?, *>? {
+        val ogg = path.substringAfterLast('.', "").lowercase() in OGG_EXTENSIONS
+        if (!ogg || endsBlank(path)) return null
+        return mapOf<Any?, Any?>(AVURLAssetPreferPreciseDurationAndTimingKey to true)
     }
 
     /**
@@ -941,6 +964,9 @@ internal class IosMusicLibrary(
             AVMetadataIdentifieriTunesMetadataReleaseDate,
         )
 
+        /** File name extensions of the Ogg container. */
+        val OGG_EXTENSIONS = setOf("opus", "ogg", "oga")
+
         /** The raw names of a year, in order of preference. */
         val YEAR_NAMES = listOf("DATE", "YEAR")
 
@@ -975,6 +1001,28 @@ private val AUDIO_EXTENSIONS = setOf(
     "mp3", "m4a", "m4b", "aac", "wav", "aif", "aiff", "aifc", "caf", "flac",
     "opus", "ogg", "oga",
 )
+
+/**
+ * Whether the file at [path] ends in nothing but zeros: a download that stopped short in a file made at its full
+ * size. An Ogg page is shorter than what is looked at, so a whole Ogg file always has the header of one there.
+ */
+@OptIn(ExperimentalForeignApi::class)
+internal fun endsBlank(path: String): Boolean {
+    val file = posixOpen(path, O_RDONLY)
+    if (file < 0) return false
+    try {
+        val size = lseek(file, 0L, SEEK_END)
+        if (size <= 0L) return false
+        val tail = ByteArray(minOf(size, BLANK_TAIL_BYTES).toInt())
+        val read = tail.usePinned { pread(file, it.addressOf(0), tail.size.toULong(), size - tail.size) }
+        return read == tail.size.toLong() && tail.all { it == 0.toByte() }
+    } finally {
+        posixClose(file)
+    }
+}
+
+/** An Ogg page is at most 65,307 bytes long. */
+private const val BLANK_TAIL_BYTES = 64L * 1024
 
 /**
  * Whether the scan of the app's Documents lists a file of this [name] (or path), by its extension. The importer asks

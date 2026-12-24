@@ -14,6 +14,7 @@ import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSUUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -113,6 +114,31 @@ class IosImportedTagsTest {
             val length = assertNotNull(track.durationMs)
             assertTrue(length in 39_900L..40_100L, "$length ms")
         }
+    }
+
+    @Test
+    fun onlyAFileWithNothingButZerosAtItsEndEndsBlank() {
+        val path = NSTemporaryDirectory() + "latentjam-blank-test-${NSUUID().UUIDString}.opus"
+        fun blank(bytes: ByteArray): Boolean {
+            assertTrue(manager.createFileAtPath(path, bytes.toNSData(), null))
+            return endsBlank(path)
+        }
+        val song = silentOpus(2, listOf("ALBUM" to "Album"))
+        try {
+            assertFalse(blank(song))
+            assertFalse(blank(song + ByteArray(1_000)))
+            assertTrue(blank(song + ByteArray(70_000)))
+            assertFalse(blank(ByteArray(0)))
+        } finally {
+            manager.removeItemAtPath(path, null)
+        }
+        assertFalse(endsBlank(path))
+    }
+
+    @Test
+    fun aDownloadThatStoppedShortIsStillListed() {
+        val song = silentOpus(2, listOf("ALBUM" to "Album", "TITLE" to "Song"))
+        assertEquals("Song", scanned("song.opus", song + ByteArray(300_000)).title)
     }
 
     private companion object {
