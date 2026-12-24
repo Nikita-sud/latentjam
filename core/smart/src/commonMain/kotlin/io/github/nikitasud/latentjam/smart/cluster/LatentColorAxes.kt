@@ -82,16 +82,22 @@ public class LatentColorAxes private constructor(
             val mean = FloatArray(dim)
             for (row in usable) for (d in 0 until dim) mean[d] += row[d]
             for (d in 0 until dim) mean[d] /= n
-            val centered = FloatArray(n * dim)
-            usable.forEachIndexed { i, row -> for (d in 0 until dim) centered[i * dim + d] = row[d] - mean[d] }
-            val basis = Pca.basis(centered, n, dim, components = 2, seed = seed) ?: return null
+            // Centred one row at a time: a second matrix of the whole sample is megabytes a small heap may not have.
+            val basis = Pca.basisStreamed(
+                read = { i, out -> usable[i].let { row -> for (d in 0 until dim) out[d] = row[d] - mean[d] } },
+                n = n,
+                dim = dim,
+                components = 2,
+                seed = seed,
+            ) ?: return null
             if (basis.size < dim * 2) return null
             val projected = FloatArray(n * 2)
             for (i in 0 until n) {
+                val row = usable[i]
                 var x = 0f
                 var y = 0f
                 for (d in 0 until dim) {
-                    val value = centered[i * dim + d]
+                    val value = row[d] - mean[d]
                     x += value * basis[d * 2]
                     y += value * basis[d * 2 + 1]
                 }

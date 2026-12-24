@@ -101,6 +101,41 @@ internal object Pca {
     ): FloatArray? {
         require(n > 0 && dim > 0) { "Empty matrix has no principal components" }
         val k = components.coerceAtMost(dim).coerceAtMost(n)
+        val basis = fitStreamed(read = { i, out -> read(i, out) }, n, dim, k, seed, isActive) ?: return null
+        basisOut?.invoke(basis)
+        val out = FloatArray(n * k)
+        val row = FloatArray(dim)
+        for (i in 0 until n) {
+            if (i % ROW_POLL == 0 && !isActive()) return null
+            read(i, row)
+            project(row, dim, basis, k, out, i * k)
+        }
+        return out
+    }
+
+    /** [basis] over rows supplied one at a time by [read], bit-identical as [reduceStreamed] is to [reduce]. */
+    fun basisStreamed(
+        read: (row: Int, out: FloatArray) -> Unit,
+        n: Int,
+        dim: Int,
+        components: Int,
+        seed: Int,
+        isActive: () -> Boolean = { true },
+    ): FloatArray? {
+        require(n > 0 && dim > 0) { "Empty matrix has no principal components" }
+        val k = components.coerceAtMost(dim).coerceAtMost(n)
+        return fitStreamed(read, n, dim, k, seed, isActive)
+    }
+
+    /** The fused passes of [reduceStreamed]; inline, so [read] may suspend where the caller does. */
+    private inline fun fitStreamed(
+        read: (row: Int, out: FloatArray) -> Unit,
+        n: Int,
+        dim: Int,
+        k: Int,
+        seed: Int,
+        isActive: () -> Boolean,
+    ): FloatArray? {
         var basis = initialBasis(dim, k, seed)
         val row = FloatArray(dim)
         val projected = FloatArray(k)
@@ -120,14 +155,7 @@ internal object Pca {
             basis = next
             orthonormalize(basis, dim, k)
         }
-        basisOut?.invoke(basis)
-        val out = FloatArray(n * k)
-        for (i in 0 until n) {
-            if (i % ROW_POLL == 0 && !isActive()) return null
-            read(i, row)
-            project(row, dim, basis, k, out, i * k)
-        }
-        return out
+        return basis
     }
 
     /** Deterministic start: a seeded xorshift rather than kotlin.random, identical everywhere. */

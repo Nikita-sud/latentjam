@@ -46,8 +46,15 @@ internal object LatentPalette {
         if (mutableAxes.value != null && indexed < fittedAt * REFIT_GROWTH) return@withLock
         // A fixed, spread-out sample: the same library always fits the same axes.
         val sample = if (ids.size <= SAMPLE_SIZE) ids else ids.sortedBy { mix(it.value.hashCode()) }.take(SAMPLE_SIZE)
-        val rows = sample.mapNotNull { engine.embedding(it) }
-        val fitted = withContext(Dispatchers.Default) { LatentColorAxes.fit(rows) } ?: return@withLock
+        val fitted = try {
+            val rows = sample.mapNotNull { engine.embedding(it) }
+            withContext(Dispatchers.Default) { LatentColorAxes.fit(rows) }
+        } catch (exhausted: Error) {
+            // The colours are decoration: a heap with no room for the sample now keeps the ones there are, and the
+            // next change of the index tries again. Any other Error is a bug and goes on.
+            if (!exhausted.isOutOfMemory()) throw exhausted
+            null
+        } ?: return@withLock
         fittedAt = indexed
         mutableAxes.value = fitted
     }

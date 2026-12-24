@@ -96,6 +96,21 @@ class PcaTest {
         assertTrue(held.contentEquals(streamed))
     }
 
+    // The colours' axes are fitted without holding the centred sample; they must be the axes they were.
+    @Test
+    fun `streamed basis is bit identical to the held matrix`() {
+        val n = 300
+        val dim = 64
+        val rows = FloatArray(n * dim) { if (it % 3 == 0) 0f else ((it * 7919L) % 1000) / 1000f - 0.4f }
+        center(rows, n, dim)
+        val held = Pca.basis(rows, n, dim, components = 2, seed = 5)!!
+        val streamed = Pca.basisStreamed(
+            read = { row, out -> rows.copyInto(out, 0, row * dim, (row + 1) * dim) },
+            n = n, dim = dim, components = 2, seed = 5,
+        )!!
+        assertEquals(held.map(Float::toRawBits), streamed.map(Float::toRawBits))
+    }
+
     private fun center(rows: FloatArray, n: Int, dim: Int) {
         for (d in 0 until dim) {
             var mean = 0f
