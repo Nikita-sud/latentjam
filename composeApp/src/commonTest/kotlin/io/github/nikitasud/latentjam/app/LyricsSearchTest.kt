@@ -17,6 +17,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TestTimeSource
 
 class LyricsSearchTest {
     @Test fun phraseMatchesAcrossLinesPunctuationAndCyrillicFold() {
@@ -278,6 +280,56 @@ class LyricsSearchTest {
         assertEquals(1, storage.readAttempts)
     }
 
+    @Test fun aLargeLibraryReadForTheFirstTimeRewritesItsCacheFewTimesAndLosesLittleWhenKilled() = runTest {
+        val songs = List(30_000) { track("$it") }
+        val storage = MemoryStorage()
+        var reads = 0
+        var mostUnsaved = 0
+        LyricsSearchCache(TestTimeSource()).load(songs, storage, {
+            // What a process that dies here has read and not kept.
+            val unsaved = reads - storage.savedEntries
+            if (unsaved > maxOf(320, reads / 4)) mostUnsaved = maxOf(mostUnsaved, unsaved)
+            reads++
+            null
+        }, sourcesRevision = "") {}
+        assertTrue(storage.writeAttempts < 40, "${storage.writeAttempts} writes of the whole cache")
+        assertEquals(0, mostUnsaved, "songs a kill would lose")
+        assertEquals(songs.size, storage.savedEntries)
+    }
+
+    @Test fun aSlowReadIsSavedByTheMinuteHoweverLargeTheCacheAlreadyIs() = runTest {
+        val clock = TestTimeSource()
+        val known = List(20_000) { track("$it") }
+        val storage = MemoryStorage()
+        LyricsSearchCache(clock).load(known, storage, { null }, sourcesRevision = "") {}
+        val writesBefore = storage.writeAttempts
+
+        // 3,000 songs were added, far from a quarter of the cache, and each takes a tenth of a second.
+        val added = List(3_000) { track("new $it") }
+        LyricsSearchCache(clock).load(known + added, storage, { clock += 100.milliseconds; null }, sourcesRevision = "") {}
+        val writes = storage.writeAttempts - writesBefore
+        assertTrue(writes in 4..6, "$writes writes in five minutes")
+        assertEquals(23_000, storage.savedEntries)
+    }
+
+    @Test fun workLeftUnsavedByACancelledPassCountsTowardTheNextSave() = runTest {
+        val cache = LyricsSearchCache(TestTimeSource())
+        val storage = MemoryStorage()
+        val songs = List(600) { track("$it") }
+        var reads = 0
+        try {
+            cache.load(songs, storage, { if (reads == 250) throw CancellationException(); reads++; null }, sourcesRevision = "") {}
+            error("Expected cancellation")
+        } catch (_: CancellationException) { }
+        assertEquals(0, storage.writeAttempts)
+        // 64 songs into the next pass 314 are unsaved.
+        try {
+            cache.load(songs, storage, { if (reads == 320) throw CancellationException(); reads++; null }, sourcesRevision = "") {}
+            error("Expected cancellation")
+        } catch (_: CancellationException) { }
+        assertEquals(314, storage.savedEntries)
+    }
+
     @Test fun corruptedCacheIsRebuilt() = runTest {
         val storage = MemoryStorage().apply { payload = "lyrics-v1\ninvalid\t!!!\tbroken\n" }
         var result = emptyMap<TrackId, LyricSearchDocument>()
@@ -295,6 +347,7 @@ class LyricsSearchTest {
         var writeAttempts = 0
         var readFailure: Throwable? = null
         var readAttempts = 0
+        var savedEntries = 0
         override suspend fun read(): String? {
             readAttempts++
             readFailure?.let { throw it }
@@ -305,6 +358,7 @@ class LyricsSearchTest {
             writeFailure?.let { throw it }
             check(!failWrite)
             this.payload = payload
+            savedEntries = payload.count { it == '\n' } - 1
         }
     }
 

@@ -35,6 +35,9 @@ internal class LyricsSearchCache(private val clock: TimeSource = TimeSource.Mono
     private val mutex = Mutex()
     private var entries: MutableMap<String, Entry>? = null
     private var dirty = false
+    /** Songs read since the cache was last written, by this pass or by one cancelled before it. */
+    private var unsavedReads = 0
+    private var lastWrite: TimeMark? = null
     /** False once a write ran out of memory: see [save]. */
     private var writable = true
     private var lastSidecarPass: TimeMark? = null
@@ -132,6 +135,7 @@ internal class LyricsSearchCache(private val clock: TimeSource = TimeSource.Mono
         }
         if (!due) sidecars = fingerprints(pending)
         reading(true)
+        if (lastWrite == null) lastWrite = clock.markNow()
         var scanned = 0
         for (track in pending) {
             currentCoroutineContext().ensureActive()
@@ -145,6 +149,7 @@ internal class LyricsSearchCache(private val clock: TimeSource = TimeSource.Mono
                     lyrics?.let { LyricSearchDocument.build(it.text) },
                 )
                 dirty = true
+                unsavedReads++
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {
@@ -154,7 +159,7 @@ internal class LyricsSearchCache(private val clock: TimeSource = TimeSource.Mono
             scanned++
             if (scanned % 64 == 0) {
                 publish(snapshot())
-                if (scanned % 256 == 0) save(storage, cache)
+                if (worthSaving(cache.size)) save(storage, cache)
             }
             yield()
         }
@@ -163,8 +168,19 @@ internal class LyricsSearchCache(private val clock: TimeSource = TimeSource.Mono
         save(storage, cache)
     }
 
+    /**
+     * Whether the songs read since the last write are worth another one. Each write is the whole cache anew, so one
+     * every 256 songs wrote gigabytes in the first pass over a large library. The cache first grows by a quarter, or
+     * a minute passes: a process that dies loses at most that much reading.
+     */
+    private fun worthSaving(cached: Int): Boolean = unsavedReads >= SAVE_MIN_READS &&
+        (unsavedReads >= (cached - unsavedReads) / 4 || lastWrite?.let { it.elapsedNow() >= SAVE_INTERVAL } == true)
+
     private suspend fun save(storage: LyricsSearchStorage, cache: Map<String, Entry>) {
         if (!dirty || !writable) return
+        // A write that fails counts too: the next one is as far away as after one that did not.
+        unsavedReads = 0
+        lastWrite = clock.markNow()
         try {
             storage.write(encode(cache))
             dirty = false
@@ -224,6 +240,10 @@ internal class LyricsSearchCache(private val clock: TimeSource = TimeSource.Mono
  * cost a pass over every song each time.
  */
 private val SIDECAR_RECHECK = 5.minutes
+
+/** See [LyricsSearchCache.worthSaving]. */
+private const val SAVE_MIN_READS = 256
+private val SAVE_INTERVAL = 1.minutes
 
 /**
  * Bumped when reading a file's own lyrics changes what it finds, so every entry cached by the
