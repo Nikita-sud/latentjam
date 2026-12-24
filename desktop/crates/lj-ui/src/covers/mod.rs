@@ -465,9 +465,14 @@ fn run(job: &Job, dir: &Path, decoded: &mut bool) -> Vec<Done> {
     } else {
         decode(&job.path)
     };
-    let Some(img) = img else {
-        write_meta(dir, key, Meta::NoPicture);
-        return vec![Done::None { key }];
+    let img = match img {
+        Ok(Some(img)) => img,
+        Ok(None) => {
+            write_meta(dir, key, Meta::NoPicture);
+            return vec![Done::None { key }];
+        }
+        // Busy or away for a moment: none now, and looked for again at the next start.
+        Err(_) => return vec![Done::None { key }],
     };
     let seed = match meta {
         Some(Meta::Picture(seed)) => seed,
@@ -490,19 +495,26 @@ fn run(job: &Job, dir: &Path, decoded: &mut bool) -> Vec<Done> {
     out
 }
 
-fn decode(path: &Path) -> Option<image::RgbaImage> {
-    let source = lj_tags::FileSource::open(path).ok()?;
-    let picture = lj_tags::read_cover(&source, lj_tags::MAX_COVER_BYTES).ok()??;
-    decode_bytes(&picture.bytes)
+/// The picture in a track; `None` when it has none that decodes, an error when the file could not
+/// be read.
+fn decode(path: &Path) -> io::Result<Option<image::RgbaImage>> {
+    let source = lj_tags::FileSource::open(path)?;
+    let picture = match lj_tags::read_cover(&source, lj_tags::MAX_COVER_BYTES) {
+        Ok(picture) => picture,
+        // The system's own error is of the reading; any other is of what was read.
+        Err(e) if e.raw_os_error().is_some() => return Err(e),
+        Err(_) => None,
+    };
+    Ok(picture.and_then(|p| decode_bytes(&p.bytes)))
 }
 
 /// A picture file of its own, no larger than an embedded cover may be.
-fn decode_picture(path: &Path) -> Option<image::RgbaImage> {
-    let length = fs::metadata(path).ok()?.len();
+fn decode_picture(path: &Path) -> io::Result<Option<image::RgbaImage>> {
+    let length = fs::metadata(path)?.len();
     if length > lj_tags::MAX_COVER_BYTES as u64 {
-        return None;
+        return Ok(None);
     }
-    decode_bytes(&fs::read(path).ok()?)
+    Ok(decode_bytes(&fs::read(path)?))
 }
 
 /// An embedded cover, or a picture file of its own, as the window keeps it
@@ -815,6 +827,35 @@ mod tests {
         // A thumbnail of another size is not taken.
         assert_eq!(read_thumb(&t, 3), None);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A file that could not be read just then is not remembered as one without a picture.
+    #[test]
+    fn a_failed_read_is_not_kept_as_no_picture() {
+        let root = std::env::temp_dir().join(format!("lj-covers-unread-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let mut job = Job {
+            thumb: Thumb {
+                key: FileKey(7),
+                px: 8,
+                radius: 0,
+            },
+            path: root.join("away.mp3"),
+            accent: false,
+            plain: false,
+        };
+        for plain in [false, true] {
+            job.plain = plain;
+            let done = run(&job, &root, &mut false);
+            assert!(matches!(done[..], [Done::None { .. }]));
+            assert_eq!(read_meta(&root, FileKey(7)), None);
+        }
+        job.plain = false;
+        fs::write(&job.path, b"no tags here").unwrap();
+        run(&job, &root, &mut false);
+        assert_eq!(read_meta(&root, FileKey(7)), Some(Meta::NoPicture));
+        fs::remove_dir_all(&root).unwrap();
     }
 
     /// Two tracks without a picture, in an album's folder that gets one, then another, then none.
