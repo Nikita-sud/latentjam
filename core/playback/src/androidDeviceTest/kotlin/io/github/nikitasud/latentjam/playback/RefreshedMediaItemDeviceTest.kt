@@ -28,6 +28,20 @@ class RefreshedMediaItemDeviceTest {
         assertEquals("New", result.mediaMetadata.title)
     }
 
+    @Test fun anOutdatedCoverGivesWayToTheOneTheTrackHasNow() {
+        val borrowed = original.buildUpon().setMediaMetadata(MediaMetadata.Builder().setTitle("Old").build()).build()
+            .withCover("content://media/external/audio/albumart/7")
+        assertFalse(borrowed.hasOutdatedCover("content://media/external/audio/albumart/7"))
+        assertTrue(borrowed.hasOutdatedCover(null))
+        val renewed = borrowed.withCover(null)
+        assertNull(renewed.mediaMetadata.artworkUri)
+        assertEquals("Old", renewed.mediaMetadata.title)
+        assertEquals(borrowed.localConfiguration, renewed.localConfiguration)
+        assertFalse(renewed.hasOutdatedCover(null))
+        // A generated cover is never outdated.
+        assertFalse(original.hasOutdatedCover("content://media/external/audio/albumart/7"))
+    }
+
     @Test fun tagOnlyAndMissingUriUpdatesPreserveTheExistingMediaSourceAndFallbackCover() {
         for (uri in listOf(original.localConfiguration!!.uri.toString(), null, "")) {
             val result = original.withRefreshedTrack(TrackDescriptor(TrackId("old-id"), title = "Retagged", audioUri = uri), false)

@@ -248,7 +248,7 @@ internal class AndroidPlaybackController(
             rebuildQueueSnapshot()
             pushState()
             mainScope.launch {
-                decorateCoverlessTrack(mediaItem)
+                decorateCoverlessTrack(mediaItem?.let(::renewedCover))
                 appendSmartNextIfNeeded()
             }
         }
@@ -1819,6 +1819,20 @@ internal class AndroidPlaybackController(
             awaitsSavedQueue = awaitingRestore.awaitsSavedQueue(playing = player?.playWhenReady == true),
             queueId = queueId,
         )
+    }
+
+    /**
+     * The song that starts to play takes the cover its track has by now. A tag pass refreshes only the rows about to
+     * play, since each one is a player command; a later row still has the cover it was queued with. Told by the
+     * [item] itself: the app's own maps have the new cover long before that. Returns the item as the service is about
+     * to make it.
+     */
+    private fun renewedCover(item: MediaItem): MediaItem {
+        val player = controller ?: return item
+        val track = trackById(item.mediaId) ?: return item
+        if (!item.hasOutdatedCover(track.artworkUri)) return item
+        player.enqueueQueueChange { it.renewCurrentRowCover(item.mediaId, track.artworkUri) }
+        return item.withCover(track.artworkUri)
     }
 
     /**

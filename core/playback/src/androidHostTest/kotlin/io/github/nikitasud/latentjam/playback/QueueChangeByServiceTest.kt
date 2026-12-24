@@ -125,6 +125,35 @@ internal class QueueChangeByServiceTest {
         assertEquals(listOf<ByteArray?>(null, null), session.queue.map { it.mediaMetadata.artworkData })
     }
 
+    /** Which rows were replaced when [id] took [artworkUri]. The host has no android.net.Uri: every row says "borrowed". */
+    private fun Session.replacedByNewCover(id: String, artworkUri: String?): List<Int> {
+        val before = queue.toList()
+        change { it.renewCurrentRowCover(id, artworkUri) { "borrowed" } }
+        run()
+        return queue.indices.filter { queue[it] !== before[it] }
+    }
+
+    @Test
+    fun aSongQueuedWithABorrowedCoverTakesItsOwnAsItStartsToPlay() {
+        val session = Session("a", "b", "c", current = 1)
+        assertEquals(listOf(1), session.replacedByNewCover("b", null))
+        assertEquals("b" to "old", session.rows[1])
+        assertEquals(listOf(1), session.replacedByNewCover("b", "own"))
+        assertEquals(emptyList(), session.replacedByNewCover("b", "borrowed"), "the cover it has")
+        assertEquals(emptyList(), session.replacedByNewCover("a", null), "another song plays by then")
+    }
+
+    @Test
+    fun aGeneratedCoverIsKeptWhenItsSongStartsAgain() {
+        val session = Session("a", "b", current = 1)
+        session.giveCover("b", byteArrayOf(1, 2, 3))
+        session.run()
+        // Made because the track has no cover, or because the one it names could not be read.
+        assertEquals(emptyList(), session.replacedByNewCover("b", null))
+        assertEquals(emptyList(), session.replacedByNewCover("b", "unreadable"))
+        assertEquals(listOf<Byte>(1, 2, 3), session.queue[1].mediaMetadata.artworkData?.toList())
+    }
+
     @Test
     fun aChangeWhoseCommandWasLostDoesNotRunLater() {
         val lost = AndroidQueueChanges.add { error("its command never arrived") }

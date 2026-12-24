@@ -77,6 +77,33 @@ internal fun Player.refreshQueue(
 }
 
 /**
+ * Whether this item was queued with another cover than [artworkUri], the one its track has by now. A generated cover
+ * is no such one: it stands for a track without a cover, or for the very address that could not be read.
+ */
+internal fun MediaItem.hasOutdatedCover(
+    artworkUri: String?,
+    coverOf: (MediaItem) -> String? = { it.mediaMetadata.artworkUri?.toString() },
+): Boolean = mediaMetadata.artworkData == null && coverOf(this) != artworkUri
+
+internal fun MediaItem.withCover(artworkUri: String?): MediaItem =
+    buildUpon().setMediaMetadata(mediaMetadata.buildUpon().setArtworkUri(artworkUri?.let(Uri::parse)).build()).build()
+
+/**
+ * Gives the playing row the cover its track has by now, if it is still track [id] and its cover is outdated
+ * ([hasOutdatedCover]). For the service's own player, as [refreshQueue] is.
+ */
+internal fun Player.renewCurrentRowCover(
+    id: String,
+    artworkUri: String?,
+    coverOf: (MediaItem) -> String? = { it.mediaMetadata.artworkUri?.toString() },
+) {
+    val index = currentMediaItemIndex
+    if (index !in 0 until mediaItemCount) return
+    val item = getMediaItemAt(index)
+    if (item.mediaId == id && item.hasOutdatedCover(artworkUri, coverOf)) replaceMediaItem(index, item.withCover(artworkUri))
+}
+
+/**
  * Gives the playing row the generated cover [artwork], if it is still track [id] and carries no other cover than the
  * unreadable [checkedArtworkUri]: one a tag edit has put there meanwhile is left alone. For the service's own player,
  * as [refreshQueue] is.
