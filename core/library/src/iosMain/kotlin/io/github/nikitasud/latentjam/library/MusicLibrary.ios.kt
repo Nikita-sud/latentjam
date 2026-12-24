@@ -43,6 +43,7 @@ import platform.AVFoundation.metadataItemsFromArray
 import platform.AVFoundation.stringValue
 import platform.CoreMedia.CMTimeGetSeconds
 import platform.Foundation.NSCalendar
+import platform.Foundation.NSCalendarIdentifierGregorian
 import platform.Foundation.NSBundle
 import platform.Foundation.NSCalendarUnitYear
 import platform.Foundation.NSData
@@ -923,11 +924,14 @@ public actual fun musicLibraryModule(): Module = module {
 public actual fun nowMillis(): Long = (NSDate().timeIntervalSince1970 * 1000).toLong()
 
 /**
- * The year Music.app files a song under — its release date, as the device's calendar reads it.
+ * The year Music.app files a song under: its release date in the time zone of the [phone]'s calendar, always as a
+ * Gregorian year, which is what the tags of files hold. By a Buddhist or Japanese calendar the year was 2567 or 6.
  * Without it, a year search could never match a Music.app song and SMART lost the era signal.
  */
-internal fun releaseYear(date: NSDate?): Int? {
-    val year = date?.let { NSCalendar.currentCalendar.component(NSCalendarUnitYear, fromDate = it).toInt() } ?: return null
+internal fun releaseYear(date: NSDate?, phone: NSCalendar = NSCalendar.currentCalendar): Int? {
+    if (date == null) return null
+    val gregorian = NSCalendar(calendarIdentifier = NSCalendarIdentifierGregorian!!).apply { timeZone = phone.timeZone }
+    val year = gregorian.component(NSCalendarUnitYear, fromDate = date).toInt()
     return year.takeIf { it in RELEASE_YEARS }
 }
 
