@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import io.github.nikitasud.latentjam.library.isListedAudioFile
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ObjCObjectVar
@@ -313,6 +314,11 @@ private fun placeOne(
     val sourceSize = sourcePath?.let { fileSize(manager, it) }
     if (sourcePath == null || name == null || sourceSize == null || sourceSize <= 0L) {
         println("IOS_IMPORT: picked item is not a readable, non-empty file")
+        return ImportOutcome.FAILED
+    }
+    // The picker offers every kind of audio file. One the library does not list would take its space unseen.
+    if (!isListedAudioFile(name)) {
+        println("IOS_IMPORT: picked item is of a kind the library does not list")
         return ImportOutcome.FAILED
     }
 

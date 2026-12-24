@@ -564,8 +564,7 @@ internal class IosMusicLibrary(
         while (true) {
             val entry = walker.nextObject() ?: break
             val relativePath = entry as? String ?: continue
-            val extension = relativePath.substringAfterLast('.', "").lowercase()
-            if (extension !in AUDIO_EXTENSIONS) continue
+            if (!isListedAudioFile(relativePath)) continue
             // AppleDouble sidecars ("._Track.mp3") appear whenever a file is copied
             // across a non-native filesystem. They carry the extension but none of
             // the audio, so they would otherwise show up as unplayable rows.
@@ -867,19 +866,6 @@ internal class IosMusicLibrary(
         /** How many newly read files go between two saves of the scan while it runs. */
         const val STORE_SCAN_EVERY_FILES = 200
 
-        /**
-         * Container extensions AVFoundation can decode on iOS.
-         *
-         * Ogg/Opus is included deliberately: CoreAudio gained Ogg container
-         * parsing and Opus decoding, and leaving it out silently hid a fifth of
-         * a real test library — the kind of gap that looks like "the app lost my
-         * music" rather than "that format is unsupported".
-         */
-        val AUDIO_EXTENSIONS = setOf(
-            "mp3", "m4a", "m4b", "aac", "wav", "aif", "aiff", "aifc", "caf", "flac",
-            "opus", "ogg", "oga",
-        )
-
         /** ID3's genre frame is TCON — "ContentType" in AVFoundation's naming. */
         val GENRE_IDENTIFIERS = listOf(
             AVMetadataIdentifierID3MetadataContentType,
@@ -914,6 +900,26 @@ internal class IosMusicLibrary(
 
     }
 }
+
+/**
+ * Container extensions AVFoundation can decode on iOS.
+ *
+ * Ogg/Opus is included deliberately: CoreAudio gained Ogg container
+ * parsing and Opus decoding, and leaving it out silently hid a fifth of
+ * a real test library — the kind of gap that looks like "the app lost my
+ * music" rather than "that format is unsupported".
+ */
+private val AUDIO_EXTENSIONS = setOf(
+    "mp3", "m4a", "m4b", "aac", "wav", "aif", "aiff", "aifc", "caf", "flac",
+    "opus", "ogg", "oga",
+)
+
+/**
+ * Whether the scan of the app's Documents lists a file of this [name] (or path), by its extension. The importer asks
+ * the same: a file placed there under any other name would be reported as imported and never be seen.
+ */
+public fun isListedAudioFile(name: String): Boolean =
+    name.substringAfterLast('.', "").lowercase() in AUDIO_EXTENSIONS
 
 /**
  * Whether one iOS scan saw every source that was supposed to answer.
