@@ -936,6 +936,15 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
     @Synchronized
     fun volumes(): Set<String> = load().values.mapNotNullTo(HashSet()) { it.volume.takeIf(String::isNotEmpty) }
 
+    /** The registered tracks on one of the named storage volumes, as [volumes] names them; those deleted there too. */
+    @Synchronized
+    fun tracksOn(names: Set<String>): Set<TrackId> {
+        if (names.isEmpty()) return emptySet()
+        val ids = HashSet<TrackId>()
+        for (entry in load().values) if (entry.volume in names) ids += TrackId(entry.id)
+        return ids
+    }
+
     /**
      * What one opening of [track]'s file found, its mark when [mark] asks and its tags when [tags] asks: null when
      * the file could not be opened, and each of the two null when it alone could not be read or was not asked for.

@@ -5,6 +5,7 @@
 package io.github.nikitasud.latentjam.library
 
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -50,6 +51,18 @@ class StorageVolumesTest {
         assertTrue(storageMayBeMissing(listOf(primary, VolumeState(null, "unmountable")), library))
         // The library's card is in and readable: the unnamed one is some other volume.
         assertFalse(storageMayBeMissing(listOf(primary, card("mounted"), VolumeState(null, "unmountable")), library))
+    }
+
+    @Test
+    fun `a card the system no longer lists is out of reach and makes no scan incomplete`() {
+        // Android 7 to 10 list no card that is out, and later versions stop a week after it was taken out. The scan
+        // was complete, and the analysis of every song on the card was dropped as that of deleted ones.
+        assertFalse(storageMayBeMissing(listOf(primary), library))
+        assertEquals(setOf("1a2b-3c4d"), unlistedVolumes(listOf(primary), library))
+        // Listed, in or out: its state answers for it, and a file deleted from a mounted one is gone.
+        assertEquals(emptySet(), unlistedVolumes(listOf(primary, card("mounted")), library))
+        assertEquals(emptySet(), unlistedVolumes(listOf(primary, card("unmounted")), library))
+        assertEquals(emptySet(), unlistedVolumes(listOf(primary, VolumeState("9f8e-7d6c", "mounted")), setOf("external_primary")))
     }
 
     @Test

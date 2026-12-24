@@ -43,8 +43,9 @@ public data class LibraryScan(
      */
     public val answered: Boolean = true,
     /**
-     * Songs the source holds that [tracks] leaves out because the listener hid them or switched their source off.
-     * They are on the device: nothing kept for them (their analysis, a place in the playing queue) may be dropped
+     * Songs the source holds that [tracks] leaves out because the listener hid them or switched their source off, and
+     * on Android those on a storage card the system no longer lists.
+     * They are not deleted: nothing kept for them (their analysis, a place in the playing queue) may be dropped
      * as it is for a song that is gone. Never offered or listed anywhere, but for [shadowed].
      */
     public val notShown: Set<TrackId> = emptySet(),

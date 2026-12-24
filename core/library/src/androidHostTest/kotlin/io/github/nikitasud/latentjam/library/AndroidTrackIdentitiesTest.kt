@@ -31,6 +31,21 @@ internal class AndroidTrackIdentitiesTest {
         assertEquals(listOf("1", "2"), resolved.map { it.id.value })
     }
 
+    @Test fun theTracksOfACardStayKnownByItsVolumeWhileItIsOut() {
+        val f = Fixture(tags)
+        val phone = track("1")
+        val card = listOf("2", "3").map { track(it).copy(storageVolume = "1A2B-3C4D") }
+        f.scan(phone, *card.toTypedArray())
+        // The card is out and in no list of the system's: its rows are not in the scan, its songs are not deleted.
+        f.scan(phone)
+        f.restart()
+        val unlisted = unlistedVolumes(listOf(VolumeState("external_primary", "mounted")), f.registry.volumes())
+        assertEquals(card.map { it.id }.toSet(), f.registry.tracksOn(unlisted))
+        // Back in: nothing is out of reach, and a file deleted from it is gone.
+        val back = listOf(VolumeState("external_primary", "mounted"), VolumeState("1a2b-3c4d", "mounted"))
+        assertEquals(emptySet(), f.registry.tracksOn(unlistedVolumes(back, f.registry.volumes())))
+    }
+
     @Test fun renameAndRetagKeepAllStoredReferencesButUseNewPlaybackAndAnalysisIdentity() {
         val f = Fixture(tags)
         val original = track("10")

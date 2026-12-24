@@ -194,15 +194,23 @@ internal class MediaStoreMusicLibrary(
         val shown = snapshot.tracks.filterNot { track ->
             track.id.value in hidden || sourceId(track.folderPath) in excludedSources
         }
+        // The songs of a card the system no longer lists: no scan will show them until it is back, and this one is no
+        // evidence about them. Null when the registry cannot say.
+        val outOfReach = try {
+            tracksOnUnlistedVolumes()
+        } catch (_: java.io.IOException) {
+            null
+        }
         snapshot.copy(
             tracks = shown,
             // Out of sight, not gone: with these a complete scan no longer reads as "their files were deleted".
-            notShown = notShownIds(known = snapshot.tracks, shown = shown),
+            notShown = notShownIds(known = snapshot.tracks, shown = shown) +
+                (outOfReach.orEmpty() - snapshot.tracks.mapTo(HashSet()) { it.id }),
             // MediaStore answers for mounted volumes only. With a card out, ejected or still being checked after a
             // boot, its songs are simply absent from the rows: such a scan is no evidence that they are gone. Taken
             // for a complete one, it let the analysis of every song on the card be dropped, to be done again from
             // scratch when the card came back.
-            complete = snapshot.complete && !storageMayBeMissing(),
+            complete = snapshot.complete && outOfReach != null && !storageMayBeMissing(),
         )
     }
 
@@ -286,14 +294,17 @@ internal class MediaStoreMusicLibrary(
             // MediaStore answers for mounted volumes only. A card that is out keeps its rows, and
             // its songs come back under the same ids when it returns: nothing is certain until then.
             if (storageMayBeMissing()) return@withContext emptySet()
-            val present = try {
-                audioRowIds()?.mapTo(HashSet()) { identities.logicalId(it.value) }
+            try {
+                val present = audioRowIds()?.mapTo(HashSet()) { identities.logicalId(it.value) }
+                    ?: return@withContext emptySet()
+                // Nor of a song on a card the system no longer lists, which nothing above can see is out.
+                val outOfReach = tracksOnUnlistedVolumes()
+                provablyMissing(ids, present) { it !in outOfReach }
             } catch (_: java.io.IOException) {
                 // A registry that cannot be read names no track for any row: nothing is certain, and a restore
                 // that asks what this device still holds must not fail on it.
-                null
-            } ?: return@withContext emptySet()
-            provablyMissing(ids, present) { true }
+                emptySet()
+            }
         }
 
     /**
@@ -329,7 +340,8 @@ internal class MediaStoreMusicLibrary(
     /**
      * The state of every storage volume the system knows of now, and from Android 11 of every one
      * it saw within the last week too (a card taken out stays listed, unmounted). Before Android 11
-     * a card that is physically out is not listed at all; that case cannot be seen from here.
+     * a card that is physically out is not listed at all, nor is one out for longer than that week: only the
+     * registry still names it ([tracksOnUnlistedVolumes]).
      */
     private fun recentVolumes(): List<VolumeState> = try {
         val storage = context.getSystemService(android.os.storage.StorageManager::class.java)
@@ -363,6 +375,15 @@ internal class MediaStoreMusicLibrary(
         }
         return storageMayBeMissing(recentVolumes(), known)
     }
+
+    /**
+     * The songs the registry has on a volume the system does not list at all ([unlistedVolumes]). Such a card does
+     * not make a scan incomplete, as one it lists as out does: it may never come back, and then no deleted song
+     * would ever leave the library's stores. Its own songs are only not to be taken for deleted. An IOException when
+     * the registry cannot be read.
+     */
+    private fun tracksOnUnlistedVolumes(): Set<TrackId> =
+        identities.tracksOn(unlistedVolumes(recentVolumes(), identities.volumes()))
 
     /**
      * Whether music access is granted now. Without it a query need not fail: from Android 10 it answers with the rows
@@ -936,6 +957,14 @@ internal fun storageMayBeMissing(volumes: List<VolumeState>, known: Set<String>?
     val unaccounted = known.any { it !in here }
     return away.any { volume -> if (volume.id == null) unaccounted else volume.id in known }
 }
+
+/**
+ * Those of [known], the volumes the identity registry has songs on, that the system does not list among [volumes]: a
+ * card that is out, before Android 11 from the moment it is taken out and later once it was out for a week. What is
+ * on a listed volume is told by its state ([storageMayBeMissing]): mounted, a file that is not found there is gone.
+ */
+internal fun unlistedVolumes(volumes: List<VolumeState>, known: Set<String>): Set<String> =
+    known - volumes.mapNotNullTo(HashSet()) { it.id }
 
 /** Pure MediaStore path projection, shared with host regressions for removable-volume paths. */
 internal fun mediaStoreFolderPath(rawPath: String?, relativePath: Boolean): String? {
