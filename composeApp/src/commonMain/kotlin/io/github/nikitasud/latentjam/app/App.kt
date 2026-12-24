@@ -1374,6 +1374,7 @@ private fun AppShell(
         val selectedTracks = remember(
             catalog, groupSortOrders, albumTabTracks, songsBrowse, selectedTrackIds,
             selectedCollection, selectedTab, artistAlbumSortChoice,
+            sheets.searchOrder(showSearch, selectedTrackIds),
         ) {
             // Selection is empty during ordinary browsing. Avoid duplicating the Songs list's
             // whole-library O(n log n) sort on every direction change just to produce emptyList().
@@ -1384,7 +1385,10 @@ private fun AppShell(
             // On a group tab the selection was made album-by-album (folder-by-folder, …), so it
             // plays in group order — a selected album keeps its own track order instead of being
             // reshuffled into the Songs sort, and a selected artist or genre that of its page.
-            val groupOrderedSource = selectedCollection
+            // In Search the results are what is on screen, whatever page or tab lies behind them; a track
+            // selected before the results changed is not among them and follows as one of the rest.
+            val groupOrderedSource = sheets.searchOrder(showSearch, selectedTrackIds)?.mapNotNull(tracksById::get)
+                ?: selectedCollection
                 ?.takeIf { it.allowsTrackSelection }
                 ?.tracks
                 ?: when (selectedTab) {
@@ -3786,6 +3790,7 @@ private fun AppShell(
                                 updateTrackSelection(setOf(track.id))
                             },
                             onClearSelection = { updateTrackSelection(emptySet()) },
+                            onResultsShown = { sheets.searchResultIds = it.idList() },
                             onPlay = { queue, index -> PersonalSignals.pick(PickSurface.SEARCH); scope.launch { playback.play(queue, index) } },
                             onTrackMenu = { sheets.trackMenuRequest = TrackMenuRequest(it) },
                             // A selection made among search results has no surface to live on once

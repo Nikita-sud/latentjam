@@ -127,6 +127,8 @@ internal fun SearchScreen(
     onToggleSelection: (TrackDescriptor) -> Unit = {},
     onStartSelection: (TrackDescriptor) -> Unit = {},
     onClearSelection: () -> Unit = {},
+    /** The results on screen, told each time they settle: a selection is taken in their order. */
+    onResultsShown: (List<TrackDescriptor>) -> Unit = {},
     onPlay: (queue: List<TrackDescriptor>, index: Int) -> Unit,
     onTrackMenu: (TrackDescriptor) -> Unit,
     onClose: () -> Unit,
@@ -446,6 +448,10 @@ internal fun SearchScreen(
             val trimmedQuery = query.trim()
             val searchPending = query.isNotBlank() &&
                 (isSearching || resultQuery != trimmedQuery)
+            // While a search is pending the last settled results stay on screen, and stay the ones told.
+            LaunchedEffect(results, searchPending) {
+                if (!searchPending) onResultsShown(results)
+            }
             var showSearchProgress by remember { mutableStateOf(false) }
             val lyricsPending = indexingLyrics && trimmedQuery.length >= 3
             LaunchedEffect(searchPending, lyricsPending, trimmedQuery) {

@@ -634,6 +634,19 @@ internal class ShellSheets {
     /** The order of a selection made on the Artists or the Genres tab. */
     val groupSelection = GroupSelectionOrder()
 
+    /**
+     * The settled results Search last showed, in their order. They outlive the screen, which leaves the composition
+     * under the open player with its selection kept; [searchOrder] is what a selection reads.
+     */
+    var searchResultIds by mutableStateOf<List<TrackId>>(emptyList())
+
+    /**
+     * The order a selection made in Search follows, or null when there is none: with Search closed the results are an
+     * old answer, and without a selection the shell must not recompose with every result list.
+     */
+    fun searchOrder(searching: Boolean, selected: Set<TrackId>): List<TrackId>? =
+        if (searching && selected.isNotEmpty()) searchResultIds else null
+
     // A playlist file read and matched, waiting for the listener to choose where it goes.
     var m3uImportOffer by mutableStateOf<M3uImportOffer?>(null)
 }
