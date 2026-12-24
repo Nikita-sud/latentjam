@@ -825,6 +825,12 @@ ro: Fișiere pe care Coșul de reciclare nu le-a acceptat, ascunse în schimb: %
 en: Files another track in the library also plays, hidden instead: %1$d.
 ro: Fișiere folosite și de altă piesă din bibliotecă, ascunse în schimb: %1$d.
 
+[dup_kept_unread]
+## After dup_result_trash: files that were not moved because the copy to keep, checked right before,
+## was not there or could not be read; %1$d is how many.
+en: Files kept because the copy to keep could not be read: %1$d.
+ro: Fișiere păstrate deoarece copia care trebuia să rămână nu a putut fi citită: %1$d.
+
 [dup_stopped]
 ## Before dup_result_trash when the merge stopped part-way (a playlist or the hearts changed
 ## meanwhile, or could not be written).

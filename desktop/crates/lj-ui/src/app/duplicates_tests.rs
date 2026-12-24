@@ -1071,6 +1071,7 @@ impl Three {
         let mut job = plain_job(&self.data, &self.history, groups_of(&self.pairs));
         job.delete = Some(DeleteJob {
             paths: self.pairs.iter().map(|(_, c)| (id(c), c.clone())).collect(),
+            keep: self.pairs.iter().map(|(k, _)| (id(k), k.clone())).collect(),
             folders: vec![self.music.clone()],
             staying: self.pairs.iter().map(|(k, _)| k.clone()).collect(),
             trash,
@@ -1287,6 +1288,306 @@ fn the_trash_stopping_at_the_second_file_keeps_the_rest_and_undo_puts_them_back(
 #[test]
 fn the_trash_refusing_the_first_file_leaves_the_others_gone_and_merged() {
     trash_stops("trash-first", 1, false);
+}
+
+// ----- A kept file that is not there, or cannot be read: its copies stay -----
+
+/// The Trash of `three`: its own folder.
+fn into_bin(three: &Three) -> super::super::delete::Trash {
+    let bin = three.bin.clone();
+    Arc::new(move |p: &Path| std::fs::rename(p, bin.join(p.file_name().unwrap())))
+}
+
+/// What `three`'s copies are now: `true` for one in its place, `false` for one in the Trash, each
+/// whole.
+fn in_place(three: &Three) -> Vec<bool> {
+    (three.pairs.iter())
+        .map(|(_, copy)| {
+            let binned = three.bin.join(copy.file_name().unwrap());
+            assert!(copy.exists() != binned.exists(), "{}", copy.display());
+            let at = if copy.exists() { copy } else { &binned };
+            assert_eq!(
+                std::fs::read_to_string(at).unwrap(),
+                format!("the sound of {}", id(copy))
+            );
+            copy.exists()
+        })
+        .collect()
+}
+
+/// [`Three`] merged with the Trash after `spoil` did something to the second kept file: that
+/// group keeps its files, rows, hearts and listens, and is counted; the other two go on. Merged
+/// alone, it changes nothing at all.
+fn kept_unread(name: &str, spoil: &dyn Fn(&Path)) {
+    let three = Three::new(name);
+    let data = &three.data;
+    spoil(&three.pairs[1].0);
+
+    let stores = stores_on_disk(data);
+    let mut alone = three.job(into_bin(&three));
+    alone.merges = groups_of(&three.pairs[1..2]);
+    let m = merge_job(alone);
+    assert_eq!(in_place(&three), [true, true, true]);
+    assert_eq!(stores_on_disk(data), stores, "no store changed");
+    assert!(m.ok && m.merged == 0 && m.keys.is_empty() && m.pending.is_none());
+    assert!(m.journal.is_empty(), "nothing to undo");
+    let report = m.deleted.as_ref().unwrap();
+    assert_eq!((report.unread, report.deleted.len()), (1, 0));
+    let unread = crate::i18n::fmt(crate::i18n::tmpl::dup_kept_unread(), &[&1usize]);
+    assert_eq!(trash_merge_note(&m, report), note(0, 0, &[unread.clone()]));
+
+    let m = merge_job(three.job(into_bin(&three)));
+    assert_eq!(in_place(&three), [false, true, false]);
+    for i in [0, 2] {
+        assert_eq!(
+            std::fs::read_to_string(&three.pairs[i].0).unwrap(),
+            format!("the sound of {}", three.kepts[i])
+        );
+    }
+    let owners = [
+        three.kepts[0].clone(),
+        three.copies[1].clone(),
+        three.kepts[2].clone(),
+    ];
+    assert_eq!(mix_on_disk(data), owners);
+    let hearts: HashSet<String> = hearts_on_disk(data).into_iter().collect();
+    assert_eq!(hearts, owners.iter().cloned().collect::<HashSet<_>>());
+    let listens = listens_on_disk(data);
+    for (i, owner) in owners.iter().enumerate() {
+        assert!(listens.contains(&(owner.clone(), 1_000 * (i as i64 + 1))));
+    }
+    assert!(hidden_on_disk(data).is_empty());
+    assert!(!pending::exists(data));
+    assert!(m.ok && m.merged == 2);
+    let keys: Vec<String> = groups_of(&three.pairs).iter().map(|g| g.0.key()).collect();
+    assert_eq!(m.keys, [keys[0].clone(), keys[2].clone()]);
+    let report = m.deleted.as_ref().unwrap();
+    assert_eq!((report.unread, report.failed), (1, 0));
+    assert_eq!(trash_merge_note(&m, report), note(2, 2, &[unread]));
+    let _ = std::fs::remove_dir_all(&three.root);
+}
+
+#[test]
+fn the_copies_of_a_kept_file_that_is_gone_stay() {
+    kept_unread("kept-file-gone", &|kept| {
+        std::fs::remove_file(kept).unwrap();
+    });
+}
+
+#[test]
+fn the_copies_of_an_empty_kept_file_stay() {
+    kept_unread("kept-file-empty", &|kept| {
+        std::fs::write(kept, "").unwrap();
+    });
+}
+
+#[test]
+fn the_copies_of_a_kept_file_that_is_now_a_folder_stay() {
+    kept_unread("kept-file-folder", &|kept| {
+        std::fs::remove_file(kept).unwrap();
+        std::fs::create_dir(kept).unwrap();
+        std::fs::write(kept.join("inside"), "something").unwrap();
+    });
+}
+
+#[test]
+fn the_copies_of_a_kept_link_to_nothing_stay() {
+    let root = scratch("kept-link-probe");
+    if super::super::delete::links_can_be_made(&root) {
+        kept_unread("kept-file-broken-link", &|kept| {
+            std::fs::remove_file(kept).unwrap();
+            super::super::delete::link_to_file(&kept.with_extension("away"), kept);
+        });
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_copies_of_a_kept_file_without_permission_to_read_stay() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = scratch("kept-permission-probe");
+    let probe = root.join("probe");
+    std::fs::write(&probe, "x").unwrap();
+    std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&probe).is_ok() {
+        eprintln!("[test] run as root, permissions stop no read: this test is left out");
+    } else {
+        kept_unread("kept-file-no-permission", &|kept| {
+            std::fs::set_permissions(kept, std::fs::Permissions::from_mode(0o000)).unwrap();
+        });
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Windows: another program holds the kept file and lets no one read it.
+#[cfg(windows)]
+#[test]
+fn the_copies_of_a_kept_file_held_from_reading_stay() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    let held = std::cell::RefCell::new(None);
+    kept_unread("kept-file-held", &|kept| {
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(kept)
+            .unwrap();
+        *held.borrow_mut() = Some(file);
+    });
+}
+
+/// The drive of the kept files goes away after the first copy went: the others stay, hidden, and
+/// Undo gives them back what was theirs.
+#[test]
+fn a_drive_that_goes_away_among_the_files_keeps_the_copies_left() {
+    let three = Three::new("kept-drive-away");
+    let data = &three.data;
+    let (drive, away) = (three.music.join("a"), three.root.join("away"));
+    let bin = into_bin(&three);
+    let trash: super::super::delete::Trash = Arc::new({
+        let (drive, away) = (drive.clone(), away.clone());
+        move |p: &Path| {
+            bin(p)?;
+            if drive.exists() {
+                std::fs::rename(&drive, &away)?;
+            }
+            Ok(())
+        }
+    });
+    let m = merge_job(three.job(trash));
+    assert_eq!(in_place(&three), [false, true, true]);
+    std::fs::rename(&away, &drive).unwrap();
+    for (kept, _) in &three.pairs {
+        assert!(kept.is_file());
+    }
+    let report = m.deleted.as_ref().unwrap();
+    assert_eq!((report.unread, report.deleted.len()), (2, 1));
+    let unread = crate::i18n::fmt(crate::i18n::tmpl::dup_kept_unread(), &[&2usize]);
+    assert_eq!(trash_merge_note(&m, report), note(3, 1, &[unread]));
+    let hidden: HashSet<String> = hidden_on_disk(data).into_iter().collect();
+    assert_eq!(
+        hidden,
+        three.copies[1..].iter().cloned().collect::<HashSet<_>>()
+    );
+    assert!(undo_job(
+        data,
+        &three.history,
+        &hearts_in(data),
+        &m.journal,
+        m.pending
+    ));
+    assert!(hidden_on_disk(data).is_empty());
+    assert_eq!(
+        mix_on_disk(data),
+        [
+            three.kepts[0].clone(),
+            three.copies[1].clone(),
+            three.copies[2].clone()
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&three.root);
+}
+
+/// The kept file is the copy's own, by a link or by another name of it: it stays, hidden.
+fn kept_is_the_copy(name: &str, make: &dyn Fn(&Path, &Path)) {
+    let three = Three::new(name);
+    let (kept, copy) = &three.pairs[1];
+    std::fs::remove_file(kept).unwrap();
+    make(copy, kept);
+    let m = merge_job(three.job(into_bin(&three)));
+    assert_eq!(in_place(&three), [false, true, false]);
+    assert_eq!(std::fs::read(kept).unwrap(), std::fs::read(copy).unwrap());
+    let report = m.deleted.as_ref().unwrap();
+    assert_eq!(report.shared, [three.copies[1].clone()]);
+    assert_eq!(report.unread, 0);
+    assert_eq!(hidden_on_disk(&three.data), [three.copies[1].clone()]);
+    let _ = std::fs::remove_dir_all(&three.root);
+}
+
+#[test]
+fn a_copy_the_kept_file_links_to_stays() {
+    let root = scratch("kept-link-to-copy-probe");
+    if super::super::delete::links_can_be_made(&root) {
+        kept_is_the_copy("kept-link-to-copy", &|copy, kept| {
+            super::super::delete::link_to_file(copy, kept);
+        });
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_copy_that_is_another_name_of_the_kept_file_stays() {
+    kept_is_the_copy("kept-hard-link", &|copy, kept| {
+        std::fs::hard_link(copy, kept).unwrap();
+    });
+}
+
+/// A group left alone keeps its copy, and that copy is a link to the copy of another group: the
+/// file it plays stays too.
+#[test]
+fn a_file_the_copy_of_a_group_left_alone_plays_stays() {
+    let three = Three::new("kept-gone-copy-link");
+    if super::super::delete::links_can_be_made(&three.root) {
+        let (file, link) = (&three.pairs[0].1, &three.pairs[1].1);
+        std::fs::remove_file(link).unwrap();
+        super::super::delete::link_to_file(file, link);
+        std::fs::remove_file(&three.pairs[1].0).unwrap();
+        let m = merge_job(three.job(into_bin(&three)));
+        assert_eq!(
+            std::fs::read_to_string(link).unwrap(),
+            format!("the sound of {}", three.copies[0])
+        );
+        assert!(file.is_file());
+        let report = m.deleted.as_ref().unwrap();
+        assert_eq!(report.shared, [three.copies[0].clone()]);
+        assert_eq!(report.deleted, [three.copies[2].clone()]);
+        assert_eq!(report.unread, 1);
+    }
+    let _ = std::fs::remove_dir_all(&three.root);
+}
+
+/// A merge the last run left part-way is not finished into a kept file that cannot be read.
+#[test]
+fn a_merge_into_a_file_that_cannot_be_read_is_not_finished() {
+    let three = plain_three("finish-kept-empty");
+    let data = &three.data;
+    let record = PendingMerge::of(&groups_of(&three.pairs), 1);
+    pending::write(data, &record).unwrap();
+    std::fs::write(&three.pairs[2].0, "").unwrap();
+    let before = stores_on_disk(data);
+    assert_eq!(
+        finish_interrupted_merge(data, &log_in(data), &hearts_in(data)),
+        Leftover::SetAside
+    );
+    kept_aside(data, 3);
+    assert_eq!(stores_on_disk(data), before);
+    assert_eq!(in_place(&three), [true, true, true]);
+    let _ = std::fs::remove_dir_all(&three.root);
+}
+
+/// In the window: the copy whose kept file is gone stays shown with its heart and row, the group
+/// stays on the page, and the snackbar says why, with no Undo as nothing changed.
+#[test]
+fn the_window_says_a_copy_stayed_as_the_kept_file_could_not_be_read() {
+    let root = scratch("window-kept-gone");
+    let (_r, a, tracks) = trash_window(&root, false, &|tracks| {
+        write_copies(tracks);
+        std::fs::remove_file(&tracks[0].path).unwrap();
+    });
+    let mp3 = tracks[1].id.0.clone();
+    assert_eq!(std::fs::read(&tracks[1].path).unwrap(), b"a copy");
+    assert!(!root.join("bin").read_dir().unwrap().any(|_| true));
+    assert!(!a.x.stores.hidden_set.contains(&mp3));
+    assert!(a.x.stores.favorite_set.contains(&mp3));
+    assert_eq!(a.x.stores.playlist_list[0].track_ids, vec![mp3]);
+    assert_eq!(a.dups.groups.len(), 1);
+    assert!(!a.dups.busy && !a.x.stores.held);
+    let snack = a.x.snack.as_ref().expect("a snackbar");
+    let unread = crate::i18n::fmt(crate::i18n::tmpl::dup_kept_unread(), &[&1usize]);
+    assert_eq!(snack.text, note(0, 0, &[unread]));
+    assert!(snack.undo.is_none());
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// A window over the two copies, the MP3 hearted and in a playlist, with the merge asked for and
@@ -2016,7 +2317,7 @@ fn the_start_finish_and_the_first_library_read_forget_no_merge() {
         before: None,
     };
     assert_eq!(
-        finish_left(&data, &log, &a.hearts.times),
+        finish_left(&data, &log, &a.hearts.times, &left_unread(&data)),
         Leftover::Finished(1)
     );
     drop(held);
