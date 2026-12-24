@@ -498,15 +498,28 @@ fn rig_limited(
     seen: Arc<Seen>,
     limit: Duration,
 ) -> Rig {
+    rig_tuned(data, delay, power, seen, |c| {
+        c.models_dir = c.models_dir.take().filter(|_| models);
+        c.track_limit = limit;
+    })
+}
+
+fn rig_tuned(
+    data: &Path,
+    delay: Duration,
+    power: Arc<Mutex<Option<Power>>>,
+    seen: Arc<Seen>,
+    tune: impl FnOnce(&mut Config),
+) -> Rig {
     let spawned = Arc::new(AtomicUsize::new(0));
     let backend = InProcess {
         seen: Arc::clone(&seen),
         delay,
         spawned: Arc::clone(&spawned),
     };
-    let config = Config {
+    let mut config = Config {
         data_dir: data.to_path_buf(),
-        models_dir: models.then(|| data.join("models")),
+        models_dir: Some(data.join("models")),
         backend: Box::new(backend),
         workers: 3,
         memory: None,
@@ -515,8 +528,9 @@ fn rig_limited(
         linger: Duration::from_millis(300),
         restart_delay: Duration::from_millis(20),
         save_every_ms: None,
-        track_limit: limit,
+        track_limit: crate::limit::TRACK_LIMIT,
     };
+    tune(&mut config);
     Rig {
         seen,
         spawned,
@@ -2067,4 +2081,58 @@ fn a_song_given_up_in_a_folder_away_is_still_given_up_when_it_is_back() {
     assert_eq!(s.failures.len(), 1);
     assert_eq!(s.failures[0].reason, FailureReason::Skipped);
     assert_eq!(starts(&r.seen, &tracks[1]), 0);
+}
+
+// ----- after a stop, and between two processes -----
+
+/// After a stop for a drive that did not answer, a new scan is a new start: again three files.
+#[test]
+fn a_scan_after_no_answer_gives_the_drive_three_files_again() {
+    let music = Scratch::new("dead-again-music");
+    let data = Scratch::new("dead-again-data");
+    let names: Vec<String> = (0..9).map(|i| format!("hang{i}.mp3")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let tracks = library(&music.0, &names);
+    let r = limited(&data.0, &Arc::new(Seen::default()));
+    let stopped = State::Stopped(StopReason::NoAnswer);
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    let s = wait_for(&r.analysis, "the stop", |s| s.state == stopped);
+    assert_eq!(s.failures.len(), 3);
+    r.analysis.set_library(tracks.into(), [], true);
+    let s = wait_for(&r.analysis, "the next stop", |s| {
+        s.state == stopped && s.failures.len() > 3
+    });
+    assert_eq!(s.failures.len(), 6);
+}
+
+/// Pause pressed after the process crashed and before the next one starts holds the pass.
+#[test]
+fn a_pause_between_a_crash_and_the_restart_is_kept() {
+    let music = Scratch::new("gap-music");
+    let data = Scratch::new("gap-data");
+    let tracks = library(&music.0, &["crash.mp3", "b.mp3", "c.mp3"]);
+    let r = rig_tuned(
+        &data.0,
+        Duration::from_millis(5),
+        Arc::new(Mutex::new(None)),
+        Arc::new(Seen::default()),
+        |c| c.restart_delay = Duration::from_secs(5),
+    );
+    r.analysis.set_library(tracks.into(), [], true);
+    // The crash is written down as it is handled.
+    let kept = || std::fs::read_to_string(data.0.join(crate::service::STATE_FILE));
+    wait_until("the crash", || {
+        kept().is_ok_and(|k| k.contains("crash.mp3\":1") || k.contains("CRASH.MP3\":1"))
+    });
+    r.analysis.set_paused(true);
+    let s = wait_for(&r.analysis, "the pause", |s| {
+        matches!(s.state, State::Paused | State::Done)
+    });
+    assert_eq!(s.state, State::Paused);
+    // Over the restart too.
+    wait_until("the restart", || r.spawned.load(Ordering::SeqCst) == 2);
+    wait_for(&r.analysis, "still paused", |s| s.state == State::Paused);
+    r.analysis.set_paused(false);
+    let s = wait_for(&r.analysis, "going on", |s| s.done > 0);
+    assert_ne!(s.state, State::Paused);
 }

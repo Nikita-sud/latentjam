@@ -791,6 +791,15 @@ impl Scheduler {
         self.jobs_done < self.jobs_sent
     }
 
+    /// A pass runs, or goes on in a moment: its process ended and the next one is due.
+    fn under_way(&self) -> bool {
+        let cut_short = matches!(
+            self.state,
+            State::Syncing | State::Loading | State::Running | State::Finishing
+        );
+        self.job_running() || (cut_short && self.restart_at.is_some())
+    }
+
     /// No pass runs, no analysis process is there, and nothing waits for its time: the status
     /// does not change with the clock, and the power supply matters to no pass.
     fn at_rest(&self) -> bool {
@@ -818,6 +827,7 @@ impl Scheduler {
                     reach,
                 });
                 self.bare_crashes = 0;
+                self.overdue_in_a_row = 0;
                 self.forget_gone();
                 self.start_job();
             }
@@ -849,7 +859,7 @@ impl Scheduler {
                 }
             }
             Input::Pause(on) => {
-                if on && !self.job_running() {
+                if on && !self.under_way() {
                     // Nothing under way to hold back (a finished library is not paused).
                     return;
                 }
@@ -1704,7 +1714,7 @@ impl Scheduler {
 
     fn status(&self) -> Status {
         let (paused, _) = self.wanted_controls();
-        let running = self.job_running();
+        let running = self.under_way();
         let state = match &self.state {
             // Whatever the ending process still reports.
             State::NoModels => State::NoModels,
