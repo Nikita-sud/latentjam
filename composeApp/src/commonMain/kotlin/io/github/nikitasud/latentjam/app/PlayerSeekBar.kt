@@ -180,6 +180,7 @@ internal fun PlayerSeekBar(
                         range = 0f..duration.toFloat(),
                         value = { (overrideMs ?: positionMs).coerceIn(0L, duration).toFloat() },
                         onValue = { seekWithoutTouch(it) },
+                        subject = trackId to queueIndex,
                     )
                     .pointerInput(playback, trackId, queueIndex, durationMs, haptics, active) {
                         val halfAt = SCRUB_HALF_AT.toPx()

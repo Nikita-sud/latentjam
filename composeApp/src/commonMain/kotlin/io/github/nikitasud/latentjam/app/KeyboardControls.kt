@@ -180,18 +180,38 @@ internal fun steppedValue(value: Float, range: ClosedFloatingPointRange<Float>, 
 /**
  * The arrow that is moving a bar. Holding it goes on moving, but an arrow that was already down when the bar got
  * focus does not: with Down held to go through a page, the bar that is passed must not change.
+ *
+ * One press belongs to one thing the bar shows, and is spent at an end of it. A song that is run to its end goes on to
+ * the next one, or starts again under repeat, and a key still held would run through that one too. A spent key stays
+ * the bar's until it is let go: passed on, it would move the focus away.
  */
 internal class HeldArrow {
     private var held: Key? = null
+    private var pressedOn: Any? = null
+    private var spent = false
 
-    /** True when the event is the bar's own. */
-    fun takes(key: Key, type: KeyEventType, repeat: Boolean): Boolean = when (type) {
+    /** Whether the arrow that is held may still move the bar. */
+    val moves: Boolean get() = held != null && !spent
+
+    /** True when the event is the bar's own. [subject] is what the bar shows now. */
+    fun takes(key: Key, type: KeyEventType, repeat: Boolean, subject: Any? = null): Boolean = when (type) {
         KeyEventType.KeyDown -> {
-            if (!repeat) held = key
+            if (!repeat) {
+                held = key
+                pressedOn = subject
+                spent = false
+            } else if (subject != pressedOn) {
+                spent = true
+            }
             held == key
         }
         KeyEventType.KeyUp -> (held == key).also { if (it) held = null }
         else -> false
+    }
+
+    /** The bar has come to an end of its range: a new press is needed to move it again. */
+    fun spend() {
+        spent = true
     }
 
     fun release() {
@@ -204,6 +224,8 @@ internal class HeldArrow {
  * right for one that lies, always towards the right for more. That is right for every bar here, because they show
  * time or frequency and are not mirrored ([TimeDirection]). The other two arrows leave the bar, so a D-pad, which has
  * no Tab, is never caught on it.
+ *
+ * [subject] is what the bar shows, where that changes by itself: an arrow held over a change moves nothing more.
  */
 @Composable
 internal fun Modifier.movedByArrows(
@@ -212,11 +234,13 @@ internal fun Modifier.movedByArrows(
     range: ClosedFloatingPointRange<Float>,
     value: () -> Float,
     onValue: (Float) -> Unit,
+    subject: Any? = null,
 ): Modifier {
     if (!enabled) return this
     val currentRange by rememberUpdatedState(range)
     val currentValue by rememberUpdatedState(value)
     val currentOnValue by rememberUpdatedState(onValue)
+    val currentSubject by rememberUpdatedState(subject)
     val focusManager = LocalFocusManager.current
     val arrow = remember { HeldArrow() }
     val interactionSource = remember { MutableInteractionSource() }
@@ -226,11 +250,12 @@ internal fun Modifier.movedByArrows(
         val step = arrowStep(event.key, vertical)
         when {
             step != 0 -> {
-                val taken = arrow.takes(event.key, event.type, event.isRepeat)
-                if (taken && event.type == KeyEventType.KeyDown) {
+                val taken = arrow.takes(event.key, event.type, event.isRepeat, currentSubject)
+                if (taken && arrow.moves && event.type == KeyEventType.KeyDown) {
                     val from = currentValue()
                     val to = steppedValue(from, currentRange, step)
                     if (to != from) currentOnValue(to)
+                    if (to == (if (step > 0) currentRange.endInclusive else currentRange.start)) arrow.spend()
                 }
                 taken
             }

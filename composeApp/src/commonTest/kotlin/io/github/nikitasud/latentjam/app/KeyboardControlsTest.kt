@@ -155,6 +155,38 @@ internal class KeyboardControlsTest {
     }
 
     @Test
+    fun anArrowHeldIntoTheNextSongMovesNothingMore() {
+        val arrow = HeldArrow()
+        fun down(repeat: Boolean, song: Any): Boolean {
+            // Moving or spent, the key stays the bar's: passed on, it would move the focus.
+            assertTrue(arrow.takes(Key.DirectionRight, KeyEventType.KeyDown, repeat, song))
+            return arrow.moves
+        }
+        assertTrue(down(repeat = false, song = "a" to 0))
+        assertTrue(down(repeat = true, song = "a" to 0))
+        // The same song once more in the queue is another entry.
+        assertFalse(down(repeat = true, song = "a" to 1))
+        assertFalse(down(repeat = true, song = "a" to 1))
+        // Back on the first entry the key is still the one that was spent.
+        assertFalse(down(repeat = true, song = "a" to 0))
+        assertTrue(arrow.takes(Key.DirectionRight, KeyEventType.KeyUp, repeat = false, subject = "a" to 0))
+        assertTrue(down(repeat = false, song = "a" to 1))
+    }
+
+    @Test
+    fun anArrowHeldToAnEndIsSpentUntilItIsPressedAgain() {
+        // Under repeat-one the song starts again as the same entry of the queue.
+        val arrow = HeldArrow()
+        arrow.takes(Key.DirectionRight, KeyEventType.KeyDown, repeat = false)
+        arrow.spend()
+        assertTrue(arrow.takes(Key.DirectionRight, KeyEventType.KeyDown, repeat = true))
+        assertFalse(arrow.moves)
+        // The other arrow is a press of its own.
+        assertTrue(arrow.takes(Key.DirectionLeft, KeyEventType.KeyDown, repeat = false))
+        assertTrue(arrow.moves)
+    }
+
+    @Test
     fun anArrowHeldOnTheWayToABarPassesItBy() {
         val arrow = HeldArrow()
         assertFalse(arrow.takes(Key.DirectionDown, KeyEventType.KeyDown, repeat = true))
