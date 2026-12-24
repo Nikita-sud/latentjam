@@ -951,11 +951,7 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
     };
     let current_tracks = distinct_tracks(library.all_known_tracks()?);
     let resolver = Resolver::new(&current_tracks, &snapshot.tracks);
-    let confirmed: HashMap<&str, Option<String>> = snapshot
-        .tracks
-        .iter()
-        .map(|r| (r.original_id.as_str(), resolver.resolve(r)))
-        .collect();
+    let confirmed = resolver.resolve_all(&snapshot.tracks);
     // Matching none of the references is no evidence that the tracks are gone (a library that
     // did not answer): a replace that would drop them is refused before anything is applied.
     let new_sections = snapshot.carries_favorites_and_duplicate_decisions();

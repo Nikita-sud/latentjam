@@ -201,3 +201,92 @@ fn a_song_of_which_one_copy_is_left_stands_in_a_restored_playlist_once() {
         );
     }
 }
+
+/// A song whose file names no album: a phone gives it its folder's name, the desktop none.
+fn untagged(id: &str, folder: Option<&str>, artist: Option<&str>, ms: i64) -> TrackDescriptor {
+    TrackDescriptor {
+        artist: artist.map(str::to_owned),
+        album: folder.map(str::to_owned),
+        ..track(id, "Song", "", "", ms)
+    }
+}
+
+/// Restores the heart of `saved`, a phone's track, onto a device that holds `tracks`: where it
+/// landed, and how many references found nothing.
+fn heart_of(saved: TrackDescriptor, tracks: Vec<TrackDescriptor>) -> (Vec<String>, usize) {
+    let mut snapshot = empty_snapshot();
+    snapshot.tracks = vec![reference(&saved)];
+    snapshot.favorite_track_reference_ids = vec![saved.id.0.as_str().into()];
+    let mut here = device(tracks);
+    let report = here
+        .restore(&snapshot, RestoreMode::Merge, Default::default())
+        .unwrap();
+    (here.hearts(), report.unresolved_track_references)
+}
+
+#[test]
+fn a_song_without_an_album_is_found_though_the_phone_named_its_folder_for_one() {
+    let found = (ids(&["9"]), 0);
+    let artist = Some("Artist");
+    let saved = untagged("1", Some("Download"), artist, 200_000);
+    let same = untagged("9", None, artist, 200_000);
+    assert_eq!(found, heart_of(saved.clone(), vec![same]));
+    // Timed a little differently by another decoder.
+    let near = untagged("9", None, artist, 200_030);
+    assert_eq!(found, heart_of(saved, vec![near]));
+    // No artist either.
+    let nameless = untagged("1", Some("Download"), None, 200_000);
+    let here = untagged("9", None, None, 200_000);
+    assert_eq!(found, heart_of(nameless, vec![here]));
+}
+
+#[test]
+fn an_album_is_passed_over_only_where_one_track_without_one_fits() {
+    let miss = (Vec::<String>::new(), 1);
+    let artist = Some("Artist");
+    let saved = untagged("1", Some("Download"), artist, 200_000);
+    // A real album here is another recording, or nothing tells that it is not.
+    let real = track("9", "Song", "Artist", "Second Album", 200_000);
+    assert_eq!(miss, heart_of(saved.clone(), vec![real.clone()]));
+    let bare = untagged("8", None, artist, 200_000);
+    assert_eq!(miss, heart_of(saved.clone(), vec![bare.clone(), real]));
+    let twin = untagged("9", None, artist, 200_000);
+    assert_eq!(miss, heart_of(saved.clone(), vec![bare, twin]));
+    // Another artist, or one side without.
+    let stranger = untagged("9", None, Some("Else"), 200_000);
+    assert_eq!(miss, heart_of(saved.clone(), vec![stranger]));
+    let nameless = untagged("1", Some("Download"), None, 200_000);
+    let here = untagged("9", None, artist, 200_000);
+    assert_eq!(miss, heart_of(nameless.clone(), vec![here.clone()]));
+    // A title alone says little: there the length must be the very same.
+    let near = untagged("9", None, None, 200_030);
+    assert_eq!(miss, heart_of(nameless, vec![near]));
+    // No length to go by.
+    let endless = TrackDescriptor {
+        duration_ms: None,
+        ..saved
+    };
+    assert_eq!(miss, heart_of(endless, vec![here]));
+}
+
+#[test]
+fn a_song_found_without_its_album_is_not_also_another_song_of_that_name() {
+    let mut source = device(vec![
+        track("1", "Song", "Artist", "Studio", 200_000),
+        track("2", "Song", "Artist", "Live", 201_000),
+    ]);
+    source.record(event("1", 100));
+    source.record(event("2", 200));
+    let backup = source.export();
+    let artist = Some("Artist");
+    // The file is as long as the first: the second was another one.
+    let mut exact = device(vec![untagged("9", None, artist, 200_000)]);
+    let report = exact.import(&backup, RestoreMode::Merge);
+    assert_eq!(1, report.unresolved_track_references);
+    assert_eq!(vec![event("9", 100)], exact.events());
+    // As long as neither: it may be either.
+    let mut between = device(vec![untagged("9", None, artist, 200_500)]);
+    let report = between.import(&backup, RestoreMode::Merge);
+    assert_eq!(2, report.unresolved_track_references);
+    assert!(between.events().is_empty());
+}
