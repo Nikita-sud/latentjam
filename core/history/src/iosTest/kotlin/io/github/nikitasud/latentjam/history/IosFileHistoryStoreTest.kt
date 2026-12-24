@@ -146,7 +146,7 @@ class IosFileHistoryStoreTest {
     }
 
     @Test
-    fun replaceRewritesALogItCannotDecode() = runTest {
+    fun replaceMakesALogItCannotDecodeReadableAndKeepsItsUnreadLine() = runTest {
         seed("listening_history.log", damagedLine)
 
         DefaultListeningHistory(FileHistoryStore()).replace(
@@ -163,9 +163,10 @@ class IosFileHistoryStoreTest {
             ),
         )
 
+        // The damaged line stays, before the listens, as it was read: its bad bytes are now U+FFFD.
         // The replacement carries no listenedMs, so its line ends with an empty last field.
         assertContentEquals(
-            "$firstLineWithoutListenedMs\n".encodeToByteArray(),
+            (damagedLine.decodeToString().trimEnd('\n') + "\n$firstLineWithoutListenedMs\n").encodeToByteArray(),
             bytesAt("listening_history.log"),
         )
     }
