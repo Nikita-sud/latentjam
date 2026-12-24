@@ -682,6 +682,7 @@ internal class AndroidPlaybackController(
                 AndroidPlaybackStarts.forgetQueued()
                 AndroidPlaybackStarts.forgetExternalQueue()
                 awaitingRestore.clear()
+                planPositionSnapshot.forgetSent()
                 anticipatedResumption = null
                 AndroidPlaybackStarts.announce(StartCause.USER_PICK, TrackId(prepared.selectedItem.mediaId))
                 if (currentMode == ShuffleMode.SMART && keepOrderInSmart) {
@@ -1046,6 +1047,14 @@ internal class AndroidPlaybackController(
             smartPlanPositions[track.id]?.let { this@AndroidPlaybackController.smartPlanPositions[track.id] = it }
             enqueueManualQueueEdit(player, track.toMediaItem(), AndroidQueueCommand.APPEND)
         }
+        // The queue shows these rows only once the service has added them: pushState keeps their positions until
+        // then. The service runs its commands in order, so after the last append it holds every row it took.
+        val sentIds = tracks.map { it.id }
+        planPositionSnapshot.sent(sentIds)
+        player.enqueueQueueChange { held ->
+            val heldIds = (0 until held.mediaItemCount).mapTo(HashSet()) { TrackId(held.getMediaItemAt(it).mediaId) }
+            planPositionSnapshot.notTaken(sentIds.filterNot { it in heldIds })
+        }
         rebuildQueueSnapshot()
         pushState()
     }
@@ -1223,6 +1232,7 @@ internal class AndroidPlaybackController(
                 clear()
                 putAll(prepared.second.smartPlanPositions)
             }
+            planPositionSnapshot.forgetSent()
             smartRemovedIds.clear()
             AndroidPlaybackStarts.forgetQueued()
             AndroidPlaybackStarts.forgetExternalQueue()
@@ -1732,6 +1742,7 @@ internal class AndroidPlaybackController(
         if (mode == resume.shuffleMode) smartContinuationIds.addAll(resume.smartContinuationIds.intersect(resumedIds))
         smartPlanPositions.clear()
         smartPlanPositions.putAll(resume.smartPlanPositions.filterKeys { it in resumedIds })
+        planPositionSnapshot.forgetSent()
         smartRemovedIds.clear()
         AndroidPlaybackStarts.forgetQueued()
         resume.handQueuedIds.forEach(AndroidPlaybackStarts::queuedByHand)
@@ -1762,6 +1773,7 @@ internal class AndroidPlaybackController(
         poolById = if (pool === rows) rows.associateByIdValue() else (rows + pool).associateByIdValue()
         smartContinuationIds.clear()
         smartPlanPositions.clear()
+        planPositionSnapshot.forgetSent()
         anticipatedResumption = null
         awaitingRestore.clear()
         beginFreshRecoveryAttempt()

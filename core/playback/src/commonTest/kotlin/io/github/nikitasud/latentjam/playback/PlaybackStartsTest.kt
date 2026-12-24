@@ -335,6 +335,51 @@ internal class PlaybackStartsTest {
     }
 
     @Test
+    fun `a row on its way to the player keeps its plan position until the queue shows it`() {
+        val snapshot = PlaybackPlanPositionSnapshot()
+        val positions = mutableMapOf(b to 1)
+        snapshot.sent(listOf(b))
+
+        // Published only for rows the queue has, however often it is asked before the row lands.
+        assertEquals(emptyMap(), snapshot.get(listOf(TrackDescriptor(a)), positions))
+        assertEquals(emptyMap(), snapshot.get(listOf(TrackDescriptor(a)), positions))
+        assertEquals(mapOf(b to 1), snapshot.get(listOf(TrackDescriptor(a), TrackDescriptor(b)), positions))
+        // Shown once, it is a row like any other: it leaves with its position.
+        assertEquals(emptyMap(), snapshot.get(listOf(TrackDescriptor(a)), positions))
+        assertEquals(emptyMap(), positions)
+    }
+
+    @Test
+    fun `a row the player never took loses its plan position`() {
+        val snapshot = PlaybackPlanPositionSnapshot()
+        val positions = mutableMapOf(b to 1)
+        val queue = listOf(TrackDescriptor(a))
+        snapshot.sent(listOf(b))
+        snapshot.get(queue, positions)
+
+        snapshot.notTaken(listOf(b))
+
+        assertEquals(emptyMap(), snapshot.get(queue, positions))
+        assertEquals(emptyMap(), positions)
+    }
+
+    @Test
+    fun `another queue does not wait for the rows sent to the one before it`() {
+        val snapshot = PlaybackPlanPositionSnapshot()
+        val positions = mutableMapOf(b to 1)
+        snapshot.sent(listOf(b))
+        snapshot.get(listOf(TrackDescriptor(a)), positions)
+
+        // A new start names a plan position for the same track, whose row its queue does not have.
+        snapshot.forgetSent()
+        positions.clear()
+        positions[b] = 3
+
+        assertEquals(emptyMap(), snapshot.get(listOf(TrackDescriptor(a)), positions))
+        assertEquals(emptyMap(), positions)
+    }
+
+    @Test
     fun `a track that ends and is followed by its own row is a repeat`() {
         // One song under repeat all.
         assertEquals(StartCause.REPEAT, startCauseAfterMove(previousRow = 0, row = 0, StartCause.AUTO_ADVANCE))

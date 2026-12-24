@@ -216,19 +216,41 @@ internal fun releaseSmartProvenance(
 /**
  * Published SMART plan positions, rebuilt only after structural queue edits — the same contract as
  * [PlaybackContinuationSnapshot]. A row that left the queue takes its position with it, so a track
- * the listener later queues by hand is not mistaken for SMART's pick.
+ * the listener later queues by hand is not mistaken for SMART's pick. A row sent to a player that
+ * shows it only later ([sent]) keeps its position meanwhile, and is published once it is there.
  */
 internal class PlaybackPlanPositionSnapshot {
     private var lastQueue: List<TrackDescriptor>? = null
+
+    /** The positions as the last [get] left them, with those of rows on their way. */
+    private var lastKept: Map<TrackId, Int> = emptyMap()
     private var lastPositions: Map<TrackId, Int> = emptyMap()
+    private val onTheirWay = mutableSetOf<TrackId>()
 
     fun get(queue: List<TrackDescriptor>, positions: MutableMap<TrackId, Int>): Map<TrackId, Int> {
-        if (queue === lastQueue && positions == lastPositions) return lastPositions
-        if (positions.isNotEmpty()) {
-            positions.keys.retainAll(queue.mapTo(HashSet()) { it.id })
-        }
+        if (queue === lastQueue && positions == lastKept) return lastPositions
+        val shown = queue.mapTo(HashSet()) { it.id }
+        onTheirWay.removeAll(shown)
+        positions.keys.retainAll(shown + onTheirWay)
+        onTheirWay.retainAll(positions.keys)
         lastQueue = queue
-        lastPositions = positions.toMap()
+        lastKept = positions.toMap()
+        lastPositions = lastKept.filterKeys { it in shown }
         return lastPositions
+    }
+
+    /** Rows of these tracks were sent to the player; its queue will show them later. */
+    fun sent(trackIds: Collection<TrackId>) {
+        onTheirWay.addAll(trackIds)
+    }
+
+    /** The player was through with rows sent to it and does not hold these: they will never show. */
+    fun notTaken(trackIds: Collection<TrackId>) {
+        if (onTheirWay.removeAll(trackIds.toSet())) lastQueue = null
+    }
+
+    /** Another queue took the player: nothing sent to the one before it is waited for. */
+    fun forgetSent() {
+        onTheirWay.clear()
     }
 }
