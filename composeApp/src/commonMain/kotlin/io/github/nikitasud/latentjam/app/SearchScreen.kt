@@ -109,6 +109,8 @@ import org.jetbrains.compose.resources.stringResource
 @Composable
 internal fun SearchScreen(
     songs: List<TrackDescriptor>,
+    /** The library as last scanned: [songs] were made from it, or from the one before. */
+    library: AutomaticIndexingRequest?,
     currentTrackId: TrackId?,
     accent: TrackAccent? = null,
     active: Boolean = true,
@@ -170,7 +172,7 @@ internal fun SearchScreen(
                 // Pending only while songs are read: the cached index answers at once, and the
                 // sidecar check behind it must not hold a query at "Loading".
                 reading = { indexingLyrics = it },
-                mayBeOutOfSight = AppGraph::mayBeOutOfSight,
+                mayBeOutOfSight = library.unlistedSongsToKeep(),
             ) { snapshot ->
                 lyricDocuments = snapshot
             }

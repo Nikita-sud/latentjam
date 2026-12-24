@@ -28,6 +28,16 @@ internal interface LyricsSearchStorage {
 @Composable
 internal expect fun rememberLyricsSearchStorage(): LyricsSearchStorage
 
+/**
+ * Which songs Search's list does not show and the lyrics index still keeps, by the library as last scanned: the
+ * ones that may be out of sight ([mayBeOutOfSight]), and the ones it lists by now, since the list Search shows is
+ * built from a scan a moment later. The scan before that knows nothing of a card taken out since.
+ */
+internal fun AutomaticIndexingRequest?.unlistedSongsToKeep(): (TrackId) -> Boolean {
+    val listed by lazy(LazyThreadSafetyMode.NONE) { this?.tracks.orEmpty().mapTo(HashSet()) { it.id } }
+    return { id -> mayBeOutOfSight(id) || id in listed }
+}
+
 /** Lives for the process; reopening Search neither reopens files nor renormalizes known lyrics. */
 internal class LyricsSearchCache(private val clock: TimeSource = TimeSource.Monotonic) {
     /** [sidecar] is the fingerprint the song's `.lrc` files had when [document] was read. */

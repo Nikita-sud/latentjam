@@ -3747,6 +3747,7 @@ private fun AppShell(
                             readyForInput = showSearch && !showNowPlaying && searchVisibilityState.isIdle,
                             focusOnReady = searchWantsInput,
                             songs = catalog?.songs.orEmpty(),
+                            library = libraryIndexingRequest,
                             currentTrackId = currentTrack?.id,
                             currentTrackPlaying = currentTrackPlaying,
                             selectedTrackIds = selectedTrackIds,

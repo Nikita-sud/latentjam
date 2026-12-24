@@ -140,6 +140,28 @@ class LyricsSearchTest {
         assertEquals(4, reads)
     }
 
+    @Test fun aCardTakenOutWhileSearchIsOpenIsJudgedByTheScanThatMissesIt() = runTest {
+        val shown = track("shown")
+        val card = track("card")
+        val before = AutomaticIndexingRequest(listOf(shown, card), librarySnapshotAuthoritative = true)
+        val now = AutomaticIndexingRequest(listOf(shown), librarySnapshotAuthoritative = true, notShown = setOf(card.id))
+        var reads = 0
+        val reader: suspend (TrackDescriptor) -> Lyrics? = { reads++; lyrics("silver moon") }
+        val storage = MemoryStorage()
+        val cache = LyricsSearchCache()
+        cache.load(listOf(shown, card), storage, reader, sourcesRevision = "", mayBeOutOfSight = before.unlistedSongsToKeep()) {}
+        assertEquals(2, reads)
+
+        // The card goes out, and comes back: nothing is read again.
+        cache.load(listOf(shown), storage, reader, sourcesRevision = "", mayBeOutOfSight = now.unlistedSongsToKeep()) {}
+        // The library lists it again a moment before the list Search shows is built.
+        cache.load(listOf(shown), storage, reader, sourcesRevision = "", mayBeOutOfSight = before.unlistedSongsToKeep()) {}
+        cache.load(listOf(shown, card), storage, reader, sourcesRevision = "", mayBeOutOfSight = before.unlistedSongsToKeep()) {}
+        assertEquals(2, reads)
+        // A song that neither lists nor names is gone.
+        assertFalse(now.unlistedSongsToKeep()(TrackId("deleted")))
+    }
+
     @Test fun onlyAScanThatCanVouchSaysThatASongIsNotOutOfSight() {
         val gone = TrackId("gone")
         val none: AutomaticIndexingRequest? = null

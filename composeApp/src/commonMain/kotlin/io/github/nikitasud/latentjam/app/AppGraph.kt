@@ -1307,9 +1307,6 @@ object AppGraph {
     }
     private var lastAnalysisCall: LastAnalysisCall? = null
 
-    /** Whether [id], which the library does not list, may still be a song of the listener's ([mayBeOutOfSight]). */
-    internal fun mayBeOutOfSight(id: TrackId): Boolean = lastAnalysisCall?.key.mayBeOutOfSight(id)
-
     private val legacyRootsLock = kotlinx.coroutines.sync.Mutex()
 
     /**
