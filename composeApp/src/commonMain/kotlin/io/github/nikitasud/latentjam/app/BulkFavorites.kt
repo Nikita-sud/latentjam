@@ -95,10 +95,13 @@ internal suspend fun Favorites.applyBulk(
 
 /**
  * Puts the list from before [change] back exactly. Refused (false) once anything newer changed the
- * hearts: restoring then would silently undo that newer heart as well.
+ * hearts: restoring then would silently undo that newer heart as well. [before] is that list as it
+ * reads now, with a copy merged away since as the track it went into ([withMergedCopies]).
  */
-internal suspend fun Favorites.undoBulk(change: FavoritesChange): Boolean =
-    change.changed && replaceIfUnchanged(expected = change.after, replacement = change.before)
+internal suspend fun Favorites.undoBulk(
+    change: FavoritesChange,
+    before: List<TrackId> = change.before,
+): Boolean = change.changed && replaceIfUnchanged(expected = change.after, replacement = before)
 
 /** How many of the distinct [ids] were already among the favorites ([before]) when hearted again. */
 internal fun alreadyFavoriteCount(ids: List<TrackId>, before: List<TrackId>): Int {
@@ -154,8 +157,10 @@ internal suspend fun runBulkFavoriteEdit(
         withDismissAction = change.changed,
     )
     if (result != SnackbarResult.ActionPerformed) return true
+    val merges = DuplicateMerges.read(AppGraph.settings)
+    val before = change.before.withMergedCopies { merges.survivorOf(it) }
     val restored = try {
-        favorites.undoBulk(change)
+        favorites.undoBulk(change, before)
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Throwable) {
@@ -163,7 +168,7 @@ internal suspend fun runBulkFavoriteEdit(
         false
     }
     if (restored) {
-        onPublished(change.before)
+        onPublished(before)
     } else {
         snackbar.showSnackbar(getString(Res.string.settings_library_manage_failed))
     }

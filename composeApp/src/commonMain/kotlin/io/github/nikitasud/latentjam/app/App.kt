@@ -1840,18 +1840,18 @@ private fun AppShell(
                 )
                 if (result != SnackbarResult.ActionPerformed) return@launch
                 val restored = try {
-                    AppGraph.playlists.restoreTracksIfUnchanged(playlistId, change)
+                    AppGraph.playlists.undoTrackChange(playlistId, change, DuplicateMerges.read(AppGraph.settings))
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Throwable) {
-                    false
+                    null
                 }
-                if (!restored) {
+                if (restored == null) {
                     snackbar.showSnackbar(getString(Res.string.settings_library_manage_failed))
                     return@launch
                 }
                 playlistsState.playlists = playlistsState.playlists.map { stored ->
-                    if (stored.id == playlistId) change.revertedIn(stored) else stored
+                    if (stored.id == playlistId) restored.revertedIn(stored) else stored
                 }
             }
         }
@@ -2405,13 +2405,13 @@ private fun AppShell(
                                     )
                                     if (result == SnackbarResult.ActionPerformed) {
                                         val restored = try {
-                                            AppGraph.playlists.restoreTracksIfUnchanged(playlistId, change)
+                                            AppGraph.playlists.undoTrackChange(playlistId, change, DuplicateMerges.read(AppGraph.settings))
                                         } catch (cancelled: CancellationException) {
                                             throw cancelled
                                         } catch (_: Throwable) {
-                                            false
+                                            null
                                         }
-                                        if (!restored) {
+                                        if (restored == null) {
                                             snackbar.showSnackbar(
                                                 getString(
                                                     Res.string.settings_library_manage_failed,
@@ -2421,7 +2421,7 @@ private fun AppShell(
                                         }
                                         playlistsState.playlists = playlistsState.playlists.map { stored ->
                                             if (stored.id == playlistId) {
-                                                change.revertedIn(stored)
+                                                restored.revertedIn(stored)
                                             } else {
                                                 stored
                                             }
@@ -2429,7 +2429,7 @@ private fun AppShell(
                                         selectedCollection
                                             ?.takeIf { it.playlistId == playlistId }
                                             ?.let { current ->
-                                                val restoredTracks = change.before
+                                                val restoredTracks = restored.before
                                                     .mapNotNull(tracksById::get)
                                                 updateSelectedCollection(current.copy(
                                                     subtitle = trackCountLabel(
@@ -3030,7 +3030,9 @@ private fun AppShell(
                                                         restored = runPlaylistMutation {
                                                             val now = AppGraph.playlists.all().map { it.id }
                                                             val at = restoredPlaylistPlace(now, place, before, after)
-                                                            check(AppGraph.playlists.restore(stored, at))
+                                                            check(AppGraph.playlists.restore(
+                                                                stored.withMergedCopies(DuplicateMerges.read(AppGraph.settings)), at,
+                                                            ))
                                                         }
                                                         if (!restored) return@launch
                                                         enablePlaylistShortcut(playlist.id)
@@ -4119,13 +4121,13 @@ private fun AppShell(
                             )
                             if (result == SnackbarResult.ActionPerformed) {
                                 val restored = try {
-                                    AppGraph.playlists.restoreTracksIfUnchanged(playlistId, change)
+                                    AppGraph.playlists.undoTrackChange(playlistId, change, DuplicateMerges.read(AppGraph.settings))
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
                                 } catch (_: Throwable) {
-                                    false
+                                    null
                                 }
-                                if (!restored) {
+                                if (restored == null) {
                                     snackbar.showSnackbar(
                                         getString(Res.string.settings_library_manage_failed),
                                     )
@@ -4133,7 +4135,7 @@ private fun AppShell(
                                 }
                                 playlistsState.playlists = playlistsState.playlists.map { stored ->
                                     if (stored.id == playlistId) {
-                                        change.revertedIn(stored)
+                                        restored.revertedIn(stored)
                                     } else {
                                         stored
                                     }
@@ -4141,7 +4143,7 @@ private fun AppShell(
                                 selectedCollection
                                     ?.takeIf { it.playlistId == playlistId }
                                     ?.let { current ->
-                                        val restoredTracks = change.before
+                                        val restoredTracks = restored.before
                                             .mapNotNull(tracksById::get)
                                         updateSelectedCollection(current.copy(
                                             subtitle = trackCountLabel(restoredTracks.size),
