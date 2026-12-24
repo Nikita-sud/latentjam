@@ -10,6 +10,9 @@ package io.github.nikitasud.latentjam.library.tags
  * The whole metadata region is rebuilt to its current size whenever it fits — comments and the
  * cover rewritten, every other block byte for byte, the rest handed to PADDING — so the audio never
  * moves. Only a region that cannot hold the edit is laid out anew, with [TagSpace.SPARE_BYTES] spare.
+ *
+ * A block's length is believed only as far as the audio bears it out ([mayHoldAudio]): one damaged bit
+ * in it puts audio frames inside a block, and an edit would overwrite them.
  */
 internal object FlacTagCodec : TagCodec {
     private val MAGIC = "fLaC".encodeToByteArray()
@@ -95,6 +98,41 @@ internal object FlacTagCodec : TagCodec {
         return Parsed.Ok(Layout(blocks, position))
     }
 
+    /**
+     * True when a block that an edit fills again, replaces or moves may hold the start of the audio, because its
+     * length (or that of a block before it) is damaged. Two signs, each asked only of blocks whose own content does
+     * not already account for their length:
+     * - a frame header of this very stream inside the block;
+     * - no frame header where the last block ends, and PADDING that is not empty. Either alone is harmless: padding
+     *   may hold anything while the audio starts where it should, and a damaged first frame is no reason to refuse.
+     */
+    private fun mayHoldAudio(source: RandomAccessSource, layout: Layout): Boolean {
+        fun upTo(offset: Long, count: Long): ByteArray? =
+            source.read(offset, minOf(count, source.length - offset).toInt())
+        val anchored = upTo(layout.audioStart, FlacFrameHeader.MAX_SIZE.toLong())?.let { FlacFrameHeader.startsAt(it, 0) } == true
+        val streamInfo = layout.blocks.first().body
+        var bodyStart = 4L
+        for (block in layout.blocks) {
+            bodyStart += 4
+            val size = block.body.size
+            val accounted = when (block.type) {
+                STREAMINFO -> true
+                VORBIS_COMMENT -> true // [parts] has decoded it to exactly its length.
+                PADDING -> block.body.all { it == 0.toByte() }
+                PICTURE -> FlacPicture.decode(block.body) != null
+                else -> false
+            }
+            if (!accounted) {
+                if (block.type == PADDING && !anchored) return true
+                // A frame whose first bytes alone lie in the block is whole only with what follows it.
+                val bytes = upTo(bodyStart, size.toLong() + FlacFrameHeader.MAX_SIZE) ?: return true
+                if (FlacFrameHeader.startsWithin(bytes, 0, size, streamInfo)) return true
+            }
+            bodyStart += size
+        }
+        return false
+    }
+
     /** Null when the comment block does not decode to exactly its own length. */
     private fun parts(layout: Layout): Parts? {
         val commentBlock = layout.blocks.firstOrNull { it.type == VORBIS_COMMENT }
@@ -158,6 +196,7 @@ internal object FlacTagCodec : TagCodec {
         ) {
             return WritePlan.NoChange
         }
+        if (mayHoldAudio(source, layout)) return WritePlan.Refused(TagRefusal.FLAC_MALFORMED_METADATA)
 
         val region = layout.audioStart - 4
         val remainder = region - blocks.sumOf { 4L + it.body.size }
@@ -244,9 +283,14 @@ internal object FlacTagCodec : TagCodec {
         return out
     }
 
-    override fun audioDigest(source: RandomAccessSource): Long? {
+    override fun audioRanges(source: RandomAccessSource): List<LongRange>? {
         val layout = (parse(source) as? Parsed.Ok)?.layout ?: return null
-        return Digests.crc32(source, layout.audioStart, source.length - layout.audioStart)
+        return if (mayHoldAudio(source, layout)) null else listOf(layout.audioStart until source.length)
+    }
+
+    override fun audioDigest(source: RandomAccessSource): Long? {
+        val start = audioRanges(source)?.single()?.first ?: return null
+        return Digests.crc32(source, start, source.length - start)
     }
 
     override fun inventory(source: RandomAccessSource): List<String> {

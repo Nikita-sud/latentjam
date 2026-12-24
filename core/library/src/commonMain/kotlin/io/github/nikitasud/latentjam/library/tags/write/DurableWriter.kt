@@ -87,6 +87,8 @@ public class DurableWriter(
             baseline = TagVerification.baseline(codec, target)
             baseline.snapshot.refusal?.let { return WriteResult.Refused(it) }
             plan = TagCodecs.planSafely(codec, target, edits)
+            // Before the plan is judged: one made while the file changed says nothing about the file.
+            if (target.length != seenLength) return WriteResult.Failed(CHANGED)
         } catch (e: Exception) {
             return WriteResult.Failed(e.message ?: "the file could not be read")
         }
@@ -109,6 +111,11 @@ public class DurableWriter(
         targetFreeBytes: Long?,
         path: String?,
     ): WriteResult {
+        val audio = try {
+            codec.audioRanges(target)
+        } catch (_: Exception) {
+            null
+        } ?: return WriteResult.Failed("the audio could not be placed")
         val backup = PatchBackup.capture(target, plan) ?: return WriteResult.Failed("the bytes to overwrite could not be read")
         if (backup.originalLength != seenLength) return WriteResult.Failed(CHANGED)
         val originalLength = backup.originalLength
@@ -139,7 +146,11 @@ public class DurableWriter(
             // Before any read-back: until the data is on storage a read can come from the page cache
             // and prove nothing (§5.2 step 4).
             target.force()
-            writtenProblem(target, plan) ?: TagVerification.verifyTags(codec, baseline, target, edits).firstOrNull()?.toString()
+            // The plan touches no byte of the audio (planSafely) and nothing else was written; that the new tags still
+            // end where it starts is what is left to prove.
+            writtenProblem(target, plan)
+                ?: TagVerification.verifyTags(codec, baseline, target, edits).firstOrNull()?.toString()
+                ?: if (codec.audioRanges(target) == audio) null else "the audio is no longer where it was"
         } catch (e: Exception) {
             e.message ?: "the write failed"
         }

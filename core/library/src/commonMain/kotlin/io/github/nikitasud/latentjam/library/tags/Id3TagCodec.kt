@@ -159,14 +159,19 @@ internal object Id3TagCodec : TagCodec {
         return first in 0 until AUDIO_WINDOW && Id3Tags.canPrependTag(window.copyOfRange(first, window.size))
     }
 
-    override fun audioDigest(source: RandomAccessSource): Long? {
+    override fun audioRanges(source: RandomAccessSource): List<LongRange>? {
         val head = head(source) ?: return null
         val start = maxOf(head.tagLength, 0).toLong()
         val length = source.length
         val tailSize = minOf(length, Id3v1.MAX_TRAILER_SIZE.toLong()).toInt()
         val tail = source.read(length - tailSize, tailSize) ?: return null
         val end = (length - Id3v1.trailerLength(tail)).takeIf { it >= start } ?: length
-        return Digests.crc32(source, start, end - start)
+        return listOf(start until end)
+    }
+
+    override fun audioDigest(source: RandomAccessSource): Long? {
+        val audio = audioRanges(source)?.single() ?: return null
+        return Digests.crc32(source, audio.first, audio.last + 1 - audio.first)
     }
 
     override fun inventory(source: RandomAccessSource): List<String> {

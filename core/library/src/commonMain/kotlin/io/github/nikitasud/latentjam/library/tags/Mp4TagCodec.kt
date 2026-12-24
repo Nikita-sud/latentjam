@@ -358,6 +358,12 @@ internal object Mp4TagCodec : TagCodec {
         replaceRange(siblings, at + 1, at + 2, emptyList())
         val withoutSpare = moov.serialize()
 
+        // `mvex` promises fragments and no chunk is addressed here, yet no fragment is in sight ([parse] refuses
+        // those): what is called free space may hold them, all of the audio, behind a damaged size.
+        if (moov.child("mvex") != null && layout.atoms.any { it.type in FREE } && chunkOffsets(moov)?.all { it.isEmpty() } == true) {
+            return WritePlan.Refused(TagRefusal.MP4_FRAGMENTED)
+        }
+
         // B1 / B2: moov keeps its offset and grows into — or shrinks away from — the free space after it.
         val index = layout.atoms.indexOf(atom)
         var topFreeEnd = index + 1
@@ -650,6 +656,9 @@ internal object Mp4TagCodec : TagCodec {
     }
 
     // ------------------------------------------------------------------ verification
+
+    override fun audioRanges(source: RandomAccessSource): List<LongRange>? =
+        Mp4Boxes.topLevel(source)?.filter { it.type == "mdat" }?.map { it.offset until it.end }
 
     override fun audioDigest(source: RandomAccessSource): Long? {
         val atoms = Mp4Boxes.topLevel(source) ?: return null

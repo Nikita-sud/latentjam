@@ -314,6 +314,9 @@ internal object OggTagCodec : TagCodec {
         }
     }
 
+    override fun audioRanges(source: RandomAccessSource): List<LongRange>? =
+        (parse(source) as? Parsed.Ok)?.let { listOf(it.layout.audioStart until source.length) }
+
     /**
      * Every audio page as a renumbering rewrite must leave it: its fields and data, whether its
      * checksum holds, and its step from the previous page's sequence number (not the number itself,

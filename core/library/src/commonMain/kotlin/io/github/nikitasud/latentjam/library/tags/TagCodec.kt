@@ -22,6 +22,12 @@ public interface TagCodec {
     /** CRC-32 over exactly the bytes no edit may change (the audio); null when unreadable. */
     public fun audioDigest(source: RandomAccessSource): Long?
 
+    /**
+     * Where the audio lies, in file order; null when that cannot be told for certain. An in-place write may touch
+     * none of it ([TagCodecs.planSafely]) and must leave it where it was.
+     */
+    public fun audioRanges(source: RandomAccessSource): List<LongRange>?
+
     /** An identity for everything the editor does not own, in file order; equal before and after any edit. */
     public fun inventory(source: RandomAccessSource): List<String>
 
@@ -113,11 +119,25 @@ public object TagCodecs {
 
     /**
      * [TagCodec.plan], where a codec that throws — a plan breaking its own invariants, an index
-     * past an array — is a refusal. A codec bug must cost the user an edit, never reach the writer.
+     * past an array — is a refusal, and so is a patch that would write to or cut off the audio.
+     * A codec bug must cost the user an edit, never reach the writer.
      */
     public fun planSafely(codec: TagCodec, source: RandomAccessSource, edits: TagEdits): WritePlan = try {
-        codec.plan(source, edits)
+        val plan = codec.plan(source, edits)
+        if (plan is WritePlan.InPlacePatch && !sparesAudio(codec, source, plan)) {
+            WritePlan.Refused(TagRefusal.PLAN_INCONSISTENT)
+        } else {
+            plan
+        }
     } catch (_: Exception) {
         WritePlan.Refused(TagRefusal.PLAN_INCONSISTENT)
+    }
+
+    private fun sparesAudio(codec: TagCodec, source: RandomAccessSource, plan: WritePlan.InPlacePatch): Boolean {
+        val audio = codec.audioRanges(source)?.filterNot { it.isEmpty() } ?: return false
+        return audio.all { range ->
+            range.last < plan.newLength &&
+                plan.writes.none { it.offset <= range.last && it.offset + it.bytes.size > range.first }
+        }
     }
 }
