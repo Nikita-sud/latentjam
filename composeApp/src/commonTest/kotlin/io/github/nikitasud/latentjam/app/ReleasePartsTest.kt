@@ -117,6 +117,22 @@ internal class ReleasePartsTest {
     }
 
     @Test
+    fun aBareBitrateOrAMessageCounterIsNoPartNumber() {
+        assertCopies(track("Music/Artist - Song 128.mp3"), track("Music/Artist - Song 320.mp3"))
+        assertCopies(track("Music/Song_128.mp3"), track("Music/Song_320.mp3"))
+        assertCopies(track("Music/Song [128].mp3"), track("Music/Song [320].mp3"))
+        assertCopies(track("Music/AUD-20240101-WA0001.mp3"), track("Music/AUD-20240101-WA0007.mp3"))
+    }
+
+    @Test
+    fun aPartWhoseNumberIsAlsoABitrateStaysAPart() {
+        // Another part of the book beside them says what the numbers count.
+        val parts = arrayOf(track("Book/Part 127.mp3"), track("Book/Part 128.mp3"), track("Book/Part 160.mp3"))
+        assertApart(*parts)
+        assertApart(track("Book/CD1 128.mp3"), track("Book/CD2 160.mp3"))
+    }
+
+    @Test
     fun anEqualRecordingIdOutweighsThePlaces() = runTest {
         val tracks = listOf(track("Album/a.mp3", "Song", "Album", 1), track("Album/b.mp3", "Reprise", "Album", 9))
         suspend fun found(ids: (TrackId) -> TrackRecordingIds?) = findAudioDuplicates(
