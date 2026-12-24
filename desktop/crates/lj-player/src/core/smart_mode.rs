@@ -18,6 +18,7 @@ use lj_playback::queue_transitions::{
     SmartAppendGuard,
 };
 use lj_playback::random::shuffle;
+use lj_playback::session::Place;
 use lj_playback::smart_queue::{
     record_smart_removal, retain_eligible_smart_tail, smart_may_continue, smart_may_plan_from,
     smart_resume_index_after_exhaustion,
@@ -199,7 +200,7 @@ impl PlayerCore {
     fn queue_view(&self) -> (&[TrackDescriptor], i32) {
         match (&self.session, &self.pending) {
             (Some(s), _) => (s.queue(), s.index()),
-            (None, Some(p)) => (p.queue.as_slice(), p.index as i32),
+            (None, Some(p)) => (p.queue.as_slice(), p.place.row as i32),
             (None, None) => (&[], -1),
         }
     }
@@ -287,11 +288,13 @@ impl PlayerCore {
         self.mode = ShuffleMode::Smart;
     }
 
-    /// `startQueue(tracks, startIndex, smartPlanPositions, keepOrderInSmart)`.
+    /// `startQueue(tracks, startIndex, smartPlanPositions, keepOrderInSmart)`, from `position_ms`
+    /// of the first track.
     pub(super) fn start_queue(
         &mut self,
         tracks: Vec<TrackDescriptor>,
         index: usize,
+        position_ms: i64,
         positions: HashMap<TrackId, i32>,
         keep_order: bool,
     ) {
@@ -328,22 +331,21 @@ impl PlayerCore {
             self.smart.future_invalidation_pending = false;
         }
         self.queue_generation += 1;
-        if self.session.is_none() {
-            self.pending = Some(super::Pending {
-                queue: queue.clone(),
-                index: start,
-                position_ms: 0,
-                play: true,
-                ledger: None,
-                start: None,
-            });
+        if let Some(s) = self.session.as_mut() {
+            s.play_from(queue, start, position_ms);
+            return;
         }
-        if self.ensure_session() {
-            self.pending = None;
-            if let Some(s) = self.session.as_mut() {
-                s.play(queue, start);
-            }
+        let mut ledger = self.pending.take().and_then(|p| p.ledger);
+        if let Some(ledger) = ledger.as_mut() {
+            ledger.forget_queued();
         }
+        self.pending = Some(super::Pending {
+            queue,
+            place: Place::new(start, position_ms, Some(StartCause::UserPick)),
+            play: true,
+            ledger,
+        });
+        self.ensure_session();
     }
 
     /// `setSmartAvailable(available)`: off, a SMART queue goes on in plain order.
