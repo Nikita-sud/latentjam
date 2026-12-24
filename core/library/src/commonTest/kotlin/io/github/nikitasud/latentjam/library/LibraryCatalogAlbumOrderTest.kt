@@ -82,6 +82,58 @@ internal class LibraryCatalogAlbumOrderTest {
         )
     }
 
+    /** Two tracks of each of [discs], in a folder per disc below [parent]. */
+    private fun box(parent: String, discs: IntRange = 1..3) = discs.flatMap { disc ->
+        (1..2).map { number ->
+            track("$parent/$disc/$number", "Song $disc $number", "Box", number, disc, folderPath = "$parent/CD$disc")
+        }
+    }
+
+    private fun albumIds(tracks: List<TrackDescriptor>): Set<List<String>> =
+        LibraryCatalog.build(tracks).albums.map { album -> album.tracks.map { it.id.value } }.toSet()
+
+    @Test
+    fun aLooseCopyOfOneSongLeavesTheDiscsOfItsSetTogether() {
+        // The copy takes a place of the box twice, and every disc folder became an album of its own.
+        val box = box("Music/Box")
+        val copy = track("copy", "Song 3 1", "Box", trackNumber = 1, discNumber = 3, folderPath = "Download")
+        val whole = box.map { it.id.value }
+        assertEquals(setOf(whole, listOf("copy")), albumIds(box + copy))
+        assertEquals(setOf(whole, listOf("copy")), albumIds(listOf(copy) + box.reversed()))
+        // A copy in no folder at all, as a file at the root of a volume is.
+        assertEquals(setOf(whole, listOf("copy")), albumIds(box + copy.copy(folderPath = null)))
+    }
+
+    @Test
+    fun aSetKeptInTwoFormatsIsTwoAlbumsNotOnePerDisc() {
+        val lossless = box("Music/FLAC/Box")
+        val lossy = box("Music/MP3/Box")
+        assertEquals(setOf(lossless.map { it.id.value }, lossy.map { it.id.value }), albumIds(lossless + lossy))
+        // Discs that lie at the top of the storage, and a set one of whose discs is missing.
+        val top = box("", 1..1).map { it.copy(folderPath = "CD1") } + box("", 3..3).map { it.copy(folderPath = "CD3") }
+        assertEquals(setOf(top.map { it.id.value }, lossy.map { it.id.value }), albumIds(top + lossy))
+    }
+
+    @Test
+    fun editionsSideBySideThatShareADiscStayApart() {
+        val tracks = listOf("Box", "Box Deluxe").flatMap { edition ->
+            (1..2).map { disc ->
+                track("$edition $disc", "Song $disc", "Box", 1, disc, folderPath = "Music/$edition CD$disc")
+            }
+        }
+        assertEquals(tracks.map { listOf(it.id.value) }.toSet(), albumIds(tracks))
+    }
+
+    @Test
+    fun aFolderWhoseTracksNameNoDiscIsNotTakenForADisc() {
+        val deluxe = (1..2).map { disc -> track("deluxe $disc", "Song", "Box", 1, disc, folderPath = "Music/Deluxe CD$disc") }
+        val plain = track("plain", "Song", "Box", 1, folderPath = "Music/Box")
+        assertEquals(setOf(listOf("deluxe 1", "deluxe 2"), listOf("plain")), albumIds(deluxe + plain))
+        // Nobody numbered the discs: the tags alone cannot tell them from two releases.
+        val unnumbered = (1..2).map { disc -> track("disc $disc", "Song $disc", "Box", 1, folderPath = "Music/Box/CD$disc") }
+        assertEquals(setOf(listOf("disc 1"), listOf("disc 2")), albumIds(unnumbered))
+    }
+
     @Test
     fun anArtistPageSeparatesTheReleasesTheAlbumListSeparates() {
         val weezer = listOf(
