@@ -24,6 +24,7 @@ import io.github.nikitasud.latentjam.library.reconcilePlaylistAddedOrder
 import io.github.nikitasud.latentjam.library.SongSort
 import io.github.nikitasud.latentjam.library.SongSortDirection
 import io.github.nikitasud.latentjam.playback.MAX_CROSSFADE_SECONDS
+import io.github.nikitasud.latentjam.smart.PayloadHex
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.CancellationException
@@ -113,6 +114,12 @@ internal data class LocalBackupSettings(
      * and a restore then leaves the device's presets as they are; an empty list says none was saved.
      */
     val customEqualizerPresets: List<CustomEqualizerPreset>? = null,
+    /**
+     * How the page of each playlist (by the backup's id of it) and Favorites are ordered: one more key of the "K"
+     * record's list, as [albumFolders] is, which older versions ignore. Null when the file does not say or cannot
+     * be read there, and a restore then leaves the device's orders as they are.
+     */
+    val playlistSortOrders: PlaylistSortOrders? = null,
 )
 
 /**
@@ -397,6 +404,7 @@ internal object LocalBackupCodec {
                                 encodeAlbumFolders(albumFolders) +
                                 encodeOutputLevels(outputLevels) +
                                 encodeCustomEqualizerPresets(customEqualizerPresets) +
+                                encodePlaylistOrders(playlistSortOrders) +
                                 encodeRecordCounts(snapshot)
                             ).encodeField(),
                         pageHeaderStyle.persistedValue,
@@ -495,6 +503,7 @@ internal object LocalBackupCodec {
         var albumFolders: Set<String>? = null
         var outputLevels: String? = null
         var customEqualizerPresets: List<CustomEqualizerPreset>? = null
+        var playlistSortOrders: PlaylistSortOrders? = null
         var recordCounts: String? = null
         var lastRecord: String? = null
         val tracks = mutableListOf<LocalBackupTrackReference>()
@@ -623,6 +632,9 @@ internal object LocalBackupCodec {
                             else -> null
                         }
                     }
+                    playlistSortOrders = encodedAppearance.backupValue(PLAYLIST_ORDERS_KEY)
+                        ?.let(PayloadHex::decode)
+                        ?.let(::readPlaylistSortOrders)
                     recordCounts = encodedAppearance.backupValue(RECORD_COUNTS_KEY)
                     // Tolerant like the appearance: a header style from a later build falls back to
                     // the default instead of refusing the whole restore.
@@ -773,6 +785,7 @@ internal object LocalBackupCodec {
                     albumFolders = albumFolders,
                     outputLevels = outputLevels,
                     customEqualizerPresets = customEqualizerPresets,
+                    playlistSortOrders = playlistSortOrders,
                 ),
             tracks = tracks,
             playlists = playlists,
@@ -1180,6 +1193,20 @@ internal object LocalBackupCodec {
     private fun isOutputLevels(text: String): Boolean =
         text.isNotEmpty() && text.length <= MAX_OUTPUT_LEVELS_CHARS && text.all { it in OUTPUT_LEVELS_CHARS }
 
+    private const val PLAYLIST_ORDERS_KEY = "playlist_orders"
+
+    /** As the desktop bounds it: some 2,000 playlists with an order of their own; twice in hex, that is half of what the field may hold. */
+    private const val MAX_PLAYLIST_ORDERS_BYTES = 128 * 1024
+
+    /**
+     * The orders of the playlist pages as one more `;key=value` pair of the "K" record's list: the hex of the line
+     * the app stores ([encodePlaylistSortOrders]), whose own signs would end the pair.
+     */
+    private fun encodePlaylistOrders(orders: PlaylistSortOrders?): String =
+        if (orders == null) "" else {
+            ";$PLAYLIST_ORDERS_KEY=" + PayloadHex.encode(encodePlaylistSortOrders(orders, MAX_PLAYLIST_ORDERS_BYTES))
+        }
+
     private const val RECORD_COUNTS_KEY = "record_counts"
 
     /** The records [RECORD_COUNTS_KEY] counts, in the order it lists them. */
@@ -1334,6 +1361,7 @@ internal class LocalBackupService(
                 albumFolders = settings.albumFolders.value,
                 outputLevels = captureOutputLevels(),
                 customEqualizerPresets = settings.customEqualizerPresets.value,
+                playlistSortOrders = settings.playlistSortOrders.value,
             ),
             tracks = references,
             playlists = storedPlaylists.map { playlist ->
@@ -1414,6 +1442,8 @@ internal class LocalBackupService(
         val survivorOf = mergedCopySurvivors(
             snapshot, modeOf(LocalBackupSection.HIDDEN_TRACKS), sections, currentTracks, resolved,
         )
+        // The id each playlist of the backup has here once the playlists are restored.
+        val placed = HashMap<String, String>()
         val completed = linkedSetOf<LocalBackupSection>()
         var playlistsApplied = 0
         var historyApplied = 0
@@ -1447,7 +1477,7 @@ internal class LocalBackupService(
                         LocalBackupRestoreMode.REPLACE -> stored.associate { it.id to it.customArtworkRef }.let { covers ->
                             imported.map { it.copy(customArtworkRef = covers[it.id]) }
                         }
-                        LocalBackupRestoreMode.MERGE -> mergePlaylists(stored, imported)
+                        LocalBackupRestoreMode.MERGE -> mergePlaylists(stored, imported, placed)
                     }
                 }
                 settings.setPlaylistSortOrders(settings.playlistSortOrders.value.normalized())
@@ -1588,6 +1618,16 @@ internal class LocalBackupService(
                         } else {
                             restored
                         },
+                    )
+                }
+                // After the playlists they belong to. They replace the device's only together with the playlists; in
+                // any other case an order chosen here stays. A file from 0.9.9 or older says nothing.
+                snapshot.settings.playlistSortOrders?.let { file ->
+                    val restored = file.copy(playlists = file.playlists.mapKeys { (id, _) -> placed[id] ?: id })
+                    val playlistsReplaced = sections.playlists &&
+                        modeOf(LocalBackupSection.PLAYLISTS) == LocalBackupRestoreMode.REPLACE
+                    settings.setPlaylistSortOrders(
+                        if (playlistsReplaced) restored else settings.playlistSortOrders.value.mergedWith(restored),
                     )
                 }
                 snapshot.settings.smartEnabled?.let { applySmartEnabled(it) }
@@ -1967,8 +2007,13 @@ internal class LocalBackupService(
      * A restored playlist joins the stored one that has its id. One without such a twin joins the first stored
      * playlist of its name that no other restored playlist has taken, and is added as a new one otherwise. A stored
      * playlist takes at most one restored one, so two playlists of one name stay two, here and on a new device.
+     * [placed] gets the id each restored playlist has in the result.
      */
-    private fun mergePlaylists(existing: List<Playlist>, imported: List<Playlist>): List<Playlist> {
+    private fun mergePlaylists(
+        existing: List<Playlist>,
+        imported: List<Playlist>,
+        placed: MutableMap<String, String>,
+    ): List<Playlist> {
         val result = existing.toMutableList()
         val storedIndexById = HashMap<String, Int>(existing.size * 2)
         existing.forEachIndexed { index, playlist -> storedIndexById[playlist.id] = index }
@@ -1981,6 +2026,7 @@ internal class LocalBackupService(
             if (stored >= 0) {
                 taken += stored
                 val current = result[stored]
+                placed[playlist.id] = current.id
                 val membership = mergePlaylistOccurrences(current.trackIds, playlist.trackIds)
                 result[stored] = current.copy(
                     trackIds = membership,
@@ -1995,6 +2041,7 @@ internal class LocalBackupService(
                     generateSequence("${playlist.id}-imported-${index + 1}") { previous -> "$previous-1" }
                         .first { it !in usedIds }
                 }
+                placed[playlist.id] = uniqueId
                 result += playlist.copy(id = uniqueId)
                 taken += result.lastIndex
             }

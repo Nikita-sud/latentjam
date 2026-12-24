@@ -600,7 +600,7 @@ interface AppSettings {
     val appearance: StateFlow<Appearance> get() = DEFAULT_APPEARANCE
     fun setAppearance(appearance: Appearance) {}
 
-    /** How each playlist's page and Favorites order their tracks; device-local, see [PlaylistSortOrders]. */
+    /** How each playlist's page and Favorites order their tracks; see [PlaylistSortOrders]. */
     val playlistSortOrders: StateFlow<PlaylistSortOrders>
     fun setPlaylistSortOrders(orders: PlaylistSortOrders)
 

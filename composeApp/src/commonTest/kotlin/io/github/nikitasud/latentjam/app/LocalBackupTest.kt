@@ -44,7 +44,7 @@ import kotlin.test.assertTrue
 internal class LocalBackupTest {
 
     @Test
-    fun backupPreservesBothOrdersAndKeepsLocalRecentPreferences() = runTest {
+    fun aBackupPreservesBothOrdersAndOneWithoutPagePreferencesKeepsTheDevices() = runTest {
         val a = TrackDescriptor(id = TrackId("a"), title = "A")
         val b = TrackDescriptor(id = TrackId("b"), title = "B")
         val source = fixture(listOf(a, b))
@@ -54,7 +54,7 @@ internal class LocalBackupTest {
         destination.settings.setPlaylistSortOrders(PlaylistSortOrders(playlists = mapOf(
             "p" to SortChoice(io.github.nikitasud.latentjam.library.PlaylistSort.RECENT, SongSortDirection.DESCENDING),
         )))
-        destination.service.importEncoded(source.service.exportEncoded(), LocalBackupRestoreMode.REPLACE)
+        destination.service.importEncoded(countless(source.service.exportEncoded()), LocalBackupRestoreMode.REPLACE)
         assertEquals(listOf("a", "b", "a"), destination.playlists.all().single().trackIds)
         assertEquals(listOf("a", "a", "b"), destination.playlists.all().single().addedTrackIds)
         assertEquals(io.github.nikitasud.latentjam.library.PlaylistSort.RECENT,
@@ -2416,6 +2416,100 @@ internal class LocalBackupTest {
         val kept = desktopTwin()
         kept.service.importEncoded(countless(empty), LocalBackupRestoreMode.REPLACE)
         assertEquals(desktopTwin().held(), kept.held())
+    }
+
+    private val byTitle = SortChoice(PlaylistSort.TITLE, SongSortDirection.ASCENDING)
+    private val byPlays = SortChoice(PlaylistSort.PLAYS, SongSortDirection.DESCENDING)
+
+    @Test
+    fun aBackupIsTheDesktopsByteForByte() = runTest {
+        val device = desktopTwin()
+        device.settings.setPlaylistSortOrders(PlaylistSortOrders(favorites = byPlays, playlists = mapOf("p=1;|:" to byTitle)))
+        // The heart times are the desktop's own key.
+        assertEquals(
+            withoutKey(desktopBackup, "heart_times"),
+            LocalBackupCodec.encode(device.service.capture().copy(createdAtMs = 1_001)),
+        )
+        assertContains(lookOf(desktopBackup), ";playlist_orders=" + "LJPS1|plays:descending|6:p=1;|:=title:ascending;".hex() + ";")
+    }
+
+    @Test
+    fun theOrderOfEachPlaylistPageSurvivesBackupRestoreWithoutANewFormatVersion() = runTest {
+        val fresh = desktopTwin(filled = false)
+        fresh.settings.setPlaylistSortOrders(PlaylistSortOrders(playlists = mapOf("gone" to byPlays)))
+        fresh.service.importEncoded(desktopBackup, LocalBackupRestoreMode.REPLACE)
+        val orders = PlaylistSortOrders(favorites = byPlays, playlists = mapOf("p=1;|:" to byTitle))
+        assertEquals(orders, fresh.settings.playlistSortOrders.value)
+        // From phone to phone as well, and no order at all is said too.
+        val again = desktopTwin(filled = false)
+        again.service.importEncoded(fresh.service.exportEncoded(), LocalBackupRestoreMode.REPLACE)
+        assertEquals(orders, again.settings.playlistSortOrders.value)
+        again.service.importEncoded(desktopTwin().service.exportEncoded(), LocalBackupRestoreMode.REPLACE)
+        assertEquals(PlaylistSortOrders(), again.settings.playlistSortOrders.value)
+
+        // Merged by name into a playlist with an id of its own: the order goes to that id.
+        val merged = desktopTwin(filled = false)
+        merged.playlists.replaceAll(listOf(Playlist("mine", "mix", listOf("a"))))
+        merged.service.importEncoded(desktopBackup, LocalBackupRestoreMode.MERGE)
+        assertEquals(PlaylistSortOrders(favorites = byPlays, playlists = mapOf("mine" to byTitle)), merged.settings.playlistSortOrders.value)
+
+        // What the device chose stays in a merge, and when the playlists themselves are not restored.
+        val byArtist = SortChoice(PlaylistSort.ARTIST, SongSortDirection.ASCENDING)
+        val own = PlaylistSortOrders(favorites = byArtist, playlists = mapOf("p=1;|:" to byArtist, "other" to byPlays))
+        for ((mode, sections) in listOf(
+            LocalBackupRestoreMode.MERGE to LocalBackupSections(),
+            LocalBackupRestoreMode.REPLACE to LocalBackupSections(playlists = false),
+        )) {
+            val device = desktopTwin()
+            device.settings.setPlaylistSortOrders(own)
+            device.service.importEncoded(desktopBackup, mode, sections)
+            assertEquals(own, device.settings.playlistSortOrders.value, "$mode")
+        }
+        // Part of the settings: not restored without them.
+        val settingsOff = desktopTwin(filled = false)
+        settingsOff.service.importEncoded(desktopBackup, LocalBackupRestoreMode.REPLACE, LocalBackupSections(settings = false))
+        assertEquals(PlaylistSortOrders(), settingsOff.settings.playlistSortOrders.value)
+    }
+
+    @Test
+    fun aBackupThatSaysNothingReadableOfThePlaylistOrdersLeavesTheDevices() = runTest {
+        fun ordered(value: String) = withLook(withoutKey(desktopBackup, "playlist_orders")) { "$it;playlist_orders=$value" }
+        val own = PlaylistSortOrders(playlists = mapOf("p=1;|:" to byPlays))
+        for (file in listOf(
+            withoutKey(desktopBackup, "playlist_orders"),
+            ordered("zz"),
+            ordered("4c4a5"),
+            ordered(""),
+            ordered("ff"),
+            ordered("LJPS2|recent:descending|".hex()),
+            ordered("LJPS1|recent:descending|9:a=title:ascending;".hex()),
+            ordered("LJPS1|recent:descending|1:a-title:ascending;".hex()),
+            ordered("LJPS1|recent:descending|1:a=title:ascending".hex()),
+        )) {
+            val device = desktopTwin()
+            device.settings.setPlaylistSortOrders(own)
+            device.service.importEncoded(file, LocalBackupRestoreMode.REPLACE)
+            assertEquals(own, device.settings.playlistSortOrders.value, lookOf(file).substringAfter("playlist_orders=", "absent"))
+        }
+        // An order of a later version drops that page alone; upper-case hex reads the same.
+        val device = desktopTwin()
+        device.service.importEncoded(
+            ordered("LJPS1|custom:ascending|6:p=1;|:=plays:?;1:x=mood:ascending;".hex().uppercase()),
+            LocalBackupRestoreMode.REPLACE,
+        )
+        assertEquals(own, device.settings.playlistSortOrders.value)
+    }
+
+    @Test
+    fun moreOrdersThanABackupHoldsAreCutNotRefused() {
+        val base = emptySnapshot()
+        val many = PlaylistSortOrders(playlists = (0 until 9_000).associate { "плейлист-${10_000 + it}" to byTitle })
+        val text = LocalBackupCodec.encode(base.copy(settings = base.settings.copy(playlistSortOrders = many)))
+        val line = lookOf(text).substringAfter(";playlist_orders=").substringBefore(';')
+        assertTrue(line.length / 2 in 128 * 1024 - 60..128 * 1024, "${line.length / 2}")
+        val read = checkNotNull(LocalBackupCodec.decode(text).settings.playlistSortOrders)
+        assertTrue(read.playlists.size in 2_000..8_999)
+        assertTrue(many.playlists.entries.containsAll(read.playlists.entries))
     }
 
     private fun restoreReport(unresolvedTrackReferences: Int) = LocalBackupRestoreReport(

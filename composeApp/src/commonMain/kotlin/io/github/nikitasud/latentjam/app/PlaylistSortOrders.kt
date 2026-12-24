@@ -35,8 +35,7 @@ internal val FAVORITES_ROUTE_ID: String = "auto:${AutoPlaylistKind.FAVORITES.nam
  * How each user playlist's page and Favorites order their tracks. A view of the stored order only:
  * a playlist keeps its own order whatever its page shows, so Custom order always brings it back.
  *
- * Device-local, like a scroll position: local backups (format 8) carry the tab orders but not
- * these, because a backup with a record 0.8.0 does not know would be refused by 0.8.0.
+ * A local backup carries them among its settings as one more key of the look record, as the desktop does.
  */
 data class PlaylistSortOrders(
     val favorites: SortChoice<PlaylistSort> = DEFAULT_FAVORITES_TRACK_SORT,
@@ -77,25 +76,34 @@ internal fun PlaylistSortOrders.normalized(): PlaylistSortOrders = copy(
         .filterValues { it != DEFAULT_PLAYLIST_TRACK_SORT },
 )
 
+/**
+ * These with the orders [file] has for the playlists, and Favorites, that are in their default order here: what a
+ * restore leaves when it merges.
+ */
+internal fun PlaylistSortOrders.mergedWith(file: PlaylistSortOrders): PlaylistSortOrders = PlaylistSortOrders(
+    favorites = if (favorites == DEFAULT_FAVORITES_TRACK_SORT) file.favorites else favorites,
+    playlists = file.playlists + playlists,
+)
+
 /** Custom order runs one way; storing a direction for it would only make equal choices unequal. */
 private fun SortChoice<PlaylistSort>.normalized(): SortChoice<PlaylistSort> =
     if (sort.hasDirection) this else SortChoice(sort, sort.defaultDirection)
 
 /**
  * `LJPS1|<favorites>|` then `<length>:<id>=<field>:<direction>;` per playlist. Ids are opaque, so each
- * is length-prefixed rather than escaped.
+ * is length-prefixed rather than escaped. With [maxBytes], as many playlists as fit in that much UTF-8.
  */
-internal fun encodePlaylistSortOrders(value: PlaylistSortOrders): String = buildString {
+internal fun encodePlaylistSortOrders(value: PlaylistSortOrders, maxBytes: Int = Int.MAX_VALUE): String = buildString {
     append(PLAYLIST_SORT_ORDERS_PREFIX)
     append(encodeSortChoice(value.favorites))
     append('|')
-    value.normalized().playlists.entries.sortedBy { it.key }.forEach { (id, choice) ->
-        append(id.length)
-        append(':')
-        append(id)
-        append('=')
-        append(encodeSortChoice(choice))
-        append(';')
+    // ASCII up to here: as many bytes as characters.
+    var bytes = length
+    for ((id, choice) in value.normalized().playlists.entries.sortedBy { it.key }) {
+        val entry = "${id.length}:$id=${encodeSortChoice(choice)};"
+        bytes += entry.encodeToByteArray().size
+        if (bytes > maxBytes) break
+        append(entry)
     }
 }
 
@@ -103,11 +111,15 @@ internal fun encodePlaylistSortOrders(value: PlaylistSortOrders): String = build
  * A damaged value reads as the defaults: an order is never worth failing a launch over. A field a
  * later build added (or one Favorites do not offer) drops just that page back to its default.
  */
-internal fun playlistSortOrdersFromPersisted(value: String?): PlaylistSortOrders {
-    if (value == null || value.length > MAX_PLAYLIST_SORT_ORDERS_CHARS) return PlaylistSortOrders()
-    if (!value.startsWith(PLAYLIST_SORT_ORDERS_PREFIX)) return PlaylistSortOrders()
+internal fun playlistSortOrdersFromPersisted(value: String?): PlaylistSortOrders =
+    value?.let(::readPlaylistSortOrders) ?: PlaylistSortOrders()
+
+/** [playlistSortOrdersFromPersisted], with a damaged value told apart: null. */
+internal fun readPlaylistSortOrders(value: String): PlaylistSortOrders? {
+    if (value.length > MAX_PLAYLIST_SORT_ORDERS_CHARS) return null
+    if (!value.startsWith(PLAYLIST_SORT_ORDERS_PREFIX)) return null
     var offset = PLAYLIST_SORT_ORDERS_PREFIX.length
-    val favoritesEnd = value.indexOf('|', offset).takeIf { it >= 0 } ?: return PlaylistSortOrders()
+    val favoritesEnd = value.indexOf('|', offset).takeIf { it >= 0 } ?: return null
     val favorites = decodeSortChoice(
         value.substring(offset, favoritesEnd),
         FAVORITES_TRACK_SORTS,
@@ -116,17 +128,17 @@ internal fun playlistSortOrdersFromPersisted(value: String?): PlaylistSortOrders
     offset = favoritesEnd + 1
     val playlists = LinkedHashMap<String, SortChoice<PlaylistSort>>()
     while (offset < value.length) {
-        val colon = value.indexOf(':', offset).takeIf { it >= 0 } ?: return PlaylistSortOrders()
+        val colon = value.indexOf(':', offset).takeIf { it >= 0 } ?: return null
         val length = value.substring(offset, colon).toIntOrNull()?.takeIf { it >= 0 }
-            ?: return PlaylistSortOrders()
+            ?: return null
         val idStart = colon + 1
-        if (length > value.length - idStart) return PlaylistSortOrders()
+        if (length > value.length - idStart) return null
         val id = value.substring(idStart, idStart + length)
-        if (value.getOrNull(idStart + length) != '=') return PlaylistSortOrders()
-        val end = value.indexOf(';', idStart + length).takeIf { it >= 0 } ?: return PlaylistSortOrders()
+        if (value.getOrNull(idStart + length) != '=') return null
+        val end = value.indexOf(';', idStart + length).takeIf { it >= 0 } ?: return null
         val encoded = value.substring(idStart + length + 1, end)
         offset = end + 1
-        if (playlists.size >= MAX_PLAYLIST_SORT_ENTRIES) return PlaylistSortOrders()
+        if (playlists.size >= MAX_PLAYLIST_SORT_ENTRIES) return null
         val choice = decodeSortChoice(encoded, PLAYLIST_TRACK_SORTS, DEFAULT_PLAYLIST_TRACK_SORT) { it.defaultDirection }
         if (id.isNotEmpty() && choice != DEFAULT_PLAYLIST_TRACK_SORT) playlists[id] = choice.normalized()
     }
