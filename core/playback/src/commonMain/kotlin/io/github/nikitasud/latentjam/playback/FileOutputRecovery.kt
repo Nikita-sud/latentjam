@@ -35,6 +35,14 @@ internal fun privateOutputLost(before: Set<OutputPort>, now: Set<OutputPort>): B
 internal fun resumesOnPhoneSpeaker(before: Set<OutputPort>, now: Set<OutputPort>): Boolean =
     now.isNotEmpty() && now.all { it.builtIn } && privateOutputLost(before, now)
 
+/**
+ * Whether a file that starts to sound now is to have its output noted as the one the music plays on. Not when another
+ * file was sounding right up to it ([filePlaying]): that output was noted when the first of them began and at every
+ * device that joined since, and noted anew it could hide that a device has just gone. In every other case nobody has
+ * noted it: after a Music-library song too, whose player looks after its own output while the app goes on playing.
+ */
+internal fun fileStartNotesOutput(appPlaying: Boolean, filePlaying: Boolean): Boolean = !(appPlaying && filePlaying)
+
 /** What the periodic look at the file player finds. */
 internal enum class FileOutputCheck {
     /** As it should be, or a recovery already under way decides. */

@@ -1808,6 +1808,7 @@ internal class IosPlaybackController(
     /** Loads a file after silencing MediaPlayer; [IosAudioEngine] clears itself on failure. */
     private fun loadFileItem(url: NSURL, autoPlay: Boolean): RowLoad {
         val itemGeneration = ++playbackItemGeneration
+        val notesOutput = fileStartNotesOutput(appPlaying = playing, filePlaying = activeBackend == PlaybackBackend.FILE)
         mediaItemStarted = false
         mediaPlayerStartRequestedAt = null
         // Ignore the stop notification from the backend we are replacing.
@@ -1822,7 +1823,11 @@ internal class IosPlaybackController(
         }
         audioEngine.setOutputSupportsEqualizer(true)
         playing = autoPlay
-        if (autoPlay) noteSounding(PlaybackBackend.FILE)
+        if (autoPlay) {
+            noteSounding(PlaybackBackend.FILE)
+            // The ticker runs on from a Music-library song and does not note it then ([updateTicker]).
+            if (notesOutput) playingRoute = currentOutputPorts()
+        }
         if (!autoPlay) deactivateAudioSession()
         updateTicker()
         invalidateNowPlayingInfo()
@@ -2685,7 +2690,8 @@ internal class IosPlaybackController(
         updateCrossfadeLoop()
         if (playing) {
             if (tickerJob == null) {
-                // Playback begins: this is the route it sounds on.
+                // Playback begins: this is the route it sounds on. A file that follows a Music-library song finds
+                // the ticker running and notes it itself ([loadFileItem]).
                 if (activeBackend == PlaybackBackend.FILE) playingRoute = currentOutputPorts()
                 tickerJob = mainScope.launch {
                     while (isActive) {

@@ -59,6 +59,14 @@ class FileOutputRecoveryTest {
     }
 
     @Test
+    fun `a file notes its output unless another file was sounding right up to it`() {
+        assertTrue(fileStartNotesOutput(appPlaying = false, filePlaying = false))
+        assertTrue(fileStartNotesOutput(appPlaying = false, filePlaying = true), "a file cued paused before it")
+        assertTrue(fileStartNotesOutput(appPlaying = true, filePlaying = false), "straight after a Music-library song")
+        assertFalse(fileStartNotesOutput(appPlaying = true, filePlaying = true))
+    }
+
+    @Test
     fun `a graph the system stopped under a playing track is restarted not reported paused`() {
         assertEquals(
             FileOutputCheck.RECOVER,
