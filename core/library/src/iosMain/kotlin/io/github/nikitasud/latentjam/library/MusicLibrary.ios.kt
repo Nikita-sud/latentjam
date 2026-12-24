@@ -773,7 +773,7 @@ internal class IosMusicLibrary(
                 ?.let(::cleanGenre),
             // An indefinite or unreadable CMTime comes back NaN rather than throwing.
             durationMs = seconds.takeIf { !it.isNaN() && it > 0 }?.times(1000)?.toLong(),
-            year = (metadata.firstString(YEAR_IDENTIFIERS) ?: metadata.rawString("DATE", "YEAR") ?: created)
+            year = (metadata.firstString(YEAR_IDENTIFIERS) ?: metadata.rawYear() ?: created)
                 ?.let(::parseYear),
             trackNumber = TrackNumbers.parse(metadata.rawString("TRACKNUMBER", "TRCK"))
                 ?: metadata.iTunesPairNumber("trkn"),
@@ -796,17 +796,27 @@ internal class IosMusicLibrary(
      *
      * Matching on the part after the "/" keeps this keyspace-agnostic, so an
      * ID3 or iTunes file that also lacks a common mapping still resolves.
+     *
+     * [names] are in order of preference: a later one counts only where no earlier one has a value, whatever
+     * order the file stores them in. Of several items of one name the first is taken.
      */
     private fun List<*>.rawString(vararg names: String): String? {
+        var found: String? = null
+        var foundAt = names.size
         forEach { raw ->
             val item = raw as? AVMetadataItem ?: return@forEach
             val name = item.identifier?.substringAfterLast('/') ?: return@forEach
-            if (names.any { it.equals(name, ignoreCase = true) }) {
-                item.stringValue.knownOrNull()?.let { return it }
-            }
+            val at = names.indexOfFirst { it.equals(name, ignoreCase = true) }
+            if (at < 0 || at >= foundAt) return@forEach
+            found = item.stringValue.knownOrNull() ?: return@forEach
+            foundAt = at
         }
-        return null
+        return found
     }
+
+    /** The first of [YEAR_NAMES] whose value names a year: a "May 1994" must not hide the year beside it. */
+    private fun List<*>.rawYear(): String? =
+        YEAR_NAMES.firstNotNullOfOrNull { name -> rawString(name)?.takeIf { parseYear(it) != null } }
 
     /**
      * The first half of an iTunes `trkn`/`disk` atom. MP4 stores these as binary pairs rather than
@@ -930,6 +940,9 @@ internal class IosMusicLibrary(
             AVMetadataIdentifierID3MetadataYear,
             AVMetadataIdentifieriTunesMetadataReleaseDate,
         )
+
+        /** The raw names of a year, in order of preference. */
+        val YEAR_NAMES = listOf("DATE", "YEAR")
 
         /** Namespace shared with the iOS playback controller. */
         const val MEDIA_ID_PREFIX = "ios-media:"
