@@ -588,12 +588,14 @@ internal class DefaultSimilarityEngine(
                     (sequenceOf(previous.audioVectorIdentity()) + legacyUris(track).map { previous.audioVectorIdentity(it) })
                         .any { audioVectorIdentities.matches(carry.trackId, it) }
                 if (unchanged && track.sizeBytes == carry.newLength) {
-                    audioVectorIdentities.put(carry.trackId, track.audioVectorIdentity())
+                    rekeyAudioVector(track)
                     applied += carry.trackId
                 }
             }
             if (applied.isNotEmpty()) {
                 audioIndexDirty = true
+                // The next sync writes the scores, after the index: their tokens must not get ahead of it.
+                energiesMoved = true
                 persistAudioIndex()
             }
             AudioCarryOverResult(applied, settled)
@@ -2010,11 +2012,7 @@ internal class DefaultSimilarityEngine(
             if (id in index && !audioVectorIdentities.matches(id, track.audioVectorIdentity()) &&
                 candidates.any { audioVectorIdentities.matches(id, track.audioVectorIdentity(it)) }
             ) {
-                val before = audioVectorIdentities.tokenFor(id)
-                audioVectorIdentities.put(id, track.audioVectorIdentity())
-                if (before != null && energyIdentities[id] == before) {
-                    audioVectorIdentities.tokenFor(id)?.let { energyIdentities[id] = it }
-                }
+                rekeyAudioVector(track)
                 audioIndexDirty = true
                 moved++
             }
@@ -2033,7 +2031,20 @@ internal class DefaultSimilarityEngine(
         }
     }
 
-    /** Set when [adoptMovedContainerIdentities] re-recorded energy tokens; the sync persists them after the index. */
+    /**
+     * Records the vector of [track] under the file as it is now, and its energy score with it: a score is found again
+     * at the next launch only under the identity of the vector it was computed from.
+     */
+    private fun rekeyAudioVector(track: TrackDescriptor) {
+        val id = track.id
+        val before = audioVectorIdentities.tokenFor(id)
+        audioVectorIdentities.put(id, track.audioVectorIdentity())
+        if (before != null && energyIdentities[id] == before) {
+            audioVectorIdentities.tokenFor(id)?.let { energyIdentities[id] = it }
+        }
+    }
+
+    /** Set when energy tokens were re-recorded ([rekeyAudioVector]); the sync persists them after the index. */
     private var energiesMoved = false
 
     /** The absolute URLs a build before 0.9.4 may have recorded [track] under: as it is now, and in each known root. */
