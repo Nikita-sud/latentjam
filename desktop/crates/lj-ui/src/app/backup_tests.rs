@@ -212,3 +212,20 @@ fn a_restore_the_program_was_stopped_in_gives_the_settings_an_uninterrupted_one_
     let _ = std::fs::remove_dir_all(&whole);
     let _ = std::fs::remove_dir_all(&stopped);
 }
+
+/// ⌘1…9 follow the restored page order; the menu bar names it.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_menu_bar_names_the_restored_page_order() {
+    use crate::app::page_order::{menu_titles, order, MENU};
+    let root = scratch("menu");
+    let (mut a, _) = App::boot(deps(&root));
+    let before = menu_titles(&a.settings);
+    let mut d = a.backup_settings();
+    d.page_layout = d.page_layout.move_page(order(&a.settings)[0], 1);
+    let _ = a.take_restored_settings(d);
+    let now = menu_titles(&a.settings);
+    assert_ne!(now, before);
+    assert_eq!(MENU.with(|m| m.borrow().clone()), Some(now));
+    a.deps.player.shutdown();
+}

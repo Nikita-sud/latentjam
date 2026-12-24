@@ -103,6 +103,13 @@ pub fn opening_page(st: &Settings) -> Page {
     page_of(start_page(st))
 }
 
+#[cfg(all(test, target_os = "macos"))]
+thread_local! {
+    /// The words the menu bar was last given on this thread.
+    pub(super) static MENU: std::cell::RefCell<Option<lj_platform::MenuTitles>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// The macOS menu's page titles in the sidebar's order, so Cmd+1…9 name what they open.
 #[cfg(target_os = "macos")]
 pub fn menu_titles(st: &Settings) -> lj_platform::MenuTitles {
@@ -132,7 +139,16 @@ impl App {
         };
         self.settings.save(&self.deps.dirs.data);
         #[cfg(target_os = "macos")]
-        lj_platform::relabel_app_menu(menu_titles(&self.settings));
+        self.relabel_menu();
+    }
+
+    /// The menu bar takes the window's language and page order as they are now.
+    #[cfg(target_os = "macos")]
+    pub(super) fn relabel_menu(&self) {
+        let titles = menu_titles(&self.settings);
+        #[cfg(test)]
+        MENU.with(|m| *m.borrow_mut() = Some(titles.clone()));
+        lj_platform::relabel_app_menu(titles);
     }
 
     pub(super) fn update_pages(&mut self, po: Po) -> Task<Message> {
