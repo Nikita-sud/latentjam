@@ -70,6 +70,11 @@ internal class SelectionCommandsTest {
         assertFalse(oneWithoutFile.canShare)
         assertFalse(canShareSelection(listOf(track("c", audioUri = null))))
 
+        // On iPhone a song of the Music library has an address, but no file another app can open.
+        val musicLibrarySong = track("ios-media:1", audioUri = "ipod-library://item/item.m4a?id=1")
+        assertFalse(canShareSelection(listOf(track("a"), musicLibrarySong)))
+        assertFalse(canShareSelection(listOf(musicLibrarySong)))
+
         // Nothing selected (the bars' exit frames, or rows gone from the library) does nothing.
         val empty = commands(emptyList())
         assertFalse(empty.canAct)
