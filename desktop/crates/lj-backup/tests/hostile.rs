@@ -207,13 +207,16 @@ fn line_endings_from_another_system_still_restore() {
 
 #[test]
 fn an_unreadable_data_file_fails_the_restore_and_changes_nothing() {
-    // The data folder itself is damaged: the hidden-tracks file is not text.
+    // The data folder itself is damaged: the hidden-tracks file cannot be read.
     let (mut d, text) = busy_device();
-    fs::write(d.path().join("hidden_tracks.txt"), [0xFF, 0xFE, 0x00, 0xC3]).unwrap();
+    let hidden = d.path().join("hidden_tracks.txt");
+    let _ = fs::remove_file(&hidden);
     let before = d.files();
     for mode in [RestoreMode::Merge, RestoreMode::Replace] {
+        fs::create_dir(&hidden).unwrap();
         let result = d.import_sections(&text, mode, Sections::default());
         assert!(result.is_err(), "{mode:?}");
+        fs::remove_dir(&hidden).unwrap();
         assert_eq!(before, d.files(), "{mode:?}");
     }
 }

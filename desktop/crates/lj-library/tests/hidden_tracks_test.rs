@@ -57,3 +57,16 @@ fn writes_sorted_lines_without_a_final_newline() {
     assert_eq!(fs::read_to_string(h.path()).unwrap(), "");
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn bytes_that_are_not_text_spoil_only_their_own_line() {
+    let dir = scratch("not-text");
+    let h = HiddenTracks::in_dir(&dir);
+    fs::write(h.path(), b"/m/a.mp3\n/m/\xff.mp3").unwrap();
+    assert!(h.load().unwrap().contains("/m/a.mp3"));
+    h.hide(&["/m/b.mp3".into()]).unwrap();
+    h.unhide(&["/m/a.mp3".into()]).unwrap();
+    let ids = h.load().unwrap();
+    assert!(ids.contains("/m/b.mp3") && !ids.contains("/m/a.mp3"));
+    let _ = fs::remove_dir_all(dir);
+}

@@ -213,3 +213,35 @@ fn file_codec_reads_legacy_one_query_per_line_files() {
 fn file_codec_rejects_corrupt_versioned_records() {
     assert!(decode("LATENTJAM-RECENT-SEARCHES\t1\nnot-hex\n").is_err());
 }
+
+#[test]
+fn a_damaged_record_loses_only_itself() {
+    use lj_history::recent_searches::{encode, RecentSearchFile};
+    let dir =
+        std::env::temp_dir().join(format!("lj-history-damaged-search-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("recent_searches.txt");
+    let text = encode(&strings(&["aria", "modern"])).unwrap() + "s7\n\nnot-hex\n";
+    std::fs::write(&file, text).unwrap();
+    let searches = RecentSearches::new(RecentSearchFile::new(&file));
+    assert_eq!(
+        strings(&["aria", "modern"]),
+        searches.recent(DEFAULT_LIMIT).unwrap()
+    );
+    searches.record("nunta").unwrap();
+    assert_eq!(
+        strings(&["nunta", "aria", "modern"]),
+        RecentSearches::new(RecentSearchFile::new(&file))
+            .recent(DEFAULT_LIMIT)
+            .unwrap()
+    );
+    // A later version's file is not guessed at, but it can be cleared.
+    std::fs::write(&file, "LATENTJAM-RECENT-SEARCHES\t2\nx\n").unwrap();
+    let searches = RecentSearches::new(RecentSearchFile::new(&file));
+    assert!(searches.recent(DEFAULT_LIMIT).is_err());
+    assert!(searches.record("aria").is_err());
+    searches.clear().unwrap();
+    assert!(searches.recent(DEFAULT_LIMIT).unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}

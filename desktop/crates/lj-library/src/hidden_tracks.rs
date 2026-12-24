@@ -51,8 +51,9 @@ impl HiddenTracks {
 
     /// The hidden ids; a missing file is none.
     pub fn load(&self) -> io::Result<BTreeSet<String>> {
-        match std::fs::read_to_string(&self.path) {
-            Ok(t) => Ok(decode(&t)),
+        match std::fs::read(&self.path) {
+            // As the other lists: bytes that are not text spoil their own line, not the file.
+            Ok(bytes) => Ok(decode(&String::from_utf8_lossy(&bytes))),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(BTreeSet::new()),
             Err(e) => Err(e),
         }

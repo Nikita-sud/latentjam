@@ -380,17 +380,19 @@ impl Stores {
             lines: lj_library::playlist::read_lines(&text(files, PLAYLISTS_FILE_NAME)),
         });
         let searches = match files.get(names::RECENT_SEARCHES).and_then(Option::as_ref) {
-            Some(bytes) => recent_searches::decode(&String::from_utf8_lossy(bytes))?,
+            // A later version's searches are left out; everything else is still backed up.
+            Some(bytes) => recent_searches::decode_stored(&String::from_utf8_lossy(bytes))
+                .unwrap_or_else(|e| {
+                    eprintln!("[backup] recent searches: {e}");
+                    Vec::new()
+                }),
             None => Vec::new(),
         };
         let hidden = match files
             .get(lj_library::hidden_tracks::HIDDEN_TRACKS_FILE_NAME)
             .and_then(Option::as_ref)
         {
-            Some(bytes) => lj_library::hidden_tracks::decode(
-                std::str::from_utf8(bytes)
-                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?,
-            ),
+            Some(bytes) => lj_library::hidden_tracks::decode(&String::from_utf8_lossy(bytes)),
             None => BTreeSet::new(),
         };
         Ok(Stores {
