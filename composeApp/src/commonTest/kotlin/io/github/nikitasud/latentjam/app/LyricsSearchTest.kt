@@ -117,6 +117,37 @@ class LyricsSearchTest {
         assertEquals(songs.map { it.id }.toSet(), result.keys)
     }
 
+    @Test fun aSongThatIsOnlyOutOfSightKeepsItsLyricsInTheIndex() = runTest {
+        val storage = MemoryStorage()
+        val shown = track("shown")
+        val card = track("card")
+        var reads = 0
+        val reader: suspend (TrackDescriptor) -> Lyrics? = { reads++; lyrics("silver moon") }
+        val cache = LyricsSearchCache()
+        cache.load(listOf(shown, card, track("deleted")), storage, reader, sourcesRevision = "") {}
+        assertEquals(3, reads)
+
+        // The card is out, one song was deleted, and Search is opened.
+        val scan = AutomaticIndexingRequest(listOf(shown), librarySnapshotAuthoritative = true, notShown = setOf(card.id))
+        var result = emptyMap<TrackId, LyricSearchDocument>()
+        cache.load(listOf(shown), storage, reader, sourcesRevision = "", mayBeOutOfSight = { scan.mayBeOutOfSight(it) }) { result = it }
+        assertEquals(setOf(shown.id), result.keys, "what is out of sight is not found")
+
+        // The card is back, in the next process: its song is not read again, one under the deleted id is.
+        LyricsSearchCache().load(listOf(shown, card), storage, reader, sourcesRevision = "") {}
+        assertEquals(3, reads)
+        cache.load(listOf(shown, card, track("deleted")), storage, reader, sourcesRevision = "") {}
+        assertEquals(4, reads)
+    }
+
+    @Test fun onlyAScanThatCanVouchSaysThatASongIsNotOutOfSight() {
+        val gone = TrackId("gone")
+        val none: AutomaticIndexingRequest? = null
+        assertTrue(none.mayBeOutOfSight(gone))
+        assertTrue(AutomaticIndexingRequest(emptyList(), librarySnapshotAuthoritative = false).mayBeOutOfSight(gone))
+        assertFalse(AutomaticIndexingRequest(emptyList(), librarySnapshotAuthoritative = true).mayBeOutOfSight(gone))
+    }
+
     @Test fun revisionAndUriChangesInvalidateLyricsAndRemovedTracksArePruned() = runTest {
         val cache = LyricsSearchCache()
         val storage = MemoryStorage()

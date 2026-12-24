@@ -62,6 +62,9 @@ internal class LyricsSearchCache(private val clock: TimeSource = TimeSource.Mono
      *
      * [reading] is true only while songs are actually being read, so Search does not show a
      * lyrics search as pending while the index merely checks its sidecars.
+     *
+     * An entry of a song that is not among [songs] goes, unless the song [mayBeOutOfSight]: it is then on the device
+     * or on a card that is out, and would only be read again when it is back. Nothing is published for it.
      */
     suspend fun load(
         songs: List<TrackDescriptor>,
@@ -70,6 +73,7 @@ internal class LyricsSearchCache(private val clock: TimeSource = TimeSource.Mono
         sourcesRevision: String,
         sidecarFingerprints: suspend (List<TrackDescriptor>) -> Map<TrackId, String> = { emptyMap() },
         reading: (Boolean) -> Unit = {},
+        mayBeOutOfSight: (TrackId) -> Boolean = { false },
         publish: (Map<TrackId, LyricSearchDocument>) -> Unit,
     ) = mutex.withLock {
         // No songs is "the library is not here yet" as well as "there is none": Search that came back open after
@@ -91,7 +95,7 @@ internal class LyricsSearchCache(private val clock: TimeSource = TimeSource.Mono
             mutableMapOf<String, Entry>().also { entries = it }
         }
         val ids = songs.mapTo(HashSet()) { it.id.value }
-        if (cache.keys.retainAll(ids)) dirty = true
+        if (cache.keys.retainAll { it in ids || mayBeOutOfSight(TrackId(it)) }) dirty = true
         // Don't publish a stale lyric match while the replacement file is being read.
         songs.forEach { track ->
             if (cache[track.id.value]?.revision != track.lyricsRevision(sourcesRevision)) {

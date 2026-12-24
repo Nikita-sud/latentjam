@@ -1300,6 +1300,9 @@ object AppGraph {
     }
     private var lastAnalysisCall: LastAnalysisCall? = null
 
+    /** Whether [id], which the library does not list, may still be a song of the listener's ([mayBeOutOfSight]). */
+    internal fun mayBeOutOfSight(id: TrackId): Boolean = lastAnalysisCall?.key.mayBeOutOfSight(id)
+
     private val legacyRootsLock = kotlinx.coroutines.sync.Mutex()
 
     /**
@@ -1527,6 +1530,13 @@ internal data class AutomaticIndexingRequest(
     /** Those of [notShown] a copy in [tracks] stands in for: the lists that name one show it (LibraryScan.shadowed). */
     val shadowed: List<TrackDescriptor> = emptyList(),
 )
+
+/**
+ * Whether [id], a song this library does not list, may be out of sight and not deleted: named so by the scan, or the
+ * scan cannot vouch for what it does not show, or there was none yet (null).
+ */
+internal fun AutomaticIndexingRequest?.mayBeOutOfSight(id: TrackId): Boolean =
+    this == null || !librarySnapshotAuthoritative || id in notShown
 
 data class AutomaticIndexingState(
     val trackIds: List<TrackId> = emptyList(),
