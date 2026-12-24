@@ -765,11 +765,14 @@ fn open_link<R: Read + Seek>(ogg: &mut OggIn<R>, rl: &RawLink) -> Result<(Link, 
     };
     let id_pkt = next("identification")?;
     let ident = parse_ident(&id_pkt.data)?;
-    let comment = next("comment")?;
-    if header_type(&comment.data) != Some(3) {
-        return Err(bad("second packet is not a comment header"));
-    }
-    let setup_pkt = next("setup")?;
+    let second = next("comment")?;
+    let setup_pkt = match header_type(&second.data) {
+        Some(3) => next("setup")?,
+        // The comment header was dropped: longer than a packet may be (a large cover), or
+        // damaged. Nothing in it is needed here.
+        Some(5) if second.after_gap => second,
+        _ => return Err(bad("second packet is not a comment header")),
+    };
     let setup = parse_setup(&setup_pkt.data, &ident)?;
     // The first audio packet starts on a fresh page (spec A.2).
     let first = ogg.next_packet()?;
