@@ -41,6 +41,19 @@ fn set(ids: &[&str]) -> BTreeSet<String> {
     ids.iter().map(|id| id.to_string()).collect()
 }
 
+fn excluded(device: &Device) -> BTreeSet<String> {
+    let state = device.exclusions().load().unwrap();
+    state
+        .track_ids
+        .iter()
+        .map(|id| id.as_str().to_owned())
+        .collect()
+}
+
+fn exclude(device: &Device, id: &str) {
+    device.exclusions().exclude_track(&hid(id)).unwrap();
+}
+
 /// What the duplicate finder leaves of `copy` merged into `kept`: hidden, and remembered.
 fn merge_copies(device: &Device) {
     device.hide("copy");
@@ -96,5 +109,37 @@ fn a_merged_pair_nothing_else_names_is_not_hidden_by_a_restore_either() {
         remember_merge(&same);
         same.restore(&older, mode, Default::default()).unwrap();
         assert_eq!(set(&[]), same.hidden_ids(), "{mode:?}");
+    }
+}
+
+#[test]
+fn a_restore_does_not_exclude_the_kept_copy_in_place_of_an_excluded_one_that_is_gone() {
+    let mut source = device(vec![kept(), copy(), other()]);
+    source.set_hearts(&["kept"]);
+    exclude(&source, "copy");
+    exclude(&source, "other");
+    let backup = source.export();
+    for mode in MODES {
+        let mut here = device(vec![kept(), other()]);
+        here.import(&backup, mode);
+        assert_eq!(set(&["other"]), excluded(&here), "{mode:?}");
+        // Both files there, under other ids: the excluded one stays excluded.
+        let mut both = device(vec![under("901", kept()), under("902", copy()), other()]);
+        both.import(&backup, mode);
+        assert_eq!(set(&["902", "other"]), excluded(&both), "{mode:?}");
+    }
+}
+
+#[test]
+fn a_kept_copy_that_is_itself_out_of_smart_stays_out_beside_its_hidden_one() {
+    let mut source = device(vec![kept(), copy(), other()]);
+    merge_copies(&source);
+    exclude(&source, "kept");
+    let backup = source.export();
+    for mode in MODES {
+        let mut here = device(vec![under("901", kept()), other()]);
+        here.import(&backup, mode);
+        assert_eq!(set(&["901"]), excluded(&here), "{mode:?}");
+        assert_eq!(set(&[]), here.hidden_ids(), "{mode:?}");
     }
 }

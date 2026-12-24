@@ -964,6 +964,7 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
         snapshot,
         &lookup,
         &merges,
+        None,
     );
     let survivor_of = merged_copy_survivors(
         &merges,
@@ -1189,12 +1190,16 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
     }
 
     if sections.smart_exclusions {
-        let tracks: LinkedSet<lj_history::TrackId> = snapshot
-            .smart_excluded_track_reference_ids
-            .iter()
-            .filter_map(|id| lookup(id))
-            .map(lj_history::TrackId::new)
-            .collect();
+        let tracks: LinkedSet<lj_history::TrackId> = named_tracks(
+            &snapshot.smart_excluded_track_reference_ids,
+            snapshot,
+            &lookup,
+            &merges,
+            Some(&snapshot.hidden_track_reference_ids),
+        )
+        .iter()
+        .map(lj_history::TrackId::new)
+        .collect();
         let artists: LinkedSet<String> = snapshot
             .smart_excluded_artists
             .iter()
@@ -1473,18 +1478,20 @@ fn without(sections: &Sections, kept: &[Section]) -> Sections {
 /// left, which `lookup` finds by its tags. "Not this file" does not: a hidden copy found so would
 /// hide the very track its duplicates were merged into. So a reference found under another id than
 /// its own does not count where the backup names that track by a reference outside this list too,
-/// or where this device merged the copy into it.
+/// or where this device merged the copy into it. A reference another list keeps out (`kept_out`)
+/// says nothing: the hidden copy of a song is no sign that the song itself is wanted.
 fn named_tracks(
     references: &LinkedSet<String>,
     snapshot: &Snapshot,
     lookup: &dyn Fn(&str) -> Option<String>,
     merges: &MergeMap,
+    kept_out: Option<&LinkedSet<String>>,
 ) -> LinkedSet<String> {
     let named_outside: HashSet<String> = snapshot
         .tracks
         .iter()
         .map(|track| &*track.original_id)
-        .filter(|id| !references.contains(*id))
+        .filter(|id| !references.contains(*id) && !kept_out.is_some_and(|k| k.contains(*id)))
         .filter_map(lookup)
         .collect();
     references
