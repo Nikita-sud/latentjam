@@ -59,7 +59,7 @@ impl HiddenTracks {
     }
 
     fn save(&self, ids: &BTreeSet<String>) -> io::Result<()> {
-        crate::atomic::replace(&self.path, encode(ids).as_bytes())
+        lj_core::atomic_file::write(&self.path, encode(ids).as_bytes())
     }
 
     /// Hides `ids`; returns the whole set as written.

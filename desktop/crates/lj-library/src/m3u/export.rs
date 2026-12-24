@@ -153,7 +153,7 @@ pub fn export_m3u_file<'a>(
     // strings): the rows stay absolute.
     let folder = target.parent().and_then(Path::to_str).map(FilePath::parse);
     let text = encode_m3u(name, tracks, paths, folder.as_ref(), options);
-    crate::atomic::replace(target, text.as_bytes())
+    lj_core::atomic_file::write(target, text.as_bytes())
 }
 
 /// The row for a track's file at `path`: relative to `relative_to` where it can be, else

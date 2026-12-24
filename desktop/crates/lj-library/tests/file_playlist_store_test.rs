@@ -80,3 +80,30 @@ fn files_with_windows_line_ends_or_a_final_newline_read_as_kotlin_read_lines() {
     );
     fs::remove_dir_all(&dir).unwrap();
 }
+
+/// An antivirus or the search indexer holds the file for a moment: the save waits for it.
+#[cfg(windows)]
+#[test]
+fn a_save_waits_for_a_program_that_holds_the_file_for_a_moment() {
+    use lj_library::playlist::PlaylistStore;
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = std::env::temp_dir().join(format!("lj-library-busy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut store = lj_library::FilePlaylistStore::in_dir(&dir);
+    store.write(&["old".to_string()]).unwrap();
+    // Shared for reading only, so nothing can be renamed over it.
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(dir.join("playlists.txt"))
+        .unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        drop(held);
+    });
+    store.write(&["new".to_string()]).unwrap();
+    release.join().unwrap();
+    assert_eq!(store.read().unwrap(), ["new"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
