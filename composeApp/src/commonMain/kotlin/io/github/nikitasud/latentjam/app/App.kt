@@ -1257,7 +1257,7 @@ private fun AppShell(
             // Observe the readiness tier, not a boolean OR. Metadata becomes ready first; when
             // audio later completes, `true || true` is still true and used to suppress the fused
             // rebuild forever.
-            snapshotFlow { libraryWorlds.metadataVectorsReady to libraryWorlds.audioVectorsReady }
+            snapshotFlow { libraryWorlds.discoveryTrigger }
                 .distinctUntilChanged()
                 .collect { (metadataReady, audioReady) ->
                     if (!metadataReady && !audioReady) return@collect
@@ -4784,11 +4784,7 @@ private fun AppShell(
                     libraryScan.hasHiddenTracks = library.hasHiddenTracks()
                     updateTrackSelection(emptySet())
                     updateSelectedCollection(null)
-                    libraryWorlds.metadataVectorsReady = false
-                    libraryWorlds.audioVectorsReady = false
-                    libraryWorlds.worlds = emptyList()
-                    libraryWorlds.worldLibraryIds = emptyList()
-                    libraryWorlds.builtWorldsKey = null
+                    libraryWorlds.forgetWorlds()
                     forYouPage.personalizationRevision += 1
                     // The restored log replaces the old one without recording a listen, so the
                     // recorder's revision cannot report it: advance the replacement epoch.

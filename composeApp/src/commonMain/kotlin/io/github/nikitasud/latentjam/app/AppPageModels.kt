@@ -377,6 +377,29 @@ internal class LibraryWorldsState {
 
     var metadataVectorsReady by mutableStateOf(false)
     var audioVectorsReady by mutableStateOf(false)
+
+    private var timesForgotten by mutableStateOf(0)
+
+    /**
+     * What asks for the worlds to be discovered: the two readiness flags, metadata first, and how often the worlds
+     * were forgotten. Without the last, worlds forgotten while a page that shows them is open stayed away until the
+     * page was opened again.
+     */
+    val discoveryTrigger: Triple<Boolean, Boolean, Int>
+        get() = Triple(metadataVectorsReady, audioVectorsReady, timesForgotten)
+
+    /**
+     * Drops the worlds, to be discovered again from what the library and the playlists are now (a restored backup).
+     * The readiness flags stay: no vector changed, and only an analysis pass raises them, which an unchanged library
+     * does not start. Lowered here, the Map went on "still reading your library".
+     */
+    fun forgetWorlds() {
+        worlds = emptyList()
+        worldLibraryIds = emptyList()
+        // The key is the cache of the very thing being dropped: left set, a same-inputs pass would do nothing.
+        builtWorldsKey = null
+        timesForgotten++
+    }
 }
 
 /** The For You page as last built, the inputs it was built from, and what it has had on screen. */
