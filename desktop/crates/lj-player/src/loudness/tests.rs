@@ -277,3 +277,21 @@ fn the_computer_sleeping_during_a_scan_fails_no_file() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The next song may lie on a drive that is slow to answer: the player's thread does not ask it.
+#[test]
+fn the_file_of_the_next_song_is_looked_at_on_the_measuring_thread() {
+    let dir = scratch("elsewhere");
+    let (a, b) = (dir.join("a.wav"), dir.join("b.wav"));
+    tone(&a, 2, 0.5, 2.0);
+    tone(&b, 2, 0.25, 2.0);
+    let (a, b) = (track(&a, "a", 2.0), track(&b, "b", 2.0));
+    let mut n = Normalizer::new(decoders(), None);
+    n.set_wake(Arc::new(|| {}));
+    n.set_enabled(true);
+    n.step(Some(&a), Some(&b));
+    assert!(n.upcoming.is_none(), "looked at here");
+    assert!(n.settle(Duration::from_secs(20)));
+    n.step(Some(&a), Some(&b));
+    assert_eq!(n.volumes().len(), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
