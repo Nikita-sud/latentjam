@@ -107,6 +107,7 @@ import io.github.nikitasud.latentjam.app.generated.resources.selection_count
 import io.github.nikitasud.latentjam.app.generated.resources.track_unknown_artist
 import io.github.nikitasud.latentjam.app.generated.resources.track_untitled
 import io.github.nikitasud.latentjam.library.AlbumSort
+import io.github.nikitasud.latentjam.library.ArtistGroup
 import io.github.nikitasud.latentjam.library.PlaylistSort
 import io.github.nikitasud.latentjam.library.SongSorting
 import io.github.nikitasud.latentjam.library.defaultDirection
@@ -170,6 +171,11 @@ data class CollectionSelection(
      */
     val routeId: String = playlistId?.let { "playlist:$it" }
         ?: "collection:$title:${tracks.firstOrNull()?.id?.value.orEmpty()}",
+    /**
+     * On an artist's page, the library's album each track is in ([ArtistGroup.albumKeys]); a track that names no
+     * album has none. Empty on every other page. The page's chapters and its album count both go by it.
+     */
+    val albumKeys: Map<TrackId, String> = emptyMap(),
 )
 
 /**

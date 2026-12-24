@@ -30,11 +30,15 @@ public data class AlbumGroup(
  *
  * @property albumCount How many of the catalog's albums hold at least one of [tracks]: the titled
  *   album sections of the artist's page. Tracks that name no album count for none.
+ * @property albumKeys The [AlbumGroup.key] of the album each of [tracks] is in, at that track's place; null for
+ *   one that names no album. Which album a track is in is judged over the whole library and cannot be told
+ *   from the artist's own tracks: the page lays them out by these.
  */
 public data class ArtistGroup(
     public val name: String?,
     public val tracks: List<TrackDescriptor>,
     public val albumCount: Int,
+    public val albumKeys: List<String?> = emptyList(),
 )
 
 /** A genre as grouped from track metadata (null = untagged tracks). */
@@ -158,11 +162,13 @@ public data class LibraryCatalog(
                 .groupBy { (name, _) -> nameKey(name) ?: name }
                 .map { (_, entries) ->
                     val name = entries.first().first
-                    val artistTracks = entries.map { it.second }.distinct()
+                    val artistTracks = entries.map { it.second }.distinct().byTitle()
+                    val albumKeys = artistTracks.map { albumKeysByTrack[it.id] }
                     ArtistGroup(
                         name = name,
-                        tracks = artistTracks.byTitle(),
-                        albumCount = artistTracks.mapNotNull { albumKeysByTrack[it.id] }.distinct().size,
+                        tracks = artistTracks,
+                        albumCount = albumKeys.filterNotNull().distinct().size,
+                        albumKeys = albumKeys,
                     )
                 }
                 .sortedByKey { SongSorting.sortKey(it.name) }

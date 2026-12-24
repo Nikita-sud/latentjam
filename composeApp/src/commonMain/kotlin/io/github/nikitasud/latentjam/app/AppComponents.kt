@@ -373,8 +373,9 @@ internal suspend fun ArtistGroup.toSelection(albumOrder: SortChoice<AlbumSort>):
     // Albums are an artist's natural chapters. The flat list stays exactly the sections'
     // concatenation, so playback and selection keep working in flat indices.
     val unknownAlbum = getString(Res.string.track_unknown_album)
-    val sections = withContext(Dispatchers.Default) {
-        artistAlbumSections(tracks, albumOrder, unknownAlbum)
+    val (keys, sections) = withContext(Dispatchers.Default) {
+        val keys = albumKeysById()
+        keys to artistAlbumSections(tracks, albumOrder, unknownAlbum, keys)
     }
     val ordered = sections.flatMap { it.tracks }
     return CollectionSelection(
@@ -389,7 +390,13 @@ internal suspend fun ArtistGroup.toSelection(albumOrder: SortChoice<AlbumSort>):
         railMode = artistRailMode(sections, albumOrder, ordered),
         allowsTrackSelection = true,
         routeId = "artist:${name.orEmpty()}",
+        albumKeys = keys,
     )
+}
+
+/** [ArtistGroup.albumKeys] by track. */
+internal fun ArtistGroup.albumKeysById(): Map<TrackId, String> = buildMap {
+    tracks.forEachIndexed { index, track -> albumKeys.getOrNull(index)?.let { put(track.id, it) } }
 }
 
 /**
@@ -401,7 +408,7 @@ internal suspend fun CollectionSelection.withArtistAlbumOrder(
 ): CollectionSelection {
     val unknownAlbum = getString(Res.string.track_unknown_album)
     val sections = withContext(Dispatchers.Default) {
-        artistAlbumSections(tracks, albumOrder, unknownAlbum)
+        artistAlbumSections(tracks, albumOrder, unknownAlbum, albumKeys)
     }
     val ordered = sections.flatMap { it.tracks }
     return copy(
@@ -414,22 +421,20 @@ internal suspend fun CollectionSelection.withArtistAlbumOrder(
 /**
  * An artist's [tracks] as one chapter per album, the chapters in [albumOrder] and each album's
  * tracks in disc and track order. Two releases sharing a title ("Weezer" and "Weezer") are two
- * chapters, each dated by its own tracks.
+ * chapters, each dated by its own tracks; so are the artist's own "Live" and another artist's "Live"
+ * they are a guest on.
  */
 internal fun artistAlbumSections(
     tracks: List<TrackDescriptor>,
     albumOrder: SortChoice<AlbumSort>,
     unknownAlbum: String,
+    /** The album each track is in by the whole library's reading. Left out, [tracks] are taken for the library. */
+    albumKeys: Map<TrackId, String> = LibraryCatalog.albumKeys(tracks),
 ): List<CollectionSection> {
-    // By the album list's own reading of a title ([LibraryCatalog.albumTitleKey]): an album tagged "Abbey Road" on
-    // some tracks and "ABBEY ROAD" on others is one tile there and one album in the artist's count, so one chapter.
+    // By the Albums tab's own albums: what is one tile there, and one album in the artist's count, is one chapter.
     val chapters = tracks
-        .groupBy(LibraryCatalog::albumTitleKey)
-        .values
-        .flatMap { grouped ->
-            val album = grouped.first().album?.takeIf { LibraryCatalog.albumTitleKey(grouped.first()) != null }
-            LibraryCatalog.separateReleases(grouped).map { release -> album to LibraryCatalog.inAlbumOrder(release) }
-        }
+        .groupBy { albumKeys[it.id] }
+        .map { (key, grouped) -> grouped.first().album.takeIf { key != null } to LibraryCatalog.inAlbumOrder(grouped) }
     // Every chapter is this artist's, so the album sort's artist tie-break is moot; its final
     // tie-break, the key, keeps chapters that tie on everything in the order they were found.
     val albums = chapters.mapIndexed { index, (album, release) ->
@@ -542,7 +547,7 @@ internal fun selectedInOrder(
 internal suspend fun CollectionSelection.recounted(): CollectionSelection = when {
     routeId.startsWith("album:") -> this
     routeId.startsWith("artist:") -> {
-        val albums = LibraryCatalog.albumKeys(tracks).values.toSet().size
+        val albums = shownAlbumCount()
         copy(
             subtitle = getPluralString(Res.plurals.count_tracks, tracks.size, tracks.size) + SUBTITLE_SEPARATOR +
                 getPluralString(Res.plurals.count_albums, albums, albums),
@@ -553,6 +558,9 @@ internal suspend fun CollectionSelection.recounted(): CollectionSelection = when
         copy(subtitle = recountedFolderSubtitle(subtitle, trackCountLabel(tracks.size)))
     else -> copy(subtitle = trackCountLabel(tracks.size))
 }
+
+/** How many albums the tracks still on an artist's page are in: its titled chapters. */
+internal fun CollectionSelection.shownAlbumCount(): Int = tracks.mapNotNullTo(HashSet()) { albumKeys[it.id] }.size
 
 /** "Music/Rock • 12 tracks" with the count written again as [count]; a subtitle with no path is the count alone. */
 internal fun recountedFolderSubtitle(subtitle: String?, count: String): String {

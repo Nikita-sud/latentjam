@@ -177,4 +177,49 @@ internal class ArtistAlbumSectionsTest {
             sections.map { section -> section.tracks.map { it.id.value } }.sortedBy { it.first() },
         )
     }
+
+    @Test
+    fun thePageItsCountAndTheAlbumsTabAgreeWhereOnlyTheWholeLibraryTellsTheAlbums() {
+        // Two artists have a "Hits", so the covers tell the albums apart: X's own two are two in the Albums tab. By
+        // X's tracks alone they would be one artist's one album.
+        val library = listOf(
+            albumTrack("early", "Hits", "X", 1, artworkUri = "cover://early"),
+            albumTrack("late", "Hits", "X", 2, artworkUri = "cover://late"),
+            albumTrack("other", "Hits", "Y", 1, artworkUri = "cover://other"),
+            albumTrack("debut", "Debut", "X", 1),
+        )
+        val x = LibraryCatalog.build(library).artists.single { it.name == "X" }
+        val keys = x.albumKeysById()
+        val order = SortChoice(AlbumSort.TITLE, SongSortDirection.ASCENDING)
+        val sections = artistAlbumSections(x.tracks, order, "Unknown album", keys)
+        assertEquals(listOf("Debut", "Hits", "Hits"), sections.map { it.title })
+        assertEquals(x.albumCount, sections.size)
+
+        val page = CollectionSelection(
+            title = "X",
+            subtitle = null,
+            artworkUri = null,
+            tracks = sections.flatMap { it.tracks },
+            sections = sections,
+            routeId = "artist:X",
+            albumKeys = keys,
+        )
+        assertEquals(3, page.shownAlbumCount())
+        // The debut removed: two chapters are left, and two albums are counted.
+        val remaining = page.filterTracksForCollection { it.id.value != "debut" }!!
+        assertEquals(2, remaining.sections?.size)
+        assertEquals(2, remaining.shownAlbumCount())
+        assertEquals(2, artistAlbumSections(remaining.tracks, order, "Unknown album", remaining.albumKeys).size)
+    }
+
+    @Test
+    fun aTrackThatNamesNoAlbumIsInNoAlbumOfThePage() {
+        val x = LibraryCatalog.build(twoLives + track("loose", album = " ").copy(artist = "X")).artists.single { it.name == "X" }
+        val keys = x.albumKeysById()
+        assertEquals(null, keys[TrackId("loose")])
+        val sections = artistAlbumSections(x.tracks, DEFAULT_ARTIST_ALBUM_SORT, "Unknown album", keys)
+        assertEquals("Unknown album", sections.last().title)
+        assertEquals(listOf("loose"), sections.last().tracks.map { it.id.value })
+        assertEquals(x.albumCount, sections.count { it.railTitle != null })
+    }
 }
