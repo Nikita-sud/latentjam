@@ -6,6 +6,7 @@ package io.github.nikitasud.latentjam.app
 
 import io.github.nikitasud.latentjam.library.tags.TrackRecordingIds
 import io.github.nikitasud.latentjam.playback.SoundSpan
+import io.github.nikitasud.latentjam.smart.ArrayVectorRow
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
@@ -31,6 +32,8 @@ internal class TrackDuplicateEvidenceTest {
     private val recording = "f1de9675-0170-46e5-a05c-d4e27640aec7"
     private val otherRecording = "b1a9c0e9-d987-4042-ae91-78d6a3267d69"
     private val sameIds = TrackRecordingIds(recording, setOf("QMTH31100021"))
+
+    private fun inPlace(vectors: Map<TrackId, FloatArray>) = vectors.mapValues { ArrayVectorRow(it.value) }
 
     private fun groups(
         vectors: Map<TrackId, FloatArray>,
@@ -211,7 +214,7 @@ internal class TrackDuplicateEvidenceTest {
     fun dragonbornIsFoundFromItsSoundEdgesAlone() = runTest {
         val measured = mutableListOf<TrackId>()
         val found = findAudioDuplicates(
-            vectors = dragonVectors,
+            vectors = inPlace(dragonVectors),
             durationsMs = dragonDurations,
             dismissed = DuplicateExclusions(emptyList()),
             readIds = { TrackRecordingIds() },
@@ -229,7 +232,7 @@ internal class TrackDuplicateEvidenceTest {
     fun dragonbornIsFoundFromItsTagsWithoutDecodingAnything() = runTest {
         var decodes = 0
         val found = findAudioDuplicates(
-            vectors = dragonVectors,
+            vectors = inPlace(dragonVectors),
             durationsMs = dragonDurations,
             dismissed = DuplicateExclusions(emptyList()),
             readIds = { id -> if (id == other) TrackRecordingIds() else sameIds },
@@ -242,7 +245,7 @@ internal class TrackDuplicateEvidenceTest {
     @Test
     fun dragonbornUsesSoundEdgesPlaybackAlreadyMeasured() = runTest {
         val found = findAudioDuplicates(
-            vectors = dragonVectors,
+            vectors = inPlace(dragonVectors),
             durationsMs = dragonDurations,
             dismissed = DuplicateExclusions(emptyList()),
             readIds = { null },
@@ -255,7 +258,7 @@ internal class TrackDuplicateEvidenceTest {
     @Test
     fun failedReadsAndDecodesLeaveThePlainRule() = runTest {
         val found = findAudioDuplicates(
-            vectors = dragonVectors,
+            vectors = inPlace(dragonVectors),
             durationsMs = dragonDurations,
             dismissed = DuplicateExclusions(emptyList()),
             readIds = { error("unreadable") },
@@ -267,7 +270,7 @@ internal class TrackDuplicateEvidenceTest {
     @Test
     fun aSlowDecodeTimesOutAndStaysUnknown() = runTest {
         val found = findAudioDuplicates(
-            vectors = dragonVectors,
+            vectors = inPlace(dragonVectors),
             durationsMs = dragonDurations,
             dismissed = DuplicateExclusions(emptyList()),
             readIds = { null },
@@ -282,7 +285,7 @@ internal class TrackDuplicateEvidenceTest {
     @Test
     fun aScanWithoutUndecidedPairsGathersNothing() = runTest {
         val found = findAudioDuplicates(
-            vectors = mapOf(a to at(1.0), b to at(0.999), c to at(0.5)),
+            vectors = inPlace(mapOf(a to at(1.0), b to at(0.999), c to at(0.5))),
             durationsMs = mapOf(a to 100_000L, b to 101_000L, c to 100_000L),
             dismissed = DuplicateExclusions(emptyList()),
             readIds = { error("not needed") },
@@ -306,7 +309,7 @@ internal class TrackDuplicateEvidenceTest {
         }
         var decodes = 0
         val found = findAudioDuplicates(
-            vectors = vectors,
+            vectors = inPlace(vectors),
             durationsMs = durations,
             dismissed = DuplicateExclusions(emptyList()),
             readIds = { null },
@@ -319,7 +322,7 @@ internal class TrackDuplicateEvidenceTest {
     @Test
     fun aReaderCancellingItselfIsAnUnreadFileNotACancelledScan() = runTest {
         val found = findAudioDuplicates(
-            vectors = dragonVectors,
+            vectors = inPlace(dragonVectors),
             durationsMs = dragonDurations,
             dismissed = DuplicateExclusions(emptyList()),
             readIds = { throw kotlinx.coroutines.CancellationException("provider gave up") },
@@ -343,7 +346,7 @@ internal class TrackDuplicateEvidenceTest {
         )
         val decoded = mutableListOf<TrackId>()
         val found = findAudioDuplicates(
-            vectors = vectors,
+            vectors = inPlace(vectors),
             durationsMs = durations,
             dismissed = DuplicateExclusions(emptyList()),
             readIds = { null },

@@ -861,6 +861,15 @@ internal class DefaultSimilarityEngine(
         AudioRows(vectors, es)
     }
 
+    /** Only the rows' places are looked up under the lock, some at a time; a stored row is never written again. */
+    override suspend fun storedAudioRows(ids: Collection<TrackId>): Map<TrackId, StoredVectorRow> {
+        val rows = HashMap<TrackId, StoredVectorRow>(ids.size * 2)
+        for (part in ids.chunked(ROWS_PER_HOLD)) {
+            mutex.withLock { for (id in part) index.storedRow(id)?.let { rows[id] = it } }
+        }
+        return rows
+    }
+
     override fun audioEnvelopeRefused(): Boolean = audioEnvelopeRefusedNow
 
     override suspend fun rememberAudioFailures(tracks: List<TrackDescriptor>): Unit = withContext(dispatcher) {
@@ -2856,6 +2865,9 @@ internal class DefaultSimilarityEngine(
 
 /** Fixed, so the same library always compares a transition against the same tracks. */
 private const val TRANSITION_SAMPLE_SEED: Int = 25
+
+/** How many rows [DefaultSimilarityEngine.storedAudioRows] looks up per hold of the engine's lock. */
+private const val ROWS_PER_HOLD: Int = 1_024
 
 /** Text-encoder outputs kept for reuse (2d): an album's worth and more. */
 private const val TEXT_ENCODE_CACHE: Int = 64

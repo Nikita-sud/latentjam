@@ -344,6 +344,23 @@ internal class DefaultSimilarityEngineTest {
         assertEquals(EngineState.Ready(indexedCount = 3), engine.state.value)
     }
 
+    @Test
+    fun rowsReadInPlaceStayWhatTheyWereWhenTheirTracksAreReplacedOrRemoved() = runTest {
+        val harness = Harness()
+        harness.registerTriangle()
+        harness.engine.initialize()
+        harness.engine.indexLibrary(listOf(seed, near, far))
+        val copied = listOf(seed, near, far).associate { it.id to assertNotNull(harness.engine.embedding(it.id)) }
+
+        val rows = harness.engine.storedAudioRows(listOf(seed.id, near.id, far.id, TrackId("not indexed")))
+        harness.index.upsert(near.id, floatArrayOf(0f, 0f, 1f))
+        harness.index.remove(far.id)
+        harness.engine.clearAnalysis()
+
+        assertEquals(copied.keys, rows.keys)
+        for ((id, vector) in copied) assertContentEquals(vector, rows.getValue(id).toFloatArray())
+    }
+
     // ---------------------------------------------------------------- initialize
 
     @Test

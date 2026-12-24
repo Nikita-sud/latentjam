@@ -11,6 +11,8 @@ import io.github.nikitasud.latentjam.history.moveListens
 import io.github.nikitasud.latentjam.history.TrackStats
 import io.github.nikitasud.latentjam.library.Playlists
 import io.github.nikitasud.latentjam.library.tags.TrackRecordingIds
+import io.github.nikitasud.latentjam.smart.ArrayVectorRow
+import io.github.nikitasud.latentjam.smart.StoredVectorRow
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import io.github.nikitasud.latentjam.playback.SoundSpan
@@ -182,7 +184,7 @@ internal fun audioDuplicateGroups(
     cancellationCheck: () -> Unit = {},
     onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
 ): List<List<TrackId>> = scanAudioDuplicates(
-    vectors = vectors,
+    vectors = vectors.mapValues { ArrayVectorRow(it.value) },
     threshold = threshold,
     durationsMs = durationsMs,
     dismissed = dismissed,
@@ -194,9 +196,12 @@ internal fun audioDuplicateGroups(
 /** The most undecided pairs one scan keeps; past it the rest stay as the plain rule left them. */
 internal const val MAX_UNDECIDED_DUPLICATE_PAIRS = 2_000
 
-/** [audioDuplicateGroups], also returning the undecided pairs (at most [maxUndecided]). */
+/**
+ * [audioDuplicateGroups], also returning the undecided pairs (at most [maxUndecided]). The vectors are read where the
+ * index keeps them, [DUPLICATE_BLOCK_ROWS] and one at a time: a large library's do not fit on a phone's heap.
+ */
 internal fun scanAudioDuplicates(
-    vectors: Map<TrackId, FloatArray>,
+    vectors: Map<TrackId, StoredVectorRow>,
     threshold: Float = DUPLICATE_SIMILARITY,
     durationsMs: Map<TrackId, Long?> = emptyMap(),
     dismissed: DuplicateExclusions = DuplicateExclusions(emptyList()),
@@ -208,70 +213,35 @@ internal fun scanAudioDuplicates(
     require(threshold.isFinite()) { "Duplicate threshold must be finite" }
     cancellationCheck()
     val ids = vectors.keys.sortedBy(TrackId::value)
-    // Rows are scaled to unit length ONCE, per row rather than per pair: the pair loop below
-    // runs many times per row and stays a plain float subtraction. The index deliberately
-    // permits zero vectors; they have no audio direction and must never become a destructive
-    // recommendation just because their Euclidean distance is also zero, so they read as null.
-    val rows = ids.mapIndexed { index, id ->
-        if (index and 127 == 0) cancellationCheck()
-        unitRowOrNull(vectors.getValue(id))
-    }
     // The loosest similarity any evidence can make acceptable bounds the distance computation;
     // the rule itself then decides with the exact similarity.
     val strictSquaredDistance = 2f * (1f - threshold.coerceIn(-1f, 1f))
     val maximumSquaredDistance =
         2f * (1f - (threshold - SAME_RECORDING_SIMILARITY_SLACK).coerceIn(-1f, 1f))
     val durations = ids.map { id -> durationsMs[id]?.takeIf { it > 0 } }
+    // Rows sorted by duration turn a normal large library from all-pairs work into local windows.
+    val byDuration = ids.indices.filter { durations[it] != null }
+        .sortedWith(compareBy<Int> { durations[it]!! }.thenBy { it })
+        .toIntArray()
+    val near = NearRows(
+        rows = ids.map(vectors::getValue),
+        durations = LongArray(ids.size) { durations[it] ?: UNKNOWN_DURATION },
+        byDuration = byDuration,
+        strictSquaredDistance = strictSquaredDistance,
+        maximumSquaredDistance = maximumSquaredDistance,
+        cancellationCheck = cancellationCheck,
+    )
     val facts = ids.map { id -> evidence[id] }
     val undecided = ArrayList<UndecidedDuplicatePair>()
 
-    /** The pair's squared distance when it is at most [bound], else null. */
-    fun squaredDistanceOrNull(aIndex: Int, bIndex: Int, bound: Float): Float? {
-        if (dismissed.excludes(ids[aIndex], ids[bIndex])) return null
-        val a = rows[aIndex] ?: return null
-        val b = rows[bIndex] ?: return null
-        if (a.size != b.size) return null
-        // For unit vectors, ||a-b||² = 2 - 2*cos(a,b). Accumulated squared distance is
-        // monotonic, so most unrelated tracks can be rejected after only a few dimensions. It is
-        // checked every four dimensions, which only delays a rejection: the sum is the same.
-        var squaredDistance = 0f
-        var dimension = 0
-        val blocked = a.size - a.size % 4
-        while (dimension < blocked) {
-            val d0 = a[dimension] - b[dimension]
-            val d1 = a[dimension + 1] - b[dimension + 1]
-            val d2 = a[dimension + 2] - b[dimension + 2]
-            val d3 = a[dimension + 3] - b[dimension + 3]
-            squaredDistance += d0 * d0
-            squaredDistance += d1 * d1
-            squaredDistance += d2 * d2
-            squaredDistance += d3 * d3
-            if (squaredDistance > bound) return null
-            dimension += 4
-        }
-        while (dimension < a.size) {
-            val difference = a[dimension] - b[dimension]
-            squaredDistance += difference * difference
-            dimension++
-        }
-        return squaredDistance.takeIf { it <= bound }
-    }
-
     fun areDuplicates(aIndex: Int, bIndex: Int): Boolean {
-        val durationA = durations[aIndex]
-        val durationB = durations[bIndex]
-        // Past the id rule's length tolerance only the plain similarity can still win (with sound
-        // lengths, see isDuplicatePair), so the cheaper bound suffices there.
-        val bound = if (durationA != null && durationB != null &&
-            abs(durationA - durationB) > SAME_RECORDING_LENGTH_TOLERANCE_MS
-        ) strictSquaredDistance else maximumSquaredDistance
-        val squaredDistance = squaredDistanceOrNull(aIndex, bIndex, bound) ?: return false
-        val audioMatches = squaredDistance <= strictSquaredDistance
+        if (!near.isNear(aIndex, bIndex) || dismissed.excludes(ids[aIndex], ids[bIndex])) return false
+        val audioMatches = near.isStrictlyNear(aIndex, bIndex)
         val duplicate = isDuplicatePair(
             audioMatches = audioMatches,
             audioMatchesSameRecording = true,
-            durationA = durationA,
-            durationB = durationB,
+            durationA = durations[aIndex],
+            durationB = durations[bIndex],
             evidenceA = facts[aIndex],
             evidenceB = facts[bIndex],
         )
@@ -283,13 +253,9 @@ internal fun scanAudioDuplicates(
 
     // A connected component is unsafe here: A≈B and B≈C does not imply A≈C. Build deterministic
     // complete-link groups, but only decode vector pairs whose known durations can represent the
-    // same recording. Rows sorted by duration turn a normal large library from all-pairs work into
-    // local windows, found by binary search with no per-row allocation; unknown durations remain
-    // conservative and compare against every earlier row.
+    // same recording: a window of the rows by duration, found by binary search with no per-row
+    // allocation; unknown durations remain conservative and compare against every earlier row.
     val window = DUPLICATE_MAX_LENGTH_GAP_MS
-    val byDuration = ids.indices.filter { durations[it] != null }
-        .sortedWith(compareBy<Int> { durations[it]!! }.thenBy { it })
-        .toIntArray()
     val sortedDurations = LongArray(byDuration.size) { durations[byDuration[it]]!! }
     val unknownDurationIndices = IntArray(ids.size)
     var unknownCount = 0
@@ -301,13 +267,16 @@ internal fun scanAudioDuplicates(
             cancellationCheck()
             onProgress(candidate, ids.size)
         }
+        near.readFor(candidate)
         val duration = durations[candidate]
         val duplicatePrior = HashSet<Int>()
         fun consider(prior: Int) {
             if (pairChecks++ and 1023 == 0) cancellationCheck()
             if (areDuplicates(candidate, prior)) duplicatePrior += prior
         }
-        if (duration == null) {
+        if (!near.hasNear(candidate)) {
+            // Nothing to consider: a group of its own.
+        } else if (duration == null) {
             for (prior in 0 until candidate) consider(prior)
         } else {
             for (unknown in 0 until unknownCount) consider(unknownDurationIndices[unknown])
@@ -343,6 +312,160 @@ internal fun scanAudioDuplicates(
         .map { group -> group.map { ids[it] } }
         .sortedWith(compareByDescending<List<TrackId>> { it.size }.thenBy { it.first().value })
     return DuplicateScan(groups, undecided)
+}
+
+/** How many rows [NearRows] holds at once (2 MB of 960 floats); each block of them reads the rows before it once. */
+internal const val DUPLICATE_BLOCK_ROWS = 512
+
+/** A row whose length is not known, among [NearRows]' durations. */
+private const val UNKNOWN_DURATION = 0L
+
+/**
+ * Which of [rows] are near which earlier ones, found a block of rows at a time: [readFor] holds one block, reads every
+ * earlier row its lengths can match once, into one buffer, and keeps a bit per near pair until the next block.
+ *
+ * Rows are compared at unit length. The index deliberately permits zero vectors; they have no audio direction and must
+ * never become a destructive recommendation just because their Euclidean distance is also zero, so they are near nothing.
+ */
+private class NearRows(
+    private val rows: List<StoredVectorRow>,
+    /** The rows' lengths, [UNKNOWN_DURATION] where there is none. */
+    private val durations: LongArray,
+    /** The rows of known length, shortest first. */
+    private val byDuration: IntArray,
+    private val strictSquaredDistance: Float,
+    private val maximumSquaredDistance: Float,
+    private val cancellationCheck: () -> Unit,
+) {
+    private var start = 0
+    private var end = 0
+    private val block = arrayOfNulls<FloatArray>(minOf(DUPLICATE_BLOCK_ROWS, rows.size))
+    private var spare: FloatArray? = null
+    private val near = arrayOfNulls<LongArray>(block.size)
+    private val strictlyNear = arrayOfNulls<LongArray>(block.size)
+
+    /** What brings each row to unit length: 1 for one the index already stores so, 0 for one that has no direction. */
+    private val scales = DoubleArray(rows.size).also { scales ->
+        for (index in rows.indices) {
+            if (index and 127 == 0) cancellationCheck()
+            scales[index] = unitScale(copied(index, spare).also { spare = it })
+        }
+    }
+
+    /** Whether [row], of the block last read, is near an earlier row at all. */
+    fun hasNear(row: Int): Boolean = near[row - start] != null
+
+    /** Whether [row], of the block last read, is within the loosest distance that can matter of the earlier [prior]. */
+    fun isNear(row: Int, prior: Int): Boolean = near[row - start].has(prior)
+
+    /** Whether they are within the plain threshold's distance too. */
+    fun isStrictlyNear(row: Int, prior: Int): Boolean = strictlyNear[row - start].has(prior)
+
+    private fun LongArray?.has(prior: Int): Boolean = this != null && this[prior shr 6] ushr (prior and 63) and 1L != 0L
+
+    /** Reads the block that starts at [row], unless [row] is in the one last read. */
+    fun readFor(row: Int) {
+        if (row < end) return
+        start = row
+        end = minOf(row + block.size, rows.size)
+        near.fill(null)
+        strictlyNear.fill(null)
+        for (index in start until end) block[index - start] = unit(index, block[index - start])
+        val unknown = (start until end).filter { durations[it] == UNKNOWN_DURATION }.toIntArray()
+        val known = (start until end).filter { durations[it] != UNKNOWN_DURATION }.sortedBy { durations[it] }.toIntArray()
+        var read = 0
+        var low = 0
+        for (prior in byDuration) {
+            if (prior >= end) continue
+            if (read++ and 31 == 0) cancellationCheck()
+            // Those of the block at most the window shorter or longer; the block's rows go by length as the priors do.
+            val duration = durations[prior]
+            while (low < known.size && duration - durations[known[low]] > DUPLICATE_MAX_LENGTH_GAP_MS) low++
+            var high = low
+            while (high < known.size && durations[known[high]] - duration <= DUPLICATE_MAX_LENGTH_GAP_MS) high++
+            compare(prior, known, low, high, unknown)
+        }
+        for (prior in 0 until end) {
+            if (durations[prior] != UNKNOWN_DURATION) continue
+            if (read++ and 31 == 0) cancellationCheck()
+            compare(prior, known, 0, known.size, unknown)
+        }
+    }
+
+    /** [prior] against the later rows among [known] from [low] to [high], and among [unknown]. */
+    private fun compare(prior: Int, known: IntArray, low: Int, high: Int, unknown: IntArray) {
+        if (scales[prior] == 0.0 || (low == high && unknown.isEmpty())) return
+        val values = if (prior >= start) block[prior - start]!! else unit(prior, spare).also { spare = it }
+        for (at in low until high) if (known[at] > prior) compare(known[at], prior, values)
+        for (row in unknown) if (row > prior) compare(row, prior, values)
+    }
+
+    private fun compare(row: Int, prior: Int, priorValues: FloatArray) {
+        if (scales[row] == 0.0) return
+        val values = block[row - start]!!
+        if (values.size != priorValues.size) return
+        // Past the id rule's length tolerance only the plain similarity can still win (with sound
+        // lengths, see isDuplicatePair), so the cheaper bound suffices there.
+        val lengthsKnown = durations[row] != UNKNOWN_DURATION && durations[prior] != UNKNOWN_DURATION
+        val bound = if (lengthsKnown && abs(durations[row] - durations[prior]) > SAME_RECORDING_LENGTH_TOLERANCE_MS) {
+            strictSquaredDistance
+        } else {
+            maximumSquaredDistance
+        }
+        val squaredDistance = squaredDistanceWithin(values, priorValues, bound)
+        if (squaredDistance.isNaN()) return
+        mark(near, row, prior)
+        if (squaredDistance <= strictSquaredDistance) mark(strictlyNear, row, prior)
+    }
+
+    private fun mark(bits: Array<LongArray?>, row: Int, prior: Int) {
+        val ofRow = bits[row - start] ?: LongArray((rows.size + 63) / 64).also { bits[row - start] = it }
+        ofRow[prior shr 6] = ofRow[prior shr 6] or (1L shl (prior and 63))
+    }
+
+    /** Row [index] as it is stored, in [into] where that has its size. */
+    private fun copied(index: Int, into: FloatArray?): FloatArray {
+        val row = rows[index]
+        val values = into?.takeIf { it.size == row.size } ?: FloatArray(row.size)
+        row.copyInto(values)
+        return values
+    }
+
+    /** Row [index] at unit length, in [into] where that has its size. */
+    private fun unit(index: Int, into: FloatArray?): FloatArray {
+        val values = copied(index, into)
+        val scale = scales[index]
+        if (scale != 1.0) for (d in values.indices) values[d] = (values[d] * scale).toFloat()
+        return values
+    }
+}
+
+/** The squared distance of two rows of one size when it is at most [bound], else NaN. */
+private fun squaredDistanceWithin(a: FloatArray, b: FloatArray, bound: Float): Float {
+    // For unit vectors, ||a-b||² = 2 - 2*cos(a,b). Accumulated squared distance is
+    // monotonic, so most unrelated tracks can be rejected after only a few dimensions. It is
+    // checked every four dimensions, which only delays a rejection: the sum is the same.
+    var squaredDistance = 0f
+    var dimension = 0
+    val blocked = a.size - a.size % 4
+    while (dimension < blocked) {
+        val d0 = a[dimension] - b[dimension]
+        val d1 = a[dimension + 1] - b[dimension + 1]
+        val d2 = a[dimension + 2] - b[dimension + 2]
+        val d3 = a[dimension + 3] - b[dimension + 3]
+        squaredDistance += d0 * d0
+        squaredDistance += d1 * d1
+        squaredDistance += d2 * d2
+        squaredDistance += d3 * d3
+        if (squaredDistance > bound) return Float.NaN
+        dimension += 4
+    }
+    while (dimension < a.size) {
+        val difference = a[dimension] - b[dimension]
+        squaredDistance += difference * difference
+        dimension++
+    }
+    return if (squaredDistance <= bound) squaredDistance else Float.NaN
 }
 
 /** The first position in ascending [values] holding at least [key]. */
@@ -402,7 +525,7 @@ internal fun soundLengthMs(span: SoundSpan?, durationMs: Long?): Long? {
  * [onProgress] runs from 0 to 1 over the whole scan.
  */
 internal suspend fun findAudioDuplicates(
-    vectors: Map<TrackId, FloatArray>,
+    vectors: Map<TrackId, StoredVectorRow>,
     durationsMs: Map<TrackId, Long?>,
     dismissed: DuplicateExclusions,
     readIds: suspend (TrackId) -> TrackRecordingIds?,
@@ -526,17 +649,15 @@ private suspend fun <T> gathered(block: suspend () -> T?): T? = try {
 }
 
 /**
- * The row at unit length, or null for an empty, zero or non-finite row. A row the index already
- * stores at unit length is returned as is: normalisation then costs no copy at all.
+ * What brings [row] to unit length: 1 where the index already stores it so, which is then compared as it is, and 0 for
+ * an empty, zero or non-finite row.
  */
-private fun unitRowOrNull(row: FloatArray): FloatArray? {
-    if (row.isEmpty()) return null
+private fun unitScale(row: FloatArray): Double {
     var squaredNorm = 0.0
     for (component in row) squaredNorm += component.toDouble() * component
-    if (squaredNorm <= 0.0 || !squaredNorm.isFinite()) return null
+    if (squaredNorm <= 0.0 || !squaredNorm.isFinite()) return 0.0
     val scale = 1.0 / sqrt(squaredNorm)
-    if (abs(scale - 1.0) < UNIT_ROW_TOLERANCE) return row
-    return FloatArray(row.size) { (row[it] * scale).toFloat() }
+    return if (abs(scale - 1.0) < UNIT_ROW_TOLERANCE) 1.0 else scale
 }
 
 private const val UNIT_ROW_TOLERANCE = 1e-4

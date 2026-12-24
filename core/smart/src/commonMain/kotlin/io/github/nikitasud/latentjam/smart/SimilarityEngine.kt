@@ -244,6 +244,14 @@ public interface SimilarityEngine {
         AudioRows(ids.mapNotNull { id -> embedding(id)?.let { id to it } }.toMap(), ids.mapNotNull { id -> energy(id)?.let { id to it } }.toMap())
 
     /**
+     * The stored audio vectors of [ids], to be read in place instead of copied out: what [embedding] would copy, for a
+     * caller that goes through a whole library (the duplicate finder). A row keeps reading the same floats whatever
+     * becomes of its track afterwards, on any thread and without the engine. Tracks not indexed are absent.
+     */
+    public suspend fun storedAudioRows(ids: Collection<TrackId>): Map<TrackId, StoredVectorRow> =
+        ids.mapNotNull { id -> embedding(id)?.let { id to ArrayVectorRow(it) } }.toMap()
+
+    /**
      * Computes e for every indexed track that lacks it (the restored library's one-time backfill, and new rows after
      * indexing): loads only the small semantic head, never the audio encoder. Returns how many it added.
      */

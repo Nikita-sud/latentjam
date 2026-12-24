@@ -404,8 +404,6 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.StringResource
@@ -2457,11 +2455,7 @@ private fun DuplicatesSettings(
         try {
             val computed = withContext(Dispatchers.Default) {
                 // Indexing may still be running; tracks without a vector simply sit this scan out.
-                val vectors = LinkedHashMap<TrackId, FloatArray>(tracks.size)
-                for (track in tracks) {
-                    currentCoroutineContext().ensureActive()
-                    AppGraph.engine.embedding(track.id)?.let { vectors[track.id] = it }
-                }
+                val vectors = AppGraph.engine.storedAudioRows(tracks.map { it.id })
                 val byId = tracks.associateById()
                 val durations = tracks.associate { track -> track.id to track.durationMs }
                 val dismissed = DuplicateDismissals.decode(settings.readDuplicateDismissalsPayload())
