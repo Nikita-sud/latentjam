@@ -124,6 +124,56 @@ internal class LocalBackupTest {
     }
 
     @Test
+    fun aRestoreDoesNotHideTheKeptCopyInPlaceOfAHiddenOneThatIsGone() = runTest {
+        val kept = track("kept", "Song", "Band", "Album", 200_000)
+        val copy = track("copy", "Song", "Band", "Album", 200_900)
+        val other = track("other", "Else", "Band", "Album", 100_000)
+        val source = fixture(listOf(kept, copy, other))
+        source.favorites.replace(listOf(copy.id))
+        source.mergeCopies(copy, kept)
+        source.library.hide(other.id)
+        val backup = source.service.exportEncoded()
+
+        for (mode in LocalBackupRestoreMode.entries) {
+            // The same phone after the copy's file was deleted, and another phone that got the kept file alone.
+            for (id in listOf("kept", "901")) {
+                val device = fixture(listOf(kept.copy(id = TrackId(id)), other))
+                device.service.importEncoded(backup, mode)
+                assertEquals(setOf(other.id), device.library.hiddenTrackIds(), "$mode $id")
+                assertEquals(listOf(TrackId(id)), device.favorites.all(), "$mode $id")
+            }
+            // Both files there, under other ids: the hidden one is hidden, and only it.
+            val both = fixture(listOf(kept.copy(id = TrackId("901")), copy.copy(id = TrackId("902")), other))
+            both.service.importEncoded(backup, mode)
+            assertEquals(setOf(TrackId("902"), other.id), both.library.hiddenTrackIds(), "$mode")
+        }
+    }
+
+    @Test
+    fun aMergedPairNothingElseNamesIsNotHiddenByARestoreEither() = runTest {
+        val kept = track("kept", "Song", "Band", "Album", 200_000)
+        val copy = track("copy", "Song", "Band", "Album", 200_900)
+        val other = track("other", "Else", "Band", "Album", 100_000)
+        val source = fixture(listOf(kept, copy, other))
+        source.favorites.replace(listOf(other.id))
+        source.mergeCopies(copy, kept)
+        val backup = source.service.exportEncoded()
+        // A backup written before the kept track was named beside its hidden copy.
+        val older = LocalBackupCodec.decode(backup).let { it.copy(tracks = it.tracks.filter { ref -> ref.originalId != "kept" }) }
+
+        for (mode in LocalBackupRestoreMode.entries) {
+            val anotherPhone = fixture(listOf(kept.copy(id = TrackId("901")), other))
+            anotherPhone.service.importEncoded(backup, mode)
+            assertEquals(emptySet(), anotherPhone.library.hiddenTrackIds(), "$mode")
+
+            val samePhone = fixture(listOf(kept, other))
+            DuplicateMerges.rememberIn(samePhone.settings, listOf(copy.id to kept.id))
+            samePhone.service.restore(older, mode)
+            assertEquals(emptySet(), samePhone.library.hiddenTrackIds(), "$mode")
+        }
+    }
+
+    @Test
     fun aReplaceRestoreMapsAMergedCopyThatStaysHiddenAndLeavesOneItShowsAgain() = runTest {
         val copy = track("copy", "Song", "Band", "Album", 200_000)
         val kept = track("kept", "Song", "Band", "Album Remastered", 200_000)

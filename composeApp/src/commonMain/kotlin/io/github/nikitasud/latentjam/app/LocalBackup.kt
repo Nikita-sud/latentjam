@@ -1318,6 +1318,7 @@ internal class LocalBackupService(
         val hearts = favorites.all()
         val verdicts = DuplicateDismissals.verdicts(settings.readDuplicateDismissalsPayload())
         val descriptors = library.allKnownTracks().associateByIdValue()
+        val merges = DuplicateMerges.read(settings)
         val referencedIds = linkedSetOf<String>().apply {
             storedPlaylists.forEach { addAll(it.trackIds) }
             chronologicalEvents.forEach { add(it.trackId.value) }
@@ -1325,6 +1326,9 @@ internal class LocalBackupService(
             exclusions.trackIds.forEach { add(it.value) }
             hearts.forEach { add(it.value) }
             verdicts.forEach { verdict -> verdict.forEach { add(it.value) } }
+            // Beside a merged copy the track it went into, though no list names it: a restore that finds only one of
+            // the two files has to know that the copy alone was hidden (see [namedTracks]).
+            hiddenIds.forEach { id -> merges.survivorOf(id).value.takeIf(descriptors::containsKey)?.let(::add) }
         }
         val references = referencedIds.map { id ->
             descriptors[id]?.toBackupReference() ?: LocalBackupTrackReference(
@@ -1439,8 +1443,10 @@ internal class LocalBackupService(
         } else {
             confirmed
         }
+        val merges = DuplicateMerges.read(settings)
+        val hiddenHere = namedTracks(snapshot.hiddenTrackReferenceIds, resolved, merges)
         val survivorOf = mergedCopySurvivors(
-            snapshot, modeOf(LocalBackupSection.HIDDEN_TRACKS), sections, currentTracks, resolved,
+            merges, modeOf(LocalBackupSection.HIDDEN_TRACKS), sections, currentTracks, hiddenHere,
         )
         // The id each playlist of the backup has here once the playlists are restored.
         val placed = HashMap<String, String>()
@@ -1527,7 +1533,7 @@ internal class LocalBackupService(
             }
 
             if (sections.hiddenTracks) {
-                val imported = snapshot.hiddenTrackReferenceIds.mapNotNullTo(linkedSetOf()) { resolved[it] }
+                val imported = hiddenHere
                 when (modeOf(LocalBackupSection.HIDDEN_TRACKS)) {
                     LocalBackupRestoreMode.REPLACE -> library.replaceHidden(imported)
                     // Added to what is hidden, by the library's own locked step.
@@ -1727,6 +1733,27 @@ internal class LocalBackupService(
     )
 
     /**
+     * The tracks a list that keeps songs out ([references] of the backup) names on this device. A playlist row, a
+     * heart or a listen of a copy whose file is gone belongs to the copy that is left, and [resolved] says so. "Not
+     * this file" does not: a hidden copy found only by its tags hid the very track its duplicates were merged into.
+     * So a reference under another id than its own does not count where the backup names that track by a reference
+     * outside this list too, or where this device merged the copy into it.
+     */
+    private fun namedTracks(
+        references: Set<String>,
+        resolved: Map<String, TrackId?>,
+        merges: DuplicateMergeMap,
+    ): Set<TrackId> {
+        val namedOutside = HashSet<TrackId>()
+        for ((id, track) in resolved) if (track != null && id !in references) namedOutside += track
+        return references.mapNotNullTo(linkedSetOf()) { id ->
+            resolved[id]?.takeIf { track ->
+                track.value == id || (track !in namedOutside && merges.survivorOf(TrackId(id)) != track)
+            }
+        }
+    }
+
+    /**
      * Where a restored playlist row, heart or listen lands: on its own track, or, for a copy a duplicate merge
      * put into another one ([DuplicateMerges]), on that track. A backup made before the merge names the copy,
      * which the library still knows while it is hidden: restored as written, its listens stood beside the ones
@@ -1737,16 +1764,15 @@ internal class LocalBackupService(
      * list does not name.
      */
     private suspend fun mergedCopySurvivors(
-        snapshot: LocalBackupSnapshot,
+        merges: DuplicateMergeMap,
         mode: LocalBackupRestoreMode,
         sections: LocalBackupSections,
         currentTracks: List<TrackDescriptor>,
-        resolved: Map<String, TrackId?>,
+        hiddenHere: Set<TrackId>,
     ): (TrackId) -> TrackId {
-        val merges = DuplicateMerges.read(settings)
         if (merges.isEmpty()) return { it }
         val hidden = if (sections.hiddenTracks && mode == LocalBackupRestoreMode.REPLACE) {
-            snapshot.hiddenTrackReferenceIds.mapNotNullTo(HashSet()) { resolved[it] }
+            hiddenHere
         } else {
             library.hiddenTrackIds()
         }
