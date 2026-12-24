@@ -64,6 +64,21 @@ class PlaybackTransportStateTest {
     }
 
     @Test
+    fun aDoublePressOnAnEndedQueuePlaysAndDoesNotPauseAgain() {
+        val hook = android.view.KeyEvent.KEYCODE_HEADSETHOOK
+        val down = android.view.KeyEvent.ACTION_DOWN
+        val presses = PressesAfterPlay(windowMs = 300)
+        assertFalse(presses.swallow(hook, down, 0, nowMs = 900), "nothing was played by a key yet")
+        presses.played(nowMs = 1_000)
+        assertFalse(presses.swallow(hook, android.view.KeyEvent.ACTION_UP, 0, nowMs = 1_050))
+        assertFalse(presses.swallow(android.view.KeyEvent.KEYCODE_MEDIA_NEXT, down, 0, nowMs = 1_100))
+        assertTrue(presses.swallow(hook, down, 0, nowMs = 1_150))
+        assertTrue(presses.swallow(hook, down, 0, nowMs = 1_400), "the third of a triple press")
+        assertFalse(presses.swallow(hook, down, 0, nowMs = 2_400), "a press of its own pauses")
+        assertFalse(presses.swallow(hook, down, 0, nowMs = 2_500))
+    }
+
+    @Test
     fun onlyThePlayersOwnStopAtTheEndOfARowCountsAsPlayedOut() {
         assertTrue(pausedAtEndOfItem(playWhenReady = false, reason = Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM))
         // A pause by the listener, by a call or by unplugged headphones leaves the row unfinished.

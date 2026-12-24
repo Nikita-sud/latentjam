@@ -206,6 +206,7 @@ public class PlaybackService : MediaLibraryService() {
                 .build()
         }
 
+        private val pressesAfterPlay = PressesAfterPlay(android.view.ViewConfiguration.getDoubleTapTimeout().toLong())
 
         override fun onMediaButtonEvent(
             session: MediaSession,
@@ -220,6 +221,10 @@ public class PlaybackService : MediaLibraryService() {
                 what = "key=${keyEvent?.keyCode} action=${keyEvent?.action}",
             )
             val player = session.player
+            val nowMs = android.os.SystemClock.elapsedRealtime()
+            if (keyEvent != null && pressesAfterPlay.swallow(keyEvent.keyCode, keyEvent.action, keyEvent.repeatCount, nowMs)) {
+                return true
+            }
             if (keyEvent != null && toggleKeyMeansPlay(
                     keyEvent.keyCode, keyEvent.action, keyEvent.repeatCount,
                     player.playWhenReady, player.playbackState, AndroidTransportFade.pausePending.value,
@@ -228,6 +233,7 @@ public class PlaybackService : MediaLibraryService() {
             ) {
                 // What the Play button does: the ended queue's last track starts again, a stopped player prepares.
                 androidx.media3.common.util.Util.handlePlayButtonAction(player)
+                pressesAfterPlay.played(nowMs)
                 return true
             }
             return super.onMediaButtonEvent(session, controllerInfo, intent)

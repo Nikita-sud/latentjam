@@ -35,6 +35,32 @@ internal fun toggleKeyMeansPlay(
     playWhenReady && !showPauseButton(playWhenReady, playbackState, pausePending)
 
 /**
+ * The presses that follow a toggle acted on as Play ([toggleKeyMeansPlay]) within [windowMs], the time in which Media3
+ * takes two presses for one double press. It never saw the first, took the second for a press of its own and paused
+ * what the first had just started.
+ */
+internal class PressesAfterPlay(private val windowMs: Long) {
+    private var lastMs: Long? = null
+
+    fun played(nowMs: Long) {
+        lastMs = nowMs
+    }
+
+    /** Whether this key event belongs to the press already acted on, and is to do nothing more. */
+    fun swallow(keyCode: Int, action: Int, repeatCount: Int, nowMs: Long): Boolean {
+        val last = lastMs ?: return false
+        if (nowMs - last >= windowMs) {
+            lastMs = null
+            return false
+        }
+        if (action != android.view.KeyEvent.ACTION_DOWN || repeatCount != 0) return false
+        if (keyCode != android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE && keyCode != android.view.KeyEvent.KEYCODE_HEADSETHOOK) return false
+        lastMs = nowMs
+        return true
+    }
+}
+
+/**
  * Whether a change of the transport's intent is the player stopping by itself at the end of the row it played
  * (`pauseAtEndOfMediaItems`, set while the sleep timer waits for the end of the track): see
  * [NowPlaying.pausedAtItemEnd]. Any other pause, and any play, is not.
