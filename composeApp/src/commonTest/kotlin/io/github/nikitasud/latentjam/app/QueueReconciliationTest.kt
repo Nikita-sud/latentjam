@@ -133,6 +133,27 @@ class QueueReconciliationTest {
         assertEquals(listOf(track("card")), playback.state.value.queue)
     }
 
+    @Test
+    fun aDeletedSongThatOnlyTheSourceStillHoldsLeavesIt() = runTest {
+        // SMART plays one song of the album and its own picks; the album waits to come back when SMART is switched off.
+        val a = track("a")
+        val b = track("b")
+        val c = track("c")
+        val pick = track("pick")
+        val deleted = QueuePlayback(listOf(a, pick), source = listOf(a, b, c))
+        dropFromQueue(deleted, setOf(b.id), AutomaticIndexingRequest(listOf(a, c, pick), librarySnapshotAuthoritative = false))
+        assertEquals(listOf(a, pick), deleted.state.value.queue)
+        assertEquals(listOf(a, c), deleted.state.value.sourceQueue)
+
+        // The same through the scan that follows; a file opened from another app is in no scan, and stays.
+        val opened = track("${TEMPORARY_TRACK_ID_PREFIX}0123abcd")
+        val scanned = QueuePlayback(listOf(a, pick), source = listOf(a, b, opened, c))
+        val complete = AutomaticIndexingRequest(listOf(a, c, pick), librarySnapshotAuthoritative = true)
+        reconcileQueue(scanned, AskedLibrary { error("not asked") }, complete, hiddenTracks = emptyList())
+        assertEquals(listOf(a, pick), scanned.state.value.queue)
+        assertEquals(listOf(a, opened, c), scanned.state.value.sourceQueue)
+    }
+
     private fun track(id: String) = TrackDescriptor(id = TrackId(id))
 
     private class AskedLibrary(private val missing: () -> Set<TrackId>) : MusicLibrary {
@@ -152,9 +173,12 @@ class QueueReconciliationTest {
     }
 }
 
-/** A player that only keeps its queue. */
-internal class QueuePlayback(queue: List<TrackDescriptor>) : PlaybackController {
-    private val mutableState = MutableStateFlow(NowPlaying(queue = queue))
+/** A player that only keeps its queue, and the source that queue was started from. */
+internal class QueuePlayback(
+    queue: List<TrackDescriptor>,
+    source: List<TrackDescriptor> = emptyList(),
+) : PlaybackController {
+    private val mutableState = MutableStateFlow(NowPlaying(queue = queue, sourceQueue = source))
     override val state: StateFlow<NowPlaying> = mutableState
     val retained = ArrayList<Set<TrackId>>()
 
@@ -163,7 +187,11 @@ internal class QueuePlayback(queue: List<TrackDescriptor>) : PlaybackController 
 
     override suspend fun retainQueue(trackIds: Set<TrackId>) {
         retained += trackIds
-        mutableState.value = NowPlaying(queue = mutableState.value.queue.filter { it.id in trackIds })
+        val now = mutableState.value
+        mutableState.value = NowPlaying(
+            queue = now.queue.filter { it.id in trackIds },
+            sourceQueue = now.sourceQueue.filter { it.id in trackIds },
+        )
     }
     override suspend fun refreshTracks(tracks: List<TrackDescriptor>) = Unit
     override suspend fun play(tracks: List<TrackDescriptor>, startIndex: Int, smartPlanPositions: Map<TrackId, Int>) = Unit
