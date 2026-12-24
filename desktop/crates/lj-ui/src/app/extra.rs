@@ -29,8 +29,10 @@ use super::m3u::M3;
 use super::stats::{Period, StatsData};
 use super::tagform::{self, BulkForm, BulkResult, Field, Saved, TagForm};
 use super::{Act, App, Message, Page};
+use crate::settings::Settings;
 use crate::strings as s;
 use crate::ui::menu::{Entry, Item as MenuItem};
+use crate::writing::Writing;
 
 /// A playlist page: one of the listener's, or one the app derives.
 #[derive(Clone, Debug, PartialEq)]
@@ -292,6 +294,8 @@ pub enum X {
     RememberSearches(bool),
     SearchesChoice(HistoryChoice),
     AskClearSearches,
+    /// The settings could not be written.
+    SettingsNotSaved,
     ClearSearches,
     RemoveFolder(PathBuf),
     /// Asks before every hidden track comes back.
@@ -665,6 +669,56 @@ pub fn run_blocking<T: Send + 'static>(
     to: impl Fn(T) -> Message + Send + 'static,
 ) -> Task<Message> {
     blocking(f, to)
+}
+
+impl App {
+    /// [`run_blocking`] for work on music files: the end of the program waits for it. `f` is
+    /// given what says whether the program is ending, and then begins no further file; `words` is
+    /// what the next start says of it when the window is no longer there to.
+    pub(super) fn run_writing<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&Writing) -> T + Send + 'static,
+        words: impl FnOnce(&T) -> Option<String> + Send + 'static,
+        to: impl Fn(T) -> Message + Send + 'static,
+    ) -> Task<Message> {
+        let Some(job) = self.deps.writing.begin() else {
+            return Task::none();
+        };
+        let data = self.deps.dirs.data.clone();
+        blocking(
+            move || {
+                let done = f(job.writing());
+                job.done(&data, || words(&done));
+                done
+            },
+            to,
+        )
+    }
+
+    /// What the last run's work on music files had to say once its window was gone.
+    pub(super) fn tell_last_words(&mut self) -> Task<Message> {
+        match crate::writing::take_last_words(&self.deps.dirs.data) {
+            Some(words) => self.tell(words),
+            None => Task::none(),
+        }
+    }
+
+    /// Saves the settings and tells the listener when they could not be written: a switch that
+    /// keeps something private must not come back at the next start unsaid.
+    fn save_settings_or_tell(&self) -> Task<Message> {
+        let data = self.deps.dirs.data.clone();
+        self.settings.save(&data);
+        blocking(
+            move || Settings::wait_saved(&data),
+            |saved| {
+                if saved {
+                    Message::Nothing
+                } else {
+                    xm(X::SettingsNotSaved)
+                }
+            },
+        )
+    }
 }
 
 fn blocking<T: Send + 'static>(
@@ -2019,9 +2073,9 @@ impl App {
             X::HistorySwitch(on) => {
                 if on {
                     self.settings.save_history = true;
-                    self.settings.save(&self.deps.dirs.data);
+                    let saved = self.save_settings_or_tell();
                     self.send(Command::SetHistoryEnabled(true));
-                    return Task::none();
+                    return saved;
                 }
                 // The phone asks what happens to the history there is; with none, it does not ask.
                 // One that could not be read may be there: asked.
@@ -2054,18 +2108,16 @@ impl App {
                 self.x.dialog = Some(Dialog::SearchesOff);
                 Task::none()
             }
-            X::RememberSearches(on) => {
-                self.remember_searches(on);
-                Task::none()
-            }
+            X::RememberSearches(on) => self.remember_searches(on),
             X::SearchesChoice(c) => {
                 self.x.dialog = None;
-                self.remember_searches(false);
+                let saved = self.remember_searches(false);
                 match c {
-                    HistoryChoice::Keep => Task::none(),
-                    HistoryChoice::Delete => self.clear_searches(),
+                    HistoryChoice::Keep => saved,
+                    HistoryChoice::Delete => Task::batch([saved, self.clear_searches()]),
                 }
             }
+            X::SettingsNotSaved => self.tell(s::manage_failed().to_string()),
             X::AskClearSearches => {
                 self.x.dialog = Some(Dialog::ClearSearches);
                 Task::none()
@@ -2170,8 +2222,8 @@ impl App {
             X::WebFailed(address) => self.snack(format!("{}\n{address}", s::manage_failed()), None),
             X::RecentPick(q) => self.update(Message::SearchInput(q)),
             X::RecentForget(q) => {
-                self.x.stores.forget_search(&q);
-                Task::none()
+                let gone = self.x.stores.forget_search(&q);
+                self.searches_cleared(gone)
             }
             X::RecentClear => self.clear_searches(),
             X::Info(song) => {
@@ -2571,6 +2623,10 @@ impl App {
                 self.x.variety = Some(level.clamp(0, 4));
                 let id = self.x.id();
                 self.x.variety_id = id;
+                // On disk at once: the wait is SMART's, and the program may end in it.
+                let mut chosen = self.settings.clone();
+                chosen.artist_variety = level.clamp(0, 4);
+                chosen.save(&self.deps.dirs.data);
                 blocking(
                     move || std::thread::sleep(std::time::Duration::from_millis(400)),
                     move |_| xm(X::VarietySettled(id)),
@@ -2751,22 +2807,29 @@ impl App {
 
     fn history_off(&mut self, c: HistoryChoice) -> Task<Message> {
         self.settings.save_history = false;
-        self.settings.save(&self.deps.dirs.data);
+        let saved = self.save_settings_or_tell();
         self.send(Command::SetHistoryEnabled(false));
         if c == HistoryChoice::Delete {
-            return self.update_x(X::ClearHistory);
+            return Task::batch([saved, self.update_x(X::ClearHistory)]);
         }
-        Task::none()
+        saved
     }
 
-    fn remember_searches(&mut self, on: bool) {
+    fn remember_searches(&mut self, on: bool) -> Task<Message> {
         self.settings.remember_searches = on;
-        self.settings.save(&self.deps.dirs.data);
+        let saved = self.save_settings_or_tell();
         self.send(Command::SetRememberSearches(on));
+        saved
     }
 
     fn clear_searches(&mut self) -> Task<Message> {
-        if self.x.stores.clear_searches() {
+        let cleared = self.x.stores.clear_searches();
+        self.searches_cleared(cleared)
+    }
+
+    /// Says so when recent searches that were to go are still there.
+    fn searches_cleared(&mut self, cleared: bool) -> Task<Message> {
+        if cleared {
             Task::none()
         } else {
             self.tell(s::privacy_clear_failed().to_string())
@@ -2847,12 +2910,14 @@ impl App {
                 let g = self.x.dialog_for;
                 let recovery = self.deps.dirs.data.join("tag-recovery");
                 let moved = self.reread();
-                blocking(
-                    move || {
+                let name = tagform::name_of(&path);
+                self.run_writing(
+                    move |_| {
                         let saved =
                             tagform::save_and_tell(&recovery, &path, &id, &edits, &seen, &moved);
                         vec![saved]
                     },
+                    move |r| tagform::last_words(r, &[name]),
                     move |r| xm(X::Saved(g, r)),
                 )
             }
@@ -2892,12 +2957,13 @@ impl App {
                 let recovery = self.deps.dirs.data.join("tag-recovery");
                 let moved = self.reread();
                 let (tx, rx) = iced::futures::channel::mpsc::unbounded();
-                let save = blocking(
-                    move || {
+                let names: Vec<String> = files.iter().map(|(p, _)| tagform::name_of(p)).collect();
+                let save = self.run_writing(
+                    move |writing| {
                         let mut results = Vec::with_capacity(files.len());
                         for ((p, id), seen) in files.iter().zip(&seen) {
                             // Between two files only: the one being written is always finished.
-                            if stop.load(Ordering::Relaxed) {
+                            if stop.load(Ordering::Relaxed) || writing.ending() {
                                 break;
                             }
                             let saved =
@@ -2907,6 +2973,7 @@ impl App {
                         }
                         results
                     },
+                    move |r| tagform::last_words(r, &names),
                     move |r| xm(X::Saved(g, r)),
                 );
                 // Small files are saved faster than the window draws: the newest count only.

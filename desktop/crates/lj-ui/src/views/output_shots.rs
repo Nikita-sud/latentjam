@@ -133,6 +133,7 @@ fn deps(root: &Path, connected: Arc<Mutex<Vec<OutputDevice>>>) -> Deps {
         analysis,
         smart,
         outside: Default::default(),
+        writing: Default::default(),
     }
 }
 

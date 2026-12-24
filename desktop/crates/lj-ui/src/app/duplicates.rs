@@ -182,6 +182,31 @@ fn with_aside(m: &Merged, text: String) -> String {
     }
 }
 
+/// What a merge came to, in the snackbar's words.
+fn merged_words(m: &Merged) -> String {
+    let text = if let Some(report) = &m.deleted {
+        trash_merge_note(m, report)
+    } else if m.ok {
+        s::dup_merged().to_string()
+    } else if m.pending.is_some() {
+        // Stopped part-way, it is finished at the next start unless undone.
+        s::dup_stopped().to_string()
+    } else {
+        s::manage_failed().to_string()
+    };
+    with_aside(m, text)
+}
+
+/// What the start's finish of a merge left part-way came to, when there was one.
+fn leftover_words(left: &Leftover) -> &'static str {
+    match left {
+        Leftover::None | Leftover::Finished(_) => s::dup_merged(),
+        Leftover::Stopped => s::dup_stopped(),
+        Leftover::Damaged => s::manage_failed(),
+        Leftover::SetAside => s::dup_set_aside(),
+    }
+}
+
 /// What a snackbar's Undo puts back.
 #[derive(Clone, Debug)]
 pub enum Undone {
@@ -1150,7 +1175,7 @@ impl App {
                 paths: self.copy_paths(&merges),
                 folders: self.library.folders().to_vec(),
                 staying: self.paths_staying(&going.iter().map(String::as_str).collect()),
-                trash: Arc::clone(&self.x.delete.trash),
+                trash: super::delete::until_the_end(&self.x.delete.trash, &self.deps.writing),
             }
         });
         MergeJob {
@@ -1193,8 +1218,12 @@ impl App {
         self.x.stores.held = true;
         let history = self.history_for_duplicates();
         let hearts = Arc::clone(&self.hearts.times);
-        run_blocking(
-            move || finish_interrupted_merge(&dir, &history, &hearts),
+        self.run_writing(
+            move |_| finish_interrupted_merge(&dir, &history, &hearts),
+            |left| match left {
+                Leftover::None => None,
+                left => Some(leftover_words(left).to_string()),
+            },
             |left| dp(Dp::Leftover(left)),
         )
     }
@@ -1336,8 +1365,9 @@ impl App {
                 self.x.stores.held = true;
                 let history = self.history_for_duplicates();
                 let hearts = Arc::clone(&self.hearts.times);
-                run_blocking(
-                    move || undo_job(&dir, &history, &hearts, &journal, pending),
+                self.run_writing(
+                    move |_| undo_job(&dir, &history, &hearts, &journal, pending),
+                    |ok| (!ok).then(|| s::manage_failed().to_string()),
                     |ok| dp(Dp::Undone(ok)),
                 )
             }
@@ -1430,7 +1460,15 @@ impl App {
                 self.x.stores.held = true;
                 let delete = ask.delete_files && ask.can_delete;
                 let job = self.merge_job_now(ask.merges, delete);
-                run_blocking(move || Arc::new(merge_job(job)), |m| dp(Dp::Merged(m)))
+                self.run_writing(
+                    move |_| Arc::new(merge_job(job)),
+                    |m| {
+                        let whole =
+                            m.ok && !m.aside && (m.deleted.as_ref()).is_none_or(|r| r.failed == 0);
+                        (!whole).then(|| merged_words(m))
+                    },
+                    |m| dp(Dp::Merged(m)),
+                )
             }
             Dp::Merged(m) if m.deleted.is_some() => {
                 // The files that went leave the queue and the library is read again (as after
@@ -1440,7 +1478,7 @@ impl App {
                     self.dups.groups.retain(|g| !m.keys.contains(&g.key()));
                 }
                 let report = m.deleted.clone().unwrap_or_default();
-                let text = with_aside(&m, trash_merge_note(&m, &report));
+                let text = merged_words(&m);
                 let undo = (!m.journal.is_empty()).then(|| {
                     Undo::Duplicates(Undone::Merge(Box::new(m.journal.clone()), m.pending))
                 });
@@ -1453,19 +1491,11 @@ impl App {
                 if m.ok {
                     self.dups.groups.retain(|g| !m.keys.contains(&g.key()));
                 }
-                // Stopped part-way, it is finished at the next start unless undone.
-                let text = if m.ok {
-                    s::dup_merged()
-                } else if m.pending.is_some() {
-                    s::dup_stopped()
-                } else {
-                    s::manage_failed()
-                };
+                let text = merged_words(&m);
                 let undo = (!m.journal.is_empty()).then(|| {
                     Undo::Duplicates(Undone::Merge(Box::new(m.journal.clone()), m.pending))
                 });
                 let reload = self.reload_after_duplicates();
-                let text = with_aside(&m, text.to_string());
                 Task::batch([reload, self.snack(text, undo)])
             }
             Dp::Dismiss(key) => {
@@ -1538,16 +1568,11 @@ impl App {
             Dp::RecordChecked => Task::none(),
             Dp::Leftover(left) => {
                 self.dups.busy = false;
-                let text = match left {
-                    Leftover::None => {
-                        self.x.stores.held = false;
-                        return Task::none();
-                    }
-                    Leftover::Finished(_) => s::dup_merged(),
-                    Leftover::Stopped => s::dup_stopped(),
-                    Leftover::Damaged => s::manage_failed(),
-                    Leftover::SetAside => s::dup_set_aside(),
-                };
+                if left == Leftover::None {
+                    self.x.stores.held = false;
+                    return Task::none();
+                }
+                let text = leftover_words(&left);
                 let reload = self.reload_after_duplicates();
                 // Beside what the start said of a cut-off restore, if that still shows.
                 Task::batch([reload, self.tell(text.to_string())])

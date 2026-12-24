@@ -66,6 +66,7 @@ fn deps(root: &Path) -> Deps {
         analysis,
         smart,
         outside: Default::default(),
+        writing: Default::default(),
     }
 }
 
@@ -2308,4 +2309,29 @@ fn the_window_says_a_merge_left_from_the_last_run_was_not_finished() {
     assert_eq!(snack.text, s::dup_set_aside());
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The program ends while the first file is on its way to the Trash: the merge is whole, the
+/// other files stay, hidden, and its words say so.
+#[test]
+fn ending_in_a_merge_moves_no_further_file() {
+    let three = Three::new("ending");
+    let writing = crate::writing::Writing::default();
+    let (ends, bin) = (writing.clone(), three.bin.clone());
+    let trash: super::super::delete::Trash = Arc::new(move |p: &Path| {
+        ends.end();
+        std::fs::rename(p, bin.join(p.file_name().unwrap()))
+    });
+    let trash = super::super::delete::until_the_end(&trash, &writing);
+    let merged = merge_job(three.job(trash));
+    assert!(merged.ok);
+    let there: Vec<bool> = three.pairs.iter().map(|(_, c)| c.exists()).collect();
+    assert_eq!(there, [false, true, true]);
+    assert_eq!(
+        merged_words(&merged),
+        note(3, 1, &[crate::i18n::fmt(kept_words(), &[&2usize])])
+    );
+    let mut hidden = hidden_on_disk(&three.data);
+    hidden.sort();
+    assert_eq!(hidden, three.copies[1..]);
 }

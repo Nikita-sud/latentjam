@@ -288,7 +288,7 @@ fn finish_key(recovery: &Path, key: &str, path: &Path, settle: bool) -> Finished
     {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Finished::Missing,
-        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Finished::ReadOnly,
+        Err(e) if super::tagform::is_read_only(&e) => return Finished::ReadOnly,
         Err(_) => return Finished::Failed,
     };
     let outcomes: Vec<Outcome> = records
@@ -313,11 +313,19 @@ fn finish_key(recovery: &Path, key: &str, path: &Path, settle: bool) -> Finished
 }
 
 /// "Finish now": every waiting file, one at a time, under the lock, then the sweep
-/// (TagWriteCoordinator.kt `enqueueRecovery`, `complete`).
-pub fn finish(recovery: &Path, files: &[(String, PathBuf)]) -> Vec<(String, Finished)> {
+/// (TagWriteCoordinator.kt `enqueueRecovery`, `complete`). Once `stop` says so no further file is
+/// begun: those left wait on.
+pub fn finish_until(
+    recovery: &Path,
+    files: &[(String, PathBuf)],
+    stop: &dyn Fn() -> bool,
+) -> Vec<(String, Finished)> {
     let out = files
         .iter()
         .map(|(key, path)| {
+            if stop() {
+                return (key.clone(), Finished::Waiting);
+            }
             let _lock = store();
             (key.clone(), recover_key(recovery, key, path))
         })
@@ -325,6 +333,12 @@ pub fn finish(recovery: &Path, files: &[(String, PathBuf)]) -> Vec<(String, Fini
     let _lock = store();
     TagRecovery::new(&FileRecoveryDirectory::new(recovery), None).sweep();
     out
+}
+
+/// [`finish_until`] with nothing to stop it.
+#[cfg(test)]
+pub fn finish(recovery: &Path, files: &[(String, PathBuf)]) -> Vec<(String, Finished)> {
+    finish_until(recovery, files, &|| false)
 }
 
 /// How a Forget ended.
@@ -710,9 +724,9 @@ impl App {
                 }
                 self.interrupted.busy = true;
                 let moved = self.reread();
-                run_blocking(
-                    move || {
-                        let done = finish(&recovery, &files);
+                self.run_writing(
+                    move |writing| {
+                        let done = finish_until(&recovery, &files, &|| writing.ending());
                         for ((_, path), (_, f)) in files.iter().zip(&done) {
                             if !matches!(f, Finished::Unchanged | Finished::Missing) {
                                 moved(path);
@@ -720,6 +734,7 @@ impl App {
                         }
                         Arc::new(done)
                     },
+                    |done| finish_words(done),
                     |r| is(Is::Finished(r)),
                 )
             }
@@ -774,8 +789,8 @@ impl App {
                     .find_map(|r| path_of(r, &paths));
                 self.interrupted.busy = true;
                 let moved = self.reread();
-                run_blocking(
-                    move || {
+                self.run_writing(
+                    move |_| {
                         let forgot = forget(&recovery, &target, path.as_deref());
                         // It may have been finished on the way.
                         if let Some(path) = &path {
@@ -783,6 +798,7 @@ impl App {
                         }
                         (target, Arc::new(forgot))
                     },
+                    |(_, forgot)| forget_words(forgot),
                     |(t, f)| is(Is::Forgotten(t, f)),
                 )
             }
@@ -1038,6 +1054,7 @@ mod tests {
             analysis,
             smart,
             outside: Default::default(),
+            writing: Default::default(),
         }
     }
 

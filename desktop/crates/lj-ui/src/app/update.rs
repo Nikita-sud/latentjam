@@ -713,7 +713,7 @@ impl App {
                 // The next view is built in it; the menu bar and the For You page (its mixes'
                 // titles are made with the page) follow.
                 #[cfg(target_os = "macos")]
-                lj_platform::relabel_app_menu(super::page_order::menu_titles(&self.settings));
+                self.relabel_menu();
                 self.sync_foryou()
             }
             Message::ToggleRemaining => self.update(Message::ToggleTime),

@@ -454,6 +454,8 @@ impl App {
         self.send(Command::SetNormalizeVolume(d.normalize_volume));
         self.ps.adaptive_crossfade = d.adaptive_crossfade;
         self.send(Command::SetAdaptiveCrossfade(d.adaptive_crossfade));
+        #[cfg(target_os = "macos")]
+        self.relabel_menu();
         // The palette, and the accent under the restored Player colors.
         self.apply_look();
         self.accent_for = None;

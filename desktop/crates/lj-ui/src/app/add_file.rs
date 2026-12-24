@@ -76,6 +76,16 @@ fn hidden_by_name(file: &Path) -> bool {
         .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
 }
 
+/// Why a copy into `folder` failed.
+fn failed_words(e: &io::Error, folder: &Path) -> String {
+    match e.kind() {
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
+            fmt(tmpl::add_file_no_space(), &[&folder.to_string_lossy()])
+        }
+        _ => s::add_to_library_failed().to_string(),
+    }
+}
+
 impl App {
     pub(super) fn update_add_file(&mut self, a: Af) -> Task<Message> {
         match a {
@@ -159,12 +169,7 @@ impl App {
                     }
                     Err(e) => {
                         eprintln!("[ui] {} not added: {e}", file.display());
-                        self.tell(match e.kind() {
-                            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
-                                fmt(tmpl::add_file_no_space(), &[&folder.to_string_lossy()])
-                            }
-                            _ => s::add_to_library_failed().to_string(),
-                        })
+                        self.tell(failed_words(e, &folder))
                     }
                 }
             }
@@ -179,6 +184,10 @@ impl App {
         let (None, Some(folder)) = (&ask.copying, ask.folders.get(ask.chosen).cloned()) else {
             return Task::none();
         };
+        let Some(job) = self.deps.writing.begin() else {
+            return Task::none();
+        };
+        let data = self.deps.dirs.data.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         ask.copying = Some(Copying {
             number,
@@ -197,6 +206,10 @@ impl App {
                     told = percent;
                     let _ = tx.unbounded_send(af(Af::Progress(number, done)));
                 }
+            });
+            job.done(&data, || {
+                let failed = result.as_ref().err()?;
+                Some(failed_words(failed, &folder))
             });
             let _ = tx.unbounded_send(af(Af::Done(number, file, folder, Arc::new(result))));
         });
