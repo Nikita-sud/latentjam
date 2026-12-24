@@ -19,6 +19,8 @@ import io.github.nikitasud.latentjam.playback.PlaybackStart
 import io.github.nikitasud.latentjam.playback.StartCause
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -98,6 +100,36 @@ class SmartLogRecorderTest {
         assertEquals(got, again.recentPresses(2_500L, 10_000L, 5))
         again.forgetPresses()
         assertEquals(emptyList(), again.recentPresses(2_500L, 10_000L, 5))
+    }
+
+    @Test
+    fun aPressReadThatWasCancelledIsReadAgainAndNotTakenForAnEmptyLog() = runTest {
+        val store = Lines()
+        SmartLogRecorder(SmartImpressionLog(store), backgroundScope, clock = { 1_000L })
+            .planned("q1", 0, 0, "m", listOf(row("a")))
+        runCurrent()
+        // The next process: its first read is cancelled before the storage thread gets to it.
+        var hold = true
+        val slow = object : SmartLogStore by store {
+            override suspend fun forEachLine(line: (String) -> Unit) {
+                if (hold) awaitCancellation()
+                store.forEachLine(line)
+            }
+        }
+        val again = SmartLogRecorder(SmartImpressionLog(slow), backgroundScope, clock = { 2_000L })
+        val first = launch { again.recentPresses(2_500L, 10_000L, 5) }
+        runCurrent()
+        first.cancel()
+        runCurrent()
+        assertTrue(first.isCompleted)
+        // So is the read of a new plan, whose lines still reach the log.
+        val plan = launch { again.planned("q2", 0, 0, "m", listOf(row("b"))) }
+        runCurrent()
+        plan.cancel()
+        runCurrent()
+        hold = false
+        runCurrent()
+        assertEquals(listOf(setOf("kb"), setOf("ka")), again.recentPresses(2_500L, 10_000L, 5))
     }
 
     @Test

@@ -106,14 +106,18 @@ class SmartLogRecorder(
             r.trackId to SmartImpression(at, queue, plan, i + 1, r.trackKey, rankOffset + i + 1, r.score, r.probability, r.tie, r.source, model)
         }
         val outcomes = mutex.withLock { tracker.onPlan(impressions, at) }
-        if (plan == 0) {
-            val keys = rows.take(SmartPlanLog.SHOWN_ROWS).mapNotNullTo(HashSet()) { it.trackKey.takeIf(String::isNotEmpty) }
-            pressMutex.withLock { pressesLoaded().addFirst(Press(queue, at, keys)); trimPresses() }
-        }
         val lines = impressions.map { it.second }
-        writes.trySend {
-            if (outcomes.isNotEmpty()) log.recordOutcomes(outcomes)
-            log.recordImpressions(lines)
+        try {
+            if (plan == 0) {
+                val keys = rows.take(SmartPlanLog.SHOWN_ROWS).mapNotNullTo(HashSet()) { it.trackKey.takeIf(String::isNotEmpty) }
+                pressMutex.withLock { pressesLoaded().addFirst(Press(queue, at, keys)); trimPresses() }
+            }
+        } finally {
+            // Also when cancelled while the presses were read: the tracker has the plan already.
+            writes.trySend {
+                if (outcomes.isNotEmpty()) log.recordOutcomes(outcomes)
+                log.recordImpressions(lines)
+            }
         }
     }
 
@@ -131,7 +135,7 @@ class SmartLogRecorder(
     /** The press list, read from the log on first use (plan-0 rows within the first shown rows, grouped by queue). */
     private suspend fun pressesLoaded(): ArrayDeque<Press> = pressLog ?: run {
         val byQueue = LinkedHashMap<String, Pair<Long, MutableSet<String>>>()
-        runCatching {
+        try {
             log.forEachLine { line ->
                 val parsed = SmartImpressionLog.parse(line)
                 if (parsed is SmartOutcome && parsed.kind == io.github.nikitasud.latentjam.history.SmartOutcomeKind.PLAYED) engaged += parsed.track
@@ -140,6 +144,11 @@ class SmartLogRecorder(
                 val e = byQueue.getOrPut(i.queue) { i.atMs to HashSet() }
                 e.second += i.track
             }
+        } catch (cancelled: CancellationException) {
+            // Not an empty log: kept as one, every later press of the process saw no presses before it.
+            throw cancelled
+        } catch (_: Throwable) {
+            // Best effort: what could be read is what there is.
         }
         ArrayDeque(byQueue.entries.sortedByDescending { it.value.first }.take(MAX_PRESSES).map { Press(it.key, it.value.first, it.value.second) })
             .also { pressLog = it }
