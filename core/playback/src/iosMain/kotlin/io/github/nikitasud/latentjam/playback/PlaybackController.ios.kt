@@ -730,8 +730,6 @@ internal class IosPlaybackController(
 
     private var mode: ShuffleMode = ShuffleMode.OFF
 
-    // The last row of the newest curated start (playInOrder), which a SMART policy change keeps.
-    private var curatedTailId: String? = null
     private var playing: Boolean = false
 
     /** Rows queued by hand that a restore of the saved queue has to keep. */
@@ -818,7 +816,7 @@ internal class IosPlaybackController(
                     queue = queue,
                     currentIndex = queueIndex,
                     eligibleIds = smartLibrary.mapTo(HashSet()) { it.id },
-                    smartOwned = { it in smartPlanPositions || it in smartContinuationIds },
+                    smartOwned = ::isSmartOwned,
                 )
                 pushState()
                 appendSmartNextIfNeeded()
@@ -834,19 +832,28 @@ internal class IosPlaybackController(
         appendSmartNextIfNeeded()
     }
 
+    /** Whether SMART put this row into the queue: only those have one of its marks. */
+    private fun isSmartOwned(id: TrackId): Boolean = id in smartPlanPositions || id in smartContinuationIds
+
+    /** Takes SMART's own unplayed rows out of [queue]; every one is after the playhead, so the index holds. */
+    private fun dropSmartFuture() {
+        val rows = queue
+        val dropped = smartFutureRowsToDrop(
+            ids = rows.map { it.id.value },
+            currentRowIndex = queueIndex,
+            smartOwned = { isSmartOwned(TrackId(it)) },
+            queuedByHand = { startLedger.isQueuedByHand(TrackId(it)) },
+        ).toSet()
+        queue = rows.filterIndexed { index, _ -> index !in dropped }
+    }
+
     override suspend fun invalidateSmartFuture(): Unit = withContext(Dispatchers.Main) {
         // Reject a suspended chooser result before pruning the old policy's unplayed plan. The
         // current backend remains loaded because history and the current row are left untouched.
         queueGeneration++
         smartFutureInvalidationPending = true
         if (mode != ShuffleMode.SMART || queue.isEmpty()) return@withContext
-        val rows = queue
-        val keepThrough = smartFutureKeepThrough(rows.size, queueIndex, curatedTailId) { rows[it].id.value }
-        // Rows the listener queued by hand stay; every dropped row is after the playhead, so the index holds.
-        val dropped = smartFutureRowsToDrop(rows.map { it.id.value }, keepThrough) {
-            startLedger.isQueuedByHand(TrackId(it))
-        }.toSet()
-        queue = rows.filterIndexed { index, _ -> index !in dropped }
+        dropSmartFuture()
         if (queueIndex !in queue.indices) queueIndex = 0
         smartFutureInvalidationPending = false
         pushState()
@@ -894,7 +901,6 @@ internal class IosPlaybackController(
                 putAll(smartPlanPositions)
             }
             smartRemovedIds.clear()
-            curatedTailId = if (keepOrderInSmart) tracks.last().id.value else null
             // A new queue is a new request: rows that refused to start under the old one get their
             // chance again instead of being skipped by the recovery chain.
             mediaStartRefusedIds.clear()
@@ -1525,7 +1531,6 @@ internal class IosPlaybackController(
             )
             startLedger.queuedByHand(track.id)
         }
-        curatedTailId = null
         // Same for the rows whose start failed: none of them is this queue's row.
         mediaStartRefusedIds.clear()
         queueIndex = restorePlan.currentIndex
@@ -1534,7 +1539,7 @@ internal class IosPlaybackController(
         val refillAfterPendingInvalidation = mode == ShuffleMode.SMART &&
             smartFutureInvalidationPending
         if (refillAfterPendingInvalidation) {
-            queue = smartHistoryThroughCurrent(queue, queueIndex)
+            dropSmartFuture()
             smartFutureInvalidationPending = false
             // Rebuild before opening audio so an unreadable saved current row may recover into the
             // newly planned tail just like an ordinary resume recovers into its saved future.

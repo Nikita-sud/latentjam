@@ -241,52 +241,24 @@ internal fun <T : Any> smartRetainedHistory(
     .takeLast(recentWindow + 1)
 
 /**
- * Drops only the unplayed SMART future when recommendation policy changes.
- *
- * A temporarily missing backend index still preserves the first queued seed. This matches the
- * controller invariant used while a media backend is preparing: a non-empty SMART queue always has
- * one current-or-cued row, and policy invalidation must never turn that into an empty transport.
- */
-internal fun <T : Any> smartHistoryThroughCurrent(
-    rows: List<T>,
-    currentRowIndex: Int,
-): List<T> {
-    if (rows.isEmpty()) return emptyList()
-    val keepThrough = currentRowIndex.takeIf { it in rows.indices } ?: 0
-    return rows.take(keepThrough + 1)
-}
-
-/**
- * The last row a SMART policy change keeps: the current one — or, while rows of a curated start
- * ([PlaybackController.playInOrder]) are still ahead, the last of them. The listener chose those
- * rows and SMART did not plan them, so a moved slider must not delete the rest of a For You row.
- * [curatedTailId] is the id of the curated start's last row; [idAt] reads a row's id.
- */
-internal fun smartFutureKeepThrough(
-    rowCount: Int,
-    currentRowIndex: Int,
-    curatedTailId: String?,
-    idAt: (Int) -> String,
-): Int {
-    val current = currentRowIndex.takeIf { it in 0 until rowCount } ?: 0
-    if (curatedTailId == null) return current
-    for (index in rowCount - 1 downTo current + 1) {
-        if (idAt(index) == curatedTailId) return index
-    }
-    return current
-}
-
-/**
  * The rows a SMART policy change removes, as indices of [ids] from the last one down, so each stays valid while the
- * ones after it go: every row after [keepThrough] ([smartFutureKeepThrough]) except those the listener put in the
- * queue's way by hand ([queuedByHand]: Play next, Add to queue, a row they moved). A moved slider or a changed
- * playlist says what SMART should plan from here on; it does not take back what the listener asked to hear.
+ * ones after it go: every row after the current one that SMART put there ([smartOwned]: it has a plan position or a
+ * continuation mark), except one the listener has taken over ([queuedByHand]: Play next, Add to queue, a row they
+ * moved). A moved slider or a changed playlist says what SMART should plan from here on; it does not take back what
+ * the listener asked to hear: a row queued by hand, or the rest of a For You row ([PlaybackController.playInOrder]).
+ * SMART's marks are saved with the session and the listener's are not, so after a restart only SMART's can tell.
+ *
+ * Without a current row (a media backend still preparing) the first one is kept: a SMART queue is never emptied.
  */
 internal fun smartFutureRowsToDrop(
     ids: List<String>,
-    keepThrough: Int,
+    currentRowIndex: Int,
+    smartOwned: (String) -> Boolean,
     queuedByHand: (String) -> Boolean,
-): List<Int> = (ids.lastIndex downTo keepThrough + 1).filterNot { queuedByHand(ids[it]) }
+): List<Int> {
+    val current = currentRowIndex.takeIf { it in ids.indices } ?: 0
+    return (ids.lastIndex downTo current + 1).filter { smartOwned(ids[it]) && !queuedByHand(ids[it]) }
+}
 
 /** Whether a restored/active SMART queue is short enough to require another chooser call. */
 internal fun smartQueueNeedsTopUp(

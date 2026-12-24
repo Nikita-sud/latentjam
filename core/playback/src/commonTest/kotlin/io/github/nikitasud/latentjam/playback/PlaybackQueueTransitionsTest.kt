@@ -338,22 +338,6 @@ internal class PlaybackQueueTransitionsTest {
     }
 
     @Test
-    fun `smart policy invalidation preserves history and current but removes future`() {
-        assertEquals(
-            listOf(a, b, c),
-            smartHistoryThroughCurrent(
-                rows = listOf(a, b, c, manual),
-                currentRowIndex = 2,
-            ),
-        )
-        assertEquals(
-            listOf(a),
-            smartHistoryThroughCurrent(rows = listOf(a, b), currentRowIndex = -1),
-        )
-        assertEquals(emptyList(), smartHistoryThroughCurrent(emptyList(), currentRowIndex = -1))
-    }
-
-    @Test
     fun `restored smart queue invokes chooser only when its saved future is short`() {
         assertFalse(smartQueueNeedsTopUp(queueSize = 21, currentIndex = 0, lookahead = 20))
         assertTrue(smartQueueNeedsTopUp(queueSize = 20, currentIndex = 0, lookahead = 20))
@@ -771,16 +755,20 @@ internal class PlaybackQueueTransitionsTest {
         )
     }
 
+    /** What a policy change drops of [rows] while the row at [current] plays, by name. */
+    private fun dropped(rows: List<String>, current: Int, smart: Set<String>, byHand: Set<String> = emptySet()) =
+        smartFutureRowsToDrop(rows, current, smartOwned = { it in smart }, queuedByHand = { it in byHand }).map { rows[it] }
+
     @Test
     fun policyChangeKeepsTheRestOfACuratedStart() {
-        val rows = listOf("r1", "r2", "r3", "s1", "s2")
-        // Playing r1 of a For You row (r1..r3) with SMART rows s1, s2 after it: only SMART's own
-        // future goes, the row the listener picked stays.
-        assertEquals(2, smartFutureKeepThrough(rows.size, 0, "r3") { rows[it] })
-        // Once the row is behind the playhead, a policy change prunes from the current row as usual.
-        assertEquals(3, smartFutureKeepThrough(rows.size, 3, "r3") { rows[it] })
-        assertEquals(0, smartFutureKeepThrough(rows.size, 0, null) { rows[it] })
-        assertEquals(0, smartFutureKeepThrough(rows.size, -1, "missing") { rows[it] })
+        // Playing r1 of a For You row (r1..r3) with SMART rows s1, s2 after it: only SMART's own future goes.
+        val smart = setOf("s1", "s2")
+        assertEquals(listOf("s2", "s1"), dropped(listOf("r1", "r2", "r3", "s1", "s2"), 0, smart))
+        // Its last song taken out, or moved up: the rest of the row stays all the same.
+        assertEquals(listOf("s1"), dropped(listOf("r1", "r2", "s1"), 0, smart))
+        assertEquals(emptyList(), dropped(listOf("r1", "r3", "r2"), 0, smart, byHand = setOf("r3")))
+        // Once the row is behind the playhead, SMART's later rows go as usual.
+        assertEquals(listOf("s2"), dropped(listOf("r1", "r2", "r3", "s1", "s2"), 3, smart))
     }
 
     @Test
@@ -788,14 +776,20 @@ internal class PlaybackQueueTransitionsTest {
         // Playing cur in SMART with a Play next row, two SMART rows and an Add to queue row at the tail: a moved
         // slider replaces SMART's rows and nothing the listener put there.
         val rows = listOf("cur", "next", "s1", "s2", "added")
-        val byHand = setOf("next", "added")
-        assertEquals(listOf(3, 2), smartFutureRowsToDrop(rows, keepThrough = 0) { it in byHand })
-        // With nothing queued by hand every later row goes, as before.
-        assertEquals(listOf(4, 3, 2, 1), smartFutureRowsToDrop(rows, keepThrough = 0) { false })
-        // What is kept anyway (history, the current row, the rest of a curated start) is not looked at.
-        assertEquals(listOf(3), smartFutureRowsToDrop(rows, keepThrough = 2) { it in byHand })
-        assertEquals(emptyList(), smartFutureRowsToDrop(rows, keepThrough = 4) { false })
-        assertEquals(emptyList(), smartFutureRowsToDrop(emptyList(), keepThrough = -1) { false })
+        assertEquals(listOf("s2", "s1"), dropped(rows, 0, setOf("s1", "s2"), setOf("next", "added")))
+        // After a restart nobody remembers what was queued by hand; SMART's own marks were saved.
+        assertEquals(listOf("s2", "s1"), dropped(rows, 0, setOf("s1", "s2")))
+        // A pick of SMART's that the listener moved up is theirs.
+        assertEquals(listOf("s2"), dropped(rows, 0, setOf("s1", "s2"), setOf("s1")))
+    }
+
+    @Test
+    fun policyChangeNeverTakesHistoryOrTheCurrentRow() {
+        val smart = setOf("s1", "s2", "s3")
+        assertEquals(listOf("s3"), dropped(listOf("s1", "s2", "s3"), 1, smart))
+        // No current row yet: the first one is kept.
+        assertEquals(listOf("s3", "s2"), dropped(listOf("s1", "s2", "s3"), -1, smart))
+        assertEquals(emptyList(), dropped(emptyList(), -1, smart))
     }
 
     @Test

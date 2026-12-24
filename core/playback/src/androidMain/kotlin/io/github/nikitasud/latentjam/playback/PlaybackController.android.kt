@@ -160,8 +160,6 @@ internal class AndroidPlaybackController(
     private var smartById: Map<String, TrackDescriptor> = emptyMap()
     private var mode: ShuffleMode = ShuffleMode.OFF
 
-    // The last row of the newest curated start (playInOrder), which a SMART policy change keeps.
-    private var curatedTailId: String? = null
     /** Bridges the few milliseconds between a Play-from-cold callback and timeline installation. */
     private var anticipatedResumption: MediaPlaybackResume? = null
 
@@ -486,7 +484,7 @@ internal class AndroidPlaybackController(
                     ids = queueIds,
                     keepThrough = keepThrough,
                     eligible = { it in prepared.second },
-                    smartOwned = { TrackId(it).let { id -> id in smartPlanPositions || id in smartContinuationIds } },
+                    smartOwned = ::isSmartOwned,
                 )
                 for (index in dropped) player.removeMediaItem(index)
                 rebuildQueueSnapshot()
@@ -686,7 +684,6 @@ internal class AndroidPlaybackController(
                 awaitingRestore.clear()
                 anticipatedResumption = null
                 AndroidPlaybackStarts.announce(StartCause.USER_PICK, TrackId(prepared.selectedItem.mediaId))
-                curatedTailId = if (keepOrderInSmart) tracks.last().id.value else null
                 if (currentMode == ShuffleMode.SMART && keepOrderInSmart) {
                     // A curated start: its rows play in their own order, and SMART's top-up
                     // continues from the last of them once the lookahead runs short.
@@ -1238,7 +1235,6 @@ internal class AndroidPlaybackController(
                 )
                 AndroidPlaybackStarts.queuedByHand(track.id)
             }
-            curatedTailId = null
             anticipatedResumption = null
             val startPositionMs = reachableStartMs(positionMs.coerceAtLeast(0L), live.tracks[live.startIndex].durationMs)
             player.setMediaItems(live.fullQueue!!, live.startIndex, startPositionMs)
@@ -1493,18 +1489,18 @@ internal class AndroidPlaybackController(
     }
 
     /**
-     * Main-thread only. Keeps physical SMART history/current and removes every later row, except the ones the
-     * listener queued by hand ([smartFutureRowsToDrop]).
+     * Main-thread only. Keeps physical SMART history/current and removes the later rows SMART put there
+     * ([smartFutureRowsToDrop]).
      */
     private fun removeUnplayedSmartFuture(player: Player) {
         if (player.mediaItemCount == 0) return
         val ids = List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }
-        val keepThrough = smartFutureKeepThrough(
-            rowCount = ids.size,
+        val dropped = smartFutureRowsToDrop(
+            ids = ids,
             currentRowIndex = player.currentMediaItemIndex,
-            curatedTailId = curatedTailId,
-        ) { ids[it] }
-        val dropped = smartFutureRowsToDrop(ids, keepThrough) { AndroidPlaybackStarts.isQueuedByHand(TrackId(it)) }
+            smartOwned = ::isSmartOwned,
+            queuedByHand = { AndroidPlaybackStarts.isQueuedByHand(TrackId(it)) },
+        )
         for (index in dropped) player.removeMediaItem(index)
     }
 
@@ -1706,6 +1702,10 @@ internal class AndroidPlaybackController(
 
     private fun trackById(id: String): TrackDescriptor? = smartById[id] ?: poolById[id]
 
+    /** Whether SMART put this row into the queue: only those have one of its marks. */
+    private fun isSmartOwned(id: String): Boolean =
+        TrackId(id).let { it in smartPlanPositions || it in smartContinuationIds }
+
     /** Takes ownership of a service-restored queue, including SMART's canonical source. */
     private fun adoptActiveResumption(player: Player) {
         val resume = MediaBrowseRegistry.currentActiveResumption() ?: return
@@ -1762,7 +1762,6 @@ internal class AndroidPlaybackController(
         poolById = if (pool === rows) rows.associateByIdValue() else (rows + pool).associateByIdValue()
         smartContinuationIds.clear()
         smartPlanPositions.clear()
-        curatedTailId = null
         anticipatedResumption = null
         awaitingRestore.clear()
         beginFreshRecoveryAttempt()
