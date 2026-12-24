@@ -7,6 +7,7 @@ package io.github.nikitasud.latentjam.library
 import io.github.nikitasud.latentjam.library.tags.GenreTags
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
+import io.github.nikitasud.latentjam.smart.text.nameKey
 
 /**
  * An album as grouped from track metadata.
@@ -68,10 +69,23 @@ public data class LibraryCatalog(
 ) {
     /**
      * The album whose [AlbumGroup.key] is [key], or one saved by an earlier build ([currentAlbumKey]): a key kept
-     * with a saved session finds its album after the way titles are read changed.
+     * with a saved session finds its album after the way titles are read changed. Where two spellings of an artist or a
+     * title were two albums and are one now, the one is also told apart otherwise (by artist, not by cover), so a key
+     * no album has is last looked for as the key one of an album's own tracks would have been filed under.
      */
-    public fun albumByKey(key: String): AlbumGroup? =
-        albums.firstOrNull { it.key == key } ?: currentAlbumKey(key).let { current -> albums.firstOrNull { it.key == current } }
+    public fun albumByKey(key: String): AlbumGroup? {
+        albums.firstOrNull { it.key == key }?.let { return it }
+        val current = currentAlbumKey(key)
+        return albums.firstOrNull { it.key == current } ?: albums.filter { it.holdsTrackKeyed(current) }.singleOrNull()
+    }
+
+    /** The artist filed under [name], in whichever spelling it is shown; an empty name is the unknown artist's. */
+    public fun artistByName(name: String): ArtistGroup? =
+        artists.firstOrNull { it.name.orEmpty() == name } ?: nameKey(name)?.let { key -> artists.firstOrNull { nameKey(it.name) == key } }
+
+    /** As [artistByName], for a genre. */
+    public fun genreByName(name: String): GenreGroup? =
+        genres.firstOrNull { it.name.orEmpty() == name } ?: nameKey(name)?.let { key -> genres.firstOrNull { nameKey(it.name) == key } }
 
     public companion object {
 
@@ -130,7 +144,8 @@ public data class LibraryCatalog(
             // authoritative when read. Otherwise the display credit is split where an artist
             // list confirms it ([ArtistCredits]); without one, only at semicolons, the list
             // separator by convention, because guessing "feat." or "&" apart blind ruins band
-            // names. Casing differences collapse to one group.
+            // names. Spellings that differ in case, spacing or Unicode form ([nameKey]) collapse to one
+            // group, shown as the first of them is tagged.
             val displayCredits = HashMap<String, List<String>>()
             val artists = tracks
                 .flatMap { track ->
@@ -140,7 +155,7 @@ public data class LibraryCatalog(
                     }
                     credits.map { it to track }
                 }
-                .groupBy { (name, _) -> name?.lowercase() }
+                .groupBy { (name, _) -> nameKey(name) ?: name }
                 .map { (_, entries) ->
                     val name = entries.first().first
                     val artistTracks = entries.map { it.second }.distinct()
@@ -154,14 +169,19 @@ public data class LibraryCatalog(
 
             // A multi-genre track belongs to EVERY genre it carries: the tags may hold several
             // values (joined "; " canonically), and listing "Dirty Harry" under Trip Hop as well
-            // as Electronic is the whole point of reading them. Casing differences collapse to
-            // one group named by the first spelling seen.
+            // as Electronic is the whole point of reading them. Spellings collapse to one group
+            // named by the first seen, as the artists' do.
             val genres = tracks
                 .flatMap { track ->
                     val split = GenreTags.split(track.genre)
-                    if (split.isEmpty()) listOf(null to track) else split.map { it to track }
+                    when (split.size) {
+                        0 -> listOf(null to track)
+                        1 -> listOf(split.single() to track)
+                        // One genre in two spellings lists the track once.
+                        else -> split.distinctBy(::nameKey).map { it to track }
+                    }
                 }
-                .groupBy { (name, _) -> name?.lowercase() }
+                .groupBy { (name, _) -> nameKey(name) ?: name }
                 .map { (_, entries) ->
                     GenreGroup(
                         name = entries.first().first,
@@ -295,7 +315,7 @@ public data class LibraryCatalog(
          */
         private fun List<TrackDescriptor>.albumGroups(): Map<AlbumIdentity, List<TrackDescriptor>> {
             val result = LinkedHashMap<AlbumIdentity, List<TrackDescriptor>>()
-            for ((albumTitle, sameTitle) in groupBy { it.album.normalizedKey() }) {
+            for ((albumTitle, sameTitle) in groupBy { nameKey(it.album) }) {
                 if (albumTitle == null) {
                     for ((discriminator, grouped) in sameTitle.groupBy { it.albumDiscriminator() }) {
                         result[AlbumIdentity(albumTitle, discriminator)] = grouped
@@ -303,7 +323,7 @@ public data class LibraryCatalog(
                     continue
                 }
 
-                val artists = sameTitle.mapNotNull { it.albumOwner().normalizedKey() }.toSet()
+                val artists = sameTitle.mapNotNull { nameKey(it.albumOwner()) }.toSet()
                 val artwork = sameTitle.mapNotNull { it.albumArtwork() }.toSet()
                 when {
                     artists.size <= 1 -> {
@@ -326,12 +346,12 @@ public data class LibraryCatalog(
                         // own folder, a compilation's second disc, and a track that names no artist all stay.
                         val shared = AlbumIdentity(albumTitle, AlbumDiscriminator.Artwork(artwork.first()))
                         val covered = sameTitle.filter { it.albumArtwork() != null }
-                        val coveredOwners = covered.mapNotNullTo(HashSet()) { it.albumOwner().normalizedKey() }
+                        val coveredOwners = covered.mapNotNullTo(HashSet()) { nameKey(it.albumOwner()) }
                         val coveredFolders = covered.mapNotNullTo(HashSet()) { t ->
                             t.folderPath?.takeIf { it.isNotBlank() }?.let { t.storageVolume.orEmpty() to it }
                         }
                         val (joined, apart) = sameTitle.partition { track ->
-                            val owner = track.albumOwner().normalizedKey()
+                            val owner = nameKey(track.albumOwner())
                             track.albumArtwork() != null || coveredOwners.size != 1 || owner == null ||
                                 owner in coveredOwners ||
                                 track.folderPath?.takeIf { it.isNotBlank() }
@@ -353,7 +373,7 @@ public data class LibraryCatalog(
         }
 
         /** Whether [track] names an album the Albums tab would file it under by title. */
-        internal fun hasAlbumTitle(track: TrackDescriptor): Boolean = track.album.normalizedKey() != null
+        internal fun hasAlbumTitle(track: TrackDescriptor): Boolean = nameKey(track.album) != null
 
         /**
          * [tracks] split into the albums [build] lists them as, each album's tracks in [tracks]'
@@ -378,11 +398,11 @@ public data class LibraryCatalog(
         }
 
         /**
-         * What the album list takes for [track]'s album title: its case, its spacing and invisible formatting set
-         * aside; null where it names none. Anything that groups tracks by album has to group by this, or it shows
-         * as two what the list shows as one.
+         * What the album list takes for [track]'s album title: its case, its spacing, its Unicode form and
+         * invisible formatting set aside ([nameKey]); null where it names none. Anything that groups tracks by album has
+         * to group by this, or it shows as two what the list shows as one.
          */
-        public fun albumTitleKey(track: TrackDescriptor): String? = track.album.normalizedKey()
+        public fun albumTitleKey(track: TrackDescriptor): String? = nameKey(track.album)
 
         /** One album title's [tracks] as the separate releases the album list shows them as. */
         public fun separateReleases(tracks: List<TrackDescriptor>): List<List<TrackDescriptor>> =
@@ -426,10 +446,20 @@ public data class LibraryCatalog(
          */
         private fun TrackDescriptor.albumArtwork(): String? = albumArtworkUri ?: artworkUri
 
+        /** Whether [key], an album key in today's form, is what one of this album's tracks alone would be filed under. */
+        private fun AlbumGroup.holdsTrackKeyed(key: String): Boolean {
+            val title = nameKey(tracks.firstOrNull()?.album) ?: return false
+            if (!key.startsWith("$KEY_PREFIX${title.stableComponent()}:")) return false
+            return tracks.any { track ->
+                AlbumIdentity(title, AlbumDiscriminator.Artist(nameKey(track.albumOwner()))).stableKey() == key ||
+                    track.albumArtwork()?.let { AlbumIdentity(title, AlbumDiscriminator.Artwork(it)).stableKey() } == key
+            }
+        }
+
         /** Artwork and artist are different identity domains even when their strings happen to match. */
         private fun TrackDescriptor.albumDiscriminator(): AlbumDiscriminator =
             albumArtwork()?.let(AlbumDiscriminator::Artwork)
-                ?: AlbumDiscriminator.Artist(albumOwner().normalizedKey())
+                ?: AlbumDiscriminator.Artist(nameKey(albumOwner()))
 
         /**
          * Album grouping is deliberately structural. Concatenating title, artist and artwork with
@@ -462,45 +492,10 @@ public data class LibraryCatalog(
         private fun String?.stableComponent(): String =
             this?.let { "${it.length}:$it" } ?: "null"
 
-        private fun String?.normalizedKey(): String? = this
-            ?.filterNot { it == '\u200B' || it == '\u200C' || it == '\u200D' || it == '\uFEFF' }
-            ?.trim()
-            ?.collapseSpaces()
-            ?.lowercase()
-            ?.takeIf { it.isNotEmpty() }
-
-        /**
-         * Every run of [isKeySpace] as one plain space. Until 0.9.8 this was `Regex("\\s+")`, whose `\s` differs by
-         * platform: ASCII only on the JVM and iOS, ICU's `[\t\n\f\r\p{Z}]` on Android. An album tagged with a no-break
-         * space was then two albums on iOS and one on Android. The set here holds both, so reading a key written
-         * by either rule with this one gives the key this rule gives the title ([currentAlbumKey]).
-         */
-        private fun String.collapseSpaces(): String {
-            if (none(::isKeySpace)) return this
-            val out = StringBuilder(length)
-            var inRun = false
-            for (c in this) {
-                if (isKeySpace(c)) {
-                    if (!inRun) out.append(' ')
-                    inRun = true
-                } else {
-                    out.append(c)
-                    inRun = false
-                }
-            }
-            return out.toString()
-        }
-
-        /** Tab, line feed, vertical tab, form feed, carriage return, and Unicode's separators (Zs, Zl, Zp). */
-        private fun isKeySpace(c: Char): Boolean = when (c) {
-            '\t', '\n', '\u000B', '\u000C', '\r', ' ', '\u00A0', '\u1680', '\u2028', '\u2029', '\u202F', '\u205F', '\u3000' -> true
-            else -> c in '\u2000'..'\u200A'
-        }
-
         /**
          * [saved], an album's [AlbumGroup.key] as an earlier build wrote it, as this build writes it: its title and artist
-         * read again by today's rule. A key in no known form comes back as it is. The rule only ever joins spaces the
-         * old one left apart, so a title read again from its old key reads as the title itself does.
+         * read again by today's rule. A key in no known form comes back as it is. The rule only ever joins
+         * spellings the old one left apart, so a title read again from its old key reads as the title itself does.
          */
         public fun currentAlbumKey(saved: String): String {
             if (!saved.startsWith(KEY_PREFIX)) return saved
@@ -519,10 +514,10 @@ public data class LibraryCatalog(
             }
             fun expect(text: String): Boolean = saved.startsWith(text, at).also { if (it) at += text.length }
             return try {
-                val title = component().normalizedKey()
+                val title = nameKey(component())
                 val rest = when {
                     expect(":artist:") -> {
-                        val name = component().normalizedKey()
+                        val name = nameKey(component())
                         when {
                             at == saved.length -> ":artist:${name.stableComponent()}"
                             expect(":release:") -> ":artist:${name.stableComponent()}:release:${component().stableComponent()}"

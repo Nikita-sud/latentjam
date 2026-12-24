@@ -6,6 +6,7 @@ package io.github.nikitasud.latentjam.history
 
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
+import io.github.nikitasud.latentjam.smart.text.nameKey
 
 /**
  * The listening log as the statistics page reads it: in start order, without exact duplicates, with a
@@ -250,11 +251,8 @@ public object ListeningNormalization {
     }
 }
 
-/** The engine's artist key (lower case, single spaces, trimmed); empty means unknown. */
-public fun listeningArtistKey(artist: String?): String =
-    artist.orEmpty().lowercase().replace(ARTIST_WHITESPACE, " ").trim()
-
-private val ARTIST_WHITESPACE = Regex("\\s+")
+/** The key the library's Artists tab groups an artist's spellings by ([nameKey]); empty means unknown. */
+public fun listeningArtistKey(artist: String?): String = nameKey(artist).orEmpty()
 
 /**
  * The artists a track is credited to when the caller has no artist list to split its credit with:

@@ -7,6 +7,7 @@ package io.github.nikitasud.latentjam.history
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import io.github.nikitasud.latentjam.smart.personal.PersonalModel
+import io.github.nikitasud.latentjam.smart.text.nameKey
 import kotlin.math.pow
 
 /** One row of "on repeat now": a track or a whole playlist; [weight] ranks, the counts explain. */
@@ -617,10 +618,10 @@ public object ListeningInsights {
             }
             val genres = (genresOf?.invoke(descriptor) ?: listOfNotNull(genreOf(descriptor)))
                 .mapNotNull { it.trim().takeIf(String::isNotEmpty) }
-                .distinctBy(String::lowercase)
+                .distinctBy(::nameKey)
             // Once a play, however many genres it counts for: the share of tagged plays is of plays.
             if (genres.isNotEmpty()) genreTagged++
-            for (genre in genres) genreTotals.getOrPut(genre.lowercase()) { NameTotal(genre) }.add(listened)
+            for (genre in genres) genreTotals.getOrPut(nameKey(genre).orEmpty()) { NameTotal(genre) }.add(listened)
         }
 
         cancellationCheck()
@@ -748,8 +749,8 @@ public object ListeningInsights {
     }
 
     private fun listeningAlbumKey(descriptor: TrackDescriptor): String? {
-        val album = descriptor.album?.trim()?.takeIf(String::isNotEmpty) ?: return null
-        return album.lowercase() + "\u0000" + listeningArtistKey(descriptor.albumArtist ?: descriptor.artist)
+        val album = nameKey(descriptor.album) ?: return null
+        return album + "\u0000" + listeningArtistKey(descriptor.albumArtist ?: descriptor.artist)
     }
 
     private fun decay(daysAgo: Long): Double = 0.5.pow(daysAgo / REPEAT_HALF_LIFE_DAYS)
@@ -871,7 +872,7 @@ public object ListeningInsights {
         }
     }
 
-    /** One credited artist: [key] groups spellings that differ only in case and spacing. */
+    /** One credited artist: [key] groups its spellings ([listeningArtistKey]). */
     private class Credit(val key: String, val name: String)
 
     private class ArtistRepeatTotal(val name: String) {

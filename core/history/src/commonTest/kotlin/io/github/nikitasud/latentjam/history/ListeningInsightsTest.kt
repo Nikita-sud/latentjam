@@ -659,4 +659,20 @@ internal class ListeningInsightsTest {
         assertEquals(31, result.pickSteps)
         assertEquals(31, result.sameArtistPicks)
     }
+
+    @Test
+    fun aNameInEitherUnicodeFormCountsAsOneArtistGenreAndAlbum() {
+        val spellings = { id: TrackId ->
+            if (id.value == "1") {
+                TrackDescriptor(id, artist = "Beyonc\u00E9", album = "D\u00E9j\u00E0 Vu", genre = "\u00C9lectro")
+            } else {
+                TrackDescriptor(id, artist = "Beyonce\u0301", album = "De\u0301ja\u0300 Vu", genre = "E\u0301lectro")
+            }
+        }
+        val events = listOf(play("1", dayAt(1)), play("2", dayAt(2)))
+        val result = ListeningInsights.period(ListeningNormalization.normalize(events, now), spellings, null, now, utc)
+        assertEquals(listOf(2), result.topArtists.map { it.plays })
+        assertEquals(listOf(2), result.topAlbums?.map { it.plays })
+        assertEquals(listOf(2), result.topGenres?.map { it.plays })
+    }
 }

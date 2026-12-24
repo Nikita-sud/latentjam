@@ -147,9 +147,9 @@ internal fun QueueSource.resolveGroup(catalog: LibraryCatalog?): QueueSourceGrou
         // A key saved by an earlier build is read again by today's rule ([LibraryCatalog.albumByKey]).
         "album" -> catalog.albumByKey(route.removePrefix("album:"))
             ?.let(QueueSourceGroup::Album)
-        "artist" -> catalog.artists.firstOrNull { "artist:${it.name.orEmpty()}" == route }
+        "artist" -> catalog.artistByName(route.removePrefix("artist:"))
             ?.let(QueueSourceGroup::Artist)
-        "genre" -> catalog.genres.firstOrNull { "genre:${it.name.orEmpty()}" == route }
+        "genre" -> catalog.genreByName(route.removePrefix("genre:"))
             ?.let(QueueSourceGroup::Genre)
         // The folder list's folder, every volume's at that path; what a tapped track in the tree
         // left as its source before that source named its volume, so a saved queue may hold it.

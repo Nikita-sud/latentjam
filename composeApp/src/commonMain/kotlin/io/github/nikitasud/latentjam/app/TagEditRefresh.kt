@@ -34,7 +34,7 @@ internal fun refreshedAlbum(catalog: LibraryCatalog, pageIds: Set<TrackId>): Alb
  * who appears only on tracks with another would tie with that other, and the page would become the other's.
  */
 internal fun refreshedArtist(catalog: LibraryCatalog, pageIds: Set<TrackId>, current: String? = null): ArtistGroup? =
-    catalog.artists.firstOrNull { artist -> artist.name.orEmpty() == current && artist.tracks.any { it.id in pageIds } }
+    current?.let(catalog::artistByName)?.takeIf { artist -> artist.tracks.any { it.id in pageIds } }
         ?: catalog.artists.maxByOrNull { artist -> artist.tracks.count { it.id in pageIds } }
             ?.takeIf { artist -> artist.tracks.any { it.id in pageIds } }
 

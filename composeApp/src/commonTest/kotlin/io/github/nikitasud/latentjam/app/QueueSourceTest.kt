@@ -180,4 +180,18 @@ internal class QueueSourceTest {
         val search = QueueSource(QueueSourceKind.SEARCH, "Gym")
         assertEquals(search, search.afterPlaylistRename("playlist-1", "Run"))
     }
+
+    @Test
+    fun aSavedArtistOrGenreOpensInWhicheverSpellingTheLibraryShowsIt() {
+        val built = LibraryCatalog.build(
+            listOf(
+                TrackDescriptor(TrackId("1"), title = "Halo", artist = "Beyonc\u00E9", genre = "\u00C9lectro"),
+                TrackDescriptor(TrackId("2"), title = "Irreplaceable", artist = "Beyonce\u0301", genre = "E\u0301lectro"),
+            ),
+        )
+        assertEquals(QueueSourceGroup.Artist(built.artists.single()), source("artist:Beyonce\u0301").resolveGroup(built))
+        assertEquals(QueueSourceGroup.Genre(built.genres.single()), source("genre:E\u0301lectro").resolveGroup(built))
+        assertNull(source("artist:Beyonce").resolveGroup(built))
+        assertEquals(built.artists.single(), refreshedArtist(built, setOf(TrackId("2")), "Beyonce\u0301"))
+    }
 }
