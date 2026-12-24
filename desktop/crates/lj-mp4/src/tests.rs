@@ -836,3 +836,26 @@ fn reads_ahead_give_the_bytes_of_single_reads() {
         assert_eq!(r.position(), Some(i * 500 + 500));
     }
 }
+
+#[test]
+fn junk_after_the_last_box_does_not_refuse_the_file() {
+    let s = Spec::default();
+    let (data, packets) = build(&s);
+    for size in 1..8u32 {
+        let mut file = data.clone();
+        file.extend_from_slice(&be32(&[size]));
+        file.extend_from_slice(b"junk");
+        let mut d = demux(file).unwrap_or_else(|e| panic!("size {size}: {e}"));
+        check_packets(&mut d, &packets, &s.durations);
+    }
+    // A second `moov` cut short, after a whole one.
+    let mut file = data.clone();
+    file.extend_from_slice(&be32(&[500]));
+    file.extend_from_slice(b"moov");
+    check_packets(&mut demux(file).unwrap(), &packets, &s.durations);
+    // The same junk with no `moov` before it is still a damaged file.
+    let mut file = bx(b"ftyp", b"M4A \0\0\0\0M4A mp42isom");
+    file.extend_from_slice(&be32(&[3]));
+    file.extend_from_slice(&data);
+    assert!(demux(file).is_err());
+}
