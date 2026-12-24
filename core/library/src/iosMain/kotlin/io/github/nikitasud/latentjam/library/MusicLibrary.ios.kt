@@ -84,6 +84,8 @@ internal class IosMusicLibrary(
     private val caches: () -> String? = { IosPaths.caches() },
     /** The app build a stored scan belongs to: an update reads every file once more with its own reader. */
     private val build: String = NSBundle.mainBundle.objectForInfoDictionaryKey("CFBundleVersion") as? String ?: "",
+    /** Writes a cover to a path, all of it or nothing; false when it could not. */
+    private val writeCover: (NSData, String) -> Boolean = { cover, path -> cover.writeToFile(path, true) },
 ) : MusicLibrary {
 
     /** Guards [cache] — [tracks] may be called from several screens at once. */
@@ -100,6 +102,12 @@ internal class IosMusicLibrary(
      * [ImportScanCache.FILE_NAME]: without that every cold start opened every imported file again.
      */
     private val cache = mutableMapOf<String, CachedTrack>()
+
+    /**
+     * Relative paths whose cover could not be written (no room), so that [cache] shows them without one. They are left
+     * out of the stored scan, where "no cover" means the file has none, and the next launch reads them again.
+     */
+    private val coverNotWritten = mutableSetOf<String>()
 
     /** Whether the stored scan was asked for: once, before the first walk. */
     private var storedScanLoaded = false
@@ -555,6 +563,7 @@ internal class IosMusicLibrary(
         // Drop entries for files the user has since deleted, so the cache cannot
         // grow without bound across a long session of importing and removing.
         if (cache.keys.retainAll(live)) changed = true
+        coverNotWritten.retainAll(live)
         if (changed) storeScan()
         // Title order, case-insensitively, to match the Android library's
         // `TITLE COLLATE NOCASE ASC` so both platforms browse the same way.
@@ -585,7 +594,7 @@ internal class IosMusicLibrary(
     /** Stores [cache] in one piece (a temporary file moved into place). It is regenerable, so a failed write is only a slower next launch. */
     private fun storeScan() {
         val directory = caches() ?: return
-        ImportScanCache.encode(build, cache.values.map { it.entry }).toNSData()
+        ImportScanCache.encode(build, cache.values.map { it.entry }.filterNot { it.relativePath in coverNotWritten }).toNSData()
             .writeToFile(IosPaths.child(directory, ImportScanCache.FILE_NAME), true)
     }
 
@@ -628,6 +637,7 @@ internal class IosMusicLibrary(
     @OptIn(ExperimentalForeignApi::class)
     private fun read(relativePath: String, absolutePath: String): ImportedFileTags {
         filesRead++
+        coverNotWritten -= relativePath
         val url = fileUrl(absolutePath)
         val asset = AVURLAsset(url, null)
 
@@ -680,7 +690,7 @@ internal class IosMusicLibrary(
             discNumber = TrackNumbers.parse(metadata.rawString("DISCNUMBER", "TPOS"))
                 ?: metadata.iTunesPairNumber("disk"),
             albumArtist = metadata.rawString("ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST", "ALBUM%20ARTIST", "TPE2", "aART"),
-            coverFile = artwork?.let(::cacheArtwork),
+            coverFile = artwork?.let { cacheArtwork(it, onNotWritten = { coverNotWritten += relativePath }) },
         )
     }
 
@@ -751,8 +761,10 @@ internal class IosMusicLibrary(
      * that is the same ceiling the tag readers apply to a cover, and without it this path would
      * duplicate whatever a malformed file claims to embed — in memory for the hash and again on
      * disk for the cache — for a cover no screen can show.
+     *
+     * [onNotWritten]: the cover is a good one and could not be written now, unlike the refused one, which never will be.
      */
-    private fun cacheArtwork(data: NSData): String? {
+    private fun cacheArtwork(data: NSData, onNotWritten: () -> Unit): String? {
         if (data.length > TagCodecs.MAX_COVER_BYTES.toULong()) return null
         val caches = caches() ?: return null
         var hash = 0xcbf29ce484222325uL
@@ -764,7 +776,10 @@ internal class IosMusicLibrary(
         val name = "artwork-$key.img"
         val target = IosPaths.child(caches, name)
         if (!NSFileManager.defaultManager.fileExistsAtPath(target)) {
-            if (!data.writeToFile(target, true)) return null
+            if (!writeCover(data, target)) {
+                onNotWritten()
+                return null
+            }
         }
         // The name only: [descriptorOf] builds the locator on the cache folder as it is now.
         return name

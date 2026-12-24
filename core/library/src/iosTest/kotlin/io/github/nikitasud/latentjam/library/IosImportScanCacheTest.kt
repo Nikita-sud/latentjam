@@ -205,6 +205,28 @@ class IosImportScanCacheTest {
     }
 
     @Test
+    fun aCoverThatCouldNotBeWrittenIsWrittenAtTheNextLaunch() {
+        threeFiles()
+        // The phone is full: the cover does not fit, the much smaller stored scan does.
+        val full = IosMusicLibrary(caches = { caches }, build = "7", writeCover = { _, _ -> false })
+        val read = full.scan(documents)
+        assertNull(read.titled("Covered").artworkUri)
+        // Nothing changed since: the same process does not open the file at every scan.
+        full.scan(documents)
+        assertEquals(3, full.filesRead)
+
+        val second = launch()
+        val after = second.scan(documents)
+
+        assertEquals(1, second.filesRead)
+        assertTrue(manager.fileExistsAtPath(pathOf(after.titled("Covered").artworkUri)))
+        assertEquals(read.map { it.id }, after.map { it.id })
+        val third = launch()
+        assertEquals(after, third.scan(documents))
+        assertEquals(0, third.filesRead)
+    }
+
+    @Test
     fun aContainerThatMovedKeepsEveryIdAndPointsIntoTheNewFolders() {
         threeFiles()
         val read = launch().scan(documents)
