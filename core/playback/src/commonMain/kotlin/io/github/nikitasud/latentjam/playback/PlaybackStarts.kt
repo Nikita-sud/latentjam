@@ -134,6 +134,18 @@ internal class PlaybackStartLedger {
 }
 
 /**
+ * Whether a song of Apple's player counts as playing, for the listening history above all: once its start is no longer
+ * waited for ([waitedS] null). Asked to play, that player may never start (a song that cannot be fetched), and a state
+ * that called it playing meanwhile left a listen the listener had "skipped". Its notice of the start can be missing
+ * too, as when a pause and a Play come so close that its state never changed: after [MISSED_START_NOTICE_S] its own
+ * word ([saysPlaying]) is enough. Not sooner: right after a load that word may still be about the song before.
+ */
+internal fun libraryStartConfirmed(waitedS: Double?, saysPlaying: () -> Boolean): Boolean =
+    waitedS == null || (waitedS >= MISSED_START_NOTICE_S && saysPlaying())
+
+internal const val MISSED_START_NOTICE_S: Double = 1.0
+
+/**
  * What to book for the row at [row] that playback has moved on to from the one at [previousRow] because of [cause]. A
  * track that ended and is followed by its own row (a queue of one under repeat all) is played again, not advanced to:
  * Media3 reports that on Android as a repeat too, whichever repeat mode is on.

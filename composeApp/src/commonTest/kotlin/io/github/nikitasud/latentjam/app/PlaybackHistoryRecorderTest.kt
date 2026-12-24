@@ -50,6 +50,26 @@ internal class PlaybackHistoryRecorderTest {
     }
 
     @Test
+    fun `a song that was asked to play and never started leaves no listen`() {
+        val gate = PlaybackHistoryGate(initiallyEnabled = true)
+        fun waiting(track: TrackDescriptor) = now(track, 0).copy(isPlaying = false, showPauseButton = true)
+
+        assertNull(gate.onSnapshot(now(a, 0), enabled = true, nowMs = 0))
+        assertNull(gate.onSnapshot(now(a, 90_000), enabled = true, nowMs = 90_000))
+        // b cannot be fetched: Pause shows and nothing sounds until the player passes over it.
+        assertEquals(a.id, gate.onSnapshot(waiting(b), enabled = true, nowMs = 90_500)?.trackId)
+        assertNull(gate.onSnapshot(waiting(b), enabled = true, nowMs = 95_000))
+        assertNull(gate.onSnapshot(waiting(c), enabled = true, nowMs = 95_500))
+        // c starts two seconds later: its listen begins there.
+        assertNull(gate.onSnapshot(now(c, 0), enabled = true, nowMs = 97_500))
+        assertNull(gate.onSnapshot(now(c, 60_000), enabled = true, nowMs = 157_500))
+        val event = gate.onSnapshot(now(a, 0), enabled = true, nowMs = 157_500)
+        assertEquals(c.id, event?.trackId)
+        assertEquals(97_500, event?.startedAtMs)
+        assertEquals(60_000, event?.listenedMs)
+    }
+
+    @Test
     fun `clearing the history forgets the listen in progress and records from the next track`() {
         val gate = PlaybackHistoryGate(initiallyEnabled = true)
 

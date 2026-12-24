@@ -19,6 +19,16 @@ internal class PlaybackStartsTest {
     private val c = TrackId("c")
 
     @Test
+    fun aMusicLibrarySongCountsAsPlayingOnceItsStartIsConfirmed() {
+        assertTrue(libraryStartConfirmed(waitedS = null) { false }, "nothing is waited for")
+        // Never started: not playing for as long as it is waited for.
+        for (waited in listOf(0.0, 0.5, 1.0, 4.9)) assertFalse(libraryStartConfirmed(waited) { false })
+        // Right after a load the player may still speak of the song before; later, a missing notice costs no listen.
+        assertFalse(libraryStartConfirmed(waitedS = 0.4) { true })
+        assertTrue(libraryStartConfirmed(waitedS = 1.0) { true })
+    }
+
+    @Test
     fun `a return to the row an error chain began on begins no new play`() {
         val ledger = PlaybackStartLedger()
         ledger.announce(StartCause.USER_PICK, target = a)

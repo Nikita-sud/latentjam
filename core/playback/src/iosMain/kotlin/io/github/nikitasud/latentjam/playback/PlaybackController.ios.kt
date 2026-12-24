@@ -2862,9 +2862,14 @@ internal class IosPlaybackController(
         val position = positionMs()
         if (gaplessJoin?.let { audioEngine.seamsCrossed != it.seamsBefore } == true) return
         val track = queue.getOrNull(queueIndex)
+        // A Music-library song still being fetched is meant to play and does not sound: Pause shows, no listen begins.
+        val sounds = playing && libraryStartConfirmed(mediaPlayerStartRequestedAt?.let { uptimeSeconds() - it }) {
+            mediaPlayer.playbackState == MPMusicPlaybackState.MPMusicPlaybackStatePlaying
+        }
         mutableState.value = NowPlaying(
             track = track,
-            isPlaying = playing,
+            isPlaying = sounds,
+            showPauseButton = playing,
             shuffleMode = mode,
             repeatMode = repeat,
             positionMs = position,
