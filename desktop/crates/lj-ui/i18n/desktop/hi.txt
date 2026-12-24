@@ -132,22 +132,6 @@ hi: आपका संगीत पढ़ा जा रहा है…
 en: Close queue
 hi: क्यू बंद करें
 
-[soon]
-en: This page is not in the desktop app yet. It comes in a later version.
-hi: यह पेज अभी डेस्कटॉप ऐप में नहीं है। यह किसी बाद के वर्शन में आएगा।
-
-[playlists_soon]
-en: Your playlists and the automatic ones.
-hi: आपकी प्लेलिस्ट और अपने-आप बनने वाली प्लेलिस्ट।
-
-[folders_soon]
-en: Your music by the folders it lives in.
-hi: आपका संगीत, उन फ़ोल्डरों के हिसाब से जिनमें वह रखा है।
-
-[statistics_soon]
-en: What you listen to, and when.
-hi: आप क्या सुनते हैं, और कब।
-
 [map_hint]
 ## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
 en: Scroll to zoom, drag to move.

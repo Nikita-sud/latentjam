@@ -132,22 +132,6 @@ ko: 음악을 읽는 중…
 en: Close queue
 ko: 대기열 닫기
 
-[soon]
-en: This page is not in the desktop app yet. It comes in a later version.
-ko: 이 페이지는 데스크톱 앱에 아직 없습니다. 이후 버전에서 제공됩니다.
-
-[playlists_soon]
-en: Your playlists and the automatic ones.
-ko: 내 플레이리스트와 자동 플레이리스트.
-
-[folders_soon]
-en: Your music by the folders it lives in.
-ko: 음악이 저장된 폴더별로 봅니다.
-
-[statistics_soon]
-en: What you listen to, and when.
-ko: 무엇을, 언제 듣는지.
-
 [map_hint]
 ## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
 en: Scroll to zoom, drag to move.

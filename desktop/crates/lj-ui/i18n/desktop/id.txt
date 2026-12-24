@@ -132,22 +132,6 @@ id: Membaca musik Anda…
 en: Close queue
 id: Tutup antrean
 
-[soon]
-en: This page is not in the desktop app yet. It comes in a later version.
-id: Halaman ini belum ada di aplikasi desktop. Akan hadir di versi berikutnya.
-
-[playlists_soon]
-en: Your playlists and the automatic ones.
-id: Playlist Anda dan playlist otomatis.
-
-[folders_soon]
-en: Your music by the folders it lives in.
-id: Musik Anda menurut folder tempatnya berada.
-
-[statistics_soon]
-en: What you listen to, and when.
-id: Apa yang Anda dengarkan, dan kapan.
-
 [map_hint]
 ## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
 en: Scroll to zoom, drag to move.

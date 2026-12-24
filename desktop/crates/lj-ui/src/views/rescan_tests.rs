@@ -141,6 +141,74 @@ fn an_artists_and_a_genres_page_stay_theirs_or_give_way_to_the_list() {
 }
 
 #[test]
+fn an_albums_page_follows_its_songs_or_gives_way_to_the_list() {
+    let root = scratch("rescan-album");
+    let r = renderer();
+    let mut a = window(&root, six());
+    let page = |a: &App, title| Page::Album(a.lib.album_key(at(a, title)).unwrap());
+    let named = |album: &str| {
+        let rename = |mut t: Track| {
+            if t.title == "C" || t.title == "D" {
+                t.album = Some(album.into());
+            }
+            t
+        };
+        six().into_iter().map(rename).collect::<Vec<_>>()
+    };
+    let _ = a.update(Message::Go(Page::Albums));
+    let old = page(&a, "C");
+    let _ = a.update(Message::Go(old.clone()));
+    press(&mut a, 1);
+    // Renamed in the tag editor: the same songs under the album's new name.
+    show(&mut a, named("Bob Live"));
+    assert_ne!(a.page, old);
+    assert_eq!(a.page, page(&a, "C"));
+    assert_eq!(titles(&a), ["C", "D"]);
+    assert_eq!(picked(&a), ["D"]);
+    // And on the way back.
+    let _ = a.update(Message::Go(Page::Artist(Some("Bob".into()))));
+    show(&mut a, named("Bob at Home"));
+    let _ = a.update(Message::Back);
+    assert_eq!(
+        (&a.page, titles(&a)),
+        (&page(&a, "C"), vec!["C".into(), "D".into()])
+    );
+    // Its songs gone, the list opens, and Back does not come to it again.
+    let gone = a.page.clone();
+    lose(&mut a, &["C", "D"]);
+    let _ = texts(&r, &a);
+    assert_eq!(a.page, Page::Albums);
+    assert!(a.back.iter().all(|(p, _)| *p != gone), "{:?}", a.back);
+}
+
+#[test]
+fn a_folders_and_a_playlists_page_give_way_to_their_list_once_gone() {
+    let root = scratch("rescan-gone");
+    let mut a = window(&root, six());
+    let _ = a.update(Message::Go(Page::Folders));
+    let n = (0..a.list.sections.count())
+        .find(|&n| a.folder_at(n).is_some_and(|f| f.name() == "Bob"))
+        .expect("Bob's folder");
+    open(&mut a, n);
+    let folder = a.page.clone();
+    assert!(matches!(folder, Page::Folder(_)));
+    lose(&mut a, &["A"]);
+    assert_eq!(a.page, folder);
+    lose(&mut a, &["C", "D"]);
+    assert_eq!(a.page, Page::Folders);
+    assert!(a.back.iter().all(|(p, _)| *p != folder), "{:?}", a.back);
+
+    // A playlist the restored lists do not have.
+    let list = a.x.stores.create_playlist("One", &[]).unwrap().id;
+    let _ = a.update(Message::Go(Page::Playlist(PlRef::User(list.clone()))));
+    show(&mut a, six());
+    assert!(matches!(a.page, Page::Playlist(_)));
+    a.x.stores.delete_playlist(&list).unwrap();
+    show(&mut a, six());
+    assert_eq!(a.page, Page::Playlists);
+}
+
+#[test]
 fn information_and_the_tag_editor_name_the_song_they_were_opened_for() {
     let root = scratch("rescan-dialogs");
     let r = renderer();

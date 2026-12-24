@@ -132,22 +132,6 @@ ro: Se citește muzica ta…
 en: Close queue
 ro: Închide coada
 
-[soon]
-en: This page is not in the desktop app yet. It comes in a later version.
-ro: Această pagină nu există încă în aplicația desktop. Va veni într-o versiune ulterioară.
-
-[playlists_soon]
-en: Your playlists and the automatic ones.
-ro: Playlisturile tale și cele automate.
-
-[folders_soon]
-en: Your music by the folders it lives in.
-ro: Muzica ta, după dosarele în care se află.
-
-[statistics_soon]
-en: What you listen to, and when.
-ro: Ce asculți și când.
-
 [map_hint]
 ## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
 en: Scroll to zoom, drag to move.

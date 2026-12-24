@@ -132,22 +132,6 @@ ru: Читаем вашу музыку…
 en: Close queue
 ru: Закрыть очередь
 
-[soon]
-en: This page is not in the desktop app yet. It comes in a later version.
-ru: Этой страницы пока нет в приложении для компьютера. Она появится в одной из следующих версий.
-
-[playlists_soon]
-en: Your playlists and the automatic ones.
-ru: Ваши и автоматические плейлисты.
-
-[folders_soon]
-en: Your music by the folders it lives in.
-ru: Ваша музыка по папкам, в которых она лежит.
-
-[statistics_soon]
-en: What you listen to, and when.
-ru: Что вы слушаете и когда.
-
 [map_hint]
 ## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
 en: Scroll to zoom, drag to move.

@@ -132,22 +132,6 @@ de: Deine Musik wird gelesen…
 en: Close queue
 de: Warteschlange schließen
 
-[soon]
-en: This page is not in the desktop app yet. It comes in a later version.
-de: Diese Seite gibt es in der Desktop-App noch nicht. Sie kommt in einer späteren Version.
-
-[playlists_soon]
-en: Your playlists and the automatic ones.
-de: Deine Playlists und die automatischen.
-
-[folders_soon]
-en: Your music by the folders it lives in.
-de: Deine Musik nach den Ordnern, in denen sie liegt.
-
-[statistics_soon]
-en: What you listen to, and when.
-de: Was du hörst, und wann.
-
 [map_hint]
 ## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
 en: Scroll to zoom, drag to move.

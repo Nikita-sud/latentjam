@@ -271,13 +271,13 @@ impl App {
                 let tree = self.x.folder_tree.take();
                 let folder = self.x.folder.take();
                 let folders = std::mem::take(&mut self.list.folders);
-                // The last generation's files go on another thread, and with them the memory
-                // they held goes back to the system (`release`).
-                crate::app::release::later((old, tree, folder, folders));
                 self.covers.look_again();
                 self.accent_for = None;
                 self.on_player_change();
-                let left = self.keep_pages();
+                let left = self.keep_pages(&old);
+                // The last generation's files go on another thread, and with them the memory
+                // they held goes back to the system (`release`).
+                crate::app::release::later((old, tree, folder, folders));
                 if self.page == Page::Search {
                     self.map_results();
                 }
@@ -890,6 +890,10 @@ impl App {
             // The panel covers the page in a narrow window: going somewhere closes it.
             self.panel = None;
         }
+        // Asked for from what was drawn before the library changed: its list, if it is gone.
+        let page = (self.still_there(&page))
+            .or_else(|| page.section())
+            .unwrap_or(page);
         if page == self.page {
             return self.scroll_top();
         }
@@ -977,12 +981,12 @@ impl App {
         )
     }
 
-    /// The artists' and genres' pages, open and on the way back, spelled as the library has them
-    /// now. A page whose artist or genre is gone gives way to their list: the answer is where
-    /// that was scrolled to.
-    fn keep_pages(&mut self) -> Option<f32> {
-        let lib = self.lib.clone();
-        let now = |page: &Page| match page {
+    /// `page` as the library and the lists have it now: an artist or a genre spelled as there;
+    /// `None` when what it shows is gone.
+    fn still_there(&self, page: &Page) -> Option<Page> {
+        let lib = &self.lib;
+        match page {
+            Page::Album(key) => (lib.album_index.contains_key(key)).then(|| page.clone()),
             Page::Artist(tag) => {
                 let i = lib.artist_at(tag.as_deref())?;
                 Some(Page::Artist(lib.artist_tag(i)))
@@ -991,23 +995,46 @@ impl App {
                 let i = lib.genre_at(tag.as_deref())?;
                 Some(Page::Genre(lib.genre_tag(i)))
             }
+            Page::Folder(key) => lib.tree.node(key).map(|_| page.clone()),
+            // Playlists that could not be read are not gone.
+            Page::Playlist(super::extra::PlRef::User(id)) => {
+                let stores = &self.x.stores;
+                (!stores.playlists_known || stores.playlist(id).is_some()).then(|| page.clone())
+            }
             other => Some(other.clone()),
+        }
+    }
+
+    /// The pages open and on the way back, as the library has them now (`old`: the one before).
+    /// An album renamed is followed by its songs, the first of them still there. A page whose
+    /// album, artist, genre, folder or playlist is gone gives way to their list: the answer is
+    /// where that was scrolled to.
+    fn keep_pages(&mut self, old: &Lib) -> Option<f32> {
+        let renamed = |app: &App, page: &Page| {
+            let Page::Album(key) = page else {
+                return None;
+            };
+            let album = &old.catalog.albums[*old.album_index.get(key)?];
+            let song = lj_library::catalog::in_album_order(&album.tracks)
+                .iter()
+                .find_map(|t| app.lib.index_of(t))?;
+            app.lib.album_key(song).map(Page::Album)
         };
-        self.back.retain_mut(|(page, _)| match now(page) {
+        let now = |app: &App, page: &Page| app.still_there(page).or_else(|| renamed(app, page));
+        let mut back = std::mem::take(&mut self.back);
+        back.retain_mut(|(page, _)| match now(self, page) {
             Some(p) => {
                 *page = p;
                 true
             }
             None => false,
         });
-        if let Some(page) = now(&self.page) {
+        self.back = back;
+        if let Some(page) = now(self, &self.page) {
             self.page = page;
             return None;
         }
-        self.page = match self.page {
-            Page::Artist(_) => Page::Artists,
-            _ => Page::Genres,
-        };
+        self.page = self.page.section().unwrap_or(Page::Tracks);
         match self.back.last() {
             Some((page, scroll)) if *page == self.page => {
                 let scroll = *scroll;

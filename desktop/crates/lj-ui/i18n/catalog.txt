@@ -190,10 +190,6 @@ reverse_order : Reverse order
 name = sort_name
 reading_library : Reading your music…
 close_queue : Close queue
-soon : This page is not in the desktop app yet. It comes in a later version.
-playlists_soon : Your playlists and the automatic ones.
-folders_soon : Your music by the folders it lives in.
-statistics_soon : What you listen to, and when.
 map_lens_worlds = map_lens_worlds
 map_lens_plays = map_lens_plays
 map_lens_never_played = map_lens_never_played
