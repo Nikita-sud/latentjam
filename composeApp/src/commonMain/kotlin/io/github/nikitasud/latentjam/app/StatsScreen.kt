@@ -4,6 +4,9 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import io.github.nikitasud.latentjam.history.PickSurface
 import io.github.nikitasud.latentjam.library.ArtistCredits
 import io.github.nikitasud.latentjam.library.LibraryCatalog
@@ -378,12 +381,11 @@ internal fun ListeningStatsSettings(
             }
         }
     }
-    // "Today" rolls over at local midnight while the page stays open.
-    val localDay by produceState(localTimePoint(epochMillis()).epochDay) {
-        while (true) {
-            delay(msUntilNextLocalDay(epochMillis()))
-            value = localTimePoint(epochMillis()).epochDay
-        }
+    // "Today" rolls over at local midnight while the page stays open, and is read anew when the listener comes back
+    // to it: nothing is watched while the page is out of sight or the app in the background.
+    val inForeground = LocalLifecycleOwner.current.lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.STARTED)
+    val localDay by produceState(localTimePoint(epochMillis()).epochDay, active, inForeground) {
+        if (active && inForeground) followLocalDay(::epochMillis) { value = it }
     }
     val selection = remember(history, period, tracks) { Any() }
     // A return to the page shows what it last showed at once; the effects below refresh it only
@@ -1787,6 +1789,20 @@ internal fun decadeShares(decades: List<Pair<Int, Int>>): List<Pair<Int, Int>> {
         .sortedBy { decades[it].first }
         .map { decades[it].first to percents[it] }
 }
+
+/**
+ * Tells [show] the device's local day, at once and from then on, until cancelled. The wait runs on a clock that stands
+ * still while the phone sleeps, and the listener may change the time or the zone meanwhile, so the distance to
+ * midnight is never waited out in one piece: the day is read again at least once a minute of the phone being awake.
+ */
+internal suspend fun followLocalDay(nowMs: () -> Long, show: (Long) -> Unit) {
+    while (true) {
+        show(localTimePoint(nowMs()).epochDay)
+        delay(minOf(msUntilNextLocalDay(nowMs()), LOCAL_DAY_CHECK_MS))
+    }
+}
+
+private const val LOCAL_DAY_CHECK_MS = 60_000L
 
 /** Milliseconds until the device's local date changes after [nowMs] (to within a second). */
 private fun msUntilNextLocalDay(nowMs: Long): Long {
