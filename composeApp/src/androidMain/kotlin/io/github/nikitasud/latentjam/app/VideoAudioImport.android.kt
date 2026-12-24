@@ -287,6 +287,8 @@ internal class MediaStoreAudioPlace(
                 if (resolver.update(row, published, null, null) < 1) throw IOException("the track's row is gone")
             }
 
+            override val publishedAt: String = row.toString()
+
             override fun discard() {
                 try {
                     resolver.delete(row, null, null)

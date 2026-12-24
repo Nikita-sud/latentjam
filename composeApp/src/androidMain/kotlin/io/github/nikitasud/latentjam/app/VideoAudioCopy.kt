@@ -68,6 +68,9 @@ internal interface PendingAudio {
     /** Makes the written file a track of the library. */
     fun publish()
 
+    /** Once published, where the file is: its `content:` row, or its path. Null when the place does not say. */
+    val publishedAt: String? get() = null
+
     /** Removes what was written. Never throws. */
     fun discard()
 }
@@ -283,6 +286,9 @@ internal class AppMediaFolderPlace(
         return object : PendingAudio {
             override fun output(): OutputStream = java.io.FileOutputStream(partial)
 
+            override var publishedAt: String? = null
+                private set
+
             override fun publish() {
                 for (attempt in 1..MAX_NAME_ATTEMPTS) {
                     val target = File(directory, numberedName(fileName, attempt))
@@ -292,6 +298,7 @@ internal class AppMediaFolderPlace(
                         target.delete()
                         throw IOException("the track could not be moved into place")
                     }
+                    publishedAt = target.path
                     index(target)
                     return
                 }

@@ -8,7 +8,9 @@ import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.CancellationSignal
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import io.github.nikitasud.latentjam.library.tags.TagCodecs
@@ -32,6 +34,7 @@ import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -290,7 +293,7 @@ private suspend fun copyAsTemporaryTrack(context: Context, source: String): Trac
         )
         val entry = cache.keep(staged, info, read.cover)
         kept = true
-        withoutAddOffer(entry)
+        withoutAddOffer(entry, libraryCopies(context))
         entry.descriptor()
     } catch (cancelled: CancellationException) {
         throw cancelled
@@ -379,7 +382,8 @@ private fun leadingNumber(text: String?): Int? = text?.substringBefore('/')?.tri
 
 internal actual suspend fun savedTemporaryTrack(id: String): TrackDescriptor? = withContext(Dispatchers.IO) {
     try {
-        temporaryTrackCache(AndroidAppContext.value).entry(id)?.also(::withoutAddOffer)?.descriptor()
+        val context = AndroidAppContext.value
+        temporaryTrackCache(context).entry(id)?.also { withoutAddOffer(it, libraryCopies(context)) }?.descriptor()
     } catch (_: Exception) {
         null
     }
@@ -388,10 +392,43 @@ internal actual suspend fun savedTemporaryTrack(id: String): TrackDescriptor? = 
 /**
  * "Add to library" is not offered for a copy that was added already (the mark is kept beside the copy, so a restart
  * does not offer it a second time) nor for one whose audio type nobody could tell: the library takes a file only
- * under a type, and an action that can only fail is not shown.
+ * under a type, and an action that can only fail is not shown. It is offered again once the listener has deleted the
+ * library's copy ([stillThere] says of a place noted then whether a file is there).
  */
-private fun withoutAddOffer(entry: TemporaryTrackEntry) {
-    if (entry.info.addedToLibrary || entry.info.mimeType == null) TemporaryTracksAdded.add(TrackId(entry.id))
+internal fun withoutAddOffer(entry: TemporaryTrackEntry, stillThere: (String) -> Boolean) {
+    val id = TrackId(entry.id)
+    when {
+        entry.info.mimeType == null || isAdded(entry, stillThere) -> TemporaryTracksAdded.add(id)
+        // Only a mark that no longer holds is taken away: a copy may be on its way into the library right now.
+        entry.info.addedToLibrary || addedThisRun.containsKey(entry.id) -> TemporaryTracksAdded.remove(id)
+    }
+}
+
+/** Whether the library has the copy that was made of [entry]; one made with no note of its place counts as there. */
+private fun isAdded(entry: TemporaryTrackEntry, stillThere: (String) -> Boolean): Boolean {
+    val thisRun = addedThisRun[entry.id]
+    if (thisRun == null && !entry.info.addedToLibrary) return false
+    return (thisRun ?: entry.info.libraryCopy)?.takeIf(String::isNotEmpty)?.let(stillThere) ?: true
+}
+
+/**
+ * Whether a file added to the library is still at the place noted when it was added: a row of the app's own, which
+ * MediaStore shows with or without music access, or a path in the app's folder. In the system's trash it is not. A
+ * provider that cannot be asked leaves the answer at yes: a second copy is the worse mistake.
+ */
+private fun libraryCopies(context: Context): (String) -> Boolean = { place ->
+    if (!place.startsWith("content:")) File(place).isFile else try {
+        val columns = arrayOf(MediaStore.MediaColumns._ID)
+        val cursor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val arguments = Bundle().apply { putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_EXCLUDE) }
+            context.contentResolver.query(Uri.parse(place), columns, arguments, null)
+        } else {
+            context.contentResolver.query(Uri.parse(place), columns, null, null, null)
+        }
+        cursor?.use { it.count > 0 } ?: true
+    } catch (_: Exception) {
+        true
+    }
 }
 
 internal actual suspend fun temporaryTrackStarted(track: TrackDescriptor): Unit = withContext(Dispatchers.IO) {
@@ -429,37 +466,38 @@ internal actual suspend fun temporaryCopiesAtLaunch(named: Set<String>): Unit = 
 /** One "Add to library" at a time: a second tap waits for the first and finds the copy already made. */
 private val addToLibraryLock = Mutex()
 
-/** The temporary tracks copied into the library in this run; read and written only under [addToLibraryLock]. */
-private val addedThisRun = HashSet<String>()
+/** The temporary tracks copied into the library in this run and where to; written only under [addToLibraryLock]. */
+private val addedThisRun = ConcurrentHashMap<String, String>()
 
 /**
- * Puts the kept copy of the temporary track [id] into the library through [copy], once. A copy already made (in this
- * run or an earlier one) is not made again and answers true. While [copy] runs, and for good once it succeeds, [id] is
- * in [TemporaryTracksAdded], so the action is not offered meanwhile; a failure takes it out again. False when there is
- * no kept copy or [copy] says it failed.
+ * Puts the kept copy of the temporary track [id] into the library through [copy], once: it answers where the file
+ * now is, or null when it failed. A copy already made (in this run or an earlier one) is not made again and answers
+ * true, as long as it is [stillThere]. While [copy] runs and once it succeeds, [id] is in [TemporaryTracksAdded], so
+ * the action is not offered meanwhile; a failure takes it out again. False when there is no kept copy or [copy] failed.
  */
 internal suspend fun addTemporaryCopyOnce(
     cache: TemporaryTrackCache,
     id: TrackId,
-    copy: suspend (TemporaryTrackEntry) -> Boolean,
+    stillThere: (String) -> Boolean = { true },
+    copy: suspend (TemporaryTrackEntry) -> String?,
 ): Boolean = addToLibraryLock.withLock {
     val entry = cache.entry(id.value) ?: return@withLock false
     TemporaryTracksAdded.add(id)
-    if (entry.info.addedToLibrary || id.value in addedThisRun) return@withLock true
-    val added = try {
+    if (isAdded(entry, stillThere)) return@withLock true
+    val place = try {
         copy(entry)
     } catch (failure: Throwable) {
         TemporaryTracksAdded.remove(id)
         throw failure
     }
-    if (added) {
+    if (place != null) {
         // Remembered here too: this run makes no second copy even where the mark beside the file could not be written.
-        addedThisRun += id.value
-        cache.markAdded(id.value)
+        addedThisRun[id.value] = place
+        cache.markAdded(id.value, place)
     } else {
         TemporaryTracksAdded.remove(id)
     }
-    added
+    place != null
 }
 
 /**
@@ -470,11 +508,12 @@ internal suspend fun addTemporaryCopyOnce(
  */
 internal actual suspend fun addTemporaryTrackToLibrary(track: TrackDescriptor): Boolean = withContext(Dispatchers.IO) {
     val context = AndroidAppContext.value
-    addTemporaryCopyOnce(temporaryTrackCache(context), track.id) { entry -> copyIntoLibrary(context, entry) }
+    addTemporaryCopyOnce(temporaryTrackCache(context), track.id, libraryCopies(context)) { entry -> copyIntoLibrary(context, entry) }
 }
 
-private suspend fun copyIntoLibrary(context: Context, entry: TemporaryTrackEntry): Boolean {
-    val mimeType = entry.info.mimeType ?: return false
+/** Where the library's copy is ([PendingAudio.publishedAt]), or null when none could be made. */
+private suspend fun copyIntoLibrary(context: Context, entry: TemporaryTrackEntry): String? {
+    val mimeType = entry.info.mimeType ?: return null
     val place = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         MediaStoreAudioPlace(context.contentResolver, mimeType)
     } else {
@@ -487,7 +526,7 @@ private suspend fun copyIntoLibrary(context: Context, entry: TemporaryTrackEntry
         throw cancelled
     } catch (failure: Exception) {
         println("Add to library: no place for the file: ${failure.message ?: failure::class.simpleName}")
-        return false
+        return null
     }
     try {
         pending.output().use { output -> entry.audio.inputStream().use { input -> input.copyTo(output) } }
@@ -498,10 +537,10 @@ private suspend fun copyIntoLibrary(context: Context, entry: TemporaryTrackEntry
     } catch (failure: Exception) {
         pending.discard()
         println("Add to library: the file could not be copied: ${failure.message ?: failure::class.simpleName}")
-        return false
+        return null
     }
     AndroidTagWrites.requestLibraryRescan()
-    return true
+    return pending.publishedAt.orEmpty()
 }
 
 private const val TEMPORARY_TRACK_FOLDER = "external-track"

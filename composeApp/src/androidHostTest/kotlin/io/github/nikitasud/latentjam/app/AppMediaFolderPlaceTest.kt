@@ -62,6 +62,8 @@ class AppMediaFolderPlaceTest {
         assertContentEquals(byteArrayOf(8), File(folder, "Talk (2).m4a").readBytes())
         assertContentEquals(byteArrayOf(1), File(folder, "Talk (3).m4a").readBytes())
         assertEquals(listOf(File(folder, "Talk (3).m4a")), indexed)
+        // Where it went, not where it was meant to go.
+        assertEquals(File(folder, "Talk (3).m4a").path, pending.publishedAt)
     }
 
     @Test

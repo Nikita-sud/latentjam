@@ -45,8 +45,8 @@ internal class TemporaryTrackAddOnceTest {
         var copies = 0
         val release = CompletableDeferred<Unit>()
 
-        val first = async { addTemporaryCopyOnce(cache, id) { copies++; release.await(); true } }
-        val second = async { addTemporaryCopyOnce(cache, id) { copies++; true } }
+        val first = async { addTemporaryCopyOnce(cache, id) { copies++; release.await(); "row 1" } }
+        val second = async { addTemporaryCopyOnce(cache, id) { copies++; "row 1" } }
         runCurrent()
         // The action is taken away while the first copy is still being written.
         assertTrue(id in TemporaryTracksAdded.ids.value)
@@ -60,7 +60,7 @@ internal class TemporaryTrackAddOnceTest {
         // A new process: the memory of the mark is gone, the file beside the copy still says it.
         TemporaryTracksAdded.remove(id)
         val afterRestart = TemporaryTrackCache(File(root, "external-track"))
-        assertTrue(addTemporaryCopyOnce(afterRestart, id) { copies++; true })
+        assertTrue(addTemporaryCopyOnce(afterRestart, id) { copies++; "row 1" })
         assertEquals(1, copies)
         assertTrue(id in TemporaryTracksAdded.ids.value)
         TemporaryTracksAdded.remove(id)
@@ -71,16 +71,54 @@ internal class TemporaryTrackAddOnceTest {
         val id = keep(4, 5, 6)
         var copies = 0
 
-        assertFalse(addTemporaryCopyOnce(cache, id) { copies++; false })
+        assertFalse(addTemporaryCopyOnce(cache, id) { copies++; null })
         assertFalse(id in TemporaryTracksAdded.ids.value)
         assertFalse(assertNotNull(cache.entry(id.value)).info.addedToLibrary)
 
         assertFailsWith<IOException> { addTemporaryCopyOnce(cache, id) { copies++; throw IOException("no room") } }
         assertFalse(id in TemporaryTracksAdded.ids.value)
 
-        assertTrue(addTemporaryCopyOnce(cache, id) { copies++; true })
+        assertTrue(addTemporaryCopyOnce(cache, id) { copies++; "row 1" })
         assertEquals(3, copies)
         assertTrue(assertNotNull(cache.entry(id.value)).info.addedToLibrary)
+        TemporaryTracksAdded.remove(id)
+    }
+
+    @Test
+    fun `a file whose library copy was deleted can be added again`() = runTest {
+        val id = keep(7, 8, 9)
+        val library = HashSet<String>()
+        var copies = 0
+        suspend fun add(from: TemporaryTrackCache = cache) =
+            addTemporaryCopyOnce(from, id, stillThere = library::contains) { "row ${++copies}".also(library::add) }
+        fun open() = withoutAddOffer(assertNotNull(cache.entry(id.value)), library::contains)
+
+        assertTrue(add())
+        open()
+        assertTrue(id in TemporaryTracksAdded.ids.value)
+        assertTrue(add())
+        assertEquals(1, copies)
+
+        // The listener deletes the song from the library and opens the file again.
+        library.clear()
+        open()
+        assertFalse(id in TemporaryTracksAdded.ids.value)
+        assertTrue(add())
+        assertEquals(2, copies)
+        open()
+        assertTrue(id in TemporaryTracksAdded.ids.value)
+        assertEquals("row 2", assertNotNull(cache.entry(id.value)).info.libraryCopy)
+        TemporaryTracksAdded.remove(id)
+    }
+
+    @Test
+    fun `a mark that does not say where the copy went holds as it did`() = runTest {
+        val id = keep(9, 9, 9)
+        // As 0.9.9 wrote it.
+        assertTrue(cache.markAdded(id.value))
+        withoutAddOffer(assertNotNull(cache.entry(id.value))) { false }
+        assertTrue(id in TemporaryTracksAdded.ids.value)
+        assertTrue(addTemporaryCopyOnce(cache, id, stillThere = { false }) { error("no second copy") })
         TemporaryTracksAdded.remove(id)
     }
 

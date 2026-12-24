@@ -172,7 +172,7 @@ internal const val TEMPORARY_COPY_SECOND_RELEASE_MS: Long = TEMPORARY_COPY_FRESH
 
 /**
  * Temporary tracks whose "Add to library" is not offered: those already added (the mark is kept beside the app's copy
- * of the file, so it holds across restarts), those being added right now, and those whose audio type is unknown, which
+ * of the file, so it holds across restarts, and until the library's copy is found deleted at the next opening), those being added right now, and those whose audio type is unknown, which
  * the library could not take.
  */
 internal object TemporaryTracksAdded {

@@ -30,8 +30,13 @@ internal data class TemporaryTrackInfo(
     val durationMs: Long? = null,
     val displayName: String? = null,
     val mimeType: String? = null,
-    /** A copy of this file was put into the library ([TemporaryTrackCache.markAdded]): it is not offered again. */
+    /**
+     * A copy of this file was put into the library ([TemporaryTrackCache.markAdded]): it is not offered again while
+     * that copy is there.
+     */
     val addedToLibrary: Boolean = false,
+    /** Where that copy is ([PendingAudio.publishedAt]); null for one added by an app that did not note it (0.9.9). */
+    val libraryCopy: String? = null,
 )
 
 /** A copied file waiting to be kept ([TemporaryTrackCache.keep]) or dropped ([TemporaryTrackCache.drop]). */
@@ -149,7 +154,7 @@ internal class TemporaryTrackCache(private val root: File) {
             // The same bytes are kept already. A failure here must leave that copy as it was.
             staged.file.delete()
             return@synchronized try {
-                val kept = info.copy(addedToLibrary = before.info.addedToLibrary)
+                val kept = info.copy(addedToLibrary = before.info.addedToLibrary, libraryCopy = before.info.libraryCopy)
                 val coverFile = File(folder, COVER_FILE)
                 val bytes = cover?.takeIf { it.isNotEmpty() }
                 if (bytes == null) coverFile.delete() else coverFile.writeBytes(bytes)
@@ -233,15 +238,15 @@ internal class TemporaryTrackCache(private val root: File) {
     }
 
     /**
-     * Marks the kept copy of [id] as added to the library, so the mark outlives the process. False when there is no
-     * such copy or the mark could not be written; never throws.
+     * Marks the kept copy of [id] as added to the library, where it is at [libraryCopy], so the mark outlives the
+     * process. False when there is no such copy or the mark could not be written; never throws.
      */
-    fun markAdded(id: String): Boolean = synchronized(LOCK) {
+    fun markAdded(id: String, libraryCopy: String? = null): Boolean = synchronized(LOCK) {
         val entry = entry(id) ?: return@synchronized false
-        if (entry.info.addedToLibrary) return@synchronized true
+        if (entry.info.addedToLibrary && entry.info.libraryCopy == libraryCopy) return@synchronized true
         val folder = entry.audio.parentFile ?: return@synchronized false
         try {
-            writeInfo(folder, entry.info.copy(addedToLibrary = true))
+            writeInfo(folder, entry.info.copy(addedToLibrary = true, libraryCopy = libraryCopy))
             true
         } catch (_: Exception) {
             false
@@ -311,6 +316,7 @@ private fun TemporaryTrackInfo.toProperties(): Properties = Properties().apply {
     put("displayName", displayName)
     put("mimeType", mimeType)
     if (addedToLibrary) put("addedToLibrary", true)
+    put("libraryCopy", libraryCopy)
 }
 
 private fun Properties.toTemporaryTrackInfo(): TemporaryTrackInfo = TemporaryTrackInfo(
@@ -326,6 +332,7 @@ private fun Properties.toTemporaryTrackInfo(): TemporaryTrackInfo = TemporaryTra
     displayName = getProperty("displayName"),
     mimeType = getProperty("mimeType"),
     addedToLibrary = getProperty("addedToLibrary") == "true",
+    libraryCopy = getProperty("libraryCopy"),
 )
 
 /**
