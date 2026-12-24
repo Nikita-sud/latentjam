@@ -108,6 +108,22 @@ class LyricsFolderDocumentsTest {
     }
 
     @Test
+    fun lyricsNamedInTheOtherSpellingOfTheSongsLettersAreFound() {
+        // "Caf\u00E9" as one letter, and as "e" with a mark after it, as a file copied from a Mac is named.
+        val composed = "primary:Music/Caf\u00E9"
+        val apart = "primary:Music/Cafe\u0301"
+        for ((song, lyrics) in listOf(composed to apart, apart to composed)) {
+            val candidates = sidecarDocumentIds("primary:Music", "$song.mp3")
+            // The song's own spelling is still asked for first.
+            assertEquals(listOf("$song.lrc", "$song.LRC", "$lyrics.lrc", "$lyrics.LRC"), candidates)
+            val other = sidecarListing(listOf(Triple("$lyrics.lrc", 12L, 100L)))
+            assertEquals("$lyrics.lrc:12:100", listingFingerprint(candidates, other))
+            val own = sidecarListing(listOf(Triple("$song.lrc", 12L, 100L)))
+            assertEquals("$song.lrc:12:100", listingFingerprint(candidates, own))
+        }
+    }
+
+    @Test
     fun aSiblingFingerprintFollowsTheLrcBesideTheSongWithoutReadingIt() {
         val folder = createTempDirectory("lrc").toFile()
         try {
