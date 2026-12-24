@@ -229,8 +229,29 @@ internal enum class LocalBackupSection {
     SETTINGS,
 }
 
+/** The track references the records of [sections] name, each once. */
+private fun LocalBackupSnapshot.referencesUsedBy(sections: Set<LocalBackupSection>): Set<String> {
+    val used = HashSet<String>()
+    for (section in sections) {
+        when (section) {
+            LocalBackupSection.PLAYLISTS -> playlists.forEach {
+                used += it.trackReferenceIds
+                used += it.addedTrackReferenceIds
+            }
+            LocalBackupSection.LISTENING_HISTORY -> listeningHistory.forEach { used += it.trackReferenceId }
+            LocalBackupSection.HIDDEN_TRACKS -> used += hiddenTrackReferenceIds
+            LocalBackupSection.SMART_EXCLUSIONS -> used += smartExcludedTrackReferenceIds
+            LocalBackupSection.FAVORITES -> used += favoriteTrackReferenceIds
+            LocalBackupSection.DUPLICATE_DECISIONS -> duplicateVerdicts.forEach { used += it }
+            LocalBackupSection.RECENT_SEARCHES, LocalBackupSection.SETTINGS -> Unit
+        }
+    }
+    return used
+}
+
 internal data class LocalBackupRestoreReport(
     val completedSections: Set<LocalBackupSection>,
+    /** Of the references [completedSections] use, those that matched a track; [unresolvedTrackReferences] the rest. */
     val resolvedTrackReferences: Int,
     val unresolvedTrackReferences: Int,
     val playlistsApplied: Int,
@@ -1818,11 +1839,13 @@ internal class LocalBackupService(
             throw LocalBackupRestoreException(completed.toSet(), failure)
         }
 
-        val resolvedCount = resolved.values.count { it != null }
+        // Only what the restored sections name: the settings alone need no track, and nothing of them is lost.
+        val used = snapshot.referencesUsedBy(completed)
+        val resolvedCount = used.count { resolved[it] != null }
         return LocalBackupRestoreReport(
             completedSections = completed,
             resolvedTrackReferences = resolvedCount,
-            unresolvedTrackReferences = resolved.size - resolvedCount,
+            unresolvedTrackReferences = used.size - resolvedCount,
             playlistsApplied = playlistsApplied,
             listeningEventsApplied = historyApplied,
             recentSearchesApplied = searchesApplied,
