@@ -10,6 +10,8 @@ import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class HandQueuedRowsTest {
     private val awaiting = RowsAwaitingRestore()
@@ -44,7 +46,7 @@ class HandQueuedRowsTest {
     @Test
     fun rowsOfAQueueThatIsInThePlayerAreNotAddedTwice() {
         awaiting.restoreBegins()
-        awaiting.restoreEnds()
+        awaiting.restoreEnds(cutShort = false)
         awaiting.queued(track("x"), PLAY_NEXT, playerWasEmpty = false)
         awaiting.restoreBegins()
         assertEquals(emptyList(), awaiting.take())
@@ -63,6 +65,35 @@ class HandQueuedRowsTest {
         awaiting.queued(track("x"), APPEND, playerWasEmpty = true)
         awaiting.queued(track("y"), APPEND, playerWasEmpty = true)
         assertEquals(listOf("y"), awaiting.take().map { it.track.id.value })
+    }
+
+    @Test
+    fun rowsAloneInThePlayerWaitForTheRestoreThatReplacesOneCutShort() {
+        awaiting.restoreBegins()
+        awaiting.queued(track("x"), PLAY_NEXT, playerWasEmpty = true)
+        awaiting.restoreEnds(cutShort = true)
+        assertTrue(awaiting.awaitsSavedQueue(playing = false))
+        awaiting.restoreBegins()
+        assertEquals(listOf("a", "x"), restored(queue("a"), 0, awaiting.take()))
+        assertFalse(awaiting.awaitsSavedQueue(playing = false))
+    }
+
+    @Test
+    fun rowsInAQueueThatHoldsMoreDoNotOutliveARestoreCutShort() {
+        // The next one is made from the player's queue, which has them.
+        awaiting.restoreBegins()
+        awaiting.queued(track("x"), PLAY_NEXT, playerWasEmpty = false)
+        awaiting.restoreEnds(cutShort = true)
+        assertFalse(awaiting.awaitsSavedQueue(playing = false))
+        assertEquals(emptyList(), awaiting.take())
+    }
+
+    @Test
+    fun rowsTheListenerPlayedAreTheirOwnQueue() {
+        awaiting.queued(track("x"), APPEND, playerWasEmpty = true)
+        assertTrue(awaiting.awaitsSavedQueue(playing = false))
+        assertFalse(awaiting.awaitsSavedQueue(playing = true))
+        assertFalse(awaiting.awaitsSavedQueue(playing = false), "paused again")
     }
 
     @Test

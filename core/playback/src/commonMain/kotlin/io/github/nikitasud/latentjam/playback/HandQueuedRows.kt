@@ -19,11 +19,27 @@ internal class RowsAwaitingRestore {
     private val rows = mutableListOf<HandQueuedRow>()
     private var restores = 0
 
+    /** Whether the player holds nothing but what was queued into it while it was empty, and has not played it. */
+    private var alone = false
+
     /** Play next or Add to queue put [track] into a player that was empty before it, or was not. */
     fun queued(track: TrackDescriptor, insertion: SourceQueueInsertion, playerWasEmpty: Boolean) {
         // Rows queued before the player was emptied left with the rest of that queue.
         if (playerWasEmpty && restores == 0) rows.clear()
         if (playerWasEmpty || restores > 0 || rows.isNotEmpty()) rows += HandQueuedRow(track, insertion)
+        if (playerWasEmpty) alone = true
+    }
+
+    /**
+     * Whether what the player holds may still join the saved queue ([NowPlaying.awaitsSavedQueue]). Once the
+     * listener plays it, it is the queue they chose.
+     */
+    fun awaitsSavedQueue(playing: Boolean): Boolean {
+        if (alone && playing) {
+            alone = false
+            if (restores == 0) rows.clear()
+        }
+        return alone
     }
 
     /** The queue lost its last row of these tracks. */
@@ -35,18 +51,23 @@ internal class RowsAwaitingRestore {
         restores++
     }
 
-    /** The restore installed its queue, or gave way to another: either way nothing waits for it any more. */
-    fun restoreEnds() {
+    /**
+     * The restore installed its queue, or gave way to another: either way nothing waits for it any more. One that
+     * was [cutShort] is made again, and the rows that are alone in the player go on waiting for that one.
+     */
+    fun restoreEnds(cutShort: Boolean) {
         restores = (restores - 1).coerceAtLeast(0)
-        if (restores == 0) rows.clear()
+        if (restores == 0 && !(cutShort && alone)) clear()
     }
 
     /** Another queue took the player. */
     fun clear() {
         rows.clear()
+        alone = false
     }
 
-    fun take(): List<HandQueuedRow> = rows.toList().also { rows.clear() }
+    /** The rows for the saved queue that is now installed. */
+    fun take(): List<HandQueuedRow> = rows.toList().also { clear() }
 }
 
 /** This queue with [queued] added the way the player adds them: Play next right after the current row, the latest first. */

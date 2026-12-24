@@ -1127,6 +1127,7 @@ internal class AndroidPlaybackController(
         // one that landed before it and is still preparing.
         val requestGeneration = playRequests.restore() ?: return
         var begun = false
+        var cutShort = true
         try {
             withContext(Dispatchers.Main.immediate) {
                 pendingAdvance.invalidate()
@@ -1136,8 +1137,9 @@ internal class AndroidPlaybackController(
             restoreQueue(
                 requestGeneration, tracks, startIndex, positionMs, sourceTracks, smartContinuationIds, smartPlanPositions,
             )
+            cutShort = false
         } finally {
-            withContext(NonCancellable + Dispatchers.Main.immediate) { if (begun) awaitingRestore.restoreEnds() }
+            withContext(NonCancellable + Dispatchers.Main.immediate) { if (begun) awaitingRestore.restoreEnds(cutShort) }
         }
     }
 
@@ -1795,6 +1797,7 @@ internal class AndroidPlaybackController(
             playbackStart = AndroidPlaybackStarts.current.value,
             pausedAtItemEnd = pausedAtEndOfId != null && player?.playWhenReady == false &&
                 player.currentMediaItem?.mediaId == pausedAtEndOfId,
+            awaitsSavedQueue = awaitingRestore.awaitsSavedQueue(playing = player?.playWhenReady == true),
         )
     }
 

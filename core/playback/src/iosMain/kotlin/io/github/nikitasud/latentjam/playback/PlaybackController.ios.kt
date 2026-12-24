@@ -2761,6 +2761,7 @@ internal class IosPlaybackController(
             // The row played out and nothing moved on from it: what the sleep timer reads as the end of the track.
             pausedAtItemEnd = !playing && endedItemGeneration != NO_ENDED_ITEM &&
                 endedItemGeneration == playbackItemGeneration,
+            awaitsSavedQueue = awaitingRestore.awaitsSavedQueue(playing),
         )
         publishNowPlayingInfo(track)
     }

@@ -32,6 +32,8 @@ internal fun PlaybackRestoreEffect(
     // Here because this owner already holds the scan and the playlists, outside the app shell's one large function.
     SupersededTracksEffect(library, request, playlistsState)
     val restoreAttempt = remember { LaunchRestoreAttempt() }
+    // Before any tap on this screen can queue a track into the empty player.
+    SideEffect { savedQueueClaim.open { playback.state.value } }
     // The lock player's LatentJam button, after the unlock.
     val openRequested by PlayerOpenRequest.pending.collectAsState()
     LaunchedEffect(openRequested) {
@@ -50,18 +52,11 @@ internal fun PlaybackRestoreEffect(
         // An empty snapshot is the pre-permission state, not a library: consuming the one
         // restore attempt on it would silently skip the restore the first REAL load earns.
         if (loaded.isEmpty()) return@LaunchedEffect
-        restoreAttempt.spendOnRestore()
-        val saved = AppGraph.settings.resumePlayback.value ?: return@LaunchedEffect
-        try {
-            // A widget, Quick Settings, Bluetooth, or Android Auto may have resumed the platform
-            // session before this composition existed. Import that state before deciding whether
-            // launch restore is needed; replacing it here would pause live playback.
-            playback.synchronizeWithPlatformSession()
-            if (externalAudioOpener?.pending?.value != null) return@LaunchedEffect
-            // Something already sounding (an external controller, a fast user) wins outright.
-            if (!shouldApplySavedPlaybackAfterPlatformSync(playback.state.value)) {
-                return@LaunchedEffect
-            }
+        restoreAtLaunch(
+            playback, restoreAttempt, savedQueueClaim,
+            savedSession = { AppGraph.settings.resumePlayback.value },
+            fileWaiting = { externalAudioOpener?.pending?.value != null },
+        ) { saved ->
             restoreSavedQueue(
                 // A session that ended on a file opened from another app resumes it from the app's copy, while
                 // that copy lasts.
@@ -70,14 +65,6 @@ internal fun PlaybackRestoreEffect(
                 // hidden track, a folder switched off. The library still knows those.
                 onDevice = { id -> library.allKnownTracks().any { it.id.value == id } },
             )
-        } catch (cancelled: CancellationException) {
-            // The library is published again a moment after a launch that found new or retagged files (their
-            // genres are read and the list goes out richer), and that restarts this effect: the restore was
-            // cancelled while it connected to the platform session, the new run found the attempt spent, and that
-            // launch had no saved queue at all. A restore cut short is owed again; the run that replaces this one
-            // makes it, from the newer list, unless a file from another app is waiting by then.
-            restoreAttempt.restoreCutShort()
-            throw cancelled
         }
     }
 
@@ -131,6 +118,45 @@ internal fun PlaybackRestoreEffect(
         temporaryCopiesAtLaunch(namedTemporaryTracks(AppGraph.settings.resumePlayback.value, playback.state.value))
     }
 
+}
+
+/** The launch restore of [savedSession], made by [restore] unless the player has something else by then. */
+internal suspend fun restoreAtLaunch(
+    playback: PlaybackController,
+    attempt: LaunchRestoreAttempt,
+    claim: SavedQueueClaim,
+    savedSession: () -> ResumePlayback?,
+    fileWaiting: () -> Boolean,
+    restore: suspend (ResumePlayback) -> Unit,
+) {
+    attempt.spendOnRestore()
+    val saved = savedSession()
+    if (saved == null) {
+        claim.settle()
+        return
+    }
+    try {
+        // A widget, Quick Settings, Bluetooth, or Android Auto may have resumed the platform
+        // session before this composition existed. Import that state before deciding whether
+        // launch restore is needed; replacing it here would pause live playback.
+        playback.synchronizeWithPlatformSession()
+        if (fileWaiting()) {
+            // The file takes the restore's place. It may turn out not to be playable: the restore is owed until then.
+            attempt.restoreCutShort()
+            return
+        }
+        // Something already sounding (an external controller, a fast user) wins outright.
+        if (shouldApplySavedPlaybackAfterPlatformSync(playback.state.value, claim.owed)) restore(saved)
+        claim.settle()
+    } catch (cancelled: CancellationException) {
+        // The library is published again a moment after a launch that found new or retagged files (their
+        // genres are read and the list goes out richer), and that restarts the effect: the restore was
+        // cancelled while it connected to the platform session, the new run found the attempt spent, and that
+        // launch had no saved queue at all. A restore cut short is owed again; the run that replaces this one
+        // makes it, from the newer list, unless a file from another app is waiting by then.
+        attempt.restoreCutShort()
+        throw cancelled
+    }
 }
 
 /** Once per process, not per screen: a second screen of the app must not sweep what the first is waiting for. */

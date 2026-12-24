@@ -113,6 +113,8 @@ public const val PREVIOUS_RESTART_THRESHOLD_MS: Long = 3_000L
  *   while the sleep timer waits for the end of the track ([PlaybackController.setFinishingCurrentTrack]). It says the
  *   row was played out even where [durationMs] is unknown or longer than the audio. False on a player that moves on
  *   to the next row instead.
+ * @property awaitsSavedQueue The player holds only what the listener queued by hand while it was empty, and none of it
+ *   has played. A restore of the saved queue adds these rows to it; until then they do not replace that queue.
  */
 public data class NowPlaying(
     public val track: TrackDescriptor? = null,
@@ -129,6 +131,7 @@ public data class NowPlaying(
     public val smartPlanPositions: Map<TrackId, Int> = emptyMap(),
     public val playbackStart: PlaybackStart? = null,
     public val pausedAtItemEnd: Boolean = false,
+    public val awaitsSavedQueue: Boolean = false,
 )
 
 /**

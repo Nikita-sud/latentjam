@@ -11,19 +11,105 @@ import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.transformWhile
 
 /**
  * Startup must not erase a saved session; emptying an established queue must erase it. While [hold] keeps a
  * queue that was restored without some of its rows, what is written is the stored queue, not the shortened one.
+ * Rows that wait to join the stored queue ([claim]) are not written over it.
  */
 internal fun Flow<ResumePlayback?>.resumePlaybackWrites(
     hold: MutableStateFlow<HeldResumeQueue?>? = null,
+    claim: SavedQueueClaim = savedQueueClaim,
 ): Flow<ResumePlayback?> =
-    dropWhile { it == null }.map { live -> hold?.storedFor(live) ?: live }.distinctUntilChanged()
+    withoutRowsAwaiting(claim).dropWhile { it == null }.map { live -> hold?.storedFor(live) ?: live }.distinctUntilChanged()
+
+/**
+ * The saved session's claim to the player at launch. Until the launch restore has run its course, a track queued into
+ * the empty player is no new session: the restore adds it to the saved queue. Stored at once, it replaced that queue,
+ * which was then gone for good if the restore was cut short, or never came.
+ *
+ * It ends when the restore is done, or as soon as another session is stored: the saved one is then replaced anyway.
+ * A process no screen has opened makes no launch restore, so there it never begins.
+ */
+internal class SavedQueueClaim {
+    @Volatile private var now: (() -> NowPlaying)? = null
+
+    private val settledOnce = MutableStateFlow(false)
+    val settled: StateFlow<Boolean> = settledOnce
+
+    /** A screen is open and will restore the saved session, once per process. [now] is what the player shows. */
+    fun open(now: () -> NowPlaying) {
+        this.now = now
+    }
+
+    val owed: Boolean get() = now != null && !settledOnce.value
+
+    fun settle() {
+        settledOnce.value = true
+    }
+
+    /** Whether [live] only waits for the saved queue. */
+    fun holdsBack(live: ResumePlayback): Boolean =
+        owed && (now?.invoke()?.awaitsSavedQueue == true || isOvertaken(live))
+
+    /**
+     * Whether the player has another queue by now, and [live] was on its way when that one came. [live] can be let
+     * go: the player's state only ever moves on, and the session made of the newer one is still to come.
+     */
+    fun isOvertaken(live: ResumePlayback): Boolean {
+        val queue = now?.invoke()?.queue ?: return false
+        return live.queueTrackIds.isNotEmpty() && live.queueTrackIds.size != queue.size
+    }
+}
+
+/** This process's claim: opened and settled by the launch restore, read by the writer of the saved session. */
+internal val savedQueueClaim = SavedQueueClaim()
+
+private sealed interface SessionEvent {
+    class Live(val session: ResumePlayback?) : SessionEvent
+    data object ClaimSettled : SessionEvent
+    data object Ended : SessionEvent
+}
+
+/** The live sessions without those [claim] holds back; the last of them follows if the claim ends with it still live. */
+private fun Flow<ResumePlayback?>.withoutRowsAwaiting(claim: SavedQueueClaim): Flow<ResumePlayback?> = flow {
+    var heldBack: ResumePlayback? = null
+    val live = flow<SessionEvent> {
+        this@withoutRowsAwaiting.collect { emit(SessionEvent.Live(it)) }
+        emit(SessionEvent.Ended)
+    }
+    val events = merge(live, claim.settled.filter { it }.map { SessionEvent.ClaimSettled })
+    emitAll(
+        events.transformWhile { event ->
+            when (event) {
+                is SessionEvent.Live -> {
+                    val session = event.session
+                    heldBack = session?.takeIf(claim::holdsBack)
+                    if (heldBack == null) {
+                        if (session != null) claim.settle()
+                        emit(session)
+                    }
+                }
+                SessionEvent.ClaimSettled -> {
+                    heldBack?.takeUnless(claim::isOvertaken)?.let { emit(it) }
+                    heldBack = null
+                }
+                SessionEvent.Ended -> Unit
+            }
+            event !is SessionEvent.Ended
+        },
+    )
+}
 
 /**
  * A saved session restored from a library scan that could not see every song (a card that is out or still being

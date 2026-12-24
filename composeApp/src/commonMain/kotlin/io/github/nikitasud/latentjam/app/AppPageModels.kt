@@ -186,9 +186,12 @@ internal class ArtistVarietyApplier(
     }
 }
 
-/** An externally resumed platform queue always wins over reloading and pausing the saved queue. */
-internal fun shouldApplySavedPlaybackAfterPlatformSync(now: NowPlaying): Boolean =
-    now.track == null
+/**
+ * An externally resumed platform queue always wins over reloading and pausing the saved queue. Rows queued by hand
+ * into the empty player do not, while the launch restore is [owed]: they join the saved queue.
+ */
+internal fun shouldApplySavedPlaybackAfterPlatformSync(now: NowPlaying, owed: Boolean = false): Boolean =
+    now.track == null || (owed && now.awaitsSavedQueue)
 
 /**
  * Whether the player shows the saved queue after a restore that began at [choicesBefore]
