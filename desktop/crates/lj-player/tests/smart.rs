@@ -391,6 +391,39 @@ fn a_queue_that_ran_out_resumes_with_the_track_smart_adds() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The queue ran out a moment ago, and the first to hear of it is a command, not a tick.
+#[test]
+fn a_queue_that_ran_out_as_a_file_was_written_anew_resumes_too() {
+    let dir = temp_dir("smart-resume-reread");
+    let all = tracks(&dir, 4, 0.5);
+    for fit in [false, true] {
+        let (mut rig, requests) = smart_rig(None);
+        rig.send(Command::SetSmartQueueLength(1));
+        rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+        rig.send(Command::PlayTracks {
+            tracks: all.clone(),
+            index: 0,
+        });
+        let r = requests.only();
+        let mut second = vec![0f32; RATE as usize * 2];
+        rig.device.callback.lock().unwrap().as_mut().unwrap()(&mut second);
+        rig.send(if fit {
+            Command::TransitionFit {
+                outgoing: id("t0"),
+                incoming: id("t1"),
+                fit: None,
+            }
+        } else {
+            Command::Reread(Vec::new())
+        });
+        rig.send(answer(&r, &all[2], 1));
+        let s = state(&mut rig);
+        assert_eq!(s.track.as_ref().unwrap().id, id("t2"), "fit {fit}");
+        assert!(s.playing, "fit {fit}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A file opened from outside the library is a queue of its own in SMART: SMART does not plan on
 /// from it.
 #[test]

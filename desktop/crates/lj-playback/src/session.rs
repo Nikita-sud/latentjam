@@ -895,15 +895,14 @@ impl<O: SourceOpener> PlaybackSession<O> {
     }
 
     /// A fit read in the background has landed: the track queued behind the current one is
-    /// planned again with it when it is that seam's and the seam has not begun.
+    /// planned again with it when it is that seam's and the seam has not begun. [`poll`](Self::poll)
+    /// first, for the renderer's news: a seam that has begun is not planned again.
     pub fn transition_fit_arrived(
         &mut self,
         outgoing: &TrackId,
         incoming: &TrackId,
         fit: Option<TransitionFit>,
     ) {
-        // The renderer's news first: a seam that has begun is not planned again.
-        self.poll();
         if !self.seams.arrived(outgoing, incoming, fit) {
             return;
         }

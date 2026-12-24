@@ -591,8 +591,8 @@ impl PlayerCore {
         }
     }
 
-    /// Called after the session's news: a SMART queue that ran out while playing resumes with
-    /// the next track SMART adds.
+    /// Called after the session's news (by `hear_session` alone): a SMART queue that ran out while
+    /// playing resumes with the next track SMART adds.
     pub(super) fn note_smart_queue_end(&mut self) {
         if self.mode != ShuffleMode::Smart || !self.state.playing {
             return;

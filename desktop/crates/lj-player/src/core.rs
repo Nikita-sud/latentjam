@@ -813,9 +813,9 @@ impl PlayerCore {
 
     /// Opens the device again, keeping the queue, the place and whether it plays.
     fn rebuild(&mut self) {
+        self.hear_session();
         let pending = match self.session.as_mut() {
             Some(s) => {
-                s.poll();
                 let row = s.index().max(0) as usize;
                 let place =
                     (s.place()).unwrap_or_else(|| Place::new(row, 0, Some(StartCause::UserPick)));
@@ -1188,6 +1188,8 @@ impl PlayerCore {
                 incoming,
                 fit,
             } => {
+                // A seam that has begun is not planned again.
+                self.hear_session();
                 if let Some(s) = self.session.as_mut() {
                     s.transition_fit_arrived(&outgoing, &incoming, fit);
                 }
@@ -1199,9 +1201,9 @@ impl PlayerCore {
             Command::PlayNext(tracks) => self.insert(tracks, SourceQueueInsertion::PlayNext),
             Command::AddToQueue(tracks) => self.insert(tracks, SourceQueueInsertion::Append),
             Command::Reread(paths) => {
+                // Which song plays now, before one is taken for it.
+                self.hear_session();
                 if let Some(s) = self.session.as_mut() {
-                    // Which song plays now, before one is taken for it.
-                    s.poll();
                     s.reread(|t| {
                         let uri = t.audio_uri.as_deref().map(Path::new);
                         uri.is_some_and(|uri| paths.iter().any(|p| p == uri))
@@ -1882,6 +1884,15 @@ impl PlayerCore {
         }
     }
 
+    /// Takes in what the session has to tell. Everywhere but where the session goes: a SMART queue
+    /// that ran out is noted here, and only the first to hear of the end learns that it played.
+    fn hear_session(&mut self) {
+        if let Some(s) = self.session.as_mut() {
+            s.poll();
+        }
+        self.note_smart_queue_end();
+    }
+
     fn shutdown(&mut self) {
         let now = (self.clock)();
         if let Some(s) = self.session.as_mut() {
@@ -1970,12 +1981,9 @@ impl PlayerCore {
             self.ensure_session();
         }
         if let Some(s) = self.session.as_mut() {
-            s.poll();
+        self.hear_session();
+        if let Some(s) = self.session.as_mut() {
             let failures = s.take_failures();
-            self.note_smart_queue_end();
-            let Some(s) = self.session.as_mut() else {
-                return;
-            };
             for line in failure_notes(&failures) {
                 eprintln!("[player] {line}");
             }
