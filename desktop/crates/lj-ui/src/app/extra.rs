@@ -29,6 +29,7 @@ use super::m3u::M3;
 use super::stats::{Period, StatsData};
 use super::tagform::{self, BulkForm, BulkResult, Field, Saved, TagForm};
 use super::{Act, App, Message, Page};
+use crate::settings::Settings;
 use crate::strings as s;
 use crate::ui::menu::{Entry, Item as MenuItem};
 
@@ -292,6 +293,8 @@ pub enum X {
     RememberSearches(bool),
     SearchesChoice(HistoryChoice),
     AskClearSearches,
+    /// The settings could not be written.
+    SettingsNotSaved,
     ClearSearches,
     RemoveFolder(PathBuf),
     /// Asks before every hidden track comes back.
@@ -657,6 +660,25 @@ pub fn run_blocking<T: Send + 'static>(
     to: impl Fn(T) -> Message + Send + 'static,
 ) -> Task<Message> {
     blocking(f, to)
+}
+
+impl App {
+    /// Saves the settings and tells the listener when they could not be written: a switch that
+    /// keeps something private must not come back at the next start unsaid.
+    fn save_settings_or_tell(&self) -> Task<Message> {
+        let data = self.deps.dirs.data.clone();
+        self.settings.save(&data);
+        blocking(
+            move || Settings::wait_saved(&data),
+            |saved| {
+                if saved {
+                    Message::Nothing
+                } else {
+                    xm(X::SettingsNotSaved)
+                }
+            },
+        )
+    }
 }
 
 fn blocking<T: Send + 'static>(
@@ -2016,9 +2038,9 @@ impl App {
             X::HistorySwitch(on) => {
                 if on {
                     self.settings.save_history = true;
-                    self.settings.save(&self.deps.dirs.data);
+                    let saved = self.save_settings_or_tell();
                     self.send(Command::SetHistoryEnabled(true));
-                    return Task::none();
+                    return saved;
                 }
                 // The phone asks what happens to the history there is; with none, it does not ask.
                 // One that could not be read may be there: asked.
@@ -2051,18 +2073,16 @@ impl App {
                 self.x.dialog = Some(Dialog::SearchesOff);
                 Task::none()
             }
-            X::RememberSearches(on) => {
-                self.remember_searches(on);
-                Task::none()
-            }
+            X::RememberSearches(on) => self.remember_searches(on),
             X::SearchesChoice(c) => {
                 self.x.dialog = None;
-                self.remember_searches(false);
+                let saved = self.remember_searches(false);
                 match c {
-                    HistoryChoice::Keep => Task::none(),
-                    HistoryChoice::Delete => self.clear_searches(),
+                    HistoryChoice::Keep => saved,
+                    HistoryChoice::Delete => Task::batch([saved, self.clear_searches()]),
                 }
             }
+            X::SettingsNotSaved => self.tell(s::manage_failed().to_string()),
             X::AskClearSearches => {
                 self.x.dialog = Some(Dialog::ClearSearches);
                 Task::none()
@@ -2167,8 +2187,8 @@ impl App {
             X::WebFailed(address) => self.snack(format!("{}\n{address}", s::manage_failed()), None),
             X::RecentPick(q) => self.update(Message::SearchInput(q)),
             X::RecentForget(q) => {
-                self.x.stores.forget_search(&q);
-                Task::none()
+                let gone = self.x.stores.forget_search(&q);
+                self.searches_cleared(gone)
             }
             X::RecentClear => self.clear_searches(),
             X::Info(song) => {
@@ -2743,22 +2763,29 @@ impl App {
 
     fn history_off(&mut self, c: HistoryChoice) -> Task<Message> {
         self.settings.save_history = false;
-        self.settings.save(&self.deps.dirs.data);
+        let saved = self.save_settings_or_tell();
         self.send(Command::SetHistoryEnabled(false));
         if c == HistoryChoice::Delete {
-            return self.update_x(X::ClearHistory);
+            return Task::batch([saved, self.update_x(X::ClearHistory)]);
         }
-        Task::none()
+        saved
     }
 
-    fn remember_searches(&mut self, on: bool) {
+    fn remember_searches(&mut self, on: bool) -> Task<Message> {
         self.settings.remember_searches = on;
-        self.settings.save(&self.deps.dirs.data);
+        let saved = self.save_settings_or_tell();
         self.send(Command::SetRememberSearches(on));
+        saved
     }
 
     fn clear_searches(&mut self) -> Task<Message> {
-        if self.x.stores.clear_searches() {
+        let cleared = self.x.stores.clear_searches();
+        self.searches_cleared(cleared)
+    }
+
+    /// Says so when recent searches that were to go are still there.
+    fn searches_cleared(&mut self, cleared: bool) -> Task<Message> {
+        if cleared {
             Task::none()
         } else {
             self.tell(s::privacy_clear_failed().to_string())

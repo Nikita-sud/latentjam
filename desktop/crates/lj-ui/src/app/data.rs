@@ -629,12 +629,15 @@ impl Stores {
         self.reload_recent();
     }
 
-    pub fn forget_search(&mut self, q: &str) {
+    /// Forgets the query `q`; whether it did.
+    pub fn forget_search(&mut self, q: &str) -> bool {
         let _data = self.fresh_searches();
-        if let Err(e) = self.recent.remove(q) {
+        let removed = self.recent.remove(q);
+        if let Err(e) = &removed {
             eprintln!("[stores] recent searches: {e}");
         }
         self.reload_recent();
+        removed.is_ok()
     }
 
     /// Forgets every query; whether it did.

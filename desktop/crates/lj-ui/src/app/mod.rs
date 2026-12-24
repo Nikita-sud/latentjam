@@ -41,6 +41,8 @@ mod own_use_tests;
 pub mod pace;
 pub mod page_order;
 mod picked;
+#[cfg(test)]
+mod privacy_tests;
 pub mod release;
 pub mod search;
 pub mod smart_page;
