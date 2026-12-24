@@ -6,6 +6,7 @@
 
 use super::tests::*;
 use super::*;
+use crate::transport_fade::TRANSPORT_FADE_OUT_MS;
 
 /// Renders `frames` frames in blocks of 48 with nobody reading the news.
 fn unheard(renderer: &mut SessionRenderer, frames: usize) -> Vec<f32> {
@@ -293,3 +294,46 @@ fn a_gain_that_comes_during_a_change_by_hand_is_taken() {
     let out = left(&run(&mut session, &mut renderer, 48_000, 48));
     assert_eq!(out[47_999], 0.25);
 }
+
+/// The row that played in the queue before is no row of the new one.
+#[test]
+fn a_new_queue_whose_first_file_is_broken_plays_the_next() {
+    let opener = TestOpener::default()
+        .with("a", level(480_000, 0.1))
+        .with("b", level(480_000, 0.2))
+        .with("x", broken())
+        .with("c", level(480_000, 0.3));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.play(vec![track("a"), track("b")], 1);
+    run(&mut session, &mut renderer, 24_000, 48);
+    session.play(vec![track("x"), track("c")], 0);
+    let out = left(&run(&mut session, &mut renderer, 24_000, 48));
+    assert_eq!(shown(&session), (true, 1, Some("c".into())));
+    assert_eq!(out[23_999], 0.3);
+}
+
+/// The last song runs out at any moment of its pause's fade; a row picked before that is known
+/// here plays.
+#[test]
+fn a_row_picked_as_the_song_ends_under_its_pause_plays() {
+    for left_ms in 1..=TRANSPORT_FADE_OUT_MS + 2 {
+        let opener = TestOpener::default()
+            .with("a", level(48_000, 0.1))
+            .with("b", level(480_000, 0.2));
+        let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+        session.play(vec![track("b"), track("a")], 1);
+        run(
+            &mut session,
+            &mut renderer,
+            48_000 - left_ms as usize * 48,
+            48,
+        );
+        session.pause();
+        unheard(&mut renderer, 9_600);
+        session.play_at(0);
+        let out = left(&run(&mut session, &mut renderer, 24_000, 48));
+        assert!(session.is_playing(), "{left_ms} ms before its end");
+        assert_eq!(out[23_999], 0.2, "{left_ms} ms before its end");
+    }
+}
+

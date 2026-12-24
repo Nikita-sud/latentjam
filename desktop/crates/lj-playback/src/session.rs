@@ -574,6 +574,8 @@ impl<O: SourceOpener> PlaybackSession<O> {
         position_ms: i64,
     ) {
         self.queue = tracks;
+        // What still sounds is no row of this queue.
+        self.index = -1;
         self.failed_ahead.clear();
         self.ledger.forget_queued();
         let place = Place::new(start_index, position_ms, Some(StartCause::UserPick));
@@ -1783,7 +1785,9 @@ impl SessionRenderer {
                         }
                         self.fade_gain = 0.0;
                     }
-                } else if self.fade.pause_pending() {
+                } else if self.fade.pause_pending() && self.state == RunState::Playing {
+                    // (Not where the last track ended in this very step: nothing is left to
+                    // pause, and one that comes now is begun as after any end.)
                     self.state = RunState::Paused;
                     self.emit(Event::Paused);
                 }
