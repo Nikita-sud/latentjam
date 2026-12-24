@@ -6,6 +6,8 @@ package io.github.nikitasud.latentjam.history
 
 import io.github.nikitasud.latentjam.smart.TrackId
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
+import io.github.nikitasud.latentjam.smart.text.isSameName
+import io.github.nikitasud.latentjam.smart.text.nameKey
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -38,7 +40,7 @@ public fun SmartExclusionState.matcher(
 /** Artist exclusions match metadata robustly without changing the artist shown to the listener. */
 public fun SmartExclusionState.excludesArtist(artist: String?): Boolean {
     val normalized = artist?.trim()?.takeIf(String::isNotEmpty) ?: return false
-    return artists.any { it.equals(normalized, ignoreCase = true) }
+    return artists.any { isSameName(it, normalized) }
 }
 
 public interface SmartExclusionStore {
@@ -77,7 +79,7 @@ public class SmartExclusions(
     public suspend fun excludeArtist(artist: String) {
         val normalized = artist.trim().takeIf(String::isNotEmpty) ?: return
         update { state ->
-            if (state.artists.any { it.equals(normalized, ignoreCase = true) }) {
+            if (state.artists.any { isSameName(it, normalized) }) {
                 state
             } else {
                 state.copy(artists = state.artists + normalized)
@@ -90,7 +92,7 @@ public class SmartExclusions(
         update { state ->
             state.copy(
                 artists = state.artists
-                    .filterNot { it.equals(normalized, ignoreCase = true) }
+                    .filterNot { isSameName(it, normalized) }
                     .toSet(),
             )
         }
@@ -170,14 +172,15 @@ public class SmartExclusions(
                 line.isNotBlank() -> others += line
             }
         }
-        return SmartExclusionState(tracks, artists) to others
+        // An earlier version kept a row for each Unicode form of one name.
+        return SmartExclusionState(tracks, artists.distinctBy { nameKey(it) ?: it }.toCollection(LinkedHashSet())) to others
     }
 
     private fun SmartExclusionState.normalized(): SmartExclusionState = copy(
         trackIds = trackIds.filterTo(LinkedHashSet()) { it.value.isNotBlank() },
-        // One row an artist, as excludeArtist keeps it: the first spelling stays, a second in another case adds nothing.
+        // One row an artist, as excludeArtist keeps it: the first spelling stays, a second of the same name adds nothing.
         artists = artists.mapNotNull { it.trim().takeIf(String::isNotEmpty) }
-            .distinctBy(String::lowercase)
+            .distinctBy { nameKey(it) ?: it }
             .toCollection(LinkedHashSet()),
     )
 }

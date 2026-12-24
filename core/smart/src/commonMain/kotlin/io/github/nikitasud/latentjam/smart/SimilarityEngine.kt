@@ -7,6 +7,7 @@ package io.github.nikitasud.latentjam.smart
 import io.github.nikitasud.latentjam.smart.cluster.LibraryVectorCoverage
 import io.github.nikitasud.latentjam.smart.cluster.LibraryVectorRows
 import io.github.nikitasud.latentjam.smart.cluster.LibraryVectorSpace
+import io.github.nikitasud.latentjam.smart.text.nameKey
 import kotlin.time.TimeSource
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -448,15 +449,16 @@ public interface SimilarityEngine {
 
     /**
      * The test "Don't recommend artist" [names] (credits as the library shows them) put on a track: whether any of them
-     * hides it. By default the display credit must equal one; an engine that resolves artist lists also matches by
+     * hides it. By default the display credit must be one, in any spelling the library files under it ([nameKey]); an engine that resolves artist lists also matches by
      * artist keys and whole credit segments. Build it once per set of names and test every track with it.
      */
     public fun artistExclusion(names: Collection<String>): (TrackDescriptor) -> Boolean {
         val wanted = names.mapNotNull { it.trim().takeIf(String::isNotEmpty) }
         if (wanted.isEmpty()) return { false }
+        val keys = wanted.mapNotNullTo(HashSet(), ::nameKey)
         return { track ->
             val credit = track.artist?.trim()?.takeIf(String::isNotEmpty)
-            credit != null && wanted.any { it.equals(credit, ignoreCase = true) }
+            credit != null && (wanted.any { it.equals(credit, ignoreCase = true) } || nameKey(credit) in keys)
         }
     }
 

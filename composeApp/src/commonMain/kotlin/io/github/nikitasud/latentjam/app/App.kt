@@ -6,6 +6,7 @@ package io.github.nikitasud.latentjam.app
 
 import io.github.nikitasud.latentjam.history.PickSurface
 import io.github.nikitasud.latentjam.smart.idList
+import io.github.nikitasud.latentjam.smart.text.isSameName
 import io.github.nikitasud.latentjam.smart.associateById
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Animatable
@@ -3991,7 +3992,7 @@ private fun AppShell(
             // The excluded names that hide this track, by the same test SMART uses ("Queen" hides "Queen feat. David
             // Bowie"); the display match until that test, off Main, has answered.
             val hidingArtists by produceState(
-                smartExclusionState.artists.filterTo(LinkedHashSet()) { it.equals(artist, ignoreCase = true) } as Set<String>,
+                smartExclusionState.artists.filterTo(LinkedHashSet()) { artist != null && isSameName(it, artist) } as Set<String>,
                 target, smartExclusionState,
             ) {
                 value = withContext(Dispatchers.Default) { artistsHiding(target, smartExclusionState) }

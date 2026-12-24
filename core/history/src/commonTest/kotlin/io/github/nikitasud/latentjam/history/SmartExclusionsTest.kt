@@ -157,4 +157,26 @@ class SmartExclusionsTest {
             this.lines = lines
         }
     }
+
+    @Test
+    fun anArtistInEitherUnicodeFormIsOneRow() = runTest {
+        val composed = "Beyonc\u00E9"
+        val decomposed = "Beyonce\u0301"
+        val hex = { text: String -> text.encodeToByteArray().joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') } }
+        val exclusions = SmartExclusions(FakeStore())
+        exclusions.excludeArtist(composed)
+        exclusions.excludeArtist("$decomposed ")
+        exclusions.merge(SmartExclusionState(artists = setOf(decomposed)))
+        assertEquals(setOf(composed), exclusions.state.value.artists)
+        assertEquals(true, exclusions.state.value.excludesArtist(decomposed))
+        exclusions.includeArtist(decomposed)
+        assertEquals(emptySet(), exclusions.state.value.artists)
+
+        // Both rows, as 0.9.9 could store them, are read as one, and one tap takes both back.
+        val old = FakeStore(lines = listOf("A:${hex(decomposed)}", "A:${hex(composed)}"))
+        val restored = SmartExclusions(old)
+        assertEquals(setOf(decomposed), restored.load().artists)
+        restored.includeArtist(composed)
+        assertEquals(emptyList(), old.lines)
+    }
 }

@@ -73,4 +73,16 @@ internal class ArtistExclusionTest {
         )
         kotlin.test.assertNull(engine.placeholderDedupKey(TrackDescriptor(TrackId("z"), title = "Song", artist = "Someone"), listOf("k")))
     }
+
+    /** One row of the list stands for every spelling the library files as that artist, so it hides them all. */
+    @Test
+    fun `an excluded artist hides every spelling the library files under it`() {
+        for (artistSets in listOf(true, false)) {
+            val hides = engine(artistSets).artistExclusion(listOf("Beyonc\u00E9", "Mi Ami"))
+            for (credit in listOf("Beyonce\u0301", "BEYONCE\u0301 ", "Mi\u200C Ami", "Mi  Ami", "M\u200Di Ami")) {
+                assertTrue(hides(track(credit)), "$artistSets $credit")
+            }
+            assertFalse(hides(track("Beyonce Band")))
+        }
+    }
 }
