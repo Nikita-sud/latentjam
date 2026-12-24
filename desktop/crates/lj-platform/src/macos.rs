@@ -28,7 +28,7 @@ pub use open::on_files_opened;
 pub use patch::{clear_window_patch, set_window_patch, set_window_patch_if, WindowPatch};
 pub use window::{
     hide_all_windows, hide_window, on_reopen, on_title_bar_height, on_will_terminate,
-    on_window_visibility, show_window, title_bar_height, window_is_visible,
+    on_window_visibility, quit_app, show_window, title_bar_height, window_is_visible,
 };
 
 /// Runs `work` on the main thread once what the main thread is doing now is over. Called from

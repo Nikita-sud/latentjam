@@ -18,8 +18,11 @@ rfd = "0.18"
 # Linux only: the media controls (MPRIS) over our own D-Bus client. The tests use it everywhere.
 [target.'cfg(target_os = "linux")'.dependencies]
 lj-dbus.workspace = true
-# A move to the Trash that never replaces a file (`renameat2`, trash/freedesktop.rs). Already in
-# the build through the sound and window libraries.
+
+# A move to the Trash that never replaces a file (`renameat2`, trash/freedesktop.rs) and the
+# signals that ask the program to end (signals.rs). Already in the build through the sound and
+# window libraries.
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [dev-dependencies]

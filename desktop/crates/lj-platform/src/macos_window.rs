@@ -150,6 +150,11 @@ pub fn hide_all_windows() {
     }
 }
 
+/// Ends the app as ⌘Q does ([`on_will_terminate`] is called); from any thread.
+pub fn quit_app() {
+    on_main(|mtm| NSApplication::sharedApplication(mtm).terminate(None));
+}
+
 /// Calls `handler` with whether any part of the window can be seen on a screen, at once with the
 /// answer of the moment and then each time the answer changes. It is `false` while the window is
 /// taken away by [`hide_window`], the app is hidden (⌘H), the window is in the Dock, fully

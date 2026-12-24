@@ -363,6 +363,21 @@ fn main() -> std::process::ExitCode {
             writing.wait();
         }
     };
+    // `kill`, Ctrl+C in a terminal and the end of a session elsewhere than on Windows: the same
+    // end as Quit.
+    #[cfg(unix)]
+    {
+        #[cfg(target_os = "macos")]
+        let quit = lj_platform::quit_app;
+        #[cfg(not(target_os = "macos"))]
+        let quit = {
+            let to_window = to_window.clone();
+            move || to_window.send(lj_ui::Outside::Quit)
+        };
+        if let Err(e) = lj_platform::on_quit_signal(quit) {
+            eprintln!("[app] signals end the program without its saving: {e}");
+        }
+    }
     // Quit on macOS (the menu, ⌘Q, the Dock, logging out) ends the program without coming back
     // from the window's loop, so the lines after it never run: the save is done here. The window
     // could not answer while a file is finished: it goes first.
