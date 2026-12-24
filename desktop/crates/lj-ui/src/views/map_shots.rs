@@ -869,6 +869,28 @@ fn clicks_keys_and_buttons_act_on_the_regions() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Enter plays the region chosen, or the queue's row when that was picked after it.
+#[test]
+fn enter_on_the_map_plays_what_was_picked_last() {
+    use iced::keyboard::{key::Named, Key, Modifiers};
+    let root = scratch("enter");
+    let stand = synthetic(200, 4, 5);
+    let mut r = renderer("tiny-skia").expect("the software renderer");
+    let mut a = ready(&root, true, 1280.0, 800.0, &stand);
+    settle(&mut r, &mut a);
+    let rows: Vec<_> = (a.lib.core.iter().take(3))
+        .map(lj_player::TrackDescriptor::from)
+        .collect();
+    a.ps.queue = Arc::from(rows);
+    a.panel = Some(crate::app::Panel::Queue);
+    let enter = Key::Named(Named::Enter);
+    let _ = a.update(Message::Queue(crate::app::QueueEvent::Press(1)));
+    assert_eq!(a.map_key_for(&enter, Modifiers::empty()), None);
+    let _ = a.update(Message::Key(Key::Named(Named::Tab), Modifiers::empty()));
+    assert!(a.map_key_for(&enter, Modifiers::empty()).is_some());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The map drawn before a scan stays until its new one is built: its dots are the same songs.
 #[test]
 fn a_dot_stays_its_song_when_the_library_changes_under_the_map() {

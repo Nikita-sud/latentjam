@@ -1440,11 +1440,12 @@ impl App {
         }
     }
 
-    /// Row `i` of the queue is what the keys act on now, not the page's rows.
+    /// Row `i` of the queue is what the keys act on now, not the page's rows or cards.
     fn pick_queue_row(&mut self, i: usize) {
         self.queue_sel = Some(i);
         self.queue_sel_id = self.ps.queue.get(i).map(|t| t.id.clone());
         self.list.sel.clear();
+        self.fy.cursor = None;
     }
 
     /// The queue's row the keys act on: picked last, and its list on screen.
@@ -1898,7 +1899,9 @@ impl App {
             Action::Rename if self.big => {}
             Action::Rename => return self.key_rename(),
             Action::Focus(_) => {}
-            Action::MoveItem(d) if self.pages_open() => self.key_move_page(d),
+            Action::MoveItem(d) if self.pages_open() && self.queue_in_hand().is_none() => {
+                self.key_move_page(d)
+            }
             Action::MoveItem(d) => {
                 let in_playlist = matches!(self.page, Page::Playlist(super::extra::PlRef::User(_)))
                     && !self.x.pl_positions.is_empty()

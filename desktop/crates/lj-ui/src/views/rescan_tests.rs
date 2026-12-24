@@ -421,6 +421,48 @@ fn the_keys_act_on_the_list_clicked_last() {
     assert_eq!(hidden(&a), 1);
 }
 
+/// A page with a cursor of its own (For You's cards, the Map's regions, Settings' pages) takes the
+/// keys over from the queue when its cursor moves, and gives them up to a row picked there.
+#[test]
+fn the_keys_act_on_a_pages_own_cursor_or_the_queue_whichever_was_used_last() {
+    use crate::app::map::Mp;
+    use crate::app::page_order::{order, Po};
+    use iced::keyboard::{key::Named, Key, Modifiers};
+    let root = scratch("rescan-cursors");
+    let mut a = window(&root, six());
+    a.panel = Some(Panel::Queue);
+    queue(&mut a, &["A", "B", "C"], 0);
+    let pick = |a: &mut App| {
+        let _ = a.update(Message::Queue(QueueEvent::Press(1)));
+        assert_eq!(a.queue_sel, Some(1));
+    };
+    let _ = a.update(Message::Go(Page::ForYou));
+    a.foryou_build_now();
+    for arrow in [Named::ArrowRight, Named::ArrowDown] {
+        pick(&mut a);
+        assert_eq!(a.fy.cursor, None, "the queue has the keys");
+        let _ = a.update(Message::Key(Key::Named(arrow), Modifiers::empty()));
+        assert!(a.fy.cursor.is_some());
+        assert_eq!(a.queue_sel, None, "{arrow:?}: the card has the keys");
+    }
+
+    pick(&mut a);
+    let _ = a.update(Message::Map(Mp::Select(0)));
+    assert_eq!(a.queue_sel, None, "the region has the keys");
+
+    let _ = a.update(Message::Go(Page::Settings));
+    let _ = a.update(Message::X(X::Section(crate::app::extra::Section::Pages)));
+    pick(&mut a);
+    let first = order(&a.settings)[0];
+    let _ = a.update(Message::Pages(Po::Choose(first)));
+    assert_eq!(a.queue_sel, None, "the row of Pages has the keys");
+    pick(&mut a);
+    key(&mut a, Action::MoveItem(1));
+    assert_eq!(order(&a.settings)[0], first, "the page stays");
+    assert_eq!(queue_row(&a).as_deref(), Some("B"));
+    assert_eq!(a.queue_sel, Some(2), "the queue's row moves");
+}
+
 #[test]
 fn over_the_big_player_no_key_reaches_the_page_behind_it() {
     let root = scratch("rescan-big");

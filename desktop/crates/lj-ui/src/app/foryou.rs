@@ -1114,8 +1114,7 @@ impl App {
                 self.foryou_count_of(i, j)
             }
         };
-        self.fy.cursor = Some(next);
-        self.foryou_reveal(next)
+        self.foryou_put(next)
     }
 
     /// ↑ ↓ go from row to row (to the card under the one left, the hero above the first row),
@@ -1177,8 +1176,14 @@ impl App {
                 }
             }
         };
-        self.fy.cursor = Some(next);
-        self.foryou_reveal(next)
+        self.foryou_put(next)
+    }
+
+    /// The keys are on card `n` now, not on the queue's row.
+    fn foryou_put(&mut self, n: usize) -> Task<Message> {
+        self.fy.cursor = Some(n);
+        self.queue_sel = None;
+        self.foryou_reveal(n)
     }
 
     /// Scrolls the page and the card's row so card `n` is in view.
