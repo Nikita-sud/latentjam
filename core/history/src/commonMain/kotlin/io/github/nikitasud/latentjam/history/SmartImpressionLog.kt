@@ -4,7 +4,6 @@
  */
 package io.github.nikitasud.latentjam.history
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -118,10 +117,11 @@ public class SmartImpressionLog(
 
     public suspend fun recordFavorites(events: List<SmartFavoriteEvent>): Unit = write(events.map { serialize(it) })
 
-    /** Streams every line, oldest first (the debug export, the recorder's presses). A cancelled read is thrown on. */
-    public suspend fun forEachLine(line: (String) -> Unit): Unit = mutex.withLock {
-        runCatching { store.forEachLine(line) }.onFailure { if (it is CancellationException) throw it }
-    }
+    /**
+     * Streams every line, oldest first (the debug export, the recorder's presses). A read that fails or is cancelled
+     * part way throws: the lines handed over until then are not the whole log, and the caller has to know.
+     */
+    public suspend fun forEachLine(line: (String) -> Unit): Unit = mutex.withLock { store.forEachLine(line) }
 
     /**
      * Empties the log, or throws what the store threw: unlike a line that could not be written, which costs a

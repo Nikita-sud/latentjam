@@ -83,6 +83,9 @@ class SmartLogRecorder(
     private class Press(val queue: String, val atMs: Long, val keys: Set<String>)
     private val pressMutex = Mutex()
     private var pressLog: ArrayDeque<Press>? = null
+
+    /** This process's own presses while the log could not be read ([pressLog] null), newest first. */
+    private val ownPresses = ArrayDeque<Press>()
     private val engaged = HashSet<String>()
 
     init {
@@ -110,7 +113,12 @@ class SmartLogRecorder(
         try {
             if (plan == 0) {
                 val keys = rows.take(SmartPlanLog.SHOWN_ROWS).mapNotNullTo(HashSet()) { it.trackKey.takeIf(String::isNotEmpty) }
-                pressMutex.withLock { pressesLoaded().addFirst(Press(queue, at, keys)); trimPresses() }
+                pressMutex.withLock {
+                    pressesLoaded()
+                    val held = pressLog ?: ownPresses
+                    held.addFirst(Press(queue, at, keys))
+                    trimPresses(held)
+                }
             }
         } finally {
             // Also when cancelled while the presses were read: the tracker has the plan already.
@@ -132,8 +140,13 @@ class SmartLogRecorder(
         }
     }
 
-    /** The press list, read from the log on first use (plan-0 rows within the first shown rows, grouped by queue). */
-    private suspend fun pressesLoaded(): ArrayDeque<Press> = pressLog ?: run {
+    /**
+     * The press list, read from the log on first use (plan-0 rows within the first shown rows, grouped by queue). After
+     * a read that failed part way it is what could be read, with this process's own presses, and the log is read again
+     * at the next use: kept for good, that part was all SMART knew of earlier queues until the app was restarted.
+     */
+    private suspend fun pressesLoaded(): List<Press> = pressLog ?: run {
+        var whole = true
         val byQueue = LinkedHashMap<String, Pair<Long, MutableSet<String>>>()
         try {
             log.forEachLine { line ->
@@ -148,14 +161,26 @@ class SmartLogRecorder(
             // Not an empty log: kept as one, every later press of the process saw no presses before it.
             throw cancelled
         } catch (_: Throwable) {
-            // Best effort: what could be read is what there is.
+            // Best effort: what could be read is what there is for now.
+            whole = false
         }
-        ArrayDeque(byQueue.entries.sortedByDescending { it.value.first }.take(MAX_PRESSES).map { Press(it.key, it.value.first, it.value.second) })
-            .also { pressLog = it }
+        val presses = ArrayDeque(byQueue.entries.sortedByDescending { it.value.first }.take(MAX_PRESSES).map { Press(it.key, it.value.first, it.value.second) })
+        if (ownPresses.isNotEmpty()) {
+            // Their lines may be in the log by now, or still on their way to it.
+            val own = ownPresses.mapTo(HashSet()) { it.queue }
+            presses.removeAll { it.queue in own }
+            presses.addAll(0, ownPresses)
+            trimPresses(presses)
+        }
+        if (whole) {
+            pressLog = presses
+            ownPresses.clear()
+        }
+        presses
     }
 
     /** Clear listening history: the presses go with the log. */
-    suspend fun forgetPresses(): Unit = pressMutex.withLock { pressLog = ArrayDeque(); engaged.clear() }
+    suspend fun forgetPresses(): Unit = pressMutex.withLock { pressLog = ArrayDeque(); ownPresses.clear(); engaged.clear() }
 
     /**
      * Clear listening history, everything this recorder holds: the presses, the running queue's open plan rows
@@ -176,9 +201,8 @@ class SmartLogRecorder(
         }
     }
 
-    private fun trimPresses() {
-        val l = pressLog ?: return
-        while (l.size > MAX_PRESSES) l.removeLast()
+    private fun trimPresses(presses: ArrayDeque<Press>) {
+        while (presses.size > MAX_PRESSES) presses.removeLast()
     }
 
     /** Every playback snapshot the history recorder sees (~2 per second while playing). */
@@ -226,12 +250,19 @@ class SmartLogRecorder(
 /**
  * The impression log as one text for the debug export (product checks only): a header naming the format, then every
  * line, oldest first. Called off the main thread by the export's [LocalBackupFileExchange]; the log is capped
- * ([SmartImpressionLog.DEFAULT_CAP_BYTES]), so the text is bounded too.
+ * ([SmartImpressionLog.DEFAULT_CAP_BYTES]), so the text is bounded too. A log that cannot be read to its end gives
+ * what could be read, and a last line that says so.
  */
 internal fun exportSmartLogText(log: SmartImpressionLog): String = kotlinx.coroutines.runBlocking {
     buildString {
         append("# LatentJam SMART impression log; si1 = offered track, so1 = its outcome (see SmartImpressionLog.kt)\n")
-        log.forEachLine { append(it).append('\n') }
+        try {
+            log.forEachLine { append(it).append('\n') }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            append("# the log could not be read to its end\n")
+        }
     }
 }
 

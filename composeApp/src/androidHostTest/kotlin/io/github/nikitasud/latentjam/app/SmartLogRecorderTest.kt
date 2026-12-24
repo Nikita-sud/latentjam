@@ -133,6 +133,66 @@ class SmartLogRecorderTest {
     }
 
     @Test
+    fun aPressReadThatFailedIsReadAgainAndKeepsThisProcesssOwnPresses() = runTest {
+        val store = Lines()
+        val before = SmartLogRecorder(SmartImpressionLog(store), backgroundScope, clock = { 1_000L })
+        before.planned("q1", 0, 0, "m", listOf(row("a")))
+        before.planned("q2", 0, 0, "m", listOf(row("b")))
+        runCurrent()
+        store.append(SmartImpressionLog.serialize(SmartOutcome(1_500L, "q1", 0, 1, "ka", SmartOutcomeKind.PLAYED)) + "\n")
+        // The next process: storage gives out in the middle of its first reads.
+        var broken = true
+        val failing = object : SmartLogStore by store {
+            override suspend fun forEachLine(line: (String) -> Unit) {
+                if (!broken) return store.forEachLine(line)
+                line(store.text.lines().first())
+                error("I/O error")
+            }
+        }
+        val again = SmartLogRecorder(SmartImpressionLog(failing), backgroundScope, clock = { 2_000L })
+        // What could be read is used.
+        assertEquals(listOf(setOf("ka")), again.recentPresses(2_500L, 10_000L, 5))
+        again.planned("q3", 0, 0, "m", listOf(row("c")))
+        assertEquals(listOf(setOf("kc"), setOf("ka")), again.recentPresses(2_500L, 10_000L, 5))
+        assertEquals(emptySet(), again.engagedKeys())
+
+        broken = false
+        // Its own press counts once, whether or not its lines have reached the log by now.
+        assertEquals(setOf("ka"), again.engagedKeys())
+        assertEquals(listOf(setOf("kc"), setOf("ka"), setOf("kb")), again.recentPresses(2_500L, 10_000L, 5))
+        runCurrent()
+        again.planned("q4", 0, 0, "m", listOf(row("d")))
+        assertEquals(listOf(setOf("kd"), setOf("kc"), setOf("ka"), setOf("kb")), again.recentPresses(2_500L, 10_000L, 5))
+    }
+
+    @Test
+    fun clearingTheHistoryAlsoForgetsPressesHeldWhileTheLogCouldNotBeRead() = runTest {
+        val store = Lines()
+        val failing = object : SmartLogStore by store {
+            override suspend fun forEachLine(line: (String) -> Unit) = error("I/O error")
+        }
+        val recorder = SmartLogRecorder(SmartImpressionLog(failing), backgroundScope, clock = { 2_000L })
+        recorder.planned("q1", 0, 0, "m", listOf(row("a")))
+        assertEquals(listOf(setOf("ka")), recorder.recentPresses(2_500L, 10_000L, 5))
+        recorder.forgetPresses()
+        assertEquals(emptyList(), recorder.recentPresses(2_500L, 10_000L, 5))
+    }
+
+    @Test
+    fun theDebugExportKeepsWhatCouldBeRead() {
+        val store = Lines().apply { text.append("one\ntwo\n") }
+        val failing = object : SmartLogStore by store {
+            override suspend fun forEachLine(line: (String) -> Unit) {
+                line("one")
+                error("I/O error")
+            }
+        }
+        val text = exportSmartLogText(SmartImpressionLog(failing))
+        assertTrue("\none\n" in text, text)
+        assertTrue(text.trimEnd().lines().last().startsWith("#"), text)
+    }
+
+    @Test
     fun nothingIsLoggedWhileHistoryIsOff() = runTest {
         val store = Lines()
         val recorder = SmartLogRecorder(SmartImpressionLog(store), backgroundScope, enabled = { false })
