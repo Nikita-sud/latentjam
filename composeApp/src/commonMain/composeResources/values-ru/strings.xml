@@ -1003,6 +1003,7 @@
     <string name="details_plays_none">Ещё не слушали</string>
     <string name="details_original_year">Первое издание</string>
     <string name="cd_details_close">Вернуться к обложке</string>
+    <string name="cd_sheet_handle">Маркер перемещения</string>
     <string name="player_mode_title">Режим воспроизведения</string>
     <string name="player_mode_off">По порядку</string>
     <string name="player_mode_shuffle">Перемешать</string>

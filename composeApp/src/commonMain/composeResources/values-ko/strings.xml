@@ -866,6 +866,7 @@
     <string name="details_plays_none">아직 재생하지 않음</string>
     <string name="details_original_year">첫 발매</string>
     <string name="cd_details_close">커버로 돌아가기</string>
+    <string name="cd_sheet_handle">드래그 핸들</string>
     <string name="player_mode_title">재생 모드</string>
     <string name="player_mode_off">순서대로</string>
     <string name="player_mode_shuffle">셔플</string>

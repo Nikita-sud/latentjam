@@ -926,6 +926,7 @@
     <string name="details_plays_none">Pas encore écouté</string>
     <string name="details_original_year">Première sortie</string>
     <string name="cd_details_close">Retour à la pochette</string>
+    <string name="cd_sheet_handle">Poignée de déplacement</string>
     <string name="player_mode_title">Mode de lecture</string>
     <string name="player_mode_off">Dans l’ordre</string>
     <string name="player_mode_shuffle">Lecture aléatoire</string>

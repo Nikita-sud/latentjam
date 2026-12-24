@@ -921,6 +921,7 @@
     <string name="details_plays_none">Non ancora ascoltato</string>
     <string name="details_original_year">Prima pubblicazione</string>
     <string name="cd_details_close">Torna alla copertina</string>
+    <string name="cd_sheet_handle">Punto di trascinamento</string>
     <string name="player_mode_title">Modalità di riproduzione</string>
     <string name="player_mode_off">In ordine</string>
     <string name="player_mode_shuffle">Riproduzione casuale</string>

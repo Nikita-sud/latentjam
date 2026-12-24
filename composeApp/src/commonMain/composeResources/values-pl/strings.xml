@@ -1010,6 +1010,7 @@
     <string name="details_plays_none">Jeszcze nie odtwarzano</string>
     <string name="details_original_year">Pierwsze wydanie</string>
     <string name="cd_details_close">Wróć do okładki</string>
+    <string name="cd_sheet_handle">Uchwyt do przeciągania</string>
     <string name="player_mode_title">Tryb odtwarzania</string>
     <string name="player_mode_off">Po kolei</string>
     <string name="player_mode_shuffle">Odtwarzanie losowe</string>

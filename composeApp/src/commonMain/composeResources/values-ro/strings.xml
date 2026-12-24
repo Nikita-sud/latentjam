@@ -952,6 +952,7 @@
     <string name="details_plays_none">Neascultată încă</string>
     <string name="details_original_year">Prima lansare</string>
     <string name="cd_details_close">Înapoi la copertă</string>
+    <string name="cd_sheet_handle">Ghidaj de tragere</string>
     <string name="player_mode_title">Mod de redare</string>
     <string name="player_mode_off">În ordine</string>
     <string name="player_mode_shuffle">Redare aleatorie</string>

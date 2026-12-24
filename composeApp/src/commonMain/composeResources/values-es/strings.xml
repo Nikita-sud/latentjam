@@ -921,6 +921,7 @@
     <string name="details_plays_none">Aún no se ha reproducido</string>
     <string name="details_original_year">Primera publicación</string>
     <string name="cd_details_close">Volver a la carátula</string>
+    <string name="cd_sheet_handle">Controlador de arrastre</string>
     <string name="player_mode_title">Modo de reproducción</string>
     <string name="player_mode_off">En orden</string>
     <string name="player_mode_shuffle">Reproducción aleatoria</string>

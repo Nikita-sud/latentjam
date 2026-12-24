@@ -1108,6 +1108,7 @@
     <string name="details_plays_none">لم يُشغَّل بعد</string>
     <string name="details_original_year">الإصدار الأول</string>
     <string name="cd_details_close">العودة إلى الغلاف</string>
+    <string name="cd_sheet_handle">مقبض السحب</string>
     <string name="player_mode_title">وضع التشغيل</string>
     <string name="player_mode_off">بالترتيب</string>
     <string name="player_mode_shuffle">تشغيل عشوائي</string>

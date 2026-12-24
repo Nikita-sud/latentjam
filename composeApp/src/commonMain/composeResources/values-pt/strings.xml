@@ -934,6 +934,7 @@
     <string name="details_plays_none">Ainda não tocada</string>
     <string name="details_original_year">Primeiro lançamento</string>
     <string name="cd_details_close">Voltar para a capa</string>
+    <string name="cd_sheet_handle">Alça de arrastar</string>
     <string name="player_mode_title">Modo de reprodução</string>
     <string name="player_mode_off">Em ordem</string>
     <string name="player_mode_shuffle">Ordem aleatória</string>

@@ -924,6 +924,7 @@
     <string name="details_plays_none">Noch nicht gespielt</string>
     <string name="details_original_year">Erstveröffentlichung</string>
     <string name="cd_details_close">Zurück zum Cover</string>
+    <string name="cd_sheet_handle">Ziehpunkt</string>
     <string name="player_mode_title">Wiedergabemodus</string>
     <string name="player_mode_off">Der Reihe nach</string>
     <string name="player_mode_shuffle">Zufallswiedergabe</string>

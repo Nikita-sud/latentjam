@@ -1008,6 +1008,7 @@
     <string name="details_plays_none">Not played yet</string>
     <string name="details_original_year">First released</string>
     <string name="cd_details_close">Back to the cover</string>
+    <string name="cd_sheet_handle">Drag handle</string>
     <string name="player_mode_title">Playback mode</string>
     <string name="player_mode_off">In order</string>
     <string name="player_mode_shuffle">Shuffle</string>

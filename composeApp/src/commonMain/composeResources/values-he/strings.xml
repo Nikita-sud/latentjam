@@ -967,6 +967,7 @@
     <string name="details_plays_none">עוד לא הושמע</string>
     <string name="details_original_year">יצא לראשונה</string>
     <string name="cd_details_close">חזרה לעטיפה</string>
+    <string name="cd_sheet_handle">נקודת אחיזה לגרירה</string>
     <string name="player_mode_title">מצב השמעה</string>
     <string name="player_mode_off">לפי הסדר</string>
     <string name="player_mode_shuffle">ערבוב</string>

@@ -872,6 +872,7 @@
     <string name="details_plays_none">尚未播放</string>
     <string name="details_original_year">首次发行</string>
     <string name="cd_details_close">返回封面</string>
+    <string name="cd_sheet_handle">拖动手柄</string>
     <string name="player_mode_title">播放模式</string>
     <string name="player_mode_off">按顺序</string>
     <string name="player_mode_shuffle">随机播放</string>

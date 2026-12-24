@@ -866,6 +866,7 @@
     <string name="details_plays_none">まだ再生していません</string>
     <string name="details_original_year">初リリース</string>
     <string name="cd_details_close">ジャケットに戻る</string>
+    <string name="cd_sheet_handle">ドラッグ ハンドル</string>
     <string name="player_mode_title">再生モード</string>
     <string name="player_mode_off">順番どおり</string>
     <string name="player_mode_shuffle">シャッフル</string>

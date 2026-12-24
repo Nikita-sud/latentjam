@@ -912,6 +912,7 @@
     <string name="details_plays_none">अभी तक नहीं सुना</string>
     <string name="details_original_year">पहली रिलीज़</string>
     <string name="cd_details_close">कवर पर वापस जाएँ</string>
+    <string name="cd_sheet_handle">खींचने वाला हैंडल</string>
     <string name="player_mode_title">प्लेबैक मोड</string>
     <string name="player_mode_off">क्रम से</string>
     <string name="player_mode_shuffle">शफ़ल</string>

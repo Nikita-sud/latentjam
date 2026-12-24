@@ -1521,11 +1521,15 @@ private fun NextUpRow(next: TrackDescriptor?, onOpenQueue: () -> Unit) {
     }
 }
 
-/** A 4 dp pill with just enough room to find it, instead of the stock handle's 48 dp of padding. */
+/**
+ * A 4 dp pill with just enough room to find it, instead of the stock handle's 48 dp of padding. The button that
+ * Material makes of it, the only one that lowers the queue, takes its name from here.
+ */
 @Composable
 private fun CompactDragHandle() {
     Box(
         modifier = Modifier
+            .named(stringResource(Res.string.queue_title))
             .fillMaxWidth()
             .height(QueueHandleHeight)
             .padding(top = 8.dp, bottom = 6.dp),

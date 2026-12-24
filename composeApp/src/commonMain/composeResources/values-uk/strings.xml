@@ -1012,6 +1012,7 @@
     <string name="details_plays_none">Ще не слухали</string>
     <string name="details_original_year">Перше видання</string>
     <string name="cd_details_close">Повернутися до обкладинки</string>
+    <string name="cd_sheet_handle">Маркер переміщення</string>
     <string name="player_mode_title">Режим відтворення</string>
     <string name="player_mode_off">По порядку</string>
     <string name="player_mode_shuffle">Перемішати</string>

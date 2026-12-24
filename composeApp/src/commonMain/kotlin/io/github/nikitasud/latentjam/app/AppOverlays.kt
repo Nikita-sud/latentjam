@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.ui.graphics.graphicsLayer
 import io.github.nikitasud.latentjam.app.generated.resources.Res
 import io.github.nikitasud.latentjam.app.generated.resources.action_close
+import io.github.nikitasud.latentjam.app.generated.resources.cd_sheet_handle
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -74,11 +75,14 @@ internal val OverlayShape: Shape
 private val SheetShape: Shape
     @Composable @ReadOnlyComposable get() = RoundedCornerShape(topStart = 24.dp.corner(), topEnd = 24.dp.corner())
 
-/** The queue sheet's handle: 32 x 4 on an 18 dp strip. */
+/**
+ * The queue sheet's handle: 32 x 4 on an 18 dp strip. Material makes a button of it that opens the sheet fully or
+ * closes it, and takes the button's name from here.
+ */
 @Composable
 internal fun SheetHandle() {
     Box(
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp),
+        modifier = Modifier.named(stringResource(Res.string.cd_sheet_handle)).fillMaxWidth().padding(top = 8.dp, bottom = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         Box(

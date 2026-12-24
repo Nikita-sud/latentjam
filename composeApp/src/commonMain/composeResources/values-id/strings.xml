@@ -872,6 +872,7 @@
     <string name="details_plays_none">Belum pernah diputar</string>
     <string name="details_original_year">Rilis pertama</string>
     <string name="cd_details_close">Kembali ke sampul</string>
+    <string name="cd_sheet_handle">Pegangan geser</string>
     <string name="player_mode_title">Mode pemutaran</string>
     <string name="player_mode_off">Berurutan</string>
     <string name="player_mode_shuffle">Acak</string>
