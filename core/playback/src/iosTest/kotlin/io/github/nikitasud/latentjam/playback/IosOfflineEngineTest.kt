@@ -9,6 +9,7 @@ import platform.Foundation.NSURL
 import platform.Foundation.NSUserDefaults
 import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.runUntilDate
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlin.math.abs
 import kotlin.math.pow
@@ -16,6 +17,8 @@ import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -63,6 +66,23 @@ internal class IosOfflineEngineTest {
         pump()
         assertEquals(1, ended)
         assertEquals(500L, engine.positionMs())
+    }
+
+    /**
+     * Preparing an engine may activate the audio session, which stops another app's music, so neither the launch nor
+     * a track cued paused does it. The equalizer unit names a sample rate only while its render resources are there.
+     */
+    @Test fun nothingIsPreparedUntilThePlayAndThePausedCueThenPlaysSampleForSample() = engine { engine ->
+        fun unitRate(): Int? = runBlocking { engine.processing.first().sampleRateHz }
+        assertNull(unitRate(), "an engine that was only built")
+        assertTrue(engine.load(first(), autoPlay = false) {})
+        assertNull(unitRate(), "a track cued paused")
+        assertTrue(engine.play())
+        assertNotNull(unitRate(), "a track that plays")
+        val values = engine.render(n + 2000)
+        assertSilent(values, 0, DELAY, "the equalizer's delay")
+        assertCountsUp(values, DELAY, -n, n, "the file")
+        assertSilent(values, DELAY + n, values.size, "after the file")
     }
 
     @Test fun theOutputLevelLowersEverySampleWithTheEqualizerOff() {

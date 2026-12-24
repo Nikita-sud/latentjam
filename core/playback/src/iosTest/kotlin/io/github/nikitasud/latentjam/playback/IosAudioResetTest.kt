@@ -14,6 +14,7 @@ import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSURL
 import platform.Foundation.NSUUID
 import platform.Foundation.dataWithBytes
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import platform.Foundation.NSUserDefaults
 import kotlin.test.Test
@@ -60,6 +61,8 @@ class IosAudioResetTest {
             assertTrue(engine.rebuildAfterMediaServicesReset(250L))
             assertEquals(250L, engine.positionMs())
             assertFalse(engine.playing)
+            // The reset took the audio session away; preparing the new engine could activate it with nothing playing.
+            assertEquals(null, runBlocking { engine.processing.first().sampleRateHz })
         } finally { engine.stop() }
     }
 
