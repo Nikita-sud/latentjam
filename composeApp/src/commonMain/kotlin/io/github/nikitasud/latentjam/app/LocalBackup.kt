@@ -1468,10 +1468,10 @@ internal class LocalBackupService(
                         id = backup.id,
                         name = backup.name,
                         createdAtMs = backup.createdAtMs,
-                        trackIds = backup.trackReferenceIds.mapNotNull { resolved[it] }
+                        trackIds = backup.trackReferenceIds.rowsHere(resolved)
                             .withMergedCopies(survivorOf).map { it.value },
                         includeInSmart = backup.includeInSmart,
-                        addedTrackIds = backup.addedTrackReferenceIds.mapNotNull { resolved[it] }
+                        addedTrackIds = backup.addedTrackReferenceIds.rowsHere(resolved)
                             .withMergedCopies(survivorOf).map { it.value },
                     )
                 }
@@ -2119,6 +2119,22 @@ internal class LocalBackupService(
          * lock is per process, not per instance: every screen builds its own [LocalBackupService].
          */
         val restoreMutex = Mutex()
+    }
+}
+
+/**
+ * The rows of a backed-up playlist (its reference ids) on this device. Two references that lead to one track are two
+ * copies of a song of which one is left: they are one row, where the first of them stood. A song the listener put in
+ * twice is one reference twice, and stays twice: a track gets as many rows as the reference that names it most often.
+ */
+internal fun List<String>.rowsHere(resolved: Map<String, TrackId?>): List<TrackId> {
+    val named = HashMap<String, Int>()
+    val rows = HashMap<TrackId, Int>()
+    return mapNotNull { reference ->
+        val track = resolved[reference] ?: return@mapNotNull null
+        val times = (named[reference] ?: 0) + 1
+        named[reference] = times
+        track.takeIf { times > (rows[track] ?: 0) }?.also { rows[track] = times }
     }
 }
 

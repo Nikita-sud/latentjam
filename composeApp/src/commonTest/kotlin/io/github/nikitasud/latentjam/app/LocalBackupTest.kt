@@ -196,6 +196,39 @@ internal class LocalBackupTest {
     }
 
     @Test
+    fun aSongWhoseMergedCopyWasDeletedStandsInARestoredPlaylistOnce() = runTest {
+        val copy = track("copy", "Song", "Band", "Album", 200_900)
+        val kept = track("kept", "Song", "Band", "Album", 200_000)
+        val other = track("other", "Else", "Band", "Album", 100_000)
+        fun list(id: String, rows: List<String>, added: List<String> = rows) = Playlist(id, id, rows, addedTrackIds = added)
+        val before = fixture(listOf(copy, kept, other))
+        before.playlists.replaceAll(listOf(
+            list("both", listOf("copy", "other", "kept"), added = listOf("kept", "copy", "other")),
+            // The listener's own repeats stay, whichever copy stands first.
+            list("twice", listOf("copy", "kept", "other", "kept")),
+            list("again", listOf("copy", "other", "copy")),
+        ))
+        val backup = before.service.exportEncoded()
+
+        for (mode in LocalBackupRestoreMode.entries) {
+            val device = fixture(listOf(kept, other))
+            // What the merge with deletion left of the first playlist.
+            device.playlists.replaceAll(listOf(list("both", listOf("kept", "other"))))
+            repeat(2) { device.service.importEncoded(backup, mode) }
+            val restored = device.playlists.all().associateBy { it.id }
+            assertEquals(listOf("kept", "other"), restored.getValue("both").trackIds, "$mode")
+            assertEquals(listOf("kept", "other"), restored.getValue("both").addedTrackIds, "$mode")
+            assertEquals(listOf("kept", "other", "kept"), restored.getValue("twice").trackIds, "$mode")
+            assertEquals(listOf("kept", "other", "kept"), restored.getValue("again").trackIds, "$mode")
+
+            // Both files there: every row is its own.
+            val both = fixture(listOf(copy, kept, other))
+            both.service.importEncoded(backup, mode)
+            assertEquals(listOf("copy", "kept", "other", "kept"), both.playlists.all().single { it.id == "twice" }.trackIds)
+        }
+    }
+
+    @Test
     fun aReplaceRestoreMapsAMergedCopyThatStaysHiddenAndLeavesOneItShowsAgain() = runTest {
         val copy = track("copy", "Song", "Band", "Album", 200_000)
         val kept = track("kept", "Song", "Band", "Album Remastered", 200_000)
