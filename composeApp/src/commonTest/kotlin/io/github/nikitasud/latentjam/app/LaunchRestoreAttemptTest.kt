@@ -71,6 +71,22 @@ class LaunchRestoreAttemptTest {
     }
 
     @Test
+    fun aRestoreWhoseSongIsOnACardThatIsOutIsOwedAgainWhenTheCardIsBack() {
+        val attempt = LaunchRestoreAttempt()
+        attempt.spendOnRestore()
+        attempt.waitForSong("card")
+        // Another scan without the card.
+        attempt.songsShown { it == "phone" }
+        assertTrue(attempt.spent)
+        attempt.songsShown { it == "card" }
+        assertFalse(attempt.spent)
+        // Once: the next library changes nothing.
+        attempt.spendOnRestore()
+        attempt.songsShown { true }
+        assertTrue(attempt.spent)
+    }
+
+    @Test
     fun onlyARestoreCanBeCutShort() {
         val attempt = LaunchRestoreAttempt()
         attempt.restoreCutShort()

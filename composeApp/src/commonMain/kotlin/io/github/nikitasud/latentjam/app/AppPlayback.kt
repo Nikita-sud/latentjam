@@ -44,6 +44,7 @@ internal fun PlaybackRestoreEffect(
     }
     val externalAudioRequest = externalAudioOpener?.pending?.collectAsState()?.value
     LaunchedEffect(tracks, playlistsState.playlistsLoaded, externalAudioRequest, restoreAttempt.givenBack) {
+        restoreAttempt.songsShown { id -> tracks.orEmpty().any { it.id.value == id } }
         if (restoreAttempt.spent || externalAudioOpener?.pending?.value != null) return@LaunchedEffect
         val loaded = tracks ?: return@LaunchedEffect
         // Restore may asynchronously top up a short SMART future. Wait until its marked
@@ -57,6 +58,9 @@ internal fun PlaybackRestoreEffect(
             savedSession = { AppGraph.settings.resumePlayback.value },
             fileWaiting = { externalAudioOpener?.pending?.value != null },
         ) { saved ->
+            val outOfReach = request?.outOfReach.orEmpty()
+            // Its song is on a card that is out: the player stays empty and the session stored, until the card is back.
+            if (TrackId(saved.trackId) in outOfReach) restoreAttempt.waitForSong(saved.trackId)
             restoreSavedQueue(
                 // A session that ended on a file opened from another app resumes it from the app's copy, while
                 // that copy lasts.
@@ -66,15 +70,17 @@ internal fun PlaybackRestoreEffect(
                 // hidden track, a folder switched off. The library still knows those.
                 onDevice = { id -> (library.allKnownTracks() + library.shadowedTracks()).any { it.id.value == id } },
                 missing = library::missingTrackIds,
+                outOfReach = outOfReach,
             )
         }
     }
 
     // A restore from a scan that could not see every song gave the player the rows it found and kept the stored
-    // queue ([HeldResumeQueue]). The first scan that can vouch for itself settles it.
+    // queue ([HeldResumeQueue]). The first scan that can vouch for itself settles it, or, while it names songs of a
+    // card that is out, the one after the card came back: such scans all vouch for themselves, so that is a key too.
     val held by resumeQueueHold.collectAsState()
     val latestRequest by rememberUpdatedState(request)
-    LaunchedEffect(authoritative, held, playlistsState.playlistsLoaded) {
+    LaunchedEffect(authoritative, request?.outOfReach, held, playlistsState.playlistsLoaded) {
         val hold = held ?: return@LaunchedEffect
         if (latestRequest?.librarySnapshotAuthoritative != true || !playlistsState.playlistsLoaded) return@LaunchedEffect
         settleHeldResumeQueue(playback, hold, { latestRequest }, playlistsState)
@@ -181,7 +187,26 @@ internal class LaunchRestoreAttempt {
 
     private var spentOnExternalOpen = false
 
+    /** The saved song a restore left out because its card is out, and with it the whole queue. */
+    private var waitedSong: String? = null
+
+    fun waitForSong(id: String) {
+        waitedSong = id
+    }
+
+    /**
+     * The library was read again: when it shows the song that was waited for ([isShown]), the restore is owed once
+     * more. It still yields to whatever the player has by then ([shouldApplySavedPlaybackAfterPlatformSync]).
+     */
+    fun songsShown(isShown: (String) -> Boolean) {
+        val id = waitedSong ?: return
+        if (!spent || !isShown(id)) return
+        waitedSong = null
+        spent = false
+    }
+
     fun spendOnRestore() {
+        waitedSong = null
         spent = true
         spentOnExternalOpen = false
     }
@@ -235,6 +260,8 @@ private suspend fun restoreSavedQueue(
     onDevice: suspend (String) -> Boolean = { true },
     /** Which songs are certainly not on the device ([savedTrackIsGone]). The default is certain of none. */
     missing: suspend (Collection<TrackId>) -> Set<TrackId> = { emptySet() },
+    /** Songs of a card the system no longer lists ([AutomaticIndexingRequest.outOfReach]): the queue waits for them. */
+    outOfReach: Set<TrackId> = emptySet(),
 ) {
     val assignHold = stillWanted == null
     // The mode is the more important half — restore it even when the track is gone
@@ -252,7 +279,7 @@ private suspend fun restoreSavedQueue(
         byId[id]?.let { persistedIndex to it }
     }
     val savedQueue = resolvedSavedQueue.map { it.second }
-    val trackKnown = saved.trackId in byId || onDevice(saved.trackId)
+    val trackKnown = saved.trackId in byId || TrackId(saved.trackId) in outOfReach || onDevice(saved.trackId)
     val trackGone = savedTrackIsGone(saved.trackId, authoritative, trackKnown, missing)
     val start = resumeStart(saved, resolvedSavedQueue, authoritative = trackGone, trackKnown = trackKnown)
     val savedQueueIndex = start?.index ?: -1
@@ -275,6 +302,7 @@ private suspend fun restoreSavedQueue(
                 saved, resolvedSavedQueue.map { it.first }, byId::containsKey, authoritative,
                 // Before the restore below: its own start is nobody's hand, a request made after it is.
                 madeAt = playback.resumeHoldMoment(),
+                outOfReach = outOfReach,
             )
         }
     }
@@ -322,7 +350,8 @@ private suspend fun restoreSavedQueue(
 /**
  * Settles [hold] against the first scan that can vouch for itself ([request]). Rows that scan shows and the player
  * lacks are put back by restoring the stored queue again at the player's own track and position; with none to put
- * back the missing rows are gone, and the queue is stored as it is from then on. It waits for a pause, since a
+ * back the missing rows are gone, and the queue is stored as it is from then on. While one of them is on a card that
+ * is out ([waitsForStorage]) nothing is settled. It waits for a pause, since a
  * restore loads its queue paused, and does nothing once the listener has another queue or has used the player
  * since the hold was made ([listenerActedSince]): the hold then stays, and the next start restores the stored queue.
  */
@@ -356,8 +385,10 @@ private suspend fun settleHeldResumeQueue(
                 ),
             )
         }
+        val liveSourceIds = now.sourceQueue.map { it.id.value }
+        if (saved != null && waitsForStorage(saved, current.outOfReach, liveIds, liveSourceIds)) return@putBackHeldQueue
         val known = (current.tracks + current.shadowed).mapTo(HashSet()) { it.id.value }
-        if (saved == null || !regainsRows(saved, known, liveIds, now.sourceQueue.map { it.id.value })) {
+        if (saved == null || !regainsRows(saved, known, liveIds, liveSourceIds)) {
             resumeQueueHold.compareAndSet(hold, null)
             return@putBackHeldQueue
         }

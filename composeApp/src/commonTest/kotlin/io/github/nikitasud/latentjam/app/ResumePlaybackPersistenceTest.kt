@@ -4,6 +4,7 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.toList
@@ -267,6 +268,43 @@ class ResumePlaybackPersistenceTest {
         assertEquals(false, held?.holds(live(listOf("a"), 0)))
         assertEquals(false, held?.holds(live(listOf("b", "a"), 0)))
         assertEquals(true, held?.holds(live(listOf("a", "b", "x"), 0)))
+    }
+
+    @Test
+    fun `rows of a card the system no longer lists are kept though the scan vouches for itself`() = runTest {
+        val away = setOf(TrackId("card-1"), TrackId("card-2"))
+        // "gone" was deleted meanwhile, "hidden" hidden: neither is waited for.
+        val saved = stored.copy(
+            queueTrackIds = listOf("a", "card-1", "gone", "b", "hidden", "card-2", "c"),
+            sourceQueueTrackIds = listOf("a", "card-1", "gone", "b"),
+        )
+        fun held(outOfReach: Set<TrackId>) = heldResumeQueue(
+            saved, listOf(0, 3, 6), { it in setOf("a", "b", "c") }, authoritative = true, outOfReach = outOfReach,
+        )
+        val hold = MutableStateFlow(held(away))
+        val written = listOf(live(listOf("a", "b", "c"), 0, 5_000), live(listOf("a", "b", "c"), 1, 10_000))
+            .asFlow().resumePlaybackWrites(hold).toList()
+        assertEquals(listOf(stored, stored.copy(trackId = "b", queueIndex = 2, positionMs = 10_000)), written)
+        assertEquals(true, hold.value != null)
+        // Another queue ends it, as any hold.
+        val another = live(listOf("z"), 0)
+        assertEquals(another, storedAfter(hold, another))
+        assertEquals(null, hold.value)
+        // Nothing of the queue is on a card.
+        assertEquals(null, held(emptySet()))
+        assertEquals(null, held(setOf(TrackId("elsewhere"))))
+    }
+
+    @Test
+    fun `a held queue is not settled while a row it lacks is on a card that is out`() {
+        val away = setOf(TrackId("card-1"), TrackId("card-2"))
+        assertEquals(true, waitsForStorage(stored, away, liveIds = listOf("a", "b", "c"), liveSourceIds = listOf("a", "b")))
+        // Only the source lacks one.
+        assertEquals(true, waitsForStorage(stored, away, liveIds = stored.queueTrackIds, liveSourceIds = listOf("a", "b")))
+        assertEquals(false, waitsForStorage(stored, away, liveIds = stored.queueTrackIds, liveSourceIds = stored.sourceQueueTrackIds))
+        // The card is back, or another one is out.
+        assertEquals(false, waitsForStorage(stored, emptySet(), listOf("a", "b", "c"), listOf("a", "b")))
+        assertEquals(false, waitsForStorage(stored, setOf(TrackId("elsewhere")), listOf("a", "b", "c"), listOf("a", "b")))
     }
 
     @Test

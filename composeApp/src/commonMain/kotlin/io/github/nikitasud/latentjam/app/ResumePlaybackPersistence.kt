@@ -291,8 +291,9 @@ internal class HeldResumeQueue(
 
 /**
  * The hold for a session about to be restored with the rows at [restoredIndices] of its stored queue: null when
- * the scan can vouch for itself ([authoritative]: what it does not show is gone), or when it shows every row of
- * the queue and of its source ([known]).
+ * the scan shows every row of the queue and of its source ([known]), or can vouch for itself ([authoritative]: what
+ * it does not show is gone). Such a scan still names the songs of a card the system no longer lists ([outOfReach]):
+ * those rows are waited for, and only those; the other missing ones leave the stored queue as ever.
  */
 internal fun heldResumeQueue(
     saved: ResumePlayback,
@@ -300,13 +301,37 @@ internal fun heldResumeQueue(
     known: (String) -> Boolean,
     authoritative: Boolean,
     madeAt: ResumeHoldMoment? = null,
+    outOfReach: Set<TrackId> = emptySet(),
 ): HeldResumeQueue? {
-    if (authoritative || restoredIndices.isEmpty()) return null
+    if (restoredIndices.isEmpty()) return null
+    if (authoritative) {
+        if (outOfReach.isEmpty()) return null
+        val restored = restoredIndices.toHashSet()
+        val kept = saved.queueTrackIds.indices.filter { it in restored || TrackId(saved.queueTrackIds[it]) in outOfReach }
+        val waited = saved.copy(
+            queueTrackIds = kept.map { saved.queueTrackIds[it] },
+            queueIndex = kept.indexOf(saved.queueIndex),
+            sourceQueueTrackIds = saved.sourceQueueTrackIds.filter { known(it) || TrackId(it) in outOfReach },
+        )
+        return heldResumeQueue(waited, kept.indices.filter { kept[it] in restored }, known, authoritative = false, madeAt)
+    }
     val shortened = restoredIndices.size < saved.queueTrackIds.size || saved.sourceQueueTrackIds.any { !known(it) }
     if (!shortened) return null
     val restoredSourceIndices = saved.sourceQueueTrackIds.indices.filter { known(saved.sourceQueueTrackIds[it]) }
     return HeldResumeQueue(saved, restoredIndices, restoredSourceIndices, madeAt)
 }
+
+/**
+ * Whether a row of [saved]'s queue or source that the player ([liveIds], [liveSourceIds]) lacks is still on a card
+ * that is out ([outOfReach]). Nothing is settled then: the hold stays until the card is back.
+ */
+internal fun waitsForStorage(
+    saved: ResumePlayback,
+    outOfReach: Set<TrackId>,
+    liveIds: List<String>,
+    liveSourceIds: List<String>,
+): Boolean = outOfReach.isNotEmpty() &&
+    regainsRows(saved, outOfReach.mapTo(HashSet()) { it.value }, liveIds, liveSourceIds)
 
 /**
  * Where a restored session starts in its track. A queue that played out with repeat off was saved at the very end
@@ -335,8 +360,8 @@ internal class ResumeStart(val index: Int, val positionMs: Long)
  * it at all, not [trackKnown]) took the whole queue with
  * it: the player was empty at every launch until another queue was started. The rest of the queue starts on the
  * row that followed it, from the beginning, or on the last row when none followed. A track the library has but
- * does not show now (hidden, its folder switched off, its file being repaired after an interrupted save) is
- * [trackKnown]: its queue is not touched, and comes back with it.
+ * does not show now (hidden, its folder switched off, its file being repaired after an interrupted save, on a card
+ * that is out and no longer listed) is [trackKnown]: its queue is not touched, and comes back with it.
  */
 internal fun resumeStart(
     saved: ResumePlayback,

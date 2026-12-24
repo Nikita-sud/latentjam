@@ -164,6 +164,16 @@ internal class LibraryLoaderTest {
     }
 
     @Test
+    fun theSongsOfACardThatIsOutStayNamedWhenATrackIsHidden() = runTest {
+        val card = setOf(TrackId("card"))
+        val loader = fixture(LibraryScan(listOf(a, b), complete = true, notShown = card, outOfReach = card)).loader
+        loader.scan()
+        assertEquals(card, loader.indexingRequest!!.outOfReach)
+        loader.publishWithout(setOf(a.id))
+        assertEquals(card, loader.indexingRequest!!.outOfReach)
+    }
+
+    @Test
     fun hidingATrackTakesItOutOfTheLibraryAndOutOfTheSongsAPlaylistMayStillName() = runTest {
         val shadowed = track("ios-media:1")
         val scan = LibraryScan(listOf(a, b), complete = true, notShown = setOf(shadowed.id), shadowed = listOf(shadowed))

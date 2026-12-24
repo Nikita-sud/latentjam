@@ -201,11 +201,12 @@ internal class MediaStoreMusicLibrary(
         } catch (_: java.io.IOException) {
             null
         }
+        val onCardsAway = outOfReach.orEmpty() - snapshot.tracks.mapTo(HashSet()) { it.id }
         snapshot.copy(
             tracks = shown,
             // Out of sight, not gone: with these a complete scan no longer reads as "their files were deleted".
-            notShown = notShownIds(known = snapshot.tracks, shown = shown) +
-                (outOfReach.orEmpty() - snapshot.tracks.mapTo(HashSet()) { it.id }),
+            notShown = notShownIds(known = snapshot.tracks, shown = shown) + onCardsAway,
+            outOfReach = onCardsAway.filterNotTo(HashSet()) { it.value in hidden },
             // MediaStore answers for mounted volumes only. With a card out, ejected or still being checked after a
             // boot, its songs are simply absent from the rows: such a scan is no evidence that they are gone. Taken
             // for a complete one, it let the analysis of every song on the card be dropped, to be done again from

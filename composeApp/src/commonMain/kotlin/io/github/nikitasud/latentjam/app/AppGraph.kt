@@ -1552,6 +1552,8 @@ internal data class AutomaticIndexingRequest(
     val notShown: Set<TrackId> = emptySet(),
     /** Those of [notShown] a copy in [tracks] stands in for: the lists that name one show it (LibraryScan.shadowed). */
     val shadowed: List<TrackDescriptor> = emptyList(),
+    /** Those of [notShown] on a card that is out and that the system no longer lists (LibraryScan.outOfReach). */
+    val outOfReach: Set<TrackId> = emptySet(),
 )
 
 /**

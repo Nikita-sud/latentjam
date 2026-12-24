@@ -55,6 +55,11 @@ public data class LibraryScan(
      * own id; no list of the library does. Not one the listener hid, nor one of a source switched off.
      */
     public val shadowed: List<TrackDescriptor> = emptyList(),
+    /**
+     * Those of [notShown] on a storage card the system no longer lists (Android), without the ones the listener hid.
+     * They come back under the same ids with the card: a saved queue that names one waits for it.
+     */
+    public val outOfReach: Set<TrackId> = emptySet(),
 )
 
 /**
