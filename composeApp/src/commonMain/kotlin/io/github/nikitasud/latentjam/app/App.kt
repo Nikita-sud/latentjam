@@ -2659,7 +2659,7 @@ private fun AppShell(
                                         }
 
                                         StartPage.FOR_YOU -> AnimatedContent(
-                                            targetState = forYouPage.forYou,
+                                            targetState = rememberCurrentForYou(forYouPage.forYou, tracksById),
                                             contentKey = { if (it.isEmpty) "empty" else "content" },
                                             transitionSpec = { motionFadeThrough(reduceMotion) },
                                             modifier = Modifier.fillMaxSize(),
@@ -2833,7 +2833,7 @@ private fun AppShell(
                                                         updateSelectedCollection(CollectionSelection(
                                                             title = shownRegionNames.getOrNull(region) ?: world.name,
                                                             subtitle = trackCountLabel(members.size),
-                                                            artworkUri = world.representative.artworkUri,
+                                                            artworkUri = world.currentCover(tracksById),
                                                             tracks = members,
                                                             allowsTrackSelection = true,
                                                             routeId = "map:${world.representative.id.value}",
@@ -4380,7 +4380,7 @@ private fun AppShell(
             )
         }
 
-        sheets.worldTarget?.let { target ->
+        sheets.worldTarget?.withCurrentTracks(tracksById)?.let { target ->
             val world = target.collection
             WorldActionsSheet(
                 card = target,
