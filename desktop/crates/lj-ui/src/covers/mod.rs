@@ -20,6 +20,7 @@ use std::fs;
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, SystemTime};
 
 use iced::futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
@@ -108,7 +109,7 @@ struct Queue {
 }
 
 /// How long the queue stays empty before freed memory is handed back.
-const TRIM_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
+const TRIM_AFTER: Duration = Duration::from_secs(2);
 
 /// Jobs past this are dropped from the old end: they scrolled out of view long ago.
 const QUEUE_LIMIT: usize = 512;
@@ -306,7 +307,10 @@ fn meta_path(dir: &Path, key: FileKey) -> PathBuf {
 }
 
 fn read_meta(dir: &Path, key: FileKey) -> Option<Meta> {
-    let s = fs::read_to_string(meta_path(dir, key)).ok()?;
+    let mut f = fs::File::open(meta_path(dir, key)).ok()?;
+    mark_used(&meta_path(dir, key), &f);
+    let mut s = String::new();
+    f.read_to_string(&mut s).ok()?;
     let s = s.trim();
     if s == "none" {
         return Some(Meta::NoPicture);
@@ -345,6 +349,7 @@ const MAGIC: &[u8; 4] = b"LJC1";
 
 fn read_thumb(path: &Path, px: u16) -> Option<Vec<u8>> {
     let mut f = fs::File::open(path).ok()?;
+    mark_used(path, &f);
     let mut head = [0u8; 8];
     f.read_exact(&mut head).ok()?;
     if &head[..4] != MAGIC || u32::from_le_bytes(head[4..8].try_into().ok()?) != px as u32 {
@@ -353,6 +358,64 @@ fn read_thumb(path: &Path, px: u16) -> Option<Vec<u8>> {
     let mut rgba = Vec::with_capacity(px as usize * px as usize * 4);
     f.read_to_end(&mut rgba).ok()?;
     (rgba.len() == px as usize * px as usize * 4).then_some(rgba)
+}
+
+/// How much the thumbnails may take on the disk, and how long one stays that nothing asked for.
+/// A thumbnail is its raw pixels: 25 KB for a row's cover on a 2x screen, 590 KB for an album's
+/// tile, so this holds well over a thousand albums. One that went is made again from its file when
+/// it is next shown.
+const KEPT_BYTES: u64 = 1 << 30;
+const KEPT_UNUSED: Duration = Duration::from_secs(90 * 86_400);
+
+/// How old a thumbnail's date gets before its use is noted: at most one small write a month.
+const USE_NOTED_AFTER: Duration = Duration::from_secs(30 * 86_400);
+
+/// Dates a thumbnail or its note used now anew, when its date is old: [`trim`] goes by it.
+fn mark_used(path: &Path, open: &fs::File) {
+    let now = SystemTime::now();
+    let old = (open.metadata().and_then(|m| m.modified()).ok())
+        .and_then(|at| now.duration_since(at).ok())
+        .is_some_and(|age| age >= USE_NOTED_AFTER);
+    if old {
+        // Best effort: a cache folder that cannot be written loses its thumbnails sooner.
+        let _ = (fs::OpenOptions::new().write(true).open(path)).and_then(|f| f.set_modified(now));
+    }
+}
+
+/// Removes the thumbnails not used for a long time (their songs are gone or changed, or shown in
+/// another size now), and the longest unused of the others while they take too much room. How many
+/// went. Reads the folder once: for a start, off the window's thread.
+pub fn trim(cache_dir: &Path) -> usize {
+    trim_to(&cache_dir.join(DIR), KEPT_BYTES, KEPT_UNUSED)
+}
+
+fn trim_to(dir: &Path, bytes: u64, unused: Duration) -> usize {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let now = SystemTime::now();
+    // Only names this module makes; a link or a folder is not one of its files.
+    let ours = |p: &Path| p.extension().is_some_and(|e| e == "rgba" || e == "meta");
+    let mut files: Vec<(Duration, u64, PathBuf)> = entries
+        .flatten()
+        .filter(|e| ours(Path::new(&e.file_name())))
+        .filter_map(|e| {
+            let m = e.metadata().ok().filter(|m| m.is_file())?;
+            let age = now.duration_since(m.modified().ok()?).unwrap_or_default();
+            Some((age, m.len(), e.path()))
+        })
+        .collect();
+    // The last used first.
+    files.sort();
+    let mut kept = 0;
+    let mut removed = 0;
+    for (age, len, path) in files {
+        kept += len;
+        if (age >= unused || kept > bytes) && fs::remove_file(path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 fn write_thumb(path: &Path, px: u16, rgba: &[u8]) {
@@ -826,6 +889,43 @@ mod tests {
         assert_eq!(read_thumb(&t, 2), Some(vec![1; 16]));
         // A thumbnail of another size is not taken.
         assert_eq!(read_thumb(&t, 3), None);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// What was not used for long goes, then the longest unused past the room there is; a use
+    /// counts, and nothing else in the folder is touched.
+    #[test]
+    fn thumbnails_long_unused_or_past_the_room_go() {
+        let dir = std::env::temp_dir().join(format!("lj-covers-trim-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let day = |n: u64| Duration::from_secs(n * 86_400);
+        let put = |name: &str, age: u64| {
+            let path = dir.join(name);
+            write_thumb(&path, 4, &[7; 64]);
+            let f = fs::File::options().write(true).open(&path).unwrap();
+            f.set_modified(SystemTime::now() - day(age)).unwrap();
+            path
+        };
+        let today = put("1-4-0.rgba", 0);
+        let week = put("2-4-0.rgba", 7);
+        let used = put("3-4-0.rgba", 100);
+        let gone = put("4-4-0.rgba", 100);
+        let other = put("notes.txt", 400);
+        let (note, old_note) = (FileKey(3), FileKey(4));
+        for key in [note, old_note] {
+            write_meta(&dir, key, Meta::NoPicture);
+            let f = (fs::File::options().write(true).open(meta_path(&dir, key))).unwrap();
+            f.set_modified(SystemTime::now() - day(100)).unwrap();
+        }
+        assert!(read_thumb(&used, 4).is_some());
+        assert_eq!(read_meta(&dir, note), Some(Meta::NoPicture));
+        assert_eq!(trim_to(&dir, 1 << 20, day(90)), 2);
+        assert!(meta_path(&dir, note).exists() && !meta_path(&dir, old_note).exists());
+        assert!(today.exists() && week.exists() && used.exists() && !gone.exists());
+        // Room for two of 72 bytes and a note.
+        assert_eq!(trim_to(&dir, 150, day(90)), 1);
+        assert!(today.exists() && !week.exists() && used.exists() && other.exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 

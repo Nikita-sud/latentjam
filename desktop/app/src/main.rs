@@ -132,6 +132,8 @@ fn take_data_folder(dirs: &lj_core::AppDirs, paths: &[PathBuf], hand_over: bool)
                 // And those of the writers with temporary names of their own (covers, the
                 // lyrics index, the window's place...), each in its own folder.
                 lj_ui::sweep_leftover_temps(&data, &cache);
+                // The thumbnails of songs long gone or changed.
+                lj_ui::trim_covers(&cache);
                 for dir in [data, cache] {
                     remove_stale_temps(&dir, 2, STALE_TEMP_AGE);
                 }
