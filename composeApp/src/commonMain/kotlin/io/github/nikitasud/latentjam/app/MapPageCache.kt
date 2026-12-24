@@ -8,6 +8,7 @@ import io.github.nikitasud.latentjam.history.LibraryListeningStats
 import io.github.nikitasud.latentjam.history.TrackStats
 import io.github.nikitasud.latentjam.smart.TrackId
 import io.github.nikitasud.latentjam.smart.cluster.LibraryLayout
+import io.github.nikitasud.latentjam.smart.cluster.LibraryLayoutRefresh
 import io.github.nikitasud.latentjam.smart.cluster.StoredLibraryLayout
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -66,8 +67,14 @@ internal class MapPageCache(private val timeSource: TimeSource = TimeSource.Mono
             return@withLock disk
         }
         // Prefer the last valid in-memory coordinates as the warm start if a previous disk save
-        // failed. Never cache a partially computed or mismatched layout.
-        val built = compute(stored ?: disk) ?: return@withLock null
+        // failed. After a background rebuild memory is the older of the two, and the refresh state on
+        // disk belongs to the rebuilt layout: started from memory, a refresh put the old picture back
+        // and left songs the rebuild had placed at the centre. Only a library that can be refreshed
+        // has such a state. Never cache a partially computed or mismatched layout.
+        val rebuilt = disk.takeIf {
+            !current && it.positions.isNotEmpty() && LibraryLayoutRefresh.refreshable(trackIds.size)
+        }
+        val built = compute(rebuilt ?: stored ?: disk) ?: return@withLock null
         currentCoroutineContext().ensureActive()
         if (!built.matches()) return@withLock null
         stored = built
