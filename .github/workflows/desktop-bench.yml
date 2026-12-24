@@ -39,6 +39,7 @@ jobs:
           # cannot load the audio model's custom operator: text encoder and semantic head only.
           - name: Windows x64
             os: windows-2025
+            host: x86_64-pc-windows-gnullvm
           # Most home processors have no AVX-512, and ONNX Runtime cannot be told to do without it.
           # GitHub gives out several kinds of processor: these ask for a machine each, and go on
           # only on one without AVX-512.
@@ -71,12 +72,17 @@ jobs:
           python-version: "3.12"
       - name: Rust toolchain
         if: steps.cpu.outputs.go == 'true'
+        env:
+          HOST: ${{ matrix.host }}
         run: |
-          # On Windows on Arm the build and the tests are to be Arm's own, not x64 ones run by emulation.
-          if [ "$RUNNER_OS" = Windows ] && [ "$RUNNER_ARCH" = ARM64 ]; then rustup set default-host aarch64-pc-windows-msvc; fi
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy --component rustfmt
+          # On Windows the toolchain of the shipped program (as in desktop.yml).
+          if [ -n "$HOST" ]; then rustup set default-host "$HOST"; fi
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
           rustup default "$RUST_TOOLCHAIN"
           rustc -vV
+          if [ -n "$HOST" ]; then
+            python -B desktop/tools/windows-gnullvm/import_libs.py "${HOST%%-*}" "desktop/target/import-libs/${HOST%%-*}"
+          fi
       - name: Processor
         if: steps.cpu.outputs.go == 'true'
         run: |

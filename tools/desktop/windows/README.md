@@ -5,11 +5,33 @@
 `latentjam.exe` with [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`latentjam.iss`). Output
 goes to `desktop/target/windows/`.
 
-    cargo build --locked --release            # in desktop/
     pwsh tools/desktop/windows/package.ps1    # -Arch arm64 for a Windows on Arm build
 
 It needs Inno Setup 6 (`ISCC.exe` in `PATH` or in its usual folder). GitHub's `windows-2025` and
 `windows-11-arm` runners have it.
+
+## Building the program
+
+With Rust's own `gnullvm` toolchain, which brings its linker: neither Visual Studio nor the Windows
+SDK is needed, and none of Microsoft's code gets into the program. In `desktop/`, for x64 (on
+Windows on Arm put `aarch64` for `x86_64`):
+
+    rustup toolchain install 1.98.0-x86_64-pc-windows-gnullvm --profile minimal
+    python tools/windows-gnullvm/import_libs.py x86_64 target/import-libs/x86_64
+    cargo +1.98.0-x86_64-pc-windows-gnullvm build --locked --release
+
+`desktop/.cargo/config.toml` has the linker's settings and says why each is there. `import_libs.py`
+writes import libraries for four system DLLs that the toolchain lacks; once is enough.
+
+The installer's licence files are written for this build. A program built with Microsoft's toolchain
+holds other start-up code and asks for `vcruntime140.dll`: do not package one. CI checks what it
+built (`desktop.yml`, "What the Windows program is made of"):
+
+- `tools/windows-gnullvm/pe_imports.py` fails if the program asks for a compiler's run-time DLL;
+- `tools/windows-gnullvm/link_map.py` fails if the linker took an object from the toolchain's C
+  libraries that is not in `objects.txt`, the list of those whose licence was read.
+
+For another Rust version read the licences again first: the head of `objects.txt` says of what.
 
 ## What the installer does
 
@@ -32,7 +54,7 @@ It needs Inno Setup 6 (`ISCC.exe` in `PATH` or in its usual folder). GitHub's `w
 
 `LICENSE.txt` and `NOTICE.txt` (the app's own), `THIRD-PARTY-LICENSES.md` (the third-party crates
 and their licences), `THIRD-PARTY-NOTICES.txt` (their licence texts, copyright lines and notices, and
-those of the ported code and the font and icons) and `RUST-STD-COPYRIGHT.html` (the Rust standard
+those of the ported code, the font and icons, and the C start-up code and unwinder in the program) and `RUST-STD-COPYRIGHT.html` (the Rust standard
 library's notices, which `package.ps1` copies from the toolchain that builds the workspace:
 `share\doc\rust\COPYRIGHT-library.html` under `rustc --print sysroot`). The two third-party files
 are generated; after a change to `desktop/Cargo.lock` write them again with
