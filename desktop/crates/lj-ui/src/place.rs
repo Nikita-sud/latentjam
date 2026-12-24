@@ -117,7 +117,7 @@ pub fn save(data: &Path, place: &Place) -> std::io::Result<()> {
     {
         let mut f = std::fs::File::create(&tmp)?;
         f.write_all(place.encode().as_bytes())?;
-        f.sync_all()?;
+        lj_core::atomic_file::sync(&f)?;
     }
     std::fs::rename(&tmp, &target)
 }

@@ -122,6 +122,35 @@ fn hidden_tracks_that_cannot_be_read_are_said_once_and_read_again_when_the_windo
 }
 
 #[test]
+fn exclusions_that_cannot_be_read_are_said_once_and_read_again_when_the_window_comes_back() {
+    let root = scratch("lists-exclusions-unread");
+    let file = root.join("data").join(names::SMART_EXCLUSIONS);
+    std::fs::create_dir_all(&file).unwrap();
+    let mut a = booted(&root);
+    a.settings.smart_enabled = true;
+    a.x.snack = None;
+    let _ = a.rebuild_library();
+    let told = |a: &App| a.x.snack.as_ref().map(|s| s.text.clone());
+    assert_eq!(told(&a).as_deref(), Some(s::exclusions_unreadable()));
+    a.x.snack = None;
+    let _ = a.rebuild_library();
+    assert_eq!(told(&a), None, "said once");
+    // Readable again: another program's folder gone, the file back.
+    std::fs::remove_dir(&file).unwrap();
+    let song = a.lib.core[0].id.0.clone();
+    let mine = lj_history::smart_exclusions::SmartExclusions::new(LinesFile::new(file));
+    mine.exclude_track(&lj_history::TrackId::new(&song))
+        .unwrap();
+    assert!(!a.x.stores.track_excluded(&song));
+    let _ = a.update(Message::Focus(false));
+    let _ = a.update(Message::Focus(true));
+    assert!(a.x.stores.track_excluded(&song));
+    let _ = a.rebuild_library();
+    assert_eq!(told(&a), None);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn an_export_that_leaves_something_out_says_how_much() {
     let root = scratch("lists-left-out");
     let mut a = booted(&root);

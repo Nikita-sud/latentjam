@@ -10,6 +10,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Forcing a file to the disk (`atomic_file::sync`).
+lj-core = { path = "../lj-core" }
 
 [features]
 # Experiments only (see src/math.rs): compute expf / logf through f64, to measure how far a

@@ -255,6 +255,11 @@ ru: Изображения JPEG или PNG
 en: Create a playlist to keep your music together.
 ru: Создайте плейлист, чтобы собрать музыку вместе.
 
+[playlist_empty]
+## An open playlist with no songs, one's own or automatic (Favorites, Recently played).
+en: This playlist is empty.
+ru: Этот плейлист пуст.
+
 [untitled_playlist]
 en: Untitled playlist
 ru: Плейлист без названия
@@ -900,6 +905,13 @@ ru.many: Резервная копия экспортирована. %1$d стр
 ## of the library and when the window comes back to the front.
 en: The list of tracks removed from LatentJam can't be read right now, so those tracks are shown for now. SMART and the analysis wait until it can be read. The song files are not affected.
 ru: Список треков, убранных из LatentJam, сейчас не удаётся прочитать, поэтому пока эти треки показаны. SMART и анализ ждут, пока список не прочитается. Файлы песен не затронуты.
+
+[exclusions_unreadable]
+## A snackbar: the list of tracks and artists kept out of SMART could not be read (and was never
+## read since the program started), so SMART does not know them. Nothing is changed; it is read
+## again on the next change of the library and when the window comes back to the front.
+en: The list of tracks and artists SMART should never recommend can't be read right now, so SMART may play some of them for now.
+ru: Список треков и исполнителей, которых SMART не должен рекомендовать, сейчас не удаётся прочитать, поэтому пока SMART может включить что-то из него.
 
 [backup_sections_kept]
 ## A line after "Backup restored" when a replace left sections as they were: the backup has

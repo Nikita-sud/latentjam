@@ -331,7 +331,10 @@ fn reserve(
             .open(&info)
         {
             Ok(mut f) => {
-                if let Err(e) = f.write_all(text.as_bytes()).and_then(|()| f.sync_all()) {
+                if let Err(e) = f
+                    .write_all(text.as_bytes())
+                    .and_then(|()| lj_core::atomic_file::sync(&f))
+                {
                     let _ = fs::remove_file(&info);
                     return Err(e);
                 }
@@ -347,26 +350,38 @@ fn reserve(
     )))
 }
 
+/// The longest name given in the trash: a name has 255 bytes, and `.trashinfo` follows it.
+const MAX_NAME: usize = 255 - ".trashinfo".len();
+
 /// The `n`th name tried for `name`: itself, then `stem.2.ext`, `stem.3.ext`, … (a name that
-/// begins with its only dot, `.hidden`, has no extension).
+/// begins with its only dot, `.hidden`, has no extension). The start of a long name is cut short
+/// so that `NAME.trashinfo` fits in a name too; the info file's `Path` keeps the whole one.
 pub(crate) fn candidate_name(name: &OsStr, n: u32) -> OsString {
-    if n <= 1 {
+    let bytes = name.as_bytes();
+    if n <= 1 && bytes.len() <= MAX_NAME {
         return name.to_os_string();
     }
-    let bytes = name.as_bytes();
+    let number = if n <= 1 {
+        String::new()
+    } else {
+        format!(".{n}")
+    };
     let dot = bytes.iter().rposition(|&b| b == b'.').filter(|&i| i > 0);
-    let mut out = Vec::with_capacity(bytes.len() + 6);
-    match dot {
-        Some(i) => {
-            out.extend_from_slice(&bytes[..i]);
-            out.extend_from_slice(format!(".{n}").as_bytes());
-            out.extend_from_slice(&bytes[i..]);
-        }
-        None => {
-            out.extend_from_slice(bytes);
-            out.extend_from_slice(format!(".{n}").as_bytes());
+    // What follows the last dot of a name with a dot in its text is no ending to keep whole.
+    let dot = dot.filter(|&i| bytes.len() - i <= MAX_NAME / 2);
+    let (stem, ending) = bytes.split_at(dot.unwrap_or(bytes.len()));
+    let mut end = stem.len().min(MAX_NAME - number.len() - ending.len());
+    // Not in the middle of a character (of UTF-8, which a name need not be).
+    if end < stem.len() {
+        let cut = end;
+        while end > cut.saturating_sub(3) && stem[end] & 0xC0 == 0x80 {
+            end -= 1;
         }
     }
+    let mut out = Vec::with_capacity(end + number.len() + ending.len());
+    out.extend_from_slice(&stem[..end]);
+    out.extend_from_slice(number.as_bytes());
+    out.extend_from_slice(ending);
     OsString::from_vec(out)
 }
 
@@ -718,6 +733,35 @@ mod tests {
                 .join("f.mp3")
         );
         assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_name_too_long_for_its_info_file_is_shortened_in_the_trash() {
+        let dir = temp("long");
+        let music = dir.join("Music");
+        fs::create_dir_all(&music).unwrap();
+        let uid = fs::metadata(&dir).unwrap().uid();
+        let home_trash = dir.join("Trash");
+        let name = format!("{}.flac", "s".repeat(249));
+        for body in [&b"one"[..], b"two"] {
+            let file = music.join(&name);
+            fs::write(&file, body).unwrap();
+            let went = trash(&file, &home_trash, uid, 0, &real_dev).unwrap();
+            assert!(!file.exists());
+            assert_eq!(fs::read(&went).unwrap(), body);
+            assert_eq!(went.extension(), Some(OsStr::new("flac")));
+            let mut info = went.file_name().unwrap().to_os_string();
+            info.push(".trashinfo");
+            let text = fs::read_to_string(home_trash.join("info").join(info)).unwrap();
+            assert!(text.contains(&name), "the info file keeps the whole name");
+        }
+        // Cut between letters, whatever they take.
+        let long = OsString::from(format!("{}.mp3", "п".repeat(125)));
+        for n in [1, 2, 12_345] {
+            let cut = candidate_name(&long, n).into_string().unwrap();
+            assert!(cut.len() + ".trashinfo".len() <= 255 && cut.ends_with(".mp3"));
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }

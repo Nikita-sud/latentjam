@@ -959,7 +959,9 @@ fn privacy<'a>(app: &'a App) -> El<'a> {
                     )
                 ),
                 label(
-                    if n == 0 {
+                    if !app.x.plays.known {
+                        "\u{2026}".to_string()
+                    } else if n == 0 {
                         s::history_empty().to_string()
                     } else {
                         s::listens(n)
@@ -1432,7 +1434,7 @@ fn analysis<'a>(app: &'a App) -> El<'a> {
         }
         _ => None,
     };
-    let mut words = column![label(line, BODY, p.on)].spacing(4);
+    let mut words = column![para(line, BODY, p.on)].spacing(4);
     if let Some(sub) = sub {
         words = words.push(para(sub, SECONDARY, p.dim));
     }

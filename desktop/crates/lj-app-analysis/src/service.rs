@@ -43,6 +43,8 @@ pub const BATTERY_RESUME_PERCENT: u8 = 20;
 
 /// How long a stopping analysis process may take to save and end before it is ended.
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(3);
+/// The same where nothing waits for its end: a big library on a slow disk is saved in peace.
+const SAVE_WAIT: Duration = Duration::from_secs(30);
 
 /// What the analysis is doing, for the window.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -228,8 +230,8 @@ pub struct Config {
     pub power: Box<dyn FnMut() -> Option<Power> + Send>,
     /// How often the power supply is read.
     pub power_every: Duration,
-    /// How long an idle analysis process waits for more work before it ends (and its models
-    /// with it).
+    /// How long an idle analysis process waits for more work, or a paused one for the end of the
+    /// pause, before it ends (and its models with it).
     pub linger: Duration,
     /// The pause before a crashed analysis process is started again.
     pub restart_delay: Duration,
@@ -293,7 +295,7 @@ struct Persisted {
     strikes: BTreeMap<String, u32>,
     /// Why each remembered failure failed (the store keeps only that it did).
     reasons: BTreeMap<String, String>,
-    /// The last pass that ran to its end.
+    /// The last pass, if it ran to its end and did all there was to do.
     last: Option<LastPass>,
     /// Tracks that ran past their limit, until the store has them as failed.
     #[serde(default)]
@@ -312,12 +314,20 @@ struct LastPass {
     failed: Vec<String>,
 }
 
+/// The version of [`STATE_FILE`]. Before 2 its last pass could have left work undone.
+const STATE_VERSION: u32 = 2;
+
 impl Persisted {
     fn load(dir: &Path) -> Persisted {
-        std::fs::read(dir.join(STATE_FILE))
+        let mut p: Persisted = std::fs::read(dir.join(STATE_FILE))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if p.version < STATE_VERSION {
+            p.last = None;
+        }
+        p.version = STATE_VERSION;
+        p
     }
 
     fn save(&self, dir: &Path) {
@@ -374,6 +384,8 @@ struct Asked {
     message: First,
     /// Given to the process; not while the last one is ending after its idle time.
     sent: bool,
+    /// Its analysis began (it had no sound vector).
+    began: bool,
     reply: FirstReply,
 }
 
@@ -402,6 +414,9 @@ struct Shared {
     status: Mutex<Status>,
     revision: AtomicU64,
     watchers: Mutex<Vec<WatchWhile>>,
+    /// Turns of the scheduler's loop.
+    #[cfg(test)]
+    turns: AtomicU64,
 }
 
 /// Told of each new status, on the scheduler's thread.
@@ -438,6 +453,8 @@ impl Analysis {
             status: Mutex::new(initial.clone()),
             revision: AtomicU64::new(1),
             watchers: Mutex::new(Vec::new()),
+            #[cfg(test)]
+            turns: AtomicU64::new(0),
         });
         let (tx, rx) = mpsc::channel();
         let s = Arc::clone(&shared);
@@ -560,6 +577,11 @@ impl Analysis {
         self.shared.revision.load(Ordering::Acquire)
     }
 
+    #[cfg(test)]
+    pub(crate) fn turns(&self) -> u64 {
+        self.shared.turns.load(Ordering::Acquire)
+    }
+
     /// "Rebuild SMART analysis" (`AppGraph.rebuildAnalysis`): the pass under way is cancelled
     /// and its process ended before the stored analysis is deleted (the sound vectors, the
     /// energies and both text tables, with the failures remembered for them), so no old job
@@ -633,17 +655,22 @@ struct Scheduler {
     closing: bool,
     /// "Use SMART" is on.
     enabled: bool,
-    /// The process was told to save and end ("Use SMART" off, a rebuild); nothing starts until
-    /// it has.
+    /// The process was told to save and end ("Use SMART" off, a rebuild, its idle time over);
+    /// nothing starts until it has.
     stopping: bool,
     /// The process was ended for a track past its limit; the next one starts when it is gone, or
     /// at this time (a process stuck in a read of a dead drive cannot even be ended).
     replace_at: Option<Instant>,
     /// Tracks past their limit since one was done.
     overdue_in_a_row: u32,
-    /// Rebuilds waiting for the process to end, and when it is ended if it has not by then.
+    /// When a process told to end is ended if it has not by then; `killed`: it was, and this is
+    /// when the scheduler goes on without it.
+    kill_at: Option<Instant>,
+    killed: bool,
+    /// A pass was asked for meanwhile: that process' end starts it.
+    again: bool,
+    /// Rebuilds waiting for the process to end.
     rebuilds: Vec<Sender<std::io::Result<()>>>,
-    rebuild_kill_at: Option<Instant>,
     user_paused: bool,
     playing: bool,
     power: Option<Power>,
@@ -651,6 +678,11 @@ struct Scheduler {
     sent: Option<(bool, bool)>,
     linger_until: Option<Instant>,
     restart_at: Option<Instant>,
+    /// When the process of a paused pass is told to end.
+    park_at: Option<Instant>,
+    /// The pass is paused with no process (or one told to end): the end of the pause starts it
+    /// again.
+    parked: bool,
     next_power: Instant,
     bare_crashes: u32,
     models_failed: bool,
@@ -682,8 +714,7 @@ fn ms(epoch: Instant, at: Instant) -> i64 {
 
 impl Scheduler {
     fn new(cfg: Config, shared: Arc<Shared>, tx: Sender<Input>, initial: Status) -> Scheduler {
-        let mut persisted = Persisted::load(&cfg.data_dir);
-        persisted.version = 1;
+        let persisted = Persisted::load(&cfg.data_dir);
         let now = Instant::now();
         Scheduler {
             user_paused: persisted.paused,
@@ -710,14 +741,18 @@ impl Scheduler {
             stopping: false,
             replace_at: None,
             overdue_in_a_row: 0,
+            kill_at: None,
+            killed: false,
+            again: false,
             rebuilds: Vec::new(),
-            rebuild_kill_at: None,
             playing: false,
             power: None,
             battery_wait: false,
             sent: None,
             linger_until: None,
             restart_at: None,
+            park_at: None,
+            parked: false,
             next_power: now,
             bare_crashes: 0,
             models_failed: false,
@@ -739,6 +774,8 @@ impl Scheduler {
 
     fn run(mut self, rx: &Receiver<Input>) {
         loop {
+            #[cfg(test)]
+            self.shared.turns.fetch_add(1, Ordering::AcqRel);
             let now = Instant::now();
             let input = if self.at_rest() {
                 // Nothing runs, nothing is due: no wake until an input comes. The power supply,
@@ -748,12 +785,17 @@ impl Scheduler {
                 self.read_power(Instant::now());
                 input
             } else {
-                let mut wake = now + Duration::from_secs(1);
+                // The time left changes with the clock while a pass runs; else only what is due
+                // wakes it.
+                let every_second = self.job_running().then(|| now + Duration::from_secs(1));
+                let mut wake = self.next_power;
                 for at in [
+                    every_second,
                     self.linger_until,
                     self.restart_at,
                     self.replace_at,
-                    Some(self.next_power),
+                    self.kill_at,
+                    self.park_at,
                 ]
                 .into_iter()
                 .flatten()
@@ -784,15 +826,29 @@ impl Scheduler {
         self.jobs_done < self.jobs_sent
     }
 
+    /// A pass runs, is paused without a process, or goes on in a moment: its process ended and the
+    /// next one is due.
+    fn under_way(&self) -> bool {
+        let cut_short = matches!(
+            self.state,
+            State::Syncing | State::Loading | State::Running | State::Finishing
+        );
+        self.job_running()
+            || self.parked
+            || (cut_short && (self.stopping || self.restart_at.is_some()))
+    }
+
     /// No pass runs, no analysis process is there, and nothing waits for its time: the status
-    /// does not change with the clock, and the power supply matters to no pass.
+    /// does not change with the clock, and the power supply matters to no pass (one that waits for
+    /// power alone does look at it).
     fn at_rest(&self) -> bool {
         !self.job_running()
             && self.worker.is_none()
             && self.linger_until.is_none()
             && self.restart_at.is_none()
-            && self.rebuild_kill_at.is_none()
+            && self.kill_at.is_none()
             && self.replace_at.is_none()
+            && !(self.parked && self.battery_wait && !self.user_paused)
     }
 
     fn handle(&mut self, input: Input) {
@@ -811,6 +867,8 @@ impl Scheduler {
                     reach,
                 });
                 self.bare_crashes = 0;
+                self.overdue_in_a_row = 0;
+                self.forget_gone();
                 self.start_job();
             }
             Input::Retry(ids) => {
@@ -841,7 +899,7 @@ impl Scheduler {
                 }
             }
             Input::Pause(on) => {
-                if on && !self.job_running() {
+                if on && !self.under_way() {
                     // Nothing under way to hold back (a finished library is not paused).
                     return;
                 }
@@ -860,11 +918,7 @@ impl Scheduler {
                 self.enabled = on;
                 if on {
                     self.state = State::WaitingForLibrary;
-                    // A process still saving after the switch went off ends first; its end
-                    // starts the pass again.
-                    if !self.stopping {
-                        self.start_job();
-                    }
+                    self.start_job();
                 } else {
                     self.switch_off();
                 }
@@ -877,19 +931,8 @@ impl Scheduler {
                 self.rebuilds.push(reply);
                 self.refuse_firsts();
                 if self.worker.is_some() {
-                    if !self.stopping {
-                        self.restart_at = None;
-                        self.linger_until = None;
-                        self.in_flight.clear();
-                        if let Some(w) = self.worker.as_mut() {
-                            let _ = w.send(&ToWorker::Cancel);
-                            w.close();
-                        }
-                        self.stopping = true;
-                    }
-                    // A process that does not end in time is ended, as at quitting.
-                    self.rebuild_kill_at
-                        .get_or_insert(Instant::now() + SHUTDOWN_WAIT);
+                    self.closing = false;
+                    self.end_process(SHUTDOWN_WAIT);
                 } else {
                     self.finish_rebuild();
                 }
@@ -901,6 +944,62 @@ impl Scheduler {
             }
             Input::Shutdown(_) => {}
         }
+    }
+
+    /// Strikes and time-outs of songs that are gone go with them; those of songs in a folder that
+    /// was away for the scan stay.
+    fn forget_gone(&mut self) {
+        let marked = self.persisted.strikes.keys().chain(&self.persisted.overdue);
+        let gone: Vec<String> = marked
+            .filter(|id| {
+                let reach = self.library.as_ref().map(|l| &l.reach);
+                self.shown(id).is_none() && reach.is_some_and(|r| r.vouches_gone(id))
+            })
+            .cloned()
+            .collect();
+        if gone.is_empty() {
+            return;
+        }
+        for id in &gone {
+            self.persisted.strikes.remove(id);
+            self.persisted.overdue.remove(id);
+        }
+        self.persisted.save(&self.cfg.data_dir);
+    }
+
+    /// Whether the library shows the track or hides it; `None` when it does not list it. Looks
+    /// through the whole list: for the few marked tracks.
+    fn shown(&self, id: &str) -> Option<bool> {
+        let shelf = self.library.as_ref()?;
+        let listed = shelf.tracks.iter().any(|t| t.id.0 == id);
+        listed.then(|| !shelf.hidden.contains(id))
+    }
+
+    /// The suspects of a crash the pass analyses alone. One hidden or not listed now keeps its
+    /// strike, but no pass has it to do.
+    fn suspects(&self) -> Vec<String> {
+        let strikes = self.persisted.strikes.iter();
+        strikes
+            .filter(|(id, &n)| n < GIVE_UP_AFTER && self.shown(id) == Some(true))
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// The tracks the pass gives up on, and why. One not listed now waits until it is.
+    fn to_give_up(&self) -> Vec<(String, String)> {
+        let strikes = self.persisted.strikes.iter();
+        strikes
+            .filter(|(_, &n)| n >= GIVE_UP_AFTER)
+            .map(|(id, _)| (id, GAVE_UP_REASON))
+            .chain(
+                self.persisted
+                    .overdue
+                    .iter()
+                    .map(|id| (id, TOO_LONG_REASON)),
+            )
+            .filter(|(id, _)| self.shown(id).is_some())
+            .map(|(id, why)| (id.clone(), why.to_string()))
+            .collect()
     }
 
     /// Starts the pass again after what stopped it.
@@ -953,6 +1052,9 @@ impl Scheduler {
     }
 
     fn start_job(&mut self) {
+        // Under a pause it reconciles the library, then its process goes again.
+        self.parked = false;
+        self.park_at = None;
         let Some(models) = self.cfg.models_dir.clone() else {
             self.state = State::NoModels;
             return;
@@ -962,8 +1064,13 @@ impl Scheduler {
             return;
         }
         if self.stopping {
+            // The end of the process that still saves starts the pass; from now on it is waited for.
+            self.again = true;
+            self.state = State::Syncing;
+            self.end_process(SHUTDOWN_WAIT);
             return;
         }
+        self.again = false;
         if self.replace_at.is_some() {
             // Started once the ended process is gone.
             self.state = State::Syncing;
@@ -986,10 +1093,11 @@ impl Scheduler {
             return;
         };
         self.restart_at = None;
+        let (alone, give_up) = (self.suspects(), self.to_give_up());
         // The same library as the last pass that ran to its end: nothing to do, and no process.
         if !self.job_running()
-            && self.persisted.strikes.is_empty()
-            && self.persisted.overdue.is_empty()
+            && alone.is_empty()
+            && give_up.is_empty()
             && self.persisted.retry.is_empty()
         {
             if let (Some(last), Some(fp)) = (&self.persisted.last, &self.fingerprint) {
@@ -1007,27 +1115,6 @@ impl Scheduler {
             self.state = State::Stopped(StopReason::NotStarted);
             return;
         }
-        let alone: Vec<String> = self
-            .persisted
-            .strikes
-            .iter()
-            .filter(|(_, &n)| n < GIVE_UP_AFTER)
-            .map(|(id, _)| id.clone())
-            .collect();
-        let give_up: Vec<(String, String)> = self
-            .persisted
-            .strikes
-            .iter()
-            .filter(|(_, &n)| n >= GIVE_UP_AFTER)
-            .map(|(id, _)| (id.clone(), GAVE_UP_REASON))
-            .chain(
-                self.persisted
-                    .overdue
-                    .iter()
-                    .map(|id| (id.clone(), TOO_LONG_REASON)),
-            )
-            .map(|(id, why)| (id, why.to_string()))
-            .collect();
         let retry: Vec<String> = self.persisted.retry.iter().cloned().collect();
         let (paused, throttled) = self.wanted_controls();
         let workers =
@@ -1082,6 +1169,17 @@ impl Scheduler {
         self.to_do = 0;
         self.eta = None;
         self.wait_since = paused.then(Instant::now);
+        self.park_at = paused.then(|| Instant::now() + self.cfg.linger);
+    }
+
+    /// The pause goes on: the process saves what it did and ends, and its models with it.
+    fn park(&mut self) {
+        eprintln!("[analysis] paused: the analysis process ends until the pass goes on");
+        self.park_at = None;
+        self.parked = true;
+        // A song asked for meanwhile is sent once it has ended.
+        self.closing = true;
+        self.end_process(SAVE_WAIT);
     }
 
     /// Starts the analysis process when there is none; false when it cannot be.
@@ -1133,6 +1231,7 @@ impl Scheduler {
             revision,
             message,
             sent: false,
+            began: false,
             reply,
         });
         self.send_firsts();
@@ -1141,7 +1240,7 @@ impl Scheduler {
     /// Whether a song can be analysed now, and is worth it.
     fn may_analyse_first(&self, id: &str, revision: &str) -> bool {
         let analysing = self.enabled
-            && !self.stopping
+            && (!self.stopping || self.closing)
             && !self.models_failed
             && !self.other_build
             && self.replace_at.is_none()
@@ -1150,7 +1249,7 @@ impl Scheduler {
         // The suspects of a crash are analysed alone: a second one beside them would be charged
         // to them too.
         let suspects = self.persisted.strikes.contains_key(id)
-            || (self.job_running() && !self.persisted.strikes.is_empty());
+            || (self.job_running() && !self.suspects().is_empty());
         let failed = self.failed_ids.iter().any(|f| f == id)
             || self.first_failed.get(id).is_some_and(|r| r == revision);
         analysing && !suspects && !failed
@@ -1210,6 +1309,7 @@ impl Scheduler {
             }
             if paused != was_paused {
                 let now = Instant::now();
+                self.park_at = paused.then(|| now + self.cfg.linger);
                 if paused {
                     self.wait_since = Some(now);
                 } else if let Some(since) = self.wait_since.take() {
@@ -1218,6 +1318,9 @@ impl Scheduler {
                     }
                 }
             }
+        }
+        if self.parked && !paused {
+            self.start_job();
         }
     }
 
@@ -1282,7 +1385,11 @@ impl Scheduler {
                 }
                 FromWorker::Loading => self.state = State::Loading,
                 FromWorker::Started { id } => {
-                    let first = self.asked.iter().any(|a| a.id == id);
+                    let mut first = false;
+                    for a in self.asked.iter_mut().filter(|a| a.id == id) {
+                        first = true;
+                        a.began = true;
+                    }
                     if let Some(eta) = self.eta.as_mut().filter(|_| !first) {
                         eta.work_begins(ms(self.epoch, now));
                     }
@@ -1306,6 +1413,14 @@ impl Scheduler {
                     counted,
                 } => {
                     self.firsts_now += usize::from(counted);
+                    // No job is there to count it for a pass paused without a process.
+                    let made = self.parked && !counted && rows.is_some();
+                    if made
+                        && self.asked.iter().any(|a| a.id == id && a.began)
+                        && self.shown(&id) == Some(true)
+                    {
+                        self.indexed += 1;
+                    }
                     let rows = rows.map(FirstRows::of);
                     if let Some(why) = &failed {
                         eprintln!("[analysis] {id}, asked for first, could not be analysed: {why}");
@@ -1369,13 +1484,21 @@ impl Scheduler {
                     self.other_build = true;
                     self.state = State::Stopped(StopReason::Updated);
                 }
-                FromWorker::Done { cancelled } => {
+                FromWorker::Done {
+                    cancelled,
+                    complete,
+                } => {
                     self.jobs_done += 1;
                     if self.job_running() {
                         // The job a newer one replaced.
                         return;
                     }
                     self.in_flight.clear();
+                    self.park_at = None;
+                    if !cancelled {
+                        // It was done before it heard that it should end for a pause.
+                        self.parked = false;
+                    }
                     if !self.models_failed {
                         if cancelled {
                             // Cancelled by the scheduler only when it stops or replaces it.
@@ -1395,8 +1518,10 @@ impl Scheduler {
                                 self.user_paused = false;
                                 self.persisted.paused = false;
                             }
-                            self.persisted.last = self.fingerprint.clone().map(|fp| LastPass {
-                                fingerprint: fp,
+                            // One that left work undone is no reason to skip the next.
+                            let fingerprint = self.fingerprint.clone().filter(|_| complete);
+                            self.persisted.last = fingerprint.map(|fingerprint| LastPass {
+                                fingerprint,
                                 analysed: self.analysed + self.indexed,
                                 total: self.total,
                                 failed: self.failed_ids.clone(),
@@ -1409,22 +1534,26 @@ impl Scheduler {
             },
             WorkerEvent::Exited { clean } => {
                 self.worker = None;
+                self.kill_at = None;
+                self.killed = false;
+                self.park_at = None;
                 if !std::mem::take(&mut self.closing) {
                     self.refuse_firsts();
                 }
                 let replaced = self.replace_at.take().is_some();
                 if std::mem::take(&mut self.stopping) {
-                    // Ended because SMART was switched off or for a rebuild: nothing to charge.
-                    // Switched on again meanwhile: the pass goes on.
+                    // Ended because SMART was switched off, for a rebuild, under a pause or idle:
+                    // nothing to charge.
                     self.jobs_sent = 0;
                     self.jobs_done = 0;
                     self.linger_until = None;
                     self.in_flight.clear();
                     if !self.rebuilds.is_empty() {
                         self.finish_rebuild();
-                    } else if self.enabled {
+                    } else if self.again {
                         self.start_job();
                     }
+                    self.send_firsts();
                     return;
                 }
                 if self.other_build {
@@ -1516,7 +1645,6 @@ impl Scheduler {
     /// scheduler remembered of it goes (`analysisRetries.prune`, the pause, the stop reason), and
     /// the pass starts again for the whole library.
     fn finish_rebuild(&mut self) {
-        self.rebuild_kill_at = None;
         // The tables as the analysis opens them (each store knows its files once read), then
         // deleted as `clearAnalysis` deletes them.
         let first = lj_analysis::library::Library::open_dir(&self.cfg.data_dir)
@@ -1560,18 +1688,34 @@ impl Scheduler {
         }
     }
 
-    /// "Use SMART" went off: the pass under way is cancelled and its process told to save and
-    /// end, without waiting here (its end arrives as an event); no restart is planned.
-    fn switch_off(&mut self) {
-        self.refuse_firsts();
+    /// Tells the process to save and end, once; nothing starts until it has. It is ended if it has
+    /// not `within` this time (the shortest asked for counts).
+    fn end_process(&mut self, within: Duration) {
         self.restart_at = None;
         self.linger_until = None;
         self.in_flight.clear();
-        if let Some(w) = self.worker.as_mut() {
+        let Some(w) = self.worker.as_mut() else {
+            return;
+        };
+        if !self.stopping {
             let _ = w.send(&ToWorker::Cancel);
             w.close();
             self.stopping = true;
         }
+        if !self.killed {
+            let at = Instant::now() + within;
+            self.kill_at = Some(self.kill_at.map_or(at, |k| k.min(at)));
+        }
+    }
+
+    /// "Use SMART" went off: the pass under way is cancelled and its process told to save and
+    /// end, without waiting here (its end arrives as an event); no restart is planned.
+    fn switch_off(&mut self) {
+        self.refuse_firsts();
+        self.closing = false;
+        self.parked = false;
+        self.park_at = None;
+        self.end_process(SAVE_WAIT);
         if self.job_running() {
             eprintln!("[analysis] SMART switched off: the pass stops, what is analysed is kept");
         }
@@ -1602,31 +1746,48 @@ impl Scheduler {
         }
         if self.linger_until.is_some_and(|at| now >= at) {
             self.linger_until = None;
-            if !self.job_running() && self.asked.is_empty() {
+            if !self.job_running() && self.asked.is_empty() && !self.stopping {
                 // Idle for a while: the process ends, and its models with it.
+                self.closing = self.worker.is_some();
+                self.end_process(SAVE_WAIT);
+            }
+        }
+        if self.kill_at.is_some_and(|at| now >= at) {
+            if self.killed {
+                self.go_on_without();
+            } else {
+                eprintln!("[analysis] the analysis process did not end in time; ending it");
+                self.killed = true;
+                self.kill_at = Some(now + SHUTDOWN_WAIT);
                 if let Some(w) = self.worker.as_mut() {
-                    self.closing = true;
-                    w.close();
+                    w.kill();
                 }
             }
         }
-        if self.rebuild_kill_at.is_some_and(|at| now >= at) {
-            self.rebuild_kill_at = None;
-            if let Some(w) = self.worker.as_mut() {
-                eprintln!("[analysis] the analysis process did not end in time; ending it");
-                w.kill();
-            }
-        }
         if self.replace_at.is_some_and(|at| now >= at) {
-            eprintln!("[analysis] the ended analysis process is still there; going on without it");
-            // Whatever it still says is of an earlier generation from here on.
-            self.generation += 1;
-            self.on_worker(WorkerEvent::Exited { clean: false });
+            self.go_on_without();
+        }
+        if self.park_at.is_some_and(|at| now >= at) {
+            if self.state == State::Syncing || !self.asked.is_empty() || self.replace_at.is_some() {
+                // The counts, or a song someone waits for, come first.
+                self.park_at = Some(now + self.cfg.linger);
+            } else {
+                self.park();
+            }
         }
         if self.restart_at.is_some_and(|at| now >= at) {
             self.restart_at = None;
             self.start_job();
         }
+    }
+
+    /// The process was ended and is still there (stuck in a read of a dead drive): it counts as
+    /// gone.
+    fn go_on_without(&mut self) {
+        eprintln!("[analysis] the ended analysis process is still there; going on without it");
+        // Whatever it still says is of an earlier generation from here on.
+        self.generation += 1;
+        self.on_worker(WorkerEvent::Exited { clean: false });
     }
 
     /// Reads the power supply: a low battery holds the pass.
@@ -1655,12 +1816,14 @@ impl Scheduler {
 
     fn status(&self) -> Status {
         let (paused, _) = self.wanted_controls();
-        let running = self.job_running();
+        let running = self.under_way();
+        // Text and energies are made to their end under a pause, unless their process has gone.
+        let held = running && paused && (self.parked || self.state != State::Finishing);
         let state = match &self.state {
             // Whatever the ending process still reports.
             State::NoModels => State::NoModels,
             _ if !self.enabled => State::Off,
-            State::Running | State::Loading | State::Syncing if running && paused => {
+            State::Running | State::Loading | State::Syncing | State::Finishing if held => {
                 if self.user_paused {
                     State::Paused
                 } else {

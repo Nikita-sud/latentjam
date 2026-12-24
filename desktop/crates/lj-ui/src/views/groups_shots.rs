@@ -175,10 +175,7 @@ fn the_keyboard_walks_the_groups_and_enter_opens_one() {
     key(&mut a, Named::ArrowDown);
     assert_eq!(a.list.sel.rows().collect::<Vec<_>>(), [1]);
     key(&mut a, Named::Enter);
-    assert_eq!(
-        Some(a.page.clone()),
-        a.lib.artist_named("Bob").map(Page::Artist)
-    );
+    assert_eq!(a.page, Page::Artist(Some("Bob".into())));
 
     // Enter on several plays them.
     let _ = a.update(Message::Go(Page::Artists));

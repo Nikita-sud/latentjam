@@ -144,7 +144,7 @@ pub fn write_with_check(
     let result = (|| {
         fill(&mut f)?;
         // The data must be on disk before the rename makes it the real file.
-        f.sync_all()?;
+        sync(&f)?;
         check(&f)?;
         drop(f);
         while_busy(|| fs::rename(&tmp, path))?;
@@ -295,10 +295,48 @@ fn move_aside_from(path: &Path, from: &Path) -> io::Result<PathBuf> {
     Ok(bad)
 }
 
+/// Forces what was written to `file` (or, on Unix, the entries of a folder) to the disk. Every
+/// durable write goes through here, not through [`File::sync_all`]: on Apple systems that asks
+/// for a flush of the drive's own cache (`F_FULLFSYNC`), which some volumes (network shares
+/// among them) do not have and refuse. Those get a plain `fsync`, as on the phone. Any other
+/// error stays one: an `fsync` after a failed write can succeed with nothing written.
+pub fn sync(file: &File) -> io::Result<()> {
+    let synced = file.sync_all();
+    #[cfg(target_vendor = "apple")]
+    if synced.as_ref().is_err_and(no_full_flush) {
+        return plain_fsync(file);
+    }
+    synced
+}
+
+/// `ENOTSUP`, `EINVAL` and `ENOTTY`: the volume does not know `F_FULLFSYNC`.
+#[cfg(target_vendor = "apple")]
+fn no_full_flush(e: &io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(45 | 22 | 25))
+}
+
+#[cfg(target_vendor = "apple")]
+fn plain_fsync(file: &File) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    extern "C" {
+        fn fsync(fd: std::ffi::c_int) -> std::ffi::c_int;
+    }
+    loop {
+        // SAFETY: the descriptor is open for as long as `file` is borrowed.
+        if unsafe { fsync(file.as_raw_fd()) } == 0 {
+            return Ok(());
+        }
+        let e = io::Error::last_os_error();
+        if e.kind() != io::ErrorKind::Interrupted {
+            return Err(e);
+        }
+    }
+}
+
 #[cfg(unix)]
 pub(crate) fn sync_folder_of(path: &Path) {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        let _ = File::open(dir).and_then(|d| d.sync_all());
+        let _ = File::open(dir).and_then(|d| sync(&d));
     }
 }
 
@@ -355,13 +393,24 @@ fn retry<T>(
 /// The end of every temporary file's name.
 const TEMP_END: &str = ".ljtmp";
 
+/// How much of a stored file's name its temporary name repeats: a name has 255 bytes on Linux, and
+/// the dots, the process, the number and [`TEMP_END`] take at most 39.
+const TEMP_STORED_BYTES: usize = 200;
+
 static TEMPS: AtomicU64 = AtomicU64::new(0);
 
 /// A new temporary name beside `path`: `.<name>.<process>.<number>.ljtmp`, unique to this write
-/// among the writes of this process, and to this process among those running.
+/// among the writes of this process, and to this process among those running. Of a long name only
+/// the start is taken: the whole must fit where the file's own name does.
 pub(crate) fn temp_path(path: &Path) -> PathBuf {
     let mut name = OsString::from(".");
-    name.push(path.file_name().unwrap_or_default());
+    let stored = path.file_name().unwrap_or_default();
+    if stored.len() <= TEMP_STORED_BYTES {
+        name.push(stored);
+    } else {
+        let stored = stored.to_string_lossy();
+        name.push(crate::filename::cap_bytes(&stored, TEMP_STORED_BYTES));
+    }
     name.push(format!(
         ".{}.{}{TEMP_END}",
         std::process::id(),
@@ -974,6 +1023,21 @@ mod tests {
             ".bad.99999999999999999999",
         ] {
             assert!(!is_kept_suffix(suffix), "{suffix}");
+        }
+    }
+
+    #[test]
+    fn a_temporary_name_fits_beside_the_longest_name_a_disk_takes() {
+        let long = [
+            format!("{}.m3u8", "a".repeat(250)),
+            format!("{}.m3u8", "п".repeat(125)),
+        ];
+        for name in long {
+            assert_eq!(name.len(), 255);
+            let temp = temp_path(&Path::new("/m").join(&name));
+            let temp = temp.file_name().unwrap();
+            assert!(temp.len() <= 255, "{} bytes", temp.len());
+            assert_eq!(temp_owner(temp), Some(std::process::id()));
         }
     }
 }

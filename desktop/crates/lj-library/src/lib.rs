@@ -16,7 +16,6 @@
 
 pub mod album_sorting;
 pub mod alphabet_fold;
-mod atomic;
 pub mod auto_playlists;
 pub mod catalog;
 pub mod folder_sorting;

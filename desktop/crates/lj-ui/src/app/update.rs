@@ -9,7 +9,7 @@ use iced::futures::channel::oneshot;
 use iced::widget::operation::{self, AbsoluteOffset};
 use iced::{window, Point, Rectangle, Size, Task};
 use lj_library::{AlbumSort, SongSortDirection};
-use lj_player::{Command, PickSurface, QueueSource, QueueSourceKind};
+use lj_player::{Command, PickSurface, QueueSource, QueueSourceKind, TrackDescriptor, TrackId};
 
 use super::keys::{self, Action};
 use super::library::{self, Item, Sections};
@@ -75,7 +75,14 @@ impl App {
         self.catch_up();
         let began = crate::frames::step();
         let name = began.map(|_| crate::frames::name(&message));
+        let picked = self.list.sel.revision();
         let task = self.update_inner(message);
+        // One list at a time is what the keys act on: rows picked on the page take over from the
+        // queue's (`pick_queue_row` is the other way).
+        if self.list.sel.revision() != picked && !self.list.sel.is_empty() {
+            self.queue_sel = None;
+        }
+        let held = self.held_import();
         // A change of the lists refused while a duplicate merge writes them is said, not dropped
         // without a word.
         let refused = if std::mem::take(&mut self.x.stores.refused) {
@@ -100,6 +107,7 @@ impl App {
         self.selected_songs();
         let task = Task::batch([
             task,
+            held,
             refused,
             left_restore,
             left_clearing,
@@ -147,6 +155,13 @@ impl App {
                     // The seek line and the clock catch up at once.
                     self.gate.reset();
                     let state = Task::done(Message::Player(Box::new(self.deps.player.state())));
+                    // X11 keeps a request for attention until it is taken back (`raise_steps`).
+                    let state = match self.window {
+                        Some(id) if cfg!(target_os = "linux") => {
+                            Task::batch([state, window::request_user_attention(id, None)])
+                        }
+                        _ => state,
+                    };
                     // A list that could not be read is tried again as the listener comes back
                     // (perhaps from fixing it); a list known already costs nothing.
                     if self.x.stores.retry_unknown() {
@@ -173,12 +188,9 @@ impl App {
             }
             Message::Player(s) => {
                 let old = self.ps.track.as_ref().map(|t| t.id.clone());
+                let (queue, playing) = (self.ps.queue.clone(), self.ps.queue_index);
                 self.ps = *s;
-                if let Some(q) = self.queue_sel {
-                    if q >= self.ps.queue.len() {
-                        self.queue_sel = self.ps.queue.len().checked_sub(1);
-                    }
-                }
+                self.queue_changed(&queue, playing);
                 let new = self.ps.track.as_ref().map(|t| t.id.clone());
                 if self.ps.track.is_none() {
                     self.big = false;
@@ -206,7 +218,6 @@ impl App {
                     "[library] scan done: {} files, {} from cache, {} tags read, {} failed; walk {} ms, scan {} ms",
                     s.files, s.from_cache, s.tags_read, s.failed, s.walk_ms, s.total_ms
                 );
-                let _ = g;
                 for (folders, what) in [
                     (reach.away_folders(), "away"),
                     (
@@ -227,6 +238,7 @@ impl App {
                 }
                 let old = std::mem::replace(&mut self.x.scanned, tracks);
                 crate::app::release::later(old);
+                self.x.scanned_by = g;
                 self.x.scan_reach = reach;
                 self.send(Command::Rescanned {
                     found: self.x.scanned.clone(),
@@ -236,6 +248,11 @@ impl App {
                 self.rebuild_library()
             }
             Message::LibraryReady(g, lib) => {
+                if lib.build < self.lib.build {
+                    // Begun before the one shown, and ready after it.
+                    crate::app::release::later(lib);
+                    return Task::none();
+                }
                 if g == self.scan_generation {
                     self.scanning = None;
                 }
@@ -244,6 +261,7 @@ impl App {
                 // An open menu names its songs by their places in the library that goes now.
                 self.menu = None;
                 let picked = self.picked_names();
+                let lifted = self.x.pl_drag.and_then(|n| self.row_name(n));
                 let old = std::mem::replace(&mut self.lib, lib);
                 let tree = self.x.folder_tree.take();
                 let folder = self.x.folder.take();
@@ -254,9 +272,23 @@ impl App {
                 self.covers.look_again();
                 self.accent_for = None;
                 self.on_player_change();
+                let left = self.keep_pages();
+                if self.page == Page::Search {
+                    self.map_results();
+                }
                 self.lay_out();
-                self.pick_names(picked);
-                let duplicates = self.duplicates_after_library();
+                self.keep_drag(lifted);
+                let left = match left {
+                    Some(scroll) => {
+                        self.list.sel.clear();
+                        self.scroll_page(scroll)
+                    }
+                    None => {
+                        self.pick_names(picked);
+                        Task::none()
+                    }
+                };
+                let duplicates = Task::batch([left, self.duplicates_after_library()]);
                 if self.scanning.is_none() && !self.x.m3u_waiting.is_empty() {
                     let waiting = std::mem::take(&mut self.x.m3u_waiting);
                     return Task::batch([
@@ -721,6 +753,17 @@ impl App {
         }
     }
 
+    /// Playlist files that waited for a dialog: offered now that none is open.
+    fn held_import(&mut self) -> Task<Message> {
+        if self.x.dialog.is_some() {
+            return Task::none();
+        }
+        let Some(offer) = self.x.m3u_held.take() else {
+            return Task::none();
+        };
+        self.update_m3u(super::m3u::M3::Read(offer))
+    }
+
     /// What a key or a menu bar command asks for, sent where it belongs.
     fn routed(&mut self, action: Option<Action>) -> Task<Message> {
         match action {
@@ -843,7 +886,11 @@ impl App {
         let load = match self.page {
             Page::Statistics => self.load_stats(),
             Page::Playlists | Page::Playlist(_) => self.load_plays(),
-            Page::Settings => self.update_output(super::outputs::Out::Shown),
+            // The section open last time shows again (Privacy counts the listens).
+            Page::Settings => Task::batch([
+                self.update_output(super::outputs::Out::Shown),
+                self.load_plays(),
+            ]),
             _ => Task::none(),
         };
         Task::batch([load, self.scroll_top()])
@@ -860,24 +907,78 @@ impl App {
         self.page = page;
         self.list.sel.clear();
         self.rebuild();
+        let load = match self.page {
+            Page::Settings => self.load_plays(),
+            _ => Task::none(),
+        };
+        Task::batch([load, self.scroll_page(scroll)])
+    }
+
+    fn scroll_top(&mut self) -> Task<Message> {
+        self.scroll_page(0.0)
+    }
+
+    fn scroll_page(&mut self, to: f32) -> Task<Message> {
+        self.list.scroll = to;
         operation::scroll_to(
             MAIN_LIST,
             AbsoluteOffset {
                 x: None,
-                y: Some(scroll),
+                y: Some(to),
             },
         )
     }
 
-    fn scroll_top(&mut self) -> Task<Message> {
-        self.list.scroll = 0.0;
-        operation::scroll_to(
-            MAIN_LIST,
-            AbsoluteOffset {
-                x: None,
-                y: Some(0.0),
-            },
-        )
+    /// The artists' and genres' pages, open and on the way back, spelled as the library has them
+    /// now. A page whose artist or genre is gone gives way to their list: the answer is where
+    /// that was scrolled to.
+    fn keep_pages(&mut self) -> Option<f32> {
+        let lib = self.lib.clone();
+        let now = |page: &Page| match page {
+            Page::Artist(tag) => {
+                let i = lib.artist_at(tag.as_deref())?;
+                Some(Page::Artist(lib.artist_tag(i)))
+            }
+            Page::Genre(tag) => {
+                let i = lib.genre_at(tag.as_deref())?;
+                Some(Page::Genre(lib.genre_tag(i)))
+            }
+            other => Some(other.clone()),
+        };
+        self.back.retain_mut(|(page, _)| match now(page) {
+            Some(p) => {
+                *page = p;
+                true
+            }
+            None => false,
+        });
+        if let Some(page) = now(&self.page) {
+            self.page = page;
+            return None;
+        }
+        self.page = match self.page {
+            Page::Artist(_) => Page::Artists,
+            _ => Page::Genres,
+        };
+        match self.back.last() {
+            Some((page, scroll)) if *page == self.page => {
+                let scroll = *scroll;
+                self.back.pop();
+                Some(scroll)
+            }
+            _ => Some(0.0),
+        }
+    }
+
+    /// The lifted row of a playlist, or of the list of playlists, after the page was laid out
+    /// again: it is found by its song, and let go when that is gone.
+    fn keep_drag(&mut self, lifted: Option<String>) {
+        if self.x.pl_drag.is_none() || self.page == Page::Playlists {
+            return;
+        }
+        let rows = self.list.sections.count();
+        self.x.pl_drag =
+            lifted.and_then(|name| (0..rows).find(|&n| self.row_name(n).as_ref() == Some(&name)));
     }
 
     /// Lays out the page's list again (new page, new sort, new library).
@@ -896,7 +997,17 @@ impl App {
                 });
                 #[cfg(not(target_os = "macos"))]
                 let shown = Task::none();
-                Task::batch([shown, window::minimize(id, false), window::gain_focus(id)])
+                let steps = raise_steps(cfg!(target_os = "linux"), self.focused);
+                Task::batch(
+                    std::iter::once(shown).chain(steps.iter().map(|step| match step {
+                        RaiseStep::Restore => window::minimize(id, false),
+                        RaiseStep::Focus => window::gain_focus(id),
+                        RaiseStep::Attention => window::request_user_attention(
+                            id,
+                            Some(window::UserAttention::Informational),
+                        ),
+                    })),
+                )
             }
             // As closing the window: the program saves the queue once the window's loop ends.
             crate::Outside::Quit => iced::exit(),
@@ -929,7 +1040,10 @@ impl App {
                 self.group_sections(page).unwrap_or_default()
             }
             Page::Mix(key) => match &self.fy.mix {
-                Some((k, _, songs)) if k == key => one(songs.to_vec()),
+                Some((k, _, ids)) if k == key => one(ids
+                    .iter()
+                    .filter_map(|id| lib.by_id.get(id).copied())
+                    .collect()),
                 _ => Sections::default(),
             },
             Page::Artists => {
@@ -1032,6 +1146,7 @@ impl App {
                 self.hero_height()
             }
             Page::Folders | Page::Folder(_) => crate::views::folder_top(self),
+            Page::Search => size::SEARCH_CAPTION,
             _ => 0.0,
         }
     }
@@ -1205,36 +1320,39 @@ impl App {
         match e {
             QueueEvent::Press(i) => {
                 self.menu = None;
-                self.queue_sel = Some(i);
+                self.pick_queue_row(i);
                 Task::none()
             }
             QueueEvent::Double(i) => {
-                self.queue_sel = Some(i);
+                self.pick_queue_row(i);
                 self.send(Command::PlayAt(i));
                 Task::none()
             }
             QueueEvent::Context(i, at) => {
-                self.queue_sel = Some(i);
+                self.pick_queue_row(i);
                 let entries = self.queue_menu(i);
                 self.open_at(entries, 240.0, at);
+                self.menu_of_queue_row(i);
                 Task::none()
             }
             QueueEvent::More(i, anchor) => {
-                self.queue_sel = Some(i);
+                self.pick_queue_row(i);
                 let entries = self.queue_menu(i);
                 self.open_under(entries, 240.0, anchor, true);
+                self.menu_of_queue_row(i);
                 Task::none()
             }
             QueueEvent::DragStart(i) => {
                 self.menu = None;
                 self.drag = Some(i);
-                self.queue_sel = Some(i);
+                self.pick_queue_row(i);
                 Task::none()
             }
             QueueEvent::Drop(from, to) => {
-                self.drag = None;
-                self.send(Command::MoveQueueItem { from, to });
-                self.queue_sel = Some(to);
+                // Let go of already when the queue changed under it (`queue_changed`).
+                if self.drag.take().is_some() {
+                    self.move_queue_row(from, to);
+                }
                 Task::none()
             }
             QueueEvent::DragCancel => {
@@ -1244,6 +1362,101 @@ impl App {
             QueueEvent::AutoScroll(dy) => {
                 operation::scroll_by(QUEUE_LIST, AbsoluteOffset { x: 0.0, y: dy })
             }
+        }
+    }
+
+    /// Row `i` of the queue is what the keys act on now, not the page's rows.
+    fn pick_queue_row(&mut self, i: usize) {
+        self.queue_sel = Some(i);
+        self.queue_sel_id = self.ps.queue.get(i).map(|t| t.id.clone());
+        self.queue_due = None;
+        self.list.sel.clear();
+    }
+
+    /// The queue's row the keys act on: picked last, and its list on screen.
+    pub(super) fn queue_in_hand(&self) -> Option<usize> {
+        let shown = if self.big {
+            self.panel != Some(Panel::Lyrics)
+                && self.frame().mode != crate::ui::layout::Mode::Narrow
+        } else {
+            self.panel == Some(Panel::Queue)
+        };
+        self.queue_sel.filter(|_| shown)
+    }
+
+    /// The library's song at row `i` of the queue.
+    pub(super) fn queue_song(&self, i: usize) -> Option<usize> {
+        let id = &self.ps.queue.get(i)?.id.0;
+        self.lib.by_id.get(id).copied()
+    }
+
+    fn move_queue_row(&mut self, from: usize, to: usize) {
+        self.pick_queue_row(from);
+        self.send(Command::MoveQueueItem { from, to });
+        self.queue_sel = Some(to);
+    }
+
+    /// Removes row `i`; the one after it is selected then.
+    fn remove_queue_row(&mut self, i: usize) {
+        let rows = self.queue_due.unwrap_or(self.ps.queue.len());
+        self.pick_queue_row(i);
+        self.queue_due = Some(rows.saturating_sub(1));
+        self.send(Command::RemoveQueueItem(i));
+    }
+
+    /// The open menu is of the queue's row `i`.
+    fn menu_of_queue_row(&mut self, i: usize) {
+        let id = self.ps.queue.get(i).map(|t| t.id.clone());
+        if let (Some(menu), Some(id)) = (&mut self.menu, id) {
+            menu.queue_row = Some((i, id));
+        }
+    }
+
+    /// The player's queue is another one than `old`, or another row of it plays than `playing`:
+    /// the row selected, lifted, or under an open menu stays the same song, or is let go.
+    fn queue_changed(&mut self, old: &Arc<[TrackDescriptor]>, playing: i32) {
+        let new = self.ps.queue.clone();
+        // SMART adds to the end all the time: every row keeps its place.
+        let moved = !Arc::ptr_eq(old, &new)
+            && (new.len() < old.len() || old.iter().zip(new.iter()).any(|(a, b)| a.id != b.id));
+        // The song may be in the queue twice: the nearest one.
+        let find = |i: usize, id: &TrackId| {
+            (0..new.len())
+                .filter(|&n| new[n].id == *id)
+                .min_by_key(|n| n.abs_diff(i))
+        };
+        if moved {
+            self.drag = None;
+            self.queue_sel = match (self.queue_sel, &self.queue_sel_id, self.queue_due) {
+                // The listener's own removal: the row that moved up into its place.
+                (Some(i), _, Some(rows)) => {
+                    let i = new.len().checked_sub(1).map(|last| i.min(last));
+                    if new.len() <= rows {
+                        self.queue_due = None;
+                        self.queue_sel_id = i.map(|i| new[i].id.clone());
+                    }
+                    i
+                }
+                (Some(i), Some(id), None) => find(i, id),
+                _ => None,
+            };
+        }
+        if !moved && self.ps.queue_index == playing {
+            return;
+        }
+        // Its entries hold the row, and where "Play next" is.
+        let Some((i, id)) = self.menu.as_ref().and_then(|m| m.queue_row.clone()) else {
+            return;
+        };
+        let row = if moved { find(i, &id) } else { Some(i) };
+        let entries = row.map(|i| self.queue_menu(i));
+        match (&mut self.menu, row, entries) {
+            (Some(menu), Some(i), Some(entries)) => {
+                menu.sub = menu.sub.filter(|_| menu.entries.len() == entries.len());
+                menu.entries = entries;
+                menu.queue_row = Some((i, id));
+            }
+            _ => self.menu = None,
         }
     }
 
@@ -1305,6 +1518,7 @@ impl App {
             at,
             width,
             sub: None,
+            queue_row: None,
         });
     }
 
@@ -1327,6 +1541,7 @@ impl App {
             at,
             width,
             sub: None,
+            queue_row: None,
         });
     }
 
@@ -1426,13 +1641,10 @@ impl App {
                 }
             }
             Act::Album(key) => return self.go(Page::Album(key)),
-            Act::Artist(i) => return self.go(Page::Artist(i)),
+            Act::Artist(i) => return self.go(Page::Artist(self.lib.artist_tag(i))),
             Act::QueuePlay(i) => self.send(Command::PlayAt(i)),
-            Act::QueueRemove(i) => self.send(Command::RemoveQueueItem(i)),
-            Act::QueueMove(from, to) => {
-                self.send(Command::MoveQueueItem { from, to });
-                self.queue_sel = Some(to);
-            }
+            Act::QueueRemove(i) => self.remove_queue_row(i),
+            Act::QueueMove(from, to) => self.move_queue_row(from, to),
             Act::Sleep(r) => self.send(Command::SleepTimer(r)),
             Act::Mode(mode) => self.send(Command::SetShuffleMode(mode)),
             Act::SmartQueueLength(n) => {
@@ -1564,14 +1776,11 @@ impl App {
                 }
             }
             Action::Enter => {
-                if self.panel == Some(Panel::Queue)
-                    && self.queue_sel.is_some()
-                    && self.list.sel.is_empty()
-                {
-                    if let Some(i) = self.queue_sel {
-                        self.send(Command::PlayAt(i));
-                    }
-                } else if self.page == Page::ForYou && !self.big {
+                if let Some(i) = self.queue_in_hand() {
+                    self.send(Command::PlayAt(i));
+                } else if self.big {
+                    // The page is out of sight.
+                } else if self.page == Page::ForYou {
                     return self.foryou_enter();
                 } else if self.list.sel.len() > 1 {
                     let songs = self.selected_songs();
@@ -1586,18 +1795,14 @@ impl App {
                     }
                 }
             }
+            Action::SelectAll if self.big => {}
             Action::SelectAll => {
                 let n = self.list.sections.count();
                 self.list.sel.select_all(n);
             }
             Action::Delete => {
-                if self.panel == Some(Panel::Queue)
-                    && self.queue_sel.is_some()
-                    && self.list.sel.is_empty()
-                {
-                    if let Some(i) = self.queue_sel {
-                        self.send(Command::RemoveQueueItem(i));
-                    }
+                if let Some(i) = self.queue_in_hand() {
+                    self.remove_queue_row(i);
                 } else if !self.big {
                     return self.key_delete();
                 }
@@ -1610,6 +1815,7 @@ impl App {
             Action::Favorite => return self.key_favorite(),
             Action::Info => return self.key_info(),
             Action::EditTags => return self.key_edit(),
+            Action::Rename if self.big => {}
             Action::Rename => return self.key_rename(),
             Action::Focus(_) => {}
             Action::MoveItem(d) if self.pages_open() => self.key_move_page(d),
@@ -1625,16 +1831,10 @@ impl App {
                             return self.move_playlist_row(n, to as usize);
                         }
                     }
-                } else if self.panel == Some(Panel::Queue) || self.big {
-                    if let Some(i) = self.queue_sel {
-                        let to = i as i64 + d as i64;
-                        if to >= 0 && (to as usize) < self.ps.queue.len() {
-                            self.send(Command::MoveQueueItem {
-                                from: i,
-                                to: to as usize,
-                            });
-                            self.queue_sel = Some(to as usize);
-                        }
+                } else if let Some(i) = self.queue_in_hand() {
+                    let to = i as i64 + d as i64;
+                    if to >= 0 && (to as usize) < self.ps.queue.len() {
+                        self.move_queue_row(i, to as usize);
                     }
                 }
             }
@@ -1651,9 +1851,9 @@ impl App {
                     self.menu = None;
                 } else if let Some(t) = self.dialog_escape() {
                     return t;
-                } else if !self.list.sel.is_empty() {
+                } else if !self.big && !self.list.sel.is_empty() {
                     self.list.sel.clear();
-                } else if self.page == Page::Search && !self.search.is_empty() {
+                } else if !self.big && self.page == Page::Search && !self.search.is_empty() {
                     self.search.clear();
                     return self.go_back();
                 } else if self.big {
@@ -1677,6 +1877,26 @@ impl App {
             }
         }
         Task::none()
+    }
+}
+
+/// One thing a request to show the window asks of the system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RaiseStep {
+    Restore,
+    Focus,
+    Attention,
+}
+
+/// What a request to show the window does. On Wayland a program can neither restore nor focus its
+/// own window: asking for attention is what the desktop shows there. A window in front already
+/// needs none.
+fn raise_steps(linux: bool, focused: bool) -> &'static [RaiseStep] {
+    use RaiseStep::{Attention, Focus, Restore};
+    if linux && !focused {
+        &[Restore, Focus, Attention]
+    } else {
+        &[Restore, Focus]
     }
 }
 
@@ -1707,6 +1927,23 @@ pub(super) fn queue_reveal_offset(index: i32, count: usize) -> f32 {
     }
     let i = (index as usize).min(count - 1);
     (i.saturating_sub(1)) as f32 * size::ROW
+}
+
+#[cfg(test)]
+mod raise_tests {
+    use super::{raise_steps, RaiseStep};
+
+    #[test]
+    fn on_linux_a_window_not_in_front_asks_for_attention() {
+        let asks = |linux, focused| raise_steps(linux, focused).contains(&RaiseStep::Attention);
+        assert!(asks(true, false));
+        assert!(!asks(true, true));
+        assert!(!asks(false, false));
+        // X11, Windows and macOS do restore and focus the window.
+        for steps in [raise_steps(true, false), raise_steps(false, true)] {
+            assert_eq!(steps[..2], [RaiseStep::Restore, RaiseStep::Focus]);
+        }
+    }
 }
 
 #[cfg(test)]

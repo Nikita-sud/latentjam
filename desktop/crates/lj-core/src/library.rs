@@ -220,8 +220,13 @@ struct CacheEntry {
     size: u64,
     mtime_ms: i64,
     tags: TagInfo,
+    /// Not read, or not to the end: `tags` is then what is known all the same. Read again by the
+    /// next scan unless `damaged`.
     #[serde(default)]
     failed: bool,
+    /// The file could be read and its tags make no sense: it is read again only once it changes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    damaged: bool,
     /// Read by a version that keeps `TagInfo::original_year`; an entry without it is read once
     /// more, and stands until that read succeeds.
     #[serde(default)]
@@ -253,6 +258,45 @@ impl CacheEntry {
 
     fn added(&self) -> i64 {
         self.added_ms.unwrap_or(self.mtime_ms)
+    }
+
+    /// What the cache file holds of the read (not `added_ms`, filled in later).
+    fn state(&self) -> (u64, i64, TagInfo, [bool; 4]) {
+        let tags = TagInfo {
+            incomplete: false,
+            ..self.tags.clone()
+        };
+        let read = [
+            self.failed,
+            self.damaged,
+            self.original_read,
+            self.length_read,
+        ];
+        (self.size, self.mtime_ms, tags, read)
+    }
+
+    /// Nothing more is to be learned from the file while it stays the same.
+    fn settled(&self, path: &Path) -> bool {
+        self.original_read
+            && (self.length_read || !self.length_may_be_wrong(path))
+            && (!self.failed || self.damaged)
+    }
+
+    /// A failed read of a file `older` tells of: what was known of it stays.
+    fn keep_known(&mut self, older: CacheEntry) {
+        let same_bytes = (older.size, older.mtime_ms) == (self.size, self.mtime_ms);
+        if same_bytes && !older.failed {
+            *self = older;
+        } else if !self.damaged {
+            // Its new tags, when only its end could not be read, else the ones it had.
+            if self.tags.incomplete {
+                if self.tags.duration_ms == 0 {
+                    self.tags.duration_ms = older.tags.duration_ms;
+                }
+            } else {
+                self.tags = older.tags;
+            }
+        }
     }
 }
 
@@ -329,9 +373,9 @@ fn scan_dated(
             cached: entry.as_ref().map(CacheEntry::added),
         });
         match entry {
-            Some(mut e) if e.size == f.size && e.mtime_ms == f.mtime_ms => {
+            Some(mut e) => {
                 e.key = key;
-                if e.original_read && (e.length_read || !e.length_may_be_wrong(&f.path)) {
+                if e.size == f.size && e.mtime_ms == f.mtime_ms && e.settled(&f.path) {
                     entries.push(Some(e));
                 } else {
                     entries.push(None);
@@ -339,7 +383,7 @@ fn scan_dated(
                     older.insert(i, e);
                 }
             }
-            _ => {
+            None => {
                 entries.push(None);
                 misses.push(i);
             }
@@ -375,14 +419,16 @@ fn scan_dated(
 
     let read = read_tags_parallel(&found, &misses, reader, from_cache, progress);
     let mut failed = 0;
+    let mut learned = false;
     for (i, mut entry) in read {
-        if entry.failed {
-            // Busy or away for a moment: what was read of these very bytes before still holds.
-            match older.remove(&i) {
-                Some(e) if !e.failed => entry = e,
-                _ => {}
-            }
+        let known = older.remove(&i);
+        let before = known.as_ref().map(CacheEntry::state);
+        if let (true, Some(older)) = (entry.failed, known) {
+            // Busy or away for a moment, most likely.
+            entry.keep_known(older);
         }
+        // A file that still cannot be read is no reason to write the whole cache again.
+        learned |= before != Some(entry.state());
         failed += usize::from(entry.failed);
         entries[i] = Some(entry);
     }
@@ -402,7 +448,7 @@ fn scan_dated(
     // Rewrite the cache only when something changed: a pure cache start writes nothing. It is
     // written from the entries in place, before their tags move into the tracks.
     let kept = entries.iter().flatten().count();
-    if !misses.is_empty() || kept + away.len() != cached {
+    if learned || kept + away.len() != cached {
         // Away entries last, in key order, so that two scans of the same state write the same.
         away.sort_by(|a, b| a.key.cmp(&b.key));
         let file = CacheFileOut {
@@ -489,11 +535,17 @@ fn read_tags_parallel(
                 let n = next.fetch_add(1, Ordering::Relaxed);
                 let Some(&i) = indices.get(n) else { break };
                 let f = &found[i];
-                let (tags, failed) = match reader.read(&f.path) {
-                    Ok(t) => (t, false),
+                let (tags, failed, damaged) = match reader.read(&f.path) {
+                    Ok(t) => {
+                        if t.incomplete {
+                            eprintln!("[library] {} was not read to the end", f.path.display());
+                        }
+                        let failed = t.incomplete;
+                        (t, failed, false)
+                    }
                     Err(e) => {
                         eprintln!("[library] tags of {}: {e}", f.path.display());
-                        (TagInfo::default(), true)
+                        (TagInfo::default(), true, !matches!(e, Error::Io(_)))
                     }
                 };
                 let entry = CacheEntry {
@@ -502,6 +554,7 @@ fn read_tags_parallel(
                     mtime_ms: f.mtime_ms,
                     tags,
                     failed,
+                    damaged,
                     original_read: true,
                     length_read: true,
                     added_ms: None,
@@ -1239,6 +1292,105 @@ pub(crate) mod tests {
         assert!(!lib.add_folder(PathBuf::from("/m/Кино")).unwrap());
         let lib2 = Library::open(&dirs);
         assert_eq!(lib2.folders(), &[PathBuf::from("/m/Кино")]);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// Answers with what `now` holds, counting the reads.
+    struct Moody {
+        now: Mutex<std::result::Result<TagInfo, bool>>,
+        reads: AtomicUsize,
+    }
+    impl TagReader for Moody {
+        fn read(&self, _: &Path) -> Result<TagInfo> {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            match &*self.now.lock().unwrap() {
+                Ok(t) => Ok(t.clone()),
+                Err(true) => Err(Error::Io(std::io::Error::other("the share is away"))),
+                Err(false) => Err(Error::Decode("damaged".into())),
+            }
+        }
+    }
+
+    /// A file that could not be read once is read again by the next scan; one that was read and
+    /// is damaged is not, until it changes.
+    #[test]
+    fn a_failed_tag_read_is_tried_again_and_damaged_tags_are_not() {
+        let root = temp_dir("read-again");
+        let music = root.join("music");
+        fs::create_dir_all(&music).unwrap();
+        let song = music.join("a.mp3");
+        fs::write(&song, b"x").unwrap();
+        let cache = root.join("cache");
+        let good = TagInfo {
+            title: Some("Good".into()),
+            duration_ms: 1000,
+            ..Default::default()
+        };
+        let reader = Moody {
+            now: Mutex::new(Err(true)),
+            reads: AtomicUsize::new(0),
+        };
+        let scan = |now: std::result::Result<TagInfo, bool>| {
+            *reader.now.lock().unwrap() = now;
+            let before = reader.reads.load(Ordering::Relaxed);
+            let r = super::scan(std::slice::from_ref(&music), &cache, &reader, &mut |_| {});
+            (
+                r.tracks[0].title.clone(),
+                r.stats.failed,
+                reader.reads.load(Ordering::Relaxed) - before,
+            )
+        };
+        assert_eq!(scan(Err(true)), ("a".into(), 1, 1));
+        assert_eq!(
+            scan(Ok(good.clone())),
+            ("Good".into(), 0, 1),
+            "not read again"
+        );
+        assert_eq!(scan(Err(true)), ("Good".into(), 0, 0));
+        // Changed, and not readable just then: what was known of it stays until it reads.
+        fs::write(&song, b"xy").unwrap();
+        assert_eq!(scan(Err(true)), ("Good".into(), 1, 1));
+        assert_eq!(scan(Err(true)), ("Good".into(), 1, 1));
+        let new = TagInfo {
+            title: Some("New".into()),
+            ..good
+        };
+        assert_eq!(scan(Ok(new)), ("New".into(), 0, 1));
+        // Damaged: read once for as long as it stays the same.
+        fs::write(&song, b"xyz").unwrap();
+        assert_eq!(scan(Err(false)), ("a".into(), 1, 1));
+        assert_eq!(scan(Err(false)), ("a".into(), 0, 0));
+        // An earlier version kept no reason: read once more.
+        let file = cache.join(CACHE_FILE);
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(&file, text.replace(",\"damaged\":true", "")).unwrap();
+        assert_eq!(scan(Err(false)).2, 1);
+        assert_eq!(scan(Err(false)).2, 0);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// A file that never reads is tried at every scan, but the cache is not written for it.
+    #[test]
+    fn a_file_that_stays_unreadable_does_not_rewrite_the_cache() {
+        let root = temp_dir("read-again-still");
+        let music = root.join("music");
+        fs::create_dir_all(&music).unwrap();
+        fs::write(music.join("a.mp3"), b"x").unwrap();
+        let cache = root.join("cache");
+        let reader = Moody {
+            now: Mutex::new(Err(true)),
+            reads: AtomicUsize::new(0),
+        };
+        let scan = || super::scan(std::slice::from_ref(&music), &cache, &reader, &mut |_| {});
+        scan();
+        let file = cache.join(CACHE_FILE);
+        let long_ago = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1000);
+        let f = fs::File::options().write(true).open(&file).unwrap();
+        f.set_modified(long_ago).unwrap();
+        drop(f);
+        scan();
+        assert_eq!(reader.reads.load(Ordering::Relaxed), 2);
+        assert_eq!(fs::metadata(&file).unwrap().modified().unwrap(), long_ago);
         let _ = fs::remove_dir_all(root);
     }
 }

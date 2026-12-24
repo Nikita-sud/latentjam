@@ -451,10 +451,8 @@ fn ring<'a>(el: El<'a>, selected: bool, color: iced::Color, radius: f32) -> El<'
 
 /// A collection opened from a card: its tracks, as an album's page lists them.
 pub fn mix<'a>(app: &'a App, f: &Frame) -> El<'a> {
-    let (title, count) = match &app.fy.mix {
-        Some((_, t, songs)) => (t.clone(), songs.len()),
-        None => (s::tab_for_you().to_string(), 0),
-    };
+    let title = (app.fy.mix.as_ref()).map_or_else(|| s::tab_for_you().into(), |m| m.1.clone());
+    let count = app.list.sections.count();
     let head = track_head(app, title, s::tracks(count), true, false);
     let album_w = f
         .album_column(false)

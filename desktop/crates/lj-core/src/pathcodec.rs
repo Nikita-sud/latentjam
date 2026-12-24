@@ -7,6 +7,7 @@
 //! Valid Unicode stays readable; `%` becomes `%25`; anything that is not Unicode is escaped. How the
 //! raw form of a path looks differs by OS, so that part lives in one small module per OS family.
 
+use std::borrow::Cow;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -30,6 +31,26 @@ pub fn encode(path: &Path) -> String {
 /// Reverses [`encode`]. Returns `None` for text that `encode` cannot have produced on this OS.
 pub fn decode(text: &str) -> Option<PathBuf> {
     os::decode(text).map(PathBuf::from)
+}
+
+/// An id on a line of its own, for the stores that keep one id a line: a file name may hold a line
+/// break on Linux and macOS, written `%0A` (`%0D` for a carriage return). An id's own `%` is
+/// already `%25`, so no other id reads the same, and lines written before read as they did.
+pub fn to_line(id: &str) -> Cow<'_, str> {
+    if id.contains(['\n', '\r']) {
+        Cow::Owned(id.replace('\n', "%0A").replace('\r', "%0D"))
+    } else {
+        Cow::Borrowed(id)
+    }
+}
+
+/// Reverses [`to_line`].
+pub fn from_line(line: &str) -> Cow<'_, str> {
+    if line.contains("%0A") || line.contains("%0D") {
+        Cow::Owned(line.replace("%0A", "\n").replace("%0D", "\r"))
+    } else {
+        Cow::Borrowed(line)
+    }
 }
 
 /// Text that is the same for every spelling of a path that the OS reads as one file. Track ids are

@@ -50,6 +50,8 @@ mod panel;
 mod playlists;
 #[cfg(test)]
 mod privacy_shots;
+#[cfg(test)]
+mod rescan_tests;
 mod rows;
 #[cfg(test)]
 mod rtl_shots;

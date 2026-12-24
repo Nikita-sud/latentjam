@@ -261,7 +261,7 @@ pub struct ForYou {
     /// The card the keys move over, counted hero first.
     pub cursor: Option<usize>,
     /// A collection opened from a card: its key, title and songs.
-    pub mix: Option<(String, String, Arc<[usize]>)>,
+    pub mix: Option<(String, String, Arc<[String]>)>,
     /// What the map service was last told.
     map_sent: MapSent,
 }
@@ -820,11 +820,7 @@ impl App {
         {
             return self.update(Message::Go(Page::Playlist(PlRef::User(id.clone()))));
         }
-        let songs: Arc<[usize]> = c
-            .tracks
-            .iter()
-            .filter_map(|t| self.lib.by_id.get(t.id.as_str()).copied())
-            .collect();
+        let songs = c.tracks.iter().map(|t| t.id.to_string()).collect();
         self.fy.mix = Some((c.key.clone(), c.title.clone(), songs));
         self.update(Message::Go(Page::Mix(c.key)))
     }

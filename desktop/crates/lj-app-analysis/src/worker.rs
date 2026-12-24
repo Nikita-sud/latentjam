@@ -24,6 +24,7 @@ use crate::engine::{Engine, ModelEngine, Pass};
 use crate::limit::{limit_for, Clocks};
 use crate::order::analysis_order;
 use crate::protocol::{self, First, FromWorker, Job, JobTrack, ToWorker};
+use crate::service::FailureReason;
 
 /// The command-line switch that makes the program the analysis process.
 pub const WORKER_ARG: &str = "--lj-analysis-worker";
@@ -251,7 +252,10 @@ pub fn run_job(
             emit(&FromWorker::Note {
                 text: "the stored analysis cannot be read now; nothing is analysed".into(),
             });
-            emit(&FromWorker::Done { cancelled: false });
+            emit(&FromWorker::Done {
+                cancelled: false,
+                complete: false,
+            });
             return JobEnd::Finished;
         }
         // Hidden tracks are in the list: they keep their rows.
@@ -314,7 +318,11 @@ pub fn run_job(
         c[3] < c[0] && run.engine.has_head(&run.models_dir)
     };
     if to_do == 0 && !text_missing && !energies_missing {
-        emit(&FromWorker::Done { cancelled: false });
+        let complete = run.complete();
+        emit(&FromWorker::Done {
+            cancelled: false,
+            complete,
+        });
         return JobEnd::Finished;
     }
     run.controls.paused = job.paused;
@@ -332,13 +340,19 @@ pub fn run_job(
     }
     run.waiting = HashSet::new();
     if run.controls.cancelled {
-        emit(&FromWorker::Done { cancelled: true });
+        emit(&FromWorker::Done {
+            cancelled: true,
+            complete: false,
+        });
         return run.controls.end.take().unwrap_or(JobEnd::Finished);
     }
     emit(&FromWorker::Loading);
     if let Err(error) = run.engine.prepare(&run.models_dir) {
         emit(&FromWorker::ModelsFailed { error });
-        emit(&FromWorker::Done { cancelled: false });
+        emit(&FromWorker::Done {
+            cancelled: false,
+            complete: false,
+        });
         return JobEnd::Finished;
     }
 
@@ -378,8 +392,10 @@ pub fn run_job(
         // Asked for beside the suspects, and the job was cancelled before its turn.
         emit(&no_rows(first.track.id, None));
     }
+    let complete = !run.controls.cancelled && run.complete();
     emit(&FromWorker::Done {
         cancelled: run.controls.cancelled,
+        complete,
     });
     run.controls.end.take().unwrap_or(JobEnd::Finished)
 }
@@ -457,6 +473,8 @@ struct Run<'a> {
     clocks: Arc<Mutex<Clocks>>,
     controls: Controls,
     reported: Reported,
+    /// The job's tracks whose file could not be read when last tried.
+    unread: HashSet<String>,
     first: Option<FirstPass>,
     /// The job's tracks to do, while no pass has them (a job that starts paused).
     waiting: HashSet<String>,
@@ -484,6 +502,7 @@ impl<'a> Run<'a> {
             clocks: Arc::default(),
             controls: Controls::default(),
             reported: Reported::default(),
+            unread: HashSet::new(),
             first: None,
             waiting: HashSet::new(),
             alone: false,
@@ -588,8 +607,34 @@ impl<'a> Run<'a> {
         if let Some(pass) = main {
             let p = pass.wait();
             self.note_save(&p);
+            self.note_unread(&p.errors);
             self.reported.report(&p, self.emit, true);
         }
+    }
+
+    /// Remembers which of the failures may be another day's success: the file could not be read.
+    fn note_unread(&mut self, errors: &[(String, String)]) {
+        for (id, why) in errors {
+            if FailureReason::of(Some(why)) == FailureReason::Unreadable {
+                self.unread.insert(id.clone());
+            } else {
+                self.unread.remove(id);
+            }
+        }
+    }
+
+    /// Whether the job did all there is to do: every file was read, and everything is saved (what
+    /// an earlier save could not write is tried once more).
+    fn complete(&self) -> bool {
+        let mut lib = lock(&self.library);
+        let read = self.unread.iter().all(|id| lib.audio_vector(id).is_some());
+        let saved = lib.persist();
+        if let Err(e) = &saved {
+            (self.emit)(&FromWorker::Note {
+                text: format!("the last save failed: {e}"),
+            });
+        }
+        read && saved.is_ok() && !lib.audio_restore_failed()
     }
 
     fn note_save(&self, p: &Progress) {
@@ -698,6 +743,8 @@ impl<'a> Run<'a> {
         };
         let counted = f.counted && (rows.is_some() || failed.is_some());
         if counted {
+            let errors: Vec<_> = failed.iter().map(|w| (f.id.clone(), w.clone())).collect();
+            self.note_unread(&errors);
             self.reported.firsts += usize::from(rows.is_some());
             (self.emit)(&FromWorker::Progress {
                 indexed: self.reported.indexed_before + self.reported.firsts + self.reported.now,

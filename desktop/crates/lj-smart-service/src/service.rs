@@ -652,6 +652,8 @@ struct Worker {
     /// chooser's `library()`), made when the eligibility changes rather than on each press.
     eligible_tracks: Arc<[TrackDescriptor]>,
     exclusions: SmartExclusionState,
+    /// They were read once in this run; until then they are looked for again before every plan.
+    exclusions_known: bool,
     groups: Vec<Vec<String>>,
     groups_known: bool,
     personal_playlists: Vec<Vec<String>>,
@@ -679,14 +681,7 @@ struct Worker {
 
 impl Worker {
     fn new(config: ServiceConfig, shared: Arc<Shared>, seeds: Arc<Seeds>) -> Worker {
-        let exclusions = SmartExclusions::new(LinesFile::new(
-            config
-                .data_dir
-                .join(lj_history::files::names::SMART_EXCLUSIONS),
-        ))
-        .load()
-        .unwrap_or_default();
-        Worker {
+        let mut worker = Worker {
             data_dir: config.data_dir,
             models_dir: config.models_dir,
             history: config.history,
@@ -710,7 +705,8 @@ impl Worker {
             library_known: false,
             eligible: Vec::new(),
             eligible_tracks: Arc::from(Vec::new()),
-            exclusions,
+            exclusions: SmartExclusionState::default(),
+            exclusions_known: false,
             groups: Vec::new(),
             groups_known: false,
             personal_playlists: Vec::new(),
@@ -727,6 +723,34 @@ impl Worker {
             log_queue: String::new(),
             log_plans: 0,
             hearts_seen: None,
+        };
+        worker.read_exclusions();
+        worker
+    }
+
+    /// Reads the exclusions; a file that cannot be read keeps those held.
+    fn read_exclusions(&mut self) {
+        let file = self
+            .data_dir
+            .join(lj_history::files::names::SMART_EXCLUSIONS);
+        match SmartExclusions::new(LinesFile::new(file)).load() {
+            Ok(read) => {
+                self.exclusions = read;
+                self.exclusions_known = true;
+            }
+            Err(e) => eprintln!("[smart] the exclusions could not be read: {e}"),
+        }
+    }
+
+    /// Exclusions never read in this run are read before a song is chosen, if they can be now.
+    fn retry_exclusions(&mut self) {
+        if self.exclusions_known {
+            return;
+        }
+        self.read_exclusions();
+        if self.exclusions_known && self.library_known {
+            self.compute_eligible();
+            self.publish_eligible();
         }
     }
 
@@ -821,12 +845,7 @@ impl Worker {
                 reach,
             } => self.set_library(Arc::from(Vec::new()), tracks, hidden, reach),
             Input::ExclusionsChanged => {
-                self.exclusions = SmartExclusions::new(LinesFile::new(
-                    self.data_dir
-                        .join(lj_history::files::names::SMART_EXCLUSIONS),
-                ))
-                .load()
-                .unwrap_or_default();
+                self.read_exclusions();
                 if self.library_known {
                     self.compute_eligible();
                     self.publish_eligible();
@@ -1000,6 +1019,9 @@ impl Worker {
         self.reach = reach;
         self.library_known = true;
         self.unsynced = true;
+        if !self.exclusions_known {
+            self.read_exclusions();
+        }
         self.compute_eligible();
         self.publish_eligible();
     }
@@ -1250,6 +1272,7 @@ impl Worker {
         if !self.settings.enabled {
             return SmartAnswer::nothing(r.token);
         }
+        self.retry_exclusions();
         // New stored rows are read after the answer (`catch_up`), never before it: a press does
         // not wait for a reload.
         let _st = lj_smart::stage::t("press");
@@ -1448,6 +1471,7 @@ impl Worker {
         if !self.settings.enabled || length <= 0 {
             return None;
         }
+        self.retry_exclusions();
         let _st = lj_smart::stage::t("planned start");
         self.ensure_engine();
         self.sync();

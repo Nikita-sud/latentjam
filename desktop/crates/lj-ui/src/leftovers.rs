@@ -39,7 +39,7 @@ fn sweep_older_than(data: &Path, cache: &Path, age: Duration) -> usize {
         &[&format!("{}.tmp", crate::app::search::LYRICS_INDEX_FILE)],
         age,
     );
-    // The hidden tracks and the playlists (`lj_library`'s replace): `.<name>.<process>.<n>.tmp`.
+    // The hidden tracks and the playlists as earlier builds wrote them: `.<name>.<process>.<n>.tmp`.
     removed += remove_where(data, age, |name| {
         [
             lj_library::hidden_tracks::HIDDEN_TRACKS_FILE_NAME,

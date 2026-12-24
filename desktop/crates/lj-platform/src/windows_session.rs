@@ -11,8 +11,9 @@
 //! `run` returns as usual.
 //!
 //! An installer that is to replace the running program asks in the same two messages, with a mark
-//! on them (`ENDSESSION_CLOSEAPP`): the system's Restart Manager sends them. The session goes on
-//! then and nobody stops the process, so after the saving the program closes its own window.
+//! on them (`ENDSESSION_CLOSEAPP`): the system's Restart Manager sends them. The uninstaller sends
+//! the same two itself. The session goes on then and nobody stops the process, so after the saving
+//! the program closes its own window.
 
 use std::io::Write;
 use std::sync::mpsc;
@@ -29,7 +30,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_OVERLAPPED,
 };
 
-/// The class of the hidden window, for checks that look for it from outside.
+/// The class of the hidden window, for those who look for it from outside: the checks, and the
+/// uninstaller, which asks the running program to close (`tools/desktop/windows/latentjam.iss`).
 pub const SESSION_END_WINDOW_CLASS: &str = "LatentJamSessionEnd";
 
 static HANDLER: Mutex<Option<Box<dyn Fn() + Send>>> = Mutex::new(None);
@@ -207,6 +209,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_uninstaller_looks_for_this_window() {
+        let script = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tools/desktop/windows/latentjam.iss"
+        );
+        let script = std::fs::read_to_string(script).expect("the installer script is there");
+        assert!(script.contains(&format!("'{SESSION_END_WINDOW_CLASS}'")));
     }
 
     #[test]

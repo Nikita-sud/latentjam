@@ -10,6 +10,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Forcing a file to the disk (`atomic_file::sync`).
+lj-core = { path = "../lj-core" }
 lj-analysis = { path = "../lj-analysis" }
 # The hub pass's vector kernels (the only unsafe code SMART runs, with plain twins).
 lj-smart-kernels = { path = "../lj-smart-kernels" }

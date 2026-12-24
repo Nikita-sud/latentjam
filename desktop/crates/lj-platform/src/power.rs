@@ -25,7 +25,7 @@ fn os_power() -> Option<Power> {
     linux::read(std::path::Path::new("/sys/class/power_supply"))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 pub(crate) mod linux {
     use std::path::Path;
 
@@ -37,30 +37,42 @@ pub(crate) mod linux {
             .map(|s| s.trim().to_string())
     }
 
-    /// The supplies under `root` (`/sys/class/power_supply`): a mains adapter that is online
-    /// means plugged in; without one, a system battery that is discharging means unplugged. A
-    /// battery with `scope` "Device" is a mouse's or a headset's and is left out.
+    /// The supplies under `root` (`/sys/class/power_supply`). On battery: a battery of the
+    /// computer's own is there, it drains, and no supply is online. A supply that is offline says
+    /// nothing by itself: a USB-C port is one too, on a computer without a battery as well. Only
+    /// where the battery does not say what it does is an offline mains adapter believed. What has
+    /// the `scope` "Device" belongs to a mouse, a headset or a drawing tablet and is left out.
     pub(crate) fn read(root: &Path) -> Option<Power> {
         let entries = std::fs::read_dir(root).ok()?;
-        let mut mains: Option<bool> = None;
-        let mut discharging = false;
+        let mut supplies = false;
+        let mut online = false;
+        let mut mains_offline = false;
+        let mut draining = false;
+        let mut silent = false;
         let mut capacities: Vec<u32> = Vec::new();
         for entry in entries.flatten() {
             let dir = entry.path();
+            if read_trim(&dir.join("scope")).as_deref() == Some("Device") {
+                continue;
+            }
             let kind = read_trim(&dir.join("type")).unwrap_or_default();
             match kind.as_str() {
                 "Mains" | "USB" => {
-                    if let Some(online) = read_trim(&dir.join("online")) {
-                        let on = online == "1";
-                        mains = Some(mains.unwrap_or(false) || on);
+                    if let Some(state) = read_trim(&dir.join("online")) {
+                        supplies = true;
+                        if state != "0" {
+                            online = true;
+                        } else if kind == "Mains" {
+                            mains_offline = true;
+                        }
                     }
                 }
                 "Battery" => {
-                    if read_trim(&dir.join("scope")).as_deref() == Some("Device") {
-                        continue;
-                    }
-                    if read_trim(&dir.join("status")).as_deref() == Some("Discharging") {
-                        discharging = true;
+                    supplies = true;
+                    match read_trim(&dir.join("status")).as_deref() {
+                        Some("Discharging") => draining = true,
+                        Some("Charging" | "Not charging" | "Full") => {}
+                        _ => silent = true,
                     }
                     if let Some(c) = read_trim(&dir.join("capacity")).and_then(|c| c.parse().ok()) {
                         capacities.push(c);
@@ -69,13 +81,10 @@ pub(crate) mod linux {
                 _ => {}
             }
         }
-        if mains.is_none() && capacities.is_empty() && !discharging {
+        if !supplies {
             return None;
         }
-        let on_battery = match mains {
-            Some(plugged) => !plugged,
-            None => discharging,
-        };
+        let on_battery = !online && (draining || (silent && mains_offline));
         let percent = (!capacities.is_empty()).then(|| {
             let sum: u32 = capacities.iter().map(|&c| c.min(100)).sum();
             (sum / capacities.len() as u32) as u8
@@ -228,6 +237,8 @@ fn os_power() -> Option<Power> {
 
 #[cfg(test)]
 mod tests {
+    use super::Power;
+
     #[test]
     fn the_system_answers_without_failing() {
         // Whatever this machine is; the values only have to be sane.
@@ -236,35 +247,124 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "linux")]
+    /// What Linux's reading makes of these supplies: a folder each, with its files.
+    fn read(name: &str, supplies: &[(&str, &[(&str, &str)])]) -> Option<Power> {
+        use std::fs;
+        let root = std::env::temp_dir().join(format!("lj-power-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        for (supply, files) in supplies {
+            fs::create_dir_all(root.join(supply)).unwrap();
+            for (file, value) in *files {
+                fs::write(root.join(supply).join(file), format!("{value}\n")).unwrap();
+            }
+        }
+        let power = super::linux::read(&root);
+        fs::remove_dir_all(&root).unwrap();
+        power
+    }
+
+    fn on_battery(name: &str, supplies: &[(&str, &[(&str, &str)])]) -> bool {
+        read(name, supplies).expect("a power supply").on_battery
+    }
+
+    const MOUSE: (&str, &[(&str, &str)]) = (
+        "hid-mouse",
+        &[
+            ("type", "Battery"),
+            ("scope", "Device"),
+            ("status", "Discharging"),
+            ("capacity", "90"),
+        ],
+    );
+    const AC_OFF: (&str, &[(&str, &str)]) = ("AC", &[("type", "Mains"), ("online", "0")]);
+    const AC_ON: (&str, &[(&str, &str)]) = ("AC", &[("type", "Mains"), ("online", "1")]);
+    const PORT_OFF: (&str, &[(&str, &str)]) = (
+        "ucsi-source-psy-USBC000-1",
+        &[("type", "USB"), ("scope", "System"), ("online", "0")],
+    );
+    const PORT_ON: (&str, &[(&str, &str)]) = (
+        "ucsi-source-psy-USBC000-2",
+        &[("type", "USB"), ("scope", "System"), ("online", "1")],
+    );
+    const DRAINING: (&str, &[(&str, &str)]) = (
+        "BAT0",
+        &[
+            ("type", "Battery"),
+            ("status", "Discharging"),
+            ("capacity", "12"),
+        ],
+    );
+
     #[test]
     fn linux_reads_mains_and_the_system_battery() {
-        use std::fs;
-        let root = std::env::temp_dir().join(format!("lj-power-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let put = |dir: &str, file: &str, value: &str| {
-            fs::create_dir_all(root.join(dir)).unwrap();
-            fs::write(root.join(dir).join(file), value).unwrap();
-        };
-        put("AC", "type", "Mains\n");
-        put("AC", "online", "0\n");
-        put("BAT0", "type", "Battery\n");
-        put("BAT0", "status", "Discharging\n");
-        put("BAT0", "capacity", "12\n");
-        put("hid-mouse", "type", "Battery\n");
-        put("hid-mouse", "scope", "Device\n");
-        put("hid-mouse", "capacity", "90\n");
-        let p = super::linux::read(&root).unwrap();
         assert_eq!(
-            p,
-            super::Power {
+            read("unplugged", &[AC_OFF, DRAINING, MOUSE]),
+            Some(Power {
                 on_battery: true,
                 percent: Some(12)
-            }
+            })
         );
-        put("AC", "online", "1\n");
-        assert!(!super::linux::read(&root).unwrap().on_battery);
-        let _ = fs::remove_dir_all(&root);
-        assert_eq!(super::linux::read(&root), None);
+        assert!(!on_battery("plugged", &[AC_ON, DRAINING, MOUSE]));
+        assert_eq!(read("nothing", &[]), None);
+        assert_eq!(read("mouse", &[MOUSE]), None);
+    }
+
+    /// Its USB-C ports are supplies too, with nothing that feeds the computer in them; so is the
+    /// charger of a drawing tablet.
+    #[test]
+    fn a_linux_computer_without_a_battery_is_never_on_battery() {
+        let tablet = (
+            "wacom_ac",
+            &[("type", "Mains"), ("scope", "Device"), ("online", "0")][..],
+        );
+        for (name, supplies) in [
+            ("pc", &[PORT_OFF][..]),
+            ("pc-mouse", &[PORT_OFF, MOUSE]),
+            ("pc-tablet", &[tablet, PORT_OFF]),
+            ("pc-ac", &[AC_OFF]),
+        ] {
+            assert_eq!(
+                read(name, supplies),
+                Some(Power {
+                    on_battery: false,
+                    percent: None
+                }),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_linux_laptop_is_on_battery_when_that_drains_and_nothing_feeds_it() {
+        fn battery(status: &'static str) -> [(&'static str, &'static str); 3] {
+            [("type", "Battery"), ("status", status), ("capacity", "80")]
+        }
+        // On a USB-C charger, in one port of two.
+        for status in ["Charging", "Not charging", "Full", "Unknown", "Discharging"] {
+            let files = battery(status);
+            let name = format!("usbc-{status}");
+            assert!(
+                !on_battery(&name, &[AC_OFF, PORT_OFF, PORT_ON, ("BAT0", &files)]),
+                "{status}"
+            );
+        }
+        assert!(on_battery("ports-empty", &[PORT_OFF, DRAINING]));
+        // A charger that no supply tells of: the battery's own word.
+        for status in ["Charging", "Not charging", "Full"] {
+            let files = battery(status);
+            let name = format!("untold-{status}");
+            assert!(
+                !on_battery(&name, &[AC_OFF, PORT_OFF, ("BAT0", &files)]),
+                "{status}"
+            );
+        }
+        // A battery that does not say: the mains adapter's word, not an empty port's.
+        let files = battery("Unknown");
+        assert!(on_battery("unknown-ac", &[AC_OFF, ("BAT0", &files)]));
+        assert!(!on_battery("unknown-port", &[PORT_OFF, ("BAT0", &files)]));
+        // Two batteries, used one after the other.
+        let files = battery("Not charging");
+        assert!(on_battery("two", &[AC_OFF, ("BAT1", &files), DRAINING]));
     }
 }

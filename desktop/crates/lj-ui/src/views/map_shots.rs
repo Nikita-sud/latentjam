@@ -552,7 +552,7 @@ fn middle_dot(app: &App) -> u32 {
     let plot = app.map.plot().expect("a canvas");
     let (cx, cy) = plot.to_map(app.map.view, plot.width / 2.0, plot.height / 2.0);
     (0..m.dots.len())
-        .filter(|&i| m.dots[i].song().is_some())
+        .filter(|&i| app.map_song(&m.dots[i]).is_some())
         .min_by(|&a, &b| {
             let d = |i: usize| (m.dots[i].x - cx).powi(2) + (m.dots[i].y - cy).powi(2);
             d(a).total_cmp(&d(b))
@@ -866,6 +866,33 @@ fn clicks_keys_and_buttons_act_on_the_regions() {
     assert!(menu_labels(&a)
         .iter()
         .any(|l| l == crate::strings::smart_from_here()));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The map drawn before a scan stays until its new one is built: its dots are the same songs.
+#[test]
+fn a_dot_stays_its_song_when_the_library_changes_under_the_map() {
+    let root = scratch("rescan");
+    let stand = synthetic(200, 4, 5);
+    let mut a = ready(&root, true, 1280.0, 800.0, &stand);
+    let dots = a.map.model.clone().unwrap().dots.clone();
+    let left: Vec<Track> = core_tracks(&stand).split_off(10);
+    let lib = Lib::build(Arc::from(left));
+    let _ = a.update(Message::LibraryReady(a.scan_generation, Arc::new(lib)));
+    let mut gone = 0;
+    for (i, dot) in dots.iter().enumerate() {
+        a.menu = None;
+        let _ = a.update(mp(Mp::Context(i as u32, Point::new(300.0, 300.0))));
+        let of = (super::library_shots::items(&a).into_iter()).find_map(|i| match &i.action {
+            Some(crate::app::Act::Play(songs, n)) => Some(a.lib.core[songs[*n]].id.0.clone()),
+            _ => None,
+        });
+        match of {
+            Some(id) => assert_eq!(id, *dot.id),
+            None => gone += 1,
+        }
+    }
+    assert_eq!(gone, 10, "the songs that left have no menu");
     let _ = std::fs::remove_dir_all(&root);
 }
 
