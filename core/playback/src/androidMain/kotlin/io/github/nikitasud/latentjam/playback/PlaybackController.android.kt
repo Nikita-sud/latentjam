@@ -1703,8 +1703,7 @@ internal class AndroidPlaybackController(
         val actualIds = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
         val expectedIds = resume.tracks.map { it.id.value }
         if (actualIds.isNotEmpty() && actualIds != expectedIds) {
-            // The rows that queue brings along are all this controller sees yet: it is still on its way.
-            if (actualIds.all { TrackId(it) in resume.handQueuedIds }) return
+            if (resume.isStillOnItsWay(actualIds)) return
             MediaBrowseRegistry.clearActiveResumption(resume)
             anticipatedResumption = null
             return

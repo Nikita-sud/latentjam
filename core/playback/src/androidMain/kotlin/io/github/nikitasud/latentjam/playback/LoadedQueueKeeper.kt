@@ -9,6 +9,7 @@ import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.session.MediaSession
+import io.github.nikitasud.latentjam.smart.TrackId
 
 /**
  * The answer to a set request that should play the queue already loaded, as it stands; see
@@ -54,6 +55,17 @@ private fun MediaPlaybackResume.withHandQueued(queued: List<HandQueuedRow>): Med
         handQueuedIds = ids,
     )
 }
+
+/**
+ * Whether a controller that shows [shownIds], which are not this queue's rows, still shows the queue this one
+ * replaces, so that this one is on its way to it. That queue began with a row the listener queued by hand into the
+ * empty player; SMART may have added its own rows behind it at once, so the first row tells.
+ *
+ * The wait has an end: once any other queue is in the service's player, also one that begins with the same song, the
+ * service withdraws this one ([PlaybackService]).
+ */
+internal fun MediaPlaybackResume.isStillOnItsWay(shownIds: List<String>): Boolean =
+    shownIds.isNotEmpty() && TrackId(shownIds.first()) in handQueuedIds
 
 /**
  * The session's player, which takes a set of [KeepLoadedQueue] as a request to leave its queue

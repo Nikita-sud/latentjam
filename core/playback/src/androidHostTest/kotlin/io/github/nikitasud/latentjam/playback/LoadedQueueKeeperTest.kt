@@ -11,9 +11,11 @@ import io.github.nikitasud.latentjam.smart.TrackId
 import java.lang.reflect.Proxy
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 internal class LoadedQueueKeeperTest {
 
@@ -82,6 +84,20 @@ internal class LoadedQueueKeeperTest {
         assertEquals(setOf(TrackId("x"), TrackId("y")), queue.handQueuedIds)
         // Once the listener plays them they are the queue they chose.
         assertNull(resumptionToInstall(saved, loadedRows = 2, waiting = rows.waiting(playing = true)))
+    }
+
+    @Test
+    fun aResumedQueueIsAwaitedWhileTheQueueItReplacesIsStillShown() {
+        val rows = RowsAwaitingRestore()
+        rows.queued(track("x"), SourceQueueInsertion.APPEND, playerWasEmpty = true)
+        val queue = assertNotNull(resumptionToInstall(saved, loadedRows = 3, waiting = rows.waiting(playing = false)))
+
+        assertTrue(queue.isStillOnItsWay(listOf("x")))
+        assertTrue(queue.isStillOnItsWay(listOf("x", "s1", "s2")), "SMART has added to it at once")
+        assertFalse(queue.isStillOnItsWay(listOf("t", "s1")), "another queue took the player")
+        assertFalse(queue.isStillOnItsWay(listOf("a", "b", "c")), "the saved queue, but changed since")
+        // Nothing was queued by hand: whatever is shown instead is no queue on its way out.
+        assertFalse(saved.isStillOnItsWay(listOf("x", "s1")))
     }
 
     @Test
