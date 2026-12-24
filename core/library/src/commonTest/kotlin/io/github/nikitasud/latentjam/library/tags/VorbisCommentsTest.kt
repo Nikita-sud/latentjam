@@ -83,6 +83,31 @@ internal class VorbisCommentsTest {
     }
 
     @Test
+    fun severalAlbumArtistsAreAllReadAndNoneIsLostByAnEdit() {
+        val before = entries("ALBUMARTIST" to "A", "TITLE" to "t", "ALBUMARTIST" to "B")
+        assertEquals("A; B", VorbisFields.read(before).albumArtist)
+        assertEquals(keys(before), keys(VorbisFields.apply(before, TagEdits(albumArtist = "A; B"))))
+        val after = VorbisFields.apply(before, TagEdits(albumArtist = "A; C"))
+        assertEquals(listOf("ALBUMARTIST=A; C", "TITLE=t"), keys(after))
+        assertEquals("A; C", VorbisFields.read(after).albumArtist)
+        assertEquals(listOf("TITLE=t"), keys(VorbisFields.apply(before, TagEdits(albumArtist = ""))))
+    }
+
+    @Test
+    fun anAlbumArtistUnderTwoNamesIsReadOnce() {
+        val same = entries("ALBUM ARTIST" to "X", "ALBUMARTIST" to "X")
+        assertEquals("X", VorbisFields.read(same).albumArtist)
+        assertEquals(keys(same), keys(VorbisFields.apply(same, TagEdits(albumArtist = "X"))))
+        // Where the names disagree the one that is shown is written, and the other goes.
+        val apart = entries("ALBUM ARTIST" to "Y", "ALBUMARTIST" to "X", "ALBUMARTIST" to "Z")
+        assertEquals("X; Z", VorbisFields.read(apart).albumArtist)
+        assertEquals(listOf("ALBUMARTIST=X; Z"), keys(VorbisFields.apply(apart, TagEdits(albumArtist = "X; Z"))))
+        // An empty entry says nothing, so the next name is read.
+        val empty = entries("ALBUMARTIST" to "", "ALBUM ARTIST" to "V", "ALBUM ARTIST" to "W")
+        assertEquals("V; W", VorbisFields.read(empty).albumArtist)
+    }
+
+    @Test
     fun aGenreWithSeveralEntriesKeepsOneEntryPerValueWhenEdited() {
         val before = entries("ARTIST" to "A", "ARTIST" to "B", "GENRE" to "Rock", "GENRE" to "Pop", "TITLE" to "t")
         val after = VorbisFields.apply(before, TagEdits(artist = "A; C", genre = "Rock; Pop; Indie"))

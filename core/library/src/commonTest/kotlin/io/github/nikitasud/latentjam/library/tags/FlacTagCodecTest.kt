@@ -242,6 +242,21 @@ internal class FlacTagCodecTest {
     }
 
     @Test
+    fun aFileWithSeveralAlbumArtistsVerifiesAfterEveryEdit() {
+        val file = FlacFixtures.file(
+            FlacFixtures.VORBIS_COMMENT to FlacFixtures.comments("ALBUMARTIST" to "A", "TITLE" to "t", "ALBUMARTIST" to "B"),
+            FlacFixtures.PADDING to ByteArray(500),
+        )
+        assertEquals("A; B", codec.read(ByteArraySource(file)).albumArtist)
+        for (edits in listOf(
+            TagEdits(title = "x"), TagEdits(albumArtist = "A; B"), TagEdits(albumArtist = "A; C"),
+            TagEdits(albumArtist = "A"), TagEdits(albumArtist = ""),
+        )) {
+            CodecAssertions.assertWriteMatchesExpectation(codec, file, edits)
+        }
+    }
+
+    @Test
     fun longNonLatinLyricsRoundTrip() {
         val lyrics = "Ночь, улица, фонарь, аптека. 夜の街を歩く。\n".repeat(400).trim()
         CodecAssertions.assertWriteMatchesExpectation(codec, tagged(), TagEdits(lyrics = lyrics))
