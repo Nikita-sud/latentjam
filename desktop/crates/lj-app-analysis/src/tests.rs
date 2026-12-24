@@ -62,6 +62,9 @@ struct Seen {
     cancels: AtomicUsize,
     /// Pauses the passes took: from then on no track starts until a resume.
     pauses: AtomicUsize,
+    /// "Processes" done with their input; they stay while `stays` is set.
+    ending: AtomicUsize,
+    stays: AtomicBool,
     /// Analysis "processes" whose thread has ended and said so.
     exits: AtomicUsize,
     /// Tracks after which nothing more starts until a cancel, 0 for all of them: a pass that is
@@ -425,6 +428,10 @@ impl Backend for InProcess {
         let (d, s, seen) = (Arc::clone(&dead), Arc::clone(&sink), Arc::clone(&self.seen));
         std::thread::spawn(move || {
             serve(&rx, &mut engine, &emit);
+            seen.ending.fetch_add(1, Ordering::SeqCst);
+            while seen.stays.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
             if !d.swap(true, Ordering::SeqCst) {
                 (s.lock().unwrap())(WorkerEvent::Exited { clean: true });
             }
@@ -2135,4 +2142,78 @@ fn a_pause_between_a_crash_and_the_restart_is_kept() {
     r.analysis.set_paused(false);
     let s = wait_for(&r.analysis, "going on", |s| s.done > 0);
     assert_ne!(s.state, State::Paused);
+}
+
+// ----- a process that does not end -----
+
+/// The first process takes everything, answers nothing and cannot be ended; the next ones work.
+struct DeafFirst(InProcess);
+
+struct Deaf;
+
+impl WorkerHandle for Deaf {
+    fn send(&mut self, _: &ToWorker) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn close(&mut self) {}
+    fn kill(&mut self) {}
+}
+
+impl Backend for DeafFirst {
+    fn spawn(&mut self, sink: Sink) -> std::io::Result<Box<dyn WorkerHandle>> {
+        if self.0.spawned.load(Ordering::SeqCst) > 0 {
+            return self.0.spawn(sink);
+        }
+        self.0.spawned.fetch_add(1, Ordering::SeqCst);
+        Ok(Box::new(Deaf))
+    }
+}
+
+#[test]
+fn smart_switched_on_again_does_not_wait_for_a_process_that_hangs() {
+    let music = Scratch::new("deaf-music");
+    let data = Scratch::new("deaf-data");
+    let seen = Arc::new(Seen::default());
+    let r = rig_tuned(
+        &data.0,
+        Duration::from_millis(1),
+        Arc::new(Mutex::new(None)),
+        Arc::clone(&seen),
+        |c| {
+            c.backend = Box::new(DeafFirst(InProcess {
+                seen: Arc::clone(&seen),
+                delay: Duration::from_millis(1),
+                spawned: Arc::default(),
+            }));
+        },
+    );
+    r.analysis
+        .set_library(library(&music.0, &["a.mp3"]).into(), [], true);
+    wait_for(&r.analysis, "the pass", |s| s.state == State::Syncing);
+    r.analysis.set_enabled(false);
+    wait_for(&r.analysis, "off", |s| s.state == State::Off);
+    r.analysis.set_enabled(true);
+    let s = wait_for(&r.analysis, "the next pass", |s| s.state == State::Done);
+    assert_eq!(s.done, 1);
+}
+
+/// A scan that ends while the idle process goes is not lost.
+#[test]
+fn a_library_given_while_the_idle_process_ends_is_analysed() {
+    let music = Scratch::new("ending-music");
+    let data = Scratch::new("ending-data");
+    let mut tracks = library(&music.0, &["a.mp3"]);
+    let r = rig(&data.0, Duration::from_millis(1));
+    r.seen.stays.store(true, Ordering::SeqCst);
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    wait_until("the end of the idle time", || {
+        r.seen.ending.load(Ordering::SeqCst) == 1
+    });
+    tracks[0].mtime_ms = 2;
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    std::thread::sleep(Duration::from_millis(100));
+    r.seen.stays.store(false, Ordering::SeqCst);
+    wait_until("the changed file", || starts(&r.seen, &tracks[0]) == 2);
+    wait_for(&r.analysis, "done again", |s| s.state == State::Done);
 }

@@ -43,6 +43,8 @@ pub const BATTERY_RESUME_PERCENT: u8 = 20;
 
 /// How long a stopping analysis process may take to save and end before it is ended.
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(3);
+/// The same where nothing waits for its end: a big library on a slow disk is saved in peace.
+const SAVE_WAIT: Duration = Duration::from_secs(30);
 
 /// What the analysis is doing, for the window.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -641,17 +643,22 @@ struct Scheduler {
     closing: bool,
     /// "Use SMART" is on.
     enabled: bool,
-    /// The process was told to save and end ("Use SMART" off, a rebuild); nothing starts until
-    /// it has.
+    /// The process was told to save and end ("Use SMART" off, a rebuild, its idle time over);
+    /// nothing starts until it has.
     stopping: bool,
     /// The process was ended for a track past its limit; the next one starts when it is gone, or
     /// at this time (a process stuck in a read of a dead drive cannot even be ended).
     replace_at: Option<Instant>,
     /// Tracks past their limit since one was done.
     overdue_in_a_row: u32,
-    /// Rebuilds waiting for the process to end, and when it is ended if it has not by then.
+    /// When a process told to end is ended if it has not by then; `killed`: it was, and this is
+    /// when the scheduler goes on without it.
+    kill_at: Option<Instant>,
+    killed: bool,
+    /// A pass was asked for meanwhile: that process' end starts it.
+    again: bool,
+    /// Rebuilds waiting for the process to end.
     rebuilds: Vec<Sender<std::io::Result<()>>>,
-    rebuild_kill_at: Option<Instant>,
     user_paused: bool,
     playing: bool,
     power: Option<Power>,
@@ -717,8 +724,10 @@ impl Scheduler {
             stopping: false,
             replace_at: None,
             overdue_in_a_row: 0,
+            kill_at: None,
+            killed: false,
+            again: false,
             rebuilds: Vec::new(),
-            rebuild_kill_at: None,
             playing: false,
             power: None,
             battery_wait: false,
@@ -760,6 +769,7 @@ impl Scheduler {
                     self.linger_until,
                     self.restart_at,
                     self.replace_at,
+                    self.kill_at,
                     Some(self.next_power),
                 ]
                 .into_iter()
@@ -807,7 +817,7 @@ impl Scheduler {
             && self.worker.is_none()
             && self.linger_until.is_none()
             && self.restart_at.is_none()
-            && self.rebuild_kill_at.is_none()
+            && self.kill_at.is_none()
             && self.replace_at.is_none()
     }
 
@@ -878,11 +888,7 @@ impl Scheduler {
                 self.enabled = on;
                 if on {
                     self.state = State::WaitingForLibrary;
-                    // A process still saving after the switch went off ends first; its end
-                    // starts the pass again.
-                    if !self.stopping {
-                        self.start_job();
-                    }
+                    self.start_job();
                 } else {
                     self.switch_off();
                 }
@@ -895,19 +901,8 @@ impl Scheduler {
                 self.rebuilds.push(reply);
                 self.refuse_firsts();
                 if self.worker.is_some() {
-                    if !self.stopping {
-                        self.restart_at = None;
-                        self.linger_until = None;
-                        self.in_flight.clear();
-                        if let Some(w) = self.worker.as_mut() {
-                            let _ = w.send(&ToWorker::Cancel);
-                            w.close();
-                        }
-                        self.stopping = true;
-                    }
-                    // A process that does not end in time is ended, as at quitting.
-                    self.rebuild_kill_at
-                        .get_or_insert(Instant::now() + SHUTDOWN_WAIT);
+                    self.closing = false;
+                    self.end_process(SHUTDOWN_WAIT);
                 } else {
                     self.finish_rebuild();
                 }
@@ -1036,8 +1031,13 @@ impl Scheduler {
             return;
         }
         if self.stopping {
+            // The end of the process that still saves starts the pass; from now on it is waited for.
+            self.again = true;
+            self.state = State::Syncing;
+            self.end_process(SHUTDOWN_WAIT);
             return;
         }
+        self.again = false;
         if self.replace_at.is_some() {
             // Started once the ended process is gone.
             self.state = State::Syncing;
@@ -1195,7 +1195,7 @@ impl Scheduler {
     /// Whether a song can be analysed now, and is worth it.
     fn may_analyse_first(&self, id: &str, revision: &str) -> bool {
         let analysing = self.enabled
-            && !self.stopping
+            && (!self.stopping || self.closing)
             && !self.models_failed
             && !self.other_build
             && self.replace_at.is_none()
@@ -1468,22 +1468,25 @@ impl Scheduler {
             },
             WorkerEvent::Exited { clean } => {
                 self.worker = None;
+                self.kill_at = None;
+                self.killed = false;
                 if !std::mem::take(&mut self.closing) {
                     self.refuse_firsts();
                 }
                 let replaced = self.replace_at.take().is_some();
                 if std::mem::take(&mut self.stopping) {
-                    // Ended because SMART was switched off or for a rebuild: nothing to charge.
-                    // Switched on again meanwhile: the pass goes on.
+                    // Ended because SMART was switched off, for a rebuild or idle: nothing to
+                    // charge.
                     self.jobs_sent = 0;
                     self.jobs_done = 0;
                     self.linger_until = None;
                     self.in_flight.clear();
                     if !self.rebuilds.is_empty() {
                         self.finish_rebuild();
-                    } else if self.enabled {
+                    } else if self.again {
                         self.start_job();
                     }
+                    self.send_firsts();
                     return;
                 }
                 if self.other_build {
@@ -1575,7 +1578,6 @@ impl Scheduler {
     /// scheduler remembered of it goes (`analysisRetries.prune`, the pause, the stop reason), and
     /// the pass starts again for the whole library.
     fn finish_rebuild(&mut self) {
-        self.rebuild_kill_at = None;
         // The tables as the analysis opens them (each store knows its files once read), then
         // deleted as `clearAnalysis` deletes them.
         let first = lj_analysis::library::Library::open_dir(&self.cfg.data_dir)
@@ -1619,18 +1621,32 @@ impl Scheduler {
         }
     }
 
-    /// "Use SMART" went off: the pass under way is cancelled and its process told to save and
-    /// end, without waiting here (its end arrives as an event); no restart is planned.
-    fn switch_off(&mut self) {
-        self.refuse_firsts();
+    /// Tells the process to save and end, once; nothing starts until it has. It is ended if it has
+    /// not `within` this time (the shortest asked for counts).
+    fn end_process(&mut self, within: Duration) {
         self.restart_at = None;
         self.linger_until = None;
         self.in_flight.clear();
-        if let Some(w) = self.worker.as_mut() {
+        let Some(w) = self.worker.as_mut() else {
+            return;
+        };
+        if !self.stopping {
             let _ = w.send(&ToWorker::Cancel);
             w.close();
             self.stopping = true;
         }
+        if !self.killed {
+            let at = Instant::now() + within;
+            self.kill_at = Some(self.kill_at.map_or(at, |k| k.min(at)));
+        }
+    }
+
+    /// "Use SMART" went off: the pass under way is cancelled and its process told to save and
+    /// end, without waiting here (its end arrives as an event); no restart is planned.
+    fn switch_off(&mut self) {
+        self.refuse_firsts();
+        self.closing = false;
+        self.end_process(SAVE_WAIT);
         if self.job_running() {
             eprintln!("[analysis] SMART switched off: the pass stops, what is analysed is kept");
         }
@@ -1661,31 +1677,40 @@ impl Scheduler {
         }
         if self.linger_until.is_some_and(|at| now >= at) {
             self.linger_until = None;
-            if !self.job_running() && self.asked.is_empty() {
+            if !self.job_running() && self.asked.is_empty() && !self.stopping {
                 // Idle for a while: the process ends, and its models with it.
+                self.closing = self.worker.is_some();
+                self.end_process(SAVE_WAIT);
+            }
+        }
+        if self.kill_at.is_some_and(|at| now >= at) {
+            if self.killed {
+                self.go_on_without();
+            } else {
+                eprintln!("[analysis] the analysis process did not end in time; ending it");
+                self.killed = true;
+                self.kill_at = Some(now + SHUTDOWN_WAIT);
                 if let Some(w) = self.worker.as_mut() {
-                    self.closing = true;
-                    w.close();
+                    w.kill();
                 }
             }
         }
-        if self.rebuild_kill_at.is_some_and(|at| now >= at) {
-            self.rebuild_kill_at = None;
-            if let Some(w) = self.worker.as_mut() {
-                eprintln!("[analysis] the analysis process did not end in time; ending it");
-                w.kill();
-            }
-        }
         if self.replace_at.is_some_and(|at| now >= at) {
-            eprintln!("[analysis] the ended analysis process is still there; going on without it");
-            // Whatever it still says is of an earlier generation from here on.
-            self.generation += 1;
-            self.on_worker(WorkerEvent::Exited { clean: false });
+            self.go_on_without();
         }
         if self.restart_at.is_some_and(|at| now >= at) {
             self.restart_at = None;
             self.start_job();
         }
+    }
+
+    /// The process was ended and is still there (stuck in a read of a dead drive): it counts as
+    /// gone.
+    fn go_on_without(&mut self) {
+        eprintln!("[analysis] the ended analysis process is still there; going on without it");
+        // Whatever it still says is of an earlier generation from here on.
+        self.generation += 1;
+        self.on_worker(WorkerEvent::Exited { clean: false });
     }
 
     /// Reads the power supply: a low battery holds the pass.
