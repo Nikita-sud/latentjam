@@ -1699,6 +1699,35 @@ internal class LocalBackupTest {
     }
 
     @Test
+    fun aSongNamedByItsFileIsFoundInEitherSpellingOfItsLetters() = runTest {
+        // An iPhone's file system gives a name back with its marks apart, and an untagged song is titled by its file.
+        val names = listOf(
+            "\u041C\u043E\u0438\u0306 \u0440\u0430\u0438\u0306" to "\u041C\u043E\u0439 \u0440\u0430\u0439",
+            "Cafe\u0301" to "Caf\u00E9",
+            "\u30AB\u3099\u30E9\u30B9" to "\u30AC\u30E9\u30B9",
+            "\u1100\u1161\u1102\u1161" to "\uAC00\uB098",
+        )
+        for ((apart, composed) in names) {
+            val iPhone = TrackDescriptor(TrackId("1"), apart, durationMs = 200_000)
+            val android = TrackDescriptor(
+                TrackId("9"), composed, album = "Download", durationMs = 200_000, folderPath = "Download",
+            )
+            assertEquals(listOf("9") to 0, heartOf(iPhone, android), composed)
+            assertEquals(listOf("1") to 0, heartOf(android, iPhone), composed)
+        }
+    }
+
+    @Test
+    fun twoSongsOneInEachSpellingAreTwoCopiesOfOneName() = runTest {
+        val saved = track("1", "Caf\u00E9", "Artist", "Album", 200_000)
+        val composed = track("8", "Caf\u00E9", "Artist", "Album", 200_000)
+        val apart = track("9", "Cafe\u0301", "Artist", "Album", 200_000)
+        assertEquals(emptyList<String>() to 1, heartOf(saved, composed, apart))
+        // The copy of exactly the saved length is the one, as for two copies spelled alike.
+        assertEquals(listOf("9") to 0, heartOf(saved, composed.copy(durationMs = 200_400), apart))
+    }
+
+    @Test
     fun aRealAlbumOnBothSidesIsNeverPassedOver() = runTest {
         val miss = emptyList<String>() to 1
         val saved = track("1", "Song", "Artist", "First Album", 200_000)
