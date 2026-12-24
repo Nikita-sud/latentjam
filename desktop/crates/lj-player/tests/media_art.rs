@@ -198,6 +198,7 @@ fn the_media_panel_gets_the_artists_as_a_list_and_details_only_on_change() {
         path: path.clone(),
         title: "Duet".into(),
         artists: vec!["Ada Lumen".into(), "Kai, Jr.".into()],
+        credit: None,
         album: Some("Album".into()),
         album_artist: Some("Ada Lumen; Kai, Jr.".into()),
         track_number: Some(4),

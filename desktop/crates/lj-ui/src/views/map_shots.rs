@@ -350,6 +350,7 @@ fn core_tracks(s: &Stand) -> Vec<Track> {
             path: PathBuf::from(format!("/music/{}.flac", t.id.replace('#', "-"))),
             title: t.title.clone().unwrap_or_else(|| t.id.clone()),
             artists: t.artist.iter().cloned().collect(),
+            credit: None,
             album: t.album.clone(),
             album_artist: None,
             track_number: None,

@@ -140,7 +140,7 @@ impl<R: Read + Seek> Walker<R> {
 
     /// True when a frame is at `pos` and `depth` more follow it back to back (or the stream
     /// ends cleanly first; an ID3v2 tag between frames is stepped over).
-    fn chain(&mut self, mut pos: u64, depth: usize) -> io::Result<bool> {
+    pub(crate) fn chain(&mut self, mut pos: u64, depth: usize) -> io::Result<bool> {
         for i in 0..=depth {
             let Some((_, len)) = self.frame_at(pos)? else {
                 return Ok(i > 0 && self.ends_cleanly(pos)?);
@@ -189,6 +189,11 @@ impl<R: Read + Seek> Walker<R> {
             }));
         }
         self.resync(pos, pos, None)
+    }
+
+    /// A frame confirmed by the two after it, from `pos` on within a few frames' reach.
+    pub(crate) fn confirmed_near(&mut self, pos: u64) -> io::Result<Option<Found>> {
+        self.resync(pos, pos, Some(pos + 4 * self.max_len() as u64))
     }
 
     fn max_len(&self) -> usize {

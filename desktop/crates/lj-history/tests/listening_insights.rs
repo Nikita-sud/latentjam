@@ -1383,3 +1383,33 @@ fn stuck_artists_with_equal_plays_keep_java_hash_map_order() {
             .collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn a_name_in_either_unicode_form_counts_as_one_artist_genre_and_album() {
+    let spellings = |id: &TrackId| {
+        let (artist, album, genre) = match id.as_str() {
+            "1" => ("Beyonc\u{e9}", "D\u{e9}j\u{e0} Vu", "\u{c9}lectro"),
+            _ => ("Beyonce\u{301}", "De\u{301}ja\u{300} Vu", "E\u{301}lectro"),
+        };
+        Some(TrackDescriptor {
+            id: id.clone(),
+            artist: Some(artist.into()),
+            album: Some(album.into()),
+            genre: Some(genre.into()),
+            ..TrackDescriptor::default()
+        })
+    };
+    let plays = [play("1", day_at(1)), play("2", day_at(2))];
+    let result = insights_period(
+        &normalize(&events_of(&plays), NOW),
+        &library(&plays, &spellings),
+        None,
+        NOW,
+        &InsightsOptions::new(&utc),
+    );
+    let one = |names: &[_]| names.len() == 1;
+    assert!(one(&result.top_artists));
+    assert_eq!(result.top_artists[0].plays, 2);
+    assert_eq!(result.top_albums.map(|a| a.len()), Some(1));
+    assert_eq!(result.top_genres.map(|g| g.len()), Some(1));
+}

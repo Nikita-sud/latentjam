@@ -319,7 +319,7 @@ impl Stores {
     /// The names of [`Self::exclusions`] that keep a track of this credit out of SMART: those
     /// SMART found (`found`) that still are excluded, and the credit itself.
     pub fn artists_hiding(&self, credit: &str, found: Vec<String>) -> Vec<String> {
-        let same = |a: &str| lj_history::kotlin::equals_ignore_case(a, credit.trim());
+        let same = |a: &str| lj_library::name_key::is_same_name(a, credit);
         (self.exclusions.artists.iter())
             .filter(|a| found.contains(a) || same(a))
             .cloned()
@@ -1249,6 +1249,29 @@ mod tests {
         s.set_artists_excluded(&["Vey".into()], true).unwrap();
         assert!(s.artist_excluded("Vey"));
         assert_eq!(exclusions_on_disk(&d), [excluded_artist("vey")]);
+        let _ = fs::remove_dir_all(d);
+    }
+
+    /// One artist in two spellings, or garbled by an older tagger, is one row that hides them all
+    /// and is taken back at one tap.
+    #[test]
+    fn an_excluded_artist_in_two_spellings_is_one_row() {
+        let d = scratch("excl-spellings");
+        let (one, two) = ("Beyonc\u{e9}", "Beyonce\u{301}");
+        let garbled = "Beyonc\u{c3}\u{a9}";
+        restore_exclusions(&d, &[two, one, garbled, "Vey"].map(excluded_artist));
+        let mut s = Stores::open(&d);
+        assert_eq!(
+            s.exclusions.artists.iter().collect::<Vec<_>>(),
+            [two, "Vey"]
+        );
+        assert!(s.artist_excluded(one) && s.artist_excluded(two));
+        assert_eq!(s.artists_hiding(one, Vec::new()), [two]);
+        s.set_artists_excluded(&[format!("{one} ")], true).unwrap();
+        assert_eq!(s.exclusions.artists.iter().count(), 2);
+        s.set_artists_excluded(&[one.into()], false).unwrap();
+        assert_eq!(exclusions_on_disk(&d), [excluded_artist("Vey")]);
+        assert!(!s.artist_excluded(two));
         let _ = fs::remove_dir_all(d);
     }
 

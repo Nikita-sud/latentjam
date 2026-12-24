@@ -4,9 +4,10 @@
 //! A file's playing time from its container's own header fields, with no sound decoded: a scan
 //! must not decode a library to learn how long its songs are.
 //!
-//! Covers FLAC (STREAMINFO, else its last frame), MP4 (`mvhd`), Ogg Opus, Vorbis and FLAC (the
-//! last page's granule position; a chained file is walked through), WAV (`fmt ` and `data`),
-//! RF64 and AIFF (their frame counts), CAF with Apple Lossless (its packet table),
+//! Covers FLAC (STREAMINFO, else its last frame), MP4 (`mvhd`, else its sample tables or
+//! fragments), Ogg Opus, Vorbis and FLAC (the last page's granule position less the one the sound
+//! starts at; a chained file is walked through), WAV, RF64 and AIFF (their frame counts), CAF
+//! with Apple Lossless (its packet table),
 //! Matroska/WebM (the Segment's Duration less CodecDelay), ADTS (its frames, walked through as
 //! the decoder does when it opens the file) and MPEG audio (the Xing/Info or VBRI frame count,
 //! else the first frame's bit rate over the audio's length, else, when the first frames' bit
@@ -25,7 +26,8 @@ pub fn duration_ms(source: &dyn RandomAccessSource) -> Option<u64> {
     } else if head.starts_with(b"OggS") {
         ogg(source)
     } else if head.starts_with(b"RIFF") && at(&head, 8, b"WAVE") {
-        wav(source)
+        // What our own reader does not take: MPEG audio, and formats only the system plays.
+        pcm(lj_codecs::wav::reader_from(Stream::new(source))).or_else(|| wav(source))
     } else if (head.starts_with(b"RF64") || head.starts_with(b"BW64")) && at(&head, 8, b"WAVE") {
         pcm(lj_codecs::wav::reader_from(Stream::new(source)))
     } else if head.starts_with(b"FORM") {
@@ -56,17 +58,27 @@ const LONGEST_MS: u64 = 1_000_000_000_000;
 struct Stream<'a> {
     source: &'a dyn RandomAccessSource,
     pos: u64,
+    len: u64,
 }
 
 impl<'a> Stream<'a> {
     fn new(source: &'a dyn RandomAccessSource) -> Self {
-        Stream { source, pos: 0 }
+        Stream::head(source, source.len())
+    }
+
+    /// The first `len` bytes, as if the file ended there.
+    fn head(source: &'a dyn RandomAccessSource, len: u64) -> Self {
+        Stream {
+            source,
+            pos: 0,
+            len,
+        }
     }
 }
 
 impl Read for Stream<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let left = self.source.len().saturating_sub(self.pos);
+        let left = self.len.saturating_sub(self.pos);
         let n = buf.len().min(usize::try_from(left).unwrap_or(usize::MAX));
         self.source.read_at(self.pos, &mut buf[..n])?;
         self.pos += n as u64;
@@ -78,7 +90,7 @@ impl Seek for Stream<'_> {
     fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
         let to = match to {
             SeekFrom::Start(p) => Some(p),
-            SeekFrom::End(d) => self.source.len().checked_add_signed(d),
+            SeekFrom::End(d) => self.len.checked_add_signed(d),
             SeekFrom::Current(d) => self.pos.checked_add_signed(d),
         };
         self.pos = to.ok_or(io::ErrorKind::InvalidInput)?;
@@ -196,31 +208,72 @@ fn wav(source: &dyn RandomAccessSource) -> Option<u64> {
 /// Uncompressed audio: the frames its header counts, as far as the file holds them.
 fn pcm(reader: lj_core::Result<lj_codecs::pcm::PcmReader<Stream>>) -> Option<u64> {
     let reader = reader.ok()?;
-    let rate = u64::from(reader.layout().sample_rate);
-    reader.total_frames().checked_mul(1000)?.checked_div(rate)
+    frames_ms(reader.total_frames(), reader.layout().sample_rate)
+}
+
+fn frames_ms(frames: u64, rate: u32) -> Option<u64> {
+    frames.checked_mul(1000)?.checked_div(u64::from(rate))
 }
 
 /// Apple Lossless in a CAF file: the frames of its packet table.
 fn caf(source: &dyn RandomAccessSource) -> Option<u64> {
     let reader = lj_codec_alac::reader_from(Stream::new(source)).ok()?;
-    let rate = u64::from(reader.sample_rate());
-    reader.total_frames().checked_mul(1000)?.checked_div(rate)
+    frames_ms(reader.total_frames(), reader.sample_rate())
 }
 
-/// Walks the top-level boxes to `moov`, then its children to `mvhd`: time scale and duration.
+/// The movie header's length. It counts no fragments and nothing of a file cut short, and a
+/// writer may leave it 0 or all ones: the length is then the decoders' own.
 fn mp4(source: &dyn RandomAccessSource) -> Option<u64> {
     let moov = find_box(source, 0, source.len(), b"moov")?;
+    let stated = movie_length(source, moov);
+    let whole = find_box(source, moov.0, moov.1, b"mvex").is_none() && !cut_short(source, moov.1);
+    match stated {
+        Some(ms) if whole => Some(ms),
+        _ => mp4_played(source).or(stated),
+    }
+}
+
+/// `mvhd` in the body of `moov`: time scale and duration.
+fn movie_length(source: &dyn RandomAccessSource, moov: (u64, u64)) -> Option<u64> {
     let mvhd = find_box(source, moov.0, moov.1, b"mvhd")?;
     let body = read(source, mvhd.0, (mvhd.1 - mvhd.0).min(32))?;
-    let (scale, units) = if u8_at(&body, 0)? == 1 {
-        (u32be(&body, 20)?, u64be(&body, 24)?)
+    let (scale, units, unknown) = if u8_at(&body, 0)? == 1 {
+        (u32be(&body, 20)?, u64be(&body, 24)?, u64::MAX)
     } else {
-        (u32be(&body, 12)?, u32be(&body, 16)?)
+        (u32be(&body, 12)?, u32be(&body, 16)?, u64::from(u32::MAX))
     };
-    if scale == 0 {
+    if units == 0 || units == unknown {
         return None;
     }
-    units.checked_mul(1000).map(|v| v / scale)
+    units.checked_mul(1000)?.checked_div(scale)
+}
+
+/// Whether one of the top-level boxes from `pos` on claims more than the file holds.
+fn cut_short(source: &dyn RandomAccessSource, mut pos: u64) -> bool {
+    while let Some(header) = read(source, pos, 8) {
+        let size = match u32be(&header, 0) {
+            Some(1) => read(source, pos + 8, 8).and_then(|b| u64be(&b, 0)),
+            size => size,
+        };
+        match size {
+            Some(size @ 8..) => pos = pos.saturating_add(size),
+            // 0: up to the end of the file.
+            _ => return false,
+        }
+    }
+    pos > source.len()
+}
+
+/// What the decoders count in the sample tables and fragments.
+fn mp4_played(source: &dyn RandomAccessSource) -> Option<u64> {
+    if let Ok(r) = lj_codec_aac::reader_from(Stream::new(source)) {
+        return frames_ms(r.total_frames(), r.sample_rate());
+    }
+    if let Ok(r) = lj_codec_alac::reader_from(Stream::new(source)) {
+        return frames_ms(r.total_frames(), r.sample_rate());
+    }
+    let r = lj_codecs::mp4flac::reader_from(Stream::new(source)).ok()?;
+    frames_ms(r.total_frames(), r.sample_rate())
 }
 
 /// The body range of the first box named `name` in `[from, until)`.
@@ -254,8 +307,8 @@ fn find_box(
 }
 
 /// The sample rate from the first page's identification header, the sample count from the last
-/// page's granule position. Opus counts granules at 48 kHz whatever the input rate, minus its
-/// pre-skip.
+/// page's granule position less the one the sound starts at. Opus counts granules at 48 kHz
+/// whatever the input rate, its pre-skip with them.
 fn ogg(source: &dyn RandomAccessSource) -> Option<u64> {
     let len = source.len();
     let first = read(source, 0, len.min(64))?;
@@ -263,14 +316,15 @@ fn ogg(source: &dyn RandomAccessSource) -> Option<u64> {
     let packet = 27 + segments;
     let (rate, pre_skip) = if at(&first, packet, b"OpusHead") {
         let skip = u8_at(&first, packet + 10)? | (u8_at(&first, packet + 11)? << 8);
-        (48_000, skip)
+        (48_000, Some(skip))
     } else if at(&first, packet, b"\x01vorbis") {
-        (u32le(&first, packet + 12)?, 0)
+        (u32le(&first, packet + 12)?, None)
     } else if at(&first, packet, b"\x7FFLAC") {
         // Ogg FLAC: "\x7FFLAC", version, header count, "fLaC", then STREAMINFO.
         return flac(source, packet as u64 + 13);
     } else {
-        return None;
+        // Another stream comes first (Skeleton, a picture).
+        return ogg_chain(source);
     };
     if rate == 0 {
         return None;
@@ -290,16 +344,66 @@ fn ogg(source: &dyn RandomAccessSource) -> Option<u64> {
                 return ogg_chain(source);
             }
             let granule = u64le(&tail, i + 6)?;
-            // All ones means "no packet ends on this page".
-            if granule > 0 && granule != u64::MAX {
-                return granule
-                    .saturating_sub(pre_skip)
-                    .checked_mul(1000)
-                    .map(|v| v / rate);
+            // The last page of a file cut short is not played.
+            let whole = page_length(&tail[i..]).is_some_and(|n| n <= tail.len() - i);
+            if whole && is_position(granule) {
+                let start = ogg_start(source, serial, pre_skip.is_some());
+                let start = start.or(pre_skip).unwrap_or(0);
+                return (granule.saturating_sub(start).checked_mul(1000)?).checked_div(rate);
             }
         }
-        i = i.checked_sub(1)?;
+        i = match i.checked_sub(1) {
+            Some(i) => i,
+            None => return ogg_chain(source),
+        };
     }
+}
+
+/// Whether a page's granule says where a packet ends: 0 is a header page's, all ones "none ends
+/// here", and what is negative as a signed number is none either.
+fn is_position(granule: u64) -> bool {
+    granule > 0 && i64::try_from(granule).is_ok()
+}
+
+/// The length of the Ogg page whose header (its lacing with it) `page` starts with.
+fn page_length(page: &[u8]) -> Option<usize> {
+    let segments = usize::from(*page.get(26)?);
+    let lacing = page.get(27..27 + segments)?;
+    Some(27 + segments + lacing.iter().map(|&n| usize::from(n)).sum::<usize>())
+}
+
+/// The granule position the sound starts at: not 0 where a stream was joined late or its writer
+/// counts from elsewhere. Asked of the decoder, which is shown the file up to the first page that
+/// says a position, or the first few when the pre-skip covers more than one.
+fn ogg_start(source: &dyn RandomAccessSource, serial: u64, opus: bool) -> Option<u64> {
+    let (mut end, mut tries) = (0u64, 0);
+    while tries < 8 {
+        let header = read(source, end, (source.len() - end).min(27 + 255))?;
+        if !at(&header, 0, b"OggS") {
+            return None;
+        }
+        end = end.checked_add(page_length(&header)? as u64)?;
+        if end > source.len() {
+            return None;
+        }
+        let granule = u64le(&header, 6)?;
+        if u32le(&header, 14)? != serial || !is_position(granule) {
+            continue;
+        }
+        tries += 1;
+        let head = Stream::head(source, end);
+        let frames = if opus {
+            lj_codec_opus::OpusReader::new(head).ok()?.total_frames()
+        } else {
+            lj_codec_vorbis::VorbisReader::new(head)
+                .ok()?
+                .total_frames()
+        };
+        if frames > 0 {
+            return granule.checked_sub(frames);
+        }
+    }
+    None
 }
 
 /// Whether the pages of the stream `serial` start over somewhere, as in a chain whose links share
@@ -349,14 +453,14 @@ fn restarts(
 
 /// The links that play one after another, counted by the decoder's own walk over every page.
 fn ogg_chain(source: &dyn RandomAccessSource) -> Option<u64> {
-    let (frames, rate) = match lj_codec_vorbis::VorbisReader::new(Stream::new(source)) {
-        Ok(v) => (v.total_frames(), v.info().sample_rate),
-        Err(_) => {
-            let o = lj_codec_opus::OpusReader::new(Stream::new(source)).ok()?;
-            (o.total_frames(), lj_codec_opus::RATE)
-        }
-    };
-    frames.checked_mul(1000)?.checked_div(u64::from(rate))
+    if let Ok(v) = lj_codec_vorbis::VorbisReader::new(Stream::new(source)) {
+        return frames_ms(v.total_frames(), v.info().sample_rate);
+    }
+    if let Ok(o) = lj_codec_opus::OpusReader::new(Stream::new(source)) {
+        return frames_ms(o.total_frames(), lj_codec_opus::RATE);
+    }
+    let f = lj_codecs::oggflac::OggFlacReader::new(Stream::new(source)).ok()?;
+    frames_ms(f.total_samples()?, f.info().sample_rate)
 }
 
 /// Raw AAC says its length nowhere: every frame header is read, and with them the whole file.
@@ -539,6 +643,20 @@ mod tests {
         assert_eq!(ms(&f[..]), Some(11_520));
         let f = [mp3_frames(1, 64), mp3_frames(1, 128)].concat().repeat(441);
         assert_eq!(ms(&f[..]), Some(23_040));
+    }
+
+    /// The bit rate changes later than the first frames, which share one.
+    #[test]
+    fn mp3_whose_rate_changes_late_has_its_frames_counted() {
+        let f = [mp3_frames(20, 64), mp3_frames(400, 128)].concat();
+        assert_eq!(ms(&f[..]), Some(420 * 1152 * 1000 / 44_100));
+        // Past what is walked frame by frame: 17 MB of one rate, then 4 MB of another.
+        let f = [mp3_frames(42_000, 128), mp3_frames(20_000, 64)].concat();
+        assert_eq!(ms(&f[..]), Some(62_000 * 1152 * 1000 / 44_100));
+        // One rate all through, with a damaged header in the middle: by its size, as ever.
+        let mut f = mp3_frames(1000, 128);
+        f[500 * 417 + 2] = 0x50;
+        assert_eq!(ms(&f[..]), Some(1000 * 417 * 8 / 128));
     }
 
     #[test]

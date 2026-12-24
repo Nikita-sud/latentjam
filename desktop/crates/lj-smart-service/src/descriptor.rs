@@ -135,6 +135,7 @@ mod tests {
             path: PathBuf::from("/music/A/b.flac"),
             title: "Song".into(),
             artists: vec!["One".into(), "Two".into()],
+            credit: None,
             album: Some("Album".into()),
             album_artist: Some("One".into()),
             track_number: Some(3),

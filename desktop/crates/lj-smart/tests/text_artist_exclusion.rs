@@ -57,6 +57,25 @@ fn without_artist_lists_only_the_display_credit_matches() {
     assert!(!hides.hides(&credit("Queen & David Bowie")));
 }
 
+/// One row of the list stands for every spelling the library files as that artist.
+#[test]
+fn an_excluded_artist_hides_every_spelling_the_library_files_under_it() {
+    for artist_sets in [true, false] {
+        let text = EngineText::new(None, artist_sets);
+        let hides = text.artist_exclusion(&["Beyonc\u{e9}", "Mi Ami"]);
+        for name in [
+            "Beyonce\u{301}",
+            "BEYONCE\u{301} ",
+            "Mi\u{200C} Ami",
+            "Mi  Ami",
+            "M\u{200D}i Ami",
+        ] {
+            assert!(hides.hides(&credit(name)), "{artist_sets} {name:?}");
+        }
+        assert!(!hides.hides(&credit("Beyonce Band")));
+    }
+}
+
 #[test]
 fn no_names_hide_nothing() {
     let text = EngineText::new(None, true);

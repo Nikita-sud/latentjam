@@ -19,8 +19,13 @@ pub fn track_key(path: &Path) -> TrackId {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TagInfo {
     pub title: Option<String>,
-    /// A set, not one string: "A feat. B" is two artists once tags say so.
+    /// A set, not one string: "A feat. B" is two artists once tags say so. One credit as written
+    /// when they do not.
     pub artists: Vec<String>,
+    /// The credit as written, where the tags also list the artists one by one: `artists` is that
+    /// list then, and one credit without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credit: Option<String>,
     pub album: Option<String>,
     pub album_artist: Option<String>,
     pub track_number: Option<u32>,
@@ -44,6 +49,8 @@ pub struct Track {
     pub path: PathBuf,
     pub title: String,
     pub artists: Vec<String>,
+    /// As [`TagInfo::credit`].
+    pub credit: Option<String>,
     pub album: Option<String>,
     pub album_artist: Option<String>,
     pub track_number: Option<u32>,
@@ -74,6 +81,7 @@ impl Track {
             path,
             title,
             artists: tags.artists,
+            credit: tags.credit,
             album: tags.album,
             album_artist: tags.album_artist,
             track_number: tags.track_number,
@@ -88,15 +96,21 @@ impl Track {
         }
     }
 
-    /// Artists joined for display.
+    /// The artists joined, as SMART and the listening history know the song.
     pub fn artist_line(&self) -> String {
         self.artists.join(", ")
+    }
+
+    /// The credit as the tags write it, for display.
+    pub fn credit_line(&self) -> String {
+        self.credit.clone().unwrap_or_else(|| self.artist_line())
     }
 
     pub fn tags(&self) -> TagInfo {
         TagInfo {
             title: Some(self.title.clone()),
             artists: self.artists.clone(),
+            credit: self.credit.clone(),
             album: self.album.clone(),
             album_artist: self.album_artist.clone(),
             track_number: self.track_number,

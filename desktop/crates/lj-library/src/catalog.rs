@@ -10,6 +10,7 @@ use lj_tags::{artist_credits, genre_tags};
 
 use crate::group::{group_by, LinkedMap};
 use crate::kt;
+use crate::name_key::name_key;
 use crate::natural_order::compare_natural;
 use crate::song_sorting::sort_key;
 use crate::track::{Track, TrackDescriptor, TrackId};
@@ -135,7 +136,8 @@ impl LibraryCatalog {
 
         // A collaboration belongs to EVERY credited artist: the tags' ARTISTS list when read,
         // else the display credit split where an artist list confirms it, without one only at
-        // semicolons. Casing differences collapse to one group.
+        // semicolons. Spellings of one name ([`name_key`]) collapse to one group, shown as the
+        // first of them is tagged.
         let mut display_credits: HashMap<&str, Vec<String>> = HashMap::new();
         let mut credited: Vec<(Option<String>, Track)> = Vec::with_capacity(tracks.len());
         for track in tracks {
@@ -154,55 +156,55 @@ impl LibraryCatalog {
                 credited.push((None, track.clone()));
             }
         }
-        let artists: Vec<ArtistGroup> =
-            group_by(credited, |(name, _)| name.as_deref().map(kt::lowercase))
-                .into_iter()
-                .map(|(_, entries)| {
-                    let name = entries.first().and_then(|e| e.0.clone());
-                    let artist_tracks = distinct(entries.into_iter().map(|e| e.1));
-                    let album_count = artist_tracks
-                        .iter()
-                        .filter_map(|t| album_keys_by_track.get(&t.id))
-                        .collect::<HashSet<_>>()
-                        .len();
-                    ArtistGroup {
-                        name,
-                        tracks: by_title(artist_tracks),
-                        album_count,
-                    }
-                })
-                .collect();
+        let artists: Vec<ArtistGroup> = group_by(credited, |(name, _)| spelling_key(name))
+            .into_iter()
+            .map(|(_, entries)| {
+                let name = entries.first().and_then(|e| e.0.clone());
+                let artist_tracks = distinct(entries.into_iter().map(|e| e.1));
+                let album_count = artist_tracks
+                    .iter()
+                    .filter_map(|t| album_keys_by_track.get(&t.id))
+                    .collect::<HashSet<_>>()
+                    .len();
+                ArtistGroup {
+                    name,
+                    tracks: by_title(artist_tracks),
+                    album_count,
+                }
+            })
+            .collect();
         let artists = sorted_by_keys(
             artists,
             |a| sort_key(a.name.as_deref()),
             |x, y| kt::compare_utf16(x, y),
         );
 
-        // A multi-genre track belongs to EVERY genre it carries. Casing differences collapse to
-        // one group named by the first spelling seen.
+        // A multi-genre track belongs to EVERY genre it carries, once. Spellings collapse to one
+        // group named by the first seen, as the artists' do.
         let mut genre_entries: Vec<(Option<String>, Track)> = Vec::with_capacity(tracks.len());
         for track in tracks {
             let split = genre_tags::split(track.genre.as_deref());
             if split.is_empty() {
                 genre_entries.push((None, track.clone()));
             } else {
-                for name in split {
-                    genre_entries.push((Some(name), track.clone()));
+                let mut seen = HashSet::new();
+                for name in split.into_iter().map(Some) {
+                    if seen.insert(spelling_key(&name)) {
+                        genre_entries.push((name, track.clone()));
+                    }
                 }
             }
         }
-        let genres: Vec<GenreGroup> = group_by(genre_entries, |(name, _)| {
-            name.as_deref().map(kt::lowercase)
-        })
-        .into_iter()
-        .map(|(_, entries)| {
-            let name = entries.first().and_then(|e| e.0.clone());
-            GenreGroup {
-                name,
-                tracks: by_title(entries.into_iter().map(|e| e.1).collect()),
-            }
-        })
-        .collect();
+        let genres: Vec<GenreGroup> = group_by(genre_entries, |(name, _)| spelling_key(name))
+            .into_iter()
+            .map(|(_, entries)| {
+                let name = entries.first().and_then(|e| e.0.clone());
+                GenreGroup {
+                    name,
+                    tracks: by_title(entries.into_iter().map(|e| e.1).collect()),
+                }
+            })
+            .collect();
         let genres = sorted_by_keys(
             genres,
             |g| sort_key(g.name.as_deref()),
@@ -235,6 +237,11 @@ impl LibraryCatalog {
             folders,
         }
     }
+}
+
+/// [`name_key`], or the name itself where that finds nothing to read.
+fn spelling_key(name: &Option<String>) -> Option<String> {
+    name_key(name.as_deref()).or_else(|| name.clone())
 }
 
 /// A stable sort by a key computed once per element.
@@ -354,7 +361,7 @@ pub fn album_year(tracks: &[Track]) -> Option<i32> {
 
 /// Whether `track` names an album the Albums tab would file it under by title.
 pub fn has_album_title(track: &TrackDescriptor) -> bool {
-    normalized_key(track.album.as_deref()).is_some()
+    name_key(track.album.as_deref()).is_some()
 }
 
 /// `tracks` split into the albums [`LibraryCatalog::build`] lists them as, each album's tracks in
@@ -379,10 +386,10 @@ pub fn album_keys(tracks: &[Track]) -> HashMap<TrackId, String> {
     keys
 }
 
-/// What the album list takes for `track`'s album title: case, spacing and invisible formatting
-/// set aside; `None` where it names none.
+/// What the album list takes for `track`'s album title: case, spacing, Unicode form and
+/// invisible formatting set aside ([`name_key`]); `None` where it names none.
 pub fn album_title_key(track: &TrackDescriptor) -> Option<String> {
-    normalized_key(track.album.as_deref())
+    name_key(track.album.as_deref())
 }
 
 /// One album title's `tracks` as the separate releases the album list shows them as.
@@ -391,6 +398,140 @@ pub fn separate_releases(tracks: &[Track]) -> Vec<Vec<Track>> {
         Some(parts) => parts.into_iter().map(|(_, g)| g).collect(),
         None => vec![tracks.to_vec()],
     }
+}
+
+/// Tells the catalog of compilations it could not see without covers: the songs of one album title
+/// in one folder that name no album artist and are by several artists. Those get one
+/// [`TrackDescriptor::album_artwork_uri`], a name nothing opens, and are one album by it. So that
+/// they draw in no other album, every other song of such a title gets its artist's.
+pub fn mark_compilations(tracks: &mut [TrackDescriptor]) {
+    let titles: Vec<Option<String>> = (tracks.iter())
+        .map(|t| name_key(t.album.as_deref()))
+        .collect();
+    // The title and folder of a song without an album artist.
+    let place = |i: usize| -> Option<(&str, &str)> {
+        let t = &tracks[i];
+        let unnamed = t.album_artist.as_deref().is_none_or(kt::is_blank);
+        let folder = (t.folder_path.as_deref()).filter(|p| unnamed && !kt::is_blank(p))?;
+        Some((titles[i].as_deref()?, folder))
+    };
+    let mut first: HashMap<(&str, &str), String> = HashMap::new();
+    let mut mixed: HashSet<(&str, &str)> = HashSet::new();
+    for (i, track) in tracks.iter().enumerate() {
+        let Some(at) = place(i) else { continue };
+        let Some(artist) = name_key(track.artist.as_deref()) else {
+            continue;
+        };
+        match first.get(&at) {
+            Some(known) if *known == artist => {}
+            Some(_) => {
+                mixed.insert(at);
+            }
+            None => {
+                first.insert(at, artist);
+            }
+        }
+    }
+    let shared: HashSet<&str> = mixed.iter().map(|at| at.0).collect();
+    let names: Vec<Option<String>> = (tracks.iter().enumerate())
+        .map(|(i, track)| {
+            (titles[i].as_deref()).filter(|t| shared.contains(t))?;
+            let folder = place(i).filter(|at| mixed.contains(at));
+            Some(match folder {
+                Some((_, folder)) => format!("folder:{folder}"),
+                None => {
+                    let owner = name_key(album_owner(track));
+                    format!("artist:{}", owner.unwrap_or_default())
+                }
+            })
+        })
+        .collect();
+    for (track, name) in tracks.iter_mut().zip(names) {
+        if name.is_some() {
+            track.album_artwork_uri = name;
+        }
+    }
+}
+
+/// `saved`, an album's [`AlbumGroup::key`] as an earlier build wrote it, as this build writes it:
+/// its title and artist read again by today's rule. A key in no known form comes back as it is.
+pub fn current_album_key(saved: &str) -> String {
+    read_again(saved).unwrap_or_else(|| saved.to_owned())
+}
+
+fn read_again(saved: &str) -> Option<String> {
+    /// A [`stable_component`], and what follows it.
+    fn component(text: &str) -> Option<(Option<String>, &str)> {
+        if let Some(rest) = text.strip_prefix("null") {
+            return Some((None, rest));
+        }
+        let (length, rest) = text.split_once(':')?;
+        let value = lj_tags::kt::take16(rest, length.parse().ok()?);
+        let after = rest.strip_prefix(value.as_str())?;
+        Some((Some(value), after))
+    }
+    let (title, rest) = component(saved.strip_prefix("album:v2:")?)?;
+    let discriminator = if let Some(rest) = rest.strip_prefix(":artist:") {
+        let (name, rest) = component(rest)?;
+        let name = name_key(name.as_deref());
+        match rest.strip_prefix(":release:") {
+            None if rest.is_empty() => AlbumDiscriminator::Artist(name),
+            None => return None,
+            Some(rest) => {
+                let (release, rest) = component(rest)?;
+                AlbumDiscriminator::Release(name, release.filter(|_| rest.is_empty())?)
+            }
+        }
+    } else {
+        let (artwork, rest) = component(rest.strip_prefix(":artwork:")?)?;
+        AlbumDiscriminator::Artwork(artwork.filter(|_| rest.is_empty())?)
+    };
+    let identity = AlbumIdentity {
+        normalized_title: name_key(title.as_deref()),
+        discriminator,
+    };
+    Some(identity.stable_key())
+}
+
+impl LibraryCatalog {
+    /// The place of the album whose [`AlbumGroup::key`] is `key`, or one an earlier build saved
+    /// ([`current_album_key`]). Songs that were albums of their own then (a compilation without an
+    /// album artist, two spellings of one name) are in one now, so a key no album has is last
+    /// looked for as the key one of an album's own songs would have been filed under.
+    pub fn album_by_key(&self, key: &str) -> Option<usize> {
+        let at = |key: &str| self.albums.iter().position(|a| a.key == key);
+        let current = current_album_key(key);
+        at(key).or_else(|| at(&current)).or_else(|| {
+            let mut holds = (self.albums.iter().enumerate())
+                .filter(|(_, a)| holds_track_keyed(a, &current))
+                .map(|(i, _)| i);
+            let only = holds.next();
+            only.filter(|_| holds.next().is_none())
+        })
+    }
+}
+
+/// Whether `key`, an album key in today's form, is what one of this album's songs alone would be
+/// filed under.
+fn holds_track_keyed(album: &AlbumGroup, key: &str) -> bool {
+    let Some(title) = (album.tracks.first()).and_then(|t| name_key(t.album.as_deref())) else {
+        return false;
+    };
+    let own = |discriminator| {
+        let normalized_title = Some(title.clone());
+        AlbumIdentity {
+            normalized_title,
+            discriminator,
+        }
+        .stable_key()
+            == key
+    };
+    let named = format!("album:v2:{}:", stable_component(Some(&title)));
+    key.starts_with(&named)
+        && album.tracks.iter().any(|t| {
+            own(AlbumDiscriminator::Artist(name_key(album_owner(t))))
+                || album_artwork(t).is_some_and(|a| own(AlbumDiscriminator::Artwork(a.into())))
+        })
 }
 
 /// Album grouping is structural: concatenating title, artist and artwork with a delimiter makes
@@ -439,43 +580,6 @@ fn stable_component(value: Option<&str>) -> String {
     }
 }
 
-/// Tab, line feed, vertical tab, form feed, carriage return, and Unicode's separators (Zs, Zl,
-/// Zp), as the phone reads an album's title since 0.9.9 (`isKeySpace`): one spaced with a no-break
-/// space is the same album.
-fn is_key_space(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200A}' | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
-    )
-}
-
-/// Kotlin's `normalizedKey()`: zero-width formatting dropped, trimmed, runs of [`is_key_space`]
-/// made one space, lowercased; `None` when nothing is left.
-fn normalized_key(value: Option<&str>) -> Option<String> {
-    let value = value?;
-    let filtered: String = value
-        .chars()
-        .filter(|c| !matches!(c, '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}'))
-        .collect();
-    let trimmed = kt::trim(&filtered);
-    let mut spaced = String::with_capacity(trimmed.len());
-    let mut in_run = false;
-    for c in trimmed.chars() {
-        if is_key_space(c) {
-            if !in_run {
-                spaced.push(' ');
-                in_run = true;
-            }
-        } else {
-            spaced.push(c);
-            in_run = false;
-        }
-    }
-    let lowered = kt::lowercase(&spaced);
-    (!lowered.is_empty()).then_some(lowered)
-}
-
 /// Whose album a track belongs to: its album artist when tagged, otherwise its artist.
 fn album_owner(track: &TrackDescriptor) -> Option<&str> {
     track
@@ -496,7 +600,7 @@ fn album_artwork(track: &TrackDescriptor) -> Option<&str> {
 fn album_discriminator(track: &TrackDescriptor) -> AlbumDiscriminator {
     match album_artwork(track) {
         Some(uri) => AlbumDiscriminator::Artwork(uri.to_string()),
-        None => AlbumDiscriminator::Artist(normalized_key(album_owner(track))),
+        None => AlbumDiscriminator::Artist(name_key(album_owner(track))),
     }
 }
 
@@ -517,9 +621,9 @@ fn linked_set(values: impl Iterator<Item = Option<String>>) -> Vec<String> {
 /// artists join on a shared cover, else stay apart by cover or artist.
 fn album_groups(tracks: &[Track]) -> Vec<(AlbumIdentity, Vec<Track>)> {
     let mut result: LinkedMap<AlbumIdentity, Vec<Track>> = LinkedMap::new();
-    for (album_title, same_title) in group_by(tracks.iter().cloned(), |t| {
-        normalized_key(t.album.as_deref())
-    }) {
+    for (album_title, same_title) in
+        group_by(tracks.iter().cloned(), |t| name_key(t.album.as_deref()))
+    {
         if album_title.is_none() {
             for (discriminator, grouped) in group_by(same_title, |t| album_discriminator(t)) {
                 result.put(
@@ -533,7 +637,7 @@ fn album_groups(tracks: &[Track]) -> Vec<(AlbumIdentity, Vec<Track>)> {
             continue;
         }
 
-        let artists = linked_set(same_title.iter().map(|t| normalized_key(album_owner(t))));
+        let artists = linked_set(same_title.iter().map(|t| name_key(album_owner(t))));
         let artwork = linked_set(
             same_title
                 .iter()
@@ -576,7 +680,7 @@ fn album_groups(tracks: &[Track]) -> Vec<(AlbumIdentity, Vec<Track>)> {
                 .collect();
             let covered_owners: HashSet<String> = covered
                 .iter()
-                .filter_map(|t| normalized_key(album_owner(t)))
+                .filter_map(|t| name_key(album_owner(t)))
                 .collect();
             let folder_of = |t: &TrackDescriptor| -> Option<(String, String)> {
                 t.folder_path
@@ -588,7 +692,7 @@ fn album_groups(tracks: &[Track]) -> Vec<(AlbumIdentity, Vec<Track>)> {
                 covered.iter().filter_map(|t| folder_of(t)).collect();
             let (joined, apart): (Vec<Track>, Vec<Track>) =
                 same_title.into_iter().partition(|track| {
-                    let owner = normalized_key(album_owner(track));
+                    let owner = name_key(album_owner(track));
                     album_artwork(track).is_some()
                         || covered_owners.len() != 1
                         || owner.is_none()

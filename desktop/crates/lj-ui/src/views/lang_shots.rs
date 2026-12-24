@@ -93,6 +93,7 @@ pub(super) fn tracks() -> Vec<Track> {
                     format!("{title} {}", i / TITLES.len() + 1)
                 },
                 artists: vec![artist.to_string()],
+                credit: None,
                 album: Some(format!("Album {}", i / 6 + 1)),
                 album_artist: None,
                 track_number: Some(i as u32 % 6 + 1),

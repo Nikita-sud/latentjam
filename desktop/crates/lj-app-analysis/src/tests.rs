@@ -459,6 +459,7 @@ fn core_track(path: &Path, mtime_ms: i64) -> lj_core::Track {
         path: path.to_path_buf(),
         title: path.file_stem().unwrap().to_string_lossy().into_owned(),
         artists: vec!["Artist".into()],
+        credit: None,
         album: None,
         album_artist: None,
         track_number: None,

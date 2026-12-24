@@ -85,6 +85,7 @@ fn tracks(root: &Path) -> Vec<Track> {
         path,
         title,
         artists: vec![format!("Artist {}", n % 5)],
+        credit: None,
         album: Some(format!("Album {}", n / 4 + 1)),
         album_artist: None,
         track_number: Some(n as u32 % 4 + 1),

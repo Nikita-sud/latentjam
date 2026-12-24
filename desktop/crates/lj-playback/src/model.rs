@@ -266,6 +266,7 @@ mod tests {
             path: std::env::temp_dir().join("a.flac"),
             title: "T".into(),
             artists: vec!["A".into(), "B".into()],
+            credit: None,
             album: Some("Al".into()),
             album_artist: None,
             track_number: Some(3),

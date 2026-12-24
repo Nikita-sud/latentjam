@@ -11,6 +11,8 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use lj_library::name_key::name_key;
+
 use crate::kotlin;
 use crate::linked::{LinkedMap, LinkedSet};
 use crate::normalization::{listening_artist_key, listening_credits, NormalizedHistory};
@@ -278,22 +280,14 @@ impl<'a> InsightsOptions<'a> {
     }
 }
 
-/// The default album key: the album lower-cased, a NUL, and the album artist's key.
+/// The default album key: the album's [`name_key`], a NUL, and the album artist's key.
 pub fn listening_album_key(descriptor: &TrackDescriptor) -> Option<String> {
-    let album = descriptor
-        .album
-        .as_deref()
-        .map(kotlin::trim)
-        .filter(|a| !a.is_empty())?;
+    let album = name_key(descriptor.album.as_deref())?;
     let artist = descriptor
         .album_artist
         .as_deref()
         .or(descriptor.artist.as_deref());
-    Some(format!(
-        "{}\u{0}{}",
-        kotlin::lowercase(album),
-        listening_artist_key(artist)
-    ))
+    Some(format!("{}\u{0}{}", album, listening_artist_key(artist)))
 }
 
 /// `0.5.pow(d / 14.0)` for d in 0..28, correctly rounded (computed at 100 digits), so the weights
@@ -1344,7 +1338,7 @@ pub fn period_with(
             .iter()
             .map(|g| kotlin::trim(g))
             .filter(|g| !g.is_empty())
-            .filter(|g| seen.insert(kotlin::lowercase(g)))
+            .filter(|g| seen.insert(name_key(Some(g))))
             .map(str::to_owned)
             .collect();
         // Once a play, however many genres it counts for.
@@ -1353,7 +1347,7 @@ pub fn period_with(
         }
         for genre in genres {
             genre_totals
-                .get_or_insert_with(kotlin::lowercase(&genre), || {
+                .get_or_insert_with(name_key(Some(&genre)).unwrap_or_default(), || {
                     NameTotal::new(genre.clone(), None, None)
                 })
                 .add(listened);

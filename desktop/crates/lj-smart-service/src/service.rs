@@ -1065,11 +1065,11 @@ impl Worker {
         for (t, _) in (self.all.iter().zip(&self.eligible))
             .filter(|(t, e)| !names.is_empty() && !**e && !self.hidden.contains(&t.id))
         {
-            let credit = t.artist.as_deref().map_or("", str::trim).to_lowercase();
+            let credit = t.artist.as_deref().map_or("", str::trim);
             let by: Vec<String> = (names.iter().enumerate())
                 .filter(|(i, n)| match one_by_one.get(*i) {
                     Some(e) => e.hides(t),
-                    None => n.trim().to_lowercase() == credit,
+                    None => lj_history::smart_exclusions::is_same_name(n, credit),
                 })
                 .map(|(_, n)| n.to_string())
                 .collect();

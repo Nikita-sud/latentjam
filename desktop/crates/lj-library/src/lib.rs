@@ -29,11 +29,13 @@ mod kt_sigma;
 mod kt_sigma_table;
 pub mod m3u;
 pub mod music_library;
+pub mod name_key;
 pub mod natural_order;
 pub mod playlist;
 pub mod playlist_orders;
 pub mod playlist_sorting;
 pub mod song_sorting;
+pub mod text_unicode;
 pub mod track;
 
 pub use album_sorting::{AlbumSection, AlbumSort};

@@ -84,14 +84,14 @@ pub fn catalog(lib: &Lib) -> HashMap<TrackId, TrackDescriptor> {
             let id = TrackId::new(&t.id.0);
             let mut d = TrackDescriptor::new(id.clone());
             d.title = Some(t.title.clone());
-            let artist = t.artist_line();
+            let artist = t.credit_line();
             d.artist = (!artist.is_empty()).then_some(artist);
             d.album = lib.album(i).map(str::to_string);
             d.album_artist = t.album_artist.clone();
             d.genre = t.genre.clone();
             d.year = t.year;
             d.original_year = t.original_year;
-            d.artists = t.artists.clone();
+            d.artists = (lib.tracks.get(i)).map_or_else(Vec::new, |t| t.artists.clone());
             d.track_number = t.track_number.map(|n| n as i32);
             (id, d)
         })
@@ -263,6 +263,17 @@ pub fn load(l: &Load) -> Result<StatsData, String> {
     ))
 }
 
+impl StatsData {
+    /// A song's title and artist as its row shows them.
+    pub fn song_name(&self, id: &str) -> (String, String) {
+        let (title, artist) = self.names.get(id).cloned().unwrap_or_default();
+        match artist.trim().is_empty() {
+            true => (title, crate::strings::unknown_artist().to_string()),
+            false => (title, artist),
+        }
+    }
+}
+
 /// One bar of "Your rhythm".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChartBar {
@@ -425,6 +436,19 @@ mod tests {
             insights::ActivityScale::Year
         );
         assert_eq!(chart(&years).last().unwrap().ago, 0);
+    }
+
+    #[test]
+    fn a_song_without_an_artist_says_so() {
+        let now = 1_800_000_000_000;
+        let mut d = TrackDescriptor::new(TrackId::new("a"));
+        d.title = Some("Tune".into());
+        let cat = HashMap::from([(TrackId::new("a"), d)]);
+        let events = [ev("a", now - 5_000_000, 200_000, true, false)];
+        let extras = Extras::default();
+        let s = compute(&events, &cat, Period::Week, now, &|_| 0, true, &extras);
+        let unknown = crate::strings::unknown_artist().to_string();
+        assert_eq!(s.song_name("a"), ("Tune".to_string(), unknown));
     }
 
     #[test]

@@ -639,7 +639,7 @@ fn hidden_rows(scanned: &[lj_core::Track], hidden: &BTreeSet<String>) -> Vec<Hid
             Some(t) => HiddenRow {
                 id: id.clone(),
                 title: t.title.clone(),
-                artist: t.artist_line(),
+                artist: t.credit_line(),
             },
             None => HiddenRow {
                 id: id.clone(),
@@ -1015,7 +1015,14 @@ impl App {
                         .cloned()
                         .collect()
                 };
-                let mut lib = Lib::build_with(tracks, &marks);
+                // Without the list of artists a credit is split at semicolons only.
+                let entities = super::search::entities();
+                let known =
+                    |name: &str| (entities.as_ref()).is_some_and(|e| !e.resolve(name).is_empty());
+                let known = entities
+                    .is_some()
+                    .then_some(&known as &dyn Fn(&str) -> bool);
+                let mut lib = Lib::build_with(tracks, &marks, known);
                 lib.build = number;
                 let lib = Arc::new(lib);
                 // The build's scratch (descriptors, keys, maps) is freed by now.
@@ -1197,10 +1204,19 @@ impl App {
         self.x.autos_of = Some(made_of);
     }
 
-    /// A song's artists as shown; `None` when it names none.
+    /// A song's artists as SMART knows them; `None` when it names none.
     pub(super) fn credit_of(&self, song: usize) -> Option<String> {
         let t = self.lib.core.get(song)?;
         Some(t.artist_line()).filter(|a| !a.trim().is_empty())
+    }
+
+    /// The credit of a song in the player as its tags write it: the library's, else the player's
+    /// own, which joins the artists one by one.
+    pub fn credit_of_row<'a>(&'a self, t: &'a lj_player::TrackDescriptor) -> &'a str {
+        let own = self.lib.by_id.get(&t.id.0).map(|&i| self.lib.artist(i));
+        own.filter(|a| !a.is_empty())
+            .or(t.artist.as_deref())
+            .unwrap_or(s::unknown_artist())
     }
 
     /// The excluded artists that keep this song out of SMART: "Queen" hides "Queen, David

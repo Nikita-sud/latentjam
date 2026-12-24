@@ -79,6 +79,7 @@ fn tracks() -> Vec<Track> {
             path: PathBuf::from(format!("/music/d{i:02}.flac")),
             title: format!("Song {}", i + 1),
             artists: vec![format!("Artist {}", i % 5)],
+            credit: None,
             album: Some(format!("Album {}", i / 4 + 1)),
             album_artist: None,
             track_number: Some(i as u32 % 4 + 1),

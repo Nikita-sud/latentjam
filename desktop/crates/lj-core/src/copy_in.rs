@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::atomic_file::{
     remove_stale_temps, sync, sync_folder_of, temp_path, while_busy, STALE_TEMP_AGE,
 };
+use crate::filename::cap_bytes;
 use crate::model::Track;
 
 /// How a copy ended when nothing failed.
@@ -29,6 +30,10 @@ pub enum CopyIn {
 }
 
 const CHUNK: usize = 1 << 20;
+
+/// The longest file name, in bytes: Linux allows this many, macOS and Windows as many UTF-16
+/// units, which are never more.
+const MAX_NAME: usize = 255;
 
 /// Copies `from` into `folder` under its own name, or `name (2).ext` and so on when another file
 /// has that. `library` is looked through first for the same content. `progress` is told the
@@ -152,18 +157,31 @@ fn name_for(from: &Path, folder: &Path, name: &OsStr, cancel: &AtomicBool) -> io
     unreachable!("a folder does not hold every number")
 }
 
-/// `song.mp3`, `song (2).mp3`, `song (3).mp3`…
+/// `song.mp3`, `song (2).mp3`, `song (3).mp3`…, the name cut where the number would make it too
+/// long for the disk.
 fn numbered(name: &OsStr, n: u32) -> OsString {
     if n == 1 {
         return name.to_owned();
     }
-    let name = Path::new(name);
-    let mut out = name.file_stem().unwrap_or_default().to_owned();
-    out.push(format!(" ({n})"));
-    if let Some(ext) = name.extension() {
-        out.push(".");
-        out.push(ext);
+    let path = Path::new(name);
+    let number = format!(" ({n})");
+    let (mut stem, mut end) = (path.file_stem().unwrap_or_default(), OsString::new());
+    if let Some(ext) = path.extension() {
+        end.push(".");
+        end.push(ext);
     }
+    if number.len() + end.len() >= MAX_NAME {
+        // Too long to be an extension.
+        (stem, end) = (name, OsString::new());
+    }
+    let room = MAX_NAME.saturating_sub(number.len() + end.len());
+    let mut out = match stem.to_str() {
+        _ if stem.len() <= room => stem.to_owned(),
+        Some(s) => cap_bytes(s, room).into(),
+        None => cap_bytes(&stem.to_string_lossy(), room).into(),
+    };
+    out.push(number);
+    out.push(end);
     out
 }
 
@@ -351,6 +369,36 @@ mod tests {
         let gone = d.music.join("z.mp3");
         assert!(put_over_own(&d.root.join("none"), &gone).is_err());
         assert!(!gone.exists());
+        let _ = fs::remove_dir_all(&d.root);
+    }
+
+    /// Linux allows 255 bytes a name; the ending stays, and no letter is cut in two.
+    #[test]
+    fn a_numbered_name_fits_the_disk() {
+        for letter in ["a", "п", "東", "🎵"] {
+            let name = letter.repeat(251 / letter.len()) + ".mp3";
+            for n in [2, 10] {
+                let out = numbered(OsStr::new(&name), n);
+                let out = out.to_str().unwrap();
+                assert!(out.len() <= 255, "{} bytes", out.len());
+                let stem = out.strip_suffix(&format!(" ({n}).mp3")).unwrap();
+                assert!(name.starts_with(stem) && stem.len() > 240, "{out}");
+            }
+        }
+        // An "ending" too long to be one.
+        let out = numbered(OsStr::new(&("a.".to_owned() + &"b".repeat(253))), 2);
+        assert_eq!(out.len(), 255);
+        let short = numbered(OsStr::new(&("a".repeat(247) + ".mp3")), 2);
+        assert_eq!(short.len(), 255);
+        assert!(short.to_str().unwrap().starts_with(&"a".repeat(247)));
+
+        let d = dirs("long");
+        let long = d.root.join("п".repeat(125) + ".mp3");
+        fs::rename(&d.from, &long).unwrap();
+        fs::write(d.music.join(long.file_name().unwrap()), "another song").unwrap();
+        let done = copy_in(&long, &d.music, &[], &AtomicBool::new(false), |_| {}).unwrap();
+        assert!(matches!(done, CopyIn::Copied(_)));
+        assert_eq!(names(&d.music).len(), 2);
         let _ = fs::remove_dir_all(&d.root);
     }
 

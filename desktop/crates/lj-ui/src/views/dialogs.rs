@@ -258,7 +258,7 @@ fn info_dialog<'a>(app: &'a App, f: &Frame, info: &'a crate::app::extra::Info) -
     let p = app.look.p;
     let look = app.look;
     let picture = app.thumb_of_track(&info.song, (96.0, 12.0));
-    let (t, a) = (info.song.title.clone(), info.song.artist_line());
+    let (t, a) = (info.song.title.clone(), info.song.credit_line());
     // Where the song is now; gone, there is nothing to edit.
     let song = app.lib.by_id.get(&info.song.id.0).copied();
     let head = row![

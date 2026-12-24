@@ -238,16 +238,20 @@ impl<R: Read + Seek + Send> Decoder for Mp4FlacDecoder<R> {
 /// Opens `path` when it is an MP4 whose audio track is FLAC; `Unsupported(NOT_OUR_FORMAT)`
 /// for any other file (other MP4 codecs included).
 pub fn open(path: &Path) -> Result<Mp4FlacDecoder<File>> {
-    let mut f = File::open(path)?;
-    if !lj_mp4::sniff_reader(&mut f)? {
+    Ok(Mp4FlacDecoder::new(reader_from(File::open(path)?)?))
+}
+
+/// [`open`] for any reader.
+pub fn reader_from<R: Read + Seek>(mut r: R) -> Result<Mp4FlacReader<R>> {
+    if !lj_mp4::sniff_reader(&mut r)? {
         return Err(Error::Unsupported(NOT_OUR_FORMAT.into()));
     }
-    let d = match Mp4Demuxer::new(f) {
+    let d = match Mp4Demuxer::new(r) {
         Ok(d) => d,
         Err(Error::Unsupported(_)) => return Err(Error::Unsupported(NOT_OUR_FORMAT.into())),
         Err(e) => return Err(e),
     };
-    Ok(Mp4FlacDecoder::new(Mp4FlacReader::new(d)?))
+    Mp4FlacReader::new(d)
 }
 
 #[cfg(test)]

@@ -13,6 +13,10 @@
 use std::io;
 use std::sync::{Mutex, PoisonError};
 
+pub use lj_library::name_key::is_same_name;
+use lj_library::name_key::name_key;
+use lj_tags::text_repair::TextRepair;
+
 use crate::files::{changed_meanwhile, LinesStore, SinceRead, CHANGE_ATTEMPTS};
 use crate::kotlin;
 use crate::linked::LinkedSet;
@@ -31,14 +35,12 @@ impl SmartExclusionState {
         self.track_ids.contains(&track.id) || self.excludes_artist(track.artist.as_deref())
     }
 
-    /// Artist exclusions match case-insensitively after trimming.
+    /// Artist exclusions match in any spelling of the name.
     pub fn excludes_artist(&self, artist: Option<&str>) -> bool {
         let Some(normalized) = artist.map(kotlin::trim).filter(|a| !a.is_empty()) else {
             return false;
         };
-        self.artists
-            .iter()
-            .any(|it| kotlin::equals_ignore_case(it, normalized))
+        self.artists.iter().any(|it| is_same_name(it, normalized))
     }
 
     /// The test for every SMART surface, with artists matched by [artist_exclusion] (the engine's
@@ -55,17 +57,6 @@ impl SmartExclusionState {
     }
 
     fn normalized(&self) -> SmartExclusionState {
-        let mut artists = LinkedSet::new();
-        let mut seen = std::collections::HashSet::new();
-        for artist in self.artists.iter() {
-            let trimmed = kotlin::trim(artist);
-            if trimmed.is_empty() {
-                continue;
-            }
-            if seen.insert(kotlin::lowercase(trimmed)) {
-                artists.insert(trimmed.to_owned());
-            }
-        }
         SmartExclusionState {
             track_ids: self
                 .track_ids
@@ -73,9 +64,20 @@ impl SmartExclusionState {
                 .filter(|id| !kotlin::is_blank(id.as_str()))
                 .cloned()
                 .collect(),
-            artists,
+            artists: one_row_each(self.artists.iter()),
         }
     }
+}
+
+/// One row an artist: the first spelling stays, a second of the same name adds nothing, as the
+/// row hides every spelling. A name an older tagger garbled is the one the library shows.
+fn one_row_each<'a>(names: impl Iterator<Item = &'a String>) -> LinkedSet<String> {
+    let mut seen = std::collections::HashSet::new();
+    names
+        .map(|name| kotlin::trim(&TextRepair::repair(name)).to_owned())
+        .filter(|name| seen.insert(name_key(Some(name)).unwrap_or_else(|| name.clone())))
+        .filter(|name| !name.is_empty())
+        .collect()
 }
 
 fn serialize(state: &SmartExclusionState, unread: &[String]) -> Vec<String> {
@@ -127,6 +129,8 @@ fn parse(lines: &[String]) -> (SmartExclusionState, Vec<String>) {
             _ => unread.push(line.clone()),
         }
     }
+    // An earlier version kept a row for each spelling of one name.
+    state.artists = one_row_each(state.artists.iter());
     (state, unread)
 }
 
@@ -246,11 +250,7 @@ impl<S: LinesStore> SmartExclusions<S> {
         }
         self.update(|state| {
             let mut next = state.clone();
-            if !state
-                .artists
-                .iter()
-                .any(|it| kotlin::equals_ignore_case(it, normalized))
-            {
+            if !state.artists.iter().any(|it| is_same_name(it, normalized)) {
                 next.artists.insert(normalized.to_owned());
             }
             next
@@ -267,7 +267,7 @@ impl<S: LinesStore> SmartExclusions<S> {
             artists: state
                 .artists
                 .iter()
-                .filter(|it| !kotlin::equals_ignore_case(it, normalized))
+                .filter(|it| !is_same_name(it, normalized))
                 .cloned()
                 .collect(),
         })

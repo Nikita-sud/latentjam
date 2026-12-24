@@ -105,6 +105,12 @@ impl Timeline {
         }
     }
 
+    /// Whether a frame that comes `lost` samples late plays behind silence of that length: only
+    /// after damage, and not for ever.
+    pub(crate) fn fills(&self, lost: u64) -> bool {
+        self.damage_since_good && lost > 0 && lost <= MAX_GAP_SECONDS * self.rate
+    }
+
     /// Takes a decoded frame. Writes it to `out` and returns its size, or stashes it behind
     /// silence for lost audio and returns `None` (call `take_pending` next).
     pub(crate) fn accept(
@@ -115,9 +121,10 @@ impl Timeline {
         out: &mut Vec<i32>,
     ) -> Option<usize> {
         let lost = first.saturating_sub(self.next_sample);
-        let damaged = std::mem::take(&mut self.damage_since_good);
+        let fills = self.fills(lost);
+        self.damage_since_good = false;
         self.next_sample = first + block as u64;
-        if damaged && lost > 0 && lost <= MAX_GAP_SECONDS * self.rate {
+        if fills {
             self.gap = lost;
             self.stash.clear();
             interleave(bufs, self.channels, block, &mut self.stash);

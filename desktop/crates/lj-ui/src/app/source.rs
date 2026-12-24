@@ -57,8 +57,8 @@ impl App {
         self.reveal_playing_in_queue()
     }
 
-    /// The page `source` names, when it is still there: found by its identity, never by a like
-    /// name (`resolveGroup`).
+    /// The page `source` names, when it is still there: found by its identity, however an earlier
+    /// version or another spelling wrote it, never by a like name (`resolveGroup`).
     fn page_of_source(&self, source: &QueueSource) -> Option<Page> {
         let tab = |page: Page| self.sidebar_pages().contains(&page).then_some(page);
         let catalog = &self.lib.catalog;
@@ -77,13 +77,15 @@ impl App {
         let (group, key) = source.reference.as_deref()?.split_once(':')?;
         let named = |name: &Option<String>| name.as_deref().unwrap_or("") == key;
         match group {
-            "album" => (self.lib.album_index.contains_key(key)).then(|| Page::Album(key.into())),
-            "artist" => (catalog.artists.iter())
-                .find(|a| named(&a.name))
-                .map(|a| Page::Artist(a.name.clone())),
-            "genre" => (catalog.genres.iter())
-                .find(|g| named(&g.name))
-                .map(|g| Page::Genre(g.name.clone())),
+            "album" => {
+                (catalog.album_by_key(key)).map(|i| Page::Album(catalog.albums[i].key.clone()))
+            }
+            "artist" => (catalog.artists.iter().position(|a| named(&a.name)))
+                .or_else(|| self.lib.artist_named(key))
+                .map(|i| Page::Artist(self.lib.artist_tag(i))),
+            "genre" => (catalog.genres.iter().position(|g| named(&g.name)))
+                .or_else(|| self.lib.genre_at(Some(key)))
+                .map(|i| Page::Genre(self.lib.genre_tag(i))),
             "auto" => AutoPlaylistKind::ALL
                 .into_iter()
                 .find(|kind| kind.name() == key)

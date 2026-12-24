@@ -46,6 +46,7 @@ fn library(n: usize) -> Vec<lj_core::Track> {
             path: PathBuf::from(format!("/stand/t{i}.flac")),
             title: format!("Song {i}"),
             artists: vec![format!("Artist {}", i % 12)],
+            credit: None,
             album: None,
             album_artist: None,
             track_number: None,

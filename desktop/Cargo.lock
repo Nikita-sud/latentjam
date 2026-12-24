@@ -1645,6 +1645,8 @@ name = "lj-history"
 version = "0.1.0-alpha.2"
 dependencies = [
  "lj-core",
+ "lj-library",
+ "lj-tags",
 ]
 
 [[package]]

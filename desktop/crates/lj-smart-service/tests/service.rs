@@ -40,6 +40,7 @@ fn library(n: usize) -> Arc<[lj_core::Track]> {
             path: PathBuf::from(format!("/stand/a{}/t{i}.flac", i % 12)),
             title: format!("Song {i}"),
             artists: vec![format!("Artist {}", i % 12)],
+            credit: None,
             album: Some(format!("Album {}", i % 12)),
             album_artist: None,
             track_number: Some((i % 10) as u32 + 1),

@@ -12,3 +12,7 @@ publish.workspace = true
 [dependencies]
 # Its rewrites go through the one writer of stored files (`lj_core::atomic_file`).
 lj-core = { path = "../lj-core" }
+# What spellings of one artist, genre or album are compared by, as the library's pages do.
+lj-library = { path = "../lj-library" }
+# Names an older tagger garbled, as the library repairs them.
+lj-tags = { path = "../lj-tags" }
