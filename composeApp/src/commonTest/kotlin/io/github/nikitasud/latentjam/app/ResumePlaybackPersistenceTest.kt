@@ -196,9 +196,62 @@ class ResumePlaybackPersistenceTest {
             sourceQueueTrackIds = listOf("a", "x", "b"), smartContinuationIds = emptySet(), smartPlanPositions = emptyMap(),
         )
         val written = storedAfter(MutableStateFlow(onInternalStorageOnly()), live(listOf("a", "b", "c"), 0), edited)
-        assertEquals(listOf("a", "card-1", "b", "x"), written?.sourceQueueTrackIds)
+        assertEquals(listOf("a", "x", "card-1", "b"), written?.sourceQueueTrackIds)
         assertEquals(setOf("card-2"), written?.smartContinuationIds)
         assertEquals(mapOf("card-2" to 1), written?.smartPlanPositions)
+    }
+
+    @Test
+    fun `an edit of the source keeps only the rows of it that wait`() = runTest {
+        val restored = live(listOf("a", "b", "c"), 0)
+        for ((edited, expected) in listOf(
+            // Removed, moved, all of it gone, and a row of the card that was queued by hand.
+            listOf("a") to listOf("a", "card-1"),
+            listOf("b") to listOf("card-1", "b"),
+            listOf("b", "a") to listOf("b", "a", "card-1"),
+            emptyList<String>() to listOf("card-1"),
+            listOf("a", "b", "card-1") to listOf("a", "b", "card-1"),
+        )) {
+            val hold = MutableStateFlow(onInternalStorageOnly())
+            val written = storedAfter(hold, restored, live(listOf("a", "c"), 0).copy(sourceQueueTrackIds = edited))
+            assertEquals(expected, written?.sourceQueueTrackIds)
+            assertEquals(true, hold.value != null)
+        }
+    }
+
+    @Test
+    fun `a row removed from a held queue is not one a full scan brings back`() = runTest {
+        val restored = live(listOf("a", "b", "c"), 0)
+        val removed = live(listOf("a", "c"), 0).copy(sourceQueueTrackIds = listOf("a"))
+        val written = storedAfter(MutableStateFlow(onInternalStorageOnly()), restored, removed)!!
+        val shown = setOf("a", "b", "c")
+        assertEquals(false, regainsRows(written, shown, removed.queueTrackIds, removed.sourceQueueTrackIds))
+        assertEquals(true, regainsRows(written, shown + "card-1", removed.queueTrackIds, removed.sourceQueueTrackIds))
+    }
+
+    @Test
+    fun `a song that is twice in the source of a held queue keeps both places`() = runTest {
+        val saved = stored.copy(sourceQueueTrackIds = listOf("a", "card-1", "b", "a", "card-2"))
+        suspend fun sourceAfter(source: List<String>): List<String>? {
+            val hold = MutableStateFlow(heldResumeQueue(saved, listOf(0, 2, 4), { !it.startsWith("card") }, authoritative = false))
+            return storedAfter(hold, live(listOf("a", "b", "c"), 0).copy(sourceQueueTrackIds = source))?.sourceQueueTrackIds
+        }
+        assertEquals(saved.sourceQueueTrackIds, sourceAfter(listOf("a", "b", "a")))
+        assertEquals(listOf("a", "card-1", "b", "card-2"), sourceAfter(listOf("a", "b")))
+    }
+
+    @Test
+    fun `a source that is not saved is no source without rows`() = runTest {
+        val restored = live(listOf("a", "b", "c"), 0)
+        // Too long by now to be saved: the stored one is the best there is.
+        val tooLong = restored.copy(sourceQueueTrackIds = emptyList(), sourceQueuePersisted = false)
+        assertEquals(stored.sourceQueueTrackIds, storedAfter(MutableStateFlow(onInternalStorageOnly()), tooLong)?.sourceQueueTrackIds)
+        // None was stored: it is still built from the playlist's name.
+        val unsaved = stored.copy(sourceQueueTrackIds = emptyList(), sourceQueuePersisted = false)
+        val hold = MutableStateFlow(heldResumeQueue(unsaved, listOf(0, 2, 4), { !it.startsWith("card") }, authoritative = false))
+        val written = storedAfter(hold, restored)
+        assertEquals(emptyList(), written?.sourceQueueTrackIds)
+        assertEquals(false, written?.sourceQueuePersisted)
     }
 
     @Test
