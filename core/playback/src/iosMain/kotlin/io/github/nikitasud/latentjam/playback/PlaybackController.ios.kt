@@ -197,6 +197,13 @@ internal class IosPlaybackController(
     private var joinedByOverlap = false
 
     /**
+     * The length of the current track's plain rise ([startRiseMs]), settled when it first sounds and 0 once it is
+     * at full level: a queue edit, shuffle, repeat or the slider then no longer moves it. [START_UNSETTLED] after a
+     * load or a seek until it plays, so a track cued paused begins by the queue and the slider as they are at Play.
+     */
+    private var settledRiseMs = START_UNSETTLED
+
+    /**
      * An overlap let go while sounding (the slider set to 0, the sleep timer's hold, a queue edit):
      * the incoming track fades out over [CROSSFADE_CANCEL_MS] from [releaseFromGain], while the
      * current track keeps the overlap's out-curve ([outgoingCurveMs]) to its end — what Android's
@@ -359,6 +366,8 @@ internal class IosPlaybackController(
                 incomingRiseMs = 0L
                 incomingRiseFromMs = 0L
                 joinedByOverlap = false
+                // It sounds already, also under a pause's fade: how it begins is settled here.
+                settledRiseMs = startRiseMs(START_UNSETTLED, crossfadeMs, currentFadeEdges())
                 failedOverlaps.clear()
                 beginStart(StartCause.AUTO_ADVANCE)
                 // Already sounding: its own level is reached over the usual short ramp, not in a step.
@@ -377,7 +386,7 @@ internal class IosPlaybackController(
         crossfadeJob = null
         applyDeckGains()
         // A rise, a release or an out-curve in progress runs to its end even with the slider at 0.
-        val transitionUnderway = incomingRiseMs > 0L || releaseStartedAtMs >= 0L || outgoingCurveMs > 0L
+        val transitionUnderway = incomingRiseMs > 0L || settledRiseMs > 0L || releaseStartedAtMs >= 0L || outgoingCurveMs > 0L
         if (!playing || activeBackend != PlaybackBackend.FILE || (crossfadeMs <= 0L && !transitionUnderway)) return
         crossfadeJob = mainScope.launch {
             while (isActive) {
@@ -457,7 +466,7 @@ internal class IosPlaybackController(
             )
             if (!active.started) cancelOverlap()
         }
-        val windowMs = maxOf(fadeMs, incomingRiseFromMs + incomingRiseMs)
+        val windowMs = maxOf(fadeMs, incomingRiseFromMs + incomingRiseMs, settledRiseMs)
         return when {
             overlap?.started == true || releaseStartedAtMs >= 0L || outgoingCurveMs > 0L -> GAIN_RAMP_TICK_MS
             positionMs < windowMs -> GAIN_RAMP_TICK_MS
@@ -481,6 +490,13 @@ internal class IosPlaybackController(
             incomingRiseMs = 0L
             incomingRiseFromMs = 0L
         }
+        val startMs = startRiseMs(settledRiseMs, fadeMs, edges)
+        if (playing) {
+            // At full level the start is over. Left standing, a rise begun before the slider went to 0 would hold
+            // for the first moment of a track joined without a gap, whose position the engine reports first.
+            val risen = crossfadeFactor(positionMs, durationMs, startMs, fadeIn = true, fadeOut = false) >= 1f
+            settledRiseMs = if (risen) 0L else startMs
+        }
         // A cued overlap shapes the end already (1 until it starts): never a plain fade before it.
         val curveMs = overlap?.overlapMs ?: outgoingCurveMs
         val curveEndMs = overlap?.endMs ?: outgoingCurveEndMs.takeIf { it > 0L } ?: durationMs
@@ -495,6 +511,7 @@ internal class IosPlaybackController(
             riseFromMs = incomingRiseFromMs,
             curveEndMs = curveEndMs,
             holdsCurve = overlap?.holdsOutgoing == true,
+            startMs = startMs,
         )
         var incoming = 0f
         if (active != null) {
@@ -596,6 +613,7 @@ internal class IosPlaybackController(
         incomingRiseMs = active.overlapMs
         incomingRiseFromMs = active.leadMs
         joinedByOverlap = true
+        settledRiseMs = 0L
         outgoingCurveMs = 0L
         outgoingCurveEndMs = -1L
         releaseStartedAtMs = -1L
@@ -1767,6 +1785,8 @@ internal class IosPlaybackController(
             return RowLoad.UNREADABLE
         }
         updateNormalizationGain(snap = true)
+        // After the look above, which still finds the previous track playing and would settle this one early.
+        settledRiseMs = START_UNSETTLED
         // The new file starts at the level its own opening calls for — the fade-in's 0 with smooth
         // transitions on — not at the level the previous track ended on, for the first render.
         audioEngine.setDeckGains(normalizationGain * deckEnvelope(0L, 0L, crossfadeMs, currentFadeEdges(), 0L, false, 0L))
@@ -2462,6 +2482,10 @@ internal class IosPlaybackController(
                     cancelOverlap()
                     gaplessJoin = null
                     audioEngine.seekTo(audioEngine.durationMs() ?: 0L, resume = false)
+                } else if (audioEngine.durationMs()?.let { audioEngine.positionMs() >= it } == true) {
+                    // Played out with nothing after it: the engine starts it over, which is a start of its own.
+                    joinedByOverlap = false
+                    settledRiseMs = START_UNSETTLED
                 }
                 audioEngine.play()
             }
@@ -2530,6 +2554,7 @@ internal class IosPlaybackController(
         incomingRiseMs = 0L
         incomingRiseFromMs = 0L
         joinedByOverlap = false
+        settledRiseMs = START_UNSETTLED
         when (activeBackend) {
             PlaybackBackend.FILE -> {
                 // The level the new position calls for is set before the graph restarts, so the
