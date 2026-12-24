@@ -65,6 +65,67 @@ internal class Mp4TagCodecTest {
         }
     }
 
+    /** One item holding several `data` boxes: how a list is stored (`f['©gen'] = ['Rock', 'Jazz']` in mutagen). */
+    private fun list(type: String, vararg values: String): ByteArray =
+        Mp4Fixtures.box(type, *values.map { Mp4Fixtures.data(1, it.encodeToByteArray()) }.toTypedArray())
+
+    private fun ilstItems(file: ByteArray): List<Mp4Box> {
+        val source = ByteArraySource(file)
+        val atom = Mp4Boxes.topLevel(source)!!.first { it.type == "moov" }
+        val moov = Mp4Boxes.parse(source.read(atom.offset, atom.size.toInt())!!)!!
+        return Mp4Boxes.walk(moov).first { it.type == "ilst" }.children!!
+    }
+
+    private fun values(file: ByteArray, type: String): List<List<String>> = ilstItems(file).filter { it.type == type }
+        .map { item -> item.children!!.map { it.payload.decodeToString(8, it.payload.size) } }
+
+    @Test
+    fun aFieldStoredAsSeveralValuesShowsThemAll() {
+        val file = Mp4Fixtures.file(listOf(list("©gen", "Rock", "Jazz", "Blues"), list("©ART", "A", "B"), list("aART", "C", "D")))
+        val snapshot = codec.read(ByteArraySource(file))
+        assertEquals("Rock; Jazz; Blues", snapshot.genre)
+        assertEquals("A; B", snapshot.artist)
+        assertEquals("C; D", snapshot.albumArtist)
+        // The same list as one item per value.
+        val items = Mp4Fixtures.file(listOf(Mp4Fixtures.text("©gen", "Rock"), Mp4Fixtures.text("©gen", "Jazz")))
+        assertEquals("Rock; Jazz", codec.read(ByteArraySource(items)).genre)
+    }
+
+    @Test
+    fun anEditedGenreListKeepsOneValueEach() {
+        val file = Mp4Fixtures.file(listOf(Mp4Fixtures.text("©nam", "Song"), list("©gen", "Rock", "Jazz", "Blues")))
+        val out = CodecAssertions.assertWriteMatchesExpectation(codec, file, TagEdits(genre = "Rock; Jazz; Soul"))
+        assertEquals(listOf(listOf("Rock", "Jazz", "Soul")), values(out, "©gen"))
+        // One name is one value, and nothing typed is nothing kept.
+        val single = CodecAssertions.assertWriteMatchesExpectation(codec, file, TagEdits(genre = "Hard Rock"))
+        assertEquals(listOf(listOf("Hard Rock")), values(single, "©gen"))
+        assertEquals(emptyList(), values(CodecAssertions.assertWriteMatchesExpectation(codec, file, TagEdits(genre = "")), "©gen"))
+        // A field that held one text is written as typed.
+        val text = Mp4Fixtures.file(listOf(Mp4Fixtures.text("©gen", "Rock")))
+        assertEquals(listOf(listOf("Rock; Pop")), values(CodecAssertions.assertWriteMatchesExpectation(codec, text, TagEdits(genre = "Rock; Pop")), "©gen"))
+    }
+
+    @Test
+    fun anEditedArtistListIsWrittenAsTheTextTyped() {
+        val file = Mp4Fixtures.file(listOf(list("©ART", "A", "B"), list("aART", "C", "D")))
+        val out = CodecAssertions.assertWriteMatchesExpectation(codec, file, TagEdits(artist = "A; E", albumArtist = "C; F"))
+        assertEquals(listOf(listOf("A; E")), values(out, "©ART"))
+        assertEquals(listOf(listOf("C; F")), values(out, "aART"))
+    }
+
+    @Test
+    fun aListThatIsNotChangedStaysByteForByte() {
+        val lists = listOf(list("©gen", "Rock", "Jazz"), list("©ART", "A", "B"), list("aART", "C", "D"))
+        val file = Mp4Fixtures.file(listOf(Mp4Fixtures.text("©nam", "Song")) + lists)
+        assertEquals(WritePlan.NoChange, codec.plan(ByteArraySource(file), TagEdits(genre = "Rock; Jazz", artist = "A; B", albumArtist = "C; D")))
+        for (edits in listOf(TagEdits(title = "Other"), TagEdits(title = "Other", genre = "Rock; Jazz", artist = "A; B", albumArtist = "C; D"))) {
+            val out = CodecAssertions.assertWriteMatchesExpectation(codec, file, edits)
+            val kept = ilstItems(out).filter { it.type != "©nam" }.map { it.serialize() }
+            assertEquals(lists.size, kept.size)
+            for (i in lists.indices) assertContentEquals(lists[i], kept[i])
+        }
+    }
+
     @Test
     fun editWithinIlstFreeIsInPlaceAndMovesNothing() {
         val file = Mp4Fixtures.file(items, freeAfterIlst = 2000)

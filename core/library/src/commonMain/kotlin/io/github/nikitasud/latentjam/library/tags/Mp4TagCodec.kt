@@ -179,6 +179,17 @@ internal object Mp4TagCodec : TagCodec {
         items.firstOrNull { it.type == type }?.let(::dataBoxes)?.firstOrNull { code(it) == TEXT }
             ?.let(::value)?.decodeToString()?.takeIf { it.isNotEmpty() }
 
+    /**
+     * Every text value of every item of [type], in order. A list is stored as one item holding a `data` box
+     * per value (or, by some tools, as one item per value).
+     */
+    private fun texts(items: List<Mp4Box>, type: String): List<String> = items.filter { it.type == type }
+        .flatMap(::dataBoxes).filter { code(it) == TEXT }.mapNotNull(::value).map { it.decodeToString() }
+        .filter { it.isNotEmpty() }
+
+    /** [texts] as the editor shows a field of several values: joined with "; ", as in the other formats. */
+    private fun joined(items: List<Mp4Box>, type: String): String? = texts(items, type).joinToString("; ").ifEmpty { null }
+
     private fun pair(items: List<Mp4Box>, type: String): Pair<Int?, Int?> {
         val bytes = items.firstOrNull { it.type == type }?.let(::dataBoxes)?.firstOrNull()?.let(::value)
         if (bytes == null || bytes.size < 6) return null to null
@@ -258,10 +269,10 @@ internal object Mp4TagCodec : TagCodec {
             format = TagFormat.MP4,
             version = "MP4",
             title = text(items, "©nam"),
-            artist = text(items, "©ART"),
+            artist = joined(items, "©ART"),
             album = text(items, "©alb"),
-            albumArtist = text(items, "aART"),
-            genre = text(items, "©gen") ?: numericGenre(items),
+            albumArtist = joined(items, "aART"),
+            genre = joined(items, "©gen") ?: numericGenre(items),
             year = text(items, "©day"),
             trackNumber = trackNumber,
             trackTotal = trackTotal,
@@ -479,12 +490,12 @@ internal object Mp4TagCodec : TagCodec {
     private fun applyEdits(items: List<Mp4Box>, edits: TagEdits): List<Mp4Box> {
         val out = items.toMutableList()
         setText(out, "©nam", edits.title)
-        setText(out, "©ART", edits.artist)
+        setJoined(out, "©ART", edits.artist)
         if (edits.artist != null) setArtists(out, edits.artist)
         setText(out, "©alb", edits.album)
-        setText(out, "aART", edits.albumArtist)
+        setJoined(out, "aART", edits.albumArtist)
         if (edits.genre != null) {
-            setText(out, "©gen", edits.genre)
+            setJoined(out, "©gen", edits.genre, separate = true)
             out.removeAll { it.type == "gnre" }
         }
         val oldYear = text(out, "©day")
@@ -524,6 +535,19 @@ internal object Mp4TagCodec : TagCodec {
         val current = text(items, type)?.let { if (trimmed) it.trim() else it }
         if (value.isNotEmpty() && items.count { it.type == type } == 1 && current == value) return
         replaceItem(items, type, if (value.isEmpty()) null else Mp4Box.container(type, listOf(dataBox(TEXT, value.encodeToByteArray()))))
+    }
+
+    /**
+     * [setText] for a field read as its values joined with "; ": restating that text keeps every item as it is.
+     * With [separate], a field that holds several values keeps one `data` box per value when its text is changed
+     * ([JoinedValues]). The genre is written so; an artist goes back as the one text typed, as in [VorbisFields].
+     */
+    private fun setJoined(items: MutableList<Mp4Box>, type: String, value: String?, separate: Boolean = false) {
+        if (value == null) return
+        val stored = texts(items, type)
+        if (value.isNotEmpty() && stored.joinToString("; ") == value) return
+        val values = value.takeIf { separate && stored.size > 1 }?.let(JoinedValues::of) ?: return setText(items, type, value)
+        replaceItem(items, type, Mp4Box.container(type, values.map { dataBox(TEXT, it.encodeToByteArray()) }))
     }
 
     private fun replaceItem(items: MutableList<Mp4Box>, type: String, replacement: Mp4Box?) {
