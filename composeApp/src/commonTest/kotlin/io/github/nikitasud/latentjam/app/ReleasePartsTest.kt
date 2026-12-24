@@ -91,6 +91,50 @@ internal class ReleasePartsTest {
     }
 
     @Test
+    fun partsOfTwoVolumesOfOneSeriesAreNoCopiesOfEachOther() {
+        assertApart(track("B1/3.mp3", "Chapter 3", "Book 1", 3), track("B2/3.mp3", "Chapter 3", "Book 2", 3))
+        assertApart(track("B1/3.mp3", "Chapter 3", "Book 1", 3), track("B2/9.mp3", "Chapter 9", "Book 2", 9))
+        assertApart(track("B1/3.mp3", "The Boy", "Book 1", 3), track("B2/3.mp3", "The Sea", "Book 2", 3))
+        // Numbered from an introduction on, so that no title has the number of its track.
+        assertApart(
+            track("B1/2.mp3", "Chapter 1", "Book (1)", 2),
+            track("B1/3.mp3", "Chapter 2", "Book (1)", 3),
+            track("B2/2.mp3", "Chapter 1", "Book (2)", 2),
+            track("B2/3.mp3", "Chapter 2", "Book (2)", 3),
+        )
+        // Every part titled as the series, and volumes of one file each.
+        assertApart(
+            track("B1/1.mp3", "Book", "Book 1", 1),
+            track("B1/2.mp3", "Book", "Book 1", 2),
+            track("B2/1.mp3", "Book", "Book 2", 1),
+            track("B2/2.mp3", "Book", "Book 2", 2),
+        )
+        assertApart(track("Books/a.mp3", "Book", "Book 001"), track("Books/b.mp3", "Book", "Book 002"))
+        assertApart(track("Books/a.mp3", "Book 001", "Book 001"), track("Books/b.mp3", "Book 002", "Book 002"))
+    }
+
+    @Test
+    fun volumesNumberedByWordsOrRomanNumeralsAreVolumesToo() {
+        assertApart(track("B1/3.mp3", "Chapter 3", "Book One", 3), track("B2/3.mp3", "Chapter 3", "Book Two", 3))
+        assertApart(track("B1/3.mp3", "Chapter 3", "Book IV", 3), track("B2/3.mp3", "Chapter 3", "Book IX", 3))
+        assertCopies(track("H1/3.mp3", "Song", "Hits I", 3), track("H2/9.mp3", "Song", "Hits II", 9))
+    }
+
+    @Test
+    fun oneSongOnTwoNumberedCompilationsIsStillFound() {
+        assertCopies(track("N1/3.mp3", "Song", "Now 45", 3), track("N2/9.mp3", "Song", "Now 46", 9))
+        assertCopies(track("N1/3.mp3", "Song", "Now 45", 3), track("N2/3.mp3", "Song (Remastered)", "Now 46", 3))
+        assertCopies(track("N1/3.mp3", "Song 2", "Now 45", 3), track("N2/9.mp3", "Song 2", "Now 46", 9))
+        // The title song of an album whose anniversary editions are numbered.
+        val other = track("T1/1.mp3", "Opener", "Thriller 25", 1).copy(durationMs = 100_000L)
+        val another = track("T2/1.mp3", "Opener", "Thriller 40", 1).copy(durationMs = 200_000L)
+        assertEquals(
+            setOf(setOf("T1/4.mp3", "T2/4.mp3")),
+            groups(track("T1/4.mp3", "Thriller", "Thriller 25", 4), other, track("T2/4.mp3", "Thriller", "Thriller 40", 4), another),
+        )
+    }
+
+    @Test
     fun untaggedPartsAreToldByTheNumberInTheirNames() {
         assertApart(track("Book/Part 001.mp3"), track("Book/Part 002.mp3"), track("Book/Part 010.mp3"))
         assertApart(track("Book/01.mp3"), track("Book/02.mp3"))
