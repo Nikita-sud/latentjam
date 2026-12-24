@@ -30,6 +30,17 @@ internal class DuplicateMergeMap internal constructor(private val survivors: Map
         }
         return if (survivors.containsKey(current) && !shown(current)) id else current
     }
+
+    /** Every track [id] went into, the first merge's first; none when it was never merged away, or in a circle. */
+    fun takersOf(id: TrackId): List<TrackId> {
+        val takers = ArrayList<TrackId>()
+        var current = id
+        repeat(survivors.size) {
+            current = survivors[current] ?: return takers
+            takers += current
+        }
+        return if (survivors.containsKey(current)) emptyList() else takers
+    }
 }
 
 /**

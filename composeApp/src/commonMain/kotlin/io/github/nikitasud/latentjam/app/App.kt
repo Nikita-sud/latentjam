@@ -4174,17 +4174,18 @@ private fun AppShell(
                 isTrackExcludedFromSmart = trackExcluded,
                 isArtistExcludedFromSmart = artistExcluded,
                 onToggleTrackSmartExclusion = {
+                    val edit = TrackExclusionEdit(smartExclusions, target.id) { DuplicateMerges.read(AppGraph.settings) }
                     if (trackExcluded) {
                         changeSmartExclusion(
                             successMessage = Res.string.snack_track_included_in_smart,
-                            change = { smartExclusions.includeTrack(target.id) },
-                            undo = { smartExclusions.excludeTrack(target.id) },
+                            change = { edit.include() },
+                            undo = { edit.undoInclude() },
                         )
                     } else {
                         changeSmartExclusion(
                             successMessage = Res.string.snack_track_excluded_from_smart,
-                            change = { smartExclusions.excludeTrack(target.id) },
-                            undo = { smartExclusions.includeTrack(target.id) },
+                            change = { edit.exclude() },
+                            undo = { edit.undoExclude() },
                         )
                     }
                 },

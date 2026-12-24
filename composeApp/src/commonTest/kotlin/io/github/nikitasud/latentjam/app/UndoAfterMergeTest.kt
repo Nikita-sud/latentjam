@@ -8,6 +8,8 @@ import io.github.nikitasud.latentjam.history.DefaultFavorites
 import io.github.nikitasud.latentjam.history.DefaultListeningHistory
 import io.github.nikitasud.latentjam.history.FavoritesStore
 import io.github.nikitasud.latentjam.history.HistoryStore
+import io.github.nikitasud.latentjam.history.SmartExclusionStore
+import io.github.nikitasud.latentjam.history.SmartExclusions
 import io.github.nikitasud.latentjam.library.DefaultPlaylists
 import io.github.nikitasud.latentjam.library.PlaylistStore
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
@@ -147,5 +149,86 @@ internal class UndoAfterMergeTest {
         assertTrue(favorites.undoBulk(change, change.before.withMergedCopies { merges.survivorOf(it) }))
 
         assertEquals(ids("a", "y"), favorites.all())
+    }
+
+    private class ExclusionMemory : SmartExclusionStore {
+        private var lines = emptyList<String>()
+        override suspend fun read(): List<String> = lines
+        override suspend fun write(lines: List<String>) { this.lines = lines }
+    }
+
+    private val exclusions = SmartExclusions(ExclusionMemory())
+
+    private fun edit(name: String) = TrackExclusionEdit(exclusions, TrackId(name)) { merges }
+
+    /** What a merge does to the marks and to the record, as the duplicate finder's page tells it. */
+    private suspend fun carry(copy: String, into: String) {
+        val merged = listOf(TrackId(copy) to TrackId(into))
+        carrySmartExclusions(exclusions, merged)
+        mergesPayload = DuplicateMerges.remember(mergesPayload, merged)
+    }
+
+    private suspend fun marked(): Set<String> = exclusions.load().trackIds.mapTo(HashSet()) { it.value }
+
+    @Test
+    fun anUndoneExclusionAlsoLeavesTheTracksThatTookItsMark() = runTest {
+        exclusions.excludeTrack(TrackId("other"))
+        val edit = edit("x")
+        edit.exclude()
+        carry("x", into = "y")
+        carry("y", into = "z")
+        assertEquals(setOf("other", "x", "y", "z"), marked())
+
+        edit.undoExclude()
+
+        assertEquals(setOf("other"), marked())
+    }
+
+    @Test
+    fun aMarkTheKeptTrackHadBeforeStays() = runTest {
+        exclusions.excludeTrack(TrackId("y"))
+        val edit = edit("x")
+        edit.exclude()
+        carry("x", into = "y")
+        carry("y", into = "z")
+
+        edit.undoExclude()
+
+        assertEquals(setOf("y", "z"), marked())
+    }
+
+    @Test
+    fun aMarkAnotherCopyPassedOnTooStays() = runTest {
+        exclusions.excludeTrack(TrackId("w"))
+        val edit = edit("x")
+        edit.exclude()
+        carry("x", into = "y")
+        carry("w", into = "y")
+
+        edit.undoExclude()
+
+        assertEquals(setOf("w", "y"), marked())
+    }
+
+    @Test
+    fun aSongPutBackOutOfSmartStaysOutUnderTheKeptCopy() = runTest {
+        exclusions.excludeTrack(TrackId("x"))
+        val edit = edit("x")
+        edit.include()
+        carry("x", into = "y")
+        assertEquals(emptySet(), marked())
+
+        edit.undoInclude()
+
+        assertEquals(setOf("x", "y"), marked())
+    }
+
+    @Test
+    fun withoutAMergeAnExclusionAndItsUndoTouchOnlyTheSong() = runTest {
+        val edit = edit("x")
+        edit.exclude()
+        assertEquals(setOf("x"), marked())
+        edit.undoExclude()
+        assertEquals(emptySet(), marked())
     }
 }

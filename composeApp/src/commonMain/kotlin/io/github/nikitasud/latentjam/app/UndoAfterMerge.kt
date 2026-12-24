@@ -4,6 +4,7 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import io.github.nikitasud.latentjam.history.SmartExclusions
 import io.github.nikitasud.latentjam.library.Playlist
 import io.github.nikitasud.latentjam.library.PlaylistTrackChange
 import io.github.nikitasud.latentjam.library.Playlists
@@ -33,3 +34,57 @@ internal fun Playlist.withMergedCopies(merges: DuplicateMergeMap): Playlist = co
     trackIds = trackIds.map(::TrackId).withMergedCopies { merges.survivorOf(it) }.map { it.value },
     addedTrackIds = addedTrackIds.map(::TrackId).withMergedCopies { merges.survivorOf(it) }.map { it.value },
 )
+
+/**
+ * "Not in SMART" set on or taken off one song, with its Undo. A merge made while the Undo bar was open handed the mark
+ * of the copy that went to the track that was kept ([carrySmartExclusions]): undone on the copy alone, the song stayed
+ * out of SMART under the kept track's id.
+ */
+internal class TrackExclusionEdit(
+    private val exclusions: SmartExclusions,
+    private val id: TrackId,
+    private val merges: () -> DuplicateMergeMap,
+) {
+    private var markedBefore: Set<TrackId> = emptySet()
+    private var takersBefore: Set<TrackId> = emptySet()
+
+    suspend fun exclude() {
+        markedBefore = exclusions.load().trackIds
+        exclusions.excludeTrack(id)
+    }
+
+    suspend fun undoExclude() {
+        marksToLift(id, markedBefore, exclusions.load().trackIds, merges()).forEach { exclusions.includeTrack(it) }
+    }
+
+    suspend fun include() {
+        takersBefore = merges().takersOf(id).toSet()
+        exclusions.includeTrack(id)
+    }
+
+    /** The copy carried no mark into a merge made since; put back, it stands on the kept track too, as it would have. */
+    suspend fun undoInclude() {
+        exclusions.excludeTrack(id)
+        merges().takersOf(id).filterNot(takersBefore::contains).forEach { exclusions.excludeTrack(it) }
+    }
+}
+
+/**
+ * The marks an Undo of the exclusion of [id] takes away: its own, and those merges made since passed on from it. A
+ * track that had a mark [before] the exclusion keeps it, and so does one that another copy still marked [now] went
+ * into: that mark is not this edit's, and neither are the ones handed on from there.
+ */
+internal fun marksToLift(
+    id: TrackId,
+    before: Set<TrackId>,
+    now: Set<TrackId>,
+    merges: DuplicateMergeMap,
+): Set<TrackId> {
+    val lifted = linkedSetOf(id)
+    for (taker in merges.takersOf(id)) {
+        if (taker in before) break
+        if (now.any { other -> other !in lifted && taker in merges.takersOf(other) }) break
+        lifted += taker
+    }
+    return lifted
+}
