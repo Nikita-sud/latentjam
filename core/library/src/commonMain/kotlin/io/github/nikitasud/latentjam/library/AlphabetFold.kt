@@ -4,6 +4,9 @@
  */
 package io.github.nikitasud.latentjam.library
 
+import io.github.nikitasud.latentjam.smart.text.UnicodeForm
+import io.github.nikitasud.latentjam.smart.text.normalizeUnicode
+
 /**
  * A name as it is filed in an alphabetical list: a Latin letter that carries a mark counts as the letter under it
  * ("Élan" with the E's, "Ștefan" with the S's, "Łódź" with the L's), and the Russian "ё" as "е". Compared by code
@@ -15,6 +18,24 @@ package io.github.nikitasud.latentjam.library
  * apart by their own spelling ([SongSorting.sortKey]).
  */
 internal object AlphabetFold {
+
+    /**
+     * [text] with each letter in one piece. A file name that came from a Mac or an iPhone has "й" as "и" and a mark,
+     * "が" as "か" and a mark, and a Korean syllable as its separate letters. The same instance when no character of
+     * it can belong to the one before, which is nearly every name.
+     */
+    fun compose(text: String): String =
+        if (text.any { joinsPrevious(it) }) normalizeUnicode(text, UnicodeForm.NFC) else text
+
+    /**
+     * Whether [ch] can be a part of the letter before it: a mark of the Latin, Greek and Cyrillic alphabets, an Arabic
+     * hamza or madda, a Korean vowel or final consonant, or a Japanese voicing mark.
+     */
+    fun joinsPrevious(ch: Char): Boolean {
+        val code = ch.code
+        return code >= FIRST_MARK &&
+            (code in MARKS || code in 0x653..0x655 || code in 0x1161..0x11C2 || code == 0x3099 || code == 0x309A)
+    }
 
     /** [text] folded; the same instance when nothing in it folds, which is nearly every name. */
     fun fold(text: String): String {
@@ -65,7 +86,8 @@ internal object AlphabetFold {
     private const val LATIN_END = 0x24F
     private const val ADDITIONAL_START = 0x1E00
     private const val ADDITIONAL_END = 0x1EFF
-    private val MARKS = 0x300..0x36F
+    private const val FIRST_MARK = 0x300
+    private val MARKS = FIRST_MARK..0x36F
     private const val DIAERESIS = 0x308
     private const val KEEP = ' '
 
@@ -85,11 +107,12 @@ internal object AlphabetFold {
         "SsSsSsTtTtTtTtUuUuUuUuUuVvVvWwWwWwWwWwXxXxYyZzZzZzhtwy      AaAaAaAaAaAaAaAaAaAaAaAaEeEeEeEeEeEeEeEe" +
         "IiIiOoOoOoOoOoOoOoOoOoOoOoOoUuUuUuUuUuUuUuYyYyYyYy      "
 
-    /** Letters with no decomposition that are still filed under plain ones. */
+    /** Letters whose decomposition begins with no plain letter that are still filed under plain ones. */
     private val LETTERS: Map<Char, String> = mapOf(
         'Æ' to "AE", 'æ' to "ae", 'Œ' to "OE", 'œ' to "oe", 'Ø' to "O", 'ø' to "o", 'Ł' to "L", 'ł' to "l",
         'Đ' to "D", 'đ' to "d", 'Ð' to "D", 'ð' to "d", 'Þ' to "Th", 'þ' to "th", 'ß' to "ss", 'ı' to "i",
         'Ħ' to "H", 'ħ' to "h", 'Ŧ' to "T", 'ŧ' to "t", 'Ĳ' to "IJ", 'ĳ' to "ij", 'Ŋ' to "N", 'ŋ' to "n",
         'ſ' to "s", 'Ŀ' to "L", 'ŀ' to "l",
+        'Ǽ' to "AE", 'ǽ' to "ae", 'Ǣ' to "AE", 'ǣ' to "ae", 'Ǿ' to "O", 'ǿ' to "o",
     )
 }

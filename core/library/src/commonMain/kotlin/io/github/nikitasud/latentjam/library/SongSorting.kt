@@ -179,10 +179,11 @@ public object SongSorting {
      *
      * A name with marked letters is keyed by its plain letters ([AlphabetFold]), with its own spelling behind
      * them: "Élan" files beside "Elan" instead of after "Zebra", and the two still have different keys and one
-     * order. A name with nothing to fold is keyed exactly as it always was.
+     * order. A name with nothing to fold is keyed exactly as it always was. A name whose marks are characters of
+     * their own has the key of the same name in one piece ([AlphabetFold.compose]).
      */
     public fun sortKey(value: String?): String {
-        val lowered = shelvedName(value).lowercase()
+        val lowered = AlphabetFold.compose(shelvedName(value).lowercase())
         if (lowered.isEmpty()) return LAST_SORT_KEY
         val folded = AlphabetFold.fold(lowered)
         return if (folded === lowered) lowered else folded + SPELLING + lowered
@@ -202,10 +203,13 @@ public object SongSorting {
      * plain letter a marked one is filed under, as in [sortKey]: one "E" for "Eagle" and "Élan".
      */
     public fun bucket(value: String?): String {
-        val first = shelvedName(value).firstOrNull() ?: return "?"
+        val name = shelvedName(value)
+        val first = name.firstOrNull() ?: return "?"
         if (!first.isLetter()) return "#"
         // Lowered first, as the key is: a capital ẞ sorts with "ss" and must not get a bucket of its own.
-        val plain = AlphabetFold.fold(first.toString().lowercase()).firstOrNull() ?: first
+        // The first letter alone, unless what follows it is a part of it.
+        val initial = if (name.length > 1 && AlphabetFold.joinsPrevious(name[1])) name else first.toString()
+        val plain = AlphabetFold.fold(AlphabetFold.compose(initial.lowercase())).firstOrNull() ?: first
         return plain.uppercaseChar().toString()
     }
 
