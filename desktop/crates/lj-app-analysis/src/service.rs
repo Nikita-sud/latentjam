@@ -293,7 +293,7 @@ struct Persisted {
     strikes: BTreeMap<String, u32>,
     /// Why each remembered failure failed (the store keeps only that it did).
     reasons: BTreeMap<String, String>,
-    /// The last pass that ran to its end.
+    /// The last pass, if it ran to its end and did all there was to do.
     last: Option<LastPass>,
     /// Tracks that ran past their limit, until the store has them as failed.
     #[serde(default)]
@@ -312,12 +312,20 @@ struct LastPass {
     failed: Vec<String>,
 }
 
+/// The version of [`STATE_FILE`]. Before 2 its last pass could have left work undone.
+const STATE_VERSION: u32 = 2;
+
 impl Persisted {
     fn load(dir: &Path) -> Persisted {
-        std::fs::read(dir.join(STATE_FILE))
+        let mut p: Persisted = std::fs::read(dir.join(STATE_FILE))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if p.version < STATE_VERSION {
+            p.last = None;
+        }
+        p.version = STATE_VERSION;
+        p
     }
 
     fn save(&self, dir: &Path) {
@@ -682,8 +690,7 @@ fn ms(epoch: Instant, at: Instant) -> i64 {
 
 impl Scheduler {
     fn new(cfg: Config, shared: Arc<Shared>, tx: Sender<Input>, initial: Status) -> Scheduler {
-        let mut persisted = Persisted::load(&cfg.data_dir);
-        persisted.version = 1;
+        let persisted = Persisted::load(&cfg.data_dir);
         let now = Instant::now();
         Scheduler {
             user_paused: persisted.paused,
@@ -1369,7 +1376,10 @@ impl Scheduler {
                     self.other_build = true;
                     self.state = State::Stopped(StopReason::Updated);
                 }
-                FromWorker::Done { cancelled } => {
+                FromWorker::Done {
+                    cancelled,
+                    complete,
+                } => {
                     self.jobs_done += 1;
                     if self.job_running() {
                         // The job a newer one replaced.
@@ -1395,8 +1405,10 @@ impl Scheduler {
                                 self.user_paused = false;
                                 self.persisted.paused = false;
                             }
-                            self.persisted.last = self.fingerprint.clone().map(|fp| LastPass {
-                                fingerprint: fp,
+                            // One that left work undone is no reason to skip the next.
+                            let fingerprint = self.fingerprint.clone().filter(|_| complete);
+                            self.persisted.last = fingerprint.map(|fingerprint| LastPass {
+                                fingerprint,
                                 analysed: self.analysed + self.indexed,
                                 total: self.total,
                                 failed: self.failed_ids.clone(),

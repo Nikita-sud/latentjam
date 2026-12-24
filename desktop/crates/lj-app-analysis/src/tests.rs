@@ -67,10 +67,13 @@ struct Seen {
     /// Tracks after which nothing more starts until a cancel, 0 for all of them: a pass that is
     /// to be stopped half way does not end first, however late the test is on a busy machine.
     hold_after: AtomicUsize,
-    /// Files named "hang" are read like any other from now on, and so are those named "bad".
+    /// Files named "hang" are read like any other from now on, and so are those named "bad" or
+    /// "away".
     unhung: AtomicBool,
     /// `prepare` fails while this is set.
     no_models: AtomicBool,
+    /// `prepare` makes a folder of this name: a file of the name can be neither read nor written.
+    block: Mutex<Option<PathBuf>>,
 }
 
 struct FakeEngine {
@@ -125,6 +128,9 @@ impl Engine for FakeEngine {
     }
     fn prepare(&mut self, _: &Path) -> Result<(), String> {
         self.seen.prepared.fetch_add(1, Ordering::SeqCst);
+        if let Some(path) = self.seen.block.lock().unwrap().take() {
+            std::fs::create_dir_all(path).unwrap();
+        }
         if self.seen.no_models.load(Ordering::SeqCst) {
             return Err("no memory (test)".into());
         }
@@ -268,6 +274,11 @@ impl Engine for FakeEngine {
                         let result = if name.contains("bad") && !seen.unhung.load(Ordering::SeqCst)
                         {
                             Err(AudioError::Invalid("broken file".into()))
+                        } else if name.contains("away") && !seen.unhung.load(Ordering::SeqCst) {
+                            Err(AudioError::Unavailable {
+                                detail: "no such file".into(),
+                                track_local: false,
+                            })
                         } else {
                             Ok(vector_for(&t.id))
                         };
@@ -623,7 +634,10 @@ fn new_changed_and_removed_files_are_reconciled_by_the_file_revision() {
     assert_eq!(planned(&first), (3, 0, vec![], 3, 0));
     assert!(matches!(
         first.last(),
-        Some(FromWorker::Done { cancelled: false })
+        Some(FromWorker::Done {
+            cancelled: false,
+            complete: true
+        })
     ));
     assert_eq!(Library::open_dir(&data.0).counts()[0], 3);
 
@@ -1332,7 +1346,10 @@ fn an_analysis_that_cannot_go_on_says_which_way() {
         sink(WorkerEvent::Message(FromWorker::ModelsFailed {
             error: "audio model: truncated (test)".into(),
         }));
-        sink(WorkerEvent::Message(FromWorker::Done { cancelled: false }));
+        sink(WorkerEvent::Message(FromWorker::Done {
+            cancelled: false,
+            complete: false,
+        }));
     };
     let crash: fn(Sink) = |mut sink| sink(WorkerEvent::Exited { clean: false });
     for (name, says, reason) in [
@@ -1872,4 +1889,105 @@ fn a_song_asked_for_that_ends_the_process_or_hangs_is_given_up() {
         assert!(answer_of(&ask_first(&r, t)).is_none());
         assert_eq!(starts(&seen, t), 1);
     }
+}
+
+// ----- a pass that could not do all its work -----
+
+/// The file the stored sound vectors are found by, in `data`.
+fn vectors_file(data: &Path) -> PathBuf {
+    let scratch = Scratch::new("names");
+    let tracks = library(&scratch.0, &["a.mp3"]);
+    run_one(&job(&scratch.0, &tracks, &[], true), &Arc::default());
+    let name = std::fs::read_dir(&scratch.0)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .find(|n| n.starts_with("smart_index") && n.ends_with(".manifest.bin"))
+        .unwrap();
+    data.join(name)
+}
+
+/// A song that could not be read is no finished work: tried again at the next start and the next
+/// scan, once each.
+#[test]
+fn a_song_whose_drive_was_away_is_tried_again_with_the_same_library() {
+    let music = Scratch::new("away-music");
+    let data = Scratch::new("away-data");
+    let tracks = library(&music.0, &["a.mp3", "away.mp3"]);
+    let r = rig(&data.0, Duration::from_millis(1));
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert_eq!((s.done, s.failures.len()), (1, 1));
+    assert_eq!(s.failures[0].reason, FailureReason::Unreadable);
+    // Tried once: nothing starts by itself for a file that stays away.
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(r.spawned.load(Ordering::SeqCst), 1);
+    assert_eq!(starts(&r.seen, &tracks[1]), 1);
+    drop(r);
+    let r = rig(&data.0, Duration::from_millis(1));
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    wait_for(&r.analysis, "done again", |s| s.state == State::Done);
+    assert_eq!(starts(&r.seen, &tracks[1]), 1, "tried at the next start");
+    assert_eq!(starts(&r.seen, &tracks[0]), 0);
+    // The drive is back, and the library is scanned again in the same run.
+    r.seen.unhung.store(true, Ordering::SeqCst);
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    let s = wait_for(&r.analysis, "all", |s| {
+        s.state == State::Done && s.done == 2
+    });
+    assert!(s.failures.is_empty());
+    drop(r);
+    // Everything is done now: no process.
+    let r = rig(&data.0, Duration::from_millis(1));
+    r.analysis.set_library(tracks.into(), [], true);
+    wait_for(&r.analysis, "still done", |s| s.state == State::Done);
+    assert_eq!(r.spawned.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_pass_whose_last_save_failed_is_done_again_at_the_next_start() {
+    let music = Scratch::new("nosave-music");
+    let data = Scratch::new("nosave-data");
+    let tracks = library(&music.0, &["a.mp3"]);
+    let r = rig(&data.0, Duration::from_millis(1));
+    let file = vectors_file(&data.0);
+    *r.seen.block.lock().unwrap() = Some(file.clone());
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    drop(r);
+    // There is room again.
+    std::fs::remove_dir(&file).unwrap();
+    assert_eq!(Library::open_dir(&data.0).counts()[0], 0);
+    let r = rig(&data.0, Duration::from_millis(1));
+    r.analysis.set_library(tracks.into(), [], true);
+    wait_for(&r.analysis, "done again", |s| s.state == State::Done);
+    drop(r);
+    assert_eq!(Library::open_dir(&data.0).counts()[0], 1);
+}
+
+#[test]
+fn a_pass_that_could_not_read_the_stored_analysis_is_done_at_the_next_start() {
+    let music = Scratch::new("noread-music");
+    let data = Scratch::new("noread-data");
+    let tracks = library(&music.0, &["a.mp3", "b.mp3"]);
+    let r = rig(&data.0, Duration::from_millis(1));
+    r.analysis
+        .set_library(tracks[..1].to_vec().into(), [], true);
+    wait_for(&r.analysis, "the first song", |s| s.state == State::Done);
+    drop(r);
+    let file = vectors_file(&data.0);
+    let aside = data.0.join("aside");
+    std::fs::rename(&file, &aside).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    let r = rig(&data.0, Duration::from_millis(1));
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    wait_for(&r.analysis, "the end", |s| s.state == State::Done);
+    assert_eq!(starts(&r.seen, &tracks[1]), 0);
+    drop(r);
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::rename(&aside, &file).unwrap();
+    let r = rig(&data.0, Duration::from_millis(1));
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert_eq!(s.done, 2);
+    assert_eq!(starts(&r.seen, &tracks[0]), 0);
 }
