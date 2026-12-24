@@ -74,6 +74,9 @@ pub struct OggFlacReader<R> {
     info: StreamInfo,
     params: StreamParams,
     total: Option<u64>,
+    /// The first frame's own sample number, where positions count from: not 0 in a stream joined
+    /// late.
+    base: u64,
     bufs: FrameBuffers,
     /// First audio packet, read while looking for the end of the headers.
     pending: Option<Packet>,
@@ -118,6 +121,7 @@ impl<R: Read + Seek> OggFlacReader<R> {
             params: info.params(),
             info,
             total: info.total_samples,
+            base: 0,
             bufs: FrameBuffers::default(),
             pending: None,
             audio_page: 0,
@@ -128,8 +132,16 @@ impl<R: Read + Seek> OggFlacReader<R> {
         r.audio_page = r.pending.as_ref().map_or(0, |p| p.page_offset);
         if r.total.is_none() {
             if let Some(g) = r.packets.last_granule()? {
+                r.rewind()?;
+                r.lost_seen = r.packets.lost();
+                if let Some((first, _)) = r.next_frame()? {
+                    if !r.tl.fills(first) {
+                        r.base = first;
+                    }
+                }
+                r.tl = Timeline::new(&info);
                 // The granule is the sample count at the end of the page's last packet.
-                r.total = Some(g);
+                r.total = Some(g.saturating_sub(r.base));
             }
             r.rewind()?;
         }
@@ -201,7 +213,10 @@ impl<R: Read + Seek> OggFlacReader<R> {
                 self.tl.note_damage("Ogg page missing or damaged");
             }
             match decode_frame(&p.data, &self.params, &mut self.bufs) {
-                Ok((h, _)) => return Ok(Some((self.info.first_sample(&h), h.block_size as usize))),
+                Ok((h, _)) => {
+                    let first = self.info.first_sample(&h).saturating_sub(self.base);
+                    return Ok(Some((first, h.block_size as usize)));
+                }
                 Err(FrameError::NeedMore) => self.tl.note_damage("frame cut short"),
                 Err(FrameError::Invalid(why)) => {
                     if is_sync(&p.data) {
@@ -251,7 +266,7 @@ impl<R: Read + Seek> OggFlacReader<R> {
             match self.packets.granule_page_after(mid, hi)? {
                 // Strictly before the target, so no frame on or after this page can be the one
                 // that holds it but start earlier.
-                Some((off, g)) if g < target => lo = off,
+                Some((off, g)) if g.saturating_sub(self.base) < target => lo = off,
                 _ => hi = mid,
             }
         }

@@ -143,6 +143,9 @@ pub struct FlacReader<R> {
     first_frame: u64,
     /// Total length from STREAMINFO, or found by decoding the last frame.
     total: Option<u64>,
+    /// The first frame's own sample number, where positions count from: not 0 in a stream joined
+    /// late.
+    base: u64,
     bufs: FrameBuffers,
     /// Offset of the last frame `next_frame` returned.
     last_frame_offset: u64,
@@ -221,13 +224,22 @@ impl<R: Read + Seek> FlacReader<R> {
             seektable,
             first_frame,
             total: info.total_samples,
+            base: 0,
             bufs: FrameBuffers::default(),
             last_frame_offset: first_frame,
             resync_work: 0,
             tl: Timeline::new(&info),
         };
         if r.total.is_none() {
-            r.total = r.scan_length()?;
+            let end = r.scan_length()?;
+            r.src.seek_to(first_frame)?;
+            r.tl = Timeline::new(&info);
+            match r.next_frame(false) {
+                Ok(Some((first, _))) if !r.tl.fills(first) => r.base = first,
+                Ok(_) | Err(Error::Decode(_)) => {}
+                Err(e) => return Err(e),
+            }
+            r.total = end.map(|end| end.saturating_sub(r.base));
             r.src.seek_to(first_frame)?;
             r.tl = Timeline::new(&info);
         }
@@ -345,7 +357,8 @@ impl<R: Read + Seek> FlacReader<R> {
                             .note_damage(failed.unwrap_or("bytes between frames skipped"));
                     }
                     self.last_frame_offset = offset;
-                    return Ok(Some((self.info.first_sample(&h), h.block_size as usize)));
+                    let first = self.info.first_sample(&h).saturating_sub(self.base);
+                    return Ok(Some((first, h.block_size as usize)));
                 }
                 Err((header_ok, why)) => {
                     if header_ok {
