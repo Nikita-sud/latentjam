@@ -188,8 +188,7 @@ pub enum Job {
     Entities,
     Lyrics {
         load: u64,
-        songs: Arc<Vec<LyricsTrack>>,
-        paths: Arc<HashMap<String, PathBuf>>,
+        lib: Arc<Lib>,
         cache: Arc<Mutex<LyricsSearchCache>>,
         storage: PathBuf,
         cancel: Arc<AtomicBool>,
@@ -302,23 +301,43 @@ impl Job {
             Job::Entities => emit(Sx::Entities(load_entities().map(Arc::new))),
             Job::Lyrics {
                 load,
-                songs,
-                paths,
+                lib,
                 cache,
                 storage,
                 cancel,
                 reach,
-            } => load_lyrics(
-                load,
-                &songs,
-                &paths,
-                &cache,
-                (storage, &reach),
-                &cancel,
-                emit,
-            ),
+            } => {
+                let (songs, paths) = lyrics_songs(&lib);
+                drop(lib);
+                load_lyrics(
+                    load,
+                    &songs,
+                    &paths,
+                    &cache,
+                    (storage, &reach),
+                    &cancel,
+                    emit,
+                );
+            }
         }
     }
+}
+
+/// The library as the lyrics index reads it, and where each song's file is.
+fn lyrics_songs(lib: &Lib) -> (Vec<LyricsTrack>, HashMap<String, PathBuf>) {
+    let song = |t: &lj_core::Track| LyricsTrack {
+        id: t.id.0.clone(),
+        identity: lyrics_identity(
+            Some(&t.path.to_string_lossy()),
+            None,
+            i64::try_from(t.file_size).ok(),
+            i64::try_from(t.duration_ms).ok(),
+        ),
+    };
+    (
+        lib.core.iter().map(song).collect(),
+        (lib.core.iter().map(|t| (t.id.0.clone(), t.path.clone()))).collect(),
+    )
 }
 
 /// The address of a library: a new library is a new address.
@@ -696,29 +715,9 @@ impl App {
         self.searching.lyrics_cancel = Some(cancel.clone());
         self.searching.lyrics_load += 1;
         self.searching.lyrics_reading = true;
-        let mut paths = HashMap::with_capacity(self.lib.core.len());
-        let songs = self
-            .lib
-            .core
-            .iter()
-            .map(|t| {
-                let path = t.path.to_string_lossy();
-                paths.insert(t.id.0.clone(), t.path.clone());
-                LyricsTrack {
-                    id: t.id.0.clone(),
-                    identity: lyrics_identity(
-                        Some(&path),
-                        None,
-                        i64::try_from(t.file_size).ok(),
-                        i64::try_from(t.duration_ms).ok(),
-                    ),
-                }
-            })
-            .collect();
         let job = Job::Lyrics {
             load: self.searching.lyrics_load,
-            songs: Arc::new(songs),
-            paths: Arc::new(paths),
+            lib: Arc::clone(&self.lib),
             cache: self.searching.lyrics_cache.clone(),
             storage: self.deps.dirs.cache.join(LYRICS_INDEX_FILE),
             cancel,
