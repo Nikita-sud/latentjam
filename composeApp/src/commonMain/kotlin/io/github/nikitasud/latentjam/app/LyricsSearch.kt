@@ -233,12 +233,18 @@ private val SIDECAR_RECHECK = 5.minutes
 private const val LYRICS_READER_VERSION = "read2"
 
 /**
+ * [LYRICS_READER_VERSION] of an Ogg file. "read3": lyrics stored behind a large cover, where 0.9.9
+ * stopped reading and cached the song as having none. Its own number, so no other file is read again.
+ */
+private const val OGG_LYRICS_READER_VERSION = "read3"
+
+/**
  * The file's identity, [LYRICS_READER_VERSION], and [sourcesRevision] when anything beyond the
  * file can supply lyrics.
  */
 private fun TrackDescriptor.lyricsRevision(sourcesRevision: String): String =
     "${io.github.nikitasud.latentjam.smart.ContainerPaths.relative(audioUri).orEmpty()}\u0000${sourceRevision ?: "${sizeBytes.orEmptyRevision()}:${durationMs.orEmptyRevision()}"}" +
-        "\u0000$LYRICS_READER_VERSION" +
+        "\u0000${if (isOggFile()) OGG_LYRICS_READER_VERSION else LYRICS_READER_VERSION}" +
         (if (sourcesRevision.isEmpty()) "" else "\u0000$sourcesRevision")
 
 private fun Long?.orEmptyRevision(): String = this?.toString().orEmpty()

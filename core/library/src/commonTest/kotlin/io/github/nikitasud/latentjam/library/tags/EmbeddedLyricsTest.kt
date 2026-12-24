@@ -31,8 +31,7 @@ class EmbeddedLyricsTest {
     }
 
     private fun oggPrefix(comments: List<String>): ByteArray =
-        "OggS".encodeToByteArray() + ByteArray(24) +
-            "OpusTags".encodeToByteArray() + vorbisComment(comments)
+        OggFixtures.paged("OpusTags".encodeToByteArray() + vorbisComment(comments))
 
     @Test
     fun opusPlainLyricsComeThrough() {
@@ -98,29 +97,6 @@ class EmbeddedLyricsTest {
         assertNull(EmbeddedLyrics.read(ByteArraySource("RIFFjunkjunk".encodeToByteArray())))
     }
 
-    /** Wraps a payload into real Ogg pages (27-byte header + segment table), like encoders do. */
-    private fun pagedOgg(payload: ByteArray, pageSize: Int): ByteArray {
-        var out = ByteArray(0)
-        var offset = 0
-        while (offset < payload.size) {
-            val chunk = minOf(pageSize, payload.size - offset)
-            val segments = ArrayList<Int>()
-            var remaining = chunk
-            while (remaining >= 255) {
-                segments.add(255)
-                remaining -= 255
-            }
-            segments.add(remaining)
-            val header = ByteArray(27)
-            "OggS".encodeToByteArray().copyInto(header)
-            header[26] = segments.size.toByte()
-            out = out + header + ByteArray(segments.size) { segments[it].toByte() } +
-                payload.copyOfRange(offset, offset + chunk)
-            offset += chunk
-        }
-        return out
-    }
-
     @Test
     fun lyricsSurviveRealOggPaging() {
         // The failure the real album exposed: encoders split the comment packet across ~4KB
@@ -130,8 +106,20 @@ class EmbeddedLyricsTest {
         val packet = "OpusTags".encodeToByteArray() + vorbisComment(
             listOf(padding, "LYRICS=слова за границей страницы"),
         )
-        val file = pagedOgg(packet, pageSize = 4080)
+        val file = OggFixtures.paged(packet, segmentsPerPage = 16)
         assertEquals("слова за границей страницы", EmbeddedLyrics.read(ByteArraySource(file))?.text)
+    }
+
+    @Test
+    fun lyricsStoredBehindABigCoverAreFound() {
+        // 600 KB of picture, as text in the same comment list: past the half megabyte once read, and with a second
+        // one past the size of any entry that is loaded.
+        for (cover in listOf(600_000, 1_500_000)) {
+            val packet = "OpusTags".encodeToByteArray() + vorbisComment(
+                listOf("TITLE=Song", "METADATA_BLOCK_PICTURE=" + "A".repeat(cover), "LYRICS=behind the cover"),
+            )
+            assertEquals("behind the cover", EmbeddedLyrics.read(ByteArraySource(OggFixtures.paged(packet)))?.text)
+        }
     }
 
     @Test

@@ -37,3 +37,10 @@ internal expect fun preferOwnCover(artworkUri: String, revision: String?): Strin
  * names none (Android's MediaStore). Where it does not, an album always comes from the file.
  */
 internal expect val scannerNamesAlbumsAfterFolders: Boolean
+
+/** File name extensions of Opus and Vorbis in Ogg. */
+private val OGG_EXTENSIONS = setOf("ogg", "opus", "oga")
+
+/** Whether the track's file is an Ogg one by its name: what a cache keyed by the reader's version asks. */
+internal fun TrackDescriptor.isOggFile(): Boolean =
+    (fileName ?: audioUri)?.substringAfterLast('.', "")?.lowercase() in OGG_EXTENSIONS

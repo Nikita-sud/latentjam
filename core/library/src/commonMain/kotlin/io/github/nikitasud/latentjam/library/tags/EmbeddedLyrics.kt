@@ -59,7 +59,7 @@ public object EmbeddedLyrics {
             magic.contentEquals(FLAC_MAGIC) ->
                 fromComments(GenreTags.flacCommentsAfterMagic(source))
             magic.contentEquals(OGG_MAGIC) ->
-                fromComments(GenreTags.oggComments(magic + source.readUpTo(OGG_PREFIX_BYTES)))
+                fromComments(OggCommentReader.read(source, MAX_OGG_LYRICS, 2 * MAX_OGG_LYRICS) { it in PLAIN_KEYS || it in SYNCED_KEYS })
             magic.size == 4 && magic[0] == 'I'.code.toByte() &&
                 magic[1] == 'D'.code.toByte() && magic[2] == '3'.code.toByte() -> {
                 val headerRest = source.read(Id3Tags.HEADER_SIZE - 4) ?: return null
@@ -107,9 +107,9 @@ public object EmbeddedLyrics {
         var synced: String? = null
         for ((key, value) in comments) {
             when (key.uppercase()) {
-                "LYRICS", "UNSYNCEDLYRICS", "UNSYNCED LYRICS" ->
+                in PLAIN_KEYS ->
                     if (plain == null) plain = value.trim().takeIf { it.isNotEmpty() }
-                "SYNCEDLYRICS", "SYNCED LYRICS" ->
+                in SYNCED_KEYS ->
                     if (synced == null) synced = value.trim().takeIf { it.isNotEmpty() }
             }
         }
@@ -235,6 +235,12 @@ public object EmbeddedLyrics {
 
     private val FLAC_MAGIC = byteArrayOf(0x66, 0x4C, 0x61, 0x43)
     private val OGG_MAGIC = byteArrayOf(0x4F, 0x67, 0x67, 0x53)
-    private const val OGG_PREFIX_BYTES = 512 * 1024
+
+    /** The Vorbis comments that hold lyrics, upper-cased. */
+    private val PLAIN_KEYS = setOf("LYRICS", "UNSYNCEDLYRICS", "UNSYNCED LYRICS")
+    private val SYNCED_KEYS = setOf("SYNCEDLYRICS", "SYNCED LYRICS")
+
+    /** The longest lyrics read from an Ogg file: a megabyte, the bound of a FLAC file's whole comment block. */
+    private const val MAX_OGG_LYRICS = 1 shl 20
     private const val MAX_ID3_PREFIX = 8 * 1024 * 1024
 }

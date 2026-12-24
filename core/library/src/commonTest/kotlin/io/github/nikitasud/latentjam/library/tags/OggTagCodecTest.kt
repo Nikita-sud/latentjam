@@ -64,6 +64,23 @@ internal object OggFixtures {
         return out
     }
 
+    /**
+     * An Opus file's header alone, the comment [packet] laced over as many pages as [segmentsPerPage] makes of it,
+     * with [between] standing between any two of them (pages of another stream).
+     */
+    fun paged(packet: ByteArray, segmentsPerPage: Int = 255, between: ByteArray = ByteArray(0)): ByteArray {
+        val segments = packet.size / 255 + 1
+        val pages = OggPages.layout(listOf(packet), (segments + segmentsPerPage - 1) / segmentsPerPage)!!
+        val out = ByteArraySink()
+        out.write(OggPages.serialize(0x02, 0, SERIAL, 0, OggPages.lacingOf(19), opusHead()))
+        pages.forEachIndexed { index, page ->
+            out.write(between)
+            val granule = if (page.completesPacket) 0L else -1L
+            out.write(OggPages.serialize(if (page.continues) 1 else 0, granule, SERIAL, index + 1, page.lacing, page.payload))
+        }
+        return out.toByteArray()
+    }
+
     fun opus(vararg pairs: Pair<String, String>, padding: Int = 500): ByteArray =
         stream(opusHead(), listOf(opusTags(*pairs, tail = ByteArray(padding))))
 

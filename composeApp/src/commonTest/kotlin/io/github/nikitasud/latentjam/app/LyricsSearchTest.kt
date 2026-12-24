@@ -170,6 +170,26 @@ class LyricsSearchTest {
         }
     }
 
+    @Test fun anOggFileCachedBeforeItsWholeHeaderWasReadIsReadAgainOnceAndNoOtherFileIs() = runTest {
+        // 0.9.9 read the first half megabyte of an Ogg file: lyrics behind a big cover were cached as none.
+        fun b64(text: String) = Base64.encode(text.encodeToByteArray())
+        fun file(name: String) = TrackDescriptor(TrackId(name), fileName = name, audioUri = "content://$name", sourceRevision = "1")
+        val songs = listOf("a.opus", "b.OGG", "c.oga", "d.mp3", "e.flac", "f.m4a").map(::file)
+        val storage = MemoryStorage().apply {
+            payload = "lyrics-v2\n" + songs.joinToString("") {
+                "${b64(it.id.value)}\t${b64("${it.audioUri}\u0000${it.sourceRevision}\u0000read2")}\t\t\n"
+            }
+        }
+        val read = ArrayList<String>()
+        val reader: suspend (TrackDescriptor) -> Lyrics? = { read += it.id.value; lyrics("silver moon") }
+        var result = emptyMap<TrackId, LyricSearchDocument>()
+        LyricsSearchCache().load(songs, storage, reader, sourcesRevision = "") { result = it }
+        assertEquals(listOf("a.opus", "b.OGG", "c.oga"), read)
+        assertNotNull(result[TrackId("a.opus")]?.snippet("silver moon"))
+        LyricsSearchCache().load(songs, storage, reader, sourcesRevision = "") {}
+        assertEquals(3, read.size, "once")
+    }
+
     @Test fun failedReadIsRetriedInsteadOfCachedAsMissing() = runTest {
         val cache = LyricsSearchCache()
         val storage = MemoryStorage()
