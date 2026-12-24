@@ -11,6 +11,35 @@ package io.github.nikitasud.latentjam.playback
  * output stopped. Pure, so the host tests hold every row; the engine and the controller only gather the facts.
  */
 
+/** A run of a file's frames, scheduled on a node in one go. */
+internal data class FileSegment(val startFrame: Long, val frameCount: Long)
+
+/**
+ * What to queue on a node, in order, to play a file of [length] frames from [startFrame] to its end; empty when no
+ * frame is left. The framework counts the frames of one segment in 32 bits, which ends a file played on for more than
+ * about 27 hours at 44.1 kHz (24.9 at 48) before its time. Such a file goes in several: a node plays segments queued
+ * behind each other sample after sample, on one clock, so only the end of the last one is the end of the file.
+ *
+ * Every other file is one segment. At most [MAX_SEGMENTS], more than a FLAC can state: a damaged header can name any
+ * length at all.
+ */
+internal fun segmentsToEnd(startFrame: Long, length: Long): List<FileSegment> {
+    val left = length - startFrame
+    if (left <= 0L) return emptyList()
+    if (left <= UInt.MAX_VALUE.toLong()) return listOf(FileSegment(startFrame, left))
+    val segments = ArrayList<FileSegment>()
+    var frame = startFrame
+    while (frame < length && segments.size < MAX_SEGMENTS) {
+        val count = minOf(length - frame, SPLIT_SEGMENT_FRAMES)
+        segments += FileSegment(frame, count)
+        frame += count
+    }
+    return segments
+}
+
+private const val SPLIT_SEGMENT_FRAMES: Long = 1L shl 31
+internal const val MAX_SEGMENTS: Int = 64
+
 /** What the node's notice says about the segment itself. */
 internal enum class SegmentEnd {
     /** A segment that was replaced here (a seek, a load): nothing. */

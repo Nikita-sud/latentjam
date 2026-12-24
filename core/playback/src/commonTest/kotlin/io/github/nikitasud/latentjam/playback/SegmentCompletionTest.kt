@@ -28,6 +28,38 @@ class SegmentCompletionTest {
     )
 
     @Test
+    fun `a file of 30 hours is queued to its last frame without a gap or a repeat`() {
+        val length = 30L * 3_600 * 48_000
+        for (start in listOf(0L, 48_000L, length - UInt.MAX_VALUE.toLong() - 1)) {
+            val segments = segmentsToEnd(start, length)
+            assertTrue(segments.size > 1)
+            var next = start
+            for (segment in segments) {
+                assertEquals(next, segment.startFrame)
+                assertTrue(segment.frameCount in 1L..UInt.MAX_VALUE.toLong())
+                next += segment.frameCount
+            }
+            assertEquals(length, next)
+        }
+    }
+
+    @Test
+    fun `a file whose frames fit one segment stays one`() {
+        assertEquals(listOf(FileSegment(0L, end)), segmentsToEnd(0L, end))
+        assertEquals(listOf(FileSegment(end - 1, 1L)), segmentsToEnd(end - 1, end))
+        val most = UInt.MAX_VALUE.toLong()
+        assertEquals(listOf(FileSegment(5L, most)), segmentsToEnd(5L, most + 5))
+        assertEquals(emptyList(), segmentsToEnd(end, end))
+    }
+
+    @Test
+    fun `a length no file can have does not queue without end`() {
+        assertEquals(MAX_SEGMENTS, segmentsToEnd(0L, Long.MAX_VALUE).size)
+        // The longest FLAC states its frames in 36 bits.
+        assertEquals(1L shl 36, segmentsToEnd(0L, 1L shl 36).sumOf { it.frameCount })
+    }
+
+    @Test
     fun `a segment replaced here means nothing whatever else holds`() {
         for (running in listOf(true, false)) for (playing in listOf(true, false)) for (rendered in listOf(0L, end)) {
             assertEquals(

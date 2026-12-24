@@ -459,27 +459,40 @@ internal class IosAudioEngine(
             standbyDrained = true
             return
         }
-        standby.scheduleSegment(
+        scheduleToEnd(standby, file, segmentStart) {
+            // Only once promoted is this the playing track whose end moves the queue on.
+            if (token == completionGeneration && currentFile === file) {
+                segmentFinished(file, token)
+            } else if (token == standbyToken) {
+                when (segmentEnd(true, engine.running, standbyPlayedFrame(file), file.length, endToleranceFrames(file))) {
+                    SegmentEnd.PLAYED_OUT -> standbyDrained = true
+                    // Emptied by the system before it counted: no overlap is left to carry on with, and
+                    // the seam is the plain one.
+                    SegmentEnd.FLUSHED -> cancelOverlap()
+                    SegmentEnd.STALE -> Unit
+                }
+            }
+        }
+    }
+
+    /**
+     * Queues [file] on [node] from [startFrame], which is before its end, to its last frame ([segmentsToEnd]).
+     * [onFinished] comes on the main queue when the node is through with all of it.
+     */
+    private fun scheduleToEnd(node: AVAudioPlayerNode, file: AVAudioFile, startFrame: Long, onFinished: () -> Unit) {
+        val segments = segmentsToEnd(startFrame, file.length)
+        val last = segments.lastOrNull() ?: return
+        for (segment in segments.dropLast(1)) {
+            node.scheduleSegment(file, segment.startFrame, segment.frameCount.toUInt(), null, null)
+        }
+        node.scheduleSegment(
             file = file,
-            startingFrame = segmentStart,
-            frameCount = (file.length - segmentStart).coerceIn(1L, UInt.MAX_VALUE.toLong()).toUInt(),
+            startingFrame = last.startFrame,
+            frameCount = last.frameCount.toUInt(),
             atTime = null,
             completionCallbackType = segmentNotice,
             completionHandler = { _ ->
-                dispatch_async(dispatch_get_main_queue()) {
-                    // Only once promoted is this the playing track whose end moves the queue on.
-                    if (token == completionGeneration && currentFile === file) {
-                        segmentFinished(file, token)
-                    } else if (token == standbyToken) {
-                        when (segmentEnd(true, engine.running, standbyPlayedFrame(file), file.length, endToleranceFrames(file))) {
-                            SegmentEnd.PLAYED_OUT -> standbyDrained = true
-                            // Emptied by the system before it counted: no overlap is left to carry on with, and
-                            // the seam is the plain one.
-                            SegmentEnd.FLUSHED -> cancelOverlap()
-                            SegmentEnd.STALE -> Unit
-                        }
-                    }
-                }
+                dispatch_async(dispatch_get_main_queue()) { onFinished() }
             },
         )
     }
@@ -737,16 +750,7 @@ internal class IosAudioEngine(
         // processing latency, so the delayed tail is rendered before advancing the queue.
         val token = ++tokens
         completionGeneration = token
-        player.scheduleSegment(
-            file = file,
-            startingFrame = startFrame,
-            frameCount = framesLeft.coerceAtMost(UInt.MAX_VALUE.toLong()).toUInt(),
-            atTime = null,
-            completionCallbackType = segmentNotice,
-            completionHandler = { _ ->
-                dispatch_async(dispatch_get_main_queue()) { segmentFinished(file, token) }
-            },
-        )
+        scheduleToEnd(player, file, startFrame) { segmentFinished(file, token) }
     }
 
     /**
@@ -796,16 +800,7 @@ internal class IosAudioEngine(
         if (currentFrame() >= current.length) return false
         val token = ++tokens
         chained = Chained(file, token, onSeam, onEnded)
-        player.scheduleSegment(
-            file = file,
-            startingFrame = 0L,
-            frameCount = file.length.coerceAtMost(UInt.MAX_VALUE.toLong()).toUInt(),
-            atTime = null,
-            completionCallbackType = segmentNotice,
-            completionHandler = { _ ->
-                dispatch_async(dispatch_get_main_queue()) { segmentFinished(file, token) }
-            },
-        )
+        scheduleToEnd(player, file, 0L) { segmentFinished(file, token) }
         return true
     }
 

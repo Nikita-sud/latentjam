@@ -102,6 +102,20 @@ internal class IosPlayerNodeFactsTest {
         assertSilent(values, 2 * n, "after the queue")
     }
 
+    // Framework logic: how a file with more frames than one segment can count is played ([segmentsToEnd]).
+    @Test fun twoSegmentsOfOneFileQueuedOnOneNodePlayLikeTheWholeFile() = rig { rig ->
+        val file = first()
+        val split = 7001
+        rig.player.scheduleSegment(file, 0, split.toUInt(), null, null)
+        rig.player.scheduleSegment(file, split.toLong(), (n - split).toUInt(), null, null)
+        rig.start()
+        rig.player.play()
+        val values = rig.render(n + 2048)
+        assertCountsUp(values, 0, -n, n, "across the split")
+        assertSilent(values, n, "after the file")
+        assertEquals((n + 2048).toLong(), rig.playerTime())
+    }
+
     // b. Framework logic. The position of the second track is  playerTime - (firstLength - firstStart).
     @Test fun thePlayersClockCountsOnThroughTheSecondSegment() = rig { rig ->
         val start = 5000
