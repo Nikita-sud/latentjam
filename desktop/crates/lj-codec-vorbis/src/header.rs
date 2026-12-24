@@ -11,6 +11,9 @@ use crate::codebook::{bad, need, Budget, Codebook, MAX_SETUP_BYTES};
 use crate::floor::Floor;
 use crate::residue::Residue;
 
+/// Sample rates above this are refused, as in WAVE files: buffers are sized by the rate.
+const MAX_RATE: u32 = 4_000_000;
+
 /// What the identification header says about the stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ident {
@@ -57,6 +60,9 @@ pub(crate) fn parse_ident(p: &[u8]) -> Result<Ident> {
     let framing = need(br.read_bool())?;
     if channels == 0 || sample_rate == 0 {
         return Err(bad("zero channels or sample rate"));
+    }
+    if sample_rate > MAX_RATE {
+        return Err(bad(&format!("sample rate {sample_rate}")));
     }
     if !(6..=13).contains(&e0) || !(6..=13).contains(&e1) || e0 > e1 {
         return Err(bad("illegal block sizes"));

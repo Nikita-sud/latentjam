@@ -1133,4 +1133,14 @@ mod tests {
         assert!(got == want);
         assert_eq!(r.seek_frame(500).unwrap(), 500);
     }
+
+    #[test]
+    fn a_sample_rate_no_sound_has_is_refused() {
+        let at = |rate| {
+            let c = Config { rate, ..MONO };
+            crate::header::parse_ident(&ident_packet(&c)).is_ok()
+        };
+        assert!(at(768_000));
+        assert!(!at(u32::MAX));
+    }
 }

@@ -12,6 +12,9 @@ use lj_core::{ChannelLayout, Error, Result};
 /// buffers at a few MB whatever a file claims).
 pub const MAX_FRAME_LENGTH: u32 = 1 << 18;
 
+/// Sample rates above this are refused, as in WAVE files: buffers are sized by the rate.
+const MAX_RATE: u32 = 4_000_000;
+
 /// `ALACSpecificConfig` (all multi-byte fields big-endian in the cookie).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AlacConfig {
@@ -104,6 +107,9 @@ impl AlacConfig {
                 "lj-codec-alac: frame length {}",
                 cfg.frame_length
             )));
+        }
+        if cfg.sample_rate > MAX_RATE {
+            return Err(bad(&format!("sample rate {}", cfg.sample_rate)));
         }
         Ok(cfg)
     }
@@ -233,6 +239,7 @@ mod tests {
         assert!(with(9, 0).is_err()); // channels
         assert!(with(9, 9).is_err());
         assert!(with(1, 0x40).is_err()); // frame length 0x40001000
+        assert!(with(20, 0xFF).is_err()); // sample rate near 2^32
         assert!(AlacConfig::parse(&cookie()[..23]).is_err());
         assert!(AlacConfig::parse(&[]).is_err());
     }
