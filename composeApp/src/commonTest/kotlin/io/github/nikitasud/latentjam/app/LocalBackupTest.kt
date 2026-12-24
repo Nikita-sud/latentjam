@@ -1614,10 +1614,43 @@ internal class LocalBackupTest {
             ),
         )
 
-        val report = destination.service.restore(snapshot, LocalBackupRestoreMode.REPLACE, noSections())
+        val report = destination.service.restoreNamedByAPlaylist(snapshot)
 
         assertEquals(1, report.resolvedTrackReferences)
         assertEquals(1, report.unresolvedTrackReferences)
+    }
+
+    /** Restores [snapshot] with one playlist that names all its references: only what a restore uses is counted. */
+    private suspend fun LocalBackupService.restoreNamedByAPlaylist(snapshot: LocalBackupSnapshot): LocalBackupRestoreReport =
+        restore(
+            snapshot.copy(playlists = listOf(LocalBackupPlaylist("all", "All", 1, snapshot.tracks.map { it.originalId }))),
+            LocalBackupRestoreMode.MERGE,
+            noSections().copy(playlists = true),
+        )
+
+    @Test
+    fun onlyReferencesTheChosenSectionsUseAreReportedUnmatched() = runTest {
+        // A new phone without the old music: restoring the settings alone said that 3 tracks could not be matched.
+        val heart = track("heart", "Heart", "Artist", "Album", 100_000)
+        val heard = track("heard", "Heard", "Artist", "Album", 110_000)
+        val listed = track("listed", "Listed", "Artist", "Album", 120_000)
+        val source = fixture(listOf(heart, heard, listed))
+        source.favorites.replace(listOf(heart.id))
+        source.history.record(event(heard.id, 100))
+        source.playlists.create("Mix", listOf(listed.id, heart.id))
+        val encoded = source.service.exportEncoded()
+        suspend fun unmatched(sections: LocalBackupSections): Int =
+            fixture(listOf(track("else", "Something else", "Other", "Other", 90_000))).service
+                .importEncoded(encoded, LocalBackupRestoreMode.MERGE, sections).unresolvedTrackReferences
+
+        assertEquals(0, unmatched(noSections().copy(settings = true)))
+        assertEquals(0, unmatched(noSections().copy(recentSearches = true)))
+        assertEquals(0, unmatched(noSections().copy(hiddenTracks = true, smartExclusions = true, duplicateDecisions = true)))
+        assertEquals(1, unmatched(noSections().copy(favorites = true)))
+        assertEquals(1, unmatched(noSections().copy(listeningHistory = true)))
+        assertEquals(2, unmatched(noSections().copy(playlists = true)))
+        assertEquals(2, unmatched(noSections().copy(playlists = true, favorites = true)))
+        assertEquals(3, unmatched(LocalBackupSections()))
     }
 
     @Test
@@ -1734,11 +1767,7 @@ internal class LocalBackupTest {
             },
         )
 
-        val report = fixture(destinationTracks).service.restore(
-            snapshot,
-            LocalBackupRestoreMode.REPLACE,
-            noSections(),
-        )
+        val report = fixture(destinationTracks).service.restoreNamedByAPlaylist(snapshot)
 
         assertEquals(count, report.resolvedTrackReferences)
         assertEquals(0, report.unresolvedTrackReferences)
@@ -1792,7 +1821,7 @@ internal class LocalBackupTest {
             ),
         )
 
-        val report = destination.service.restore(snapshot, LocalBackupRestoreMode.REPLACE, noSections())
+        val report = destination.service.restoreNamedByAPlaylist(snapshot)
 
         assertEquals(0, report.resolvedTrackReferences)
         assertEquals(2, report.unresolvedTrackReferences)
@@ -1810,7 +1839,7 @@ internal class LocalBackupTest {
         )
         val destination = fixture(listOf(track("bare", "Something else", "Other", "Other", 100_000)))
 
-        val report = destination.service.restore(snapshot, LocalBackupRestoreMode.REPLACE, noSections())
+        val report = destination.service.restoreNamedByAPlaylist(snapshot)
 
         assertEquals(0, report.resolvedTrackReferences)
         assertEquals(2, report.unresolvedTrackReferences)
