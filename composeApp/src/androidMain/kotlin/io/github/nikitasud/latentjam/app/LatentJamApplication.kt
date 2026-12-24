@@ -20,9 +20,7 @@ import org.koin.dsl.module
 
 /** Process entry point shared by the UI, playback service, widgets, and Android Auto. */
 public class LatentJamApplication : Application(), SingletonImageLoader.Factory {
-    private var widgetFontScale = 1f
-    private var widgetDensityDpi = 0
-    private var widgetOrientation = Configuration.ORIENTATION_UNDEFINED
+    private var widgetLook: WidgetLook? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -37,9 +35,7 @@ public class LatentJamApplication : Application(), SingletonImageLoader.Factory 
         installMediaBrowseCatalog(this)
         installNotificationFavorites()
         installLockScreenPlayer(this)
-        widgetFontScale = resources.configuration.fontScale
-        widgetDensityDpi = resources.configuration.densityDpi
-        widgetOrientation = resources.configuration.orientation
+        widgetLook = resources.configuration.widgetLook()
         // Covers configuration changes made while this process was stopped. With no installed
         // widgets the coordinator returns before scheduling work or decoding artwork.
         refreshPlaybackWidgets(this)
@@ -64,16 +60,24 @@ public class LatentJamApplication : Application(), SingletonImageLoader.Factory 
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (newConfig.fontScale != widgetFontScale || newConfig.densityDpi != widgetDensityDpi ||
-            newConfig.orientation != widgetOrientation
-        ) {
-            widgetFontScale = newConfig.fontScale
-            widgetDensityDpi = newConfig.densityDpi
-            widgetOrientation = newConfig.orientation
+        val look = newConfig.widgetLook()
+        if (look != widgetLook) {
+            widgetLook = look
             refreshPlaybackWidgets(this)
         }
     }
 }
+
+/** What of a configuration is drawn into the widgets: they are drawn again when it changes. */
+internal data class WidgetLook(
+    val fontScale: Float,
+    val densityDpi: Int,
+    val orientation: Int,
+    /** The texts are put in as they read when the widget is drawn: they do not follow a new language by themselves. */
+    val languages: String,
+)
+
+private fun Configuration.widgetLook() = WidgetLook(fontScale, densityDpi, orientation, locales.toLanguageTags())
 
 /**
  * Whether decoded covers count against a small Java heap: before Android 8 a bitmap's pixels are on that heap, and
