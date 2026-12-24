@@ -17,6 +17,9 @@ const FORMAT_PCM: u16 = 0x0001;
 const FORMAT_FLOAT: u16 = 0x0003;
 const FORMAT_ALAW: u16 = 0x0006;
 const FORMAT_MULAW: u16 = 0x0007;
+/// MPEG audio, Layer I or II and Layer III: a frame stream in the `data` chunk, not samples.
+const FORMAT_MPEG: u16 = 0x0050;
+const FORMAT_MP3: u16 = 0x0055;
 const FORMAT_EXTENSIBLE: u16 = 0xFFFE;
 /// Bytes 2..16 of every KSDATAFORMAT_SUBTYPE GUID whose first two bytes are a format tag.
 const GUID_TAIL: [u8; 14] = [
@@ -65,6 +68,9 @@ fn parse_fmt(b: &[u8]) -> Result<Fmt> {
         return Err(bad("fmt chunk shorter than 16 bytes"));
     }
     let mut tag = le16(b, 0);
+    if matches!(tag, FORMAT_MPEG | FORMAT_MP3) {
+        return Err(Error::Unsupported(crate::NOT_OUR_FORMAT.into()));
+    }
     let channels = le16(b, 2);
     let rate = le32(b, 4);
     let bits = le16(b, 14);
@@ -307,6 +313,19 @@ pub(crate) mod tests {
         r.seek_frame(2).unwrap();
         r.read_i32(&mut out, 100).unwrap();
         assert_eq!(out, [-32768, 1234]);
+    }
+
+    #[test]
+    fn mpeg_audio_in_a_wave_file_is_left_to_its_decoder() {
+        for tag in [0x50, 0x55] {
+            // Writers put 0 in the bit depth of these.
+            let file = wav(&[
+                chunk(b"fmt ", &fmt_body(tag, 2, 44100, 0)),
+                chunk(b"data", &[0xFF; 64]),
+            ]);
+            let e = reader_from(Cursor::new(file)).err().expect("no PCM");
+            assert!(crate::is_not_our_format(&e), "tag {tag:#x}: {e}");
+        }
     }
 
     #[test]
