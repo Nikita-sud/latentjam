@@ -825,6 +825,28 @@ impl<O: SourceOpener> PlaybackSession<O> {
         }
     }
 
+    /// The files `changed` says yes to were written anew: what is open of them is opened again
+    /// where it is, since a decoder goes by where things were in the file.
+    pub fn reread(&mut self, changed: impl Fn(&TrackDescriptor) -> bool) {
+        let hit = |deck: &Option<LiveDeck>| {
+            let row = deck.as_ref().map(|d| d.index as usize);
+            row.and_then(|row| self.queue.get(row))
+                .is_some_and(&changed)
+        };
+        let (current, queued) = (hit(&self.current), hit(&self.queued));
+        let again = |t: &&TrackDescriptor| changed(t);
+        for track in self.queue.iter().filter(again) {
+            self.failed_ahead.remove(&track.id);
+        }
+        if current {
+            if let Some(place) = self.place() {
+                self.reopen(&place, ManualChange::Seek);
+            }
+        } else if queued {
+            self.requeue();
+        }
+    }
+
     pub fn set_repeat_mode(&mut self, mode: RepeatMode) {
         if self.repeat_mode != mode {
             self.repeat_mode = mode;

@@ -297,7 +297,7 @@ fn round(seed: u64) {
         // The news is read late, by a few frames or by many.
         let heard = {
             let level = sound(&room.device, 1);
-            (level != 0.0).then(|| level * 100.0)
+            (level != 0.0).then_some(level * 100.0)
         };
         if frame % 7 == 0 || room.dice.roll(9) == 0 {
             room.session.poll();
