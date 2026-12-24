@@ -963,7 +963,11 @@ fun MapTab(
             onDismissRequest = { fullscreen = false },
             properties = fullscreenDialogProperties(),
         ) {
-            PlatformThemeEffect(darkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f)
+            val themeMode by AppGraph.settings.themeMode.collectAsState()
+            PlatformThemeEffect(
+                darkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f,
+                followsSystem = themeMode == ThemeMode.SYSTEM,
+            )
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
                 content(true)
             }

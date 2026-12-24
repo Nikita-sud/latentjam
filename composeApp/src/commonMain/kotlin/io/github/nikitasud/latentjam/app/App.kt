@@ -252,7 +252,7 @@ internal fun LatentJamAppTheme(content: @Composable (darkTheme: Boolean) -> Unit
     }
     val appearance by AppGraph.settings.appearance.collectAsState()
     val trackColorMode by AppGraph.settings.trackColorMode.collectAsState()
-    PlatformThemeEffect(darkTheme)
+    PlatformThemeEffect(darkTheme, followsSystem = themeMode == ThemeMode.SYSTEM)
     val scheme = latentJamColorScheme(darkTheme).let { if (darkTheme && appearance.pureBlack) it.pureBlack() else it }
     // The listener's own accent also inks the controls; any other colour mode keeps them neutral.
     val controlInk = if (trackColorMode == TrackColorMode.CUSTOM) {

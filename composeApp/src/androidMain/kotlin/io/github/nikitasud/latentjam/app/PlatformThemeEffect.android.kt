@@ -20,7 +20,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 
 @Composable
-internal actual fun PlatformThemeEffect(darkTheme: Boolean) {
+internal actual fun PlatformThemeEffect(darkTheme: Boolean, followsSystem: Boolean) {
     val view = LocalView.current
     val activity = view.context.findActivity()
     DisposableEffect(activity, view, darkTheme) {
