@@ -2406,12 +2406,11 @@ private fun IntelligenceProblemsSettings(
 }
 
 /**
- * The tag-blind duplicate report: tracks whose stored audio embeddings are near-identical are
- * the same recording, whatever their files are named. Runs from the SMART index — no network — so
- * the scan is a background pass of dot products; only for the few pairs the audio nearly matches but
- * the lengths do not does it read their tags and, if need be, decode them for their edge silence
- * ([findAudioDuplicates], bounded). Every group names the
- * copy worth keeping (lossless first, then bitrate, then what the listener already loves); the
+ * The duplicate report: tracks whose stored audio embeddings are near-identical are the same
+ * recording, unless their tags or names say they are different parts of one work ([ReleaseParts]).
+ * Runs from the SMART index — no network — so the scan is a background pass of dot products; only for
+ * the few pairs the audio nearly matches but the lengths do not does it read their tags and, if need
+ * be, decode them for their edge silence ([findAudioDuplicates], bounded). Every group names the copy worth keeping (lossless first, then bitrate, then what the listener already loves); the
  * listener can take that verdict for every group at once, override it per group, hide or delete
  * the rest, or declare a group two different recordings, which the finder remembers.
  */
@@ -2503,6 +2502,7 @@ private fun DuplicatesSettings(
                             ?.takeIf { track != null && it.audioIdentity == track.loudnessAudioIdentity() }
                             ?.let { soundLengthMs(it.measurement.sound, track?.durationMs) }
                     },
+                    parts = ReleaseParts(tracks),
                     onProgress = { scanProgress = it },
                 ).map { group ->
                     describeDuplicateGroup(

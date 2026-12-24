@@ -29,9 +29,10 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * Two files closer than this in audio space are treated as the same recording. The audio
+ * Two files closer than this in audio space sound like the same recording. The audio
  * embeddings are L2-normalized, so different encodes of one recording land at ~0.995+, while
- * covers, remixes and live versions stay clearly below.
+ * covers, remixes and live versions stay clearly below. Not only encodes reach it: so do different
+ * texts read by one voice, the parts of an audiobook. [ReleaseParts] tells those apart.
  */
 internal const val DUPLICATE_SIMILARITY = 0.99f
 
@@ -97,7 +98,9 @@ internal fun namesSameRecording(a: TrackRecordingIds?, b: TrackRecordingIds?): B
  *   [threshold] minus [SAME_RECORDING_SIMILARITY_SLACK], a shared ISRC alone does not. Sound lengths do not
  *   widen this: a gap the shared tag cannot explain needs the plain similarity.
  *
- * Declared lengths further apart than [DUPLICATE_MAX_LENGTH_GAP_MS] are never one copy.
+ * Declared lengths further apart than [DUPLICATE_MAX_LENGTH_GAP_MS] are never one copy, and neither are
+ * [separateParts], two files whose tags or names say they are different parts of one work
+ * ([ReleaseParts.areDifferent]), unless both carry the same recording id.
  */
 internal fun isDuplicatePair(
     similarity: Float,
@@ -106,6 +109,7 @@ internal fun isDuplicatePair(
     durationB: Long?,
     evidenceA: DuplicateEvidence?,
     evidenceB: DuplicateEvidence?,
+    separateParts: Boolean = false,
 ): Boolean = similarity.isFinite() && isDuplicatePair(
     audioMatches = similarity >= threshold,
     audioMatchesSameRecording = similarity >= threshold - SAME_RECORDING_SIMILARITY_SLACK,
@@ -113,6 +117,7 @@ internal fun isDuplicatePair(
     durationB = durationB,
     evidenceA = evidenceA,
     evidenceB = evidenceB,
+    separateParts = separateParts,
 )
 
 /**
@@ -127,8 +132,10 @@ internal fun isDuplicatePair(
     durationB: Long?,
     evidenceA: DuplicateEvidence?,
     evidenceB: DuplicateEvidence?,
+    separateParts: Boolean = false,
 ): Boolean {
     if (!audioMatchesSameRecording) return false
+    if (separateParts && !sameRecordingId(evidenceA?.ids, evidenceB?.ids)) return false
     val declaredGap = if (durationA != null && durationB != null) abs(durationA - durationB) else null
     if (declaredGap != null && declaredGap > DUPLICATE_MAX_LENGTH_GAP_MS) return false
     val soundA = evidenceA?.soundMs
@@ -152,19 +159,30 @@ internal fun sameRecordingId(a: TrackRecordingIds?, b: TrackRecordingIds?): Bool
 /**
  * Two files the audio nearly matches but that the rule could not accept with what it knew.
  * [audioMatches]: the similarity meets the plain threshold, as the scan compared it.
+ * [separateParts]: as [isDuplicatePair] takes it.
  */
-internal data class UndecidedDuplicatePair(val a: TrackId, val b: TrackId, val audioMatches: Boolean)
-
-/** A scan's complete-link groups, and the pairs more evidence might still turn into duplicates. */
-internal class DuplicateScan(
-    val groups: List<List<TrackId>>,
-    val undecided: List<UndecidedDuplicatePair>,
+internal data class UndecidedDuplicatePair(
+    val a: TrackId,
+    val b: TrackId,
+    val audioMatches: Boolean,
+    val separateParts: Boolean = false,
 )
 
 /**
- * Groups tracks whose stored audio embeddings are near-identical — the tag-blind duplicate
- * finder; [isDuplicatePair] is the rule, with [threshold] its similarity. Every pair in a group
- * meets the rule, so whichever row the listener keeps is a near-duplicate of every row that will
+ * A scan's complete-link groups, and the pairs more evidence might still turn into duplicates. [separateParts] are
+ * the pairs kept apart as parts of one work, which only an equal recording id can join: in a list of their own, as
+ * one audiobook has enough of them to leave no room for any other pair.
+ */
+internal class DuplicateScan(
+    val groups: List<List<TrackId>>,
+    val undecided: List<UndecidedDuplicatePair>,
+    val separateParts: List<UndecidedDuplicatePair> = emptyList(),
+)
+
+/**
+ * Groups tracks whose stored audio embeddings are near-identical — the duplicate finder, which asks
+ * the tags only to keep [parts] of one work apart; [isDuplicatePair] is the rule, with [threshold]
+ * its similarity. Every pair in a group meets the rule, so whichever row the listener keeps is a near-duplicate of every row that will
  * be hidden. Biggest group first; singletons are dropped.
  *
  * Pair checks short-circuit as soon as their squared distance exceeds the normalized-vector
@@ -181,6 +199,7 @@ internal fun audioDuplicateGroups(
     durationsMs: Map<TrackId, Long?> = emptyMap(),
     dismissed: DuplicateExclusions = DuplicateExclusions(emptyList()),
     evidence: Map<TrackId, DuplicateEvidence> = emptyMap(),
+    parts: ReleaseParts? = null,
     cancellationCheck: () -> Unit = {},
     onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
 ): List<List<TrackId>> = scanAudioDuplicates(
@@ -189,6 +208,7 @@ internal fun audioDuplicateGroups(
     durationsMs = durationsMs,
     dismissed = dismissed,
     evidence = evidence,
+    parts = parts,
     cancellationCheck = cancellationCheck,
     onProgress = onProgress,
 ).groups
@@ -197,8 +217,8 @@ internal fun audioDuplicateGroups(
 internal const val MAX_UNDECIDED_DUPLICATE_PAIRS = 2_000
 
 /**
- * [audioDuplicateGroups], also returning the undecided pairs (at most [maxUndecided]). The vectors are read where the
- * index keeps them, [DUPLICATE_BLOCK_ROWS] and one at a time: a large library's do not fit on a phone's heap.
+ * [audioDuplicateGroups], also returning the undecided pairs (at most [maxUndecided] of either kind). The vectors
+ * are read where the index keeps them, [DUPLICATE_BLOCK_ROWS] and one at a time: a large library's do not fit on a phone's heap.
  */
 internal fun scanAudioDuplicates(
     vectors: Map<TrackId, StoredVectorRow>,
@@ -206,6 +226,7 @@ internal fun scanAudioDuplicates(
     durationsMs: Map<TrackId, Long?> = emptyMap(),
     dismissed: DuplicateExclusions = DuplicateExclusions(emptyList()),
     evidence: Map<TrackId, DuplicateEvidence> = emptyMap(),
+    parts: ReleaseParts? = null,
     maxUndecided: Int = MAX_UNDECIDED_DUPLICATE_PAIRS,
     cancellationCheck: () -> Unit = {},
     onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
@@ -233,10 +254,12 @@ internal fun scanAudioDuplicates(
     )
     val facts = ids.map { id -> evidence[id] }
     val undecided = ArrayList<UndecidedDuplicatePair>()
+    val partPairs = ArrayList<UndecidedDuplicatePair>()
 
     fun areDuplicates(aIndex: Int, bIndex: Int): Boolean {
         if (!near.isNear(aIndex, bIndex) || dismissed.excludes(ids[aIndex], ids[bIndex])) return false
         val audioMatches = near.isStrictlyNear(aIndex, bIndex)
+        val separateParts = parts != null && parts.areDifferent(ids[aIndex], ids[bIndex])
         val duplicate = isDuplicatePair(
             audioMatches = audioMatches,
             audioMatchesSameRecording = true,
@@ -244,9 +267,11 @@ internal fun scanAudioDuplicates(
             durationB = durations[bIndex],
             evidenceA = facts[aIndex],
             evidenceB = facts[bIndex],
+            separateParts = separateParts,
         )
-        if (!duplicate && undecided.size < maxUndecided) {
-            undecided += UndecidedDuplicatePair(ids[bIndex], ids[aIndex], audioMatches)
+        val open = if (separateParts) partPairs else undecided
+        if (!duplicate && open.size < maxUndecided) {
+            open += UndecidedDuplicatePair(ids[bIndex], ids[aIndex], audioMatches, separateParts)
         }
         return duplicate
     }
@@ -311,7 +336,7 @@ internal fun scanAudioDuplicates(
         .filter { it.size > 1 }
         .map { group -> group.map { ids[it] } }
         .sortedWith(compareByDescending<List<TrackId>> { it.size }.thenBy { it.first().value })
-    return DuplicateScan(groups, undecided)
+    return DuplicateScan(groups, undecided, partPairs)
 }
 
 /** How many rows [NearRows] holds at once (2 MB of 960 floats); each block of them reads the rows before it once. */
@@ -484,6 +509,9 @@ internal object DuplicateEvidenceLimits {
     /** Files whose tags are read (each read is bounded to the metadata, at most 8 MiB). */
     const val MAX_TAG_READS = 256
 
+    /** Those of them spent on parts of one work, after all other pairs: few carry the one id that could join them. */
+    const val MAX_PART_TAG_READS = 64
+
     /** One file's tag read; a slower one (a provider that fetches the file) stays unknown. */
     const val TAG_READ_TIMEOUT_MS = 5_000L
 
@@ -522,6 +550,8 @@ internal fun soundLengthMs(span: SoundSpan?, durationMs: Long?): Long? {
  *
  * Gathering is bounded by [DuplicateEvidenceLimits] and cancellable; a read or decode that fails,
  * times out or is over budget leaves its file unknown, which only means the plain rule decides.
+ * [parts] keeps the different parts of one work apart in both scans; their tags are read for an equal
+ * recording id, and no sound is measured for them.
  * [onProgress] runs from 0 to 1 over the whole scan.
  */
 internal suspend fun findAudioDuplicates(
@@ -531,6 +561,7 @@ internal suspend fun findAudioDuplicates(
     readIds: suspend (TrackId) -> TrackRecordingIds?,
     measureSoundMs: suspend (TrackId) -> Long?,
     knownSoundMs: (TrackId) -> Long? = { null },
+    parts: ReleaseParts? = null,
     threshold: Float = DUPLICATE_SIMILARITY,
     timeSource: TimeSource = TimeSource.Monotonic,
     onProgress: (Float) -> Unit = {},
@@ -542,17 +573,22 @@ internal suspend fun findAudioDuplicates(
         threshold = threshold,
         durationsMs = durationsMs,
         dismissed = dismissed,
+        parts = parts,
         cancellationCheck = cancellationCheck,
         onProgress = { done, total -> if (total > 0) onProgress(FIRST_SCAN_SHARE * done / total) },
     )
-    if (first.undecided.isEmpty()) {
+    if (first.undecided.isEmpty() && first.separateParts.isEmpty()) {
         onProgress(1f)
         return first.groups
     }
 
     val ids = HashMap<TrackId, TrackRecordingIds>()
-    val toRead = first.undecided.asSequence().flatMap { sequenceOf(it.a, it.b) }.distinct()
-        .take(DuplicateEvidenceLimits.MAX_TAG_READS).toList()
+    fun filesOf(pairs: List<UndecidedDuplicatePair>, most: Int): List<TrackId> =
+        pairs.asSequence().flatMap { sequenceOf(it.a, it.b) }.distinct().take(most).toList()
+    val toRead = (
+        filesOf(first.undecided, DuplicateEvidenceLimits.MAX_TAG_READS) +
+            filesOf(first.separateParts, DuplicateEvidenceLimits.MAX_PART_TAG_READS)
+        ).distinct().take(DuplicateEvidenceLimits.MAX_TAG_READS)
     val readsStarted = timeSource.markNow()
     for ((index, id) in toRead.withIndex()) {
         context.ensureActive()
@@ -573,6 +609,7 @@ internal suspend fun findAudioDuplicates(
         durationB = duration(pair.b),
         evidenceA = evidenceOf(pair.a, sound),
         evidenceB = evidenceOf(pair.b, sound),
+        separateParts = pair.separateParts,
     )
     // Sound lengths can only win a pair whose audio meets the plain threshold and whose declared
     // lengths are both known (and, being undecided, more than the tolerance apart).
@@ -610,7 +647,7 @@ internal suspend fun findAudioDuplicates(
     }
 
     // A second full scan only when the evidence turns at least one undecided pair into a duplicate.
-    if (first.undecided.none { decides(it, sound) }) {
+    if (first.undecided.none { decides(it, sound) } && first.separateParts.none { decides(it, sound) }) {
         onProgress(1f)
         return first.groups
     }
@@ -623,6 +660,7 @@ internal suspend fun findAudioDuplicates(
         durationsMs = durationsMs,
         dismissed = dismissed,
         evidence = evidence,
+        parts = parts,
         maxUndecided = 0,
         cancellationCheck = cancellationCheck,
         onProgress = { done, total ->
