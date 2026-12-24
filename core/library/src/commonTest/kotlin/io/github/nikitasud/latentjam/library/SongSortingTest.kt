@@ -334,4 +334,107 @@ internal class SongSortingTest {
         }
         assertEquals("A", SongSorting.bucket("\u01FCon"))
     }
+
+    /**
+     * [ordered] is found again from its reverse and from a shuffle of it, A to Z and Z to A, with [headers] over it,
+     * each standing once, and with a name that says nothing last both ways.
+     */
+    private fun assertAlphabet(ordered: List<String>, headers: List<String>) {
+        val shuffled = ordered.withIndex().sortedBy { (index, _) -> index * 7 % 11 }.map { it.value }
+        for (input in listOf(ordered.asReversed(), shuffled)) {
+            val tracks = (listOf<String?>(null) + input).mapIndexed { index, title -> track(index.toString(), title = title) }
+            assertEquals(ordered + null, SongSorting.sort(tracks, SongSort.TITLE).map { it.title })
+            assertEquals(headers + "?", SongSorting.sections(tracks, SongSort.TITLE).map { it.bucket })
+            val down = SongSortDirection.DESCENDING
+            assertEquals(ordered.asReversed() + null, SongSorting.sort(tracks, SongSort.TITLE, down).map { it.title })
+            assertEquals(headers.asReversed() + "?", SongSorting.sections(tracks, SongSort.TITLE, down).map { it.bucket })
+        }
+        // An album nobody numbered lists its titles in natural order: the letters stand in the same runs there.
+        val album = LibraryCatalog.inAlbumOrder(ordered.asReversed().mapIndexed { index, title -> track("$index", title = title) })
+        assertEquals(ordered, album.map { it.title })
+        val keys = ordered.map { SongSorting.sortKey(it) }
+        for ((previous, next) in keys.zipWithNext()) {
+            assertEquals(true, SongSorting.followsInTitleOrder(previous, next), "$previous, $next")
+            assertEquals(false, SongSorting.followsInTitleOrder(next, previous), "$next, $previous")
+        }
+    }
+
+    @Test
+    fun ukrainianAndBelarusianLettersStandWhereTheirAlphabetsPutThem() {
+        // Their code units are above "я": "Їжак" and "Єва" came after "Яблуко", at the bottom of the list and the rail.
+        assertAlphabet(
+            listOf(
+                "Арфа", "Гора", "Гуси", "Ґанок", "Дім", "Есе", "Єва", "Жито", "Ирій", "Іва", "Іній", "Їжак", "Йод",
+                "Калина", "Хвиля", "Яблуко",
+            ),
+            listOf("А", "Г", "Ґ", "Д", "Е", "Є", "Ж", "И", "І", "Ї", "Й", "К", "Х", "Я"),
+        )
+        assertAlphabet(listOf("Зорка", "Ільвы", "Йод", "Ута", "Ўзор", "Фарба"), listOf("З", "І", "Й", "У", "Ў", "Ф"))
+        // Inside a name as at its beginning, and in small letters.
+        assertAlphabet(listOf("вигін", "віз", "вїзд", "вйо", "вода"), listOf("В"))
+        // Written as a letter and a mark of its own, they are the same names.
+        for ((apart, composed) in listOf("\u0406\u0308жак" to "\u0407жак", "\u0423\u0306зор" to "\u040Eзор")) {
+            assertEquals(SongSorting.sortKey(composed), SongSorting.sortKey(apart), composed)
+            assertEquals(SongSorting.bucket(composed), SongSorting.bucket(apart), composed)
+        }
+    }
+
+    @Test
+    fun lettersOfOtherCyrillicAlphabetsStandWhereThoseAlphabetsPutThem() {
+        // Serbian, then Macedonian, then the letters every Turkic and Mongolian alphabet that has them puts there.
+        assertAlphabet(
+            listOf(
+                "Дом", "Ђаво", "Ехо", "Игра", "Јутро", "Киша", "Лето", "Љубав", "Мир", "Небо", "Његош", "Очи", "Туга",
+                "Ћук", "Улица", "Чаша", "Џез", "Шума",
+            ),
+            listOf("Д", "Ђ", "Е", "И", "Ј", "К", "Л", "Љ", "М", "Н", "Њ", "О", "Т", "Ћ", "У", "Ч", "Џ", "Ш"),
+        )
+        assertAlphabet(
+            listOf("Дом", "Ѓавол", "Елен", "Зора", "Ѕвезда", "Игра", "Јаболко", "Тага", "Ќерка", "Утро"),
+            listOf("Д", "Ѓ", "Е", "З", "Ѕ", "И", "Ј", "Т", "Ќ", "У"),
+        )
+        assertAlphabet(
+            listOf("Нан", "Ңәрсә", "Ой", "Өлең", "Пана", "Ут", "Ұлы", "Үміт", "Фото"),
+            listOf("Н", "Ң", "О", "Ө", "П", "У", "Ұ", "Ү", "Ф"),
+        )
+    }
+
+    @Test
+    fun greekLettersWithAccentsFileWithTheirPlainLetters() {
+        // "άνοιξη" came before every "α" and "όνειρο" after "ωδή", each under a letter of its own.
+        assertAlphabet(
+            listOf(
+                "Αγάπη", "Άνοιξη", "Απόψε", "Έλα", "Ελπίδα", "Ήλιος", "Ημέρα", "Ίσως", "Ιωάννα", "Όνειρο", "Ουρανός",
+                "Ύμνος", "Υπόσχεση", "Ωδή", "Ώρα",
+            ),
+            listOf("Α", "Ε", "Η", "Ι", "Ο", "Υ", "Ω"),
+        )
+        assertEquals("Α", SongSorting.bucket("\u1F00\u03B3\u03AC\u03C0\u03B7"))
+        assertEquals(SongSorting.sortKey("\u038Cνειρο"), SongSorting.sortKey("\u039F\u0301νειρο"))
+    }
+
+    @Test
+    fun hindiLettersWithADotFileWithTheLettersUnderIt() {
+        // In one character these came after "ह"; as a letter and a dot they were among their plain letters already.
+        for (zindagi in listOf("\u095Bिंदगी", "\u091C\u093Cिंदगी")) {
+            assertAlphabet(listOf("चलो", "जादू", zindagi, "जीवन", "झूम", "हम"), listOf("च", "ज", "झ", "ह"))
+        }
+    }
+
+    @Test
+    fun persianAndUrduLettersStandBesideTheArabicOnesTheyFollow() {
+        // Their code units are above the last Arabic letter.
+        val letters = listOf(
+            "ا", "ب", "پ", "ت", "ٹ", "ث", "ج", "چ", "ح", "د", "ڈ", "ذ", "ر", "ڑ", "ز", "ژ", "س", "ف", "ڤ", "ق", "ک",
+            "گ", "ل", "م", "ن", "ی",
+        )
+        assertAlphabet(letters.map { it + "ا" }, letters)
+    }
+
+    @Test
+    fun namesWithoutSuchLettersKeepTheKeyTheyHad() {
+        for (name in listOf("яблоко", "йога", "объем", "zebra", "αγαπη", "楽章", "가방", "カラス", "كتاب", "أنا", "שלום", "हम")) {
+            assertEquals(name, SongSorting.sortKey(name))
+        }
+    }
 }
