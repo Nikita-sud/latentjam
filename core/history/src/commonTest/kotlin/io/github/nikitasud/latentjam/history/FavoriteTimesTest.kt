@@ -93,4 +93,25 @@ class FavoriteTimesTest {
         times.update(listOf(TrackId("new_timeless")), emptyList(), 12_345L)
         assertEquals(mapOf(TrackId("new_timed") to 1_000L, TrackId("new_timeless") to 12_345L), times.all())
     }
+
+    @Test
+    fun aLineThisBuildCannotReadStaysThroughEveryHeartUntilTheTimesAreCleared() = runTest {
+        val later = "ft2|61|10|a field from the future"
+        val store = Memory(listOf(later, "ft1|61|10", "", "damaged"))
+        val times = FavoriteTimes(store)
+        assertEquals(mapOf(TrackId("a") to 10L), times.all())
+
+        times.update(listOf(TrackId("b")), listOf(TrackId("a")), 20)
+        assertEquals(listOf("ft1|62|20", later, "damaged"), store.lines)
+        times.move(listOf(TrackId("b")), TrackId("c"))
+        assertEquals(listOf("ft1|63|20", later, "damaged"), store.lines)
+        // The next launch reads and keeps the same.
+        FavoriteTimes(store).update(emptyList(), listOf(TrackId("c")), 30)
+        assertEquals(listOf(later, "damaged"), store.lines)
+
+        times.clear()
+        assertEquals(emptyList(), store.lines)
+        times.update(listOf(TrackId("d")), emptyList(), 40)
+        assertEquals(listOf("ft1|64|40"), store.lines)
+    }
 }

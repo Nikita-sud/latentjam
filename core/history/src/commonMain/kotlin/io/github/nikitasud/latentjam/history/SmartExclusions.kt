@@ -51,6 +51,12 @@ public class SmartExclusions(
 ) {
     private val mutex = Mutex()
     private var loaded = false
+
+    /**
+     * The store's lines that name no exclusion to this version (a later one's, a damaged one). Every write puts
+     * them back after the exclusions; only [clear] removes them.
+     */
+    private var unread: List<String> = emptyList()
     private val mutableState = MutableStateFlow(SmartExclusionState())
 
     public val state: StateFlow<SmartExclusionState> = mutableState
@@ -90,11 +96,20 @@ public class SmartExclusions(
         }
     }
 
-    public suspend fun clear() {
-        update { SmartExclusionState() }
+    /** Empties the list, the lines this version cannot read included. */
+    public suspend fun clear(): Unit = mutex.withLock {
+        ensureLoaded()
+        val empty = SmartExclusionState()
+        if (mutableState.value == empty && unread.isEmpty()) return@withLock
+        // One step, as in [update].
+        withContext(NonCancellable) {
+            store.write(emptyList())
+            mutableState.value = empty
+            unread = emptyList()
+        }
     }
 
-    /** Replaces both exclusion sets in one durable write, for local backup restore. */
+    /** Replaces both exclusion sets in one durable write, for local backup restore. Lines not read here stay. */
     public suspend fun replace(state: SmartExclusionState) {
         update { state.normalized() }
     }
@@ -119,7 +134,7 @@ public class SmartExclusions(
             // disk until some later write happens to overwrite them. Finishing the write is what
             // [NonCancellable] buys; the cancellation still reaches the caller at its next suspension
             // point. A genuine failure of the store is unchanged: it rolls back and rethrows.
-            withContext(NonCancellable) { store.write(serialize(next)) }
+            withContext(NonCancellable) { store.write(serialize(next) + unread) }
             mutableState.value = next
         } catch (failure: Throwable) {
             mutableState.value = previous
@@ -129,7 +144,9 @@ public class SmartExclusions(
 
     private suspend fun ensureLoaded() {
         if (loaded) return
-        mutableState.value = parse(store.read())
+        val (state, others) = parse(store.read())
+        mutableState.value = state
+        unread = others
         loaded = true
     }
 
@@ -138,18 +155,22 @@ public class SmartExclusions(
         state.artists.sortedBy { it.lowercase() }.forEach { add("A:${it.encodeHex()}") }
     }
 
-    private fun parse(lines: List<String>): SmartExclusionState {
+    /** The exclusions [lines] name, and the lines that name none (blank ones aside). */
+    private fun parse(lines: List<String>): Pair<SmartExclusionState, List<String>> {
         val tracks = LinkedHashSet<TrackId>()
         val artists = LinkedHashSet<String>()
+        val others = ArrayList<String>()
         lines.forEach { line ->
-            val value = line.substringAfter(':', "").decodeHex() ?: return@forEach
-            when (line.substringBefore(':')) {
-                // As [normalized] keeps them: a line with no id ("T" or "T:") names no track.
-                "T" -> value.takeIf(String::isNotBlank)?.let { tracks += TrackId(it) }
-                "A" -> value.takeIf(String::isNotBlank)?.let(artists::add)
+            // As [normalized] keeps them: a line with no id ("T" or "T:") names no track.
+            val value = line.substringAfter(':', "").decodeHex()?.takeIf(String::isNotBlank)
+            val tag = line.substringBefore(':')
+            when {
+                value != null && tag == "T" -> tracks += TrackId(value)
+                value != null && tag == "A" -> artists += value
+                line.isNotBlank() -> others += line
             }
         }
-        return SmartExclusionState(tracks, artists)
+        return SmartExclusionState(tracks, artists) to others
     }
 
     private fun SmartExclusionState.normalized(): SmartExclusionState = copy(

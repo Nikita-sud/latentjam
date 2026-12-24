@@ -19,12 +19,16 @@ public interface FavoriteTimeStore {
  * When each current favourite was hearted, for the FULL ranker's `favourited_days_ago` (behind "Learn from my
  * habits"). One line per favourite; a heart removed drops its line. Favourites from before this file existed have no
  * time (unknown), as have hearts given while the listening history is off or before it was last cleared; a restore
- * from a backup dates its hearts to the restore. A damaged file reads as no times.
+ * from a backup dates its hearts to the restore. A line this version cannot read is no time here, but every write
+ * puts it back.
  */
 public class FavoriteTimes(private val store: FavoriteTimeStore) {
     private val mutex = Mutex()
     private var times: MutableMap<TrackId, Long>? = null
     private val movedTimeless = HashSet<TrackId>()
+
+    /** The file's lines that are no heart time to this version (a later one's, a damaged one), kept until [clear]. */
+    private var unread: List<String> = emptyList()
 
     /** The heart time of every favourite that has one. */
     public suspend fun all(): Map<TrackId, Long> = mutex.withLock { HashMap(loaded().orEmpty()) }
@@ -42,7 +46,7 @@ public class FavoriteTimes(private val store: FavoriteTimeStore) {
             if (movedTimeless.remove(id)) continue
             if (id !in map) map[id] = atMs
         }
-        runCatching { store.write(map.entries.map { (id, at) -> "$FORMAT|${id.value.encodeHex()}|$at" }) }
+        writeBestEffort(map)
     }
 
     /**
@@ -62,7 +66,7 @@ public class FavoriteTimes(private val store: FavoriteTimeStore) {
         if (earliest != null) {
             movedTimeless.remove(survivor)
             map[survivor] = earliest
-            runCatching { store.write(map.entries.map { (id, at) -> "$FORMAT|${id.value.encodeHex()}|$at" }) }
+            writeBestEffort(map)
         } else if (survivor !in map) {
             movedTimeless.add(survivor)
         }
@@ -74,8 +78,13 @@ public class FavoriteTimes(private val store: FavoriteTimeStore) {
      */
     public suspend fun clear(): Unit = mutex.withLock {
         times = LinkedHashMap()
+        unread = emptyList()
         movedTimeless.clear()
         runCatching { store.write(emptyList()) }
+    }
+
+    private suspend fun writeBestEffort(map: Map<TrackId, Long>) {
+        runCatching { store.write(map.entries.map { (id, at) -> "$FORMAT|${id.value.encodeHex()}|$at" } + unread) }
     }
 
     /** The times, read once; null (and not remembered) when the read failed or was cancelled. */
@@ -90,14 +99,15 @@ public class FavoriteTimes(private val store: FavoriteTimeStore) {
             return null
         }
         val map = LinkedHashMap<TrackId, Long>()
+        val others = ArrayList<String>()
         for (line in lines) {
             val p = line.split('|')
-            if (p.size != 3 || p[0] != FORMAT) continue
-            val id = p[1].decodeHex() ?: continue
-            val at = p[2].toLongOrNull() ?: continue
-            map[TrackId(id)] = at
+            val id = if (p.size == 3 && p[0] == FORMAT) p[1].decodeHex() else null
+            val at = if (id == null) null else p[2].toLongOrNull()
+            if (id != null && at != null) map[TrackId(id)] = at else if (line.isNotBlank()) others += line
         }
         times = map
+        unread = others
         return map
     }
 

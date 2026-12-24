@@ -77,12 +77,25 @@ public data class ListenEvent(
         private fun isLaterVersion(version: String): Boolean =
             version.startsWith('v') && (version.drop(1).toIntOrNull() ?: 0) > 5
 
+        /** Whether [line] is of a format later than v5: one [parse] reads may hold fields this build does not know. */
+        internal fun isLaterFormat(line: String): Boolean = isLaterVersion(line.substringBefore('|'))
+
+        /**
+         * [line], of any format from v2 on, given to the track [id]: its second field is the track in all of them,
+         * and every other field, known here or not, belongs to the listen.
+         */
+        internal fun lineWithTrack(line: String, id: TrackId): String {
+            val start = line.indexOf('|') + 1
+            val end = line.indexOf('|', start)
+            return line.substring(0, start) + id.value.encodeHex() + line.substring(end)
+        }
+
         /**
          * Returns `null` for corrupt or unknown-version lines (they are skipped).
          *
          * A line from a version newer than v5 is read as its v5 prefix, because later versions only
-         * append fields. After a downgrade, a listen written by the newer build then keeps the fields
-         * this build knows instead of disappearing the next time the log is rewritten.
+         * append fields. After a downgrade, a listen written by the newer build then still counts here;
+         * the line itself is what a rewrite of the log puts back ([DefaultListeningHistory]).
          */
         public fun parse(line: String): ListenEvent? {
             val raw = line.split("|")

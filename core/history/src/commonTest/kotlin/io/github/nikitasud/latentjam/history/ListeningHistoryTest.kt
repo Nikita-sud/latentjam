@@ -770,4 +770,82 @@ internal class ListeningHistoryTest {
         assertEquals(listOf("kept", "other"), history.allEvents().map { it.trackId.value })
         assertEquals(listOf("kept", "other"), DefaultListeningHistory(backing).allEvents().map { it.trackId.value })
     }
+
+    /** A listen as a later format would write it: the v5 fields, then one this build does not know. */
+    private fun laterLine(event: ListenEvent, extra: String): String {
+        val fields = event.copy(
+            origin = ListenOrigin(start = ListenStart.USER_PICK, pickSurface = PickSurface.SEARCH, personalChanged = true),
+        ).serialize()
+        check(fields.startsWith("v5|"))
+        return fields.replaceFirst("v5|", "v6|") + "|" + extra
+    }
+
+    @Test
+    fun aRewriteKeepsTheLinesThisBuildCannotReadUntilTheLogIsCleared() = runTest {
+        val a = event("a", startedAt = 100)
+        val b = event("b", startedAt = 200)
+        val store = FakeStore(listOf(a.serialize(), "garbage|line", "", "v9|future|format", b.serialize()))
+        val history = DefaultListeningHistory(store)
+
+        assertEquals(1, history.moveListens(setOf(TrackId("b")), TrackId("a")))
+        val moved = b.copy(trackId = TrackId("a"))
+        // First in the log, which is read oldest first: none of them can pass for the latest listen.
+        assertEquals(listOf("garbage|line", "v9|future|format", a.serialize(), moved.serialize()), store.lines)
+        assertEquals(listOf(a, moved), history.allEvents())
+
+        // A restore that replaces, a listen after it, and the next launch leave them too.
+        history.replace(listOf(b))
+        history.record(a)
+        val reloaded = DefaultListeningHistory(FakeStore(store.lines))
+        assertEquals(listOf(b, a), reloaded.allEvents())
+        assertEquals(listOf("garbage|line", "v9|future|format", b.serialize(), a.serialize()), store.lines)
+
+        history.clear()
+        assertEquals(emptyList(), store.lines)
+        history.replace(listOf(b))
+        assertEquals(listOf(b.serialize()), store.lines)
+    }
+
+    @Test
+    fun aRewriteKeepsTheFieldsALaterFormatAddedToAListen() = runTest {
+        val first = laterLine(event("a", startedAt = 100), "one")
+        val second = laterLine(event("copy", startedAt = 200), "two")
+        val dropped = laterLine(event("gone", startedAt = 300), "three")
+        val store = FakeStore(listOf(first, second, dropped))
+        val history = DefaultListeningHistory(store)
+        val (a, copy, _) = history.allEvents()
+
+        // The track is the only field a merge of duplicates changes; the rest of the line is the same listen's.
+        history.moveListens(setOf(TrackId("copy")), TrackId("kept"))
+        val movedLine = laterLine(event("kept", startedAt = 200), "two")
+        assertEquals(listOf(first, movedLine, dropped), store.lines)
+
+        // A second rewrite in the same process, with equal listens built anew; a listen left out takes its line along.
+        history.replace(listOf(a.copy(), copy.copy(trackId = TrackId("kept"))))
+        assertEquals(listOf(first, movedLine), store.lines)
+
+        // One later line stands for one listen.
+        history.replace(listOf(a, a))
+        assertEquals(listOf(first, a.serialize()), store.lines)
+    }
+
+    @Test
+    fun aFailedRewriteKeepsTheLinesThisBuildCannotRead() = runTest {
+        val a = event("a", startedAt = 100)
+        val later = laterLine(event("b", startedAt = 200), "one")
+        val backing = FakeStore(listOf("garbage|line", a.serialize(), later))
+        var fail = true
+        val store = object : HistoryStore by backing {
+            override suspend fun replaceAll(lines: List<String>) {
+                if (fail) error("disk full")
+                backing.replaceAll(lines)
+            }
+        }
+        val history = DefaultListeningHistory(store)
+        val events = history.allEvents()
+        assertFailsWith<IllegalStateException> { history.replace(emptyList()) }
+        fail = false
+        history.replace(events)
+        assertEquals(listOf("garbage|line", a.serialize(), later), backing.lines)
+    }
 }

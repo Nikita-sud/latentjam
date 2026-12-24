@@ -110,9 +110,45 @@ class SmartExclusionsTest {
         assertEquals(setOf(TrackId("t1")), SmartExclusions(store).load().trackIds)
     }
 
+    @Test
+    fun aLineThisBuildCannotReadStaysThroughEveryChangeUntilTheExclusionsAreCleared() = runTest {
+        // An album exclusion of a later version, and a line whose hex is damaged.
+        val store = FakeStore(lines = listOf("B:616c62756d", "T:7431", "", "A:zz"))
+        val exclusions = SmartExclusions(store)
+        assertEquals(setOf(TrackId("t1")), exclusions.load().trackIds)
+
+        exclusions.excludeArtist("ABBA")
+        assertEquals(listOf("T:7431", "A:41424241", "B:616c62756d", "A:zz"), store.lines)
+        exclusions.merge(SmartExclusionState(trackIds = setOf(TrackId("t2"))))
+        exclusions.replace(SmartExclusionState(trackIds = setOf(TrackId("t3"))))
+        assertEquals(listOf("T:7433", "B:616c62756d", "A:zz"), store.lines)
+        SmartExclusions(store).includeTrack(TrackId("t3"))
+        assertEquals(listOf("B:616c62756d", "A:zz"), store.lines)
+
+        // Nothing is excluded that this build knows of, and a clear still removes the rest.
+        val again = SmartExclusions(store)
+        again.clear()
+        assertEquals(emptyList(), store.lines)
+        again.excludeTrack(TrackId("t1"))
+        assertEquals(listOf("T:7431"), store.lines)
+    }
+
+    @Test
+    fun aClearThatFailsKeepsTheExclusionsAndTheLinesItCouldNotRead() = runTest {
+        val store = FakeStore(lines = listOf("T:7431", "B:616c62756d"))
+        val exclusions = SmartExclusions(store)
+        exclusions.load()
+        store.failWrites = true
+        assertFails { exclusions.clear() }
+        assertEquals(setOf(TrackId("t1")), exclusions.state.value.trackIds)
+        store.failWrites = false
+        exclusions.includeTrack(TrackId("t1"))
+        assertEquals(listOf("B:616c62756d"), store.lines)
+    }
+
     private class FakeStore(
-        private var lines: List<String> = emptyList(),
-        private val failWrites: Boolean = false,
+        var lines: List<String> = emptyList(),
+        var failWrites: Boolean = false,
     ) : SmartExclusionStore {
         override suspend fun read(): List<String> = lines
 

@@ -161,6 +161,12 @@ public interface HistoryStore {
 /**
  * Default [ListeningHistory]: loads the log once, keeps events in memory,
  * appends write-through. Corrupt lines are skipped on load, never fatal.
+ *
+ * A rewrite of the log ([replace], [merge]) loses nothing this build merely does not understand. A line it cannot
+ * read is written back as it was, before every listen: the log is read oldest first, so there it cannot pass for the
+ * latest listen to a build that does read it. A listen read from a later format's line is written back as that line,
+ * its unknown fields included, for as long as the listen itself stays. Only [clear] removes such lines.
+ *
  * A few thousand events a year at ~60 bytes each keeps this trivially small;
  * a queryable store can replace [HistoryStore] behind the same port later.
  */
@@ -177,6 +183,12 @@ public class DefaultListeningHistory(
      * still copied, so callers never observe later records mutating an older snapshot.
      */
     private var aggregates = ListenCounts()
+
+    /** The lines that are no listen to this build, in log order; none in the usual log. */
+    private var unread: List<String> = emptyList()
+
+    /** The listens read from a later format's line, with that line; none in the usual log. */
+    private var later: List<LaterLine> = emptyList()
 
     override suspend fun record(event: ListenEvent): Unit = mutex.withLock {
         ensureLoaded()
@@ -258,6 +270,8 @@ public class DefaultListeningHistory(
             store.clear()
             events.clear()
             aggregates = ListenCounts()
+            unread = emptyList()
+            later = emptyList()
         }
     }
 
@@ -276,9 +290,40 @@ public class DefaultListeningHistory(
         // Lines are serialized as the store asks for them. An imported log runs to hundreds of
         // thousands of events, and a list of every line beside the events was the largest
         // allocation of the write on small heaps.
-        store.replaceAll(SerializedLines(nextEvents))
+        val keptLines = laterLinesOf(nextEvents)
+        val nextLater = keptLines.map { (index, line) -> LaterLine(nextEvents[index], line) }
+        store.replaceAll(SerializedLines(unread, nextEvents, keptLines))
         events = nextEvents
         aggregates = nextAggregates
+        later = nextLater
+    }
+
+    /**
+     * Which listens of [replacement], by index, are written as the [later] line they were read from: a listen equal
+     * to it first, then one that differs in the track alone (a merge of duplicates), whose line gets the new track.
+     * A line stands for one listen at most.
+     */
+    private fun laterLinesOf(replacement: List<ListenEvent>): Map<Int, String> {
+        if (later.isEmpty()) return emptyMap()
+        val waiting = HashMap<ListenEvent, ArrayDeque<LaterLine>>()
+        later.forEach { waiting.getOrPut(it.event) { ArrayDeque() }.addLast(it) }
+        val kept = LinkedHashMap<Int, String>()
+        replacement.forEachIndexed { index, event ->
+            waiting[event]?.removeFirstOrNull()?.let { kept[index] = it.line }
+        }
+        val anyTrack = TrackId("")
+        val moved = HashMap<ListenEvent, ArrayDeque<LaterLine>>()
+        waiting.values.forEach { left ->
+            left.forEach { moved.getOrPut(it.event.copy(trackId = anyTrack)) { ArrayDeque() }.addLast(it) }
+        }
+        if (moved.isEmpty()) return kept
+        replacement.forEachIndexed { index, event ->
+            if (index in kept) return@forEachIndexed
+            moved[event.copy(trackId = anyTrack)]?.removeFirstOrNull()?.let {
+                kept[index] = ListenEvent.lineWithTrack(it.line, event.trackId)
+            }
+        }
+        return kept
     }
 
     private suspend fun ensureLoaded() {
@@ -293,27 +338,41 @@ public class DefaultListeningHistory(
             val parsed = ArrayList<ListenEvent>()
             val folded = ListenCounts()
             val ids = HashMap<String, TrackId>()
+            val others = ArrayList<String>()
+            val laterLines = ArrayList<LaterLine>()
             store.readEach { line ->
-                val event = ListenEvent.parse(line) ?: return@readEach
+                val event = ListenEvent.parse(line)
+                if (event == null) {
+                    if (line.isNotBlank()) others += line
+                    return@readEach
+                }
                 val shared = ids.getOrPut(event.trackId.value) { event.trackId }
                 val kept = if (shared.value === event.trackId.value) event else event.copy(trackId = shared)
                 parsed += kept
                 folded.add(kept)
+                if (ListenEvent.isLaterFormat(line)) laterLines += LaterLine(kept, line)
             }
-            RestoredHistory(parsed, folded)
+            RestoredHistory(parsed, folded, others, laterLines)
         }
         // Adopted, not copied in: nothing may allocate between publishing the events and marking the
         // log loaded, or a failure there would leave them published and the next call add them again.
         events = restored.events
         aggregates = restored.aggregates
+        unread = restored.unread
+        later = restored.later
         loaded = true
     }
 
     private class RestoredHistory(
         val events: ArrayList<ListenEvent>,
         val aggregates: ListenCounts,
+        val unread: List<String>,
+        val later: List<LaterLine>,
     )
 }
+
+/** A listen read from a [line] of a format later than this build's, and that line, unknown fields and all. */
+private class LaterLine(val event: ListenEvent, val line: String)
 
 /**
  * Per-track counters over the log, fed one line at a time in log order.
@@ -361,10 +420,21 @@ private class ListenCounts {
     }
 }
 
-/** The store lines of [events], serialized on access rather than all at once. */
-private class SerializedLines(private val events: List<ListenEvent>) : AbstractList<String>() {
-    override val size: Int get() = events.size
-    override fun get(index: Int): String = events[index].serialize()
+/**
+ * The store lines of [events], serialized on access rather than all at once: [first] before them all, and for an
+ * event whose index is in [kept] the line given there.
+ */
+private class SerializedLines(
+    private val first: List<String>,
+    private val events: List<ListenEvent>,
+    private val kept: Map<Int, String>,
+) : AbstractList<String>() {
+    override val size: Int get() = first.size + events.size
+    override fun get(index: Int): String {
+        if (index < first.size) return first[index]
+        val event = index - first.size
+        return (if (kept.isEmpty()) null else kept[event]) ?: events[event].serialize()
+    }
 }
 
 private fun MutableMap<TrackId, TrackStats>.aggregate(event: ListenEvent) {
