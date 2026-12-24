@@ -208,6 +208,8 @@ def main():
     for name in ("styles.css", "script.js", "pick-download.js", "pick-language.js", "altstore.json"):
         shutil.copyfile(SITE / name, OUTPUT / name)
     shutil.copyfile(ROOT / "branding" / "logo.svg", assets / "logo.svg")
+    for name in ("favicon.ico", "icon-192.png", "apple-touch-icon.png"):  # at the root, where search engines look
+        shutil.copyfile(SITE / "icons" / name, OUTPUT / name)
     for name in ("Roboto-latin.woff2", "Roboto-more.woff2", "Roboto-OFL.txt"):
         shutil.copyfile(SITE / "fonts" / name, assets / name)
     for name, *_ in COVERS:

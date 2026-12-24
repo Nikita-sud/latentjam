@@ -12,6 +12,7 @@ nothing loaded from other sites.
 | `releases.json` | versions, sizes and links of every download; written by a script |
 | `media/` | screenshots (WebP), named as in `SHOTS` in `tools/build_site.py` |
 | `covers/` | the invented album covers |
+| `icons/` | `branding/logo.svg` as ICO and PNG, for search engines, old browsers and the iPhone home screen; the sign is larger and bolder in the ICO, to be seen at 16 px; draw them again if the logo changes |
 | `fonts/` | Roboto, the app's own typeface, cut down to Latin (`latin`), and to Cyrillic and the rest of the European letters (`more`), with its licence |
 | `altstore.json` | the AltStore/SideStore source. The iPhone app's users subscribe to this file by its address, so it must not move. `tools/release/altstore-source.py` writes it |
 
