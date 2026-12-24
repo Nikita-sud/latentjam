@@ -333,16 +333,18 @@ impl App {
                 }
             }
             M3::Read(offer) => {
+                let join = |old: &Arc<Offer>| {
+                    let mut files = old.files.clone();
+                    files.extend(offer.files.iter().cloned());
+                    Arc::new(Offer { files })
+                };
                 let offer = match &self.x.dialog {
                     // Files that come in while a report is open (a second drop) join it.
-                    Some(Dialog::M3u(old)) => {
-                        let mut files = old.files.clone();
-                        files.extend(offer.files.iter().cloned());
-                        Arc::new(Offer { files })
-                    }
-                    // Typed changes are not thrown away for it.
-                    Some(d) if d.has_changes() => {
-                        eprintln!("[m3u] a dialog with changes is open: the import is dropped");
+                    Some(Dialog::M3u(old)) => join(old),
+                    // It waits until that dialog closes (`held_import`).
+                    Some(d) if d.holds_work() => {
+                        self.x.m3u_held =
+                            Some(self.x.m3u_held.as_ref().map_or(offer.clone(), join));
                         return Task::none();
                     }
                     _ => offer,

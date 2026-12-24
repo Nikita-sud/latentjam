@@ -295,7 +295,7 @@ impl App {
                             self.x.stats = None;
                             tasks.push(self.load_plays());
                         }
-                        if self.x.dialog.as_ref().is_some_and(|d| d.has_changes()) {
+                        if self.x.dialog.as_ref().is_some_and(|d| d.holds_work()) {
                             tasks
                                 .push(self.show_snack(s::history_import_imported(report.imported)));
                         } else {

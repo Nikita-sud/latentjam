@@ -183,6 +183,19 @@ pub enum Dialog {
 }
 
 impl Dialog {
+    /// What nobody asked for just now does not take its place: it holds typed words, or work
+    /// that is still going on, or tells how that went.
+    pub(super) fn holds_work(&self) -> bool {
+        match self {
+            Dialog::Name { .. }
+            | Dialog::Tags { saving: true, .. }
+            | Dialog::Bulk { saving: true, .. } => true,
+            Dialog::Bulk { form: Some(f), .. } if f.result.is_some() => true,
+            Dialog::AddFile(ask) => ask.copying.is_some(),
+            _ => self.has_changes(),
+        }
+    }
+
     /// Closing it would lose typed changes.
     pub(super) fn has_changes(&self) -> bool {
         match self {

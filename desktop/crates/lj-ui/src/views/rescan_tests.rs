@@ -378,6 +378,47 @@ fn over_the_big_player_no_key_reaches_the_page_behind_it() {
     assert_eq!(a.list.sel.len(), 1);
 }
 
+/// "Import M3U"'s answer for one file that holds the song "A".
+fn offer(a: &App, root: &std::path::Path, name: &str) -> Message {
+    let file: PathBuf = root.join(name);
+    std::fs::write(&file, format!("#EXTM3U\n{}\n", six()[0].path.display())).unwrap();
+    Message::M3u(M3::Read(Arc::new(read_files(&[file], &a.lib.tracks))))
+}
+
+#[test]
+fn a_playlist_file_waits_for_the_dialog_that_holds_work() {
+    use crate::app::tagform::{Field, TagForm};
+    let root = scratch("rescan-m3u");
+    let mut a = window(&root, six());
+    let editor = |a: &mut App, saving: bool| {
+        let tags = lj_tags::TagSnapshot::new(lj_tags::TagFormat::Flac, "FLAC");
+        let mut form = TagForm::new(PathBuf::new(), six()[0].id.0.clone(), &tags);
+        form.set(Field::Title, "Typed".into());
+        a.x.dialog = Some(Dialog::Tags {
+            song: subject(),
+            form: Some(Box::new(form)),
+            error: None,
+            saving,
+            discard: false,
+        });
+    };
+    for saving in [true, false] {
+        editor(&mut a, saving);
+        for name in ["one.m3u", "two.m3u"] {
+            let m = offer(&a, &root, name);
+            let _ = a.update(m);
+            assert!(matches!(a.x.dialog, Some(Dialog::Tags { .. })), "{saving}");
+        }
+        let _ = a.update(Message::X(X::Discard));
+        let Some(Dialog::M3u(offer)) = &a.x.dialog else {
+            panic!("the files waited, saving: {saving}");
+        };
+        assert_eq!(offer.files.len(), 2);
+        let _ = a.update(Message::X(X::Cancel));
+        assert!(a.x.dialog.is_none());
+    }
+}
+
 fn mix_of(a: &App, songs: &[usize]) -> Arc<[String]> {
     a.ids(songs).into()
 }

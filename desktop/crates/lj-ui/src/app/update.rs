@@ -82,6 +82,7 @@ impl App {
         if self.list.sel.revision() != picked && !self.list.sel.is_empty() {
             self.queue_sel = None;
         }
+        let held = self.held_import();
         // A change of the lists refused while a duplicate merge writes them is said, not dropped
         // without a word.
         let refused = if std::mem::take(&mut self.x.stores.refused) {
@@ -106,6 +107,7 @@ impl App {
         self.selected_songs();
         let task = Task::batch([
             task,
+            held,
             refused,
             left_restore,
             left_clearing,
@@ -749,6 +751,17 @@ impl App {
                 self.routed(keys::action(&key, mods, cfg!(target_os = "macos")))
             }
         }
+    }
+
+    /// Playlist files that waited for a dialog: offered now that none is open.
+    fn held_import(&mut self) -> Task<Message> {
+        if self.x.dialog.is_some() {
+            return Task::none();
+        }
+        let Some(offer) = self.x.m3u_held.take() else {
+            return Task::none();
+        };
+        self.update_m3u(super::m3u::M3::Read(offer))
     }
 
     /// What a key or a menu bar command asks for, sent where it belongs.
