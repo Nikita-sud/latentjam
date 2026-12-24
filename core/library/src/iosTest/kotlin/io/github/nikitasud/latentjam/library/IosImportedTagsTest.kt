@@ -141,6 +141,48 @@ class IosImportedTagsTest {
         assertEquals("Song", scanned("song.opus", song + ByteArray(300_000)).title)
     }
 
+    /** A silent MP3 of 2.6 s behind an ID3v2.2 tag with [frames], all Latin-1. */
+    private fun mp3WithOldTag(vararg frames: Pair<String, String>): ByteArray {
+        val tag = ByteArraySink()
+        for ((id, text) in frames) {
+            val body = byteArrayOf(0) + text.encodeToByteArray()
+            tag.write(id.encodeToByteArray() + byteArrayOf(0, 0, body.size.toByte()) + body)
+        }
+        val out = ByteArraySink()
+        out.write("ID3".encodeToByteArray() + byteArrayOf(2, 0, 0))
+        out.write(byteArrayOf(0, 0, (tag.size ushr 7).toByte(), (tag.size and 0x7F).toByte()))
+        out.write(tag.toByteArray())
+        // MPEG-1 Layer III, 128 kbps, 44.1 kHz, 417 bytes a frame; a frame of zeros is silence.
+        val frame = byteArrayOf(0xFF.toByte(), 0xFB.toByte(), 0x90.toByte(), 0xC4.toByte()) + ByteArray(413)
+        repeat(100) { out.write(frame) }
+        return out.toByteArray()
+    }
+
+    @Test
+    fun anId3v22TagGivesTrackDiscAlbumArtistYearAndGenre() {
+        val track = scanned(
+            "song.mp3",
+            mp3WithOldTag(
+                "TT2" to "Song", "TP1" to "Singer", "TAL" to "Album", "TP2" to "Various Artists",
+                "TRK" to "3/12", "TPA" to "2/2", "TYE" to "1987", "TCO" to "(17)",
+            ),
+        )
+        assertEquals("Singer", track.artist)
+        assertEquals("Album", track.album)
+        assertEquals("Various Artists", track.albumArtist)
+        assertEquals(3, track.trackNumber)
+        assertEquals(2, track.discNumber)
+        assertEquals(1987, track.year)
+        assertEquals("Rock", track.genre)
+    }
+
+    @Test
+    fun anId3v22GenreIsNamedInEveryFormItTakes() {
+        for ((written, shown) in listOf("Trip Hop" to "Trip Hop", "17" to "Rock", "(17)" to "Rock", "250" to null)) {
+            assertEquals(shown, scanned("song.mp3", mp3WithOldTag("TAL" to "Album", "TCO" to written)).genre, written)
+        }
+    }
+
     private companion object {
         const val PACKETS_A_SECOND = 50
     }
