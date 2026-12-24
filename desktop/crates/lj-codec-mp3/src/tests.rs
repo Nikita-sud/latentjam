@@ -394,3 +394,35 @@ fn a_tag_frame_with_no_frames_counted_does_not_end_the_track() {
         assert!(d.duration_ms().unwrap() > 500, "{:?}", d.duration_ms());
     }
 }
+
+/// A source that counts how often it is read.
+struct Counted(Cursor<Vec<u8>>, std::rc::Rc<std::cell::Cell<usize>>);
+
+impl std::io::Read for Counted {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.1.set(self.1.get() + 1);
+        self.0.read(buf)
+    }
+}
+
+impl std::io::Seek for Counted {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.0.seek(to)
+    }
+}
+
+/// Junk full of bytes that could start a frame, before the first frame and between two, is
+/// searched from memory, not with a read for every byte.
+#[test]
+fn long_runs_of_sync_bytes_are_searched_from_memory() {
+    let stream = layer3_stream(&l3(44100, JOINT, false, 20), 3);
+    let run = vec![0xFF; 1 << 20];
+    let file = [&run[..], &stream, &run, &stream].concat();
+    let len = file.len();
+    let reads = std::rc::Rc::new(std::cell::Cell::new(0));
+    let mut r = Mp3Reader::new(Counted(Cursor::new(file), reads.clone())).unwrap();
+    let mut buf = Vec::new();
+    while r.read_block(&mut buf).unwrap() > 0 {}
+    assert!(r.damaged_frames() > 0);
+    assert!(reads.get() < len / 10_000, "{} reads", reads.get());
+}

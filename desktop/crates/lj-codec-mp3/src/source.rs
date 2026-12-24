@@ -53,6 +53,15 @@ impl<R: Read + Seek> Source<R> {
         Ok(self.buf.get(start..end.min(self.filled)).unwrap_or(&[]))
     }
 
+    /// Every byte in memory from file offset `pos` on: at least `n`, fewer only where the file
+    /// ends. For searches, which take what is there instead of asking for a fixed length anew
+    /// at every step.
+    pub(crate) fn resident(&mut self, pos: u64, n: usize) -> io::Result<&[u8]> {
+        self.window(pos, n)?;
+        let start = pos.min(self.len).saturating_sub(self.base) as usize;
+        Ok(self.buf.get(start..self.filled).unwrap_or(&[]))
+    }
+
     /// Makes `[pos, pos + n)` resident, keeping already buffered bytes after `pos`.
     fn load(&mut self, pos: u64, n: usize) -> io::Result<()> {
         let have_end = self.base + self.filled as u64;

@@ -48,7 +48,7 @@ impl<R: Read + Seek> Walker<R> {
             .min(region.start.saturating_add(MAX_LEADING_JUNK));
         let mut pos = region.start;
         while pos + 4 <= limit {
-            let w = src.window(pos, 64 * 1024)?;
+            let w = src.resident(pos, 4)?;
             if w.len() < 4 {
                 break;
             }
@@ -210,7 +210,7 @@ impl<R: Read + Seek> Walker<R> {
         let mut pos = from;
         let mut tag_bytes = 0u64;
         while pos + 4 <= end {
-            let w = self.src.window(pos, 64 * 1024)?;
+            let w = self.src.resident(pos, 4)?;
             if w.len() < 4 {
                 break;
             }
