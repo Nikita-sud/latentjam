@@ -435,7 +435,8 @@ public data class LibraryCatalog(
         /**
          * [parts], this title's tracks by folder, with the discs of one set as one release again: the folders side
          * by side in one folder whose numbered tracks all state their disc, when no two of them hold the same disc.
-         * Two editions side by side both begin at disc one and stay apart, as does a folder that names no disc.
+         * Where two do, as two editions side by side or a folder of other music with a copy in it, the sets are looked
+         * for by the folders' names ([DISC_FOLDER_NAMES]). A folder whose tracks name no disc stays on its own.
          */
         private fun List<TrackDescriptor>.withDiscFoldersJoined(
             parts: Map<String, List<TrackDescriptor>>,
@@ -446,9 +447,18 @@ public data class LibraryCatalog(
                 .groupBy { (_, tracks) -> parentFolder(tracks.first().folderPath) }
             for ((parent, discFolders) in siblings) {
                 if (parent == null || discFolders.size < 2) continue
-                val discs = discFolders.flatMap { (_, tracks) -> tracks.mapNotNull { it.discNumber }.distinct() }
-                if (discs.size != discs.distinct().size) continue
-                for ((part, _) in discFolders) setOfPart[part] = releaseKey(DISC_SET_RELEASE, parent)
+                var apart = discFolders
+                for (nameOf in DISC_FOLDER_NAMES) {
+                    for ((name, set) in apart.groupBy { (_, tracks) -> nameOf(tracks) }) {
+                        if (name == null || set.size < 2) continue
+                        val discs = set.flatMap { (_, tracks) -> tracks.mapNotNull { it.discNumber }.distinct() }
+                        if (discs.size != discs.distinct().size) continue
+                        // No path has two slashes in a row, so a name is never taken for a folder.
+                        val release = releaseKey(DISC_SET_RELEASE, if (name.isEmpty()) parent else "$parent//$name")
+                        for ((part, _) in set) setOfPart[part] = release
+                    }
+                    apart = apart.filterNot { (part, _) -> part in setOfPart }
+                }
             }
             if (setOfPart.isEmpty()) return parts
             return groupBy { track ->
@@ -456,6 +466,43 @@ public data class LibraryCatalog(
                 setOfPart[part] ?: part
             }
         }
+
+        /**
+         * What the folders of one set have in common, tried in this order: nothing but the folder they lie in; the
+         * whole name but for the disc's number ("Box CD1", "Box CD2"); the name up to that number, for discs with
+         * names of their own ("CD1 - The Beginning", "CD2 - The End"). Null for a folder whose name does not tell.
+         */
+        private val DISC_FOLDER_NAMES: List<(List<TrackDescriptor>) -> String?> = listOf(
+            { _ -> "" },
+            { tracks -> tracks.discFolder()?.let { (name, number) -> name.replaceRange(number, "#") } },
+            { tracks ->
+                tracks.discFolder()
+                    ?.takeIf { (name, number) -> isDiscMark(name, number.first) }
+                    ?.let { (name, number) -> name.substring(0, number.first) + "#" }
+            },
+        )
+
+        /** The name of these tracks' folder and where their disc's number stands in it; null when it does not. */
+        private fun List<TrackDescriptor>.discFolder(): Pair<String, IntRange>? {
+            val disc = mapNotNull { it.discNumber }.distinct().singleOrNull()?.toString() ?: return null
+            val name = first().folderPath.orEmpty().trim('/').substringAfterLast('/').lowercase()
+            val numbers = DIGITS.findAll(name).map { it.range }
+                .filter { name.substring(it).trimStart('0') == disc }
+                .toList()
+            // In "Disc 2 of 2" the first number is the disc's; without such a word it is usually the last.
+            val number = numbers.firstOrNull { isDiscMark(name, it.first) } ?: numbers.lastOrNull() ?: return null
+            return name to number
+        }
+
+        /** Whether what stands before [at] in [name] ends in a word for a disc. */
+        private fun isDiscMark(name: String, at: Int): Boolean {
+            val before = name.substring(0, at).trimEnd { !it.isLetter() }
+            return DISC_MARKS.any { before.endsWith(it) }
+        }
+
+        private val DIGITS = Regex("[0-9]+")
+
+        private val DISC_MARKS = listOf("cd", "disc", "disk", "dvd")
 
         private fun List<TrackDescriptor>.stateTheirDiscs(): Boolean =
             any { it.trackNumber != null } && none { it.trackNumber != null && it.discNumber == null }
