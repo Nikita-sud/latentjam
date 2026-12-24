@@ -32,7 +32,8 @@ internal class CrossfadeSettings {
      * Which ends of each queue row may fade, by the row's player index; see [queueFadeEdges]. A
      * missing row fades both. Published by the controller from its copy of the timeline, so for
      * the moment a reorder takes to reach it (one IPC round trip) an index may name the row's old
-     * place; the envelope's slew turns such a brief mismatch into a glide, not a step.
+     * place; at a track's end the envelope's slew turns such a brief mismatch into a glide, not a
+     * step. A track's start is read here once, with its first samples ([startRiseMs]).
      */
     @Volatile var edges: Map<Int, FadeEdges> = emptyMap()
 
@@ -493,6 +494,9 @@ internal class CrossfadeAudioProcessor(
         val durationUs = segment.stream?.durationUs?.takeIf { it > 0L && it != C.TIME_UNSET && !understated } ?: 0L
         val durationMs = durationUs / 1000L
         val edges = settings.edgesAt(segment.stream?.mediaIndex)
+        // How this track begins is settled with its first samples; a later queue edit or slider change
+        // neither lowers a level it has reached nor cuts its rise short.
+        segment.startMs = startRiseMs(segment.startMs, fadeMs, edges)
         val targetGain = settings.gainOf(mediaId)
         // The slot an opening may be read from is published BEFORE the plan is read for this buffer:
         // the coordinator withdraws a plan and only then picks a free slot, so either it sees this
@@ -550,8 +554,8 @@ internal class CrossfadeAudioProcessor(
                 if (mediaUs < segment.riseFromUs + segment.riseUs) {
                     envelope = overlapInGain((mediaUs - segment.riseFromUs).toFloat() / segment.riseUs)
                 }
-            } else if (fadeMs > 0L && edges.fadeIn) {
-                envelope = crossfadeFactor(mediaUs / 1000L, durationMs, fadeMs, fadeIn = true, fadeOut = false)
+            } else if (segment.startMs > 0L) {
+                envelope = crossfadeFactor(mediaUs / 1000L, durationMs, segment.startMs, fadeIn = true, fadeOut = false)
             }
             val activeMix = segment.mix
             var introIndex = -1
@@ -673,6 +677,9 @@ internal class CrossfadeAudioProcessor(
 
         /** Where in the track that rise began: its first sound. */
         var riseFromUs = 0L
+
+        /** The length of this track's plain rise, settled with its first samples; see [startRiseMs]. */
+        var startMs = START_UNSETTLED
 
         var end = End.UNDECIDED
 

@@ -105,6 +105,24 @@ internal fun queueFadeEdges(
     return edges
 }
 
+/** No start settled yet: the value [startRiseMs] is first asked with. */
+internal const val START_UNSETTLED: Long = -1L
+
+/**
+ * How a track begins, for both platforms: the length of its plain rise, 0 for full level from its first sample.
+ *
+ * Settled once, when the track begins: the caller keeps the result and hands it back as [settledMs], which then
+ * stands whatever becomes of the queue ([edges]) or the slider ([fadeMs]). Asked anew under a playing track, a
+ * shuffle that takes away the album row above it would pull it down from full level into the middle of a rise, and
+ * the slider set to 0 would cut a rise short with a jump. A new start — another track, a repeat, a seek — begins
+ * from [START_UNSETTLED] again. Only the start: how a track ends stays open until its end is near.
+ */
+internal fun startRiseMs(settledMs: Long, fadeMs: Long, edges: FadeEdges): Long = when {
+    settledMs >= 0L -> settledMs
+    edges.fadeIn -> fadeMs.coerceAtLeast(0L)
+    else -> 0L
+}
+
 /** dB-linear interpolation avoids a newly measured track dropping several dB in one audio buffer. */
 internal fun normalizationRampVolume(
     from: Float,
@@ -181,7 +199,8 @@ internal fun overlapKnee(presence: Float): Float =
  *
  * The start is the rest of the overlap that brought the track in ([riseMs], a sine rise on its own
  * position), else nothing at all for a track that came in through an overlap ([joinedByOverlap]:
- * its rise is over and it must not fade in again), else the plain fade-in. The end follows an
+ * its rise is over and it must not fade in again), else the plain fade-in over [startMs], as settled
+ * when the track began ([startRiseMs]); left out, the start [fadeMs] and [edges] give now. The end follows an
  * overlap's out-curve whenever one is cued, sounding or let go ([curveMs]) — 1 until that overlap
  * begins — and the plain fade-out only when there is none. An overlap is often shorter than the
  * slider (a third of a short neighbour); a plain fade before it would sink the track and the curve
@@ -201,12 +220,12 @@ internal fun deckEnvelope(
     riseFromMs: Long = 0L,
     curveEndMs: Long = durationMs,
     holdsCurve: Boolean = false,
+    startMs: Long = startRiseMs(START_UNSETTLED, fadeMs, edges),
 ): Float {
     val start = when {
         riseMs > 0L && positionMs < riseFromMs + riseMs -> overlapInGain((positionMs - riseFromMs).toFloat() / riseMs)
         joinedByOverlap -> 1f
-        fadeMs > 0L && edges.fadeIn -> crossfadeFactor(positionMs, durationMs, fadeMs, fadeIn = true, fadeOut = false)
-        else -> 1f
+        else -> crossfadeFactor(positionMs, durationMs, startMs, fadeIn = true, fadeOut = false)
     }
     val end = when {
         curveMs > 0L && durationMs > 0L -> {

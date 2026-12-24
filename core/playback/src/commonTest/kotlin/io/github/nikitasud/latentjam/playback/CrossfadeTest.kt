@@ -190,6 +190,41 @@ internal class CrossfadeTest {
     }
 
     @Test
+    fun howATrackBeginsIsSettledOnce() {
+        val continues = FadeEdges(fadeIn = false, fadeOut = true)
+        // Asked first: the slider's length, or none for a track that goes on from the album row above it.
+        assertEquals(12_000L, startRiseMs(START_UNSETTLED, 12_000, FadeEdges.BOTH))
+        assertEquals(0L, startRiseMs(START_UNSETTLED, 12_000, continues))
+        assertEquals(0L, startRiseMs(START_UNSETTLED, 0, FadeEdges.BOTH))
+        // Asked again, whatever the queue and the slider have become since.
+        assertEquals(0L, startRiseMs(0, 12_000, FadeEdges.BOTH), "full level stays")
+        for (fadeMs in listOf(0L, 2_000L, 6_000L, 12_000L)) {
+            assertEquals(6_000L, startRiseMs(6_000, fadeMs, FadeEdges.BOTH), "slider at $fadeMs")
+            assertEquals(6_000L, startRiseMs(6_000, fadeMs, continues), "slider at $fadeMs, in its album")
+        }
+    }
+
+    @Test
+    fun aSettledStartNeitherSinksNorJumpsWhileTheEndStaysLive() {
+        val continues = FadeEdges(fadeIn = false, fadeOut = true)
+        fun level(positionMs: Long, fadeMs: Long, edges: FadeEdges, startMs: Long) =
+            deckEnvelope(positionMs, 180_000, fadeMs, edges, 0, false, curveMs = 0, startMs = startMs)
+        // Begun at full level; shuffle at 2 s takes the album row above it away.
+        val full = startRiseMs(START_UNSETTLED, 12_000, continues)
+        assertEquals(1f, level(2_000, 12_000, continues, full))
+        assertEquals(1f, level(2_000, 12_000, FadeEdges.BOTH, startRiseMs(full, 12_000, FadeEdges.BOTH)))
+        // Begun as a 12 s rise; the slider set to 0, or lowered, at 3 s.
+        val rising = startRiseMs(START_UNSETTLED, 12_000, FadeEdges.BOTH)
+        assertEquals(0.25f, level(3_000, 12_000, FadeEdges.BOTH, rising))
+        assertEquals(0.25f, level(3_000, 0, FadeEdges.BOTH, startRiseMs(rising, 0, FadeEdges.BOTH)))
+        assertEquals(0.25f, level(3_000, 2_000, FadeEdges.BOTH, startRiseMs(rising, 2_000, FadeEdges.BOTH)))
+        // The end follows the slider and the queue as they are now.
+        assertEquals(0.5f, level(179_000, 2_000, FadeEdges.BOTH, rising))
+        assertEquals(1f, level(179_000, 0, FadeEdges.BOTH, rising))
+        assertEquals(1f, level(179_000, 2_000, FadeEdges(fadeIn = true, fadeOut = false), rising))
+    }
+
+    @Test
     fun theOverlapKneeLeavesALoneTrackUntouchedAndLimitsTwo() {
         assertEquals(1f, overlapKnee(0f))
         assertEquals(0.95f, softClip(0.95f, overlapKnee(0f)), "one track alone: no limiting")
