@@ -333,4 +333,15 @@ internal class PlaybackStartsTest {
         // Pruned at the source too: B queued again by hand later is not SMART's pick.
         assertEquals(mapOf(a to 1), positions)
     }
+
+    @Test
+    fun `a track that ends and is followed by its own row is a repeat`() {
+        // One song under repeat all.
+        assertEquals(StartCause.REPEAT, startCauseAfterMove(previousRow = 0, row = 0, StartCause.AUTO_ADVANCE))
+        // Two rows: playback moved on, also from the last back to the first.
+        assertEquals(StartCause.AUTO_ADVANCE, startCauseAfterMove(previousRow = 0, row = 1, StartCause.AUTO_ADVANCE))
+        assertEquals(StartCause.AUTO_ADVANCE, startCauseAfterMove(previousRow = 1, row = 0, StartCause.AUTO_ADVANCE))
+        // Next on the only row is still the listener's Next.
+        assertEquals(StartCause.SKIP_NEXT, startCauseAfterMove(previousRow = 0, row = 0, StartCause.SKIP_NEXT))
+    }
 }

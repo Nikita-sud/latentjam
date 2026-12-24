@@ -134,6 +134,14 @@ internal class PlaybackStartLedger {
 }
 
 /**
+ * What to book for the row at [row] that playback has moved on to from the one at [previousRow] because of [cause]. A
+ * track that ended and is followed by its own row (a queue of one under repeat all) is played again, not advanced to:
+ * Media3 reports that on Android as a repeat too, whichever repeat mode is on.
+ */
+internal fun startCauseAfterMove(previousRow: Int, row: Int, cause: StartCause): StartCause =
+    if (cause == StartCause.AUTO_ADVANCE && row == previousRow) StartCause.REPEAT else cause
+
+/**
  * Whether moving a queue row from [from] to [to] (its index after the move) asked to hear it sooner:
  * it lands ahead of the row playing at [current] and either moved up, or came from the rows already
  * played, which playback would otherwise never reach again. A row moved later, or behind the

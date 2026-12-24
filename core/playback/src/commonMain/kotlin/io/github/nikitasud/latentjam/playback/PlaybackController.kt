@@ -56,7 +56,7 @@ public enum class StartCause {
     /** The listener pressed Previous and playback returned to this track. */
     SKIP_PREVIOUS,
 
-    /** Repeat-one played the same track again. */
+    /** The same track played again by itself: repeat-one, or a queue of one track under repeat-all. */
     REPEAT,
 
     /**
