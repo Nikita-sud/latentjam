@@ -546,7 +546,9 @@ internal object Mp4TagCodec : TagCodec {
         if (value == null) return
         val stored = texts(items, type)
         if (value.isNotEmpty() && stored.joinToString("; ") == value) return
-        val values = value.takeIf { separate && stored.size > 1 }?.let(JoinedValues::of) ?: return setText(items, type, value)
+        if (value.isEmpty() || stored.size <= 1) return setText(items, type, value)
+        // Never through [setText], which keeps an item whose first value is this one, the others with it.
+        val values = (if (separate) JoinedValues.of(value) else null) ?: listOf(value)
         replaceItem(items, type, Mp4Box.container(type, values.map { dataBox(TEXT, it.encodeToByteArray()) }))
     }
 

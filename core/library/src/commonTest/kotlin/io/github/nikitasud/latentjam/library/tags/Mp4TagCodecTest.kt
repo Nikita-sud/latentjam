@@ -92,6 +92,20 @@ internal class Mp4TagCodecTest {
     }
 
     @Test
+    fun aListCutDownToItsFirstValueHoldsThatValueAlone() {
+        val file = Mp4Fixtures.file(
+            listOf(Mp4Fixtures.text("©nam", "Song"), list("©gen", "Rock", "Jazz"), list("©ART", "A", "B"), list("aART", "C", "D")),
+        )
+        for (edits in listOf(TagEdits(genre = "Rock"), TagEdits(title = "Other", genre = "Rock"))) {
+            val out = CodecAssertions.assertWriteMatchesExpectation(codec, file, edits)
+            assertEquals(listOf(listOf("Rock")), values(out, "©gen"))
+        }
+        val out = CodecAssertions.assertWriteMatchesExpectation(codec, file, TagEdits(artist = "A", albumArtist = "C"))
+        assertEquals(listOf(listOf("A")), values(out, "©ART"))
+        assertEquals(listOf(listOf("C")), values(out, "aART"))
+    }
+
+    @Test
     fun anEditedGenreListKeepsOneValueEach() {
         val file = Mp4Fixtures.file(listOf(Mp4Fixtures.text("©nam", "Song"), list("©gen", "Rock", "Jazz", "Blues")))
         val out = CodecAssertions.assertWriteMatchesExpectation(codec, file, TagEdits(genre = "Rock; Jazz; Soul"))
