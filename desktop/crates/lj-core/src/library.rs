@@ -226,10 +226,24 @@ struct CacheEntry {
     /// more, and stands until that read succeeds.
     #[serde(default)]
     original_read: bool,
+    /// Of a file [`length_was_guessed`] names: read by a version that measures it. An entry
+    /// without it is read once more, as above.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    length_read: bool,
     /// When the song joined the library, unless that is `mtime_ms`: a second copy of what
     /// [`added`] keeps, for when that file is lost.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     added_ms: Option<i64>,
+}
+
+/// Raw AAC and AIFF, whose lengths earlier versions took from bytes that looked like an MP3
+/// header.
+fn length_was_guessed(path: &Path) -> bool {
+    path.extension().is_some_and(|e| {
+        ["aac", "aif", "aiff", "aifc"]
+            .iter()
+            .any(|k| e.eq_ignore_ascii_case(k))
+    })
 }
 
 impl CacheEntry {
@@ -313,7 +327,7 @@ fn scan_dated(
         match entry {
             Some(mut e) if e.size == f.size && e.mtime_ms == f.mtime_ms => {
                 e.key = key;
-                if e.original_read {
+                if e.original_read && (e.length_read || !length_was_guessed(&f.path)) {
                     entries.push(Some(e));
                 } else {
                     entries.push(None);
@@ -485,6 +499,7 @@ fn read_tags_parallel(
                     tags,
                     failed,
                     original_read: true,
+                    length_read: length_was_guessed(&f.path),
                     added_ms: None,
                 };
                 out.lock().unwrap().push((i, entry));
@@ -906,6 +921,29 @@ pub(crate) mod tests {
         let r = scan(folders, &cache, &Busy, &mut |_| {});
         assert_eq!((r.tracks[0].title.as_str(), r.stats.failed), ("T a.mp3", 0));
         assert_eq!(scan_of(folders, &cache, &reader).stats.tags_read, 2);
+        assert_eq!(scan_of(folders, &cache, &reader).stats.tags_read, 0);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// A cache written when the lengths of raw AAC and AIFF files were guesses: those files are
+    /// read once more, the others are not.
+    #[test]
+    fn lengths_once_guessed_are_read_again_once() {
+        let root = temp_dir("guessed-lengths");
+        let music = root.join("music");
+        fs::create_dir_all(&music).unwrap();
+        for name in ["a.AAC", "b.aif", "c.aiff", "d.aifc", "e.mp3", "f.flac"] {
+            fs::write(music.join(name), b"x").unwrap();
+        }
+        let cache = root.join("cache");
+        let reader = CountingReader(AtomicUsize::new(0));
+        let folders = std::slice::from_ref(&music);
+        scan_of(folders, &cache, &reader);
+        assert_eq!(scan_of(folders, &cache, &reader).stats.tags_read, 0);
+        let file = cache.join(CACHE_FILE);
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(&file, text.replace(",\"length_read\":true", "")).unwrap();
+        assert_eq!(scan_of(folders, &cache, &reader).stats.tags_read, 4);
         assert_eq!(scan_of(folders, &cache, &reader).stats.tags_read, 0);
         let _ = fs::remove_dir_all(root);
     }
