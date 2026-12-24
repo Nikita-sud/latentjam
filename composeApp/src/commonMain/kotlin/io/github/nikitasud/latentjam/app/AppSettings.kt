@@ -728,6 +728,11 @@ data class ResumePlayback(
     val smartContinuationIds: Set<String> = emptySet(),
     /** SMART's plan position for rows in [queueTrackIds] it recommended; absent from older sessions. */
     val smartPlanPositions: Map<String, Int> = emptyMap(),
+    /**
+     * Which queue of the running player this describes ([io.github.nikitasud.latentjam.playback.NowPlaying.queueId]).
+     * For [HeldResumeQueue] only: it means nothing in another run, so it is never stored.
+     */
+    val queueId: Long = 0L,
 )
 
 /** True when persistence can update only the small position field and retain queue metadata. */

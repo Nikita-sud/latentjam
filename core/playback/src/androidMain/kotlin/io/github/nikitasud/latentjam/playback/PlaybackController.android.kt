@@ -107,6 +107,9 @@ internal class AndroidPlaybackController(
     /** Main-thread-owned identity of the queue used to reject stale SMART inference results. */
     private var queueGeneration = 0L
 
+    /** See [NowPlaying.queueId]; set anew before the player gets the queue, so that no state shows it under the old one. */
+    private var queueId = 0L
+
     /**
      * Remembers a companion-policy invalidation that arrived before SMART had a queue to prune.
      * Playlist loading and launch restore are concurrent; dropping that early signal would restore
@@ -224,7 +227,11 @@ internal class AndroidPlaybackController(
         // Such a queue is the listener choosing music as much as a tap in the app is. The replayed value is of a
         // queue from before this controller, and no choice made since.
         mainScope.launch {
-            AndroidPlaybackStarts.externalQueues.drop(1).collect { userChoices.incrementAndGet() }
+            AndroidPlaybackStarts.externalQueues.drop(1).collect {
+                userChoices.incrementAndGet()
+                // Also here: a queue that is not found in the player exactly as announced is never adopted.
+                queueId++
+            }
         }
         // The service owns the pause fade for every source; a pause on its way shows as paused.
         mainScope.launch {
@@ -661,6 +668,7 @@ internal class AndroidPlaybackController(
                 poolById = prepared.byId
                 beginFreshRecoveryAttempt()
                 queueGeneration++
+                queueId++
                 val committedQueueGeneration = queueGeneration
 
                 // A manual play request creates new rows, even when their track ids overlap.
@@ -1196,6 +1204,7 @@ internal class AndroidPlaybackController(
             // retain descriptors for both so queue/state reconstruction never loses those rows.
             poolById = if (queued.isEmpty()) prepared.third else prepared.third.plusTracks(queued.map { it.track })
             queueGeneration++
+            queueId++
             beginFreshRecoveryAttempt()
             this@AndroidPlaybackController.smartContinuationIds.apply {
                 clear()
@@ -1265,6 +1274,8 @@ internal class AndroidPlaybackController(
         beginFreshRecoveryAttempt()
         queueGeneration++
         mode = nextMode
+        // SMART's queue is one it builds, and leaving it brings the source back; shuffle only orders the same rows.
+        if (previousMode == ShuffleMode.SMART || nextMode == ShuffleMode.SMART) queueId++
         var topUpSmartQueue = false
         controller?.let { player ->
             val sourceOrder = sourceOrderForShuffleTransition(
@@ -1694,6 +1705,7 @@ internal class AndroidPlaybackController(
             return
         }
 
+        queueId++
         val source = resume.sourceTracks ?: resume.tracks
         pool = source
         // The live SMART queue can contain generated rows absent from its canonical source.
@@ -1741,6 +1753,7 @@ internal class AndroidPlaybackController(
         awaitingRestore.clear()
         beginFreshRecoveryAttempt()
         queueGeneration++
+        queueId++
     }
 
     /** Coarse position refresh while playing; idle otherwise. */
@@ -1799,6 +1812,7 @@ internal class AndroidPlaybackController(
             pausedAtItemEnd = pausedAtEndOfId != null && player?.playWhenReady == false &&
                 player.currentMediaItem?.mediaId == pausedAtEndOfId,
             awaitsSavedQueue = awaitingRestore.awaitsSavedQueue(playing = player?.playWhenReady == true),
+            queueId = queueId,
         )
     }
 

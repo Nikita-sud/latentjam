@@ -115,6 +115,9 @@ public const val PREVIOUS_RESTART_THRESHOLD_MS: Long = 3_000L
  *   to the next row instead.
  * @property awaitsSavedQueue The player holds only what the listener queued by hand while it was empty, and none of it
  *   has played. A restore of the saved queue adds these rows to it; until then they do not replace that queue.
+ * @property queueId Which queue this is: another number for each queue put into the player as a whole (a start, a
+ *   restore, one from outside the app, and the one SMART builds or leaves when it is switched on or off). Rows added,
+ *   removed, moved or shuffled leave it the same, however few of the first rows remain.
  */
 public data class NowPlaying(
     public val track: TrackDescriptor? = null,
@@ -132,6 +135,7 @@ public data class NowPlaying(
     public val playbackStart: PlaybackStart? = null,
     public val pausedAtItemEnd: Boolean = false,
     public val awaitsSavedQueue: Boolean = false,
+    public val queueId: Long = 0L,
 )
 
 /**

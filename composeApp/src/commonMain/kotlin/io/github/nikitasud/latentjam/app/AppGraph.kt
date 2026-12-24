@@ -451,6 +451,7 @@ object AppGraph {
                             smartPlanPositions = if (persistableLiveQueue == null) emptyMap() else {
                                 now.smartPlanPositions.mapKeys { (id, _) -> id.value }
                             },
+                            queueId = now.queueId,
                         )
                     }
                 }

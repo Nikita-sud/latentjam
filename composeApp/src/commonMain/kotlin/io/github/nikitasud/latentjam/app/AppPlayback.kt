@@ -342,6 +342,8 @@ private suspend fun settleHeldResumeQueue(
                 queueIndex = now.queueIndex,
                 smartContinuationIds = now.smartContinuationIds.mapTo(HashSet()) { it.value },
                 smartPlanPositions = now.smartPlanPositions.mapKeys { (id, _) -> id.value },
+                sourceQueueTrackIds = now.sourceQueue.map { it.id.value },
+                queueId = now.queueId,
             ),
         )
     }

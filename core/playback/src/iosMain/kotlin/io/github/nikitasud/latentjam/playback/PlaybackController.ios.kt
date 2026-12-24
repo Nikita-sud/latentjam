@@ -777,6 +777,9 @@ internal class IosPlaybackController(
     /** Invalidates a SMART result whenever the queue or its candidate universe is replaced. */
     private var queueGeneration: Long = 0L
 
+    /** See [NowPlaying.queueId]. */
+    private var queueId = 0L
+
     /** See Android: policy may change while launch restore has not installed its queue yet. */
     private var smartFutureInvalidationPending: Boolean = false
 
@@ -921,6 +924,7 @@ internal class IosPlaybackController(
                 }
             }
             queueGeneration++
+            val previousQueueId = queueId++
             val requestedIndex = queueIndex
             var loaded = loadPlayableFrom(
                 startIndex = requestedIndex,
@@ -949,6 +953,7 @@ internal class IosPlaybackController(
                 smartRemovedIds.addAll(previousRemovals)
                 pool = previousPool
                 queueGeneration++
+                queueId = previousQueueId
                 loaded = restorePreviousPlayback(
                     previousIndex = previousIndex,
                     previousPositionMs = previousPositionMs,
@@ -1519,6 +1524,7 @@ internal class IosPlaybackController(
         mediaStartRefusedIds.clear()
         queueIndex = restorePlan.currentIndex
         queueGeneration++
+        queueId++
         val refillAfterPendingInvalidation = mode == ShuffleMode.SMART &&
             smartFutureInvalidationPending
         if (refillAfterPendingInvalidation) {
@@ -1560,6 +1566,8 @@ internal class IosPlaybackController(
         // Invalidate an inference started under the previous mode before it can publish.
         pendingAdvance.invalidate()
         queueGeneration++
+        // SMART's queue is one it builds, and leaving it brings the source back; shuffle only orders the same rows.
+        if (mode == ShuffleMode.SMART || requested == ShuffleMode.SMART) queueId++
         mode = requested
         val current = queue.getOrNull(queueIndex)
         var topUpSmartQueue = false
@@ -2811,6 +2819,7 @@ internal class IosPlaybackController(
             pausedAtItemEnd = !playing && endedItemGeneration != NO_ENDED_ITEM &&
                 endedItemGeneration == playbackItemGeneration,
             awaitsSavedQueue = awaitingRestore.awaitsSavedQueue(playing),
+            queueId = queueId,
         )
         publishNowPlayingInfo(track)
     }

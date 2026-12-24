@@ -122,10 +122,11 @@ class ResumePlaybackPersistenceTest {
 
     @Test
     fun `a new queue or an emptied one ends the hold and is stored as it is`() = runTest {
-        val another = live(listOf("b", "a"), 0)
+        // Two of the same rows, but started by the listener.
+        val another = live(listOf("b", "a"), 0).copy(queueId = 1)
         val newQueue = MutableStateFlow(onInternalStorageOnly())
         assertEquals(
-            listOf(stored, another, another.copy(queueTrackIds = listOf("a", "b", "c"), trackId = "a")),
+            listOf(stored, another.copy(queueId = 0), another.copy(queueId = 0, queueTrackIds = listOf("a", "b", "c"), trackId = "a")),
             // The last one is the restored rows again, but by the listener's hand: no hold is left to widen it.
             listOf(null, live(listOf("a", "b", "c"), 0, 5_000), another, another.copy(queueTrackIds = listOf("a", "b", "c"), trackId = "a"))
                 .asFlow().resumePlaybackWrites(newQueue).toList(),
@@ -140,6 +141,66 @@ class ResumePlaybackPersistenceTest {
         assertEquals(null, emptied.value)
     }
 
+    /** What is stored for the last of [queues], shown one after another with the hold in force. */
+    private suspend fun storedAfter(hold: MutableStateFlow<HeldResumeQueue?>, vararg queues: ResumePlayback) =
+        queues.toList().asFlow().resumePlaybackWrites(hold).toList().last()
+
+    @Test
+    fun `an edit in a held queue leaves the waiting rows where they stood`() = runTest {
+        val restored = live(listOf("a", "b", "c"), 0)
+        for ((edited, expected) in listOf(
+            // Play next, once and twice; also of a track that is in the queue already.
+            listOf("a", "x", "b", "c") to listOf("a", "x", "card-1", "b", "card-2", "c"),
+            listOf("a", "y", "x", "b", "c") to listOf("a", "y", "x", "card-1", "b", "card-2", "c"),
+            listOf("a", "c", "b", "c") to listOf("a", "c", "card-1", "b", "card-2", "c"),
+            // Removed, moved, and all of the restored rows gone.
+            listOf("a", "c") to listOf("a", "card-1", "card-2", "c"),
+            listOf("b", "c") to listOf("card-1", "b", "card-2", "c"),
+            listOf("c", "a", "b") to listOf("c", "a", "card-1", "b", "card-2"),
+            listOf("x") to listOf("card-1", "card-2", "x"),
+            // A row of the card that is visible by now and queued by hand waits no longer.
+            listOf("a", "card-2", "b", "c") to listOf("a", "card-2", "card-1", "b", "c"),
+        )) {
+            val hold = MutableStateFlow(onInternalStorageOnly())
+            for (index in edited.indices) {
+                val written = storedAfter(hold, restored, live(edited, index))
+                assertEquals(expected, written?.queueTrackIds)
+                assertEquals(edited[index], written?.trackId)
+                assertEquals(edited[index], written?.queueTrackIds?.get(written.queueIndex))
+            }
+            assertEquals(true, hold.value != null)
+        }
+    }
+
+    @Test
+    fun `a row queued before the restore does not end the hold`() = runTest {
+        val hold = MutableStateFlow(onInternalStorageOnly())
+        val written = storedAfter(hold, live(listOf("a", "x", "b", "c"), 0))
+        assertEquals(listOf("a", "x", "card-1", "b", "card-2", "c"), written?.queueTrackIds)
+        // Another queue that only happens to have the rows is not the restored one.
+        val other = live(listOf("z", "a", "b", "c"), 0)
+        assertEquals(other, storedAfter(MutableStateFlow(onInternalStorageOnly()), other))
+    }
+
+    @Test
+    fun `the same rows started anew are a new queue`() = runTest {
+        val hold = MutableStateFlow(onInternalStorageOnly())
+        val restored = live(listOf("a", "b", "c"), 0)
+        assertEquals(restored, storedAfter(hold, restored, restored.copy(queueId = 1)))
+        assertEquals(null, hold.value)
+    }
+
+    @Test
+    fun `a queued row joins the source and loses a stored SMART mark`() = runTest {
+        val edited = live(listOf("a", "c", "b"), 0).copy(
+            sourceQueueTrackIds = listOf("a", "x", "b"), smartContinuationIds = emptySet(), smartPlanPositions = emptyMap(),
+        )
+        val written = storedAfter(MutableStateFlow(onInternalStorageOnly()), live(listOf("a", "b", "c"), 0), edited)
+        assertEquals(listOf("a", "card-1", "b", "x"), written?.sourceQueueTrackIds)
+        assertEquals(setOf("card-2"), written?.smartContinuationIds)
+        assertEquals(mapOf("card-2" to 1), written?.smartPlanPositions)
+    }
+
     @Test
     fun `no hold is made when the scan vouches for itself or shows every row`() {
         assertEquals(null, heldResumeQueue(stored, listOf(0, 2, 4), { !it.startsWith("card") }, authoritative = true))
@@ -149,9 +210,10 @@ class ResumePlaybackPersistenceTest {
         val sourceOnly = stored.copy(queueTrackIds = listOf("a", "b"), smartContinuationIds = emptySet(), smartPlanPositions = emptyMap())
         val held = heldResumeQueue(sourceOnly, listOf(0, 1), { !it.startsWith("card") }, authoritative = false)
         assertEquals(listOf("a", "b"), held?.restoredIds)
-        assertEquals(true, held?.holds(listOf("a", "b", "x")))
-        assertEquals(false, held?.holds(listOf("a")))
-        assertEquals(false, held?.holds(listOf("b", "a")))
+        // Not yet seen in the player: only the queue as the restore leaves it is taken for it.
+        assertEquals(false, held?.holds(live(listOf("a"), 0)))
+        assertEquals(false, held?.holds(live(listOf("b", "a"), 0)))
+        assertEquals(true, held?.holds(live(listOf("a", "b", "x"), 0)))
     }
 
     @Test

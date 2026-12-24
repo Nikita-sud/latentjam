@@ -31,7 +31,8 @@ internal fun Flow<ResumePlayback?>.resumePlaybackWrites(
     hold: MutableStateFlow<HeldResumeQueue?>? = null,
     claim: SavedQueueClaim = savedQueueClaim,
 ): Flow<ResumePlayback?> =
-    withoutRowsAwaiting(claim).dropWhile { it == null }.map { live -> hold?.storedFor(live) ?: live }.distinctUntilChanged()
+    withoutRowsAwaiting(claim).dropWhile { it == null }.map { live -> (hold?.storedFor(live) ?: live)?.copy(queueId = 0L) }
+        .distinctUntilChanged()
 
 /**
  * The saved session's claim to the player at launch. Until the launch restore has run its course, a track queued into
@@ -117,8 +118,9 @@ private fun Flow<ResumePlayback?>.withoutRowsAwaiting(claim: SavedQueueClaim): F
  * others, so they are back with the storage. Without this the shortened queue was written over the stored one at
  * once and the missing rows were gone for good.
  *
- * It lasts while the player's queue is still the restored rows, with or without rows added after them (a SMART
- * top-up). Any other queue is the listener's new one and is stored as it is.
+ * It lasts while the player holds the queue the restore gave it ([ResumePlayback.queueId]), whatever the listener or
+ * SMART adds to it, takes out of it or moves in it: the rows that wait stay behind the row they stood behind. Only
+ * another queue ends it, and is stored as it is.
  */
 internal class HeldResumeQueue(
     /** The session as it was stored when it was restored. */
@@ -134,33 +136,43 @@ internal class HeldResumeQueue(
     /** The stored rows the player was not given. */
     private val missingIds: Set<String> = saved.queueTrackIds.toHashSet().apply { removeAll(restoredIds.toSet()) }
 
-    /** The last live queue merged and its result: the live list is the same instance until the queue changes. */
-    @Volatile private var merged: Pair<List<String>, List<String>?>? = null
+    /** The player's number for the restored queue, once it was seen there. */
+    @Volatile private var queueId: Long? = null
+
+    /** The last live queue merged and its result: the live lists are the same instances until the queue changes. */
+    @Volatile private var merged: MergedQueue? = null
 
     /**
-     * Whether [liveIds] is still the restored queue, possibly with rows added after it. A row the player was not
-     * given is not such an addition: with it the queue is the stored one coming back, not the restored one grown.
+     * Whether [live] is still the restored queue. The first time it is known by its rows ([isAsRestored]), from then
+     * on by its number.
      */
-    fun holds(liveIds: List<String>): Boolean =
-        liveIds.size >= restoredIds.size && liveIds.subList(0, restoredIds.size) == restoredIds &&
-            (restoredIds.size until liveIds.size).none { liveIds[it] in missingIds }
+    fun holds(live: ResumePlayback): Boolean {
+        if (live.queueTrackIds.isEmpty()) return false
+        queueId?.let { return it == live.queueId }
+        return isAsRestored(live.queueTrackIds).also { if (it) queueId = live.queueId }
+    }
 
     /**
-     * What to store while the player shows [live]: the stored queue with the rows added since after it, and the
-     * live track, position, mode and source. Null when [live] is another queue.
+     * Whether [liveIds] are the restored rows as a restore leaves them: with what the listener had queued before it in
+     * one run behind the current row, and at the end. A row the player was not given is no such addition: with it the
+     * queue is the stored one coming back whole.
+     */
+    private fun isAsRestored(liveIds: List<String>): Boolean {
+        if (liveIds.any { it in missingIds }) return false
+        val before = liveIds.zip(restoredIds).takeWhile { (live, restored) -> live == restored }.size
+        val after = restoredIds.subList(before, restoredIds.size)
+        if (before == 0 || after.isEmpty()) return before > 0
+        return (before..liveIds.size - after.size).any { liveIds.subList(it, it + after.size) == after }
+    }
+
+    /**
+     * What to store while the player shows [live]: its rows with the waiting ones among them, and the live track,
+     * position, mode and source. Null when [live] is another queue.
      */
     fun storedFor(live: ResumePlayback): ResumePlayback? {
-        val liveIds = live.queueTrackIds
-        val queue = merged?.takeIf { it.first === liveIds }?.second ?: run {
-            val result = when {
-                !holds(liveIds) -> null
-                liveIds.size == restoredIds.size -> saved.queueTrackIds
-                else -> saved.queueTrackIds + liveIds.subList(restoredIds.size, liveIds.size)
-            }
-            merged = liveIds to result
-            result
-        } ?: return null
-        val index = live.queueIndex
+        if (!holds(live)) return null
+        val now = merged?.takeIf { it.liveIds === live.queueTrackIds && it.liveSourceIds === live.sourceQueueTrackIds }
+            ?: merge(live.queueTrackIds, live.sourceQueueTrackIds).also { merged = it }
         return saved.copy(
             trackId = live.trackId,
             shuffleMode = live.shuffleMode,
@@ -168,22 +180,102 @@ internal class HeldResumeQueue(
             sourceKind = live.sourceKind,
             sourceName = live.sourceName,
             sourceReference = live.sourceReference,
-            queueTrackIds = queue,
-            queueIndex = when {
-                index < 0 -> index
-                index < restoredIndices.size -> restoredIndices[index]
-                else -> saved.queueTrackIds.size + (index - restoredIndices.size)
-            },
-            smartContinuationIds = saved.smartContinuationIds.plusNew(live.smartContinuationIds),
-            smartPlanPositions = if (saved.smartPlanPositions.keys.containsAll(live.smartPlanPositions.keys)) {
-                saved.smartPlanPositions
-            } else {
-                live.smartPlanPositions + saved.smartPlanPositions
-            },
+            queueTrackIds = now.ids,
+            queueIndex = now.places.getOrElse(live.queueIndex) { -1 },
+            sourceQueueTrackIds = now.sourceIds,
+            // A row in the player has the marks it has there; only the waiting ones still have the stored ones.
+            smartContinuationIds = live.smartContinuationIds + now.waitingContinuations,
+            smartPlanPositions = live.smartPlanPositions + now.waitingPlanPositions,
         )
     }
 
-    private fun Set<String>.plusNew(other: Set<String>): Set<String> = if (containsAll(other)) this else this + other
+    private class MergedQueue(
+        val liveIds: List<String>,
+        val liveSourceIds: List<String>,
+        val ids: List<String>,
+        /** For each live row, its place in [ids]. */
+        val places: IntArray,
+        val sourceIds: List<String>,
+        val waitingContinuations: Set<String>,
+        val waitingPlanPositions: Map<String, Int>,
+    )
+
+    private fun merge(liveIds: List<String>, liveSourceIds: List<String>): MergedQueue {
+        val stored = storedPlaces(liveIds)
+        val inPlayer = liveIds.toHashSet()
+        val kept = stored.toHashSet()
+        val restored = restoredIndices.toHashSet()
+        // The waiting rows by the stored row they stand behind, the nearest one before them that is still there; the
+        // ones behind none (-1) open the queue. A track that is in the player by now waits no longer.
+        val waiting = HashMap<Int, MutableList<String>>()
+        var behind = -1
+        saved.queueTrackIds.forEachIndexed { index, id ->
+            if (index in restored) {
+                if (index in kept) behind = index
+            } else if (id !in inPlayer) {
+                waiting.getOrPut(behind) { mutableListOf() } += id
+            }
+        }
+        val waitingIds = waiting.values.flatten().toHashSet()
+
+        val ids = ArrayList<String>(liveIds.size + waitingIds.size)
+        val places = IntArray(liveIds.size)
+        ids += waiting[-1].orEmpty()
+        var next = 0
+        while (next < liveIds.size) {
+            // One row, and the ones added right behind it. "Play next" is meant to play next, so the waiting rows come
+            // after those; but at the end of the queue rows are added to the end, and the waiting ones come first.
+            val row = next
+            do places[next] = ids.size + (next - row) while (++next < liveIds.size && stored[next] < 0)
+            val behindRow = waiting[stored[row]].takeIf { stored[row] >= 0 }.orEmpty()
+            if (next < liveIds.size) {
+                ids += liveIds.subList(row, next)
+                ids += behindRow
+            } else {
+                ids += liveIds[row]
+                ids += behindRow
+                ids += liveIds.subList(row + 1, next)
+                for (added in row + 1 until next) places[added] += behindRow.size
+            }
+        }
+
+        // The source keeps its own waiting rows too, and gains what was added since.
+        val sourceIds = if (saved.sourceQueuePersisted) {
+            val known = saved.sourceQueueTrackIds.toHashSet()
+            liveSourceIds.filterNot { it in known }.let { added ->
+                if (added.isEmpty()) saved.sourceQueueTrackIds else saved.sourceQueueTrackIds + added
+            }
+        } else {
+            saved.sourceQueueTrackIds
+        }
+        return MergedQueue(
+            liveIds, liveSourceIds, ids, places, sourceIds,
+            waitingContinuations = saved.smartContinuationIds.filterTo(HashSet()) { it in waitingIds },
+            waitingPlanPositions = saved.smartPlanPositions.filterKeys { it in waitingIds },
+        )
+    }
+
+    /**
+     * For each live row its place in the stored queue, -1 for one added since. Rows that stand as they did at the
+     * start and at the end are those; what is left between them, where an edit was made, is told by id.
+     */
+    private fun storedPlaces(liveIds: List<String>): IntArray {
+        val places = IntArray(liveIds.size) { -1 }
+        var from = 0
+        while (from < liveIds.size && from < restoredIds.size && liveIds[from] == restoredIds[from]) {
+            places[from] = restoredIndices[from]
+            from++
+        }
+        var liveEnd = liveIds.size
+        var restoredEnd = restoredIds.size
+        while (liveEnd > from && restoredEnd > from && liveIds[liveEnd - 1] == restoredIds[restoredEnd - 1]) {
+            places[--liveEnd] = restoredIndices[--restoredEnd]
+        }
+        val left = HashMap<String, ArrayDeque<Int>>()
+        for (row in from until restoredEnd) left.getOrPut(restoredIds[row]) { ArrayDeque() }.addLast(restoredIndices[row])
+        for (row in from until liveEnd) places[row] = left[liveIds[row]]?.removeFirstOrNull() ?: -1
+        return places
+    }
 }
 
 /**
