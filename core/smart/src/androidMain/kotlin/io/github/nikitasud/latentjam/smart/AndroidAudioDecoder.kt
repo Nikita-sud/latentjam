@@ -406,6 +406,24 @@ internal class AndroidAudioDecoder(private val context: Context) {
                     extractor.seekTo(startMs * 1000L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
                 }
                 if (stages != null) lap { stages.extractor += it }
+                val storedBytesPerSample = when (inputFormat.containerPcm()) {
+                    ContainerPcm.AS_THE_PLATFORM_SAYS -> null
+                    ContainerPcm.PACKED_24 -> 3
+                    ContainerPcm.INT_32 -> 4
+                    ContainerPcm.UNREADABLE -> return AudioDecodeResult.InvalidAudio("Unsupported PCM layout ($mime)")
+                }
+                if (storedBytesPerSample != null) {
+                    failureStage = AudioDecodeFailureStage.DECODE
+                    val stored = StoredPcmDecoder(
+                        channels = inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT),
+                        sampleRate = inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE),
+                        bytesPerSample = storedBytesPerSample,
+                    )
+                    val decoded = decodePackets(stored, extractor, targetSampleRate, targetSamples, downmixMode, isCancelled)
+                        ?: return AudioDecodeResult.InvalidAudio("No valid PCM at ${startMs}ms ($mime)")
+                    mark = System.nanoTime()
+                    return AudioDecodeResult.Success(decoded.waveform, decoded.validSamples)
+                }
                 failureStage = AudioDecodeFailureStage.CODEC
                 // Resolve support separately from allocation. A null result is a stable property of
                 // this device + stream format and may be remembered for unchanged bytes; failures
