@@ -9,6 +9,7 @@ import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -48,6 +49,43 @@ class SleepTimerTest {
         advanceTimeBy(60_000)
         runCurrent()
         assertEquals(1, playback.pauseCalls)
+    }
+
+    @Test
+    fun `a countdown cancelled while it works out the minutes left stays off`() = runTest {
+        // The timer runs on other threads than the listener's tap: the tap can land between any two of its steps.
+        lateinit var timer: SleepTimerController
+        var asked = 0
+        timer = SleepTimerController(FakePlayback(), backgroundScope) {
+            if (++asked == 3) timer.cancel()
+            testScheduler.currentTime
+        }
+
+        timer.startCountdown(30)
+        runCurrent()
+        assertEquals(SleepTimerState.Countdown(30), timer.state.value)
+        advanceTimeBy(20_000)
+        runCurrent()
+        assertEquals(SleepTimerState.Off, timer.state.value)
+    }
+
+    @Test
+    fun `the state is told once per change to whoever watches it`() = runTest {
+        val timer = SleepTimerController(FakePlayback(), backgroundScope) { testScheduler.currentTime }
+        val seen = ArrayList<SleepTimerState>()
+        backgroundScope.launch { timer.state.collect { seen += it } }
+        runCurrent()
+
+        timer.startCountdown(2)
+        runCurrent()
+        advanceTimeBy(119_000)
+        timer.cancel()
+        timer.cancel()
+        runCurrent()
+        assertEquals(
+            listOf(SleepTimerState.Off, SleepTimerState.Countdown(2), SleepTimerState.Countdown(1), SleepTimerState.Off),
+            seen,
+        )
     }
 
     @Test

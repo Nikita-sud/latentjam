@@ -6,13 +6,16 @@ package io.github.nikitasud.latentjam.playback
 
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -41,8 +44,15 @@ public class SleepTimerController(
      */
     private val elapsedMillis: () -> Long,
 ) {
-    private val mutableState = MutableStateFlow<SleepTimerState>(SleepTimerState.Off)
-    public val state: StateFlow<SleepTimerState> = mutableState.asStateFlow()
+    /**
+     * What is shown and the timer that shows it, exchanged as one: timers run on the app scope's threads, and one
+     * that was just cancelled or replaced may be between two of its steps. What it shows then must not land over
+     * what the listener chose. Compared by identity, as [MutableStateFlow.compareAndSet] needs here.
+     */
+    private class Shown(val timer: Long, val state: SleepTimerState)
+
+    private val shown = MutableStateFlow(Shown(timer = 0L, SleepTimerState.Off))
+    public val state: StateFlow<SleepTimerState> = StateOf(shown) { it.state }
 
     private var job: Job? = null
 
@@ -60,19 +70,22 @@ public class SleepTimerController(
             cancel()
             return
         }
-        replace {
+        replace { timer ->
             val deadline = elapsedMillis() + minutes.toLong() * MILLIS_PER_MINUTE
             while (true) {
                 val remainingMs = deadline - elapsedMillis()
                 if (remainingMs <= 0L) break
-                mutableState.value = SleepTimerState.Countdown(
-                    remainingMinutes = ((remainingMs + MILLIS_PER_MINUTE - 1L) /
-                        MILLIS_PER_MINUTE).toInt(),
+                show(
+                    timer,
+                    SleepTimerState.Countdown(
+                        remainingMinutes = ((remainingMs + MILLIS_PER_MINUTE - 1L) /
+                            MILLIS_PER_MINUTE).toInt(),
+                    ),
                 )
                 delay(minOf(remainingMs, COUNTDOWN_REFRESH_MS))
             }
             playback.pause()
-            mutableState.value = SleepTimerState.Off
+            show(timer, SleepTimerState.Off)
         }
     }
 
@@ -100,8 +113,8 @@ public class SleepTimerController(
         val armedOn = playback.state.value
         if (armedOn.track == null) return
         val generation = ++holdGenerations
-        replace {
-            mutableState.value = SleepTimerState.EndOfTrack
+        replace { timer ->
+            show(timer, SleepTimerState.EndOfTrack)
             try {
                 // Set while the player rests at the end of a row it already played out (where this timer left it
                 // the night before, on Android): that row has no end left to wait for. Held to it, Play could not
@@ -118,7 +131,7 @@ public class SleepTimerController(
                     awaitEndOfTrack(initial, trackId)
                     playback.pause()
                 }
-                mutableState.value = SleepTimerState.Off
+                show(timer, SleepTimerState.Off)
             } finally {
                 withContext(NonCancellable) { release(generation) }
             }
@@ -208,7 +221,7 @@ public class SleepTimerController(
     public fun cancel() {
         job?.cancel()
         job = null
-        mutableState.value = SleepTimerState.Off
+        shown.update { Shown(it.timer + 1, SleepTimerState.Off) }
     }
 
     /**
@@ -231,9 +244,16 @@ public class SleepTimerController(
     private fun NowPlaying.rowsOfTrackBeforePlayhead(trackId: TrackId): Int =
         queue.subList(0, queueIndex.coerceIn(0, queue.size)).count { it.id == trackId }
 
-    private fun replace(block: suspend () -> Unit) {
+    private fun replace(block: suspend (timer: Long) -> Unit) {
         job?.cancel()
-        job = scope.launch { block() }
+        // From here on the timer before shows nothing more; its last word stands until this one's first.
+        val timer = shown.updateAndGet { Shown(it.timer + 1, it.state) }.timer
+        job = scope.launch { block(timer) }
+    }
+
+    /** Shows [state] unless [timer] was cancelled or replaced. */
+    private fun show(timer: Long, state: SleepTimerState) {
+        shown.update { if (it.timer == timer) Shown(timer, state) else return }
     }
 
     private companion object {
@@ -241,5 +261,25 @@ public class SleepTimerController(
         const val COUNTDOWN_REFRESH_MS = 15_000L
         const val END_TOLERANCE_MS = 1_500L
         const val NO_HOLD = 0L
+    }
+}
+
+/** [source] as [read] sees it, without a scope of its own to run in. */
+@OptIn(ExperimentalForInheritanceCoroutinesApi::class)
+private class StateOf<S, T>(private val source: StateFlow<S>, private val read: (S) -> T) : StateFlow<T> {
+    override val value: T get() = read(source.value)
+    override val replayCache: List<T> get() = listOf(value)
+
+    override suspend fun collect(collector: FlowCollector<T>): Nothing {
+        var emitted = false
+        var last: T? = null
+        source.collect { from ->
+            val next = read(from)
+            if (!emitted || next != last) {
+                emitted = true
+                last = next
+                collector.emit(next)
+            }
+        }
     }
 }
