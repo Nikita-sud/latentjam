@@ -435,6 +435,8 @@ internal fun artistAlbumSections(
     val chapters = tracks
         .groupBy { albumKeys[it.id] }
         .map { (key, grouped) -> grouped.first().album.takeIf { key != null } to LibraryCatalog.inAlbumOrder(grouped) }
+        // Two discs with a cover each can be two chapters of one title and year: disc 1 is found before disc 2.
+        .sortedBy { (_, release) -> release.first().discNumber ?: 1 }
     // Every chapter is this artist's, so the album sort's artist tie-break is moot; its final
     // tie-break, the key, keeps chapters that tie on everything in the order they were found.
     val albums = chapters.mapIndexed { index, (album, release) ->
