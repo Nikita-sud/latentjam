@@ -718,10 +718,8 @@
     </plurals>
     <string name="bulk_nothing_editable">इनमें से कोई भी फ़ाइल संपादित नहीं की जा सकती।</string>
     <string name="bulk_different">अलग-अलग मान</string>
-    <plurals name="bulk_removed">
-        <item quantity="one">%1$d फ़ाइल से हटाया गया</item>
-        <item quantity="other">सभी %1$d से हटाया गया</item>
-    </plurals>
+    <string name="bulk_removed_one">%1$d फ़ाइल से हटाया गया</string>
+    <string name="bulk_removed_all">सभी %1$d से हटाया गया</string>
     <string name="bulk_remove_field">हर फ़ाइल से हटाएँ</string>
     <string name="bulk_keep_field">जैसा है वैसा रखें</string>
     <string name="bulk_kept">जैसा है वैसा रहेगा: %1$s</string>

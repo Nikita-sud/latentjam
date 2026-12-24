@@ -725,10 +725,8 @@
     </plurals>
     <string name="bulk_nothing_editable">Nenhum destes arquivos pode ser editado.</string>
     <string name="bulk_different">Valores diferentes</string>
-    <plurals name="bulk_removed">
-        <item quantity="one">Removido de %1$d arquivo</item>
-        <item quantity="other">Removido de todos os %1$d</item>
-    </plurals>
+    <string name="bulk_removed_one">Removido de %1$d arquivo</string>
+    <string name="bulk_removed_all">Removido de todos os %1$d</string>
     <string name="bulk_remove_field">Remover de todos os arquivos</string>
     <string name="bulk_keep_field">Deixar como está</string>
     <string name="bulk_kept">Fica como está: %1$s</string>

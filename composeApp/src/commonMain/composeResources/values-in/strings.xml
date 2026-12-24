@@ -696,9 +696,8 @@
     </plurals>
     <string name="bulk_nothing_editable">Tak satu pun dari file ini dapat diedit.</string>
     <string name="bulk_different">Nilai berbeda</string>
-    <plurals name="bulk_removed">
-        <item quantity="other">Dihapus dari %1$d file</item>
-    </plurals>
+    <string name="bulk_removed_one">Dihapus dari %1$d file</string>
+    <string name="bulk_removed_all">Dihapus dari %1$d file</string>
     <string name="bulk_remove_field">Hapus dari semua file</string>
     <string name="bulk_keep_field">Biarkan apa adanya</string>
     <string name="bulk_kept">Tetap seperti semula: %1$s</string>

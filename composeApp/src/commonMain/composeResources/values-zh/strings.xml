@@ -696,9 +696,8 @@
     </plurals>
     <string name="bulk_nothing_editable">这些文件都无法编辑。</string>
     <string name="bulk_different">多个值</string>
-    <plurals name="bulk_removed">
-        <item quantity="other">从全部 %1$d 个文件中移除</item>
-    </plurals>
+    <string name="bulk_removed_one">从全部 %1$d 个文件中移除</string>
+    <string name="bulk_removed_all">从全部 %1$d 个文件中移除</string>
     <string name="bulk_remove_field">从所有文件中移除</string>
     <string name="bulk_keep_field">保持原样</string>
     <string name="bulk_kept">保持原样：%1$s</string>

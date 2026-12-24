@@ -738,11 +738,8 @@
     </plurals>
     <string name="bulk_nothing_editable">Niciunul dintre aceste fișiere nu poate fi editat.</string>
     <string name="bulk_different">Valori diferite</string>
-    <plurals name="bulk_removed">
-        <item quantity="one">Eliminat din %1$d fișier</item>
-        <item quantity="few">Eliminat din toate cele %1$d</item>
-        <item quantity="other">Eliminat din toate cele %1$d</item>
-    </plurals>
+    <string name="bulk_removed_one">Eliminat din %1$d fișier</string>
+    <string name="bulk_removed_all">Eliminat din toate cele %1$d</string>
     <string name="bulk_remove_field">Elimină din toate fișierele</string>
     <string name="bulk_keep_field">Lasă neschimbat</string>
     <string name="bulk_kept">Rămâne neschimbat: %1$s</string>

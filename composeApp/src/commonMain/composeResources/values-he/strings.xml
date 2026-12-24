@@ -752,11 +752,8 @@
     </plurals>
     <string name="bulk_nothing_editable">אי אפשר לערוך אף אחד מהקבצים האלה.</string>
     <string name="bulk_different">ערכים שונים</string>
-    <plurals name="bulk_removed">
-        <item quantity="one">יוסר מ־%1$d קובץ</item>
-        <item quantity="two">יוסר מכל ה־%1$d</item>
-        <item quantity="other">יוסר מכל ה־%1$d</item>
-    </plurals>
+    <string name="bulk_removed_one">יוסר מ־%1$d קובץ</string>
+    <string name="bulk_removed_all">יוסר מכל ה־%1$d</string>
     <string name="bulk_remove_field">הסרה מכל הקבצים</string>
     <string name="bulk_keep_field">השארה כמו שהוא</string>
     <string name="bulk_kept">יישאר כמו שהוא: %1$s</string>

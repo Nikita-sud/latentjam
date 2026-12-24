@@ -718,10 +718,8 @@
     </plurals>
     <string name="bulk_nothing_editable">Bu dosyaların hiçbiri düzenlenemiyor.</string>
     <string name="bulk_different">Farklı değerler</string>
-    <plurals name="bulk_removed">
-        <item quantity="one">%1$d dosyadan kaldırıldı</item>
-        <item quantity="other">Tüm %1$d dosyadan kaldırıldı</item>
-    </plurals>
+    <string name="bulk_removed_one">%1$d dosyadan kaldırıldı</string>
+    <string name="bulk_removed_all">Tüm %1$d dosyadan kaldırıldı</string>
     <string name="bulk_remove_field">Tüm dosyalardan kaldır</string>
     <string name="bulk_keep_field">Olduğu gibi bırak</string>
     <string name="bulk_kept">Olduğu gibi kalır: %1$s</string>

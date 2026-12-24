@@ -798,10 +798,8 @@
     </plurals>
     <string name="bulk_nothing_editable">None of these files can be edited.</string>
     <string name="bulk_different">Different values</string>
-    <plurals name="bulk_removed">
-        <item quantity="one">Removed from this file</item>
-        <item quantity="other">Removed from all %1$d</item>
-    </plurals>
+    <string name="bulk_removed_one">Removed from %1$d file</string>
+    <string name="bulk_removed_all">Removed from all %1$d</string>
     <string name="bulk_remove_field">Remove from every file</string>
     <string name="bulk_keep_field">Keep as it is</string>
     <!-- Under a field whose box the user emptied: an empty box keeps what the files hold, %1$s. -->

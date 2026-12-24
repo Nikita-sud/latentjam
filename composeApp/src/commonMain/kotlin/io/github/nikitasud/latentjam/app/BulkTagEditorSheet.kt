@@ -63,7 +63,8 @@ import io.github.nikitasud.latentjam.app.generated.resources.bulk_not_editable
 import io.github.nikitasud.latentjam.app.generated.resources.bulk_nothing_editable
 import io.github.nikitasud.latentjam.app.generated.resources.bulk_reading
 import io.github.nikitasud.latentjam.app.generated.resources.bulk_remove_field
-import io.github.nikitasud.latentjam.app.generated.resources.bulk_removed
+import io.github.nikitasud.latentjam.app.generated.resources.bulk_removed_all
+import io.github.nikitasud.latentjam.app.generated.resources.bulk_removed_one
 import io.github.nikitasud.latentjam.app.generated.resources.bulk_result
 import io.github.nikitasud.latentjam.app.generated.resources.bulk_save
 import io.github.nikitasud.latentjam.app.generated.resources.bulk_saving
@@ -468,7 +469,8 @@ private fun BulkTextField(
         keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = ImeAction.Next),
         keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Down) }),
         supportingText = when {
-            removed -> pluralStringResource(Res.plurals.bulk_removed, count, count)
+            // By the count itself: a plural's "one" also takes 21 or 10 by some languages' rules.
+            removed -> stringResource(if (count == 1) Res.string.bulk_removed_one else Res.string.bulk_removed_all, count)
             text.isNotBlank() -> null
             shared == SharedValue.Different -> stringResource(Res.string.bulk_different)
             else -> baseline.initialText(field).takeIf(String::isNotBlank)?.let { stringResource(Res.string.bulk_kept, bidiWrap(it)) }

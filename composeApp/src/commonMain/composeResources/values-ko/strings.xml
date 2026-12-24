@@ -690,9 +690,8 @@
     </plurals>
     <string name="bulk_nothing_editable">편집할 수 있는 파일이 없습니다.</string>
     <string name="bulk_different">여러 값</string>
-    <plurals name="bulk_removed">
-        <item quantity="other">파일 %1$d개 모두에서 제거됨</item>
-    </plurals>
+    <string name="bulk_removed_one">파일 %1$d개 모두에서 제거됨</string>
+    <string name="bulk_removed_all">파일 %1$d개 모두에서 제거됨</string>
     <string name="bulk_remove_field">모든 파일에서 제거</string>
     <string name="bulk_keep_field">그대로 유지</string>
     <string name="bulk_kept">그대로 유지: %1$s</string>

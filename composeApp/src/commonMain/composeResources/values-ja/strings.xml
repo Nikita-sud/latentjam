@@ -690,9 +690,8 @@
     </plurals>
     <string name="bulk_nothing_editable">これらのファイルはどれも編集できません。</string>
     <string name="bulk_different">複数の値</string>
-    <plurals name="bulk_removed">
-        <item quantity="other">%1$d件のファイルから削除</item>
-    </plurals>
+    <string name="bulk_removed_one">%1$d件のファイルから削除</string>
+    <string name="bulk_removed_all">%1$d件のファイルから削除</string>
     <string name="bulk_remove_field">すべてのファイルから削除</string>
     <string name="bulk_keep_field">そのままにする</string>
     <string name="bulk_kept">そのまま：%1$s</string>

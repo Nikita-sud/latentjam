@@ -842,14 +842,8 @@
     </plurals>
     <string name="bulk_nothing_editable">لا يمكن تعديل أي من هذه الملفات.</string>
     <string name="bulk_different">قيم مختلفة</string>
-    <plurals name="bulk_removed">
-        <item quantity="zero">أُزيل من %1$d ملف</item>
-        <item quantity="one">أُزيل من %1$d ملف</item>
-        <item quantity="two">أُزيل من جميع الملفات (%1$d)</item>
-        <item quantity="few">أُزيل من جميع الملفات (%1$d)</item>
-        <item quantity="many">أُزيل من جميع الملفات (%1$d)</item>
-        <item quantity="other">أُزيل من جميع الملفات (%1$d)</item>
-    </plurals>
+    <string name="bulk_removed_one">أُزيل من %1$d ملف</string>
+    <string name="bulk_removed_all">أُزيل من جميع الملفات (%1$d)</string>
     <string name="bulk_remove_field">إزالة من كل الملفات</string>
     <string name="bulk_keep_field">الإبقاء كما هو</string>
     <string name="bulk_kept">سيبقى كما هو: %1$s</string>

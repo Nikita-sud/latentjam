@@ -780,12 +780,8 @@
     </plurals>
     <string name="bulk_nothing_editable">Жоден із цих файлів не можна змінити.</string>
     <string name="bulk_different">Різні значення</string>
-    <plurals name="bulk_removed">
-        <item quantity="one">Видалено з %1$d файлу</item>
-        <item quantity="few">Видалено з усіх %1$d</item>
-        <item quantity="many">Видалено з усіх %1$d</item>
-        <item quantity="other">Видалено з усіх %1$d</item>
-    </plurals>
+    <string name="bulk_removed_one">Видалено з %1$d файлу</string>
+    <string name="bulk_removed_all">Видалено з усіх %1$d</string>
     <string name="bulk_remove_field">Видалити з усіх файлів</string>
     <string name="bulk_keep_field">Залишити як є</string>
     <string name="bulk_kept">Залишиться як є: %1$s</string>
