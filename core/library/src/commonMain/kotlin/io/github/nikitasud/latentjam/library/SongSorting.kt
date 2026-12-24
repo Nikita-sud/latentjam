@@ -179,13 +179,14 @@ public object SongSorting {
      *
      * A name with marked letters is keyed by its plain letters ([AlphabetFold]), with its own spelling behind
      * them: "Élan" files beside "Elan" instead of after "Zebra", and the two still have different keys and one
-     * order. A name with nothing to fold is keyed exactly as it always was. A name whose marks are characters of
-     * their own has the key of the same name in one piece ([AlphabetFold.compose]).
+     * order. A letter of its own alphabet that its code unit misfiles ("ї", after "я") is keyed by its place there
+     * ([AlphabetFold.placed]). A name with neither is keyed exactly as it always was. A name whose marks are characters
+     * of their own has the key of the same name in one piece ([AlphabetFold.compose]).
      */
     public fun sortKey(value: String?): String {
         val lowered = AlphabetFold.compose(shelvedName(value).lowercase())
         if (lowered.isEmpty()) return LAST_SORT_KEY
-        val folded = AlphabetFold.fold(lowered)
+        val folded = AlphabetFold.placed(AlphabetFold.fold(lowered))
         return if (folded === lowered) lowered else folded + SPELLING + lowered
     }
 
@@ -200,7 +201,8 @@ public object SongSorting {
 
     /**
      * Index bucket: uppercase initial, "#" for digits, or "?" when no indexable name exists. The initial is the
-     * plain letter a marked one is filed under, as in [sortKey]: one "E" for "Eagle" and "Élan".
+     * plain letter a marked one is filed under, as in [sortKey]: one "E" for "Eagle" and "Élan". A letter of its own
+     * keeps its own bucket wherever its alphabet puts it.
      */
     public fun bucket(value: String?): String {
         val name = shelvedName(value)
