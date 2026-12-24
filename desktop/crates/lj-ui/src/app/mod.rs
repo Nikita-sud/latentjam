@@ -404,6 +404,9 @@ pub struct App {
     pub deps: Deps,
     /// The commands to the player ([`App::send`]).
     outbox: outbox::Outbox,
+    /// The file opened from outside the library that plays, and its key, looked at on the disk
+    /// once: the pages ask at every redraw.
+    outside_key: std::cell::RefCell<Option<(String, Option<FileKey>)>>,
     pub library: Library,
     pub lib: Arc<Lib>,
     pub scanning: Option<ScanProgress>,
@@ -585,6 +588,7 @@ impl App {
         let mut app = App {
             ps: deps.player.state(),
             outbox: outbox::Outbox::new(deps.player.sender()),
+            outside_key: Default::default(),
             deps,
             library,
             lib: Arc::new(Lib::default()),
@@ -1209,6 +1213,7 @@ impl App {
             return;
         }
         self.accent_for = id.clone().map(|i| (i, known));
+        self.forget_outside_key();
         let seed = self.seed_for_playing();
         match seed {
             Some(s) => self
@@ -1225,13 +1230,7 @@ impl App {
                     } else {
                         // A file opened from outside the library: its own path names it.
                         let path = PathBuf::from(t.audio_uri.clone().unwrap_or_default());
-                        if let Ok(meta) = std::fs::metadata(&path) {
-                            let mtime = meta
-                                .modified()
-                                .ok()
-                                .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
-                                .map_or(0, |d| d.as_millis() as i64);
-                            let key = FileKey::of(&path, meta.len(), mtime);
+                        if let Some(key) = self.playing_key() {
                             let thumb = self.thumb_key(key, BAR_COVER.0, BAR_COVER.1);
                             self.covers.request(thumb, &path, true);
                         }
@@ -1264,14 +1263,28 @@ impl App {
         if let Some(&i) = self.lib.by_id.get(&t.id.0) {
             return Some(self.lib.songs[i].key);
         }
-        let path = PathBuf::from(t.audio_uri.as_deref()?);
-        let meta = std::fs::metadata(&path).ok()?;
-        let mtime = meta
-            .modified()
-            .ok()
-            .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_millis() as i64);
-        Some(FileKey::of(&path, meta.len(), mtime))
+        let uri = t.audio_uri.as_deref()?;
+        if let Some((of, key)) = &*self.outside_key.borrow() {
+            if of == uri {
+                return *key;
+            }
+        }
+        let path = PathBuf::from(uri);
+        let key = std::fs::metadata(&path).ok().map(|meta| {
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_millis() as i64);
+            FileKey::of(&path, meta.len(), mtime)
+        });
+        *self.outside_key.borrow_mut() = Some((uri.to_string(), key));
+        key
+    }
+
+    /// The file may have changed: looked at again when next asked for.
+    pub(super) fn forget_outside_key(&self) {
+        *self.outside_key.borrow_mut() = None;
     }
 
     /// The playing track's length: the player's word, else the tags'.

@@ -2393,6 +2393,7 @@ impl App {
                 Task::none()
             }
             X::Saved(g, results) => {
+                self.forget_outside_key();
                 // The save's files are closed: the journal is read again, and swept.
                 if g == self.x.dialog_for {
                     if let Some(Dialog::Tags { saving, .. }) | Some(Dialog::Bulk { saving, .. }) =

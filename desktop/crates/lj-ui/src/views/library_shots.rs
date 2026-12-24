@@ -886,6 +886,31 @@ fn the_automatic_playlists_are_made_when_what_they_show_changed() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The key of a file opened from outside the library is asked for at every redraw.
+#[test]
+fn a_file_opened_from_outside_is_looked_at_once() {
+    let root = scratch("lib-outside-key");
+    let mut a = window(&root, rock());
+    let file = root.join("opened.mp3");
+    std::fs::write(&file, b"sound").unwrap();
+    let mut track = a.descriptors(&[0])[0].clone();
+    track.id = lj_player::TrackId("opened".into());
+    track.audio_uri = Some(file.to_string_lossy().into_owned());
+    a.ps.track = Some(track.clone());
+    a.on_player_change();
+    let key = a.playing_key();
+    assert!(key.is_some());
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(a.playing_key(), key);
+    // Played anew: looked at again.
+    a.ps.track = None;
+    a.on_player_change();
+    a.ps.track = Some(track);
+    a.on_player_change();
+    assert_eq!(a.playing_key(), None);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// "Add to playlist" with more playlists than the window is high: the menu stays inside the
 /// window, and the last playlist is reached with the wheel.
 #[test]
