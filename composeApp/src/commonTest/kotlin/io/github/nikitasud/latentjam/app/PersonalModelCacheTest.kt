@@ -60,6 +60,22 @@ class PersonalModelCacheTest {
         assertNotNull(cache.model(library), "a smaller history is not the one that failed")
     }
 
+    @Test
+    fun aCorrectedTagIsReadBeforeTheNextListen() = runTest {
+        val history = DefaultListeningHistory(MemoryHistoryStore())
+        history.record(ListenEvent(TrackId("a"), 1_000L, 200_000L, 200_000L, completed = true, skipped = false))
+        val library = listOf("a", "b").map { TrackDescriptor(id = TrackId(it), artist = "Artsit", title = it, durationMs = 200_000L) }
+        val read = ArrayList<String?>()
+        val cache = PersonalModelCache(history, artistKeysOf = { read += it.artist; listOfNotNull(it.artist) }, clock = { 2_000L })
+        cache.model(library)
+        cache.model(library.map { it.copy() })
+        assertEquals(listOf<String?>("Artsit", "Artsit"), read, "an unchanged library is not read again")
+
+        read.clear()
+        cache.model(library.map { if (it.id.value == "a") it.copy(artist = "Artist") else it })
+        assertEquals(listOf<String?>("Artist", "Artsit"), read)
+    }
+
     private class MemoryHistoryStore : HistoryStore {
         private val lines = mutableListOf<String>()
         override suspend fun append(line: String) { lines += line }

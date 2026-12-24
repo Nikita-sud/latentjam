@@ -55,9 +55,21 @@ internal class PersonalModelCache(
     suspend fun model(library: List<TrackDescriptor>, forDisplay: Boolean = false): PersonalModel? = mutex.withLock {
         val events = history.allEvents()
         var libraryHash = 0L
-        for (t in library) libraryHash = libraryHash * 31 + t.id.value.hashCode()
+        // What the evidence reads of a track ([personalTrack], [artistKeysOf]): a corrected tag changes no id.
+        var tagsHash = 0L
+        for (t in library) {
+            libraryHash = libraryHash * 31 + t.id.value.hashCode()
+            tagsHash = tagsHash * 31 + t.artist.hashCode()
+            tagsHash = tagsHash * 31 + t.artists.hashCode()
+            tagsHash = tagsHash * 31 + t.albumArtist.hashCode()
+            tagsHash = tagsHash * 31 + t.title.hashCode()
+            tagsHash = tagsHash * 31 + t.rankingAlbum.hashCode()
+            tagsHash = tagsHash * 31 + (t.trackNumber ?: 0)
+            tagsHash = tagsHash * 31 + (t.discNumber ?: 0)
+            tagsHash = tagsHash * 31 + (t.durationMs ?: 0L)
+        }
         val nowMs = clock()
-        val now = listOf(events.size.toLong(), events.maxOfOrNull { it.startedAtMs } ?: 0L, library.size.toLong(), libraryHash, localDay(nowMs))
+        val now = listOf(events.size.toLong(), events.maxOfOrNull { it.startedAtMs } ?: 0L, library.size.toLong(), libraryHash, tagsHash, localDay(nowMs))
         if (now != stamp) {
             // A quarter more history, a smaller one (cleared, restored) or another library before the next attempt, so
             // top-ups do not keep allocating toward the same failure.
