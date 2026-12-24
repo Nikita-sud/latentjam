@@ -8,6 +8,11 @@ import io.github.nikitasud.latentjam.library.tags.CoverEdit
 import io.github.nikitasud.latentjam.library.tags.TagEdits
 import io.github.nikitasud.latentjam.library.tags.TagSnapshot
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 /** The fields every selected file can share: per-track ones (title, track number, lyrics) are not offered. */
 internal enum class BulkField { ARTIST, ALBUM, ALBUM_ARTIST, GENRE, YEAR, TRACK_TOTAL, DISC_NUMBER, DISC_TOTAL }
@@ -160,6 +165,30 @@ internal fun bulkTargets(tracks: List<TrackDescriptor>, reads: List<TagFileRead>
     }
     return BulkTargets(editable, notEditable)
 }
+
+/** How many files are read at once. */
+private const val READ_CONCURRENCY = 4
+
+/**
+ * Reads every one of [tracks] through [read], a few at a time, and splits them ([bulkTargets]); [onRead] counts.
+ *
+ * The lyrics are dropped as each file is read. The N-track editor has no field for them, and it keeps what it
+ * read while it is open: the words of a selected library of 10,000 songs are tens of megabytes.
+ */
+internal suspend fun readBulkTargets(
+    tracks: List<TrackDescriptor>,
+    onRead: () -> Unit,
+    read: suspend (TrackDescriptor) -> TagFileRead,
+): BulkTargets {
+    val permits = Semaphore(READ_CONCURRENCY)
+    val reads = coroutineScope {
+        tracks.map { track -> async { permits.withPermit { read(track).withoutLyrics() }.also { onRead() } } }.awaitAll()
+    }
+    return bulkTargets(tracks, reads)
+}
+
+private fun TagFileRead.withoutLyrics(): TagFileRead =
+    if (this is TagFileRead.Ready && snapshot.lyrics != null) TagFileRead.Ready(snapshot.copy(lyrics = null)) else this
 
 /** How a file is named in a result: its title, else its file name, else its key. */
 internal fun trackLabel(track: TrackDescriptor?, key: String): String =

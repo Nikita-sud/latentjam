@@ -9,6 +9,7 @@ import io.github.nikitasud.latentjam.library.tags.TagFormat
 import io.github.nikitasud.latentjam.library.tags.TagSnapshot
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -132,6 +133,21 @@ internal class BulkTagFormTest {
         )
         assertEquals(listOf("a", "c"), targets.editable.map { it.first.id.value })
         assertEquals(listOf(TrackId("b") to TagProblem.PROTECTED), targets.notEditable.map { it.first.id to it.second })
+    }
+
+    @Test
+    fun aBulkEditKeepsNoLyrics() = runTest {
+        val tracks = List(10) { TrackDescriptor(TrackId("$it")) }
+        val whole = snapshot("A", "Album").copy(lyrics = "words ".repeat(1_000))
+        var read = 0
+        val targets = readBulkTargets(tracks, onRead = { read++ }) {
+            if (it.id.value == "3") TagFileRead.NotEditable(TagProblem.PROTECTED) else TagFileRead.Ready(whole)
+        }
+        assertEquals(10, read)
+        assertEquals(tracks.map { it.id.value } - "3", targets.editable.map { it.first.id.value })
+        assertEquals(listOf(TrackId("3") to TagProblem.PROTECTED), targets.notEditable.map { it.first.id to it.second })
+        assertTrue(targets.editable.all { it.second == whole.copy(lyrics = null) })
+        assertEquals(BulkBaseline.of(List(9) { whole }).shared, BulkBaseline.of(targets.editable.map { it.second }).shared)
     }
 
     @Test

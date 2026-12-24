@@ -84,20 +84,13 @@ import io.github.nikitasud.latentjam.app.generated.resources.info_track_total
 import io.github.nikitasud.latentjam.app.generated.resources.info_year
 import io.github.nikitasud.latentjam.library.tags.CoverEdit
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 /** Where an N-track edit was opened from: it names the sheet and puts that field first. */
 internal enum class BulkEditScope { ALBUM, ARTIST, SELECTION }
-
-private const val READ_CONCURRENCY = 4
 
 private val BulkFormSaver = Saver<BulkTagForm, List<String>>(
     save = { it.toSaveable() },
@@ -146,14 +139,7 @@ private fun BulkTagEditorSheetContent(
     var targets by remember(trackIds) { mutableStateOf<BulkTargets?>(null) }
     var readCount by remember(trackIds) { mutableIntStateOf(0) }
     LaunchedEffect(trackIds) {
-        val reading = tracks
-        val permits = Semaphore(READ_CONCURRENCY)
-        val reads = coroutineScope {
-            reading.map { track ->
-                async { permits.withPermit { readTagFile(track) }.also { readCount++ } }
-            }.awaitAll()
-        }
-        targets = bulkTargets(reading, reads)
+        targets = readBulkTargets(tracks, onRead = { readCount++ }, read = ::readTagFile)
     }
     val baseline = remember(targets) { targets?.let { BulkBaseline.of(it.editable.map { (_, snapshot) -> snapshot }) } }
     val editable = remember(targets) { targets?.editable?.map { it.first }.orEmpty() }
