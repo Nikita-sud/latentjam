@@ -139,4 +139,42 @@ internal class ArtistAlbumSectionsTest {
         // The rail indexes the raw album title; the unknown album's stays null.
         assertEquals("Weezer", sections.first().railTitle)
     }
+
+    /** A track of [album] by [albumArtist], with [credits] as its artists. */
+    private fun albumTrack(
+        id: String,
+        album: String,
+        albumArtist: String,
+        trackNumber: Int,
+        credits: List<String> = listOf(albumArtist),
+        artworkUri: String? = null,
+    ) = TrackDescriptor(
+        id = TrackId(id),
+        title = id,
+        artist = credits.joinToString(" feat. "),
+        artists = credits,
+        album = album,
+        albumArtist = albumArtist,
+        trackNumber = trackNumber,
+        artworkUri = artworkUri,
+    )
+
+    /** X's own "Live", and Y's "Live" with X as a guest on its ninth track. */
+    private val twoLives = (1..4).map { albumTrack("x$it", "Live", "X", it) } +
+        (1..8).map { albumTrack("y$it", "Live", "Y", it) } +
+        albumTrack("y9", "Live", "Y", 9, credits = listOf("Y", "X"))
+
+    @Test
+    fun aGuestTrackOnAnotherArtistsAlbumOfTheSameTitleIsAChapterOfItsOwn() {
+        // The Albums tab lists two "Live" and X's header counts two albums; the page showed all five tracks as one.
+        val catalog = LibraryCatalog.build(twoLives)
+        val x = catalog.artists.single { it.name == "X" }
+        assertEquals(2, catalog.albums.size)
+        assertEquals(2, x.albumCount)
+        val sections = artistAlbumSections(x.tracks, SortChoice(AlbumSort.TITLE, SongSortDirection.ASCENDING), "Unknown album")
+        assertEquals(
+            listOf(listOf("x1", "x2", "x3", "x4"), listOf("y9")),
+            sections.map { section -> section.tracks.map { it.id.value } }.sortedBy { it.first() },
+        )
+    }
 }
