@@ -15,6 +15,8 @@ internal data class ImportedLocalDocument(
     val displayName: String? = null,
     /** [text] is a Windows-1252 reading of bytes that are neither UTF-8 nor UTF-16 ([ImportedText.ansi]). */
     val ansi: Boolean = false,
+    /** The document read as a backup, where the exchange was asked to; null when it is not a readable one. */
+    val backup: LocalBackupSnapshot? = null,
 )
 
 /**
@@ -88,22 +90,24 @@ internal sealed interface LocalBackupFileResult<out T> {
 
 internal data class LocalBackupFileExchange(
     /**
-     * Lets the listener pick a destination and writes the payload [encode] returns for it.
+     * Lets the listener pick a destination and fills it with the payload `write` appends, which goes to a private
+     * file as it is made: a long one is never held whole. The destination gets it once it is complete.
      *
-     * [encode] runs off the main thread with the folder the document was created in, as an
+     * `write` runs off the main thread with the folder the document was created in, as an
      * absolute path, or null when the platform cannot tell (a cloud provider, a Downloads entry
      * without a path). Android calls it once the picker has returned, so a payload that names
      * other files can point at them from where it lands; iOS calls it with null before its picker
-     * opens, because that picker exports a finished file. A failure in [encode] is reported like a
+     * opens, because that picker exports a finished file. A failure in `write` is reported like a
      * failed write.
      */
-    val exportTo: (encode: (destinationDirectory: String?) -> String, suggestedName: String) -> Unit,
+    val export: (write: (destinationDirectory: String?, out: Appendable) -> Unit, suggestedName: String) -> Unit,
     val import: () -> Unit,
     /** Includes a platform picker or retained document IO after a configuration change. */
     val inProgress: Boolean = false,
 ) {
-    /** Exports a payload that reads the same wherever it is saved, such as a local backup. */
-    fun export(encoded: String, suggestedName: String) = exportTo({ encoded }, suggestedName)
+    /** [export] of a payload short enough to be one text. */
+    fun exportTo(encode: (destinationDirectory: String?) -> String, suggestedName: String) =
+        export({ directory, out -> out.append(encode(directory)) }, suggestedName)
 }
 
 /**
@@ -125,6 +129,8 @@ internal expect fun rememberLocalBackupFileExchange(
      * first bytes are binary is skipped unread: a "select all" in a music folder offers its audio.
      */
     allowMultipleImport: Boolean = false,
+    /** Reads the picked document as a backup, record by record, into [ImportedLocalDocument.backup] and not as text. */
+    importsBackup: Boolean = false,
     onExportResult: (LocalBackupFileResult<Unit>) -> Unit,
     onImportResult: (LocalBackupFileResult<ImportedLocalDocuments>) -> Unit,
 ): LocalBackupFileExchange

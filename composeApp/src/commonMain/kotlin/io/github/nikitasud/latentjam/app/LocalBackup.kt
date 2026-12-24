@@ -314,6 +314,71 @@ internal class LocalBackupLibraryUnavailableException(message: String) : Illegal
 
 internal class LocalBackupFormatException(message: String) : IllegalArgumentException(message)
 
+/** Gives a backup file piece by piece: fills the buffer from its start and says with how many characters, or -1 at the end. */
+internal fun interface LocalBackupReader {
+    fun read(buffer: CharArray): Int
+}
+
+/**
+ * Reads a picked file as a backup without holding it whole; null when it is not one this version can read. [read] fills
+ * the array from the offset with at most that many bytes and says with how many, or -1 at the end.
+ */
+internal fun readLocalBackup(read: (bytes: ByteArray, offset: Int, count: Int) -> Int): LocalBackupSnapshot? = try {
+    LocalBackupCodec.decode(LocalBackupBytes(read))
+} catch (_: LocalBackupFormatException) {
+    null
+}
+
+/**
+ * The characters of a file from its bytes, as [readImportedText] tells them. A backup is ASCII, or UTF-16 with its byte
+ * order mark when an editor saved it again; a byte above ASCII is in no backup, and reads as a character that is not.
+ */
+private class LocalBackupBytes(
+    private val readBytes: (bytes: ByteArray, offset: Int, count: Int) -> Int,
+) : LocalBackupReader {
+    private val bytes = ByteArray(8 * 1024)
+
+    /** The bytes at the start of [bytes] that are not characters yet: the file's first, or half of a UTF-16 unit. */
+    private var held = 0
+    private var started = false
+
+    /** Which byte of a UTF-16 unit is the high one; null for one byte a character. */
+    private var highByte: Int? = null
+
+    override fun read(buffer: CharArray): Int {
+        while (true) {
+            val count = readBytes(bytes, held, minOf(bytes.size, buffer.size) - held)
+            if (count <= 0) return -1
+            held += count
+            if (held < 2 && !started) continue
+            var start = 0
+            if (!started) {
+                started = true
+                val first = bytes[0].toInt() and 0xff
+                val second = bytes[1].toInt() and 0xff
+                if (first == 0xff && second == 0xfe) highByte = 1
+                if (first == 0xfe && second == 0xff) highByte = 0
+                if (highByte != null) start = 2
+            }
+            val high = highByte
+            val width = if (high == null) 1 else 2
+            val chars = (held - start) / width
+            for (index in 0 until chars) {
+                val at = start + index * width
+                buffer[index] = if (high == null) {
+                    if (bytes[at] >= 0) bytes[at].toInt().toChar() else '\uFFFD'
+                } else {
+                    (((bytes[at + high].toInt() and 0xff) shl 8) or (bytes[at + 1 - high].toInt() and 0xff)).toChar()
+                }
+            }
+            val used = start + chars * width
+            if (used < held) bytes[0] = bytes[used]
+            held -= used
+            if (chars > 0) return chars
+        }
+    }
+}
+
 /**
  * Compact line codec designed for local document export.
  *
@@ -333,7 +398,22 @@ internal object LocalBackupCodec {
     const val FORMAT_VERSION: Int = 12
     private const val LEGACY_FORMAT_VERSION: Int = 1
     private const val HEADER = "LATENTJAM-LOCAL-BACKUP"
-    private const val MAX_TEXT_CHARS = 64 * 1024 * 1024
+
+    /**
+     * The longest file, in characters; all of them are ASCII, so also in bytes. A listen takes about 185 and two more
+     * for each byte of its track id: 205 with a MediaStore id, 695 where the id is a path of 255 bytes, as imported
+     * files have on iOS. 500,000 listens are then 102 or 348 million, 30,000 described songs at most some 40 million
+     * more, and a playlist row, named in two orders, takes 44 or 1,024. The file is written and read piece by piece:
+     * this bounds the time and the storage it can take, and [MAX_KEPT_TEXT_CHARS] and the counts bound the memory.
+     */
+    private const val MAX_TEXT_CHARS = 1024L * 1024 * 1024
+
+    /**
+     * The most text a snapshot holds, each distinct one counted once ([KeptTexts]): 200,000 songs with ids of 255
+     * characters and 80 more of tags. In memory at most 128 MiB, no more than one String of the 64 Mi characters a
+     * file could have up to 0.9.9; and such a file held at most half of this, so each of them still reads.
+     */
+    private const val MAX_KEPT_TEXT_CHARS = 64L * 1024 * 1024
     private const val MAX_TRACKS = 200_000
     private const val MAX_PLAYLISTS = 10_000
     private const val MAX_PLAYLIST_TRACKS = 200_000
@@ -345,7 +425,13 @@ internal object LocalBackupCodec {
     private const val MAX_DUPLICATE_VERDICTS = DuplicateDismissals.MAX_VERDICTS
     private const val MAX_DUPLICATE_VERDICT_MEMBERS = 200_000
     private const val MAX_ENCODED_FIELD_CHARS = 2 * 1024 * 1024 + 1
-    private const val MAX_RECORD_CHARS = 16 * 1024 * 1024
+
+    /**
+     * The longest record: a playlist, which names each of its songs twice. 131,000 rows with the longest ids above, or
+     * three million with MediaStore ones. A record is written and read field by field, so none is held whole.
+     */
+    private const val MAX_RECORD_CHARS = 128 * 1024 * 1024
+    private const val READ_BUFFER_CHARS = 16 * 1024
 
     /**
      * The per-query bounds the recent-search store enforces when it writes its own file
@@ -356,9 +442,13 @@ internal object LocalBackupCodec {
     private const val MAX_RECENT_SEARCH_QUERY_CHARS = 16 * 1024
     private const val MAX_RECENT_SEARCH_QUERY_BYTES = 16 * 1024
 
-    fun encode(snapshot: LocalBackupSnapshot): String {
+    /** The whole file as one text; an export writes it piece by piece instead ([write]). */
+    fun encode(snapshot: LocalBackupSnapshot): String = buildString { write(snapshot, this) }
+
+    /** Writes the file to [out] as its records are made. A failure leaves [out] with a part of it, for the caller to discard. */
+    fun write(snapshot: LocalBackupSnapshot, out: Appendable) {
         validate(snapshot)
-        return buildString {
+        with(RecordWriter(out)) {
             appendRecord(HEADER, snapshot.formatVersion.toString())
             appendRecord("C", snapshot.createdAtMs.toString())
             with(snapshot.settings) {
@@ -430,9 +520,10 @@ internal object LocalBackupCodec {
                     if (snapshot.formatVersion >= 2) add(playlist.includeInSmart.toBit())
                     if (snapshot.formatVersion >= 10) add(playlist.trackReferenceIds.size.toString())
                 }
+                val added = if (snapshot.formatVersion >= 10) playlist.addedTrackReferenceIds else emptyList()
                 appendRecord(
-                    fixedFields + playlist.trackReferenceIds.map { it.encodeField() } +
-                        if (snapshot.formatVersion >= 10) playlist.addedTrackReferenceIds.map { it.encodeField() } else emptyList(),
+                    fixedFields.asSequence() +
+                        (playlist.trackReferenceIds.asSequence() + added.asSequence()).map { it.encodeField() },
                 )
             }
             snapshot.listeningHistory.forEach { event ->
@@ -460,7 +551,7 @@ internal object LocalBackupCodec {
                                 add(origin?.personalChanged?.toBit().encodeNullableField())
                             }
                         }
-                    },
+                    }.asSequence(),
                 )
             }
             snapshot.recentSearches.forEach { appendRecord("Q", it.encodeField()) }
@@ -472,24 +563,33 @@ internal object LocalBackupCodec {
             // Order is meaning for both: the hearts newest first, the verdicts oldest first.
             snapshot.favoriteTrackReferenceIds.forEach { appendRecord("F", it.encodeField()) }
             snapshot.duplicateVerdicts.forEach { verdict ->
-                appendRecord(listOf("N") + verdict.map { it.encodeField() })
+                appendRecord(sequenceOf("N") + verdict.asSequence().map { it.encodeField() })
             }
-        }.also { encoded ->
-            if (encoded.length > MAX_TEXT_CHARS) formatError("Backup exceeds the supported size")
         }
     }
 
     fun decode(encoded: String): LocalBackupSnapshot {
-        if (encoded.length > MAX_TEXT_CHARS) formatError("Backup exceeds the supported size")
-        val records = RecordCursor(encoded)
-        val header = records.next() ?: formatError("Backup is empty")
-        header.requireFieldCount(2)
-        if (header.nextField() != HEADER) formatError("Not a LatentJam local backup")
-        val version = header.nextField().parseInt("format version")
+        var offset = 0
+        return decode(
+            LocalBackupReader { buffer ->
+                val count = minOf(buffer.size, encoded.length - offset)
+                for (index in 0 until count) buffer[index] = encoded[offset + index]
+                offset += count
+                if (count == 0) -1 else count
+            },
+        )
+    }
+
+    fun decode(source: LocalBackupReader): LocalBackupSnapshot {
+        val record = RecordReader(source)
+        if ((record.nextRecord() ?: formatError("Backup is empty")) != HEADER) formatError("Not a LatentJam local backup")
+        val version = record.nextField().parseInt("format version")
+        record.endRecord()
         if (version !in LEGACY_FORMAT_VERSION..FORMAT_VERSION) {
             formatError("Unsupported backup version: $version")
         }
 
+        val texts = KeptTexts()
         var createdAtMs: Long? = null
         var settings: LocalBackupSettings? = null
         var pageLayout: PageLayout? = null
@@ -522,17 +622,14 @@ internal object LocalBackupCodec {
         var excludedArtistRecordCount = 0
 
         while (true) {
-            val record = records.next() ?: break
-            val tag = record.nextField()
+            val tag = record.nextRecord() ?: break
             lastRecord = tag
             when (tag) {
                 "C" -> {
-                    record.requireFieldCount(2)
                     if (createdAtMs != null) formatError("Duplicate creation record")
                     createdAtMs = record.nextField().parseLong("creation time")
                 }
                 "S" -> {
-                    record.requireFieldCount(if (version >= 3) 10 else 7)
                     if (settings != null) formatError("Duplicate settings record")
                     settings = LocalBackupSettings(
                         themeMode = enumValue<ThemeMode>(record.nextField(), "theme"),
@@ -567,20 +664,17 @@ internal object LocalBackupCodec {
                     )
                 }
                 "L" -> {
-                    record.requireFieldCount(2)
                     if (version < 4) formatError("Legacy backups cannot encode page layouts")
                     if (pageLayout != null) formatError("Duplicate page layout record")
                     pageLayout = decodePageLayout(record.nextField())
                         ?: formatError("Invalid page layout")
                 }
                 "V" -> {
-                    record.requireFieldCount(2)
                     if (version < 6) formatError("Older backups cannot encode artist variety")
                     if (artistVariety != null) formatError("Duplicate artist variety record")
                     artistVariety = record.nextField().parseInt("artist variety")
                 }
                 "G" -> {
-                    record.requireFieldCount(2)
                     if (version < 8) formatError("Older backups cannot encode group sort orders")
                     if (groupSortOrders != null) formatError("Duplicate group sort orders")
                     val encoded = record.nextField()
@@ -588,7 +682,6 @@ internal object LocalBackupCodec {
                     if (encodeGroupSortOrders(groupSortOrders) != encoded) formatError("Unknown group sort orders")
                 }
                 "O" -> {
-                    record.requireFieldCount(4)
                     // v6 as well as v7: the record arrived with the v7 bump, but a v6 file written
                     // by a build between the two bumps already carries it and keeps its orders.
                     if (version < 6) formatError("Older backups cannot encode sort orders")
@@ -609,7 +702,6 @@ internal object LocalBackupCodec {
                     )
                 }
                 "K" -> {
-                    record.requireFieldCount(3)
                     if (version < FIRST_VERSION_WITH_APPEARANCE) formatError("Older backups cannot encode appearance")
                     if (look != null) formatError("Duplicate appearance record")
                     // The look is a tolerant record of its own: a key from a later build, or one a
@@ -642,114 +734,110 @@ internal object LocalBackupCodec {
                     look = appearance to style
                 }
                 "T" -> {
-                    record.requireFieldCount(6)
                     if (tracks.size >= MAX_TRACKS) formatError("Too many track references")
                     tracks += LocalBackupTrackReference(
-                        originalId = record.nextField().decodeField("track id"),
-                        title = record.nextField().decodeNullableField("track title"),
-                        artist = record.nextField().decodeNullableField("track artist"),
-                        album = record.nextField().decodeNullableField("track album"),
+                        originalId = texts.trackId(record.nextField().decodeField("track id")),
+                        title = record.nextField().decodeNullableField("track title")?.let(texts::other),
+                        artist = record.nextField().decodeNullableField("track artist")?.let(texts::other),
+                        album = record.nextField().decodeNullableField("track album")?.let(texts::other),
                         durationMs = record.nextField().decodeNullableLong("track duration"),
                     )
                 }
                 "P" -> {
-                    val fixedFieldCount = if (version >= 10) 6 else if (version >= 2) 5 else 4
-                    val membershipFields = record.fieldCount - fixedFieldCount
-                    if (membershipFields < 0 || (version >= 10 && membershipFields % 2 != 0)) record.invalid()
-                    val trackCount = if (version >= 10) membershipFields / 2 else membershipFields
                     if (playlists.size >= MAX_PLAYLISTS) formatError("Too many playlists")
-                    if (trackCount > MAX_PLAYLIST_TRACKS - playlistTrackCount) {
-                        formatError("Too many playlist entries")
-                    }
-                    playlistTrackCount += trackCount
-                    val id = record.nextField().decodeField("playlist id")
-                    val name = record.nextField().decodeField("playlist name")
+                    val id = texts.other(record.nextField().decodeField("playlist id"))
+                    val name = texts.other(record.nextField().decodeField("playlist name"))
                     val createdAtMs = record.nextField().parseLong("playlist creation time")
                     val includeInSmart = version >= 2 && record.nextField().parseBit("playlist SMART flag")
-                    if (version >= 10 && record.nextField().parseInt("playlist size") != trackCount) record.invalid()
-                    val manual = List(trackCount) { record.nextField().decodeField("playlist track id") }
-                    val added = if (version >= 10) {
-                        List(trackCount) { record.nextField().decodeField("playlist addition id") }
-                    } else manual
+                    val manual: List<String>
+                    val added: List<String>
+                    if (version >= 10) {
+                        val trackCount = record.nextField().parseInt("playlist size")
+                        if (trackCount < 0) record.invalid()
+                        if (trackCount > MAX_PLAYLIST_TRACKS - playlistTrackCount) formatError("Too many playlist entries")
+                        manual = List(trackCount) { texts.trackId(record.nextField().decodeField("playlist track id")) }
+                        added = List(trackCount) { texts.trackId(record.nextField().decodeField("playlist addition id")) }
+                    } else {
+                        manual = buildList {
+                            while (record.hasNextField) {
+                                if (size >= MAX_PLAYLIST_TRACKS - playlistTrackCount) formatError("Too many playlist entries")
+                                add(texts.trackId(record.nextField().decodeField("playlist track id")))
+                            }
+                        }
+                        added = manual
+                    }
+                    playlistTrackCount += manual.size
                     playlists += LocalBackupPlaylist(id, name, createdAtMs, manual, includeInSmart, added)
                 }
                 "H" -> {
-                    record.requireFieldCount(
-                        when {
-                            version >= FIRST_VERSION_WITH_PICK_SURFACE -> 15
-                            version >= 5 -> 13
-                            version >= 3 -> 9
-                            else -> 8
-                        },
-                    )
                     if (history.size >= MAX_HISTORY_EVENTS) formatError("Too many history events")
                     history += LocalBackupListenEvent(
-                        trackReferenceId = record.nextField().decodeField("history track id"),
+                        trackReferenceId = texts.trackId(record.nextField().decodeField("history track id")),
                         startedAtMs = record.nextField().parseLong("history start time"),
                         playedMs = record.nextField().parseLong("history played time"),
                         trackDurationMs = record.nextField().decodeNullableLong("history duration"),
                         completed = record.nextField().parseBit("history completed flag"),
                         skipped = record.nextField().parseBit("history skipped flag"),
-                        shuffleMode = record.nextField().decodeNullableField("history shuffle mode"),
+                        shuffleMode = record.nextField().decodeNullableField("history shuffle mode")?.let(texts::other),
                         listenedMs = if (version >= 3) {
                             record.nextField().decodeNullableLong("history listened time")
                         } else {
                             null
                         },
-                        origin = if (version >= 5) record.decodeListenOrigin(version) else null,
+                        origin = if (version >= 5) record.decodeListenOrigin(version, texts) else null,
                     )
                 }
                 "Q" -> {
-                    record.requireFieldCount(2)
                     if (searches.size >= MAX_SEARCHES) formatError("Too many recent searches")
-                    searches += record.nextField().decodeField("recent search")
+                    searches += texts.other(record.nextField().decodeField("recent search"))
                 }
                 "D" -> {
-                    record.requireFieldCount(2)
                     if (hiddenRecordCount >= MAX_TRACKS) formatError("Too many hidden track records")
                     hiddenRecordCount++
-                    hidden += record.nextField().decodeField("hidden track id")
+                    hidden += texts.trackId(record.nextField().decodeField("hidden track id"))
                 }
                 "X" -> {
-                    record.requireFieldCount(2)
                     if (excludedTrackRecordCount >= MAX_TRACKS) {
                         formatError("Too many excluded track records")
                     }
                     excludedTrackRecordCount++
-                    excludedTracks += record.nextField().decodeField("excluded track id")
+                    excludedTracks += texts.trackId(record.nextField().decodeField("excluded track id"))
                 }
                 "A" -> {
-                    record.requireFieldCount(2)
                     if (excludedArtistRecordCount >= MAX_ARTIST_EXCLUSIONS) {
                         formatError("Too many artist exclusion records")
                     }
                     excludedArtistRecordCount++
-                    excludedArtists += record.nextField().decodeField("excluded artist")
+                    excludedArtists += texts.other(record.nextField().decodeField("excluded artist"))
                 }
                 "F" -> {
-                    record.requireFieldCount(2)
                     if (version < FIRST_VERSION_WITH_FAVORITES) {
                         formatError("Older backups cannot encode favourites")
                     }
                     if (favorites.size >= MAX_TRACKS) formatError("Too many favourites")
-                    favorites += record.nextField().decodeField("favourite track id")
+                    favorites += texts.trackId(record.nextField().decodeField("favourite track id"))
                 }
                 "N" -> {
                     if (version < FIRST_VERSION_WITH_FAVORITES) {
                         formatError("Older backups cannot encode duplicate decisions")
                     }
-                    // A verdict keeps at least two recordings apart; one alone says nothing.
-                    val memberCount = record.fieldCount - 1
-                    if (memberCount < 2) record.invalid()
                     if (verdicts.size >= MAX_DUPLICATE_VERDICTS) formatError("Too many duplicate decisions")
-                    if (memberCount > MAX_DUPLICATE_VERDICT_MEMBERS - verdictMemberCount) {
-                        formatError("Too many duplicate decision entries")
+                    val verdict = buildList {
+                        while (record.hasNextField) {
+                            if (size >= MAX_DUPLICATE_VERDICT_MEMBERS - verdictMemberCount) {
+                                formatError("Too many duplicate decision entries")
+                            }
+                            add(texts.trackId(record.nextField().decodeField("duplicate decision track id")))
+                        }
                     }
-                    verdictMemberCount += memberCount
-                    verdicts += List(memberCount) { record.nextField().decodeField("duplicate decision track id") }
+                    // A verdict keeps at least two recordings apart; one alone says nothing.
+                    if (verdict.size < 2) record.invalid()
+                    verdictMemberCount += verdict.size
+                    verdicts += verdict
                 }
                 else -> formatError("Unknown backup record at line ${record.lineNumber}")
             }
+            record.endRecord()
         }
 
         val created = createdAtMs ?: formatError("Missing creation record")
@@ -758,7 +846,7 @@ internal object LocalBackupCodec {
         // there on.
         if (version >= FIRST_VERSION_WITH_APPEARANCE && look == null) formatError("Backup is cut short: it has no look record")
         val complete = matchesRecordCounts(
-            encoded = encoded,
+            endsWithLineBreak = record.endsWithLineBreak,
             value = recordCounts,
             createdAtMs = created,
             read = listOf(
@@ -938,6 +1026,53 @@ internal object LocalBackupCodec {
         }
         if (snapshot.smartExcludedArtists.any(String::isBlank)) formatError("Excluded artists cannot be blank")
         validateFavoritesAndDuplicateDecisions(snapshot, knownTracks)
+        validateKeptTexts(snapshot)
+    }
+
+    /** An export is held to the bound an import has, so that every file written can be read. */
+    private fun validateKeptTexts(snapshot: LocalBackupSnapshot) {
+        val texts = KeptTexts()
+        snapshot.tracks.forEach { track ->
+            texts.trackId(track.originalId)
+            track.title?.let(texts::other)
+            track.artist?.let(texts::other)
+            track.album?.let(texts::other)
+        }
+        snapshot.playlists.forEach { playlist ->
+            texts.other(playlist.id)
+            texts.other(playlist.name)
+        }
+        snapshot.listeningHistory.forEach { event ->
+            event.shuffleMode?.let(texts::other)
+            event.origin?.parentId?.let(texts::other)
+        }
+        snapshot.recentSearches.forEach(texts::other)
+        snapshot.smartExcludedArtists.forEach(texts::other)
+    }
+
+    /**
+     * The texts of a snapshot, each distinct one kept once: a file names a song again in every listen and playlist row,
+     * and one String for each did not fit a phone's memory. Refuses more than [MAX_KEPT_TEXT_CHARS] of them, and more
+     * track ids than a file may describe tracks, for every id named has to be described.
+     */
+    private class KeptTexts {
+        private val trackIds = HashMap<String, String>()
+        private val others = HashMap<String, String>()
+        private var chars = 0L
+
+        fun trackId(text: String): String = trackIds[text] ?: run {
+            if (trackIds.size >= MAX_TRACKS) formatError("Too many track references")
+            keep(text, trackIds)
+        }
+
+        fun other(text: String): String = others[text] ?: keep(text, others)
+
+        private fun keep(text: String, texts: HashMap<String, String>): String {
+            chars += text.length
+            if (chars > MAX_KEPT_TEXT_CHARS) formatError("Backup exceeds the supported size")
+            texts[text] = text
+            return text
+        }
     }
 
     private fun validateFavoritesAndDuplicateDecisions(snapshot: LocalBackupSnapshot, knownTracks: Set<String>) {
@@ -985,19 +1120,25 @@ internal object LocalBackupCodec {
         if (encodeSortChoice(it) != this) formatError("Unknown $label")
     }
 
-    private fun StringBuilder.appendRecord(vararg fields: String) = appendRecord(fields.asList())
+    /** Hands each field to [out] as it is made, so no more than one is held. */
+    private class RecordWriter(private val out: Appendable) {
+        private var fileLength = 0L
 
-    private fun StringBuilder.appendRecord(fields: List<String>) {
-        val recordLength = fields.sumOf { it.length.toLong() } + (fields.size - 1).coerceAtLeast(0)
-        if (recordLength > MAX_RECORD_CHARS) formatError("Backup record exceeds the supported size")
-        if (fields.any { it.length > MAX_ENCODED_FIELD_CHARS }) {
-            formatError("Backup field exceeds the supported size")
+        fun appendRecord(vararg fields: String) = appendRecord(fields.asSequence())
+
+        fun appendRecord(fields: Sequence<String>) {
+            var recordLength = 0L
+            fields.forEachIndexed { index, field ->
+                if (field.length > MAX_ENCODED_FIELD_CHARS) formatError("Backup field exceeds the supported size")
+                recordLength += field.length + if (index > 0) 1 else 0
+                if (recordLength > MAX_RECORD_CHARS) formatError("Backup record exceeds the supported size")
+                if (index > 0) out.append('\t')
+                out.append(field)
+            }
+            out.append('\n')
+            fileLength += recordLength + 1
+            if (fileLength > MAX_TEXT_CHARS) formatError("Backup exceeds the supported size")
         }
-        fields.forEachIndexed { index, field ->
-            if (index > 0) append('\t')
-            append(field)
-        }
-        append('\n')
     }
 
     private inline fun <reified T : Enum<T>> enumValue(value: String, label: String): T =
@@ -1037,11 +1178,11 @@ internal object LocalBackupCodec {
         if (this == "n") null else decodeField(label)
 
     /** The origin fields of a history record (four from v5, six from v12); see [encode]. */
-    private fun FieldCursor.decodeListenOrigin(version: Int): ListenOrigin? {
+    private fun RecordReader.decodeListenOrigin(version: Int, texts: KeptTexts): ListenOrigin? {
         val present = nextField().parseBit("history origin flag")
         val start = nextField().decodeNullableField("history start")
         val planPosition = nextField().decodeNullableLong("history plan position")
-        val parentId = nextField().decodeNullableField("history parent")
+        val parentId = nextField().decodeNullableField("history parent")?.let(texts::other)
         val surface = if (version >= FIRST_VERSION_WITH_PICK_SURFACE) nextField().decodeNullableField("history pick surface") else null
         val personalChanged = if (version >= FIRST_VERSION_WITH_PICK_SURFACE) {
             nextField().decodeNullableField("history personal flag")?.parseBit("history personal flag")
@@ -1084,58 +1225,87 @@ internal object LocalBackupCodec {
         }
     }
 
-    /** Scans record and field boundaries without materializing whole-file or per-line lists. */
-    private class RecordCursor(private val source: String) {
-        private var offset = 0
-        private var nextLineNumber = 1
+    /** Reads the records of a file field by field: neither the file nor a line of it is held whole. */
+    private class RecordReader(private val source: LocalBackupReader) {
+        private val buffer = CharArray(READ_BUFFER_CHARS)
+        private var position = 0
+        private var limit = 0
+        private var fileLength = 0L
+        private var recordLength = 0
+        private val field = StringBuilder()
+        var lineNumber = 0
+            private set
 
-        fun next(): FieldCursor? {
-            if (offset >= source.length) return null
-            val start = offset
-            val newline = source.indexOf('\n', start)
-            val rawEnd = if (newline >= 0) newline else source.length
-            val end = if (rawEnd > start && source[rawEnd - 1] == '\r') rawEnd - 1 else rawEnd
-            val lineNumber = nextLineNumber++
-            offset = if (newline >= 0) newline + 1 else source.length
-            if (end == start) formatError("Blank record at line $lineNumber")
-            if (end - start > MAX_RECORD_CHARS) {
-                formatError("Backup record exceeds the supported size at line $lineNumber")
-            }
-            return FieldCursor(source, start, end, lineNumber)
-        }
-    }
+        /** Whether the current record has a field that was not read yet. */
+        var hasNextField = false
+            private set
 
-    private class FieldCursor(
-        private val source: String,
-        private val start: Int,
-        private val end: Int,
-        val lineNumber: Int,
-    ) {
-        val fieldCount: Int = run {
-            var count = 1
-            var index = start
-            while (index < end) {
-                if (source[index] == '\t') count++
-                index++
-            }
-            count
+        /** Whether a line break ended the record read last. */
+        var endsWithLineBreak = false
+            private set
+
+        /** Goes to the next record and returns its first field, its tag; null at the end of the file. */
+        fun nextRecord(): String? {
+            if (position == limit && !fill()) return null
+            lineNumber++
+            recordLength = 0
+            hasNextField = true
+            endsWithLineBreak = false
+            val tag = nextField()
+            if (tag.isEmpty() && !hasNextField) formatError("Blank record at line $lineNumber")
+            return tag
         }
-        private var offset = start
 
         fun nextField(): String {
-            if (offset > end) invalid()
-            val tab = source.indexOf('\t', offset).let { if (it < 0 || it > end) end else it }
-            if (tab - offset > MAX_ENCODED_FIELD_CHARS) {
-                formatError("Backup field exceeds the supported size at line $lineNumber")
+            if (!hasNextField) invalid()
+            field.clear()
+            var ended = false
+            while (!ended) {
+                if (position == limit && !fill()) {
+                    hasNextField = false
+                    break
+                }
+                var end = position
+                while (end < limit && buffer[end] != '\t' && buffer[end] != '\n') end++
+                recordLength += end - position
+                if (recordLength > MAX_RECORD_CHARS) {
+                    formatError("Backup record exceeds the supported size at line $lineNumber")
+                }
+                // One more than a field may have: the line may end in CR LF.
+                if (field.length + (end - position) > MAX_ENCODED_FIELD_CHARS + 1) fieldTooLong()
+                field.appendRange(buffer, position, end)
+                position = end
+                if (end < limit) {
+                    ended = true
+                    position++
+                    recordLength++
+                    if (buffer[end] == '\n') {
+                        hasNextField = false
+                        endsWithLineBreak = true
+                    }
+                }
             }
-            return source.substring(offset, tab).also { offset = tab + 1 }
+            if (!hasNextField && field.endsWith('\r')) field.setLength(field.length - 1)
+            if (field.length > MAX_ENCODED_FIELD_CHARS) fieldTooLong()
+            return field.toString()
         }
 
-        fun requireFieldCount(expected: Int) {
-            if (fieldCount != expected) invalid()
+        /** Refuses a record with more fields than were read of it. */
+        fun endRecord() {
+            if (hasNextField) invalid()
         }
 
         fun invalid(): Nothing = formatError("Invalid record at line $lineNumber")
+
+        private fun fieldTooLong(): Nothing = formatError("Backup field exceeds the supported size at line $lineNumber")
+
+        private fun fill(): Boolean {
+            position = 0
+            limit = source.read(buffer).coerceAtLeast(0)
+            fileLength += limit
+            if (fileLength > MAX_TEXT_CHARS) formatError("Backup exceeds the supported size")
+            return limit > 0
+        }
     }
 
     private const val HEX = "0123456789abcdef"
@@ -1231,12 +1401,12 @@ internal object LocalBackupCodec {
     }
 
     /**
-     * Whether the file [encoded] is whole by its own record counts ([value], as [encodeRecordCounts] writes them)
+     * Whether a file is whole by its own record counts ([value], as [encodeRecordCounts] writes them)
      * against the records [read] of each kind. False when it gives none, or another file's: an older desktop
      * carried a pair it did not know into its next backup, which has a creation time of its own. A file that its
      * own counts show cut short, or a value no version wrote, is refused.
      */
-    private fun matchesRecordCounts(encoded: String, value: String?, createdAtMs: Long, read: List<Int>): Boolean {
+    private fun matchesRecordCounts(endsWithLineBreak: Boolean, value: String?, createdAtMs: Long, read: List<Int>): Boolean {
         if (value == null) return false
         fun String.count(): Long? = takeIf { it.isNotEmpty() && it.all { char -> char in '0'..'9' } }?.toLongOrNull()
         val made = value.substringBefore(':').count()
@@ -1246,7 +1416,7 @@ internal object LocalBackupCodec {
         if (made == null || counts.size != COUNTED_RECORDS.size || null in counts) formatError("Invalid record counts")
         if (made != createdAtMs) return false
         // The writer ends every record with a line break: without it the last line lost its end.
-        if (!encoded.endsWith('\n')) formatError("Backup is cut short: its last record is not whole")
+        if (!endsWithLineBreak) formatError("Backup is cut short: its last record is not whole")
         COUNTED_RECORDS.forEachIndexed { index, tag ->
             if (counts[index] != read[index].toLong()) {
                 formatError("Backup is cut short: it says it holds ${counts[index]} \"$tag\" records and holds ${read[index]}")
@@ -1284,29 +1454,10 @@ internal class LocalBackupService(
     private val restoreOutputLevels: suspend (String) -> Unit = {},
 ) {
     /**
-     * Builds the document for the picker. Encoding up to 64 Mi characters, and folding the library
-     * and the listening log into the snapshot it encodes, is CPU work: the settings screen calls
-     * this from its main-thread scope, so it runs on the default dispatcher. Every store read inside
-     * moves to the store's own IO dispatcher.
+     * What a backup made now holds. Folding the library and the listening log into it is CPU work, and so is applying
+     * one ([restore]): a caller on the main thread moves both to the default dispatcher. Every store read inside moves
+     * to the store's own IO dispatcher.
      */
-    suspend fun exportEncoded(): String = withContext(Dispatchers.Default) {
-        LocalBackupCodec.encode(capture())
-    }
-
-    /**
-     * Applies a picked document. Decoding up to 64 Mi characters, resolving its references against
-     * the whole device library, and folding its sections is CPU work, so it runs on the default
-     * dispatcher instead of the caller's main thread. The stores written here move to their own IO
-     * dispatchers internally.
-     */
-    suspend fun importEncoded(
-        encoded: String,
-        mode: LocalBackupRestoreMode,
-        sections: LocalBackupSections = LocalBackupSections(),
-    ): LocalBackupRestoreReport = withContext(Dispatchers.Default) {
-        restore(LocalBackupCodec.decode(encoded), mode, sections)
-    }
-
     suspend fun capture(): LocalBackupSnapshot {
         val storedPlaylists = playlists.all()
         val recentEvents = history.recentEvents(MAX_CAPTURE_HISTORY + 1)

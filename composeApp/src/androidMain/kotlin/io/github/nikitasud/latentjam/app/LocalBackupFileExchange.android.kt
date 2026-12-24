@@ -36,6 +36,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FilterOutputStream
 import java.io.InputStream
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -53,12 +54,13 @@ internal actual fun rememberLocalBackupFileExchange(
     exportMimeType: String,
     importMimeTypes: List<String>,
     allowMultipleImport: Boolean,
+    importsBackup: Boolean,
     onExportResult: (LocalBackupFileResult<Unit>) -> Unit,
     onImportResult: (LocalBackupFileResult<ImportedLocalDocuments>) -> Unit,
 ): LocalBackupFileExchange {
     val activity = LocalActivity.current as? ComponentActivity
         ?: return LocalBackupFileExchange(
-            exportTo = { _, _ -> onExportResult(LocalBackupFileResult.Failure("Document picker unavailable")) },
+            export = { _, _ -> onExportResult(LocalBackupFileResult.Failure("Document picker unavailable")) },
             import = { onImportResult(LocalBackupFileResult.Failure("Document picker unavailable")) },
         )
     // Backup and playlist exchange can coexist. Only this small owner key enters saved state;
@@ -78,7 +80,9 @@ internal actual fun rememberLocalBackupFileExchange(
                             activity.applicationContext.cacheDir,
                         )
                     },
-                    readDocument = { source, budget -> readDocument(resolver, Uri.parse(source), budget) },
+                    readDocument = { source, budget ->
+                        if (importsBackup) readBackup(resolver, Uri.parse(source)) else readDocument(resolver, Uri.parse(source), budget)
+                    },
                     documentDirectory = { destination -> createdDocumentDirectory(Uri.parse(destination)) },
                     discardEmptyDocument = { destination -> discardEmptyDocument(resolver, Uri.parse(destination)) },
                 )
@@ -137,8 +141,8 @@ internal actual fun rememberLocalBackupFileExchange(
     }
     return remember(model, createDocument, openDocument, openDocuments, importMimeTypes, allowMultipleImport, inProgress) {
         LocalBackupFileExchange(
-            exportTo = { encode, suggestedName ->
-                if (model.beginExport(encode)) {
+            export = { write, suggestedName ->
+                if (model.beginExport(write)) {
                     try {
                         createDocument.launch(normalizedBackupFileName(suggestedName))
                     } catch (failure: Exception) {
@@ -172,8 +176,8 @@ internal sealed interface LocalBackupExchangeResult {
 /** Retains picker input, IO and undelivered results across configuration changes. */
 internal class LocalBackupExchangeModel(
     private val handle: SavedStateHandle,
-    /** Encodes the payload by calling it, off the main thread, then writes it to the destination. */
-    private val writeDocument: suspend (payload: () -> String, destination: String) -> Unit,
+    /** Has the payload append itself, off the main thread, then writes it to the destination. */
+    private val writeDocument: suspend (payload: (Appendable) -> Unit, destination: String) -> Unit,
     /** Reads one picked document within what [ImportReadBudget] still allows the selection. */
     private val readDocument: suspend (source: String, budget: ImportReadBudget) -> ImportedLocalDocument,
     /** The folder a created destination sits in, as an absolute path; null when unknown. */
@@ -192,7 +196,7 @@ internal class LocalBackupExchangeModel(
      */
     private var exportLost = operation == "export"
     private var picking = false
-    private var pendingExport: ((destinationDirectory: String?) -> String)? = null
+    private var pendingExport: ((destinationDirectory: String?, out: Appendable) -> Unit)? = null
     private var work: Job? = null
     private var generation = 0L
     // Process death cannot retain the payload or a running IO job. Cancel once and allow retry;
@@ -206,12 +210,12 @@ internal class LocalBackupExchangeModel(
     )
     val inProgress = MutableStateFlow(operation != null)
 
-    fun beginExport(encoded: String): Boolean = beginExport { encoded }
+    fun beginExport(encoded: String): Boolean = beginExport { _, out -> out.append(encoded) }
 
-    /** [encode] waits for the destination: what it writes can depend on where that is. */
-    fun beginExport(encode: (destinationDirectory: String?) -> String): Boolean {
+    /** [write] waits for the destination: what it writes can depend on where that is. */
+    fun beginExport(write: (destinationDirectory: String?, out: Appendable) -> Unit): Boolean {
         if (!begin("export")) return false
-        pendingExport = encode
+        pendingExport = write
         return true
     }
 
@@ -247,9 +251,9 @@ internal class LocalBackupExchangeModel(
         }
         if (!picking || operation != "export") return
         picking = false
-        val encode = pendingExport
+        val write = pendingExport
         pendingExport = null
-        if (destination == null || encode == null) {
+        if (destination == null || write == null) {
             complete(LocalBackupExchangeResult.Export(LocalBackupFileResult.Cancelled))
             return
         }
@@ -258,7 +262,7 @@ internal class LocalBackupExchangeModel(
             val result = try {
                 // Encoding happens inside the write's IO pass, so a throwing encoder is one more
                 // failed export and the destination is never opened for it.
-                writeDocument({ encode(documentDirectory(destination)) }, destination)
+                writeDocument({ out -> write(documentDirectory(destination), out) }, destination)
                 LocalBackupFileResult.Success(Unit)
             } catch (cancelled: CancellationException) {
                 // The screen left before the document was filled: an untouched one is not left behind.
@@ -368,7 +372,7 @@ internal class LocalBackupExchangeModel(
 
 /**
  * Fills the picked document from a complete copy of the payload, never while it is still
- * arriving. The payload is encoded first, on the IO dispatcher, before anything is staged.
+ * arriving. The payload is staged as it is encoded, on the IO dispatcher.
  *
  * This job is cancelled when the Backup screen leaves (see [LocalBackupExchangeModel.abandon]),
  * and the format carries neither a trailer nor a checksum, so a half-written `.ljbackup` still
@@ -380,10 +384,10 @@ internal class LocalBackupExchangeModel(
 private suspend fun writeDocument(
     resolver: ContentResolver,
     uri: Uri,
-    payload: () -> String,
+    payload: (Appendable) -> Unit,
     scratchDir: File,
 ) = withContext(Dispatchers.IO) {
-    val staged = stageDocument(payload(), scratchDir)
+    val staged = stageDocument(payload, scratchDir)
     try {
         // An abandoned export stops here: the destination is still untouched, so there is
         // nothing truncated to clean up and nothing misleading in the user's folder.
@@ -413,19 +417,23 @@ private const val SCRATCH_PREFIX = "latentjam-backup"
 private const val SCRATCH_SUFFIX = ".tmp"
 private const val STALE_SCRATCH_MS = 60L * 60 * 1000
 
-/** Writes the payload to a private scratch document on the caller's IO dispatcher. */
-private suspend fun stageDocument(encoded: String, scratchDir: File): File {
+/**
+ * Writes the payload to a private scratch document on the caller's IO dispatcher, as it is made. A failure, or a
+ * cancellation, which stops it at the next piece written, leaves no document.
+ */
+internal suspend fun stageDocument(payload: (Appendable) -> Unit, scratchDir: File): File {
     runCatching { sweepStaleBackupScratch(scratchDir) }
+    val context = currentCoroutineContext()
     val staged = File.createTempFile(SCRATCH_PREFIX, SCRATCH_SUFFIX, scratchDir)
     try {
-        staged.outputStream().bufferedWriter(Charsets.UTF_8).use { writer ->
-            var offset = 0
-            while (offset < encoded.length) {
-                currentCoroutineContext().ensureActive()
-                val count = minOf(8 * 1024, encoded.length - offset)
-                writer.write(encoded, offset, count)
-                offset += count
+        staged.outputStream().use { file ->
+            val whileActive = object : FilterOutputStream(file) {
+                override fun write(bytes: ByteArray, offset: Int, count: Int) {
+                    context.ensureActive()
+                    file.write(bytes, offset, count)
+                }
             }
+            whileActive.bufferedWriter(Charsets.UTF_8).use(payload)
         }
     } catch (failure: Throwable) {
         staged.delete()
@@ -468,6 +476,19 @@ internal suspend fun readExternalPlaylist(resolver: ContentResolver, source: Str
     // A file:// sender has no provider to name it; its path does.
     if (document.displayName != null || uri.scheme != "file") return document
     return document.copy(displayName = uri.lastPathSegment)
+}
+
+/** Reads a picked backup as it arrives; see [readLocalBackup]. */
+private suspend fun readBackup(resolver: ContentResolver, uri: Uri): ImportedLocalDocument = withContext(Dispatchers.IO) {
+    val context = currentCoroutineContext()
+    val input = resolver.openInputStream(uri) ?: error("The selected document cannot be opened")
+    val backup = input.use {
+        readLocalBackup { bytes, offset, count ->
+            context.ensureActive()
+            it.read(bytes, offset, count)
+        }
+    }
+    ImportedLocalDocument(text = "", backup = backup)
 }
 
 private suspend fun readDocument(

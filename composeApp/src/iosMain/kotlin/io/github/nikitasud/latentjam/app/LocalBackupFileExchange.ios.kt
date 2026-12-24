@@ -12,6 +12,7 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import platform.Foundation.NSData
@@ -28,12 +29,16 @@ import platform.Foundation.fileHandleForReadingAtPath
 import platform.Foundation.readDataOfLength
 import platform.Foundation.seekToEndOfFile
 import platform.Foundation.seekToFileOffset
-import platform.Foundation.writeToFile
 import platform.UIKit.UIApplication
 import platform.UIKit.UIDocumentPickerDelegateProtocol
 import platform.UIKit.UIDocumentPickerViewController
 import platform.UniformTypeIdentifiers.UTTypeData
 import platform.darwin.NSObject
+import platform.posix.fclose
+import platform.posix.ferror
+import platform.posix.fopen
+import platform.posix.fread
+import platform.posix.fwrite
 
 private enum class PickerPurpose { IMPORT, EXPORT }
 
@@ -45,6 +50,7 @@ internal actual fun rememberLocalBackupFileExchange(
     exportMimeType: String,
     importMimeTypes: List<String>,
     allowMultipleImport: Boolean,
+    importsBackup: Boolean,
     onExportResult: (LocalBackupFileResult<Unit>) -> Unit,
     onImportResult: (LocalBackupFileResult<ImportedLocalDocuments>) -> Unit,
 ): LocalBackupFileExchange {
@@ -64,7 +70,7 @@ internal actual fun rememberLocalBackupFileExchange(
                             currentImportResult.value(LocalBackupFileResult.Cancelled)
                         } else {
                             scope.launch {
-                                val result = withContext(Dispatchers.Default) { readDocuments(urls) }
+                                val result = withContext(Dispatchers.Default) { readDocuments(urls, importsBackup) }
                                 currentImportResult.value(result)
                             }
                         }
@@ -82,14 +88,14 @@ internal actual fun rememberLocalBackupFileExchange(
 
     return remember(delegate, allowMultipleImport) {
         LocalBackupFileExchange(
-            exportTo = { encode, suggestedName ->
+            export = { write, suggestedName ->
                 if (!delegate.begin(PickerPurpose.EXPORT)) {
                     currentExportResult.value(LocalBackupFileResult.Failure("Another document picker is open"))
                 } else scope.launch {
                     val prepared = withContext(Dispatchers.Default) {
                         // The export picker copies a finished file and never says where to, and
                         // tracks from the Music library have no file path to point at anyway.
-                        prepareExport({ encode(null) }, normalizedBackupFileName(suggestedName))
+                        prepareExport({ write(null, it) }, normalizedBackupFileName(suggestedName)) { ensureActive() }
                     }
                     when (prepared) {
                         is LocalBackupFileResult.Failure -> {
@@ -213,17 +219,14 @@ private const val STALE_STAGED_SECONDS = 3600.0
 
 @OptIn(ExperimentalForeignApi::class)
 private fun prepareExport(
-    payload: () -> String,
+    payload: (Appendable) -> Unit,
     fileName: String,
+    checkActive: () -> Unit,
 ): LocalBackupFileResult<NSURL> {
     val path = NSTemporaryDirectory().trimEnd('/') + "/" + fileName
     runCatching { sweepStaleBackupScratch(NSTemporaryDirectory().trimEnd('/')) }
     return runCatching {
-        val encoded = payload()
-        check(encoded.length <= MAX_LOCAL_BACKUP_DOCUMENT_CHARS) { "Backup exceeds the supported size" }
-        check(encoded.encodeToByteArray().toNSData().writeToFile(path, true)) {
-            "Could not prepare backup document"
-        }
+        stageDocument(path, payload, checkActive)
         NSURL.fileURLWithPath(path)
     }.fold(
         onSuccess = { LocalBackupFileResult.Success(it) },
@@ -232,6 +235,60 @@ private fun prepareExport(
             LocalBackupFileResult.Failure(it.message ?: "Could not export backup")
         },
     )
+}
+
+/**
+ * Writes the payload to a private file at [path] as it is made. A failure, or [checkActive] throwing before a piece is
+ * written, leaves a part of it there for the caller to remove.
+ */
+@OptIn(ExperimentalForeignApi::class)
+internal fun stageDocument(path: String, payload: (Appendable) -> Unit, checkActive: () -> Unit = {}) {
+    val file = fopen(path, "wb") ?: error("Could not prepare backup document")
+    var open = true
+    try {
+        val writer = StagedWriter { bytes ->
+            checkActive()
+            val written = bytes.usePinned { fwrite(it.addressOf(0), 1uL, bytes.size.toULong(), file) }
+            check(written == bytes.size.toULong()) { "Could not prepare backup document" }
+        }
+        payload(writer)
+        writer.flush()
+        open = false
+        // Closing writes what is still buffered, so a full disk can show only here.
+        check(fclose(file) == 0) { "Could not prepare backup document" }
+    } finally {
+        if (open) fclose(file)
+    }
+}
+
+/** Gathers what is appended and hands it on as UTF-8 in pieces. A text appended whole is never cut inside a character. */
+private class StagedWriter(private val write: (ByteArray) -> Unit) : Appendable {
+    private val pending = StringBuilder()
+
+    override fun append(value: Char): Appendable = apply {
+        pending.append(value)
+        flushWhenLong()
+    }
+
+    override fun append(value: CharSequence?): Appendable = apply {
+        pending.append(value)
+        flushWhenLong()
+    }
+
+    override fun append(value: CharSequence?, startIndex: Int, endIndex: Int): Appendable = apply {
+        pending.append(value, startIndex, endIndex)
+        flushWhenLong()
+    }
+
+    private fun flushWhenLong() {
+        if (pending.length >= 16 * 1024) flush()
+    }
+
+    fun flush() {
+        if (pending.isEmpty()) return
+        write(pending.toString().encodeToByteArray())
+        pending.clear()
+    }
 }
 
 @OptIn(ExperimentalForeignApi::class)
@@ -250,9 +307,11 @@ private fun discardTemporaryBackup(path: String) {
  * others, and counted; the import fails only when none could be read. Several urls share one bound
  * and must be text (see [ImportReadBudget]).
  */
-private fun readDocuments(urls: List<NSURL>): LocalBackupFileResult<ImportedLocalDocuments> {
+private fun readDocuments(urls: List<NSURL>, asBackup: Boolean): LocalBackupFileResult<ImportedLocalDocuments> {
     val budget = ImportReadBudget(textOnly = urls.size > 1)
-    val results = urls.map { url -> try { readDocument(url, budget) } finally { discardPickersCopy(url) } }
+    val results = urls.map { url ->
+        try { if (asBackup) readBackup(url) else readDocument(url, budget) } finally { discardPickersCopy(url) }
+    }
     val documents = results.mapNotNull { (it as? LocalBackupFileResult.Success)?.value }
     return if (documents.isNotEmpty()) {
         LocalBackupFileResult.Success(ImportedLocalDocuments(documents, unreadableCount = urls.size - documents.size))
@@ -273,6 +332,25 @@ internal fun discardPickersCopy(url: NSURL) {
     val path = url.URLByResolvingSymlinksInPath?.path ?: return
     if (isInsideDirectory(path, temporary)) NSFileManager.defaultManager.removeItemAtPath(path, null)
 }
+
+/** Reads a picked backup piece by piece; see [readLocalBackup]. */
+@OptIn(ExperimentalForeignApi::class)
+internal fun readBackup(url: NSURL): LocalBackupFileResult<ImportedLocalDocument> = runCatching {
+    val file = url.path?.let { fopen(it, "rb") } ?: error("The selected document cannot be opened")
+    try {
+        val backup = readLocalBackup { bytes, offset, count ->
+            val read = bytes.usePinned { fread(it.addressOf(offset), 1uL, count.toULong(), file) }.toInt()
+            check(read > 0 || ferror(file) == 0) { "The selected document cannot be read" }
+            if (read > 0) read else -1
+        }
+        ImportedLocalDocument(text = "", displayName = url.lastPathComponent, backup = backup)
+    } finally {
+        fclose(file)
+    }
+}.fold(
+    onSuccess = { LocalBackupFileResult.Success(it) },
+    onFailure = { LocalBackupFileResult.Failure(it.message ?: "Could not import backup") },
+)
 
 @OptIn(ExperimentalForeignApi::class)
 private fun readDocument(url: NSURL, budget: ImportReadBudget): LocalBackupFileResult<ImportedLocalDocument> = runCatching {

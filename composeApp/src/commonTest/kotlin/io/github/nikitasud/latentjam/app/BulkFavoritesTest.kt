@@ -281,9 +281,9 @@ internal class BulkFavoritesTest {
         var name: String? = null
         var text: String? = null
         val exchange = LocalBackupFileExchange(
-            exportTo = { encode, suggestedName ->
+            export = { write, suggestedName ->
                 name = suggestedName
-                text = encode(folder)
+                text = buildString { write(folder, this) }
             },
             import = {},
         )

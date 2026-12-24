@@ -41,6 +41,15 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+/** What Settings does for an export and for a restore, with the file as one text. */
+internal suspend fun LocalBackupService.exportEncoded(): String = LocalBackupCodec.encode(capture())
+
+internal suspend fun LocalBackupService.importEncoded(
+    encoded: String,
+    mode: LocalBackupRestoreMode,
+    sections: LocalBackupSections = LocalBackupSections(),
+): LocalBackupRestoreReport = restore(LocalBackupCodec.decode(encoded), mode, sections)
+
 internal class LocalBackupTest {
 
     @Test

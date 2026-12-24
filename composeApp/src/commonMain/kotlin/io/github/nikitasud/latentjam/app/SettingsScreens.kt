@@ -3161,7 +3161,7 @@ private fun BackupSettings(
     // from work that was cancelled with the old screen. A restore outlives the screen it started
     // from (see restore) and the service serializes restores, so this flag may safely start clear.
     var busy by remember { mutableStateOf(false) }
-    var pendingImport by remember { mutableStateOf<String?>(null) }
+    var pendingImport by remember { mutableStateOf<LocalBackupSnapshot?>(null) }
     var selectedSections by remember { mutableStateOf(LocalBackupSections()) }
     var confirmReplace by remember { mutableStateOf(false) }
     val exportSuccess = stringResource(Res.string.backup_export_success)
@@ -3175,6 +3175,7 @@ private fun BackupSettings(
     }
 
     val exchange = rememberLocalBackupFileExchange(
+        importsBackup = true,
         onExportResult = { result ->
             busy = false
             when (result) {
@@ -3188,7 +3189,8 @@ private fun BackupSettings(
             when (result) {
                 is LocalBackupFileResult.Success -> {
                     selectedSections = LocalBackupSections()
-                    pendingImport = result.value.documents.first().text
+                    pendingImport = result.value.documents.first().backup
+                    if (pendingImport == null) show(invalidMessage)
                 }
                 LocalBackupFileResult.Cancelled -> Unit
                 is LocalBackupFileResult.Failure -> show(failedMessage)
@@ -3198,7 +3200,7 @@ private fun BackupSettings(
     val controlsBusy = busy || exchange.inProgress
 
     fun restore(mode: LocalBackupRestoreMode) {
-        val encoded = pendingImport ?: return
+        val backup = pendingImport ?: return
         pendingImport = null
         confirmReplace = false
         busy = true
@@ -3214,7 +3216,7 @@ private fun BackupSettings(
                 try {
                     val outcome = localBackupRestoreOutcome(
                         try {
-                            Result.success(service.importEncoded(encoded, mode, selectedSections))
+                            Result.success(withContext(Dispatchers.Default) { service.restore(backup, mode, selectedSections) })
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (failure: Throwable) {
@@ -3294,8 +3296,11 @@ private fun BackupSettings(
                         busy = true
                         scope.launch {
                             try {
-                                val encoded = service.exportEncoded()
-                                exchange.export(encoded, "latentjam-backup-${epochMillis()}")
+                                val backup = withContext(Dispatchers.Default) { service.capture() }
+                                exchange.export(
+                                    { _, out -> LocalBackupCodec.write(backup, out) },
+                                    "latentjam-backup-${epochMillis()}",
+                                )
                             } catch (cancelled: CancellationException) {
                                 busy = false
                                 throw cancelled

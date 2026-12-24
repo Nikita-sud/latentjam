@@ -22,7 +22,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
-import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -47,7 +46,7 @@ internal class LocalBackupExchangeModelTest {
             handle,
             write = { payload, destination ->
                 assertEquals("chosen-document", destination)
-                written = payload()
+                written = buildString(payload)
             },
             // A backup reads the same wherever it lands, even where the folder is known.
             directory = { "/storage/emulated/0/Download" },
@@ -62,7 +61,7 @@ internal class LocalBackupExchangeModelTest {
         // A replacement UI only supplies the returned destination to this retained model.
         exchange.exportDestination("chosen-document")
         runCurrent()
-        assertSame(text, written)
+        assertEquals(text, written)
         assertEquals(
             LocalBackupExchangeResult.Export(LocalBackupFileResult.Success(Unit)),
             exchange.completed.value,
@@ -291,14 +290,14 @@ internal class LocalBackupExchangeModelTest {
         val folders = mutableListOf<String?>()
         var written: String? = null
         val exchange = model(
-            write = { payload, _ -> written = payload() },
+            write = { payload, _ -> written = buildString(payload) },
             directory = { destination ->
                 assertEquals("content://chosen-document", destination)
                 "/storage/emulated/0/Music/Playlists"
             },
         )
 
-        assertTrue(exchange.beginExport { folder -> folders += folder; "encoded for $folder" })
+        assertTrue(exchange.beginExport { folder, out -> folders += folder; out.append("encoded for $folder") })
         assertEquals(emptyList(), folders, "Nothing is encoded before a destination is chosen")
         exchange.exportDestination("content://chosen-document")
         runCurrent()
@@ -314,9 +313,9 @@ internal class LocalBackupExchangeModelTest {
     @Test
     fun aDestinationWithoutAKnownFolderIsEncodedWithNone() = runTest {
         val folders = mutableListOf<String?>()
-        val exchange = model(write = { payload, _ -> payload() })
+        val exchange = model(write = { payload, _ -> buildString(payload) })
 
-        assertTrue(exchange.beginExport { folder -> folders += folder; "payload" })
+        assertTrue(exchange.beginExport { folder, out -> folders += folder; out.append("payload") })
         exchange.exportDestination("content://cloud-document")
         runCurrent()
 
@@ -325,9 +324,9 @@ internal class LocalBackupExchangeModelTest {
 
     @Test
     fun aCancelledPickNeverRunsTheEncoder() = runTest {
-        val exchange = model(write = { payload, _ -> payload() })
+        val exchange = model(write = { payload, _ -> buildString(payload) })
 
-        assertTrue(exchange.beginExport { error("A cancelled export must not encode") })
+        assertTrue(exchange.beginExport { _, _ -> error("A cancelled export must not encode") })
         exchange.exportDestination(null)
         runCurrent()
 
@@ -341,11 +340,11 @@ internal class LocalBackupExchangeModelTest {
     fun aFailingEncoderIsReportedAsAFailedExport() = runTest {
         var reachedDestination = false
         val exchange = model(write = { payload, _ ->
-            payload()
+            buildString(payload)
             reachedDestination = true
         })
 
-        assertTrue(exchange.beginExport { error("Could not encode the playlist") })
+        assertTrue(exchange.beginExport { _, _ -> error("Could not encode the playlist") })
         exchange.exportDestination("content://chosen-document")
         runCurrent()
 
@@ -388,7 +387,7 @@ internal class LocalBackupExchangeModelTest {
 
     private fun model(
         handle: SavedStateHandle = SavedStateHandle(),
-        write: suspend (() -> String, String) -> Unit = { _, _ -> },
+        write: suspend ((Appendable) -> Unit, String) -> Unit = { _, _ -> },
         read: suspend (String) -> ImportedLocalDocument = { ImportedLocalDocument("document") },
         directory: (String) -> String? = { null },
         discard: suspend (String) -> Unit = {},
