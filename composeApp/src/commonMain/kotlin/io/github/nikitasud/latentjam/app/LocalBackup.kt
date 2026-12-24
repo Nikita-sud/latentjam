@@ -1544,8 +1544,7 @@ internal class LocalBackupService(
             }
 
             if (sections.smartExclusions) {
-                val importedTracks = snapshot.smartExcludedTrackReferenceIds
-                    .mapNotNullTo(linkedSetOf()) { resolved[it] }
+                val importedTracks = namedTracks(snapshot.smartExcludedTrackReferenceIds, resolved, merges)
                 val importedArtists = snapshot.smartExcludedArtists
                     .mapNotNullTo(linkedSetOf()) { it.trim().takeIf(String::isNotEmpty) }
                 val imported = SmartExclusionState(importedTracks, importedArtists)

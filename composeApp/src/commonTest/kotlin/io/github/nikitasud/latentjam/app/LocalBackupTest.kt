@@ -174,6 +174,28 @@ internal class LocalBackupTest {
     }
 
     @Test
+    fun aRestoreDoesNotExcludeTheKeptCopyFromSmartInPlaceOfAnExcludedOneThatIsGone() = runTest {
+        val kept = track("kept", "Song", "Band", "Album", 200_000)
+        val copy = track("copy", "Song", "Band", "Album", 200_900)
+        val other = track("other", "Else", "Band", "Album", 100_000)
+        val source = fixture(listOf(kept, copy, other))
+        source.favorites.replace(listOf(kept.id))
+        source.exclusions.excludeTrack(copy.id)
+        source.exclusions.excludeTrack(other.id)
+        val backup = source.service.exportEncoded()
+
+        for (mode in LocalBackupRestoreMode.entries) {
+            val device = fixture(listOf(kept, other))
+            device.service.importEncoded(backup, mode)
+            assertEquals(setOf(other.id), device.exclusions.load().trackIds, "$mode")
+            // Both files there, under other ids: the excluded one stays excluded.
+            val both = fixture(listOf(kept.copy(id = TrackId("901")), copy.copy(id = TrackId("902")), other))
+            both.service.importEncoded(backup, mode)
+            assertEquals(setOf(TrackId("902"), other.id), both.exclusions.load().trackIds, "$mode")
+        }
+    }
+
+    @Test
     fun aReplaceRestoreMapsAMergedCopyThatStaysHiddenAndLeavesOneItShowsAgain() = runTest {
         val copy = track("copy", "Song", "Band", "Album", 200_000)
         val kept = track("kept", "Song", "Band", "Album Remastered", 200_000)
