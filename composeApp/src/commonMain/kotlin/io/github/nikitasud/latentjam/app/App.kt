@@ -3778,6 +3778,7 @@ private fun AppShell(
                             focusOnReady = searchWantsInput,
                             songs = catalog?.songs.orEmpty(),
                             library = libraryIndexingRequest,
+                            songsOnTheirWay = libraryLoader.songsOnTheirWay(catalog?.songs),
                             currentTrackId = currentTrack?.id,
                             currentTrackPlaying = currentTrackPlaying,
                             selectedTrackIds = selectedTrackIds,

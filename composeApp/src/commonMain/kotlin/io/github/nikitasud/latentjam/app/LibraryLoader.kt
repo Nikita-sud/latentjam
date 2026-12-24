@@ -7,8 +7,11 @@ package io.github.nikitasud.latentjam.app
 import androidx.compose.runtime.LongState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import io.github.nikitasud.latentjam.library.MusicLibrary
 import io.github.nikitasud.latentjam.playback.PlaybackController
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
@@ -83,6 +86,20 @@ internal class LibraryLoader(
     /** The library as scanned and what Settings says about it. */
     val scanState = LibraryScanState()
 
+    private var readsUnderWay by mutableIntStateOf(0)
+    private var readFailed by mutableStateOf(false)
+
+    /**
+     * Whether [listed], the songs a page has, are none only because the library is still on its way: not read yet, or
+     * read and not yet prepared for the pages. False for a library that is empty, and once the first reading failed
+     * with none after it under way: nothing is on its way then.
+     */
+    fun songsOnTheirWay(listed: List<TrackDescriptor>?): Boolean {
+        if (!listed.isNullOrEmpty()) return false
+        val read = tracks ?: return readsUnderWay > 0 || !readFailed
+        return read.isNotEmpty()
+    }
+
     /** Shows [value] as the library; the rest is what the scan behind it allows to conclude. */
     fun publish(
         value: List<TrackDescriptor>,
@@ -128,6 +145,15 @@ internal class LibraryLoader(
 
     /** [scan], for a caller that tells the listener what became of it. */
     suspend fun read(): LibraryRead {
+        readsUnderWay++
+        try {
+            return readOnce()
+        } finally {
+            readsUnderWay--
+        }
+    }
+
+    private suspend fun readOnce(): LibraryRead {
         val scanToken = scanState.order.begin()
         val scan = try {
             library.scan()
@@ -139,6 +165,7 @@ internal class LibraryLoader(
             // of them catches: uncaught, this ends the process. Nothing is published, so the library on screen
             // stays the last one read.
             println("Library: could not scan: $failure")
+            readFailed = true
             onScanFailed(failure)
             return LibraryRead.FAILED
         }

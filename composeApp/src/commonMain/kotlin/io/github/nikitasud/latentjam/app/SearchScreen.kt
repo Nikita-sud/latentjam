@@ -116,6 +116,8 @@ internal fun SearchScreen(
     songs: List<TrackDescriptor>,
     /** The library as last scanned: [songs] were made from it, or from the one before. */
     library: AutomaticIndexingRequest?,
+    /** [songs] is empty because the library is still being read, not because it holds none. */
+    songsOnTheirWay: Boolean = false,
     currentTrackId: TrackId?,
     accent: TrackAccent? = null,
     active: Boolean = true,
@@ -467,32 +469,27 @@ internal fun SearchScreen(
             }
             var showSearchProgress by remember { mutableStateOf(false) }
             val lyricsPending = indexingLyrics && trimmedQuery.length >= 3
-            LaunchedEffect(searchPending, lyricsPending, trimmedQuery) {
+            // One wait, whatever it is for: the songs arriving under a query begin its search, and the spinner stays.
+            val answerPending = searchPending || lyricsPending || (songsOnTheirWay && query.isNotBlank())
+            LaunchedEffect(answerPending, trimmedQuery) {
                 showSearchProgress = false
-                if (searchPending || lyricsPending) {
+                if (answerPending) {
                     // Most local metadata searches finish within a frame. Only disclose work that
                     // lasts long enough to be perceived, otherwise the spinner itself is flicker.
                     delay(SEARCH_PROGRESS_DELAY_MS)
                     showSearchProgress = true
                 }
             }
-            val contentMode = when {
-                // Preserve the last settled answer while a replacement is calculated. Its actions
-                // are freshness-gated below, and a thin progress line communicates the refresh.
-                searchPending && resultQuery.isNotBlank() -> if (results.isEmpty()) {
-                    SearchContentMode.NoMatches
-                } else {
-                    SearchContentMode.Results
-                }
-                searchPending && showSearchProgress -> SearchContentMode.Loading
-                searchPending && recent.isNotEmpty() -> SearchContentMode.Recent
-                searchPending -> SearchContentMode.Blank
-                lyricsPending && results.isEmpty() -> SearchContentMode.Loading
-                query.isNotBlank() && results.isEmpty() -> SearchContentMode.NoMatches
-                query.isNotBlank() -> SearchContentMode.Results
-                recent.isNotEmpty() -> SearchContentMode.Recent
-                else -> SearchContentMode.Blank
-            }
+            val contentMode = searchContentMode(
+                query = query,
+                resultQuery = resultQuery,
+                songsOnTheirWay = songsOnTheirWay,
+                searchPending = searchPending,
+                lyricsPending = lyricsPending,
+                showProgress = showSearchProgress,
+                hasResults = results.isNotEmpty(),
+                hasRecent = recent.isNotEmpty(),
+            )
             // The mode is deliberately the animation key. Results can be recomputed or reordered
             // many times while somebody types; those updates stay immediate instead of repeatedly
             // fading the whole list. Only a meaningful content-state boundary gets motion.
@@ -673,12 +670,38 @@ internal fun SearchScreen(
     }
 }
 
-private enum class SearchContentMode {
+internal enum class SearchContentMode {
     Blank,
     Recent,
     Loading,
     NoMatches,
     Results,
+}
+
+/** What the page under the search field shows for [query]; [resultQuery] is the one the results on hand answer. */
+internal fun searchContentMode(
+    query: String,
+    resultQuery: String,
+    songsOnTheirWay: Boolean,
+    searchPending: Boolean,
+    lyricsPending: Boolean,
+    showProgress: Boolean,
+    hasResults: Boolean,
+    hasRecent: Boolean,
+): SearchContentMode = when {
+    // Nothing was searched: "No matches" would say it of a library not read yet.
+    songsOnTheirWay && query.isNotBlank() -> SearchContentMode.Loading
+    // Preserve the last settled answer while a replacement is calculated. Its actions
+    // are freshness-gated where they are drawn, and a thin progress line communicates the refresh.
+    searchPending && resultQuery.isNotBlank() -> if (hasResults) SearchContentMode.Results else SearchContentMode.NoMatches
+    searchPending && showProgress -> SearchContentMode.Loading
+    searchPending && hasRecent -> SearchContentMode.Recent
+    searchPending -> SearchContentMode.Blank
+    lyricsPending && !hasResults -> SearchContentMode.Loading
+    query.isNotBlank() && !hasResults -> SearchContentMode.NoMatches
+    query.isNotBlank() -> SearchContentMode.Results
+    hasRecent -> SearchContentMode.Recent
+    else -> SearchContentMode.Blank
 }
 
 /**

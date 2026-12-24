@@ -354,6 +354,53 @@ internal class LibraryLoaderTest {
     }
 
     @Test
+    fun songsAreOnTheirWayOnlyWhileTheLibraryIsNotReadOrNotYetPrepared() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val slow = Fixture(arrayListOf(suspend { gate.await(); LibraryScan(listOf(a), complete = true) })).loader
+        // Before the first scan has begun, and while it runs.
+        assertTrue(slow.songsOnTheirWay(null))
+        val reading = async { slow.read() }
+        runCurrent()
+        assertTrue(slow.songsOnTheirWay(null))
+        gate.complete(Unit)
+        reading.await()
+        // Read; the pages' own list is made a little later, from null or from the empty list of an earlier scan.
+        assertTrue(slow.songsOnTheirWay(null))
+        assertTrue(slow.songsOnTheirWay(emptyList()))
+        assertFalse(slow.songsOnTheirWay(listOf(a)))
+
+        val empty = fixture(LibraryScan(emptyList(), complete = true)).loader
+        empty.read()
+        assertFalse(empty.songsOnTheirWay(null))
+        assertFalse(empty.songsOnTheirWay(emptyList()))
+    }
+
+    @Test
+    fun aFirstScanThatFailedLeavesNoSongsOnTheirWayUntilTheNextOne() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val failing: suspend () -> LibraryScan = { error("provider died") }
+        val loader = Fixture(
+            arrayListOf(
+                failing,
+                suspend { gate.await(); LibraryScan(listOf(a), complete = true) },
+                failing,
+            ),
+        ).loader
+        assertEquals(LibraryRead.FAILED, loader.read())
+        assertFalse(loader.songsOnTheirWay(null))
+
+        // Another one runs, and one that fails beside it does not end the wait.
+        val second = async { loader.read() }
+        runCurrent()
+        assertTrue(loader.songsOnTheirWay(null))
+        assertEquals(LibraryRead.FAILED, loader.read())
+        assertTrue(loader.songsOnTheirWay(null))
+        gate.complete(Unit)
+        assertEquals(LibraryRead.SHOWN, second.await())
+        assertFalse(loader.songsOnTheirWay(listOf(a)))
+    }
+
+    @Test
     fun aCancelledScanIsNotAFailedOne() = runTest {
         val fixture = Fixture(arrayListOf(suspend { throw CancellationException("left the screen") }))
         assertFailsWith<CancellationException> { fixture.loader.scan() }
