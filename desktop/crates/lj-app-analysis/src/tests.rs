@@ -1524,13 +1524,16 @@ fn a_pause_is_not_counted_as_the_files_time() {
     let seen = Arc::new(Seen::default());
     // Slow enough that the pause comes while there is work left. The limit is thirty times a file's
     // time, for a busy machine that lets a process wait; the pause is longer than the limit.
-    let r = rig_limited(
+    // The process stays through the pause.
+    let r = rig_tuned(
         &data.0,
         Duration::from_millis(100),
-        true,
         Arc::new(Mutex::new(None)),
         Arc::clone(&seen),
-        Duration::from_secs(3),
+        |c| {
+            c.track_limit = Duration::from_secs(3);
+            c.linger = Duration::from_secs(600);
+        },
     );
     let names: Vec<String> = (0..60).map(|i| format!("rest{i:02}.mp3")).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -2216,4 +2219,78 @@ fn a_library_given_while_the_idle_process_ends_is_analysed() {
     r.seen.stays.store(false, Ordering::SeqCst);
     wait_until("the changed file", || starts(&r.seen, &tracks[0]) == 2);
     wait_for(&r.analysis, "done again", |s| s.state == State::Done);
+}
+
+// ----- a long pause -----
+
+/// Returns once the scheduler's loop stood still for longer than a second.
+fn wait_for_rest(a: &Analysis) {
+    wait_until("the scheduler at rest", || {
+        let before = a.turns();
+        std::thread::sleep(Duration::from_millis(1500));
+        a.turns() == before
+    });
+}
+
+/// A pause lets the process and its models go after a while, with all it did saved, and then
+/// nothing runs on a clock; the pass goes on from there.
+#[test]
+fn a_long_pause_ends_the_process_and_loses_nothing() {
+    let music = Scratch::new("long-pause-music");
+    let data = Scratch::new("long-pause-data");
+    let tracks = many(&music.0, 20);
+    let r = rig(&data.0, Duration::from_millis(5));
+    r.seen.hold_after.store(4, Ordering::SeqCst);
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    wait_for(&r.analysis, "running", |s| s.done == 4);
+    r.analysis.set_paused(true);
+    wait_for_rest(&r.analysis);
+    assert_eq!(r.seen.exits.load(Ordering::SeqCst), 1);
+    let s = r.analysis.status();
+    assert_eq!((s.state, s.done, s.total), (State::Paused, 4, 20));
+    assert_eq!(Library::open_dir(&data.0).counts()[0], 4);
+    // A song asked for first gets a process for itself and is counted; the pause stays.
+    r.seen.hold_after.store(0, Ordering::SeqCst);
+    let last = last_in_order(&tracks);
+    assert!(answer_of(&ask_first(&r, &last)).is_some());
+    let s = wait_for(&r.analysis, "the count", |s| s.done == 5);
+    assert_eq!(s.state, State::Paused);
+    wait_for_rest(&r.analysis);
+    assert_eq!(r.seen.exits.load(Ordering::SeqCst), 2);
+    // A pause pressed again changes nothing; its end goes on.
+    r.analysis.set_paused(true);
+    r.analysis.set_paused(false);
+    let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert_eq!((s.done, s.total), (20, 20));
+    assert!(tracks.iter().all(|t| starts(&r.seen, t) == 1));
+}
+
+#[test]
+fn a_long_wait_for_power_ends_the_process_and_power_starts_it_again() {
+    let music = Scratch::new("long-battery-music");
+    let data = Scratch::new("long-battery-data");
+    let power = Arc::new(Mutex::new(Some(Power {
+        on_battery: true,
+        percent: Some(10),
+    })));
+    let r = rig_with(
+        &data.0,
+        Duration::from_millis(1),
+        true,
+        Arc::clone(&power),
+        Arc::new(Seen::default()),
+    );
+    r.analysis.set_library(many(&music.0, 5).into(), [], true);
+    wait_until("the process ending", || {
+        r.seen.exits.load(Ordering::SeqCst) == 1
+    });
+    assert_eq!(r.analysis.status().state, State::WaitingBattery);
+    assert_eq!(r.seen.prepared.load(Ordering::SeqCst), 0);
+    *power.lock().unwrap() = Some(Power {
+        on_battery: false,
+        percent: Some(10),
+    });
+    let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert_eq!(s.done, 5);
+    assert_eq!(r.spawned.load(Ordering::SeqCst), 2);
 }

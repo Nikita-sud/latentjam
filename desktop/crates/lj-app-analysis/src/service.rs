@@ -230,8 +230,8 @@ pub struct Config {
     pub power: Box<dyn FnMut() -> Option<Power> + Send>,
     /// How often the power supply is read.
     pub power_every: Duration,
-    /// How long an idle analysis process waits for more work before it ends (and its models
-    /// with it).
+    /// How long an idle analysis process waits for more work, or a paused one for the end of the
+    /// pause, before it ends (and its models with it).
     pub linger: Duration,
     /// The pause before a crashed analysis process is started again.
     pub restart_delay: Duration,
@@ -384,6 +384,8 @@ struct Asked {
     message: First,
     /// Given to the process; not while the last one is ending after its idle time.
     sent: bool,
+    /// Its analysis began (it had no sound vector).
+    began: bool,
     reply: FirstReply,
 }
 
@@ -412,6 +414,9 @@ struct Shared {
     status: Mutex<Status>,
     revision: AtomicU64,
     watchers: Mutex<Vec<WatchWhile>>,
+    /// Turns of the scheduler's loop.
+    #[cfg(test)]
+    turns: AtomicU64,
 }
 
 /// Told of each new status, on the scheduler's thread.
@@ -448,6 +453,8 @@ impl Analysis {
             status: Mutex::new(initial.clone()),
             revision: AtomicU64::new(1),
             watchers: Mutex::new(Vec::new()),
+            #[cfg(test)]
+            turns: AtomicU64::new(0),
         });
         let (tx, rx) = mpsc::channel();
         let s = Arc::clone(&shared);
@@ -570,6 +577,11 @@ impl Analysis {
         self.shared.revision.load(Ordering::Acquire)
     }
 
+    #[cfg(test)]
+    pub(crate) fn turns(&self) -> u64 {
+        self.shared.turns.load(Ordering::Acquire)
+    }
+
     /// "Rebuild SMART analysis" (`AppGraph.rebuildAnalysis`): the pass under way is cancelled
     /// and its process ended before the stored analysis is deleted (the sound vectors, the
     /// energies and both text tables, with the failures remembered for them), so no old job
@@ -666,6 +678,11 @@ struct Scheduler {
     sent: Option<(bool, bool)>,
     linger_until: Option<Instant>,
     restart_at: Option<Instant>,
+    /// When the process of a paused pass is told to end.
+    park_at: Option<Instant>,
+    /// The pass is paused with no process (or one told to end): the end of the pause starts it
+    /// again.
+    parked: bool,
     next_power: Instant,
     bare_crashes: u32,
     models_failed: bool,
@@ -734,6 +751,8 @@ impl Scheduler {
             sent: None,
             linger_until: None,
             restart_at: None,
+            park_at: None,
+            parked: false,
             next_power: now,
             bare_crashes: 0,
             models_failed: false,
@@ -755,6 +774,8 @@ impl Scheduler {
 
     fn run(mut self, rx: &Receiver<Input>) {
         loop {
+            #[cfg(test)]
+            self.shared.turns.fetch_add(1, Ordering::AcqRel);
             let now = Instant::now();
             let input = if self.at_rest() {
                 // Nothing runs, nothing is due: no wake until an input comes. The power supply,
@@ -764,13 +785,17 @@ impl Scheduler {
                 self.read_power(Instant::now());
                 input
             } else {
-                let mut wake = now + Duration::from_secs(1);
+                // The time left changes with the clock while a pass runs; else only what is due
+                // wakes it.
+                let every_second = self.job_running().then(|| now + Duration::from_secs(1));
+                let mut wake = self.next_power;
                 for at in [
+                    every_second,
                     self.linger_until,
                     self.restart_at,
                     self.replace_at,
                     self.kill_at,
-                    Some(self.next_power),
+                    self.park_at,
                 ]
                 .into_iter()
                 .flatten()
@@ -801,17 +826,21 @@ impl Scheduler {
         self.jobs_done < self.jobs_sent
     }
 
-    /// A pass runs, or goes on in a moment: its process ended and the next one is due.
+    /// A pass runs, is paused without a process, or goes on in a moment: its process ended and the
+    /// next one is due.
     fn under_way(&self) -> bool {
         let cut_short = matches!(
             self.state,
             State::Syncing | State::Loading | State::Running | State::Finishing
         );
-        self.job_running() || (cut_short && self.restart_at.is_some())
+        self.job_running()
+            || self.parked
+            || (cut_short && (self.stopping || self.restart_at.is_some()))
     }
 
     /// No pass runs, no analysis process is there, and nothing waits for its time: the status
-    /// does not change with the clock, and the power supply matters to no pass.
+    /// does not change with the clock, and the power supply matters to no pass (one that waits for
+    /// power alone does look at it).
     fn at_rest(&self) -> bool {
         !self.job_running()
             && self.worker.is_none()
@@ -819,6 +848,7 @@ impl Scheduler {
             && self.restart_at.is_none()
             && self.kill_at.is_none()
             && self.replace_at.is_none()
+            && !(self.parked && self.battery_wait && !self.user_paused)
     }
 
     fn handle(&mut self, input: Input) {
@@ -1022,6 +1052,9 @@ impl Scheduler {
     }
 
     fn start_job(&mut self) {
+        // Under a pause it reconciles the library, then its process goes again.
+        self.parked = false;
+        self.park_at = None;
         let Some(models) = self.cfg.models_dir.clone() else {
             self.state = State::NoModels;
             return;
@@ -1136,6 +1169,17 @@ impl Scheduler {
         self.to_do = 0;
         self.eta = None;
         self.wait_since = paused.then(Instant::now);
+        self.park_at = paused.then(|| Instant::now() + self.cfg.linger);
+    }
+
+    /// The pause goes on: the process saves what it did and ends, and its models with it.
+    fn park(&mut self) {
+        eprintln!("[analysis] paused: the analysis process ends until the pass goes on");
+        self.park_at = None;
+        self.parked = true;
+        // A song asked for meanwhile is sent once it has ended.
+        self.closing = true;
+        self.end_process(SAVE_WAIT);
     }
 
     /// Starts the analysis process when there is none; false when it cannot be.
@@ -1187,6 +1231,7 @@ impl Scheduler {
             revision,
             message,
             sent: false,
+            began: false,
             reply,
         });
         self.send_firsts();
@@ -1264,6 +1309,7 @@ impl Scheduler {
             }
             if paused != was_paused {
                 let now = Instant::now();
+                self.park_at = paused.then(|| now + self.cfg.linger);
                 if paused {
                     self.wait_since = Some(now);
                 } else if let Some(since) = self.wait_since.take() {
@@ -1272,6 +1318,9 @@ impl Scheduler {
                     }
                 }
             }
+        }
+        if self.parked && !paused {
+            self.start_job();
         }
     }
 
@@ -1336,7 +1385,11 @@ impl Scheduler {
                 }
                 FromWorker::Loading => self.state = State::Loading,
                 FromWorker::Started { id } => {
-                    let first = self.asked.iter().any(|a| a.id == id);
+                    let mut first = false;
+                    for a in self.asked.iter_mut().filter(|a| a.id == id) {
+                        first = true;
+                        a.began = true;
+                    }
                     if let Some(eta) = self.eta.as_mut().filter(|_| !first) {
                         eta.work_begins(ms(self.epoch, now));
                     }
@@ -1360,6 +1413,14 @@ impl Scheduler {
                     counted,
                 } => {
                     self.firsts_now += usize::from(counted);
+                    // No job is there to count it for a pass paused without a process.
+                    let made = self.parked && !counted && rows.is_some();
+                    if made
+                        && self.asked.iter().any(|a| a.id == id && a.began)
+                        && self.shown(&id) == Some(true)
+                    {
+                        self.indexed += 1;
+                    }
                     let rows = rows.map(FirstRows::of);
                     if let Some(why) = &failed {
                         eprintln!("[analysis] {id}, asked for first, could not be analysed: {why}");
@@ -1433,6 +1494,11 @@ impl Scheduler {
                         return;
                     }
                     self.in_flight.clear();
+                    self.park_at = None;
+                    if !cancelled {
+                        // It was done before it heard that it should end for a pause.
+                        self.parked = false;
+                    }
                     if !self.models_failed {
                         if cancelled {
                             // Cancelled by the scheduler only when it stops or replaces it.
@@ -1470,13 +1536,14 @@ impl Scheduler {
                 self.worker = None;
                 self.kill_at = None;
                 self.killed = false;
+                self.park_at = None;
                 if !std::mem::take(&mut self.closing) {
                     self.refuse_firsts();
                 }
                 let replaced = self.replace_at.take().is_some();
                 if std::mem::take(&mut self.stopping) {
-                    // Ended because SMART was switched off, for a rebuild or idle: nothing to
-                    // charge.
+                    // Ended because SMART was switched off, for a rebuild, under a pause or idle:
+                    // nothing to charge.
                     self.jobs_sent = 0;
                     self.jobs_done = 0;
                     self.linger_until = None;
@@ -1646,6 +1713,8 @@ impl Scheduler {
     fn switch_off(&mut self) {
         self.refuse_firsts();
         self.closing = false;
+        self.parked = false;
+        self.park_at = None;
         self.end_process(SAVE_WAIT);
         if self.job_running() {
             eprintln!("[analysis] SMART switched off: the pass stops, what is analysed is kept");
@@ -1698,6 +1767,14 @@ impl Scheduler {
         if self.replace_at.is_some_and(|at| now >= at) {
             self.go_on_without();
         }
+        if self.park_at.is_some_and(|at| now >= at) {
+            if self.state == State::Syncing || !self.asked.is_empty() || self.replace_at.is_some() {
+                // The counts, or a song someone waits for, come first.
+                self.park_at = Some(now + self.cfg.linger);
+            } else {
+                self.park();
+            }
+        }
         if self.restart_at.is_some_and(|at| now >= at) {
             self.restart_at = None;
             self.start_job();
@@ -1740,11 +1817,13 @@ impl Scheduler {
     fn status(&self) -> Status {
         let (paused, _) = self.wanted_controls();
         let running = self.under_way();
+        // Text and energies are made to their end under a pause, unless their process has gone.
+        let held = running && paused && (self.parked || self.state != State::Finishing);
         let state = match &self.state {
             // Whatever the ending process still reports.
             State::NoModels => State::NoModels,
             _ if !self.enabled => State::Off,
-            State::Running | State::Loading | State::Syncing if running && paused => {
+            State::Running | State::Loading | State::Syncing | State::Finishing if held => {
                 if self.user_paused {
                     State::Paused
                 } else {
