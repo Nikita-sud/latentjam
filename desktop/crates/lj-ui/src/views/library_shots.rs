@@ -796,6 +796,79 @@ fn playlists_have_a_menu_and_are_dragged_into_a_new_order() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// `count` playlists of one song each, "List 000" first.
+fn many_playlists(a: &mut App, root: &Path, count: usize) {
+    let apple = id(a, "Apple");
+    let lines: Vec<String> = (0..count)
+        .map(|n| {
+            let songs = vec![apple.clone()];
+            let list = lj_library::Playlist::new(format!("p{n}"), format!("List {n:03}"), songs);
+            lj_library::playlist::PlaylistSerializer::serialize(&list)
+        })
+        .collect();
+    std::fs::write(root.join("data").join(PLAYLISTS), lines.join("\n")).unwrap();
+    a.x.stores = Stores::open(&root.join("data"));
+}
+
+/// "Add to playlist" with more playlists than the window is high: the menu stays inside the
+/// window, and the last playlist is reached with the wheel.
+#[test]
+fn every_playlist_of_a_long_menu_is_reached() {
+    use iced::mouse::{Button, Event as Mouse, ScrollDelta};
+    let root = scratch("lib-pl-menu");
+    let r = renderer();
+    let mut a = window(&root, rock());
+    many_playlists(&mut a, &root, 200);
+    let height = a.size.height;
+    for (at, corner) in [(100.0, "top"), (height - 20.0, "bottom")] {
+        a.menu = None;
+        let at = Point::new(a.size.width - 30.0, at);
+        let _ = a.update(Message::Row(RowEvent::Context(0, at)));
+        let n = items_at(&a, s::add_to_playlist());
+        let _ = a.update(Message::Submenu(n));
+        let entry = |name: &str| {
+            texts(&r, &a)
+                .into_iter()
+                .find(|(t, _)| t == name)
+                .unwrap()
+                .1
+        };
+        let first = entry(s::new_playlist());
+        assert!((0.0..height).contains(&first.y), "{corner}: {first:?}");
+        let over = first.center();
+        let mut messages = Vec::new();
+        for y in [height - 30.0, height - 50.0] {
+            let last = Point::new(over.x, y);
+            let mut events = vec![(Mouse::CursorMoved { position: over }, over)];
+            let delta = ScrollDelta::Lines {
+                x: 0.0,
+                y: -10_000.0,
+            };
+            events.push((Mouse::WheelScrolled { delta }, over));
+            events.push((Mouse::CursorMoved { position: last }, last));
+            events.push((Mouse::ButtonPressed(Button::Left), last));
+            events.push((Mouse::ButtonReleased(Button::Left), last));
+            messages.extend(super::sound_shots::hear(&r, &a, &events));
+        }
+        assert!(
+            messages.iter().any(|m| matches!(
+                m,
+                Message::Act(Act::X(X::AddTo(id, _))) if id == "p199"
+            )),
+            "{corner}: {messages:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The place in the open menu of the entry called `label`.
+fn items_at(a: &App, label: &str) -> usize {
+    let entries = &a.menu.as_ref().expect("a menu").entries;
+    (entries.iter())
+        .position(|e| matches!(e, Entry::Item(i) if i.label == label))
+        .expect("the entry")
+}
+
 #[test]
 fn a_folder_row_has_the_folders_menu() {
     let root = scratch("lib-folder-row");

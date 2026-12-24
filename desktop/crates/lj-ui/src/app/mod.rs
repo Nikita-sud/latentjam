@@ -264,6 +264,8 @@ pub enum Message {
     Menu(MenuKind, Rectangle),
     CloseMenu,
     Submenu(usize),
+    /// The open menu's entries were scrolled, to this offset.
+    MenuScrolled(f32),
     Act(Act),
     Toggle,
     Next,
@@ -365,8 +367,10 @@ pub struct OpenMenu {
     pub entries: Vec<Entry<Act>>,
     pub at: Point,
     pub width: f32,
-    /// The submenu that is open: the entry's index, where its box goes.
-    pub sub: Option<(usize, Point)>,
+    /// How far its entries are scrolled, when they are more than the window holds.
+    pub scroll: f32,
+    /// The submenu that is open: the entry's index, where its box goes and how wide it is.
+    pub sub: Option<(usize, Point, f32)>,
     /// The queue's row it is of: the queue may move on under it (`queue_changed`).
     pub queue_row: Option<(usize, TrackId)>,
 }
@@ -388,6 +392,9 @@ pub struct ListState {
 /// A submenu is this wide at least; wider when an item needs it ([`crate::ui::menu::width`]).
 pub const SUBMENU_MIN: f32 = 220.0;
 pub const MAIN_LIST: &str = "main-list";
+/// The entries of the open menu and of its submenu, where they scroll.
+pub const MENU_LIST: &str = "menu-list";
+pub const SUBMENU_LIST: &str = "submenu-list";
 pub const QUEUE_LIST: &str = "queue-list";
 pub const LYRICS_LIST: &str = "lyrics-list";
 pub const SEARCH_FIELD: &str = "search-field";

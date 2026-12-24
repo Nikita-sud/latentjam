@@ -8,14 +8,16 @@
 use std::time::Duration;
 
 use iced::widget::{
-    button, column, container, image, progress_bar, row, stack, text, tooltip, Space,
+    button, column, container, image, opaque, progress_bar, row, scrollable, stack, text, tooltip,
+    Space,
 };
-use iced::{alignment, Alignment, Background, Border, Color, Element, Length, Padding};
+use iced::{alignment, Alignment, Background, Border, Color, Element, Length, Padding, Size};
 
 use super::icons::{icon, Icon};
 use super::menu::{Entry, Item};
 use super::widgets::clip::clip;
 use super::widgets::lines::lines;
+use super::widgets::mirror::bar_at_end;
 use crate::i18n::{has_rtl, reads_rtl, rtl};
 use crate::theme::styles::{self, Kind};
 use crate::theme::{alpha, motion, size, Look, Pal, Type, CAPTION, MEDIUM, SECONDARY, SEMIBOLD};
@@ -555,13 +557,15 @@ pub fn strip(letters: &[(String, usize)], fits: usize) -> Vec<(String, usize)> {
         })
 }
 
-/// A menu's box and items. `on_item` maps an item to the message it sends; `on_sub` opens a
-/// submenu (index of the entry).
+/// A menu's box and items, `size` large ([`crate::ui::menu::size_in`]): the entries scroll when
+/// they do not fit in it. `on_item` maps an item to the message it sends; `on_sub` opens a
+/// submenu (index of the entry); `on_scroll` hears how far the entries are scrolled.
 pub fn menu_box<'a, A: Clone + 'a, M: Clone + 'a>(
     look: Look,
     entries: &[Entry<A>],
-    width: f32,
+    (id, size): (&'static str, Size),
     open_sub: Option<usize>,
+    on_scroll: impl Fn(f32) -> M + 'a,
     on_item: impl Fn(A) -> M,
     on_sub: impl Fn(usize) -> M,
 ) -> Element<'a, M> {
@@ -592,11 +596,29 @@ pub fn menu_box<'a, A: Clone + 'a, M: Clone + 'a>(
             }
         }
     }
-    container(col)
-        .padding(size::MENU_PAD)
-        .width(Length::Fixed(width))
-        .style(styles::outlined_box(p.high, p.menu_border, look.r(12.0)))
-        .into()
+    let fits = crate::ui::menu::height(entries) <= size.height;
+    let body: Element<'a, M> = if fits {
+        col.into()
+    } else {
+        bar_at_end(
+            scrollable(col)
+                .id(id)
+                .on_scroll(move |v| on_scroll(v.absolute_offset().y))
+                .style(styles::scrollbar(p))
+                .width(Length::Fill)
+                .height(Length::Fill),
+        )
+    };
+    let menu = container(body)
+        .padding(crate::theme::size::MENU_PAD)
+        .width(Length::Fixed(size.width))
+        .style(styles::outlined_box(p.high, p.menu_border, look.r(12.0)));
+    if fits {
+        menu.into()
+    } else {
+        // The wheel at the end of the entries does not scroll the page under the menu.
+        opaque(menu.height(Length::Fixed(size.height)))
+    }
 }
 
 fn menu_item<'a, A: Clone + 'a, M: Clone + 'a>(

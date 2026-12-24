@@ -413,8 +413,13 @@ impl App {
                 self.menu = None;
                 Task::none()
             }
-            Message::Submenu(i) => {
-                self.open_submenu(i);
+            Message::Submenu(i) => self.open_submenu(i),
+            Message::MenuScrolled(y) => {
+                if let Some(menu) = &mut self.menu {
+                    menu.scroll = y;
+                    // It hung at an entry that has moved.
+                    menu.sub = None;
+                }
                 Task::none()
             }
             Message::Act(a) => {
@@ -1603,7 +1608,7 @@ impl App {
             return;
         }
         let width = menu::width(&entries, width, self.window_size().width);
-        let size = Size::new(width, menu::height(&entries));
+        let size = menu::size_in(&entries, width, self.window_size());
         let at = self
             .before_mirror(Rectangle::new(at, Size::ZERO))
             .position();
@@ -1612,6 +1617,7 @@ impl App {
             entries,
             at,
             width,
+            scroll: 0.0,
             sub: None,
             queue_row: None,
         });
@@ -1628,13 +1634,14 @@ impl App {
             return;
         }
         let width = menu::width(&entries, width, self.window_size().width);
-        let size = Size::new(width, menu::height(&entries));
+        let size = menu::size_in(&entries, width, self.window_size());
         let anchor = self.before_mirror(anchor);
         let at = menu::place_under(anchor, size, self.window_size(), end);
         self.menu = Some(OpenMenu {
             entries,
             at,
             width,
+            scroll: 0.0,
             sub: None,
             queue_row: None,
         });
@@ -1687,20 +1694,20 @@ impl App {
         }
     }
 
-    fn open_submenu(&mut self, i: usize) {
+    fn open_submenu(&mut self, i: usize) -> Task<Message> {
         let window = self.window_size();
         let Some(m) = self.menu.as_mut() else {
-            return;
+            return Task::none();
         };
         if m.sub.map(|s| s.0) == Some(i) {
             m.sub = None;
-            return;
+            return Task::none();
         }
         let Some(Entry::Item(item)) = m.entries.get(i) else {
-            return;
+            return Task::none();
         };
         let Some(sub) = &item.submenu else {
-            return;
+            return Task::none();
         };
         let y = m.at.y
             + 1.0
@@ -1711,13 +1718,20 @@ impl App {
                     Entry::Item(_) => size::MENU_ITEM,
                     Entry::Divider => size::MENU_DIVIDER,
                 })
-                .sum::<f32>();
-        let parent = Rectangle::new(m.at, Size::new(m.width, menu::height(&m.entries)));
-        let sub_size = Size::new(
-            menu::width(sub, SUBMENU_MIN, window.width),
-            menu::height(sub),
-        );
-        m.sub = Some((i, menu::place_submenu(parent, y, sub_size, window)));
+                .sum::<f32>()
+            - m.scroll;
+        let parent = Rectangle::new(m.at, menu::size_in(&m.entries, m.width, window));
+        let width = menu::width(sub, SUBMENU_MIN, window.width);
+        let sub_size = menu::size_in(sub, width, window);
+        m.sub = Some((i, menu::place_submenu(parent, y, sub_size, window), width));
+        // From its first entry, wherever the one open before it was scrolled to.
+        operation::scroll_to(
+            super::SUBMENU_LIST,
+            AbsoluteOffset {
+                x: None,
+                y: Some(0.0),
+            },
+        )
     }
 
     fn act(&mut self, a: Act) -> Task<Message> {
