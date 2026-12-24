@@ -83,6 +83,7 @@ import io.github.nikitasud.latentjam.history.epochMillis
 import io.github.nikitasud.latentjam.smart.ScoredTrack
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
+import io.github.nikitasud.latentjam.smart.idList
 import io.github.nikitasud.latentjam.smart.text.SearchFold
 import kotlin.math.pow
 import kotlin.time.TimeSource
@@ -91,6 +92,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.pluralStringResource
@@ -318,16 +323,24 @@ internal fun SearchScreen(
         semanticQuery = ""
         val needle = query.trim()
         if (needle.length < MIN_SEMANTIC_QUERY_CHARS) return@LaunchedEffect
-        // The descriptive tier reads the analysis: none of it while SMART is switched off, in the session it was
-        // switched off in as after a restart (when the engine is not even loaded).
-        if (!AppGraph.settings.smartEnabled.value) return@LaunchedEffect
-        delay(SEMANTIC_DEBOUNCE_MS)
-        val started = TimeSource.Monotonic.markNow()
-        semantic = AppGraph.engine.semanticSearch(needle, SEMANTIC_CANDIDATE_LIMIT)
-        semanticQuery = needle
-        println(
-            "SMART search: ${semantic.size} local candidates in " +
-                "${started.elapsedNow().inWholeMilliseconds} ms",
+        // Compared only once the analysis says its text vectors are ready, and not again after that.
+        val libraryIds by lazy { library?.tracks?.idList() }
+        semanticAnswers(
+            smartOn = AppGraph.settings.smartEnabled,
+            vectorsReady = AppGraph.automaticIndexing.map { it.metadataReady && it.trackIds == libraryIds },
+            ask = {
+                val started = TimeSource.Monotonic.markNow()
+                AppGraph.engine.semanticSearch(needle, SEMANTIC_CANDIDATE_LIMIT).also { found ->
+                    println(
+                        "SMART search: ${found.size} local candidates in " +
+                            "${started.elapsedNow().inWholeMilliseconds} ms",
+                    )
+                }
+            },
+            show = { found ->
+                semantic = found.orEmpty()
+                semanticQuery = if (found == null) "" else needle
+            },
         )
     }
 
@@ -666,6 +679,35 @@ private enum class SearchContentMode {
     Loading,
     NoMatches,
     Results,
+}
+
+/**
+ * Asks the descriptive tier about one query and gives [show] what it finds; null while SMART is switched off, for the
+ * tier reads the analysis. Runs for as long as the query stands, so SMART switched on under it is answered too.
+ *
+ * The engine answers from the text vectors it has: none before it is loaded, and too few on a first run, which read
+ * as "No matches" until the query was edited. So a query asked before [vectorsReady] is asked once more when they
+ * are; the first answer stays until the second one is there.
+ */
+internal suspend fun semanticAnswers(
+    smartOn: Flow<Boolean>,
+    vectorsReady: Flow<Boolean>,
+    ask: suspend () -> List<ScoredTrack>,
+    show: (List<ScoredTrack>?) -> Unit,
+) {
+    smartOn.collectLatest { on ->
+        if (!on) {
+            show(null)
+            return@collectLatest
+        }
+        delay(SEMANTIC_DEBOUNCE_MS)
+        // Read before the question: vectors that become ready while it is answered are asked for again.
+        val ready = vectorsReady.first()
+        show(ask())
+        if (ready) return@collectLatest
+        vectorsReady.first { it }
+        show(ask())
+    }
 }
 
 /** Payload retained with an outgoing mode so its exit never recomposes into empty content. */
