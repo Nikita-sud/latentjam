@@ -1299,7 +1299,7 @@ impl App {
     fn ask_merge(&mut self, merges: Vec<(DuplicateGroup, String)>) -> Task<Message> {
         if merges.is_empty()
             || self.dups.busy
-            || self.x.dialog.as_ref().is_some_and(|d| d.has_changes())
+            || self.x.dialog.as_ref().is_some_and(|d| d.holds_work())
         {
             return Task::none();
         }

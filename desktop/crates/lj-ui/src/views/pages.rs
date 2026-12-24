@@ -698,7 +698,7 @@ fn album_page<'a>(app: &'a App, f: &Frame, key: &str) -> El<'a> {
         )
         .padding(0)
         .style(styles::bare(p.dim))
-        .on_press(Message::Go(Page::Artist(i)))
+        .on_press(Message::Go(Page::Artist(app.lib.artist_tag(i))))
         .into(),
         // "A, B" is no artist of the library: the song that says so names the two.
         None => {
@@ -868,7 +868,11 @@ fn group_page<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let p = app.look.p;
     let catalog = &app.lib.catalog;
     let (name, tracks, albums) = match &app.page {
-        Page::Artist(i) => match catalog.artists.get(*i) {
+        Page::Artist(tag) => match app
+            .lib
+            .artist_at(tag.as_deref())
+            .map(|i| &catalog.artists[i])
+        {
             Some(a) => (
                 a.name.as_deref().unwrap_or(s::unknown_artist()),
                 &a.tracks[..],
@@ -876,7 +880,7 @@ fn group_page<'a>(app: &'a App, f: &Frame) -> El<'a> {
             ),
             None => return placeholder(app, &Page::Artists),
         },
-        Page::Genre(i) => match catalog.genres.get(*i) {
+        Page::Genre(tag) => match app.lib.genre_at(tag.as_deref()).map(|i| &catalog.genres[i]) {
             Some(g) => (
                 g.name.as_deref().unwrap_or(s::unknown_genre()),
                 &g.tracks[..],
@@ -1040,15 +1044,18 @@ fn search<'a>(app: &'a App, f: &Frame) -> El<'a> {
         p.dim,
     ))
     .padding(Padding::from([0.0, 14.0]))
-    .height(Length::Fixed(28.0))
-    .center_y(Length::Fixed(28.0));
+    .height(Length::Fixed(size::SEARCH_CAPTION))
+    .center_y(Length::Fixed(size::SEARCH_CAPTION));
     let album_w = f
         .album_column(false)
         .then(|| (f.list_width(false) * 0.3).round());
     let offsets = app.item_offsets();
-    let list = virtual_list(app, &offsets, Some((caption.into(), 28.0)), |i| {
-        item(app, i, |n, song| song_row(app, n, song, album_w, true))
-    });
+    let list = virtual_list(
+        app,
+        &offsets,
+        Some((caption.into(), size::SEARCH_CAPTION)),
+        |i| item(app, i, |n, song| song_row(app, n, song, album_w, true)),
+    );
     let body = progress_over(app, list_body(app, list, false, &offsets));
     main_area(app, head, body, true)
 }

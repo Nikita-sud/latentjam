@@ -55,19 +55,41 @@ pub enum Action {
     Focus(bool),
 }
 
-/// The key as the table reads it: a character outside ASCII (a Cyrillic, Greek, Hebrew… layout)
-/// becomes the Latin character of the same physical key on a US keyboard, so ⌘K, M, R and the
-/// rest work whatever layout is on, as in other desktop apps.
-pub fn layout_free(key: Key, physical: Physical) -> Key {
+/// The key as the table reads it, whatever layout is on. A character outside ASCII (a Cyrillic,
+/// Greek, Hebrew… layout) becomes the Latin character of the same physical key on a US keyboard,
+/// so ⌘K, M, R and the rest work, as in other desktop apps. "/" is the key that `typed` it, with
+/// Shift or without, and with Ctrl or ⌘ the digits are the digit keys, whatever these type.
+pub fn layout_free(key: Key, typed: &Key, physical: Physical, m: Modifiers) -> Key {
     let Key::Character(c) = &key else {
         return key;
     };
-    if c.is_ascii() {
-        return key;
-    }
     let Physical::Code(code) = physical else {
         return key;
     };
+    let held = m.control() || m.logo();
+    let slash = matches!(typed, Key::Character(t) if t == "/");
+    if code == Code::KeyQ && c == "/" {
+        // The Hebrew layout has its "/" on Q.
+        return Key::Character("q".into());
+    }
+    if slash && !held {
+        return Key::Character("/".into());
+    }
+    let digit = matches!(
+        code,
+        Code::Digit1
+            | Code::Digit2
+            | Code::Digit3
+            | Code::Digit4
+            | Code::Digit5
+            | Code::Digit6
+            | Code::Digit7
+            | Code::Digit8
+            | Code::Digit9
+    );
+    if c.is_ascii() && !(held && digit) {
+        return key;
+    }
     let latin = match code {
         Code::KeyA => "a",
         Code::KeyB => "b",
@@ -255,25 +277,52 @@ mod tests {
     #[test]
     fn shortcuts_follow_the_physical_key_on_other_layouts() {
         // Russian layout: the K key types "л", the R key "к", the comma key "б".
-        let k = layout_free(ch("л"), Physical::Code(Code::KeyK));
+        let k = layout_free(ch("л"), &ch("л"), Physical::Code(Code::KeyK), NONE);
         assert_eq!(action(&k, Modifiers::LOGO, true), Some(Action::Search));
-        let r = layout_free(ch("к"), Physical::Code(Code::KeyR));
+        let r = layout_free(ch("к"), &ch("к"), Physical::Code(Code::KeyR), NONE);
         assert_eq!(action(&r, NONE, false), Some(Action::Repeat));
-        let m = layout_free(ch("ь"), Physical::Code(Code::KeyM));
+        let m = layout_free(ch("ь"), &ch("ь"), Physical::Code(Code::KeyM), NONE);
         assert_eq!(action(&m, NONE, false), Some(Action::Mute));
-        let comma = layout_free(ch("б"), Physical::Code(Code::Comma));
+        let comma = layout_free(ch("б"), &ch("б"), Physical::Code(Code::Comma), NONE);
         assert_eq!(
             action(&comma, Modifiers::CTRL, false),
             Some(Action::Settings)
         );
         // A Latin layout keeps its own characters (AZERTY's A key types "q").
-        assert_eq!(layout_free(ch("q"), Physical::Code(Code::KeyA)), ch("q"));
+        assert_eq!(
+            layout_free(ch("q"), &ch("q"), Physical::Code(Code::KeyA), NONE),
+            ch("q")
+        );
         // Named keys pass through.
         let space = Key::Named(Named::Space);
         assert_eq!(
-            layout_free(space.clone(), Physical::Code(Code::Space)),
+            layout_free(space.clone(), &space, Physical::Code(Code::Space), NONE),
             space
         );
+    }
+
+    #[test]
+    fn slash_and_the_digits_are_found_on_every_layout() {
+        let press = |key: &str, typed: &str, code, m| {
+            let k = layout_free(ch(key), &ch(typed), Physical::Code(code), m);
+            action(&k, m, false)
+        };
+        let search = Some(Action::Search);
+        assert_eq!(press("/", "/", Code::Slash, NONE), search);
+        // German: "/" is Shift+7. Russian: Shift with the key left of Enter.
+        assert_eq!(press("7", "/", Code::Digit7, Modifiers::SHIFT), search);
+        assert_eq!(press("\\", "/", Code::Backslash, Modifiers::SHIFT), search);
+        // The Hebrew layout types "/" with the Q key, which opens the queue.
+        assert_eq!(press("/", "/", Code::KeyQ, NONE), Some(Action::Queue));
+        // French digits need Shift: Ctrl with the key alone opens the page.
+        let ctrl = Modifiers::CTRL;
+        assert_eq!(press("&", "&", Code::Digit1, ctrl), Some(Action::Tab(0)));
+        assert_eq!(press("(", "(", Code::Digit5, ctrl), Some(Action::Tab(4)));
+        assert_eq!(press("1", "1", Code::Digit1, ctrl), Some(Action::Tab(0)));
+        // Without Ctrl they stay what they type, as do other characters with it.
+        let minus = |m| layout_free(ch("-"), &ch("-"), Physical::Code(Code::Digit6), m);
+        assert_eq!(minus(NONE), ch("-"));
+        assert_eq!(press(",", ",", Code::KeyM, ctrl), Some(Action::Settings));
     }
 
     #[test]

@@ -38,7 +38,6 @@ use lj_player::{Command, QueueSource, QueueSourceKind, TrackDescriptor as Row};
 use lj_smart_service::map::{MapPhase, MapSnapshot};
 use lj_smart_service::PlannedQueue;
 
-use super::library::Lib;
 use super::{Act, App, Message, Page};
 use crate::strings as s;
 use crate::theme::Type;
@@ -201,7 +200,6 @@ pub fn mp(m: Mp) -> Message {
 /// What the build reads.
 struct Inputs {
     snapshot: Arc<MapSnapshot>,
-    lib: Arc<Lib>,
     data: PathBuf,
     key: GeometryKey,
     geometry: Option<Arc<Geometry>>,
@@ -211,16 +209,11 @@ fn build(i: Inputs) -> Option<Arc<MapModel>> {
     let layout = i.snapshot.layout.as_ref()?;
     let geometry = match i.geometry {
         Some(g) => g,
-        None => {
-            let lib = &i.lib;
-            let song = |id: &str| lib.by_id.get(id).copied();
-            Arc::new(page::geometry(
-                layout,
-                &i.snapshot.map_regions,
-                &song,
-                s::for_you_discovery_mix(),
-            ))
-        }
+        None => Arc::new(page::geometry(
+            layout,
+            &i.snapshot.map_regions,
+            s::for_you_discovery_mix(),
+        )),
     };
     let _ = i.key;
     let history = lj_history::ListeningHistory::new(FileHistoryStore::in_directory(&i.data));
@@ -513,7 +506,6 @@ impl App {
                     .map(|(_, g)| g.clone());
                 let inputs = Inputs {
                     snapshot,
-                    lib: self.lib.clone(),
                     data: self.deps.dirs.data.clone(),
                     key,
                     geometry,
@@ -688,18 +680,14 @@ impl App {
                 let Some(d) = m.dots.get(dot as usize) else {
                     return Task::none();
                 };
-                let Some(song) = d.song() else {
+                let Some(song) = self.map_song(d) else {
                     return Task::none();
                 };
-                let members = usize::try_from(d.region)
-                    .ok()
-                    .and_then(|r| m.geometry.region_songs.get(r))
-                    .filter(|songs| songs.contains(&song));
-                match members {
-                    Some(songs) => {
-                        let at = songs.iter().position(|&x| x == song).unwrap_or(0);
+                let songs = self.songs_of_region(&m, d.region);
+                match songs.iter().position(|&x| x == song) {
+                    Some(at) => {
                         let name = m.name(d.region).to_string();
-                        self.map_play(songs.clone(), at, name);
+                        self.map_play(songs, at, name);
                     }
                     None => self.map_play(Arc::from([song]), 0, s::tab_map().to_string()),
                 }
@@ -711,7 +699,7 @@ impl App {
                     .model
                     .as_ref()
                     .and_then(|m| m.dots.get(dot as usize))
-                    .and_then(|d| d.song());
+                    .and_then(|d| self.map_song(d));
                 if let Some(song) = song {
                     let entries = self.track_menu(Arc::from([song]), 0);
                     self.open_at(entries, 260.0, at);
@@ -745,7 +733,7 @@ impl App {
                     .dots
                     .iter()
                     .filter(|d| d.region == region && d.plays == 0)
-                    .filter_map(|d| d.song())
+                    .filter_map(|d| self.map_song(d))
                     .collect();
                 if !unheard.is_empty() {
                     self.map_play(unheard, 0, m.name(region).to_string());
@@ -760,7 +748,7 @@ impl App {
                     return Task::none();
                 };
                 let key = format!("map:{rep}");
-                self.fy.mix = Some((key.clone(), name, songs));
+                self.fy.mix = Some((key.clone(), name, self.ids(&songs).into()));
                 self.update(Message::Go(Page::Mix(key)))
             }
             Mp::SmartRegion => self.map_smart_region(),
@@ -912,8 +900,23 @@ impl App {
     fn map_region_songs(&self) -> Option<(Arc<[usize]>, String)> {
         let m = self.map.model.as_ref()?;
         let region = self.map.selected();
-        let songs = m.geometry.region_songs.get(usize::try_from(region).ok()?)?;
-        (!songs.is_empty()).then(|| (songs.clone(), m.name(region).to_string()))
+        let songs = self.songs_of_region(m, region);
+        (!songs.is_empty()).then(|| (songs, m.name(region).to_string()))
+    }
+
+    /// The song of a dot in the library as it is now, if it is still there.
+    pub fn map_song(&self, d: &page::MapDot) -> Option<usize> {
+        self.lib.by_id.get(&d.id).copied()
+    }
+
+    /// The songs of region `r` the library has now, its representative first.
+    fn songs_of_region(&self, m: &MapModel, r: i32) -> Arc<[usize]> {
+        let world = usize::try_from(r)
+            .ok()
+            .and_then(|r| m.geometry.regions.get(r));
+        (world.iter().flat_map(|w| w.tracks.iter()))
+            .filter_map(|t| self.lib.by_id.get(&t.id).copied())
+            .collect()
     }
 
     /// The selected region's representative track id.
@@ -977,7 +980,6 @@ impl App {
         let mark = self.history_mark();
         let model = build(Inputs {
             snapshot,
-            lib: self.lib.clone(),
             data: self.deps.dirs.data.clone(),
             key: key.clone(),
             geometry: None,

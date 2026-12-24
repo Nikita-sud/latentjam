@@ -205,6 +205,9 @@ fn jammed(a: &mut App, root: &Path, act: &Message) {
             let _ = std::fs::rename(data.join(f), root.join(f));
             std::fs::create_dir_all(data.join(f).join("busy")).unwrap();
         }
+        if let Message::X(X::PlDrag(PlDrag::Drop(from, _))) = act {
+            let _ = a.update(Message::X(X::PlDrag(PlDrag::Start(*from))));
+        }
         let _ = a.update(act.clone());
         for f in files {
             std::fs::remove_dir_all(data.join(f)).unwrap();
@@ -391,8 +394,7 @@ fn letters(a: &App) -> Vec<&str> {
 
 /// Opens the page of the artist `name`.
 fn artist(a: &mut App, name: &str) {
-    let i = a.lib.artist_named(name).unwrap();
-    let _ = a.update(Message::Go(Page::Artist(i)));
+    let _ = a.update(Message::Go(Page::Artist(Some(name.into()))));
 }
 
 #[test]
@@ -505,7 +507,7 @@ fn an_artist_and_a_genre_page_have_the_albums_header() {
     assert!(menu.iter().any(|l| l == s::go_to_album()));
     assert!(!menu.iter().any(|l| l == s::go_to_artist()));
 
-    let _ = a.update(Message::Go(Page::Genre(0)));
+    let _ = a.update(Message::Go(Page::Genre(Some("Rock".into()))));
     let line = format!("{} \u{2022} {}", s::tracks(3), s::duration_words(3_600_000));
     assert!(shows(&a, &r, &line));
     assert!(of_row(&mut a).iter().any(|l| l == s::go_to_artist()));
@@ -520,7 +522,7 @@ fn an_artist_and_a_genre_page_have_the_albums_header() {
 fn a_genre_and_a_playlist_shown_a_to_z_have_letters() {
     let root = scratch("lib-letters");
     let mut a = window(&root, rock());
-    let _ = a.update(Message::Go(Page::Genre(0)));
+    let _ = a.update(Message::Go(Page::Genre(Some("Rock".into()))));
     assert_eq!(titles(&a), ["Apple", "Banana", "Cherry"]);
     assert_eq!(letters(&a), ["A", "B", "C"]);
     let ids = a.ids(&songs_of(&a, &["Cherry", "Apple"]));
@@ -544,8 +546,6 @@ fn a_song_of_several_artists_asks_which_one_to_go_to() {
     songs.push(song("jazz", "Duet", &["bob", "Ann"], "Third", 1, 2003));
     let mut a = window(&root, songs);
     let (duet, apple) = (at(&a, "Duet"), at(&a, "Apple"));
-    let (ann, bob) = (a.lib.artist_named("Ann"), a.lib.artist_named("Bob"));
-    assert!(ann.is_some() && bob.is_some());
     let row = |a: &App, i: usize| a.page_songs().iter().position(|&s| s == i).unwrap();
     let context = |a: &mut App, i: usize| {
         let n = row(a, i);
@@ -564,7 +564,7 @@ fn a_song_of_several_artists_asks_which_one_to_go_to() {
         .collect();
     assert_eq!(names, ["Bob", "Ann"]);
     choose(&mut a, "Ann");
-    assert_eq!(Some(a.page.clone()), ann.map(Page::Artist));
+    assert_eq!(a.page, Page::Artist(Some("Ann".into())));
 
     // The names under the playing song's title: a click asks too.
     let playing = a.descriptors(&[duet]);
@@ -577,7 +577,7 @@ fn a_song_of_several_artists_asks_which_one_to_go_to() {
     let asked = items(&a).iter().any(|i| i.label == "Bob");
     assert!(asked, "a click on the names in the player bar asks");
     choose(&mut a, "Bob");
-    assert_eq!(Some(a.page.clone()), bob.map(Page::Artist));
+    assert_eq!(a.page, Page::Artist(Some("Bob".into())));
 
     // "Edit artist" opens the editor of all its songs under that name.
     let _ = a.update(Message::Menu(
@@ -828,7 +828,7 @@ fn long_lyrics_leave_the_editors_buttons_in_view() {
     let root = scratch("lib-lyrics");
     let r = renderer();
     let mut a = window(&root, rock());
-    let song = at(&a, "Apple");
+    let song = Arc::new(a.lib.core[at(&a, "Apple")].clone());
     let tags = lj_tags::TagSnapshot::new(lj_tags::TagFormat::Flac, "FLAC");
     let form = TagForm::new(PathBuf::new(), id(&a, "Apple"), &tags);
     a.x.dialog = Some(Dialog::Tags {

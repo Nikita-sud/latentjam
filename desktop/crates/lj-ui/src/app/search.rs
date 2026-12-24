@@ -760,6 +760,14 @@ impl App {
 
     /// The answer's songs at their places in the library shown, the list laid out again.
     fn place_results(&mut self) {
+        self.map_results();
+        if self.page == Page::Search {
+            self.rebuild();
+        }
+    }
+
+    /// The results as songs of the library as it is now.
+    pub(super) fn map_results(&mut self) {
         let lib = self.lib.clone();
         let st = &mut self.searching;
         st.songs.clear();
@@ -772,9 +780,6 @@ impl App {
             if let Some(s) = st.snippet_ids.get(id) {
                 st.snippets.insert(i, s.clone());
             }
-        }
-        if self.page == Page::Search {
-            self.rebuild();
         }
     }
 
@@ -873,7 +878,13 @@ impl App {
                     .collect();
                 self.searching.snippet_ids = outcome.lyric_snippets.clone();
                 self.searching.result_query = query;
+                // Enter in the field picks the first result: it stays the first of these.
+                let sel = &self.list.sel;
+                let first = self.page == Page::Search && sel.len() == 1 && sel.contains(0);
                 self.place_results();
+                if first && self.list.sel.is_empty() && self.list.sections.count() > 0 {
+                    self.list.sel.move_to(0, false);
+                }
                 self.settle(false)
             }
             Sx::Quiet(typed) => {

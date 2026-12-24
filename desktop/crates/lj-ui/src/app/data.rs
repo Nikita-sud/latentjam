@@ -39,13 +39,14 @@ pub struct Stores {
     pub lists_revision: u64,
     /// Changes whenever the exclusions do.
     pub exclusions_revision: u64,
-    /// Whether the favourites, the playlists and the hidden tracks were read (once is enough:
+    /// Whether the favourites, the playlists, the hidden tracks and the exclusions were read (once is enough:
     /// a later failed read keeps the lists as last read). Until then their lists are empty only
     /// because nothing could be read, and nothing may be diffed against them or written from
     /// them as if they were the listener's (no heart time dropped, no merge record forgotten).
     pub favorites_known: bool,
     pub playlists_known: bool,
     pub hidden_known: bool,
+    pub exclusions_known: bool,
     /// The favourites as they were first read, until the window takes them
     /// ([`Stores::take_first_favorites`]): when that read came with a change (a heart given while
     /// they were not yet known), the change is diffed against this list, not taken for part of
@@ -89,6 +90,7 @@ impl Stores {
             favorites_known: false,
             playlists_known: false,
             hidden_known: false,
+            exclusions_known: false,
             first_favorites: None,
             held: false,
             refused: false,
@@ -104,19 +106,23 @@ impl Stores {
     }
 
     /// The files read anew (after a restore or a duplicate merge wrote them), keeping what this
-    /// run last read of the hidden tracks when they cannot be read now: a list that once read is
-    /// not taken for an empty one (which would show the removed tracks, have them analysed and
-    /// let SMART queue them).
+    /// run last read of the hidden tracks and of the exclusions when they cannot be read now: a
+    /// list that once read is not taken for an empty one (which would show the removed tracks,
+    /// have them analysed and let SMART queue them).
     pub fn reopened(dir: &Path, before: &Stores) -> Stores {
         let mut s = Stores::open(dir);
         if !s.hidden_known && before.hidden_known {
             s.hidden_set = before.hidden_set.clone();
             s.hidden_known = true;
         }
+        if !s.exclusions_known && before.exclusions_known {
+            s.exclusions = before.exclusions.clone();
+            s.exclusions_known = true;
+        }
         s
     }
 
-    /// Reads again the favourites, the playlists and the hidden tracks that were never read in
+    /// Reads again the favourites, the playlists, the hidden tracks and the exclusions never read in
     /// this run (their files could not be): at natural moments (a rebuild of the library, the
     /// window come back to the front), never on a timer. Nothing is read for a list already
     /// known, so this costs nothing at rest. Not while a duplicate merge holds the lists
@@ -139,6 +145,10 @@ impl Stores {
         if !self.hidden_known {
             self.reload_hidden();
             read |= self.hidden_known;
+        }
+        if !self.exclusions_known {
+            self.reload_exclusions();
+            read |= self.exclusions_known;
         }
         read
     }
@@ -192,10 +202,13 @@ impl Stores {
 
     fn reload_exclusions(&mut self) {
         match self.exclusions_file.load() {
-            Ok(e) => self.exclusions = e,
+            Ok(e) => {
+                self.exclusions = e;
+                self.exclusions_known = true;
+                self.exclusions_revision += 1;
+            }
             Err(e) => eprintln!("[stores] SMART exclusions: {e}"),
         }
-        self.exclusions_revision += 1;
     }
 
     /// The window's copy after a change of the exclusions, kept to what the file holds: the
@@ -205,9 +218,12 @@ impl Stores {
     /// it cannot be read the window takes the store's own state, which holds what the change
     /// did write (a toggle of several ids that failed part way), not its copy from before.
     fn exclusions_changed(&mut self, written: bool) {
+        // A change that went through read the file first.
+        self.exclusions_known |= written;
         if !written {
-            if let Err(e) = self.exclusions_file.load() {
-                eprintln!("[stores] SMART exclusions: {e}");
+            match self.exclusions_file.load() {
+                Ok(_) => self.exclusions_known = true,
+                Err(e) => eprintln!("[stores] SMART exclusions: {e}"),
             }
         }
         self.exclusions = self.exclusions_file.state();

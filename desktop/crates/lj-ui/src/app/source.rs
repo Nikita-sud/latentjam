@@ -79,11 +79,11 @@ impl App {
         match group {
             "album" => (self.lib.album_index.contains_key(key)).then(|| Page::Album(key.into())),
             "artist" => (catalog.artists.iter())
-                .position(|a| named(&a.name))
-                .map(Page::Artist),
+                .find(|a| named(&a.name))
+                .map(|a| Page::Artist(a.name.clone())),
             "genre" => (catalog.genres.iter())
-                .position(|g| named(&g.name))
-                .map(Page::Genre),
+                .find(|g| named(&g.name))
+                .map(|g| Page::Genre(g.name.clone())),
             "auto" => AutoPlaylistKind::ALL
                 .into_iter()
                 .find(|kind| kind.name() == key)
@@ -122,12 +122,14 @@ impl App {
                 let album = &catalog.albums[*self.lib.album_index.get(key)?];
                 QueueSource::album(key, album.title.as_deref().unwrap_or(s::unknown_album()))
             }
-            Page::Artist(i) => {
-                let tag = catalog.artists.get(*i)?.name.as_deref();
+            Page::Artist(tag) => {
+                let i = self.lib.artist_at(tag.as_deref())?;
+                let tag = catalog.artists[i].name.as_deref();
                 QueueSource::artist(tag, tag.unwrap_or(s::unknown_artist()))
             }
-            Page::Genre(i) => {
-                let tag = catalog.genres.get(*i)?.name.as_deref();
+            Page::Genre(tag) => {
+                let i = self.lib.genre_at(tag.as_deref())?;
+                let tag = catalog.genres[i].name.as_deref();
                 QueueSource::genre(tag, tag.unwrap_or(s::unknown_genre()))
             }
             Page::Playlist(PlRef::User(id)) => {

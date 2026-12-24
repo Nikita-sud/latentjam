@@ -59,10 +59,15 @@ impl Selection {
         self.revision
     }
 
-    /// Exactly `rows`.
-    pub fn put(&mut self, rows: BTreeSet<usize>) {
-        self.anchor = rows.last().copied();
-        self.cursor = self.anchor;
+    pub fn anchor(&self) -> Option<usize> {
+        self.anchor
+    }
+
+    /// Exactly `rows`; an anchor or a cursor that is gone goes to the last of them.
+    pub fn put(&mut self, rows: BTreeSet<usize>, anchor: Option<usize>, cursor: Option<usize>) {
+        let last = rows.last().copied();
+        self.anchor = anchor.or(last);
+        self.cursor = cursor.or(last);
         self.rows = rows;
         self.revision += 1;
     }

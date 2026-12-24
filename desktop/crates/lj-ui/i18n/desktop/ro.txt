@@ -255,6 +255,11 @@ ro: Imagini JPEG sau PNG
 en: Create a playlist to keep your music together.
 ro: Creează un playlist ca să-ți păstrezi muzica laolaltă.
 
+[playlist_empty]
+## An open playlist with no songs, one's own or automatic (Favorites, Recently played).
+en: This playlist is empty.
+ro: Acest playlist este gol.
+
 [untitled_playlist]
 en: Untitled playlist
 ro: Playlist fără titlu
@@ -900,6 +905,13 @@ ro.other: Copia a fost exportată. %1$d de rânduri din istoricul de ascultare, 
 ## of the library and when the window comes back to the front.
 en: The list of tracks removed from LatentJam can't be read right now, so those tracks are shown for now. SMART and the analysis wait until it can be read. The song files are not affected.
 ro: Lista pieselor eliminate din LatentJam nu poate fi citită acum, așa că deocamdată aceste piese sunt afișate. SMART și analiza așteaptă până când lista poate fi citită. Fișierele pieselor nu sunt afectate.
+
+[exclusions_unreadable]
+## A snackbar: the list of tracks and artists kept out of SMART could not be read (and was never
+## read since the program started), so SMART does not know them. Nothing is changed; it is read
+## again on the next change of the library and when the window comes back to the front.
+en: The list of tracks and artists SMART should never recommend can't be read right now, so SMART may play some of them for now.
+ro: Lista pieselor și artiștilor pe care SMART nu trebuie să îi recomande niciodată nu poate fi citită acum, așa că deocamdată SMART poate reda unele dintre ele.
 
 [backup_sections_kept]
 ## A line after "Backup restored" when a replace left sections as they were: the backup has

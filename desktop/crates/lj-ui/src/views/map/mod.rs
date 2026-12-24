@@ -296,7 +296,7 @@ fn hover_card<'a>(app: &'a App) -> Option<El<'a>> {
     let p = app.look.p;
     let m = app.map.model.as_ref()?;
     let dot = m.dots.get(app.map.hover? as usize)?;
-    let song = dot.song()?;
+    let song = app.map_song(dot)?;
     let artist = app.lib.artist(song);
     let artist = if artist.is_empty() {
         s::unknown_artist()

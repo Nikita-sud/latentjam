@@ -228,7 +228,7 @@ fn a_system_without_file_dialogs_is_told_what_to_install() {
         "{told}"
     );
     a.x.dialog = Some(Dialog::Tags {
-        song: 0,
+        song: Arc::new(super::library_shots::song("m", "A", &["B"], "C", 1, 0)),
         form: None,
         error: None,
         saving: false,

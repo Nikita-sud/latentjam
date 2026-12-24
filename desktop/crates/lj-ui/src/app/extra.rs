@@ -101,9 +101,10 @@ pub struct Snack {
 }
 
 /// What Information shows of a file.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Info {
-    pub song: usize,
+    /// The song as it was when asked for: its place in the library may change meanwhile.
+    pub song: Arc<lj_core::Track>,
     pub rows: Vec<(&'static str, String)>,
     pub loading: bool,
 }
@@ -129,7 +130,8 @@ pub enum Dialog {
     },
     Info(Info),
     Tags {
-        song: usize,
+        /// As for [`Info::song`].
+        song: Arc<lj_core::Track>,
         form: Option<Box<TagForm>>,
         error: Option<String>,
         saving: bool,
@@ -181,6 +183,19 @@ pub enum Dialog {
 }
 
 impl Dialog {
+    /// What nobody asked for just now does not take its place: it holds typed words, or work
+    /// that is still going on, or tells how that went.
+    pub(super) fn holds_work(&self) -> bool {
+        match self {
+            Dialog::Name { .. }
+            | Dialog::Tags { saving: true, .. }
+            | Dialog::Bulk { saving: true, .. } => true,
+            Dialog::Bulk { form: Some(f), .. } if f.result.is_some() => true,
+            Dialog::AddFile(ask) => ask.copying.is_some(),
+            _ => self.has_changes(),
+        }
+    }
+
     /// Closing it would lose typed changes.
     pub(super) fn has_changes(&self) -> bool {
         match self {
@@ -405,6 +420,12 @@ pub struct State {
     /// In a narrow window: a section is open (else the list of sections).
     pub section_open: bool,
     pub pl_drag: Option<usize>,
+    /// The scan `scanned` is from (`scan_generation` then).
+    pub scanned_by: u64,
+    /// Libraries begun to be built (`Lib::build`).
+    pub library_builds: u64,
+    /// Playlist files read while a dialog that `holds_work` was open: offered once it closes.
+    pub m3u_held: Option<Arc<super::m3u::Offer>>,
     /// For each row of a playlist page, its place in the playlist's own order.
     pub pl_positions: Vec<usize>,
     /// The playlist's tracks whose files are gone, as the last scan saw; not the hidden ones,
@@ -437,6 +458,8 @@ pub struct State {
     /// The library was last built while the hidden tracks could not be read (never read in this
     /// run): the listener was told so once (`hidden_unreadable`), not at every rebuild.
     pub hidden_unread_said: bool,
+    /// The same for the exclusions (`exclusions_unreadable`).
+    pub exclusions_unread_said: bool,
     /// [`App::settle_playlist_orders`] ran.
     orders_settled: bool,
     /// The "Clear history" sent to the player and not answered yet (the number it carries):
@@ -492,6 +515,9 @@ impl State {
             section: Section::Appearance,
             section_open: false,
             pl_drag: None,
+            scanned_by: 0,
+            library_builds: 0,
+            m3u_held: None,
             pl_positions: Vec::new(),
             pl_gone: Vec::new(),
             dialog_for: 0,
@@ -516,6 +542,7 @@ impl State {
             dropped: Vec::new(),
             m3u_waiting: Vec::new(),
             hidden_unread_said: false,
+            exclusions_unread_said: false,
             orders_settled: false,
             clearing_history: None,
             history_left: false,
@@ -764,7 +791,7 @@ fn kind_of(t: &lj_tags::TagSnapshot, path: &Path) -> String {
 }
 
 /// Reads what Information shows (on a thread).
-fn read_info(song: usize, t: lj_core::Track, plays: Option<i32>) -> Info {
+fn read_info(t: Arc<lj_core::Track>, plays: Option<i32>) -> Info {
     let mut rows: Vec<(&'static str, String)> = Vec::new();
     let snap = tagform::read(&t.path).ok();
     let facts = lj_tags::FileSource::open(&t.path)
@@ -814,7 +841,7 @@ fn read_info(song: usize, t: lj_core::Track, plays: Option<i32>) -> Info {
         rows.push((s::info_lyrics(), l.text().trim().to_string()));
     }
     Info {
-        song,
+        song: t,
         rows,
         loading: false,
     }
@@ -850,14 +877,26 @@ impl App {
         // them for now (nothing of the listener's is hidden without a word), the analysis and
         // SMART are not given this library until the list reads, and the listener is told.
         let hidden_known = self.x.stores.hidden_known;
-        let notice = if hidden_known {
+        let mut unread = Vec::new();
+        if hidden_known {
             self.x.hidden_unread_said = false;
-            Task::none()
-        } else if std::mem::replace(&mut self.x.hidden_unread_said, true) {
+        } else if !std::mem::replace(&mut self.x.hidden_unread_said, true) {
+            eprintln!("[ui] hidden tracks not read: the analysis and SMART wait for them");
+            unread.push(s::hidden_unreadable());
+        }
+        // SMART does not know what to leave out: the listener is told once, while it is on.
+        if self.x.stores.exclusions_known {
+            self.x.exclusions_unread_said = false;
+        } else if self.settings.smart_enabled
+            && !std::mem::replace(&mut self.x.exclusions_unread_said, true)
+        {
+            eprintln!("[ui] SMART exclusions not read: SMART does not know them");
+            unread.push(s::exclusions_unreadable());
+        }
+        let notice = if unread.is_empty() {
             Task::none()
         } else {
-            eprintln!("[ui] hidden tracks not read: the analysis and SMART wait for them");
-            self.show_snack(s::hidden_unreadable().to_string())
+            self.show_snack(unread.join("\n"))
         };
         let scanned = self.x.scanned.clone();
         self.x.hidden_rows = hidden_rows(&self.x.scanned, &self.x.stores.hidden_set);
@@ -887,7 +926,11 @@ impl App {
             );
         }
         let marks: HashSet<String> = self.settings.album_folders.iter().cloned().collect();
-        let g = self.scan_generation;
+        // The scan these files are from, not one that runs now: a song hidden meanwhile does not
+        // end it.
+        let g = self.x.scanned_by;
+        self.x.library_builds += 1;
+        let number = self.x.library_builds;
         let build = blocking(
             move || {
                 // The player gets the same list when the library is ready (`LibraryReady`).
@@ -900,7 +943,9 @@ impl App {
                         .cloned()
                         .collect()
                 };
-                let lib = Arc::new(Lib::build_with(tracks, &marks));
+                let mut lib = Lib::build_with(tracks, &marks);
+                lib.build = number;
+                let lib = Arc::new(lib);
                 // The build's scratch (descriptors, keys, maps) is freed by now.
                 crate::prio::give_back_freed_memory();
                 lib
@@ -1483,9 +1528,12 @@ impl App {
         self.update_x(X::Favorite(songs))
     }
 
-    /// What a key acts on: the selection, else the playing track.
+    /// What a key acts on: the queue's row or the page's selection, whichever was picked last,
+    /// else the playing track (over the big player the page is out of sight).
     fn songs_for_key(&mut self) -> Arc<[usize]> {
-        if self.list.sel.is_empty() {
+        if let Some(i) = self.queue_in_hand() {
+            self.queue_song(i).into_iter().collect()
+        } else if self.big || self.list.sel.is_empty() {
             self.playing_song().into_iter().collect()
         } else {
             self.selected_songs()
@@ -1493,7 +1541,13 @@ impl App {
     }
 
     pub(super) fn key_info(&mut self) -> Task<Message> {
-        let cursor = self.list.sel.cursor();
+        if let Some(i) = self.queue_in_hand() {
+            return match self.queue_song(i) {
+                Some(s) => self.update_x(X::Info(s)),
+                None => Task::none(),
+            };
+        }
+        let cursor = self.list.sel.cursor().filter(|_| !self.big);
         let song = match cursor.and_then(|n| self.list.sections.row(n)) {
             // A group has no information of its own.
             Some(_) if self.only_group().is_some() => return Task::none(),
@@ -2020,6 +2074,10 @@ impl App {
             X::RemoveFolder(path) => match self.library.remove_folder(&path) {
                 Ok(true) => {
                     if self.library.folders().is_empty() {
+                        // A scan that still runs is not waited for, and brings nothing back.
+                        self.scan_generation += 1;
+                        self.scanning = None;
+                        self.x.scanned_by = self.scan_generation;
                         self.x.scanned = Arc::from(Vec::new());
                         // No folder walked: nothing is vouched gone, and the analysis of the
                         // removed folder stays for when it is added back (the phone keeps a
@@ -2115,19 +2173,19 @@ impl App {
             X::RecentClear => self.clear_searches(),
             X::Info(song) => {
                 self.menu = None;
-                let Some(t) = self.lib.core.get(song).cloned() else {
+                let Some(t) = self.lib.core.get(song).cloned().map(Arc::new) else {
                     return Task::none();
                 };
                 self.x.dialog_for += 1;
                 let g = self.x.dialog_for;
                 self.x.dialog = Some(Dialog::Info(Info {
-                    song,
+                    song: t.clone(),
                     rows: Vec::new(),
                     loading: true,
                 }));
                 let plays = self.x.plays.count.get(&t.id.0).copied();
                 blocking(
-                    move || read_info(song, t, plays),
+                    move || read_info(t, plays),
                     move |i| xm(X::InfoReady(g, Box::new(i))),
                 )
             }
@@ -2141,17 +2199,17 @@ impl App {
                 self.menu = None;
                 self.x.dialog_for += 1;
                 let g = self.x.dialog_for;
-                let files: Vec<(PathBuf, String)> = songs
-                    .iter()
-                    .filter_map(|&i| self.lib.core.get(i))
+                let tracks: Vec<&lj_core::Track> =
+                    (songs.iter().filter_map(|&i| self.lib.core.get(i))).collect();
+                let files: Vec<(PathBuf, String)> = (tracks.iter())
                     .map(|t| (t.path.clone(), t.id.0.clone()))
                     .collect();
                 if files.is_empty() {
                     return Task::none();
                 }
-                if files.len() == 1 {
+                if let [song] = tracks[..] {
                     self.x.dialog = Some(Dialog::Tags {
-                        song: songs[0],
+                        song: Arc::new(song.clone()),
                         form: None,
                         error: None,
                         saving: false,
@@ -2875,8 +2933,11 @@ impl App {
                 super::MAIN_LIST,
                 operation::AbsoluteOffset { x: 0.0, y: dy },
             ),
-            PlDrag::Drop(from, to) => {
-                self.x.pl_drag = None;
+            PlDrag::Drop(_, to) => {
+                // The lifted row, wherever it is now; none when it is gone (`keep_drag`).
+                let Some(from) = self.x.pl_drag.take() else {
+                    return Task::none();
+                };
                 if self.page != Page::Playlists {
                     return self.move_playlist_row(from, to);
                 }
