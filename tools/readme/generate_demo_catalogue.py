@@ -133,8 +133,8 @@ def route(a, b, c):
 
 
 def arcade(a, b, c):
-    rows = ["00100000100", "00010001000", "00111111100", "01101110110", "11111111111", "10111111101", "10100000101", "00011011000"]
-    return "".join(rect(80 + x * 40, 190 + y * 40, 40, 40, [a, b, c][y % 3])
+    rows = ["01110001110", "11111011111", "11111111111", "11111111111", "01111111110", "00111111100", "00011111000", "00001110000", "00000100000"]
+    return "".join(rect(80 + x * 40, 180 + y * 40, 40, 40, [a, b, c][(x + y) // 7])
                    for y, row in enumerate(rows) for x, bit in enumerate(row) if bit == "1")
 
 
@@ -312,6 +312,7 @@ def main():
     lead, rest = manifest[:6], manifest[6:] + added
     random.Random(5).shuffle(rest)
     (root / "manifest.json").write_text(json.dumps(lead + rest, indent=2) + "\n")
+    (root / "README.txt").write_text(__doc__)
     titles = [track["title"] for track in lead + rest]
     if len(set(titles)) != len(titles):
         raise ValueError("Song titles must be unique")

@@ -163,3 +163,4 @@ footer p { flex-basis: 100%; color: var(--soft); font-size: .95rem; }
   html { scroll-behavior: auto; }
   :root, .button { transition: none; }
 }
+.nobr { white-space: nowrap; }

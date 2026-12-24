@@ -41,13 +41,13 @@ COVERS = (
 
 # Name in website/media, alternative text, and whether the first screen shows it.
 SHOTS = {
-    "desktop-library": ("LatentJam on a computer.", True),
-    "desktop-player": ("The full player on a computer.", False),
-    "phone-player": ("The player on a phone.", True),
-    "phone-queue": ("A SMART queue on a phone.", False),
-    "phone-for-you": ("The For You page on a phone.", False),
-    "phone-lyrics": ("Timed lyrics on a phone.", False),
-    "phone-map": ("The map of a library.", False),
+    "desktop-library": ("LatentJam on a computer: the For You page with rows of albums, and beside it the SMART queue that started from Blue Hour.", True),
+    "desktop-player": ("The full player on a computer: the Blue Hour cover and controls on the left, timed lyrics on the right.", False),
+    "phone-player": ("The player on a phone: Blue Hour by Lumen Ferry, with SMART shuffle on.", True),
+    "phone-queue": ("The queue SMART made from Blue Hour: songs by Lumen Ferry, Sora Atlas, Paper Cassini and Hollow Metronome.", False),
+    "phone-for-you": ("The For You page on a phone, with a song never played before, afternoon songs and mixes.", False),
+    "phone-lyrics": ("Lyrics on a phone, with the line being sung highlighted.", False),
+    "phone-map": ("The map: dots for songs, gathered into named regions, with buttons to play a region or start SMART from it.", False),
 }
 
 
