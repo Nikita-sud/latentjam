@@ -86,6 +86,12 @@ internal class IosMusicLibrary(
     private val build: String = NSBundle.mainBundle.objectForInfoDictionaryKey("CFBundleVersion") as? String ?: "",
     /** Writes a cover to a path, all of it or nothing; false when it could not. */
     private val writeCover: (NSData, String) -> Boolean = { cover, path -> cover.writeToFile(path, true) },
+    /** The folder whose files are the imports; a test gives one of its own. */
+    private val documents: () -> String? = { IosPaths.documents() },
+    /** Where the hidden ids and the sources switched off are kept; a test gives a folder of its own. */
+    private val appSupport: () -> String? = { IosPaths.appSupport() },
+    /** Stands in for the Music.app half in a test, since a simulator has no Music library; null reads the real one. */
+    private val deviceSongs: (() -> List<TrackDescriptor>)? = null,
 ) : MusicLibrary {
 
     /** One read of the Music.app half at a time: it pauses between slices, and a second caller takes its result. */
@@ -199,32 +205,37 @@ internal class IosMusicLibrary(
         }
     }
 
-    private suspend fun sourceSnapshot(prompt: Boolean = false): SourceSnapshot {
+    private suspend fun deviceLibrary(prompt: Boolean): List<TrackDescriptor> {
+        deviceSongs?.let { return it() }
         val canReadDeviceLibrary = if (prompt) {
             mediaLibraryAuthorized()
         } else {
             mediaLibraryAuthorizedWithoutPrompt()
         }
-        val device = if (canReadDeviceLibrary) {
+        return if (canReadDeviceLibrary) {
             // MediaPlayer's controller is explicitly main-thread-only. Keeping its query here as
             // well avoids relying on undocumented cross-thread behavior of the returned items.
             withContext(Dispatchers.Main) { cachedDeviceLibrary() }
         } else {
             emptyList()
         }
+    }
+
+    private suspend fun sourceSnapshot(prompt: Boolean = false): SourceSnapshot {
+        val device = deviceLibrary(prompt)
         // Pessimistic until an enumeration actually opens: Documents that cannot even be located
-        // (`IosPaths.documents` returns null for a malformed sandbox) were not checked either, so
+        // ([documents] returns null for a malformed sandbox) were not checked either, so
         // they count as unreadable exactly like a root whose enumerator refuses to open.
         var readable = false
-        val documents = withContext(Dispatchers.Default) {
+        val imports = withContext(Dispatchers.Default) {
             scanMutex.withLock {
-                IosPaths.documents()?.let { root ->
+                documents()?.let { root ->
                     readable = NSFileManager.defaultManager.enumeratorAtPath(root) != null
                     scan(root)
                 }.orEmpty()
             }
         }
-        return SourceSnapshot(documents = documents, device = device, documentsReadable = readable)
+        return SourceSnapshot(documents = imports, device = device, documentsReadable = readable)
     }
 
     private fun isCompleteSnapshot(snapshot: SourceSnapshot, excludedSources: Set<String>): Boolean =
@@ -275,8 +286,13 @@ internal class IosMusicLibrary(
         visibilityMutex.withLock { readHiddenTrackIds().mapTo(linkedSetOf(), ::TrackId) }
     }
 
-    override suspend fun hasHiddenTracks(): Boolean = withContext(Dispatchers.Default) {
-        visibilityMutex.withLock { readHiddenTrackIds().isNotEmpty() }
+    /**
+     * The ids of hidden files that were deleted since stay on record, and are nothing to show. Only what is certain
+     * counts: while the source that would hold one cannot be read, the answer stays "there are".
+     */
+    override suspend fun hasHiddenTracks(): Boolean {
+        val hidden = hiddenTrackIds()
+        return hidden.isNotEmpty() && missingTrackIds(hidden).size < hidden.size
     }
 
     override suspend fun unhideAll(): Unit = withContext(Dispatchers.Default) {
@@ -351,7 +367,7 @@ internal class IosMusicLibrary(
     }
 
     private fun hiddenTrackPath(): String? =
-        IosPaths.appSupport()?.let { IosPaths.child(it, HIDDEN_FILE_NAME) }
+        appSupport()?.let { IosPaths.child(it, HIDDEN_FILE_NAME) }
 
     private fun readExcludedSourceIds(): Set<String> = excludedSourcesPath()
         ?.let(::readLinesOrEmpty)
@@ -367,7 +383,7 @@ internal class IosMusicLibrary(
     }
 
     private fun excludedSourcesPath(): String? =
-        IosPaths.appSupport()?.let { IosPaths.child(it, EXCLUDED_SOURCES_FILE_NAME) }
+        appSupport()?.let { IosPaths.child(it, EXCLUDED_SOURCES_FILE_NAME) }
 
     private fun sourceId(track: TrackDescriptor): String =
         IMPORTED_SOURCE_PREFIX + track.folderPath.orEmpty()
