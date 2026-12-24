@@ -36,6 +36,11 @@ internal suspend fun <T : Any> awaitPlaybackRecommendation(
         throw cancelled
     } catch (_: Exception) {
         null
+    } catch (exhausted: Error) {
+        // Only the heap running out (which common Kotlin cannot name): the callers' scopes have no handler, so it
+        // ended the process and the music for one queue row. Any other Error is a bug and goes on.
+        if (exhausted::class.simpleName != "OutOfMemoryError") throw exhausted
+        null
     }
     currentCoroutineContext().ensureActive()
     return chosen

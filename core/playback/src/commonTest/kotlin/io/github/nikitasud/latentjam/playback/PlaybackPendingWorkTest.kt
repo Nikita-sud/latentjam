@@ -82,6 +82,15 @@ internal class PlaybackPendingWorkTest {
         }
     }
 
+    /** What the platform's OutOfMemoryError is to common code, which cannot name it: an [Error] of that name. */
+    private class OutOfMemoryError : Error("out of memory")
+
+    @Test
+    fun aRecommendationTheHeapHasNoRoomForAbstainsAndAnyOtherErrorGoesOn() = runTest {
+        assertNull(awaitPlaybackRecommendation { throw OutOfMemoryError() })
+        assertFailsWith<AssertionError> { awaitPlaybackRecommendation { throw AssertionError("a bug") } }
+    }
+
     @Test
     fun progressTicksReuseMetadataAndQueueRemovalPrunesContinuationLabels() {
         val first = TrackDescriptor(id = TrackId("first"))
