@@ -552,8 +552,8 @@ internal fun mergedCopyRedirects(
  * Duplicates are dropped against the log as it is when the merge runs, under the history's lock:
  * the same track at the same start (so importing the same file twice adds nothing), and a listen
  * within [IN_APP_WINDOW_MS] of a play LatentJam recorded itself (scrobbled from this device). The
- * history keeps at most [MAX_HISTORY_EVENTS] listens, the bound local backup uses; when the import
- * would pass it, the newest listens are kept.
+ * history keeps at most [MAX_HISTORY_EVENTS] listens after an import, half of what a local backup takes; when the
+ * import would pass it, the newest listens are kept.
  */
 internal class ListenBrainzImporter(
     private val history: ListeningHistory,
@@ -698,8 +698,8 @@ internal class ListenBrainzImporter(
                 lastKept[index] = startMs
             }
         }
-        // A little room is left for the plays recorded after the import: a log filled to the bound
-        // would pass it with the next listen, and backup export refuses a log past it.
+        // A little room is left for the plays recorded after the import: 0.9.9 and older refuse a backup with more
+        // listens than the bound, and a log filled to it would pass it with the next one.
         val room = (maxHistoryEvents - maxHistoryEvents / PLAY_HEADROOM_DIVISOR - existing.size).coerceAtLeast(0)
         // Candidates are in start order, so the newest are at the end.
         val kept = if (fresh.size > room) fresh.subList(fresh.size - room, fresh.size) else fresh
@@ -792,7 +792,7 @@ internal class ListenBrainzImporter(
     }
 
     companion object {
-        /** The history's bound; local backup restores against the same one. */
+        /** The most listens the history holds after an import. A local backup takes twice as many. */
         const val MAX_HISTORY_EVENTS: Int = 500_000
 
         /** The share of the bound kept free for later plays: 1/50, so 10,000 listens at 500,000. */
