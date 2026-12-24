@@ -105,6 +105,22 @@ internal class LibraryCatalogAlbumOrderTest {
     }
 
     @Test
+    fun aKeySavedForOneDiscFolderOpensTheWholeSet() {
+        val copy = track("copy", "Song 3 1", "Box", trackNumber = 1, discNumber = 3, folderPath = "Download")
+        val catalog = LibraryCatalog.build(box("Music/Box") + copy)
+        fun saved(folder: String): String {
+            val release = "folder:${folder.length}:$folder"
+            return "album:v2:3:box:artist:6:artist:release:${release.length}:$release"
+        }
+        val set = catalog.albums.first { it.tracks.size == 6 }
+        assertEquals(set, catalog.albumByKey(set.key))
+        assertEquals(set, catalog.albumByKey(saved("Music/Box/CD2")))
+        // The key of a release that stays split by its folder is the one it had.
+        assertEquals(saved("Download"), catalog.albums.first { it.tracks.size == 1 }.key)
+        assertEquals(null, catalog.albumByKey(saved("Music/Other")))
+    }
+
+    @Test
     fun aSetKeptInTwoFormatsIsTwoAlbumsNotOnePerDisc() {
         val lossless = box("Music/FLAC/Box")
         val lossy = box("Music/MP3/Box")

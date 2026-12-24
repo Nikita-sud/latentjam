@@ -417,25 +417,67 @@ public data class LibraryCatalog(
         /**
          * One artist's releases that share a title — Weezer's two "Weezer" albums, two "Greatest Hits" —
          * both number their tracks from one, so a disc and track number taken twice gives them away.
-         * They separate by folder, else by year, whichever leaves every place taken once; a two-disc
-         * set stored disc by disc takes no place twice and stays whole. Null keeps them one album.
+         * They separate by folder, else by year, whichever leaves every place taken once. A two-disc
+         * set stored disc by disc takes no place twice and stays whole, also beside another copy or
+         * edition of the title ([withDiscFoldersJoined]). Null keeps them one album.
          */
         private fun List<TrackDescriptor>.releases(): Map<String, List<TrackDescriptor>>? {
             if (!takesAPlaceTwice()) return null
             for ((kind, release) in RELEASE_KEYS) {
-                val parts = groupBy { track -> "$kind:${release(track).stableComponent()}" }
-                if (parts.size > 1 && parts.values.none { it.takesAPlaceTwice() }) return parts
+                val parts = groupBy { track -> releaseKey(kind, release(track)) }
+                if (parts.size > 1 && parts.values.none { it.takesAPlaceTwice() }) {
+                    return if (kind == FOLDER_RELEASE) withDiscFoldersJoined(parts) else parts
+                }
             }
             return null
         }
+
+        /**
+         * [parts], this title's tracks by folder, with the discs of one set as one release again: the folders side
+         * by side in one folder whose numbered tracks all state their disc, when no two of them hold the same disc.
+         * Two editions side by side both begin at disc one and stay apart, as does a folder that names no disc.
+         */
+        private fun List<TrackDescriptor>.withDiscFoldersJoined(
+            parts: Map<String, List<TrackDescriptor>>,
+        ): Map<String, List<TrackDescriptor>> {
+            val setOfPart = HashMap<String, String>()
+            val siblings = parts.entries
+                .filter { (_, tracks) -> tracks.stateTheirDiscs() }
+                .groupBy { (_, tracks) -> parentFolder(tracks.first().folderPath) }
+            for ((parent, discFolders) in siblings) {
+                if (parent == null || discFolders.size < 2) continue
+                val discs = discFolders.flatMap { (_, tracks) -> tracks.mapNotNull { it.discNumber }.distinct() }
+                if (discs.size != discs.distinct().size) continue
+                for ((part, _) in discFolders) setOfPart[part] = releaseKey(DISC_SET_RELEASE, parent)
+            }
+            if (setOfPart.isEmpty()) return parts
+            return groupBy { track ->
+                val part = releaseKey(FOLDER_RELEASE, track.folderPath)
+                setOfPart[part] ?: part
+            }
+        }
+
+        private fun List<TrackDescriptor>.stateTheirDiscs(): Boolean =
+            any { it.trackNumber != null } && none { it.trackNumber != null && it.discNumber == null }
+
+        /** The folder that holds [folder], empty for one at the top of its storage; null when the folder is not known. */
+        private fun parentFolder(folder: String?): String? =
+            folder?.trim('/')?.takeIf { it.isNotBlank() }?.substringBeforeLast('/', missingDelimiterValue = "")
+
+        private fun releaseKey(kind: String, value: String?): String = "$kind:${value.stableComponent()}"
 
         private fun List<TrackDescriptor>.takesAPlaceTwice(): Boolean {
             val places = HashSet<Pair<Int, Int>>()
             return any { track -> track.trackNumber?.let { !places.add((track.discNumber ?: 1) to it) } == true }
         }
 
+        private const val FOLDER_RELEASE = "folder"
+
+        /** The disc folders of one set, by the folder that holds them. */
+        private const val DISC_SET_RELEASE = "discs"
+
         private val RELEASE_KEYS: List<Pair<String, (TrackDescriptor) -> String?>> = listOf(
-            "folder" to { it.folderPath },
+            FOLDER_RELEASE to { it.folderPath },
             "year" to { it.year?.toString() },
         )
 
@@ -457,7 +499,11 @@ public data class LibraryCatalog(
             val title = nameKey(tracks.firstOrNull()?.album) ?: return false
             if (!key.startsWith("$KEY_PREFIX${title.stableComponent()}:")) return false
             return tracks.any { track ->
-                AlbumIdentity(title, AlbumDiscriminator.Artist(nameKey(track.albumOwner()))).stableKey() == key ||
+                val owner = nameKey(track.albumOwner())
+                AlbumIdentity(title, AlbumDiscriminator.Artist(owner)).stableKey() == key ||
+                    // A disc of a set, saved while each disc folder was an album of its own.
+                    AlbumIdentity(title, AlbumDiscriminator.Release(owner, releaseKey(FOLDER_RELEASE, track.folderPath)))
+                        .stableKey() == key ||
                     track.albumArtwork()?.let { AlbumIdentity(title, AlbumDiscriminator.Artwork(it)).stableKey() } == key
             }
         }
