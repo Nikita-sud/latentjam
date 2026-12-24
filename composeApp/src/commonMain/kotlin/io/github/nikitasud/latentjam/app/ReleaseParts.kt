@@ -24,6 +24,8 @@ internal class ReleaseParts(private val tracks: List<TrackDescriptor>) {
     private val facts = HashMap<TrackId, Facts>()
     private val fileNames = HashMap<Folder, Set<String>>()
     private val numberedNames = HashMap<Folder, List<NumberedName>>()
+    private val byAlbumTitle by lazy { tracks.groupBy { LibraryCatalog.albumTitleKey(it) } }
+    private val volumes = HashMap<String, Volume>()
 
     /**
      * True when [a] and [b] are different parts:
@@ -33,13 +35,14 @@ internal class ReleaseParts(private val tracks: List<TrackDescriptor>) {
      * - their albums have one title and their own titles differ only in a number ("Part 1", "Part 2"), wherever the
      *   files lie: a book kept as FLAC and as MP3 has every part twice, and part 1 of one is no copy of part 2 of
      *   the other;
+     * - their albums are volumes of one series ([areInTwoVolumes]) and their titles are those of parts, not of songs;
      * - without numbers to go by, they lie in one folder and their file names differ only in a number that is not a
      *   copy mark ([NumberedName]).
      */
     fun areDifferent(a: TrackId, b: TrackId): Boolean {
         val left = factsOf(a) ?: return false
         val right = factsOf(b) ?: return false
-        if (left.albumTitle != right.albumTitle) return false
+        if (left.albumTitle != right.albumTitle) return areInTwoVolumes(left, right)
         val samePlace = left.samePlaceAs(right)
         if (left.albumTitle != null) {
             if (samePlace == false && (left.liesWith(right) || left.isTitledApartFrom(right))) return true
@@ -62,6 +65,42 @@ internal class ReleaseParts(private val tracks: List<TrackDescriptor>) {
             byFolder[left.folder].orEmpty().mapNotNull { track -> track.fileName?.let { NumberedName(stemOf(it)) } }
         }
         return neighbours.none { !it.endsInBitrate && it.differsOnlyInNumberFrom(leftName, exceptLast = false) }
+    }
+
+    /**
+     * Whether the album titles differ only in a number ("Book 1" and "Book 2") and the titles tell two parts: they
+     * have nothing in common or differ in a number, or both only count or repeat what their volume is called
+     * ([Volume.countsParts]). One song on two numbered compilations has its own title on both and stays a copy.
+     */
+    private fun areInTwoVolumes(left: Facts, right: Facts): Boolean {
+        val leftVolume = volumeOf(left) ?: return false
+        val rightVolume = volumeOf(right) ?: return false
+        if (!leftVolume.name.differsOnlyInNumberFrom(rightVolume.name, exceptLast = false)) return false
+        return left.isTitledApartFrom(right) || differOnlyInPart(left, right, left.title, right.title) ||
+            (leftVolume.countsParts(left) && rightVolume.countsParts(right))
+    }
+
+    private fun volumeOf(facts: Facts): Volume? =
+        facts.albumTitle?.let { title -> volumes.getOrPut(title) { Volume(title, byAlbumTitle[title].orEmpty()) } }
+
+    /** One album title of a series, and what the titles of its [tracks] are like. */
+    private class Volume(title: String, tracks: List<TrackDescriptor>) {
+        val name = NumberedName(withNumeralsAsDigits(title), copyMarks = false)
+        private val titles = tracks.mapNotNullTo(HashSet()) { nameKey(it.title) }
+        private val places = tracks.mapNotNullTo(HashSet()) { track -> track.trackNumber?.let { (track.discNumber ?: 1) to it } }
+        private val series = titles.map { NumberedName(it) }.groupBy { it.text }
+
+        /**
+         * Whether the title of [part], a track of this volume, names no song: it has the track's own number in it, or
+         * others of the volume differ from it only in their number ("Chapter 3"), or the whole volume has one title,
+         * for more than one track or taken from the name of the series.
+         */
+        fun countsParts(part: Facts): Boolean {
+            val title = part.title ?: return false
+            if (part.trackNumber != null && title.holds(part.trackNumber)) return true
+            if (series[title.text].orEmpty().any { it.differsOnlyInNumberFrom(title, exceptLast = false) }) return true
+            return titles.size == 1 && (places.size > 1 || name.withoutLastNumber in titles)
+        }
     }
 
     private fun factsOf(id: TrackId): Facts? =
@@ -93,8 +132,9 @@ internal class ReleaseParts(private val tracks: List<TrackDescriptor>) {
     private inner class Facts(private val track: TrackDescriptor, private val album: String?) {
         val folder: Folder = folderOf(track)
         val albumTitle: String? = LibraryCatalog.albumTitleKey(track)
-        val title: NumberedName? = track.title?.let(::NumberedName)
+        val title: NumberedName? = track.title?.let { NumberedName(it) }
         val file: NumberedName? = track.fileName?.let { NumberedName(stemOf(it)) }
+        val trackNumber: Int? = track.trackNumber
         private val titleKey: String? = nameKey(track.title)
         private val folderName: NumberedName = NumberedName(folder.path.substringAfterLast('/'))
 
@@ -135,8 +175,12 @@ internal class ReleaseParts(private val tracks: List<TrackDescriptor>) {
  * one of more than [MAX_PART_DIGITS] digits (a date, an id), a bitrate ("320 kbps") and the count of the day's messages
  * in a file WhatsApp saved ("AUD-20240101-WA0007").
  */
-internal class NumberedName(name: String) {
-    private val text: String
+internal class NumberedName(name: String, copyMarks: Boolean) {
+    /** For the names of files and tracks; in an album's title "(1)" is a number like any other. */
+    constructor(name: String) : this(name, copyMarks = true)
+
+    /** The name with every number in it replaced by one and the same character. */
+    val text: String
     private val numbers: List<String>
 
     /** The name without the number it ends in, null when it ends in none: the original's, where the number marks a copy. */
@@ -146,7 +190,8 @@ internal class NumberedName(name: String) {
     val endsInBitrate: Boolean
 
     init {
-        val plain = withoutCopyMarks(name.trim().lowercase())
+        val spelled = name.trim().lowercase()
+        val plain = if (copyMarks) withoutCopyMarks(spelled) else spelled
         val words = StringBuilder(plain.length)
         val found = ArrayList<String>()
         var at = 0
@@ -183,6 +228,9 @@ internal class NumberedName(name: String) {
         return numbers.dropLast(leftOut) != other.numbers.dropLast(leftOut)
     }
 
+    /** Whether [number] is one of the numbers in the name. */
+    fun holds(number: Int): Boolean = number.toString() in numbers
+
     private companion object {
         const val MAX_PART_DIGITS = 4
 
@@ -212,3 +260,31 @@ internal class NumberedName(name: String) {
         }
     }
 }
+
+/**
+ * [title] in small letters with the words that number a volume in digits: "Book One" and "Book II" as "book 1" and
+ * "book 2". Taking an ordinary word for a number ("I") costs nothing by itself, as the titles decide.
+ */
+private fun withNumeralsAsDigits(title: String): String {
+    val words = title.lowercase()
+    val out = StringBuilder(words.length)
+    var at = 0
+    while (at < words.length) {
+        var end = at
+        while (end < words.length && words[end].isLetter()) end++
+        if (end == at) {
+            out.append(words[at++])
+            continue
+        }
+        val word = words.substring(at, end)
+        out.append(NUMERALS[word] ?: word)
+        at = end
+    }
+    return out.toString()
+}
+
+private val NUMERALS: Map<String, String> = listOf(
+    listOf("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"),
+    listOf("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"),
+    listOf("i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii", "xiii", "xiv", "xv"),
+).flatMap { words -> words.mapIndexed { index, word -> word to (index + 1).toString() } }.toMap()
