@@ -145,6 +145,14 @@ internal object VorbisFields {
         return if (entry.key in ORIGINAL_KEYS) TagVerification.ORIGINAL_ENTRY + name else name
     }
 
+    /**
+     * What each name of [key] that says anything reads as, its values joined with "; ", the field's own name first.
+     * Never joined across the names: a file that writes one album artist under two of them has one, not two.
+     */
+    private fun joinedByName(entries: List<VorbisEntry>, key: String): List<String> = names(key)
+        .map { name -> entries.filter { it.key == name }.map { it.value }.filter { it.isNotEmpty() }.joinToString("; ") }
+        .filter { it.isNotEmpty() }
+
     fun read(entries: List<VorbisEntry>): VorbisFieldValues {
         fun all(key: String): List<String> =
             names(key).flatMap { name -> entries.filter { it.key == name }.map { it.value } }.filter { it.isNotEmpty() }
@@ -156,7 +164,7 @@ internal object VorbisFields {
             title = first(TITLE),
             artist = joined(ARTIST),
             album = first(ALBUM),
-            albumArtist = first(ALBUM_ARTIST),
+            albumArtist = joinedByName(entries, ALBUM_ARTIST).firstOrNull(),
             genre = joined(GENRE),
             year = first(DATE),
             trackNumber = TrackNumbers.parse(trackRaw),
@@ -179,7 +187,7 @@ internal object VorbisFields {
             out = setMany(out, ARTISTS, CreditedArtists.fromDisplay(edits.artist))
         }
         out = set(out, ALBUM, edits.album)
-        out = set(out, ALBUM_ARTIST, edits.albumArtist)
+        out = setAlbumArtist(out, edits.albumArtist)
         out = setJoined(out, GENRE, edits.genre, separate = true)
         val oldYear = read(entries).year
         out = set(out, DATE, edits.year)
@@ -212,6 +220,16 @@ internal object VorbisFields {
         if (!value.isNullOrEmpty() && stored.joinToString("; ") == value) return entries
         val values = value?.takeIf { separate && stored.size > 1 }?.let(JoinedValues::of) ?: return set(entries, key, value)
         return setMany(entries, key, values)
+    }
+
+    /**
+     * [set] for the album artist, read by [joinedByName]: restating the text it reads as keeps every entry, unless
+     * another name of the field says something else. A changed text goes back as the one entry it was typed as.
+     */
+    private fun setAlbumArtist(entries: List<VorbisEntry>, value: String?): List<VorbisEntry> {
+        val stored = joinedByName(entries, ALBUM_ARTIST)
+        if (stored.isNotEmpty() && stored.all { it == value }) return entries
+        return set(entries, ALBUM_ARTIST, value)
     }
 
     /** [set] for the lyrics, which read trimmed: a lone entry that reads as [value] is kept as stored. */
