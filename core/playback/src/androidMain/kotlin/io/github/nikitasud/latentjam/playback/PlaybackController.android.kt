@@ -254,6 +254,9 @@ internal class AndroidPlaybackController(
         }
 
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+            controller?.let { player ->
+                awaitingRestore.shown { (0 until player.mediaItemCount).mapTo(HashSet()) { TrackId(player.getMediaItemAt(it).mediaId) } }
+            }
             if (controller?.mediaItemCount != 0) anticipatedResumption = null
             controller?.let(::adoptActiveResumption)
             controller?.let(::adoptExternalQueue)
@@ -968,7 +971,7 @@ internal class AndroidPlaybackController(
             track = track,
             insertion = SourceQueueInsertion.PLAY_NEXT,
         )
-        awaitingRestore.queued(track, SourceQueueInsertion.PLAY_NEXT, playerWasEmpty = player.mediaItemCount == 0)
+        awaitingRestore.queued(track, SourceQueueInsertion.PLAY_NEXT, player.mediaItemCount == 0, shownLater = true)
         poolById = poolById.plusTracks(listOf(track))
         releaseSmartProvenance(smartPlanPositions, smartContinuationIds, smartRemovedIds, track.id)
         AndroidPlaybackStarts.queuedByHand(track.id)
@@ -998,7 +1001,7 @@ internal class AndroidPlaybackController(
             track = track,
             insertion = SourceQueueInsertion.APPEND,
         )
-        awaitingRestore.queued(track, SourceQueueInsertion.APPEND, playerWasEmpty = player.mediaItemCount == 0)
+        awaitingRestore.queued(track, SourceQueueInsertion.APPEND, player.mediaItemCount == 0, shownLater = true)
         poolById = poolById.plusTracks(listOf(track))
         releaseSmartProvenance(smartPlanPositions, smartContinuationIds, smartRemovedIds, track.id)
         AndroidPlaybackStarts.queuedByHand(track.id)

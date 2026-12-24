@@ -324,39 +324,38 @@ private suspend fun settleHeldResumeQueue(
     request: () -> AutomaticIndexingRequest?,
     playlistsState: PlaylistsState,
 ) {
-    val now = awaitRestForHeldQueue(playback, hold.madeAt) ?: return
-    val current = request()?.takeIf { it.librarySnapshotAuthoritative } ?: return
-    if (resumeQueueHold.value !== hold) return
-    val liveIds = now.queue.map { it.id.value }
-    val source = AppGraph.queueSource.value
-    val saved = now.track?.let { track ->
-        hold.storedFor(
-            ResumePlayback(
-                trackId = track.id.value,
-                shuffleMode = now.shuffleMode.name,
-                positionMs = now.positionMs.coerceAtLeast(0L),
-                sourceKind = source?.kind?.name,
-                sourceName = source?.name,
-                sourceReference = source?.reference,
-                queueTrackIds = liveIds,
-                queueIndex = now.queueIndex,
-                smartContinuationIds = now.smartContinuationIds.mapTo(HashSet()) { it.value },
-                smartPlanPositions = now.smartPlanPositions.mapKeys { (id, _) -> id.value },
-                sourceQueueTrackIds = now.sourceQueue.map { it.id.value },
-                queueId = now.queueId,
-            ),
-        )
-    }
-    val known = current.tracks.mapTo(HashSet()) { it.id.value }
-    if (saved == null || !regainsRows(saved, known, liveIds, now.sourceQueue.map { it.id.value })) {
-        resumeQueueHold.compareAndSet(hold, null)
-        return
-    }
-    // The hold is left as it is: a player that takes the queue shows other rows, which ends the hold where the
-    // session is written; one that declines (the listener pressed play meanwhile) still needs it.
-    val library = withSavedTemporaryTrack(current.tracks, saved, ::savedTemporaryTrack)
-    restoreSavedQueue(playback, saved, library, authoritative = true, playlistsState) {
-        playback.atRestSince(hold.madeAt)
+    putBackHeldQueue(playback, hold.madeAt) { now, stillWanted ->
+        val current = request()?.takeIf { it.librarySnapshotAuthoritative } ?: return@putBackHeldQueue
+        if (resumeQueueHold.value !== hold) return@putBackHeldQueue
+        val liveIds = now.queue.map { it.id.value }
+        val source = AppGraph.queueSource.value
+        val saved = now.track?.let { track ->
+            hold.storedFor(
+                ResumePlayback(
+                    trackId = track.id.value,
+                    shuffleMode = now.shuffleMode.name,
+                    positionMs = now.positionMs.coerceAtLeast(0L),
+                    sourceKind = source?.kind?.name,
+                    sourceName = source?.name,
+                    sourceReference = source?.reference,
+                    queueTrackIds = liveIds,
+                    queueIndex = now.queueIndex,
+                    smartContinuationIds = now.smartContinuationIds.mapTo(HashSet()) { it.value },
+                    smartPlanPositions = now.smartPlanPositions.mapKeys { (id, _) -> id.value },
+                    sourceQueueTrackIds = now.sourceQueue.map { it.id.value },
+                    queueId = now.queueId,
+                ),
+            )
+        }
+        val known = current.tracks.mapTo(HashSet()) { it.id.value }
+        if (saved == null || !regainsRows(saved, known, liveIds, now.sourceQueue.map { it.id.value })) {
+            resumeQueueHold.compareAndSet(hold, null)
+            return@putBackHeldQueue
+        }
+        // The hold is left as it is: a player that takes the queue shows other rows, which ends the hold where the
+        // session is written; one that declines (the listener pressed play meanwhile) still needs it.
+        val library = withSavedTemporaryTrack(current.tracks, saved, ::savedTemporaryTrack)
+        restoreSavedQueue(playback, saved, library, authoritative = true, playlistsState, stillWanted)
     }
 }
 

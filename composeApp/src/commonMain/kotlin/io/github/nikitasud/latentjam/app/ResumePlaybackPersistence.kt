@@ -383,6 +383,28 @@ internal suspend fun awaitRestForHeldQueue(playback: PlaybackController, made: R
     return now.takeIf { it.atRest() && !listenerActedSince(made, playback.userPlaybackRevision, it.playbackStart) }
 }
 
+/**
+ * Puts the stored queue back over a held one with [restore], once the player is at rest; nothing is done when the
+ * listener has used the player since [made]. [restore] makes the queue from the player's state it is given and asks
+ * right before it hands it over whether that still stands. When the listener has queued, moved or removed a row
+ * meanwhile it does not: that queue would undo the edit, so it is made again from the new one.
+ */
+internal suspend fun putBackHeldQueue(
+    playback: PlaybackController,
+    made: ResumeHoldMoment?,
+    restore: suspend (now: NowPlaying, stillWanted: () -> Boolean) -> Unit,
+) {
+    do {
+        val now = awaitRestForHeldQueue(playback, made) ?: return
+        var edited = false
+        restore(now) {
+            val queue = playback.state.value.queue
+            edited = queue !== now.queue && queue.map { it.id } != now.queue.map { it.id }
+            !edited && playback.atRestSince(made)
+        }
+    } while (edited)
+}
+
 /** The hold of this process, if a restore made one: set by the restore, read by the writer of the saved session. */
 internal val resumeQueueHold = MutableStateFlow<HeldResumeQueue?>(null)
 

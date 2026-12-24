@@ -19,14 +19,21 @@ internal class RowsAwaitingRestore {
     private val rows = mutableListOf<HandQueuedRow>()
     private var restores = 0
 
+    /** Rows sent to a player that has a queue and does not show them there yet. */
+    private val onTheirWay = mutableListOf<HandQueuedRow>()
+
     /** Whether the player holds nothing but what was queued into it while it was empty, and has not played it. */
     private var alone = false
 
-    /** Play next or Add to queue put [track] into a player that was empty before it, or was not. */
-    fun queued(track: TrackDescriptor, insertion: SourceQueueInsertion, playerWasEmpty: Boolean) {
+    /**
+     * Play next or Add to queue put [track] into a player that was empty before it, or was not. [shownLater]: the
+     * player's queue will have it only after a while, which [shown] tells.
+     */
+    fun queued(track: TrackDescriptor, insertion: SourceQueueInsertion, playerWasEmpty: Boolean, shownLater: Boolean = false) {
         // Rows queued before the player was emptied left with the rest of that queue.
         if (playerWasEmpty && restores == 0) rows.clear()
-        if (playerWasEmpty || restores > 0 || rows.isNotEmpty()) rows += HandQueuedRow(track, insertion)
+        val row = HandQueuedRow(track, insertion)
+        if (playerWasEmpty || restores > 0 || rows.isNotEmpty()) rows += row else if (shownLater) onTheirWay += row
         if (playerWasEmpty) alone = true
     }
 
@@ -42,12 +49,23 @@ internal class RowsAwaitingRestore {
         return alone
     }
 
+    /** The player's queue changed and holds the tracks [inQueue] by now. */
+    fun shown(inQueue: () -> Set<TrackId>) {
+        if (onTheirWay.isEmpty()) return
+        val ids = inQueue()
+        onTheirWay.removeAll { it.track.id in ids }
+    }
+
     /** The queue lost its last row of these tracks. */
     fun removed(gone: (TrackId) -> Boolean) {
+        onTheirWay.removeAll { gone(it.track.id) }
         rows.removeAll { gone(it.track.id) }
     }
 
+    /** The queue being restored was made from what the player shows: a row still on its way there is not in it. */
     fun restoreBegins() {
+        if (restores == 0) rows += onTheirWay
+        onTheirWay.clear()
         restores++
     }
 
@@ -63,6 +81,7 @@ internal class RowsAwaitingRestore {
     /** Another queue took the player. */
     fun clear() {
         rows.clear()
+        onTheirWay.clear()
         alone = false
     }
 

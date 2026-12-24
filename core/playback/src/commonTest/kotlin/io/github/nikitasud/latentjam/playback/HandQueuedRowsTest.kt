@@ -89,6 +89,20 @@ class HandQueuedRowsTest {
     }
 
     @Test
+    fun aRowThePlayerDoesNotShowYetWhenARestoreBeginsJoinsIt() {
+        // The queue to restore was made from the one the player shows, which has only the first row by then.
+        awaiting.queued(track("x"), PLAY_NEXT, playerWasEmpty = false, shownLater = true)
+        awaiting.queued(track("y"), APPEND, playerWasEmpty = false, shownLater = true)
+        awaiting.shown { setOf(TrackId("a"), TrackId("x")) }
+        awaiting.restoreBegins()
+        awaiting.shown { setOf(TrackId("a"), TrackId("x"), TrackId("y")) }
+        assertEquals(listOf("a", "x", "y"), restored(queue("a", "x"), 0, awaiting.take()))
+        awaiting.restoreEnds(cutShort = false)
+        awaiting.restoreBegins()
+        assertEquals(emptyList(), awaiting.take())
+    }
+
+    @Test
     fun rowsTheListenerPlayedAreTheirOwnQueue() {
         awaiting.queued(track("x"), APPEND, playerWasEmpty = true)
         assertTrue(awaiting.awaitsSavedQueue(playing = false))

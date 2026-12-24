@@ -105,6 +105,39 @@ internal class HeldResumeQueueRestTest {
         assertFalse(playback.atRestSince(null))
     }
 
+    @Test
+    fun aRowQueuedWhileTheStoredQueueIsReadIsInTheQueueThatIsPutBack() = runTest {
+        for (reportsRequests in listOf(true, false)) {
+            val playback = restored(reportsRequests)
+            val x = TrackDescriptor(TrackId("x"), title = "X")
+            val reads = mutableListOf<List<TrackDescriptor>>()
+            val installed = mutableListOf<List<TrackDescriptor>>()
+            putBackHeldQueue(playback, playback.resumeHoldMoment()) { now, stillWanted ->
+                reads += now.queue
+                // The sources of the queue are read; the listener does not wait for it.
+                if (reads.size == 1) playback.show(playback.state.value.copy(queue = listOf(a, x, b)))
+                if (stillWanted()) installed += now.queue
+            }
+            assertEquals(listOf(listOf(a, x, b)), installed)
+            assertEquals(2, reads.size)
+        }
+    }
+
+    @Test
+    fun aStoredQueueIsReadOnceWhereNothingWasEdited() = runTest {
+        val playback = restored(reportsRequests = true)
+        var reads = 0
+        putBackHeldQueue(playback, playback.resumeHoldMoment()) { _, stillWanted ->
+            reads++
+            // The same rows in a new list: a tag was read again.
+            playback.show(playback.state.value.copy(queue = listOf(a, b.copy(title = "B2"))))
+            assertTrue(stillWanted())
+            playback.requested()
+            assertFalse(stillWanted())
+        }
+        assertEquals(1, reads)
+    }
+
     private class FakePlayback(private val reportsRequests: Boolean) : PlaybackController {
         private val mutableState = MutableStateFlow(NowPlaying())
         override val state: StateFlow<NowPlaying> = mutableState
