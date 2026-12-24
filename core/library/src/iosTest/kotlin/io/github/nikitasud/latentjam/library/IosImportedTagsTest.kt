@@ -191,7 +191,7 @@ class IosImportedTagsTest {
             Mp4Fixtures.be32(0x10000) + byteArrayOf(1, 0) + ByteArray(10) +
             listOf(0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000).fold(ByteArray(0)) { all, one -> all + Mp4Fixtures.be32(one) } +
             ByteArray(24) + Mp4Fixtures.be32(2)
-        val items = listOf(Mp4Fixtures.text("\u00A9alb", "Album")) + genres
+        val items = listOf(Mp4Fixtures.text("\u00A9alb", "Album"), *genres)
         return Mp4Fixtures.ftyp() +
             Mp4Fixtures.box("moov", Mp4Fixtures.leaf("mvhd", header), Mp4Fixtures.box("udta", Mp4Fixtures.meta(items))) +
             Mp4Fixtures.leaf("mdat", ByteArray(16))

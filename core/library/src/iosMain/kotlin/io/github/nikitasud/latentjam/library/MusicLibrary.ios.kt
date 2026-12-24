@@ -5,6 +5,7 @@
 package io.github.nikitasud.latentjam.library
 
 import io.github.nikitasud.latentjam.library.tags.GenreTags
+import io.github.nikitasud.latentjam.library.tags.Mp4Boxes
 import io.github.nikitasud.latentjam.library.tags.TagCodecs
 import io.github.nikitasud.latentjam.library.tags.TextRepair
 import io.github.nikitasud.latentjam.library.tags.cleanGenre
@@ -781,7 +782,8 @@ internal class IosMusicLibrary(
             album = album.knownOrNull() ?: metadata.rawString("ALBUM"),
             genre = (metadata.firstString(GENRE_IDENTIFIERS) ?: metadata.rawString("GENRE"))
                 ?.let(::cleanGenre)
-                ?: metadata.rawString("TCO")?.let(::oldTagGenre),
+                ?: metadata.rawString("TCO")?.let(::oldTagGenre)
+                ?: metadata.iTunesNumericGenre(),
             // An indefinite or unreadable CMTime comes back NaN rather than throwing.
             durationMs = seconds.takeIf { !it.isNaN() && it > 0 }?.times(1000)?.toLong(),
             year = (metadata.firstString(YEAR_IDENTIFIERS) ?: metadata.rawYear() ?: created)
@@ -869,6 +871,18 @@ internal class IosMusicLibrary(
             return value.takeIf { it in 1..MAX_TRACK_NUMBER }
         }
         return null
+    }
+
+    /**
+     * The genre of iTunes' old `gnre` atom: two bytes, big-endian, an ID3v1 number plus one, which AVFoundation has
+     * no string for. A number the table does not have is no genre.
+     */
+    private fun List<*>.iTunesNumericGenre(): String? {
+        val item = AVMetadataItem
+            .metadataItemsFromArray(this, filteredByIdentifier = AVMetadataIdentifieriTunesMetadataPredefinedGenre)
+            .firstOrNull() as? AVMetadataItem
+        val bytes = item?.dataValue?.toByteArray()?.takeIf { it.size >= 2 } ?: return null
+        return GenreTags.ofNumber(Mp4Boxes.be16(bytes, 0) - 1)
     }
 
     /** First non-blank string value across [identifiers], in preference order. */
