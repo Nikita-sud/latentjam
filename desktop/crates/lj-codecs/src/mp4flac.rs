@@ -18,6 +18,9 @@ use lj_mp4::Mp4Demuxer;
 use crate::flac::FrameDecoder;
 use crate::{landed_ms, ms_to_frame, NOT_OUR_FORMAT};
 
+/// The longest FLAC frame: its block size is a 16-bit number plus one.
+const MAX_BLOCK: u64 = 1 << 16;
+
 /// Reads a FLAC track of an MP4 file frame by frame.
 pub struct Mp4FlacReader<R> {
     src: Mp4Demuxer<R>,
@@ -142,15 +145,16 @@ impl<R: Read + Seek> Mp4FlacReader<R> {
             let n = match self.dec.decode(&self.buf, &mut self.raw) {
                 Ok(f) => f.frames,
                 Err(_) => {
-                    // A damaged frame: silence for the time the sample table gives it.
-                    let n = self.to_samples(p.duration as u64) as usize;
+                    // A damaged frame: silence for the time the sample table gives it, which
+                    // may be damaged too.
+                    let n = self.to_samples(p.duration as u64).min(MAX_BLOCK) as usize;
                     self.raw.clear();
                     self.raw.resize(n * ch, 0);
                     n
                 }
             };
             let lo = s.max(self.start_trim).max(self.skip_to);
-            let hi = (s + n as u64).min(end);
+            let hi = s.saturating_add(n as u64).min(end);
             if lo >= hi {
                 continue;
             }
@@ -478,5 +482,19 @@ mod tests {
             b[i] = rng.next() as u8;
             run(b);
         }
+    }
+
+    #[test]
+    fn a_damaged_frame_is_silent_no_longer_than_a_frame_can_be() {
+        let (_, mut frames, mut durs, _, si) = stream_and_frames();
+        frames[1].fill(0);
+        durs[1] = 1 << 22;
+        let mut r = reader(mp4(&si, 44100, 2, &frames, &durs, None));
+        let mut buf = Vec::new();
+        assert_eq!(r.read_block(&mut buf).unwrap(), durs[0] as usize);
+        let n = r.read_block(&mut buf).unwrap();
+        assert!(n <= 65_536, "{n} frames of silence for one packet");
+        assert!(buf.len() == n * 2 && buf.iter().all(|&s| s == 0));
+        assert_eq!(r.read_block(&mut buf).unwrap(), durs[2] as usize);
     }
 }

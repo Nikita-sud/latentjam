@@ -231,6 +231,10 @@ struct CacheEntry {
     /// more, and stands until that read succeeds.
     #[serde(default)]
     original_read: bool,
+    /// Read by a version that measures every length; an entry without it is read once more, as
+    /// above, when [`CacheEntry::length_may_be_wrong`].
+    #[serde(default)]
+    length_read: bool,
     /// When the song joined the library, unless that is `mtime_ms`: a second copy of what
     /// [`added`] keeps, for when that file is lost.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -238,23 +242,44 @@ struct CacheEntry {
 }
 
 impl CacheEntry {
+    /// Whether an earlier version may have got the length of `path` wrong: of raw AAC and AIFF
+    /// always, of MP3, Ogg and WAVE files in some forms only the content tells apart. FLAC was
+    /// right or had none.
+    fn length_may_be_wrong(&self, path: &Path) -> bool {
+        const KINDS: [&str; 9] = [
+            "aac", "aif", "aiff", "aifc", "mp3", "ogg", "oga", "opus", "wav",
+        ];
+        let is = |kind: &str| {
+            path.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case(kind))
+        };
+        KINDS.into_iter().any(is) || self.tags.duration_ms == 0 && is("flac")
+    }
+
     fn added(&self) -> i64 {
         self.added_ms.unwrap_or(self.mtime_ms)
     }
 
     /// What the cache file holds of the read (not `added_ms`, filled in later).
-    fn state(&self) -> (u64, i64, TagInfo, [bool; 3]) {
+    fn state(&self) -> (u64, i64, TagInfo, [bool; 4]) {
         let tags = TagInfo {
             incomplete: false,
             ..self.tags.clone()
         };
-        let read = [self.failed, self.damaged, self.original_read];
+        let read = [
+            self.failed,
+            self.damaged,
+            self.original_read,
+            self.length_read,
+        ];
         (self.size, self.mtime_ms, tags, read)
     }
 
     /// Nothing more is to be learned from the file while it stays the same.
-    fn settled(&self) -> bool {
-        self.original_read && (!self.failed || self.damaged)
+    fn settled(&self, path: &Path) -> bool {
+        self.original_read
+            && (self.length_read || !self.length_may_be_wrong(path))
+            && (!self.failed || self.damaged)
     }
 
     /// A failed read of a file `older` tells of: what was known of it stays.
@@ -350,7 +375,7 @@ fn scan_dated(
         match entry {
             Some(mut e) => {
                 e.key = key;
-                if e.size == f.size && e.mtime_ms == f.mtime_ms && e.settled() {
+                if e.size == f.size && e.mtime_ms == f.mtime_ms && e.settled(&f.path) {
                     entries.push(Some(e));
                 } else {
                     entries.push(None);
@@ -531,6 +556,7 @@ fn read_tags_parallel(
                     failed,
                     damaged,
                     original_read: true,
+                    length_read: true,
                     added_ms: None,
                 };
                 out.lock().unwrap().push((i, entry));
@@ -952,6 +978,41 @@ pub(crate) mod tests {
         let r = scan(folders, &cache, &Busy, &mut |_| {});
         assert_eq!((r.tracks[0].title.as_str(), r.stats.failed), ("T a.mp3", 0));
         assert_eq!(scan_of(folders, &cache, &reader).stats.tags_read, 2);
+        assert_eq!(scan_of(folders, &cache, &reader).stats.tags_read, 0);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// A cache written when some kinds of file could have a wrong length: those are read once
+    /// more, and so is a FLAC file without one; the others are not.
+    #[test]
+    fn lengths_once_guessed_are_read_again_once() {
+        let root = temp_dir("guessed-lengths");
+        let music = root.join("music");
+        fs::create_dir_all(&music).unwrap();
+        let suspect = [
+            "a.AAC", "b.aif", "c.aiff", "d.aifc", "e.mp3", "f.ogg", "g.oga", "h.opus", "i.wav",
+        ];
+        for name in suspect.iter().chain(&["j.flac", "k.m4a", "l.mka"]) {
+            fs::write(music.join(name), b"x").unwrap();
+        }
+        let cache = root.join("cache");
+        let reader = CountingReader(AtomicUsize::new(0));
+        let folders = std::slice::from_ref(&music);
+        scan_of(folders, &cache, &reader);
+        assert_eq!(scan_of(folders, &cache, &reader).stats.tags_read, 0);
+        let file = cache.join(CACHE_FILE);
+        let text = fs::read_to_string(&file).unwrap();
+        let older = text.replace(",\"length_read\":true", "");
+        fs::write(&file, &older).unwrap();
+        let read = scan_of(folders, &cache, &reader).stats.tags_read;
+        assert_eq!(read, suspect.len());
+        assert_eq!(scan_of(folders, &cache, &reader).stats.tags_read, 0);
+
+        // Every length unknown.
+        let older = older.replace("\"duration_ms\":1000", "\"duration_ms\":0");
+        fs::write(&file, &older).unwrap();
+        let read = scan_of(folders, &cache, &reader).stats.tags_read;
+        assert_eq!(read, suspect.len() + 1);
         assert_eq!(scan_of(folders, &cache, &reader).stats.tags_read, 0);
         let _ = fs::remove_dir_all(root);
     }

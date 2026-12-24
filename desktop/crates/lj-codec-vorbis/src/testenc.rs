@@ -505,19 +505,15 @@ pub fn ogg_crc(data: &[u8]) -> u32 {
     c
 }
 
-/// One page holding whole packets.
-pub fn page(flags: u8, granule: i64, serial: u32, seq: u32, packets: &[&[u8]]) -> Vec<u8> {
-    let mut lacing = Vec::new();
-    let mut body = Vec::new();
-    for p in packets {
-        let mut n = p.len();
-        while n >= 255 {
-            lacing.push(255u8);
-            n -= 255;
-        }
-        lacing.push(n as u8);
-        body.extend_from_slice(p);
-    }
+/// One page with the lacing values and body as given.
+pub fn raw_page(
+    flags: u8,
+    granule: i64,
+    serial: u32,
+    seq: u32,
+    lacing: &[u8],
+    body: &[u8],
+) -> Vec<u8> {
     assert!(lacing.len() <= 255);
     let mut out = b"OggS".to_vec();
     out.push(0);
@@ -532,6 +528,22 @@ pub fn page(flags: u8, granule: i64, serial: u32, seq: u32, packets: &[&[u8]]) -
     let c = ogg_crc(&out);
     out[22..26].copy_from_slice(&c.to_le_bytes());
     out
+}
+
+/// One page holding whole packets.
+pub fn page(flags: u8, granule: i64, serial: u32, seq: u32, packets: &[&[u8]]) -> Vec<u8> {
+    let mut lacing = Vec::new();
+    let mut body = Vec::new();
+    for p in packets {
+        let mut n = p.len();
+        while n >= 255 {
+            lacing.push(255u8);
+            n -= 255;
+        }
+        lacing.push(n as u8);
+        body.extend_from_slice(p);
+    }
+    raw_page(flags, granule, serial, seq, &lacing, &body)
 }
 
 /// Byte ranges of the well-formed pages at the start of `file`.
@@ -1084,5 +1096,51 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Writes `seq` into the page at `at`.
+    fn renumber(file: &mut [u8], at: usize, seq: u32) {
+        file[at + 18..at + 22].copy_from_slice(&seq.to_le_bytes());
+    }
+
+    #[test]
+    fn a_comment_header_too_long_to_keep_is_skipped() {
+        let s = stream(STEREO2, 9, &blocks(7, 40));
+        let plain = mux(&s, 3, 4, 0, None);
+        let (want, _) = decode(plain.clone());
+        let ranges = page_ranges(&plain);
+        // The identification page, a comment of more than 16 MiB, its end with the setup.
+        let mut file = plain[..ranges[0].1].to_vec();
+        let mut chunk = vec![0u8; 255 * 255];
+        chunk[..7].copy_from_slice(b"\x03vorbis");
+        let long = (lj_codecs::ogg::MAX_PACKET / chunk.len() + 2) as u32;
+        for k in 0..long {
+            file.extend(raw_page((k > 0) as u8, -1, 3, 1 + k, &[255; 255], &chunk));
+        }
+        let setup = setup_packet(&s.cfg);
+        let mut lacing = vec![9u8];
+        lacing.extend(std::iter::repeat_n(255, setup.len() / 255));
+        lacing.push((setup.len() % 255) as u8);
+        let body = [&[1u8; 9][..], &setup].concat();
+        file.extend(raw_page(1, 0, 3, 1 + long, &lacing, &body));
+        let audio = file.len();
+        file.extend(&plain[ranges[2].0..]);
+        for (k, &(a, _)) in ranges[2..].iter().enumerate() {
+            renumber(&mut file, audio + a - ranges[2].0, 2 + long + k as u32);
+        }
+        fix_crcs(&mut file[audio..]);
+        let (got, mut r) = decode(file);
+        assert!(got == want);
+        assert_eq!(r.seek_frame(500).unwrap(), 500);
+    }
+
+    #[test]
+    fn a_sample_rate_no_sound_has_is_refused() {
+        let at = |rate| {
+            let c = Config { rate, ..MONO };
+            crate::header::parse_ident(&ident_packet(&c)).is_ok()
+        };
+        assert!(at(768_000));
+        assert!(!at(u32::MAX));
     }
 }

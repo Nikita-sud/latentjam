@@ -1,14 +1,19 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! A file's playing time from its container's own header fields, with no decoder: a scan must not
-//! decode a library to learn how long its songs are.
+//! A file's playing time from its container's own header fields, with no sound decoded: a scan
+//! must not decode a library to learn how long its songs are.
 //!
-//! Covers FLAC (STREAMINFO), MP4 (`mvhd`), Ogg Opus, Vorbis and FLAC (the last page's granule
-//! position), WAV (`fmt ` and `data`), Matroska/WebM (the Segment's Duration less CodecDelay)
-//! and MP3 (the Xing/Info frame count, else the first frame's
-//! bit rate over the audio's length). `None` for anything else or anything malformed; the player
-//! then learns the length when the file is opened.
+//! Covers FLAC (STREAMINFO, else its last frame), MP4 (`mvhd`), Ogg Opus, Vorbis and FLAC (the
+//! last page's granule position; a chained file is walked through), WAV (`fmt ` and `data`),
+//! RF64 and AIFF (their frame counts), CAF with Apple Lossless (its packet table),
+//! Matroska/WebM (the Segment's Duration less CodecDelay), ADTS (its frames, walked through as
+//! the decoder does when it opens the file) and MPEG audio (the Xing/Info or VBRI frame count,
+//! else the first frame's bit rate over the audio's length, else, when the first frames' bit
+//! rates differ, its frames). `None` for anything else or anything malformed; the player then
+//! learns the length when the file is opened.
+
+use std::io::{self, Read, Seek, SeekFrom};
 
 use lj_tags::RandomAccessSource;
 
@@ -21,6 +26,12 @@ pub fn duration_ms(source: &dyn RandomAccessSource) -> Option<u64> {
         ogg(source)
     } else if head.starts_with(b"RIFF") && at(&head, 8, b"WAVE") {
         wav(source)
+    } else if (head.starts_with(b"RF64") || head.starts_with(b"BW64")) && at(&head, 8, b"WAVE") {
+        pcm(lj_codecs::wav::reader_from(Stream::new(source)))
+    } else if head.starts_with(b"FORM") {
+        pcm(lj_codecs::aiff::reader_from(Stream::new(source)))
+    } else if head.starts_with(b"caff") {
+        caf(source)
     } else if at(&head, 4, b"ftyp") {
         mp4(source)
     } else if head.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
@@ -29,12 +40,46 @@ pub fn duration_ms(source: &dyn RandomAccessSource) -> Option<u64> {
         let after = id3_length(source);
         match read(source, after, 4) {
             Some(next) if next == b"fLaC" => flac(source, after.checked_add(4)?),
-            _ => mp3(source, after),
+            _ => adts(source).or_else(|| mpeg(source)),
         }
     } else {
-        mp3(source, 0)
+        adts(source).or_else(|| mpeg(source))
     }?;
     (ms > 0).then_some(ms)
+}
+
+/// The source as a stream, for the codecs' own readers.
+struct Stream<'a> {
+    source: &'a dyn RandomAccessSource,
+    pos: u64,
+}
+
+impl<'a> Stream<'a> {
+    fn new(source: &'a dyn RandomAccessSource) -> Self {
+        Stream { source, pos: 0 }
+    }
+}
+
+impl Read for Stream<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let left = self.source.len().saturating_sub(self.pos);
+        let n = buf.len().min(usize::try_from(left).unwrap_or(usize::MAX));
+        self.source.read_at(self.pos, &mut buf[..n])?;
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl Seek for Stream<'_> {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        let to = match to {
+            SeekFrom::Start(p) => Some(p),
+            SeekFrom::End(d) => self.source.len().checked_add_signed(d),
+            SeekFrom::Current(d) => self.pos.checked_add_signed(d),
+        };
+        self.pos = to.ok_or(io::ErrorKind::InvalidInput)?;
+        Ok(self.pos)
+    }
 }
 
 /// `count` bytes at `offset`, or `None` when the range is outside the file or cannot be read.
@@ -89,6 +134,8 @@ fn id3_length(source: &dyn RandomAccessSource) -> u64 {
 }
 
 /// STREAMINFO is always the first metadata block: sample rate (20 bits), total samples (36 bits).
+/// An encoder that could not go back to write the total leaves it 0; the readers then take it
+/// from the end of the stream: the last frame that decodes, or the last Ogg page.
 fn flac(source: &dyn RandomAccessSource, blocks: u64) -> Option<u64> {
     let b = read(source, blocks, 4 + 34)?;
     if b[0] & 0x7F != 0 {
@@ -96,22 +143,37 @@ fn flac(source: &dyn RandomAccessSource, blocks: u64) -> Option<u64> {
     }
     let rate = (u8_at(&b, 14)? << 12) | (u8_at(&b, 15)? << 4) | (u8_at(&b, 16)? >> 4);
     let samples = ((u8_at(&b, 17)? & 0x0F) << 32) | u32be(&b, 18)?;
-    if rate == 0 || samples == 0 {
+    if rate == 0 {
         return None;
     }
-    Some(samples * 1000 / rate)
+    let samples = if samples > 0 {
+        samples
+    } else if read(source, 0, 4)? == b"OggS" {
+        let reader = lj_codecs::oggflac::OggFlacReader::new(Stream::new(source)).ok()?;
+        reader.total_samples()?
+    } else {
+        let reader = lj_codecs::flac::FlacReader::new(Stream::new(source)).ok()?;
+        reader.total_samples()?
+    };
+    Some(samples.checked_mul(1000)? / rate)
 }
 
 fn wav(source: &dyn RandomAccessSource) -> Option<u64> {
     let len = source.len();
     let mut pos = 12u64;
     let mut byte_rate = 0u64;
+    let mut format = 0u64;
     while pos.checked_add(8)? <= len {
         let chunk = read(source, pos, 8)?;
         let size = u32le(&chunk, 4)?;
         if chunk.starts_with(b"fmt ") {
-            byte_rate = u32le(&read(source, pos + 8, 16)?, 8)?;
+            let fmt = read(source, pos + 8, 16)?;
+            format = u32le(&fmt, 0)? & 0xFFFF;
+            byte_rate = u32le(&fmt, 8)?;
         } else if chunk.starts_with(b"data") {
+            if matches!(format, 0x50 | 0x55) {
+                return mpeg(source);
+            }
             if byte_rate == 0 {
                 return None;
             }
@@ -121,6 +183,20 @@ fn wav(source: &dyn RandomAccessSource) -> Option<u64> {
         pos = pos.checked_add(8 + size + (size & 1))?;
     }
     None
+}
+
+/// Uncompressed audio: the frames its header counts, as far as the file holds them.
+fn pcm(reader: lj_core::Result<lj_codecs::pcm::PcmReader<Stream>>) -> Option<u64> {
+    let reader = reader.ok()?;
+    let rate = u64::from(reader.layout().sample_rate);
+    reader.total_frames().checked_mul(1000)?.checked_div(rate)
+}
+
+/// Apple Lossless in a CAF file: the frames of its packet table.
+fn caf(source: &dyn RandomAccessSource) -> Option<u64> {
+    let reader = lj_codec_alac::reader_from(Stream::new(source)).ok()?;
+    let rate = u64::from(reader.sample_rate());
+    reader.total_frames().checked_mul(1000)?.checked_div(rate)
 }
 
 /// Walks the top-level boxes to `moov`, then its children to `mvhd`: time scale and duration.
@@ -191,12 +267,20 @@ fn ogg(source: &dyn RandomAccessSource) -> Option<u64> {
     if rate == 0 {
         return None;
     }
+    let serial = u32le(&first, 14)?;
     // The last page starts within the final 64 KiB (a page is at most 65,307 bytes).
     let tail_len = len.min(65_536 + 27);
     let tail = read(source, len - tail_len, tail_len)?;
+    if restarts(source, serial, len - tail_len, &tail)? {
+        return ogg_chain(source);
+    }
     let mut i = tail.len().checked_sub(27)?;
     loop {
         if at(&tail, i, b"OggS") {
+            if u32le(&tail, i + 14)? != serial {
+                // The file ends in another stream: links of a chain, each with its own count.
+                return ogg_chain(source);
+            }
             let granule = u64le(&tail, i + 6)?;
             // All ones means "no packet ends on this page".
             if granule > 0 && granule != u64::MAX {
@@ -210,62 +294,86 @@ fn ogg(source: &dyn RandomAccessSource) -> Option<u64> {
     }
 }
 
-const MPEG1_L3: [u64; 16] = [
-    0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0,
-];
-const MPEG2_L3: [u64; 16] = [
-    0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0,
-];
-const RATES: [u64; 4] = [44_100, 48_000, 32_000, 0];
-
-/// Layer III only. The first frame within 64 KiB of `audio_start` names the stream.
-fn mp3(source: &dyn RandomAccessSource, audio_start: u64) -> Option<u64> {
-    let len = source.len();
-    let window = read(
-        source,
-        audio_start,
-        len.checked_sub(audio_start)?.min(65_536),
-    )?;
-    for i in 0..window.len().saturating_sub(3) {
-        if window[i] != 0xFF || window[i + 1] & 0xE0 != 0xE0 {
-            continue;
-        }
-        let version = window[i + 1] >> 3 & 3; // 3 = MPEG-1, 2 = MPEG-2, 0 = MPEG-2.5
-        let layer = window[i + 1] >> 1 & 3; // 1 = Layer III
-        let bitrate_index = usize::from(window[i + 2] >> 4);
-        let rate_index = usize::from(window[i + 2] >> 2 & 3);
-        if version == 1 || layer != 1 || !(1..=14).contains(&bitrate_index) || rate_index == 3 {
-            continue;
-        }
-        let rate = RATES[rate_index]
-            >> match version {
-                3 => 0,
-                2 => 1,
-                _ => 2,
-            };
-        let table = if version == 3 { MPEG1_L3 } else { MPEG2_L3 };
-        let bitrate = table[bitrate_index] * 1000;
-        let samples_per_frame: u64 = if version == 3 { 1152 } else { 576 };
-        let mono = window[i + 3] >> 6 == 3;
-        let side = match (version == 3, mono) {
-            (true, true) => 17,
-            (true, false) => 32,
-            (false, true) => 9,
-            (false, false) => 17,
-        };
-        let tag = i + 4 + side;
-        if (at(&window, tag, b"Xing") || at(&window, tag, b"Info"))
-            && u32be(&window, tag + 4).is_some_and(|flags| flags & 1 != 0)
-        {
-            if let Some(frames) = u32be(&window, tag + 8).filter(|&f| f > 0) {
-                return Some(frames * samples_per_frame * 1000 / rate);
+/// Whether the pages of the stream `serial` start over somewhere, as in a chain whose links share
+/// the number (one file appended to itself). Page numbers only grow in a single stream, so they
+/// are compared at the end of the file (`tail`, which starts at `tail_at`), halfway to it, halfway
+/// to that and so on: with pages of like size, any restart leaves one of these out of order.
+fn restarts(
+    source: &dyn RandomAccessSource,
+    serial: u64,
+    tail_at: u64,
+    tail: &[u8],
+) -> Option<bool> {
+    // The lowest page number met, and where in the file the bytes already looked at start.
+    let (mut lowest, mut from) = (u64::MAX, source.len());
+    let mut out_of_order = |at_offset: u64, bytes: &[u8], until: u64| -> Option<bool> {
+        for i in (0..bytes.len().saturating_sub(26)).rev() {
+            if at_offset + i as u64 >= until
+                || !at(bytes, i, b"OggS\0")
+                || u32le(bytes, i + 14)? != serial
+            {
+                continue;
             }
+            let number = u32le(bytes, i + 18)?;
+            if number >= lowest {
+                return Some(true);
+            }
+            lowest = number;
         }
-        // No frame count: constant bit rate is assumed.
-        let audio_bytes = len - audio_start - i as u64;
-        return Some(audio_bytes * 8 * 1000 / bitrate);
+        Some(false)
+    };
+    if out_of_order(tail_at, tail, from)? {
+        return Some(true);
     }
-    None
+    from = tail_at;
+    while from > 0 {
+        let window = tail.len() as u64;
+        let start = if from <= window { 0 } else { from / 2 };
+        // 26 bytes more, for a page header that starts just before `from`.
+        let count = window.min(from + 26 - start);
+        if out_of_order(start, &read(source, start, count)?, from)? {
+            return Some(true);
+        }
+        from = start;
+    }
+    Some(false)
+}
+
+/// The links that play one after another, counted by the decoder's own walk over every page.
+fn ogg_chain(source: &dyn RandomAccessSource) -> Option<u64> {
+    let (frames, rate) = match lj_codec_vorbis::VorbisReader::new(Stream::new(source)) {
+        Ok(v) => (v.total_frames(), v.info().sample_rate),
+        Err(_) => {
+            let o = lj_codec_opus::OpusReader::new(Stream::new(source)).ok()?;
+            (o.total_frames(), lj_codec_opus::RATE)
+        }
+    };
+    frames.checked_mul(1000)?.checked_div(u64::from(rate))
+}
+
+/// Raw AAC says its length nowhere: every frame header is read, and with them the whole file.
+fn adts(source: &dyn RandomAccessSource) -> Option<u64> {
+    let index = lj_codec_aac::AdtsIndex::scan(&mut Stream::new(source)).ok()??;
+    let rates = &lj_codec_aac::config::SAMPLE_RATES;
+    let rate = u64::try_from(*rates.get(usize::from(index.first.rate_index))?).ok()?;
+    let blocks: u64 = index.frames.iter().map(|f| u64::from(f.blocks)).sum();
+    (blocks * 1024 * 1000).checked_div(rate)
+}
+
+/// MPEG audio, plain or in a WAVE file, found as the decoder finds it: several frames in a row.
+fn mpeg(source: &dyn RandomAccessSource) -> Option<u64> {
+    let reader = lj_codec_mp3::reader_from(Stream::new(source)).ok()?;
+    let info = reader.info();
+    let rate = u64::from(info.sample_rate);
+    let counted = info.tag.as_ref().and_then(|t| t.frames).map(u64::from);
+    if let Some(frames) = counted.or(reader.total_frames()) {
+        return (frames * u64::from(info.samples_per_frame) * 1000).checked_div(rate);
+    }
+    if info.bitrate == 0 {
+        return (reader.estimated_samples().checked_mul(1000)?).checked_div(rate);
+    }
+    // No frame count: constant bit rate is assumed.
+    Some(info.audio_end.saturating_sub(info.first_frame) * 8 * 1000 / u64::from(info.bitrate))
 }
 
 #[cfg(test)]
@@ -320,6 +428,191 @@ mod tests {
         f.extend(16_000u32.to_le_bytes());
         f.extend(vec![0u8; 16_000]);
         assert_eq!(ms(&f[..]), Some(500));
+    }
+
+    /// `n` MPEG-1 Layer III frames of 44.1 kHz stereo with nothing in them; `kbps` is 64 or 128.
+    fn mp3_frames(n: usize, kbps: u32) -> Vec<u8> {
+        let (byte, len) = if kbps == 64 { (0x50, 208) } else { (0x90, 417) };
+        let mut f = vec![0u8; len];
+        f[..4].copy_from_slice(&[0xFF, 0xFB, byte, 0]);
+        f.repeat(n)
+    }
+
+    #[test]
+    fn aiff_frames_over_the_eighty_bit_rate() {
+        for (kind, codec) in [(b"AIFF", &b""[..]), (b"AIFC", b"sowt\0\0")] {
+            // Samples that look like the header of a 32 kbit/s MP3 frame.
+            let samples = [0xFF, 0xFB, 0x10, 0x00].repeat(22_050);
+            let mut f = b"FORM\0\0\0\0".to_vec();
+            f.extend(kind);
+            f.extend(b"COMM");
+            f.extend((18 + codec.len() as u32).to_be_bytes());
+            f.extend([0, 2]);
+            f.extend(22_050u32.to_be_bytes());
+            f.extend([0, 16, 0x40, 0x0E, 0xAC, 0x44, 0, 0, 0, 0, 0, 0]);
+            f.extend(codec);
+            f.extend(b"SSND");
+            f.extend((8 + samples.len() as u32).to_be_bytes());
+            f.extend([0; 8]);
+            f.extend(samples);
+            assert_eq!(ms(&f[..]), Some(500));
+        }
+    }
+
+    #[test]
+    fn adts_counts_its_frames() {
+        // LC, 44.1 kHz, stereo, 100 bytes; the audio holds what looks like an MP3 header.
+        let mut frame = [0u8; 100];
+        frame[..7].copy_from_slice(&[0xFF, 0xF1, 0x50, 0x80, 0x0C, 0x9F, 0xFC]);
+        frame[20..24].copy_from_slice(&[0xFF, 0xFB, 0x10, 0x00]);
+        let stream = frame.repeat(441);
+        assert_eq!(ms(&stream[..]), Some(10_240));
+        let tagged = [&b"ID3\x04\0\0\0\0\0\x05tags."[..], &stream].concat();
+        assert_eq!(ms(&tagged[..]), Some(10_240));
+    }
+
+    #[test]
+    fn mp3_length_is_not_taken_from_a_false_header() {
+        // Junk that parses as a 32 kbit/s frame, but no frame follows it.
+        let mut f = vec![0xFF, 0xFB, 0x10, 0x00];
+        f.extend([0x55; 2000]);
+        f.extend(mp3_frames(100, 128));
+        assert_eq!(ms(&f[..]), Some(100 * 417 * 8 / 128));
+        // Junk alone is no MP3 at all.
+        assert_eq!(ms(&f[..2004]), None);
+    }
+
+    #[test]
+    fn mp3_without_a_xing_count() {
+        // VBRI's count, and none in a stream whose bit rate changes: its frames are counted.
+        let mut f = mp3_frames(1, 128);
+        f[36..40].copy_from_slice(b"VBRI");
+        f[50..54].copy_from_slice(&441u32.to_be_bytes());
+        f.extend(mp3_frames(20, 64));
+        assert_eq!(ms(&f[..]), Some(11_520));
+        let f = [mp3_frames(1, 64), mp3_frames(1, 128)].concat().repeat(441);
+        assert_eq!(ms(&f[..]), Some(23_040));
+    }
+
+    #[test]
+    fn mpeg_audio_in_a_wave_file_is_measured_as_mpeg() {
+        let stream = [mp3_frames(1, 64), mp3_frames(1, 128)].concat().repeat(441);
+        let mut f = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0".to_vec();
+        f.extend([0x55, 0, 2, 0]);
+        f.extend(44_100u32.to_le_bytes());
+        f.extend(8000u32.to_le_bytes());
+        f.extend([1, 0, 0, 0]);
+        f.extend(b"data");
+        f.extend((stream.len() as u32).to_le_bytes());
+        f.extend(stream);
+        assert_eq!(ms(&f[..]), Some(23_040));
+    }
+
+    fn ogg_page(flags: u8, granule: u64, serial: u32, seq: u32, body: &[u8]) -> Vec<u8> {
+        let mut p = b"OggS\0".to_vec();
+        p.push(flags);
+        p.extend(granule.to_le_bytes());
+        p.extend(serial.to_le_bytes());
+        p.extend(seq.to_le_bytes());
+        p.extend([0, 0, 0, 0, 1, body.len() as u8]);
+        p.extend(body);
+        let crc = p.iter().fold(0u32, |c, &b| {
+            (0..8).fold(c ^ u32::from(b) << 24, |c, _| {
+                (c << 1) ^ if c >> 31 == 1 { 0x04C1_1DB7 } else { 0 }
+            })
+        });
+        p[22..26].copy_from_slice(&crc.to_le_bytes());
+        p
+    }
+
+    #[test]
+    fn a_chained_ogg_is_as_long_as_all_its_links() {
+        let link = |serial: u32, packets: u32| {
+            let head = b"OpusHead\x01\x01\0\0\x80\xBB\0\0\0\0\0";
+            let mut f = ogg_page(2, 0, serial, 0, head);
+            f.extend(ogg_page(0, 0, serial, 1, b"OpusTags\0\0\0\0\0\0\0\0"));
+            for k in 1..=packets {
+                // 20 ms a packet.
+                let end = if k == packets { 4 } else { 0 };
+                f.extend(ogg_page(
+                    end,
+                    u64::from(k) * 960,
+                    serial,
+                    1 + k,
+                    &[31 << 3, 0],
+                ));
+            }
+            f
+        };
+        assert_eq!(ms(&link(1, 50)[..]), Some(1000));
+        assert_eq!(ms(&[link(1, 100), link(2, 50)].concat()[..]), Some(3000));
+        // Links that share a serial number, within the last page's reach and far beyond it.
+        assert_eq!(ms(&[link(1, 100), link(1, 50)].concat()[..]), Some(3000));
+        assert_eq!(ms(&link(1, 9000)[..]), Some(180_000));
+        for (a, b) in [(4500, 4500), (6000, 3000), (8950, 50), (3000, 6000)] {
+            let f = [link(1, a), link(1, b)].concat();
+            assert_eq!(ms(&f[..]), Some(180_000), "{a} and {b} packets");
+        }
+        let three = [link(1, 3000), link(1, 3000), link(1, 3000)].concat();
+        assert_eq!(ms(&three[..]), Some(180_000));
+    }
+
+    #[test]
+    fn tags_after_a_constant_rate_mp3_are_not_sound() {
+        let mut ape = b"APETAGEX".to_vec();
+        ape.extend(2000u32.to_le_bytes());
+        ape.extend(20_032u32.to_le_bytes()); // the items and this footer
+        ape.extend([0; 16]);
+        let mut lyrics = b"LYRICSBEGININD00002".to_vec();
+        lyrics.extend(b"10000021LYRICS200");
+        let mut id3v1 = b"TAG".to_vec();
+        id3v1.resize(128, 0);
+        let f = [mp3_frames(100, 128), vec![1; 20_000], ape, lyrics, id3v1].concat();
+        assert_eq!(ms(&f[..]), Some(100 * 417 * 8 / 128));
+    }
+
+    #[test]
+    fn flac_without_a_total_is_measured_from_its_last_frame() {
+        use lj_codecs::flac::testenc::{frame, stream, Assign, Header, Info, Kind, Sub};
+        let info = Info {
+            rate: 44_100,
+            channels: 1,
+            bits: 16,
+            total: 0,
+            min_block: 4410,
+            max_block: 4410,
+            md5: [0; 16],
+        };
+        let frames: Vec<Vec<u8>> = (0..25)
+            .map(|number| {
+                let h = Header {
+                    variable: false,
+                    number,
+                    rate_code: 0,
+                    rate: 0,
+                    size_code: 0,
+                    block_code: None,
+                };
+                // The last one is short.
+                let n = if number == 24 { 441 } else { 4410 };
+                let sub = Sub::new(Kind::Constant);
+                frame(&h, Assign::Independent, 16, &[vec![5; n]], &[sub])
+            })
+            .collect();
+        let f = stream(&info, &[], &frames);
+        assert_eq!(ms(&f[..]), Some(2410));
+        // Nothing that decodes at the end: no length.
+        let mut f = stream(&info, &[], &[]);
+        f.extend([0x55; 5000]);
+        assert_eq!(ms(&f[..]), None);
+    }
+
+    #[test]
+    fn caf_length_from_its_packet_table() {
+        let cfg = lj_codec_alac::testenc::config(4096, 16, 2, 44_100);
+        let packets = vec![vec![0u8; 10]; 11];
+        let f = lj_codec_alac::testenc::caf(&cfg, &packets, 44_100, 700, 256);
+        assert_eq!(ms(&f[..]), Some(1000));
     }
 
     #[test]

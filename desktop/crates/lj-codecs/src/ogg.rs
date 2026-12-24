@@ -356,6 +356,7 @@ impl<R: Read + Seek> PacketReader<R> {
                 if self.partial.len() + seg.len() > MAX_PACKET {
                     self.mark_lost();
                     self.partial.clear();
+                    self.in_packet = false;
                     skipping = true;
                 } else {
                     self.partial.extend_from_slice(seg);
@@ -545,6 +546,26 @@ pub(crate) mod tests {
         assert_eq!(got[3], (b"b".to_vec(), Some(100)));
         assert_eq!(got[4], (b"c".to_vec(), Some(200)));
         assert_eq!(r.lost(), 0);
+    }
+
+    #[test]
+    fn a_packet_too_long_to_keep_is_dropped_whole() {
+        let long = vec![b'x'; 255 * 255];
+        let mut file = page(FLAG_BOS, 0, 1, 0, &[(b"head", true)]);
+        let pages = (MAX_PACKET / long.len() + 3) as u32;
+        for k in 0..pages {
+            let flags = if k == 0 { 0 } else { FLAG_CONTINUED };
+            file.extend(page(flags, NO_GRANULE, 1, 1 + k, &[(&long, false)]));
+        }
+        let end: [(&[u8], bool); 2] = [(b"its end", true), (b"next", true)];
+        file.extend(page(FLAG_CONTINUED, 1, 1, 1 + pages, &end));
+        let mut r = PacketReader::open(Cursor::new(file), |_| true).unwrap();
+        let mut got = Vec::new();
+        while let Some(p) = r.next_packet().unwrap() {
+            got.push((p.data.len(), p.after_gap));
+        }
+        assert_eq!(got, [(4, false), (4, true)]);
+        assert_eq!(r.lost(), 1);
     }
 
     #[test]

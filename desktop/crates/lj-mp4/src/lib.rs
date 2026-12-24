@@ -361,11 +361,18 @@ impl<R: Read + Seek> Mp4Demuxer<R> {
         let mut moofs: Vec<u64> = Vec::new();
         let mut pos = 0u64;
         let mut first = true;
-        while let Some(b) = read_top_box(&mut src, pos, file_len)? {
+        loop {
+            let b = match read_top_box(&mut src, pos, file_len) {
+                Ok(Some(b)) => b,
+                Ok(None) => break,
+                // Junk after the boxes that matter.
+                Err(Error::Decode(_)) if moov.is_some() => break,
+                Err(e) => return Err(e),
+            };
             if b.size > file_len - pos {
                 // A box cut short by truncation: the last one in the file. Only a `moov` needs
                 // all of itself.
-                if &b.kind == b"moov" {
+                if &b.kind == b"moov" && moov.is_none() {
                     return Err(corrupt("moov box runs past the end of the file"));
                 }
                 if first {

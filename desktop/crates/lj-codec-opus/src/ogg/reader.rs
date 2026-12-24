@@ -769,16 +769,21 @@ fn open_link<R: Read + Seek>(ogg: &mut OggIn<R>, rl: &RawLink) -> Result<Link> {
         .next_packet()?
         .ok_or_else(|| Error::Decode("Ogg Opus: OpusHead missing".into()))?;
     let head = parse_head(&head_pkt.data)?;
-    let tags = ogg
+    let mut second = ogg
         .next_packet()?
         .ok_or_else(|| Error::Decode("Ogg Opus: OpusTags missing".into()))?;
-    if !is_tags_packet(&tags.data) {
+    // The first audio packet starts on a fresh page (RFC 7845 section 3).
+    let first = if is_tags_packet(&second.data) {
+        ogg.next_packet()?
+    } else if std::mem::take(&mut second.after_gap) {
+        // The tags were dropped: longer than a packet may be (a large cover), or damaged.
+        // Nothing in them is needed here, and no audio is missing.
+        Some(second)
+    } else {
         return Err(Error::Decode(
             "Ogg Opus: second packet is not OpusTags".into(),
         ));
-    }
-    // The first audio packet starts on a fresh page (RFC 7845 section 3).
-    let first = ogg.next_packet()?;
+    };
     let audio_page = first.as_ref().map_or(rl.end, |p| p.start_page);
     let lost = first.as_ref().is_some_and(|p| p.after_gap);
     let mut pending: VecDeque<Pkt> = first.into_iter().collect();
