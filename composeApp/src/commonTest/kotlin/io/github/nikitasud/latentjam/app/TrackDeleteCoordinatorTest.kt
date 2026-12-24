@@ -577,6 +577,32 @@ class TrackDeleteCoordinatorTest {
         assertEquals(TrackDeleteReport(deleted = 400), restored.report())
     }
 
+    @Test fun `a finished deletion names the files it deleted`() = runTest {
+        // Without a scan that can vouch for the library, these are what leaves the playing queue.
+        val each = Harness(Backend(TrackDeleteStrategy.RECOVERABLE_CONSENT).apply {
+            attempt = { uri -> if (uri == "two") DeleteAttempt.Failed else DeleteAttempt.Deleted }
+        })
+        each.coordinator.enqueue(listOf("one", "two", "three"))
+        runCurrent()
+        assertEquals(listOf("one", "three"), assertNotNull(each.coordinator.completed.value).deletedUris)
+
+        val batch = Harness(Backend(TrackDeleteStrategy.SYSTEM_DELETE_REQUEST))
+        batch.coordinator.enqueue(listOf("one", "two"))
+        runCurrent()
+        batch.launchPrompt()
+        batch.coordinator.answer(DeleteAnswer.APPROVED)
+        runCurrent()
+        assertEquals(listOf("one", "two"), assertNotNull(batch.coordinator.completed.value).deletedUris)
+
+        val refused = Harness(Backend(TrackDeleteStrategy.SYSTEM_DELETE_REQUEST))
+        refused.coordinator.enqueue(listOf("one"))
+        runCurrent()
+        refused.launchPrompt()
+        refused.coordinator.answer(DeleteAnswer.CANCELLED)
+        runCurrent()
+        assertEquals(emptyList(), assertNotNull(refused.coordinator.completed.value).deletedUris)
+    }
+
     private inner class Harness(
         val backend: Backend,
         restored: List<String>? = null,

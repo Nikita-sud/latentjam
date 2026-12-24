@@ -42,6 +42,8 @@ internal data class DeleteRequest(
     val permissionRequested: Boolean = false,
     val batchSize: Int = 0,
     val report: TrackDeleteReport = TrackDeleteReport(),
+    /** Those of [uris] that were deleted. Not saved: the queue that may hold them ends with the process too. */
+    val deletedUris: List<String> = emptyList(),
 ) {
     val remaining: Int get() = uris.size - position
 }
@@ -169,6 +171,7 @@ internal class TrackDeleteCoordinator<C>(
         val position = first.position + deleted + denied + failed
         update(first.copy(position = position, consented = false, batchSize = 0,
             stage = if (position == first.uris.size) DeleteStage.COMPLETE else DeleteStage.READY,
+            deletedUris = first.deletedUris + first.uris.subList(first.position, first.position + deleted),
             report = first.report.copy(deleted = first.report.deleted + deleted,
                 denied = first.report.denied + denied, failed = first.report.failed + failed)))
     }
@@ -217,6 +220,7 @@ internal class TrackDeleteCoordinator<C>(
             position = position,
             stage = if (position == first.uris.size) DeleteStage.COMPLETE else DeleteStage.READY,
             batchSize = 0,
+            deletedUris = first.deletedUris + finished.filter { it.second == DeletePresence.MISSING }.map { it.first },
             report = first.report.copy(
                 deleted = first.report.deleted + finished.count { it.second == DeletePresence.MISSING },
                 denied = first.report.denied + finished.count { it.second == DeletePresence.DENIED },

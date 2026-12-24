@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
+import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ObjCObjectVar
 import kotlinx.cinterop.alloc
@@ -53,7 +54,7 @@ actual fun rememberTrackDeleter(
                         NSUserDomainMask,
                         true,
                     ).firstOrNull() as? String ?: return@withContext TrackDeleteReport(failed = safeRelatives.size)
-                    var removed = 0
+                    val removed = HashSet<TrackId>()
                     safeRelatives.forEach { safeRelative ->
                         val path = if (documents.endsWith('/')) {
                             documents + safeRelative
@@ -64,10 +65,14 @@ actual fun rememberTrackDeleter(
                             val error = alloc<ObjCObjectVar<NSError?>>()
                             NSFileManager.defaultManager.removeItemAtPath(path, error.ptr)
                         }) {
-                            removed++
+                            removed += TrackId(safeRelative)
                         }
                     }
-                    TrackDeleteReport(deleted = removed, failed = safeRelatives.size - removed)
+                    TrackDeleteReport(
+                        deleted = removed.size,
+                        failed = safeRelatives.size - removed.size,
+                        deletedIds = removed,
+                    )
                 }
                 currentOnResult.value(report)
             }

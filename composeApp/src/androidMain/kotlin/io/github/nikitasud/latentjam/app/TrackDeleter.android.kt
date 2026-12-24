@@ -38,6 +38,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
+import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -81,6 +82,21 @@ internal class TrackDeleteViewModel(context: Context, handle: SavedStateHandle) 
         restored = handle.get<ArrayList<String>>("requests"),
         save = { handle["requests"] = ArrayList(it) },
     )
+
+    /** The songs behind the URIs asked for in this process: the coordinator knows files by their URI alone. */
+    private val idsByUri = HashMap<String, TrackId>()
+
+    fun delete(tracks: List<TrackDescriptor>) {
+        val uris = tracks.mapNotNull { track -> track.audioUri?.also { idsByUri[it] = track.id } }
+        coordinator.enqueue(uris)
+    }
+
+    /** [request]'s report with the songs it deleted, for its one delivery. */
+    fun reportOf(request: DeleteRequest): TrackDeleteReport {
+        val deleted = request.deletedUris.mapNotNullTo(HashSet()) { idsByUri[it] }
+        request.uris.forEach { idsByUri.remove(it) }
+        return request.report.copy(deletedIds = deleted)
+    }
 }
 
 @Composable
@@ -140,11 +156,12 @@ actual fun rememberTrackDeleter(onResult: (TrackDeleteReport) -> Unit): (List<Tr
         val request = completed
         if (resumed && request != null) {
             // Consume synchronously with delivery so recomposition cannot emit the same result twice.
+            val report = model.reportOf(request)
             coordinator.acknowledge(request.id)
-            currentOnResult(request.report)
+            currentOnResult(report)
         }
     }
-    return { tracks -> coordinator.enqueue(tracks.mapNotNull { it.audioUri }) }
+    return { tracks -> model.delete(tracks) }
 }
 
 private class AndroidTrackDeleteBackend(private val context: Context) : TrackDeleteBackend<IntentSender> {

@@ -6,6 +6,7 @@ package io.github.nikitasud.latentjam.app
 
 import androidx.compose.runtime.Composable
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
+import io.github.nikitasud.latentjam.smart.TrackId
 
 /** Music-library entries on iOS are read-only; imported files and Android media can be deleted. */
 internal fun canDeleteTrack(track: TrackDescriptor): Boolean =
@@ -17,6 +18,8 @@ data class TrackDeleteReport(
     val denied: Int = 0,
     val failed: Int = 0,
     val cancelled: Int = 0,
+    /** The songs whose files were deleted, as far as they are known by name: none after the process was restarted. */
+    val deletedIds: Set<TrackId> = emptySet(),
 ) {
     val total: Int get() = deleted + denied + failed + cancelled
     val isSilent: Boolean get() = deleted == 0 && denied == 0 && failed == 0

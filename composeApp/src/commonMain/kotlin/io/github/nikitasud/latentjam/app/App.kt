@@ -904,8 +904,7 @@ private fun AppShell(
                 println("Library: could not read hidden tracks: $failure")
                 return@LaunchedEffect
             }
-            queueRetentionIds(request, hidden, playback.state.value.queue.map { it.id })
-                ?.let { known -> playback.retainQueue(known) }
+            reconcileQueue(playback, library, request, hidden)
             // An open collection screen is a snapshot from when it was opened; a track deleted
             // meanwhile must fall out of it (and its count) the same way it falls out of the
             // queue. Filtered against the VISIBLE library: this runs for albums and playlists
@@ -1851,10 +1850,11 @@ private fun AppShell(
             scope.launch {
                 if (report.deleted > 0) {
                     // The scan publishes the library, and the queue is pruned from that scan where it can vouch
-                    // for what it does not show (the effect on libraryIndexingRequest). Pruned here a second time
-                    // from every track the library could list at this moment, a card that was out, or a query the
-                    // system did not answer, emptied the queue of songs that were never deleted.
+                    // for what it does not show (the effect on libraryIndexingRequest). Pruned here from every track
+                    // the library could list at this moment, a card that was out, or a query the system did not
+                    // answer, emptied the queue of songs that were never deleted: only the deleted ones go here.
                     scanLibrary()
+                    dropFromQueue(playback, report.deletedIds, libraryIndexingRequest)
                 }
                 val message = when {
                     report.isSilent -> null
