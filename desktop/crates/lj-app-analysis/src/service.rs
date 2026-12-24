@@ -818,6 +818,7 @@ impl Scheduler {
                     reach,
                 });
                 self.bare_crashes = 0;
+                self.forget_gone();
                 self.start_job();
             }
             Input::Retry(ids) => {
@@ -910,6 +911,62 @@ impl Scheduler {
         }
     }
 
+    /// Strikes and time-outs of songs that are gone go with them; those of songs in a folder that
+    /// was away for the scan stay.
+    fn forget_gone(&mut self) {
+        let marked = self.persisted.strikes.keys().chain(&self.persisted.overdue);
+        let gone: Vec<String> = marked
+            .filter(|id| {
+                let reach = self.library.as_ref().map(|l| &l.reach);
+                self.shown(id).is_none() && reach.is_some_and(|r| r.vouches_gone(id))
+            })
+            .cloned()
+            .collect();
+        if gone.is_empty() {
+            return;
+        }
+        for id in &gone {
+            self.persisted.strikes.remove(id);
+            self.persisted.overdue.remove(id);
+        }
+        self.persisted.save(&self.cfg.data_dir);
+    }
+
+    /// Whether the library shows the track or hides it; `None` when it does not list it. Looks
+    /// through the whole list: for the few marked tracks.
+    fn shown(&self, id: &str) -> Option<bool> {
+        let shelf = self.library.as_ref()?;
+        let listed = shelf.tracks.iter().any(|t| t.id.0 == id);
+        listed.then(|| !shelf.hidden.contains(id))
+    }
+
+    /// The suspects of a crash the pass analyses alone. One hidden or not listed now keeps its
+    /// strike, but no pass has it to do.
+    fn suspects(&self) -> Vec<String> {
+        let strikes = self.persisted.strikes.iter();
+        strikes
+            .filter(|(id, &n)| n < GIVE_UP_AFTER && self.shown(id) == Some(true))
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// The tracks the pass gives up on, and why. One not listed now waits until it is.
+    fn to_give_up(&self) -> Vec<(String, String)> {
+        let strikes = self.persisted.strikes.iter();
+        strikes
+            .filter(|(_, &n)| n >= GIVE_UP_AFTER)
+            .map(|(id, _)| (id, GAVE_UP_REASON))
+            .chain(
+                self.persisted
+                    .overdue
+                    .iter()
+                    .map(|id| (id, TOO_LONG_REASON)),
+            )
+            .filter(|(id, _)| self.shown(id).is_some())
+            .map(|(id, why)| (id.clone(), why.to_string()))
+            .collect()
+    }
+
     /// Starts the pass again after what stopped it.
     fn go_on(&mut self) {
         self.bare_crashes = 0;
@@ -993,10 +1050,11 @@ impl Scheduler {
             return;
         };
         self.restart_at = None;
+        let (alone, give_up) = (self.suspects(), self.to_give_up());
         // The same library as the last pass that ran to its end: nothing to do, and no process.
         if !self.job_running()
-            && self.persisted.strikes.is_empty()
-            && self.persisted.overdue.is_empty()
+            && alone.is_empty()
+            && give_up.is_empty()
             && self.persisted.retry.is_empty()
         {
             if let (Some(last), Some(fp)) = (&self.persisted.last, &self.fingerprint) {
@@ -1014,27 +1072,6 @@ impl Scheduler {
             self.state = State::Stopped(StopReason::NotStarted);
             return;
         }
-        let alone: Vec<String> = self
-            .persisted
-            .strikes
-            .iter()
-            .filter(|(_, &n)| n < GIVE_UP_AFTER)
-            .map(|(id, _)| id.clone())
-            .collect();
-        let give_up: Vec<(String, String)> = self
-            .persisted
-            .strikes
-            .iter()
-            .filter(|(_, &n)| n >= GIVE_UP_AFTER)
-            .map(|(id, _)| (id.clone(), GAVE_UP_REASON))
-            .chain(
-                self.persisted
-                    .overdue
-                    .iter()
-                    .map(|id| (id.clone(), TOO_LONG_REASON)),
-            )
-            .map(|(id, why)| (id, why.to_string()))
-            .collect();
         let retry: Vec<String> = self.persisted.retry.iter().cloned().collect();
         let (paused, throttled) = self.wanted_controls();
         let workers =
@@ -1157,7 +1194,7 @@ impl Scheduler {
         // The suspects of a crash are analysed alone: a second one beside them would be charged
         // to them too.
         let suspects = self.persisted.strikes.contains_key(id)
-            || (self.job_running() && !self.persisted.strikes.is_empty());
+            || (self.job_running() && !self.suspects().is_empty());
         let failed = self.failed_ids.iter().any(|f| f == id)
             || self.first_failed.get(id).is_some_and(|r| r == revision);
         analysing && !suspects && !failed

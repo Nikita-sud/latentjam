@@ -1991,3 +1991,80 @@ fn a_pass_that_could_not_read_the_stored_analysis_is_done_at_the_next_start() {
     assert_eq!(s.done, 2);
     assert_eq!(starts(&r.seen, &tracks[0]), 0);
 }
+
+// ----- songs under way at a crash that are no longer analysed -----
+
+/// The scheduler's file with `strikes` in it.
+fn write_strikes(data: &Path, strikes: &[(&lj_core::Track, u32)]) {
+    let path = data.join(crate::service::STATE_FILE);
+    let mut kept: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    kept["strikes"] = strikes
+        .iter()
+        .map(|(t, n)| (t.id.0.clone(), serde_json::Value::from(*n)))
+        .collect::<serde_json::Map<_, _>>()
+        .into();
+    std::fs::write(&path, serde_json::to_vec(&kept).unwrap()).unwrap();
+}
+
+fn strikes_kept(data: &Path) -> usize {
+    let kept = std::fs::read(data.join(crate::service::STATE_FILE)).unwrap();
+    let kept: serde_json::Value = serde_json::from_slice(&kept).unwrap();
+    kept["strikes"].as_object().unwrap().len()
+}
+
+#[test]
+fn a_crash_on_a_song_no_longer_analysed_starts_no_process() {
+    let music = Scratch::new("struck-music");
+    let outside = library(&music.0, &["gone.mp3"]).remove(0);
+    // (what the scan vouches for, a hidden song struck instead of one not listed, strikes left)
+    for (name, reach, hidden, left) in [
+        ("gone", true, false, 0),
+        ("away", false, false, 1),
+        ("hidden", true, true, 1),
+    ] {
+        let data = Scratch::new(&format!("struck-{name}"));
+        let tracks = library(&music.0, &["a.mp3", "b.mp3"]);
+        let hide = || hidden.then(|| tracks[1].id.0.clone());
+        let r = rig(&data.0, Duration::from_millis(1));
+        r.analysis.set_library(tracks.clone().into(), hide(), reach);
+        wait_for(&r.analysis, "done", |s| s.state == State::Done);
+        drop(r);
+        let struck = if hidden { &tracks[1] } else { &outside };
+        write_strikes(&data.0, &[(struck, 1)]);
+        let r = rig(&data.0, Duration::from_millis(1));
+        r.analysis.set_library(tracks.clone().into(), hide(), reach);
+        wait_for(&r.analysis, "still done", |s| s.state == State::Done);
+        assert_eq!(r.spawned.load(Ordering::SeqCst), 0, "{name}");
+        drop(r);
+        assert_eq!(strikes_kept(&data.0), left, "{name}");
+    }
+}
+
+/// A song that is to be given up stays so while its folder is away, whatever passes run.
+#[test]
+fn a_song_given_up_in_a_folder_away_is_still_given_up_when_it_is_back() {
+    let music = Scratch::new("struck-back-music");
+    let data = Scratch::new("struck-back-data");
+    let tracks = library(&music.0, &["a.mp3", "crash.mp3"]);
+    let r = rig(&data.0, Duration::from_millis(1));
+    r.analysis
+        .set_library(tracks[..1].to_vec().into(), [], false);
+    wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    drop(r);
+    write_strikes(&data.0, &[(&tracks[1], 2)]);
+    // A pass over a library that changed, then the folder is back.
+    let r = rig(&data.0, Duration::from_millis(1));
+    let mut changed = tracks.clone();
+    changed[0].mtime_ms = 7;
+    r.analysis
+        .set_library(changed[..1].to_vec().into(), [], false);
+    wait_for(&r.analysis, "done without it", |s| s.state == State::Done);
+    r.analysis.set_library(changed.into(), [], false);
+    let s = wait_for(&r.analysis, "done with it", |s| {
+        s.state == State::Done && s.total == 2
+    });
+    assert_eq!(s.failures.len(), 1);
+    assert_eq!(s.failures[0].reason, FailureReason::Skipped);
+    assert_eq!(starts(&r.seen, &tracks[1]), 0);
+}
