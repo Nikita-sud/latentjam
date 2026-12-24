@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::atomic_file::{
-    remove_stale_temps, sync_folder_of, temp_path, while_busy, STALE_TEMP_AGE,
+    remove_stale_temps, sync, sync_folder_of, temp_path, while_busy, STALE_TEMP_AGE,
 };
 use crate::model::Track;
 
@@ -94,7 +94,7 @@ pub fn copy_in(
         if let Ok(at) = before.modified() {
             let _ = out.set_modified(at);
         }
-        out.sync_all()?;
+        sync(&out)?;
         drop(out);
         loop {
             let to = match name_for(from, folder, &name, cancel)? {

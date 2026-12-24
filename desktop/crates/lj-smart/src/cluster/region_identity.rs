@@ -1168,7 +1168,7 @@ impl FileRegionIdentityStore {
         {
             let mut file = fs::File::create(&staging)?;
             file.write_all(bytes)?;
-            file.sync_all()?;
+            lj_core::atomic_file::sync(&file)?;
         }
         if let Err(e) = fs::rename(&staging, self.file()) {
             let _ = fs::remove_file(&staging);

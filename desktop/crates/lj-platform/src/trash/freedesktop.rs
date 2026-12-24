@@ -331,7 +331,10 @@ fn reserve(
             .open(&info)
         {
             Ok(mut f) => {
-                if let Err(e) = f.write_all(text.as_bytes()).and_then(|()| f.sync_all()) {
+                if let Err(e) = f
+                    .write_all(text.as_bytes())
+                    .and_then(|()| lj_core::atomic_file::sync(&f))
+                {
                     let _ = fs::remove_file(&info);
                     return Err(e);
                 }

@@ -60,7 +60,7 @@ pub fn sync_directory_of(path: &Path) {
             _ => Path::new("."),
         };
         if let Ok(directory) = File::open(parent) {
-            let _ = directory.sync_all();
+            let _ = atomic_file::sync(&directory);
         }
     }
     #[cfg(not(unix))]
@@ -127,7 +127,7 @@ pub fn durable_append(path: &Path, contents: &str) -> io::Result<()> {
     let mut file = OpenOptions::new().create(true).append(true).open(path)?;
     file.write_all(contents.as_bytes())?;
     file.flush()?;
-    file.sync_all()?;
+    atomic_file::sync(&file)?;
     drop(file);
     if created {
         sync_directory_of(path);
@@ -522,7 +522,7 @@ impl TrackedFile {
             .open(&self.path)?;
         file.write_all(record)?;
         file.flush()?;
-        file.sync_all()?;
+        atomic_file::sync(&file)?;
         let added = record.len() as u64;
         self.known = match (known, file.metadata()) {
             (Known::File(mut known), Ok(metadata))

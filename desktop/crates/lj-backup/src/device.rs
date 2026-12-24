@@ -213,7 +213,7 @@ fn previous_path(target: &Path) -> PathBuf {
 fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = File::create(path)?;
     file.write_all(bytes)?;
-    file.sync_all()
+    lj_core::atomic_file::sync(&file)
 }
 
 fn current(path: &Path) -> io::Result<Option<Vec<u8>>> {

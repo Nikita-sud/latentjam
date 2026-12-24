@@ -144,7 +144,7 @@ pub fn write_with_check(
     let result = (|| {
         fill(&mut f)?;
         // The data must be on disk before the rename makes it the real file.
-        f.sync_all()?;
+        sync(&f)?;
         check(&f)?;
         drop(f);
         while_busy(|| fs::rename(&tmp, path))?;
@@ -295,10 +295,48 @@ fn move_aside_from(path: &Path, from: &Path) -> io::Result<PathBuf> {
     Ok(bad)
 }
 
+/// Forces what was written to `file` (or, on Unix, the entries of a folder) to the disk. Every
+/// durable write goes through here, not through [`File::sync_all`]: on Apple systems that asks
+/// for a flush of the drive's own cache (`F_FULLFSYNC`), which some volumes (network shares
+/// among them) do not have and refuse. Those get a plain `fsync`, as on the phone. Any other
+/// error stays one: an `fsync` after a failed write can succeed with nothing written.
+pub fn sync(file: &File) -> io::Result<()> {
+    let synced = file.sync_all();
+    #[cfg(target_vendor = "apple")]
+    if synced.as_ref().is_err_and(no_full_flush) {
+        return plain_fsync(file);
+    }
+    synced
+}
+
+/// `ENOTSUP`, `EINVAL` and `ENOTTY`: the volume does not know `F_FULLFSYNC`.
+#[cfg(target_vendor = "apple")]
+fn no_full_flush(e: &io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(45 | 22 | 25))
+}
+
+#[cfg(target_vendor = "apple")]
+fn plain_fsync(file: &File) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    extern "C" {
+        fn fsync(fd: std::ffi::c_int) -> std::ffi::c_int;
+    }
+    loop {
+        // SAFETY: the descriptor is open for as long as `file` is borrowed.
+        if unsafe { fsync(file.as_raw_fd()) } == 0 {
+            return Ok(());
+        }
+        let e = io::Error::last_os_error();
+        if e.kind() != io::ErrorKind::Interrupted {
+            return Err(e);
+        }
+    }
+}
+
 #[cfg(unix)]
 pub(crate) fn sync_folder_of(path: &Path) {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        let _ = File::open(dir).and_then(|d| d.sync_all());
+        let _ = File::open(dir).and_then(|d| sync(&d));
     }
 }
 
