@@ -59,6 +59,10 @@ const STRONG_WORDS: [&str; 9] = [
 ];
 const WEAK_WORDS: [&str; 6] = ["&", "and", "и", "+", "/", "with"];
 
+/// The most pieces of a credit asked for as one name ("Earth, Wind & Fire" has three), the whole
+/// credit aside: every span of a tag of thousands of names would take minutes.
+const MAX_NAME_PIECES: usize = 32;
+
 /// JVM regex `\s`.
 fn is_space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r')
@@ -183,8 +187,11 @@ pub fn split(credit: &str, is_known_artist: &dyn Fn(&str) -> bool) -> Vec<String
     let mut weak: Vec<bool> = Vec::new();
     let mut start = 0usize;
     let matches = find_all(&text);
+    let (mut depth, mut counted) = (0, 0usize);
     for (position, m) in matches.iter().enumerate() {
-        if depth_at(&text, m.start) != 0 {
+        depth = depth_after(depth, text.get(counted..m.start).unwrap_or(&[]));
+        counted = m.start;
+        if depth != 0 {
             continue;
         }
         if let Some(next) = matches.get(position + 1) {
@@ -219,7 +226,10 @@ pub fn split(credit: &str, is_known_artist: &dyn Fn(&str) -> bool) -> Vec<String
     let mut index = 0usize;
     while index < pieces.len() {
         let mut end = index;
-        for candidate in (index + 1..pieces.len()).rev() {
+        let last = pieces.len() - 1;
+        let longest = last.min(index + MAX_NAME_PIECES - 1);
+        let whole = (index == 0 && longest < last).then_some(last);
+        for candidate in whole.into_iter().chain((index + 1..=longest).rev()) {
             if knows(
                 &substring(&text, pieces[index].0, pieces[candidate].1 + 1),
                 is_known_artist,
@@ -319,9 +329,9 @@ fn collapse_split<'a>(parts: &[&'a str]) -> Vec<&'a str> {
         .collect()
 }
 
-fn depth_at(text: &[char], index: usize) -> i32 {
-    let mut depth = 0;
-    for &c in text.iter().take(index) {
+/// How many brackets are open after `text`, `depth` of them before it.
+fn depth_after(mut depth: i32, text: &[char]) -> i32 {
+    for &c in text {
         match c {
             '(' | '[' | '{' => depth += 1,
             ')' | ']' | '}' => {

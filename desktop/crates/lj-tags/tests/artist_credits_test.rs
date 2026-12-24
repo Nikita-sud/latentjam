@@ -206,3 +206,22 @@ fn a_name_that_starts_with_a_separator_word_keeps_it_and_the_separator_before_it
         split("LIL NAS X FEAT. BILLY RAY CYRUS", &known)
     );
 }
+
+#[test]
+fn a_credit_of_very_many_names_asks_the_list_a_bounded_number_of_times() {
+    let names: Vec<String> = (0..400).map(|i| format!("Name {i}")).collect();
+    let whole = names.join(", ");
+    let asked = std::cell::Cell::new(0usize);
+    let counting = |_: &str| {
+        asked.set(asked.get() + 1);
+        false
+    };
+    assert_eq!(names, split(&whole, &counting));
+    assert!(asked.get() < 400 * 40, "asked {} times", asked.get());
+    // Names of several parts stay whole there, and so does the credit the list knows whole.
+    let band = "Earth, Wind & Fire";
+    let found = split(&format!("{whole}, {band}"), &knowing(&[band]));
+    assert_eq!(401, found.len());
+    assert_eq!(band, found[400]);
+    assert_eq!(vec![whole.clone()], split(&whole, &knowing(&[&whole])));
+}
