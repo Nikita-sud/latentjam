@@ -147,6 +147,13 @@ impl App {
                     // The seek line and the clock catch up at once.
                     self.gate.reset();
                     let state = Task::done(Message::Player(Box::new(self.deps.player.state())));
+                    // X11 keeps a request for attention until it is taken back (`raise_steps`).
+                    let state = match self.window {
+                        Some(id) if cfg!(target_os = "linux") => {
+                            Task::batch([state, window::request_user_attention(id, None)])
+                        }
+                        _ => state,
+                    };
                     // A list that could not be read is tried again as the listener comes back
                     // (perhaps from fixing it); a list known already costs nothing.
                     if self.x.stores.retry_unknown() {
@@ -896,7 +903,15 @@ impl App {
                 });
                 #[cfg(not(target_os = "macos"))]
                 let shown = Task::none();
-                Task::batch([shown, window::minimize(id, false), window::gain_focus(id)])
+                let steps = raise_steps(cfg!(target_os = "linux"), self.focused);
+                Task::batch(std::iter::once(shown).chain(steps.iter().map(|step| match step {
+                    RaiseStep::Restore => window::minimize(id, false),
+                    RaiseStep::Focus => window::gain_focus(id),
+                    RaiseStep::Attention => window::request_user_attention(
+                        id,
+                        Some(window::UserAttention::Informational),
+                    ),
+                })))
             }
             // As closing the window: the program saves the queue once the window's loop ends.
             crate::Outside::Quit => iced::exit(),
@@ -1680,6 +1695,26 @@ impl App {
     }
 }
 
+/// One thing a request to show the window asks of the system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RaiseStep {
+    Restore,
+    Focus,
+    Attention,
+}
+
+/// What a request to show the window does. On Wayland a program can neither restore nor focus its
+/// own window: asking for attention is what the desktop shows there. A window in front already
+/// needs none.
+fn raise_steps(linux: bool, focused: bool) -> &'static [RaiseStep] {
+    use RaiseStep::{Attention, Focus, Restore};
+    if linux && !focused {
+        &[Restore, Focus, Attention]
+    } else {
+        &[Restore, Focus]
+    }
+}
+
 /// The level Unmute goes back to: the one before Mute (full if none was kept).
 fn unmuted_level(before_mute: f32) -> f32 {
     if before_mute > 0.0 {
@@ -1707,6 +1742,23 @@ pub(super) fn queue_reveal_offset(index: i32, count: usize) -> f32 {
     }
     let i = (index as usize).min(count - 1);
     (i.saturating_sub(1)) as f32 * size::ROW
+}
+
+#[cfg(test)]
+mod raise_tests {
+    use super::{raise_steps, RaiseStep};
+
+    #[test]
+    fn on_linux_a_window_not_in_front_asks_for_attention() {
+        let asks = |linux, focused| raise_steps(linux, focused).contains(&RaiseStep::Attention);
+        assert!(asks(true, false));
+        assert!(!asks(true, true));
+        assert!(!asks(false, false));
+        // X11, Windows and macOS do restore and focus the window.
+        for steps in [raise_steps(true, false), raise_steps(false, true)] {
+            assert_eq!(steps[..2], [RaiseStep::Restore, RaiseStep::Focus]);
+        }
+    }
 }
 
 #[cfg(test)]
