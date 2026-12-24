@@ -328,8 +328,9 @@ internal class IosPlaybackController(
                     onSeam = { onGaplessSeam(join) },
                     onEnded = { mainScope.launch { onItemEnded(join.generation) } },
                 )
-                // A file of another format, or one that will not open: this seam is the plain one.
-                if (queued) gaplessJoin = join else failedOverlaps += key
+                // A file of another format, or one that will not open: this seam is the plain one. Not when the system
+                // has just stopped the engine ([recoverFileOutput]): that says nothing of the file, the next look asks again.
+                if (queued) gaplessJoin = join else if (audioEngine.running) failedOverlaps += key
             }
         }
         return gaplessTickMs(positionMs, durationMs)
@@ -454,7 +455,8 @@ internal class IosPlaybackController(
                     )
                 } else {
                     audioEngine.cancelOverlap()
-                    failedOverlaps += key
+                    // An engine the system has just stopped refuses every file; asked again at the next look.
+                    if (audioEngine.running) failedOverlaps += key
                 }
             }
         }

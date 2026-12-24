@@ -541,6 +541,30 @@ internal class IosOfflineEngineTest {
         assertEquals(1, ended)
     }
 
+    /** The refusal the controller must not hold against the file: the engine is not running, and says so. */
+    @Test fun theNextTrackRefusedWhileTheSystemHasTheEngineStoppedJoinsAfterTheRecovery() {
+        engine { engine ->
+            stoppedBySystem(engine) {}
+            assertNull(engine.prepareOverlap(second()))
+            assertFalse(engine.running)
+            assertTrue(engine.recueAfterSystemStop())
+            assertNull(engine.prepareOverlap(second()), "cued again and not started yet")
+            assertFalse(engine.running)
+            assertTrue(engine.play())
+            assertTrue(engine.running)
+            assertEquals(500L, engine.prepareOverlap(second()))
+            assertTrue(engine.startOverlap())
+        }
+        engine { engine ->
+            stoppedBySystem(engine) {}
+            assertFalse(engine.chainNext(second(), {}, {}))
+            assertFalse(engine.running)
+            assertTrue(engine.recueAfterSystemStop())
+            assertTrue(engine.play())
+            assertTrue(engine.chainNext(second(), {}, {}))
+        }
+    }
+
     @Test fun aSystemStopWithinTheLastSecondCountsAsTheEndAndAPlayOfTheLastFrameReportsItAgain() = engine { engine ->
         var ended = 0
         assertTrue(engine.load(first(), autoPlay = true) { ended++ })
