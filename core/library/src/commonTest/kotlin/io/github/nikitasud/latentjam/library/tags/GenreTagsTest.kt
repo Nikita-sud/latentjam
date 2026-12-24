@@ -200,11 +200,9 @@ class GenreTagsTest {
 
     @Test
     fun aCommentTruncatedInsideItsBodyKeepsWhatWasRead() {
-        // The ogg path parses whatever prefix arrived, so an in-body cut exercises the
-        // salvage rule: values completed before the cut survive.
+        // A file cut inside its header: the values completed before the cut survive.
         val comment = vorbisComment("libopus", listOf("GENRE=Rock", "GENRE=Pop"))
-        val prefix = "OggS".encodeToByteArray() + ByteArray(20) +
-            "OpusTags".encodeToByteArray() + comment
+        val prefix = OggFixtures.paged("OpusTags".encodeToByteArray() + comment)
         val cut = prefix.copyOfRange(0, prefix.size - 3)
         assertEquals(listOf("Rock"), GenreTags.oggGenres(cut))
     }
@@ -214,8 +212,7 @@ class GenreTagsTest {
     @Test
     fun oggOpusCommentIsFound() {
         val comment = vorbisComment("libopus", listOf("GENRE=Ambient", "GENRE=Drone"))
-        val prefix = "OggS".encodeToByteArray() + ByteArray(60) +
-            "OpusTags".encodeToByteArray() + comment
+        val prefix = OggFixtures.paged("OpusTags".encodeToByteArray() + comment)
         assertEquals(listOf("Ambient", "Drone"), GenreTags.oggGenres(prefix))
     }
 

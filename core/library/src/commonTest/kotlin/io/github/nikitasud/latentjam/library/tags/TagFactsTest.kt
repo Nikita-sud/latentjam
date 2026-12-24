@@ -66,6 +66,19 @@ class TagFactsTest {
     }
 
     @Test
+    fun oggFactsStoredBehindTheCoverAreRead() {
+        val file = OggFixtures.opus(
+            "ALBUM" to "Help!", OggFixtures.picture(3, ByteArray(75_000)), "GENRE" to "Rock", "GENRE" to "Jazz",
+            "ARTISTS" to "A; B", "ORIGINALDATE" to "1965-08-06", "LANGUAGE" to "eng",
+        )
+        val expected = EmbeddedTagFacts(
+            genres = listOf("Rock", "Jazz"), artists = listOf("A", "B"), originalYear = 1965, language = "eng", album = "Help!",
+        )
+        assertEquals(expected, TagFacts.embedded(ByteArraySource(file)))
+        assertEquals(expected, TagFacts.embedded(ArraySource(file)), "the one-pass reader too")
+    }
+
+    @Test
     fun vorbisArtistsFieldsBecomeTheCreditList() {
         val facts = TagFacts.fromComments(
             listOf(

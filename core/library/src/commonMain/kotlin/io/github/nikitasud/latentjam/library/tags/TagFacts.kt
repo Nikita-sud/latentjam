@@ -75,7 +75,7 @@ public object TagFacts {
     private const val MAX_LANGUAGE_CHARS = 32
 
     /**
-     * Container-sniffing single-pass read: FLAC block walk, ID3 prefix, or Ogg scan — the same
+     * Container-sniffing single-pass read: FLAC block walk, ID3 prefix, or Ogg comments — the same
      * dispatch as [GenreTags.embeddedGenres], returning every fact in one file open.
      */
     public fun embedded(source: GenreTags.ByteSource): EmbeddedTagFacts? {

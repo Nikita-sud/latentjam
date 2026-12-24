@@ -84,6 +84,8 @@ internal class GenreEnrichment(
          * the line is older); 0: asked, and the file gives none.
          */
         val durationMs: Long? = null,
+        /** An Ogg file read to the end of its header, not only through its first 64 KB as up to 0.9.9. */
+        val oggHeaderWhole: Boolean = false,
         /**
          * Read by the previous format, which did not record [album]: applied as it is (the
          * album fallback kept), but its file is read again.
@@ -260,10 +262,12 @@ internal class GenreEnrichment(
 
     /**
      * Whether [this] still answers for [track]: read at the track's revision, and, for a song the scanner gave no
-     * length, already asked the file for one (lines written before the file's length was read were not).
+     * length, already asked the file for one (lines written before the file's length was read were not). An Ogg
+     * file's line must come from its whole header: up to 0.9.9 a cover hid the fields stored behind it.
      */
     private fun Stored.currentFor(track: TrackDescriptor): Boolean =
-        revision == track.revisionKey() && (!track.lengthAskedOfFile() || durationMs != null)
+        revision == track.revisionKey() && (!track.lengthAskedOfFile() || durationMs != null) &&
+            (oggHeaderWhole || !track.isOggFile())
 
     /**
      * A song the scanner reported no length for, in a container the facts reader can time (MP4: `.m4a` and its kin).
@@ -332,6 +336,7 @@ internal class GenreEnrichment(
                 },
                 // Asked only where the scanner reported no length; 0 records that the file gives none either.
                 durationMs = if (track.lengthAskedOfFile()) facts.durationMs ?: 0L else null,
+                oggHeaderWhole = track.isOggFile(),
             )
             updates[track.id.value] = stored
             if (stored.changes(track, marked)) learnedSomething = true
@@ -411,10 +416,12 @@ internal class GenreEnrichment(
          * genres and years through that pass instead of falling back to the scanner's for minutes.
          */
         // A v6 line may end in one more field, the file's own length ([Stored.durationMs]): written only for an MP4
-        // file the scanner gave no length, so every other line is byte for byte what it was.
+        // file the scanner gave no length, or in [OGG_WHOLE] for an Ogg file ([Stored.oggHeaderWhole]); every other
+        // line is byte for byte what it was. 0.9.9 reads that word as no length and keeps the line.
         const val FORMAT = "v6"
         const val FORMAT_PREFIX = "$FORMAT|"
         const val PREVIOUS_FORMAT = "v5"
+        const val OGG_WHOLE = "whole"
 
         /** File name extensions of the MP4 container, the one whose own length the facts reader reads. */
         val MP4_EXTENSIONS = setOf("m4a", "m4b", "m4r", "mp4")
@@ -452,8 +459,9 @@ internal class GenreEnrichment(
                 PayloadHex.encode(stored.albumArtist.orEmpty()),
                 stored.year?.toString() ?: "",
                 stored.album.code,
-                // A trailing field only for a song whose length was asked of its file: every other line is as before.
-            ).plus(listOfNotNull(stored.durationMs?.toString())).joinToString("|")
+                // A trailing field only for an Ogg file, or a song whose length was asked of its file: every other
+                // line is as before.
+            ).plus(listOfNotNull(stored.durationMs?.toString() ?: OGG_WHOLE.takeIf { stored.oggHeaderWhole })).joinToString("|")
 
         /** Where field [index] of a current- or previous-format [line] starts and ends, or null. */
         fun fieldRange(line: String, index: Int): IntRange? {
@@ -496,6 +504,7 @@ internal class GenreEnrichment(
                 year = parts[8].toIntOrNull(),
                 album = if (!current) AlbumFact.NAMED else AlbumFact.entries.firstOrNull { it.code == parts[9] } ?: AlbumFact.NAMED,
                 durationMs = if (current) parts.getOrNull(10)?.toLongOrNull() else null,
+                oggHeaderWhole = current && parts.getOrNull(10) == OGG_WHOLE,
                 stale = previous,
             )
         }

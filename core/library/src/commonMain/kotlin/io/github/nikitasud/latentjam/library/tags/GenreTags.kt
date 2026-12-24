@@ -94,7 +94,7 @@ public object GenreTags {
 
     /**
      * Container-sniffing entry point: reads the first bytes itself and dispatches to the FLAC
-     * walk, the ID3 prefix parser, or the Ogg scan. This is the one function platform readers
+     * walk, the ID3 prefix parser, or the Ogg comment reader. This is the one function platform readers
      * call — they only adapt their stream to [ByteSource].
      */
     public fun embeddedGenres(source: ByteSource): List<String>? =
@@ -113,8 +113,7 @@ public object GenreTags {
         val magic = source.read(4) ?: return null
         return when {
             magic.contentEquals(FLAC_MAGIC) -> flacCommentsAfterMagic(source)
-            magic.contentEquals(OGG_MAGIC) ->
-                oggComments(magic + source.readUpTo(OGG_PREFIX_BYTES))
+            magic.contentEquals(OGG_MAGIC) -> oggComments(source)
             magic.size == 4 && magic[0] == 'I'.code.toByte() &&
                 magic[1] == 'D'.code.toByte() && magic[2] == '3'.code.toByte() -> {
                 val headerRest = source.read(Id3Tags.HEADER_SIZE - 4) ?: return null
@@ -214,81 +213,19 @@ public object GenreTags {
         return null
     }
 
-    /**
-     * Genres from an Ogg (Vorbis/Opus) prefix: finds the comment header marker in the first
-     * pages and parses the same Vorbis binary layout. A pragmatic scan rather than a full Ogg
-     * page walk — the comment header sits within the first few kilobytes of every real file.
-     */
-    public fun oggGenres(prefix: ByteArray): List<String>? =
-        oggComments(prefix)
+    /** Every genre of an Ogg (Vorbis or Opus) file, or of as much of one as [prefix] holds. */
+    public fun oggGenres(prefix: ByteArray): List<String>? {
+        val source = SequentialSource(ByteArraySource(prefix))
+        if (source.read(OGG_MAGIC.size)?.contentEquals(OGG_MAGIC) != true) return null
+        return oggComments(source)
             ?.filter { (key, _) -> key.equals("GENRE", ignoreCase = true) }
             ?.map { it.second }
             ?.finish()
-
-    internal fun oggComments(prefix: ByteArray): List<Pair<String, String>>? {
-        if (prefix.size < 8 || !prefix.startsWith(OGG_MAGIC)) return null
-        // Ogg interleaves ~4KB page headers into the logical stream, so a comment block deeper
-        // than one page (real lyrics routinely sit >100KB in) derails a flat scan. Reassemble
-        // the page payloads first; fall back to the flat bytes for page-less synthetic input.
-        val reassembled = oggPayload(prefix)
-        val candidates = if (reassembled.isNotEmpty()) listOf(reassembled, prefix) else listOf(prefix)
-        for (bytes in candidates) {
-            val opus = bytes.indexOfSequence(OPUS_TAGS)
-            if (opus >= 0) return vorbisComments(bytes, opus + OPUS_TAGS.size)
-            val vorbis = bytes.indexOfSequence(VORBIS_COMMENT_HEADER)
-            if (vorbis >= 0) return vorbisComments(bytes, vorbis + VORBIS_COMMENT_HEADER.size)
-        }
-        return null
     }
 
-    /**
-     * Concatenated page payloads of an Ogg prefix: per page, a 27-byte header, a segment table
-     * of [nsegs] length bytes, then the payload those lengths sum to. A trailing page cut by
-     * the prefix contributes what it holds — the comment salvage rule handles the rest.
-     */
-    private fun oggPayload(prefix: ByteArray): ByteArray {
-        // Two passes, pure common code: measure the payload, then copy — no JVM streams here.
-        var total = 0
-        var at = 0
-        while (at + 27 <= prefix.size) {
-            if (prefix[at] != 'O'.code.toByte() || prefix[at + 1] != 'g'.code.toByte() ||
-                prefix[at + 2] != 'g'.code.toByte() || prefix[at + 3] != 'S'.code.toByte()
-            ) {
-                break
-            }
-            val segments = prefix[at + 26].toInt() and 0xFF
-            val headerEnd = at + 27 + segments
-            if (headerEnd > prefix.size) break
-            var payload = 0
-            for (segment in 0 until segments) {
-                payload += prefix[at + 27 + segment].toInt() and 0xFF
-            }
-            total += minOf(prefix.size, headerEnd + payload) - headerEnd
-            at = headerEnd + payload
-        }
-        val out = ByteArray(total)
-        var written = 0
-        at = 0
-        while (at + 27 <= prefix.size) {
-            if (prefix[at] != 'O'.code.toByte() || prefix[at + 1] != 'g'.code.toByte() ||
-                prefix[at + 2] != 'g'.code.toByte() || prefix[at + 3] != 'S'.code.toByte()
-            ) {
-                break
-            }
-            val segments = prefix[at + 26].toInt() and 0xFF
-            val headerEnd = at + 27 + segments
-            if (headerEnd > prefix.size) break
-            var payload = 0
-            for (segment in 0 until segments) {
-                payload += prefix[at + 27 + segment].toInt() and 0xFF
-            }
-            val end = minOf(prefix.size, headerEnd + payload)
-            prefix.copyInto(out, written, headerEnd, end)
-            written += end - headerEnd
-            at = headerEnd + payload
-        }
-        return out
-    }
+    /** The comments of an Ogg file, pictures and oversized entries passed over; [source] stands after its first "OggS". */
+    private fun oggComments(source: ByteSource): List<Pair<String, String>>? =
+        OggCommentReader.read(source, MAX_OGG_ENTRY, MAX_OGG_ENTRIES)
 
     /** Genres from an ID3v2 tag prefix, split from the flattened `TCON` text. */
     public fun id3Genres(prefix: ByteArray): List<String>? {
@@ -352,22 +289,6 @@ public object GenreTags {
         return value.takeIf { it in 0..MAX_SANE_U32 }
     }
 
-    private fun ByteArray.startsWith(prefix: ByteArray): Boolean {
-        if (size < prefix.size) return false
-        for (index in prefix.indices) if (this[index] != prefix[index]) return false
-        return true
-    }
-
-    private fun ByteArray.indexOfSequence(needle: ByteArray): Int {
-        outer@ for (start in 0..size - needle.size) {
-            for (index in needle.indices) {
-                if (this[start + index] != needle[index]) continue@outer
-            }
-            return start
-        }
-        return -1
-    }
-
     private fun String.isUnknown(): Boolean =
         equals("<unknown>", ignoreCase = true) ||
             equals("unknown", ignoreCase = true) ||
@@ -388,10 +309,13 @@ public object GenreTags {
     /** Metadata blocks walked before a chain is taken for damaged; the tag codec's own bound. */
     private const val FLAC_MAX_BLOCKS = 10_000
     private val OGG_MAGIC = byteArrayOf(0x4F, 0x67, 0x67, 0x53) // "OggS"
-    private val OPUS_TAGS = "OpusTags".encodeToByteArray()
-    private val VORBIS_COMMENT_HEADER = byteArrayOf(0x03) + "vorbis".encodeToByteArray()
     private const val MAX_COMMENT_BLOCK = 1 shl 20
-    private const val OGG_PREFIX_BYTES = 64 * 1024
+
+    /** No fact is longer; what is (lyrics, a picture under another name) is passed over unread. */
+    private const val MAX_OGG_ENTRY = 64 * 1024
+
+    /** What one Ogg file's entries may take in memory together. */
+    private const val MAX_OGG_ENTRIES = 256 * 1024
     private const val MAX_ID3_PREFIX = 8 * 1024 * 1024
     private const val MAX_COMMENT_COUNT = 512
     private const val MAX_SANE_U32 = Int.MAX_VALUE - 8

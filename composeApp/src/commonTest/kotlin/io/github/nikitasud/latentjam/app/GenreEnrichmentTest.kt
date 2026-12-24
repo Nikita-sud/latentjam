@@ -107,6 +107,30 @@ internal class GenreEnrichmentTest {
     }
 
     @Test
+    fun anOggFileCachedBeforeItsWholeHeaderWasReadIsReadAgainOnceAndNoOtherFileIs() = runTest {
+        fun file(name: String) = TrackDescriptor(TrackId(name), fileName = name, durationMs = 1_000, sourceRevision = "r1")
+        val songs = listOf("a.opus", "b.OGG", "c.oga", "d.mp3", "e.flac", "f.m4a").map(::file)
+        val settings = MemorySettings()
+        // 0.9.9: the first 64 KB of an Ogg file, where a cover hid the genres behind it.
+        GenreEnrichment(settings) { EmbeddedTagFacts(language = "eng") }.backfill(songs)
+        settings.trackGenresPayload = settings.trackGenresPayload!!.lines().joinToString("\n") { line ->
+            line.split('|').take(10).joinToString("|")
+        }
+        val read = ArrayList<String>()
+        val upgraded = GenreEnrichment(settings) { read += it.id.value; EmbeddedTagFacts(genres = listOf("Rock", "Jazz")) }
+        assertEquals("eng", upgraded.apply(songs).first().language, "what is known stays until the file is read again")
+        upgraded.backfill(songs)
+        assertEquals(listOf("a.opus", "b.OGG", "c.oga"), read)
+        assertEquals("Rock; Jazz", upgraded.apply(songs).first().genre)
+        GenreEnrichment(settings) { error("read once") }.backfill(songs)
+        // An older app takes ten or eleven fields, the last a number of milliseconds or nothing it knows.
+        for (line in settings.trackGenresPayload!!.lines().filter { it.isNotEmpty() }) {
+            val fields = line.split('|')
+            assertTrue(fields.size == 10 || fields.size == 11 && fields[10].toLongOrNull() == null, line)
+        }
+    }
+
+    @Test
     fun failedCacheWriteKeepsFactsAndRetriesWithoutReadingFilesAgain() = runTest {
         val settings = MemorySettings().apply { failWrites = true }
         var reads = 0
