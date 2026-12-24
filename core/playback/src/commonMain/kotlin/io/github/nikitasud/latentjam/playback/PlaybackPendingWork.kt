@@ -10,9 +10,25 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-/** Main-thread-owned fence for a Next command that must wait for SMART planning. */
+/**
+ * Main-thread-owned fence for a move to the next row that must wait for SMART planning: a Next, or the natural end of
+ * a track. A Next that is superseded is gone. An end is not: the track is over, so its move stays owed ([owesMoveFrom])
+ * until it is made or the listener does something else with the track, and is asked for again ([afterEnd]).
+ */
 internal class PendingPlaybackAdvance {
     private var revision = 0L
+
+    /** The playback item that played out and has not been moved on from, or null. */
+    private var endedItem: Long? = null
+
+    /** [item] played out while playing: playback owes the move to the next row. */
+    fun ended(item: Long) { endedItem = item }
+
+    /** The track was sought or started again: it is no longer one that has just played out. */
+    fun endTakenBack() { endedItem = null }
+
+    /** Whether [item], the current one, played out and playback has not moved on. An item loaded since owes nothing. */
+    fun owesMoveFrom(item: Long): Boolean = endedItem == item
 
     /** A newer transport action or native item transition supersedes the pending command. */
     fun invalidate() { revision++ }
@@ -22,6 +38,16 @@ internal class PendingPlaybackAdvance {
         plan()
         currentCoroutineContext().ensureActive()
         if (requestedRevision == revision) advance()
+    }
+
+    /**
+     * Makes the move owed for [item] once [plan] is through. May be asked for again after whatever superseded it, also
+     * while an earlier request still waits: the first to come through moves on, and then [stands] (still playing, and
+     * [item] still the current one) is false for the rest.
+     */
+    suspend fun afterEnd(item: Long, stands: () -> Boolean, plan: suspend () -> Unit, advance: () -> Unit) {
+        if (!owesMoveFrom(item) || !stands()) return
+        afterPlanning(plan) { if (owesMoveFrom(item) && stands()) advance() }
     }
 }
 

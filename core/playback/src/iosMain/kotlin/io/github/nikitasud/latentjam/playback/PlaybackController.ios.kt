@@ -1214,7 +1214,10 @@ internal class IosPlaybackController(
             autoAdvancedDuringChange = false
             systemPausedDuringChange = false
         }
-        changeFades.run(change) { if (survivesAutoAdvance || !autoAdvancedDuringChange) action() }
+        changeFades.run(change) {
+            // The press that is dropped here had superseded the move of the track that ended meanwhile.
+            if (survivesAutoAdvance || !autoAdvancedDuringChange) action() else moveOnFromEnd()
+        }
     }
 
     private suspend fun pickRow(queueIndex: Int) {
@@ -1637,6 +1640,8 @@ internal class IosPlaybackController(
         // iOS already retains its loaded native item for every queue transformation. Keep model
         // planning out of the mode-button path as well so the UI/remote state changes immediately.
         if (topUpSmartQueue) mainScope.launch { appendSmartNextIfNeeded() }
+        // A track that ended while the old mode still planned goes on to the next row of the new queue.
+        moveOnFromEnd()
         return mode
     }
 
@@ -1732,7 +1737,8 @@ internal class IosPlaybackController(
         val startIndex = queueIndex + 1
         val wrap = repeat == RepeatMode.ALL
         if (playbackQueueTraversal(queue.size, startIndex, direction = 1, wrap = wrap).isEmpty()) {
-            if (!stopsWithNothingAhead(cause)) return
+            // A Next pressed after the track had ended took the place of its move, and stops as that would have.
+            if (!stopsWithNothingAhead(cause) && !pendingAdvance.owesMoveFrom(playbackItemGeneration)) return
             // The end was acted on and there is nothing after it: the next Play starts this track again.
             endedItemGeneration = NO_ENDED_ITEM
             pauseActiveBackend()
@@ -2025,16 +2031,25 @@ internal class IosPlaybackController(
             pushState()
             return
         }
+        pendingAdvance.ended(itemGeneration)
+        moveOnFromEnd()
+    }
+
+    /**
+     * Moves on from the current track if it played out and nothing has moved on from it, once SMART has planned what
+     * follows. Asked at the end itself, and again by whatever superseded that request without a load, a seek or a
+     * pause of its own: left at that, the player stood silent at the end of the track with its Pause button showing.
+     */
+    private fun moveOnFromEnd() {
+        val itemGeneration = playbackItemGeneration
+        if (!pendingAdvance.owesMoveFrom(itemGeneration)) return
         mainScope.launch {
-            if (!playing || !isCurrentPlaybackItemGeneration(itemGeneration, playbackItemGeneration)) {
-                return@launch
-            }
             // A seek, pause, or newer item chosen during inference also supersedes this end.
-            pendingAdvance.afterPlanning(plan = ::appendSmartNextIfNeeded) {
-                if (playing && isCurrentPlaybackItemGeneration(itemGeneration, playbackItemGeneration)) {
-                    advance(StartCause.AUTO_ADVANCE)
-                }
-            }
+            pendingAdvance.afterEnd(
+                item = itemGeneration,
+                stands = { playing && isCurrentPlaybackItemGeneration(itemGeneration, playbackItemGeneration) },
+                plan = ::appendSmartNextIfNeeded,
+            ) { advance(StartCause.AUTO_ADVANCE) }
         }
     }
 
@@ -2459,6 +2474,8 @@ internal class IosPlaybackController(
 
     private fun playActiveBackend(fadeIn: Boolean = false): Boolean {
         if (!activateAudioSession()) return false
+        // Started again, or its last frame played once more below, which reports the end anew.
+        pendingAdvance.endTakenBack()
         transportFadeJob?.cancel()
         transportFadeJob = null
         val fading = fadeIn && activeBackend == PlaybackBackend.FILE
@@ -2551,6 +2568,7 @@ internal class IosPlaybackController(
 
     private fun seekActiveBackend(positionMs: Long) {
         // Wherever it lands, the row is no longer one that has just played out.
+        pendingAdvance.endTakenBack()
         endedItemGeneration = NO_ENDED_ITEM
         // The engine's cue drops what was queued behind the track; the join is made again if it still applies.
         gaplessJoin = null
