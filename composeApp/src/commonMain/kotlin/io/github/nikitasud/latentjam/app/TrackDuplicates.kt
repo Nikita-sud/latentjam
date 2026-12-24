@@ -780,6 +780,18 @@ internal fun recommendedCopy(copies: List<DuplicateCopy>): DuplicateCopy = copie
 internal fun chosenSurvivor(group: DuplicateGroup, picks: Set<TrackId>): DuplicateCopy =
     group.copies.singleOrNull { it.track.id in picks } ?: group.recommended
 
+/**
+ * What "Keep recommended copies" acts on: the groups of [groups] whose survivor is the recommended copy, each with
+ * it. A group where the listener picked another copy is left to its own "Keep selected copy": acting on it here
+ * would remove either the pick or the copy the button promises to keep.
+ */
+internal fun recommendedMerges(
+    groups: List<DuplicateGroup>,
+    picks: Set<TrackId>,
+): List<Pair<DuplicateGroup, DuplicateCopy>> = groups
+    .filter { chosenSurvivor(it, picks).track.id == it.recommended.track.id }
+    .map { it to it.recommended }
+
 /** [picks] after the listener chose [chosen] in [group]: that copy, and no other of the group. */
 internal fun picksAfterChoosing(picks: Set<TrackId>, group: DuplicateGroup, chosen: TrackId): Set<TrackId> =
     picks - group.copies.mapTo(HashSet()) { it.track.id } + chosen

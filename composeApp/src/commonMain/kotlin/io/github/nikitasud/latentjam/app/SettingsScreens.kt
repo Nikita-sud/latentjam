@@ -2436,6 +2436,8 @@ private fun DuplicatesSettings(
     var pendingMerge by remember {
         mutableStateOf<List<Pair<DuplicateGroup, DuplicateCopy>>?>(null)
     }
+    // Whether the open dialog came from the button for all groups, which may be down to one of them.
+    var pendingRecommended by remember { mutableStateOf(false) }
     val manageFailed = stringResource(Res.string.settings_library_manage_failed)
     val removedMessage = stringResource(Res.string.snack_removed_from_latentjam)
     val mergedMessage = stringResource(Res.string.snack_duplicates_merged)
@@ -2623,6 +2625,7 @@ private fun DuplicatesSettings(
 
     val extraCopies = groups.sumOf { it.copies.size - 1 }
     val reclaimable = groups.sumOf { it.reclaimableBytes(survivorOf(it).track.id) }
+    val recommendedGroups = remember(groups, chosen) { recommendedMerges(groups, chosen) }
 
     FadingLazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -2680,9 +2683,12 @@ private fun DuplicatesSettings(
                                     )
                                 }
                                 FilledTonalButton(
-                                    // An explicit survivor selection still wins over the recommendation.
-                                    onClick = { pendingMerge = groups.map { it to survivorOf(it) } },
-                                    enabled = !busy && !duplicateMergeRunning,
+                                    // A group where another copy was picked is left to its own button.
+                                    onClick = {
+                                        pendingRecommended = true
+                                        pendingMerge = recommendedGroups
+                                    },
+                                    enabled = !busy && !duplicateMergeRunning && recommendedGroups.isNotEmpty(),
                                     modifier = Modifier.widthIn(max = 150.dp).heightIn(min = 48.dp),
                                 ) {
                                     Text(stringResource(Res.string.duplicates_keep_recommended))
@@ -2700,7 +2706,10 @@ private fun DuplicatesSettings(
                 survivor = survivorOf(group),
                 enabled = !busy && !duplicateMergeRunning,
                 onChoose = { id -> chosen = picksAfterChoosing(chosen, group, id) },
-                onKeep = { survivor -> pendingMerge = listOf(group to survivor) },
+                onKeep = { survivor ->
+                    pendingRecommended = false
+                    pendingMerge = listOf(group to survivor)
+                },
                 onDismiss = { dismissGroup(group) },
                 onHideCopy = { copy -> hideCopy(group, copy) },
             )
@@ -2764,7 +2773,7 @@ private fun DuplicatesSettings(
                 ) {
                     Text(
                         stringResource(
-                            if (merges.size > 1) {
+                            if (pendingRecommended) {
                                 Res.string.duplicates_keep_recommended
                             } else {
                                 Res.string.duplicates_keep_selected
