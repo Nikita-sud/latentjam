@@ -287,8 +287,8 @@ class ResumePlaybackPersistenceTest {
         assertEquals(listOf(stored, stored.copy(trackId = "b", queueIndex = 2, positionMs = 10_000)), written)
         assertEquals(true, hold.value != null)
         // Another queue ends it, as any hold.
-        val another = live(listOf("z"), 0)
-        assertEquals(another, storedAfter(hold, another))
+        val another = live(listOf("z"), 0).copy(queueId = 1)
+        assertEquals(another.copy(queueId = 0), storedAfter(hold, another))
         assertEquals(null, hold.value)
         // Nothing of the queue is on a card.
         assertEquals(null, held(emptySet()))
