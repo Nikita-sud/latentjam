@@ -40,6 +40,14 @@ fn a_match_is_mapped_back_across_transliteration_lengths() {
 }
 
 #[test]
+fn a_greek_word_is_highlighted_whichever_sigma_it_is_written_with() {
+    assert_eq!(highlighted("Η Μουσική μου", "ΜΟΥΣ"), ["Μουσ"]);
+    assert_eq!(highlighted("Η Μουσική μου", "μους"), ["Μουσ"]);
+    assert_eq!(highlighted("Ο Δρόμος μας", "δρομοσ"), ["Δρόμος"]);
+    assert_eq!(highlighted("ΔΡΟΜΟΣ", "δρόμος"), ["ΔΡΟΜΟΣ"]);
+}
+
+#[test]
 fn text_that_does_not_match_stays_plain() {
     assert!(highlighted("Phonk", "folk").is_empty());
     assert!(highlighted("Phonk", "").is_empty());

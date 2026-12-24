@@ -38,6 +38,13 @@ fn contractions_accents_and_partial_last_words_work() {
 }
 
 #[test]
+fn a_greek_word_is_found_by_its_beginning_in_capitals() {
+    let document = LyricSearchDocument::build("όλη η μουσική του κόσμου").unwrap();
+    assert!(document.snippet("ΜΟΥΣ").is_some());
+    assert!(document.snippet("μους").is_some());
+}
+
+#[test]
 fn a_word_keeps_its_vowel_signs() {
     let document = LyricSearchDocument::build("दिल से").unwrap();
     assert!(document.snippet("दिल").is_some());
