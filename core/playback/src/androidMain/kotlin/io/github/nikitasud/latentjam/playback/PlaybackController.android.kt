@@ -923,10 +923,16 @@ internal class AndroidPlaybackController(
         val player = controller
         if (player != null) {
             val queueIds = List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }
-            for ((index, coverChanged) in refreshedItems(queueIds, previousArtworkUris, updates, previousTracks)) {
-                val item = player.getMediaItemAt(index)
-                val id = TrackId(item.mediaId)
-                player.refreshTrackAt(index, updates.getValue(id), coverChanged, previousTracks[id]?.audioUri)
+            val rows = refreshedItems(queueIds, previousArtworkUris, updates, previousTracks).map { (index, coverChanged) ->
+                val id = TrackId(queueIds[index])
+                QueueRowRefresh(index, updates.getValue(id), coverChanged, previousTracks[id]?.audioUri)
+            }
+            // As in [retainQueue]: the snapshot is rebuilt and published once, below, not after every command.
+            bulkQueueEdit = true
+            try {
+                player.refreshTracksAt(rows)
+            } finally {
+                bulkQueueEdit = false
             }
         }
         rebuildQueueSnapshot()

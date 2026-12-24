@@ -51,6 +51,76 @@ internal fun Player.refreshTrackAt(
     if (resumePosition != null) seekTo(index, resumePosition)
 }
 
+/** One queue row to refresh; see [refreshTrackAt] for what each part is for. */
+internal class QueueRowRefresh(
+    val index: Int,
+    val fresh: TrackDescriptor,
+    val coverChanged: Boolean,
+    val previousAudioUri: String?,
+)
+
+/**
+ * Refreshes [rows] of the queue in few player commands: each one rebuilds the whole timeline, in the controller and in
+ * the player, so one per row held the main thread for seconds when many rows of a long queue were retagged at once.
+ *
+ * Near rows go in one range together with the unchanged rows between them (see [refreshRanges]), under Media3's rules:
+ *  - A range whose every row keeps its address is updated in place: no source, loaded period or shuffle position
+ *    changes, in the rows sent unchanged neither. So retagged rows go first, with any relocated row among them still
+ *    as it was, and a row whose address the player does not tell ([sourceOf]) is never sent unchanged.
+ *  - One relocated row gives every row of its range a new source, at a random place in a shuffled order. Under
+ *    shuffle such a range therefore holds relocated rows only; otherwise it leaves out the row loaded ahead.
+ *  - MediaController shows a replaced range as removed at first: with the playing row in it, another song would show
+ *    as playing. That row always goes alone, and last.
+ */
+internal fun Player.refreshTracksAt(
+    rows: List<QueueRowRefresh>,
+    sourceOf: (MediaItem) -> String? = { it.localConfiguration?.uri?.toString() },
+) {
+    val current = currentMediaItemIndex
+    val (playing, others) = rows.partition { it.index == current }
+    if (others.isNotEmpty()) {
+        val items = MutableList(mediaItemCount) { getMediaItemAt(it) }
+        val sources = items.map(sourceOf)
+        val next = nextMediaItemIndex
+        val shuffled = shuffleModeEnabled
+        val (retagged, relocated) = others.partition { row ->
+            sources[row.index] != null && (row.fresh.audioUri.isNullOrBlank() || row.fresh.audioUri == sources[row.index])
+        }
+        fun replace(changed: List<QueueRowRefresh>, sentUnchanged: (Int) -> Boolean) {
+            for (row in changed) items[row.index] = items[row.index].withRefreshedTrack(row.fresh, row.coverChanged)
+            for (range in refreshRanges(changed.map { it.index }, sentUnchanged)) {
+                replaceMediaItems(range.first, range.last + 1, items.slice(range))
+            }
+        }
+        replace(retagged) { it != current && sources[it] != null }
+        replace(relocated) { !shuffled && it != current && it != next && sources[it] != null }
+    }
+    for (row in playing) refreshTrackAt(row.index, row.fresh, row.coverChanged, row.previousAudioUri)
+}
+
+/** How many ranges [refreshRanges] aims at: past it, sending unchanged rows costs less than one more command. */
+private const val REFRESH_RANGES = 16
+
+/**
+ * The [changed] rows (ascending) as ranges that cover them all. Neighbours share one; while there are more than
+ * [REFRESH_RANGES], the ranges nearest to each other are joined over the rows between them, but only where each of
+ * those may be sent unchanged ([sentUnchanged]).
+ */
+private fun refreshRanges(changed: List<Int>, sentUnchanged: (Int) -> Boolean): List<IntRange> {
+    val gaps = changed.zipWithNext { before, after -> after - before - 1 }.filter { it > 0 }.sortedDescending()
+    val joined = gaps.getOrElse(REFRESH_RANGES - 1) { 0 }
+    val ranges = ArrayList<IntRange>()
+    for (index in changed) {
+        val last = ranges.lastOrNull()
+        if (last != null && index - last.last - 1 <= joined && (last.last + 1 until index).all(sentUnchanged)) {
+            ranges[ranges.lastIndex] = last.first..index
+        } else {
+            ranges += index..index
+        }
+    }
+    return ranges
+}
+
 /**
  * Makes Media3 read again the files it has open. A tag save that cannot fit the tag in place writes the whole file
  * anew under the same address, so its audio starts at another byte, while the open source still holds the old
