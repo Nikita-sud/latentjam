@@ -8,6 +8,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import java.io.File
+import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -54,13 +55,8 @@ internal class CoverThumbCache(context: Context) {
 
     /** Stores [bitmap], decoded at [bucket] px or smaller. */
     fun write(uri: String, bucket: Int, bitmap: Bitmap) {
-        val file = fileFor(uri, bucket)
-        // Written beside and renamed into place: a crash mid-write leaves no half file to serve.
-        val partial = File(directory, file.name + ".part")
-        val written = runCatching {
-            partial.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it) }
-        }.getOrDefault(false)
-        if (written && partial.renameTo(file)) markerFor(uri).delete() else partial.delete()
+        val stored = writeCoverThumb(fileFor(uri, bucket)) { bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it) }
+        if (stored) markerFor(uri).delete()
         afterWrite()
     }
 
@@ -74,13 +70,13 @@ internal class CoverThumbCache(context: Context) {
     }
 
     private fun Bitmap.scaledDownTo(target: Int): Bitmap {
-        if (width <= target || target <= 0) return this
-        val scaled = Bitmap.createScaledBitmap(this, target, (height.toLong() * target / width).toInt().coerceAtLeast(1), true)
+        val (toWidth, toHeight) = coverThumbSize(width, height, target) ?: return this
+        val scaled = Bitmap.createScaledBitmap(this, toWidth, toHeight, true)
         if (scaled !== this) recycle()
         return scaled
     }
 
-    /** [bitmap] at no more than [target] px across, for the memory cache. */
+    /** [bitmap] with its short side at no more than [target] px, for the memory cache. */
     fun fit(bitmap: Bitmap, target: Int): Bitmap = bitmap.scaledDownTo(target)
 
     private fun fileFor(uri: String, bucket: Int) = File(directory, "${digest(uri)}-$bucket.jpg")
@@ -136,6 +132,25 @@ internal class CoverThumbCache(context: Context) {
 }
 
 private const val MARKER_SUFFIX = ".none"
+
+/**
+ * The size a cover of [width] by [height] is scaled down to for a square of [target] px cut from its middle: its
+ * short side becomes [target], so nothing of the square is enlarged again. Null when it is small enough as it is.
+ */
+internal fun coverThumbSize(width: Int, height: Int, target: Int): Pair<Int, Int>? {
+    val short = minOf(width, height)
+    if (short <= target || target <= 0) return null
+    return (width.toLong() * target / short).toInt() to (height.toLong() * target / short).toInt()
+}
+
+internal fun writeCoverThumb(file: File, write: (OutputStream) -> Boolean): Boolean {
+    // Written beside and renamed into place: a crash mid-write leaves no half file to serve.
+    val partial = File(file.parentFile, file.name + ".part")
+    val written = runCatching { partial.outputStream().use(write) }.getOrDefault(false)
+    if (written && partial.renameTo(file)) return true
+    partial.delete()
+    return false
+}
 
 /**
  * Tidies the cover cache in [directory]: first every "no cover" marker older than [markerTtlMs], then, while what is
