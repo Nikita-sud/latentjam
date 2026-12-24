@@ -121,6 +121,9 @@ internal class IosMusicLibrary(
     /** Whether the stored scan was asked for: once, before the first walk. */
     private var storedScanLoaded = false
 
+    /** Whether [removeUnusedCovers] ran in this process: a cover too young for it then goes at a later launch. */
+    private var coversSwept = false
+
     /** How many files this library opened to read their tags, the stored scan's whole point being that it is few. */
     internal var filesRead: Int = 0
         private set
@@ -613,6 +616,10 @@ internal class IosMusicLibrary(
         if (cache.keys.retainAll(live)) changed = true
         coverNotWritten.retainAll(live)
         if (changed) storeScan()
+        if (changed || !coversSwept) {
+            coversSwept = true
+            removeUnusedCovers()
+        }
         // Title order, case-insensitively, to match the Android library's
         // `TITLE COLLATE NOCASE ASC` so both platforms browse the same way.
         return found.sortedBy { it.title?.lowercase() ?: "" }
@@ -644,6 +651,27 @@ internal class IosMusicLibrary(
         val directory = caches() ?: return
         ImportScanCache.encode(build, cache.values.map { it.entry }.filterNot { it.relativePath in coverNotWritten }).toNSData()
             .writeToFile(IosPaths.child(directory, ImportScanCache.FILE_NAME), true)
+    }
+
+    /**
+     * Deletes the covers [cacheArtwork] wrote that no song in [cache] has any more: each full-size cover of a deleted
+     * or changed file stayed for good. Runs at the end of a walk, when [cache] holds the files that are there. A
+     * cover younger than a day stays: it may still be on screen. One that is needed again is written again when its
+     * file is read, and Music.app's songs have none here.
+     */
+    @OptIn(ExperimentalForeignApi::class)
+    private fun removeUnusedCovers() {
+        val directory = caches() ?: return
+        val manager = NSFileManager.defaultManager
+        val used = cache.values.mapNotNullTo(HashSet()) { it.entry.tags.coverFile }
+        val now = NSDate().timeIntervalSince1970
+        for (name in manager.contentsOfDirectoryAtPath(directory, null).orEmpty().filterIsInstance<String>()) {
+            if (!name.startsWith(COVER_PREFIX) || !name.endsWith(COVER_SUFFIX) || name in used) continue
+            val path = IosPaths.child(directory, name)
+            val written = (manager.attributesOfItemAtPath(path, null)?.get(NSFileModificationDate) as? NSDate)
+                ?.timeIntervalSince1970 ?: continue
+            if (now - written > UNUSED_COVER_SECONDS) manager.removeItemAtPath(path, null)
+        }
     }
 
     /**
@@ -821,7 +849,7 @@ internal class IosMusicLibrary(
             hash *= 0x100000001b3uL
         }
         val key = "${hash.toString(16)}-${data.length}"
-        val name = "artwork-$key.img"
+        val name = "$COVER_PREFIX$key$COVER_SUFFIX"
         val target = IosPaths.child(caches, name)
         if (!NSFileManager.defaultManager.fileExistsAtPath(target)) {
             if (!writeCover(data, target)) {
@@ -865,6 +893,13 @@ internal class IosMusicLibrary(
     private companion object {
         /** How many newly read files go between two saves of the scan while it runs. */
         const val STORE_SCAN_EVERY_FILES = 200
+
+        /** The name of a cover file in the cache folder, around its key. */
+        const val COVER_PREFIX = "artwork-"
+        const val COVER_SUFFIX = ".img"
+
+        /** How old a cover that no song has must be before it is deleted: a day. */
+        const val UNUSED_COVER_SECONDS = 24.0 * 60 * 60
 
         /** ID3's genre frame is TCON — "ContentType" in AVFoundation's naming. */
         val GENRE_IDENTIFIERS = listOf(
