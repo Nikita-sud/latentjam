@@ -13,6 +13,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlinx.coroutines.test.runTest
 
 internal class TagEditRefreshTest {
 
@@ -280,6 +281,19 @@ internal class TagEditRefreshTest {
         assertEquals(listOf("1"), followUp.refreshed(tracks, { it.audioUri }).map { it.id.value })
         val same = TagSaveResult(listOf(TagSaveEntry("k1", FileWriteStatus.UNCHANGED)))
         assertFalse(TagSaveFollowUp(listOf(tracks to same), listOf(same), { it.audioUri }, recordsCovers = true).needed)
+    }
+
+    @Test
+    fun aSavedSongTheLibraryDoesNotListIsReadAsWell() = runTest {
+        val listed = track("1", "A")
+        val hidden = track("2", "New")
+        val nothing = TagSaveResult(emptyList())
+        var asked = 0
+        val known: suspend () -> List<TrackDescriptor> = { asked++; listOf(listed, hidden, track("3", "C")) }
+        val library = listOf(listed)
+        assertEquals(listOf(listed, hidden), library.withUnlistedEdits(listOf(listOf(track("2", "Old")) to nothing), known))
+        assertSame(library, library.withUnlistedEdits(listOf(listOf(listed) to nothing), known))
+        assertEquals(1, asked)
     }
 
     @Test

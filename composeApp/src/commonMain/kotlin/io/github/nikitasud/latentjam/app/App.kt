@@ -523,9 +523,10 @@ private fun AppShell(
         var infoTargetId by rememberSaveable { mutableStateOf<String?>(null) }
         // An "Edit tags" action opens the sheet on its editor; "Information" opens the info view.
         var infoStartsEditing by rememberSaveable { mutableStateOf(false) }
-        fun showTrackInfo(id: TrackId, editing: Boolean) {
+        fun showTrackInfo(track: TrackDescriptor, editing: Boolean) {
             infoStartsEditing = editing
-            infoTargetId = id.value
+            sheets.infoRaisedOn = track
+            infoTargetId = track.id.value
         }
         var showNowPlaying by rememberSaveable { mutableStateOf(false) }
         var showSearch by rememberSaveable { mutableStateOf(false) }
@@ -590,7 +591,7 @@ private fun AppShell(
         fun openTagEditor(targets: List<TrackDescriptor>, editScope: BulkEditScope) {
             when (targets.size) {
                 0 -> Unit
-                1 -> showTrackInfo(targets.single().id, editing = true)
+                1 -> showTrackInfo(targets.single(), editing = true)
                 else -> {
                     bulkEditScope = editScope
                     bulkEditIds = targets.map { it.id.value }
@@ -663,7 +664,7 @@ private fun AppShell(
                 }
                 if (followUp.kept.isNotEmpty()) library.coverKept(followUp.kept)
                 if (!followUp.rescanAfter(recorded)) return@launch
-                val fresh = scanLibrary()
+                val fresh = scanLibrary().withUnlistedEdits(edits, library::allKnownTracks)
                 playback.refreshTracks(followUp.refreshed(fresh, access::keyOf))
                 refreshOpenCollection()
             }
@@ -3935,7 +3936,7 @@ private fun AppShell(
                         onOpenSource = queueSource?.let { source -> { openQueueSource(source) } },
                         smartQueueLength = smartQueueLength,
                         onSmartQueueLength = settings::setSmartQueueLength,
-                        onEditTags = { showTrackInfo(it.id, editing = true) },
+                        onEditTags = { showTrackInfo(it, editing = true) },
                         onShowOnMap = if (StartPage.MAP in visiblePages) {
                             { track -> showTrackOnMap(track) }
                         } else null,
@@ -4149,7 +4150,7 @@ private fun AppShell(
                 onInfo = {
                     if (request.fromPlayer && target.id == playback.state.value.track?.id) {
                         sheets.playerDetailsRequest++
-                    } else showTrackInfo(target.id, editing = false)
+                    } else showTrackInfo(target, editing = false)
                 },
                 // The sleep timer belongs to the player's own sheet; other surfaces keep the
                 // shorter list they always had.
@@ -4600,7 +4601,10 @@ private fun AppShell(
 
         // Restored editor fields are consumed once the catalog has hydrated after rotation.
         // Resolving the saved identity also avoids holding stale metadata after a rescan.
-        val infoTarget = infoTargetId?.let { tracksById[TrackId(it)] }
+        val infoTarget = trackInfoTarget(infoTargetId, tracksById, sheets.infoRaisedOn, libraryIndexingRequest) {
+            playback.state.value.queue
+        }
+        ForgetGoneTrackInfo(infoTargetId, infoTarget, libraryIndexingRequest) { infoTargetId = null }
         infoTarget?.let { target ->
             TrackInfoSheet(
                 track = target,

@@ -584,6 +584,9 @@ internal class ShellSheets {
     var playlistMutationFailed by mutableStateOf(false)
     var trackMenuRequest by mutableStateOf<TrackMenuRequest?>(null)
 
+    /** The song "Information" or "Edit tags" was last raised on: the library may not list it ([trackInfoTarget]). */
+    var infoRaisedOn by mutableStateOf<TrackDescriptor?>(null)
+
     /** A sheet raised from the track menu is up over it: the menu slides away beneath, its dim fading under that one's. */
     var trackMenuReleasing by mutableStateOf(false)
     var deleteTarget by mutableStateOf<TrackDescriptor?>(null)

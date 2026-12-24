@@ -17,6 +17,7 @@ import io.github.nikitasud.latentjam.library.LibraryCatalog
 import io.github.nikitasud.latentjam.library.tags.CoverEdit
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
+import kotlinx.coroutines.CancellationException
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
 
@@ -164,6 +165,28 @@ internal fun TagSaveResult.coverKeptTracks(
 
 /** Statuses after which the file holds exactly the save's edits, its pictures verified byte for byte. */
 private val COVER_PINNED = setOf(FileWriteStatus.SAVED, FileWriteStatus.UNCHANGED)
+
+/**
+ * The library as just read, and with it the songs of these [edits] it does not list, from [known]: a hidden song that
+ * plays on can be edited too, and its row in the queue takes the new tags like any other.
+ */
+internal suspend fun List<TrackDescriptor>.withUnlistedEdits(
+    edits: List<Pair<List<TrackDescriptor>, TagSaveResult>>,
+    known: suspend () -> List<TrackDescriptor>,
+): List<TrackDescriptor> {
+    val unlisted = edits.flatMapTo(HashSet()) { (saved, _) -> saved.map { it.id } }
+    forEach { unlisted.remove(it.id) }
+    if (unlisted.isEmpty()) return this
+    return try {
+        this + known().filter { it.id in unlisted }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Throwable) {
+        // The files are saved; only the queue goes on showing the old tags.
+        println("Library: could not read the edited songs it does not list: $failure")
+        this
+    }
+}
 
 /** Every file a finished save names, whatever became of it. */
 internal fun TagSaveResult.keys(): Set<String> = entries.mapTo(HashSet()) { it.key }
