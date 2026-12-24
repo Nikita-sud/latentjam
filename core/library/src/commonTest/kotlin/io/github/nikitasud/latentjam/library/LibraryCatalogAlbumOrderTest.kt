@@ -130,14 +130,34 @@ internal class LibraryCatalogAlbumOrderTest {
         assertEquals(setOf(top.map { it.id.value }, lossy.map { it.id.value }), albumIds(top + lossy))
     }
 
+    /** One track of each of [folders], which all lie in "Music", as the disc given with it; its id is the folder. */
+    private fun discFolders(vararg folders: Pair<String, Int>) = folders.map { (folder, disc) ->
+        track(folder, "Song $disc", "Box", trackNumber = 1, discNumber = disc, folderPath = "Music/$folder")
+    }
+
     @Test
-    fun editionsSideBySideThatShareADiscStayApart() {
-        val tracks = listOf("Box", "Box Deluxe").flatMap { edition ->
-            (1..2).map { disc ->
-                track("$edition $disc", "Song $disc", "Box", 1, disc, folderPath = "Music/$edition CD$disc")
-            }
-        }
-        assertEquals(tracks.map { listOf(it.id.value) }.toSet(), albumIds(tracks))
+    fun editionsSideBySideAreTwoWholeAlbums() {
+        val editions = discFolders("Box CD1" to 1, "Box CD2" to 2, "Box Deluxe CD1" to 1, "Box Deluxe CD2" to 2)
+        assertEquals(setOf(listOf("Box CD1", "Box CD2"), listOf("Box Deluxe CD1", "Box Deluxe CD2")), albumIds(editions))
+        val volumes = discFolders("Box 1 CD1" to 1, "Box 1 CD2" to 2, "Box 2 CD1" to 1, "Box 2 CD2" to 2)
+        assertEquals(setOf(listOf("Box 1 CD1", "Box 1 CD2"), listOf("Box 2 CD1", "Box 2 CD2")), albumIds(volumes))
+    }
+
+    @Test
+    fun editionsOfOneDiscEachStayApart() {
+        val editions = discFolders("Weezer" to 1, "Weezer 1" to 1, "Weezer 2001" to 1)
+        assertEquals(editions.map { listOf(it.id.value) }.toSet(), albumIds(editions))
+    }
+
+    @Test
+    fun discFoldersThatLieAmongOtherMusicAreOneAlbum() {
+        val plain = discFolders("Box CD1" to 1, "Box CD2" to 2, "Box CD3" to 3, "Favourites" to 3)
+        assertEquals(setOf(listOf("Box CD1", "Box CD2", "Box CD3"), listOf("Favourites")), albumIds(plain))
+        val counted = discFolders("Box (Disc 1 of 2)" to 1, "Box (Disc 2 of 2)" to 2, "Favourites" to 2)
+        assertEquals(setOf(listOf("Box (Disc 1 of 2)", "Box (Disc 2 of 2)"), listOf("Favourites")), albumIds(counted))
+        // Discs with names of their own go by what stands before the disc.
+        val named = discFolders("CD1 - The Beginning" to 1, "CD2 - The End" to 2, "Favourites" to 2)
+        assertEquals(setOf(listOf("CD1 - The Beginning", "CD2 - The End"), listOf("Favourites")), albumIds(named))
     }
 
     @Test
