@@ -23,6 +23,7 @@ use crate::tag_model::{
     CoverEdit, CoverInfo, CoverPicture, CreditedArtists, OriginalDate, OriginalDates, TagEdits,
     TagFormat, TagNumbers, TagRefusal, TagSnapshot,
 };
+use crate::tag_values::JoinedValues;
 use crate::tag_verification::ORIGINAL_ENTRY;
 use crate::write_plan::{self, OutputSegment, WritePlan, COPY_CHUNK, SPARE_BYTES};
 
@@ -265,6 +266,26 @@ fn text(items: &[Mp4Box], kind: &[u8; 4]) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
+/// Every text value of every item of `kind`, in order. A list is stored as one item with a `data`
+/// box for each value, or by some tools as an item for each.
+fn texts(items: &[Mp4Box], kind: &[u8; 4]) -> Vec<String> {
+    items
+        .iter()
+        .filter(|i| &i.kind == kind)
+        .flat_map(data_boxes)
+        .filter(|d| code(d) == TEXT)
+        .filter_map(value)
+        .map(kt::decode_utf8)
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// [`texts`] as the editor shows several values: joined with "; ", as in the other formats.
+fn joined(items: &[Mp4Box], kind: &[u8; 4]) -> Option<String> {
+    let values = texts(items, kind);
+    (!values.is_empty()).then(|| values.join("; "))
+}
+
 fn pair(items: &[Mp4Box], kind: &[u8; 4]) -> (Option<i32>, Option<i32>) {
     let bytes = items
         .iter()
@@ -381,7 +402,17 @@ fn cover_info(data: &Mp4Box) -> Option<CoverInfo> {
     Some(CoverInfo::of(bytes, &mime))
 }
 
+/// The tags as the editor shows and keeps them: a list of values whole.
 pub fn read(source: &dyn Source) -> TagSnapshot {
+    read_with(source, joined)
+}
+
+/// The tags as the library takes them: the first value of a list.
+pub fn read_first_values(source: &dyn Source) -> TagSnapshot {
+    read_with(source, text)
+}
+
+fn read_with(source: &dyn Source, list: fn(&[Mp4Box], &[u8; 4]) -> Option<String>) -> TagSnapshot {
     let layout = match parse(source, false) {
         Err(reason) => return TagSnapshot::refused(TagFormat::Mp4, "MP4", reason),
         Ok(layout) => layout,
@@ -398,10 +429,10 @@ pub fn read(source: &dyn Source) -> TagSnapshot {
     pictures.sort_unstable();
     TagSnapshot {
         title: text(items, NAM),
-        artist: text(items, ART),
+        artist: list(items, ART),
         album: text(items, ALB),
-        album_artist: text(items, b"aART"),
-        genre: text(items, GEN).or_else(|| numeric_genre(items)),
+        album_artist: list(items, AART),
+        genre: list(items, GEN).or_else(|| numeric_genre(items)),
         year: text(items, DAY),
         track_number,
         track_total,
@@ -871,14 +902,14 @@ fn shift_offsets(b: &mut Mp4Box, start: i64, end: i64, delta: i64) -> Option<Tag
 fn apply_edits(items: &[Mp4Box], edits: &TagEdits) -> Vec<Mp4Box> {
     let mut out = items.to_vec();
     set_text(&mut out, NAM, edits.title.as_deref(), false);
-    set_text(&mut out, ART, edits.artist.as_deref(), false);
+    set_joined(&mut out, ART, edits.artist.as_deref(), false);
     if let Some(artist) = &edits.artist {
         set_artists(&mut out, artist);
     }
     set_text(&mut out, ALB, edits.album.as_deref(), false);
-    set_text(&mut out, AART, edits.album_artist.as_deref(), false);
+    set_joined(&mut out, AART, edits.album_artist.as_deref(), false);
     if let Some(genre) = &edits.genre {
-        set_text(&mut out, GEN, Some(genre), false);
+        set_joined(&mut out, GEN, Some(genre), true);
         out.retain(|i| &i.kind != GNRE);
     }
     let old_year = text(&out, DAY);
@@ -964,6 +995,33 @@ fn set_text(items: &mut Vec<Mp4Box>, kind: &[u8; 4], value: Option<&str>, trimme
     let replacement = (!value.is_empty())
         .then(|| Mp4Box::container(*kind, vec![data_box(TEXT, value.as_bytes())], Vec::new()));
     replace_item(items, kind, replacement);
+}
+
+/// [`set_text`] for a field read as its values joined with "; ": saying the same again keeps every
+/// item as it is. With `separate` a list goes back as one `data` box a value (the genre); an
+/// artist goes back as the text typed, as in the other formats.
+fn set_joined(items: &mut Vec<Mp4Box>, kind: &[u8; 4], value: Option<&str>, separate: bool) {
+    let stored = texts(items, kind);
+    let Some(v) = value.filter(|v| !v.is_empty() && stored.len() > 1) else {
+        return set_text(items, kind, value, false);
+    };
+    if stored.join("; ") == v {
+        return;
+    }
+    // Not by way of set_text, which keeps an item whose first value is this one, and the others.
+    let values = Some(v)
+        .filter(|_| separate)
+        .and_then(JoinedValues::of)
+        .unwrap_or_else(|| vec![v.to_string()]);
+    let boxes = values
+        .iter()
+        .map(|v| data_box(TEXT, v.as_bytes()))
+        .collect();
+    replace_item(
+        items,
+        kind,
+        Some(Mp4Box::container(*kind, boxes, Vec::new())),
+    );
 }
 
 fn replace_item(items: &mut Vec<Mp4Box>, kind: &[u8; 4], replacement: Option<Mp4Box>) {

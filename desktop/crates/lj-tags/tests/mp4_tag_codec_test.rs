@@ -902,3 +902,88 @@ fn a_huge_free_box_after_moov_is_not_read_into_memory() {
         source.largest_read.get()
     );
 }
+
+/// An item of several `data` boxes, as a list of values is stored.
+fn list(kind: &[u8; 4], values: &[&str]) -> Vec<u8> {
+    let boxes: Vec<Vec<u8>> = values.iter().map(|v| data(1, v.as_bytes())).collect();
+    container(kind, &boxes)
+}
+
+fn lists_file() -> Vec<u8> {
+    let items = [
+        list(b"\xA9gen", &["Rock", "Jazz"]),
+        list(b"\xA9ART", &["Ann", "Bob"]),
+        list(b"aART", &["Ann", "Cy"]),
+        text(b"\xA9nam", "Song"),
+    ];
+    file(
+        Some(&items),
+        &Opts {
+            free_after_ilst: 400,
+            ..Opts::default()
+        },
+    )
+}
+
+#[test]
+fn a_field_of_several_values_is_shown_whole_and_kept_whole() {
+    let original = lists_file();
+    let snapshot = codec::read(&Bytes(&original));
+    assert_eq!(Some("Rock; Jazz".to_string()), snapshot.genre);
+    assert_eq!(Some("Ann; Bob".to_string()), snapshot.artist);
+    assert_eq!(Some("Ann; Cy".to_string()), snapshot.album_artist);
+
+    // Saying the same again changes nothing, whatever else is edited.
+    let same = TagEdits {
+        title: Some("Other".into()),
+        genre: snapshot.genre,
+        artist: snapshot.artist,
+        album_artist: snapshot.album_artist,
+        ..TagEdits::default()
+    };
+    let out = assert_write_matches_expectation(MP4, &original, &same);
+    for (kind, values) in [
+        (b"\xA9gen", ["Rock", "Jazz"]),
+        (b"\xA9ART", ["Ann", "Bob"]),
+        (b"aART", ["Ann", "Cy"]),
+    ] {
+        assert!(find(&out, &list(kind, &values)).is_some(), "{values:?}");
+    }
+
+    // A genre goes back as one box a value, an artist as the text typed.
+    let more = TagEdits {
+        genre: Some("Rock; Jazz; Pop".into()),
+        artist: Some("Ann; Bob; Di".into()),
+        ..TagEdits::default()
+    };
+    let out = assert_write_matches_expectation(MP4, &original, &more);
+    assert!(find(&out, &list(b"\xA9gen", &["Rock", "Jazz", "Pop"])).is_some());
+    assert!(find(&out, &text(b"\xA9ART", "Ann; Bob; Di")).is_some());
+}
+
+#[test]
+fn a_list_cut_down_to_its_first_value_is_saved() {
+    let edits = TagEdits {
+        genre: Some("Rock".into()),
+        artist: Some("Ann".into()),
+        album_artist: Some(String::new()),
+        ..TagEdits::default()
+    };
+    let out = assert_write_matches_expectation(MP4, &lists_file(), &edits);
+    let snapshot = codec::read(&Bytes(&out));
+    assert_eq!(Some("Rock".to_string()), snapshot.genre);
+    assert_eq!(Some("Ann".to_string()), snapshot.artist);
+    assert_eq!(None, snapshot.album_artist);
+}
+
+#[test]
+fn the_library_still_reads_the_first_value_of_a_list() {
+    let file = lists_file();
+    let source = lj_tags::ByteArraySource::new(&file);
+    let scanned = lj_tags::read_tags(&source).unwrap().unwrap();
+    assert_eq!(Some("Rock".to_string()), scanned.genre);
+    assert_eq!(Some("Ann".to_string()), scanned.artist);
+    assert_eq!(Some("Ann".to_string()), scanned.album_artist);
+    let shown = lj_tags::read_tags_to_show(&source).unwrap().unwrap();
+    assert_eq!(Some("Rock; Jazz".to_string()), shown.genre);
+}
