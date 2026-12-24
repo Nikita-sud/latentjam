@@ -4,6 +4,7 @@
  */
 package io.github.nikitasud.latentjam.library
 
+import io.github.nikitasud.latentjam.library.tags.GenreTags
 import io.github.nikitasud.latentjam.library.tags.TagCodecs
 import io.github.nikitasud.latentjam.library.tags.TextRepair
 import io.github.nikitasud.latentjam.library.tags.cleanGenre
@@ -779,16 +780,19 @@ internal class IosMusicLibrary(
             artist = artist.knownOrNull() ?: metadata.rawString("ARTIST", "ALBUMARTIST"),
             album = album.knownOrNull() ?: metadata.rawString("ALBUM"),
             genre = (metadata.firstString(GENRE_IDENTIFIERS) ?: metadata.rawString("GENRE"))
-                ?.let(::cleanGenre),
+                ?.let(::cleanGenre)
+                ?: metadata.rawString("TCO")?.let(::oldTagGenre),
             // An indefinite or unreadable CMTime comes back NaN rather than throwing.
             durationMs = seconds.takeIf { !it.isNaN() && it > 0 }?.times(1000)?.toLong(),
             year = (metadata.firstString(YEAR_IDENTIFIERS) ?: metadata.rawYear() ?: created)
                 ?.let(::parseYear),
-            trackNumber = TrackNumbers.parse(metadata.rawString("TRACKNUMBER", "TRCK"))
+            trackNumber = TrackNumbers.parse(metadata.rawString("TRACKNUMBER", "TRCK", "TRK"))
                 ?: metadata.iTunesPairNumber("trkn"),
-            discNumber = TrackNumbers.parse(metadata.rawString("DISCNUMBER", "TPOS"))
+            discNumber = TrackNumbers.parse(metadata.rawString("DISCNUMBER", "TPOS", "TPA"))
                 ?: metadata.iTunesPairNumber("disk"),
-            albumArtist = metadata.rawString("ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST", "ALBUM%20ARTIST", "TPE2", "aART"),
+            albumArtist = metadata.rawString(
+                "ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST", "ALBUM%20ARTIST", "TPE2", "TP2", "aART",
+            ),
             coverFile = artwork?.let { cacheArtwork(it, onNotWritten = { coverNotWritten += relativePath }) },
         )
     }
@@ -836,6 +840,13 @@ internal class IosMusicLibrary(
         }
         return found
     }
+
+    /**
+     * The genre of an ID3v2.2 tag, a bare number by its name. A newer tag's number gets its name later, when the
+     * file's own tags are read; that reader takes only the album from this one.
+     */
+    private fun oldTagGenre(raw: String): String? =
+        cleanGenre(raw) ?: raw.trim().removeSurrounding("(", ")").toIntOrNull()?.let(GenreTags::ofNumber)
 
     /** The first of [YEAR_NAMES] whose value names a year: a "May 1994" must not hide the year beside it. */
     private fun List<*>.rawYear(): String? =
@@ -967,8 +978,8 @@ internal class IosMusicLibrary(
         /** File name extensions of the Ogg container. */
         val OGG_EXTENSIONS = setOf("opus", "ogg", "oga")
 
-        /** The raw names of a year, in order of preference. */
-        val YEAR_NAMES = listOf("DATE", "YEAR")
+        /** The raw names of a year, in order of preference; the last is ID3v2.2's, whose names have three letters. */
+        val YEAR_NAMES = listOf("DATE", "YEAR", "TYE")
 
         /** Namespace shared with the iOS playback controller. */
         const val MEDIA_ID_PREFIX = "ios-media:"

@@ -71,6 +71,9 @@ public object GenreTags {
             .take(MAX_GENRES)
     }
 
+    /** The genre an ID3v1 [number] stands for, or null when the table has no such number. */
+    internal fun ofNumber(number: Int): String? = ID3V1_GENRES.getOrNull(number)
+
     /** Joins split genres back into the canonical single-string form, or null when empty. */
     public fun canonical(genres: List<String>): String? =
         genres.takeIf { it.isNotEmpty() }?.joinToString(SEPARATOR)

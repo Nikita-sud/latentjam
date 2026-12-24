@@ -239,4 +239,11 @@ class GenreTagsTest {
         assertEquals(emptyList(), GenreTags.split("(1234)"))
         assertEquals(listOf("(17"), GenreTags.split("(17"))
     }
+
+    @Test
+    fun aNumberOutsideTheTableIsNoGenre() {
+        assertEquals("Blues", GenreTags.ofNumber(0))
+        assertEquals("Rock", GenreTags.ofNumber(17))
+        for (number in listOf(-1, 126, 254, 65_534)) assertNull(GenreTags.ofNumber(number))
+    }
 }
