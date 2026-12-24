@@ -4,6 +4,9 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import io.github.nikitasud.latentjam.library.tags.LyricLine
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -72,6 +75,19 @@ internal suspend fun followLyrics(
             if (remaining.isPositive()) delay(remaining)
         }
         scroll(request)
+    }
+}
+
+/**
+ * Reports every scroll of the lyrics that the follower did not make, whatever asked for it: a finger, a wheel, a page
+ * key, focus moved by a keyboard, or a screen reader, which sends no touch at all. All of these pass through the
+ * list's nested scrolling; the follower moves the list's state itself and never does, nor does a new song. It only
+ * watches, and takes no part of a scroll.
+ */
+internal class LyricsReadingScrolls(private val onScroll: () -> Unit) : NestedScrollConnection {
+    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+        if (available != Offset.Zero) onScroll()
+        return Offset.Zero
     }
 }
 

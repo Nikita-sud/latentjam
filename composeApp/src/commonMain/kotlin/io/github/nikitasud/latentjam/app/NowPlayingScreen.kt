@@ -126,6 +126,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -1311,8 +1312,8 @@ private fun LyricsSheetHeader(
  * Timed lyrics follow the song: the line being sung is emphasised, the list keeps it about a
  * third of the way down the sheet, and a tap on any timed line seeks there. The player's
  * position ticker is coarse (half a second), so the shown position is interpolated between
- * ticks; a finger on the list pauses the auto-scroll for a few seconds so reading ahead is
- * not fought.
+ * ticks; a finger on the list, or a scroll by a screen reader or a keyboard, pauses the
+ * auto-scroll for a few seconds so reading ahead is not fought.
  */
 @Composable
 private fun SyncedLyricsBody(
@@ -1363,6 +1364,8 @@ private fun SyncedLyricsBody(
     val listState = rememberLazyListState()
     var touching by remember { mutableStateOf(false) }
     var lastTouch by remember { mutableStateOf<TimeMark?>(null) }
+    // A screen reader and a keyboard move the list without a touch; that is reading ahead all the same.
+    val readingScrolls = remember { LyricsReadingScrolls { lastTouch = TimeSource.Monotonic.markNow() } }
     LaunchedEffect(listState, reduceMotion, timeline) {
         followLyrics(
             requests = snapshotFlow {
@@ -1392,6 +1395,7 @@ private fun SyncedLyricsBody(
             .fillMaxHeight(LYRICS_SHEET_HEIGHT_FRACTION)
             .navigationBarsPadding()
             .fadingListTop { listState.canScrollBackward }
+            .nestedScroll(readingScrolls)
             .pointerInput(Unit) {
                 // Observe from the first finger contact, without consuming taps or scrolling.
                 // Drag interactions arrive after touch slop and miss a held, stationary finger.

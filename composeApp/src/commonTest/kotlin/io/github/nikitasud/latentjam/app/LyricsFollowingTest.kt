@@ -4,6 +4,8 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import io.github.nikitasud.latentjam.library.tags.LyricLine
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -149,6 +151,36 @@ internal class LyricsFollowingTest {
         requests.value = requests.value.copy(interacting = true)
         runCurrent()
         assertTrue(cancelled)
+    }
+
+    @Test
+    fun aScrollWithoutATouchHoldsTheFollowerAndIsLeftWhole() = runTest {
+        // A screen reader and a keyboard scroll the list without a pointer event.
+        val requests = MutableStateFlow(request())
+        val followed = mutableListOf<Int>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            followLyrics(requests) { followed += it.activeIndex }
+        }
+        runCurrent()
+        assertEquals(listOf(7), followed)
+        val scrolls = LyricsReadingScrolls {
+            requests.value = requests.value.copy(interactionEndedAt = testScheduler.markNow())
+        }
+        assertEquals(Offset.Zero, scrolls.onPreScroll(Offset(0f, -300f), NestedScrollSource.UserInput))
+        requests.value = requests.value.copy(activeIndex = 8)
+        advanceTimeBy(3_999)
+        runCurrent()
+        assertEquals(listOf(7), followed)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(listOf(7, 8), followed)
+    }
+
+    @Test
+    fun aScrollOfNothingIsNotReading() {
+        var scrolls = 0
+        LyricsReadingScrolls { scrolls++ }.onPreScroll(Offset.Zero, NestedScrollSource.UserInput)
+        assertEquals(0, scrolls)
     }
 
     private fun request() = LyricsFollowRequest(
