@@ -10,8 +10,10 @@ import android.media.MediaFormat
 import android.net.Uri
 import android.os.SystemClock
 import androidx.media3.common.MimeTypes
+import io.github.nikitasud.latentjam.smart.ContainerPcm
 import io.github.nikitasud.latentjam.smart.SampleStage
 import io.github.nikitasud.latentjam.smart.askForLongPacketRoom
+import io.github.nikitasud.latentjam.smart.containerPcm
 import java.nio.ByteOrder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -137,6 +139,13 @@ public class AndroidIntegratedLoudnessMeter(context: Context, private val measur
                                     .also { coroutine.ensureActive() }
                             }
                         }
+                        // Samples the platform's raw decoder passes through and calls 16-bit, whatever they are.
+                        val storedEncoding = when (input.containerPcm()) {
+                            ContainerPcm.AS_THE_PLATFORM_SAYS -> null
+                            ContainerPcm.PACKED_24 -> AudioFormat.ENCODING_PCM_24BIT_PACKED
+                            ContainerPcm.INT_32 -> AudioFormat.ENCODING_PCM_32BIT
+                            ContainerPcm.UNREADABLE -> return@withLock null
+                        }
                         input.setInteger(MediaFormat.KEY_PRIORITY, 1) // background, non-realtime codec work
                         val name = MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(input)
                             ?: return@withLock null
@@ -162,7 +171,7 @@ public class AndroidIntegratedLoudnessMeter(context: Context, private val measur
                             val output = decoder.outputFormat
                             val newRate = output.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                             val newChannels = output.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                            val newEncoding = if (output.containsKey(MediaFormat.KEY_PCM_ENCODING))
+                            val newEncoding = storedEncoding ?: if (output.containsKey(MediaFormat.KEY_PCM_ENCODING))
                                 output.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
                             require(newRate in 8000..192000 && newChannels in 1..2) { "Unsupported loudness PCM layout" }
                             // A changed format mid-programme cannot be spliced into one libebur128 state.
