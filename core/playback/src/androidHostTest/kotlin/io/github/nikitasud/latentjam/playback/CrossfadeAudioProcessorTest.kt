@@ -455,6 +455,96 @@ internal class CrossfadeAudioProcessorTest {
     }
 
     @Test
+    fun aSongPlayingAtFullLevelStaysThereWhenTheQueueAboveItChanges() {
+        settings.fadeMs = 12_000
+        // It goes on from the album row above it: full level from its first sample.
+        settings.edges = mapOf(0 to FadeEdges(fadeIn = false, fadeOut = true))
+        reposition(stream("a", 240_000, row = 0))
+        assertTrue(feed(loud, 0, 2_000).all { it == 1000 })
+        // Shuffle or repeat-one: no album row above it any more.
+        settings.edges = emptyMap()
+        val after = feed(loud, 2_000, 14_000)
+        assertTrue(after.all { it == 1000 }, "sank to ${after.min()}")
+    }
+
+    @Test
+    fun aSongPlayingAtFullLevelStaysThereWhenTheSliderIsRaisedFromOff() {
+        settings.fadeMs = 0
+        reposition(stream("a", 240_000))
+        assertTrue(feed(loud, 0, 2_000).all { it == 1000 })
+        settings.fadeMs = 12_000
+        val after = feed(loud, 2_000, 14_000)
+        assertTrue(after.all { it == 1000 }, "sank to ${after.min()}")
+    }
+
+    /** A 4 s rise, changed by [change] at 1 s: it must go on as if nothing had happened. */
+    private fun riseChangedUnderWay(change: () -> Unit) {
+        settings.fadeMs = 4_000
+        settings.edges = emptyMap()
+        reposition(stream("a", 240_000, row = 0))
+        assertEquals(250, feed(loud, 0, 1_001).last())
+        change()
+        val after = feed(loud, 1_001, 6_000)
+        assertTrue(after.zipWithNext().all { (x, y) -> y - x in 0..1 }, "the level stepped or sank")
+        assertEquals(500, after[2_000 - 1_001])
+        assertEquals(750, after[3_000 - 1_001])
+        assertTrue(after.drop(4_000 - 1_001).all { it == 1000 })
+    }
+
+    @Test
+    fun aRiseUnderWayGoesOnWhenTheSongComesToFollowItsAlbum() = riseChangedUnderWay {
+        settings.edges = mapOf(0 to FadeEdges(fadeIn = false, fadeOut = true))
+    }
+
+    @Test
+    fun aRiseUnderWayGoesOnWhenTheSliderIsSetToOff() = riseChangedUnderWay { settings.fadeMs = 0 }
+
+    @Test
+    fun aRiseUnderWayKeepsItsLengthWhenTheSliderIsRaised() = riseChangedUnderWay { settings.fadeMs = 12_000 }
+
+    @Test
+    fun aRiseUnderWayKeepsItsLengthWhenTheSliderIsLowered() = riseChangedUnderWay { settings.fadeMs = 2_000 }
+
+    @Test
+    fun aReconfigurationInsideASongKeepsTheStartItHad() {
+        settings.fadeMs = 4_000
+        settings.edges = mapOf(0 to FadeEdges(fadeIn = false, fadeOut = true))
+        reposition(stream("a", 240_000, row = 0))
+        feed(loud, 0, 1_000)
+        settings.edges = emptyMap()
+        // The same stream checkpointed again: a new decoder or format, not a new start.
+        assertEquals(0L, processor.prepareSegment())
+        processor.flush(StreamMetadata.DEFAULT)
+        assertTrue(feed(loud, 1_000, 5_000).all { it == 1000 })
+    }
+
+    @Test
+    fun aSeekAndARepeatAreNewStartsAndTheEndStaysLive() {
+        settings.fadeMs = 2_000
+        settings.edges = mapOf(0 to FadeEdges(fadeIn = false, fadeOut = false))
+        val a = stream("a", 10_000, row = 0)
+        reposition(a)
+        assertTrue(feed(loud, 0, 1_000).all { it == 1000 })
+        settings.edges = emptyMap()
+        // A seek back into the first seconds takes the level that place has in the queue as it is now.
+        reposition(a, atMs = 500)
+        assertEquals(250, feed(loud, 500, 600).first())
+        // An end that no longer runs on into the album fades out, whatever the start was.
+        settings.edges = mapOf(0 to FadeEdges(fadeIn = false, fadeOut = false))
+        reposition(a)
+        assertTrue(feed(loud, 0, 5_000).all { it == 1000 })
+        settings.edges = emptyMap()
+        val end = feed(loud, 5_000, 10_000)
+        assertEquals(500, end[4_000])
+        assertTrue(end.last() <= 1, "the track ended at ${end.last()}")
+        // Repeat-one: the song again, by itself, from its start.
+        join(stream("a", 10_000, row = 0))
+        val again = feed(loud, 0, 2_000)
+        assertEquals(0, again.first())
+        assertEquals(500, again[1_000])
+    }
+
+    @Test
     fun withoutAPlanTheSeamFallsBackToFadingOutAndIn() {
         settings.fadeMs = 2_000
         reposition(stream("a", 10_000), atMs = 7_000)
