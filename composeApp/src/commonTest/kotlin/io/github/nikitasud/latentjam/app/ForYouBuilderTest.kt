@@ -4,6 +4,7 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import io.github.nikitasud.latentjam.history.HistorySessionTracker
 import io.github.nikitasud.latentjam.history.ListenEvent
 import io.github.nikitasud.latentjam.history.TrackStats
 import io.github.nikitasud.latentjam.library.Playlist
@@ -209,6 +210,27 @@ class ForYouBuilderTest {
         assertEquals(newer.id, result.hero?.track?.id)
         val card = result.sections.single { it.kind == ForYouSectionKind.CONTINUE }.cards.single()
         assertEquals(older.id to 1_500_000L, card.track.id to card.resumeAtMs)
+    }
+
+    @Test
+    fun `a recording goes on from where the listener went back to and not from the furthest point`() {
+        val book = track("1")
+        val music = track("2", artist = "B")
+        val length = 12 * hour
+        val minute = 60_000L
+        val began = now - day
+        val tracker = HistorySessionTracker()
+        // Asleep until 3:00:00, back to 2:30:00, awake until 2:40:00, then other music.
+        tracker.onSnapshot(book.id, 0, length, "OFF", nowMs = began)
+        tracker.onSnapshot(book.id, 3 * hour, length, "OFF", nowMs = began + 3 * hour)
+        tracker.onSnapshot(book.id, 150 * minute, length, "OFF", nowMs = began + 3 * hour + 1_000)
+        tracker.onSnapshot(book.id, 160 * minute, length, "OFF", nowMs = began + 3 * hour + 10 * minute + 1_000)
+        val left = tracker.onSnapshot(music.id, 0, 200_000, "OFF", nowMs = began + 3 * hour + 10 * minute + 2_000)
+
+        val result = page(library = listOf(book, music), events = listOfNotNull(left))
+
+        assertEquals(book.id, result.hero?.track?.id)
+        assertEquals(160 * minute, result.hero?.resumeAtMs)
     }
 
     @Test
