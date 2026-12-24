@@ -338,16 +338,18 @@ internal class OnnxEmbeddingBackend(
                 val ready = prefetched?.windows?.get(startMs)?.takeUnless { it is AudioDecodeResult.Unavailable }
                 // On a worker, never here: a decode stuck in a platform call must not take the inference
                 // thread with it (issue #27).
-                when (val decoded = ready ?: lane.decode {
-                    val worker = this
-                    decoder.decodeWindowMono(
-                        uri = uri,
-                        startMs = startMs,
-                        targetSampleRate = SAMPLE_RATE,
-                        targetSamples = WINDOW_SAMPLES,
-                        isCancelled = { !worker.isActive },
-                        backoff = backoff,
-                    )
+                when (val decoded = ready ?: decodeWithinMemory {
+                    lane.decode {
+                        val worker = this
+                        decoder.decodeWindowMono(
+                            uri = uri,
+                            startMs = startMs,
+                            targetSampleRate = SAMPLE_RATE,
+                            targetSamples = WINDOW_SAMPLES,
+                            isCancelled = { !worker.isActive },
+                            backoff = backoff,
+                        )
+                    }
                 }) {
                     is AudioDecodeResult.Success -> {
                         currentCoroutineContext().ensureActive()
@@ -572,6 +574,19 @@ internal fun zeroSuccessfulAudioWindowsError(
     unavailableFailure != null -> EngineError.AudioUnavailable(unavailableFailure, trackLocal = unavailableTrackLocal)
     invalidAudioFailure != null -> EngineError.InvalidAudio(invalidAudioFailure)
     else -> EngineError.AudioUnavailable("No audio decode attempt completed")
+}
+
+/**
+ * [decode], where running out of memory is the track's own failure: one window of a file at a high sample rate may not
+ * fit a small heap at any try, and as a failure of the model it was tried again at every start for good. The caller
+ * counts it ([EngineError.AudioUnavailable.trackLocal]) and ends after the third. Everything else goes on as thrown.
+ */
+internal suspend fun <T> decodeWithinMemory(decode: suspend () -> T): T = try {
+    decode()
+} catch (exhausted: OutOfMemoryError) {
+    throw SmartEngineException(
+        EngineError.AudioUnavailable("Not enough memory to decode the track: ${exhausted.message}", trackLocal = true),
+    )
 }
 
 public actual fun smartEngineBackendModule(): Module = module {
