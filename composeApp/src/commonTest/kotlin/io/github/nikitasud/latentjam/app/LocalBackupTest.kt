@@ -1593,6 +1593,65 @@ internal class LocalBackupTest {
         assertContentEquals(listOf(mp3.id), device.history.recentEvents(Int.MAX_VALUE).map { it.trackId })
     }
 
+    /** A song in [folder] whose file names no album: Android's scanner gives it the folder's name. */
+    private fun untagged(id: String, folder: String, artist: String? = "Artist", durationMs: Long? = 200_000) = TrackDescriptor(
+        TrackId(id), "Song", artist, folder.substringAfterLast('/'), durationMs = durationMs, folderPath = folder,
+    )
+
+    /** Restores the heart of [saved] onto a phone that holds [tracks]: where it landed, and how many found nothing. */
+    private suspend fun heartOf(saved: TrackDescriptor, vararg tracks: TrackDescriptor): Pair<List<String>, Int> {
+        val source = fixture(listOf(saved))
+        source.favorites.toggle(saved.id)
+        val device = fixture(tracks.toList())
+        val report = device.service.importEncoded(source.service.exportEncoded(), LocalBackupRestoreMode.MERGE)
+        return device.favorites.all().map { it.value } to report.unresolvedTrackReferences
+    }
+
+    @Test
+    fun aSongWithoutAnAlbumIsFoundInAnotherFolderOfAnotherPhone() = runTest {
+        val saved = untagged("1", "Download")
+        assertEquals(listOf("9") to 0, heartOf(saved, untagged("9", "Music")))
+        // No artist either.
+        assertEquals(listOf("9") to 0, heartOf(untagged("1", "Download", artist = null), untagged("9", "Music", artist = null)))
+        // An iPhone gives such a song no album at all, and may time it a little differently.
+        assertEquals(listOf("9") to 0, heartOf(saved, untagged("9", "Music", durationMs = 200_030).copy(album = null)))
+    }
+
+    @Test
+    fun aRealAlbumOnBothSidesIsNeverPassedOver() = runTest {
+        val miss = emptyList<String>() to 1
+        val saved = track("1", "Song", "Artist", "First Album", 200_000)
+        assertEquals(miss, heartOf(saved, track("9", "Song", "Artist", "Second Album", 200_000)))
+        // An album kept in a folder of its own name looks like none: only the very same length counts there.
+        assertEquals(miss, heartOf(saved, untagged("9", "Music/Artist/Second Album", durationMs = 200_300)))
+        // A second song of that name and length, on a real album: nothing says which it was.
+        assertEquals(miss, heartOf(untagged("1", "Download"), untagged("9", "Music"), track("8", "Song", "Artist", "Album", 200_000)))
+        // Another artist, or one side without.
+        assertEquals(miss, heartOf(untagged("1", "Download"), untagged("9", "Music", artist = "Else")))
+        assertEquals(miss, heartOf(untagged("1", "Download", artist = null), untagged("9", "Music")))
+        // No length to go by.
+        assertEquals(miss, heartOf(untagged("1", "Download", durationMs = null), untagged("9", "Music")))
+    }
+
+    @Test
+    fun aSongFoundWithoutItsAlbumIsNotAlsoAnotherSongOfThatName() = runTest {
+        val studio = track("1", "Song", "Artist", "Studio", 200_000)
+        val live = track("2", "Song", "Artist", "Live", 201_000)
+        val source = fixture(listOf(studio, live))
+        source.history.record(event(studio.id, 100))
+        source.history.record(event(live.id, 200))
+        val backup = source.service.exportEncoded()
+
+        // The file is as long as the first: the second was another one.
+        val exact = fixture(listOf(track("9", "Song", "Artist", "", 200_000)))
+        assertEquals(1, exact.service.importEncoded(backup, LocalBackupRestoreMode.MERGE).unresolvedTrackReferences)
+        assertEquals(listOf(event(TrackId("9"), 100)), exact.history.allEvents())
+        // As long as neither: it may be either.
+        val between = fixture(listOf(track("9", "Song", "Artist", "", 200_500)))
+        assertEquals(2, between.service.importEncoded(backup, LocalBackupRestoreMode.MERGE).unresolvedTrackReferences)
+        assertEquals(emptyList(), between.history.allEvents())
+    }
+
     @Test
     fun twoCopiesOfOneLengthStayUnresolvedOnAnotherPhone() = runTest {
         val source = fixture(listOf(track("11", "Song", "Artist", "Album", 215_000)))

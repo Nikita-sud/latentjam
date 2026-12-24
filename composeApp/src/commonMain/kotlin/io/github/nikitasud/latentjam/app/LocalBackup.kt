@@ -1409,9 +1409,7 @@ internal class LocalBackupService(
         fun modeOf(section: LocalBackupSection) = if (section == unproven.last) LocalBackupRestoreMode.MERGE else mode
         val currentTracks = library.allKnownTracks().distinctBy { it.id }
         val resolver = TrackReferenceResolver(currentTracks, snapshot.tracks)
-        val confirmed = snapshot.tracks.associate { reference ->
-            reference.originalId to resolver.resolve(reference)
-        }
+        val confirmed = resolver.resolveAll(snapshot.tracks)
         // Matching none of the references is not evidence that the tracks are gone: Android returns
         // no tracks without the media permission or after a failed provider query, and iOS skips the
         // device scan. Replacing stored sets with what such a scan can match would drop playlists,
@@ -1827,8 +1825,12 @@ internal class LocalBackupService(
         references: List<LocalBackupTrackReference>,
     ) {
         private val normalizedById = references.associate { it.originalId to NormalizedReference(it) }
-        private val requestedMetadataKeys = normalizedById.values.mapNotNullTo(hashSetOf()) { reference ->
-            reference.title?.let { MetadataKey(it, reference.artist, reference.album) }
+        private val requestedMetadataKeys = hashSetOf<MetadataKey>().apply {
+            normalizedById.values.forEach { reference ->
+                val title = reference.title ?: return@forEach
+                add(MetadataKey(title, reference.artist, reference.album))
+                add(MetadataKey(title, reference.artist, null))
+            }
         }
         private val indexedTracks = tracks.map { IndexedTrack(it) }
         private val exactById = indexedTracks
@@ -1887,7 +1889,54 @@ internal class LocalBackupService(
             builders.forEach { (key, candidates) -> put(key, MetadataCandidates(candidates)) }
         }
 
-        fun resolve(reference: LocalBackupTrackReference): TrackId? {
+        /**
+         * Every reference with the track it names here, or null. Those [resolve] finds nothing for are tried once
+         * more without their album ([withoutAlbum]); such a match that is only near in length is dropped where
+         * another reference leads to the same track, for then nothing says which of the two songs it is.
+         */
+        fun resolveAll(references: List<LocalBackupTrackReference>): Map<String, TrackId?> {
+            val found = references.associateTo(LinkedHashMap()) { it.originalId to resolve(it) }
+            if (idsTrusted) return found
+            val loose = found.filterValues { it == null }.keys
+                .mapNotNull { id -> withoutAlbum(normalizedById.getValue(id))?.let { id to it } }
+            if (loose.isEmpty()) return found
+            val claims = HashMap<TrackId, Int>()
+            fun claim(track: TrackId) { claims[track] = (claims[track] ?: 0) + 1 }
+            found.values.forEach { it?.let(::claim) }
+            loose.forEach { (_, track) -> claim(track.id) }
+            loose.forEach { (id, track) ->
+                if (track.durationMs == normalizedById.getValue(id).durationMs || claims[track.id] == 1) found[id] = track.id
+            }
+            return found
+        }
+
+        /**
+         * The track [reference] names if its album is left aside. Android files a song whose file names no album
+         * under its folder's name, so the same file in another folder of another phone has another "album", and an
+         * iPhone gives it none. Asked only of another device's backup: on its own the ids tell more.
+         *
+         * Title and artist must agree and exactly one track be near in length, any album counted, and that track
+         * must have no album, or its folder's name for one. A real album can have its folder's name as well, and a
+         * title without an artist says little: there the length must be the same to the millisecond, as it is for
+         * a copied file. Two real albums are two songs.
+         */
+        private fun withoutAlbum(reference: NormalizedReference): TrackDescriptor? {
+            val title = reference.title ?: return null
+            val length = reference.durationMs ?: return null
+            if (reference.album == null) return null
+            val match = metadataByKey[MetadataKey(title, reference.artist, null)]?.uniqueTrackNear(length) ?: return null
+            if (match.artist != reference.artist) return null
+            val track = match.track
+            return track.takeIf {
+                if (track.durationMs == length) {
+                    match.album == null || albumIsFolderName(track.album, track.folderPath, track.storageVolume)
+                } else {
+                    match.album == null && match.artist != null
+                }
+            }
+        }
+
+        private fun resolve(reference: LocalBackupTrackReference): TrackId? {
             val normalized = normalizedById.getValue(reference.originalId)
             exactById[reference.originalId]?.let { exact ->
                 // A described reference must fit the track that holds its id. A reference captured
@@ -1961,8 +2010,10 @@ internal class LocalBackupService(
     private class MetadataCandidates(private val tracks: List<IndexedTrack>) {
         private var durationSorted: List<IndexedTrack>? = null
 
-        fun uniqueNear(durationMs: Long?): TrackId? {
-            if (durationMs == null) return tracks.singleOrNull()?.track?.id
+        fun uniqueNear(durationMs: Long?): TrackId? = uniqueTrackNear(durationMs)?.track?.id
+
+        fun uniqueTrackNear(durationMs: Long?): IndexedTrack? {
+            if (durationMs == null) return tracks.singleOrNull()
             val sorted = durationSorted ?: tracks
                 .filter { it.track.durationMs != null }
                 .sortedBy { it.track.durationMs }
@@ -1975,14 +2026,14 @@ internal class LocalBackupService(
             }
             val first = sorted.lowerBound(minimum)
             val afterLast = sorted.upperBound(maximum)
-            if (afterLast - first == 1) return sorted[first].track.id
+            if (afterLast - first == 1) return sorted[first]
             // Several tracks of one title within the tolerance: a song held twice (FLAC beside MP3, a copy the
             // duplicate finder hid). Unresolved, it left its playlists, its heart and its listens on every restore to
             // another phone. The one copy of exactly the saved length is the file the reference was made from; two
             // of that length stay unresolved. (Playlist import breaks the same tie the same way.)
             val exactFirst = sorted.lowerBound(durationMs)
             val exactAfterLast = sorted.upperBound(durationMs)
-            return if (exactAfterLast - exactFirst == 1) sorted[exactFirst].track.id else null
+            return if (exactAfterLast - exactFirst == 1) sorted[exactFirst] else null
         }
 
         private fun List<IndexedTrack>.lowerBound(target: Long): Int {
