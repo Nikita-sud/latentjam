@@ -200,8 +200,9 @@ object AppGraph {
     val historyRevision: StateFlow<Long> = mutableHistoryRevision.asStateFlow()
 
     /**
-     * Reports listens written without playback (a ListenBrainz import, a duplicate merge): every reader keyed on
-     * [historyRevision] — For You, Statistics, Search, auto playlists — then rebuilds from the log.
+     * Reports a log changed without playback (a ListenBrainz import, a duplicate merge, a cleared or restored
+     * history): every reader keyed on [historyRevision] — For You, Statistics, Search, auto playlists — then rebuilds
+     * from the log, in every window of the app.
      */
     fun noteHistoryImported() {
         mutableHistoryRevision.value += 1L
