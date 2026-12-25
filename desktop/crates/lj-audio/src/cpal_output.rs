@@ -172,8 +172,21 @@ impl CpalOutput {
 
     /// The device that plays now, for the settings, the output level and [`Presence`].
     fn plays_on(&mut self, device: Option<OutputDevice>) {
+        #[cfg(target_os = "macos")]
+        if let Some((_, uid)) = device.as_ref().and_then(|d| d.id.as_str().split_once(':')) {
+            crate::coreaudio_ffi::watch_format(uid);
+        }
         self.presence.plays_on(device.clone(), Instant::now());
         self.selection.set_playing(device);
+    }
+
+    /// Whether the system default would be opened at another format than the stream was.
+    fn runs_otherwise(&self) -> bool {
+        let Some(opened) = self.opened.as_ref().map(|c| format_of(&c.config)) else {
+            return false;
+        };
+        let now = default_device().and_then(|d| choose_config(&d, opened, self.policy));
+        now.is_ok_and(|(config, _)| format_of(&config) != opened)
     }
 
     /// Whether the device that played was pulled out. One atomic read unless the stream was lost
@@ -517,6 +530,11 @@ impl AudioOutput for CpalOutput {
             if now.is_some() && now != self.selection.playing() {
                 self.plays_on(now);
             }
+            // The same device may run at another rate now, or with other channels: the player
+            // compares and opens again. (Elsewhere the stream itself says so, and it ends.)
+            if cfg!(target_os = "macos") && self.runs_otherwise() {
+                return Some(OutputEvent::DeviceChanged);
+            }
         }
         None
     }
@@ -566,6 +584,27 @@ mod tests {
             assert_eq!(news(kind, true), News::Lost);
             assert_eq!(news(kind, false), News::PlaysOn);
         }
+    }
+
+    /// A headset after a call: the same device, at its own rate again. Skipped on a machine
+    /// without any output device.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_default_device_that_runs_at_another_rate_is_opened_again() {
+        let mut out = CpalOutput::with_selection(
+            RatePolicy::KeepDevice,
+            OutputSelection::new(OutputChoice::SystemDefault),
+        );
+        if out.open(MUSIC).is_err() {
+            return;
+        }
+        crate::refresh_output_devices().ok();
+        assert_eq!(out.poll_event(), None, "as it was opened");
+        // As if it had been opened during the call.
+        let opened = out.opened.as_mut().expect("open");
+        opened.config.sample_rate = 1_234;
+        crate::refresh_output_devices().ok();
+        assert_eq!(out.poll_event(), Some(OutputEvent::DeviceChanged));
     }
 
     /// Opens (never starts: no stream, no sound) with a chosen device that cannot exist. Skipped

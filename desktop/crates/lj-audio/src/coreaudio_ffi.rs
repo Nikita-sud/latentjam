@@ -69,6 +69,8 @@ const HARDWARE_DEFAULT_OUTPUT: u32 = code(b"dOut");
 const DEVICE_UID: u32 = code(b"uid ");
 const DEVICE_TRANSPORT: u32 = code(b"tran");
 const DEVICE_DATA_SOURCE: u32 = code(b"ssrc");
+const DEVICE_NOMINAL_RATE: u32 = code(b"nsrt");
+const DEVICE_STREAM_FORMAT: u32 = code(b"sfmt");
 const CF_STRING_UTF8: u32 = 0x0800_0100;
 
 fn address(selector: u32, scope: u32) -> PropertyAddress {
@@ -94,6 +96,33 @@ unsafe extern "C" fn on_property(
     0
 }
 
+fn listen(object: u32, selector: u32, scope: u32) -> bool {
+    let a = address(selector, scope);
+    // SAFETY: a valid address and a listener with the signature Core Audio expects, which reads
+    // no client data.
+    unsafe { AudioObjectAddPropertyListener(object, &a, on_property, std::ptr::null_mut()) == 0 }
+}
+
+/// Listens to the rate and the channels of the device `uid` too, once for each device and as
+/// [`watch_devices`] does: cpal follows them only for a device opened by its id. A headset whose
+/// microphone is in use runs at a low rate, in mono, and goes back after the call.
+pub(crate) fn watch_format(uid: &str) {
+    static WATCHED: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+    if ON_CHANGE.get().is_none() {
+        return;
+    }
+    let of = |object: &u32| device_uid(*object).as_deref() == Some(uid);
+    let (Some(object), Ok(mut watched)) = (device_ids().into_iter().find(of), WATCHED.lock())
+    else {
+        return;
+    };
+    if !watched.contains(&object) {
+        watched.push(object);
+        listen(object, DEVICE_NOMINAL_RATE, SCOPE_GLOBAL);
+        listen(object, DEVICE_STREAM_FORMAT, SCOPE_OUTPUT);
+    }
+}
+
 /// Listens to the device list, the default output and the built-in output's data source for the life of the process (registered
 /// once and never removed, so no notice can arrive after its target is gone). Core Audio calls
 /// `on_change` on a thread of its own, and only when something changed.
@@ -101,14 +130,6 @@ pub(crate) fn watch_devices(on_change: fn()) -> bool {
     if ON_CHANGE.set(on_change).is_err() {
         return true;
     }
-    let listen = |object: u32, selector: u32, scope: u32| {
-        let a = address(selector, scope);
-        // SAFETY: a valid address and a listener with the signature Core Audio expects, which
-        // reads no client data.
-        unsafe {
-            AudioObjectAddPropertyListener(object, &a, on_property, std::ptr::null_mut()) == 0
-        }
-    };
     // Where the jack and the speakers are one device (older Macs), headphones pulled out change
     // neither the list nor the default, only what that device plays through.
     for object in device_ids() {
