@@ -368,16 +368,25 @@ impl SongOrders {
 /// Case-folded key with leading punctuation and article stripped; blanks sort last.
 ///
 /// A name with marked letters is keyed by its plain letters, with its own spelling behind them:
-/// "Élan" files beside "Elan" instead of after "Zebra", and the two still have different keys.
+/// "Élan" files beside "Elan" instead of after "Zebra", and the two still have different keys. A
+/// letter of its own alphabet that its code unit misfiles ("ї", after "я") is keyed by its place
+/// there ([`alphabet_fold::placed`]), and a name whose marks are characters of their own has the key
+/// of the same name in one piece ([`alphabet_fold::compose`]). For comparing only, never shown or
+/// saved.
 pub fn sort_key(value: Option<&str>) -> String {
     let lowered = kt::lowercase(shelved_name(value));
     if lowered.is_empty() {
         return LAST_SORT_KEY.to_string();
     }
-    match alphabet_fold::fold(&lowered) {
+    if lowered.is_ascii() {
+        return lowered;
+    }
+    let lowered = alphabet_fold::compose(lowered);
+    let folded = alphabet_fold::fold(&lowered);
+    let placed = alphabet_fold::placed(folded.as_deref().unwrap_or(&lowered));
+    match placed.or(folded) {
         None => lowered,
-        Some(folded) => {
-            let mut key = folded;
+        Some(mut key) => {
             key.push(SPELLING);
             key.push_str(&lowered);
             key
@@ -392,16 +401,24 @@ pub fn follows_in_title_order(previous: &str, next: &str) -> bool {
 }
 
 /// Index bucket: uppercase initial, "#" for digits, or "?" when no indexable name exists. The
-/// initial is the plain letter a marked one is filed under: one "E" for "Eagle" and "Élan".
+/// initial is the plain letter a marked one is filed under: one "E" for "Eagle" and "Élan". A
+/// letter of its own keeps its own bucket wherever its alphabet puts it.
 pub fn bucket(value: Option<&str>) -> String {
-    let Some(first) = shelved_name(value).chars().next() else {
+    let name = shelved_name(value);
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
         return "?".to_string();
     };
     if !kt::is_letter(first) {
         return "#".to_string();
     }
     // Lowered first, as the key is: a capital ẞ sorts with "ss" and must not get a bucket of its own.
-    let lowered = kt::lowercase(first.encode_utf8(&mut [0u8; 4]));
+    // The first letter alone, unless what follows it is a part of it.
+    let lowered = if chars.next().is_some_and(alphabet_fold::joins_previous) {
+        alphabet_fold::compose(kt::lowercase(name))
+    } else {
+        kt::lowercase(first.encode_utf8(&mut [0u8; 4]))
+    };
     let plain = match alphabet_fold::fold(&lowered) {
         Some(folded) => folded.chars().next(),
         None => lowered.chars().next(),
