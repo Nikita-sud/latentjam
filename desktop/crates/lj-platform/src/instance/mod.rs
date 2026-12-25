@@ -145,14 +145,9 @@ pub fn hand_over_to_running(data: &Path, cache: &Path, paths: &[PathBuf]) -> boo
 /// The first copy's way in for later starts.
 pub struct Listener(os::Server);
 
-/// Kept while the first copy serves; dropped (when the window has closed) it stops later starts
-/// from handing anything to this copy, which is ending.
+/// Kept while the first copy serves; dropped (first of all when the program ends) it stops later
+/// starts from handing anything to this copy.
 pub struct Serving(#[allow(dead_code)] os::Guard);
-
-impl Serving {
-    /// Stops later starts from handing anything to this copy (the same as dropping it).
-    pub fn end(self) {}
-}
 
 impl Listener {
     /// Serves later starts on a thread of its own, which waits in the system and does nothing
