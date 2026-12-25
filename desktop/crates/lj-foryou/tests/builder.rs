@@ -13,7 +13,8 @@ use lj_foryou::{
     BuildOptions, ForYouCaption, ForYouKicker, ForYouPage, ForYouPlaylist, ForYouSection,
     ForYouSectionKind, Stats,
 };
-use lj_history::types::{ListenEvent, TrackStats};
+use lj_history::types::{ListenEvent, TrackId, TrackStats};
+use lj_history::{HistorySessionTracker, Snapshot};
 use lj_smart::cluster::{
     LibraryWorld, LibraryWorldContent, LibraryWorldNameSource, LibraryWorldSemanticTitle,
 };
@@ -273,6 +274,82 @@ fn each_unfinished_recording_under_the_hero_keeps_the_place_it_was_left_at() {
         (row.cards[0].track.id.as_str(), row.cards[0].resume_at_ms),
         ("2", Some(1_500_000))
     );
+}
+
+/// The page after the recording "1", twelve hours long, was heard at `positions` (its place and
+/// the time since it began) and other music followed 1,000 ms after the last of them.
+fn page_after_a_recording(positions: &[(i64, i64)]) -> ForYouPage {
+    let library = [track("1", "A"), track("2", "B")];
+    let (book, music) = (TrackId::new("1"), TrackId::new("2"));
+    let began = NOW - DAY;
+    let mut tracker = HistorySessionTracker::default();
+    let mut ended = began;
+    for &(position, after) in positions {
+        ended = began + after;
+        let snapshot = Snapshot::new(Some(&book), position, 12 * HOUR, Some("OFF"), ended);
+        assert!(tracker.on_snapshot(&snapshot).is_none());
+    }
+    let left = tracker
+        .on_snapshot(&Snapshot::new(
+            Some(&music),
+            0,
+            200_000,
+            Some("OFF"),
+            ended + 1_000,
+        ))
+        .expect("the recording's listen");
+    page(&library, &Stats::new(), &[Arc::new(left)])
+}
+
+#[test]
+fn a_recording_goes_on_from_where_the_listener_went_back_to_and_not_from_the_furthest_point() {
+    const MINUTE: i64 = 60_000;
+    // Asleep until 3:00:00, back to 2:30:00, awake until 2:40:00, then other music.
+    let result = page_after_a_recording(&[
+        (0, 0),
+        (3 * HOUR, 3 * HOUR),
+        (150 * MINUTE, 3 * HOUR + 1_000),
+        (160 * MINUTE, 3 * HOUR + 10 * MINUTE + 1_000),
+    ]);
+    assert_eq!(hero_id(&result), Some("1"));
+    assert_eq!(result.hero.unwrap().resume_at_ms, Some(160 * MINUTE));
+}
+
+#[test]
+fn a_recording_restarted_on_the_way_to_the_row_before_keeps_the_place_it_had_reached() {
+    // Previous restarts the recording, and pressed again within three seconds it goes to the row
+    // before.
+    let result =
+        page_after_a_recording(&[(0, 0), (HOUR, HOUR), (0, HOUR + 100), (400, HOUR + 500)]);
+    assert_eq!(hero_id(&result), Some("1"));
+    assert_eq!(result.hero.unwrap().resume_at_ms, Some(HOUR));
+}
+
+#[test]
+fn a_place_too_early_to_go_on_from_gives_way_to_the_furthest_point() {
+    let library = [track("1", "A"), track("2", "B"), track("3", "C")];
+    let left = |id: &str, at: i64, left_at_ms: i64| {
+        Arc::new(ListenEvent {
+            left_at_ms: Some(left_at_ms),
+            ..ListenEvent::new(id, at, 900_000, Some(4_800_000), false, false)
+        })
+    };
+    let events = [
+        left("1", NOW - DAY, 44_999),
+        left("2", NOW - 2 * DAY, 45_000),
+        left("3", NOW - 3 * DAY, 600_000),
+    ];
+    let result = page(&library, &Stats::new(), &events);
+    assert_eq!(hero_id(&result), Some("1"));
+    assert_eq!(result.hero.as_ref().unwrap().resume_at_ms, Some(900_000));
+    // The cards under the hero go on from the same kind of place.
+    let row = section(&result, Continue).unwrap();
+    let places: Vec<(&str, Option<i64>)> = row
+        .cards
+        .iter()
+        .map(|c| (c.track.id.as_str(), c.resume_at_ms))
+        .collect();
+    assert_eq!(places, [("2", Some(45_000)), ("3", Some(600_000))]);
 }
 
 #[test]

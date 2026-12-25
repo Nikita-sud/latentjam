@@ -23,7 +23,7 @@ use crate::tag_io::Source;
 use crate::tag_model::{
     CoverEdit, CoverInfo, CoverPicture, TagEdits, TagFormat, TagRefusal, TagSnapshot,
 };
-use crate::vorbis_comments::{self, VorbisComments, VorbisEntry};
+use crate::vorbis_comments::{self, VorbisComments, VorbisEntry, VorbisFieldValues};
 use crate::write_plan::{self, OutputSegment, WritePlan, SPARE_BYTES};
 
 /// Separates the digest of bytes that are no page from the pages before them.
@@ -284,7 +284,17 @@ fn refused(source: &dyn Source, reason: TagRefusal) -> TagSnapshot {
     }
 }
 
+/// The tags as the editor shows and keeps them: a list of values whole.
 pub fn read(source: &dyn Source) -> TagSnapshot {
+    read_with(source, vorbis_comments::read_fields)
+}
+
+/// The tags as the library takes them ([`vorbis_comments::read_first_values`]).
+pub fn read_first_values(source: &dyn Source) -> TagSnapshot {
+    read_with(source, vorbis_comments::read_first_values)
+}
+
+fn read_with(source: &dyn Source, fields: fn(&[VorbisEntry]) -> VorbisFieldValues) -> TagSnapshot {
     let layout = match parse(source) {
         Err(reason) => return refused(source, reason),
         Ok(layout) => layout,
@@ -318,7 +328,7 @@ pub fn read(source: &dyn Source) -> TagSnapshot {
         .collect();
     pictures.sort_unstable();
     let kind = layout.kind;
-    vorbis_comments::read_fields(entries).to_snapshot(
+    fields(entries).to_snapshot(
         kind.format(),
         kind.label(),
         cover.as_ref().map(|(_, p)| CoverInfo::of(&p.data, &p.mime)),

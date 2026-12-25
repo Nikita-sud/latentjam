@@ -21,7 +21,7 @@ fn listen(id: &str, started_at: i64) -> ListenEvent {
         .with_listened_ms(60_000)
 }
 
-/// A v7 line: the fourteen fields this build reads, then two it does not know.
+/// A v7 line: the fourteen fields of v5, no place this build can read, and one it does not know.
 fn newer_line(id_hex: &str, started_at: i64) -> String {
     format!("v7|{id_hex}|{started_at}|60000|200000|1|0|4f4646|60000|USER_PICK||||1|tail-a|tail-b")
 }
@@ -119,8 +119,32 @@ fn a_newer_line_is_written_back_verbatim_while_its_listen_is_unchanged() {
     assert_eq!(
         TrackId::new("a"),
         again.all_events().unwrap()[0].track_id,
-        "the v5 fields are read from it again"
+        "the known fields are read from it again"
     );
+}
+
+#[test]
+fn a_newer_line_stands_for_its_listen_brought_back_without_the_place_it_was_left_at() {
+    let newer = "v7|61|1000|60000|200000|1|0|4f4646|60000|USER_PICK||||1|40000|tail".to_owned();
+    let store = memory(vec![newer.clone()]);
+    let history = ListeningHistory::new(store.clone());
+    let read = history.all_events().unwrap();
+    assert_eq!(Some(40_000), read[0].left_at_ms);
+    // As a backup holds it.
+    let without = ListenEvent {
+        left_at_ms: None,
+        ..(*read[0]).clone()
+    };
+    history.replace(vec![without]).unwrap();
+    assert_eq!(vec![newer], store.snapshot());
+    // Another place is another listen's.
+    let elsewhere = ListenEvent {
+        left_at_ms: Some(30_000),
+        ..(*read[0]).clone()
+    };
+    history.reload();
+    history.replace(vec![elsewhere.clone()]).unwrap();
+    assert_eq!(vec![elsewhere.serialize()], store.snapshot());
 }
 
 #[test]

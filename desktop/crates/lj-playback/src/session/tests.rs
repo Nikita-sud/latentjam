@@ -389,6 +389,39 @@ fn an_album_seam_is_not_crossfaded() {
     assert_eq!(out, expected);
 }
 
+/// New tags for the songs of the queue: nothing is opened again unless they change the seam.
+#[test]
+fn fresh_tags_open_nothing_again_but_the_song_whose_seam_they_change() {
+    let opener = TestOpener::default()
+        .with("a", ramp(144_000, 0))
+        .with("b", ramp(144_000, 2_000_000));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.set_crossfade_seconds(1);
+    session.play(vec![track("a"), track("b")], 0);
+    let mut out = left(&run(&mut session, &mut renderer, 48_000, 480));
+    let mut fresh = vec![track("a"), track("b")];
+    fresh[0].title = Some("A new title".into());
+    session.refresh_tracks(fresh.clone());
+    assert_eq!(session.queue(), fresh);
+    assert_eq!(session.position_ms(), 1_000);
+    assert_eq!(session.opener_mut().opened.len(), 2);
+    // Other rows are no fresh tags.
+    session.refresh_tracks(vec![track("b"), track("a")]);
+    assert_eq!(session.queue(), fresh);
+    // Two songs of an album in order: no crossfade between them.
+    for (t, n) in fresh.iter_mut().zip(1..) {
+        t.album = Some("Live".into());
+        t.artist = Some("Band".into());
+        t.track_number = Some(n);
+    }
+    session.refresh_tracks(fresh);
+    assert_eq!(session.opener_mut().opened.len(), 3);
+    out.extend(left(&run(&mut session, &mut renderer, 240_000, 480)));
+    let mut expected = expected_ramp(0, 0, 144_000);
+    expected.extend(expected_ramp(2_000_000, 0, 144_000));
+    assert_eq!(out, expected);
+}
+
 #[test]
 fn a_track_of_unknown_length_joins_without_an_overlap() {
     let mut spec = ramp(10_000, 0);

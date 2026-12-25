@@ -393,7 +393,8 @@ pub struct PlaybackSession<O: SourceOpener> {
     /// or none is left: thousands may fail in a row, each opened apart from the others.
     failures_ahead: Vec<PlaybackFailure>,
     /// Tracks that would not open while choosing the track after the current one: not tried again
-    /// for that until the queue is replaced, so a settings change does not report them anew.
+    /// for that until the queue is replaced or a row is started, so a settings change does not
+    /// report them anew.
     failed_ahead: HashSet<TrackId>,
     /// The renderer is paused and is to play the row being opened ([`play_row_on`](Self::play_row_on)).
     resume_with_row: bool,
@@ -406,8 +407,7 @@ pub struct PlaybackSession<O: SourceOpener> {
 struct PumpEntry {
     seq: u64,
     pump: DecoderPump,
-    track_id: TrackId,
-    title: Option<String>,
+    track: TrackDescriptor,
 }
 
 /// A track asked of [`SourceOpener::open_ahead`].
@@ -916,6 +916,12 @@ impl<O: SourceOpener> PlaybackSession<O> {
         } else if queued || opening {
             self.requeue();
         }
+        // A song on its way out (under a crossfade, behind the fade of a change by hand) is not
+        // opened again: it sounds as far as it was decoded, and leaves in silence.
+        let decks = self.current.iter().chain(&self.queued);
+        let kept: Vec<u64> = decks.chain(&self.withdrawn).map(|deck| deck.seq).collect();
+        self.pumps
+            .retain(|entry| kept.contains(&entry.seq) || !changed(&entry.track));
     }
 
     pub fn set_repeat_mode(&mut self, mode: RepeatMode) {
@@ -1059,6 +1065,34 @@ impl<O: SourceOpener> PlaybackSession<O> {
             rest.row = current_index.max(0) as usize;
         }
         self.requeue();
+    }
+
+    /// The queue's rows with what is known of their tracks now (tags edited since): the same tracks
+    /// in the same rows. What is open stays open; only where the new tags change how the song after
+    /// the current one comes in (an album's seam is not crossfaded) is that one queued anew.
+    pub fn refresh_tracks(&mut self, tracks: Vec<TrackDescriptor>) {
+        let rows = self.queue.iter().map(|t| &t.id);
+        if !tracks.iter().map(|t| &t.id).eq(rows) {
+            return;
+        }
+        let fades = self.fades_into_next();
+        self.queue = tracks;
+        if let Some(opening) = self.opening.as_mut() {
+            if let Some(fresh) = self.queue.get(opening.row as usize) {
+                opening.track = fresh.clone();
+            }
+        }
+        if self.fades_into_next() != fades {
+            self.requeue();
+        }
+    }
+
+    /// Whether the track to follow the current one comes in under its end; `None` without one.
+    fn fades_into_next(&self) -> Option<bool> {
+        let queued = self.queued.as_ref().map(|deck| deck.index);
+        let next = queued.or(self.opening.as_ref().map(|opening| opening.row))?;
+        let current = self.queue.get(self.current.as_ref()?.index as usize)?;
+        Some(self.fades(current, self.queue.get(next as usize)?))
     }
 
     pub fn queue(&self) -> &[TrackDescriptor] {
@@ -1221,9 +1255,9 @@ impl<O: SourceOpener> PlaybackSession<O> {
             if let Some(error) = entry.pump.take_error() {
                 // The track ends where its file broke; the queue goes on with the next one.
                 failures.push(PlaybackFailure {
-                    track_id: entry.track_id.clone(),
+                    track_id: entry.track.id.clone(),
                     unsupported_format: false,
-                    title: entry.title.clone(),
+                    title: entry.track.title.clone(),
                     message: Some(error.to_string()),
                 });
             }
@@ -1327,6 +1361,8 @@ impl<O: SourceOpener> PlaybackSession<O> {
     /// Opens `place`, or the first row that opens from it on as `search` says, from its start. When
     /// none does, false, and everything stays as it is: what sounds goes on.
     fn start_row(&mut self, place: &Place, search: Search) -> bool {
+        // Files that were not there may be by now (a drive plugged in again).
+        self.failed_ahead.clear();
         let size = self.queue.len() as i32;
         let row = place.row as i32;
         let direction = if search == Search::Previous { -1 } else { 1 };
@@ -1404,8 +1440,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
                     self.pumps.push(PumpEntry {
                         seq,
                         pump,
-                        track_id: track.id.clone(),
-                        title: track.title.clone(),
+                        track: track.clone(),
                     });
                 }
                 let rate = self.format.sample_rate as u64;

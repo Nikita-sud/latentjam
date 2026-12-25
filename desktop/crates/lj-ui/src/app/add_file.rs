@@ -216,13 +216,23 @@ impl App {
         Task::run(rx, |m| m)
     }
 
-    /// `to` is in a music folder now: the library is read again.
+    /// `to` is in a music folder now: the library is read again. A song hidden there before keeps
+    /// its place in the hidden list after its file is gone; the listener asks for this file, so
+    /// it is shown.
     fn file_added(&mut self, from: PathBuf, to: PathBuf) -> Task<Message> {
+        let id = lj_core::track_key(&to).0;
+        let stores = &mut self.x.stores;
+        let shown = if stores.hidden_set.contains(&id) || !stores.hidden_known {
+            stores.unhide(&[id])
+        } else {
+            Ok(())
+        };
         self.send(Command::FileAdded { from, to });
-        Task::batch([
-            self.tell(s::added_to_library().to_string()),
-            self.start_scan(),
-        ])
+        let told = match shown {
+            Ok(()) => self.tell(s::added_to_library().to_string()),
+            Err(e) => self.not_saved("hidden tracks", &e),
+        };
+        Task::batch([told, self.start_scan()])
     }
 
     fn already_added(&mut self, at: &Path) -> Task<Message> {

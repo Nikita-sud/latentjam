@@ -104,6 +104,9 @@ fn event(rng: &mut Rng, index: usize) -> ListenEvent {
             origin.pick_surface = Some(PickSurface::ALL[rng.below(5)]);
         }
         e = e.with_origin(origin);
+        if e.played_ms > 0 && rng.below(3) == 0 {
+            e.left_at_ms = Some(rng.below(e.played_ms as usize) as i64);
+        }
     }
     e
 }

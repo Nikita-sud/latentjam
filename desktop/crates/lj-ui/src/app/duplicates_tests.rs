@@ -1707,7 +1707,8 @@ fn hidden_tracks_that_could_not_be_read_forget_no_merge() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// [`Three`] with the Trash chosen; the merge's `nth` write of `step` (from 1, one a group) is
+/// [`Three`] with the Trash chosen; the merge's `nth` write of `step` (from 1; a list's is one a
+/// group, the log's one for all) is
 /// refused: a playlist or the hearts changed under it ("Playlist changed…", "Favorites
 /// changed…"), or the log cannot be written. No file is asked for, every file stays where it
 /// is, what was merged is said and has its Undo, and the Undo puts it all back.
@@ -1839,13 +1840,8 @@ fn hearts_changed_under_the_second_group_move_no_file() {
 }
 
 #[test]
-fn a_log_that_cannot_be_written_for_the_second_group_moves_no_file() {
-    a_merge_that_stops("stop-log", Step::Log, 2);
-}
-
-#[test]
-fn a_log_that_cannot_be_written_for_the_first_group_moves_no_file() {
-    a_merge_that_stops("stop-log-first", Step::Log, 1);
+fn a_log_that_cannot_be_written_moves_no_file() {
+    a_merge_that_stops("stop-log", Step::Log, 1);
 }
 
 // ----- A plain merge stopped part-way: its record, and its finish at the next start -----
@@ -2048,7 +2044,7 @@ fn a_merge_cut_off_at_the_hearts_is_finished_at_the_next_start() {
 
 #[test]
 fn a_merge_cut_off_at_the_log_is_finished_at_the_next_start() {
-    cut_everywhere("cut-log", Step::Log, 3);
+    cut_everywhere("cut-log", Step::Log, 1);
 }
 
 #[test]
@@ -2482,7 +2478,7 @@ fn a_merge_into_a_track_gone_since_is_not_finished() {
 #[test]
 fn a_stopped_merge_is_finished_over_what_other_songs_got_since() {
     let whole = merged_whole("others-since");
-    let three = stopped_three("others-since", Step::Log, 2);
+    let three = stopped_three("others-since", Step::Log, 1);
     let data = three.data.clone();
     let history = log_in(&data);
     history.record(played("another song", 50_000)).unwrap();

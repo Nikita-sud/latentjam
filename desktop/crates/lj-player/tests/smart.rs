@@ -663,3 +663,128 @@ fn rows_planned_without_the_seeds_sound_are_planned_again_only_while_it_plays() 
     assert_eq!(requests.only().seed.id, id("t2"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The library's track of `t`, its title edited.
+fn retitled(t: &TrackDescriptor, title: &str) -> lj_core::Track {
+    let path = std::path::PathBuf::from(t.audio_uri.clone().unwrap());
+    let tags = lj_core::TagInfo {
+        title: Some(title.into()),
+        duration_ms: 2_000,
+        ..Default::default()
+    };
+    lj_core::Track {
+        id: t.id.clone(),
+        ..lj_core::Track::from_tags(path, tags, 0, 0)
+    }
+}
+
+/// Tags edited while SMART chooses: what it chooses joins the queue all the same, both songs under
+/// their new titles.
+#[test]
+fn edited_tags_do_not_lose_the_track_smart_is_choosing() {
+    let dir = temp_dir("smart-edited");
+    let all = tracks(&dir, 3, 2.0);
+    let (mut rig, requests) = smart_rig(None);
+    rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+    rig.send(Command::PlayTracks {
+        tracks: all.clone(),
+        index: 0,
+    });
+    let first = requests.only();
+    rig.send(Command::SetLibrary(Arc::from(vec![
+        retitled(&all[0], "new t0"),
+        retitled(&all[1], "new t1"),
+    ])));
+    assert!(requests.take().is_empty(), "it is choosing already");
+    rig.send(answer(&first, &all[1], 1));
+    let s = state(&mut rig);
+    let titles: Vec<_> = s.queue.iter().filter_map(|t| t.title.as_deref()).collect();
+    assert_eq!(titles, ["new t0", "new t1"]);
+    let second = requests.only();
+    assert_eq!(second.seed.title.as_deref(), Some("new t1"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// After a restart nobody remembers which rows were queued by hand or belong to a For You row: a
+/// changed SMART setting still takes only SMART's own.
+#[test]
+fn a_policy_change_after_a_restart_drops_only_smart_rows() {
+    let dir = temp_dir("smart-curated-restart");
+    let data = dir.join("data");
+    let all = tracks(&dir, 8, 2.0);
+    {
+        let (mut rig, requests) = smart_rig(Some(data.clone()));
+        rig.send(Command::SetSmartQueueLength(4));
+        rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+        rig.send(Command::PlayInOrder {
+            tracks: all[..3].to_vec(),
+            index: 0,
+        });
+        let first = requests.only();
+        rig.send(answer(&first, &all[5], 1));
+        rig.send(Command::AddToQueue(vec![all[7].clone()]));
+        rig.send(Command::Shutdown);
+    }
+    let (mut rig, _requests) = smart_rig(Some(data));
+    let before = ["id:t0", "id:t1", "id:t2", "id:t5", "id:t7"];
+    assert_eq!(ids(&state(&mut rig)), before);
+    rig.send(Command::InvalidateSmartFuture);
+    assert_eq!(ids(&state(&mut rig)), ["id:t0", "id:t1", "id:t2", "id:t7"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The song ended while SMART was choosing the next, and the listener presses shuffle: the music
+/// goes on with the next row of the new order. Not once they have paused.
+#[test]
+fn a_mode_change_at_the_end_of_a_song_smart_had_no_next_for_yet_plays_on() {
+    let dir = temp_dir("smart-ended-mode");
+    let all = tracks(&dir, 4, 0.5);
+    for mode in [ShuffleMode::Off, ShuffleMode::On] {
+        for paused in [false, true] {
+            let (mut rig, requests) = smart_rig(None);
+            rig.send(Command::SetSmartQueueLength(1));
+            rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+            rig.send(Command::PlayTracks {
+                tracks: all.clone(),
+                index: 0,
+            });
+            let _ = requests.only();
+            rig.run_ms(1_500);
+            assert!(!state(&mut rig).playing, "the queue ran out");
+            if paused {
+                rig.send(Command::Pause);
+            }
+            rig.send(Command::SetShuffleMode(mode));
+            let s = state(&mut rig);
+            assert_eq!(s.queue.len(), 4);
+            assert_eq!(s.playing, !paused, "{mode:?}");
+            assert_eq!(s.queue_index, i32::from(!paused), "{mode:?}");
+            if !paused {
+                let heard = rig.run_ms(200);
+                assert!(heard.iter().any(|s| *s > 0.05), "{mode:?}");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The sleep timer stopped the music at the end of the song: what SMART adds then does not start.
+#[test]
+fn a_track_smart_adds_after_the_sleep_timer_ended_the_music_stays_silent() {
+    let dir = temp_dir("smart-asleep");
+    let all = tracks(&dir, 3, 0.5);
+    let (mut rig, requests) = smart_rig(None);
+    rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+    rig.send(Command::PlayTracks {
+        tracks: all.clone(),
+        index: 0,
+    });
+    let r = requests.only();
+    rig.send(Command::SleepTimer(lj_player::SleepRequest::EndOfTrack));
+    rig.run_ms(1_500);
+    rig.send(answer(&r, &all[1], 1));
+    let s = state(&mut rig);
+    assert_eq!(s.queue.len(), 2);
+    assert_eq!((s.playing, s.queue_index), (false, 0));
+    let _ = std::fs::remove_dir_all(&dir);
+}

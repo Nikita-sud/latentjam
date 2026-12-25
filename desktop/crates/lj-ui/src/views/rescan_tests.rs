@@ -751,3 +751,83 @@ fn dialog_song(a: &App) -> Option<String> {
         _ => None,
     }
 }
+
+/// The player's report: `song` plays for the `number`-th start, 20 s long, at `position_ms`.
+fn plays(a: &mut App, song: &str, number: i64, position_ms: i64) {
+    queue(a, &["A", "B"], i32::from(song == "B"));
+    let mut state = a.ps.clone();
+    if let Some(t) = state.track.as_mut() {
+        t.duration_ms = Some(20_000);
+    }
+    state.duration_ms = 20_000;
+    state.play_number = Some(number);
+    state.position_ms = position_ms;
+    let _ = a.update(Message::Player(Box::new(state)));
+}
+
+/// What a press goes on doing belongs to the song it was made in: the end of the song ends it.
+#[test]
+fn an_arrow_held_to_an_end_of_the_song_leaves_what_plays_next_alone() {
+    use iced::keyboard::{key::Named, Key, Modifiers};
+    let root = scratch("rescan-held");
+    let mut a = window(&root, six());
+    let _ = a.update(Message::Go(Page::Tracks));
+    let press = |a: &mut App, k: Named| {
+        let _ = a.update(Message::Key(Key::Named(k), Modifiers::empty()));
+        a.ps.position_ms
+    };
+    let held = |a: &mut App, k: Named, m: Modifiers| {
+        let _ = a.update(Message::KeyHeld(Key::Named(k), m));
+        a.ps.position_ms
+    };
+    let none = Modifiers::empty();
+    let (left, right) = (Named::ArrowLeft, Named::ArrowRight);
+
+    plays(&mut a, "A", 1, 0);
+    assert_eq!(press(&mut a, right), 5_000);
+    assert_eq!(held(&mut a, right, none), 10_000);
+    // Repeat one: the song begins again before the end the tags tell.
+    plays(&mut a, "A", 2, 0);
+    assert_eq!(held(&mut a, right, none), 0);
+    assert_eq!(press(&mut a, right), 5_000);
+    assert_eq!(held(&mut a, right, Modifiers::SHIFT), 20_000);
+    plays(&mut a, "B", 3, 1_000);
+    assert_eq!(held(&mut a, right, none), 1_000);
+    assert_eq!(press(&mut a, right), 6_000);
+
+    // Held at the start, the song is not begun again and again.
+    assert_eq!(press(&mut a, left), 1_000);
+    assert_eq!(held(&mut a, left, none), 0);
+    plays(&mut a, "B", 3, 2_000);
+    assert_eq!(held(&mut a, left, none), 2_000);
+
+    // A heart is given once.
+    let f = || Key::Character("f".into());
+    let _ = a.update(Message::Key(f(), none));
+    let _ = a.update(Message::KeyHeld(f(), none));
+    assert_eq!(a.x.stores.favorite_list.len(), 1);
+}
+
+/// A flick over the seek line goes on by itself; it too ends with the song.
+#[test]
+fn the_wheel_turned_to_the_end_of_the_song_leaves_the_next_one_alone() {
+    use crate::app::clock::Clock;
+    let root = scratch("rescan-wheel");
+    let mut a = window(&root, six());
+    let turn = |a: &mut App, at: i64, dy: f32| {
+        let zone = lj_platform::LocalZone::utc_fallback();
+        a.set_clock(Clock::pinned(1_797_424_200_000 + at, zone));
+        let _ = a.update(Message::SeekWheel(dy));
+        a.ps.position_ms
+    };
+    plays(&mut a, "A", 1, 10_000);
+    assert_eq!(turn(&mut a, 0, 1.0), 15_000);
+    assert_eq!(turn(&mut a, 16, 0.5), 20_000);
+    plays(&mut a, "B", 2, 0);
+    // Each turn is near the one before, however long it takes in all.
+    assert_eq!(turn(&mut a, 200, 0.5), 0);
+    assert_eq!(turn(&mut a, 400, 0.5), 0);
+    assert_eq!(turn(&mut a, 1_000, 1.0), 5_000);
+    // Back at once is meant.
+    assert_eq!(turn(&mut a, 1_016, -1.0), 0);
+}

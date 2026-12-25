@@ -448,7 +448,7 @@ enum Step {
     Playlist,
     /// The hearts, by compare-and-swap.
     Favorites,
-    /// A rewrite of the log (after the lists of its group).
+    /// The rewrite of the log (one, after the lists of every group).
     Log,
     /// With the Trash, after the files: the copies whose files went are shown again.
     Unhide,
@@ -755,6 +755,10 @@ fn copies_now(
     let recorded: HashSet<&str> = merges.copies().collect();
     let lists = playlists_in(dir).all().ok()?;
     let events = history.all_events().ok()?;
+    let mut listens: HashMap<&str, usize> = HashMap::new();
+    for event in &events {
+        *listens.entry(event.track_id.as_str()).or_default() += 1;
+    }
     Some(
         record
             .pairs()
@@ -768,10 +772,7 @@ fn copies_now(
                     .iter()
                     .map(|p| p.track_ids.iter().filter(|t| *t == copy).count())
                     .sum(),
-                listens: events
-                    .iter()
-                    .filter(|e| e.track_id.as_str() == copy)
-                    .count(),
+                listens: listens.get(copy.as_str()).copied().unwrap_or(0),
             })
             .collect(),
     )

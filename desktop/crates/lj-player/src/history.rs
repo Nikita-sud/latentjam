@@ -131,6 +131,9 @@ pub struct HistoryRecorder {
     /// Tests: the held listens' files cannot be removed (a busy file on Windows).
     #[cfg(test)]
     held_delete_fails: bool,
+    /// Tests: a listen appended to the held file is written, and then not synced.
+    #[cfg(test)]
+    held_sync_fails: bool,
     /// Tests: [`HistoryRecorder::forget`] ends after this many of its steps, as a power cut would.
     #[cfg(test)]
     stops_after: Option<usize>,
@@ -144,6 +147,15 @@ fn one_of(counts: &mut HashMap<ListenEvent, usize>, event: &ListenEvent) -> bool
             true
         }
         None => false,
+    }
+}
+
+/// `event` without the place it was left at. A backup does not carry the place, so a log restored
+/// from one holds the listen without it.
+fn without_place(event: &ListenEvent) -> ListenEvent {
+    ListenEvent {
+        left_at_ms: None,
+        ..event.clone()
     }
 }
 
@@ -216,6 +228,8 @@ impl HistoryRecorder {
             data_dir: data_dir.to_path_buf(),
             #[cfg(test)]
             held_delete_fails: false,
+            #[cfg(test)]
+            held_sync_fails: false,
             #[cfg(test)]
             stops_after: None,
         };
@@ -751,10 +765,11 @@ impl HistoryRecorder {
     /// only once every listen of them is in the log. A listen of the spare file that the first
     /// holds too (an append there that failed only at its sync) is one listen.
     ///
-    /// A listen is told apart by all its fields: two listens of one track that started in the
-    /// same millisecond and played as long are one. A line of a file that is no listen (a
-    /// damaged one, the end of a write a stop cut off) is not lost: that file is kept aside,
-    /// under `<name>.bad`, instead of removed.
+    /// A listen is told from the log's by all its fields but the place it was left at
+    /// ([`without_place`]): two listens of one track that started in the same millisecond and
+    /// played as long are one. A line of a file that is no listen (a damaged one, the end of a
+    /// write a stop cut off) is not lost: that file is kept aside, under `<name>.bad`, instead of
+    /// removed.
     ///
     /// Not while a "Clear history" is unfinished: the files may hold listens it is still to
     /// clear, and those must not get into the log. The listens held since stay there meanwhile.
@@ -792,7 +807,7 @@ impl HistoryRecorder {
         match self.history.all_events() {
             Ok(all) => {
                 for event in all.iter().filter(|e| starts.contains(&e.started_at_ms)) {
-                    *in_log.entry((**event).clone()).or_default() += 1;
+                    *in_log.entry(without_place(event)).or_default() += 1;
                 }
             }
             Err(e) => {
@@ -801,7 +816,7 @@ impl HistoryRecorder {
             }
         }
         for event in events {
-            if one_of(&mut in_log, &event) {
+            if one_of(&mut in_log, &without_place(&event)) {
                 continue;
             }
             if let Err(e) = self.history.record(event) {
@@ -1017,13 +1032,20 @@ impl HistoryRecorder {
         }
         if let Some(held) = self.held.as_mut() {
             // Kept on disk at once, beside the log (no restore touches that file); in memory
-            // only when that fails. SMART's log hears of it now, in its order among the states.
-            match self.held_file.append(&event.serialize()) {
-                Ok(()) => self.held_on_disk = true,
-                Err(e) => {
-                    eprintln!("[history] a held listen is kept in memory only: {e}");
-                    held.push(event.clone());
-                }
+            // too when that fails. SMART's log hears of it now, in its order among the states.
+            let kept = self.held_file.append(&event.serialize());
+            #[cfg(test)]
+            let kept = if self.held_sync_fails {
+                Err(std::io::Error::other("not synced (test)"))
+            } else {
+                kept
+            };
+            // Also when it failed: the line may be there all the same, not synced. Whoever adds
+            // the listen from memory looks in the file first.
+            self.held_on_disk = true;
+            if let Err(e) = kept {
+                eprintln!("[history] a held listen is kept in memory too: {e}");
+                held.push(event.clone());
             }
             self.smart_log.on_listen(&event, by_pause, at_ms);
             return;
@@ -1375,6 +1397,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A held listen that is in the log already is not added again when the log was put back from
+    /// a backup since, which does not carry the place the listener went back to.
+    #[test]
+    fn a_held_listen_restored_without_its_place_is_not_added_twice() {
+        let dir = scratch("held-place");
+        let plain = listen("a", 3_000).with_origin(lj_history::types::ListenOrigin::default());
+        let left = ListenEvent {
+            left_at_ms: Some(20_000),
+            ..plain.clone()
+        };
+        let log = plain.serialize() + "\n";
+        std::fs::write(dir.join("listening_history.log"), &log).unwrap();
+        std::fs::write(dir.join(HELD_LISTENS_FILE), left.serialize() + "\n").unwrap();
+        let recorder = HistoryRecorder::in_directory(&dir);
+        assert_eq!(ids(&recorder), ["a"]);
+        assert!(!dir.join(HELD_LISTENS_FILE).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A line of the held file that is no listen (damaged, or the end of an append a stop cut
     /// off) is kept aside with the file; the good ones land in the log.
     #[test]
@@ -1656,6 +1697,29 @@ mod tests {
         let recorder = HistoryRecorder::in_directory(&dir);
         assert_eq!(ids(&recorder), ["a"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The first held listen's append fails at its sync, the line written: the listen is kept in
+    /// memory too, and neither a quit nor the end of the restore writes it a second time.
+    #[test]
+    fn a_held_listen_written_but_not_synced_is_counted_once() {
+        for quits in [true, false] {
+            let dir = scratch(&format!("held-unsynced-{quits}"));
+            let mut recorder = HistoryRecorder::in_directory(&dir);
+            recorder.hold();
+            recorder.held_sync_fails = true;
+            recorder.write(listen("a", 3_000), false, 3_000);
+            assert_eq!(recorder.held.as_ref().map(Vec::len), Some(1));
+            if quits {
+                recorder.quit();
+            } else {
+                recorder.release();
+            }
+            drop(recorder);
+            let recorder = HistoryRecorder::in_directory(&dir);
+            assert_eq!(ids(&recorder), ["a"], "quits: {quits}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     /// Makes `path` refuse appends, as long as what is returned lives: the file is made read-only

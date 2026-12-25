@@ -490,3 +490,13 @@ fn a_chained_stream_is_refused_during_a_rewrite_before_anything_is_replaced() {
         other => panic!("expected a refusal, got {other:?}"),
     }
 }
+
+#[test]
+fn several_album_artists_are_shown_and_the_library_takes_the_first() {
+    let file = fixtures::opus(&[("ALBUMARTIST", "A"), ("ALBUMARTIST", "B")], 500);
+    let source = lj_tags::ByteArraySource::new(&file);
+    let shown = lj_tags::read_tags_to_show(&source).unwrap().unwrap();
+    assert_eq!(Some("A; B"), shown.album_artist.as_deref());
+    let scanned = lj_tags::read_tags(&source).unwrap().unwrap();
+    assert_eq!(Some("A"), scanned.album_artist.as_deref());
+}

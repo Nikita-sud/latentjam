@@ -504,3 +504,101 @@ fn a_row_of_broken_files_is_told_of_at_once() {
     }
     assert_eq!(session.opener_mut().asked(), ["x", "y", "b"]);
 }
+
+/// A drive that was away and is back: its songs play one after another again, not one per press.
+#[test]
+fn songs_that_were_away_follow_one_another_once_they_are_back() {
+    let opener = TestOpener::default().with("a", level(4_800, 0.1));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.play(row(&["a", "b", "c"]), 0);
+    run(&mut session, &mut renderer, 9_600, 48);
+    assert_eq!(shown(&session), (false, 0, Some("a".into())));
+    let specs = &mut session.opener_mut().specs;
+    specs.insert("b".into(), level(4_800, 0.2));
+    specs.insert("c".into(), level(48_000, 0.3));
+    session.resume();
+    let out = left(&run(&mut session, &mut renderer, 9_600, 48));
+    assert_eq!(shown(&session), (true, 2, Some("c".into())));
+    assert_eq!(out[9_599], 0.3);
+}
+
+/// Ten seconds at one level; once its file was written anew, what an open decoder reads of it is
+/// noise.
+struct Rewritten {
+    level: f32,
+    left: u64,
+    written: Arc<AtomicBool>,
+}
+
+const REWRITTEN_MS: u64 = 10_000;
+
+impl lj_core::Decoder for Rewritten {
+    fn format(&self) -> PcmFormat {
+        config(false).format
+    }
+    fn duration_ms(&self) -> Option<u64> {
+        Some(REWRITTEN_MS)
+    }
+    fn read(&mut self, out: &mut Vec<f32>) -> lj_core::Result<usize> {
+        let frames = self.left.min(1_152);
+        self.left -= frames;
+        let noise = self.written.load(Ordering::SeqCst);
+        out.clear();
+        out.resize(frames as usize * 2, if noise { -0.9 } else { self.level });
+        Ok(frames as usize)
+    }
+    fn seek(&mut self, ms: u64) -> lj_core::Result<u64> {
+        self.left = REWRITTEN_MS.saturating_sub(ms) * 48;
+        Ok(ms)
+    }
+}
+
+/// The songs a (0.4), whose file is written anew once the flag says so, and b (0.2).
+struct Rewriting(Arc<AtomicBool>);
+
+impl DecoderFactory for Rewriting {
+    fn open(&self, path: &Path) -> lj_core::Result<Box<dyn lj_core::Decoder>> {
+        let (level, written) = if path == Path::new("a") {
+            (0.4, self.0.clone())
+        } else {
+            (0.2, Arc::default())
+        };
+        Ok(Box::new(Rewritten {
+            level,
+            left: REWRITTEN_MS * 48,
+            written,
+        }))
+    }
+}
+
+/// Tags are saved into the song that is leaving under a crossfade, in the queue or out of it by
+/// now: it falls silent, and the song that came in plays on.
+#[test]
+fn a_song_written_anew_as_it_fades_out_makes_no_noise() {
+    for in_queue in [true, false] {
+        let written = Arc::new(AtomicBool::new(false));
+        let opener = DecoderOpener {
+            factory: Rewriting(written.clone()),
+            format: config(false).format,
+            ring_frames: 4_096,
+        };
+        let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+        session.set_crossfade_seconds(3);
+        let mut songs = row(&["a", "b"]);
+        for song in &mut songs {
+            song.audio_uri = Some(song.id.0.clone());
+        }
+        session.play(songs.clone(), 0);
+        run(&mut session, &mut renderer, 360_000, 480);
+        assert_eq!(shown(&session).1, 1, "half a second into the crossfade");
+        if !in_queue {
+            session.edit_queue(songs[1..].to_vec(), 0);
+        }
+        written.store(true, Ordering::SeqCst);
+        session.reread(|t| t.audio_uri.as_deref() == Some("a"));
+        let out = left(&run(&mut session, &mut renderer, 240_000, 480));
+        assert!(out.iter().all(|s| *s >= 0.0), "noise, in queue {in_queue}");
+        assert_eq!(out[239_999], 0.2, "in queue {in_queue}");
+        assert_eq!(session.position_ms(), 5_500, "in queue {in_queue}");
+    }
+}

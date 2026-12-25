@@ -10,7 +10,7 @@
 // end on a thread of its own, and its question was the window's own dialog, not a system prompt
 // that could open over another page. The undo tests at the end are the desktop's own.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::io;
 
@@ -682,6 +682,166 @@ fn not_in_smart_set_on_a_copy_that_went_follows_the_song_to_the_track_that_was_k
         .map(|i| i.as_str().to_owned())
         .collect();
     assert_eq!(ids, set(&["mp3", "other", "flac"]));
+}
+
+// --- One rewrite of the log for all groups ---
+
+/// A log that counts its rewrites, and refuses them while `full`.
+struct CountedHistory<'a> {
+    log: &'a History,
+    rewrites: Cell<usize>,
+    full: Cell<bool>,
+}
+
+impl<'a> CountedHistory<'a> {
+    fn new(log: &'a History) -> Self {
+        CountedHistory {
+            log,
+            rewrites: Cell::new(0),
+            full: Cell::new(false),
+        }
+    }
+}
+
+impl MergeHistory for CountedHistory<'_> {
+    fn rewrite(&self, rewrite: &mut LogRewrite<'_>) -> lj_history::Result<()> {
+        self.rewrites.set(self.rewrites.get() + 1);
+        if self.full.get() {
+            return Err(lj_history::Error::Io(io::Error::other("disk full")));
+        }
+        MergeHistory::rewrite(self.log, rewrite)
+    }
+}
+
+#[test]
+fn the_log_is_rewritten_once_for_all_groups() {
+    let log = history_of(&[
+        listen("2", 100, true),
+        listen("9", 200, true),
+        listen("4", 300, true),
+        listen("6", 400, true),
+        listen("5", 500, true),
+    ]);
+    let before = log.all_events().unwrap();
+    let history = CountedHistory::new(&log);
+    let p = playlists();
+    p.create("Mix", &["2", "4", "6"].map(TrackId::new)).unwrap();
+    let announced = Cell::new(0);
+    let outcome = perform_duplicate_merge(
+        &[
+            selection("1", "2"),
+            selection("3", "4"),
+            selection("5", "6"),
+        ],
+        &p,
+        &hearts(&[]),
+        &history,
+        MergeHooks {
+            hide: Box::new(|copies| {
+                // Out of sight only when their listens are safe.
+                assert_eq!(track_ids(&log), strings(&["1", "9", "3", "5", "5"]));
+                let ids: Vec<String> = copies.iter().map(|t| t.id.0.clone()).collect();
+                assert_eq!(ids, strings(&["2", "4", "6"]));
+                Ok(())
+            }),
+            listens_moved: Box::new(|| announced.set(announced.get() + 1)),
+            ..MergeHooks::default()
+        },
+    );
+    assert!(outcome.error.is_none());
+    assert_eq!(history.rewrites.get(), 1);
+    assert_eq!(announced.get(), 1);
+    assert_eq!(outcome.listens_moved, 3);
+    assert_eq!(rows(&p), strings(&["1", "3", "5"]));
+
+    let report = undo_merge::<MemoryLinesStore>(&outcome.journal, &p, &hearts(&[]), &history, None);
+    assert!(report.error.is_none());
+    assert_eq!(history.rewrites.get(), 2);
+    assert_eq!(log.all_events().unwrap(), before);
+    assert_eq!(rows(&p), strings(&["2", "4", "6"]));
+}
+
+#[test]
+fn listens_go_through_a_kept_track_that_goes_itself_and_come_back_to_their_own_copy() {
+    // 1 into 2, then 2 into 3; 4 is named by two groups and went with the first.
+    let log = history_of(&[
+        listen("1", 100, true),
+        listen("2", 200, true),
+        listen("3", 300, true),
+        listen("4", 400, true),
+    ]);
+    let before = log.all_events().unwrap();
+    let history = CountedHistory::new(&log);
+    let outcome = perform_duplicate_merge(
+        &[
+            selection("2", "1"),
+            selection("3", "2"),
+            selection("5", "4"),
+            selection("6", "4"),
+        ],
+        &playlists(),
+        &hearts(&[]),
+        &history,
+        MergeHooks::default(),
+    );
+    assert!(outcome.error.is_none());
+    assert_eq!(history.rewrites.get(), 1);
+    assert_eq!(track_ids(&log), strings(&["3", "3", "3", "5"]));
+    let moves: Vec<(&str, &str)> = (outcome.journal.listens.iter())
+        .map(|m| (m.from.as_str(), m.to.as_str()))
+        .collect();
+    assert_eq!(moves, [("1", "3"), ("2", "3"), ("4", "5")]);
+    let report = undo_merge::<MemoryLinesStore>(
+        &outcome.journal,
+        &playlists(),
+        &hearts(&[]),
+        &history,
+        None,
+    );
+    assert!(report.error.is_none());
+    assert_eq!(log.all_events().unwrap(), before);
+}
+
+#[test]
+fn a_merge_whose_listens_could_not_move_hides_nothing_and_can_be_undone_or_repeated() {
+    let log = history_of(&[listen("2", 100, true), listen("4", 200, true)]);
+    let history = CountedHistory::new(&log);
+    history.full.set(true);
+    let p = playlists();
+    p.create("Mix", &["2", "4"].map(TrackId::new)).unwrap();
+    let favorites = hearts(&["4"]);
+    let merges = [selection("1", "2"), selection("3", "4")];
+    let outcome = perform_duplicate_merge(
+        &merges,
+        &p,
+        &favorites,
+        &history,
+        MergeHooks {
+            hide: Box::new(|_| panic!("their listens are still theirs")),
+            copies_merged: Box::new(|_| panic!("no copy is merged")),
+            ..MergeHooks::default()
+        },
+    );
+    assert!(matches!(outcome.error, Some(MergeError::History(_))));
+    assert_eq!(history.rewrites.get(), 1);
+    assert_eq!(outcome.listens_moved, 0);
+    let journal = &outcome.journal;
+    assert!(journal.merged.is_empty() && journal.hidden.is_empty() && journal.listens.is_empty());
+    assert_eq!(track_ids(&log), strings(&["2", "4"]));
+    // The rows and hearts that moved are in the journal: the undo needs no log for them.
+    assert_eq!(rows(&p), strings(&["1", "3"]));
+    let report = undo_merge::<MemoryLinesStore>(journal, &p, &favorites, &history, None);
+    assert!(report.error.is_none());
+    assert_eq!(report.kept_edits, 0);
+    assert_eq!(rows(&p), strings(&["2", "4"]));
+    assert_eq!(hearted(&favorites), strings(&["4"]));
+
+    // Made again once the log can be written, it goes through.
+    history.full.set(false);
+    let outcome = perform_duplicate_merge(&merges, &p, &favorites, &history, MergeHooks::default());
+    assert!(outcome.error.is_none());
+    assert_eq!(outcome.journal.hidden, strings(&["2", "4"]));
+    assert_eq!(track_ids(&log), strings(&["1", "3"]));
 }
 
 // --- The desktop's undo ---

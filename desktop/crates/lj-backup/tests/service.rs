@@ -14,7 +14,7 @@ use common::*;
 use lj_backup::codec::{self, BackupPlaylist, TrackReference};
 use lj_backup::settings::*;
 use lj_backup::{BackupError, RestoreMode, Section, Sections};
-use lj_history::{ListenOrigin, ListenStart, PickSurface};
+use lj_history::{ListenEvent, ListenOrigin, ListenStart, PickSurface};
 use lj_library::{
     AlbumSort, Playlist, PlaylistSort, SongSort, SongSortDirection, TrackDescriptor, TrackId,
 };
@@ -990,6 +990,31 @@ fn merging_a_backup_back_in_keeps_one_copy_of_each_listen_with_its_origin() {
     let encoded = d.export();
     d.import(&encoded, MERGE);
     assert_eq!(vec![listen], d.events());
+}
+
+#[test]
+fn merging_a_backup_leaves_the_place_the_listener_went_back_to() {
+    let mut d = device(vec![track("song", "Song", "Artist", "Album", 120_000)]);
+    let plain = with_origin(
+        event("song", 100),
+        ListenOrigin::of_start(ListenStart::UserPick),
+    );
+    let listen = ListenEvent {
+        left_at_ms: Some(plain.played_ms - 1),
+        ..plain.clone()
+    };
+    d.record(listen.clone());
+
+    // The backup does not carry the place; it is the same listen all the same.
+    let encoded = d.export();
+    d.import(&encoded, MERGE);
+    assert_eq!(vec![listen], d.events());
+
+    // Put back whole, the listen is there once, its place unknown.
+    d.import(&encoded, REPLACE);
+    assert_eq!(vec![plain], d.events());
+    d.import(&encoded, MERGE);
+    assert_eq!(1, d.events().len());
 }
 
 #[test]
