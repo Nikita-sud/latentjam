@@ -308,7 +308,12 @@ impl TagForm {
         }
     }
 
+    /// What is wrong with a typed value. The file's own stays as it is, so it is never a problem
+    /// (a date with the time of day, as the iTunes Store writes it).
     pub fn error(&self, f: Field) -> Option<&'static str> {
+        if self.value[f.index()] == self.original[f.index()] {
+            return None;
+        }
         problem(f, self.get(f))
     }
 
@@ -474,7 +479,7 @@ impl BulkForm {
 
     pub fn error(&self, f: Field) -> Option<&'static str> {
         let b = self.fields.iter().find(|x| x.0 == f)?;
-        if b.1.removed {
+        if b.1.removed || !b.1.changed() {
             None
         } else {
             problem(f, &b.1.value)
@@ -884,6 +889,29 @@ mod tests {
         assert!(f.error(Field::Track).is_some());
         f.set(Field::Track, "12".into());
         assert!(f.can_save());
+    }
+
+    /// The iTunes Store's date, untouched, keeps nothing else from being saved.
+    #[test]
+    fn a_date_the_form_would_not_take_stays_as_the_file_has_it() {
+        let mut t = snap();
+        t.year = Some("2010-06-08T07:00:00Z".into());
+        let mut f = TagForm::new("/x.m4a".into(), "x".into(), &t);
+        f.set(Field::Title, "New".into());
+        assert_eq!(f.error(Field::Year), None);
+        assert!(f.can_save());
+        assert_eq!(f.edits().year, None);
+        f.set(Field::Year, "20200".into());
+        assert!(!f.can_save());
+
+        let of = |n: &str| (n.into(), n.into(), t.clone());
+        let mut form = BulkForm::new(vec![of("/a"), of("/b")]);
+        form.field_mut(Field::Album).unwrap().value = "New".into();
+        assert_eq!(form.error(Field::Year), None);
+        assert!(form.can_save());
+        assert_eq!(form.edits().year, None);
+        form.field_mut(Field::Year).unwrap().value = "20200".into();
+        assert!(!form.can_save());
     }
 
     #[test]
