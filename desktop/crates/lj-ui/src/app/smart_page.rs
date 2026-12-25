@@ -158,10 +158,10 @@ impl App {
             Sp::Exported(r) => {
                 self.x.smart.exporting = false;
                 match r {
-                    Ok(()) => self.show_snack(s::smart_log_exported().to_string()),
+                    Ok(()) => self.tell_result(s::smart_log_exported().to_string()),
                     Err(e) => {
                         eprintln!("[smart] the log was not exported: {e}");
-                        self.show_snack(s::smart_log_failed().to_string())
+                        self.tell_result(s::smart_log_failed().to_string())
                     }
                 }
             }

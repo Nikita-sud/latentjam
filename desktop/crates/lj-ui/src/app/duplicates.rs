@@ -1258,7 +1258,8 @@ fn merge_job(job: MergeJob) -> Merged {
 /// A merge's undo: its rows, hearts, heart times and listens back, the copies shown again, the
 /// record of where they went forgotten. The record of a merge that stopped part-way (`pending`)
 /// goes once all of it is back; an undo that could not put everything back keeps it, so that the
-/// next start finishes the merge rather than leave it half undone.
+/// next start finishes the merge rather than leave it half undone. False when something is not
+/// as it was: that, or a list the listener has changed since, which keeps the change.
 fn undo_job(
     dir: &Path,
     history: &ListeningHistory<FileHistoryStore>,
@@ -1298,7 +1299,7 @@ fn undo_job(
             eprintln!("[duplicates] the record of the merge undone stays: {e}");
         }
     }
-    ok
+    ok && report.kept_lists == 0
 }
 
 impl App {

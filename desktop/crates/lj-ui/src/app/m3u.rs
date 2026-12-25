@@ -436,13 +436,13 @@ impl App {
                 move || write_file(&export, &target).map(|file| (file, export.left_out)),
                 |r| m3(M3::Exported(r)),
             ),
-            M3::Exported(Ok((file, 0))) => self.show_snack(s::m3u_exported(&file)),
+            M3::Exported(Ok((file, 0))) => self.tell_result(s::m3u_exported(&file)),
             M3::Exported(Ok((file, left_out))) => {
-                self.show_snack(s::m3u_exported_left_out(&file, left_out))
+                self.tell_result(s::m3u_exported_left_out(&file, left_out))
             }
             M3::Exported(Err(e)) => {
                 eprintln!("[m3u] playlist not written: {e}");
-                self.show_snack(s::manage_failed().to_string())
+                self.tell_result(s::manage_failed().to_string())
             }
             M3::RelativePaths(on) => {
                 self.settings.relative_playlist_paths = on;

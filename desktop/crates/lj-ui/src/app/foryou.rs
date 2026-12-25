@@ -1090,6 +1090,17 @@ impl App {
         None
     }
 
+    /// The card the arrows chose on the page in view, for the keys that act on a song: its song,
+    /// or `None` inside for one that is not a song.
+    pub fn foryou_ringed(&self) -> Option<Option<usize>> {
+        let card = self.foryou_card_of(self.fy.cursor.filter(|_| self.foryou_in_view())?)?;
+        let song = card
+            .and_then(|(i, j)| self.foryou_card_at(i, j))
+            .filter(|c| c.collection.is_none())
+            .and_then(|c| self.lib.by_id.get(c.track.id.as_str()).copied());
+        Some(song)
+    }
+
     fn foryou_count_of(&self, i: usize, j: usize) -> usize {
         let Some(shown) = self.fy.shown.as_ref() else {
             return 0;

@@ -487,3 +487,37 @@ fn an_opened_file_gives_the_media_panel_its_own_artists() {
     drop(s);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// With nothing loaded the panel still hears the volume and the repeat; and Next is offered only
+/// where it leads somewhere.
+#[test]
+fn the_media_panel_gets_the_players_settings_and_no_dead_next() {
+    let dir = temp_dir("media-settings");
+    let path = dir.join("one.wav");
+    write_wav(&path, RATE, &level(3000, 5.0, RATE));
+    let seen: Told = Arc::default();
+    let mut rig = Rig::new(config(None));
+    rig.core
+        .set_media_controls(Box::new(Recorder(seen.clone())));
+    let last = |rig: &mut Rig| {
+        rig.run_ms(100);
+        let s = seen.lock().unwrap();
+        let details = s.iter().rev().find(|(k, _)| *k == 'D');
+        details.and_then(|(_, d)| d.clone()).expect("details")
+    };
+    rig.send(Command::SetVolume(0.2));
+    rig.send(Command::SetRepeat(RepeatMode::One));
+    let d = last(&mut rig);
+    assert_eq!((d.volume, d.repeat), (0.2, MediaRepeat::One));
+    assert_eq!(d.track_id, "");
+
+    rig.send(Command::PlayTracks {
+        tracks: vec![track(&path, "one", 5_000)],
+        index: 0,
+    });
+    let d = last(&mut rig);
+    assert_eq!((d.volume, d.can_go_next), (0.2, false));
+    rig.send(Command::SetRepeat(RepeatMode::All));
+    assert!(last(&mut rig).can_go_next);
+    let _ = std::fs::remove_dir_all(&dir);
+}

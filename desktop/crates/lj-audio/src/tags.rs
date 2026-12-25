@@ -176,7 +176,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The ID3v2.2 tag of an old iTunes, which no edit takes, still names the song.
     #[test]
     fn a_genre_written_as_a_number_has_its_name() {
         for (written, genre) in [
@@ -198,6 +197,7 @@ mod tests {
         }
     }
 
+    /// The ID3v2.2 tag of an old iTunes, which no edit takes, still names the song.
     #[test]
     fn a_song_whose_tag_cannot_be_edited_has_its_names() {
         let mut body = Vec::new();

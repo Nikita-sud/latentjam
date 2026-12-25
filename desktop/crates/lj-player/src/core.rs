@@ -981,9 +981,7 @@ impl PlayerCore {
         self.note_clock();
         // Many commands may come before the next tick, and each may open files: the song that
         // plays is kept fed between them.
-        if let Some(s) = self.session.as_mut() {
-            s.feed();
-        }
+        self.feed_song();
         if matches!(command, Command::Shutdown) {
             self.shutdown();
             return;
@@ -1838,7 +1836,9 @@ impl PlayerCore {
                 tracks.push(track);
                 continue;
             }
-            match self.temporary_track(path) {
+            let read = self.temporary_track(path);
+            self.feed_song();
+            match read {
                 Ok(track) => tracks.push(track),
                 Err(e) => {
                     failed.push(format!("{}: {e}", path.display()));
@@ -1850,16 +1850,18 @@ impl PlayerCore {
             }
         }
         let mut unplayable = Vec::new();
-        let starts = tracks.iter().any(|track| {
-            let path = Path::new(track.audio_uri.as_deref().unwrap_or_default());
-            match self.factory.open(path) {
-                Ok(_) => true,
-                Err(e) => {
-                    unplayable.push((path, e));
-                    false
+        let mut starts = false;
+        for track in &tracks {
+            let path = PathBuf::from(track.audio_uri.as_deref().unwrap_or_default());
+            match self.factory.open(&path) {
+                Ok(_) => {
+                    starts = true;
+                    break;
                 }
+                Err(e) => unplayable.push((path, e)),
             }
-        });
+            self.feed_song();
+        }
         if starts {
             // Those that will not play are told of as they are passed over.
             self.start_queue(tracks, 0, 0, HashMap::new(), false);
@@ -1867,7 +1869,7 @@ impl PlayerCore {
             for (path, e) in unplayable {
                 failed.push(format!("{}: {e}", path.display()));
                 unread = Some(FailedFile {
-                    title: file_name(path),
+                    title: file_name(&path),
                     unsupported: matches!(e, lj_core::Error::Unsupported(_)),
                 });
             }
@@ -1887,12 +1889,19 @@ impl PlayerCore {
         }
     }
 
+    /// Keeps the song that plays fed amid a command that reads many files.
+    fn feed_song(&mut self) {
+        if let Some(s) = self.session.as_mut() {
+            s.feed();
+        }
+    }
+
     fn temporary_track(&mut self, path: &Path) -> std::io::Result<TrackDescriptor> {
         let meta = std::fs::metadata(path)?;
         if !meta.is_file() {
             return Err(std::io::Error::other("not a file"));
         }
-        let hash = content_hash(path)?;
+        let hash = content_hash(path, meta.len())?;
         let tags = self
             .tags
             .as_ref()
@@ -2428,10 +2437,22 @@ impl PlayerCore {
 
     /// What the media controls show beside the title: every artist as its own entry (the
     /// library's list; the credit line alone for a file it does not hold), the album artists
-    /// and genres split, the numbers, and the player's repeat, shuffle and volume. `None` with no
-    /// track.
+    /// and genres split, the numbers, and the player's repeat, shuffle and volume, which are
+    /// told with no track too, where they are not the usual ones.
     fn media_details_now(&mut self) -> Option<lj_core::MediaDetails> {
-        let t = self.state.track.clone()?;
+        let own = lj_core::MediaDetails {
+            repeat: match self.repeat {
+                RepeatMode::Off => lj_core::MediaRepeat::Off,
+                RepeatMode::All => lj_core::MediaRepeat::All,
+                RepeatMode::One => lj_core::MediaRepeat::One,
+            },
+            shuffle: self.mode != ShuffleMode::Off,
+            volume: self.volume,
+            ..lj_core::MediaDetails::default()
+        };
+        let Some(t) = self.state.track.clone() else {
+            return Some(own).filter(|own| *own != lj_core::MediaDetails::default());
+        };
         let split = |v: &Option<String>| {
             v.as_deref()
                 .map(lj_core::MediaDetails::split_joined)
@@ -2453,19 +2474,14 @@ impl PlayerCore {
             genres: split(&t.genre),
             track_number: number(t.track_number),
             disc_number: number(t.disc_number),
-            repeat: match self.repeat {
-                RepeatMode::Off => lj_core::MediaRepeat::Off,
-                RepeatMode::All => lj_core::MediaRepeat::All,
-                RepeatMode::One => lj_core::MediaRepeat::One,
-            },
-            shuffle: self.mode != ShuffleMode::Off,
-            volume: self.volume,
-            // Next has somewhere to go: a row after this one, a queue that repeats, or SMART,
-            // which adds the next. Previous always does (it starts the track over).
+            // Next has somewhere to go: a row after this one, a queue that repeats (one song
+            // that repeats is not left by it), or SMART, which adds the next. Previous always
+            // does (it starts the track over).
             can_go_next: usize::try_from(self.state.queue_index).is_ok_and(|i| i < last)
-                || self.repeat != RepeatMode::Off
+                || self.repeat == RepeatMode::All
                 || self.mode == ShuffleMode::Smart,
             can_go_previous: true,
+            ..own
         })
     }
 
@@ -2698,19 +2714,31 @@ fn same_but_position(a: &PlayerState, b: &PlayerState) -> bool {
         && a.history_clearing == b.history_clearing
 }
 
-/// A file's content as a short name (FNV-1a, 64 bits, hex): a temporary track's id.
-fn content_hash(path: &Path) -> std::io::Result<String> {
+/// A file's content as a short name (FNV-1a, 64 bits, hex): a temporary track's id. Its length
+/// and four pieces of it, from the start to the end: a whole album read through on a slow drive
+/// would keep the player from everything else.
+fn content_hash(path: &Path, len: u64) -> std::io::Result<String> {
+    use std::io::{Seek as _, SeekFrom};
+    const PIECE: u64 = 64 * 1024;
     let mut file = std::fs::File::open(path)?;
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut buf = vec![0u8; 64 * 1024];
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        for b in &buf[..n] {
+    let mut take = |bytes: &[u8]| {
+        for b in bytes {
             hash ^= u64::from(*b);
             hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    take(&len.to_le_bytes());
+    let mut piece = Vec::with_capacity(PIECE as usize);
+    if len <= 4 * PIECE {
+        file.read_to_end(&mut piece)?;
+        take(&piece);
+    } else {
+        for i in 0..4 {
+            piece.clear();
+            file.seek(SeekFrom::Start((len - PIECE) * i / 3))?;
+            file.by_ref().take(PIECE).read_to_end(&mut piece)?;
+            take(&piece);
         }
     }
     Ok(format!("{hash:016x}"))

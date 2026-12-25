@@ -589,7 +589,7 @@ impl App {
     pub(super) fn after_delete(&mut self, report: &Report) -> Task<Message> {
         let mut tasks = vec![self.let_files_go(report)];
         if let Some(text) = report.message() {
-            tasks.push(self.show_snack(text));
+            tasks.push(self.tell_result(text));
         }
         Task::batch(tasks)
     }

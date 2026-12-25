@@ -308,6 +308,60 @@ pub async fn save_file(
         .save_file()
         .await
         .map(|h| h.path().to_path_buf())
+        .map(|path| {
+            // The portal and zenity give the name as typed; the other systems' panels add the
+            // ending, without which the file is not offered when it is to be opened again.
+            #[cfg(target_os = "linux")]
+            let path = with_ending(path, extensions);
+            path
+        })
+}
+
+/// `path` with the first of `endings` added when it has none of them. The chooser asked only
+/// about the name typed, so a file already there under the longer name is passed by.
+#[cfg(any(target_os = "linux", test))]
+fn with_ending(path: PathBuf, endings: &[&str]) -> PathBuf {
+    let has = |ending: &&str| {
+        path.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case(ending))
+    };
+    let (Some(first), Some(name)) = (endings.first(), path.file_name()) else {
+        return path;
+    };
+    if endings.iter().any(has) {
+        return path;
+    }
+    let named = |suffix: String| {
+        let mut longer = name.to_os_string();
+        longer.push(suffix);
+        path.with_file_name(longer)
+    };
+    std::iter::once(named(format!(".{first}")))
+        .chain((2..100).map(|n| named(format!(" ({n}).{first}"))))
+        .find(|p| !p.exists())
+        .unwrap_or_else(|| path.clone())
+}
+
+#[cfg(test)]
+mod save_tests {
+    use super::*;
+
+    #[test]
+    fn a_name_typed_without_its_ending_gets_it() {
+        let dir = std::env::temp_dir().join(format!("lj-ending-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Taken.m3u8"), b"x").unwrap();
+        for (typed, saved) in [
+            ("Mix", "Mix.m3u8"),
+            ("Vol. 2", "Vol. 2.m3u8"),
+            ("a.M3U", "a.M3U"),
+            ("Taken", "Taken (2).m3u8"),
+        ] {
+            let path = with_ending(dir.join(typed), &["m3u8", "m3u"]);
+            assert_eq!(path, dir.join(saved), "{typed}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 fn non_empty_env(name: &str) -> Option<OsString> {

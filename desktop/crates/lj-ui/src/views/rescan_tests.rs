@@ -472,6 +472,64 @@ fn the_keys_act_on_the_list_clicked_last() {
     assert_eq!(hidden(&a), 1);
 }
 
+/// Ctrl+click takes a row out again: the keys act on the one still selected, or on none.
+#[test]
+fn the_keys_leave_a_row_taken_out_of_the_selection_alone() {
+    let root = scratch("rescan-taken-out");
+    let mut a = window(&root, six());
+    let _ = a.update(Message::Go(Page::Tracks));
+    let ctrl = Mods {
+        toggle: true,
+        range: false,
+    };
+    press(&mut a, 0);
+    for _ in 0..2 {
+        let _ = a.update(Message::Row(RowEvent::Press(2, ctrl)));
+    }
+    key(&mut a, Action::Info);
+    assert_eq!(dialog_song(&a), titles(&a).first().cloned());
+    a.x.dialog = None;
+    let _ = a.update(Message::Row(RowEvent::Press(0, ctrl)));
+    key(&mut a, Action::Enter);
+    assert!(a.ps.source.is_none(), "nothing is selected, nothing plays");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// On For You the keys act on the card the arrows chose; Space with nothing loaded plays all
+/// songs, not "For You".
+#[test]
+fn for_yous_keys_act_on_its_card_and_space_plays_the_tracks() {
+    let root = scratch("rescan-card-keys");
+    let mut a = window(&root, six());
+    let _ = a.update(Message::Go(Page::ForYou));
+    a.foryou_build_now();
+    key(&mut a, Action::Toggle);
+    let kind = a.ps.source.as_ref().map(|s| s.kind);
+    assert_eq!(kind, Some(QueueSourceKind::Tracks));
+
+    queue(&mut a, &["A", "B"], 0);
+    let mut songs = 0;
+    for n in 0..a.foryou_card_count() {
+        a.fy.cursor = Some(n);
+        let Some(card) = a.foryou_ringed() else {
+            continue;
+        };
+        let before = a.x.stores.favorite_list.clone();
+        key(&mut a, Action::Favorite);
+        match card {
+            Some(song) => {
+                songs += 1;
+                let id = &a.lib.core[song].id.0;
+                let hearted = |list: &[String]| list.contains(id);
+                assert_ne!(hearted(&before), hearted(&a.x.stores.favorite_list));
+            }
+            None => assert_eq!(before, a.x.stores.favorite_list),
+        }
+    }
+    assert!(songs > 0, "no song card on the page");
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// A page with a cursor of its own (For You's cards, the Map's regions, Settings' pages) takes the
 /// keys over from the queue when its cursor moves, and gives them up to a row picked there.
 #[test]

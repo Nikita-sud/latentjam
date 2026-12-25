@@ -327,6 +327,19 @@ fn each_playlist_keeps_an_order_of_its_own_and_favorites_show_the_newest_heart_f
     assert_eq!(labels.len(), 6);
     assert!(!labels.contains(&s::sort_custom()));
 
+    // A job that ends meanwhile says so below the words with the Undo, not in their place.
+    let _ = a.update(Message::X(X::DeletePlaylist(one.clone())));
+    let words = told(&a).unwrap().to_string();
+    let edit = a.x.snack.as_ref().unwrap().edit;
+    assert!(edit.is_some());
+    let _ = a.update(Message::Backup(crate::app::backup::Bk::Exported(Ok((
+        0, None,
+    )))));
+    let snack = a.x.snack.as_ref().unwrap();
+    assert_eq!(snack.text, format!("{words}\n{}", s::backup_exported()));
+    assert!(snack.undo.is_some() && snack.edit == edit);
+    let _ = a.update(Message::X(X::SnackAction));
+
     // Deleted and put back: its order too. Another start finds what was chosen.
     let _ = a.update(Message::X(X::DeletePlaylist(one.clone())));
     let _ = a.update(Message::X(X::SnackAction));
@@ -696,6 +709,14 @@ fn a_folder_plays_all_below_it_and_a_date_leaves_folders_a_to_z() {
     let _ = a.update(Message::ToggleSortDir);
     let _ = a.update(Message::Go(Page::Folders));
     assert_eq!(names(&a), ["b", "a"]);
+    // Tree | List on the page itself.
+    let keys = |a: &App| -> Vec<String> { a.list.folders.iter().map(|n| n.key.clone()).collect() };
+    let tree = keys(&a);
+    let _ = a.update(Message::X(X::FolderView(true)));
+    let list = keys(&a);
+    assert_eq!(list.len(), 3, "the folder above has a song too: {list:?}");
+    let _ = a.update(Message::X(X::FolderView(false)));
+    assert_eq!(keys(&a), tree);
     let _ = std::fs::remove_dir_all(&root);
 }
 

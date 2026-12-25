@@ -137,3 +137,25 @@ fn a_curve_is_saved_played_renamed_deleted_and_backed_up() {
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The settings cannot be written: the preset is not taken for saved without a word.
+#[test]
+fn a_preset_that_is_not_saved_says_so() {
+    let root = scratch("eq-not-saved");
+    let (mut a, _) = App::boot(deps(&root));
+    let _ = a.update(Message::X(X::EqBand(0, 300)));
+    assert!(crate::settings::Settings::wait_saved(&root.join("data")));
+    let file = crate::settings::path(&root.join("data"));
+    let _ = std::fs::remove_file(&file);
+    std::fs::create_dir_all(file.join("busy")).unwrap();
+    let _ = a.update(Message::X(X::EqPresets(Ep::AskSave)));
+    let _ = a.update(Message::X(X::EqPresets(Ep::Name("Mine".into()))));
+    let task = a.update(Message::X(X::EqPresets(Ep::Confirm)));
+    for m in super::transfer_shots::finish(task) {
+        let _ = a.update(m);
+    }
+    let told = a.x.snack.as_ref().map(|snack| snack.text.as_str());
+    assert_eq!(told, Some(s::manage_failed()));
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}

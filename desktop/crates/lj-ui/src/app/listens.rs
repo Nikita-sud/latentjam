@@ -320,8 +320,9 @@ impl App {
                             tasks.push(self.reread_history());
                         }
                         if self.x.dialog.as_ref().is_some_and(|d| d.holds_work()) {
-                            tasks
-                                .push(self.show_snack(s::history_import_imported(report.imported)));
+                            tasks.push(
+                                self.tell_result(s::history_import_imported(report.imported)),
+                            );
                         } else {
                             self.menu = None;
                             self.x.dialog = Some(Dialog::HistoryImported(Box::new(summary)));
@@ -329,7 +330,7 @@ impl App {
                         Task::batch(tasks)
                     }
                     Err(f) => match f.text() {
-                        Some(text) => self.show_snack(text.to_string()),
+                        Some(text) => self.tell_result(text.to_string()),
                         None => Task::none(),
                     },
                 }

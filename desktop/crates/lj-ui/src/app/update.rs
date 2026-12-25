@@ -1489,9 +1489,14 @@ impl App {
                 let songs = self.selected_songs();
                 return self.play(songs, 0);
             }
-            let cursor = self.list.sel.cursor().filter(|_| seen);
+            let cursor = self.list.sel.only().filter(|_| seen);
             let at = cursor.and_then(|n| self.song_place(n));
             let songs = self.page_songs();
+            // No list of their own songs is on these: all songs play, and are named so.
+            if matches!(self.page, Page::ForYou | Page::Map) {
+                let source = QueueSource::of(QueueSourceKind::Tracks);
+                return self.play_from(Some(source), songs, 0);
+            }
             self.play(songs, at.unwrap_or(0));
         } else {
             self.send(Command::Toggle);
@@ -2106,7 +2111,7 @@ impl App {
                 } else if self.list.sel.len() > 1 {
                     let songs = self.selected_songs();
                     self.play(songs, 0);
-                } else if let Some(n) = self.list.sel.cursor() {
+                } else if let Some(n) = self.list.sel.only() {
                     if let Some(page) = self.group_at(n) {
                         return self.go(page);
                     }
@@ -2148,7 +2153,7 @@ impl App {
                     && self.list.sel.len() == 1
                     && !self.page_hidden();
                 if in_playlist {
-                    if let Some(n) = self.list.sel.cursor() {
+                    if let Some(n) = self.list.sel.only() {
                         let to = n as i64 + d as i64;
                         if to >= 0 && (to as usize) < self.x.pl_positions.len() {
                             return self.move_playlist_row(n, to as usize);

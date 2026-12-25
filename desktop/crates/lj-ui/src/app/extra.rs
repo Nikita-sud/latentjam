@@ -755,7 +755,7 @@ impl App {
 
     /// Saves the settings and tells the listener when they could not be written: a switch that
     /// keeps something private must not come back at the next start unsaid.
-    fn save_settings_or_tell(&self) -> Task<Message> {
+    pub(super) fn save_settings_or_tell(&self) -> Task<Message> {
         let data = self.deps.dirs.data.clone();
         self.settings.save(&data);
         blocking(
@@ -1085,9 +1085,30 @@ impl App {
                 self.x.snack = Some(showing);
                 Task::none()
             }
-            Some(showing) => self.snack(format!("{}\n{text}", showing.text), showing.undo),
+            Some(showing) => {
+                let text = format!("{}\n{text}", showing.text);
+                self.snack_again(text, showing)
+            }
             None => self.show_snack(text),
         }
+    }
+
+    /// How a job ended (an export, a delete): in place of the words showing, unless those hold
+    /// an Undo, the only way back to what was removed. Then below them, as [`App::tell`].
+    pub(super) fn tell_result(&mut self, text: String) -> Task<Message> {
+        match &self.x.snack {
+            Some(showing) if showing.undo.is_some() => self.tell(text),
+            _ => self.show_snack(text),
+        }
+    }
+
+    /// `showing` with other words: its Undo, and the change it speaks of, stay.
+    fn snack_again(&mut self, text: String, showing: Snack) -> Task<Message> {
+        let task = self.snack(text, showing.undo);
+        if let Some(snack) = &mut self.x.snack {
+            snack.edit = showing.edit;
+        }
+        task
     }
 
     /// A change of the listener's lists was not written: nothing changed on screen, and the
@@ -1169,7 +1190,16 @@ impl App {
             }
         };
         if its_words(&self.x.snack) {
-            self.x.snack = None;
+            // What was told below its words stays.
+            let told = self.x.snack.take();
+            if let Some((_, rest)) = told.as_ref().and_then(|s| s.text.split_once('\n')) {
+                self.x.snack = told.as_ref().map(|s| Snack {
+                    id: s.id,
+                    text: rest.to_string(),
+                    undo: None,
+                    edit: None,
+                });
+            }
         }
         let e = std::io::Error::other(why);
         match &*w.edit {
@@ -1249,7 +1279,7 @@ impl App {
     }
 
     /// The credit of a song in the player as its tags write it: the library's, else the player's
-    /// own, which joins the artists one by one.
+    /// own.
     pub fn credit_of_row<'a>(&'a self, t: &'a lj_player::TrackDescriptor) -> &'a str {
         let own = self.lib.by_id.get(&t.id.0).map(|&i| self.lib.artist(i));
         own.filter(|a| !a.is_empty())
@@ -1758,6 +1788,8 @@ impl App {
     fn songs_for_key(&mut self) -> Arc<[usize]> {
         if let Some(i) = self.queue_in_hand() {
             self.queue_song(i).into_iter().collect()
+        } else if let Some(card) = self.foryou_ringed() {
+            card.into_iter().collect()
         } else if self.page_hidden() || self.list.sel.is_empty() {
             self.playing_song().into_iter().collect()
         } else {
@@ -1772,7 +1804,19 @@ impl App {
                 None => Task::none(),
             };
         }
-        let cursor = self.list.sel.cursor().filter(|_| !self.page_hidden());
+        if let Some(card) = self.foryou_ringed() {
+            return match card {
+                Some(s) => self.update_x(X::Info(s)),
+                None => Task::none(),
+            };
+        }
+        let sel = &self.list.sel;
+        let row = if sel.len() > 1 {
+            sel.cursor()
+        } else {
+            sel.only()
+        };
+        let cursor = row.filter(|_| !self.page_hidden());
         let song = match cursor.and_then(|n| self.list.sections.row(n)) {
             // A group has no information of its own.
             Some(_) if self.only_group().is_some() => return Task::none(),
@@ -2049,6 +2093,9 @@ impl App {
             X::FolderView(list) => {
                 self.settings.folders_as_list = list;
                 self.settings.save(&self.deps.dirs.data);
+                // The page is open already: its rows are laid out anew here.
+                self.list.sel.clear();
+                self.rebuild();
                 self.go_to(Page::Folders)
             }
             X::SortFolders(by) => {
@@ -2949,7 +2996,7 @@ impl App {
                 let lines: Vec<&str> = (snack.text.lines())
                     .map(|l| if l == old { words.as_str() } else { l })
                     .collect();
-                return self.snack(lines.join("\n"), snack.undo);
+                return self.snack_again(lines.join("\n"), snack);
             }
             let covered = showing(&more);
             self.x.snack = Some(snack);

@@ -986,7 +986,7 @@ fn an_undo_leaves_a_heart_time_given_since_the_merge() {
     times.update(&[id("s")], &[], 60);
     let report =
         undo_merge::<MemoryLinesStore>(&outcome.journal, &playlists(), &timed, &history, None);
-    assert_eq!(report.kept_edits, 1, "the new time stays");
+    assert_eq!((report.kept_edits, report.kept_lists), (1, 0));
     let at: Vec<(String, i64)> = times
         .all()
         .iter()
@@ -994,6 +994,34 @@ fn an_undo_leaves_a_heart_time_given_since_the_merge() {
         .collect();
     // The copy's time is back in its old place, before the kept track's new one.
     assert_eq!(at, [("c".into(), 20), ("s".into(), 60)]);
+}
+
+#[test]
+fn an_undo_that_leaves_the_hearts_leaves_their_times() {
+    use lj_history::favorite_times::FavoriteTimes;
+    let id = HistoryId::new;
+    let times = FavoriteTimes::new(MemoryLinesStore::default());
+    times.update(&[id("c")], &[], 20);
+    let favorites = hearts(&["c"]);
+    let timed = TimedFavorites {
+        favorites: &favorites,
+        times: &times,
+    };
+    let history = history_of(&[]);
+    let outcome = perform_duplicate_merge(
+        &[selection("s", "c")],
+        &playlists(),
+        &timed,
+        &history,
+        MergeHooks::default(),
+    );
+    // Another song hearted since.
+    favorites.replace(&[id("s"), id("x")]).unwrap();
+    let report =
+        undo_merge::<MemoryLinesStore>(&outcome.journal, &playlists(), &timed, &history, None);
+    assert_eq!(report.kept_lists, 1);
+    assert_eq!(hearted(&favorites), strings(&["s", "x"]));
+    assert_eq!(times.all().get(&id("s")), Some(&20));
 }
 
 #[test]
@@ -1023,7 +1051,7 @@ fn an_undo_keeps_what_the_listener_changed_since_the_merge() {
 
     let report = undo_merge::<MemoryLinesStore>(&outcome.journal, &p, &favorites, &history, None);
     assert!(report.error.is_none());
-    assert_eq!(report.kept_edits, 2);
+    assert_eq!((report.kept_edits, report.kept_lists), (2, 2));
     assert_eq!(rows(&p), strings(&["1", "y"]));
     assert!(hearted(&favorites).is_empty());
     // The moved listen goes back; the new one stays the kept copy's.

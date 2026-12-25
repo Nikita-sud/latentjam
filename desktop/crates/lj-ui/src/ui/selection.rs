@@ -43,6 +43,11 @@ impl Selection {
         self.cursor
     }
 
+    /// The one row selected. The cursor may be on another: on a row a click took out.
+    pub fn only(&self) -> Option<usize> {
+        self.rows.first().copied().filter(|_| self.rows.len() == 1)
+    }
+
     /// The selected rows, in list order.
     pub fn rows(&self) -> impl Iterator<Item = usize> + '_ {
         self.rows.iter().copied()
@@ -255,6 +260,22 @@ mod tests {
         assert_eq!(rows(&s), [4, 5]);
         s.move_to(9, false);
         assert_eq!(rows(&s), [9]);
+    }
+
+    #[test]
+    fn a_row_taken_out_is_not_the_one_selected() {
+        let mut s = Selection::default();
+        let toggle = Mods {
+            toggle: true,
+            range: false,
+        };
+        s.click(0, Mods::default());
+        s.click(2, toggle);
+        assert_eq!(s.only(), None);
+        s.click(2, toggle);
+        assert_eq!((s.only(), s.cursor()), (Some(0), Some(2)));
+        s.click(0, toggle);
+        assert_eq!(s.only(), None);
     }
 
     #[test]

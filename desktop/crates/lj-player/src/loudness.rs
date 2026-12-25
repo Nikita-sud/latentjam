@@ -508,7 +508,10 @@ impl Normalizer {
         if !self.loaded {
             self.loaded = true;
             if let Some(path) = &self.cache_path {
-                if let Ok(text) = std::fs::read_to_string(path) {
+                if let Ok(mut text) = std::fs::read_to_string(path) {
+                    // A line cut short by a power cut may still read as a whole one, its last
+                    // number shorter.
+                    text.truncate(text.rfind('\n').map_or(0, |end| end + 1));
                     self.measured = decode(&text);
                     self.dirty = true;
                     // Songs measured again leave their old lines ([`Normalizer::add`]).
@@ -690,13 +693,14 @@ impl Normalizer {
                 .append(true)
                 .create(true)
                 .open(path)?;
-            // A line cut short by a power cut costs only itself.
+            // A line cut short by a power cut costs only itself: closed so that it never reads
+            // as a whole one.
             let mut last = [b'\n'];
             if file.metadata()?.len() > 0 {
                 file.seek(SeekFrom::End(-1))?;
                 file.read_exact(&mut last)?;
             }
-            let start = if last == [b'\n'] { "" } else { "\n" };
+            let start = if last == [b'\n'] { "" } else { "|\n" };
             file.write_all(format!("{start}{rows}").as_bytes())
         };
         if let Err(e) = added() {

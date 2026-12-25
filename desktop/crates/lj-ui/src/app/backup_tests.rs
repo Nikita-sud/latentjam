@@ -410,7 +410,7 @@ fn a_file_chosen_at_a_busy_moment_is_not_dropped_without_a_word() {
         Bk::ExportTo(Some(target.clone())),
         Bk::Picked(Some(vec![path.clone()])),
     ] {
-        assert!(finish(a.update(Message::Backup(m))).is_empty());
+        let _ = a.update(Message::Backup(m));
         assert_eq!(said(&mut a).as_deref(), Some(s::lists_busy()));
     }
     assert!(!target.exists() && !a.backup.busy);

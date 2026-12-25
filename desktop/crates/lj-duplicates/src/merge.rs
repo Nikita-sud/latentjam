@@ -780,6 +780,8 @@ pub fn carry_smart_exclusions<S: LinesStore>(
 pub struct UndoReport {
     /// Lists edited since the merge, which keep their edit.
     pub kept_edits: usize,
+    /// Those of them that are playlists or the favourites: rows and hearts not put back.
+    pub kept_lists: usize,
     pub error: Option<MergeError>,
 }
 
@@ -808,14 +810,19 @@ pub fn undo_merge<S: LinesStore>(
     for (before, after) in journal.favorites.iter().rev() {
         match favorites.replace_if_unchanged(&history_ids(after), &history_ids(before)) {
             Ok(true) => {}
-            Ok(false) => report.kept_edits += 1,
+            Ok(false) => {
+                report.kept_edits += 1;
+                report.kept_lists += 1;
+            }
             Err(e) => {
                 report.error = Some(e.into());
                 return report;
             }
         }
     }
-    for moved in journal.heart_times.iter().rev() {
+    // The times stay with the hearts.
+    let times = journal.heart_times.iter().rev();
+    for moved in times.filter(|_| report.kept_lists == 0) {
         if !favorites.put_back_heart_times(moved) {
             report.kept_edits += 1;
         }
@@ -830,7 +837,10 @@ pub fn undo_merge<S: LinesStore>(
         );
         match swapped {
             Ok(true) => {}
-            Ok(false) => report.kept_edits += 1,
+            Ok(false) => {
+                report.kept_edits += 1;
+                report.kept_lists += 1;
+            }
             Err(e) => {
                 report.error = Some(e.into());
                 return report;

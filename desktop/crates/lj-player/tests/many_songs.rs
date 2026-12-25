@@ -108,3 +108,50 @@ fn the_song_plays_on_through_a_flood_of_commands() {
         assert!(period.iter().all(|s| *s != 0.0), "the song stopped");
     }
 }
+
+/// Reads tags as slowly as a tired drive: a tenth of a second passes each time, in which the
+/// device takes its sound.
+struct SlowDrive {
+    callback: Arc<std::sync::Mutex<Option<lj_core::RenderCallback>>>,
+    silent: Arc<AtomicUsize>,
+}
+
+impl lj_core::TagReader for SlowDrive {
+    fn read(&self, _: &Path) -> Result<lj_core::TagInfo> {
+        let mut period = vec![0f32; RATE as usize / 10 * 2];
+        self.callback.lock().unwrap().as_mut().unwrap()(&mut period);
+        if period.contains(&0.0) {
+            self.silent.fetch_add(1, Ordering::SeqCst);
+        }
+        Ok(lj_core::TagInfo::default())
+    }
+}
+
+/// An album from outside the library is opened: what plays goes on while its files are read.
+#[test]
+fn the_song_plays_on_while_opened_files_are_read() {
+    let dir = temp_dir("many-opened");
+    let mut rig = Rig::new(config(None));
+    rig.send(Command::PlayTracks {
+        tracks: songs(&dir, 1),
+        index: 0,
+    });
+    rig.run_ms(500);
+    let silent = Arc::new(AtomicUsize::new(0));
+    rig.core.set_tag_reader(Arc::new(SlowDrive {
+        callback: rig.device.callback.clone(),
+        silent: silent.clone(),
+    }));
+    let album: Vec<_> = (0..40)
+        .map(|i| {
+            let path = dir.join(format!("other {i}.wav"));
+            write_wav(&path, RATE, &level(1000 + i, 1.0, RATE));
+            path
+        })
+        .collect();
+    rig.core.handle(Command::OpenFiles(album));
+    assert_eq!(silent.load(Ordering::SeqCst), 0, "the song stopped");
+    let queue = rig.core.publish_now().queue.clone();
+    let ids: std::collections::HashSet<_> = queue.iter().map(|t| t.id.clone()).collect();
+    assert_eq!((queue.len(), ids.len()), (40, 40), "each its own song");
+}

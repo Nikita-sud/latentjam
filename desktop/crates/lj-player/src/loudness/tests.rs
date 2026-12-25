@@ -243,6 +243,10 @@ fn a_new_measurement_is_added_to_the_file() {
     measure(&two, "a", 1.0);
     let both = text();
     assert!(both.starts_with(&first) && both.len() > first.len());
+    // The last line cut inside its last number: it is not taken for a whole one.
+    std::fs::write(&path, &both[..both.len() - 3]).unwrap();
+    measure(&two, "a", 1.0);
+    assert_eq!(decode(&text()), decode(&both), "{}", text());
     // The last line cut short, and the song it was measured again.
     std::fs::write(&path, &both[..both.len() - 5]).unwrap();
     tone(&two, 2, 0.25, 2.0);

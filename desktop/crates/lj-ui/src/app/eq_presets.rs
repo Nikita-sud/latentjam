@@ -176,9 +176,9 @@ impl App {
 
     /// What the settings keep is what is shown: the stored text read back (setCustomEqualizerPresets,
     /// AppSettings.android.kt:328-333).
-    fn keep_eq_presets(&mut self, presets: &[CustomEqualizerPreset]) {
+    fn keep_eq_presets(&mut self, presets: &[CustomEqualizerPreset]) -> Task<Message> {
         self.settings.equalizer_presets = eq_presets::encode(presets);
-        self.settings.save(&self.deps.dirs.data);
+        self.save_settings_or_tell()
     }
 
     /// The curve and bass of a preset, the equalizer on (`applyCurve`, Equalizer.kt:112-116).
@@ -250,13 +250,14 @@ impl App {
                     return Task::none();
                 }
                 self.x.dialog = None;
+                let mut kept = Task::none();
                 match d {
                     EqDialog::Save { value } => {
                         let eq = self.ps.equalizer;
                         if let Some(updated) =
                             eq_presets::saved(&saved, &value, &eq.levels, eq.bass)
                         {
-                            self.keep_eq_presets(&updated);
+                            kept = self.keep_eq_presets(&updated);
                             self.x.eq_presets.last_name = Some(eq_presets::clean_name(&value));
                             // The same sound, now as the saved preset.
                             let (levels, bass) = (eq.levels, eq.bass);
@@ -267,7 +268,7 @@ impl App {
                         if let Some(updated) = eq_presets::index_of_name(&saved, &name)
                             .and_then(|i| eq_presets::renamed(&saved, i, &value))
                         {
-                            self.keep_eq_presets(&updated);
+                            kept = self.keep_eq_presets(&updated);
                             if self
                                 .x
                                 .eq_presets
@@ -281,7 +282,7 @@ impl App {
                     }
                     EqDialog::Delete { name } => {
                         if let Some(i) = eq_presets::index_of_name(&saved, &name) {
-                            self.keep_eq_presets(&eq_presets::removed(&saved, i));
+                            kept = self.keep_eq_presets(&eq_presets::removed(&saved, i));
                         }
                         if self
                             .x
@@ -294,7 +295,7 @@ impl App {
                         }
                     }
                 }
-                Task::none()
+                kept
             }
         }
     }

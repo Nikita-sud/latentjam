@@ -653,9 +653,9 @@ impl App {
                                 )
                             );
                         }
-                        self.show_snack(text)
+                        self.tell_result(text)
                     }
-                    Err(text) => self.show_snack(text),
+                    Err(text) => self.tell_result(text),
                 }
             }
             Bk::Import => {
@@ -695,7 +695,7 @@ impl App {
                         }
                         Task::none()
                     }
-                    Err(m) => self.show_snack(message_text(m, 0)),
+                    Err(m) => self.tell_result(message_text(m, 0)),
                 }
             }
             Bk::Toggle(part) => {
