@@ -341,7 +341,9 @@ fn a_song_dropped_from_the_saved_queue_is_no_longer_queued_by_hand() {
 
     let mut rig = Rig::new(config(Some(data)));
     let (tx, answers) = std::sync::mpsc::channel();
-    (rig.core).set_smart_planner(Box::new(Next(all[1..].to_vec(), tx)));
+    // SMART is asked anew when Play builds the queue: it chooses the same song.
+    let picks = vec![all[1].clone(); 2];
+    (rig.core).set_smart_planner(Box::new(Next(picks, tx)));
     rig.send(Command::SetSmartAvailable(true));
     rig.send(Command::AddToQueue(vec![all[1].clone()]));
     rig.send(Command::SetShuffleMode(ShuffleMode::Smart));

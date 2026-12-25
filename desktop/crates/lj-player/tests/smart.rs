@@ -466,7 +466,15 @@ fn next_after_a_queue_ran_out_plays_what_smart_adds() {
 }
 
 /// The whole library is SMART's again, as after a scan: it is asked once more.
-fn scanned(rig: &mut Rig, all: &[TrackDescriptor]) {
+fn scanned(rig: &mut Rig, requests: &Requests, all: &[TrackDescriptor]) {
+    // SMART is asked once more at the end of the queue, and has nothing still.
+    for r in requests.take() {
+        rig.send(Command::SmartAnswer(SmartAnswer::nothing(r.token)));
+    }
+    assert!(
+        requests.take().is_empty(),
+        "not asked again before the scan"
+    );
     let eligible: HashSet<TrackId> = all.iter().map(|t| t.id.clone()).collect();
     rig.send(Command::SetSmartLibrary(Arc::new(eligible)));
 }
@@ -496,7 +504,7 @@ fn next_with_nothing_to_come_does_not_skip_later() {
             rig.send(nothing);
         }
         rig.run_ms(1_000);
-        scanned(&mut rig, &all);
+        scanned(&mut rig, &requests, &all);
         let r = requests.only();
         rig.send(answer(&r, &all[2], 1));
         rig.run_ms(500);
@@ -533,7 +541,7 @@ fn a_queue_that_ended_for_good_stays_silent() {
         }
         assert!(!state(&mut rig).playing, "the queue ran out");
         rig.run_ms(5_000);
-        scanned(&mut rig, &all);
+        scanned(&mut rig, &requests, &all);
         let r = requests.only();
         rig.send(answer(&r, &all[2], 1));
         rig.run_ms(500);
