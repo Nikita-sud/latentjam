@@ -1546,14 +1546,14 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         .center_y(Length::Fixed(crate::theme::size::HEADER));
         let _ = h;
         let width = f.list_width(false) - 32.0;
-        let room = f.content - 32.0 - 36.0;
+        let room = f.page_width() - 32.0 - 36.0;
         let body = section(app, width, room);
         return main_area(app, head.into(), scroll(app, body), false);
     }
     let head = super::pages::header(app, Head::new(s::tab_settings()));
     let width = (f.list_width(false) - NAV - 48.0).min(720.0);
     // The list and its line, the page's padding, the card's.
-    let room = (f.content - NAV - 9.0 - 32.0).min(720.0) - 36.0;
+    let room = (f.page_width() - NAV - 9.0 - 32.0).min(720.0) - 36.0;
     let right = column![
         label(name, Type::new(22.0, 28.0, SEMIBOLD), p.on),
         container(section(app, width, room)).max_width(720)

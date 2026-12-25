@@ -109,6 +109,13 @@ impl Frame {
         Frame { top, ..self }
     }
 
+    /// What the lines beside the page leave of [`content`](Self::content): one along the sidebar,
+    /// one along the panel.
+    pub fn page_width(&self) -> f32 {
+        let lines = if self.panel.is_some() { 2.0 } else { 1.0 };
+        (self.content - lines).max(0.0)
+    }
+
     /// The height of the page area (window minus the player bar and the title bar's room).
     pub fn body_height(&self) -> f32 {
         (self.height - self.bar - self.top).max(0.0)
