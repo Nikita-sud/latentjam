@@ -351,15 +351,25 @@ fn play_after_the_end_goes_back_to_the_top_past_files_that_will_not_open() {
         let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
         session.set_repeat_mode(repeat);
         session.play(vec![track("x"), track("a"), track("y")], 0);
-        for _ in 0..2 {
+        if repeat == RepeatMode::All {
+            // The one that opens goes round alone, until the listener wants no more of it.
+            run(&mut session, &mut renderer, 24_000, 48);
+            assert_eq!(shown(&session), (true, 1, Some("a".into())));
+            session.set_repeat_mode(RepeatMode::Off);
             run(&mut session, &mut renderer, 9_600, 48);
-            assert_eq!(shown(&session), (false, 1, Some("a".into())), "{repeat:?}");
-            session.resume();
-            let out = left(&run(&mut session, &mut renderer, 2_400, 48));
-            assert_eq!(shown(&session), (true, 1, Some("a".into())), "{repeat:?}");
-            assert_eq!(out[2_399], 0.1);
+            session.set_repeat_mode(RepeatMode::All);
+            assert_eq!(shown(&session), (false, 1, Some("a".into())));
+        } else {
+            for _ in 0..2 {
+                run(&mut session, &mut renderer, 9_600, 48);
+                assert_eq!(shown(&session), (false, 1, Some("a".into())));
+                session.resume();
+                let out = left(&run(&mut session, &mut renderer, 2_400, 48));
+                assert_eq!(shown(&session), (true, 1, Some("a".into())));
+                assert_eq!(out[2_399], 0.1);
+            }
+            run(&mut session, &mut renderer, 9_600, 48);
         }
-        run(&mut session, &mut renderer, 9_600, 48);
         *session.opener_mut() = TestOpener::default().with("a", broken());
         session.take_failures();
         session.resume();
