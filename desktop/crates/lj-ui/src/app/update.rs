@@ -526,13 +526,7 @@ impl App {
                 Task::none()
             }
             Message::Volume(v) => {
-                let from = *self.volume_from.get_or_insert(self.ps.volume);
-                self.set_volume(v);
-                self.volume_ran_down(from);
-                Task::none()
-            }
-            Message::VolumeLetGo => {
-                self.volume_from = None;
+                self.change_volume(v);
                 Task::none()
             }
             Message::Mute => {
@@ -1298,7 +1292,11 @@ impl App {
     /// A request from outside the window: playlist files to import, Raise, Quit.
     pub(super) fn on_outside(&mut self, o: crate::Outside) -> Task<Message> {
         match o {
-            crate::Outside::Open(paths) => self.update_m3u(super::m3u::M3::Open(paths)),
+            // They are asked about in the window, which may be closed or in the Dock (macOS).
+            crate::Outside::Open(paths) => {
+                let shown = self.on_outside(crate::Outside::Raise);
+                shown.chain(self.update_m3u(super::m3u::M3::Open(paths)))
+            }
             crate::Outside::Raise => {
                 let Some(id) = self.window else {
                     return Task::none();
@@ -1325,9 +1323,7 @@ impl App {
             // As closing the window: the program saves the queue once the window's loop ends.
             crate::Outside::Quit => iced::exit(),
             crate::Outside::Volume(v) => {
-                let from = self.ps.volume;
-                self.set_volume(v);
-                self.volume_ran_down(from);
+                self.change_volume(v);
                 Task::none()
             }
             crate::Outside::SmartStatus => self.update_smart(super::smart_page::Sp::Status),
@@ -1635,6 +1631,19 @@ impl App {
         self.send(Command::SetVolume(v));
     }
 
+    /// The volume moved by its line, the wheel, a key or the system's panel. Changes that follow
+    /// each other closely are one move, which began where the volume rested before it.
+    fn change_volume(&mut self, v: f32) {
+        let now = self.clock.now_ms();
+        let from = match self.volume_move {
+            Some((from, last)) if (0..VOLUME_REST_MS).contains(&(now - last)) => from,
+            _ => self.ps.volume,
+        };
+        self.volume_move = Some((from, now));
+        self.set_volume(v);
+        self.volume_ran_down(from);
+    }
+
     /// The volume was brought to nothing by itself, not by Mute, from `from`: Unmute goes back
     /// there, and Volume Up begins at nothing.
     fn volume_ran_down(&mut self, from: f32) {
@@ -1652,6 +1661,7 @@ impl App {
     }
 
     fn mute(&mut self) {
+        self.volume_move = None;
         if self.ps.volume > 0.0 {
             self.settings.unmuted_volume = self.ps.volume;
             self.settings.muted = true;
@@ -2157,10 +2167,8 @@ impl App {
                 }
             }
             Action::Volume(d) => {
-                let from = self.ps.volume;
                 let muted = self.settings.muted.then_some(self.settings.unmuted_volume);
-                self.set_volume(stepped_volume(from, muted, d));
-                self.volume_ran_down(from);
+                self.change_volume(stepped_volume(self.ps.volume, muted, d));
             }
             Action::Mute => self.mute(),
             Action::Mode => self.send(Command::ToggleShuffle),
@@ -2348,6 +2356,10 @@ fn raise_steps(linux: bool, focused: bool) -> &'static [RaiseStep] {
         &[Restore, Focus]
     }
 }
+
+/// The volume rests at a level it keeps this long. A held key and a wheel come many times a
+/// second, a drag with every movement of the pointer.
+const VOLUME_REST_MS: i64 = 1_000;
 
 /// The level Unmute goes back to: the one before Mute (full if none was kept).
 fn unmuted_level(before_mute: f32) -> f32 {

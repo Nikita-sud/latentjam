@@ -1038,6 +1038,24 @@ fn a_menu_command_done_in_the_window_brings_it_back() {
     assert!(!asks(false, Action::Mute));
 }
 
+/// A playlist opened from Finder with the window closed is asked about in the window: it is
+/// brought back.
+#[test]
+fn a_playlist_opened_from_outside_brings_the_window_back() {
+    use iced::futures::{FutureExt as _, StreamExt as _};
+    let mut s = Stage::new("outside-window", WIDE);
+    s.a.window = Some(iced::window::Id::unique());
+    let list = s.a.deps.dirs.data.join("mix.m3u8");
+    let task =
+        s.a.update(Message::Outside(crate::Outside::Open(vec![list])));
+    let mut stream = iced_runtime::task::into_stream(task).expect("a task");
+    let mut raised = false;
+    while let Some(Some(action)) = stream.next().now_or_never() {
+        raised |= matches!(action, iced_runtime::Action::Window(_));
+    }
+    assert!(raised);
+}
+
 /// The title bar over the window goes in full screen and comes back: the parts below it keep
 /// their state.
 #[test]

@@ -290,41 +290,54 @@ fn a_menu_command_with_the_window_closed_is_for_the_song_that_plays_now() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The volume brought to nothing by its line or the keys comes back from there, not to a level
-/// of long ago.
+/// The volume brought to nothing by its line, the wheel, the keys or the system's panel comes back
+/// to where it rested before, not to a level of long ago.
 #[test]
 fn a_volume_brought_to_nothing_comes_back_quietly() {
     use crate::app::keys::Action;
     let root = scratch("return-volume");
     let mut a = window(&root, tracks());
+    a.set_clock(Clock::pinned(a.clock.now_ms(), a.clock.zone()));
     let near = |a: &App, v: f32| assert!((a.ps.volume - v).abs() < 1e-4, "{}", a.ps.volume);
+    let key = |d: f32| Message::MenuAction(Action::Volume(d));
+    let outside = |v: f32| Message::Outside(crate::Outside::Volume(v));
     a.ps.volume = 0.1;
     for _ in 0..3 {
-        let _ = a.update(Message::MenuAction(Action::Volume(-0.05)));
+        let _ = a.update(key(-0.05));
     }
     near(&a, 0.0);
-    let _ = a.update(Message::MenuAction(Action::Volume(0.05)));
+    let _ = a.update(key(0.05));
     near(&a, 0.05);
     // A drag passes every level on its way: Unmute is for the one it began at.
     a.ps.volume = 0.3;
+    later(&mut a, 2_000);
     for v in [0.2, 0.1, 0.01, 0.0] {
         let _ = a.update(Message::Volume(v));
+        later(&mut a, 100);
     }
-    let _ = a.update(Message::VolumeLetGo);
     let _ = a.update(Message::Mute);
     near(&a, 0.3);
     // By Mute: up from the level before it.
     let _ = a.update(Message::Mute);
-    let _ = a.update(Message::MenuAction(Action::Volume(0.05)));
+    let _ = a.update(key(0.05));
     near(&a, 0.35);
     // From the system's panel, long after a Mute.
-    let outside = |v: f32| Message::Outside(crate::Outside::Volume(v));
+    later(&mut a, 2_000);
     let _ = a.update(outside(0.0));
     let _ = a.update(Message::Mute);
     near(&a, 0.35);
     let _ = a.update(outside(0.0));
-    let _ = a.update(Message::MenuAction(Action::Volume(0.05)));
+    let _ = a.update(key(0.05));
     near(&a, 0.05);
+    // The wheel, then a drag from where it left the volume.
+    a.ps.volume = 1.0;
+    later(&mut a, 2_000);
+    let _ = a.update(Message::Volume(0.2));
+    later(&mut a, 2_000);
+    let _ = a.update(Message::Volume(0.1));
+    let _ = a.update(Message::Volume(0.0));
+    let _ = a.update(Message::Mute);
+    near(&a, 0.2);
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }

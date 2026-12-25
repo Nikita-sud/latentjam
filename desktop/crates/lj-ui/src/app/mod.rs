@@ -286,8 +286,6 @@ pub enum Message {
     SeekWheel(f32),
     ToggleTime,
     Volume(f32),
-    /// The volume line is let go.
-    VolumeLetGo,
     Mute,
     TogglePanel(Panel),
     ClosePanel,
@@ -457,8 +455,8 @@ pub struct App {
     /// in a song before this one goes on with no place.
     pub seeking: Option<f32>,
     pub held_line: Option<keys::HeldLine>,
-    /// The volume where the drag of its line began.
-    pub(crate) volume_from: Option<f32>,
+    /// Where the volume's move going on began, and when it last changed.
+    volume_move: Option<(f32, i64)>,
     /// The seek of an arrow held down, and that of the wheel over the seek line with the time of
     /// its last turn (`Clock::steady_ms`).
     pub seek_key: keys::HeldSeek,
@@ -655,7 +653,7 @@ impl App {
             searching: Default::default(),
             seeking: None,
             held_line: None,
-            volume_from: None,
+            volume_move: None,
             seek_key: keys::HeldSeek::default(),
             seek_wheel: keys::HeldSeek::default(),
             wheel_at: None,

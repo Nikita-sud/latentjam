@@ -431,7 +431,6 @@ pub fn volume<'a>(app: &'a App, ink: Ink, width: f32) -> El<'a> {
                 (app.ps.volume, ink.on, ink.on22)
             };
             slider(0.0..=1.0, value, Message::Volume)
-                .on_release(Message::VolumeLetGo)
                 .step(0.01_f32)
                 .height(14.0)
                 .style(move |theme, status| {
