@@ -464,4 +464,51 @@ class ResumePlaybackPersistenceTest {
         assertEquals(null, resumeStart(queued, rows, authoritative = true, trackKnown = true))
         assertEquals(null, resumeStart(queued, emptyList(), authoritative = true, trackKnown = false))
     }
+
+    private fun into(vararg merges: Pair<String, String>): (TrackId) -> TrackId =
+        { id -> merges.toMap()[id.value]?.let(::TrackId) ?: id }
+
+    @Test
+    fun `a queue that stood on a merged copy starts on the track it went into`() {
+        // "b" was merged into "kept" and hidden: the library knows it and never shows it again.
+        val saved = queued.withMergedCopies(into("b" to "kept"))
+        assertEquals(listOf("a", "kept", "c", "d"), saved.queueTrackIds)
+        val rows = saved.queueTrackIds.mapIndexed { index, id -> index to song(id) }
+        val start = resumeStart(saved, rows, authoritative = true, trackKnown = true)!!
+        assertEquals(1 to 42_000L, start.index to start.positionMs)
+    }
+
+    @Test
+    fun `a merged copy does not put its track into the saved queue twice`() {
+        // The session stands on the copy: its row stays, so the same songs follow.
+        val onCopy = queued.withMergedCopies(into("b" to "d"))
+        assertEquals(listOf("a", "d", "c"), onCopy.queueTrackIds)
+        assertEquals("d" to 1, onCopy.trackId to onCopy.queueIndex)
+        // It stands elsewhere: the track keeps its own row, and the index follows the rows that went.
+        val elsewhere = queued.copy(trackId = "c", queueIndex = 2).withMergedCopies(into("a" to "d"))
+        assertEquals(listOf("b", "c", "d"), elsewhere.queueTrackIds)
+        assertEquals("c" to 1, elsewhere.trackId to elsewhere.queueIndex)
+        // The track was in the queue twice before: both rows stay, and the session stands on its own.
+        val twice = ResumePlayback("a", "OFF", 0, queueTrackIds = listOf("a", "x", "y", "a", "b"), queueIndex = 3)
+            .withMergedCopies(into("b" to "a"))
+        assertEquals(listOf("a", "x", "y", "a") to 3, twice.queueTrackIds to twice.queueIndex)
+        // Two copies of one track.
+        assertEquals(listOf("kept", "c", "d"), queued.withMergedCopies(into("a" to "kept", "b" to "kept")).queueTrackIds)
+        assertEquals(0, queued.withMergedCopies(into("a" to "kept", "b" to "kept")).queueIndex)
+    }
+
+    @Test
+    fun `the marks and the source of a saved queue follow a merged copy`() {
+        val saved = queued.copy(
+            sourceQueueTrackIds = listOf("b", "a"),
+            smartContinuationIds = setOf("b", "c"),
+            smartPlanPositions = mapOf("b" to 0, "c" to 1),
+        ).withMergedCopies(into("b" to "kept"))
+        assertEquals(listOf("kept", "a"), saved.sourceQueueTrackIds)
+        assertEquals(setOf("kept", "c"), saved.smartContinuationIds)
+        assertEquals(mapOf("kept" to 0, "c" to 1), saved.smartPlanPositions)
+        // Nothing merged: the very same session, repeats included.
+        val repeats = queued.copy(queueTrackIds = listOf("a", "b", "a"))
+        assertTrue(repeats.withMergedCopies(into("x" to "y")) === repeats)
+    }
 }

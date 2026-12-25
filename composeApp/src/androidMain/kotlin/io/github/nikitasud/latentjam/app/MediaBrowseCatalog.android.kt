@@ -156,8 +156,11 @@ internal suspend fun libraryWithoutScreens(
  * hold by itself once the player has another queue.
  */
 private suspend fun buildMediaPlaybackResume(underRepair: Set<String>): MediaPlaybackResume? {
-    val saved = AppGraph.settings.resumePlayback.value ?: return null
+    val stored = AppGraph.settings.resumePlayback.value ?: return null
     val scan = AppGraph.library.scan()
+    val shown = scan.tracks.mapTo(HashSet()) { it.id }
+    val merges = DuplicateMerges.read(AppGraph.settings)
+    val saved = stored.withMergedCopies { id -> merges.survivorOf(id, shown::contains) }
     // A session that ended on a file opened from another app resumes it from the app's copy, while that copy lasts.
     val library = withSavedTemporaryTrack(libraryWithoutScreens(underRepair, scan = { scan.tracks }), saved, ::savedTemporaryTrack)
     if (library.isEmpty()) return null

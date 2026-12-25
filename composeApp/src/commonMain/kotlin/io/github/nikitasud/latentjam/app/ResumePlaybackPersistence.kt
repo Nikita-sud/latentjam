@@ -443,6 +443,38 @@ internal fun restoredPositionMs(savedMs: Long, track: TrackDescriptor?, lastRow:
 
 private const val PLAYED_OUT_MARGIN_MS = 1_500L
 
+/**
+ * The session with every merged copy standing as the track it went into ([survivorOf], [DuplicateMergeMap.survivorOf]).
+ * A merge that hides its copies leaves them in the library, known and never shown again: a queue that stood on one
+ * waited for it at every start, and the player stayed empty until another queue was started. A track is not repeated
+ * for it: the row the session stands on is the one that stays, else the track's own row, else its first copy's.
+ */
+internal fun ResumePlayback.withMergedCopies(survivorOf: (TrackId) -> TrackId): ResumePlayback {
+    fun standing(id: String): String = survivorOf(TrackId(id)).value
+    val rows = queueTrackIds.map(::standing)
+    val sources = sourceQueueTrackIds.map(::TrackId).withMergedCopies(survivorOf).map { it.value }
+    val current = standing(trackId)
+    if (current == trackId && rows == queueTrackIds && sources == sourceQueueTrackIds) return this
+    val currentRow = queueIndex.takeIf { queueTrackIds.getOrNull(it) == trackId } ?: queueTrackIds.indexOf(trackId)
+    val replaced = rows.indices.filterTo(HashSet()) { rows[it] != queueTrackIds[it] }
+    val stays = HashMap<String, Int>()
+    for (index in rows.indices) if (index !in replaced) stays.getOrPut(rows[index]) { index }
+    for (index in replaced.sorted()) stays.getOrPut(rows[index]) { index }
+    if (currentRow in replaced) stays[current] = currentRow
+    // A row no merge touched stays, a repeat too, unless the session stands on a copy of that very track.
+    val kept = rows.indices.filter {
+        if (it in replaced) stays[rows[it]] == it else currentRow !in replaced || rows[it] != current
+    }
+    return copy(
+        trackId = current,
+        queueTrackIds = kept.map { rows[it] },
+        queueIndex = if (currentRow >= 0) kept.indexOf(currentRow) else queueIndex,
+        sourceQueueTrackIds = sources,
+        smartContinuationIds = kept.filter { queueTrackIds[it] in smartContinuationIds }.mapTo(LinkedHashSet()) { rows[it] },
+        smartPlanPositions = kept.mapNotNull { row -> smartPlanPositions[queueTrackIds[row]]?.let { rows[row] to it } }.toMap(),
+    )
+}
+
 /** The row a restored queue starts on, among the rows the library still has, and the place in its track. */
 internal class ResumeStart(val index: Int, val positionMs: Long)
 

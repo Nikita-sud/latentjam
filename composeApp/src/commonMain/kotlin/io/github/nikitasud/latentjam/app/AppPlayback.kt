@@ -57,8 +57,11 @@ internal fun PlaybackRestoreEffect(
             playback, restoreAttempt, savedQueueClaim,
             savedSession = { AppGraph.settings.resumePlayback.value },
             fileWaiting = { externalAudioOpener?.pending?.value != null },
-        ) { saved ->
+        ) { stored ->
             val outOfReach = request?.outOfReach.orEmpty()
+            val shown = (request?.shadowed.orEmpty() + loaded).mapTo(HashSet()) { it.id }
+            val merges = DuplicateMerges.read(AppGraph.settings)
+            val saved = stored.withMergedCopies { id -> merges.survivorOf(id, shown::contains) }
             // Its song is on a card that is out: the player stays empty and the session stored, until the card is back.
             if (TrackId(saved.trackId) in outOfReach) restoreAttempt.waitForSong(saved.trackId)
             restoreSavedQueue(
@@ -395,7 +398,12 @@ private suspend fun settleHeldResumeQueue(
         // The hold is left as it is: a player that takes the queue shows other rows, which ends the hold where the
         // session is written; one that declines (the listener pressed play meanwhile) still needs it.
         val library = withSavedTemporaryTrack(current.tracks, saved, ::savedTemporaryTrack)
-        restoreSavedQueue(playback, saved, library, authoritative = true, playlistsState, current.shadowed, stillWanted)
+        // Only now: a kept track in a merged copy's place is no row the scan brought back. The merge may be newer than
+        // the start's own reading of them.
+        val merges = DuplicateMerges.read(AppGraph.settings)
+        val shown = (library + current.shadowed).mapTo(HashSet()) { it.id }
+        val standing = saved.withMergedCopies { id -> merges.survivorOf(id, shown::contains) }
+        restoreSavedQueue(playback, standing, library, authoritative = true, playlistsState, current.shadowed, stillWanted)
     }
 }
 
