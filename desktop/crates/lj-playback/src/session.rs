@@ -416,9 +416,12 @@ pub struct PlaybackSession<O: SourceOpener> {
     /// or none is left: thousands may fail in a row, each opened apart from the others.
     failures_ahead: Vec<PlaybackFailure>,
     /// Tracks that would not open while choosing the track after the current one: not tried again
-    /// for that until the queue is replaced or a row is started, so a settings change does not
-    /// report them anew.
+    /// for that until the queue is replaced, a row is started or a song has been heard to its end
+    /// (their drive may be back by then), so a settings change does not report them anew.
     failed_ahead: HashSet<TrackId>,
+    /// Tracks that opened and gave nothing at all: not tried again until the queue is replaced or
+    /// a row is started, or they would go round and round in silence.
+    silent: HashSet<TrackId>,
     /// The renderer is paused and is to play the row being opened ([`play_row_on`](Self::play_row_on)).
     resume_with_row: bool,
     /// The renderer is not being called (the stream is suspended at rest): commands wait in
@@ -615,6 +618,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
             failures: Vec::new(),
             failures_ahead: Vec::new(),
             failed_ahead: HashSet::new(),
+            silent: HashSet::new(),
             resume_with_row: false,
             parked: false,
         };
@@ -678,6 +682,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
         // What still sounds is no row of this queue.
         self.index = -1;
         self.failed_ahead.clear();
+        self.silent.clear();
         self.ledger.forget_queued();
         let place = Place::new(start_index, position_ms, Some(StartCause::UserPick));
         if !self.play_row_on(&place) {
@@ -718,6 +723,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
     pub fn load(&mut self, tracks: Vec<TrackDescriptor>, place: Place, play: bool) {
         self.queue = tracks;
         self.failed_ahead.clear();
+        self.silent.clear();
         self.playing = false;
         self.stop_sound();
         if self.queue.is_empty() {
@@ -950,6 +956,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
         let again = |t: &&TrackDescriptor| changed(t);
         for track in self.queue.iter().filter(again) {
             self.failed_ahead.remove(&track.id);
+            self.silent.remove(&track.id);
         }
         if current {
             if let Some(place) = self.place() {
@@ -1291,6 +1298,11 @@ impl<O: SourceOpener> PlaybackSession<O> {
         }
         self.take_opened();
         self.feed();
+        // The song playing does not fade out under a file that turned out to give nothing.
+        let silent = |deck: &LiveDeck| deck.overlap_ms > 0 && self.silent.contains(&deck.of.0.id);
+        if self.queued.as_ref().is_some_and(silent) {
+            self.requeue();
+        }
         self.flush_backlog();
     }
 
@@ -1349,7 +1361,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
             // A file that opens and gives nothing at all would come round again and again under
             // repeat, with no sound in between.
             if let Some(track) = silent.filter(|_| deck.start_ms == 0) {
-                self.failed_ahead.insert(track);
+                self.silent.insert(track);
             }
         }
         // As little to play as in a file that breaks at once, though it says nothing of it.
@@ -1358,7 +1370,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
                 .chain(&self.queued)
                 .chain(&self.withdrawn);
             if decks.any(|deck| deck.seq == seq && deck.start_ms == 0) {
-                self.failed_ahead.insert(track);
+                self.silent.insert(track);
             }
         }
     }
@@ -1398,6 +1410,13 @@ impl<O: SourceOpener> PlaybackSession<O> {
             let track = self.queue.get(deck.index as usize)?;
             Some((deck.seq, track.id.clone()))
         });
+        let heard = (self.current.as_ref()).is_some_and(|deck| {
+            let track = self.queue.get(deck.index as usize);
+            deck.begun && !deck.broken && track.is_none_or(|t| !self.silent.contains(&t.id))
+        });
+        if heard {
+            self.failed_ahead.clear();
+        }
         self.index = next.index;
         self.begin(next);
         self.requeue();
@@ -1529,6 +1548,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
     fn start_row(&mut self, place: &Place, search: Search) -> bool {
         // Files that were not there may be by now (a drive plugged in again).
         self.failed_ahead.clear();
+        self.silent.clear();
         let size = self.queue.len() as i32;
         let row = place.row as i32;
         let direction = if search == Search::Previous { -1 } else { 1 };
@@ -1717,11 +1737,12 @@ impl<O: SourceOpener> PlaybackSession<O> {
         let (Some(current), Some(queued)) = (self.current.clone(), self.queued.clone()) else {
             return false;
         };
-        if queued.after != current.seq || queued.outdated || queued.broken {
+        let silent = self.silent.contains(&queued.of.0.id);
+        if queued.after != current.seq || queued.outdated || queued.broken || silent {
             return false;
         }
         let track = |row: i32| self.queue.get(usize::try_from(row).ok()?).cloned();
-        let failed = |row: i32| track(row).is_none_or(|t| self.failed_ahead.contains(&t.id));
+        let failed = |row: i32| track(row).is_none_or(|t| self.passes_over(&t.id));
         let first = (self.following_rows().into_iter()).find(|(row, _)| !failed(*row));
         let Some((row, cause)) = first else {
             return false;
@@ -1772,6 +1793,11 @@ impl<O: SourceOpener> PlaybackSession<O> {
             && !continues_album(Some(previous), Some(next))
     }
 
+    /// Whether `id` is not tried now as the track to follow.
+    fn passes_over(&self, id: &TrackId) -> bool {
+        self.failed_ahead.contains(id) || self.silent.contains(id)
+    }
+
     /// Opens and queues the first of `rows` that opens; false when none does. One opened elsewhere
     /// counts as opening until it says otherwise ([`take_opened`](Self::take_opened)). `asked` is
     /// the one being opened so: it is waited for when it is still the one to follow.
@@ -1787,7 +1813,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
             let Some(next) = self.queue.get(row as usize).cloned() else {
                 continue;
             };
-            if self.failed_ahead.contains(&next.id) {
+            if self.passes_over(&next.id) {
                 continue;
             }
             // A join sample after sample may carry the opener's conversion across the seam.

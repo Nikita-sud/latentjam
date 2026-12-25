@@ -800,3 +800,39 @@ fn a_repeated_file_of_no_length_stops_and_songs_beside_it_play_on() {
         assert!(out.iter().filter(|s| **s == 0.4).count() > 40_000);
     }
 }
+
+/// A song that would not open is tried again when the queue comes round to it: its drive is back.
+#[test]
+fn repeat_all_tries_a_song_that_was_away_again_in_the_next_round() {
+    let opener = TestOpener::default().with("a", level(4_800, 0.1));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.set_repeat_mode(RepeatMode::All);
+    session.play(row(&["a", "b", "c"]), 0);
+    run(&mut session, &mut renderer, 9_600, 48);
+    assert_eq!(shown(&session).2, Some("a".into()));
+    for id in ["b", "c"] {
+        session
+            .opener_mut()
+            .specs
+            .insert(id.into(), level(4_800, 0.2));
+    }
+    let out = left(&run(&mut session, &mut renderer, 48_000, 48));
+    let heard = |level: f32| out.iter().filter(|s| **s == level).count();
+    assert!(heard(0.1) > 9_600, "{} of a", heard(0.1));
+    assert!(heard(0.2) > 24_000, "{} of b and c", heard(0.2));
+}
+
+/// The song playing is not faded out for a file that opens and gives nothing.
+#[test]
+fn a_song_does_not_fade_out_under_a_file_that_gives_nothing() {
+    for next in ["x", "whole-x"] {
+        let files = [("whole-a", 480_000), (next, 0), ("whole-b", 480_000)];
+        let (mut session, mut renderer, songs) =
+            breaking_off(&["whole-a", next, "whole-b"], &files);
+        session.set_crossfade_seconds(3);
+        session.play(songs, 0);
+        let out = left(&run(&mut session, &mut renderer, 480_000, 480));
+        assert_eq!(shown(&session), (true, 2, Some("whole-b".into())), "{next}");
+        assert!(out[1_000..].iter().all(|s| *s > 0.3), "{next}");
+    }
+}
