@@ -114,7 +114,7 @@ impl App {
             // Every album, one after the other: a list of no lasting identity.
             Page::Albums => QueueSource::named(QueueSourceKind::Collection, s::tab_albums()),
             Page::Search => {
-                let query = self.trimmed_search();
+                let query = self.answered_search();
                 QueueSource {
                     name: (!query.is_empty()).then_some(query),
                     ..QueueSource::of(QueueSourceKind::Search)

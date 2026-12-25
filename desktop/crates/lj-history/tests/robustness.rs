@@ -235,7 +235,8 @@ fn every_small_store_reads_random_bytes_without_panicking() {
         let log = SmartImpressionLog::new(FileSmartLogStore::new(&path));
         log.for_each_line(&mut |line| {
             let _ = smart_log::parse(line);
-        });
+        })
+        .unwrap();
     }
 }
 
@@ -364,7 +365,8 @@ fn torn_tails_cost_only_the_fragment_in_every_appending_file() {
     fs::write(&smart, b"sf1|1|t|1\nsf1|2|t").unwrap();
     let log = SmartImpressionLog::new(FileSmartLogStore::new(&smart));
     let mut lines = Vec::new();
-    log.for_each_line(&mut |l| lines.push(l.to_owned()));
+    log.for_each_line(&mut |l| lines.push(l.to_owned()))
+        .unwrap();
     assert_eq!(lines, ["sf1|1|t|1"]);
     log.record_favorites(&[smart_log::SmartFavoriteEvent {
         at_ms: 3,
@@ -372,7 +374,8 @@ fn torn_tails_cost_only_the_fragment_in_every_appending_file() {
         favourite: false,
     }]);
     lines.clear();
-    log.for_each_line(&mut |l| lines.push(l.to_owned()));
+    log.for_each_line(&mut |l| lines.push(l.to_owned()))
+        .unwrap();
     assert_eq!(lines, ["sf1|1|t|1", "sf1|2|t", "sf1|3|u|0"]);
 }
 

@@ -697,3 +697,93 @@ fn unchanged_rows_are_not_looked_at_again_at_once() {
     assert!(w.next_wake().expect("a later look") > Instant::now());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `n` rows `t0`, `t1`… of values that follow no pattern.
+fn noise_rows(n: usize, dim: usize, seed: u32) -> Vec<StoredRow> {
+    let mut x = seed;
+    let mut next = || {
+        x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (x >> 16) as f32 / 65_536.0 - 0.5
+    };
+    (0..n)
+        .map(|i| StoredRow {
+            id: format!("t{i}"),
+            vector: (0..dim).map(|_| next()).collect(),
+            identity: None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_replaced_files_sound_finds_the_regions_again_once_the_analysis_is_over() {
+    let dir = temp_dir("replaced");
+    let mut audio = noise_rows(12, lj_smart::snapshot::AUDIO_DIM, 1);
+    let text = noise_rows(12, lj_smart::snapshot::TEXT_DIM, 2);
+    write_rows(&dir, &audio, &text);
+    let mut w = waiting_worker(&dir, &Arc::new(AtomicBool::new(true)));
+    give_tracks(&mut w, 12);
+    assert!(w.handle(Input::Analysis(complete())));
+    w.shared.for_you_active.store(true, Ordering::Release);
+    assert!(w.handle(Input::Pages));
+    let made_of = |w: &Worker| w.regions_key.as_ref().expect("the regions").fingerprint;
+    w.step();
+    let first = made_of(&w);
+    let settled = w.regions_trigger;
+    w.step();
+    assert_eq!(w.regions_trigger, settled, "nothing changed");
+
+    // One file has another sound now (and the store another size, whatever its clock says).
+    audio[0].vector = noise_rows(1, lj_smart::snapshot::AUDIO_DIM, 3)[0]
+        .vector
+        .clone();
+    audio.push(StoredRow {
+        id: "elsewhere".into(),
+        ..audio[1].clone()
+    });
+    write_rows(&dir, &audio, &text);
+    let mut analysis = complete();
+    analysis.running = true;
+    analysis.complete = false;
+    assert!(w.handle(Input::Analysis(analysis)));
+    // As after the wait between two looks at the files.
+    w.vectors = None;
+    w.step();
+    assert_eq!(made_of(&w), first, "not while the analysis runs");
+    let now = w.coverage().expect("the rows").fingerprint();
+    assert_ne!(now, first);
+    assert!(w.handle(Input::Analysis(complete())));
+    w.step();
+    assert_eq!(made_of(&w), now);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_refresh_state_that_cannot_be_written_leaves_none() {
+    let dir = temp_dir("refresh-state");
+    let store = FileMapRefreshStateStore::new(&dir);
+    let state = |id: String| {
+        MapRefreshSnapshot::new(
+            "v".into(),
+            fusion::LibraryVectorSource::Audio,
+            1,
+            vec![id, "b".into()],
+            1,
+            1,
+            1,
+            1.0,
+            vec![0.0],
+            vec![1.0],
+            vec![0.0, 1.0],
+            vec![1, 0],
+            vec![1, 2],
+            0,
+            false,
+        )
+        .expect("a state")
+    };
+    save_refresh_state(&store, Some(&state("a".into())));
+    assert!(store.load().is_some());
+    save_refresh_state(&store, Some(&state("a".repeat(5_000))));
+    assert!(store.load().is_none(), "the older layout's state is gone");
+    let _ = std::fs::remove_dir_all(&dir);
+}

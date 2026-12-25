@@ -101,13 +101,13 @@ fn the_log_export_is_the_header_and_every_line() {
     let root = scratch("smart-log-export");
     let data = root.join("data");
     assert_eq!(
-        crate::app::smart_page::log_text(&data),
+        crate::app::smart_page::log_text(&data).unwrap(),
         lj_history::smart_recorder::EXPORT_HEADER
     );
     let log = lj_history::smart_recorder::SmartLogRecorder::in_directory(&data);
     log.favourites_changed(&["0123456789abcdef".into()], &[], 7);
     assert_eq!(
-        crate::app::smart_page::log_text(&data),
+        crate::app::smart_page::log_text(&data).unwrap(),
         format!(
             "{}sf1|7|0123456789abcdef|1\n",
             lj_history::smart_recorder::EXPORT_HEADER
@@ -117,6 +117,11 @@ fn the_log_export_is_the_header_and_every_line() {
         crate::app::smart_page::suggested_log_name(5),
         "latentjam-smart-log-5.txt"
     );
+    // A log that cannot be read is not exported as an empty one.
+    let file = data.join(lj_history::files::names::SMART_IMPRESSIONS);
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert!(crate::app::smart_page::log_text(&data).is_err());
     let _ = std::fs::remove_dir_all(&root);
 }
 

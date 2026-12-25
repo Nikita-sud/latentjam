@@ -70,12 +70,12 @@ fn assert_same(expected: &MapRefreshSnapshot, actual: &MapRefreshState) {
 #[test]
 fn codec_round_trip_keeps_every_field() {
     let s = default_snapshot();
-    assert_same(&s, &codec::read(codec::encode(&s)).unwrap());
+    assert_same(&s, &codec::read(codec::encode(&s).unwrap()).unwrap());
 }
 
 #[test]
 fn any_flipped_byte_or_truncation_is_rejected() {
-    let bytes = codec::encode(&default_snapshot());
+    let bytes = codec::encode(&default_snapshot()).unwrap();
     let size = bytes.len();
     for at in [0, 9, 40, size / 2, size - 9, size - 1] {
         let mut damaged = bytes.clone();
@@ -91,7 +91,7 @@ fn any_flipped_byte_or_truncation_is_rejected() {
 fn out_of_range_neighbour_ids_are_rejected() {
     let mut s = default_snapshot();
     s.neighbour_ids[3] = s.ids.len() as i32;
-    assert!(codec::read(codec::encode(&s)).is_none());
+    assert!(codec::read(codec::encode(&s).unwrap()).is_none());
 }
 
 #[test]
@@ -139,7 +139,7 @@ fn file_store_maps_a_saved_state_and_survives_a_failed_write() {
     let first = snapshot(40, 12, 5, 7, 1);
     store.save(&first).unwrap();
     assert_same(&first, &store.load().unwrap());
-    let partial = codec::encode(&snapshot(40, 12, 5, 7, 2));
+    let partial = codec::encode(&snapshot(40, 12, 5, 7, 2)).unwrap();
     fs::write(
         dir.join(format!("{}.tmp", FileMapRefreshStateStore::FILE_NAME)),
         &partial[..100],
@@ -153,6 +153,25 @@ fn file_store_maps_a_saved_state_and_survives_a_failed_write() {
     assert!(store.load().is_none());
     store.clear().unwrap();
     assert!(store.load().is_none());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_id_too_long_for_the_format_is_an_error_and_the_saved_state_stays() {
+    let dir = temp_dir();
+    let store = FileMapRefreshStateStore::new(&dir);
+    let mut s = default_snapshot();
+    s.ids[7] = "x".repeat(4_096);
+    store.save(&s).unwrap();
+    assert_same(&s, &store.load().unwrap());
+    let mut long = s.clone();
+    long.ids[7].push('x');
+    let mut out = Vec::new();
+    let error = codec::write(&long, &mut out).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    assert!(out.is_empty());
+    assert!(store.save(&long).is_err());
+    assert_same(&s, &store.load().unwrap());
     fs::remove_dir_all(&dir).unwrap();
 }
 

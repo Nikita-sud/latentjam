@@ -243,10 +243,6 @@ pub mod map_refresh_state_codec {
         }
         fn string(&mut self, value: &str) {
             let utf8 = value.as_bytes();
-            assert!(
-                utf8.len() <= MAX_STRING as usize,
-                "String too long for the refresh state"
-            );
             self.int(utf8.len() as i32);
             for &b in utf8 {
                 self.byte(b);
@@ -261,9 +257,17 @@ pub mod map_refresh_state_codec {
 
     /// `write`: the stored bytes of `snapshot`, appended to `out`.
     ///
-    /// # Panics
-    /// When a string is longer than 4,096 UTF-8 bytes (the Kotlin `require`).
-    pub fn write(snapshot: &MapRefreshSnapshot, out: &mut Vec<u8>) {
+    /// # Errors
+    /// `InvalidInput`, with nothing written, when a string is longer than 4,096 UTF-8 bytes (the
+    /// Kotlin `require`): a track's id is its path, and that has no such limit.
+    pub fn write(snapshot: &MapRefreshSnapshot, out: &mut Vec<u8>) -> io::Result<()> {
+        let mut strings = std::iter::once(&snapshot.input_version).chain(&snapshot.ids);
+        if let Some(long) = strings.find(|s| s.len() > MAX_STRING as usize) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("a string of {} bytes is too long for it", long.len()),
+            ));
+        }
         let mut sink = ChecksummedSink {
             out,
             checksum: FNV_OFFSET,
@@ -304,13 +308,14 @@ pub mod map_refresh_state_codec {
         }
         let checksum = sink.checksum;
         out.extend_from_slice(&checksum.to_le_bytes());
+        Ok(())
     }
 
     /// [`write`] into a new vector.
-    pub fn encode(snapshot: &MapRefreshSnapshot) -> Vec<u8> {
+    pub fn encode(snapshot: &MapRefreshSnapshot) -> io::Result<Vec<u8>> {
         let mut out = Vec::new();
-        write(snapshot, &mut out);
-        out
+        write(snapshot, &mut out)?;
+        Ok(out)
     }
 
     /// `read`: `None` for anything but an intact state of this format.
@@ -527,7 +532,7 @@ impl MapRefreshStateStore for FileMapRefreshStateStore {
     fn save(&self, snapshot: &MapRefreshSnapshot) -> io::Result<()> {
         fs::create_dir_all(&self.directory)?;
         let staging = self.temp();
-        let bytes = map_refresh_state_codec::encode(snapshot);
+        let bytes = map_refresh_state_codec::encode(snapshot)?;
         Self::write_synced(&staging, &bytes)?;
         if let Err(error) = fs::rename(&staging, self.file()) {
             let _ = fs::remove_file(&staging);

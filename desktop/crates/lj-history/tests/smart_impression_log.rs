@@ -13,6 +13,7 @@ use lj_history::smart_log::{
     SmartLogLine, SmartLogStore, SmartOutcome, SmartOutcomeKind,
 };
 use lj_history::smart_outcome::SmartOutcomeTracker;
+use lj_history::smart_recorder::export_text;
 use lj_history::{ListenEvent, ListenOrigin, ListenStart, TrackId};
 
 #[derive(Default)]
@@ -205,7 +206,8 @@ fn the_log_stays_under_its_cap_keeping_the_newest_whole_lines() {
     assert!(size <= 4_000, "size {size}");
     assert!(store.trims() > 0);
     let mut lines = Vec::new();
-    log.for_each_line(&mut |l| lines.push(l.to_owned()));
+    log.for_each_line(&mut |l| lines.push(l.to_owned()))
+        .unwrap();
     let hops: Vec<i32> = lines.iter().map(|l| as_impression(parse(l)).hop).collect();
     assert_eq!(Some(&200), hops.last(), "the newest line is kept");
     assert_eq!(
@@ -531,4 +533,42 @@ fn a_log_that_could_not_be_cleared_says_so() {
     // played and skipped, stayed on the device.
     let store = UnclearableStore(MemorySmartLogStore::new(false));
     assert!(SmartImpressionLog::new(store).clear().is_err());
+}
+
+/// A store whose file cannot be read past its first line.
+struct HalfReadableStore(MemorySmartLogStore);
+
+impl SmartLogStore for HalfReadableStore {
+    fn append(&mut self, text: &str) -> io::Result<()> {
+        self.0.append(text)
+    }
+
+    fn size(&mut self) -> io::Result<u64> {
+        self.0.size()
+    }
+
+    fn keep_tail(&mut self, max_bytes: u64) -> io::Result<()> {
+        self.0.keep_tail(max_bytes)
+    }
+
+    fn for_each_line(&mut self, line: &mut dyn FnMut(&str)) -> io::Result<()> {
+        let mut lines = Vec::new();
+        self.0.for_each_line(&mut |l| lines.push(l.to_owned()))?;
+        line(&lines[0]);
+        Err(io::Error::other("the drive went away"))
+    }
+
+    fn clear(&mut self) -> io::Result<()> {
+        self.0.clear()
+    }
+}
+
+#[test]
+fn a_log_read_in_part_is_not_exported_as_the_whole() {
+    let log = SmartImpressionLog::new(HalfReadableStore(MemorySmartLogStore::new(false)));
+    log.record_impressions(&[impression(1), impression(2)]);
+    let mut lines = 0;
+    assert!(log.for_each_line(&mut |_| lines += 1).is_err());
+    assert_eq!(lines, 1);
+    assert!(export_text(&log).is_err());
 }

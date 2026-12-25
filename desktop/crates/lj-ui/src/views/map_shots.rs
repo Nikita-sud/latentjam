@@ -871,6 +871,43 @@ fn clicks_keys_and_buttons_act_on_the_regions() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// "SMART from here" on a region, another selected while SMART plans: "Playing from" names the
+/// region it was asked for.
+#[test]
+fn a_region_planned_from_keeps_its_name_when_another_is_selected() {
+    use iced::futures::StreamExt as _;
+    let root = scratch("planned-name");
+    let stand = synthetic(200, 4, 5);
+    let mut a = ready(&root, true, 1280.0, 800.0, &stand);
+    let choices = a.map.choices();
+    let _ = a.update(mp(Mp::Select(choices[0])));
+    let asked = a.map.model.as_ref().unwrap().name(choices[0]).to_string();
+    let other = a.map.model.as_ref().unwrap().name(choices[1]).to_string();
+    assert_ne!(asked, other);
+    let task = a.update_map(Mp::SmartRegion);
+    let _ = a.update(mp(Mp::Select(choices[1])));
+    let stream = iced_runtime::task::into_stream(task).expect("the plan's thread");
+    let answers: Vec<Message> = iced::futures::executor::block_on(
+        stream
+            .filter_map(|action| async move {
+                match action {
+                    iced_runtime::Action::Output(m) => Some(m),
+                    _ => None,
+                }
+            })
+            .collect(),
+    );
+    assert!(
+        matches!(answers[..], [Message::Map(Mp::Planned(_))]),
+        "{answers:?}"
+    );
+    for m in answers {
+        let _ = a.update(m);
+    }
+    assert_eq!(a.playing_from(), asked);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Enter plays the region chosen, or the queue's row when that was picked after it.
 #[test]
 fn enter_on_the_map_plays_what_was_picked_last() {

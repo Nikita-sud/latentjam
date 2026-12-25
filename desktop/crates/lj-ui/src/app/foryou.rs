@@ -21,7 +21,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use iced::widget::{operation, scrollable};
 use iced::{Point, Task};
@@ -45,6 +45,7 @@ use lj_smart_service::map_service::AnalysisProgress;
 use lj_smart_service::PlannedQueue;
 
 use super::extra::PlRef;
+use super::library::Lib;
 use super::{Act, App, Message, Page};
 use crate::strings as s;
 use crate::ui::icons::Icon;
@@ -213,8 +214,8 @@ fn semantic_mix_labels() -> HashMap<LibraryWorldSemanticTitle, String> {
 /// What, once changed, builds the page again while it is in view.
 #[derive(Clone, Debug, PartialEq)]
 struct Key {
-    /// The library (a new one comes as a new list).
-    library: usize,
+    /// The library, by the generation the map service gave it (an address may come again).
+    library: Option<u64>,
     lists: u64,
     not_recommended: u64,
     smart: bool,
@@ -271,9 +272,16 @@ pub struct ForYou {
 /// What the window last passed on to the map service, so only a change goes on.
 #[derive(Default)]
 struct MapSent {
-    /// The library (its list's address) and the generation the service gave it.
-    library: Option<(usize, u64)>,
+    /// The library (held weakly, its address is not given to a later one) and the generation
+    /// the service gave it.
+    library: Option<(Weak<Lib>, u64)>,
     lists: Option<u64>,
+}
+
+impl MapSent {
+    fn generation(&self) -> Option<u64> {
+        self.library.as_ref().map(|(_, g)| *g)
+    }
 }
 
 impl ForYou {
@@ -376,7 +384,7 @@ impl App {
     /// library, and "Use SMART" on.
     fn foryou_worlds(&self) -> Option<Arc<[LibraryWorld]>> {
         let snapshot = &self.map.snapshot;
-        let library = self.fy.map_sent.library.map(|(_, g)| g);
+        let library = self.fy.map_sent.generation();
         (self.settings.smart_enabled
             && library == Some(snapshot.worlds_library)
             && !snapshot.worlds.is_empty())
@@ -388,8 +396,8 @@ impl App {
     /// comparisons when nothing changed; the service drops repeats itself too.
     pub fn sync_map_service(&mut self) {
         let service = self.map_service.clone();
-        let library = Arc::as_ptr(&self.lib) as *const u8 as usize;
-        if self.fy.map_sent.library.map(|(l, _)| l) != Some(library) {
+        let sent = self.fy.map_sent.library.as_ref();
+        if !sent.is_some_and(|(l, _)| std::ptr::eq(l.as_ptr(), Arc::as_ptr(&self.lib))) {
             let albums = self
                 .lib
                 .catalog
@@ -403,7 +411,7 @@ impl App {
                 })
                 .collect();
             let generation = service.set_library(self.lib.core.clone(), albums);
-            self.fy.map_sent.library = Some((library, generation));
+            self.fy.map_sent.library = Some((Arc::downgrade(&self.lib), generation));
         }
         let stores = &self.x.stores;
         if self.fy.map_sent.lists != Some(stores.lists_revision) {
@@ -427,7 +435,7 @@ impl App {
 
     fn foryou_key(&self) -> Key {
         Key {
-            library: Arc::as_ptr(&self.lib) as *const u8 as usize,
+            library: self.fy.map_sent.generation(),
             lists: self.x.stores.lists_revision,
             not_recommended: self.deps.smart.not_recommended().0,
             smart: self.settings.smart_enabled,

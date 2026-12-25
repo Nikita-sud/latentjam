@@ -269,7 +269,7 @@ fn run(case: &str, l: &Library, threads: usize, full: bool) {
     }
     out.stage("cache", h);
     if let Some(s) = &built.snapshot {
-        out.stage("state", fnv().bytes(&codec::encode(s)));
+        out.stage("state", fnv().bytes(&codec::encode(s).unwrap()));
     }
     if !full {
         return;
@@ -303,7 +303,7 @@ fn run(case: &str, l: &Library, threads: usize, full: bool) {
             audio: Arc::new(audio),
             text: Arc::new(text),
         };
-        let state = codec::read(codec::encode(snapshot)).unwrap();
+        let state = codec::read(codec::encode(snapshot).unwrap()).unwrap();
         let refreshed = out
             .timed("refresh", || {
                 on_threads(threads, |c| {
@@ -324,7 +324,7 @@ fn run(case: &str, l: &Library, threads: usize, full: bool) {
                 out.stage("refreshed", points(&r.points));
                 out.stage(
                     "refreshed-state",
-                    fnv().bytes(&codec::encode(&r.snapshot.unwrap())),
+                    fnv().bytes(&codec::encode(&r.snapshot.unwrap()).unwrap()),
                 );
             }
             None => println!("{case} refreshed none"),

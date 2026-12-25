@@ -1272,12 +1272,11 @@ impl App {
         if songs.is_empty() {
             return;
         }
-        if self.page == Page::Search
-            && self.settings.remember_searches
-            && !self.search.trim().is_empty()
-        {
-            let q = self.search.trim().to_string();
-            self.x.stores.record_search(&q);
+        if self.page == Page::Search && self.settings.remember_searches {
+            let q = self.answered_search();
+            if !q.is_empty() {
+                self.x.stores.record_search(&q);
+            }
         }
         self.start_from(source);
         let index = index.min(songs.len() - 1);
