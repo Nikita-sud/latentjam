@@ -1150,10 +1150,10 @@ impl App {
         }
     }
 
-    /// The lifted row of a playlist, or of the list of playlists, after the page was laid out
-    /// again: it is found by its song, and let go when that is gone.
+    /// The lifted row of a playlist after the page was laid out again: it is found by its song,
+    /// and let go when that is gone.
     fn keep_drag(&mut self, lifted: Option<String>) {
-        if self.x.pl_drag.is_none() || self.page == Page::Playlists {
+        if self.x.pl_drag.is_none() {
             return;
         }
         let rows = self.list.sections.count();
@@ -1197,7 +1197,9 @@ impl App {
 
     pub(super) fn rebuild(&mut self) {
         let picked = self.picked_names();
+        let lifted = self.x.pl_drag.and_then(|n| self.row_name(n));
         self.lay_out();
+        self.keep_drag(lifted);
         self.pick_names(picked);
     }
 

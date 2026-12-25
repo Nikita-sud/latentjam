@@ -283,12 +283,9 @@ pub enum Undone {
     Dismiss(Vec<String>),
 }
 
-/// The language's decimal separator for a size label.
+/// A size with the language's decimal separator: "34.2 MB".
 pub fn megabytes(bytes: i64) -> String {
-    let code = crate::i18n::lang().code();
-    let language = code.split('-').next().unwrap_or(code);
-    let figure =
-        lj_duplicates::megabytes_label(bytes, lj_duplicates::decimal_separator_for(language));
+    let figure = lj_duplicates::megabytes_label(bytes, crate::i18n::decimal_separator());
     crate::i18n::fmt(crate::i18n::tmpl::megabytes(), &[&figure])
 }
 

@@ -628,7 +628,8 @@ pub fn output_system_default_named(name: Option<&str>) -> String {
         None => output_system_default().to_string(),
     }
 }
-fn db_number(db: f32) -> String {
+/// Decibels with their sign, to a tenth: "−3", "+1.5", "0".
+pub fn db_number(db: f32) -> String {
     let r = (db * 10.0).round() / 10.0;
     if r == 0.0 {
         "0".to_string()
@@ -640,15 +641,13 @@ fn db_number(db: f32) -> String {
 }
 fn trim_num(v: f32) -> String {
     let s = format!("{v:.1}");
-    s.strip_suffix(".0").map(str::to_string).unwrap_or(s)
+    i18n::decimal(s.strip_suffix(".0").unwrap_or(&s))
 }
 /// "This track is reduced by 3.5 dB.": the reduction to a tenth, written as the phone's
 /// `formatReductionDb` writes it (always one decimal).
 pub fn normalization_reduced(db: f32) -> String {
-    f(
-        tmpl::normalization_reduced(),
-        &[&format!("{:.1}", (db * 10.0).round() / 10.0)],
-    )
+    let figure = format!("{:.1}", (db * 10.0).round() / 10.0);
+    f(tmpl::normalization_reduced(), &[&i18n::decimal(&figure)])
 }
 pub fn seconds(n: i32) -> String {
     f(tmpl::seconds(), &[&n])
@@ -656,11 +655,10 @@ pub fn seconds(n: i32) -> String {
 pub fn version_line(v: &str) -> String {
     format!("{} {}", version(), i18n::isolate(v))
 }
-/// "34.2 MB", "512 KB".
+/// "34.2 MB", "120 MB", "512 KB".
 pub fn size_words(bytes: u64) -> String {
-    let mb = bytes as f64 / 1_000_000.0;
-    if mb >= 1.0 {
-        f(tmpl::megabytes(), &[&format!("{mb:.1}")])
+    if bytes >= 1_000_000 {
+        crate::app::duplicates::megabytes(i64::try_from(bytes).unwrap_or(i64::MAX))
     } else {
         f(
             tmpl::kilobytes(),
@@ -774,5 +772,33 @@ mod tests {
         assert_eq!(level_reserve(1.5), "Level reserve: +1.5 dB");
         assert_eq!(days_ago(3), "3 days ago");
         assert_eq!(source(), "Source code: github.com/Nikita-sud/latentjam");
+    }
+
+    #[test]
+    fn decimals_are_written_as_the_language_writes_them() {
+        use crate::i18n::{set, Lang};
+        set(Lang::En);
+        assert_eq!(db_number(-0.5), "\u{2212}0.5");
+        assert_eq!(trim_khz(44_100.0), "44.1");
+        assert!(normalization_reduced(3.0).contains("3.0"));
+        assert_eq!(size_words(34_200_000), "34.2 MB");
+        set(Lang::De);
+        assert_eq!(db_number(-0.5), "\u{2212}0,5");
+        assert_eq!(db_number(3.0), "+3");
+        assert_eq!(db_number(0.0), "0");
+        assert_eq!(db_words(1.5), "+1,5 dB");
+        assert_eq!(trim_khz(44_100.0), "44,1");
+        assert_eq!(trim_khz(48_000.0), "48");
+        assert_eq!(eq_rate(Some(44_100), 44_100), "44,1 kHz");
+        assert!(normalization_reduced(3.46).contains("3,5"));
+        assert_eq!(size_words(34_200_000), "34,2 MB");
+        // From 100 MB up a decimal says nothing; under 1 MB there are kilobytes.
+        assert_eq!(size_words(120_400_000), "120 MB");
+        assert_eq!(size_words(850_000), "850 KB");
+        set(Lang::PtBr);
+        assert_eq!(db_number(1.5), "+1,5");
+        set(Lang::Ar);
+        assert_eq!(trim_khz(44_100.0), "44\u{66b}1");
+        set(Lang::En);
     }
 }

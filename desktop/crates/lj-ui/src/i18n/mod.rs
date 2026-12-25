@@ -508,6 +508,18 @@ fn count_in(l: Lang, n: u64) -> String {
     out
 }
 
+/// The sign between a number's whole part and its decimals in the window's language, as the
+/// phone's `currentDecimalSeparator`.
+pub fn decimal_separator() -> char {
+    let code = lang().code();
+    lj_duplicates::decimal_separator_for(code.split('-').next().unwrap_or(code))
+}
+
+/// A number written with a full stop ("3.5"), as the window's language writes it ("3,5").
+pub fn decimal(figure: &str) -> String {
+    figure.replace('.', decimal_separator().encode_utf8(&mut [0; 4]))
+}
+
 /// A whole percentage as the window's language writes it ("85%", "85 %", "%85"), as the phone's
 /// `formatPercent`.
 pub fn percent(v: i32) -> String {

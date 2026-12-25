@@ -187,6 +187,7 @@ fn draggable<'a>(
         Message::X(X::PlDrag(PlDrag::Cancel)),
     )
     .ghost(ghost)
+    .locked(app.menu.is_some())
     .lift(p.highest, p.line, app.look.r(12.0))
     .into()
 }
@@ -274,8 +275,7 @@ pub fn page<'a>(app: &'a App, f: &Frame) -> El<'a> {
     );
     let rows: Vec<El<'a>> = range.clone().map(|n| playlist_row(app, n)).collect();
     if count > 1 {
-        let ghost = app.x.pl_drag.filter(|&d| d < count);
-        let ghost = ghost.map(|d| playlist_row(app, d));
+        let ghost = app.lifted_playlist().map(|d| playlist_row(app, d));
         col = col.push(draggable(
             app,
             rows,

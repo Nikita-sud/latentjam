@@ -325,6 +325,57 @@ fn a_lifted_playlist_row_moves_itself_when_a_scan_ends_meanwhile() {
 }
 
 #[test]
+fn a_lifted_playlist_moves_itself_when_another_one_comes_meanwhile() {
+    let root = scratch("rescan-playlists");
+    let mut a = window(&root, six());
+    let songs = [at(&a, "A")];
+    let ids = a.ids(&songs);
+    for name in ["Three", "Two", "One"] {
+        a.x.stores.create_playlist(name, &ids).unwrap();
+    }
+    let names = |a: &App| -> Vec<String> {
+        (a.x.stores.playlist_list.iter())
+            .map(|p| p.name.clone())
+            .collect()
+    };
+    let _ = a.update(Message::Go(Page::Playlists));
+    let drag = |a: &mut App, d| {
+        let _ = a.update(Message::X(X::PlDrag(d)));
+    };
+    drag(&mut a, PlDrag::Start(1));
+    // A new one goes first, as an imported one does.
+    a.x.stores.create_playlist("New", &ids).unwrap();
+    a.rebuild_now();
+    drag(&mut a, PlDrag::Drop(1, 0));
+    assert_eq!(names(&a), ["Two", "New", "One", "Three"]);
+    assert_eq!(a.x.pl_lifted, None);
+
+    // Gone when it is let go: nothing moves.
+    drag(&mut a, PlDrag::Start(0));
+    let two = a.x.stores.playlist_list[0].id.clone();
+    a.x.stores.delete_playlist(&two, false).unwrap();
+    a.rebuild_now();
+    drag(&mut a, PlDrag::Drop(0, 2));
+    assert_eq!(names(&a), ["New", "One", "Three"]);
+}
+
+#[test]
+fn a_playlists_lifted_song_moves_itself_when_the_list_is_laid_out_again() {
+    let root = scratch("rescan-playlist-list");
+    let mut a = window(&root, six());
+    let songs: Vec<usize> = ["A", "B", "C", "D"].iter().map(|t| at(&a, t)).collect();
+    let ids = a.ids(&songs);
+    let list = a.x.stores.create_playlist("One", &ids).unwrap().id;
+    let _ = a.update(Message::Go(Page::Playlist(PlRef::User(list.clone()))));
+    let _ = a.update(Message::X(X::PlDrag(PlDrag::Start(2))));
+    a.x.stores.remove_from_playlist(&list, &ids[..1]).unwrap();
+    a.rebuild_now();
+    assert_eq!(titles(&a), ["B", "C", "D"]);
+    let _ = a.update(Message::X(X::PlDrag(PlDrag::Drop(2, 0))));
+    assert_eq!(titles(&a), ["C", "B", "D"]);
+}
+
+#[test]
 fn an_older_library_does_not_replace_a_newer_one() {
     let root = scratch("rescan-order");
     let mut a = window(&root, six());

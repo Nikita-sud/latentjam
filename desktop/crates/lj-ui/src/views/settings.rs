@@ -354,22 +354,6 @@ fn band_label(hz: i32) -> String {
     }
 }
 
-fn gain_words(mb: i32) -> String {
-    let db = mb as f32 / 100.0;
-    if db == 0.0 {
-        "0".into()
-    } else if db > 0.0 {
-        format!("+{}", trim(db))
-    } else {
-        format!("\u{2212}{}", trim(-db))
-    }
-}
-
-fn trim(v: f32) -> String {
-    let s = format!("{v:.1}");
-    s.strip_suffix(".0").map(str::to_string).unwrap_or(s)
-}
-
 /// Where the music goes (the phone's output chooser, AudioOutputChooser.android.kt): the system
 /// default first, named after the device it is now, then every device; a note when the chosen
 /// device is not there; a Refresh button where the system does not say when devices come or go.
@@ -612,7 +596,7 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
         let live = (*hz as f32) < rate as f32 * 0.45;
         bands = bands.push(
             column![
-                label(gain_words(v), CAPTION, p.dim),
+                label(s::db_number(v as f32 / 100.0), CAPTION, p.dim),
                 vertical_slider(-1500.0..=1500.0, v as f32, move |x: f32| {
                     if live {
                         Message::X(X::EqBand(i, ((x / 50.0).round() * 50.0) as i32))

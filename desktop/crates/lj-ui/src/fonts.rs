@@ -15,6 +15,7 @@
 //! name of its own at every weight from 100 to 900, each weight drawn by the family's nearest
 //! face (the CSS rule), so a line's ideographs and kana come from one face.
 
+use std::borrow::Cow;
 use std::sync::Mutex;
 
 use cosmic_text::fontdb::{self, FaceInfo, Language, Stretch, Style, Weight};
@@ -259,7 +260,7 @@ static INSTALLED: Mutex<Option<Group>> = Mutex::new(None);
 
 /// Sets iced's font system up for the window's language (at start and whenever the language
 /// changes): the script families, Han by [`han_group`]. Nothing to do when Han's group is
-/// unchanged. Text already laid out keeps its faces until it is laid out again.
+/// unchanged. Text already laid out is laid out again in the next view.
 pub fn install(window: Lang, system_languages: &[String]) {
     let han = han_group(window, system_languages);
     let mut installed = INSTALLED.lock().unwrap_or_else(|e| e.into_inner());
@@ -277,6 +278,8 @@ pub fn install(window: Lang, system_languages: &[String]) {
     );
     let (rebuilt, _) = with_script_faces(std::mem::replace(raw, placeholder), han);
     *raw = rebuilt;
+    // The faces are others, which only a loaded font tells iced: an empty one adds no face.
+    shared.load_font(Cow::Owned(Vec::new()));
     *installed = Some(han);
 }
 
@@ -309,6 +312,19 @@ mod tests {
         let langs: Vec<String> = vec!["en-NL".into(), "ja-JP".into(), "zh-Hans".into()];
         assert_eq!(han_group(Lang::De, &langs), Group::Japanese);
         assert_eq!(han_group(Lang::En, &["ko_KR".into()]), Group::Korean);
+    }
+
+    #[test]
+    fn text_is_laid_out_again_when_han_gets_another_face() {
+        let version = || {
+            let shared = iced::advanced::graphics::text::font_system();
+            shared.read().expect("font system").version()
+        };
+        // One of the two is not what was installed before.
+        let before = version();
+        install(Lang::Ja, &[]);
+        install(Lang::Zh, &[]);
+        assert_ne!(version(), before);
     }
 
     /// The faces each glyph of `text` is drawn with, by script of the glyph's first character.

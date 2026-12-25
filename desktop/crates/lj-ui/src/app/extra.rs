@@ -435,7 +435,10 @@ pub struct State {
     pub section: Section,
     /// In a narrow window: a section is open (else the list of sections).
     pub section_open: bool,
+    /// The row lifted on a playlist's page.
     pub pl_drag: Option<usize>,
+    /// The playlist lifted on the Playlists page, by its id: others may come before it meanwhile.
+    pub pl_lifted: Option<String>,
     /// What the Playlists page's rows say.
     pub playlist_summaries: std::cell::RefCell<crate::views::playlists::Summaries>,
     /// The scan `scanned` is from (`scan_generation` then).
@@ -540,6 +543,7 @@ impl State {
             section: Section::Appearance,
             section_open: false,
             pl_drag: None,
+            pl_lifted: None,
             playlist_summaries: Default::default(),
             scanned_by: 0,
             library_builds: 0,
@@ -3154,12 +3158,18 @@ impl App {
         match d {
             PlDrag::Start(i) => {
                 self.menu = None;
-                self.x.pl_drag = Some(i);
+                if self.page == Page::Playlists {
+                    let lifted = self.x.stores.playlist_list.get(i);
+                    self.x.pl_lifted = lifted.map(|p| p.id.clone());
+                } else {
+                    self.x.pl_drag = Some(i);
+                }
                 self.list.sel.clear();
                 Task::none()
             }
             PlDrag::Cancel => {
                 self.x.pl_drag = None;
+                self.x.pl_lifted = None;
                 Task::none()
             }
             PlDrag::Scroll(dy) => operation::scroll_by(
@@ -3168,21 +3178,25 @@ impl App {
             ),
             PlDrag::Drop(_, to) => {
                 // The lifted row, wherever it is now; none when it is gone (`keep_drag`).
-                let Some(from) = self.x.pl_drag.take() else {
-                    return Task::none();
-                };
                 if self.page != Page::Playlists {
-                    return self.move_playlist_row(from, to);
+                    return match self.x.pl_drag.take() {
+                        Some(from) => self.move_playlist_row(from, to),
+                        None => Task::none(),
+                    };
                 }
-                match self.x.stores.playlist_list.get(from) {
-                    Some(pl) if from != to => {
-                        let id = pl.id.clone();
-                        self.update_x(X::MovePlaylist(id, to))
-                    }
+                let from = self.lifted_playlist();
+                match (self.x.pl_lifted.take(), from) {
+                    (Some(id), Some(from)) if from != to => self.update_x(X::MovePlaylist(id, to)),
                     _ => Task::none(),
                 }
             }
         }
+    }
+
+    /// Where the playlist lifted on the Playlists page is in the list now.
+    pub fn lifted_playlist(&self) -> Option<usize> {
+        let id = self.x.pl_lifted.as_ref()?;
+        (self.x.stores.playlist_list.iter()).position(|p| p.id == *id)
     }
 
     /// Says how many of `ids` a change of several hearts gave or took, with Undo.
