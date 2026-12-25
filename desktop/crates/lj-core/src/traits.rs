@@ -253,8 +253,8 @@ pub trait MediaControls: Send {
         let _ = artwork;
     }
     /// More about the track and the player (see [`MediaDetails`]); with no track, the player's
-    /// own settings or `None`. Takes
-    /// effect with the next `set_now_playing`. Controls that show none of it ignore it.
+    /// own settings or `None`. Takes effect with the next `set_now_playing`. Controls that show
+    /// none of it ignore it.
     fn set_details(&mut self, details: Option<&MediaDetails>) {
         let _ = details;
     }
