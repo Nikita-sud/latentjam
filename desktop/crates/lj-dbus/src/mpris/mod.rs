@@ -137,7 +137,8 @@ pub struct Metadata {
 }
 
 impl Metadata {
-    /// The `a{sv}` map. Empty fields are left out.
+    /// The `a{sv}` map. Empty fields are left out, and so is a NUL some tags end with: D-Bus has
+    /// none in a string, and the whole message would not be sent.
     pub fn to_value(&self) -> Value {
         let mut m: Vec<(String, Value)> = Vec::new();
         if is_object_path(&self.track_id) {
@@ -150,8 +151,9 @@ impl Metadata {
             m.push(("mpris:length".into(), Value::I64(l)));
         }
         let mut text = |key: &str, v: &Option<String>| {
-            if let Some(v) = v.as_ref().filter(|v| !v.is_empty()) {
-                m.push((key.into(), Value::str(v)));
+            let v = v.as_deref().unwrap_or_default().replace('\0', "");
+            if !v.is_empty() {
+                m.push((key.into(), Value::str(&v)));
             }
         };
         text("mpris:artUrl", &self.art_url);
@@ -159,8 +161,12 @@ impl Metadata {
         text("xesam:album", &self.album);
         text("xesam:url", &self.url);
         let mut list = |key: &str, v: &[String]| {
+            let v: Vec<String> = (v.iter())
+                .map(|v| v.replace('\0', ""))
+                .filter(|v| !v.is_empty())
+                .collect();
             if !v.is_empty() {
-                m.push((key.into(), Value::strings(v)));
+                m.push((key.into(), Value::strings(&v)));
             }
         };
         list("xesam:artist", &self.artists);

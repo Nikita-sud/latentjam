@@ -119,6 +119,33 @@ fn metadata_has_lists_as_lists_and_leaves_out_what_is_unknown() {
     assert!(bare.dict_get("mpris:artUrl").is_none());
 }
 
+/// Some files' tags keep the terminator of a C string.
+#[test]
+fn a_nul_in_a_tag_does_not_keep_the_song_from_the_panel() {
+    let state = |title: &str, artist: &str| PlayerState {
+        metadata: Some(Metadata {
+            title: Some(title.into()),
+            artists: vec![artist.into(), "\0".into()],
+            genres: vec!["\0".into()],
+            ..track("t1")
+        }),
+        ..playing("t1", 0)
+    };
+    let of = |state: PlayerState| state.metadata.unwrap().to_value();
+    let clean = Metadata {
+        title: Some("Song".into()),
+        artists: vec!["A".into()],
+        genres: Vec::new(),
+        ..track("t1")
+    };
+    assert_eq!(of(state("Song\0", "A\0")), clean.to_value());
+    let now = Instant::now();
+    let mut model = Model::new(root(), PlayerState::default(), now);
+    let signals = model.set_player(state("Song\0", "A\0"), now);
+    assert_eq!(signals.len(), 1);
+    assert!(signals[0].encode(1).is_ok());
+}
+
 #[test]
 fn track_paths_are_valid_and_distinct() {
     let ids = ["abc", "a/b", "ä", "", "x61", "i", "a b"];
