@@ -2158,7 +2158,16 @@ impl SessionRenderer {
     }
 
     fn begin_overlap(&mut self) {
-        if let Some(next) = self.next.take() {
+        if let Some(mut next) = self.next.take() {
+            // Begun late (a seek into it, a next track that opened late), it is shorter: over when
+            // the leaving track is, not cut off there with the next one still hardly heard. Never
+            // under 20 ms, which would click.
+            if let Some((current, total)) =
+                (self.current.as_ref()).and_then(|deck| Some((deck, deck.total_frames?)))
+            {
+                let left = total.saturating_sub(current.position);
+                next.overlap_frames = next.overlap_frames.min(left.max(self.rate / 50));
+            }
             if let Some(leaving) = self.current.replace(next) {
                 self.outgoing = Some((leaving, 0));
             }

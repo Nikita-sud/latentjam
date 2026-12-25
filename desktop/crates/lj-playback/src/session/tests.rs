@@ -1221,3 +1221,18 @@ fn a_start_or_a_stop_while_parked_makes_everything_kept_before_it_moot() {
     assert_eq!(out, expected_ramp(1_000_000, 0, 4_800));
     assert_eq!(live.load(Ordering::SeqCst), 2);
 }
+
+#[test]
+fn a_seek_into_the_crossfade_shortens_it_to_what_is_left() {
+    let opener = TestOpener::default()
+        .with("a", level(30 * 48_000, 0.5))
+        .with("b", level(30 * 48_000, 0.4));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.set_crossfade_seconds(10);
+    session.play(vec![track("a"), track("b")], 0);
+    run(&mut session, &mut renderer, 48_000, 480);
+    session.seek_to(29_000);
+    let out = left(&run(&mut session, &mut renderer, 96_000, 480));
+    // The first had one second left: by now the second is alone, at its full level.
+    assert!((out[95_999] - 0.4).abs() < 1e-6, "{}", out[95_999]);
+}
