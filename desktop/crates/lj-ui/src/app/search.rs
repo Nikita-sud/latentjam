@@ -37,6 +37,7 @@ use iced::futures::channel::mpsc;
 use iced::futures::StreamExt as _;
 use iced::Task;
 use lj_analysis::text::EntityIndex;
+use lj_app_analysis::protocol::source_revision;
 use lj_search::highlight::{search_highlight_ranges, utf16_range_to_bytes};
 use lj_search::lyrics_cache::{
     lyrics_identity, FileLyricsStorage, LoadInputs, LyricsSearchCache, LyricsSnapshot, LyricsTrack,
@@ -330,9 +331,10 @@ fn lyrics_songs(lib: &Lib) -> (Vec<LyricsTrack>, HashMap<String, PathBuf>) {
         id: t.id.0.clone(),
         identity: lyrics_identity(
             Some(&t.path.to_string_lossy()),
+            // An edit often leaves a file as large as it was: its time tells.
+            Some(&source_revision(t.file_size, t.mtime_ms)),
             None,
-            i64::try_from(t.file_size).ok(),
-            i64::try_from(t.duration_ms).ok(),
+            None,
         ),
     };
     (

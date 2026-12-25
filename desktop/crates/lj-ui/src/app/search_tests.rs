@@ -631,6 +631,19 @@ fn songs_are_found_by_the_words_of_their_lyrics() {
 }
 
 /// "No matches" is said of a library that was searched, not of one still being read.
+/// An edited file is often as large as it was (tags have room to spare).
+#[test]
+fn lyrics_are_read_again_after_an_edit_that_leaves_the_size() {
+    let identity = |mtime_ms: i64| {
+        let mut song = track(1, "Song", "Artist", "Album", 1999, Path::new("music"));
+        song.mtime_ms = mtime_ms;
+        let (songs, _) = crate::app::search::lyrics_songs(&Lib::build(vec![song].into()));
+        songs[0].identity.clone()
+    };
+    assert_eq!(identity(1_000), identity(1_000));
+    assert_ne!(identity(1_000), identity(2_000));
+}
+
 #[test]
 fn a_library_not_read_yet_is_not_said_to_have_no_match() {
     let root = scratch("not-read");
