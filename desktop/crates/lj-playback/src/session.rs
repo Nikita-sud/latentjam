@@ -407,8 +407,7 @@ pub struct PlaybackSession<O: SourceOpener> {
 struct PumpEntry {
     seq: u64,
     pump: DecoderPump,
-    track_id: TrackId,
-    title: Option<String>,
+    track: TrackDescriptor,
 }
 
 /// A track asked of [`SourceOpener::open_ahead`].
@@ -917,6 +916,12 @@ impl<O: SourceOpener> PlaybackSession<O> {
         } else if queued || opening {
             self.requeue();
         }
+        // A song on its way out (under a crossfade, behind the fade of a change by hand) is not
+        // opened again: it sounds as far as it was decoded, and leaves in silence.
+        let decks = self.current.iter().chain(&self.queued);
+        let kept: Vec<u64> = decks.chain(&self.withdrawn).map(|deck| deck.seq).collect();
+        self.pumps
+            .retain(|entry| kept.contains(&entry.seq) || !changed(&entry.track));
     }
 
     pub fn set_repeat_mode(&mut self, mode: RepeatMode) {
@@ -1222,9 +1227,9 @@ impl<O: SourceOpener> PlaybackSession<O> {
             if let Some(error) = entry.pump.take_error() {
                 // The track ends where its file broke; the queue goes on with the next one.
                 failures.push(PlaybackFailure {
-                    track_id: entry.track_id.clone(),
+                    track_id: entry.track.id.clone(),
                     unsupported_format: false,
-                    title: entry.title.clone(),
+                    title: entry.track.title.clone(),
                     message: Some(error.to_string()),
                 });
             }
@@ -1407,8 +1412,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
                     self.pumps.push(PumpEntry {
                         seq,
                         pump,
-                        track_id: track.id.clone(),
-                        title: track.title.clone(),
+                        track: track.clone(),
                     });
                 }
                 let rate = self.format.sample_rate as u64;
