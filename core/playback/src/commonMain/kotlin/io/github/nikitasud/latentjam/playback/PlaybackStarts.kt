@@ -145,6 +145,29 @@ internal fun libraryStartConfirmed(waitedS: Double?, saysPlaying: () -> Boolean)
 
 internal const val MISSED_START_NOTICE_S: Double = 1.0
 
+/** Where a song of Apple's player was when it was last seen playing: [positionMs], at [atS] of the monotonic clock. */
+internal data class LibraryPosition(val positionMs: Long, val atS: Double)
+
+/**
+ * Whether Apple's player, which now says it is paused, has played its song of [durationMs] to the end. Since iOS 10
+ * the end of its queue, here one song, is reported as a pause and no longer as a stop, with the position at the end or
+ * back at the start; taken for a pause, the music stopped after every such song. A position at the start is the end
+ * only if the song had come so far by [nowS], counted from where it was [seen] playing last: a control that takes it
+ * back to the start in the middle is a pause. Asked only for a pause that the app itself did not ask for.
+ */
+internal fun libraryPauseIsEnd(seen: LibraryPosition?, positionMs: Long, durationMs: Long?, nowS: Double): Boolean {
+    if (seen == null || durationMs == null || durationMs <= 0L) return false
+    if (positionMs >= durationMs - LIBRARY_END_MS) return true
+    val reachedMs = seen.positionMs + ((nowS - seen.atS) * 1000.0).toLong()
+    return positionMs <= LIBRARY_REWOUND_MS && reachedMs >= durationMs - LIBRARY_END_BEHIND_MS
+}
+
+private const val LIBRARY_END_MS = 250L
+private const val LIBRARY_REWOUND_MS = 500L
+
+/** How far short of the end the counted position may be: tags give a length a little longer than what is played. */
+private const val LIBRARY_END_BEHIND_MS = 1_500L
+
 /**
  * What to book for the row at [row] that playback has moved on to from the one at [previousRow] because of [cause]. A
  * track that ended and is followed by its own row (a queue of one under repeat all) is played again, not advanced to:

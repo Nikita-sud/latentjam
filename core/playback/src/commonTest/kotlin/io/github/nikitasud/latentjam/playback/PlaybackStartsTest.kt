@@ -399,4 +399,23 @@ internal class PlaybackStartsTest {
         // Next on the only row is still the listener's Next.
         assertEquals(StartCause.SKIP_NEXT, startCauseAfterMove(previousRow = 0, row = 0, StartCause.SKIP_NEXT))
     }
+
+    @Test
+    fun applesPlayerThatPausesAtTheEndOfItsSongHasEndedIt() {
+        fun ended(seen: LibraryPosition?, now: Long, after: Double, length: Long? = 200_000) =
+            libraryPauseIsEnd(seen, now, length, nowS = (seen?.atS ?: 0.0) + after)
+        // Back at the start, or at its very end, half a second after it was last seen playing.
+        assertTrue(ended(LibraryPosition(199_400, 10.0), now = 0, after = 0.5))
+        assertTrue(ended(LibraryPosition(199_400, 10.0), now = 200_040, after = 0.5))
+        // Nobody looked for a minute: the app was not in front.
+        assertTrue(ended(LibraryPosition(140_000, 10.0), now = 0, after = 60.0))
+
+        // A pause in the middle, the headphones pulled out near the end, and a control that went back to the start.
+        assertFalse(ended(LibraryPosition(90_000, 10.0), now = 90_400, after = 0.5))
+        assertFalse(ended(LibraryPosition(198_000, 10.0), now = 198_400, after = 0.5))
+        assertFalse(ended(LibraryPosition(90_000, 10.0), now = 0, after = 0.5))
+        // Never seen playing, or of no known length.
+        assertFalse(ended(null, now = 0, after = 0.5))
+        assertFalse(ended(LibraryPosition(199_400, 10.0), now = 0, after = 0.5, length = null))
+    }
 }

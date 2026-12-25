@@ -677,6 +677,9 @@ internal class IosPlaybackController(
     /** True only after this controller asked the MediaPlayer backend to start. */
     private var mediaItemStarted: Boolean = false
 
+    /** Where the song of Apple's player was last seen playing; null from a load or a seek until it is seen again. */
+    private var librarySeen: LibraryPosition? = null
+
     /**
      * Uptime of the MediaPlayer start that was requested and not yet confirmed, or null once the
      * Playing notification arrives (or the request is called off).
@@ -1873,6 +1876,7 @@ internal class IosPlaybackController(
         audioEngine.stop()
         audioEngine.setOutputSupportsEqualizer(false)
         mediaItemStarted = false
+        librarySeen = null
         mediaPlayerStartRequestedAt = null
         mediaPlayer.stop()
         // A one-item native queue is an implementation detail. Never let Music.app's remembered
@@ -2443,8 +2447,7 @@ internal class IosPlaybackController(
                             }
                         }
                     }
-                    MPMusicPlaybackState.MPMusicPlaybackStatePaused,
-                    -> {
+                    MPMusicPlaybackState.MPMusicPlaybackStatePaused -> if (!libraryEndedInPause()) {
                         pendingAdvance.invalidate()
                         playing = false
                         deactivateAudioSession()
@@ -2467,6 +2470,20 @@ internal class IosPlaybackController(
                 }
             }
         }
+    }
+
+    /**
+     * Apple's player says it is paused. True when that is the end of its song ([libraryPauseIsEnd]), which is passed
+     * on here the first time it is seen, or an end the queue is still to move on from: neither is a pause.
+     */
+    private fun libraryEndedInPause(): Boolean {
+        if (!playing || mediaPlayer.playbackState != MPMusicPlaybackState.MPMusicPlaybackStatePaused) return false
+        if (!mediaItemStarted) return pendingAdvance.owesMoveFrom(playbackItemGeneration)
+        if (!libraryPauseIsEnd(librarySeen, positionMs(), durationMs(), uptimeSeconds())) return false
+        mediaItemStarted = false
+        librarySeen = null
+        onItemEnded(playbackItemGeneration)
+        return true
     }
 
     /** An immediate pause; any fade in flight is over, and the mixer is back at full gain. */
@@ -2601,6 +2618,7 @@ internal class IosPlaybackController(
                 audioEngine.seekTo(positionMs)
             }
             PlaybackBackend.MEDIA_LIBRARY -> {
+                librarySeen = null
                 mediaPlayer.currentPlaybackTime = positionMs / 1000.0
             }
         }
@@ -2775,6 +2793,7 @@ internal class IosPlaybackController(
                     mediaPlayer.playbackState == MPMusicPlaybackState.MPMusicPlaybackStateInterrupted
         }
         if (playing && backendPaused) {
+            if (activeBackend == PlaybackBackend.MEDIA_LIBRARY && libraryEndedInPause()) return
             pendingAdvance.invalidate()
             playing = false
             deactivateAudioSession()
@@ -2876,6 +2895,11 @@ internal class IosPlaybackController(
         // A Music-library song still being fetched is meant to play and does not sound: Pause shows, no listen begins.
         val sounds = playing && libraryStartConfirmed(mediaPlayerStartRequestedAt?.let { uptimeSeconds() - it }) {
             mediaPlayer.playbackState == MPMusicPlaybackState.MPMusicPlaybackStatePlaying
+        }
+        if (sounds && activeBackend == PlaybackBackend.MEDIA_LIBRARY &&
+            mediaPlayer.playbackState == MPMusicPlaybackState.MPMusicPlaybackStatePlaying
+        ) {
+            librarySeen = LibraryPosition(position, uptimeSeconds())
         }
         mutableState.value = NowPlaying(
             track = track,
