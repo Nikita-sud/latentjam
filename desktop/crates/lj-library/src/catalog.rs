@@ -766,7 +766,7 @@ fn disc_set_release(parent: &str, name: &str) -> String {
     if name.is_empty() {
         return release_key("discs", Some(parent));
     }
-    // No path here has two slashes in a row, so a name is never taken for a folder.
+    // No path has two slashes in a row, so a name is never taken for a folder.
     release_key("discs", Some(&format!("{parent}//{name}")))
 }
 
@@ -898,13 +898,10 @@ fn state_their_discs(tracks: &[Track]) -> bool {
     first.is_some_and(|t| t.disc_number.is_some()) && numbered.all(|t| t.disc_number.is_some())
 }
 
-/// `folder` with single `/` between its parts and none around them, whichever separator its system
-/// uses.
+/// `folder` with `/` between its parts and none around them, whichever separator its system uses.
 fn plain_folder(folder: &str) -> String {
-    let parts: Vec<&str> = (folder.split(['/', '\\']))
-        .filter(|part| !part.is_empty())
-        .collect();
-    parts.join("/")
+    let folder = folder.replace('\\', "/");
+    folder.trim_matches('/').to_string()
 }
 
 /// The folder that holds `folder`, empty for one at the top of its storage; `None` when the folder
@@ -913,7 +910,7 @@ fn parent_folder(folder: Option<&str>) -> Option<String> {
     let folder = plain_folder(folder?);
     match folder.rsplit_once('/') {
         Some((parent, _)) => Some(parent.to_string()),
-        None => (!folder.is_empty() && !folder.ends_with(':')).then(String::new),
+        None => (!kt::is_blank(&folder) && !folder.ends_with(':')).then(String::new),
     }
 }
 
