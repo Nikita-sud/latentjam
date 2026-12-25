@@ -776,6 +776,10 @@ impl PlayerCore {
                 {
                     self.last_error = None;
                 }
+                // Next on an empty queue opens the device too.
+                if let (Some(ledger), Some(s)) = (self.kept_ledger.take(), self.session.as_mut()) {
+                    *s.ledger_mut() = ledger;
+                }
                 if let Some(p) = pending {
                     self.load(p);
                 }

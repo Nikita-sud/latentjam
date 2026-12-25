@@ -288,8 +288,11 @@ fn a_command_just_after_a_seam_makes_no_second_listen_of_the_song_before() {
 /// A queue emptied by hand, then another device: the next listen still has its cause.
 #[test]
 fn an_empty_queue_and_a_new_device_do_not_lose_how_the_next_song_began() {
-    for away in [false, true] {
-        let dir = temp_dir(if away { "away-empty" } else { "back-empty" });
+    for (n, (away, next)) in [(false, false), (false, true), (true, false)]
+        .into_iter()
+        .enumerate()
+    {
+        let dir = temp_dir(&format!("away-empty-{n}"));
         let all = [
             song(&dir, "a", L1, 3.0),
             song(&dir, "b", L2, 3.0),
@@ -313,9 +316,12 @@ fn an_empty_queue_and_a_new_device_do_not_lose_how_the_next_song_began() {
             empty(&mut rig);
             reopen(&mut rig);
         }
+        if next {
+            rig.send(Command::Next);
+        }
         play(&mut rig, &all[2..], 0);
         rig.run_ms(2_500);
         let last = listens(&mut rig).pop().unwrap();
-        assert_eq!(last.1.as_deref(), Some("UserPick"), "{away} {}", last.0);
+        assert_eq!(last.1.as_deref(), Some("UserPick"), "case {n}, {}", last.0);
     }
 }
