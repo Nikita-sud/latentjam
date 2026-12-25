@@ -35,6 +35,7 @@ use std::time::Duration;
 use iced::{Point, Rectangle, Size, Task};
 use lj_history::files::{names, FileHistoryStore};
 use lj_player::{Command, QueueSource, QueueSourceKind, TrackDescriptor as Row};
+use lj_smart::cluster::LibraryWorldSemanticTitle;
 use lj_smart_service::map::{MapPhase, MapSnapshot};
 use lj_smart_service::PlannedQueue;
 
@@ -77,8 +78,9 @@ pub enum Mp {
     /// A page built off the window's thread (its build number).
     Built(u64, Option<Arc<MapModel>>),
     Lens(MapLens),
-    /// A region chosen from the region list or by its label.
-    Select(i32),
+    /// A region chosen from the region list, by its representative track: the page may have been
+    /// built again under the open list, with its regions numbered anew.
+    Select(Arc<str>),
     /// The region list, under its button.
     RegionMenu(Rectangle),
     /// The canvas' size.
@@ -204,8 +206,10 @@ pub fn mp(m: Mp) -> Message {
 struct Inputs {
     snapshot: Arc<MapSnapshot>,
     data: PathBuf,
-    key: GeometryKey,
     geometry: Option<Arc<Geometry>>,
+    /// The regions' words in the window's language (looked up here, on the window's thread).
+    discovery_label: String,
+    semantic_labels: HashMap<LibraryWorldSemanticTitle, String>,
 }
 
 fn build(i: Inputs) -> Option<Arc<MapModel>> {
@@ -215,10 +219,10 @@ fn build(i: Inputs) -> Option<Arc<MapModel>> {
         None => Arc::new(page::geometry(
             layout,
             &i.snapshot.map_regions,
-            s::for_you_discovery_mix(),
+            &i.discovery_label,
+            &i.semantic_labels,
         )),
     };
-    let _ = i.key;
     let history = lj_history::ListeningHistory::new(FileHistoryStore::in_directory(&i.data));
     let stats = match history.stats() {
         Ok(s) => s,
@@ -263,6 +267,15 @@ impl MapState {
         self.saved_region
             .filter(|r| m.listening.regions.iter().any(|x| x.region == *r))
             .unwrap_or_else(|| m.largest_region())
+    }
+
+    /// The region that holds this track.
+    fn region_with(&self, id: &str) -> Option<i32> {
+        let regions = &self.model.as_ref()?.geometry.regions;
+        let at = regions
+            .iter()
+            .position(|w| w.tracks.iter().any(|t| t.id == id))?;
+        i32::try_from(at).ok()
     }
 
     fn select(&mut self, region: i32) {
@@ -510,12 +523,7 @@ impl App {
                     .as_ref()
                     .filter(|(k, _)| *k == key)
                     .map(|(_, g)| g.clone());
-                let inputs = Inputs {
-                    snapshot,
-                    data: self.deps.dirs.data.clone(),
-                    key,
-                    geometry,
-                };
+                let inputs = self.map_inputs(snapshot, geometry);
                 tasks.push(super::extra::run_blocking(
                     move || build(inputs),
                     move |m| mp(Mp::Built(generation, m)),
@@ -524,6 +532,16 @@ impl App {
         }
         tasks.push(self.ask_picture());
         Task::batch(tasks)
+    }
+
+    fn map_inputs(&self, snapshot: Arc<MapSnapshot>, geometry: Option<Arc<Geometry>>) -> Inputs {
+        Inputs {
+            snapshot,
+            data: self.deps.dirs.data.clone(),
+            geometry,
+            discovery_label: s::for_you_discovery_mix().to_string(),
+            semantic_labels: super::foryou::semantic_mix_labels(),
+        }
     }
 
     /// Asks for the picture of the view when the one at hand is not it.
@@ -603,10 +621,13 @@ impl App {
                 self.map.lens = l;
                 Task::none()
             }
-            Mp::Select(r) => {
+            Mp::Select(rep) => {
                 self.menu = None;
-                self.map.outside_hint = None;
-                self.pick_region(r);
+                // In no region now: nothing.
+                if let Some(r) = self.map.region_with(&rep) {
+                    self.map.outside_hint = None;
+                    self.pick_region(r);
+                }
                 Task::none()
             }
             Mp::Label(r) => {
@@ -899,16 +920,18 @@ impl App {
         m.listening
             .regions
             .iter()
-            .map(|r| {
-                Entry::Item(Item {
+            .filter_map(|r| {
+                let world = m.geometry.regions.get(usize::try_from(r.region).ok()?)?;
+                let rep = Arc::from(world.representative().id.as_str());
+                Some(Entry::Item(Item {
                     label: m.name(r.region).to_string(),
                     icon: None,
                     hint: Some(s::map_region_size(r.track_count.max(0) as usize)),
-                    action: Some(Act::Map(Mp::Select(r.region))),
+                    action: Some(Act::Map(Mp::Select(rep))),
                     danger: false,
                     check: r.region == selected,
                     submenu: None,
-                })
+                }))
             })
             .collect()
     }
@@ -997,12 +1020,7 @@ impl App {
             return;
         };
         let mark = self.history_mark();
-        let model = build(Inputs {
-            snapshot,
-            data: self.deps.dirs.data.clone(),
-            key: key.clone(),
-            geometry: None,
-        });
+        let model = build(self.map_inputs(snapshot, None));
         self.map.generation += 1;
         let generation = self.map.generation;
         self.map.pending = Some((generation, key, mark));

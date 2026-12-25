@@ -80,20 +80,39 @@ fn a_save_shows_the_playing_songs_new_words_where_the_old_ones_were() {
 fn words_edited_outside_the_program_show_once_the_library_is_read_again() {
     let root = scratch("edit-lyrics-outside");
     let (mut a, mut tracks, lrc) = playing(&root);
-    let read_again = |a: &mut App, tracks: &[Track]| {
+    let read_again = |a: &mut App, g: u64, tracks: &[Track]| {
         let lib = Arc::new(Lib::build(Arc::from(tracks.to_vec())));
-        let task = a.update(Message::LibraryReady(a.scan_generation, lib));
-        take_lyrics(a, task)
+        let task = a.update(Message::LibraryReady(g, lib));
+        let kept = words(a).map(String::from);
+        (kept, take_lyrics(a, task))
     };
+    let now = a.scan_generation;
+    let old = Some("old words".to_string());
+    // The listener scrolled the list by hand; the same words read again leave it there.
+    let _ = a.update(Message::LyricsHand(false));
+    assert_eq!(read_again(&mut a, now, &tracks), (old.clone(), 1));
+    assert_eq!(words(&a), Some("old words"));
+    let at = a.clock.steady_ms();
+    assert!(a.lyrics_follow.held(at), "the list stays where it was put");
+
+    // Only the `.lrc` is another one: the song's own file is as it was.
     std::fs::write(&lrc, "[00:01.00]new words").unwrap();
-    // Another song's file is another one.
-    tracks[1].mtime_ms += 1;
-    assert_eq!(read_again(&mut a, &tracks), 0);
-    tracks[0].mtime_ms += 1;
-    assert_eq!(read_again(&mut a, &tracks), 1);
+    assert_eq!(read_again(&mut a, now, &tracks), (old, 1));
     assert_eq!(words(&a), Some("new words"));
-    tracks[0].file_size += 1;
-    assert_eq!(read_again(&mut a, &tracks), 1);
+
+    // Taken away, and put there again.
+    std::fs::remove_file(&lrc).unwrap();
+    assert_eq!(read_again(&mut a, now, &tracks).1, 1);
+    assert_eq!(words(&a), None);
+    std::fs::write(&lrc, "[00:01.00]added words").unwrap();
+    assert_eq!(read_again(&mut a, now, &tracks), (None, 1));
+    assert_eq!(words(&a), Some("added words"));
+
+    // A library from before the scan under way: only an edit of the song itself.
+    a.scan_generation += 1;
+    assert_eq!(read_again(&mut a, now, &tracks).1, 0);
+    tracks[0].mtime_ms += 1;
+    assert_eq!(read_again(&mut a, now, &tracks).1, 1);
     let _ = std::fs::remove_dir_all(&root);
 }
 

@@ -82,6 +82,7 @@ impl App {
         let name = began.map(|_| crate::frames::name(&message));
         let picked = self.list.sel.revision();
         let task = self.update_inner(message);
+        self.follow_held_line();
         // One list at a time is what the keys act on: rows picked on the page take over from the
         // queue's (`pick_queue_row` is the other way).
         if self.list.sel.revision() != picked && !self.list.sel.is_empty() {
@@ -284,8 +285,10 @@ impl App {
                 self.accent_for = None;
                 self.on_player_change();
                 let left = self.keep_pages(&old);
-                // The playing song's file was edited: so may its words be.
-                let lyrics = if self.playing_file_changed(&old) {
+                // The playing song's words may be others: a `.lrc` was put beside it or edited, which
+                // nothing in the library tells, or its file was. The words shown stay until these
+                // are read. A library from before the scan under way gives way to that scan's.
+                let lyrics = if g == self.scan_generation || self.playing_file_changed(&old) {
                     self.load_lyrics()
                 } else {
                     Task::none()
@@ -458,10 +461,17 @@ impl App {
                 Task::none()
             }
             Message::SeekPreview(ms) => {
-                self.seeking = Some(ms);
+                let (play, line) = (self.play_shown(), self.seek_line());
+                let held = self
+                    .held_line
+                    .get_or_insert_with(|| keys::HeldLine::new(play.clone(), line));
+                if held.seeks(&play) {
+                    self.seeking = Some(ms);
+                }
                 Task::none()
             }
             Message::SeekCommit => {
+                self.held_line = None;
                 if let Some(ms) = self.seeking.take() {
                     self.send(Command::SeekTo(ms as i64));
                     // Shown at once; the player's own word follows.
@@ -1458,6 +1468,20 @@ impl App {
             self.ps.track.as_ref().map(|t| t.id.0.clone()),
             self.ps.play_number,
         )
+    }
+
+    /// Lets the seek line go when another play is shown than the one it was taken hold of in,
+    /// and forgets the drag when its line went (the big player opened or closed): no release
+    /// comes from it then, and the clock would stand still.
+    fn follow_held_line(&mut self) {
+        if self.held_line.is_none() {
+            return;
+        }
+        let (play, line) = (self.play_shown(), self.seek_line());
+        self.held_line.take_if(|held| !held.is_on(line));
+        if !self.held_line.as_mut().is_some_and(|h| h.seeks(&play)) {
+            self.seeking = None;
+        }
     }
 
     /// Seeks from where the song is; true when that is the end it went towards.

@@ -904,12 +904,12 @@ fn a_region_planned_from_keeps_its_name_when_another_is_selected() {
     let stand = synthetic(200, 4, 5);
     let mut a = ready(&root, true, 1280.0, 800.0, &stand);
     let choices = a.map.choices();
-    let _ = a.update(mp(Mp::Select(choices[0])));
+    let _ = a.update(mp(Mp::Label(choices[0])));
     let asked = a.map.model.as_ref().unwrap().name(choices[0]).to_string();
     let other = a.map.model.as_ref().unwrap().name(choices[1]).to_string();
     assert_ne!(asked, other);
     let task = a.update_map(Mp::SmartRegion);
-    let _ = a.update(mp(Mp::Select(choices[1])));
+    let _ = a.update(mp(Mp::Label(choices[1])));
     let answers = answers(task);
     assert!(
         matches!(answers[..], [Message::Map(Mp::Planned(_))]),
@@ -935,7 +935,7 @@ fn the_later_of_two_planned_starts_plays() {
         let root = scratch("two-planned");
         let mut a = ready(&root, true, 1280.0, 800.0, &stand);
         let region = a.map.choices()[0];
-        let _ = a.update(mp(Mp::Select(region)));
+        let _ = a.update(mp(Mp::Label(region)));
         let name = a.map.model.as_ref().unwrap().name(region).to_string();
         // A song no region starts from.
         let card = (a.lib.core.iter().map(|t| t.id.0.clone()))
@@ -982,7 +982,7 @@ fn a_region_planned_from_gives_way_to_other_music() {
     let stand = synthetic(200, 4, 5);
     let mut a = ready(&root, true, 1280.0, 800.0, &stand);
     let region = a.map.choices()[0];
-    let _ = a.update(mp(Mp::Select(region)));
+    let _ = a.update(mp(Mp::Label(region)));
     let task = a.update_map(Mp::SmartRegion);
     let songs: Vec<_> = (a.lib.core.iter().take(3))
         .map(lj_player::TrackDescriptor::from)
@@ -1012,7 +1012,7 @@ fn a_region_planned_from_plays_the_library_when_smart_was_switched_off() {
     let stand = synthetic(200, 4, 5);
     let mut a = ready(&root, true, 1280.0, 800.0, &stand);
     let region = a.map.choices()[0];
-    let _ = a.update(mp(Mp::Select(region)));
+    let _ = a.update(mp(Mp::Label(region)));
     let name = a.map.model.as_ref().unwrap().name(region).to_string();
     let task = a.update_map(Mp::SmartRegion);
     let _ = a.update(Message::X(X::SmartEnabled(false)));
@@ -1079,6 +1079,111 @@ fn a_dot_stays_its_song_when_the_library_changes_under_the_map() {
         }
     }
     assert_eq!(gone, 10, "the songs that left have no menu");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A region named by what it holds is called by the app's own word for it: on the map, in the
+/// list of regions and by "Playing from".
+#[test]
+fn a_region_named_by_what_it_holds_has_the_windows_word() {
+    use crate::i18n::{self, Lang};
+    use lj_smart::cluster::LibraryWorldSemanticTitle;
+    let root = scratch("semantic-name");
+    let mut stand = synthetic(200, 1, 5);
+    stand.worlds = vec![LibraryWorld::new("Spoken Audio", stand.tracks.clone())
+        .with_source(LibraryWorldNameSource::Semantic)
+        .with_semantic_title(LibraryWorldSemanticTitle::SpokenAudio)];
+    let mut a = ready(&root, true, 1280.0, 800.0, &stand);
+    i18n::set(Lang::Ru);
+    a.map_build_now();
+    let word = crate::strings::for_you_mix_spoken_audio();
+    assert_ne!(word, "Spoken audio");
+    assert_eq!(a.map.model.as_ref().unwrap().names(), [word]);
+    let _ = a.update(mp(Mp::RegionMenu(Rectangle::new(
+        Point::new(1000.0, 260.0),
+        Size::new(200.0, 32.0),
+    ))));
+    assert_eq!(menu_labels(&a), [word]);
+    let _ = a.update(mp(Mp::PlayRegion));
+    assert_eq!(a.playing_from(), word);
+    i18n::set(Lang::En);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The language changed: the regions are named anew, once.
+#[test]
+fn a_new_language_names_the_regions_anew() {
+    use crate::i18n::Lang;
+    let root = scratch("new-language");
+    let mut stand = synthetic(200, 1, 5);
+    stand.worlds = vec![LibraryWorld::new("Discovery mix", stand.tracks.clone())
+        .with_source(LibraryWorldNameSource::Generic)];
+    let mut a = ready(&root, true, 1280.0, 800.0, &stand);
+    let names = |a: &App| a.map.model.as_ref().unwrap().names().to_vec();
+    assert_eq!(names(&a), ["Discovery mix"]);
+    let before = a.map.counters.builds;
+    let task = a.update(Message::SetLanguage(Some(Lang::Ru)));
+    assert_eq!(a.map.counters.builds, before + 1);
+    for m in super::transfer_shots::finish(task) {
+        let _ = a.update(m);
+    }
+    let word = crate::strings::for_you_discovery_mix();
+    assert_ne!(word, "Discovery mix");
+    assert_eq!(names(&a), [word]);
+    let _ = a.update(Message::Nothing);
+    assert_eq!(a.map.counters.builds, before + 1, "built once");
+    let _ = a.update(Message::SetLanguage(Some(Lang::En)));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The map is built again under the open list of regions: an entry selects the region it names,
+/// and nothing when that one is gone.
+#[test]
+fn the_list_of_regions_keeps_to_its_regions_when_the_map_changes() {
+    let root = scratch("region-menu");
+    let stand = synthetic(200, 4, 5);
+    let mut a = ready(&root, true, 1280.0, 800.0, &stand);
+    let selected = |a: &App| {
+        let m = a.map.model.as_ref().unwrap();
+        m.name(a.map.selected()).to_string()
+    };
+    let list = |a: &mut App| {
+        let _ = a.update(mp(Mp::RegionMenu(Rectangle::new(
+            Point::new(1000.0, 260.0),
+            Size::new(200.0, 32.0),
+        ))));
+        let entries = a.menu.as_ref().expect("the list").entries.iter();
+        entries
+            .filter_map(|e| match e {
+                Entry::Item(i) => Some((i.label.clone(), i.action.clone().expect("a region"))),
+                Entry::Divider => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let turn = |a: &mut App, worlds: Vec<LibraryWorld>| {
+        let mut other = synthetic(200, 4, 5);
+        other.worlds = worlds;
+        let phase = MapPhase::Ready { rebuilding: false };
+        let _ = a.update(mp(Mp::Snapshot(snapshot(&other, phase))));
+        a.map_build_now();
+    };
+    let mut turned = stand.worlds.clone();
+    turned.reverse();
+    let entries = list(&mut a);
+    assert!(entries.len() > 1);
+    turn(&mut a, turned.clone());
+    for (name, act) in entries {
+        let _ = a.update(Message::Act(act));
+        assert_eq!(selected(&a), name);
+        assert!(a.menu.is_none());
+    }
+
+    let (gone, act) = list(&mut a).remove(0);
+    turned.retain(|w| w.name != gone);
+    turn(&mut a, turned);
+    let before = selected(&a);
+    let _ = a.update(Message::Act(act));
+    assert_eq!(selected(&a), before);
     let _ = std::fs::remove_dir_all(&root);
 }
 

@@ -506,8 +506,14 @@ impl MapModel {
 }
 
 /// Builds the geometry: the layout's points re-normalized to their box, each tagged with the
-/// region that claimed it (region ids are indices into `worlds`).
-pub fn geometry(layout: &MapLayout, worlds: &Arc<[LibraryWorld]>, discovery: &str) -> Geometry {
+/// region that claimed it (region ids are indices into `worlds`). `discovery` and `semantic` are
+/// the window's words for regions with no name of their own ([`region_display_names`]).
+pub fn geometry(
+    layout: &MapLayout,
+    worlds: &Arc<[LibraryWorld]>,
+    discovery: &str,
+    semantic: &HashMap<LibraryWorldSemanticTitle, String>,
+) -> Geometry {
     let n = layout.ids.len().min(layout.xy.len());
     let mut region_of_id: HashMap<&str, i32> = HashMap::new();
     for (i, w) in worlds.iter().enumerate() {
@@ -559,7 +565,7 @@ pub fn geometry(layout: &MapLayout, worlds: &Arc<[LibraryWorld]>, discovery: &st
         .enumerate()
         .map(|(i, id)| (id.clone(), i as u32))
         .collect();
-    let names = region_display_names(worlds, discovery, &HashMap::new());
+    let names = region_display_names(worlds, discovery, semantic);
     let plain: Vec<MapDot> = (0..n)
         .map(|i| MapDot {
             id: ids[i].clone(),
@@ -628,14 +634,15 @@ pub fn model(geometry: Arc<Geometry>, stats: &LinkedMap<HistoryId, TrackStats>) 
     }
 }
 
-/// What a snapshot holds that the page is built from, compared by identity, never by value.
-/// Weak references: they keep no layout or library alive, yet no other one can take the same
-/// address while the key is held.
+/// What a snapshot holds that the page is built from, compared by identity, never by value, and
+/// the window's language: the page carries the regions' names in it. Weak references: they keep
+/// no layout or library alive, yet no other one can take the same address while the key is held.
 #[derive(Clone, Debug)]
 pub struct GeometryKey {
     layout: std::sync::Weak<MapLayout>,
     worlds: std::sync::Weak<[LibraryWorld]>,
     library: std::sync::Weak<crate::app::library::Lib>,
+    lang: crate::i18n::Lang,
 }
 
 impl PartialEq for GeometryKey {
@@ -643,6 +650,7 @@ impl PartialEq for GeometryKey {
         self.layout.ptr_eq(&o.layout)
             && self.worlds.ptr_eq(&o.worlds)
             && self.library.ptr_eq(&o.library)
+            && self.lang == o.lang
     }
 }
 
@@ -656,6 +664,7 @@ impl GeometryKey {
             layout: Arc::downgrade(layout),
             worlds: Arc::downgrade(&snapshot.map_regions),
             library: Arc::downgrade(library),
+            lang: crate::i18n::lang(),
         })
     }
 }
