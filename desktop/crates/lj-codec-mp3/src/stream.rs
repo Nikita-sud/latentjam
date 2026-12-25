@@ -4,15 +4,18 @@
 //! Finding frames. A header is only believed when the frames after it line up: three in a row
 //! to start a stream, two in a row to resynchronise after damage. In sync, a frame at the
 //! expected place is taken when the next header also lines up; if it does not, the frame is
-//! suspect and a confirmed frame just after it wins. Every decision depends only on the byte
-//! positions involved, so walking from any frame the walker once returned repeats the same
-//! sequence; seeking relies on that.
+//! suspect and a confirmed frame just after it wins. A frame of another channel count than the
+//! first one's starts a file joined on, or has a damaged header: it is taken when the header
+//! behind it has that count too. Every decision depends only on the byte positions involved, so
+//! walking from any frame the walker once returned repeats the same sequence; seeking relies on
+//! that.
 
 use std::io::{self, Read, Seek};
 
 use crate::container::{end_tag_len, id3v2_len, Region};
 use crate::header::{FrameHeader, Layer, MAX_FREE_FRAME};
 use crate::source::Source;
+use crate::xing;
 
 /// Longest non-free frame: Layer II at 384 kbit/s and 32 kHz, padded, is 1729 bytes.
 const MAX_FRAME: usize = 1729;
@@ -38,6 +41,9 @@ pub(crate) struct Walker<R> {
     pub template: FrameHeader,
     /// The unpadded frame length of a free-format stream.
     pub free_base: Option<usize>,
+    /// The first frame is found. Until then every frame must have the channel count of the one
+    /// tried: it decides that of the whole output.
+    opened: bool,
 }
 
 impl<R: Read + Seek> Walker<R> {
@@ -68,13 +74,16 @@ impl<R: Read + Seek> Walker<R> {
                     region,
                     template: h,
                     free_base: None,
+                    opened: false,
                 };
                 if h.free_format() {
                     if let Some(base) = walker.find_free_base(pos, &h)? {
                         walker.free_base = Some(base);
+                        walker.opened = true;
                         return Ok(Some((walker, pos)));
                     }
                 } else if walker.chain(pos, 3)? {
+                    walker.opened = true;
                     return Ok(Some((walker, pos)));
                 }
                 src = walker.src;
@@ -100,7 +109,7 @@ impl<R: Read + Seek> Walker<R> {
             let Some(n) = FrameHeader::parse(&w[d..]) else {
                 continue;
             };
-            if !n.same_stream(h) {
+            if !n.same_stream(h) || n.channels() != h.channels() {
                 continue;
             }
             let base = d - pad;
@@ -135,7 +144,46 @@ impl<R: Read + Seek> Walker<R> {
         if len < 4 || pos + len as u64 > self.region.end {
             return Ok(None);
         }
+        if h.channels() != self.template.channels()
+            && !(self.opened && self.count_confirmed(&h, pos + len as u64)?)
+        {
+            return Ok(None);
+        }
         Ok(Some((h, len)))
+    }
+
+    /// Whether what stands at `next`, behind a frame with the header `h`, bears out its channel
+    /// count: a header with the same count, the start of the next file, or the end.
+    fn count_confirmed(&mut self, h: &FrameHeader, next: u64) -> io::Result<bool> {
+        let at = self.after_tags(next)?;
+        if at + 4 > self.region.end {
+            return Ok(true);
+        }
+        let behind = FrameHeader::parse(self.src.window(at, 4)?);
+        if behind.is_some_and(|n| n.same_stream(h) && n.channels() == h.channels()) {
+            return Ok(true);
+        }
+        self.new_file_at(next)
+    }
+
+    /// Whether another file joined on starts at `pos`, where a frame ended: tags stand there
+    /// before the next frame, or that frame is a tag frame.
+    pub(crate) fn new_file_at(&mut self, pos: u64) -> io::Result<bool> {
+        let at = self.after_tags(pos)?;
+        if at + 4 > self.region.end {
+            return Ok(false);
+        }
+        let Some(h) = FrameHeader::parse(self.src.window(at, 4)?) else {
+            return Ok(false);
+        };
+        if !h.same_stream(&self.template) {
+            return Ok(false);
+        }
+        if at > pos {
+            return Ok(true);
+        }
+        let frame = self.src.window(at, h.frame_len().unwrap_or(0))?;
+        Ok(xing::parse(&h, frame).is_some())
     }
 
     /// `pos`, or what follows the tags there that end a file: files joined byte to byte have
@@ -151,6 +199,13 @@ impl<R: Read + Seek> Walker<R> {
         Ok(pos)
     }
 
+    /// [`Self::after_end_tags`], and past the ID3v2 tag a next file starts with.
+    fn after_tags(&mut self, pos: u64) -> io::Result<u64> {
+        let pos = self.after_end_tags(pos)?;
+        let tag = id3v2_len(self.src.window(pos, 10)?);
+        Ok(pos.saturating_add(tag.unwrap_or(0)))
+    }
+
     /// True when a frame is at `pos` and `depth` more follow it back to back (or the stream
     /// ends cleanly first; tags between frames are stepped over).
     pub(crate) fn chain(&mut self, mut pos: u64, depth: usize) -> io::Result<bool> {
@@ -158,10 +213,7 @@ impl<R: Read + Seek> Walker<R> {
             let Some((_, len)) = self.frame_at(pos)? else {
                 return Ok(i > 0 && self.ends_cleanly(pos)?);
             };
-            pos = self.after_end_tags(pos + len as u64)?;
-            if let Some(n) = id3v2_len(self.src.window(pos, 10)?) {
-                pos = pos.saturating_add(n);
-            }
+            pos = self.after_tags(pos + len as u64)?;
             if pos + 4 > self.region.end {
                 return Ok(true);
             }

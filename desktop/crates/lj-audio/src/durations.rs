@@ -682,6 +682,25 @@ mod tests {
         assert_eq!(ms(&f[..]), Some(1000 * 417 * 8 / 128));
     }
 
+    /// The length of a joined file is that of what plays: a part of another channel count is
+    /// counted, one of another sample rate is not.
+    #[test]
+    fn mp3_files_joined_are_as_long_as_they_play() {
+        let frames = |n: u64| Some(n * 1152 * 1000 / 44_100);
+        let mut mono = mp3_frames(1, 128);
+        mono[3] = 0xC0;
+        let f = [mp3_frames(400, 64), mono.repeat(300)].concat();
+        assert_eq!(ms(&f[..]), frames(700));
+        // 128 kbit/s at 48 kHz.
+        let mut other = vec![0u8; 384];
+        other[..4].copy_from_slice(&[0xFF, 0xFB, 0x94, 0]);
+        let f = [mp3_frames(400, 128), other.repeat(400)].concat();
+        assert_eq!(ms(&f[..]), frames(400));
+        // Past what is walked frame by frame.
+        let f = [mp3_frames(42_000, 128), other.repeat(20_000)].concat();
+        assert_eq!(ms(&f[..]), frames(42_000));
+    }
+
     #[test]
     fn mpeg_audio_in_a_wave_file_is_measured_as_mpeg() {
         let stream = [mp3_frames(1, 64), mp3_frames(1, 128)].concat().repeat(441);
