@@ -1077,6 +1077,10 @@ public class PlaybackService : MediaLibraryService() {
             }
         }
         val sessionBuilder = MediaLibrarySession.Builder(this, sessionPlayer, sessionCallback)
+            // Held back by a call or a spoken direction, the music still means to go on: the system's button offers
+            // Pause, as the app and the widget do. It offered a Play that a call leaves without effect
+            // ([phoneCallHoldsSound]), and no way to keep the music from coming back after the call.
+            .setShowPlayButtonIfPlaybackIsSuppressed(false)
             .setMediaButtonPreferences(
                 mediaButtonPreferences(player, AndroidShuffleModeRegistry.mode.value),
             )
