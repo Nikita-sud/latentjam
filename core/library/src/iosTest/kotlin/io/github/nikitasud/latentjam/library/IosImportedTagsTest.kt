@@ -174,6 +174,62 @@ class IosImportedTagsTest {
         }
     }
 
+    /** A silent MP3 of 2.6 s behind an ID3v2.[version] tag with an album and [pictures], each a type and its bytes. */
+    private fun mp3WithPictures(version: Int, pictures: List<Pair<Int, ByteArray>>): ByteArray {
+        // Every body is shorter than 128 bytes, so its size reads the same in ID3v2.3 and in ID3v2.4.
+        fun frame(id: String, body: ByteArray) = id.encodeToByteArray() + byteArrayOf(0, 0, 0, body.size.toByte(), 0, 0) + body
+        val tag = ByteArraySink()
+        tag.write(frame("TALB", byteArrayOf(0) + "Album".encodeToByteArray()))
+        for ((type, data) in pictures) {
+            tag.write(frame("APIC", byteArrayOf(0) + "image/png".encodeToByteArray() + byteArrayOf(0, type.toByte(), 0) + data))
+        }
+        val out = ByteArraySink()
+        out.write("ID3".encodeToByteArray() + byteArrayOf(version.toByte(), 0, 0))
+        out.write(byteArrayOf(0, 0, (tag.size ushr 7).toByte(), (tag.size and 0x7F).toByte()))
+        out.write(tag.toByteArray())
+        repeat(100) { out.write(SILENT_MP3_FRAME) }
+        return out.toByteArray()
+    }
+
+    @Test
+    fun theCoverOfAnMp3IsTheOneTheTagEditorShowsWhateverOrderItsPicturesAreIn() {
+        val image = Base64Codec.decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR42mNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==",
+        )!!
+        // The same dot three times, told apart by the bytes behind it: a cover's file is named by its bytes.
+        val front = FlacPicture.FRONT_COVER to image + byteArrayOf(1)
+        val back = 4 to image + byteArrayOf(2)
+        val other = FlacPicture.OTHER to image + byteArrayOf(3)
+        for (version in listOf(3, 4)) {
+            val root = NSTemporaryDirectory() + "latentjam-cover-test-${NSUUID().UUIDString}"
+            assertTrue(manager.createDirectoryAtPath("$root/caches", true, null, null))
+            assertTrue(manager.createDirectoryAtPath("$root/music", true, null, null))
+            try {
+                val songs = mapOf(
+                    "front" to listOf(front), "back" to listOf(back), "other" to listOf(other),
+                    "back-front" to listOf(back, front), "front-back" to listOf(front, back),
+                    "other-front" to listOf(other, front), "back-other" to listOf(back, other),
+                )
+                for ((name, pictures) in songs) {
+                    val song = mp3WithPictures(version, pictures)
+                    assertTrue(manager.createFileAtPath("$root/music/$name.mp3", song.toNSData(), null))
+                }
+                val covers = IosMusicLibrary(caches = { "$root/caches" }).scan("$root/music")
+                    .associate { it.fileName!!.removeSuffix(".mp3") to it.artworkUri }
+                // A picture that is alone is shown whatever its type is.
+                val frontCover = assertNotNull(covers["front"])
+                val otherCover = assertNotNull(covers["other"])
+                assertEquals(3, setOf(frontCover, otherCover, assertNotNull(covers["back"])).size)
+                for (name in listOf("back-front", "front-back", "other-front")) {
+                    assertEquals(frontCover, covers[name], "$name, ID3v2.$version")
+                }
+                assertEquals(otherCover, covers["back-other"], "ID3v2.$version")
+            } finally {
+                manager.removeItemAtPath(root, null)
+            }
+        }
+    }
+
     @Test
     fun onlyAFileWithNothingButZerosAtItsEndEndsBlank() {
         val path = NSTemporaryDirectory() + "latentjam-blank-test-${NSUUID().UUIDString}.opus"
@@ -210,9 +266,7 @@ class IosImportedTagsTest {
         out.write("ID3".encodeToByteArray() + byteArrayOf(2, 0, 0))
         out.write(byteArrayOf(0, 0, (tag.size ushr 7).toByte(), (tag.size and 0x7F).toByte()))
         out.write(tag.toByteArray())
-        // MPEG-1 Layer III, 128 kbps, 44.1 kHz, 417 bytes a frame; a frame of zeros is silence.
-        val frame = byteArrayOf(0xFF.toByte(), 0xFB.toByte(), 0x90.toByte(), 0xC4.toByte()) + ByteArray(413)
-        repeat(100) { out.write(frame) }
+        repeat(100) { out.write(SILENT_MP3_FRAME) }
         return out.toByteArray()
     }
 
@@ -276,5 +330,8 @@ class IosImportedTagsTest {
 
     private companion object {
         const val PACKETS_A_SECOND = 50
+
+        /** MPEG-1 Layer III, 128 kbps, 44.1 kHz, 417 bytes a frame; a frame of zeros is silence. */
+        val SILENT_MP3_FRAME = byteArrayOf(0xFF.toByte(), 0xFB.toByte(), 0x90.toByte(), 0xC4.toByte()) + ByteArray(413)
     }
 }

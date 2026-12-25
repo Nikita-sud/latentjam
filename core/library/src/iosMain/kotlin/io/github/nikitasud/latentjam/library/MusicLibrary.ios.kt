@@ -789,7 +789,7 @@ internal class IosMusicLibrary(
                 }
             }
         }
-        if (artwork == null) artwork = coverOfAnotherType(absolutePath)
+        artwork = if (artwork == null) coverOfAnotherType(absolutePath) else coverAmongSeveral(metadata, absolutePath) ?: artwork
 
         val seconds = trueOggSeconds(absolutePath) ?: CMTimeGetSeconds(asset.duration)
         return ImportedFileTags(
@@ -827,6 +827,25 @@ internal class IosMusicLibrary(
     private fun coverOfAnotherType(path: String): NSData? {
         if (path.substringAfterLast('.', "").lowercase() !in VORBIS_COMMENT_EXTENSIONS) return null
         return withFile(path) { source -> TagCodecs.readCover(source) }?.bytes?.toNSData()
+    }
+
+    /**
+     * The cover of an ID3 tag with more than one picture in it, as the tag editor picks it (CoverTarget): the first one
+     * typed as the front cover, else the first typed as "other". Null leaves the picture the system gave: for a tag with
+     * one picture, for any other kind of tag, and where the editor finds no cover. AVFoundation gives the first picture
+     * whatever its type (iOS 26.5): a back cover stored before the front one was the song's cover everywhere but in the
+     * editor, and so was one that a new cover was added behind.
+     *
+     * The types come with the pictures already read; only a tag where none is named the front cover is read again.
+     */
+    private fun coverAmongSeveral(metadata: List<*>, path: String): NSData? {
+        val pictures = metadata.mapNotNull { raw ->
+            // An ID3v2.2 item has no identifier (iOS 26.5), only its key.
+            (raw as? AVMetadataItem)?.takeIf { (it.key as Any?) as? String in ID3_PICTURES }
+        }
+        if (pictures.size < 2) return null
+        val front = pictures.firstOrNull { it.extraAttributes?.get(ID3_PICTURE_TYPE) as? String == ID3_FRONT_COVER }
+        return front?.dataValue ?: withFile(path) { source -> TagCodecs.readCover(source) }?.bytes?.toNSData()
     }
 
     /**
@@ -1042,6 +1061,11 @@ internal class IosMusicLibrary(
         /** File name extensions of the Ogg container. */
         val OGG_EXTENSIONS = setOf("opus", "ogg", "oga")
         val VORBIS_COMMENT_EXTENSIONS = OGG_EXTENSIONS + "flac"
+
+        /** The keys of an ID3 picture, and what AVFoundation says beside one of its type (iOS 26.5; in no header). */
+        val ID3_PICTURES = setOf("APIC", "PIC")
+        const val ID3_PICTURE_TYPE = "pictureType"
+        const val ID3_FRONT_COVER = "Cover (front)"
 
         /** The raw names of a year, in order of preference; the last is ID3v2.2's, whose names have three letters. */
         val YEAR_NAMES = listOf("DATE", "YEAR", "TYE")
