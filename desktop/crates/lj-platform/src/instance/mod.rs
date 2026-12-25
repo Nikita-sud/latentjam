@@ -44,6 +44,9 @@ pub const MACOS_BUNDLE_ID: &str = "io.github.nikitasud.latentjam.desktop";
 /// and listening: tries × pause.
 const TRIES: u32 = 20;
 const PAUSE: std::time::Duration = std::time::Duration::from_millis(100);
+/// How often two copies that change places try again, with the same pause: the one that got the
+/// data folder to take the place ([`listen_late`]), the other to reach it ([`hand_over_late`]).
+const LATE_TRIES: u32 = 10;
 
 /// What a start is to do.
 pub enum Start {
@@ -140,6 +143,51 @@ pub fn start(data: &Path, cache: &Path, paths: &[PathBuf], part: Part) -> Start 
 /// process. Whether that copy took them.
 pub fn hand_over_to_running(data: &Path, cache: &Path, paths: &[PathBuf]) -> bool {
     matches!(start(data, cache, paths, Part::Full), Start::HandedOver)
+}
+
+/// [`hand_over_to_running`] for a start that had the place of the first copy but not the data
+/// folder, and has let go of the place: the copy that got the folder takes the place about now.
+pub fn hand_over_late(data: &Path, cache: &Path, paths: &[PathBuf]) -> bool {
+    (0..LATE_TRIES).any(|round| {
+        if round > 0 {
+            std::thread::sleep(PAUSE);
+        }
+        hand_over_to_running(data, cache, paths)
+    })
+}
+
+/// The place of the first copy for a start that ran alone and then got the data folder: whoever
+/// held the place is ending, or waits for the folder in vain and lets go soon. `None` with
+/// [`Part::None`], or when the place stays taken.
+pub fn listen_late(data: &Path, cache: &Path, part: Part) -> Option<Listener> {
+    if part == Part::None {
+        return None;
+    }
+    let mut transport = os::Transport::new(&identity(data).ok()?, cache).ok()?;
+    claim_late(&mut transport, LATE_TRIES, |_| std::thread::sleep(PAUSE)).map(Listener)
+}
+
+/// Takes the place as soon as it is free, within `tries` rounds with `pause(round)` between them.
+fn claim_late<T: Transport>(
+    t: &mut T,
+    tries: u32,
+    mut pause: impl FnMut(u32),
+) -> Option<T::Server> {
+    for round in 0..tries {
+        if round > 0 {
+            pause(round - 1);
+        }
+        match t.claim() {
+            Ok(Some(server)) => return Some(server),
+            Ok(None) => {}
+            Err(e) => {
+                eprintln!("[instance] cannot listen for later starts: {e}");
+                return None;
+            }
+        }
+    }
+    eprintln!("[instance] not listening for later starts: another copy holds the place");
+    None
 }
 
 /// The first copy's way in for later starts.

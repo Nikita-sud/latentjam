@@ -123,6 +123,42 @@ fn a_start_that_never_hands_over_listens_or_runs_alone() {
     assert_eq!(t.log, ["claim"], "it does not connect");
 }
 
+/// The copy that got the data folder takes the place once the other lets go of it, and never
+/// hands anything over.
+#[test]
+fn the_place_is_taken_late_when_it_becomes_free() {
+    let mut t = Script {
+        claims: [Ok(None), Ok(None), Ok(Some("server"))].into(),
+        ..Default::default()
+    };
+    let mut pauses = Vec::new();
+    let got = claim_late(&mut t, 5, |r| pauses.push(r));
+    assert_eq!((got, pauses), (Some("server"), vec![0, 1]));
+    assert_eq!(t.log, ["claim"; 3]);
+
+    let mut t = Script {
+        claims: (0..3).map(|_| Ok(None)).collect(),
+        ..Default::default()
+    };
+    let mut pauses = 0;
+    assert_eq!(claim_late(&mut t, 3, |_| pauses += 1), None);
+    assert_eq!(pauses, 2, "no pause after the last try");
+
+    let mut t = Script {
+        claims: [Err(io::ErrorKind::PermissionDenied.into())].into(),
+        ..Default::default()
+    };
+    assert_eq!(claim_late(&mut t, 3, |_| {}), None);
+    assert_eq!(t.log, ["claim"], "an error is not tried again");
+}
+
+/// Asked for by the person: a copy of its own listens to nobody.
+#[test]
+fn a_copy_on_its_own_does_not_listen_late() {
+    let nowhere = Path::new("");
+    assert!(listen_late(nowhere, nowhere, Part::None).is_none());
+}
+
 #[test]
 fn the_part_comes_from_the_environment() {
     let os = |s: &'static str| Some(OsStr::new(s));

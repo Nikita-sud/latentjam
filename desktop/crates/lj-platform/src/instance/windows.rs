@@ -514,7 +514,7 @@ fn wide(s: &str) -> Vec<u16> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{decide, wire, Decision};
+    use super::super::{claim_late, decide, wire, Decision};
     use super::*;
     use std::io::Read;
     use std::sync::mpsc;
@@ -680,6 +680,43 @@ mod tests {
         let sent = vec![b"C\0:\0".to_vec()];
         wire::hand_over(&mut c, &sent).unwrap();
         assert_eq!(rx.recv_timeout(WAIT).unwrap(), sent);
+    }
+
+    /// The first has the place and still waits for the data folder: a start that reaches it now is
+    /// answered once it serves.
+    #[test]
+    fn a_first_that_serves_later_still_takes_what_was_handed_over() {
+        let mut first = transport("later");
+        let Decision::First(server) = decide(&mut first, true, 1, |_| {}) else {
+            panic!("the first start is first");
+        };
+        let mut second = transport("later");
+        let Decision::Second(mut c) = decide(&mut second, true, 20, pause) else {
+            panic!("the place is reached before it serves");
+        };
+        let handing = std::thread::spawn(move || wire::hand_over(&mut c, &[]));
+        let (tx, rx) = mpsc::channel();
+        let _guard = serve(server, move |p| tx.send(p).unwrap()).unwrap();
+        assert!(rx.recv_timeout(WAIT).unwrap().is_empty());
+        handing.join().unwrap().unwrap();
+    }
+
+    /// The first gives up without the data folder: the start that waits for its answer learns it
+    /// from the broken pipe, and can have the place itself.
+    #[test]
+    fn a_first_that_gives_up_leaves_its_place_to_the_start_it_kept() {
+        let mut first = transport("gives");
+        let Decision::First(server) = decide(&mut first, true, 1, |_| {}) else {
+            panic!("the first start is first");
+        };
+        let mut second = transport("gives");
+        let Decision::Second(mut c) = decide(&mut second, true, 20, pause) else {
+            panic!("the place is reached before it serves");
+        };
+        drop(server);
+        assert!(wire::hand_over(&mut c, &[]).is_err());
+        drop(c);
+        assert!(claim_late(&mut second, 20, pause).is_some());
     }
 
     /// A first copy that serves nobody ends its serving at once too.

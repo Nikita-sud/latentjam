@@ -104,24 +104,41 @@ enum Folder {
 }
 
 /// The data folder's lock for this start. When another process holds it: `paths` go to it when
-/// it takes them (`hand_over`: this start did not already try), else this start waits a few
-/// seconds for it to end (a copy whose window closed is saving its last files; `wait` as
-/// `lock_data_folder` takes it), else it says so in a message box.
+/// it takes them (not tried by a start that has the first copy's place, `listener`: nobody else
+/// listens), else this start waits a few seconds for it to end (a copy whose window closed is
+/// saving its last files), else it gives the place up for whoever got the folder, tries that one
+/// once more, and says so in a message box. `restart`: this process takes the place of one that
+/// lost its graphics device; it waits longer and shows no box, as nobody started it by hand.
 fn take_data_folder(
     dirs: &lj_core::AppDirs,
     paths: &[PathBuf],
-    hand_over: bool,
-    wait: fn(u32) -> bool,
+    listener: &mut Option<lj_platform::instance::Listener>,
+    restart: bool,
 ) -> Folder {
-    use lj_platform::instance::{lock_data_folder, Locked};
+    use lj_platform::instance::{
+        hand_over_late, hand_over_to_running, lock, lock_data_folder, Locked,
+    };
+    let handed_over = || {
+        eprintln!("[app] another copy uses the data folder: the files went to it");
+        Folder::HandedOver
+    };
     let mut found = lock_data_folder(&dirs.data, |_| false);
     if matches!(found, Locked::Busy) {
-        if hand_over && lj_platform::instance::hand_over_to_running(&dirs.data, &dirs.cache, paths)
-        {
-            eprintln!("[app] another copy uses the data folder: the files went to it");
-            return Folder::HandedOver;
+        if listener.is_none() && hand_over_to_running(&dirs.data, &dirs.cache, paths) {
+            return handed_over();
         }
-        found = lock_data_folder(&dirs.data, wait);
+        found = if restart {
+            lock_data_folder(&dirs.data, lock::wait_after_restart)
+        } else {
+            lock_data_folder(&dirs.data, lock::wait_at_start)
+        };
+        // Let go of before the message box, which may stay open for long.
+        if matches!(found, Locked::Busy)
+            && listener.take().is_some()
+            && hand_over_late(&dirs.data, &dirs.cache, paths)
+        {
+            return handed_over();
+        }
     }
     match found {
         Locked::Held(l) => {
@@ -159,8 +176,10 @@ fn take_data_folder(
                 "[app] another copy of the program uses the data folder {}: this one ends",
                 dirs.data.display()
             );
-            let (title, text) = lj_ui::second_copy_message(&dirs.data);
-            lj_platform::tell(title, &text);
+            if !restart {
+                let (title, text) = lj_ui::second_copy_message(&dirs.data);
+                lj_platform::tell(title, &text);
+            }
             Folder::Refused
         }
     }
@@ -186,37 +205,24 @@ fn main() -> std::process::ExitCode {
     // else is started; it never keeps the program from starting (lj_platform::instance).
     let dirs = lj_platform::app_dirs();
     let opened_at_start = files_on_command_line();
-    let instance = match lj_platform::instance::start(
-        &dirs.data,
-        &dirs.cache,
-        &opened_at_start,
-        match (restart, lj_platform::instance::part_from_env()) {
-            // The copy it could hand over to is the one that ends.
-            (Some(_), lj_platform::instance::Part::Full) => lj_platform::instance::Part::ListenOnly,
-            (_, part) => part,
-        },
-    ) {
-        lj_platform::instance::Start::HandedOver => return std::process::ExitCode::SUCCESS,
-        lj_platform::instance::Start::First(listener) => Some(listener),
-        lj_platform::instance::Start::Alone => None,
-    };
+    // A restart too: the person may have started the program again while the old process saved.
+    // That one no longer listens by then.
+    let part = lj_platform::instance::part_from_env();
+    let mut instance =
+        match lj_platform::instance::start(&dirs.data, &dirs.cache, &opened_at_start, part) {
+            lj_platform::instance::Start::HandedOver => return std::process::ExitCode::SUCCESS,
+            lj_platform::instance::Start::First(listener) => Some(listener),
+            lj_platform::instance::Start::Alone => None,
+        };
     // One process per data folder, for as long as this one runs: every other guard of the
     // folder's files holds inside one process only (lj_platform::instance::lock). Taken before a
     // file of the folder is read and before any sweep or recovery of it runs.
-    let _data_lock = match take_data_folder(
-        &dirs,
-        &opened_at_start,
-        instance.is_none() && restart.is_none(),
-        if restart.is_some() {
-            lj_platform::instance::lock::wait_after_restart
-        } else {
-            lj_platform::instance::lock::wait_at_start
-        },
-    ) {
-        Folder::Use(lock) => lock,
-        Folder::HandedOver => return std::process::ExitCode::SUCCESS,
-        Folder::Refused => return std::process::ExitCode::FAILURE,
-    };
+    let _data_lock =
+        match take_data_folder(&dirs, &opened_at_start, &mut instance, restart.is_some()) {
+            Folder::Use(lock) => lock,
+            Folder::HandedOver => return std::process::ExitCode::SUCCESS,
+            Folder::Refused => return std::process::ExitCode::FAILURE,
+        };
     // Which renderer and which graphics card: before the toolkit and before any thread.
     renderer::settle(restart.map(|r| r.draw));
     // The log file in the cache folder (lj_platform::log): from here on the standard error, this
@@ -247,6 +253,11 @@ fn main() -> std::process::ExitCode {
         let waiting = waiting.clone();
         let to_window = to_window.clone();
         lj_platform::on_files_opened(move |paths| open_later(paths, &slot, &waiting, &to_window));
+    }
+    // The folder is this copy's, but another start had the place meanwhile: later starts are to
+    // reach the copy that has the folder.
+    if instance.is_none() && _data_lock.is_some() {
+        instance = lj_platform::instance::listen_late(&dirs.data, &dirs.cache, part);
     }
     // Later starts of the program: their files as above, and the window to the front (also when
     // they had no files).
