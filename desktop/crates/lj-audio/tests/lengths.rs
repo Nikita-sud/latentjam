@@ -214,6 +214,20 @@ fn mp3_counted(n: u32) -> Vec<u8> {
     f
 }
 
+/// `n` frames of the same kind, but of 48 kHz.
+fn mp3_48k(n: usize) -> Vec<u8> {
+    let mut f = vec![0u8; 384];
+    f[..4].copy_from_slice(&[0xFF, 0xFB, 0x94, 0]);
+    f.repeat(n)
+}
+
+/// `n` frames of the same kind, but mono.
+fn mp3_mono(n: usize) -> Vec<u8> {
+    let mut f = mp3(1);
+    f[3] = 0xC0;
+    f.repeat(n)
+}
+
 fn matroska(duration_ns: Option<u64>) -> Vec<u8> {
     use lj_mkv::mux::{mux, MuxPacket, MuxTrack, Options};
     let mut t = MuxTrack::audio("A_PCM/INT/LIT", Vec::new(), 48_000.0, 2);
@@ -369,6 +383,21 @@ fn the_library_and_the_player_agree_on_every_length() {
         ("mp3 no count", mp3(300), ESTIMATE),
         ("mp3 no count tagged", tagged(mp3(300)), ESTIMATE),
         ("mp3 counted", mp3_counted(300), ROUNDING),
+        (
+            "mp3 counted, joined",
+            [mp3_counted(300), mp3_counted(300)].concat(),
+            ROUNDING,
+        ),
+        (
+            "mp3 counted, joined to mono",
+            [mp3_counted(300), mp3_mono(300)].concat(),
+            ROUNDING,
+        ),
+        (
+            "mp3 joined to another rate",
+            [mp3(300), mp3_48k(300)].concat(),
+            ROUNDING,
+        ),
         ("matroska", matroska(Some(2_000_000_000)), ROUNDING),
         ("matroska, no duration", matroska(None), ESTIMATE),
         ("matroska file", fixture("aac-he.mkv"), PADDING),

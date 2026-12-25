@@ -18,12 +18,12 @@ use std::path::Path;
 use lj_core::{Error, Result};
 
 use crate::container::{riff, skip_id3v2, strip_trailing_tags, Region, Wrapper};
-use crate::header::{Layer, Version};
+use crate::header::{FrameHeader, Layer, Version};
 use crate::layer12::Layer12;
 use crate::layer3::{Damage, Layer3, Outcome, MAX_RESERVOIR};
 use crate::source::Source;
 use crate::stream::{Found, Walker};
-use crate::xing::{self, TagInfo};
+use crate::xing::{self, TagInfo, TagKind};
 use crate::NOT_OUR_FORMAT;
 
 /// Layer III's filterbank delay: 528 samples, plus one more by the convention every gapless
@@ -39,7 +39,8 @@ const INDEX_STEP: u64 = 16;
 /// 17 minutes at 128 kbit/s, some milliseconds of reading.
 const WALKED: u64 = 16 << 20;
 /// Frames past the end a tag frame gives are looked for only when at least this many bytes are
-/// left there: less is tags and what encoders miscount.
+/// left there, or a new file visibly starts: less is tags and what encoders miscount. As many
+/// bytes without a frame of the stream are more than damage.
 const PAST_TAG: u64 = 64 << 10;
 /// In how many places of the rest a few frames are looked at.
 const PROBES: u64 = 64;
@@ -52,6 +53,8 @@ pub struct StreamInfo {
     pub sample_rate: u32,
     /// The first frame's, in bit/s; 0 for a free-format stream.
     pub bitrate: u32,
+    /// The first frame's, and the output's: where files of another count are joined on, mono is
+    /// doubled and stereo averaged.
     pub channels: u16,
     pub samples_per_frame: u32,
     pub free_format: bool,
@@ -109,6 +112,8 @@ pub struct Mp3Reader<R> {
     last_damage: Option<&'static str>,
     /// A gap reset the decoder since the last seek's starting frame.
     gap_reset: bool,
+    /// Channels of the frame decoded last; `None` with fresh decoders.
+    decoded_channels: Option<usize>,
 }
 
 impl Mp3Reader<File> {
@@ -129,6 +134,25 @@ fn locate<R: Read + Seek>(src: &mut Source<R>) -> Result<Region> {
     region.start = skip_id3v2(src, region.start, region.end)?;
     region.end = strip_trailing_tags(src, region.start, region.end)?;
     Ok(region)
+}
+
+/// Doubles mono samples when `channels` is 2, else averages stereo ones.
+fn convert(pcm: &mut Vec<f32>, channels: usize) {
+    if channels == 2 {
+        let n = pcm.len();
+        pcm.resize(2 * n, 0.0);
+        for i in (0..n).rev() {
+            let v = pcm[i];
+            pcm[2 * i] = v;
+            pcm[2 * i + 1] = v;
+        }
+    } else {
+        let n = pcm.len() / 2;
+        for i in 0..n {
+            pcm[i] = (pcm[2 * i] + pcm[2 * i + 1]) * 0.5;
+        }
+        pcm.truncate(n);
+    }
 }
 
 impl<R: Read + Seek> Mp3Reader<R> {
@@ -197,6 +221,7 @@ impl<R: Read + Seek> Mp3Reader<R> {
             damaged: 0,
             last_damage: None,
             gap_reset: false,
+            decoded_channels: None,
         };
         if r.is_joined(first)? {
             // The tag speaks of the first part alone.
@@ -223,20 +248,62 @@ impl<R: Read + Seek> Mp3Reader<R> {
     /// Whether these are files joined byte to byte (mixes, audiobooks): the tag frame, at `first`,
     /// counts only its own part. The whole stream has been walked when it says so.
     fn is_joined(&mut self, first: u64) -> Result<bool> {
-        let tag = self.info.tag.as_ref();
-        let Some((frames, bytes)) = tag.and_then(|t| Some((t.frames?, t.bytes?))) else {
+        let Some(tag) = &self.info.tag else {
             return Ok(false);
         };
-        let end = first + bytes as u64;
-        if bytes == 0
-            || end + PAST_TAG > self.walker.region.end
+        let Some(frames) = tag.frames.map(u64::from) else {
+            return Ok(false);
+        };
+        let bytes = tag.bytes.map_or(0, u64::from);
+        let constant = tag.kind == TagKind::Info;
+        let region_end = self.walker.region.end;
+        let end = if bytes > 0 {
+            first + bytes
+        } else {
+            // No byte count. At one bit rate the frame count gives the end near enough to see that
+            // nothing follows; else the counted frames are walked through.
+            if constant && self.constant_end(frames)? >= region_end {
+                return Ok(false);
+            }
+            self.scan_until(frames - 1)?;
+            if self.total_frames.take().is_some() {
+                return Ok(false);
+            }
+            self.frontier.1
+        };
+        if end + 4 > region_end
+            || (end + PAST_TAG > region_end && !self.walker.new_file_at(end)?)
             || self.walker.next_from(end)?.is_none()
         {
             return Ok(false);
         }
         // The byte count may be wrong by itself: only more frames than counted are more sound.
         self.scan_until(u64::MAX)?;
-        Ok(self.total_frames.is_some_and(|n| n > frames as u64 + 1))
+        let joined = self.total_frames.is_some_and(|n| n > frames + 1);
+        if !joined {
+            // The length stays what the tag says, here as in the library.
+            self.total_frames = None;
+        }
+        Ok(joined)
+    }
+
+    /// Where `frames` frames of the first one's bit rate end, and two more for what rounding and
+    /// padding make of it.
+    fn constant_end(&mut self, frames: u64) -> Result<u64> {
+        let start = self.info.first_frame;
+        let Some((h, len)) = self.walker.frame_at(start)? else {
+            return Ok(start);
+        };
+        let bits = (frames * h.samples_per_frame() as u64).saturating_mul(self.bit_rate(&h));
+        Ok(start + bits / 8 / h.sample_rate as u64 + 2 * len as u64)
+    }
+
+    /// The bit rate of a frame, in free format too.
+    fn bit_rate(&self, h: &FrameHeader) -> u64 {
+        match (h.free_format(), self.walker.free_base) {
+            (true, Some(b)) => h.free_bitrate(b) as u64,
+            _ => h.bitrate as u64,
+        }
     }
 
     pub fn info(&self) -> &StreamInfo {
@@ -270,10 +337,7 @@ impl<R: Read + Seek> Mp3Reader<R> {
         }
         let h = self.walker.template;
         let bytes = self.walker.region.end.saturating_sub(self.info.first_frame);
-        let bitrate = match (h.free_format(), self.walker.free_base) {
-            (true, Some(b)) => h.free_bitrate(b),
-            _ => h.bitrate,
-        } as u64;
+        let bitrate = self.bit_rate(&h);
         if bitrate == 0 {
             return 0;
         }
@@ -294,9 +358,11 @@ impl<R: Read + Seek> Mp3Reader<R> {
         self.out_pos
     }
 
-    /// Whether the bitrate changes anywhere: every header of the first [`WALKED`] bytes is read,
-    /// and a few at [`PROBES`] places of what follows. Nothing is noted of it: the length of a
-    /// stream of one bitrate is still told from its size.
+    /// Whether the size does not tell the length: the bitrate changes, or a long stretch holds no
+    /// frames of this stream (a joined file of another sample rate, which is not played). Every
+    /// header of the first [`WALKED`] bytes is read, and a few at [`PROBES`] places of what
+    /// follows. Nothing is noted of it: the length of a stream of one bitrate is still told from
+    /// its size.
     fn looks_vbr(&mut self) -> Result<bool> {
         let (start, end) = (self.info.first_frame, self.walker.region.end);
         let walked = start.saturating_add(WALKED).min(end);
@@ -304,9 +370,9 @@ impl<R: Read + Seek> Mp3Reader<R> {
         let mut pos = start;
         while pos < walked {
             let Some(f) = self.walker.next_from(pos)? else {
-                return Ok(false);
+                return Ok(end - pos > PAST_TAG);
             };
-            if self.other_rate(&f, &mut first)? {
+            if f.offset - pos > PAST_TAG || self.other_rate(&f, &mut first)? {
                 return Ok(true);
             }
             pos = f.offset + f.len as u64;
@@ -316,10 +382,12 @@ impl<R: Read + Seek> Mp3Reader<R> {
             if at >= end {
                 break;
             }
-            if let Some(f) = self.walker.confirmed_near(at)? {
-                if self.other_rate(&f, &mut first)? {
-                    return Ok(true);
-                }
+            let other = match self.walker.confirmed_near(at)? {
+                Some(f) => self.other_rate(&f, &mut first)?,
+                None => end - at > PAST_TAG,
+            };
+            if other {
+                return Ok(true);
             }
         }
         Ok(false)
@@ -445,6 +513,13 @@ impl<R: Read + Seek> Mp3Reader<R> {
         };
         self.cur_no += 1;
         self.cur_off = f.offset + f.len as u64;
+        let channels = f.header.channels();
+        if self.decoded_channels.is_some_and(|n| n != channels) {
+            // Another file joined on: it starts afresh, as after a gap.
+            self.reset_decoders();
+            self.gap_reset = true;
+        }
+        self.decoded_channels = Some(channels);
         let bytes = self.walker.src.window(f.offset, f.len)?;
         let outcome = match f.header.layer {
             Layer::III => self.l3.decode(&f.header, bytes, &mut self.pcm),
@@ -452,6 +527,9 @@ impl<R: Read + Seek> Mp3Reader<R> {
                 .l12
                 .decode(&f.header, bytes, self.walker.free_base, &mut self.pcm),
         };
+        if channels != nch {
+            convert(&mut self.pcm, nch);
+        }
         let damaged = matches!(outcome, Outcome::Damaged(_));
         if let Outcome::Damaged(d) = outcome {
             self.damaged += 1;
@@ -480,6 +558,7 @@ impl<R: Read + Seek> Mp3Reader<R> {
         self.held = None;
         self.raw_end = false;
         self.gap_reset = false;
+        self.decoded_channels = None;
     }
 
     /// Replaces `out` with the next block of the output timeline and returns its length in

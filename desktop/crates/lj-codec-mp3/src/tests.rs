@@ -256,16 +256,28 @@ fn info_frame_gives_gapless_output() {
 /// `stream` as an encoder writes it: in front a 128 kbit/s Info frame with a LAME tag, for 44.1 kHz
 /// stereo, that counts `frames` frames and `bytes` bytes.
 fn tagged(stream: &[u8], frames: u32, bytes: usize) -> Vec<u8> {
+    let tag = tag_frame(b"Info", GenMode::Stereo, frames, Some(bytes as u32));
+    [&tag[..], stream].concat()
+}
+
+/// A 128 kbit/s, 44.1 kHz tag frame of `kind` with a LAME tag: delay 576, padding 1000.
+fn tag_frame(kind: &[u8; 4], mode: GenMode, frames: u32, bytes: Option<u32>) -> Vec<u8> {
+    let (mode, at) = match mode {
+        GenMode::Mono => (0xC0, 21),
+        _ => (0, 36),
+    };
     let mut f = vec![0u8; 417];
-    f[..4].copy_from_slice(&[0xFF, 0xFB, 0x90, 0x00]);
-    let t = &mut f[36..];
-    t[..8].copy_from_slice(b"Info\0\0\0\x03");
-    t[8..12].copy_from_slice(&frames.to_be_bytes());
-    t[12..16].copy_from_slice(&(bytes as u32).to_be_bytes());
-    t[16..25].copy_from_slice(b"LAME3.100");
-    // Delay 576, padding 1000.
-    t[37..40].copy_from_slice(&[0x24, 0x03, 0xE8]);
-    f.extend_from_slice(stream);
+    f[..4].copy_from_slice(&[0xFF, 0xFB, 0x90, mode]);
+    let mut t = kind.to_vec();
+    t.extend_from_slice(&[0, 0, 0, if bytes.is_some() { 3 } else { 1 }]);
+    t.extend_from_slice(&frames.to_be_bytes());
+    if let Some(n) = bytes {
+        t.extend_from_slice(&n.to_be_bytes());
+    }
+    t.extend_from_slice(b"LAME3.100");
+    t.resize(t.len() + 12, 0);
+    t.extend_from_slice(&[0x24, 0x03, 0xE8]);
+    f[at..at + t.len()].copy_from_slice(&t);
     f
 }
 
@@ -322,6 +334,215 @@ fn joined_files_play_to_the_end() {
             );
         }
     }
+}
+
+/// A stream of one bit rate, 128 kbit/s.
+fn cbr(rate: u32, mode: GenMode, frames: usize, seed: u64) -> Vec<u8> {
+    let opts = GenOptions {
+        bitrate: (9, 9),
+        ..l3(rate, mode, false, frames)
+    };
+    layer3_stream(&opts, seed)
+}
+
+fn id3v1() -> Vec<u8> {
+    let mut v = b"TAG".to_vec();
+    v.resize(128, b' ');
+    v
+}
+
+fn doubled(mono: &[f32]) -> Vec<f32> {
+    mono.iter().flat_map(|&v| [v, v]).collect()
+}
+
+fn averaged(stereo: &[f32]) -> Vec<f32> {
+    let pairs = stereo.as_chunks::<2>().0;
+    pairs.iter().map(|p| (p[0] + p[1]) * 0.5).collect()
+}
+
+/// A mono file joined to a stereo one, or the other way round, plays on in the channels of the
+/// first.
+#[test]
+fn a_joined_file_of_another_channel_count_plays() {
+    let stereo = cbr(44100, GenMode::Stereo, 40, 9);
+    let mono = cbr(44100, GenMode::Mono, 200, 10);
+    let (alone_s, alone_m) = (decode_out(&stereo), decode_out(&mono));
+    let tag = |mode, frames, stream: &[u8]| {
+        let t = tag_frame(b"Info", mode, frames, Some(417 + stream.len() as u32));
+        [&t[..], stream].concat()
+    };
+    let tagged_s = tag(GenMode::Stereo, 40, &stereo);
+    let tagged_m = tag(GenMode::Mono, 200, &mono);
+    let v1 = id3v1();
+    let (s_up, m_up) = (doubled(&alone_m), averaged(&alone_s));
+    // The file, its channels, the first part's sound, the last part's, and the frames before it.
+    let cases = [
+        ([&stereo[..], &mono].concat(), 2, &alone_s, &s_up, 40),
+        ([&stereo[..], &v1, &mono].concat(), 2, &alone_s, &s_up, 40),
+        ([&tagged_s[..], &mono].concat(), 2, &alone_s, &s_up, 40),
+        (
+            [&tagged_s[..], &v1, &tagged_m].concat(),
+            2,
+            &alone_s,
+            &s_up,
+            41,
+        ),
+        ([&mono[..], &v1, &stereo].concat(), 1, &alone_m, &m_up, 200),
+        ([&tagged_m[..], &tagged_s].concat(), 1, &alone_m, &m_up, 201),
+    ];
+    for (i, (file, channels, head, tail, before)) in cases.into_iter().enumerate() {
+        let (_, _, damaged) = decode_raw(&file);
+        assert_eq!(damaged, 0, "case {i}");
+        let out = decode_out(&file);
+        let second = before * 1152 * channels;
+        assert_eq!(out.len(), second + tail.len(), "case {i}");
+        assert!(out[..head.len()] == head[..], "case {i}");
+        assert!(out[second..] == tail[..], "case {i}");
+
+        let mut r = Mp3Reader::new(Cursor::new(file)).unwrap();
+        assert_eq!(r.info().channels as usize, channels);
+        let total = (out.len() / channels) as u64;
+        let length = r.estimated_samples();
+        // By the size where the bit rate is one: within a frame for what padding adds.
+        assert!(length.abs_diff(total) <= 1152, "case {i}: {length}");
+        let join = before as u64 * 1152;
+        for at in [join - 100, join, join + 1500, join + 5000, total - 3000] {
+            assert_eq!(r.seek_sample(at).unwrap(), at);
+            let mut buf = Vec::new();
+            let mut got = Vec::new();
+            while got.len() < 2500 * channels {
+                assert!(r.read_block(&mut buf).unwrap() > 0);
+                got.extend_from_slice(&buf);
+            }
+            let from = at as usize * channels;
+            assert!(
+                got[..] == out[from..from + got.len()],
+                "case {i}: after a seek to {at}"
+            );
+        }
+    }
+    // A mono file between two stereo ones: its last frame counts too.
+    let file = [&tagged_s[..], &tagged_m, &tagged_s].concat();
+    let (frames, _, damaged) = decode_raw(&file);
+    assert_eq!((frames.len(), damaged), (40 + 201 + 41, 0));
+}
+
+/// One header that says mono in a stereo stream is damage, not a mono part.
+#[test]
+fn a_damaged_mode_byte_is_a_short_silence() {
+    let stream = cbr(44100, GenMode::Stereo, 60, 9);
+    let (frames, clean, _) = decode_raw(&stream);
+    let mut bad = stream.clone();
+    bad[frames[20].offset.unwrap() as usize + 3] ^= 0xC0;
+    let (got_frames, got, damaged) = decode_raw(&bad);
+    // The frame before it goes too: nothing bears it out.
+    let lost: Vec<u64> = (got_frames.iter().filter(|f| f.damaged))
+        .map(|f| f.index)
+        .collect();
+    assert_eq!((lost, damaged), (vec![19, 20], 2));
+    assert_eq!(got.len(), clean.len());
+    let at = |frame: usize| frame * 1152 * 2;
+    assert!(got[..at(19)] == clean[..at(19)]);
+    assert!(got[at(19)..at(21)].iter().all(|&v| v == 0.0));
+    assert!(got[at(26)..] == clean[at(26)..]);
+    // As the first frame it does not make the song mono.
+    let mut bad = stream;
+    bad[3] ^= 0xC0;
+    let r = Mp3Reader::new(Cursor::new(bad)).unwrap();
+    assert_eq!(r.info().channels, 2);
+}
+
+/// A joined file of another sample rate is not played, and the length says so.
+#[test]
+fn a_joined_file_of_another_rate_is_not_counted() {
+    let a = cbr(44100, GenMode::Stereo, 40, 9);
+    let b = cbr(48000, GenMode::Stereo, 250, 10);
+    let alone = decode_out(&a);
+    let file = [&a[..], &b].concat();
+    assert!(decode_out(&file) == alone);
+    let r = Mp3Reader::new(Cursor::new(file)).unwrap();
+    assert_eq!(r.total_samples(), Some(40 * 1152));
+    let first = tagged(&a, 40, 417 + a.len());
+    let want = decode_out(&first);
+    let file = [first, b].concat();
+    assert!(decode_out(&file) == want);
+    let r = Mp3Reader::new(Cursor::new(file)).unwrap();
+    assert_eq!(r.total_samples(), Some(40 * 1152 - 576 - 1000));
+}
+
+/// A tag frame that counts frames but no bytes: what follows the counted frames is still found.
+#[test]
+fn joined_files_play_to_the_end_without_a_byte_count() {
+    let a = cbr(44100, GenMode::Stereo, 40, 9);
+    let b = cbr(44100, GenMode::Stereo, 200, 10);
+    let short = cbr(44100, GenMode::Stereo, 20, 11);
+    for kind in [b"Info", b"Xing"] {
+        for bytes in [None, Some(0)] {
+            let tag = |stream: &[u8], n| {
+                let t = tag_frame(kind, GenMode::Stereo, n, bytes);
+                [&t[..], stream].concat()
+            };
+            let single = decode_out(&tag(&a, 40));
+            assert_eq!(single.len(), (40 * 1152 - 576 - 1000) * 2);
+            for (last, n) in [(&b, 200), (&short, 20)] {
+                let out = decode_out(&[tag(&a, 40), tag(last, n)].concat());
+                let second = 41 * 1152 * 2;
+                assert_eq!(out.len(), second + n as usize * 1152 * 2);
+                assert!(out[second..] == decode_out(last)[..]);
+            }
+        }
+    }
+}
+
+/// A second part of a few seconds is played when its start shows; tags left at the end of a usual
+/// file are no second part.
+#[test]
+fn a_short_joined_file_plays() {
+    let a = cbr(44100, GenMode::Stereo, 40, 9);
+    let b = cbr(44100, GenMode::Stereo, 20, 10);
+    let alone_b = decode_out(&b);
+    let first = tagged(&a, 40, 417 + a.len());
+    let v1 = id3v1();
+    let id3 = b"ID3\x03\x00\x00\x00\x00\x00\x05title".to_vec();
+    let tagged_b = tagged(&b, 20, 417 + b.len());
+    for (rest, before) in [
+        (tagged_b.clone(), 41),
+        ([&v1[..], &b].concat(), 40),
+        ([&id3[..], &b, &v1].concat(), 40),
+        ([&v1[..], &id3, &tagged_b].concat(), 41),
+    ] {
+        let file = [&first[..], &rest].concat();
+        let (_, _, damaged) = decode_raw(&file);
+        assert_eq!(damaged, 0);
+        let out = decode_out(&file);
+        let second = before * 1152 * 2;
+        assert_eq!(out.len(), second + 20 * 1152 * 2);
+        // The sound of the first part dies away in the first frame of the second.
+        let frame = 1152 * 2;
+        assert!(out[second + frame..] == alone_b[frame..]);
+    }
+    let want = decode_out(&first);
+    assert_eq!(want.len(), (40 * 1152 - 576 - 1000) * 2);
+    for rest in [v1.clone(), [&v1[..], &[1; 300]].concat(), vec![0; 5000]] {
+        assert!(decode_out(&[&first[..], &rest].concat()) == want);
+    }
+}
+
+/// A usual file is not read through to open it, with a byte count in its Info frame or without.
+#[test]
+fn a_file_with_a_frame_count_opens_from_its_start() {
+    let stream = cbr(44100, GenMode::Stereo, 600, 9);
+    let all = Some(417 + stream.len() as u32);
+    let reads = |bytes| {
+        let tag = tag_frame(b"Info", GenMode::Stereo, 600, bytes);
+        let file = [&tag[..], &stream, &id3v1()].concat();
+        let reads = std::rc::Rc::new(std::cell::Cell::new(0));
+        Mp3Reader::new(Counted(Cursor::new(file), reads.clone())).unwrap();
+        reads.get()
+    };
+    // The start, the tags at the end, and the start again; the whole would be four reads more.
+    assert!(reads(all) <= 5, "{} reads", reads(all));
+    assert_eq!(reads(None), reads(all));
 }
 
 /// Bytes the tag frame does not count are no second part when there are no more frames than it

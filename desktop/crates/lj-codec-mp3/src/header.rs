@@ -221,12 +221,12 @@ impl FrameHeader {
     }
 
     /// The fields that stay fixed through one stream: two headers that differ here are not of
-    /// the same stream (or one is a false sync).
+    /// the same stream (or one is a false sync). The channel count stays fixed too, but where files
+    /// were joined; it is compared apart.
     pub fn same_stream(&self, o: &FrameHeader) -> bool {
         self.version == o.version
             && self.layer == o.layer
             && self.sample_rate_index == o.sample_rate_index
-            && (self.mode == Mode::Mono) == (o.mode == Mode::Mono)
             && self.free_format() == o.free_format()
     }
 
