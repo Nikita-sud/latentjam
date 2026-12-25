@@ -26,8 +26,12 @@ pub struct ReleaseParts<'a> {
     facts: RefCell<HashMap<usize, Rc<Facts>>>,
     file_names: RefCell<HashMap<Folder, Rc<HashSet<String>>>>,
     numbered_names: RefCell<HashMap<Folder, Rc<Vec<NumberedName>>>>,
+    counted_parts: RefCell<HashMap<Folder, Rc<HashSet<Unmarked>>>>,
     volumes: RefCell<HashMap<String, Rc<Volume>>>,
 }
+
+/// The text and the numbers of a name without its marks of a copy.
+type Unmarked = (String, Vec<String>);
 
 /// The value kept for `key`, made the first time it is asked for.
 fn kept<K: Hash + Eq + Clone, V>(
@@ -55,6 +59,7 @@ impl<'a> ReleaseParts<'a> {
             facts: RefCell::default(),
             file_names: RefCell::default(),
             numbered_names: RefCell::default(),
+            counted_parts: RefCell::default(),
             volumes: RefCell::default(),
         }
     }
@@ -69,7 +74,8 @@ impl<'a> ReleaseParts<'a> {
     /// - their albums are volumes of one series ([`Self::are_in_two_volumes`]) and their titles
     ///   are those of parts, not of songs;
     /// - without numbers to go by, they lie in one folder and their file names differ only in a
-    ///   number that is not a copy mark ([`NumberedName`]).
+    ///   number that is not a copy mark ([`NumberedName`]), or in a "(1)" that counts parts there
+    ///   ([`counted_parts`]).
     pub fn are_different(&self, a: &str, b: &str) -> bool {
         let (Some(left), Some(right)) = (self.facts_of(a), self.facts_of(b)) else {
             return false;
@@ -90,8 +96,31 @@ impl<'a> ReleaseParts<'a> {
         }
         same_place != Some(true)
             && left.folder == right.folder
-            && self.differ_only_in_part(&left, &right, |f| f.file.as_ref())
-            && !self.differ_only_in_bitrate(&left, &right)
+            && ((self.differ_only_in_part(&left, &right, |f| f.file.as_ref())
+                && !self.differ_only_in_bitrate(&left, &right))
+                || self.differ_only_in_counted_part(&left, &right))
+    }
+
+    /// Whether the file names, in one folder, differ only in the "(1)" at their end, and it counts
+    /// the parts of one work there.
+    fn differ_only_in_counted_part(&self, left: &Facts, right: &Facts) -> bool {
+        let (Some(left_name), Some(right_name)) = (&left.file, &right.file) else {
+            return false;
+        };
+        let (Some(left_count), Some(right_count)) = (&left_name.counted, &right_name.counted)
+        else {
+            return false;
+        };
+        if left_count.trim_start_matches('0') == right_count.trim_start_matches('0')
+            || left_name.text != right_name.text
+            || left_name.numbers != right_name.numbers
+        {
+            return false;
+        }
+        kept(&self.counted_parts, &left.folder, || {
+            counted_parts(&self.numbered_names_in(&left.folder))
+        })
+        .contains(&(left_name.text.clone(), left_name.numbers.clone()))
     }
 
     /// Whether the file names, in one folder, differ only in the bitrate they end in ("Song 128",
@@ -107,10 +136,8 @@ impl<'a> ReleaseParts<'a> {
         {
             return false;
         }
-        let neighbours = kept(&self.numbered_names, &left.folder, || {
-            self.names_in(&left.folder).map(NumberedName::new).collect()
-        });
-        !neighbours
+        !self
+            .numbered_names_in(&left.folder)
             .iter()
             .any(|n| !n.ends_in_bitrate && n.differs_only_in_number_from(left_name, false))
     }
@@ -189,6 +216,12 @@ impl<'a> ReleaseParts<'a> {
             self.names_in(&facts.folder).map(kt::lowercase).collect()
         })
         .contains(original)
+    }
+
+    fn numbered_names_in(&self, folder: &Folder) -> Rc<Vec<NumberedName>> {
+        kept(&self.numbered_names, folder, || {
+            self.names_in(folder).map(NumberedName::new).collect()
+        })
     }
 
     /// The file names in `folder`, their extensions left out.
@@ -349,6 +382,36 @@ const BITRATES: [&str; 8] = ["64", "96", "128", "160", "192", "224", "256", "320
 /// Before the count of the day's messages in a file WhatsApp saved ("AUD-20240101-WA0007").
 const MESSAGE_COUNT: &str = "-wa";
 
+/// So many files that differ only in their "(1)", with no original beside them, are parts: Windows
+/// names files so when it renames several at once. Two are as likely copies of one that has gone.
+const MIN_COUNTED_PARTS: usize = 3;
+
+/// The names among `names`, those of one folder, whose "(1)", "(2)" count parts and not copies.
+fn counted_parts(names: &[NumberedName]) -> HashSet<Unmarked> {
+    let mut counts: HashMap<(&str, &[String]), Vec<Option<&str>>> = HashMap::new();
+    for name in names {
+        counts
+            .entry((name.text.as_str(), name.numbers.as_slice()))
+            .or_default()
+            .push(name.counted.as_deref());
+    }
+    (counts.into_iter())
+        .filter(|(_, counts)| count_parts(counts))
+        .map(|((text, numbers), _)| (text.to_owned(), numbers.to_vec()))
+        .collect()
+}
+
+/// Whether `counts`, the "(1)" of all files of one name (`None`: a file without), count parts. No
+/// copy is called "(01)". Without such a one it takes [`MIN_COUNTED_PARTS`], not all of them
+/// bitrates, and no original.
+fn count_parts(counts: &[Option<&str>]) -> bool {
+    let numbers: HashSet<&str> = counts.iter().flatten().copied().collect();
+    numbers.iter().any(|n| n.starts_with('0'))
+        || (!counts.contains(&None)
+            && numbers.len() >= MIN_COUNTED_PARTS
+            && numbers.iter().any(|n| !BITRATES.contains(n)))
+}
+
 /// A name as its text and the numbers in it, to tell "Part 001" from "Part 002". Marks of a copy
 /// at its end are left out first: "song (1)", "song copy" and "song - Copy (2)" are all "song". A
 /// number that is no part's stays text: a long one ([`MAX_PART_DIGITS`]), a bitrate ("320 kbps")
@@ -362,12 +425,22 @@ struct NumberedName {
     without_last_number: Option<String>,
     /// Whether the name ends in a number that is a usual bitrate, with no unit to say it is one.
     ends_in_bitrate: bool,
+    /// The number of the "(1)" left out, as it is written: of a copy, or of a part
+    /// ([`counted_parts`]). `None` for that of a "copy (2)" and for one too long for a part.
+    counted: Option<String>,
 }
 
 impl NumberedName {
     /// Of a file or a track.
     fn new(name: &str) -> NumberedName {
-        NumberedName::read(without_copy_marks(kt::trim(&kt::lowercase(name))))
+        let name = kt::lowercase(name);
+        let (plain, counted) = without_copy_marks(kt::trim(&name));
+        NumberedName {
+            counted: counted
+                .filter(|n| n.len() <= MAX_PART_DIGITS)
+                .map(str::to_owned),
+            ..NumberedName::read(plain)
+        }
     }
 
     /// Of an album, where "(1)" is a number like any other.
@@ -412,6 +485,7 @@ impl NumberedName {
             numbers,
             without_last_number,
             ends_in_bitrate,
+            counted: None,
         }
     }
 
@@ -441,24 +515,31 @@ fn is_rate(after: &str) -> bool {
     RATE_UNITS.contains(&&word[..end])
 }
 
-/// `name` without the "(1)", "copy" or "copy 2" at its end; a name that is nothing but such a mark
-/// keeps it ("(1).mp3" and "(2).mp3" are two parts).
-fn without_copy_marks(name: &str) -> &str {
+/// `name` without the "(1)", "copy" or "copy 2" at its end, and the number of the "(1)" nearest to
+/// what is left; a name that is nothing but such a mark keeps it ("(1).mp3" and "(2).mp3" are two
+/// parts). "Book (3) (1)" and "Book (3) - Copy" are copies of "Book (3)", so theirs is 3.
+fn without_copy_marks(name: &str) -> (&str, Option<&str>) {
     let mut plain = name;
-    while let Some(shorter) = without_a_copy_mark(plain).filter(|s| !s.is_empty()) {
+    let mut counted = None;
+    while let Some((shorter, number)) =
+        without_a_copy_mark(plain).filter(|(shorter, _)| !shorter.is_empty())
+    {
         plain = shorter;
+        counted = number;
     }
-    plain
+    (plain, counted)
 }
 
-fn without_a_copy_mark(name: &str) -> Option<&str> {
+/// `name` without the last such mark, and the number of a "(1)".
+fn without_a_copy_mark(name: &str) -> Option<(&str, Option<&str>)> {
     let space = |c: char| c.is_ascii_whitespace();
     if let Some(open) = name.strip_suffix(')') {
         let before = open.trim_end_matches(is_digit);
-        return (before.len() < open.len())
+        let number = &open[before.len()..];
+        return (!number.is_empty())
             .then(|| before.strip_suffix('('))
             .flatten()
-            .map(|n| n.trim_end_matches(space));
+            .map(|n| (n.trim_end_matches(space), Some(number)));
     }
     let counted = name.trim_end_matches(is_digit);
     let word = match counted.len() < name.len() {
@@ -467,7 +548,7 @@ fn without_a_copy_mark(name: &str) -> Option<&str> {
     };
     let before = word.strip_suffix("copy")?;
     let original = before.trim_end_matches(|c| space(c) || c == '_' || c == '-');
-    (original.len() < before.len()).then_some(original)
+    (original.len() < before.len()).then_some((original, None))
 }
 
 /// The words that number a volume, each list from one on.

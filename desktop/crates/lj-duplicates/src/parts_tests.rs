@@ -267,6 +267,105 @@ fn a_mark_of_a_copy_is_no_part_number() {
 }
 
 #[test]
+fn three_or_more_counted_files_without_an_original_are_parts() {
+    // What Windows makes of several files renamed at once.
+    let book: Vec<String> = (1..=30).map(|i| format!("Book/Book ({i}).mp3")).collect();
+    let book: Vec<&str> = book.iter().map(String::as_str).collect();
+    files_apart(&book);
+    // The first parts are not in the library.
+    files_apart(&book[6..9]);
+    files_apart(&["B/Книга (1).mp3", "B/Книга (2).mp3", "B/Книга (3).mp3"]);
+    files_apart(&["B/Book 1 (1).mp3", "B/Book 1 (2).mp3", "B/Book 1 (3).mp3"]);
+    files_apart(&["B/Book (127).mp3", "B/Book (128).mp3", "B/Book (160).mp3"]);
+    // Parts of a tagged book that has no track numbers.
+    apart(
+        (book.iter())
+            .map(|path| part(path, "Book", "Book", 0))
+            .collect(),
+    );
+    // Another name in the folder is no original of theirs, and its files do not count as theirs.
+    let other = |path: &str| TrackDescriptor {
+        duration_ms: Some(100_000),
+        ..untagged(path)
+    };
+    apart(vec![
+        untagged("B/Book (1).mp3"),
+        untagged("B/Book (2).mp3"),
+        untagged("B/Book (3).mp3"),
+        other("B/Intro.mp3"),
+    ]);
+    copies(vec![untagged("B/song (1).mp3"), untagged("B/song (2).mp3")]);
+    let found = groups(vec![
+        untagged("B/song (1).mp3"),
+        untagged("B/song (2).mp3"),
+        other("B/tune (3).mp3"),
+    ]);
+    assert_eq!(found, [["B/song (1).mp3", "B/song (2).mp3"]]);
+}
+
+#[test]
+fn a_count_with_a_leading_zero_is_a_part_number() {
+    files_apart(&["B/Book (01).mp3", "B/Book (02).mp3"]);
+    files_apart(&["B/Book (09).mp3", "B/Book (10).mp3"]);
+    files_copies(&["B/Book (01).mp3", "B/Book (1).flac"]);
+}
+
+#[test]
+fn a_copy_of_a_counted_part_is_found_beside_the_other_parts() {
+    for copy in [
+        "B/Book (2) (1).mp3",
+        "B/Book (2) - Copy.mp3",
+        "B/Book (2) copy 3.mp3",
+        "B/Book (2).flac",
+    ] {
+        let mut pair = vec!["B/Book (2).mp3".to_owned(), copy.to_owned()];
+        pair.sort();
+        let found = groups(vec![
+            untagged("B/Book (1).mp3"),
+            untagged("B/Book (2).mp3"),
+            untagged(copy),
+            untagged("B/Book (3).mp3"),
+        ]);
+        assert_eq!(found, [pair]);
+    }
+}
+
+#[test]
+fn counted_copies_stay_copies() {
+    files_copies(&[
+        "M/song.flac",
+        "M/song (1).mp3",
+        "M/song (2).mp3",
+        "M/song (3).mp3",
+    ]);
+    files_copies(&[
+        "M/Song - Copy (2).mp3",
+        "M/Song - Copy (3).mp3",
+        "M/Song - Copy (4).mp3",
+    ]);
+    files_copies(&[
+        "M/song copy 2.mp3",
+        "M/song copy 3.mp3",
+        "M/song copy 4.mp3",
+    ]);
+    // The first copy of a Windows in German has no number.
+    files_copies(&[
+        "M/Song - Kopie.mp3",
+        "M/Song - Kopie (2).mp3",
+        "M/Song - Kopie (3).mp3",
+        "M/Song - Kopie (4).mp3",
+    ]);
+    files_copies(&["M/Song (128).mp3", "M/Song (192).mp3", "M/Song (320).mp3"]);
+    files_copies(&[
+        "M/Rec (20240101).mp3",
+        "M/Rec (20240102).mp3",
+        "M/Rec (20240103).mp3",
+    ]);
+    // Names alone say nothing of files that lie apart.
+    files_copies(&["A/song (1).mp3", "B/song (2).mp3", "C/song (3).mp3"]);
+}
+
+#[test]
 fn dates_ids_bitrates_and_message_counts_are_no_part_numbers() {
     files_copies(&["M/AUD-20240101-WA0001.mp3", "M/AUD-20240305-WA0007.mp3"]);
     files_copies(&["M/AUD-20240101-WA0001.mp3", "M/AUD-20240101-WA0007.mp3"]);
