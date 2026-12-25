@@ -118,6 +118,11 @@ impl ScanReach {
         &self.roots
     }
 
+    /// The key prefixes of the folders whose listing failed or was cut short.
+    pub(crate) fn unseen_dirs(&self) -> &[String] {
+        &self.unseen_dirs
+    }
+
     /// Whether the scan passed over something it could not look at: a folder not listed whole, a
     /// music file whose contents are not on this disk (a cloud placeholder) or that a link leads
     /// to in vain. A library without songs is then not known to have none.

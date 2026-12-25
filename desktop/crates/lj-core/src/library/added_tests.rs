@@ -105,6 +105,38 @@ fn a_folders_first_songs_keep_the_files_dates_and_later_ones_take_the_scans() {
     );
 }
 
+/// The first scan of a folder may see a part of it only (a share that drops, a folder without
+/// permission yet): what it did not see was there before too.
+#[cfg(unix)]
+#[test]
+fn songs_the_first_scan_could_not_reach_keep_the_files_dates() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = Home::new("added-part");
+    h.put("a.mp3", "a", 100);
+    h.put("in/b.mp3", "bb", 200);
+    let inner = h.music.join("in");
+    let mode = |m| fs::set_permissions(&inner, fs::Permissions::from_mode(m)).unwrap();
+    mode(0o000);
+    if fs::read_dir(&inner).is_ok() {
+        mode(0o755);
+        return; // root reads everything
+    }
+    is(h.scan(|| SCAN_1), &[("a", 100_000)]);
+    // One added since, beside the folder that is still not read.
+    h.put("c.mp3", "ccc", 50);
+    is(h.scan(|| SCAN_2), &[("a", 100_000), ("c", SCAN_2)]);
+    mode(0o755);
+    let whole = [("a", 100_000), ("b", 200_000), ("c", SCAN_2)];
+    let mut got = h.scan(|| SCAN_3);
+    got.sort();
+    is(got, &whole);
+    // Read once, it is a folder like the others.
+    h.put("in/d.mp3", "dddd", 60);
+    let mut got = h.scan(|| SCAN_3);
+    got.sort();
+    is(got, &[whole[0], whole[1], whole[2], ("d", SCAN_3)]);
+}
+
 /// The update to the first version that keeps the dates: only the cache of the one before is
 /// there. What the lists showed stays, for a drive that is away too.
 #[test]

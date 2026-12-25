@@ -10,7 +10,8 @@
 //!    the file's own date, which every list showed then);
 //! 2. the date of a song that is not where it was and is the same file: the same size and time
 //!    of change (renamed or moved), or the same name and size (moved by a copy);
-//! 3. the time of the scan, in a folder that an earlier scan has seen songs in;
+//! 3. the time of the scan, in a folder that an earlier scan has seen songs in, less the folders
+//!    in it that no scan could read yet;
 //! 4. else the file's own date: in the first scan of a folder all its songs are new at once, and
 //!    one date for all would say nothing and fill "Recently added" with an old collection.
 //!
@@ -53,6 +54,9 @@ struct File {
     version: u32,
     /// The folders ([`crate::reach::dir_prefix`]) that songs were seen in.
     folders: Vec<String>,
+    /// Folders in them that no scan could read whole yet: their songs were there before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unread: Vec<String>,
     songs: Vec<Song>,
 }
 
@@ -138,7 +142,7 @@ pub(super) fn dates(
                         taken.insert(i);
                     }
                     file.songs[i].added
-                } else if file.folders.iter().any(|d| f.key.starts_with(d.as_str())) {
+                } else if under(&f.key, &file.folders) && !under(&f.key, &file.unread) {
                     now_ms
                 } else {
                     f.mtime_ms
@@ -156,11 +160,31 @@ pub(super) fn dates(
         file.songs.extend(songs);
         changed = true;
     }
+    let unseen = reach.unseen_dirs();
+    let unseen_in = |dir: &str| -> Vec<String> {
+        let inside = unseen.iter().filter(|u| u.starts_with(dir));
+        inside.cloned().collect()
+    };
+    let mut unread = Vec::new();
+    for dir in &file.unread {
+        if !under(dir, reach.roots()) || under(dir, unseen) {
+            unread.push(dir.clone());
+        } else {
+            unread.extend(unseen_in(dir));
+        }
+    }
     for dir in reach.roots() {
         if !file.folders.contains(dir) && found.iter().any(|f| f.key.starts_with(dir.as_str())) {
             file.folders.push(dir.clone());
+            unread.extend(unseen_in(dir));
             changed = true;
         }
+    }
+    unread.sort_unstable();
+    unread.dedup();
+    if unread != file.unread {
+        file.unread = unread;
+        changed = true;
     }
     let before = file.songs.len();
     let mut i = 0;
@@ -181,6 +205,11 @@ pub(super) fn dates(
         }
     }
     dates
+}
+
+/// Whether `key` is in one of the folders `dirs` (key prefixes).
+fn under(key: &str, dirs: &[String]) -> bool {
+    dirs.iter().any(|d| key.starts_with(d.as_str()))
 }
 
 /// The songs not where they were, by what a renamed or copied file keeps.
@@ -234,6 +263,7 @@ fn load(path: &Path) -> (File, bool) {
     let none = File {
         version: VERSION,
         folders: Vec::new(),
+        unread: Vec::new(),
         songs: Vec::new(),
     };
     let say = |e: &dyn std::fmt::Display| {
