@@ -271,6 +271,41 @@ fn total_edit_splits_an_embedded_pair() {
     assert_eq!(Some(10), read.track_total);
 }
 
+/// The number of a side of a record is no number to a reader, but it is the listener's: a change
+/// of the total beside it leaves it.
+#[test]
+fn a_total_edit_keeps_the_text_that_stands_for_the_number() {
+    let track = |raw: &str, f: fn(&mut TagEdits)| {
+        keys(&apply_fields(&entries(&[("TRACKNUMBER", raw)]), &edits(f)))
+    };
+    let cleared: fn(&mut TagEdits) = |e| e.track_total = s("");
+    let changed: fn(&mut TagEdits) = |e| e.track_total = s("14");
+    assert_eq!(strs(&["TRACKNUMBER=A1"]), track("A1/12", cleared));
+    assert_eq!(
+        strs(&["TRACKNUMBER=A1", "TRACKTOTAL=14"]),
+        track("A1/12", changed)
+    );
+    assert_eq!(strs(&["TRACKTOTAL=14"]), track(" /12", changed));
+    assert_eq!(
+        strs(&["TRACKNUMBER=5", "TRACKTOTAL=12"]),
+        track("A1/12", |e| e.track_number = s("5"))
+    );
+}
+
+/// An empty or a zero total is none: the one inside the number is what is read, and stays.
+#[test]
+fn a_number_edit_keeps_the_embedded_total_beside_an_empty_total_field() {
+    for (name, none) in [("TRACKTOTAL", ""), ("TRACKTOTAL", "0"), ("TOTALTRACKS", "")] {
+        let before = entries(&[("TRACKNUMBER", "3/12"), (name, none)]);
+        assert_eq!(Some(12), read_fields(&before).track_total);
+        let after = apply_fields(&before, &edits(|e| e.track_number = s("4")));
+        let read = read_fields(&after);
+        assert_eq!((Some(4), Some(12)), (read.track_number, read.track_total));
+        let same = apply_fields(&before, &edits(|e| e.track_total = s("12")));
+        assert_eq!(keys(&before), keys(&same));
+    }
+}
+
 #[test]
 fn restating_a_value_keeps_the_original_entry() {
     let before = entries(&[("title", "Song"), ("ALBUM", "Rec")]);

@@ -19,7 +19,7 @@ use crate::pictures::{CoverTarget, FlacPicture};
 use crate::tag_facts;
 use crate::tag_model::{
     CoverEdit, CoverInfo, CoverPicture, CreditedArtists, OriginalDate, OriginalDates, TagEdits,
-    TagNumbers, TagRefusal,
+    TagNumbers,
 };
 use crate::tag_values::JoinedValues;
 use crate::tag_verification::{GENRE_ENTRY, LYRICS_ENTRY, ORIGINAL_ENTRY};
@@ -281,8 +281,6 @@ pub fn build_update(
                     tag: prefix.get(..tag.total_length as usize)?.to_vec(),
                     replaced_length: tag.total_length,
                 })
-            } else if erases_unreadable_number_in(tag.version, &tag.frames, edits) {
-                None
             } else {
                 let migrated = id3v1::migrate(tail, tag.version, &tag.frames)?;
                 let frames = apply_edits(tag.version, &migrated, edits);
@@ -468,7 +466,8 @@ fn move_original_dates(
         .collect()
 }
 
-/// The "n/total" text for TRCK/TPOS: `None` leaves the frame alone, "" removes it.
+/// The "n/total" text for TRCK/TPOS: `None` leaves the frame alone, "" removes it. A number that
+/// is not edited and is none to a reader ("A1", a side of a record) stays as written.
 pub fn compose_number(
     current: Option<&str>,
     number: Option<&str>,
@@ -494,6 +493,12 @@ pub fn compose_number(
         None => current_total,
         Some(v) => TagNumbers::strict(v),
     };
+    let written = match (number, current_number, current) {
+        (None, None, Some(c)) => kt::trim(kt::substring_before(c, '/')),
+        _ => "",
+    };
+    // Blank and zero are no number at all; there is nothing to keep.
+    let unread = Some(written).filter(|w| w.chars().any(|c| c != '0'));
     Some(match (n, t) {
         _ if current.is_some()
             && (n.is_some() || t.is_some())
@@ -502,52 +507,11 @@ pub fn compose_number(
         {
             current.unwrap_or_default().to_string()
         }
-        (None, None) => String::new(),
-        (None, Some(t)) => format!("0/{t}"),
+        (None, None) => unread.unwrap_or_default().to_string(),
+        (None, Some(t)) => format!("{}/{t}", unread.unwrap_or("0")),
         (Some(n), None) => format!("{n}"),
         (Some(n), Some(t)) => format!("{n}/{t}"),
     })
-}
-
-/// True when `edits` change a total but not its number, and the number beside it is text no
-/// reader takes as one: [`compose_number`] would erase it.
-fn erases_unreadable_number_in(
-    version: Id3Version,
-    frames: &[Id3RawFrame],
-    edits: &TagEdits,
-) -> bool {
-    erases_unreadable_number(
-        text_in(version, frames, FRAME_TRACK).as_deref(),
-        edits.track_number.as_deref(),
-        edits.track_total.as_deref(),
-    ) || erases_unreadable_number(
-        text_in(version, frames, FRAME_DISC).as_deref(),
-        edits.disc_number.as_deref(),
-        edits.disc_total.as_deref(),
-    )
-}
-
-fn erases_unreadable_number(
-    current: Option<&str>,
-    number: Option<&str>,
-    total: Option<&str>,
-) -> bool {
-    let Some(current) = current else {
-        return false;
-    };
-    if number.is_some() || total.is_none() {
-        return false;
-    }
-    let written = kt::trim(kt::substring_before(current, '/'));
-    // Blank and zero are no number at all; there is nothing to lose.
-    written.chars().any(|c| c != '0') && track_numbers::parse(Some(current)).is_none()
-}
-
-/// Why `edits` cannot be applied to the tag in `prefix` although the tag itself is fine.
-pub fn edit_refusal(prefix: &[u8], edits: &TagEdits) -> Option<TagRefusal> {
-    let tag = parsed(prefix)?;
-    erases_unreadable_number_in(tag.version, &tag.frames, edits)
-        .then_some(TagRefusal::UnreadableNumber)
 }
 
 /// Rewrites `TXXX:ARTISTS` from a new display credit, only when the file already credits names.

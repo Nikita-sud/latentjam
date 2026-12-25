@@ -138,8 +138,8 @@ fn removing_lyrics_removes_every_lyrics_frame() {
 }
 
 #[test]
-fn a_total_alone_is_not_written_over_a_number_that_cannot_be_read() {
-    for position in ["A1", "B2/12", "1200/1300"] {
+fn a_total_alone_leaves_a_number_that_cannot_be_read() {
+    for (position, number) in [("A1", "A1"), ("B2/12", "B2"), ("1200/1300", "1200")] {
         let base = file(
             3,
             &[
@@ -151,12 +151,15 @@ fn a_total_alone_is_not_written_over_a_number_that_cannot_be_read() {
             track_total: s("12"),
             ..TagEdits::default()
         };
-        assert_eq!(None, update(&base, &total), "{position}");
+        let out = edit(&base, total);
+        assert_eq!(Some(format!("{number}/12")), track_of(out), "{position}");
         let disc = TagEdits {
             disc_total: s(""),
             ..TagEdits::default()
         };
-        assert_eq!(None, update(&base, &disc), "{position}");
+        let out = edit(&base, disc);
+        assert_eq!(s(number), fields(&out).disc, "{position}");
+        assert_eq!(s(position), track_of(out), "{position}");
         // Replacing the number itself is a deliberate choice, and allowed.
         let both = TagEdits {
             track_number: s("5"),
