@@ -1903,14 +1903,14 @@ impl SessionRenderer {
 
     /// Fills `out` (interleaved, whole frames) with the next output. Never allocates or locks.
     pub fn render(&mut self, out: &mut [f32]) {
-        // Paused, the output was silence: a volume set meanwhile is taken whole, as a resume
+        // Paused or at rest, the output was silence: a volume set meanwhile is taken whole, as a resume
         // comes in from silence anyway (with the stream suspended at rest, this call may be the
         // first since the change, which then lands under the fade-in, not in a ramp of its own).
-        let was_paused = self.state == RunState::Paused;
+        let was_silent = self.state != RunState::Playing;
         self.take_commands();
         let channels = self.channels;
         let target_volume = f32::from_bits(self.status.volume_bits.load(Ordering::Relaxed));
-        if was_paused {
+        if was_silent {
             self.volume = target_volume;
         }
         let block_samples = self.block_frames * channels;

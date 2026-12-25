@@ -844,7 +844,7 @@ fn a_song_chosen_without_a_device_plays_when_it_comes() {
         tracks: three_levels(&dir, 4.0),
         index: 0,
     });
-    rig.send(Command::PlayAt(2.into()));
+    rig.send(Command::PlayAt(QueueRow::now(2)));
     assert_eq!(state(&mut rig).queue_index, 2);
     // No row after the last.
     rig.send(Command::Next);

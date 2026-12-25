@@ -638,7 +638,8 @@ impl Normalizer {
                 Scan::Failed => {
                     self.failed.insert(done.attempt);
                 }
-                Scan::Dropped => {}
+                // The listener may have come back to it before this was heard.
+                Scan::Dropped => looked = true,
             }
         }
         if !rows.is_empty() {
@@ -738,6 +739,8 @@ impl Normalizer {
         let written =
             std::fs::write(&tmp, encode(&self.measured)).and_then(|()| std::fs::rename(&tmp, path));
         if let Err(e) = written {
+            // On a full disk it would hold the last of the room.
+            let _ = std::fs::remove_file(&tmp);
             eprintln!("[loudness] the measurements could not be saved: {e}");
         }
     }

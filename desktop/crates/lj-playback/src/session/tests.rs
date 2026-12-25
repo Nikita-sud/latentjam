@@ -925,10 +925,27 @@ fn the_volume_scales_the_output_after_a_one_block_ramp() {
     let opener = TestOpener::default().with("a", level(480_000, 0.5));
     let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
     session.play(vec![track("a")], 0);
+    run(&mut session, &mut renderer, 1_000, 1_000);
     session.set_volume(0.5);
     let out = left(&run(&mut session, &mut renderer, 2_000, 1_000));
     assert!((out[0] - 0.5 * (1.0 - 0.5 / 1000.0)).abs() < 1e-6);
     assert!(out[999] == 0.25 && out[1_000..].iter().all(|&s| s == 0.25));
+}
+
+/// Set with the stream asleep after the last song, the volume is there from the next one's first
+/// sample: a ramp from the old one would let it in loud.
+#[test]
+fn a_volume_set_after_the_queue_ended_is_there_from_the_first_sample() {
+    let opener = TestOpener::default().with("a", level(48_000, 0.5));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.play(vec![track("a")], 0);
+    run(&mut session, &mut renderer, 60_000, 480);
+    session.poll();
+    assert!(!session.is_playing());
+    session.set_volume(0.1);
+    session.play(vec![track("a")], 0);
+    let out = left(&run(&mut session, &mut renderer, 960, 480));
+    assert!(out.iter().all(|s| (s - 0.05).abs() < 1e-6), "{}", out[0]);
 }
 
 #[test]

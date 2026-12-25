@@ -1029,11 +1029,11 @@ impl PlayerCore {
                     return;
                 }
             }
-            self.set_source(source);
-            self.pick_surface = match command {
-                Command::OpenFiles(_) => Some(PickSurface::External),
-                _ => surface,
-            };
+            // Files that will not play start nothing: `open_files` says when they do.
+            if !matches!(command, Command::OpenFiles(_)) {
+                self.set_source(source);
+                self.pick_surface = surface;
+            }
         }
         if matches!(command, Command::PlayAt(_)) {
             self.pick_surface = Some(PickSurface::Queue);
@@ -1043,7 +1043,6 @@ impl PlayerCore {
             Command::PlayTracks { .. }
                 | Command::PlayInOrder { .. }
                 | Command::PlayPlanned { .. }
-                | Command::OpenFiles(_)
                 | Command::PlayAt(_)
         ) {
             self.user_starts += 1;
@@ -1055,7 +1054,6 @@ impl PlayerCore {
             Command::PlayTracks { .. }
                 | Command::PlayInOrder { .. }
                 | Command::PlayPlanned { .. }
-                | Command::OpenFiles(_)
                 | Command::PlayAt(_)
                 | Command::Toggle
                 | Command::Play
@@ -1874,7 +1872,8 @@ impl PlayerCore {
 
     /// Files opened from outside play as the queue (AppPlayback.kt:94-112 plays an opened file
     /// with `play(listOf(track), 0)`); one the library does not hold is a temporary track. When none
-    /// of them can be played, the queue there is (at launch, the saved one) stays.
+    /// of them can be played, the queue there is (at launch, the saved one) stays, with the
+    /// collection it was started from.
     fn open_files(&mut self, paths: &[PathBuf]) {
         let paths = expand_opened_with(paths, &mut || self.feed_song());
         let artists = std::mem::take(&mut self.opened_artists);
@@ -1916,6 +1915,10 @@ impl PlayerCore {
             self.feed_song();
         }
         if starts {
+            self.set_source(None);
+            self.pick_surface = Some(PickSurface::External);
+            self.user_starts += 1;
+            self.smart.listener_acted();
             // Those that will not play are told of as they are passed over.
             self.start_queue(tracks, 0, 0, HashMap::new(), false);
         } else {

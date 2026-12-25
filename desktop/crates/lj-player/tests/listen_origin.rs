@@ -211,6 +211,32 @@ fn a_picked_track_says_where_it_was_picked() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A file or a folder dropped on the window that holds no music starts nothing: the queue that
+/// stays is still the playlist's, and so are its listens.
+#[test]
+fn a_file_that_will_not_play_leaves_the_queue_its_collection() {
+    let dir = temp_dir("origin-words");
+    let all = tracks(&dir, 2);
+    let mut rig = Rig::new(config(Some(dir.join("data"))));
+    start(&mut rig, playlist(), &all);
+    rig.run_ms(300);
+    let words = dir.join("words.mp3");
+    std::fs::write(&words, b"only words, no music at all").unwrap();
+    let empty = dir.join("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    let starts = rig.core.publish_now().user_starts;
+    for path in [words, empty] {
+        rig.send(Command::OpenFiles(vec![path]));
+        let now = rig.core.publish_now();
+        assert_eq!(now.source, playlist());
+        assert_eq!(now.user_starts, starts);
+    }
+    rig.run_ms(2_500);
+    assert_eq!(listens(&mut rig), of(Some("playlist:p-7"), &["t0", "t1"]));
+    rig.send(Command::Shutdown);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// SMART's picks say whether the listener's habits changed them; a planned row the listener then
 /// picked in the queue is theirs, and says nothing of it.
 #[test]
