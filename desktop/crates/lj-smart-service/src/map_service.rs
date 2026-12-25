@@ -1012,6 +1012,9 @@ impl Worker {
         if !ready.metadata && !ready.audio {
             let phase = self.indexing_phase();
             self.out.set_phase(phase);
+            // The analysis may end with nothing new (a file tried again in vain): the layout is
+            // still to say that it is ready then.
+            self.layout_key = None;
             return;
         }
         let alive = Alive::new(&self.shared, self.epoch, Need::Regions);

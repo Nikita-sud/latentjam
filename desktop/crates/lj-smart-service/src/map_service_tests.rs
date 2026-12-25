@@ -800,6 +800,36 @@ fn a_replaced_files_sound_finds_the_regions_again_once_the_analysis_is_over() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A song that cannot be read, tried again in vain: the Map is up to date again after that.
+#[test]
+fn the_map_is_ready_again_after_an_analysis_that_changed_nothing() {
+    let dir = temp_dir("in-vain");
+    let audio = noise_rows(11, lj_smart::snapshot::AUDIO_DIM, 1);
+    let text = noise_rows(11, lj_smart::snapshot::TEXT_DIM, 2);
+    write_rows(&dir, &audio, &text);
+    let mut w = waiting_worker(&dir, &Arc::new(AtomicBool::new(true)));
+    // The last one has no row of either kind.
+    give_tracks(&mut w, 12);
+    assert!(w.handle(Input::Analysis(complete())));
+    w.shared.map_active.store(true, Ordering::Release);
+    assert!(w.handle(Input::Pages));
+    let is_ready = |w: &Worker| w.out.phase == MapPhase::Ready { rebuilding: false };
+    w.step();
+    assert!(is_ready(&w), "{:?}", w.out.phase);
+    let trying = AnalysisProgress {
+        running: true,
+        complete: false,
+        ..complete()
+    };
+    assert!(w.handle(Input::Analysis(trying)));
+    w.step();
+    assert!(!is_ready(&w));
+    assert!(w.handle(Input::Analysis(complete())));
+    w.step();
+    assert!(is_ready(&w), "{:?}", w.out.phase);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_refresh_state_that_cannot_be_written_leaves_none() {
     let dir = temp_dir("refresh-state");
