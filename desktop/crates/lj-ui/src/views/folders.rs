@@ -15,7 +15,7 @@ use crate::app::{App, Message, Page, TILE_COVER};
 use crate::strings as s;
 use crate::theme::styles;
 use crate::theme::{size, BODY, SECONDARY};
-use crate::ui::components::{icon_button_under, label, tip};
+use crate::ui::components::{icon_button_under, tip};
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::Frame;
 use crate::ui::widgets::clip::{clip, width_of};
@@ -274,7 +274,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         });
         let actions: El<'a> = container(
             row![
-                container(label(line, BODY, p.dim)).width(Length::Fill),
+                container(clip(line, BODY).color(p.dim)).width(Length::Fill),
                 match buttons {
                     Some(b) => b,
                     None => Space::new().into(),

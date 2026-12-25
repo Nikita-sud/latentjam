@@ -162,7 +162,7 @@ fn draw_hovering(renderer: &mut iced::Renderer, app: &App, name: &str, at: Optio
 }
 
 /// [`draw_hovering`], also answering the picture's pixels (RGBA, the window's size).
-fn render(
+pub(super) fn render(
     renderer: &mut iced::Renderer,
     app: &App,
     name: &str,

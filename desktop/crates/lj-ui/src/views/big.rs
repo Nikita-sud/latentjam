@@ -180,7 +180,9 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         button(
             row![
                 icon(Icon::QueueMusic, 14.0, p.dim, false),
-                label(s::playing_from(&source), CAPTION, p.dim)
+                clip(s::playing_from(&source), CAPTION)
+                    .color(p.dim)
+                    .width(Length::Shrink)
             ]
             .spacing(6)
             .align_y(Alignment::Center),

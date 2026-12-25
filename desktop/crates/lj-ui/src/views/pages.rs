@@ -713,16 +713,11 @@ fn album_page<'a>(app: &'a App, f: &Frame, key: &str) -> El<'a> {
         .unwrap_or_else(|| s::unknown_artist().to_string());
     let artist_page = (album.artist.as_deref()).and_then(|n| app.lib.artist_named(n));
     let artist_link: El<'a> = match artist_page {
-        Some(i) => button(
-            text(artist)
-                .size(14)
-                .line_height(text::LineHeight::Absolute(20.0.into()))
-                .color(p.dim),
-        )
-        .padding(0)
-        .style(styles::bare(p.dim))
-        .on_press(Message::Go(Page::Artist(app.lib.artist_tag(i))))
-        .into(),
+        Some(i) => button(clip(artist, BODY).color(p.dim).width(Length::Shrink))
+            .padding(0)
+            .style(styles::bare(p.dim))
+            .on_press(Message::Go(Page::Artist(app.lib.artist_tag(i))))
+            .into(),
         // "A, B" is no artist of the library: the song that says so names the two.
         None => {
             let says = |i: &usize| Some(app.lib.core[*i].credit_line()) == album.artist;
@@ -737,6 +732,11 @@ fn album_page<'a>(app: &'a App, f: &Frame, key: &str) -> El<'a> {
         facts.push_str(&format!(" \u{b7} {y}"));
     }
     facts.push_str(&format!(" \u{b7} {}", s::tracks(album.tracks.len())));
+    // A long name is cut before it pushes the year and the count out of the page.
+    let side = f.hero_side();
+    let beside = if side > 0.0 { side + HERO_GAP } else { 0.0 };
+    let room = f.page_width() - 48.0 - beside - width_of(&facts, BODY).ceil() - 2.0;
+    let artist_link = container(artist_link).max_width(room.max(48.0));
     let info = column![
         clip(title, ALBUM_TITLE).color(p.on),
         row![artist_link, label(facts, BODY, p.dim)].align_y(Alignment::Center),
@@ -756,13 +756,8 @@ fn album_page<'a>(app: &'a App, f: &Frame, key: &str) -> El<'a> {
     )
 }
 
-/// The side of the cover at the top of a page of songs.
-pub(super) fn hero_side(f: &Frame) -> f32 {
-    match f.mode {
-        Mode::Narrow => 132.0,
-        _ => HERO_COVER.0,
-    }
-}
+/// Between the cover at the top of a page of songs and the words beside it.
+const HERO_GAP: f32 = 24.0;
 
 /// The picture of `song` for the top of a page.
 pub(super) fn hero_picture(
@@ -770,35 +765,39 @@ pub(super) fn hero_picture(
     f: &Frame,
     song: Option<usize>,
 ) -> Option<iced::widget::image::Handle> {
-    app.thumb_or_next(song?, (hero_side(f), HERO_COVER.1))
+    let side = f.hero_side();
+    if side == 0.0 {
+        return None;
+    }
+    app.thumb_or_next(song?, (side, HERO_COVER.1))
 }
 
 /// The top of a page of songs (an album, an artist, a genre, a playlist): the cover with `info`
-/// beside it, and the height of both.
+/// beside it, or `info` alone where there is no room for the cover, and the height of the block.
 pub(super) fn hero<'a>(
     app: &'a App,
     f: &Frame,
     picture: Option<iced::widget::image::Handle>,
     info: iced::widget::Column<'a, Message>,
 ) -> (El<'a>, f32) {
-    let (p, side, height) = (app.look.p, hero_side(f), app.hero_height());
+    let (p, side, height) = (app.look.p, f.hero_side(), app.hero_height());
     // The title, a line and the buttons are 134 high, the small cover only 132.
-    let top = if f.mode == Mode::Narrow { 2.0 } else { 4.0 };
-    let block = container(
-        row![
-            cover(p, picture, side, app.look.r(HERO_COVER.1), 1.0),
-            info.spacing(6).width(Length::Fill)
-        ]
-        .spacing(24)
-        .align_y(Alignment::End),
-    )
-    .padding(Padding {
-        top,
-        right: 12.0,
-        bottom: 20.0,
-        left: 12.0,
-    })
-    .height(Length::Fixed(height));
+    let top = if side < HERO_COVER.0 { 2.0 } else { 4.0 };
+    let info = info.spacing(6).width(Length::Fill);
+    let line = if side == 0.0 {
+        row![info]
+    } else {
+        let picture: El<'a> = cover(p, picture, side, app.look.r(HERO_COVER.1), 1.0);
+        row![picture, info].spacing(HERO_GAP)
+    };
+    let block = container(line.align_y(Alignment::End))
+        .padding(Padding {
+            top,
+            right: 12.0,
+            bottom: 20.0,
+            left: 12.0,
+        })
+        .height(Length::Fixed(height));
     (block.into(), height)
 }
 

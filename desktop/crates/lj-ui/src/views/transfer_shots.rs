@@ -692,7 +692,9 @@ fn a_playlist_exported_while_the_library_is_read_keeps_its_songs() {
     let songs = std::mem::replace(&mut a.x.scanned, Arc::from(Vec::new()));
     a.lib = Default::default();
     let _ = a.update(to(&early));
-    assert_eq!(snack(&a), Some(s::reading_library()));
+    // Below the words that the first one is saved.
+    let words = snack(&a).and_then(|words| words.lines().last());
+    assert_eq!(words, Some(s::reading_library()));
     assert!(!early.exists());
     a.x.scanned = songs.clone();
     let lib = Arc::new(Lib::build(songs));

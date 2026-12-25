@@ -20,7 +20,7 @@ use crate::app::tagform::{BulkForm, TagForm};
 use crate::app::{App, Message, Page, Panel};
 use crate::i18n::Lang;
 use crate::strings as s;
-use crate::theme::{Type, BODY, CAPTION, MEDIUM, PAGE_TITLE, SECONDARY, SEMIBOLD};
+use crate::theme::{size, Type, BODY, CAPTION, MEDIUM, PAGE_TITLE, SECONDARY, SEMIBOLD};
 use crate::ui::widgets::clip::{font_version, width_of, Para};
 
 /// A button's words.
@@ -117,6 +117,19 @@ impl Laid {
     fn round(&self, size: f32, area: Rectangle) -> bool {
         let is = |v: f32| (v - size).abs() < 0.1;
         (self.boxes.iter()).any(|b| is(b.width) && is(b.height) && area.contains(b.center()))
+    }
+
+    /// How many round buttons `size` across lie in `area`, beside each other.
+    fn rounds(&self, size: f32, area: Rectangle) -> usize {
+        let is = |v: f32| (v - size).abs() < 0.1;
+        let round = |b: &&Rectangle| is(b.width) && is(b.height) && area.contains(b.center());
+        // A button's box and the box in it lie at one place.
+        let mut places: Vec<i32> = (self.boxes.iter().filter(round))
+            .map(|b| b.x.round() as i32)
+            .collect();
+        places.sort_unstable();
+        places.dedup();
+        places.len()
     }
 
     /// The button that says `words`, `height` high and wide enough for them.
@@ -490,6 +503,164 @@ fn a_kept_together_playlists_play_button_is_round_in_a_narrow_window() {
             assert!(round, "{width}, together: {together}");
         }
     }
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Beside the queue the page has little room: its cover gives way, not Shuffle, Play and SMART.
+#[test]
+fn the_buttons_at_the_top_of_a_page_keep_their_width_beside_the_queue() {
+    use super::library_shots::{show, song};
+    let root = scratch("fits-hero");
+    let r = renderer();
+    let mut a = window(&root);
+    let songs: Vec<_> = ["Apple", "Banana", "Cherry"]
+        .iter()
+        .zip(1..)
+        .map(|(title, n)| song("top", title, &["Ann"], "First", n, 2001))
+        .collect();
+    let ids: Vec<String> = songs.iter().map(|t| t.id.0.clone()).collect();
+    show(&mut a, songs);
+    let plain = a.x.stores.create_playlist("Plain", &ids).unwrap().id;
+    let mine = a.x.stores.create_playlist("Mine", &ids).unwrap().id;
+    let _ = a.update(Message::X(X::ToggleSmart(mine.clone())));
+    let album = a.lib.album_key(0).unwrap();
+    for (page, name) in [
+        (Page::Album(album), "First"),
+        (Page::Artist(Some("Ann".into())), "Ann"),
+        (Page::Genre(Some("Rock".into())), "Rock"),
+        (Page::Playlist(PlRef::User(plain)), "Plain"),
+        (Page::Playlist(PlRef::User(mine)), "Mine"),
+    ] {
+        let _ = a.update(Message::Go(page));
+        a.panel = Some(Panel::Queue);
+        for width in [820.0, 900.0, 960.0, 1000.0, 1028.0, 1280.0] {
+            a.size = Size::new(width, 800.0);
+            let at = format!("{name} at {width}");
+            let f = a.frame();
+            let laid = Laid::of(&r, &a);
+            let top = f.top + size::HEADER;
+            let hero = Rectangle::new(
+                Point::new(f.sidebar, top),
+                Size::new(f.content, a.hero_height()),
+            );
+            assert_eq!(laid.rounds(44.0, hero), 2, "{at}: Shuffle and SMART");
+            assert_eq!(laid.rounds(52.0, hero), 1, "{at}: Play");
+            // The name lies in the block, and the rows start where the list counts them from.
+            let under = hero.y + hero.height;
+            let page: Vec<_> = (laid.texts.iter())
+                .filter(|(_, b, _)| b.y >= top && b.y < top + a.list_height())
+                .filter(|(_, b, _)| b.center_x() > hero.x && b.center_x() < hero.x + hero.width)
+                .collect();
+            let titled = (page.iter()).any(|(t, b, _)| t == name && b.y + b.height <= under);
+            assert!(titled, "{at}: no name");
+            for (t, b, _) in &page {
+                let apart = b.y + b.height <= under || b.y >= under;
+                assert!(apart, "{at}: {t:?} lies over the end of the block, {b:?}");
+            }
+            let first = (page.iter().map(|(_, b, _)| b.y))
+                .filter(|y| *y >= under)
+                .fold(f32::INFINITY, f32::min);
+            assert!(first < under + size::ROW, "{at}: the rows start at {first}");
+        }
+    }
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// An album's year and count are whole however long its artist's name is.
+#[test]
+fn a_long_artist_leaves_an_albums_year_and_count_their_room() {
+    use super::library_shots::{show, song};
+    let root = scratch("fits-album-line");
+    let r = renderer();
+    let mut a = window(&root);
+    let one = ["The Very Long Named Symphony Orchestra of the Northern Capital"];
+    let two = ["Academy of St. Martin in the Fields", "Neville Marriner"];
+    show(
+        &mut a,
+        vec![
+            song("one", "Apple", &one, "First", 1, 1996),
+            song("one", "Banana", &one, "First", 2, 1996),
+            song("two", "Cherry", &two, "Second", 1, 1996),
+            song("two", "Damson", &two, "Second", 2, 1996),
+        ],
+    );
+    let facts = format!(" \u{b7} 1996 \u{b7} {}", s::tracks(2));
+    for (title, artist) in [("First", one[0].to_string()), ("Second", two.join(", "))] {
+        let album = (a.lib.catalog.albums.iter()).find(|g| g.title.as_deref() == Some(title));
+        let album = album.expect("the album");
+        assert_eq!(album.artist.as_deref(), Some(artist.as_str()));
+        // One is an artist of the library, two together are none.
+        assert_eq!(a.lib.artist_named(&artist).is_some(), title == "First");
+        let key = album.key.clone();
+        let _ = a.update(Message::Go(Page::Album(key)));
+        for (width, panel) in [
+            (1280.0, None),
+            (1100.0, Some(Panel::Queue)),
+            (960.0, Some(Panel::Queue)),
+            (820.0, Some(Panel::Queue)),
+            (560.0, None),
+        ] {
+            a.size = Size::new(width, 800.0);
+            a.panel = panel;
+            let at = format!("{title} at {width}");
+            let laid = Laid::of(&r, &a);
+            laid.whole(&facts, BODY, &at);
+            let named = (laid.texts.iter())
+                .any(|(t, b, _)| *t == artist && b.height < 1.5 * BODY.line && b.width > 40.0);
+            expect(named, || format!("{at}: no artist on one line"));
+            if width > 1200.0 {
+                laid.whole(&artist, BODY, &at);
+            }
+        }
+    }
+    let wrong = WRONG.take();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The place the queue was started from, however long its name, is not written over the queue
+/// beside the player. Only the picture tells: a line's box is no wider than its room either way.
+#[test]
+fn a_long_playing_from_stays_beside_the_queue() {
+    use super::smart_shots::render;
+    use lj_player::{QueueSource, QueueSourceKind, TrackDescriptor};
+    let root = scratch("fits-source");
+    let mut r = renderer();
+    let mut a = window(&root);
+    let queue: Vec<TrackDescriptor> = tracks()[..2].iter().map(TrackDescriptor::from).collect();
+    a.ps.track = Some(queue[0].clone());
+    a.ps.queue = Arc::from(queue);
+    a.ps.queue_index = 0;
+    a.big = true;
+    a.size = Size::new(900.0, 800.0);
+    let mut picture = |name: &str| {
+        let source = QueueSource::named(QueueSourceKind::Collection, name);
+        a.ps.source = Some(Arc::new(source));
+        render(&mut r, &a, "playing-from", None).1
+    };
+    let long = "The Complete Symphonies and Concertos Recorded in the Great Hall ".repeat(3);
+    let (short, long) = loop {
+        let fonts = font_version();
+        let both = (picture("Short"), picture(&long));
+        // Another test may set the fonts up for its own language between the two.
+        if fonts == font_version() {
+            break both;
+        }
+    };
+    // The player's column takes 100 parts of 185, 40 of padding at its end.
+    let end = 900 * 100 / 185 - 40 + 1;
+    let differs = |x: usize| {
+        (0..800).any(|y| {
+            let i = (y * 900 + x) * 4;
+            short[i..i + 4] != long[i..i + 4]
+        })
+    };
+    assert!((0..end).any(differs), "the name is not drawn");
+    let over: Vec<usize> = (end + 1..900).filter(|&x| differs(x)).collect();
+    assert!(over.is_empty(), "drawn past {end}, at {over:?}");
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }

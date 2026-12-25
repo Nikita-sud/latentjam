@@ -12,8 +12,7 @@ use iced::{Alignment, Length, Padding};
 use lj_library::{AutoPlaylistKind, Playlist};
 
 use super::pages::{
-    hero, hero_buttons, hero_picture, hero_side, list_body, main_area, selection_header,
-    sort_pill_dir, Head,
+    hero, hero_buttons, hero_picture, list_body, main_area, selection_header, sort_pill_dir, Head,
 };
 use super::rows::{item, song_row, virtual_list};
 use super::El;
@@ -336,13 +335,15 @@ pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
             .unwrap_or_default(),
         PlRef::Auto(k) => auto_name(*k).to_string(),
     };
+    let side = f.hero_side();
     let picture = match r {
-        PlRef::User(id) => app.playlist_picture(id, &songs, (hero_side(f), HERO_COVER.1)),
+        _ if side == 0.0 => None,
+        PlRef::User(id) => app.playlist_picture(id, &songs, (side, HERO_COVER.1)),
         PlRef::Auto(_) => hero_picture(app, f, app.first_with_picture(songs.iter().copied())),
     };
     let mut info = column![
         clip(title, ALBUM_TITLE).color(p.on),
-        label(tracks_and_time(app, &songs), BODY, p.dim),
+        clip(tracks_and_time(app, &songs), BODY).color(p.dim),
     ];
     if !app.x.pl_gone.is_empty() {
         let remove = button(label(

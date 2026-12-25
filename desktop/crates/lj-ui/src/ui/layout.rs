@@ -5,6 +5,7 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use crate::app::HERO_COVER;
 use crate::theme::size;
 
 /// The room the system's title bar takes at the top of the window, in logical pixels, where
@@ -116,6 +117,26 @@ impl Frame {
         (self.content - lines).max(0.0)
     }
 
+    /// The side of the cover at the top of a page of songs: a smaller one, or none (0), where the
+    /// buttons beside it would not have their room.
+    pub fn hero_side(&self) -> f32 {
+        const SMALL: f32 = 132.0;
+        // Shuffle, Play and SMART, 12 apart.
+        const HERO_BUTTONS: f32 = 44.0 + 12.0 + 52.0 + 12.0 + 44.0;
+        if self.mode == Mode::Narrow {
+            return SMALL;
+        }
+        // The page's and the hero's padding (48), the gap (24), the alphabet and the buttons.
+        let room = self.page_width() - 48.0 - 24.0 - size::ALPHABET - HERO_BUTTONS;
+        if room >= HERO_COVER.0 {
+            HERO_COVER.0
+        } else if room >= SMALL {
+            SMALL
+        } else {
+            0.0
+        }
+    }
+
     /// The height of the page area (window minus the player bar and the title bar's room).
     pub fn body_height(&self) -> f32 {
         (self.height - self.bar - self.top).max(0.0)
@@ -189,6 +210,25 @@ mod tests {
         // 1000 wide with the queue: 440 px of page, no Album column.
         assert!(!Frame::new(1000.0, 700.0, true).album_column(true));
         assert!(!Frame::new(700.0, 600.0, false).album_column(false));
+    }
+
+    #[test]
+    fn the_cover_of_a_page_leaves_its_buttons_their_room() {
+        let side = |width: f32, panel: bool| Frame::new(width, 800.0, panel).hero_side();
+        for (width, with_panel) in [
+            (820.0, 0.0),
+            (959.0, 0.0),
+            (960.0, 132.0),
+            (1027.0, 132.0),
+            (1028.0, 200.0),
+            (1100.0, 200.0),
+            (1600.0, 200.0),
+        ] {
+            assert_eq!(side(width, true), with_panel, "{width}");
+            assert_eq!(side(width, false), 200.0, "{width}");
+        }
+        assert_eq!(side(819.0, false), 132.0);
+        assert_eq!(side(560.0, false), 132.0);
     }
 
     #[test]
