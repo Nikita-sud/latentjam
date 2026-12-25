@@ -26,6 +26,8 @@ pub fn smart_descriptor(t: &lj_core::Track) -> TrackDescriptor {
         original_year: analysed.original_year,
         size_bytes: i64::try_from(t.file_size).ok(),
         file_name: t.path.file_name().map(|n| n.to_string_lossy().into_owned()),
+        // Untagged "Track 01.mp3" of two folders are two songs by it (`placeholder_dedup_key`).
+        folder_path: t.path.parent().map(|p| p.to_string_lossy().into_owned()),
         language: analysed.language.clone(),
         track_number: t.track_number.and_then(|n| i32::try_from(n).ok()),
         disc_number: t.disc_number.and_then(|n| i32::try_from(n).ok()),
@@ -172,6 +174,26 @@ mod tests {
         assert_eq!(d.artist.as_deref(), Some("One, Two"));
         assert_eq!(d.id, "k1");
         assert_eq!(d.album.as_deref(), Some("Album"));
+    }
+
+    #[test]
+    fn untagged_files_of_one_name_in_two_folders_are_two_songs() {
+        let key = |path: &str| {
+            let t = smart_descriptor(&lj_core::Track {
+                path: PathBuf::from(path),
+                title: "Track 01".into(),
+                artists: Vec::new(),
+                album: None,
+                album_artist: None,
+                ..track()
+            });
+            let text = lj_smart::text::EngineText::new(None, true);
+            let guess = lj_smart::text::AlbumGuess::new(&[]);
+            text.placeholder_dedup_key(&t, Some(&[]), &guess)
+        };
+        let a = key("/music/A/Track 01.mp3");
+        assert!(a.is_some());
+        assert_ne!(a, key("/music/B/Track 01.mp3"));
     }
 
     #[test]
