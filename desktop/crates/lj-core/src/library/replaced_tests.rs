@@ -188,6 +188,36 @@ fn a_replaced_scan_stops_and_what_it_read_is_not_read_again() {
     let _ = fs::remove_dir_all(root);
 }
 
+/// The last folder taken off the list: nothing takes the scan's place, and it ends all the same.
+#[test]
+fn a_scan_stopped_for_good_ends_and_keeps_what_it_read() {
+    let root = temp_dir("stopped");
+    let dirs = AppDirs {
+        data: root.join("data"),
+        cache: root.join("cache"),
+    };
+    let music = root.join("music");
+    fs::create_dir_all(&music).unwrap();
+    for i in 0..40 {
+        fs::write(music.join(format!("{i:02}.mp3")), b"x").unwrap();
+    }
+    let mut lib = Library::open(&dirs);
+    lib.add_folder(music).unwrap();
+    let reader = Gate::new("");
+    reader.let_through(3);
+    let (scan, events) = start(&lib, &reader);
+    wait_for_done(&events, 3);
+    let first = reader.read_names();
+    lib.stop_scan();
+    reader.let_through(1000);
+    scan.join().unwrap();
+    assert!(!told_finished(&events));
+    assert!(reader.read_names().len() <= 3 + 8);
+    let cache = fs::read_to_string(dirs.cache.join(CACHE_FILE)).unwrap();
+    assert!(first.iter().all(|n| cache.contains(&format!("T {n}"))));
+    let _ = fs::remove_dir_all(root);
+}
+
 /// A folder on a dead share: a read in it never ends. With the folder off the list the next scan
 /// ends all the same, and the stuck one, should it ever go on, writes nothing over its cache.
 #[test]

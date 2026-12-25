@@ -151,6 +151,19 @@ impl Library {
         Ok(())
     }
 
+    /// Stops the scan that runs, if any: what it read stays in the cache, and it sends no
+    /// [`ScanEvent::Finished`].
+    pub fn stop_scan(&self) {
+        self.replace_running(None);
+    }
+
+    fn replace_running(&self, next: Option<Arc<AtomicBool>>) {
+        let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(replaced) = std::mem::replace(&mut *running, next) {
+            replaced.store(true, Ordering::Relaxed);
+        }
+    }
+
     /// Scans all folders on a new thread. `on_event` is called from that thread. A scan that
     /// still runs is stopped: what it read stays in the cache, and it sends no
     /// [`ScanEvent::Finished`].
@@ -164,14 +177,7 @@ impl Library {
         let data_dir = self.data_dir.clone();
         let cache_turn = self.cache_turn.clone();
         let stop = Arc::new(AtomicBool::new(false));
-        let replaced = self
-            .running
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .replace(stop.clone());
-        if let Some(replaced) = replaced {
-            replaced.store(true, Ordering::Relaxed);
-        }
+        self.replace_running(Some(stop.clone()));
         std::thread::Builder::new()
             .name("library-scan".into())
             .spawn(move || {
