@@ -777,11 +777,16 @@ fn a_repeated_file_of_no_length_stops_and_songs_beside_it_play_on() {
         run(&mut session, &mut renderer, 9_600, 48);
         assert!(!session.is_playing(), "{repeat:?}");
     }
-    let files = [("whole-a", 0), ("whole-b", 4_800)];
-    let (mut session, mut renderer, songs) = breaking_off(&["whole-a", "whole-b"], &files);
-    session.set_repeat_mode(RepeatMode::All);
-    session.play(songs, 0);
-    let out = left(&run(&mut session, &mut renderer, 48_000, 48));
-    assert_eq!(shown(&session), (true, 1, Some("whole-b".into())));
-    assert!(out.iter().filter(|s| **s == 0.4).count() > 40_000);
+    // Nor does one that is not there at all end the round of the song beside it.
+    for files in [
+        &[("whole-a", 0), ("whole-b", 4_800)][..],
+        &[("whole-b", 4_800)],
+    ] {
+        let (mut session, mut renderer, songs) = breaking_off(&["whole-a", "whole-b"], files);
+        session.set_repeat_mode(RepeatMode::All);
+        session.play(songs, 0);
+        let out = left(&run(&mut session, &mut renderer, 48_000, 48));
+        assert_eq!(shown(&session), (true, 1, Some("whole-b".into())));
+        assert!(out.iter().filter(|s| **s == 0.4).count() > 40_000);
+    }
 }

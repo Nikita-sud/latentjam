@@ -1654,7 +1654,8 @@ impl<O: SourceOpener> PlaybackSession<O> {
     }
 
     /// The rows that may follow the current one, in the order they are tried (a row that will not
-    /// open passes to the next; every row at most once, so a queue of broken files ends).
+    /// open passes to the next; every row at most once, so a queue of broken files ends). Under
+    /// repeat all the current one is the last of them: it goes on alone when no other opens.
     fn following_rows(&self) -> Vec<(i32, StartCause)> {
         if self.finishing_current_track || self.current.is_none() {
             return Vec::new();
@@ -1670,6 +1671,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
             RepeatMode::All if size == 1 && !gone(index) => vec![(index, StartCause::AutoAdvance)],
             mode => playback_error_recovery_traversal(size, index, mode == RepeatMode::All, None)
                 .into_iter()
+                .chain((mode == RepeatMode::All).then_some(index))
                 .filter(|row| !gone(*row))
                 .map(|row| (row, StartCause::AutoAdvance))
                 .collect(),
