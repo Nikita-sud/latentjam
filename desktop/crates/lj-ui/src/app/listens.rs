@@ -123,7 +123,8 @@ fn descriptor(t: &lj_core::Track) -> lj_smart::TrackDescriptor {
         album_artist: t.album_artist.clone(),
         genre: t.genre.clone(),
         year: t.year,
-        duration_ms: i64::try_from(t.duration_ms).ok(),
+        // 0: the scan could not tell.
+        duration_ms: i64::try_from(t.duration_ms).ok().filter(|&ms| ms > 0),
         track_number: t.track_number.and_then(|n| i32::try_from(n).ok()),
         disc_number: t.disc_number.and_then(|n| i32::try_from(n).ok()),
         ..lj_smart::TrackDescriptor::new(t.id.0.clone())
