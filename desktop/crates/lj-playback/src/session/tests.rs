@@ -790,6 +790,26 @@ fn repeat_one_loops_the_track_gaplessly() {
     assert_eq!(start.sequence, 4);
 }
 
+/// As on the phone: a track that follows itself starts at its first sample, not under its own end.
+#[test]
+fn a_track_never_crossfades_into_itself() {
+    for (repeat, rows) in [
+        (RepeatMode::One, 1),
+        (RepeatMode::All, 1),
+        (RepeatMode::Off, 4),
+    ] {
+        let opener = TestOpener::default().with("a", ramp(48_000, 7));
+        let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+        session.set_crossfade_seconds(1);
+        session.set_repeat_mode(repeat);
+        session.play(vec![track("a"); rows], 0);
+        let out = left(&run(&mut session, &mut renderer, 144_000, 480));
+        let one = expected_ramp(7, 0, 48_000);
+        let expected: Vec<f32> = one.iter().cycle().take(144_000).copied().collect();
+        assert!(out == expected, "{repeat:?}");
+    }
+}
+
 #[test]
 fn repeat_all_wraps_to_the_first_row() {
     let opener = TestOpener::default()

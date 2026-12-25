@@ -124,6 +124,43 @@ fn every_listen_of_a_queue_names_the_collection_it_was_started_from() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A song crossfaded into the next was heard to its end; one left with Next was not.
+#[test]
+fn a_song_that_ends_under_the_next_one_is_a_whole_listen() {
+    let dir = temp_dir("origin-overlap");
+    let songs: Vec<TrackDescriptor> = (0..3)
+        .map(|i| {
+            let path = dir.join(format!("t{i}.flac"));
+            write_flac(&path, RATE, &level(3277, 3.0, RATE));
+            track(&path, &format!("t{i}"), 3_000)
+        })
+        .collect();
+    let mut rig = Rig::new(config(Some(dir.join("data"))));
+    rig.send(Command::SetCrossfadeSeconds(1));
+    start(&mut rig, None, &songs);
+    rig.run_ms(3_200);
+    rig.send(Command::Next);
+    rig.run_ms(300);
+    listens(&mut rig);
+    let events = rig.core.history().unwrap().history().all_events().unwrap();
+    let heard: Vec<_> = (events.iter())
+        .map(|e| (e.track_id.as_str(), e.completed, e.skipped))
+        .collect();
+    let want = [
+        ("id:t0", true, false),
+        ("id:t1", false, true),
+        ("id:t2", false, true),
+    ];
+    assert_eq!(heard, want);
+    let first = &events[0];
+    let whole = 2_900..=3_000;
+    assert!(whole.contains(&first.played_ms), "{first:?}");
+    assert!(whole.contains(&first.listened_ms.unwrap()), "{first:?}");
+    assert_eq!(first.left_at_ms, None);
+    rig.send(Command::Shutdown);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn smarts_own_tracks_keep_the_collection_the_queue_was_started_from() {
     let dir = temp_dir("origin-smart");

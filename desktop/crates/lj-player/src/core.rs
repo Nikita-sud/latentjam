@@ -2390,6 +2390,7 @@ impl PlayerCore {
         }
         self.published_at = now;
         self.state = state;
+        let left_under = (self.session.as_mut()).and_then(|s| s.take_left_under());
         if let Some(h) = self.history.as_mut() {
             let start = self
                 .session
@@ -2410,7 +2411,7 @@ impl PlayerCore {
                 pick_surface: self.pick_surface,
                 parent_id: self.queue_parent.clone(),
             };
-            h.on_state(&view, &self.state.queue, now);
+            h.on_state_after(&view, &self.state.queue, left_under, now);
         }
         self.publish_media(changed, self.state.position_ms);
         self.save(self.state.playing);

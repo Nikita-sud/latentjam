@@ -125,6 +125,8 @@ pub struct DecoderPump {
     done: bool,
     /// It gave audio.
     given: bool,
+    /// The file was read to its end, or to where it broke.
+    finished: bool,
     /// Why the track ended early, once: the session reports it.
     error: Option<lj_core::Error>,
 }
@@ -163,6 +165,7 @@ impl DecoderPump {
                 offset: 0,
                 done: false,
                 given: false,
+                finished: false,
                 error: None,
             },
             RingSource { reader, channels },
@@ -217,6 +220,7 @@ impl DecoderPump {
         self.offset = 0;
         self.writer.close();
         self.done = true;
+        self.finished = true;
     }
 
     /// Whether the file is fully decoded (or the pump stopped).
@@ -227,6 +231,11 @@ impl DecoderPump {
     /// Whether the file has given no audio so far.
     pub fn silent(&self) -> bool {
         !self.given
+    }
+
+    /// Whether the file is over and gave no audio at all.
+    pub fn empty(&self) -> bool {
+        self.finished && !self.given
     }
 
     /// The error that ended the track early, once.

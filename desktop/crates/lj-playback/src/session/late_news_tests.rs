@@ -609,6 +609,8 @@ struct BreakingOff(HashMap<String, u64>);
 
 struct BreaksOff {
     left: u64,
+    /// It ends there instead, as a whole file does.
+    ends: bool,
 }
 
 impl lj_core::Decoder for BreaksOff {
@@ -619,6 +621,9 @@ impl lj_core::Decoder for BreaksOff {
         Some(10_000)
     }
     fn read(&mut self, out: &mut Vec<f32>) -> lj_core::Result<usize> {
+        if self.left == 0 && self.ends {
+            return Ok(0);
+        }
         if self.left == 0 {
             return Err(lj_core::Error::Decode("broken frame".into()));
         }
@@ -637,7 +642,8 @@ impl DecoderFactory for BreakingOff {
     fn open(&self, path: &Path) -> lj_core::Result<Box<dyn lj_core::Decoder>> {
         let left = self.0.get(&*path.to_string_lossy()).copied();
         let left = left.ok_or_else(|| lj_core::Error::Decode("no such file".into()))?;
-        Ok(Box::new(BreaksOff { left }))
+        let ends = path.to_string_lossy().starts_with("whole");
+        Ok(Box::new(BreaksOff { left, ends }))
     }
 }
 
@@ -758,4 +764,24 @@ fn a_repeated_file_that_gives_nothing_stops() {
         assert_eq!(shown(&session), (false, 0, Some("a".into())), "{repeat:?}");
         assert_eq!(session.position_ms(), 0);
     }
+}
+
+/// Nor do files of no length at all, which end with no error; among others they are passed over.
+#[test]
+fn a_repeated_file_of_no_length_stops_and_songs_beside_it_play_on() {
+    for repeat in [RepeatMode::One, RepeatMode::All] {
+        let files = [("whole-a", 0), ("whole-b", 0)];
+        let (mut session, mut renderer, songs) = breaking_off(&["whole-a", "whole-b"], &files);
+        session.set_repeat_mode(repeat);
+        session.play(songs, 0);
+        run(&mut session, &mut renderer, 9_600, 48);
+        assert!(!session.is_playing(), "{repeat:?}");
+    }
+    let files = [("whole-a", 0), ("whole-b", 4_800)];
+    let (mut session, mut renderer, songs) = breaking_off(&["whole-a", "whole-b"], &files);
+    session.set_repeat_mode(RepeatMode::All);
+    session.play(songs, 0);
+    let out = left(&run(&mut session, &mut renderer, 48_000, 48));
+    assert_eq!(shown(&session), (true, 1, Some("whole-b".into())));
+    assert!(out.iter().filter(|s| **s == 0.4).count() > 40_000);
 }

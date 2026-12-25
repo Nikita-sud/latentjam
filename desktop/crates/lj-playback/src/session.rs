@@ -399,6 +399,9 @@ pub struct PlaybackSession<O: SourceOpener> {
     /// Where the first of the files that broke or would not open in a row was left, while
     /// playback has gone on from it and no song has ended whole since.
     broke_at: Option<BrokeAt>,
+    /// The play left last for one that came in under its end: its number, and how long the two
+    /// sound together ([`take_left_under`](Self::take_left_under)).
+    left_under: Option<(i64, i64)>,
     /// The [`Command::Resume`]s sent so far.
     resumes_sent: u64,
     track_volumes: HashMap<TrackId, f32>,
@@ -600,6 +603,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
             withdrawn: Vec::new(),
             rest: None,
             broke_at: None,
+            left_under: None,
             resumes_sent: 0,
             track_volumes: HashMap::new(),
             seams: SeamCrossfades::new(Box::new(NoTransitionFits)),
@@ -1145,6 +1149,12 @@ impl<O: SourceOpener> PlaybackSession<O> {
         &self.queue
     }
 
+    /// The number of the play that the one going on now came in under, and how long the two sound
+    /// together, once: the track left is heard to its end that much later.
+    pub fn take_left_under(&mut self) -> Option<(i64, i64)> {
+        self.left_under.take()
+    }
+
     /// Tracks that would not open since the last call.
     pub fn take_failures(&mut self) -> Vec<PlaybackFailure> {
         std::mem::take(&mut self.failures)
@@ -1299,6 +1309,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
         }
         let failures = &mut self.failures;
         let mut broken: Vec<(u64, Option<TrackId>)> = Vec::new();
+        let mut empty: Vec<(u64, TrackId)> = Vec::new();
         self.pumps.retain_mut(|entry| {
             entry.pump.pump();
             if let Some(error) = entry.pump.take_error() {
@@ -1311,6 +1322,8 @@ impl<O: SourceOpener> PlaybackSession<O> {
                     title: entry.track.title.clone(),
                     message: Some(error.to_string()),
                 });
+            } else if entry.pump.empty() {
+                empty.push((entry.seq, entry.track.id.clone()));
             }
             !entry.pump.done()
         });
@@ -1325,6 +1338,15 @@ impl<O: SourceOpener> PlaybackSession<O> {
             // A file that opens and gives nothing at all would come round again and again under
             // repeat, with no sound in between.
             if let Some(track) = silent.filter(|_| deck.start_ms == 0) {
+                self.failed_ahead.insert(track);
+            }
+        }
+        // As little to play as in a file that breaks at once, though it says nothing of it.
+        for (seq, track) in empty {
+            let mut decks = (self.current.iter())
+                .chain(&self.queued)
+                .chain(&self.withdrawn);
+            if decks.any(|deck| deck.seq == seq && deck.start_ms == 0) {
                 self.failed_ahead.insert(track);
             }
         }
@@ -1355,6 +1377,11 @@ impl<O: SourceOpener> PlaybackSession<O> {
     /// The renderer went on by itself to `next`.
     fn go_on_with(&mut self, next: LiveDeck) {
         self.note_break();
+        if let (Some(left), Some(start)) = (&self.current, self.ledger.current()) {
+            if left.begun && !left.broken && next.overlap_ms > 0 {
+                self.left_under = Some((start.sequence, next.overlap_ms));
+            }
+        }
         self.index = next.index;
         self.begin(next);
         self.requeue();
@@ -1718,10 +1745,13 @@ impl<O: SourceOpener> PlaybackSession<O> {
     }
 
     /// Whether `next` comes in under the end of `previous`. An album seam played in order is left
-    /// alone (Crossfade.kt, `queueFadeEdges`); repeat-one is the row following itself, which
-    /// `continuesAlbum` never joins, so it overlaps.
+    /// alone (Crossfade.kt, `queueFadeEdges`), and a track never overlaps its own opening
+    /// (CrossfadeCoordinator.kt `nextItem`): its next play would start seconds in, past the
+    /// listening log's idea of a restart.
     fn fades(&self, previous: &TrackDescriptor, next: &TrackDescriptor) -> bool {
-        self.crossfade_ms > 0 && !continues_album(Some(previous), Some(next))
+        self.crossfade_ms > 0
+            && previous.id != next.id
+            && !continues_album(Some(previous), Some(next))
     }
 
     /// Opens and queues the first of `rows` that opens; false when none does. One opened elsewhere

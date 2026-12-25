@@ -271,6 +271,21 @@ impl HistorySessionTracker {
         }
     }
 
+    /// The track in progress sounds on for `ms`, to its end at most, under the one that has come in
+    /// (desktop: a crossfade moves on to the next track as it begins; the phone when the leaving
+    /// one is over). Call it before the snapshot of the next track.
+    pub fn sounded_on(&mut self, ms: i64, now_ms: i64) {
+        if self.current_track_id.is_none() || !self.last_snapshot_was_playing {
+            return;
+        }
+        let left = (self.duration_ms).map_or(i64::MAX, |d| (d - self.last_position_ms).max(0));
+        let ms = saturating_duration_add(ms.max(0), self.transition_tail(now_ms)).min(left);
+        self.listened_ms = saturating_duration_add(self.listened_ms, ms);
+        self.last_position_ms = saturating_duration_add(self.last_position_ms, ms);
+        self.max_position_ms = self.max_position_ms.max(self.last_position_ms);
+        self.last_snapshot_at_ms = now_ms;
+    }
+
     /// The track of the session in progress and when it started: which listen it is.
     pub fn current(&self) -> Option<(&TrackId, i64)> {
         let track_id = self.current_track_id.as_ref()?;

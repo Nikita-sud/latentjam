@@ -877,6 +877,18 @@ impl HistoryRecorder {
     /// One player state with the queue, at `now_ms`. Equal states in a row are one for the
     /// history; SMART's impression log sees each (a queue edit while paused changes no view).
     pub fn on_state(&mut self, view: &HistoryView, queue: &Queue, now_ms: i64) {
+        self.on_state_after(view, queue, None, now_ms)
+    }
+
+    /// [`on_state`](Self::on_state) with the play that the view's came in under, and for how long
+    /// the two sound together (`PlaybackSession::take_left_under`).
+    pub fn on_state_after(
+        &mut self,
+        view: &HistoryView,
+        queue: &Queue,
+        left_under: Option<(i64, i64)>,
+        now_ms: i64,
+    ) {
         if self.enabled {
             self.smart_snapshot(view, queue, now_ms);
         }
@@ -911,6 +923,11 @@ impl HistoryRecorder {
         let went_back = |(was, now): (&PlaybackStart, &PlaybackStart)| now.sequence < was.sequence;
         if was.zip(view.start.as_ref()).is_some_and(went_back) {
             self.tracker.flush(None);
+        }
+        if let (Some(was), Some((left, ms))) = (was, left_under) {
+            if was.sequence == left {
+                self.tracker.sounded_on(ms, now_ms);
+            }
         }
         if self.replays_counted(view) {
             return;
