@@ -451,6 +451,18 @@ internal class AndroidTrackIdentities(
         storageAvailable: Boolean,
         rowIds: RowIds = RowIds.UNVERSIONED,
         cancellationCheck: () -> Unit = {},
+    ): List<TrackDescriptor> = resolveLocked(tracks, allAudioIds, storageAvailable, rowIds, cancellationCheck)
+
+    /**
+     * [resolve], under its lock. Apart from it because a synchronized method with this many local variables ends the
+     * desktop Java the tests run on: its compiler cannot address the lock beyond them (JDK 20, arm64).
+     */
+    private fun resolveLocked(
+        tracks: List<TrackDescriptor>,
+        allAudioIds: Set<String>?,
+        storageAvailable: Boolean,
+        rowIds: RowIds,
+        cancellationCheck: () -> Unit,
     ): List<TrackDescriptor> {
         val previous = load()
         val aliases = sourceAliases
