@@ -397,7 +397,10 @@ fun NowPlayingScreen(
         if (flipped && currentTrackId != null) {
             // stats() snapshots all track aggregates. Suspending does not itself move that copy
             // off Main, and the first read can additionally load/aggregate the listening log.
-            trackStats = withContext(Dispatchers.Default) { AppGraph.history.statsOrNone()[currentTrackId] }
+            // A merged copy that plays on has no listens of its own: they are the kept track's.
+            trackStats = withContext(Dispatchers.Default) {
+                AppGraph.history.statsOrNone()[DuplicateMerges.standingFor(AppGraph.settings, currentTrackId)]
+            }
         }
     }
     // The lyrics button exists only for songs that carry lyrics, so every track is probed for
