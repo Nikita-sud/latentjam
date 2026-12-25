@@ -285,8 +285,10 @@ impl App {
                 self.accent_for = None;
                 self.on_player_change();
                 let left = self.keep_pages(&old);
-                // The playing song's file was edited: so may its words be.
-                let lyrics = if self.playing_file_changed(&old) {
+                // The playing song's words may be others: a `.lrc` was put beside it or edited, which
+                // nothing in the library tells, or its file was. The words shown stay until these
+                // are read. A library from before the scan under way gives way to that scan's.
+                let lyrics = if g == self.scan_generation || self.playing_file_changed(&old) {
                     self.load_lyrics()
                 } else {
                     Task::none()
