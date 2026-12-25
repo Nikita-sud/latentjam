@@ -230,7 +230,7 @@ fn check_library(dir: &Path) -> Tally {
     match &built.snapshot {
         Some(snapshot) => t.exact(
             "layout state bytes",
-            &map_refresh_state_codec::encode(snapshot),
+            &map_refresh_state_codec::encode(snapshot).unwrap(),
             &fs::read(&state_file).unwrap(),
         ),
         None => t.exact("layout state absent", &[state_file.exists()], &[false]),
@@ -360,7 +360,7 @@ fn check_library(dir: &Path) -> Tally {
         .unwrap()
         .unwrap();
         check_points(&mut t, dir, "refresh_c", &built_c.points);
-        let c_bytes = map_refresh_state_codec::encode(built_c.snapshot.as_ref().unwrap());
+        let c_bytes = map_refresh_state_codec::encode(built_c.snapshot.as_ref().unwrap()).unwrap();
         t.exact(
             "refresh_c state bytes",
             &c_bytes,
@@ -392,7 +392,7 @@ fn check_library(dir: &Path) -> Tally {
                 check_points(&mut t, dir, "refresh_d", &r.points);
                 t.exact(
                     "refresh_d state bytes",
-                    &map_refresh_state_codec::encode(r.snapshot.as_ref().unwrap()),
+                    &map_refresh_state_codec::encode(r.snapshot.as_ref().unwrap()).unwrap(),
                     &fs::read(dir.join("refresh_d.state")).unwrap(),
                 );
             }

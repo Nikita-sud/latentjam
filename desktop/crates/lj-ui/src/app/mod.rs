@@ -483,6 +483,9 @@ pub struct App {
     pub x: extra::State,
     /// What SMART and the player were last told of SMART (see [`App::sync_smart`]).
     pub smart_sent: SmartSent,
+    /// The newest start of For You's or the Map's, one that waits for SMART's plan or a row SMART
+    /// goes on after: an older one's plan is dropped (`ForYouPlaybackLauncher`, which both share).
+    launch: u64,
     /// The For You page's model and state.
     pub fy: foryou::ForYou,
     /// The Map page's state.
@@ -655,6 +658,7 @@ impl App {
             analysis_wake: pace::WakeGuard(Arc::new(pace::Wake::default())),
             focused: true,
             smart_sent: SmartSent::default(),
+            launch: 0,
             fy,
             map: map::MapState::default(),
             map_service,

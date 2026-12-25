@@ -409,6 +409,25 @@ fn an_answer_for_an_older_query_is_dropped() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The songs of the last answer stay while a newer search runs: one played then was found by
+/// that answer's words.
+#[test]
+fn a_song_played_while_a_newer_search_runs_comes_from_the_answer_shown() {
+    let root = scratch("answered");
+    let mut a = window(&root);
+    a.settings.smart_enabled = false;
+    a.settings.remember_searches = true;
+    typed(&mut a, "wonder");
+    a.search_run_all();
+    typed(&mut a, "zomb");
+    assert_eq!(shown(&a), ["Wonderwall"]);
+    let _ = a.update(Message::Row(crate::app::RowEvent::Double(0)));
+    assert_eq!(a.playing_from(), "wonder");
+    assert_eq!(a.x.stores.recent_list, ["wonder"]);
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn meaning_counts_only_for_the_query_it_was_asked_for() {
     let root = scratch("meaning");
