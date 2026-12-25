@@ -210,10 +210,11 @@ internal fun LockScreenPlayer(
         val favorites = AppGraph.favorites
         val favoritesRevision by favorites.revision.collectAsState()
         var isFavorite by remember { mutableStateOf(false) }
-        LaunchedEffect(track?.id, favoritesRevision) {
+        val mergesRevision by DuplicateMerges.changes.collectAsState()
+        LaunchedEffect(track?.id, favoritesRevision, mergesRevision) {
             val id = track?.id
             isFavorite = id != null && try {
-                favorites.contains(id)
+                favorites.contains(DuplicateMerges.standingFor(settings, id))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Throwable) {
@@ -257,7 +258,7 @@ internal fun LockScreenPlayer(
                     val id = track?.id
                     if (id != null) scope.launch {
                         // The revision moves after the write and re-reads the heart above.
-                        runCatching { favorites.toggle(id) }
+                        runCatching { favorites.toggle(DuplicateMerges.standingFor(settings, id)) }
                             .onFailure { println("Lock player: could not toggle a favourite: $it") }
                     }
                 },

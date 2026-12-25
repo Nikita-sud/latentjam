@@ -7,8 +7,17 @@ package io.github.nikitasud.latentjam.app
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * Where a track that is none of the library's any more leads: to [survivor], another song's track that a merge put it
@@ -47,6 +56,15 @@ internal class DuplicateMergeMap internal constructor(private val leads: Map<Tra
             takers += current
         }
         return if (leads.containsKey(current)) emptyList() else takers
+    }
+
+    /**
+     * The tracks that show a full heart where [hearts] are the favourites: a merged copy shows the heart of the
+     * track it went into, whatever is left under its own id. For a surface that can only look an id up in a set.
+     */
+    fun showingHeart(hearts: Collection<TrackId>): Set<TrackId> {
+        val hearted = hearts.toHashSet()
+        return (hearted + leads.keys).filterTo(LinkedHashSet()) { survivorOf(it) in hearted }
     }
 
     /**
@@ -101,6 +119,11 @@ internal object DuplicateMerges {
     /** The merges whose copies the listener is being asked to delete; read and written under [updateLock]. */
     private var awaitingDeletion: List<Pair<TrackId, TrackId>> = emptyList()
 
+    private val mutableChanges = MutableStateFlow(0L)
+
+    /** Moves after the stored merges were written, so that what shows a copy's heart or mark can look again. */
+    val changes: StateFlow<Long> = mutableChanges.asStateFlow()
+
     fun decode(payload: String?): DuplicateMergeMap = DuplicateMergeMap(readMerges(payload))
 
     /**
@@ -153,6 +176,30 @@ internal object DuplicateMerges {
 
     fun read(settings: AppSettings): DuplicateMergeMap = decode(settings.readDuplicateMergesPayload())
 
+    /** The merges as they are now and after every change, read off the caller's thread. */
+    fun current(settings: AppSettings): Flow<DuplicateMergeMap> =
+        changes.map { read(settings) }.flowOn(Dispatchers.Default)
+
+    /**
+     * The track an action of the listener on [id] is meant for. A merged copy that plays on, or still stands in the
+     * queue, is the kept track's song: a heart or a playlist row under its own id would be in no list.
+     */
+    suspend fun standingFor(settings: AppSettings, id: TrackId): TrackId =
+        withContext(Dispatchers.Default) { read(settings).survivorOf(id) }
+
+    /** [standingFor] for the tracks of a selection or a queue, the kept track once: see [withMergedCopies]. */
+    suspend fun standingFor(settings: AppSettings, ids: List<TrackId>): List<TrackId> =
+        withContext(Dispatchers.Default) {
+            val merges = read(settings)
+            ids.withMergedCopies { merges.survivorOf(it) }
+        }
+
+    /** Called under [updateLock]. */
+    private fun store(settings: AppSettings, payload: String) {
+        settings.writeDuplicateMergesPayload(payload)
+        mutableChanges.update { it + 1 }
+    }
+
     /**
      * Stores the merges a duplicate merge made; see [remember]. [deleting]: the files of the copies are to be
      * deleted next, which [deletionEndedIn] will tell of.
@@ -164,7 +211,7 @@ internal object DuplicateMerges {
     ): Unit = updateLock.withLock {
         if (merged.isEmpty()) return@withLock
         if (deleting) awaitingDeletion = awaitingDeletion + merged
-        settings.writeDuplicateMergesPayload(remember(settings.readDuplicateMergesPayload(), merged))
+        store(settings, remember(settings.readDuplicateMergesPayload(), merged))
     }
 
     /**
@@ -191,7 +238,7 @@ internal object DuplicateMerges {
                 emptySet()
             }
         }
-        settings.writeDuplicateMergesPayload(rememberSuperseded(payload, moved, hiddenNow))
+        store(settings, rememberSuperseded(payload, moved, hiddenNow))
     }
 
     /**
@@ -208,7 +255,7 @@ internal object DuplicateMerges {
         val gone = awaitingDeletion.filter { (copy, _) -> copy in deleted }
         awaitingDeletion = awaitingDeletion.filterNot { (copy, _) -> copy in requested }
         if (gone.isEmpty()) return@withLock
-        settings.writeDuplicateMergesPayload(remember(settings.readDuplicateMergesPayload(), gone))
+        store(settings, remember(settings.readDuplicateMergesPayload(), gone))
     }
 
     /**
@@ -234,7 +281,7 @@ internal object DuplicateMerges {
             if (listed.isEmpty()) return
             listed -= gone(listed.toList())
             if (listed.isEmpty()) return
-            settings.writeDuplicateMergesPayload(forget(payload, listed))
+            store(settings, forget(payload, listed))
         }
     }
 
@@ -290,7 +337,7 @@ internal object DuplicateMerges {
 }
 
 /**
- * A restored list of tracks (a playlist's rows) with every merged copy standing as the track it went
+ * A list of tracks (a playlist's rows, a selection about to be added) with every merged copy standing as the track it went
  * into ([survivorOf]): a copy takes its survivor's place only where the list does not hold that track
  * already, so a restored reference to a copy collapses with the survivor instead of repeating it.
  * Rows that name no copy stay as they are, repeats included; the list itself when it names none.

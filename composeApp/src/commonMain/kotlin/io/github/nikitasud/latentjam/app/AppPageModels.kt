@@ -647,6 +647,12 @@ internal class ShellSheets {
     fun searchOrder(searching: Boolean, selected: Set<TrackId>): List<TrackId>? =
         if (searching && selected.isNotEmpty()) searchResultIds else null
 
+    /** Which merged copy went into which track, followed from [DuplicateMerges.current]. */
+    var merges by mutableStateOf(DuplicateMergeMap(emptyMap()))
+
+    /** The track whose heart and mark [id] shows: the kept one for a merged copy that still plays, else itself. */
+    fun standing(id: TrackId): TrackId = merges.survivorOf(id)
+
     // A playlist file read and matched, waiting for the listener to choose where it goes.
     var m3uImportOffer by mutableStateOf<M3uImportOffer?>(null)
 }

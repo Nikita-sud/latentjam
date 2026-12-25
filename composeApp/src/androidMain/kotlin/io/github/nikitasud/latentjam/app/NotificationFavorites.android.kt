@@ -8,6 +8,7 @@ import io.github.nikitasud.latentjam.playback.NotificationFavoritesRegistry
 import io.github.nikitasud.latentjam.playback.NotificationFavoritesState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -20,7 +21,7 @@ internal fun installNotificationFavorites() {
     suspend fun refresh() = refreshMutex.withLock {
         val enabled = settings.notificationFavorite.value
         val ids = try {
-            favorites.all().toSet()
+            DuplicateMerges.current(settings).first().showingHeart(favorites.all())
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Throwable) {
@@ -30,11 +31,11 @@ internal fun installNotificationFavorites() {
         NotificationFavoritesRegistry.publish(NotificationFavoritesState(enabled, true, ids))
     }
     NotificationFavoritesRegistry.toggleFavorite = { id ->
-        favorites.toggle(id)
+        favorites.toggle(DuplicateMerges.standingFor(settings, id))
         refresh()
     }
     AppGraph.appScope.launch {
-        combine(settings.notificationFavorite, favorites.revision) { enabled, _ -> enabled }
+        combine(settings.notificationFavorite, favorites.revision, DuplicateMerges.changes) { enabled, _, _ -> enabled }
             .collect { refresh() }
     }
 }

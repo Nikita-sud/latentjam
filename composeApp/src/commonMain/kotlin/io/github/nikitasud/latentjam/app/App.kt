@@ -794,6 +794,7 @@ private fun AppShell(
             }
         }
         LaunchedEffect(Unit) {
+            launch { DuplicateMerges.current(AppGraph.settings).collect { sheets.merges = it } }
             AppGraph.favorites.revision.collect { loadFavorites() }
         }
         fun toggleFavorite(id: TrackId) {
@@ -801,7 +802,7 @@ private fun AppShell(
                 try {
                     // Written to the store before memory changes, so a failed write leaves the
                     // visible heart exactly as it was.
-                    AppGraph.favorites.toggle(id)
+                    AppGraph.favorites.toggle(DuplicateMerges.standingFor(AppGraph.settings, id))
                     loadFavorites()
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -819,7 +820,8 @@ private fun AppShell(
             onFailure: () -> Unit = {},
         ) {
             scope.launch {
-                runBulkFavoriteEdit(AppGraph.favorites, action, ids, snackbar, onFailed = onFailure) { favoriteIds = it }
+                val standing = DuplicateMerges.standingFor(AppGraph.settings, ids)
+                runBulkFavoriteEdit(AppGraph.favorites, action, standing, snackbar, onFailed = onFailure) { favoriteIds = it }
             }
         }
         LaunchedEffect(Unit) {
@@ -3982,7 +3984,7 @@ private fun AppShell(
                                 .takeIf { it.isNotEmpty() }
                                 ?.let { sheets.addToPlaylistSelection = it }
                         },
-                        isFavorite = currentTrack?.id?.let { it in favoriteIds } == true,
+                        isFavorite = currentTrack?.id?.let { sheets.standing(it) in favoriteIds } == true,
                         onToggleFavorite = { currentTrack?.id?.let(::toggleFavorite) },
                         onCollapseDrag = onCollapseDrag,
                         onCollapseRelease = onCollapseRelease,
@@ -4024,7 +4026,7 @@ private fun AppShell(
 
         sheets.trackMenuRequest?.let { request ->
             val target = request.track
-            val trackExcluded = target.id in smartExclusionState.trackIds
+            val trackExcluded = sheets.standing(target.id) in smartExclusionState.trackIds
             val artist = target.artist?.trim()?.takeIf(String::isNotEmpty)
             // The excluded names that hide this track, by the same test SMART uses ("Queen" hides "Queen feat. David
             // Bowie"); the display match until that test, off Main, has answered.
@@ -4073,7 +4075,7 @@ private fun AppShell(
                 onShare = if (canShareTrack(target) && !temporary) {
                     { shareTracks(listOf(target)) }
                 } else null,
-                isFavorite = target.id in favoriteIds,
+                isFavorite = sheets.standing(target.id) in favoriteIds,
                 onToggleFavorite = { toggleFavorite(target.id) },
                 onShowOnMap = if (StartPage.MAP in visiblePages && libraryRowOf(target) != null) {
                     { showTrackOnMap(target) }
@@ -4192,7 +4194,7 @@ private fun AppShell(
                 isTrackExcludedFromSmart = trackExcluded,
                 isArtistExcludedFromSmart = artistExcluded,
                 onToggleTrackSmartExclusion = {
-                    val edit = TrackExclusionEdit(smartExclusions, target.id) { DuplicateMerges.read(AppGraph.settings) }
+                    val edit = TrackExclusionEdit(smartExclusions, sheets.standing(target.id)) { DuplicateMerges.read(AppGraph.settings) }
                     if (trackExcluded) {
                         changeSmartExclusion(
                             successMessage = Res.string.snack_track_included_in_smart,
@@ -4469,7 +4471,7 @@ private fun AppShell(
                             runPlaylistMutation(showFailureSnackbar = false) {
                                 AppGraph.playlists.addTracks(
                                     playlist.id,
-                                    selection.map(TrackDescriptor::id),
+                                    DuplicateMerges.standingFor(AppGraph.settings, selection.map(TrackDescriptor::id)),
                                 )
                             }
                         } finally {
@@ -4544,7 +4546,7 @@ private fun AppShell(
                             runPlaylistMutation(showFailureSnackbar = false) {
                                 created = AppGraph.playlists.create(
                                     name,
-                                    tracksToSeed.map(::TrackId),
+                                    DuplicateMerges.standingFor(AppGraph.settings, tracksToSeed.map(::TrackId)),
                                 )
                             }
                         } finally {
