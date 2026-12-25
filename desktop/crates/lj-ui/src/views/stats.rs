@@ -224,6 +224,8 @@ fn chips<'a>(app: &'a App) -> El<'a> {
         ),
     ]
     .spacing(8)
+    .wrap()
+    .vertical_spacing(8)
     .into()
 }
 

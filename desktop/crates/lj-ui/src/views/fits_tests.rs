@@ -17,7 +17,7 @@ use super::sound_shots::{deps, renderer, scratch, tracks};
 use crate::app::extra::{BulkScope, Dialog, PlRef, Section, X};
 use crate::app::library::Lib;
 use crate::app::tagform::{BulkForm, TagForm};
-use crate::app::{App, Message, Page, Panel};
+use crate::app::{Act, App, Message, Page, Panel};
 use crate::i18n::Lang;
 use crate::strings as s;
 use crate::theme::{size, Type, BODY, CAPTION, MEDIUM, PAGE_TITLE, SECONDARY, SEMIBOLD};
@@ -249,6 +249,14 @@ const WINDOWS: [(f32, f32, Option<Panel>); 3] = [
     (560.0, 480.0, None),
 ];
 
+/// Windows that leave the page little beside the queue.
+const BESIDE: [f32; 4] = [820.0, 900.0, 960.0, 1000.0];
+
+/// The part of the window its headers are in.
+fn heads(width: f32) -> Rectangle {
+    Rectangle::with_size(Size::new(width, size::HEADER))
+}
+
 /// Shows the window at each of [`WINDOWS`] in every language.
 fn every_window(a: &mut App, mut check: impl FnMut(&mut App, &str)) {
     every_language(a, |a, lang| {
@@ -474,6 +482,13 @@ fn the_statistics_headings_are_whole_in_every_language() {
         }
         for figure in [s::stats_plays(), s::stats_tracks(), s::stats_artists()] {
             laid.whole(figure, SECONDARY, lang);
+        }
+        for width in BESIDE {
+            a.size = Size::new(width, 800.0);
+            let laid = Laid::of(&r, a);
+            for period in [s::stats_week(), s::stats_month(), s::stats_all()] {
+                laid.whole(period, BUTTON, &format!("{lang} at {width}"));
+            }
         }
     });
     drop(a);
@@ -811,6 +826,257 @@ fn a_long_file_name_is_shown_to_its_end() {
     laid.whole(&snack, BODY, "the snackbar");
     let wrong = WRONG.take();
     assert!(wrong.is_empty(), "{wrong:#?}");
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Close, "Select all" and the menu of what can be done with the selection are whole beside the
+/// queue and in the smallest window.
+#[test]
+fn the_selections_header_keeps_its_controls_in_every_language() {
+    let root = scratch("fits-selection");
+    let r = renderer();
+    let mut a = window(&root);
+    every_language(&mut a, |a, lang| {
+        for page in [Page::Tracks, Page::Albums] {
+            let _ = a.update(Message::Go(page.clone()));
+            let _ = a.update(Message::Act(Act::SelectAll));
+            assert!(a.picking());
+            let beside = BESIDE.map(|width| (width, Some(Panel::Queue)));
+            for (width, panel) in beside.into_iter().chain([(560.0, None)]) {
+                a.size = Size::new(width, 800.0);
+                a.panel = panel;
+                let at = format!("{lang}, {page:?} at {width}");
+                let laid = Laid::of(&r, a);
+                let named = laid.texts.iter().any(|(t, ..)| t == s::select_all());
+                if named {
+                    laid.button(s::select_all(), 36.0, &at);
+                }
+                // Close and the menu, and "Select all" where it is an icon alone.
+                let (round, want) = (laid.rounds(36.0, heads(width)), if named { 2 } else { 3 });
+                expect(round == want, || {
+                    format!("{at}: {round} whole round buttons of {want}")
+                });
+                let count = s::tracks(a.list.picked.1.len());
+                let said = (laid.texts.iter()).any(|(t, b, _)| {
+                    t.contains(count.as_str()) && b.y < size::HEADER && b.width > 40.0
+                });
+                expect(said, || format!("{at}: the selection is not counted"));
+            }
+        }
+    });
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The control at the end of a page's header is whole beside the queue, and the sort control's
+/// words are whole or not there.
+#[test]
+fn the_control_at_a_headers_end_is_whole_beside_the_queue() {
+    use super::library_shots::{show, song};
+    let root = scratch("fits-header-end");
+    let r = renderer();
+    let mut a = window(&root);
+    let songs: Vec<_> = ["Apple", "Banana", "Cherry"]
+        .iter()
+        .zip(1..)
+        .map(|(title, n)| song("Rock and Roll", title, &["Ann"], "First", n, 2001))
+        .chain([song("Quiet", "Damson", &["Bob"], "Second", 1, 2002)])
+        .collect();
+    let ids: Vec<String> = songs.iter().map(|t| t.id.0.clone()).collect();
+    show(&mut a, songs);
+    let mine = a.x.stores.create_playlist("Mine", &ids).unwrap().id;
+    let top = crate::app::extra::folder_top(&a.lib.tree);
+    let folder = (top.folders.iter())
+        .find(|n| n.name() == "Rock and Roll")
+        .expect("the folder")
+        .key
+        .clone();
+    a.settings.folders_as_list = false;
+    a.panel = Some(Panel::Queue);
+    every_language(&mut a, |a, lang| {
+        // A folder's back is in the trail under its header.
+        for (page, round) in [
+            (Page::Folders, 0),
+            (Page::Folder(folder.clone()), 1),
+            (Page::Playlist(PlRef::User(mine.clone())), 2),
+        ] {
+            let _ = a.update(Message::Go(page.clone()));
+            for sort in ["name", "recent", "modified"] {
+                a.settings.folder_sort = sort.to_string();
+                let words = match (&page, a.folder_sort().0) {
+                    (Page::Playlist(_), _) => {
+                        let (by, _) = a.playlist_sort().expect("a playlist's order");
+                        crate::app::extra::playlist_sort_label(by)
+                    }
+                    (_, lj_library::FolderSort::Name) => s::sort_name(),
+                    (_, lj_library::FolderSort::Recent) => s::sort_date_added(),
+                    (_, lj_library::FolderSort::Modified) => s::sort_date_modified(),
+                };
+                for width in BESIDE {
+                    a.size = Size::new(width, 800.0);
+                    let at = format!("{lang}, {page:?} by {sort} at {width}");
+                    let laid = Laid::of(&r, a);
+                    let found = laid.rounds(36.0, heads(width));
+                    expect(found == round, || {
+                        format!("{at}: {found} whole round buttons of {round}")
+                    });
+                    if page == Page::Folders {
+                        let halves: std::collections::BTreeSet<i32> = (laid.boxes.iter())
+                            .filter(|b| {
+                                (b.width - 40.0).abs() < 0.1 && (b.height - 32.0).abs() < 0.1
+                            })
+                            .filter(|b| heads(width).contains(b.center()))
+                            .map(|b| b.x.round() as i32)
+                            .collect();
+                        expect(halves.len() == 2, || {
+                            format!("{at}: Tree and List are squeezed, {halves:?}")
+                        });
+                    }
+                    for (t, b, _) in &laid.texts {
+                        if t == words && b.y < size::HEADER {
+                            let need = need(words, BUTTON);
+                            expect(b.width + SLACK >= need, || {
+                                format!("{at}: {words:?} needs {need}, has {b:?}")
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    });
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The Map's zoom and "Reset view" are whole beside the queue, also while the map is made again.
+#[test]
+fn the_maps_controls_are_whole_beside_the_queue() {
+    use super::map_shots::{ready, snapshot, synthetic};
+    use crate::app::map::{mp, Mp};
+    use lj_smart_service::map::MapPhase;
+    let root = scratch("fits-map");
+    let r = renderer();
+    let stand = synthetic(300, 4, 7);
+    let mut a = ready(&root, true, 1280.0, 800.0, &stand);
+    a.panel = Some(Panel::Queue);
+    every_language(&mut a, |a, lang| {
+        for rebuilding in [false, true] {
+            let phase = MapPhase::Ready { rebuilding };
+            let _ = a.update(mp(Mp::Snapshot(snapshot(&stand, phase))));
+            assert!(a.map_shown());
+            for width in BESIDE {
+                a.size = Size::new(width, 800.0);
+                let at = format!("{lang} at {width}, made again: {rebuilding}");
+                let laid = Laid::of(&r, a);
+                laid.button(s::MAP_ZOOM_OUT_GLYPH, 36.0, &at);
+                laid.button(s::MAP_ZOOM_IN_GLYPH, 36.0, &at);
+                if laid.texts.iter().any(|(t, ..)| t == s::map_reset_view()) {
+                    laid.button(s::map_reset_view(), 36.0, &at);
+                } else {
+                    let round = laid.rounds(36.0, heads(width));
+                    expect(round == 1, || format!("{at}: {round} whole for Reset view"));
+                }
+            }
+        }
+    });
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A sound device's name, however long, is not drawn past its chip. Only the picture tells: a
+/// line's box is no wider than its room either way.
+#[test]
+fn a_long_device_name_stays_in_its_chip() {
+    use super::smart_shots::render;
+    use lj_audio::{OutputDevice, OutputDeviceId, OutputKind};
+    let root = scratch("fits-device");
+    let mut r = renderer();
+    let mut a = window(&root);
+    let name = "Family 17h/19h HD Audio Controller Analog Stereo ".repeat(3);
+    a.panel = Some(Panel::Queue);
+    let _ = a.update(Message::Go(Page::Settings));
+    let _ = a.update(Message::X(X::Section(Section::Sound)));
+    a.outputs.devices = vec![OutputDevice {
+        id: OutputDeviceId::parse("alsa:plughw:CARD=PCH,DEV=0").unwrap(),
+        name: name.clone(),
+        kind: OutputKind::Speaker,
+        is_default: true,
+    }];
+    for dialog in [false, true] {
+        a.x.dialog = dialog.then_some(Dialog::Output);
+        for width in BESIDE.into_iter().chain([1280.0]) {
+            a.size = Size::new(width, 800.0);
+            let laid = Laid::of(&r, &a);
+            let picture = render(&mut r, &a, "device-name", None).1;
+            let pixel = |x: usize, y: usize| {
+                let i = (y * width as usize + x) * 4;
+                &picture[i..i + 4]
+            };
+            for words in [s::output_system_default_named(Some(&name)), name.clone()] {
+                let at = format!("{width}, dialog: {dialog}, {words:?}");
+                // The dialog lies over the page.
+                let found = laid.texts.iter().rev().find(|(t, ..)| *t == words);
+                let (_, text, around) = found.unwrap_or_else(|| panic!("{at}: not shown"));
+                let chip = around[around.len() - 3];
+                let lines = text.y as usize..(text.y + text.height) as usize;
+                // The card's own padding, empty beside the chip.
+                let end = (chip.x + chip.width).ceil() as usize + 2;
+                let ground = pixel(end, lines.start);
+                let inked = |x: usize| lines.clone().any(|y| pixel(x, y) != ground);
+                assert!((text.x as usize..end - 4).any(inked), "{at}: not drawn");
+                let over: Vec<usize> = (end..end + 6).filter(|&x| inked(x)).collect();
+                assert!(over.is_empty(), "{at}: drawn past its chip at {over:?}");
+            }
+        }
+    }
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The equalizer's figures do not run into each other beside the queue, and its heading is not
+/// broken inside a word.
+#[test]
+fn the_equalizers_words_are_whole_beside_the_queue() {
+    let root = scratch("fits-bands");
+    let r = renderer();
+    let mut a = window(&root);
+    let _ = a.update(Message::Go(Page::Settings));
+    let _ = a.update(Message::X(X::Section(Section::Sound)));
+    a.panel = Some(Panel::Queue);
+    a.ps.equalizer.levels.fill(-1250);
+    every_language(&mut a, |a, lang| {
+        for width in BESIDE {
+            a.size = Size::new(width, 800.0);
+            let at = format!("{lang} at {width}");
+            let laid = Laid::of(&r, a);
+            let bands = lj_dsp::equalizer::BAND_FREQUENCIES;
+            let mut words: Vec<String> = (bands.iter())
+                .map(|hz| super::settings::band_label(*hz))
+                .collect();
+            words.push(s::db_number(-12.5));
+            for words in &words {
+                let need = need(words, CAPTION);
+                let boxes = laid.texts.iter().filter(|(t, ..)| t == words);
+                let boxes: Vec<Rectangle> = boxes.map(|(_, b, _)| *b).collect();
+                expect(
+                    !boxes.is_empty() && boxes.iter().all(|b| b.width + SLACK >= need),
+                    || format!("{at}: {words:?} needs {need}, has {boxes:?}"),
+                );
+            }
+            let heading = s::freq_response();
+            let room = (laid.texts.iter())
+                .filter(|(t, ..)| t == heading)
+                .map(|(_, b, _)| b.width)
+                .fold(0.0, f32::max);
+            for word in heading.split_whitespace() {
+                let need = need(word, BODY);
+                expect(room + SLACK >= need, || {
+                    format!("{at}: {word:?} of the heading needs {need}, has {room}")
+                });
+            }
+        }
+    });
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }

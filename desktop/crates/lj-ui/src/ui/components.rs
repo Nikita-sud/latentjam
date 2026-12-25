@@ -275,6 +275,14 @@ pub fn kind_button_width(kind: Kind, words: &str, icon: bool) -> f32 {
     2.0 * pad + icon + width_of(words, Type::new(13.0, 18.0, MEDIUM))
 }
 
+/// A chip's words.
+const CHIP: Type = Type::new(13.0, 18.0, MEDIUM);
+
+/// The width of a [`chip`] with all its words.
+pub fn chip_width(words: &str, on: bool) -> f32 {
+    2.0 * 12.0 + if on { 16.0 + 6.0 } else { 0.0 } + width_of(words, CHIP)
+}
+
 /// A filter chip (32 high): selected = chip surface and a check; else a 1 px line.
 pub fn chip<'a, M: Clone + 'a>(look: Look, words: &str, on: bool, press: M) -> Element<'a, M> {
     let p = look.p;
@@ -283,7 +291,8 @@ pub fn chip<'a, M: Clone + 'a>(look: Look, words: &str, on: bool, press: M) -> E
     if on {
         r = r.push(icon(Icon::Check, 16.0, fg, true));
     }
-    r = r.push(label(words.to_string(), Type::new(13.0, 18.0, MEDIUM), fg));
+    // A name longer than the line the chips have is cut.
+    r = r.push(clip(words, CHIP).color(fg).width(Length::Shrink));
     let radius = look.r(16.0);
     button(container(r).center_y(Length::Fixed(32.0)))
         .padding(Padding::from([0.0, 12.0]))

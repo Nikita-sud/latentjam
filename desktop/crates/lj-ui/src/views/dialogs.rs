@@ -1572,7 +1572,7 @@ fn failures_dialog<'a>(app: &'a App, f: &Frame) -> El<'a> {
 /// The player's output chooser: what Settings → Sound has for the output, over the window.
 fn output_dialog<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let cards = column![
-        super::settings::output_device(app),
+        super::settings::output_device(app, inside(f, 520.0) - 36.0),
         super::settings::output_level(app)
     ]
     .spacing(12);

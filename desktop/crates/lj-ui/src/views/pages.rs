@@ -16,8 +16,8 @@ use crate::strings as s;
 use crate::theme::styles::{self, Kind};
 use crate::theme::{alpha, size, Type, ALBUM_TITLE, BODY, CAPTION, MEDIUM, PAGE_TITLE, SECONDARY};
 use crate::ui::components::{
-    alphabet, cover, empty_state, icon_button, icon_button_under, kbd, kind_button, label,
-    letter_header, para, primary_key, tip,
+    alphabet, cover, empty_state, icon_button, icon_button_under, kbd, kind_button,
+    kind_button_width, label, letter_header, para, primary_key, tip,
 };
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::{Frame, Mode};
@@ -30,12 +30,22 @@ use crate::ui::widgets::wash::wash;
 pub struct Head<'a> {
     pub title: Option<String>,
     pub back: bool,
-    /// The sort control and its width.
-    pub mid: Option<(El<'a>, f32)>,
-    pub right: Vec<El<'a>>,
+    pub mid: Option<Sort<'a>>,
+    /// The controls at the end, each with its width.
+    pub right: Vec<(El<'a>, f32)>,
     pub count: Option<String>,
     pub shuffle: bool,
 }
+
+/// A list's sort control, each form with its width.
+pub struct Sort<'a> {
+    whole: (El<'a>, f32),
+    /// Without the field's words, for a header with no room for them.
+    short: Option<(El<'a>, f32)>,
+}
+
+/// A page's name cut to less than this says nothing: it is left out.
+const LEAST_TITLE: f32 = 32.0;
 
 impl<'a> Head<'a> {
     pub(super) fn new(title: impl Into<String>) -> Head<'a> {
@@ -55,23 +65,40 @@ pub fn header<'a>(app: &'a App, h: Head<'a>) -> El<'a> {
     let p = app.look.p;
     let content = app.frame().page_width();
     let left = if h.back { 12.0 } else { 24.0 };
-    let mut count = h.count;
+    let back = if h.back { 36.0 + 14.0 } else { 0.0 };
+    let shuffle = if h.shuffle { 14.0 + 40.0 } else { 0.0 };
+    let right: f32 = h.right.iter().map(|(_, w)| 14.0 + w).sum();
+    // What the name, the sort control and the count have between them, each part 14 from the next.
+    let mut room = content - left - 20.0 - back - shuffle - right - 14.0;
     // A long name is cut before it pushes the page's controls out of the window.
     let others = if h.mid.is_some() { 440.0 } else { 280.0 };
-    let mut most = (content - others).max(80.0);
-    if let (Some(t), Some((_, mid)), true) = (&h.title, &h.mid, h.right.is_empty()) {
-        // What the name and the count have between them, each part 14 from the next. Too little
-        // for both whole: the count goes, not the name's end or Shuffle all.
-        let back = if h.back { 36.0 + 14.0 } else { 0.0 };
-        let shuffle = if h.shuffle { 14.0 + 40.0 } else { 0.0 };
-        let room = content - left - 20.0 - back - shuffle - mid - 2.0 * 14.0;
+    let cap = if h.mid.is_some() && h.right.is_empty() {
+        f32::INFINITY
+    } else {
+        (content - others).max(80.0)
+    };
+    // Where even the name's going leaves the sort control too little, its field is in the tooltip.
+    let mid = h.mid.map(|m| match m.short {
+        Some(short) if room < m.whole.1 + 2.0 => short,
+        _ => m.whole,
+    });
+    if let Some((_, w)) = &mid {
+        room -= w + 14.0;
+    }
+    let mut count = h.count;
+    let mut most = 0.0;
+    // Too little for the name and the count: the count goes first, then the name, and never a
+    // control.
+    let title = h.title.filter(|t| {
+        let whole = width_of(t, PAGE_TITLE).min(cap);
         let mut beside = (count.as_ref()).map_or(0.0, |c| 14.0 + width_of(c, SECONDARY));
-        if room - beside < width_of(t, PAGE_TITLE) {
+        if room - beside < whole {
             count = None;
             beside = 0.0;
         }
-        most = (room - beside).max(0.0);
-    }
+        most = (room - beside).min(cap);
+        most >= whole.min(LEAST_TITLE)
+    });
     let mut r = row![].spacing(14).align_y(Alignment::Center);
     if h.back {
         r = r.push(icon_button_under(
@@ -86,15 +113,15 @@ pub fn header<'a>(app: &'a App, h: Head<'a>) -> El<'a> {
             p,
         ));
     }
-    if let Some(t) = h.title {
+    if let Some(t) = title {
         r = r
             .push(container(clip(t, PAGE_TITLE).color(p.on).width(Length::Shrink)).max_width(most));
     }
-    if let Some((m, _)) = h.mid {
+    if let Some((m, _)) = mid {
         r = r.push(m);
     }
     r = r.push(Space::new().width(Length::Fill));
-    for e in h.right {
+    for (e, _) in h.right {
         r = r.push(e);
     }
     if let Some(c) = count {
@@ -144,8 +171,19 @@ pub(super) fn selection_header<'a>(app: &'a App) -> El<'a> {
         |r| Message::Menu(MenuKind::Selection, r),
     );
     let selected = app.list.picked.1.clone();
-    let words = app.picked_words();
     let title = Type::new(18.0, 24.0, crate::theme::SEMIBOLD);
+    // Close, the words' own padding, the menu, the header's padding and the gaps.
+    let page = app.frame().page_width();
+    let fixed = 12.0 + 36.0 + 16.0 + 36.0 + 20.0 + 4.0 * 6.0;
+    let all = kind_button_width(Kind::Text, s::select_all(), true);
+    let fits = |words: &str| fixed + width_of(words, title) + all + 2.0 <= page;
+    // With too little room the groups are not counted, then "Select all" is its icon alone.
+    let mut words = app.picked_words();
+    if !fits(&words) {
+        words = s::tracks(selected.len());
+    }
+    let named = fits(&words);
+    let most = (page - fixed - if named { all } else { 36.0 }).max(0.0);
     let hearted = !selected.is_empty()
         && (selected.iter()).all(|&i| app.x.stores.is_favorite(&app.lib.core[i].id.0));
     let heart = if hearted {
@@ -173,6 +211,11 @@ pub(super) fn selection_header<'a>(app: &'a App) -> El<'a> {
     let mut room = app.frame().content
         - (12.0 + 36.0 + 6.0 + 16.0 + width_of(&words, title) + 6.0)
         - (wide(s::select_all()) + 36.0 + 20.0);
+    let shown: El<'a> = if width_of(&words, title) <= most {
+        label(words, title, p.on)
+    } else {
+        clip(words, title).color(p.on).width(Length::Shrink).into()
+    };
     let mut row = row![
         icon_button_under(
             Icon::Close,
@@ -185,7 +228,7 @@ pub(super) fn selection_header<'a>(app: &'a App) -> El<'a> {
             s::close(),
             p
         ),
-        container(label(words, title, p.on)).padding(Padding {
+        container(shown).max_width(most + 16.0).padding(Padding {
             top: 0.0,
             right: 12.0,
             bottom: 0.0,
@@ -207,16 +250,32 @@ pub(super) fn selection_header<'a>(app: &'a App) -> El<'a> {
             Some(press),
         ));
     }
+    let press = Some(Message::Act(crate::app::Act::SelectAll));
+    let select_all = if named {
+        kind_button(
+            app.look,
+            Kind::Text,
+            s::select_all(),
+            Some(Icon::SelectAll),
+            36.0,
+            press,
+        )
+    } else {
+        icon_button_under(
+            Icon::SelectAll,
+            36.0,
+            20.0,
+            p.on,
+            None,
+            true,
+            press,
+            s::select_all(),
+            p,
+        )
+    };
     container(
         row.push(Space::new().width(Length::Fill))
-            .push(kind_button(
-                app.look,
-                Kind::Text,
-                s::select_all(),
-                Some(Icon::SelectAll),
-                36.0,
-                Some(Message::Act(crate::app::Act::SelectAll)),
-            ))
+            .push(select_all)
             .push(more)
             .spacing(6)
             .align_y(Alignment::Center),
@@ -236,13 +295,13 @@ pub(super) fn selection_header<'a>(app: &'a App) -> El<'a> {
 /// The letters of the sort control.
 const PILL: Type = Type::new(13.0, 18.0, MEDIUM);
 
-/// The sort control: [sort icon + field] | [arrow]; and its width.
-pub(super) fn sort_pill<'a>(app: &'a App, field: &str, descending: bool) -> (El<'a>, f32) {
+/// The sort control: [sort icon + field] | [arrow].
+pub(super) fn sort_pill<'a>(app: &'a App, field: &str, descending: bool) -> Sort<'a> {
     sort_pill_dir(app, field, Some(descending))
 }
 
-/// The sort control of a list that only names order: a press turns it round. With its width.
-fn name_pill<'a>(app: &'a App, descending: bool) -> (El<'a>, f32) {
+/// The sort control of a list that only names order: a press turns it round.
+fn name_pill<'a>(app: &'a App, descending: bool) -> Sort<'a> {
     let p = app.look.p;
     let arrow = if descending {
         Icon::ArrowDownward
@@ -267,41 +326,54 @@ fn name_pill<'a>(app: &'a App, descending: bool) -> (El<'a>, f32) {
         .center_y(Length::Fixed(34.0))
         .style(styles::outlined_box(Color::TRANSPARENT, p.line, 17.0));
     let icons = 2.0 * (12.0 + 16.0 + 6.0);
-    (pill.into(), icons + width_of(s::name(), PILL))
+    Sort {
+        whole: (pill.into(), icons + width_of(s::name(), PILL)),
+        short: None,
+    }
 }
 
-/// The sort control and its width; without a direction (`None`: Custom order) there is no arrow
-/// to press.
-pub(super) fn sort_pill_dir<'a>(
+/// The sort control; without a direction (`None`: Custom order) there is no arrow to press.
+pub(super) fn sort_pill_dir<'a>(app: &'a App, field: &str, descending: Option<bool>) -> Sort<'a> {
+    Sort {
+        whole: field_pill(app, field, descending, true),
+        short: Some(field_pill(app, field, descending, false)),
+    }
+}
+
+/// The sort control and its width, with the field's words or with them in a tooltip.
+fn field_pill<'a>(
     app: &'a App,
     field: &str,
     descending: Option<bool>,
+    words: bool,
 ) -> (El<'a>, f32) {
     let p = app.look.p;
-    let width = 12.0 + 16.0 + 6.0 + width_of(field, PILL) + 10.0;
+    let mut inside = row![icon(Icon::Sort, 16.0, p.dim, false)]
+        .spacing(6)
+        .align_y(Alignment::Center);
+    let mut width = 12.0 + 16.0 + 10.0;
+    if words {
+        inside = inside.push(label(field.to_string(), PILL, p.on));
+        width += 6.0 + width_of(field, PILL);
+    }
     let open = anchor(
-        button(
-            container(
-                row![
-                    icon(Icon::Sort, 16.0, p.dim, false),
-                    label(field.to_string(), PILL, p.on)
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
-            )
-            .center_y(Length::Fixed(32.0)),
-        )
-        .padding(Padding {
-            top: 0.0,
-            right: 10.0,
-            bottom: 0.0,
-            left: 12.0,
-        })
-        .height(Length::Fixed(32.0))
-        .style(styles::row_button(app.look, p.on, false, 16.0))
-        .on_press(Message::Nothing),
+        button(container(inside).center_y(Length::Fixed(32.0)))
+            .padding(Padding {
+                top: 0.0,
+                right: 10.0,
+                bottom: 0.0,
+                left: 12.0,
+            })
+            .height(Length::Fixed(32.0))
+            .style(styles::row_button(app.look, p.on, false, 16.0))
+            .on_press(Message::Nothing),
         |r: Rectangle| Message::Menu(MenuKind::Sort, r),
     );
+    let open: El<'a> = if words {
+        open.into()
+    } else {
+        tip(open, field, p, tooltip::Position::Bottom)
+    };
     let Some(descending) = descending else {
         let pill = container(open)
             .height(Length::Fixed(34.0))
@@ -698,7 +770,7 @@ fn album_page<'a>(app: &'a App, f: &Frame, key: &str) -> El<'a> {
         let mut h = Head::new(String::new());
         h.title = None;
         h.back = true;
-        h.right = vec![more];
+        h.right = vec![(more, 36.0)];
         header(app, h)
     };
     let first = app.first_pictured(&album.tracks);
@@ -915,7 +987,7 @@ fn group_page<'a>(app: &'a App, f: &Frame) -> El<'a> {
         h.title = None;
         h.back = true;
         if matches!(app.page, Page::Artist(_)) {
-            h.right = vec![more_button(app, App::page_menu_message)];
+            h.right = vec![(more_button(app, App::page_menu_message), 36.0)];
         }
         // Only a page with albums to order offers the choice.
         if chapters {

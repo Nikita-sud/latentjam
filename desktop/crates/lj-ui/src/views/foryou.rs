@@ -21,7 +21,9 @@ use crate::i18n::{dots, rtl, upper};
 use crate::strings as s;
 use crate::theme::styles::{self, Kind};
 use crate::theme::{alpha, Type, BODY, MEDIUM, SECONDARY, SEMIBOLD};
-use crate::ui::components::{cover, empty_state, icon_button, kind_button, label};
+use crate::ui::components::{
+    cover, empty_state, icon_button, kind_button, kind_button_width, label,
+};
 use crate::ui::icons::Icon;
 use crate::ui::layout::Frame;
 use crate::ui::widgets::clip::clip;
@@ -109,13 +111,16 @@ fn caption(card: &ForYouCard) -> String {
 pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let p = app.look.p;
     let mut h = Head::new(s::tab_for_you());
-    h.right = vec![kind_button(
-        app.look,
-        Kind::Text,
-        s::refresh(),
-        None,
-        36.0,
-        Some(fy(Fy::Refresh)),
+    h.right = vec![(
+        kind_button(
+            app.look,
+            Kind::Text,
+            s::refresh(),
+            None,
+            36.0,
+            Some(fy(Fy::Refresh)),
+        ),
+        kind_button_width(Kind::Text, s::refresh(), false),
     )];
     h.shuffle = true;
     let head = header(app, h);

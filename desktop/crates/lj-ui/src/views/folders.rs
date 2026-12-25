@@ -229,25 +229,23 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         ));
         let mut right = Vec::new();
         if app.page == Page::Folders {
-            right.push(view_switch(app));
+            right.push((view_switch(app), 80.0));
         } else {
-            right.push(
-                anchor(
-                    icon_button_under(
-                        Icon::MoreVert,
-                        36.0,
-                        20.0,
-                        p.on,
-                        None,
-                        true,
-                        Some(Message::Nothing),
-                        s::more(),
-                        p,
-                    ),
-                    App::page_menu_message,
-                )
-                .into(),
+            let more = anchor(
+                icon_button_under(
+                    Icon::MoreVert,
+                    36.0,
+                    20.0,
+                    p.on,
+                    None,
+                    true,
+                    Some(Message::Nothing),
+                    s::more(),
+                    p,
+                ),
+                App::page_menu_message,
             );
+            right.push((more.into(), 36.0));
         }
         h.right = right;
         // The line under the header says the count and holds Shuffle and Play; the flat list has

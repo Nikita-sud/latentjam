@@ -92,7 +92,7 @@ fn deps(root: &Path) -> Deps {
 
 /// A library laid out: its tracks, the layout's points, the regions.
 #[derive(Clone)]
-struct Stand {
+pub(super) struct Stand {
     tracks: Vec<TrackDescriptor>,
     ids: Vec<String>,
     xy: Vec<[f32; 2]>,
@@ -151,7 +151,7 @@ const ARTISTS: [&str; 9] = [
 ];
 
 /// `n` tracks in clusters of different spread and weight, a few left outside every region.
-fn synthetic(n: usize, regions: usize, seed: u64) -> Stand {
+pub(super) fn synthetic(n: usize, regions: usize, seed: u64) -> Stand {
     let mut rng = Rng(seed);
     let k = regions.min(GENRES.len());
     let centres: Vec<(f32, f32, f32)> = (0..k)
@@ -421,7 +421,7 @@ fn app(root: &Path, dark: bool, width: f32, height: f32, s: &Stand) -> App {
     app
 }
 
-fn snapshot(s: &Stand, phase: MapPhase) -> Arc<MapSnapshot> {
+pub(super) fn snapshot(s: &Stand, phase: MapPhase) -> Arc<MapSnapshot> {
     let worlds: Arc<[LibraryWorld]> = Arc::from(s.worlds.clone());
     Arc::new(MapSnapshot {
         revision: 1,
@@ -440,7 +440,7 @@ fn snapshot(s: &Stand, phase: MapPhase) -> Arc<MapSnapshot> {
 }
 
 /// The window with the map of `s` shown.
-fn ready(root: &Path, dark: bool, width: f32, height: f32, s: &Stand) -> App {
+pub(super) fn ready(root: &Path, dark: bool, width: f32, height: f32, s: &Stand) -> App {
     let mut a = app(root, dark, width, height, s);
     let _ = a.update(mp(Mp::Snapshot(snapshot(
         s,

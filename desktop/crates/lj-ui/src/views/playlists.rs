@@ -309,7 +309,7 @@ pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
                     .then_some(dir == lj_library::SongSortDirection::Descending),
             ));
         }
-        h.right = vec![anchor(
+        let more = anchor(
             icon_button_under(
                 Icon::MoreVert,
                 36.0,
@@ -322,8 +322,8 @@ pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
                 p,
             ),
             App::page_menu_message,
-        )
-        .into()];
+        );
+        h.right = vec![(more.into(), 36.0)];
         super::pages::header(app, h)
     };
     let title = match r {

@@ -21,11 +21,13 @@ use crate::app::map::{mp, Mp, MAP_MAX_TRACKS};
 use crate::app::{App, Message};
 use crate::strings as s;
 use crate::theme::styles::{self, Kind};
-use crate::theme::{alpha, Type, BODY, CAPTION, MEDIUM, SECONDARY, SEMIBOLD};
-use crate::ui::components::{chip, cover, empty_state, kind_button, label, para, tip};
+use crate::theme::{alpha, Type, BODY, CAPTION, MEDIUM, PAGE_TITLE, SECONDARY, SEMIBOLD};
+use crate::ui::components::{
+    chip, cover, empty_state, icon_button_under, kind_button, kind_button_width, label, para, tip,
+};
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::Frame;
-use crate::ui::widgets::clip::clip;
+use crate::ui::widgets::clip::{clip, width_of};
 use crate::ui::widgets::mirror::bar_at_end;
 use crate::ui::widgets::row::anchor;
 
@@ -48,13 +50,22 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let mut h = Head::new(s::tab_map());
     if showing {
         let updating = !matches!(phase, MapPhase::Ready { rebuilding: false });
-        let mut right: Vec<El<'a>> = Vec::new();
-        if updating {
-            right.push(label(s::map_updating(), CAPTION, p.dim));
+        let mut right: Vec<(El<'a>, f32)> = Vec::new();
+        // What the name, the padding and the zoom leave: "Updating" goes first, then the words
+        // of "Reset view".
+        let zoom_w = |glyph: &str| kind_button_width(Kind::Text, glyph, false);
+        let (closer, away) = (s::MAP_ZOOM_IN_GLYPH, s::MAP_ZOOM_OUT_GLYPH);
+        let zooms = 14.0 + zoom_w(closer) + 14.0 + zoom_w(away);
+        let name = width_of(s::tab_map(), PAGE_TITLE);
+        let room = f.page_width() - 24.0 - 20.0 - 14.0 - 2.0 - name - zooms;
+        let updating_w = width_of(s::map_updating(), CAPTION);
+        let reset_w = kind_button_width(Kind::Text, s::map_reset_view(), false);
+        if updating && 14.0 + updating_w + 14.0 + reset_w <= room {
+            right.push((label(s::map_updating(), CAPTION, p.dim), updating_w));
         }
         let view = app.map.view;
         let zoom = |words: &'static str, glyph: &'static str, f: f32, on: bool| {
-            tip(
+            let button = tip(
                 kind_button(
                     app.look,
                     Kind::Text,
@@ -66,7 +77,8 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
                 words,
                 p,
                 iced::widget::tooltip::Position::Bottom,
-            )
+            );
+            (button, zoom_w(glyph))
         };
         right.push(zoom(
             s::map_zoom_out(),
@@ -80,14 +92,24 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
             1.5,
             view.zoom < crate::app::map::page::MAX_ZOOM,
         ));
-        right.push(kind_button(
-            app.look,
-            Kind::Text,
-            s::map_reset_view(),
-            None,
-            36.0,
-            (view != crate::app::map::view::Viewport::HOME).then(|| mp(Mp::Reset)),
-        ));
+        let reset = (view != crate::app::map::view::Viewport::HOME).then(|| mp(Mp::Reset));
+        right.push(if 14.0 + reset_w <= room {
+            let button = kind_button(app.look, Kind::Text, s::map_reset_view(), None, 36.0, reset);
+            (button, reset_w)
+        } else {
+            let button = icon_button_under(
+                Icon::Map,
+                36.0,
+                20.0,
+                p.on,
+                None,
+                false,
+                reset,
+                s::map_reset_view(),
+                p,
+            );
+            (button, 36.0)
+        });
         h.right = right;
     }
     let head = header(app, h);

@@ -20,7 +20,8 @@ use crate::strings as s;
 use crate::theme::styles::{self, Kind};
 use crate::theme::{alpha, Pal, Shape, Type, BODY, CAPTION, MEDIUM, SECONDARY, SEMIBOLD};
 use crate::ui::components::{
-    chip, icon_button, kind_button, kind_button_width, label, para, switch, switch_maybe, tip,
+    chip, chip_width, icon_button, kind_button, kind_button_width, label, para, switch,
+    switch_maybe, tip,
 };
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::{Frame, Mode};
@@ -346,7 +347,7 @@ fn curve(
     (img, headroom)
 }
 
-fn band_label(hz: i32) -> String {
+pub(super) fn band_label(hz: i32) -> String {
     if hz >= 1000 {
         format!("{}k", hz / 1000)
     } else {
@@ -356,26 +357,34 @@ fn band_label(hz: i32) -> String {
 
 /// Where the music goes (the phone's output chooser, AudioOutputChooser.android.kt): the system
 /// default first, named after the device it is now, then every device; a note when the chosen
-/// device is not there; a Refresh button where the system does not say when devices come or go.
-pub(super) fn output_device<'a>(app: &'a App) -> El<'a> {
+/// device is not there; a Refresh button where the system does not say when devices come or go. The
+/// card has `room` inside.
+pub(super) fn output_device<'a>(app: &'a App, room: f32) -> El<'a> {
     use crate::app::outputs::Out;
     use lj_audio::OutputChoice;
     let p = app.look.p;
     let look = app.look;
     let choice = &app.ps.output_choice;
     let default_name = app.outputs.default_device().map(|d| d.name.as_str());
-    let mut chips = vec![chip(
-        look,
+    // A name too long for the card is cut: the tooltip has it whole.
+    let device = |name: &str, on: bool, to: OutputChoice| -> El<'a> {
+        let chip = chip(look, name, on, Message::Output(Out::Choose(to)));
+        if chip_width(name, on) <= room {
+            chip
+        } else {
+            tip(chip, name, p, iced::widget::tooltip::Position::Bottom)
+        }
+    };
+    let mut chips = vec![device(
         &s::output_system_default_named(default_name),
         *choice == OutputChoice::SystemDefault,
-        Message::Output(Out::Choose(OutputChoice::SystemDefault)),
+        OutputChoice::SystemDefault,
     )];
     for d in &app.outputs.devices {
-        chips.push(chip(
-            look,
+        chips.push(device(
             &d.name,
             choice.device() == Some(&d.id),
-            Message::Output(Out::Choose(OutputChoice::Device(d.id.clone()))),
+            OutputChoice::Device(d.id.clone()),
         ));
     }
     let mut col = column![chips_row(chips)].spacing(10);
@@ -493,7 +502,7 @@ pub(super) fn output_level<'a>(app: &'a App) -> El<'a> {
 /// The height of the equalizer's graph.
 const CURVE_H: f32 = 90.0;
 
-fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
+fn sound<'a>(app: &'a App, width: f32, room: f32) -> El<'a> {
     let p = app.look.p;
     let look = app.look;
     let eq = app.ps.equalizer;
@@ -582,13 +591,24 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
     .padding(18)
     .width(Length::Fill)
     .style(styles::rounded(p.chip, app.look.r(16.0)));
-    let mut bands = row![].spacing(4).align_y(Alignment::Center);
+    // Half the bands under the other half where a band would be narrower than its words.
+    let widest = (lj_dsp::equalizer::BAND_FREQUENCIES.iter())
+        .map(|hz| width_of(&band_label(*hz), CAPTION))
+        .fold(width_of(&s::db_number(-12.5), CAPTION), f32::max);
+    let count = lj_dsp::equalizer::BAND_FREQUENCIES.len();
+    let in_line = |n: usize| (room - 4.0 * (n as f32 - 1.0)) / n as f32 >= widest;
+    let line = if in_line(count) {
+        count
+    } else {
+        count.div_ceil(2)
+    };
+    let mut bands: Vec<El<'a>> = Vec::new();
     for (i, hz) in lj_dsp::equalizer::BAND_FREQUENCIES.iter().enumerate() {
         let v = eq.levels[i];
         // Out of this stream's range: the saved level stays, and can be moved again at a higher
         // rate.
         let live = (*hz as f32) < rate as f32 * 0.45;
-        bands = bands.push(
+        bands.push(
             column![
                 label(s::db_number(v as f32 / 100.0), CAPTION, p.dim),
                 vertical_slider(-1500.0..=1500.0, v as f32, move |x: f32| {
@@ -606,8 +626,15 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
             ]
             .spacing(6)
             .align_x(Alignment::Center)
-            .width(Length::Fill),
+            .width(Length::Fill)
+            .into(),
         );
+    }
+    let mut lines = column![].spacing(12);
+    while !bands.is_empty() {
+        let rest = bands.split_off(line.min(bands.len()));
+        lines = lines.push(row(bands).spacing(4).align_y(Alignment::Center));
+        bands = rest;
     }
     let bass = column![
         row![
@@ -646,19 +673,25 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
         .width(Length::Fixed(SCALE_W + curve_w)),
     ]
     .spacing(2);
+    let reserve = s::level_reserve(-headroom);
+    let beside = width_of(s::freq_response(), BODY) + 8.0 + width_of(&reserve, SECONDARY) <= room;
+    let title = para(s::freq_response(), BODY, p.on);
+    let reserve = label(reserve, SECONDARY, p.dim);
+    let response: El<'a> = if beside {
+        row![container(title).width(Length::Fill), reserve].into()
+    } else {
+        column![title, reserve].spacing(2).into()
+    };
     let presets_card = card(
         app,
         s::presets(),
         column![
             chips_row(chips),
             preset_tools,
-            row![
-                container(para(s::freq_response(), BODY, p.on)).width(Length::Fill),
-                label(s::level_reserve(-headroom), SECONDARY, p.dim)
-            ],
+            response,
             // Low to high is left to right in every language: an axis, not a line of words.
             upright(graph),
-            upright(bands),
+            upright(lines),
             para(s::freq_note(), CAPTION, p.dim),
             bass,
         ]
@@ -729,7 +762,7 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
         .into(),
     );
     column![
-        output_device(app),
+        output_device(app, room),
         eq_head,
         presets_card,
         level,
@@ -1487,7 +1520,7 @@ fn section<'a>(app: &'a App, width: f32, room: f32) -> El<'a> {
     match app.x.section {
         Section::Appearance => appearance(app),
         Section::Pages => super::page_order::section(app),
-        Section::Sound => sound(app, width),
+        Section::Sound => sound(app, width, room),
         Section::Library => library(app, room),
         Section::Smart => smart(app, room),
         Section::Privacy => privacy(app),
