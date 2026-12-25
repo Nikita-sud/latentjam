@@ -646,3 +646,82 @@ fn a_library_not_read_yet_is_not_said_to_have_no_match() {
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A query asked before the analysis had the library's vectors is asked once more when it ends.
+#[test]
+fn an_open_search_asks_by_meaning_again_once_the_analysis_ends() {
+    use crate::app::extra::X;
+    use lj_app_analysis::State;
+    let root = scratch("meaning-again");
+    let mut a = window(&root);
+    a.settings.smart_enabled = true;
+    // What is analysed so far, and how often it was asked for.
+    let known = Arc::new(Mutex::new((Vec::<ScoredTrack>::new(), 0)));
+    let asked = known.clone();
+    a.searching.set_meaning(Arc::new(move |_: &str, _: usize| {
+        let mut k = asked.lock().unwrap();
+        k.1 += 1;
+        // The far rows the best ones are measured against.
+        let far = (0..lj_search::gate::BG_HI).map(|n| ScoredTrack {
+            id: format!("far {n}"),
+            score: 0.0,
+        });
+        k.0.iter().cloned().chain(far).collect()
+    }));
+    let times = || known.lock().unwrap().1;
+    let learn = |a: &App, song: usize| {
+        known.lock().unwrap().0.push(ScoredTrack {
+            id: a.lib.core[song].id.0.clone(),
+            score: 0.9,
+        });
+    };
+    let tell = |a: &mut App, state: State, done: usize| {
+        let mut status = a.x.analysis.clone();
+        (status.state, status.done) = (state, done);
+        let _ = a.update(Message::X(X::Analysis(Box::new(status))));
+    };
+
+    tell(&mut a, State::Running, 0);
+    learn(&a, 6);
+    typed(&mut a, "dreamy");
+    a.search_run_all();
+    assert_eq!(times(), 1);
+    assert!(a.searching.semantic_for("dreamy"));
+    let before = shown(&a);
+    let has = |a: &App, title: &str| shown(a).iter().any(|t| t == title);
+    assert!(has(&a, "Wonderwall") && !has(&a, "Zombie"), "{before:?}");
+    // Not for each step of the analysis.
+    learn(&a, 7);
+    for done in 1..4 {
+        tell(&mut a, State::Running, done);
+    }
+    tell(&mut a, State::Finishing, 4);
+    assert!(a.searching.jobs.is_empty(), "{:?}", jobs(&a));
+
+    tell(&mut a, State::Done, 4);
+    assert_eq!(jobs(&a).len(), 1, "{:?}", jobs(&a));
+    assert!(a.searching.semantic_for("dreamy"), "the answer stays");
+    assert_eq!(shown(&a), before);
+    a.search_run_all();
+    assert_eq!(times(), 2);
+    assert!(has(&a, "Zombie"), "{:?}", shown(&a));
+    tell(&mut a, State::Done, 5);
+    assert!(a.searching.jobs.is_empty(), "{:?}", jobs(&a));
+
+    // Ended before the typing paused: the pause asks, and that is enough.
+    tell(&mut a, State::Running, 0);
+    typed(&mut a, "dreamy synth");
+    tell(&mut a, State::Done, 5);
+    a.search_run_all();
+    assert_eq!(times(), 3);
+
+    // With another page open nothing is asked.
+    tell(&mut a, State::Running, 0);
+    let _ = a.update(Message::Go(Page::Tracks));
+    a.search_run_all();
+    tell(&mut a, State::Done, 5);
+    assert!(a.searching.jobs.is_empty(), "{:?}", jobs(&a));
+    assert_eq!(times(), 3);
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
