@@ -565,11 +565,8 @@ fn albums<'a>(app: &'a App, f: &Frame) -> El<'a> {
             let mut r = row![].spacing(4);
             for &(n, a) in albums {
                 let album = &app.lib.catalog.albums[a];
-                let first = album.tracks.first().and_then(|t| app.lib.index_of(t));
-                let picture = first.and_then(|song| {
-                    let key = app.lib.songs[song].key;
-                    app.thumb_of(key, &app.lib.core[song].path, thumb_side, 16.0, false)
-                });
+                let picture = (app.first_pictured(&album.tracks))
+                    .and_then(|song| app.thumb_or_next(song, (thumb_side, 16.0)));
                 let title = album
                     .title
                     .clone()
@@ -672,7 +669,7 @@ fn groups<'a>(app: &'a App) -> El<'a> {
                     .clone()
                     .unwrap_or_else(|| s::unknown_artist().to_string());
                 let sub = artist_sub(a);
-                let first = a.tracks.first().and_then(|t| app.lib.index_of(t));
+                let first = app.first_pictured(&a.tracks);
                 group_row(app, n, name, sub, first)
             } else {
                 let x = &app.lib.catalog.genres[g];
@@ -680,7 +677,7 @@ fn groups<'a>(app: &'a App) -> El<'a> {
                     .name
                     .clone()
                     .unwrap_or_else(|| s::unknown_genre().to_string());
-                let first = x.tracks.first().and_then(|t| app.lib.index_of(t));
+                let first = app.first_pictured(&x.tracks);
                 group_row(app, n, name, s::tracks(x.tracks.len()), first)
             }
         })
@@ -704,7 +701,7 @@ fn album_page<'a>(app: &'a App, f: &Frame, key: &str) -> El<'a> {
         h.right = vec![more];
         header(app, h)
     };
-    let first = album.tracks.first().and_then(|t| app.lib.index_of(t));
+    let first = app.first_pictured(&album.tracks);
     let picture = hero_picture(app, f, first);
     let title = album
         .title
@@ -773,15 +770,7 @@ pub(super) fn hero_picture(
     f: &Frame,
     song: Option<usize>,
 ) -> Option<iced::widget::image::Handle> {
-    let song = song?;
-    let k = app.lib.songs[song].key;
-    app.thumb_of(
-        k,
-        &app.lib.core[song].path,
-        hero_side(f),
-        HERO_COVER.1,
-        false,
-    )
+    app.thumb_or_next(song?, (hero_side(f), HERO_COVER.1))
 }
 
 /// The top of a page of songs (an album, an artist, a genre, a playlist): the cover with `info`
@@ -941,8 +930,7 @@ fn group_page<'a>(app: &'a App, f: &Frame) -> El<'a> {
         }
         header(app, h)
     };
-    // The picture of the group's row on Artists or Genres, or the next song's that has one.
-    let first = app.first_with_picture(tracks.iter().filter_map(|t| app.lib.index_of(t)));
+    let first = app.first_pictured(tracks);
     let songs = app.page_songs();
     let mut facts = vec![s::tracks(tracks.len())];
     facts.extend(albums.map(s::albums));

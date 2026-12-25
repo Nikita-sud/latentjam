@@ -20,7 +20,7 @@ use crate::app::tagform::{BulkForm, TagForm};
 use crate::app::{App, Message, Page, Panel};
 use crate::i18n::Lang;
 use crate::strings as s;
-use crate::theme::{Type, BODY, CAPTION, MEDIUM, PAGE_TITLE, SEMIBOLD};
+use crate::theme::{Type, BODY, CAPTION, MEDIUM, PAGE_TITLE, SECONDARY, SEMIBOLD};
 use crate::ui::widgets::clip::{font_version, width_of, Para};
 
 /// A button's words.
@@ -428,6 +428,13 @@ fn the_statistics_headings_are_whole_in_every_language() {
         track_id: None,
     };
     data.period_insights.stuck_artists = vec![stuck];
+    data.period_insights.sessions = Some(lj_history::insights::SessionSummary {
+        sessions: 12,
+        median_listened_ms: 1_800_000,
+        median_plays: 9,
+        longest_listened_ms: 7_200_000,
+        longest_start_ms: now - 86_400_000,
+    });
     let data = Arc::new(data);
     every_window(&mut a, |a, at| {
         a.x.stats = Some(Ok(Arc::clone(&data)));
@@ -437,6 +444,24 @@ fn the_statistics_headings_are_whole_in_every_language() {
         laid.whole(s::stats_more_appears(), card, at);
         laid.whole(s::stats_stuck_recent(), BODY.weight(MEDIUM), at);
         laid.whole(s::stats_over_time(), Type::new(18.0, 24.0, SEMIBOLD), at);
+    });
+    // The figures side by side, in a window that leaves the page little beside the queue.
+    every_language(&mut a, |a, lang| {
+        a.size = Size::new(820.0, 800.0);
+        a.panel = Some(Panel::Queue);
+        a.x.stats = Some(Ok(Arc::clone(&data)));
+        let laid = Laid::of(&r, a);
+        for part in [
+            s::stats_night(),
+            s::stats_morning(),
+            s::stats_afternoon(),
+            s::stats_evening(),
+        ] {
+            laid.whole(part, CAPTION, lang);
+        }
+        for figure in [s::stats_plays(), s::stats_tracks(), s::stats_artists()] {
+            laid.whole(figure, SECONDARY, lang);
+        }
     });
     drop(a);
     let _ = std::fs::remove_dir_all(&root);

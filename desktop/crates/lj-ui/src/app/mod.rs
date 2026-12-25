@@ -293,6 +293,8 @@ pub enum Message {
     OpenSource,
     Covers(Vec<covers::Done>),
     Lyrics(String, Option<lj_tags::Lyrics>),
+    /// The file of this song could not be read for its words.
+    LyricsUnread(String),
     /// A hand on the lyrics list (`true`: its scrollbar pressed) or leaving it.
     LyricsHand(bool),
     /// The timer of a hand's hold on the lyrics list is due.
@@ -483,6 +485,8 @@ pub struct App {
     pub lyrics: Option<(String, Option<lj_tags::Lyrics>)>,
     /// How many reads of lyrics were asked for: only the last one's answer counts.
     lyrics_asked: Arc<std::sync::atomic::AtomicU64>,
+    /// The playing song's file could not be read for its words: tried again as it plays.
+    lyrics_unread: bool,
     /// How the lyrics list follows the line being sung.
     pub lyrics_follow: lyrics::Follow,
     /// The lyrics list's travel to that line.
@@ -661,6 +665,7 @@ impl App {
             queue_edits: Default::default(),
             lyrics: None,
             lyrics_asked: Default::default(),
+            lyrics_unread: false,
             lyrics_follow: lyrics::Follow::default(),
             lyrics_glide: lyrics::Glide::default(),
             covers,
@@ -1222,6 +1227,17 @@ impl App {
     ) -> Option<iced::widget::image::Handle> {
         let s = self.lib.songs.get(song)?;
         self.thumb_of(s.key, &self.lib.core[song].path, side, radius, false)
+    }
+
+    /// The same for a song [`first_with_picture`](Self::first_with_picture) chose: the window is
+    /// told should it have none, and goes on to the next one.
+    pub fn thumb_or_next(
+        &self,
+        song: usize,
+        (side, radius): (f32, f32),
+    ) -> Option<iced::widget::image::Handle> {
+        let s = self.lib.songs.get(song)?;
+        self.thumb_of(s.key, &self.lib.core[song].path, side, radius, true)
     }
 
     /// The thumbnail of a song kept outside the library's list (an open dialog's).

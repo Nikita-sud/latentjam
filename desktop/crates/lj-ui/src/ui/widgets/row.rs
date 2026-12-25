@@ -7,6 +7,7 @@
 //! from: inside a scrollable a widget only sees content coordinates.
 
 use std::cell::Cell;
+use std::time::{Duration, Instant};
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::mouse::click::Kind;
@@ -16,13 +17,16 @@ use iced::advanced::renderer::{self, Quad};
 use iced::advanced::widget::{tree, Operation, Tree, Widget};
 use iced::advanced::{Clipboard, Shell};
 use iced::keyboard;
-use iced::mouse;
+use iced::{mouse, touch};
 use iced::{Border, Color, Element, Event, Length, Point, Rectangle, Size, Vector};
 
 use crate::ui::selection::Mods;
 
 thread_local! {
     static POINTER: Cell<Point> = const { Cell::new(Point::ORIGIN) };
+    /// The last press on a row, and the one that opened the page shown.
+    static PRESSED: Cell<Option<(Instant, Point)>> = const { Cell::new(None) };
+    static OPENED: Cell<Option<(Instant, Point)>> = const { Cell::new(None) };
     static MODIFIERS: Cell<keyboard::Modifiers> = const { Cell::new(keyboard::Modifiers::empty()) };
 }
 
@@ -33,6 +37,57 @@ pub fn pointer() -> Point {
 
 pub fn modifiers() -> keyboard::Modifiers {
     MODIFIERS.with(Cell::get)
+}
+
+/// A double click's second press comes this soon and this near, as iced counts them.
+const DOUBLE: (Duration, f32) = (Duration::from_millis(300), 6.0);
+
+/// Another page was opened, perhaps by a press on a row: the second half of a double click there
+/// is not for what the new page has in the same place.
+pub fn opened_a_page() {
+    OPENED.with(|o| o.set(PRESSED.with(Cell::take)));
+}
+
+/// Whether this press, at [`pointer`], is the second half of the double click that opened the page.
+fn belongs_to_the_page_before() -> bool {
+    OPENED
+        .with(Cell::take)
+        .is_some_and(|(when, at)| when.elapsed() < DOUBLE.0 && at.distance(pointer()) < DOUBLE.1)
+}
+
+/// How far a finger may stray and still tap; farther it scrolls.
+const TAP: f32 = 8.0;
+
+/// A finger that went down on a widget, and where in the window.
+type Finger = Option<(touch::Finger, Point)>;
+
+/// Follows `finger`, and says whether it has just tapped: lifted near where it went down. In
+/// window coordinates: a list that scrolls stays under the finger that scrolls it.
+fn tapped(finger: &mut Finger, event: &Event) -> bool {
+    let Event::Touch(event) = event else {
+        return false;
+    };
+    let near = |id: &touch::Finger, finger: &Finger| {
+        finger.is_some_and(|(f, at)| f == *id && at.distance(pointer()) <= TAP)
+    };
+    match event {
+        touch::Event::FingerPressed { .. } => false,
+        touch::Event::FingerMoved { id, .. } => {
+            if finger.is_some_and(|(f, _)| f == *id) && !near(id, finger) {
+                *finger = None;
+            }
+            false
+        }
+        touch::Event::FingerLifted { id, .. } => {
+            let tap = near(id, finger);
+            *finger = None;
+            tap
+        }
+        touch::Event::FingerLost { .. } => {
+            *finger = None;
+            false
+        }
+    }
 }
 
 /// How a click arrived: ⌘ adds to the selection on macOS, Ctrl elsewhere.
@@ -130,6 +185,15 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Tracker<'_, Messa
                     POINTER.with(|c| c.set(p));
                 }
             }
+        }
+        let press = matches!(
+            event,
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                | Event::Touch(touch::Event::FingerPressed { .. })
+        );
+        if press && belongs_to_the_page_before() {
+            shell.capture_event();
+            return;
         }
         self.content.as_widget_mut().update(
             &mut tree.children[0],
@@ -279,6 +343,25 @@ struct State {
     pressed: bool,
     hovered: bool,
     last: Option<Click>,
+    finger: Finger,
+}
+
+impl<Message: Clone> Row<'_, Message> {
+    /// A press at `local`, the second of two or not.
+    fn press(&self, state: &mut State, local: Point, shell: &mut Shell<'_, Message>) {
+        let click = Click::new(local, mouse::Button::Left, state.last);
+        state.last = Some(click);
+        match (click.kind(), &self.on_double) {
+            (Kind::Double | Kind::Triple, Some(m)) => shell.publish(m.clone()),
+            _ => {
+                if let Some(f) = &self.on_press {
+                    shell.publish(f(click_mods()));
+                }
+            }
+        }
+        PRESSED.with(|p| p.set(Some((Instant::now(), pointer()))));
+        shell.capture_event();
+    }
 }
 
 impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Row<'_, Message> {
@@ -358,6 +441,7 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Row<'_, Me
         {
             state.pressed = false;
         }
+        let tap = tapped(&mut state.finger, event);
         self.content.as_widget_mut().update(
             &mut tree.children[0],
             event,
@@ -378,22 +462,18 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Row<'_, Me
         let mac_ctrl_click = cfg!(target_os = "macos") && modifiers().control();
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if !mac_ctrl_click => {
-                let click = Click::new(local, mouse::Button::Left, state.last);
-                state.last = Some(click);
                 state.pressed = true;
-                match click.kind() {
-                    Kind::Double | Kind::Triple if self.on_double.is_some() => {
-                        if let Some(m) = &self.on_double {
-                            shell.publish(m.clone());
-                        }
-                    }
-                    _ => {
-                        if let Some(f) = &self.on_press {
-                            shell.publish(f(click_mods()));
-                        }
-                    }
+                self.press(state, local, shell);
+            }
+            // Not captured: the finger may be about to scroll the list.
+            Event::Touch(touch::Event::FingerPressed { id, .. }) => {
+                state.finger = Some((*id, pointer()));
+            }
+            Event::Touch(touch::Event::FingerLifted { .. }) if tap => {
+                self.press(state, local, shell);
+                if let Some(m) = &self.on_click {
+                    shell.publish(m.clone());
                 }
-                shell.capture_event();
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if pressed => {
                 if let Some(m) = &self.on_click {
@@ -528,6 +608,14 @@ pub fn anchor<'a, Message: 'a>(
 }
 
 impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Anchor<'_, Message> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Finger>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(Finger::default())
+    }
+
     fn children(&self) -> Vec<Tree> {
         vec![Tree::new(&self.content)]
     }
@@ -563,8 +651,19 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Anchor<'_, Messag
         viewport: &Rectangle,
     ) {
         // Another button goes to the content.
-        let opens =
+        let mut opens =
             matches!(event, Event::Mouse(mouse::Event::ButtonPressed(b)) if *b == self.button);
+        if self.button == mouse::Button::Left {
+            let finger = tree.state.downcast_mut::<Finger>();
+            opens |= tapped(finger, event);
+            if let Event::Touch(touch::Event::FingerPressed { id, .. }) = event {
+                if cursor.is_over(layout.bounds()) {
+                    *finger = Some((*id, pointer()));
+                    shell.capture_event();
+                    return;
+                }
+            }
+        }
         if opens {
             if let Some(local) = cursor.position_over(layout.bounds()) {
                 // Window position = local position moved by what the scrollables moved it.
@@ -675,7 +774,7 @@ mod tests {
     use iced::advanced::widget::Tree;
     use iced::advanced::{clipboard, Shell};
     use iced::widget::{button, text, tooltip, Space};
-    use iced::{mouse, Element, Event, Pixels, Point, Rectangle, Size};
+    use iced::{mouse, touch, Element, Event, Pixels, Point, Rectangle, Size};
 
     use super::anchor;
 
@@ -722,6 +821,58 @@ mod tests {
             )
             .is_some();
         shown
+    }
+
+    /// What `element`, laid out in 40 × 40 at the window's corner, says to a finger that goes down
+    /// in its middle, moves by `by` and is lifted.
+    fn touched(mut element: Element<'_, u8>, by: f32) -> Vec<u8> {
+        let renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::theme::REGULAR,
+            Pixels(14.0),
+            Some("tiny-skia"),
+        ))
+        .expect("the software renderer");
+        let window = Size::new(40.0, 40.0);
+        let mut tree = Tree::new(&element);
+        let limits = Limits::new(Size::ZERO, window);
+        let node = (element.as_widget_mut()).layout(&mut tree, &renderer, &limits);
+        let mut messages = Vec::new();
+        let id = touch::Finger(3);
+        let (at, to) = (Point::new(20.0, 20.0), Point::new(20.0, 20.0 + by));
+        for (event, position) in [
+            (touch::Event::FingerPressed { id, position: at }, at),
+            (touch::Event::FingerMoved { id, position: to }, to),
+            (touch::Event::FingerLifted { id, position: to }, to),
+        ] {
+            element.as_widget_mut().update(
+                &mut tree,
+                &Event::Touch(event),
+                iced::advanced::Layout::new(&node),
+                mouse::Cursor::Available(position),
+                &renderer,
+                &mut clipboard::Null,
+                &mut Shell::new(&mut messages),
+                &Rectangle::with_size(window),
+            );
+        }
+        messages
+    }
+
+    #[test]
+    fn a_tap_presses_and_a_finger_that_scrolls_does_not() {
+        let space = || Space::new().width(40).height(40);
+        let list_row = || -> Element<'static, u8> {
+            let r = super::row(space()).on_press(|_| 1).on_click(2);
+            super::tracker(r, |_| 0).into()
+        };
+        assert_eq!(touched(list_row(), 3.0), [1, 2]);
+        assert_eq!(touched(list_row(), 15.0), []);
+        let dots = || -> Element<'static, u8> {
+            let b = anchor(button(space()).on_press(9), |_| 4);
+            super::tracker(b, |_| 0).into()
+        };
+        assert_eq!(touched(dots(), 3.0), [4]);
+        assert_eq!(touched(dots(), 15.0), []);
     }
 
     fn tipped() -> Element<'static, ()> {

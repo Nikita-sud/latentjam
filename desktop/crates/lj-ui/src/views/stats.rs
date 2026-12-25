@@ -157,14 +157,19 @@ fn meter<'a>(app: &'a App, words: &str, percent: u32, color: iced::Color) -> El<
     let p = app.look.p;
     column![
         row![
-            label(words.to_string(), BODY, p.on),
-            Space::new().width(Length::Fill),
+            container(para(words.to_string(), BODY, p.on)).width(Length::Fill),
             label(crate::i18n::percent(percent as i32), SECONDARY, p.dim)
-        ],
+        ]
+        .spacing(8),
         meter_bar(app, percent as f32 / 100.0, color)
     ]
     .spacing(6)
     .into()
+}
+
+/// Too little room beside a panel for several figures in a row.
+fn tight(app: &App) -> bool {
+    app.frame().content < 480.0
 }
 
 /// Vertical bars, `values` as heights; the highest drawn at full ink.
@@ -389,20 +394,21 @@ fn hero<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
         col = col.push(para(compare, SECONDARY, p.dim));
     }
     col = col.push(Space::new().height(8));
-    col = col.push(
-        row![
-            tile(crate::i18n::count(o.plays as u64), s::stats_plays()),
-            tile(
-                crate::i18n::count(d.period_insights.played_tracks.max(0) as u64),
-                s::stats_tracks()
-            ),
-            tile(
-                crate::i18n::count(d.period_insights.played_artists.max(0) as u64),
-                s::stats_artists()
-            ),
-        ]
-        .spacing(10),
-    );
+    let tiles = [
+        tile(crate::i18n::count(o.plays as u64), s::stats_plays()),
+        tile(
+            crate::i18n::count(d.period_insights.played_tracks.max(0) as u64),
+            s::stats_tracks(),
+        ),
+        tile(
+            crate::i18n::count(d.period_insights.played_artists.max(0) as u64),
+            s::stats_artists(),
+        ),
+    ];
+    col = col.push(match tight(app) {
+        true => El::from(column(tiles).spacing(10)),
+        false => row(tiles).spacing(10).into(),
+    });
     container(col).padding(Padding::from([4.0, 4.0])).into()
 }
 
@@ -500,10 +506,16 @@ fn new_and_familiar<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
     let share = |words: &str, n: u32| format!("{words} {}", crate::i18n::percent(n as i32));
     let mut col = column![
         row![
-            label(share(s::stats_familiar(), familiar), BODY, p.on),
-            Space::new().width(Length::Fill),
-            label(share(s::stats_new_tracks(), 100 - familiar), BODY, p.dim),
-        ],
+            container(para(share(s::stats_familiar(), familiar), BODY, p.on)).width(Length::Fill),
+            container(para(
+                share(s::stats_new_tracks(), 100 - familiar),
+                BODY,
+                p.dim
+            ))
+            .width(Length::Fill)
+            .align_x(Alignment::End),
+        ]
+        .spacing(8),
         meter_bar(app, familiar as f32 / 100.0, app.paints().ink),
     ]
     .spacing(8);
@@ -549,8 +561,13 @@ fn when<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
         s::stats_evening(),
     ];
     let top = parts.iter().copied().max().unwrap_or(0);
+    // Four in a row, or two and two.
+    let mut rows = column![].spacing(8);
     let mut prow = row![].spacing(8);
-    for (n, v) in names.iter().zip(parts) {
+    for (i, (n, v)) in names.iter().zip(parts).enumerate() {
+        if i == 2 && tight(app) {
+            rows = rows.push(std::mem::replace(&mut prow, row![].spacing(8)));
+        }
         prow = prow.push(
             column![
                 label(n.to_string(), CAPTION, p.dim),
@@ -563,7 +580,7 @@ fn when<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
             .width(Length::Fill),
         );
     }
-    let mut col = column![bars(app, hours, 70.0), prow].spacing(12);
+    let mut col = column![bars(app, hours, 70.0), rows.push(prow)].spacing(12);
     {
         col = col.push(
             row![

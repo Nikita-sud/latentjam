@@ -211,6 +211,7 @@ impl App {
                 let old = self.ps.track.as_ref().map(|t| t.id.clone());
                 let (queue, playing) = (self.ps.queue.clone(), self.ps.queue_index);
                 let mut s = *s;
+                let begins = s.playing && !self.ps.playing;
                 self.queue_edits.lay_over(&mut s);
                 self.ps = s;
                 self.queue_changed(&queue, playing);
@@ -221,7 +222,8 @@ impl App {
                 self.on_player_change();
                 let cleared = self.history_cleared();
                 let error = self.tell_player_error();
-                if old != new {
+                // A file that was away when its words were read may be back, now that it plays.
+                if old != new || (begins && self.lyrics_unread) {
                     return Task::batch([cleared, error, self.load_lyrics()]);
                 }
                 Task::batch([cleared, error])
@@ -541,7 +543,9 @@ impl App {
                 if self.panel == Some(Panel::Lyrics) && self.lyrics.is_none() {
                     return self.load_lyrics();
                 }
-                if self.panel == Some(Panel::Queue) {
+                // The big player's queue comes back in the place of the words.
+                let beside = self.big && self.panel != Some(Panel::Lyrics);
+                if self.panel == Some(Panel::Queue) || beside {
                     return self.reveal_playing_in_queue();
                 }
                 Task::none()
@@ -608,6 +612,16 @@ impl App {
                     if !again {
                         self.lyrics_follow.reset();
                         self.lyrics_glide.stop();
+                    }
+                }
+                Task::none()
+            }
+            Message::LyricsUnread(id) => {
+                if self.ps.track.as_ref().map(|t| &t.id.0) == Some(&id) {
+                    self.lyrics_unread = true;
+                    // The words shown stay.
+                    if self.lyrics.is_none() {
+                        self.lyrics = Some((id, None));
                     }
                 }
                 Task::none()
@@ -980,6 +994,7 @@ impl App {
     pub(super) fn load_lyrics(&mut self) -> Task<Message> {
         use std::sync::atomic::Ordering::SeqCst;
         let number = self.lyrics_asked.fetch_add(1, SeqCst) + 1;
+        self.lyrics_unread = false;
         let playing = self.ps.track.as_ref().map(|t| &t.id.0);
         if self.lyrics.as_ref().map(|(id, _)| id) != playing {
             self.lyrics = None;
@@ -995,15 +1010,13 @@ impl App {
         blocking(
             move || {
                 let path = std::path::PathBuf::from(path);
-                (id, super::lyrics::for_panel(&path))
+                (id, super::lyrics::read_for_panel(&path))
             },
-            move |(id, l)| {
-                if asked.load(SeqCst) == number {
-                    Message::Lyrics(id, l)
-                } else {
-                    // Asked for again meanwhile: these may be the words from before an edit.
-                    Message::Nothing
-                }
+            move |(id, l)| match l {
+                // Asked for again meanwhile: these may be the words from before an edit.
+                _ if asked.load(SeqCst) != number => Message::Nothing,
+                Ok(l) => Message::Lyrics(id, l),
+                Err(()) => Message::LyricsUnread(id),
             },
         )
     }
@@ -1080,6 +1093,7 @@ impl App {
         } else {
             self.back.push((self.page.clone(), self.list.scroll));
         }
+        crate::ui::widgets::row::opened_a_page();
         self.page = page;
         self.list.sel.clear();
         self.rebuild();

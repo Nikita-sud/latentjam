@@ -123,6 +123,7 @@ impl App {
     pub fn view(&self) -> El<'_> {
         crate::frames::viewed();
         let began = crate::frames::step();
+        self.memory.begin_view();
         let el = self.view_inner();
         crate::frames::step_done(began, || "view".to_string());
         el

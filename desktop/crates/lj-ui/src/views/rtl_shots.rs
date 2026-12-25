@@ -665,6 +665,62 @@ fn a_cover_behind_the_player_leaves_the_queue_where_it_is() {
     assert_eq!(s.down(QUEUE_LIST), queue, "it went");
 }
 
+/// The big player's queue, back in the place of the words, is at the song that plays.
+#[test]
+fn the_big_players_queue_comes_back_at_the_song_that_plays() {
+    use crate::app::QUEUE_LIST;
+    let mut s = Stage::new("big-words", Size::new(1280.0, 500.0));
+    let last = s.a.ps.queue.len() - 1;
+    s.a.ps.queue_index = last as i32;
+    s.a.ps.track = Some(s.a.ps.queue[last].clone());
+    s.tell(Message::BigPlayer(true));
+    let queue = s.down(QUEUE_LIST);
+    assert!(queue > 0.0);
+    for back in [Panel::Lyrics, Panel::Queue] {
+        s.tell(Message::TogglePanel(Panel::Lyrics));
+        s.operate(&mut Seen::default());
+        s.tell(Message::TogglePanel(back));
+        assert_eq!(s.down(QUEUE_LIST), queue, "{back:?}");
+    }
+}
+
+/// A double click on an album opens it and nothing more: its second press is not for the song
+/// that lies in the same place on the page just opened.
+#[test]
+fn a_double_click_on_a_group_only_opens_it() {
+    let mut s = Stage::new("double-group", Size::new(1280.0, 800.0));
+    // Again where this machine was too slow for a double click.
+    let mut heard = Vec::new();
+    for n in 0.. {
+        assert!(n < 20, "no two clicks in 300 ms");
+        s.tell(Message::Go(Page::Artists));
+        let at = s.find("YOASOBI").center();
+        let first = s.click(at);
+        let began = std::time::Instant::now();
+        for m in first {
+            s.tell(m);
+        }
+        assert!(matches!(s.a.page, Page::Artist(_)), "{:?}", s.a.page);
+        heard = s.click(at);
+        if began.elapsed().as_millis() < 250 {
+            break;
+        }
+    }
+    assert!(
+        !heard
+            .iter()
+            .any(|m| matches!(m, Message::Row(_) | Message::Go(_))),
+        "{heard:?}"
+    );
+    // One that comes later is its own.
+    let song = s.find("夜に駆ける").center();
+    let heard = s.click(song);
+    assert!(
+        heard.iter().any(|m| matches!(m, Message::Row(_))),
+        "{heard:?}"
+    );
+}
+
 /// The title bar over the window goes in full screen and comes back: the parts below it keep
 /// their state.
 #[test]

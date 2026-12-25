@@ -309,7 +309,7 @@ pub fn group_row<'a>(
     first_song: Option<usize>,
 ) -> El<'a> {
     let p = app.look.p;
-    let picture = first_song.and_then(|i| app.thumb(i, TILE_COVER));
+    let picture = first_song.and_then(|i| app.thumb_or_next(i, TILE_COVER));
     let base = container(
         row![
             cover(p, picture, TILE_COVER.0, app.look.r(TILE_COVER.1), 1.0),

@@ -175,8 +175,12 @@ impl Covers {
                     job.accent |= accent;
                     q.jobs.push_back(job);
                 }
+                return;
             }
-            return;
+            // Being read: what it finds is told only if that was asked for too.
+            if !accent {
+                return;
+            }
         }
         q.queued.insert(thumb);
         q.jobs.push_back(Job {
@@ -300,7 +304,9 @@ fn worker(shared: &Shared, dir: &Path, tx: &UnboundedSender<Done>, room: u64, ev
         // image was dropped from memory again) must queue a new job, not be taken for this one.
         {
             let mut q = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
-            q.queued.remove(&thumb);
+            if !q.jobs.iter().any(|j| j.thumb == thumb) {
+                q.queued.remove(&thumb);
+            }
             if unread {
                 q.unread.insert(thumb.key);
             }
@@ -311,7 +317,8 @@ fn worker(shared: &Shared, dir: &Path, tx: &UnboundedSender<Done>, room: u64, ev
             }
         }
         for done in results {
-            // A file without a picture is news only for the accent (the playing track); a row
+            // A file without a picture is news only for the accent (the playing track) and where
+            // the next song's is shown instead (both ask with `accent`); a row
             // keeps its placeholder and asks `has_no_picture` on its next frame.
             if matches!(done, Done::None { .. }) && !job.accent {
                 continue;
@@ -768,13 +775,15 @@ pub fn round_corners(rgba: &mut [u8], px: u32, radius: f32) {
 /// 2048 px). Below it (rows, cards, the bar) the sizes in use stay side by side.
 pub const LARGE: usize = 1 << 20;
 
-/// Ready images in the window, bounded by their bytes; the least recently drawn go first, and of
-/// one picture only the newest large size is kept.
+/// Ready images in the window, bounded by their bytes; the least recently drawn go first, never
+/// one on screen, and of one picture only the newest large size is kept.
 pub struct Memory {
     map: HashMap<Thumb, (iced::widget::image::Handle, usize, std::cell::Cell<u64>)>,
     bytes: usize,
     limit: usize,
     tick: std::cell::Cell<u64>,
+    /// The tick the last view began at: what was drawn since is on screen.
+    view_from: std::cell::Cell<u64>,
 }
 
 impl Memory {
@@ -784,7 +793,14 @@ impl Memory {
             bytes: 0,
             limit,
             tick: std::cell::Cell::new(0),
+            view_from: std::cell::Cell::new(u64::MAX),
         }
+    }
+
+    /// The window is about to be drawn. A large screen's pictures may need more than the bound:
+    /// one let go while it is shown would be read again, and push out the next, for ever.
+    pub fn begin_view(&self) {
+        self.view_from.set(self.tick.get());
     }
 
     /// The image, marked as used now.
@@ -840,8 +856,8 @@ impl Memory {
             let mut by_age: Vec<(u64, Thumb)> =
                 self.map.iter().map(|(k, v)| (v.2.get(), *k)).collect();
             by_age.sort_unstable_by_key(|e| e.0);
-            for (_, k) in by_age {
-                if self.bytes <= self.limit * 3 / 4 {
+            for (age, k) in by_age {
+                if self.bytes <= self.limit * 3 / 4 || age > self.view_from.get() {
                     break;
                 }
                 if let Some(v) = self.map.remove(&k) {
@@ -1514,6 +1530,65 @@ mod tests {
                 radius: 0
             })
             .is_some());
+    }
+
+    #[test]
+    fn what_is_on_screen_stays_though_it_needs_more_room() {
+        let mut m = Memory::new(10_000);
+        let t = |key: u64| Thumb {
+            key: FileKey(key),
+            px: 20,
+            radius: 0,
+        };
+        let mut asked = Vec::new();
+        for _ in 0..4 {
+            m.begin_view();
+            let missing: Vec<Thumb> = (0..20).map(t).filter(|t| m.peek(t).is_none()).collect();
+            asked.push(missing.len());
+            for t in missing {
+                m.insert(t, vec![0; 1600]);
+            }
+        }
+        assert_eq!(asked[2..], [0, 0], "{asked:?}");
+        // Another page: the old one's go.
+        m.begin_view();
+        m.insert(t(100), vec![0; 1600]);
+        assert!(m.bytes() <= 10_000);
+    }
+
+    /// The walk to a group's first song with a picture ([`Covers::request`] with `accent`): the
+    /// window is told of a file without one, also when a row asked for the same a moment before.
+    #[test]
+    fn a_file_without_a_picture_is_told_of_where_the_next_is_shown_instead() {
+        let root = std::env::temp_dir().join(format!("lj-covers-walk-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let (covers, mut told) = Covers::start(&root.join("cache"));
+        let bare = root.join("bare.mp3");
+        fs::write(&bare, b"no tags here").unwrap();
+        for n in 0..50 {
+            let thumb = Thumb {
+                key: FileKey(n),
+                px: 8,
+                radius: 0,
+            };
+            covers.request(thumb, &bare, false);
+            covers.request(thumb, &bare, true);
+            let start = std::time::Instant::now();
+            loop {
+                match told.try_recv() {
+                    Ok(Done::None { key }) => {
+                        assert_eq!(key, FileKey(n));
+                        break;
+                    }
+                    Ok(other) => panic!("{other:?}"),
+                    Err(_) => std::thread::sleep(Duration::from_millis(1)),
+                }
+                assert!(start.elapsed() < Duration::from_secs(30), "song {n}");
+            }
+        }
+        drop(covers);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

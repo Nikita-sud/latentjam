@@ -98,10 +98,7 @@ fn auto_card<'a>(app: &'a App, kind: AutoPlaylistKind, side: f32) -> El<'a> {
     let p = app.look.p;
     let tracks = app.auto(kind).map(|a| a.tracks.as_slice()).unwrap_or(&[]);
     let first = app.first_with_picture(tracks.iter().filter_map(|t| app.lib.index_of(t)));
-    let picture = first.and_then(|i| {
-        let k = app.lib.songs[i].key;
-        app.thumb_of(k, &app.lib.core[i].path, side, 16.0, false)
-    });
+    let picture = first.and_then(|i| app.thumb_or_next(i, (side, 16.0)));
     let body = column![
         cover(p, picture, side, app.look.r(16.0), 1.0),
         clip(auto_name(kind), BODY.weight(MEDIUM))

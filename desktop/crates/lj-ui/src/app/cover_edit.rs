@@ -323,7 +323,7 @@ impl App {
             Some(path) => self.picture_thumb(&path, look),
             None => self
                 .first_with_picture(songs.iter().copied())
-                .and_then(|i| self.thumb(i, look)),
+                .and_then(|i| self.thumb_or_next(i, look)),
         }
     }
 
@@ -331,8 +331,8 @@ impl App {
     /// it.artworkUri }` (PlaylistsTab.kt:375, :444). The phone knows every track's artwork from
     /// the system's library; the desktop knows a file has none only once the cover workers have
     /// read it, so the walk passes over the tracks known to have none and stops at the first
-    /// one not known to: its picture is asked for, and should it have none the next frame goes
-    /// one further. Nothing is read ahead of need.
+    /// one not known to: its picture is asked for ([`App::thumb_or_next`]), and should it have
+    /// none the next frame goes one further. Nothing is read ahead of need.
     ///
     /// At most [`PICTURE_WALK`] tracks from the top: past that a playlist of songs without
     /// pictures would have its files read one after another for a picture it does not have.
@@ -343,6 +343,13 @@ impl App {
                 .get(i)
                 .is_some_and(|s| !self.has_no_picture(s.key))
         })
+    }
+}
+
+impl App {
+    /// The song whose picture a group shows: its first that has one (LibraryCatalog.kt:112).
+    pub fn first_pictured(&self, tracks: &[lj_core::Track]) -> Option<usize> {
+        self.first_with_picture(tracks.iter().filter_map(|t| self.lib.index_of(t)))
     }
 }
 

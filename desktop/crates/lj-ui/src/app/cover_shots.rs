@@ -541,6 +541,48 @@ fn a_playlist_takes_a_cover_of_its_own_and_gives_it_back() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// An album whose first song has no picture shows its next song's, as on the phone
+/// (LibraryCatalog.kt:112).
+#[test]
+fn a_group_shows_the_first_picture_its_songs_have() {
+    use crate::covers::Done;
+    let root = scratch("group-picture");
+    let (mut a, _) = boot(&root);
+    let albums = &a.lib.catalog.albums;
+    let album = albums.iter().find(|al| al.tracks.len() > 1);
+    let songs = album.expect("an album of several songs").tracks.clone();
+    let song = |a: &App, n: usize| a.lib.index_of(&songs[n]);
+    assert_eq!(a.first_pictured(&songs), song(&a, 0));
+    let key = a.lib.songs[song(&a, 0).unwrap()].key;
+    let _ = a.update(Message::Covers(vec![Done::None { key }]));
+    assert_eq!(a.first_pictured(&songs), song(&a, 1));
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The words of a song whose file was away are read again once it plays.
+#[test]
+fn words_that_could_not_be_read_are_read_again_as_the_song_plays() {
+    let root = scratch("words-away");
+    let (mut a, t) = boot(&root);
+    let id = t[0].id.0.clone();
+    let mut state = lj_player::PlayerState {
+        track: Some(lj_player::TrackDescriptor::from(&t[0])),
+        ..Default::default()
+    };
+    let _ = a.update(Message::Player(Box::new(state.clone())));
+    let _ = a.update(Message::LyricsUnread(id));
+    assert!(a.lyrics_unread && matches!(a.lyrics, Some((_, None))));
+    // Still at rest: not asked again and again.
+    let _ = a.update(Message::Player(Box::new(state.clone())));
+    assert!(a.lyrics_unread);
+    state.playing = true;
+    let _ = a.update(Message::Player(Box::new(state)));
+    assert!(!a.lyrics_unread, "asked for again");
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The automatic picture is the first song's that has one, as on the phone
 /// (PlaylistsTab.kt:375, :444): songs the cover workers found to have none are passed over, the
 /// first one not known yet is the one asked for, and the walk stops after `PICTURE_WALK` songs.

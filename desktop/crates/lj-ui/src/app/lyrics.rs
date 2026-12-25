@@ -54,13 +54,17 @@ pub fn read(path: &Path) -> Result<Option<Lyrics>, ()> {
     Ok(sidecar_lyrics::choose(embedded, read_sidecar(path)))
 }
 
-/// What the lyrics panel shows: as [`read`], a file that cannot be read having none, and lyrics
-/// without a word in them none either (NowPlayingScreen.kt:410).
+/// What the lyrics panel shows: as [`read`], lyrics without a word in them being none
+/// (NowPlayingScreen.kt:410).
+#[allow(clippy::result_unit_err)]
+pub fn read_for_panel(path: &Path) -> Result<Option<Lyrics>, ()> {
+    let has_words = |l: &Lyrics| (l.lines.iter()).any(|x| !lj_tags::kt::is_blank(&x.text));
+    Ok(read(path)?.filter(has_words))
+}
+
+/// [`read_for_panel`], a file that cannot be read having none.
 pub fn for_panel(path: &Path) -> Option<Lyrics> {
-    read(path)
-        .ok()
-        .flatten()
-        .filter(|l| l.lines.iter().any(|x| !lj_tags::kt::is_blank(&x.text)))
+    read_for_panel(path).ok().flatten()
 }
 
 /// macOS does not tell the two forms of a name apart: the song's own finds the file in either.
