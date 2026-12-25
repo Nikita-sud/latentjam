@@ -144,11 +144,11 @@ fn an_album_is_its_most_credited_artists_and_a_tie_the_first_ones() {
         on("MOST", Some("Abe"), 3),
         on("Nobody's", None, 1),
     ];
-    let mut found: Vec<_> = EngineText::new(None, true)
-        .album_artists(&tracks)
-        .into_iter()
-        .collect();
-    found.sort();
-    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
-    assert_eq!(found, [pair("most", "abe"), pair("tied", "zed")]);
+    let text = EngineText::new(None, true);
+    let key = |artist: &str| text.artist_set_of(&credit(artist)).remove(0);
+    assert_ne!(key("Abe"), key("Zed"));
+    let found = text.album_artists(&tracks);
+    assert_eq!(found.get("most"), Some(&key("Abe")));
+    assert_eq!(found.get("tied"), Some(&key("Zed")));
+    assert_eq!(found.len(), 2);
 }
