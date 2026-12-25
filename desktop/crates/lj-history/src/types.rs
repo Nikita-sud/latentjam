@@ -169,7 +169,8 @@ impl ListenOrigin {
 pub struct ListenEvent {
     pub track_id: TrackId,
     pub started_at_ms: i64,
-    /// Furthest playhead position observed.
+    /// Furthest playhead position observed; where the listener left the track is
+    /// [`leaving_position_ms`](ListenEvent::leaving_position_ms).
     pub played_ms: i64,
     pub track_duration_ms: Option<i64>,
     /// Reached 85 % of the track.
@@ -182,6 +183,10 @@ pub struct ListenEvent {
     pub listened_ms: Option<i64>,
     /// None for legacy events recorded before origins were logged.
     pub origin: Option<ListenOrigin>,
+    /// Where the playhead stood when the listen ended, if the listener had gone back from
+    /// [`played_ms`](ListenEvent::played_ms) by then; none when it ended there, and when unknown.
+    /// Only for going on with the track: statistics and SMART do not read it.
+    pub left_at_ms: Option<i64>,
 }
 
 const FORMAT_V1: &str = "v1";
@@ -189,21 +194,23 @@ const FORMAT_V2: &str = "v2";
 const FORMAT_V3: &str = "v3";
 const FORMAT_V4: &str = "v4";
 const FORMAT_V5: &str = "v5";
+const FORMAT_V6: &str = "v6";
 const V4_FIELDS: usize = 12;
 const V5_FIELDS: usize = 14;
+const V6_FIELDS: usize = 15;
 
-fn is_later_version(version: &str) -> bool {
+fn is_later_version(version: &str, than: i32) -> bool {
     match version.strip_prefix('v') {
         // `drop(1).toIntOrNull() ?: 0` on the UTF-16 string.
-        Some(rest) => kotlin::to_int(rest).unwrap_or(0) > 5,
+        Some(rest) => kotlin::to_int(rest).unwrap_or(0) > than,
         None => false,
     }
 }
 
-/// Whether [line] is written in a format later than v5 (told by its first field alone). A later
-/// line that [ListenEvent::parse] reads holds fields after the fourteen this build knows.
+/// Whether [line] is written in a format later than v6 (told by its first field alone). A later
+/// line that [ListenEvent::parse] reads may hold fields this build does not know.
 pub(crate) fn is_later_format(line: &str) -> bool {
-    is_later_version(line.split('|').next().unwrap_or(""))
+    is_later_version(line.split('|').next().unwrap_or(""), 6)
 }
 
 /// `toLongOrNull()?.takeIf { it >= 0 }`.
@@ -231,6 +238,7 @@ impl ListenEvent {
             shuffle_mode: None,
             listened_ms: None,
             origin: None,
+            left_at_ms: None,
         }
     }
 
@@ -254,6 +262,11 @@ impl ListenEvent {
         self.listened_ms.unwrap_or(self.played_ms)
     }
 
+    /// Where the listener left the track, as far as the log knows: the place to go on from.
+    pub fn leaving_position_ms(&self) -> i64 {
+        self.left_at_ms.unwrap_or(self.played_ms)
+    }
+
     /// The shuffle mode as a string slice.
     pub fn shuffle(&self) -> Option<&str> {
         self.shuffle_mode.as_deref()
@@ -275,18 +288,23 @@ impl ListenEvent {
     }
 
     /// The log line: v3 without an origin, v4 with one, v5 when it knows the pick surface or the
-    /// personal flag. Identifiers are hex-escaped before the `|` delimiters are added.
+    /// personal flag, v6 when it knows the place the listener went back to: all of v5's fields, then
+    /// that one, so a build that stops at v5 reads it as its v5 prefix. A listen without an origin
+    /// stays v3 and loses the place. Identifiers are hex-escaped before the `|` delimiters are added.
     pub fn serialize(&self) -> String {
-        let mut fields: Vec<String> = Vec::with_capacity(V5_FIELDS);
-        let v5 = self
-            .origin
-            .as_ref()
-            .is_some_and(|o| o.pick_surface.is_some() || o.personal_changed.is_some());
+        let mut fields: Vec<String> = Vec::with_capacity(V6_FIELDS);
+        let v6 = self.left_at_ms.is_some();
+        let v5 = v6
+            || self
+                .origin
+                .as_ref()
+                .is_some_and(|o| o.pick_surface.is_some() || o.personal_changed.is_some());
         fields.push(
-            match (&self.origin, v5) {
-                (None, _) => FORMAT_V3,
-                (Some(_), true) => FORMAT_V5,
-                (Some(_), false) => FORMAT_V4,
+            match (&self.origin, v5, v6) {
+                (None, _, _) => FORMAT_V3,
+                (Some(_), _, true) => FORMAT_V6,
+                (Some(_), true, false) => FORMAT_V5,
+                (Some(_), false, false) => FORMAT_V4,
             }
             .to_owned(),
         );
@@ -341,14 +359,18 @@ impl ListenEvent {
                         .unwrap_or_default(),
                 );
             }
+            if let Some(left_at_ms) = self.left_at_ms {
+                fields.push(left_at_ms.to_string());
+            }
         }
         fields.join("|")
     }
 
     /// Reads a log line; `None` for a corrupt line or an unknown version (the reader skips it).
     ///
-    /// A line from a version newer than v5 is read as its v5 prefix, because later versions only
-    /// append fields.
+    /// A line from a version newer than v5 is read as its v5 prefix and v6's place, because later
+    /// versions only append fields. A place that is missing or makes no sense is unknown: it costs
+    /// the place, not the listen.
     pub fn parse(line: &str) -> Option<ListenEvent> {
         Self::parse_interned(line, &mut |id| TrackId::new(id), &mut |text| {
             Arc::from(text)
@@ -363,7 +385,13 @@ impl ListenEvent {
         intern_text: &mut dyn FnMut(&str) -> Arc<str>,
     ) -> Option<ListenEvent> {
         let raw: Vec<&str> = line.split('|').collect();
-        let parts: Vec<&str> = if is_later_version(raw[0]) && raw.len() >= V5_FIELDS {
+        let has_v5_prefix = is_later_version(raw[0], 5) && raw.len() >= V5_FIELDS;
+        let left_at = if has_v5_prefix {
+            raw.get(V5_FIELDS).copied()
+        } else {
+            None
+        };
+        let parts: Vec<&str> = if has_v5_prefix {
             let mut parts = Vec::with_capacity(V5_FIELDS);
             parts.push(FORMAT_V5);
             parts.extend_from_slice(&raw[1..V5_FIELDS]);
@@ -454,6 +482,9 @@ impl ListenEvent {
             shuffle_mode: mode.map(|m| intern_text(&m)),
             listened_ms,
             origin,
+            left_at_ms: left_at
+                .and_then(kotlin::to_long)
+                .filter(|at| (0..played_ms).contains(at)),
         })
     }
 }

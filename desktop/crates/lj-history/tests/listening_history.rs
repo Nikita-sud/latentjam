@@ -485,7 +485,7 @@ fn a_start_this_build_does_not_know_reads_as_unknown_without_losing_the_listen()
 #[test]
 fn a_line_from_a_newer_format_keeps_the_fields_this_build_knows() {
     // Later versions only append fields; a downgrade must not drop what a newer build recorded.
-    let newer = v4_line().replacen("v4|", "v6|", 1) + "|SEARCH|1|a field from the future";
+    let newer = v4_line().replacen("v4|", "v7|", 1) + "|SEARCH|1||a field from the future";
     let read = ListenEvent::parse(&newer).expect("newer line");
     let expected = ListenEvent::parse(&v4_line())
         .and_then(|e| e.origin)
@@ -536,6 +536,88 @@ fn a_pick_surface_and_the_personal_flag_round_trip_as_v5_and_older_builds_read_v
     );
     let (before_last, _) = line.rsplit_once('|').unwrap();
     assert_eq!(None, ListenEvent::parse(&format!("{before_last}|x")));
+}
+
+/// The hand-encoded v4 listen, played to 0:09.
+fn played_to_nine_seconds() -> ListenEvent {
+    ListenEvent {
+        played_ms: 9_000,
+        ..ListenEvent::parse(&v4_line()).expect("v4 line")
+    }
+}
+
+#[test]
+fn the_place_the_listener_went_back_to_round_trips_as_v6_behind_the_v5_fields() {
+    let base = played_to_nine_seconds();
+    let v4 = base.serialize();
+    let event = ListenEvent {
+        left_at_ms: Some(7_000),
+        ..base.clone()
+    };
+    // What builds up to v5 read of it: the fourteen fields of v5, the last two unknown here.
+    assert_eq!(v4.replacen("v4|", "v6|", 1) + "|||7000", event.serialize());
+    assert_eq!(Some(event.clone()), ListenEvent::parse(&event.serialize()));
+    assert_eq!(7_000, event.leaving_position_ms());
+    assert_eq!(9_000, base.leaving_position_ms());
+
+    let picked = ListenEvent {
+        origin: event.origin.clone().map(|o| ListenOrigin {
+            pick_surface: Some(PickSurface::Search),
+            personal_changed: Some(true),
+            ..o
+        }),
+        ..event
+    };
+    assert_eq!(
+        v4.replacen("v4|", "v6|", 1) + "|SEARCH|1|7000",
+        picked.serialize()
+    );
+    assert_eq!(
+        Some(picked.clone()),
+        ListenEvent::parse(&picked.serialize())
+    );
+    // A legacy listen has no origin, and gets no empty one for the sake of a place.
+    let legacy = ListenEvent {
+        origin: None,
+        left_at_ms: Some(7_000),
+        ..base
+    };
+    assert!(legacy.serialize().starts_with("v3|"));
+    // A later line's place is read as well.
+    let later = picked.serialize().replacen("v6|", "v7|", 1) + "|a field from the future";
+    assert_eq!(Some(picked), ListenEvent::parse(&later));
+}
+
+#[test]
+fn a_damaged_place_costs_the_place_and_not_the_listen() {
+    let base = played_to_nine_seconds();
+    let v5 = base.serialize().replacen("v4|", "v6|", 1) + "||";
+    // Cut off before the place, empty, no number, below zero, or past the furthest point.
+    for end in ["", "|", "|x", "|-1", "|9000", "|70000"] {
+        let line = format!("{v5}{end}");
+        assert_eq!(Some(base.clone()), ListenEvent::parse(&line), "{line}");
+    }
+    let (short, _) = v5.rsplit_once('|').unwrap();
+    assert_eq!(None, ListenEvent::parse(short), "a v5 field is missing");
+}
+
+#[test]
+fn merging_copies_keeps_the_place_of_their_listens() {
+    let left = ListenEvent {
+        left_at_ms: Some(60_000),
+        ..event_played("copy", 1_000, 90_000).with_origin(ListenOrigin::default())
+    };
+    let store = store_of(vec![left.serialize()]);
+    ListeningHistory::new(store.clone())
+        .move_listens(&HashSet::from([id("copy")]), &id("kept"))
+        .unwrap();
+    assert_eq!(
+        vec![ListenEvent {
+            track_id: id("kept"),
+            ..left
+        }],
+        plain(&ListeningHistory::new(store).all_events().unwrap())
+    );
 }
 
 #[test]

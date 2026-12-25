@@ -399,6 +399,17 @@ pub fn build<'a>(
     ForYouPage { hero, sections }
 }
 
+/// `resumePositionMs`: where to go on with a recording. A listener who went back goes on from
+/// there, not from the furthest point it had reached. A place before [MIN_RESUME_MS] is a restart
+/// (Previous pressed twice restarts the recording on the way to the row before), which must not
+/// cost the place that was reached.
+fn resume_position_ms(event: &ListenEvent) -> i64 {
+    event
+        .left_at_ms
+        .filter(|at| *at >= MIN_RESUME_MS)
+        .unwrap_or(event.played_ms)
+}
+
 impl<'a> Ctx<'a> {
     fn stat(&self, id: &str) -> Option<&'a TrackStats> {
         self.stats.get(id)
@@ -482,7 +493,7 @@ impl<'a> Ctx<'a> {
     }
 
     /// `resumable`: tracks whose newest event left them unfinished past [MIN_RESUME_MS], within
-    /// [RESUME_WINDOW_MS], newest first.
+    /// [RESUME_WINDOW_MS], newest first. Where each goes on from is [resume_position_ms].
     fn resumable(&self) -> Vec<&'a ListenEvent> {
         let mut seen = HashSet::new();
         self.events
@@ -491,9 +502,9 @@ impl<'a> Ctx<'a> {
             .filter(|e| {
                 let duration = e.track_duration_ms.unwrap_or(0);
                 !e.completed
-                    && e.played_ms >= MIN_RESUME_MS
+                    && resume_position_ms(e) >= MIN_RESUME_MS
                     && duration >= MIN_RESUMABLE_DURATION_MS
-                    && duration > e.played_ms
+                    && duration > resume_position_ms(e)
                     && self.now_ms - e.started_at_ms <= RESUME_WINDOW_MS
             })
             .map(|e| &**e)
@@ -507,7 +518,7 @@ impl<'a> Ctx<'a> {
                 !self.excluded.contains(e.track_id.as_str())
                     && self.by_id.contains_key(e.track_id.as_str())
             })
-            .map(|e| (self.by_id[e.track_id.as_str()], e.played_ms))
+            .map(|e| (self.by_id[e.track_id.as_str()], resume_position_ms(e)))
     }
 
     fn mark(&mut self, id: &str) {
@@ -544,7 +555,9 @@ impl<'a> Ctx<'a> {
         }
         let mut left_at: HashMap<&str, i64> = HashMap::new();
         for e in &left {
-            left_at.entry(e.track_id.as_str()).or_insert(e.played_ms);
+            left_at
+                .entry(e.track_id.as_str())
+                .or_insert(resume_position_ms(e));
         }
         let cards = picked
             .iter()

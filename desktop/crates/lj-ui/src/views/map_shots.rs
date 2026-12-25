@@ -391,6 +391,7 @@ fn listen(root: &Path, s: &Stand) {
                 shuffle_mode: None,
                 listened_ms: Some(played),
                 origin: None,
+                left_at_ms: None,
             });
         }
     }

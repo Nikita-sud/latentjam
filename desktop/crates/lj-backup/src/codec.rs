@@ -238,7 +238,7 @@ impl BackupPlaylist {
     }
 }
 
-/// `LocalBackupListenEvent`.
+/// `LocalBackupListenEvent`: a listen without the place it was left at, which no backup carries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BackupListen {
     pub track_reference_id: Arc<str>,

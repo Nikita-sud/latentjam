@@ -147,6 +147,15 @@ fn one_of(counts: &mut HashMap<ListenEvent, usize>, event: &ListenEvent) -> bool
     }
 }
 
+/// `event` without the place it was left at. A backup does not carry the place, so a log restored
+/// from one holds the listen without it.
+fn without_place(event: &ListenEvent) -> ListenEvent {
+    ListenEvent {
+        left_at_ms: None,
+        ..event.clone()
+    }
+}
+
 fn listen_start(cause: Option<StartCause>) -> Option<ListenStart> {
     Some(match cause? {
         StartCause::UserPick => ListenStart::UserPick,
@@ -751,10 +760,11 @@ impl HistoryRecorder {
     /// only once every listen of them is in the log. A listen of the spare file that the first
     /// holds too (an append there that failed only at its sync) is one listen.
     ///
-    /// A listen is told apart by all its fields: two listens of one track that started in the
-    /// same millisecond and played as long are one. A line of a file that is no listen (a
-    /// damaged one, the end of a write a stop cut off) is not lost: that file is kept aside,
-    /// under `<name>.bad`, instead of removed.
+    /// A listen is told from the log's by all its fields but the place it was left at
+    /// ([`without_place`]): two listens of one track that started in the same millisecond and
+    /// played as long are one. A line of a file that is no listen (a damaged one, the end of a
+    /// write a stop cut off) is not lost: that file is kept aside, under `<name>.bad`, instead of
+    /// removed.
     ///
     /// Not while a "Clear history" is unfinished: the files may hold listens it is still to
     /// clear, and those must not get into the log. The listens held since stay there meanwhile.
@@ -792,7 +802,7 @@ impl HistoryRecorder {
         match self.history.all_events() {
             Ok(all) => {
                 for event in all.iter().filter(|e| starts.contains(&e.started_at_ms)) {
-                    *in_log.entry((**event).clone()).or_default() += 1;
+                    *in_log.entry(without_place(event)).or_default() += 1;
                 }
             }
             Err(e) => {
@@ -801,7 +811,7 @@ impl HistoryRecorder {
             }
         }
         for event in events {
-            if one_of(&mut in_log, &event) {
+            if one_of(&mut in_log, &without_place(&event)) {
                 continue;
             }
             if let Err(e) = self.history.record(event) {
@@ -1371,6 +1381,25 @@ mod tests {
         std::fs::write(dir.join(HELD_LISTENS_FILE), &held).unwrap();
         let recorder = HistoryRecorder::in_directory(&dir);
         assert_eq!(ids(&recorder), ["old", "a", "b"]);
+        assert!(!dir.join(HELD_LISTENS_FILE).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A held listen that is in the log already is not added again when the log was put back from
+    /// a backup since, which does not carry the place the listener went back to.
+    #[test]
+    fn a_held_listen_restored_without_its_place_is_not_added_twice() {
+        let dir = scratch("held-place");
+        let plain = listen("a", 3_000).with_origin(lj_history::types::ListenOrigin::default());
+        let left = ListenEvent {
+            left_at_ms: Some(20_000),
+            ..plain.clone()
+        };
+        let log = plain.serialize() + "\n";
+        std::fs::write(dir.join("listening_history.log"), &log).unwrap();
+        std::fs::write(dir.join(HELD_LISTENS_FILE), left.serialize() + "\n").unwrap();
+        let recorder = HistoryRecorder::in_directory(&dir);
+        assert_eq!(ids(&recorder), ["a"]);
         assert!(!dir.join(HELD_LISTENS_FILE).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }

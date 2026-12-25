@@ -326,6 +326,10 @@ impl HistorySessionTracker {
                 personal_changed: (self.personal_changed)
                     .filter(|_| self.smart_plan_position.is_some()),
             }),
+            // A clock that reads a little less is no step back, and 0 is also what a player that
+            // stopped reports.
+            left_at_ms: Some(self.last_position_ms)
+                .filter(|at| *at > 0 && self.max_position_ms - *at > MAX_POSITION_DRIFT_MS),
         })
     }
 

@@ -9,6 +9,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
+use super::super::library_layout::EXACT_MAX_TRACKS;
 use super::*;
 
 // ------------------------------------------------------------------ MapRebuildResumeTest.kt
@@ -529,6 +530,64 @@ fn a_background_rebuild_revision_reloads_the_layout_from_disk() {
         .unwrap()
         .unwrap();
     assert!(Arc::ptr_eq(&swapped, &kept));
+}
+
+/// The layout a recompute starts from: one shown at revision 0, `disk` stored since, then the
+/// library changed.
+fn warm_start(ids: &[String], disk: &StoredLibraryLayout, revision: u64) -> StoredLibraryLayout {
+    let mut cache = MapLayoutCache::default();
+    layout(&mut cache, ids, 10, || Ok(stored(10, ids)), no_recompute)
+        .unwrap()
+        .unwrap();
+    let mut start: Option<StoredLibraryLayout> = None;
+    let mut load = || -> Result<StoredLibraryLayout, &'static str> { Ok(disk.clone()) };
+    cache
+        .layout(
+            ids,
+            30,
+            &mut load,
+            &mut |previous: &StoredLibraryLayout| {
+                start = Some(previous.clone());
+                Ok(Some(stored(30, ids)))
+            },
+            Duration::ZERO,
+            None,
+            revision,
+        )
+        .unwrap()
+        .unwrap();
+    start.expect("a recompute")
+}
+
+/// A library one track past the exact layout, and the layout a rebuild stored for it.
+fn rebuilt_library() -> (Vec<String>, StoredLibraryLayout) {
+    let ids: Vec<String> = (0..=EXACT_MAX_TRACKS).map(|i| format!("t{i}")).collect();
+    let rebuilt = StoredLibraryLayout {
+        positions: ids.iter().map(|id| (id.clone(), [0.7, 0.1])).collect(),
+        fingerprint: Some(20),
+    };
+    (ids, rebuilt)
+}
+
+#[test]
+fn a_library_changed_after_a_background_rebuild_starts_from_the_rebuilt_layout() {
+    let (ids, rebuilt) = rebuilt_library();
+    assert!(warm_start(&ids, &rebuilt, 1) == rebuilt);
+}
+
+#[test]
+fn without_a_rebuilt_layout_to_start_from_the_one_in_memory_is_kept() {
+    let (ids, other) = rebuilt_library();
+    // No rebuild ran: the disk may only be behind, after a failed save.
+    assert_eq!(Some(10), warm_start(&ids, &other, 0).fingerprint);
+    // A rebuild ran, and its layout cannot be read.
+    assert_eq!(Some(10), warm_start(&ids, &missing(), 1).fingerprint);
+    // A library small enough for the exact layout has no refresh state its start would have to
+    // match.
+    assert_eq!(
+        Some(10),
+        warm_start(&ab(), &stored(20, &ab()), 1).fingerprint
+    );
 }
 
 #[test]

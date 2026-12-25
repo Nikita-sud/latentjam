@@ -428,13 +428,13 @@ impl Stores {
     }
 }
 
-/// Whether a log line is written in a format later than v5, told by its first field alone (the
-/// listening history's own test: such a line is read as its v5 fields and kept verbatim).
+/// Whether a log line is written in a format later than v6, told by its first field alone (the
+/// listening history's own test: such a line is read as its v6 fields and kept verbatim).
 fn is_later_history_format(line: &str) -> bool {
     line.split('|')
         .next()
         .and_then(|version| version.strip_prefix('v'))
-        .is_some_and(|rest| kotlin::to_int(rest).unwrap_or(0) > 5)
+        .is_some_and(|rest| kotlin::to_int(rest).unwrap_or(0) > 6)
 }
 
 /// Whether the listening history keeps `line` as it is: a line it cannot read (`event` is none; an
@@ -949,13 +949,15 @@ pub fn merged_favorites(current: &[TrackId], restored: &[TrackId]) -> Vec<TrackI
     out
 }
 
-/// What tells two listens apart in a merge: the record without the pick surface and personal flag.
+/// What tells two listens apart in a merge: the record without the pick surface and personal flag,
+/// which a v11 backup does not carry, and without the place it was left at, which none does.
 fn merge_key(event: &ListenEvent) -> ListenEvent {
     let mut key = event.clone();
     if let Some(origin) = key.origin.as_mut() {
         origin.pick_surface = None;
         origin.personal_changed = None;
     }
+    key.left_at_ms = None;
     key
 }
 
@@ -979,8 +981,8 @@ impl PartialEq for Merged {
 
 impl Eq for Merged {}
 
-/// `mergeHistoryLog`: the union, a listen identified by its record without the pick surface and
-/// personal flag, ordered by start (stable: the device's before the file's). Those of `imported`
+/// `mergeHistoryLog`: the union, a listen identified by its [`merge_key`] (of two copies the
+/// device's stays), ordered by start (stable: the device's before the file's). Those of `imported`
 /// are made one at a time, so a log brought back to its device is not held a second time.
 fn merge_history(
     existing: &[Arc<ListenEvent>],
@@ -1008,6 +1010,7 @@ fn listen_event(event: &BackupListen, track: &TrackId) -> ListenEvent {
         shuffle_mode: event.shuffle_mode.clone(),
         listened_ms: event.listened_ms,
         origin: event.origin.clone(),
+        left_at_ms: None,
     }
 }
 
