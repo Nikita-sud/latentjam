@@ -17,7 +17,7 @@ use std::time::Instant;
 use block2::RcBlock;
 use lj_core::{Artwork, MediaButton, MediaControls, NowPlaying};
 use objc2::encode::{Encode, Encoding};
-use objc2::rc::{Allocated, Retained};
+use objc2::rc::{autoreleasepool, Allocated, Retained};
 use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
 use objc2_foundation::{NSDictionary, NSNumber, NSString};
@@ -159,9 +159,11 @@ impl SystemMediaControls {
 
 impl SystemMediaControls {
     fn publish(&mut self, now: Option<&NowPlaying>, at: Instant) {
+        // With a pool of its own, as `set_artwork`: the player's thread has none, and what the
+        // frameworks leave to one would stay for as long as the program runs.
         // SAFETY: the dictionary holds only the value types the documented keys expect (strings,
         // numbers and the artwork object), and the centre copies it.
-        unsafe {
+        autoreleasepool(|_| unsafe {
             let center = MPNowPlayingInfoCenter::defaultCenter();
             match now {
                 Some(now) => {
@@ -178,7 +180,7 @@ impl SystemMediaControls {
                     center.setPlaybackState(MPNowPlayingPlaybackState::Stopped);
                 }
             }
-        }
+        });
         self.published = now.map(|n| (n.clone(), at));
     }
 }
@@ -203,7 +205,7 @@ impl MediaControls for SystemMediaControls {
     }
 
     fn set_artwork(&mut self, artwork: Option<Artwork>) {
-        self.cover = artwork.as_ref().and_then(cover_from);
+        self.cover = autoreleasepool(|_| artwork.as_ref().and_then(cover_from));
         // The cover of a track comes after the track itself was published (it is read from the
         // file in the background), so what the system shows is published again with it, at the
         // position the track has reached by now.
