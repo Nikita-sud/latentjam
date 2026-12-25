@@ -26,6 +26,7 @@ use std::path::Path;
 use iced::advanced::widget::operation::{self, Operation, Outcome};
 use iced::advanced::widget::Id;
 use iced::{Rectangle, Vector};
+use lj_library::text_unicode::{normalize_unicode, UnicodeForm};
 use lj_tags::sidecar_lyrics::{self, MAX_BYTES};
 use lj_tags::{LyricLine, Lyrics};
 
@@ -62,12 +63,36 @@ pub fn for_panel(path: &Path) -> Option<Lyrics> {
         .filter(|l| l.lines.iter().any(|x| !lj_tags::kt::is_blank(&x.text)))
 }
 
+/// macOS does not tell the two forms of a name apart: the song's own finds the file in either.
+const EVERY_FORM: bool = !cfg!(target_os = "macos");
+
+/// The names a `.lrc` beside the song `audio_file_name` may have (`SidecarLyrics.candidateNames`).
+/// With `every_form` a name with marked letters is also looked for with its marks written the other
+/// way, "é" as one character or as "e" and a mark: a song copied from a Mac and a `.lrc` saved
+/// elsewhere differ in that, and Linux and Windows compare names character by character. The song's
+/// own spelling comes first, and a name without such letters keeps its two candidates.
+fn sidecar_names(audio_file_name: &str, every_form: bool) -> Vec<String> {
+    let mut spellings = vec![audio_file_name.to_owned()];
+    // Below U+00C0 no character is a mark, and none has another form.
+    if every_form && audio_file_name.chars().any(|c| c >= '\u{C0}') {
+        for form in [UnicodeForm::Nfc, UnicodeForm::Nfd] {
+            let other = normalize_unicode(audio_file_name, form);
+            if !spellings.contains(&other) {
+                spellings.push(other);
+            }
+        }
+    }
+    (spellings.iter())
+        .flat_map(|name| sidecar_lyrics::candidate_names(name))
+        .collect()
+}
+
 /// The first `.lrc` beside `audio` that decodes, in the order of `candidateNames`
 /// (TrackLyrics.android.kt:96 `readSiblingFile`): a candidate that is not a file, is larger than
 /// [`MAX_BYTES`], cannot be read or decoded is passed over for the next.
 pub fn read_sidecar(audio: &Path) -> Option<Lyrics> {
     let (dir, name) = (audio.parent()?, audio.file_name()?);
-    sidecar_lyrics::candidate_names(&name.to_string_lossy())
+    sidecar_names(&name.to_string_lossy(), EVERY_FORM)
         .into_iter()
         .find_map(|n| {
             let path = dir.join(n);
@@ -90,12 +115,13 @@ fn read_at_most(path: &Path, limit: usize) -> std::io::Result<Vec<u8>> {
 }
 
 /// Each present `.lrc` candidate's name, size and modification time beside `audio`; "" when
-/// there is none (LyricsFolderDocuments.kt:97 `siblingFingerprint`).
+/// there is none (LyricsFolderDocuments.kt:97 `siblingFingerprint`). Two looks at the disk per song,
+/// four for a name with marked letters.
 pub fn sidecar_fingerprint(audio: &Path) -> String {
     let (Some(dir), Some(name)) = (audio.parent(), audio.file_name()) else {
         return String::new();
     };
-    sidecar_lyrics::candidate_names(&name.to_string_lossy())
+    sidecar_names(&name.to_string_lossy(), EVERY_FORM)
         .into_iter()
         .filter_map(|n| {
             let m = std::fs::metadata(dir.join(&n)).ok()?;
@@ -705,6 +731,29 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod name_tests {
+    use super::sidecar_names;
+
+    #[test]
+    fn a_name_with_marked_letters_is_also_looked_for_in_its_other_form() {
+        let (composed, apart) = ("Caf\u{e9}", "Cafe\u{301}");
+        for (song, other) in [(composed, apart), (apart, composed)] {
+            let file = format!("{song}.mp3");
+            let own = [format!("{song}.lrc"), format!("{song}.LRC")];
+            let others = [format!("{other}.lrc"), format!("{other}.LRC")];
+            assert_eq!(sidecar_names(&file, false), own);
+            assert_eq!(sidecar_names(&file, true), [own, others].concat());
+        }
+        // Nothing to compose or take apart: no further file is asked for.
+        for plain in ["Song", "Кафель", "東京"] {
+            let own = [format!("{plain}.lrc"), format!("{plain}.LRC")];
+            assert_eq!(sidecar_names(&format!("{plain}.mp3"), true), own);
+        }
+        assert!(sidecar_names("Caf\u{e9}.lrc", true).is_empty());
+    }
+}
+
 #[cfg(all(test, unix))]
 mod file_tests {
     use super::*;
@@ -740,6 +789,26 @@ mod file_tests {
         std::fs::create_dir(dir.join("Song.lrc")).unwrap();
         assert_eq!(read_sidecar(&song), None);
         assert_eq!(sidecar_fingerprint(&song), "");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_lrc_named_in_the_other_spelling_of_the_songs_letters_is_found() {
+        let dir = scratch("forms");
+        for (n, (song, lyrics)) in [("Caf\u{e9}", "Cafe\u{301}"), ("Cafe\u{301}", "Caf\u{e9}")]
+            .into_iter()
+            .enumerate()
+        {
+            let dir = dir.join(n.to_string());
+            std::fs::create_dir_all(&dir).unwrap();
+            let song = dir.join(format!("{song}.mp3"));
+            assert_eq!(sidecar_fingerprint(&song), "");
+            std::fs::write(dir.join(format!("{lyrics}.lrc")), "[00:01.00]Hello").unwrap();
+            let found = read_sidecar(&song).expect("the other spelling");
+            assert_eq!(found.lines[0].text, "Hello");
+            // The search reads the song again for it.
+            assert_ne!(sidecar_fingerprint(&song), "");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
