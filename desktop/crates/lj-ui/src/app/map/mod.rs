@@ -178,7 +178,6 @@ pub struct MapState {
     pub picture: Option<Picture>,
     /// Pictures are drawn on the window's thread (the picture tests).
     pub draw_here: bool,
-    launch: u64,
     pub counters: Counters,
     labels: RefCell<Option<Arc<LabelSet>>>,
     /// Where the canvas was last drawn in the window (the picture tests read pixels by it).
@@ -757,7 +756,14 @@ impl App {
             Mp::SmartRegion => self.map_smart_region(),
             Mp::Planned(p) => {
                 let (launch, seen, seed, name, plan) = *p;
-                if launch != self.map.launch || seen != self.ps.user_starts {
+                // A newer planned start, or music the listener started while SMART planned, wins.
+                if launch != self.launch || seen != self.ps.user_starts {
+                    return Task::none();
+                }
+                let from = QueueSource::named(QueueSourceKind::Map, name);
+                // SMART switched off meanwhile: as For You's planned starts.
+                if !self.settings.smart_enabled {
+                    self.play_library_from(from, seed, None, Some(seen));
                     return Task::none();
                 }
                 let (rest, positions) = match plan {
@@ -767,7 +773,7 @@ impl App {
                 let mut tracks = Vec::with_capacity(rest.len() + 1);
                 tracks.push(seed);
                 tracks.extend(rest);
-                self.start_from(Some(QueueSource::named(QueueSourceKind::Map, name)));
+                self.start_from(Some(from));
                 self.send(Command::PlayPlanned {
                     tracks,
                     index: 0,
@@ -954,8 +960,7 @@ impl App {
             return Task::none();
         };
         let seed = Row::from(&self.lib.core[song]);
-        self.map.launch += 1;
-        let launch = self.map.launch;
+        let launch = self.next_launch();
         let seen = self.ps.user_starts;
         let smart = self.deps.smart.clone();
         let length = self.settings.smart_queue_length;

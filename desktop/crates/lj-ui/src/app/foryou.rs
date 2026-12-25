@@ -256,8 +256,6 @@ pub struct ForYou {
     reported: HashSet<(String, &'static str, i64)>,
     /// What the last count of the cards on screen saw.
     seen_at: Option<(usize, i32, i32, i32, u64)>,
-    /// The newest For You start: an older one's plan is dropped (`ForYouPlaybackLauncher`).
-    launch: u64,
     /// Each row's scroll across, and the row under the pointer (its arrows show).
     pub row_x: HashMap<usize, f32>,
     pub hover: Option<usize>,
@@ -301,7 +299,6 @@ impl ForYou {
             ))),
             reported: HashSet::new(),
             seen_at: None,
-            launch: 0,
             row_x: HashMap::new(),
             hover: None,
             cursor: None,
@@ -570,10 +567,22 @@ impl App {
         self.fy.pending.is_some()
     }
 
-    /// The newest For You start's number (the tests).
+    /// A planned start from this track, as the hero and "Play similar" ask for it (the tests).
     #[cfg(test)]
-    pub fn foryou_launch(&self) -> u64 {
-        self.fy.launch
+    pub fn foryou_test_ask(&mut self, seed: &str) -> Task<Message> {
+        self.foryou_planned(seed, None)
+    }
+
+    /// The newest start's number (the tests).
+    #[cfg(test)]
+    pub fn newest_launch(&self) -> u64 {
+        self.launch
+    }
+
+    /// The number of a start made now; plans asked for before it are dropped.
+    pub(super) fn next_launch(&mut self) -> u64 {
+        self.launch += 1;
+        self.launch
     }
 
     fn foryou_inputs(&self) -> Inputs {
@@ -716,8 +725,8 @@ impl App {
             }
             Fy::Planned(p) => self.foryou_planned_ready(*p),
             Fy::Continuation(launch, row, plan) => {
-                // A newer For You start owns the queue; SMART switched off meanwhile plans nothing.
-                if launch != self.fy.launch || !self.settings.smart_enabled {
+                // A newer start owns the queue; SMART switched off meanwhile plans nothing.
+                if launch != self.launch || !self.settings.smart_enabled {
                     return Task::none();
                 }
                 let Some(plan) = plan else {
@@ -850,8 +859,7 @@ impl App {
             return Task::none();
         }
         let index = index.min(rows.len() - 1);
-        self.fy.launch += 1;
-        let launch = self.fy.launch;
+        let launch = self.next_launch();
         self.start_from(Some(QueueSource {
             name: title,
             ..QueueSource::of(QueueSourceKind::ForYou)
@@ -888,11 +896,11 @@ impl App {
             return Task::none();
         };
         let seed = Row::from(&self.lib.core[song]);
-        self.fy.launch += 1;
-        let launch = self.fy.launch;
+        let launch = self.next_launch();
         let seen = self.ps.user_starts;
         if !self.settings.smart_enabled {
-            self.foryou_without_smart(seed, resume_at_ms);
+            let from = QueueSource::of(QueueSourceKind::ForYou);
+            self.play_library_from(from, seed, resume_at_ms, None);
             return Task::none();
         }
         let smart = self.deps.smart.clone();
@@ -913,12 +921,13 @@ impl App {
     }
 
     fn foryou_planned_ready(&mut self, p: Planned) -> Task<Message> {
-        // A newer For You start, or music the listener started while SMART planned, wins.
-        if p.launch != self.fy.launch || p.seen != self.ps.user_starts {
+        // A newer planned start, or music the listener started while SMART planned, wins.
+        if p.launch != self.launch || p.seen != self.ps.user_starts {
             return Task::none();
         }
         if !self.settings.smart_enabled {
-            self.foryou_without_smart(p.seed, p.resume_at_ms);
+            let from = QueueSource::of(QueueSourceKind::ForYou);
+            self.play_library_from(from, p.seed, p.resume_at_ms, Some(p.seen));
             return Task::none();
         }
         let (rest, positions) = match p.plan {
@@ -940,9 +949,16 @@ impl App {
         Task::none()
     }
 
-    /// `playLibraryFrom`: the track and the library on from it in the Tracks page's order.
-    fn foryou_without_smart(&mut self, seed: Row, resume_at_ms: Option<i64>) {
-        self.start_from(Some(QueueSource::of(QueueSourceKind::ForYou)));
+    /// `playLibraryFrom`: the track and the library on from it in the Tracks page's order. A start
+    /// that waited for its plan gives the count of starts it was asked at.
+    pub(super) fn play_library_from(
+        &mut self,
+        source: QueueSource,
+        seed: Row,
+        resume_at_ms: Option<i64>,
+        unless_started_since: Option<u64>,
+    ) {
+        self.start_from(Some(source));
         let (lib, (by, dir)) = (Arc::clone(&self.lib), self.track_sort);
         self.outbox.send_made(self.lib.core.len(), move || {
             let sections = super::library::track_sections(&lib, by, dir);
@@ -964,7 +980,7 @@ impl App {
                 index,
                 positions: HashMap::new(),
                 resume_at_ms,
-                unless_started_since: None,
+                unless_started_since,
                 smart_mode: false,
             }
         });
