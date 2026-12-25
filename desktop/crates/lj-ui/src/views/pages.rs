@@ -1018,6 +1018,12 @@ fn search<'a>(app: &'a App, f: &Frame) -> El<'a> {
         // (and the typing) when the first letter swaps the hint for results.
         return main_area(app, head, body, true);
     }
+    // The songs are still on their way: nothing was searched yet.
+    if let Some(progress) = app.scanning.as_ref().filter(|_| app.lib.core.is_empty()) {
+        let words = s::scan_progress(progress.done, progress.found);
+        let body = empty_state(p, s::reading_library(), &words, None);
+        return main_area(app, head, body, true);
+    }
     // While a search runs with no answer to show yet, nothing ("No matches" is only said of an
     // answer); the progress line follows once it lasts (`app::search`).
     if app.list.sections.count() == 0 && !app.search_answer_waits() {

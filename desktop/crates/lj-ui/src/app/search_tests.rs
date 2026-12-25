@@ -610,3 +610,39 @@ fn songs_are_found_by_the_words_of_their_lyrics() {
     drop(b);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// "No matches" is said of a library that was searched, not of one still being read.
+#[test]
+fn a_library_not_read_yet_is_not_said_to_have_no_match() {
+    let root = scratch("not-read");
+    let (mut a, _) = App::boot(deps(&root));
+    a.size = Size::new(1280.0, 900.0);
+    a.settings.smart_enabled = false;
+    a.scanning = Some(Default::default());
+    typed(&mut a, "zombie");
+    a.search_run_all();
+    let reading = crate::strings::reading_library();
+    let none = crate::strings::search_none("zombie");
+    let says = |a: &App, words: &str| texts(a).iter().any(|t| t == words);
+    assert!(says(&a, reading) && !says(&a, &none));
+
+    // The songs are there, their index is not yet.
+    let lib = Arc::new(Lib::build(Arc::from(tracks(&root.join("music")))));
+    let _ = a.update(Message::LibraryReady(a.scan_generation, lib));
+    assert!(!says(&a, reading) && !says(&a, &none));
+    a.search_run_all();
+    assert_eq!(shown(&a), ["Zombie"]);
+    typed(&mut a, "qqqqqq");
+    a.search_run_all();
+    assert!(says(&a, &crate::strings::search_none("qqqqqq")));
+    drop(a);
+
+    // A library that is empty, with no scan under way, has no match.
+    let (mut a, _) = App::boot(deps(&root));
+    a.size = Size::new(1280.0, 900.0);
+    typed(&mut a, "zombie");
+    a.search_run_all();
+    assert!(says(&a, &none));
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}

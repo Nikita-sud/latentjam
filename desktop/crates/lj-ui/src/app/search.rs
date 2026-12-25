@@ -643,6 +643,17 @@ impl App {
                 tasks.push(self.rerun());
             } else {
                 let old = self.searching.index.clone();
+                if old.as_ref().is_some_and(|i| i.songs().is_empty()) {
+                    // The first songs: an answer over none of them, given or on its way, is not
+                    // one for this library.
+                    let st = &mut self.searching;
+                    st.cancel.store(true, Relaxed);
+                    st.run += 1;
+                    st.running = false;
+                    st.index = None;
+                    st.result_query.clear();
+                    tasks.push(self.settle(false));
+                }
                 tasks.push(self.schedule(Job::Index { lib, old }));
             }
             if open && self.searching.open {
