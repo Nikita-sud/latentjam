@@ -881,6 +881,10 @@ impl Worker {
             Input::Settings(settings) => {
                 let variety_changed = settings.artist_variety != self.settings.artist_variety;
                 self.settings = settings;
+                if !settings.enabled {
+                    // Read again for the next search by meaning.
+                    self.text_encoder = None;
+                }
                 if !settings.enabled && self.engine.is_some() {
                     // A plain player holds no SMART: the tables, the snapshot and the knowledge
                     // pack go (some 47 MB at 3,000 tracks); switched on, they are read again.
