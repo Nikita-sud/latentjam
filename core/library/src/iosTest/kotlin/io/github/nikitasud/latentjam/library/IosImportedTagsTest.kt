@@ -81,6 +81,35 @@ class IosImportedTagsTest {
     }
 
     @Test
+    fun aShortSongWhoseAlbumIsClearedStaysInTheLibrary() {
+        val root = NSTemporaryDirectory() + "latentjam-tags-test-${NSUUID().UUIDString}"
+        for (folder in listOf("Documents", "Support")) {
+            assertTrue(manager.createDirectoryAtPath("$root/$folder", true, null, null))
+        }
+        fun write(name: String, vararg comments: Pair<String, String>) =
+            assertTrue(manager.createFileAtPath("$root/Documents/$name", silentOpus(2, comments.toList()).toNSData(), null))
+        fun library() = IosMusicLibrary(caches = { null }, appSupport = { "$root/Support" })
+        fun names(library: IosMusicLibrary) = library.scan("$root/Documents").map { it.id.value }
+        try {
+            write("skit.opus", "ALBUM" to "Album", "TITLE" to "Skit")
+            write("alert.opus", "TITLE" to "Alert")
+            val open = library()
+            assertEquals(listOf("skit.opus"), names(open))
+            write("skit.opus", "TITLE" to "Skit")
+            assertEquals(listOf("skit.opus"), names(open))
+            // Nor does it go at the next launch, or after an update, which reads every file anew.
+            assertEquals(listOf("skit.opus"), names(library()))
+            // Deleted, it is forgotten: another file of its name is judged by itself.
+            assertTrue(manager.removeItemAtPath("$root/Documents/skit.opus", null))
+            assertEquals(emptyList(), names(open))
+            write("skit.opus", "TITLE" to "Alert")
+            assertEquals(emptyList(), names(library()))
+        } finally {
+            manager.removeItemAtPath(root, null)
+        }
+    }
+
+    @Test
     fun theArtistIsReadWhereverTheAlbumArtistStands() {
         val albumArtistFirst = listOf(
             "ALBUM" to "Compilation", "ALBUMARTIST" to "Various Artists", "ARTIST" to "Singer", "TITLE" to "Song",

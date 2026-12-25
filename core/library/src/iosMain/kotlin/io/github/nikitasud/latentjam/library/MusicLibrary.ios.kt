@@ -131,6 +131,13 @@ internal class IosMusicLibrary(
      */
     private val coverNotWritten = mutableSetOf<String>()
 
+    /**
+     * Relative paths of songs that were listed for their album or genre ([isLikelyMusic]) and lost it since: the
+     * listener cleared the tag, and the song went out of every list with no way in the app to put it back. Null until
+     * read. Kept in Application Support, not with the stored scan: an update or a short disk throws that away.
+     */
+    private var listedForTags: MutableSet<String>? = null
+
     /** Whether the stored scan was asked for: once, before the first walk. */
     private var storedScanLoaded = false
 
@@ -588,6 +595,8 @@ internal class IosMusicLibrary(
         }
         val found = mutableListOf<TrackDescriptor>()
         val live = mutableSetOf<String>()
+        val kept = listedForTags ?: readListedForTags().also { listedForTags = it }
+        var keptChanged = false
         var changed = false
         var readSinceStored = 0
 
@@ -614,7 +623,7 @@ internal class IosMusicLibrary(
             live += relativePath
             val cached = cache[relativePath]
             if (cached != null && cached.entry.sizeBytes == sizeBytes && cached.entry.modifiedAtMs == modifiedAtMs) {
-                if (cached.descriptor.isLikelyMusic(relativePath)) found += cached.descriptor
+                if (relativePath in kept || cached.descriptor.isLikelyMusic(relativePath)) found += cached.descriptor
                 continue
             }
 
@@ -635,13 +644,21 @@ internal class IosMusicLibrary(
                 readSinceStored = 0
                 storeScan()
             }
-            if (descriptor.isLikelyMusic(relativePath)) found += descriptor
+            val likelyMusic = descriptor.isLikelyMusic(relativePath)
+            if (!likelyMusic && cached != null && cached.descriptor.isTagged() &&
+                cached.descriptor.isLikelyMusic(relativePath) && kept.add(relativePath)
+            ) {
+                keptChanged = true
+            }
+            if (likelyMusic || relativePath in kept) found += descriptor
         }
 
         // Drop entries for files the user has since deleted, so the cache cannot
         // grow without bound across a long session of importing and removing.
         if (cache.keys.retainAll(live)) changed = true
         coverNotWritten.retainAll(live)
+        if (kept.retainAll(live)) keptChanged = true
+        if (keptChanged) storeListedForTags(kept)
         if (changed) storeScan()
         if (changed || !coversSwept) {
             coversSwept = true
@@ -975,9 +992,24 @@ internal class IosMusicLibrary(
         // Files inside `Documents/Imported` were explicitly imported by LatentJam's own picker
         // (including short video-extracted audio without album/genre tags), so keep any non-zero duration clip there.
         if (normalized.startsWith("/imported/") && (durationMs ?: 0L) > 0L) return true
-        val explicitlyTagged = !album.isNullOrBlank() || !genre.isNullOrBlank()
-        if (explicitlyTagged) return true
+        if (isTagged()) return true
         return durationMs?.let { it >= MIN_UNTAGGED_MUSIC_DURATION_MS } == true
+    }
+
+    private fun TrackDescriptor.isTagged(): Boolean = !album.isNullOrBlank() || !genre.isNullOrBlank()
+
+    private fun listedForTagsPath(): String? = appSupport()?.let { IosPaths.child(it, LISTED_FOR_TAGS_FILE_NAME) }
+
+    private fun readListedForTags(): MutableSet<String> = try {
+        listedForTagsPath()?.let(::readLinesOrEmpty).orEmpty().mapNotNullTo(mutableSetOf(), ::decodeHexString)
+    } catch (_: IllegalStateException) {
+        mutableSetOf()
+    }
+
+    /** A failed write costs only the memory of it after the next update of the app. */
+    private fun storeListedForTags(paths: Set<String>) {
+        val path = listedForTagsPath() ?: return
+        writeText(path, paths.sorted().joinToString("\n", transform = String::encodeHexString))
     }
 
     private companion object {
@@ -1017,6 +1049,7 @@ internal class IosMusicLibrary(
         /** Namespace shared with the iOS playback controller. */
         const val MEDIA_ID_PREFIX = "ios-media:"
         const val HIDDEN_FILE_NAME = "hidden_tracks.txt"
+        const val LISTED_FOR_TAGS_FILE_NAME = "listed_for_tags.txt"
         const val EXCLUDED_SOURCES_FILE_NAME = "excluded_music_sources.txt"
         const val DEVICE_MUSIC_SOURCE_ID = "ios:music"
         const val IMPORTED_SOURCE_PREFIX = "ios:folder:"
