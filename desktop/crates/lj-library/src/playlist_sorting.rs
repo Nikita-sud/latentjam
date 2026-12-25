@@ -78,7 +78,9 @@ pub fn sort(
         PlaylistSort::Album => by_album(stored, direction),
         PlaylistSort::Duration => {
             let mut sorted = stored.to_vec();
-            sorted.sort_by(|l, r| compare_missing_last(l.duration_ms, r.duration_ms, direction));
+            // The scan gives a length it could not read as 0.
+            let known = |t: &Track| t.duration_ms.filter(|&ms| ms > 0);
+            sorted.sort_by(|l, r| compare_missing_last(known(l), known(r), direction));
             sorted
         }
         PlaylistSort::Plays => {

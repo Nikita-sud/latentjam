@@ -408,16 +408,17 @@ fn duration_runs_shortest_first_and_unknown_lengths_stay_last() {
     let stored = vec![
         dur("long", Some(400_000)),
         dur("unknown", None),
+        dur("zero", Some(0)),
         dur("short", Some(90_000)),
         dur("mid-a", Some(200_000)),
         dur("mid-b", Some(200_000)),
     ];
     assert_eq!(
-        strings(&["short", "mid-a", "mid-b", "long", "unknown"]),
+        strings(&["short", "mid-a", "mid-b", "long", "unknown", "zero"]),
         sorted(&stored, PlaylistSort::Duration)
     );
     assert_eq!(
-        strings(&["long", "mid-a", "mid-b", "short", "unknown"]),
+        strings(&["long", "mid-a", "mid-b", "short", "unknown", "zero"]),
         sorted_in(&stored, PlaylistSort::Duration, DESC)
     );
 }

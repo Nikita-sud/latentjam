@@ -630,6 +630,36 @@ pub struct HiddenRow {
     pub artist: String,
 }
 
+/// Every folder that holds tracks itself, by name and then by path, as the phone's list of folders
+/// (LibraryCatalog.kt). Names with nothing to sort by stay last from Z to A too.
+fn flat_folders(tree: &FolderTree, dir: SongSortDirection) -> Vec<Arc<FolderNode>> {
+    use lj_library::song_sorting::{bucket, sort_key};
+    fn walk(n: &Arc<FolderNode>, out: &mut Vec<Arc<FolderNode>>) {
+        if !n.tracks.is_empty() && !n.path.is_empty() {
+            out.push(n.clone());
+        }
+        for c in &n.folders {
+            walk(c, out);
+        }
+    }
+    let mut nodes = Vec::new();
+    walk(&tree.root, &mut nodes);
+    let mut keyed: Vec<(String, String, Arc<FolderNode>)> = nodes
+        .into_iter()
+        .map(|n| (sort_key(Some(n.name())), sort_key(Some(&n.path)), n))
+        .collect();
+    let compare = lj_library::kt::compare_utf16;
+    keyed.sort_by(|a, b| compare(&a.0, &b.0).then_with(|| compare(&a.1, &b.1)));
+    let nodes = keyed.into_iter().map(|(_, _, n)| n);
+    if dir == SongSortDirection::Ascending {
+        return nodes.collect();
+    }
+    let (mut named, unnamed): (Vec<_>, Vec<_>) = nodes.partition(|n| bucket(Some(n.name())) != "?");
+    named.reverse();
+    named.extend(unnamed);
+    named
+}
+
 /// How many hidden tracks the list shows at first, and more at each "Show more".
 pub const HIDDEN_STEP: usize = 100;
 
@@ -657,7 +687,7 @@ fn hidden_rows(scanned: &[lj_core::Track], hidden: &BTreeSet<String>) -> Vec<Hid
             },
         })
         .collect();
-    rows.sort_by_cached_key(|r| r.title.to_lowercase());
+    rows.sort_by_cached_key(|r| lj_library::song_sorting::sort_key(Some(&r.title)));
     rows
 }
 
@@ -1434,21 +1464,7 @@ impl App {
                     _ => None,
                 };
                 if self.page == Page::Folders && self.settings.folders_as_list {
-                    // Every folder that holds tracks, flat.
-                    let mut nodes: Vec<Arc<FolderNode>> = Vec::new();
-                    fn walk(n: &Arc<FolderNode>, out: &mut Vec<Arc<FolderNode>>) {
-                        if !n.tracks.is_empty() && !n.path.is_empty() {
-                            out.push(n.clone());
-                        }
-                        for c in &n.folders {
-                            walk(c, out);
-                        }
-                    }
-                    walk(&tree.root, &mut nodes);
-                    nodes.sort_by(|a, b| lj_library::kt::compare_utf16(&a.path, &b.path));
-                    if dir == SongSortDirection::Descending {
-                        nodes.reverse();
-                    }
+                    let nodes = flat_folders(&tree, dir);
                     let n = nodes.len();
                     self.list.folders = nodes;
                     self.x.folder = Some(tree.root.clone());
@@ -3452,6 +3468,45 @@ mod tests {
         assert_eq!(folder_top(&tree).path, "home/me/Music");
         let tree = FolderTree::build(&[track("/a/x"), track("/b/y")]);
         assert_eq!(folder_top(&tree).path, "");
+    }
+
+    #[test]
+    fn the_flat_list_of_folders_goes_by_name() {
+        let track = |path: &str| -> lj_library::Track {
+            Arc::new(lj_library::TrackDescriptor {
+                id: lj_library::TrackId(format!("{path}/a.mp3")),
+                folder_path: Some(path.to_string()),
+                ..lj_library::TrackDescriptor::default()
+            })
+        };
+        let paths = [
+            "/m/b/Abba",
+            "/m/a/Zebra",
+            "/m/a/beatles",
+            "/m/a/Élan",
+            "/m/a/!!!",
+        ];
+        let tree = FolderTree::build(&paths.map(track));
+        let names = |dir| -> Vec<String> {
+            let folders = flat_folders(&tree, dir);
+            folders.iter().map(|f| f.name().to_string()).collect()
+        };
+        assert_eq!(
+            names(SongSortDirection::Ascending),
+            ["Abba", "beatles", "Élan", "Zebra", "!!!"]
+        );
+        assert_eq!(
+            names(SongSortDirection::Descending),
+            ["Zebra", "Élan", "beatles", "Abba", "!!!"]
+        );
+    }
+
+    #[test]
+    fn hidden_tracks_go_by_the_alphabet() {
+        let hidden = ["/m/Zebra.mp3", "/m/Élan.mp3", "/m/abba.mp3"].map(String::from);
+        let rows = hidden_rows(&[], &BTreeSet::from(hidden));
+        let titles: Vec<&str> = rows.iter().map(|r| r.title.as_str()).collect();
+        assert_eq!(titles, ["abba.mp3", "Élan.mp3", "Zebra.mp3"]);
     }
 
     #[test]
