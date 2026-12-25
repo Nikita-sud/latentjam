@@ -109,6 +109,16 @@ fn the_package_names_the_languages_of_the_window() {
     assert_eq!(names(&macos_dir(), ".lproj"), window_languages());
 }
 
+/// Finder hands over only what the package names: a playlist is no audio to macOS.
+#[test]
+fn the_package_takes_playlists_as_well_as_audio() {
+    let plist = read(&macos_dir().join("Info.plist.in"));
+    let types = strings(&plist);
+    for wanted in ["public.mp3", "public.m3u-playlist"] {
+        assert!(types.iter().any(|t| t == wanted), "{wanted}");
+    }
+}
+
 #[test]
 fn every_language_has_the_words_for_each_permission() {
     let wanted = usage_descriptions(&read(&macos_dir().join("Info.plist.in")));

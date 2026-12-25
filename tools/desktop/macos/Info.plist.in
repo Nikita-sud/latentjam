@@ -63,6 +63,16 @@
                 <string>org.matroska.mka</string>
             </array>
         </dict>
+        <!-- Playlists: the window asks before it brings one in. -->
+        <dict>
+            <key>CFBundleTypeName</key><string>Playlist</string>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.m3u-playlist</string>
+            </array>
+        </dict>
     </array>
     <!-- macOS has no name of its own for Matroska audio. -->
     <key>UTImportedTypeDeclarations</key>
