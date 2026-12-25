@@ -10,8 +10,8 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -51,6 +51,10 @@ pub struct Library {
     /// The folder list's file could not be read and could not be kept aside either: it is not
     /// written over this session.
     keep_off: bool,
+    /// Stops the scan started last: set when another takes its place.
+    running: Mutex<Option<Arc<AtomicBool>>>,
+    /// Held by a scan from its reading of the cache file to its writing of it.
+    cache_turn: Arc<Mutex<()>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -96,6 +100,8 @@ impl Library {
             cache_dir: dirs.cache.clone(),
             folders,
             keep_off,
+            running: Mutex::new(None),
+            cache_turn: Arc::default(),
         }
     }
 
@@ -145,7 +151,9 @@ impl Library {
         Ok(())
     }
 
-    /// Scans all folders on a new thread. `on_event` is called from that thread.
+    /// Scans all folders on a new thread. `on_event` is called from that thread. A scan that
+    /// still runs is stopped: what it read stays in the cache, and it sends no
+    /// [`ScanEvent::Finished`].
     pub fn start_scan(
         &self,
         reader: Arc<dyn TagReader>,
@@ -154,14 +162,32 @@ impl Library {
         let folders = self.folders.clone();
         let cache_dir = self.cache_dir.clone();
         let data_dir = self.data_dir.clone();
+        let cache_turn = self.cache_turn.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let replaced = self
+            .running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .replace(stop.clone());
+        if let Some(replaced) = replaced {
+            replaced.store(true, Ordering::Relaxed);
+        }
         std::thread::Builder::new()
             .name("library-scan".into())
             .spawn(move || {
                 let dates = Some((data_dir.as_path(), now_ms as Clock));
-                let result = scan_dated(&folders, dates, &cache_dir, reader.as_ref(), &mut |p| {
-                    on_event(ScanEvent::Progress(p))
-                });
-                on_event(ScanEvent::Finished(Box::new(result)));
+                let result = scan_until(
+                    &folders,
+                    dates,
+                    &cache_dir,
+                    reader.as_ref(),
+                    &mut |p| on_event(ScanEvent::Progress(p)),
+                    &stop,
+                    &cache_turn,
+                );
+                if let Some(result) = result {
+                    on_event(ScanEvent::Finished(Box::new(result)));
+                }
             })
             .expect("spawn scan thread")
     }
@@ -339,6 +365,33 @@ fn scan_dated(
     reader: &dyn TagReader,
     progress: &mut dyn FnMut(ScanProgress),
 ) -> ScanResult {
+    let (stop, cache_turn) = (AtomicBool::new(false), Mutex::new(()));
+    scan_until(
+        folders,
+        dates,
+        cache_dir,
+        reader,
+        progress,
+        &stop,
+        &cache_turn,
+    )
+    .expect("a scan nobody stops ends")
+}
+
+/// [`scan_dated`] until `stop` is set: then none, with what was read by then in the cache.
+///
+/// `cache_turn` is held only where nothing waits for the folders scanned: not in the walk, and
+/// while tags are read only by this thread, which looks at `stop` and never at a file. So a scan
+/// stuck on a dead network folder does not hold up the one that takes its place.
+fn scan_until(
+    folders: &[PathBuf],
+    dates: Option<(&Path, Clock)>,
+    cache_dir: &Path,
+    reader: &dyn TagReader,
+    progress: &mut dyn FnMut(ScanProgress),
+    stop: &AtomicBool,
+    cache_turn: &Mutex<()>,
+) -> Option<ScanResult> {
     let start = Instant::now();
     let mut found = Vec::new();
     let mut seen = HashSet::new();
@@ -346,7 +399,7 @@ fn scan_dated(
     let mut reach = ReachBuilder::default();
     for folder in folders {
         reach.root(folder);
-        let listed = walk(folder, &mut reach, &mut |f: Found| {
+        let listed = walk(folder, stop, &mut reach, &mut |f: Found| {
             // Nested folders must not list a file twice.
             if seen.insert(track_key(&f.path)) {
                 found.push(f);
@@ -366,6 +419,11 @@ fn scan_dated(
     let walk_ms = start.elapsed().as_millis() as u64;
     let mut reach = reach.finish();
 
+    let turn = cache_turn.lock().unwrap_or_else(PoisonError::into_inner);
+    if stop.load(Ordering::Relaxed) {
+        // The walk may be cut short, and a later scan may have written the cache already.
+        return None;
+    }
     let cache_path = cache_dir.join(CACHE_FILE);
     let mut cache = load_cache(&cache_path);
     let cached = cache.len();
@@ -430,57 +488,69 @@ fn scan_dated(
         done: from_cache,
     });
 
-    let read = read_tags_parallel(&found, &misses, reader, from_cache, progress);
-    let mut failed = 0;
-    let mut learned = false;
-    for (i, mut entry) in read {
-        let known = older.remove(&i);
-        let before = known.as_ref().map(CacheEntry::state);
-        match known {
-            // Busy or away for a moment, most likely.
-            Some(older) if entry.failed => entry.keep_known(older),
-            Some(older) => entry.keep_length(&older),
-            None => {}
-        }
-        // A file that still cannot be read is no reason to write the whole cache again.
-        learned |= before != Some(entry.state());
-        failed += usize::from(entry.failed);
-        entries[i] = Some(entry);
-    }
-
-    let added: Vec<i64> = match dates {
-        Some((data_dir, now)) => added::dates(data_dir, &seen_files, away_files, &reach, now()),
-        None => (seen_files.iter())
-            .map(|f| f.cached.unwrap_or(f.mtime_ms))
-            .collect(),
-    };
-    for (e, &at) in entries.iter_mut().zip(&added) {
-        if let Some(e) = e {
-            e.added_ms = (at != e.mtime_ms).then_some(at);
-        }
-    }
-
-    // Rewrite the cache only when something changed: a pure cache start writes nothing. It is
-    // written from the entries in place, before their tags move into the tracks.
-    let kept = entries.iter().flatten().count();
-    if learned || kept + away.len() != cached {
-        // Away entries last, in key order, so that two scans of the same state write the same.
-        away.sort_by(|a, b| a.key.cmp(&b.key));
-        let file = CacheFileOut {
-            version: 1,
-            entries: entries.iter().flatten().chain(&away).collect(),
-        };
-        match serde_json::to_vec(&file) {
-            Ok(bytes) => {
-                if let Err(e) = atomic_file::write(&cache_path, &bytes) {
-                    eprintln!("[library] cannot write scan cache: {e}");
-                }
+    let keep = |read: Vec<(usize, CacheEntry)>| {
+        let mut failed = 0;
+        let mut learned = false;
+        for (i, mut entry) in read {
+            let known = older.remove(&i);
+            let before = known.as_ref().map(CacheEntry::state);
+            match known {
+                // Busy or away for a moment, most likely.
+                Some(older) if entry.failed => entry.keep_known(older),
+                Some(older) => entry.keep_length(&older),
+                None => {}
             }
-            Err(e) => eprintln!("[library] cannot encode scan cache: {e}"),
+            // A file that still cannot be read is no reason to write the whole cache again.
+            learned |= before != Some(entry.state());
+            failed += usize::from(entry.failed);
+            entries[i] = Some(entry);
         }
+        // Stopped before these were read again: what was known of them stays.
+        for (i, entry) in older {
+            entries[i] = Some(entry);
+        }
+
+        let added: Vec<i64> = match dates {
+            Some((data_dir, now)) => added::dates(data_dir, &seen_files, away_files, &reach, now()),
+            None => (seen_files.iter())
+                .map(|f| f.cached.unwrap_or(f.mtime_ms))
+                .collect(),
+        };
+        for (e, &at) in entries.iter_mut().zip(&added) {
+            if let Some(e) = e {
+                e.added_ms = (at != e.mtime_ms).then_some(at);
+            }
+        }
+
+        // Rewrite the cache only when something changed: a pure cache start writes nothing. It is
+        // written from the entries in place, before their tags move into the tracks.
+        let kept = entries.iter().flatten().count();
+        if learned || kept + away.len() != cached {
+            // Away entries last, in key order, so that two scans of the same state write the same.
+            away.sort_by(|a, b| a.key.cmp(&b.key));
+            let file = CacheFileOut {
+                version: 1,
+                entries: entries.iter().flatten().chain(&away).collect(),
+            };
+            match serde_json::to_vec(&file) {
+                Ok(bytes) => {
+                    if let Err(e) = atomic_file::write(&cache_path, &bytes) {
+                        eprintln!("[library] cannot write scan cache: {e}");
+                    }
+                }
+                Err(e) => eprintln!("[library] cannot encode scan cache: {e}"),
+            }
+        }
+        drop(turn);
+        (entries, added, failed)
+    };
+    let (entries, added, failed) =
+        read_tags_parallel(&found, &misses, reader, from_cache, progress, stop, keep);
+    if stop.load(Ordering::Relaxed) {
+        return None;
     }
 
-    let mut tracks = Vec::with_capacity(kept);
+    let mut tracks = Vec::with_capacity(found.len());
     for ((f, e), added_ms) in found.into_iter().zip(entries).zip(added) {
         let Some(e) = e else { continue };
         tracks.push(Track {
@@ -498,11 +568,11 @@ fn scan_dated(
         walk_ms,
         total_ms: start.elapsed().as_millis() as u64,
     };
-    ScanResult {
+    Some(ScanResult {
         tracks,
         stats,
         reach,
-    }
+    })
 }
 
 fn load_cache(path: &Path) -> HashMap<String, CacheEntry> {
@@ -526,15 +596,21 @@ fn load_cache(path: &Path) -> HashMap<String, CacheEntry> {
 
 /// Reads tags of the files at `indices` on a few threads; tag reading is mostly file I/O and
 /// parsing, so it scales with cores on a large first scan.
-fn read_tags_parallel(
+///
+/// `keep` gets what was read, on the calling thread: all of it, or once `stop` is set what there
+/// is by then. It does not wait for the reads still going on, which may never end; this function
+/// does.
+fn read_tags_parallel<R>(
     found: &[Found],
     indices: &[usize],
     reader: &dyn TagReader,
     done_before: usize,
     progress: &mut dyn FnMut(ScanProgress),
-) -> Vec<(usize, CacheEntry)> {
+    stop: &AtomicBool,
+    keep: impl FnOnce(Vec<(usize, CacheEntry)>) -> R,
+) -> R {
     if indices.is_empty() {
-        return Vec::new();
+        return keep(Vec::new());
     }
     let threads = std::thread::available_parallelism()
         .map(|n| n.get())
@@ -547,6 +623,9 @@ fn read_tags_parallel(
     std::thread::scope(|s| {
         for _ in 0..threads {
             s.spawn(|| loop {
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
                 let n = next.fetch_add(1, Ordering::Relaxed);
                 let Some(&i) = indices.get(n) else { break };
                 let f = &found[i];
@@ -577,24 +656,26 @@ fn read_tags_parallel(
                     added_ms: None,
                 };
                 out.lock().unwrap().push((i, entry));
-                done.fetch_add(1, Ordering::Relaxed);
+                // Release: whoever sees the count sees the entry too.
+                done.fetch_add(1, Ordering::Release);
             });
         }
         // The calling thread reports progress while the workers run.
         let total = found.len();
         loop {
-            let d = done.load(Ordering::Relaxed);
+            let d = done.load(Ordering::Acquire);
             progress(ScanProgress {
                 found: total,
                 done: done_before + d,
             });
-            if d >= indices.len() {
+            if d >= indices.len() || stop.load(Ordering::Relaxed) {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
-    });
-    out.into_inner().unwrap()
+        let read = std::mem::take(&mut *out.lock().unwrap());
+        keep(read)
+    })
 }
 
 /// A leading dot hides an entry on every OS: folders copied from a Mac or from Linux keep such
@@ -637,14 +718,29 @@ fn is_cloud_only(attributes: u32) -> bool {
         != 0
 }
 
-/// Whether the file's contents are on this disk. Only Windows has files that are not.
+/// Whether macOS file flags say the file's contents are not on this disk: a "dataless" file of
+/// iCloud Drive or another cloud folder. Reading it downloads it, as above.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn is_dataless(flags: u32) -> bool {
+    // sys/stat.h
+    const SF_DATALESS: u32 = 0x4000_0000;
+    flags & SF_DATALESS != 0
+}
+
+/// Whether the file's contents are on this disk. Windows and macOS mark the files that are not;
+/// Linux has no such mark.
 fn is_on_disk(md: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
         !is_cloud_only(md.file_attributes())
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        !is_dataless(md.st_flags())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = md;
         true
@@ -662,8 +758,17 @@ fn has_audio_extension(path: &Path) -> bool {
 /// What could not be seen goes into `reach` (see [`crate::reach`]): a folder whose listing failed,
 /// was cut short or showed nothing visible, and a file that could not be looked at or is not on
 /// this disk. Nothing is read for that beyond what the walk reads anyway. Returns whether `dir`
-/// itself could be listed.
-fn walk(dir: &Path, reach: &mut ReachBuilder, sink: &mut dyn FnMut(Found)) -> bool {
+/// itself could be listed. Once `stop` is set it returns early, and neither that nor `reach` says
+/// anything then.
+fn walk(
+    dir: &Path,
+    stop: &AtomicBool,
+    reach: &mut ReachBuilder,
+    sink: &mut dyn FnMut(Found),
+) -> bool {
+    if stop.load(Ordering::Relaxed) {
+        return true;
+    }
     let rd = match fs::read_dir(dir) {
         Ok(rd) => rd,
         Err(e) => {
@@ -675,6 +780,9 @@ fn walk(dir: &Path, reach: &mut ReachBuilder, sink: &mut dyn FnMut(Found)) -> bo
     let mut entries = Vec::new();
     let mut cut_short = false;
     for entry in rd {
+        if stop.load(Ordering::Relaxed) {
+            return true;
+        }
         match entry {
             Ok(e) => entries.push(e),
             Err(_) => cut_short = true,
@@ -696,6 +804,9 @@ fn walk(dir: &Path, reach: &mut ReachBuilder, sink: &mut dyn FnMut(Found)) -> bo
     }
     entries.sort_by_key(|e| e.file_name());
     for entry in entries {
+        if stop.load(Ordering::Relaxed) {
+            return true;
+        }
         let path = entry.path();
         let Ok(ft) = entry.file_type() else {
             reach.away_dir(&path);
@@ -703,7 +814,7 @@ fn walk(dir: &Path, reach: &mut ReachBuilder, sink: &mut dyn FnMut(Found)) -> bo
             continue;
         };
         if ft.is_dir() {
-            walk(&path, reach, sink);
+            walk(&path, stop, reach, sink);
         } else if (ft.is_file() || ft.is_symlink()) && has_audio_extension(&path) {
             let Ok(md) = fs::metadata(&path) else {
                 // A link whose target is on a drive that is away, or a file the OS would not stat.
@@ -739,6 +850,9 @@ fn mtime_ms(t: Option<SystemTime>) -> i64 {
         None => 0,
     }
 }
+
+#[cfg(test)]
+mod replaced_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -957,6 +1071,31 @@ pub(crate) mod tests {
         // The other two marks: recall on open, and the older offline bit.
         assert!(is_cloud_only(ARCHIVE | 0x4_0000));
         assert!(is_cloud_only(ARCHIVE | 0x1000));
+    }
+
+    #[test]
+    fn dataless_files_are_told_by_their_flags() {
+        const UF_COMPRESSED: u32 = 0x20;
+        const UF_TRACKED: u32 = 0x40;
+        const UF_HIDDEN: u32 = 0x8000;
+        const SF_ARCHIVED: u32 = 0x1_0000;
+        assert!(!is_dataless(0));
+        // Marks of files that are here.
+        assert!(!is_dataless(
+            UF_COMPRESSED | UF_TRACKED | UF_HIDDEN | SF_ARCHIVED
+        ));
+        assert!(is_dataless(0x4000_0000));
+        assert!(is_dataless(0x4000_0000 | UF_COMPRESSED | UF_TRACKED));
+    }
+
+    /// A file just written is here, whatever the system.
+    #[test]
+    fn a_file_just_written_is_on_disk() {
+        let root = temp_dir("on-disk");
+        let song = root.join("a.mp3");
+        fs::write(&song, b"x").unwrap();
+        assert!(is_on_disk(&fs::metadata(&song).unwrap()));
+        let _ = fs::remove_dir_all(root);
     }
 
     fn id(path: &Path) -> String {
