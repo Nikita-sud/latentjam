@@ -1335,6 +1335,8 @@ impl PlayerCore {
     }
 
     fn pause(&mut self) {
+        // Nothing SMART adds from now on starts by itself: the sleep timer may be what pauses.
+        self.smart.listener_acted();
         match self.session.as_mut() {
             Some(s) => s.pause(),
             None => {

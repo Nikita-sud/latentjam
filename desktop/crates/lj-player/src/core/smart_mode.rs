@@ -228,6 +228,9 @@ impl PlayerCore {
         if self.mode == requested {
             return;
         }
+        // The song ended while SMART was choosing the next: that move is still owed.
+        let ended = std::mem::take(&mut self.smart.ended_while_playing);
+        let owed = ended && self.smart.planning();
         // An answer chosen under the old mode cannot land now.
         self.smart.epoch += 1;
         self.smart.advance_after_planning = false;
@@ -283,6 +286,20 @@ impl PlayerCore {
                 }
                 self.smart.future_invalidation_pending = false;
             }
+        }
+        if owed {
+            self.move_on_from_end();
+        }
+    }
+
+    /// Plays the row after the one the queue ended on, if there is one.
+    fn move_on_from_end(&mut self) {
+        let Some(s) = self.session.as_mut() else {
+            return;
+        };
+        let next = (s.index() + 1).max(0) as usize;
+        if s.now_playing_without_queue().paused_at_item_end && next < s.queue().len() {
+            s.play_row(next, Some(StartCause::AutoAdvance), true);
         }
     }
 

@@ -732,3 +732,59 @@ fn a_policy_change_after_a_restart_drops_only_smart_rows() {
     assert_eq!(ids(&state(&mut rig)), ["id:t0", "id:t1", "id:t2", "id:t7"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The song ended while SMART was choosing the next, and the listener presses shuffle: the music
+/// goes on with the next row of the new order. Not once they have paused.
+#[test]
+fn a_mode_change_at_the_end_of_a_song_smart_had_no_next_for_yet_plays_on() {
+    let dir = temp_dir("smart-ended-mode");
+    let all = tracks(&dir, 4, 0.5);
+    for mode in [ShuffleMode::Off, ShuffleMode::On] {
+        for paused in [false, true] {
+            let (mut rig, requests) = smart_rig(None);
+            rig.send(Command::SetSmartQueueLength(1));
+            rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+            rig.send(Command::PlayTracks {
+                tracks: all.clone(),
+                index: 0,
+            });
+            let _ = requests.only();
+            rig.run_ms(1_500);
+            assert!(!state(&mut rig).playing, "the queue ran out");
+            if paused {
+                rig.send(Command::Pause);
+            }
+            rig.send(Command::SetShuffleMode(mode));
+            let s = state(&mut rig);
+            assert_eq!(s.queue.len(), 4);
+            assert_eq!(s.playing, !paused, "{mode:?}");
+            assert_eq!(s.queue_index, i32::from(!paused), "{mode:?}");
+            if !paused {
+                let heard = rig.run_ms(200);
+                assert!(heard.iter().any(|s| *s > 0.05), "{mode:?}");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The sleep timer stopped the music at the end of the song: what SMART adds then does not start.
+#[test]
+fn a_track_smart_adds_after_the_sleep_timer_ended_the_music_stays_silent() {
+    let dir = temp_dir("smart-asleep");
+    let all = tracks(&dir, 3, 0.5);
+    let (mut rig, requests) = smart_rig(None);
+    rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+    rig.send(Command::PlayTracks {
+        tracks: all.clone(),
+        index: 0,
+    });
+    let r = requests.only();
+    rig.send(Command::SleepTimer(lj_player::SleepRequest::EndOfTrack));
+    rig.run_ms(1_500);
+    rig.send(answer(&r, &all[1], 1));
+    let s = state(&mut rig);
+    assert_eq!(s.queue.len(), 2);
+    assert_eq!((s.playing, s.queue_index), (false, 0));
+    let _ = std::fs::remove_dir_all(&dir);
+}
