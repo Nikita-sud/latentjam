@@ -61,6 +61,10 @@ fn sweep_older_than(data: &Path, cache: &Path, age: Duration) -> usize {
     // The covers' thumbnails and notes (`covers::write_atomic`): `<16 hex>.tmp`,
     // `<16 hex>-<px>-<radius>.tmp`.
     removed += remove_where(&cache.join(crate::covers::DIR), age, cover_temp);
+    // The thumbnails of earlier versions, all of them made again when they are wanted.
+    for old in crate::covers::OLD_DIRS {
+        let _ = fs::remove_dir_all(cache.join(old));
+    }
     // The covers given to the system's player (`lj_platform`'s cover files, Linux):
     // `<16 hex>.<jpg|png>.part<process>`, none of this process.
     removed += remove_where(&cache.join("mpris-covers"), age, |name| {

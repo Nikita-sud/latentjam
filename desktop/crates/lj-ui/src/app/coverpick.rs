@@ -24,10 +24,8 @@ use std::collections::HashSet;
 use std::fmt;
 use std::fs;
 use std::hash::{BuildHasher as _, Hasher as _};
-use std::io::{self, Cursor, Write as _};
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
-
-use image::ImageDecoder as _;
 
 /// TagCoverPicker.kt `TAG_COVER_MAX_EDGE`.
 pub const TAG_COVER_MAX_EDGE: u32 = 1000;
@@ -142,23 +140,14 @@ pub fn prepare(bytes: &[u8], rule: &Rule) -> Option<Prepared> {
 
 /// A JPEG or PNG decoded as every cover the window shows is decoded (`covers::decode_within`:
 /// kept at most 2048 on its longer side, a larger one scaled down while it is decoded where the
-/// system can, a side past 100 000 or a picture cut short refused), then turned as its EXIF says.
-/// `None` for anything else. The turn is read from the header and done on the decoded picture,
-/// which no system decoder has turned (ImageIO's and WIC's are asked for the pixels as stored).
+/// system can, a side past 100 000 or a picture cut short refused, turned as its EXIF
+/// says). `None` for anything else.
 fn decode_upright(bytes: &[u8]) -> Option<image::RgbaImage> {
     let format = image::guess_format(bytes).ok()?;
     if !matches!(format, image::ImageFormat::Jpeg | image::ImageFormat::Png) {
         return None;
     }
-    let orientation = image::ImageReader::with_format(Cursor::new(bytes), format)
-        .into_decoder()
-        .ok()?
-        .orientation()
-        .unwrap_or(image::metadata::Orientation::NoTransforms);
-    let img = crate::covers::decode_within(bytes, MAX_PICKED_BYTES as usize)?;
-    let mut img = image::DynamicImage::ImageRgba8(img);
-    img.apply_orientation(orientation);
-    Some(img.into_rgba8())
+    crate::covers::decode_within(bytes, MAX_PICKED_BYTES as usize)
 }
 
 /// The picture laid on white (the phone draws it over `Color.WHITE` before the JPEG).
@@ -470,7 +459,7 @@ pub fn sweep_orphan_playlist_covers(data: &Path, referenced: Option<HashSet<Stri
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn chunk(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
@@ -489,7 +478,7 @@ mod tests {
         }
         let mut out = Vec::new();
         image::DynamicImage::ImageRgba8(img)
-            .write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png)
+            .write_to(&mut io::Cursor::new(&mut out), image::ImageFormat::Png)
             .unwrap();
         out
     }
@@ -522,7 +511,7 @@ mod tests {
     }
 
     /// `jpeg` with an EXIF APP1 segment saying `orientation`, right after its SOI.
-    fn with_orientation(jpeg: &[u8], orientation: u16) -> Vec<u8> {
+    pub(crate) fn with_orientation(jpeg: &[u8], orientation: u16) -> Vec<u8> {
         let mut tiff = b"MM\0\x2A\0\0\0\x08".to_vec();
         tiff.extend_from_slice(&1u16.to_be_bytes());
         tiff.extend_from_slice(&0x0112u16.to_be_bytes());

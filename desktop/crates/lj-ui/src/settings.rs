@@ -66,8 +66,10 @@ pub struct Settings {
     pub group_orders_chosen: bool,
     /// The player shows the time left instead of the length.
     pub time_remaining: bool,
-    /// The volume before Mute.
+    /// The volume before Mute, or before it was brought to nothing.
     pub unmuted_volume: f32,
+    /// The volume is at nothing by Mute.
+    pub muted: bool,
     /// The phone's privacy switch `save_listening_history`: off, no listen is written.
     pub save_history: bool,
     /// The phone's `remember_searches`.
@@ -162,6 +164,7 @@ impl Default for Settings {
             group_orders_chosen: false,
             time_remaining: false,
             unmuted_volume: 1.0,
+            muted: false,
             save_history: true,
             remember_searches: true,
             folders_as_list: false,

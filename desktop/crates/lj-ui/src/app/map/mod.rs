@@ -161,6 +161,8 @@ pub struct MapState {
     /// What the shown page was built from, and the build in flight.
     built: Option<(GeometryKey, (u64, i64))>,
     pending: Option<(u64, GeometryKey, (u64, i64))>,
+    /// The layout that has none of the library's songs.
+    of_others: Option<GeometryKey>,
     generation: u64,
     lens: MapLens,
     saved_region: Option<i32>,
@@ -502,8 +504,10 @@ impl App {
             return Task::none();
         }
         let snapshot = self.map_snapshot();
+        self.drop_map_of_other_songs();
         let mut tasks = Vec::new();
-        if let Some(key) = GeometryKey::of(&snapshot, &self.lib) {
+        let key = GeometryKey::of(&snapshot, &self.lib);
+        if let Some(key) = key.filter(|key| self.map_is_of_these_songs(&snapshot, key)) {
             let mark = self.history_mark();
             let want = (key.clone(), mark);
             let current = self.map.built.as_ref() == Some(&want);
@@ -532,6 +536,37 @@ impl App {
         }
         tasks.push(self.ask_picture());
         Task::batch(tasks)
+    }
+
+    /// A map none of whose songs is in the library (another folder was chosen) shows nothing: it
+    /// gives way to what the page says until there is one of the songs there are.
+    fn drop_map_of_other_songs(&mut self) {
+        let of_others = (self.map.model.as_ref()).is_some_and(|m| self.none_there(&m.geometry.ids));
+        if of_others {
+            let m = &mut self.map;
+            m.model = None;
+            m.geometry = None;
+            m.built = None;
+            m.pending = None;
+            m.picture = None;
+            m.asked = None;
+            m.hover = None;
+        }
+    }
+
+    /// Whether the snapshot's layout has any song of the library; looked at once per layout and
+    /// library.
+    fn map_is_of_these_songs(&mut self, snapshot: &MapSnapshot, key: &GeometryKey) -> bool {
+        if self.map.of_others.as_ref() == Some(key) {
+            return false;
+        }
+        let strange = (snapshot.layout.as_ref()).is_some_and(|l| self.none_there(&l.ids));
+        self.map.of_others = strange.then(|| key.clone());
+        !strange
+    }
+
+    fn none_there<S: AsRef<str>>(&self, ids: &[S]) -> bool {
+        !ids.is_empty() && !(ids.iter()).any(|id| self.lib.by_id.contains_key(id.as_ref()))
     }
 
     fn map_inputs(&self, snapshot: Arc<MapSnapshot>, geometry: Option<Arc<Geometry>>) -> Inputs {

@@ -1630,3 +1630,35 @@ fn the_map_reads_in_every_language() {
     i18n::set(Lang::En);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Another music folder in place of the old one: the map of the songs that are gone gives way to
+/// the analysis' progress.
+#[test]
+fn a_map_of_songs_that_are_all_gone_is_not_shown() {
+    let root = scratch("map-replaced");
+    let stand = synthetic(60, 3, 7);
+    let mut a = ready(&root, true, 1280.0, 800.0, &stand);
+    assert!(a.map_shown());
+    let mut other = synthetic(60, 3, 8);
+    other.ids = other.ids.iter().map(|id| format!("other-{id}")).collect();
+    for t in &mut other.tracks {
+        t.id = format!("other-{}", t.id);
+    }
+    let b = app(&root.join("other"), true, 1280.0, 800.0, &other);
+    a.lib = b.lib.clone();
+    let indexing = MapPhase::Indexing {
+        analysed: 0,
+        total: 60,
+        running: true,
+    };
+    // The service still holds the old layout.
+    let _ = a.update(mp(Mp::Snapshot(snapshot(&stand, indexing))));
+    assert!(!a.map_shown());
+    assert!(a.map_indexing());
+    let phase = MapPhase::Ready { rebuilding: false };
+    let _ = a.update(mp(Mp::Snapshot(snapshot(&other, phase))));
+    a.map_build_now();
+    assert!(a.map_shown());
+    drop((a, b));
+    let _ = std::fs::remove_dir_all(&root);
+}

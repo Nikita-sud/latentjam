@@ -2086,7 +2086,11 @@ impl App {
                     return Task::none();
                 }
                 match self.x.stores.add_favorites(&ids) {
-                    Ok(change) => self.favorites_told(&ids, change),
+                    Ok(change) => {
+                        // The Favorites card beside the playlist has them too.
+                        self.rebuild();
+                        self.favorites_told(&ids, change)
+                    }
                     Err(e) => self.not_saved("favorites", &e),
                 }
             }

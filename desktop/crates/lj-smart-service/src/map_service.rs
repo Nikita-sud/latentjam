@@ -1119,7 +1119,14 @@ impl Worker {
             .iter()
             .all(|id| v.audio.0.contains(id) || v.failed.contains(id));
         let audio = self.analysis.is_some_and(|a| a.complete) || audio_rows;
-        let metadata = audio || lib.ids.iter().all(|id| v.text.0.contains(id));
+        // A song that tells nothing of itself never has a text row, and does not hold up the rest.
+        let mut any = false;
+        let metadata = audio
+            || lib.tracks.iter().all(|t| {
+                let row = v.text.0.contains(&t.id);
+                any |= row;
+                row || tells_nothing(t)
+            }) && any;
         Readiness { metadata, audio }
     }
 
@@ -1753,6 +1760,22 @@ impl Worker {
         }
         MapRebuildOutcome::Done
     }
+}
+
+/// The analysis has no text of the track to make a vector from (`textString` is blank). What the
+/// artist pack knows does not count: without an artist it knows nothing.
+fn tells_nothing(t: &TrackDescriptor) -> bool {
+    lj_analysis::kotlin_is_blank(&lj_analysis::text::metadata_string(
+        t.genre.as_deref(),
+        t.artist.as_deref(),
+        t.title.as_deref(),
+        t.year,
+        t.original_year,
+        t.language.as_deref(),
+        None,
+        None,
+        true,
+    ))
 }
 
 /// The stored identity's pending count, decoded for the count only.

@@ -258,3 +258,86 @@ fn information_counts_the_listens_there_are_now() {
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// With the window closed the player's reports do not reach it: the menu bar's Favorite is for
+/// the song that plays now, not for the one that played then nor for a selection out of sight.
+#[test]
+fn a_menu_command_with_the_window_closed_is_for_the_song_that_plays_now() {
+    use crate::app::keys::Action;
+    use lj_player::Command;
+    let root = scratch("return-menu");
+    let mut a = window(&root, tracks());
+    send(&mut a, Message::Go(Page::Tracks));
+    let songs: Vec<_> = (a.lib.core.iter().take(3))
+        .map(lj_player::TrackDescriptor::from)
+        .collect();
+    let ids: Vec<String> = songs.iter().map(|t| t.id.0.clone()).collect();
+    a.ps.track = Some(songs[0].clone());
+    a.list.sel.click(2, Mods::default());
+    a.x.window_shown
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    a.deps.player.send(Command::PlayTracks {
+        tracks: vec![songs[1].clone()],
+        index: 0,
+    });
+    crate::test_wait::wait_until("the song", crate::test_wait::SLOW_MACHINE, || {
+        (a.deps.player.state().track).is_some_and(|t| t.id.0 == ids[1])
+    });
+    let _ = a.update(Message::MenuAction(Action::Favorite));
+    let hearts: Vec<bool> = ids.iter().map(|t| a.x.stores.is_favorite(t)).collect();
+    assert_eq!(hearts, [false, true, false]);
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The volume brought to nothing by its line or the keys comes back from there, not to a level
+/// of long ago.
+#[test]
+fn a_volume_brought_to_nothing_comes_back_quietly() {
+    use crate::app::keys::Action;
+    let root = scratch("return-volume");
+    let mut a = window(&root, tracks());
+    let near = |a: &App, v: f32| assert!((a.ps.volume - v).abs() < 1e-4, "{}", a.ps.volume);
+    a.ps.volume = 0.1;
+    for _ in 0..3 {
+        let _ = a.update(Message::MenuAction(Action::Volume(-0.05)));
+    }
+    near(&a, 0.0);
+    let _ = a.update(Message::MenuAction(Action::Volume(0.05)));
+    near(&a, 0.05);
+    // A drag passes every level on its way: Unmute is for the one it began at.
+    a.ps.volume = 0.3;
+    for v in [0.2, 0.1, 0.01, 0.0] {
+        let _ = a.update(Message::Volume(v));
+    }
+    let _ = a.update(Message::VolumeLetGo);
+    let _ = a.update(Message::Mute);
+    near(&a, 0.3);
+    // By Mute: up from the level before it.
+    let _ = a.update(Message::Mute);
+    let _ = a.update(Message::MenuAction(Action::Volume(0.05)));
+    near(&a, 0.35);
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The Favorites card follows a playlist whose songs all get a heart.
+#[test]
+fn the_favorites_card_follows_a_playlist_added_whole() {
+    let root = scratch("return-hearts");
+    let mut a = window(&root, tracks());
+    let ids: Vec<String> = (a.lib.core.iter().take(2))
+        .map(|t| t.id.0.clone())
+        .collect();
+    let id =
+        a.x.stores
+            .create_playlist("Two", &ids)
+            .expect("a playlist")
+            .id;
+    send(&mut a, Message::Go(Page::Playlists));
+    send(&mut a, Message::X(X::AddAllFavorites(id)));
+    let card = a.auto(AutoPlaylistKind::Favorites).expect("the card");
+    assert_eq!(card.tracks.len(), 2);
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}

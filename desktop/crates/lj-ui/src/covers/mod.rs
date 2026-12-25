@@ -24,6 +24,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime};
 
 use iced::futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use image::ImageDecoder as _;
 
 /// What identifies a file's picture: its path, size and modification time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -121,7 +122,9 @@ const TRIM_AFTER: Duration = Duration::from_secs(2);
 const QUEUE_LIMIT: usize = 512;
 
 /// The covers' folder in the cache folder.
-pub const DIR: &str = "covers-v1";
+pub const DIR: &str = "covers-v2";
+/// Its earlier names: v1 had photographed covers as they were stored, not upright.
+pub const OLD_DIRS: [&str; 1] = ["covers-v1"];
 
 /// The service. Dropping it stops the workers once their current job is done.
 pub struct Covers {
@@ -654,20 +657,35 @@ pub(crate) fn decode_within(bytes: &[u8], max_input: usize) -> Option<image::Rgb
             }
             let reader = || image::ImageReader::with_format(io::Cursor::new(bytes), format);
             let (w, h) = reader().into_dimensions().ok()?;
-            match plan(w, h) {
+            let img = match plan(w, h) {
                 Plan::Refuse => None,
                 Plan::Own => own(reader(), MAX_EDGE),
-                Plan::Larger => {
-                    if let Some(p) = lj_platform::pictures::decode_scaled(bytes, max_input) {
-                        return image::RgbaImage::from_raw(p.width, p.height, p.rgba);
-                    }
-                    own(reader(), 2 * MAX_EDGE).map(|img| fit(&img, MAX_EDGE))
-                }
-            }
+                Plan::Larger => match lj_platform::pictures::decode_scaled(bytes, max_input) {
+                    Some(p) => image::RgbaImage::from_raw(p.width, p.height, p.rgba),
+                    None => own(reader(), 2 * MAX_EDGE).map(|img| fit(&img, MAX_EDGE)),
+                },
+            }?;
+            Some(upright(img, reader()))
         }
         _ => {
             let p = lj_platform::pictures::decode(bytes, max_input)?;
             image::RgbaImage::from_raw(p.width, p.height, p.rgba)
+        }
+    }
+}
+
+/// `img` turned as its EXIF says (a phone stores a photo as its sensor had it). The turn is read
+/// from the header of `file` and done on the decoded picture, which no system decoder has turned
+/// (ImageIO's and WIC's are asked for the pixels as stored).
+fn upright(img: image::RgbaImage, file: image::ImageReader<io::Cursor<&[u8]>>) -> image::RgbaImage {
+    use image::metadata::Orientation::NoTransforms;
+    let turn = file.into_decoder().and_then(|mut d| d.orientation());
+    match turn.unwrap_or(NoTransforms) {
+        NoTransforms => img,
+        turn => {
+            let mut img = image::DynamicImage::ImageRgba8(img);
+            img.apply_orientation(turn);
+            img.into_rgba8()
         }
     }
 }
@@ -1353,6 +1371,16 @@ mod tests {
         ] {
             let img = decode_bytes(&encoded(w, h, format)).expect("a cover");
             assert_eq!(img.dimensions(), want, "{format:?} {w} x {h}");
+        }
+    }
+
+    #[test]
+    fn a_photographed_cover_is_shown_upright() {
+        use crate::app::coverpick::tests::with_orientation;
+        for ((w, h), want) in [((60, 20), (20, 60)), ((3000, 24), (16, 2048))] {
+            let jpeg = encoded(w, h, image::ImageFormat::Jpeg);
+            let turned = decode_bytes(&with_orientation(&jpeg, 6)).expect("a cover");
+            assert_eq!(turned.dimensions(), want);
         }
     }
 

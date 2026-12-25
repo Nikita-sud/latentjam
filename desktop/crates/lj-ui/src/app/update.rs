@@ -526,7 +526,13 @@ impl App {
                 Task::none()
             }
             Message::Volume(v) => {
+                let from = *self.volume_from.get_or_insert(self.ps.volume);
                 self.set_volume(v);
+                self.volume_ran_down(from);
+                Task::none()
+            }
+            Message::VolumeLetGo => {
+                self.volume_from = None;
                 Task::none()
             }
             Message::Mute => {
@@ -907,12 +913,23 @@ impl App {
                     .x
                     .window_shown
                     .load(std::sync::atomic::Ordering::Relaxed);
+                // The player's reports do not reach a window nobody sees: what plays now is asked.
+                let now = if away {
+                    self.update(Message::Player(Box::new(self.deps.player.state())))
+                } else {
+                    Task::none()
+                };
+                if away && a == Action::Favorite {
+                    // What a page out of sight has selected is not what the listener means.
+                    let song = self.playing_song().into_iter().collect();
+                    return now.chain(self.update(Message::X(super::extra::X::Favorite(song))));
+                }
                 let shown = if away && a.wants_window() {
                     self.on_outside(crate::Outside::Raise)
                 } else {
                     Task::none()
                 };
-                shown.chain(self.routed(Some(a)))
+                now.chain(shown).chain(self.routed(Some(a)))
             }
             Message::Key(key, mods) => self.pressed(&key, mods, false),
             Message::KeyHeld(key, mods) => self.pressed(&key, mods, true),
@@ -1612,9 +1629,26 @@ impl App {
         self.send(Command::SetVolume(v));
     }
 
+    /// The volume was brought to nothing by itself, not by Mute, from `from`: Unmute goes back
+    /// there, and Volume Up begins at nothing.
+    fn volume_ran_down(&mut self, from: f32) {
+        if self.ps.volume > 0.0 {
+            return;
+        }
+        let old = (self.settings.muted, self.settings.unmuted_volume);
+        self.settings.muted = false;
+        if from > 0.0 {
+            self.settings.unmuted_volume = from;
+        }
+        if old != (self.settings.muted, self.settings.unmuted_volume) {
+            self.settings.save(&self.deps.dirs.data);
+        }
+    }
+
     fn mute(&mut self) {
         if self.ps.volume > 0.0 {
             self.settings.unmuted_volume = self.ps.volume;
+            self.settings.muted = true;
             self.settings.save(&self.deps.dirs.data);
             self.set_volume(0.0);
         } else {
@@ -2116,11 +2150,12 @@ impl App {
                     self.seek_key.spend();
                 }
             }
-            Action::Volume(d) => self.set_volume(stepped_volume(
-                self.ps.volume,
-                self.settings.unmuted_volume,
-                d,
-            )),
+            Action::Volume(d) => {
+                let from = self.ps.volume;
+                let muted = self.settings.muted.then_some(self.settings.unmuted_volume);
+                self.set_volume(stepped_volume(from, muted, d));
+                self.volume_ran_down(from);
+            }
             Action::Mute => self.mute(),
             Action::Mode => self.send(Command::ToggleShuffle),
             Action::Repeat => self.send(Command::CycleRepeat),
@@ -2317,13 +2352,13 @@ fn unmuted_level(before_mute: f32) -> f32 {
     }
 }
 
-/// Volume Up/Down by `step` from `volume`. While muted it unmutes to the level before Mute and
-/// steps from there (from 100 %, Up stays at 100 % rather than restarting at 5 %).
-fn stepped_volume(volume: f32, before_mute: f32, step: f32) -> f32 {
-    let from = if volume <= 0.0 {
-        unmuted_level(before_mute)
-    } else {
-        volume
+/// Volume Up/Down by `step` from `volume`. While muted (`muted`: the level before Mute) it
+/// unmutes to that level and steps from there (from 100 %, Up stays at 100 % rather than
+/// restarting at 5 %).
+fn stepped_volume(volume: f32, muted: Option<f32>, step: f32) -> f32 {
+    let from = match muted {
+        Some(before) if volume <= 0.0 => unmuted_level(before),
+        _ => volume,
     };
     (from + step).clamp(0.0, 1.0)
 }
@@ -2368,14 +2403,17 @@ mod volume_tests {
     #[test]
     fn a_volume_step_while_muted_unmutes_to_the_old_level_first() {
         // Muted at 100 %: Up stays at 100 %, Down gives 95 %.
-        assert_eq!(stepped_volume(0.0, 1.0, 0.05), 1.0);
-        assert!((stepped_volume(0.0, 1.0, -0.05) - 0.95).abs() < 1e-6);
+        assert_eq!(stepped_volume(0.0, Some(1.0), 0.05), 1.0);
+        assert!((stepped_volume(0.0, Some(1.0), -0.05) - 0.95).abs() < 1e-6);
         // Muted at 40 %.
-        assert!((stepped_volume(0.0, 0.4, 0.05) - 0.45).abs() < 1e-6);
-        assert!((stepped_volume(0.0, 0.4, -0.05) - 0.35).abs() < 1e-6);
+        assert!((stepped_volume(0.0, Some(0.4), 0.05) - 0.45).abs() < 1e-6);
+        assert!((stepped_volume(0.0, Some(0.4), -0.05) - 0.35).abs() < 1e-6);
         // Not muted: a plain step.
-        assert!((stepped_volume(0.5, 1.0, 0.05) - 0.55).abs() < 1e-6);
-        assert_eq!(stepped_volume(0.02, 1.0, -0.05), 0.0);
+        assert!((stepped_volume(0.5, Some(1.0), 0.05) - 0.55).abs() < 1e-6);
+        assert_eq!(stepped_volume(0.02, Some(1.0), -0.05), 0.0);
+        // At nothing without Mute: up from there.
+        assert_eq!(stepped_volume(0.0, None, 0.05), 0.05);
+        assert_eq!(stepped_volume(0.0, None, -0.05), 0.0);
     }
 }
 

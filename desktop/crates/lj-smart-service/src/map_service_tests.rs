@@ -613,8 +613,15 @@ const IDLE: Duration = Duration::from_millis(20);
 
 fn give_tracks(w: &mut Worker, n: usize) {
     let tracks = (0..n)
-        .map(|i| TrackDescriptor::new(format!("t{i}")))
+        .map(|i| TrackDescriptor {
+            artist: Some("One".into()),
+            ..TrackDescriptor::new(format!("t{i}"))
+        })
         .collect();
+    give(w, tracks);
+}
+
+fn give(w: &mut Worker, tracks: Vec<TrackDescriptor>) {
     assert!(w.handle(Input::Library {
         generation: 1,
         tracks: LibraryTracks::Descriptors(tracks),
@@ -904,5 +911,41 @@ fn a_visit_a_day_later_shows_the_map_there_is_and_then_the_new_regions() {
     let same = |s: &MapSnapshot| s.map_regions[..] == s.worlds[..];
     wait(&service, 60, "the new regions on the Map", same);
     drop(service);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A song that says nothing of itself never has a text row: the first map, made from the text,
+/// does not wait for the whole sound analysis because of it.
+#[test]
+fn a_song_without_any_tags_does_not_hold_up_the_first_map() {
+    let dir = temp_dir("no-tags");
+    write_rows(&dir, &[], &noise_rows(11, lj_smart::snapshot::TEXT_DIM, 2));
+    let mut w = waiting_worker(&dir, &Arc::new(AtomicBool::new(true)));
+    let song = |i: usize| TrackDescriptor::new(format!("t{i}"));
+    let told = |i: usize| TrackDescriptor {
+        artist: Some("One".into()),
+        ..song(i)
+    };
+    let running = AnalysisProgress {
+        running: true,
+        complete: false,
+        ..complete()
+    };
+    assert!(w.handle(Input::Analysis(running)));
+    w.shared.map_active.store(true, Ordering::Release);
+    assert!(w.handle(Input::Pages));
+    let indexing = |w: &Worker| matches!(w.out.phase, MapPhase::Indexing { .. });
+    // One whose text is still to be made is waited for.
+    give(&mut w, (0..12).map(told).collect());
+    w.step();
+    assert!(indexing(&w), "{:?}", w.out.phase);
+    give(&mut w, (0..11).map(told).chain([song(11)]).collect());
+    w.step();
+    let layout = w.out.layout.clone().expect("the map of the text");
+    assert_eq!(layout.ids.len(), 11);
+    // A library of nothing but such songs waits for their sound.
+    give(&mut w, (20..32).map(song).collect());
+    w.step();
+    assert!(indexing(&w), "{:?}", w.out.phase);
     let _ = std::fs::remove_dir_all(&dir);
 }
