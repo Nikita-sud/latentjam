@@ -934,7 +934,7 @@ fn keys_over_the_seek_line_do_not_hold_it() {
     let hear = |events: Vec<Event>| {
         super::sound_shots::hear_any(&r, &a, events.into_iter().map(|e| (e, on)))
     };
-    let button = |e: mouse::Event| Event::Mouse(e);
+    let button = Event::Mouse;
     let said = hear(vec![
         button(mouse::Event::ButtonPressed(mouse::Button::Left)),
         button(mouse::Event::ButtonReleased(mouse::Button::Left)),
