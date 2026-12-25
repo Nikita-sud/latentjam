@@ -480,6 +480,16 @@ impl PlayerCore {
     /// SMART queue has fewer than its length ahead and nothing is being chosen. Cheap when there
     /// is nothing to do (it runs after every command and tick).
     pub(super) fn smart_top_up(&mut self) {
+        self.ask_smart();
+        // Nothing is being chosen: neither a Next at the end nor a queue that ran out waits for
+        // it any more. A track SMART adds much later is no answer to either.
+        if !self.smart.planning() {
+            self.smart.advance_after_planning = false;
+            self.smart.ended_while_playing = false;
+        }
+    }
+
+    fn ask_smart(&mut self) {
         if self.mode != ShuffleMode::Smart || self.planner.is_none() {
             return;
         }
@@ -614,7 +624,8 @@ impl PlayerCore {
         }
     }
 
-    /// Next at the end of a SMART queue: moves on as soon as SMART adds the next track.
+    /// Next at the end of a SMART queue: moves on as soon as SMART adds the next track, if it is
+    /// choosing one ([`smart_top_up`](Self::smart_top_up)).
     pub(super) fn smart_next_at_end(&mut self) {
         if self.mode == ShuffleMode::Smart {
             self.smart.advance_after_planning = true;
