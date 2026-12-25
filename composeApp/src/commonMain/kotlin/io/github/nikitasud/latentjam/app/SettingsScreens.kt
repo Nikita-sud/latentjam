@@ -4,6 +4,7 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import io.github.nikitasud.latentjam.library.SongSorting
 import io.github.nikitasud.latentjam.smart.associateById
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.border
@@ -3131,7 +3132,7 @@ private fun SmartExclusionsSettings(
                 SettingsSection(stringResource(Res.string.intelligence_excluded_tracks)) { }
             }
             // Prefixed: a track id is a bare number on Android, and an artist can be named one ("311").
-            items(state.trackIds.sortedBy { byId[it]?.title.orEmpty() }, key = { "track:${it.value}" }) { id ->
+            items(state.trackIds.sortedBy { SongSorting.sortKey(byId[it]?.title) }, key = { "track:${it.value}" }) { id ->
                 val track = byId[id]
                 ExclusionRow(
                     title = track?.title ?: stringResource(Res.string.track_untitled),
@@ -3145,7 +3146,7 @@ private fun SmartExclusionsSettings(
             item {
                 SettingsSection(stringResource(Res.string.intelligence_excluded_artists)) { }
             }
-            items(state.artists.sortedBy(String::lowercase), key = { "artist:$it" }) { artist ->
+            items(state.artists.sortedBy(SongSorting::sortKey), key = { "artist:$it" }) { artist ->
                 ExclusionRow(
                     title = artist,
                     subtitle = null,
