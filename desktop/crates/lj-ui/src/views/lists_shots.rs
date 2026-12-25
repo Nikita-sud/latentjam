@@ -188,7 +188,7 @@ fn an_export_that_leaves_something_out_says_how_much() {
 /// unread: the listener is told of both, and the removal keeps its Undo.
 #[test]
 fn unread_exclusions_are_told_along_with_a_removed_song() {
-    let root = scratch("lists-exclusions-unread");
+    let root = scratch("lists-exclusions-unread-song");
     std::fs::create_dir_all(root.join("data").join(names::SMART_EXCLUSIONS)).unwrap();
     let mut a = booted(&root);
     assert!(!a.x.stores.exclusions_known);
