@@ -68,8 +68,11 @@ internal class PersonalModelCache(
             tagsHash = tagsHash * 31 + (t.discNumber ?: 0)
             tagsHash = tagsHash * 31 + (t.durationMs ?: 0L)
         }
+        // Whose listens they are: a merge, or a replaced file, gives them to another track and changes nothing else.
+        var listenedHash = 0L
+        for (event in events) listenedHash = listenedHash * 31 + event.trackId.value.hashCode()
         val nowMs = clock()
-        val now = listOf(events.size.toLong(), events.maxOfOrNull { it.startedAtMs } ?: 0L, library.size.toLong(), libraryHash, tagsHash, localDay(nowMs))
+        val now = listOf(events.size.toLong(), events.maxOfOrNull { it.startedAtMs } ?: 0L, listenedHash, library.size.toLong(), libraryHash, tagsHash, localDay(nowMs))
         if (now != stamp) {
             // A quarter more history, a smaller one (cleared, restored) or another library before the next attempt, so
             // top-ups do not keep allocating toward the same failure.

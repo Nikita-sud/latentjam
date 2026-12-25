@@ -76,6 +76,21 @@ class PersonalModelCacheTest {
         assertEquals(listOf<String?>("Artist", "Artsit"), read)
     }
 
+    @Test
+    fun listensGivenToAnotherTrackAreReadBeforeTheNextListen() = runTest {
+        val history = DefaultListeningHistory(MemoryHistoryStore())
+        history.record(ListenEvent(TrackId("a"), 1_000L, 200_000L, 200_000L, completed = true, skipped = false))
+        val library = listOf("a", "b").map { TrackDescriptor(id = TrackId(it), artist = "Artist", title = it, durationMs = 200_000L) }
+        var read = 0
+        val cache = PersonalModelCache(history, artistKeysOf = { read++; listOf("artist") }, clock = { 2_000L })
+        cache.model(library)
+        assertEquals(2, read)
+
+        assertEquals(1, history.moveListens(mapOf(TrackId("a") to TrackId("b"))))
+        cache.model(library)
+        assertEquals(4, read, "the model is built again")
+    }
+
     private class MemoryHistoryStore : HistoryStore {
         private val lines = mutableListOf<String>()
         override suspend fun append(line: String) { lines += line }
