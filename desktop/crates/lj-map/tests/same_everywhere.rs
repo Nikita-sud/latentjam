@@ -212,7 +212,7 @@ fn stages(l: &Library) -> Vec<(String, u64)> {
         stage("warm", points(&build(&previous).points));
         return out;
     };
-    stage("state", fnv().bytes(&codec::encode(snapshot)));
+    stage("state", fnv().bytes(&codec::encode(snapshot).unwrap()));
     // Every 90th track changes, the first ten go, thirty come.
     let mut moved = library(n + 30, 77, Kind::Clusters);
     let (mut audio, mut text) = ((*l.audio).clone(), (*l.text).clone());
@@ -234,7 +234,7 @@ fn stages(l: &Library) -> Vec<(String, u64)> {
         audio: Arc::new(audio),
         text: Arc::new(text),
     };
-    let state = codec::read(codec::encode(snapshot)).unwrap();
+    let state = codec::read(codec::encode(snapshot).unwrap()).unwrap();
     let refreshed = on_four_threads(|c| {
         library_layout_refresh::refresh(
             &mut rows(&moved).unwrap(),
@@ -251,7 +251,7 @@ fn stages(l: &Library) -> Vec<(String, u64)> {
     stage("refreshed", points(&refreshed.points));
     stage(
         "refreshed-state",
-        fnv().bytes(&codec::encode(&refreshed.snapshot.unwrap())),
+        fnv().bytes(&codec::encode(&refreshed.snapshot.unwrap()).unwrap()),
     );
     out
 }

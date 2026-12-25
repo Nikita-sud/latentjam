@@ -514,3 +514,27 @@ fn a_missing_duration_is_estimated_from_the_last_block() {
     assert_eq!(d.info().duration_ns(), Some(10_000_000_000));
     assert!(!d.info().duration_estimated);
 }
+
+/// A live stream saved part-way starts hours into its own time: the estimate counts from the
+/// first block, as positions do.
+#[test]
+fn an_estimated_duration_counts_from_the_first_block() {
+    let mut p = packets(500, 5);
+    for packet in &mut p {
+        packet.ts_ns += 36_000_000_000_000;
+    }
+    for cues in [true, false] {
+        let o = Options {
+            cues,
+            ..Options::default()
+        };
+        let f = mux(&track(), &p, &o);
+        let mut d = MkvDemuxer::new(Cursor::new(f.clone())).unwrap();
+        assert!(d.info().duration_estimated);
+        assert_eq!(d.info().duration_ns(), Some(499 * 20_000_000));
+        let first = d.next_block().unwrap().unwrap();
+        assert_eq!(first.timestamp, 36_000_000, "from the start");
+        let m = read_meta(Cursor::new(f)).unwrap();
+        assert_eq!(m.info.duration_ns(), Some(499 * 20_000_000));
+    }
+}

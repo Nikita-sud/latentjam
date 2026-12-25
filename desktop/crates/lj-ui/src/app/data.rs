@@ -93,7 +93,7 @@ impl Stores {
             generation,
             favorites: Favorites::new(LinesFile::new(dir.join(names::FAVORITES))),
             playlists: Arc::new(DefaultPlaylists::new(FilePlaylistStore::in_dir(dir))),
-            writer: Writer::default(),
+            writer: Writer::in_dir(dir),
             unwritten: VecDeque::new(),
             read_again: false,
             unread_playlists: false,
@@ -1172,8 +1172,41 @@ mod tests {
                 s.create_playlist(&format!("{i}"), &[]).unwrap();
             }
         });
-        crate::finish_writing();
+        crate::finish_writing(&d);
         assert_eq!(Stores::open(&d).playlist_list.len(), 20);
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_playlist_on_its_way_to_the_file_holds_up_the_end_of_the_session() {
+        let d = scratch("pl-end-asked");
+        let mut s = Stores::open(&d);
+        let held = lj_backup::device::lock_data();
+        s.create_playlist("Mine", &[]).unwrap();
+        assert!(crate::still_writing(&crate::Writing::default()));
+        drop(held);
+        s.settle();
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_playlist_change_that_fails_at_the_end_is_said_at_the_next_start() {
+        let d = scratch("pl-end-failed");
+        let mut s = Stores::open(&d);
+        // A folder where the file is: no change of it can be written.
+        fs::create_dir_all(d.join("playlists.txt").join("in the way")).unwrap();
+        let words = || crate::writing::take_last_words(&d);
+        s.create_playlist("One", &[]).unwrap();
+        assert!(s.settle().iter().all(|w| w.result.is_err()));
+        crate::finish_writing(&d);
+        assert_eq!(words(), None, "the window has heard of it");
+        s.create_playlist("Two", &[]).unwrap();
+        s.create_playlist("Three", &[]).unwrap();
+        drop(s);
+        crate::finish_writing(&d);
+        assert_eq!(words().as_deref(), Some(crate::strings::manage_failed()));
+        crate::finish_writing(&d);
+        assert_eq!(words(), None, "said once");
         let _ = fs::remove_dir_all(d);
     }
 

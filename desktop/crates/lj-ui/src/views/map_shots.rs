@@ -872,6 +872,167 @@ fn clicks_keys_and_buttons_act_on_the_regions() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// What a task of the window's comes back with.
+fn answers(task: iced::Task<Message>) -> Vec<Message> {
+    use iced::futures::StreamExt as _;
+    let stream = iced_runtime::task::into_stream(task).expect("the plan's thread");
+    iced::futures::executor::block_on(
+        stream
+            .filter_map(|action| async move {
+                match action {
+                    iced_runtime::Action::Output(m) => Some(m),
+                    _ => None,
+                }
+            })
+            .collect(),
+    )
+}
+
+/// The song "SMART from here" plays first, from its plan's answer.
+fn planned_seed(answers: &[Message]) -> String {
+    match answers {
+        [Message::Map(Mp::Planned(p))] => p.2.id.0.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// "SMART from here" on a region, another selected while SMART plans: "Playing from" names the
+/// region it was asked for.
+#[test]
+fn a_region_planned_from_keeps_its_name_when_another_is_selected() {
+    let root = scratch("planned-name");
+    let stand = synthetic(200, 4, 5);
+    let mut a = ready(&root, true, 1280.0, 800.0, &stand);
+    let choices = a.map.choices();
+    let _ = a.update(mp(Mp::Select(choices[0])));
+    let asked = a.map.model.as_ref().unwrap().name(choices[0]).to_string();
+    let other = a.map.model.as_ref().unwrap().name(choices[1]).to_string();
+    assert_ne!(asked, other);
+    let task = a.update_map(Mp::SmartRegion);
+    let _ = a.update(mp(Mp::Select(choices[1])));
+    let answers = answers(task);
+    assert!(
+        matches!(answers[..], [Message::Map(Mp::Planned(_))]),
+        "{answers:?}"
+    );
+    for m in answers {
+        let _ = a.update(m);
+    }
+    assert_eq!(a.playing_from(), asked);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// "SMART from here" on the Map and a planned start of For You's, one after the other: the later
+/// one plays, whichever plan comes first.
+#[test]
+fn the_later_of_two_planned_starts_plays() {
+    use super::smart_shots::{player_caught_up, player_until, queue_ids};
+    let stand = synthetic(200, 4, 5);
+    for (map_last, last_answers_first) in
+        [(true, true), (true, false), (false, true), (false, false)]
+    {
+        let case = format!("map last: {map_last}, its plan first: {last_answers_first}");
+        let root = scratch("two-planned");
+        let mut a = ready(&root, true, 1280.0, 800.0, &stand);
+        let region = a.map.choices()[0];
+        let _ = a.update(mp(Mp::Select(region)));
+        let name = a.map.model.as_ref().unwrap().name(region).to_string();
+        // A song no region starts from.
+        let card = (a.lib.core.iter().map(|t| t.id.0.clone()))
+            .find(|id| stand.worlds.iter().all(|w| w.representative().id != *id))
+            .expect("a song that starts no region");
+        let (map, foryou) = if map_last {
+            let foryou = a.foryou_test_ask(&card);
+            (a.update_map(Mp::SmartRegion), foryou)
+        } else {
+            let map = a.update_map(Mp::SmartRegion);
+            (map, a.foryou_test_ask(&card))
+        };
+        let (map, foryou) = (answers(map), answers(foryou));
+        assert_eq!(foryou.len(), 1, "{case}");
+        let (first, from) = if map_last {
+            (planned_seed(&map), name)
+        } else {
+            (card, crate::strings::tab_for_you().to_string())
+        };
+        let in_turn = if map_last == last_answers_first {
+            [map, foryou]
+        } else {
+            [foryou, map]
+        };
+        for m in in_turn.into_iter().flatten() {
+            let _ = a.update(m);
+        }
+        let s = player_until(&a, |s| !s.queue.is_empty());
+        assert_eq!(queue_ids(&s).first(), Some(&first), "{case}");
+        player_caught_up(&a);
+        let s = a.deps.player.state();
+        assert_eq!(queue_ids(&s).first(), Some(&first), "{case}");
+        assert_eq!(s.user_starts, 1, "{case}");
+        assert_eq!(a.playing_from(), from, "{case}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+/// Other music started while SMART plans from a region: the plan plays nothing.
+#[test]
+fn a_region_planned_from_gives_way_to_other_music() {
+    use super::smart_shots::{player_caught_up, player_until, queue_ids};
+    let root = scratch("planned-late");
+    let stand = synthetic(200, 4, 5);
+    let mut a = ready(&root, true, 1280.0, 800.0, &stand);
+    let region = a.map.choices()[0];
+    let _ = a.update(mp(Mp::Select(region)));
+    let task = a.update_map(Mp::SmartRegion);
+    let songs: Vec<_> = (a.lib.core.iter().take(3))
+        .map(lj_player::TrackDescriptor::from)
+        .collect();
+    let want: Vec<String> = songs.iter().map(|t| t.id.0.clone()).collect();
+    a.deps.player.send(lj_player::Command::PlayTracks {
+        tracks: songs,
+        index: 0,
+    });
+    a.ps = player_until(&a, |s| s.user_starts == 1 && !s.queue.is_empty());
+    for m in answers(task) {
+        let _ = a.update(m);
+    }
+    player_caught_up(&a);
+    assert_eq!(queue_ids(&a.deps.player.state()), want);
+    assert_eq!(a.playing_from(), "");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// SMART switched off while it plans from a region: the region's song and the library on from it
+/// play, as For You's planned starts do, and not SMART's plan.
+#[test]
+fn a_region_planned_from_plays_the_library_when_smart_was_switched_off() {
+    use super::smart_shots::{player_until, queue_ids};
+    use crate::app::extra::X;
+    let root = scratch("planned-off");
+    let stand = synthetic(200, 4, 5);
+    let mut a = ready(&root, true, 1280.0, 800.0, &stand);
+    let region = a.map.choices()[0];
+    let _ = a.update(mp(Mp::Select(region)));
+    let name = a.map.model.as_ref().unwrap().name(region).to_string();
+    let task = a.update_map(Mp::SmartRegion);
+    let _ = a.update(Message::X(X::SmartEnabled(false)));
+    let answers = answers(task);
+    let seed = planned_seed(&answers);
+    for m in answers {
+        let _ = a.update(m);
+    }
+    let s = player_until(&a, |s| !s.queue.is_empty());
+    let mut queue = queue_ids(&s);
+    assert!(queue.contains(&seed));
+    queue.sort();
+    let mut library: Vec<String> = a.lib.core.iter().map(|t| t.id.0.clone()).collect();
+    library.sort();
+    assert_eq!(queue, library);
+    assert_ne!(s.shuffle_mode, lj_player::ShuffleMode::Smart);
+    assert_eq!(a.playing_from(), name);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Enter plays the region chosen, or the queue's row when that was picked after it.
 #[test]
 fn enter_on_the_map_plays_what_was_picked_last() {

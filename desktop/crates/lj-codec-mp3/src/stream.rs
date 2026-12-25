@@ -10,7 +10,7 @@
 
 use std::io::{self, Read, Seek};
 
-use crate::container::{id3v2_len, Region};
+use crate::container::{end_tag_len, id3v2_len, Region};
 use crate::header::{FrameHeader, Layer, MAX_FREE_FRAME};
 use crate::source::Source;
 
@@ -138,14 +138,27 @@ impl<R: Read + Seek> Walker<R> {
         Ok(Some((h, len)))
     }
 
+    /// `pos`, or what follows the tags there that end a file: files joined byte to byte have
+    /// them between their frames.
+    fn after_end_tags(&mut self, mut pos: u64) -> io::Result<u64> {
+        for _ in 0..16 {
+            let tag = end_tag_len(self.src.window(pos, 32)?);
+            match tag {
+                Some(n) if pos + n <= self.region.end => pos += n,
+                _ => break,
+            }
+        }
+        Ok(pos)
+    }
+
     /// True when a frame is at `pos` and `depth` more follow it back to back (or the stream
-    /// ends cleanly first; an ID3v2 tag between frames is stepped over).
+    /// ends cleanly first; tags between frames are stepped over).
     pub(crate) fn chain(&mut self, mut pos: u64, depth: usize) -> io::Result<bool> {
         for i in 0..=depth {
             let Some((_, len)) = self.frame_at(pos)? else {
                 return Ok(i > 0 && self.ends_cleanly(pos)?);
             };
-            pos += len as u64;
+            pos = self.after_end_tags(pos + len as u64)?;
             if let Some(n) = id3v2_len(self.src.window(pos, 10)?) {
                 pos = pos.saturating_add(n);
             }
@@ -166,6 +179,7 @@ impl<R: Read + Seek> Walker<R> {
 
     /// The next frame at or after `pos`, the place the previous frame ended.
     pub(crate) fn next_from(&mut self, pos: u64) -> io::Result<Option<Found>> {
+        let pos = self.after_end_tags(pos)?;
         if let Some((h, len)) = self.frame_at(pos)? {
             if self.chain(pos, 1)? {
                 return Ok(Some(Found {

@@ -106,6 +106,27 @@ fn a_lyrics_edit_replaces_lyrics_stored_under_the_spaced_name() {
 }
 
 #[test]
+fn a_form_with_a_changed_total_beside_a_record_side_saves() {
+    let file = flac::file(&[
+        (
+            VORBIS_COMMENT,
+            flac::comments(&[("TITLE", "Old"), ("TRACKNUMBER", "A1/12")]),
+        ),
+        (PADDING, vec![0u8; 500]),
+    ]);
+    let out = assert_write(
+        FLAC,
+        &file,
+        &edits(|e| {
+            e.title = s("New");
+            e.track_total = s("");
+        }),
+    );
+    let read = codec::read(&Bytes(&out));
+    assert_eq!((s("New"), None), (read.title, read.track_total));
+}
+
+#[test]
 fn edit_within_padding_is_in_place_and_touches_only_metadata() {
     let file = tagged(1000);
     let e = edits(|e| e.title = s("A somewhat longer title"));

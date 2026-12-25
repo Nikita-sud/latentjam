@@ -165,7 +165,6 @@ pub enum TagRefusal {
     Mp4TagsTooLarge,
 
     InvalidNumber,
-    UnreadableNumber,
     Id3UnknownAudio,
     PlanInconsistent,
     UnsupportedImage,

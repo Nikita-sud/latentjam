@@ -861,6 +861,12 @@ zh-Hans: LatentJam 已在使用数据文件夹 %1$s 运行，因此此副本不�
 en: Duplicates are being merged. Nothing was changed; try again in a moment.
 zh-Hans: 正在合并重复项。未做任何更改；请稍后再试。
 
+[transfer_busy]
+## In the merge question of Audio duplicates, or a snackbar: a merge of duplicates or its Undo was
+## asked for while a backup is saved or restored, or a listening history is imported.
+en: A backup, a restore or an import is running. Nothing was changed; try again when it has finished.
+zh-Hans: 正在进行备份、恢复或导入。未做任何更改；请在完成后再试。
+
 [m3u_exported_left_out]
 ## After "Export as M3U" wrote the file, when some of the list's tracks have no file on this
 ## computer (gone, on a drive not connected, or a phone's track that was never here) and are not

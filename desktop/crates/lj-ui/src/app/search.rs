@@ -30,7 +30,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use iced::futures::channel::mpsc;
@@ -123,8 +123,8 @@ pub enum LyricsNews {
 /// The search's messages: the answers of its threads.
 #[derive(Clone, Debug)]
 pub enum Sx {
-    /// The index of the library at this address.
-    Indexed(usize, Arc<SearchIndex>),
+    /// The index of this library.
+    Indexed(Weak<Lib>, Arc<SearchIndex>),
     /// The answer of search `run` for `query`; `None` when it was cancelled.
     Found {
         run: u64,
@@ -247,7 +247,7 @@ impl Job {
                     Some(old) if old.songs() == songs.as_slice() => old,
                     _ => Arc::new(SearchIndex::build(songs)),
                 };
-                emit(Sx::Indexed(address(&lib), index));
+                emit(Sx::Indexed(Arc::downgrade(&lib), index));
             }
             Job::Find { run, query, inputs } => {
                 let outcome = find(&query, &inputs).map(Arc::new);
@@ -339,11 +339,6 @@ fn lyrics_songs(lib: &Lib) -> (Vec<LyricsTrack>, HashMap<String, PathBuf>) {
         lib.core.iter().map(song).collect(),
         (lib.core.iter().map(|t| (t.id.0.clone(), t.path.clone()))).collect(),
     )
-}
-
-/// The address of a library: a new library is a new address.
-fn address(lib: &Arc<Lib>) -> usize {
-    Arc::as_ptr(lib) as *const u8 as usize
 }
 
 /// The library as search reads it: the names the rows show (an untagged song in a folder shown
@@ -494,8 +489,9 @@ pub struct Searching {
     running: bool,
     cancel: Arc<AtomicBool>,
     index: Option<Arc<SearchIndex>>,
-    /// The library the index is (being) built for.
-    index_lib: usize,
+    /// The library the index is (being) built for (held weakly, its address is not given to a
+    /// later one).
+    index_lib: Weak<Lib>,
     stats: Arc<HashMap<String, Listens>>,
     stats_key: Option<(u64, i64)>,
     entities: Option<Arc<EntityIndex>>,
@@ -542,7 +538,7 @@ impl Default for Searching {
             running: false,
             cancel: Arc::new(AtomicBool::new(false)),
             index: None,
-            index_lib: 0,
+            index_lib: Weak::new(),
             stats: Arc::default(),
             stats_key: None,
             entities: None,
@@ -606,6 +602,15 @@ impl App {
         lj_library::kt::trim(&self.search).to_string()
     }
 
+    /// The words the songs shown were found by: while a newer search runs, not the field's yet.
+    pub(super) fn answered_search(&self) -> String {
+        if self.searching.result_query.is_empty() {
+            self.trimmed_search()
+        } else {
+            self.searching.result_query.clone()
+        }
+    }
+
     /// (A search for the field's query is outstanding, songs are being read for lyrics the
     /// query could be in.)
     fn search_pendings(&self) -> (bool, bool) {
@@ -642,8 +647,8 @@ impl App {
         let mut tasks = Vec::new();
         let lib = self.lib.clone();
         let open = self.page == Page::Search;
-        if address(&lib) != self.searching.index_lib {
-            self.searching.index_lib = address(&lib);
+        if !std::ptr::eq(self.searching.index_lib.as_ptr(), Arc::as_ptr(&lib)) {
+            self.searching.index_lib = Arc::downgrade(&lib);
             self.place_results();
             if lib.core.is_empty() {
                 self.searching.index = Some(Arc::new(SearchIndex::build(Vec::new())));
@@ -895,8 +900,8 @@ impl App {
 
     pub fn update_search(&mut self, sx: Sx) -> Task<Message> {
         match sx {
-            Sx::Indexed(at, index) => {
-                if at != self.searching.index_lib {
+            Sx::Indexed(of, index) => {
+                if !of.ptr_eq(&self.searching.index_lib) {
                     return Task::none();
                 }
                 let same = self

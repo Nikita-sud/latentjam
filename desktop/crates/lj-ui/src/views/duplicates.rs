@@ -368,38 +368,38 @@ pub(super) fn dialog<'a>(app: &'a App, f: &Frame, ask: &'a Ask) -> El<'a> {
             .on_press(dp(Dp::DeleteFiles(delete))),
         );
     }
-    modal(
-        app,
-        f,
-        460.0,
-        column![
-            title(app, s::dup_title()),
-            container(bar_at_end(scrollable(words).style(styles::scrollbar(p))))
-                .max_height((f.height - 260.0).max(120.0)),
-            buttons(vec![
-                kind_button(
-                    look,
-                    Kind::Text,
-                    s::cancel(),
-                    None,
-                    40.0,
-                    Some(Message::X(X::Cancel))
-                ),
-                kind_button(
-                    look,
-                    Kind::Filled,
-                    if ask.recommended {
-                        s::dup_keep_recommended()
-                    } else {
-                        s::dup_keep_selected()
-                    },
-                    None,
-                    40.0,
-                    Some(dp(Dp::Merge))
-                ),
-            ]),
-        ]
-        .spacing(20)
-        .into(),
-    )
+    // Under the choices, not among them, so it is seen without scrolling; three lines have room.
+    let room = if ask.error.is_some() { 340.0 } else { 260.0 };
+    let mut body = column![
+        title(app, s::dup_title()),
+        container(bar_at_end(scrollable(words).style(styles::scrollbar(p))))
+            .max_height((f.height - room).max(120.0)),
+    ]
+    .spacing(20);
+    if let Some(e) = &ask.error {
+        body = body.push(para(e.clone(), SECONDARY, p.err));
+    }
+    body = body.push(buttons(vec![
+        kind_button(
+            look,
+            Kind::Text,
+            s::cancel(),
+            None,
+            40.0,
+            Some(Message::X(X::Cancel)),
+        ),
+        kind_button(
+            look,
+            Kind::Filled,
+            if ask.recommended {
+                s::dup_keep_recommended()
+            } else {
+                s::dup_keep_selected()
+            },
+            None,
+            40.0,
+            Some(dp(Dp::Merge)),
+        ),
+    ]));
+    modal(app, f, 460.0, body.into())
 }

@@ -59,7 +59,7 @@ pub fn suggested_log_name(now_ms: i64) -> String {
 }
 
 /// The log as the export writes it (`exportSmartLogText`): a header, then every line.
-pub fn log_text(data_dir: &std::path::Path) -> String {
+pub fn log_text(data_dir: &std::path::Path) -> std::io::Result<String> {
     let log = SmartImpressionLog::new(FileSmartLogStore::in_directory(data_dir));
     lj_history::smart_recorder::export_text(&log)
 }
@@ -148,7 +148,8 @@ impl App {
                 let dir = self.deps.dirs.data.clone();
                 super::extra::run_blocking(
                     move || {
-                        lj_core::atomic_file::write(&target, log_text(&dir).as_bytes())
+                        log_text(&dir)
+                            .and_then(|text| lj_core::atomic_file::write(&target, text.as_bytes()))
                             .map_err(|e| e.to_string())
                     },
                     |r| sp(Sp::Exported(r)),

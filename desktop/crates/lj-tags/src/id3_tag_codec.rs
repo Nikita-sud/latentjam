@@ -229,9 +229,6 @@ pub fn plan(source: &dyn Source, edits: &TagEdits) -> WritePlan {
     if !id3v1::can_migrate(&tail) {
         return WritePlan::Refused(TagRefusal::Id3UnsupportedLegacyTag);
     }
-    if let Some(reason) = id3_tags::edit_refusal(prefix, &normalized) {
-        return WritePlan::Refused(reason);
-    }
     let Some(update) = id3_tags::build_update(prefix, &normalized, Id3Version::V2_3, &tail) else {
         return WritePlan::Refused(
             id3_tags::refusal_of(prefix).map_or(TagRefusal::Id3TagTooLarge, TagRefusal::of),

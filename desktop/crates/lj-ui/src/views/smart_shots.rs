@@ -920,7 +920,10 @@ fn the_for_you_page_draws_its_hero_its_rows_and_its_states() {
 
 /// The player's state once `ok` holds of it (or, at the deadline, as it is: the caller's
 /// assertion then says what differs).
-fn player_until(app: &App, ok: impl Fn(&lj_player::PlayerState) -> bool) -> lj_player::PlayerState {
+pub(super) fn player_until(
+    app: &App,
+    ok: impl Fn(&lj_player::PlayerState) -> bool,
+) -> lj_player::PlayerState {
     let until = std::time::Instant::now() + crate::test_wait::SLOW_MACHINE;
     loop {
         let s = app.deps.player.state();
@@ -934,7 +937,7 @@ fn player_until(app: &App, ok: impl Fn(&lj_player::PlayerState) -> bool) -> lj_p
 /// Returns once the player has handled every command sent to it before this call. The player
 /// takes its commands one after another, so a volume change sent now and seen in its state
 /// comes after them; the volume is then put back as it was.
-fn player_caught_up(app: &App) {
+pub(super) fn player_caught_up(app: &App) {
     let was = app.deps.player.state().volume;
     let other = if was > 0.5 { was - 0.25 } else { was + 0.25 };
     for v in [other, was] {
@@ -945,7 +948,7 @@ fn player_caught_up(app: &App) {
     }
 }
 
-fn queue_ids(s: &lj_player::PlayerState) -> Vec<String> {
+pub(super) fn queue_ids(s: &lj_player::PlayerState) -> Vec<String> {
     s.queue.iter().map(|t| t.id.0.clone()).collect()
 }
 
@@ -1059,9 +1062,9 @@ fn a_for_you_start_keeps_only_its_newest_plan() {
     // Two quick taps on the same row: the first tap's plan comes back last and is dropped; the
     // second's is appended once.
     let _ = a.update(Message::ForYou(Fy::Card(0, 0)));
-    let first = a.foryou_launch();
+    let first = a.newest_launch();
     let _ = a.update(Message::ForYou(Fy::Card(0, 1)));
-    let second = a.foryou_launch();
+    let second = a.newest_launch();
     // Both taps' starts are in (this rig plays nothing: the queue is what there is to see).
     player_caught_up(&a);
     assert_eq!(queue_ids(&a.deps.player.state()), row);
@@ -1091,7 +1094,7 @@ fn a_for_you_start_keeps_only_its_newest_plan() {
 
     // SMART switched off while the continuation plans: nothing is appended.
     let _ = a.update(Message::ForYou(Fy::Card(0, 0)));
-    let launch = a.foryou_launch();
+    let launch = a.newest_launch();
     let _ = player_until(&a, |s| queue_ids(s) == row);
     let _ = a.update(Message::X(X::SmartEnabled(false)));
     let _ = a.update(Message::ForYou(Fy::Continuation(
@@ -1107,18 +1110,18 @@ fn a_for_you_start_keeps_only_its_newest_plan() {
     // started other music, plays nothing; the one still current plays its seed and its plan.
     let seen = a.deps.player.state().user_starts;
     a.ps.user_starts = seen;
-    let stale = a.foryou_test_planned(a.foryou_launch(), seen.wrapping_sub(1), "f40", None);
+    let stale = a.foryou_test_planned(a.newest_launch(), seen.wrapping_sub(1), "f40", None);
     let _ = a.update(Message::ForYou(stale));
-    let old = a.foryou_test_planned(a.foryou_launch().wrapping_sub(1), seen, "f40", None);
+    let old = a.foryou_test_planned(a.newest_launch().wrapping_sub(1), seen, "f40", None);
     let _ = a.update(Message::ForYou(old));
     player_caught_up(&a);
     assert_eq!(queue_ids(&a.deps.player.state()), row);
-    let current = a.foryou_test_planned(a.foryou_launch(), seen, "f40", Some(plan_of(&a, &extra)));
+    let current = a.foryou_test_planned(a.newest_launch(), seen, "f40", Some(plan_of(&a, &extra)));
     let _ = a.update(Message::ForYou(current));
     let s = player_until(&a, |s| queue_ids(s) == ["f40", "na0", "na1"]);
     assert_eq!(queue_ids(&s), ["f40", "na0", "na1"]);
     // A planned start the player sees after another start of the listener's is refused there.
-    let late = a.foryou_test_planned(a.foryou_launch(), seen, "f41", None);
+    let late = a.foryou_test_planned(a.newest_launch(), seen, "f41", None);
     let _ = a.update(Message::ForYou(late));
     player_caught_up(&a);
     assert_eq!(queue_ids(&a.deps.player.state()), ["f40", "na0", "na1"]);

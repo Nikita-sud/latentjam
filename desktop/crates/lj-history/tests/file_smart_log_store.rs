@@ -153,7 +153,8 @@ fn a_multi_megabyte_log_stays_under_its_cap() {
     log.for_each_line(&mut |line| {
         count += 1;
         last = Some(as_impression(parse(line)));
-    });
+    })
+    .unwrap();
     assert_eq!("q.399", last.unwrap().queue);
     assert!(count > 1_000);
 }

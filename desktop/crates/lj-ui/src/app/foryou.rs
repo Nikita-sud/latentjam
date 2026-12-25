@@ -21,7 +21,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use iced::widget::{operation, scrollable};
 use iced::{Point, Task};
@@ -45,6 +45,7 @@ use lj_smart_service::map_service::AnalysisProgress;
 use lj_smart_service::PlannedQueue;
 
 use super::extra::PlRef;
+use super::library::Lib;
 use super::{Act, App, Message, Page};
 use crate::strings as s;
 use crate::ui::icons::Icon;
@@ -213,8 +214,8 @@ fn semantic_mix_labels() -> HashMap<LibraryWorldSemanticTitle, String> {
 /// What, once changed, builds the page again while it is in view.
 #[derive(Clone, Debug, PartialEq)]
 struct Key {
-    /// The library (a new one comes as a new list).
-    library: usize,
+    /// The library, by the generation the map service gave it (an address may come again).
+    library: Option<u64>,
     lists: u64,
     not_recommended: u64,
     smart: bool,
@@ -255,8 +256,6 @@ pub struct ForYou {
     reported: HashSet<(String, &'static str, i64)>,
     /// What the last count of the cards on screen saw.
     seen_at: Option<(usize, i32, i32, i32, u64)>,
-    /// The newest For You start: an older one's plan is dropped (`ForYouPlaybackLauncher`).
-    launch: u64,
     /// Each row's scroll across, and the row under the pointer (its arrows show).
     pub row_x: HashMap<usize, f32>,
     pub hover: Option<usize>,
@@ -271,9 +270,16 @@ pub struct ForYou {
 /// What the window last passed on to the map service, so only a change goes on.
 #[derive(Default)]
 struct MapSent {
-    /// The library (its list's address) and the generation the service gave it.
-    library: Option<(usize, u64)>,
+    /// The library (held weakly, its address is not given to a later one) and the generation
+    /// the service gave it.
+    library: Option<(Weak<Lib>, u64)>,
     lists: Option<u64>,
+}
+
+impl MapSent {
+    fn generation(&self) -> Option<u64> {
+        self.library.as_ref().map(|(_, g)| *g)
+    }
 }
 
 impl ForYou {
@@ -293,7 +299,6 @@ impl ForYou {
             ))),
             reported: HashSet::new(),
             seen_at: None,
-            launch: 0,
             row_x: HashMap::new(),
             hover: None,
             cursor: None,
@@ -376,7 +381,7 @@ impl App {
     /// library, and "Use SMART" on.
     fn foryou_worlds(&self) -> Option<Arc<[LibraryWorld]>> {
         let snapshot = &self.map.snapshot;
-        let library = self.fy.map_sent.library.map(|(_, g)| g);
+        let library = self.fy.map_sent.generation();
         (self.settings.smart_enabled
             && library == Some(snapshot.worlds_library)
             && !snapshot.worlds.is_empty())
@@ -388,8 +393,8 @@ impl App {
     /// comparisons when nothing changed; the service drops repeats itself too.
     pub fn sync_map_service(&mut self) {
         let service = self.map_service.clone();
-        let library = Arc::as_ptr(&self.lib) as *const u8 as usize;
-        if self.fy.map_sent.library.map(|(l, _)| l) != Some(library) {
+        let sent = self.fy.map_sent.library.as_ref();
+        if !sent.is_some_and(|(l, _)| std::ptr::eq(l.as_ptr(), Arc::as_ptr(&self.lib))) {
             let albums = self
                 .lib
                 .catalog
@@ -403,7 +408,7 @@ impl App {
                 })
                 .collect();
             let generation = service.set_library(self.lib.core.clone(), albums);
-            self.fy.map_sent.library = Some((library, generation));
+            self.fy.map_sent.library = Some((Arc::downgrade(&self.lib), generation));
         }
         let stores = &self.x.stores;
         if self.fy.map_sent.lists != Some(stores.lists_revision) {
@@ -427,7 +432,7 @@ impl App {
 
     fn foryou_key(&self) -> Key {
         Key {
-            library: Arc::as_ptr(&self.lib) as *const u8 as usize,
+            library: self.fy.map_sent.generation(),
             lists: self.x.stores.lists_revision,
             not_recommended: self.deps.smart.not_recommended().0,
             smart: self.settings.smart_enabled,
@@ -562,10 +567,22 @@ impl App {
         self.fy.pending.is_some()
     }
 
-    /// The newest For You start's number (the tests).
+    /// A planned start from this track, as the hero and "Play similar" ask for it (the tests).
     #[cfg(test)]
-    pub fn foryou_launch(&self) -> u64 {
-        self.fy.launch
+    pub fn foryou_test_ask(&mut self, seed: &str) -> Task<Message> {
+        self.foryou_planned(seed, None)
+    }
+
+    /// The newest start's number (the tests).
+    #[cfg(test)]
+    pub fn newest_launch(&self) -> u64 {
+        self.launch
+    }
+
+    /// The number of a start made now; plans asked for before it are dropped.
+    pub(super) fn next_launch(&mut self) -> u64 {
+        self.launch += 1;
+        self.launch
     }
 
     fn foryou_inputs(&self) -> Inputs {
@@ -708,8 +725,8 @@ impl App {
             }
             Fy::Planned(p) => self.foryou_planned_ready(*p),
             Fy::Continuation(launch, row, plan) => {
-                // A newer For You start owns the queue; SMART switched off meanwhile plans nothing.
-                if launch != self.fy.launch || !self.settings.smart_enabled {
+                // A newer start owns the queue; SMART switched off meanwhile plans nothing.
+                if launch != self.launch || !self.settings.smart_enabled {
                     return Task::none();
                 }
                 let Some(plan) = plan else {
@@ -842,8 +859,7 @@ impl App {
             return Task::none();
         }
         let index = index.min(rows.len() - 1);
-        self.fy.launch += 1;
-        let launch = self.fy.launch;
+        let launch = self.next_launch();
         self.start_from(Some(QueueSource {
             name: title,
             ..QueueSource::of(QueueSourceKind::ForYou)
@@ -880,11 +896,11 @@ impl App {
             return Task::none();
         };
         let seed = Row::from(&self.lib.core[song]);
-        self.fy.launch += 1;
-        let launch = self.fy.launch;
+        let launch = self.next_launch();
         let seen = self.ps.user_starts;
         if !self.settings.smart_enabled {
-            self.foryou_without_smart(seed, resume_at_ms);
+            let from = QueueSource::of(QueueSourceKind::ForYou);
+            self.play_library_from(from, seed, resume_at_ms, None);
             return Task::none();
         }
         let smart = self.deps.smart.clone();
@@ -905,12 +921,13 @@ impl App {
     }
 
     fn foryou_planned_ready(&mut self, p: Planned) -> Task<Message> {
-        // A newer For You start, or music the listener started while SMART planned, wins.
-        if p.launch != self.fy.launch || p.seen != self.ps.user_starts {
+        // A newer planned start, or music the listener started while SMART planned, wins.
+        if p.launch != self.launch || p.seen != self.ps.user_starts {
             return Task::none();
         }
         if !self.settings.smart_enabled {
-            self.foryou_without_smart(p.seed, p.resume_at_ms);
+            let from = QueueSource::of(QueueSourceKind::ForYou);
+            self.play_library_from(from, p.seed, p.resume_at_ms, Some(p.seen));
             return Task::none();
         }
         let (rest, positions) = match p.plan {
@@ -932,9 +949,16 @@ impl App {
         Task::none()
     }
 
-    /// `playLibraryFrom`: the track and the library on from it in the Tracks page's order.
-    fn foryou_without_smart(&mut self, seed: Row, resume_at_ms: Option<i64>) {
-        self.start_from(Some(QueueSource::of(QueueSourceKind::ForYou)));
+    /// `playLibraryFrom`: the track and the library on from it in the Tracks page's order. A start
+    /// that waited for its plan gives the count of starts it was asked at.
+    pub(super) fn play_library_from(
+        &mut self,
+        source: QueueSource,
+        seed: Row,
+        resume_at_ms: Option<i64>,
+        unless_started_since: Option<u64>,
+    ) {
+        self.start_from(Some(source));
         let (lib, (by, dir)) = (Arc::clone(&self.lib), self.track_sort);
         self.outbox.send_made(self.lib.core.len(), move || {
             let sections = super::library::track_sections(&lib, by, dir);
@@ -956,7 +980,7 @@ impl App {
                 index,
                 positions: HashMap::new(),
                 resume_at_ms,
-                unless_started_since: None,
+                unless_started_since,
                 smart_mode: false,
             }
         });

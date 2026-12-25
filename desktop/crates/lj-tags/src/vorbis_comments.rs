@@ -450,6 +450,13 @@ fn reuse(entries: &[VorbisEntry], key: &str, value: &str) -> VorbisEntry {
         .unwrap_or_else(|| VorbisEntry::of(key, value))
 }
 
+/// The value [`read_fields`] takes for a field of one value.
+fn first_value(entries: &[VorbisEntry], key: &str) -> Option<String> {
+    names(key)
+        .into_iter()
+        .find_map(|name| stored_values(entries, name).into_iter().next())
+}
+
 fn numbers(
     entries: &[VorbisEntry],
     number_key: &str,
@@ -460,17 +467,15 @@ fn numbers(
     if number.is_none() && total.is_none() {
         return entries.to_vec();
     }
-    let current_raw = entries
-        .iter()
-        .find(|e| e.key() == number_key)
-        .map(VorbisEntry::value);
+    let current_raw = first_value(entries, number_key);
     let embedded = embedded_total(current_raw.as_deref());
     let total_names = names(total_key);
     let totals: Vec<&VorbisEntry> = entries
         .iter()
         .filter(|e| total_names.contains(&e.key().as_str()))
         .collect();
-    let has_total_field = !totals.is_empty();
+    // An empty or a zero one is no total: the pair's own is then the one that is read.
+    let own_total = track_numbers::parse(first_value(entries, total_key).as_deref());
     // A half that already reads as the requested number ("03" for 3) is left as written.
     let same_number = match number {
         Some(n) if !n.is_empty() => {
@@ -482,10 +487,8 @@ fn numbers(
     let same_total = match total {
         Some(t) if !t.is_empty() => {
             let wanted = TagNumbers::strict(t);
-            if has_total_field {
-                totals.len() == 1
-                    && totals[0].key() == total_key
-                    && track_numbers::parse(Some(&totals[0].value())) == wanted
+            if own_total.is_some() {
+                totals.len() == 1 && totals[0].key() == total_key && own_total == wanted
             } else {
                 embedded == wanted
             }
@@ -511,29 +514,26 @@ fn numbers_changed(
     if number.is_none() && total.is_none() {
         return entries.to_vec();
     }
-    let current_raw = entries
-        .iter()
-        .find(|e| e.key() == number_key)
-        .map(VorbisEntry::value);
+    let current_raw = first_value(entries, number_key);
     let embedded = embedded_total(current_raw.as_deref());
-    let total_names = names(total_key);
-    let has_total_field = entries
-        .iter()
-        .any(|e| total_names.contains(&e.key().as_str()));
+    let own_total = track_numbers::parse(first_value(entries, total_key).as_deref());
     let mut out = entries.to_vec();
     if let Some(n) = number {
         out = set(&out, number_key, Some(n));
         // "3/12" carried its total inside; keep it when the total itself was not edited.
-        if total.is_none() && !has_total_field {
+        if total.is_none() && own_total.is_none() {
             if let Some(e) = embedded {
                 out = set(&out, total_key, Some(&e.to_string()));
             }
         }
     } else if let Some(raw) = current_raw.as_deref().filter(|r| r.contains('/')) {
-        // The total is about to live in its own field: the pair must not keep a stale copy.
-        if let Some(parsed) = track_numbers::parse(Some(raw)) {
-            out = set(&out, number_key, Some(&parsed.to_string()));
-        }
+        // The total is about to live in its own field: the pair must not keep a stale copy. What
+        // stands for the number and is none ("A1", a side of a record) stays as written.
+        let kept = match track_numbers::parse(Some(raw)) {
+            Some(parsed) => parsed.to_string(),
+            None => kt::trim(kt::substring_before(raw, '/')).to_string(),
+        };
+        out = set(&out, number_key, Some(&kept));
     }
     if let Some(t) = total {
         out = set(&out, total_key, Some(t));

@@ -278,10 +278,13 @@ impl<S: SmartLogStore> SmartImpressionLog<S> {
         self.write(events.iter().map(serialize_favorite).collect());
     }
 
-    /// Streams every line, oldest first (the debug export); a failing store ends the stream.
-    pub fn for_each_line(&self, line: &mut dyn FnMut(&str)) {
-        let mut store = self.store.lock().unwrap_or_else(PoisonError::into_inner);
-        let _ = store.for_each_line(line);
+    /// Streams every line, oldest first (the debug export). A store that fails ends the stream
+    /// with its error: the lines before it are not the whole log.
+    pub fn for_each_line(&self, line: &mut dyn FnMut(&str)) -> io::Result<()> {
+        self.store
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .for_each_line(line)
     }
 
     /// Empties the log, or returns what the store failed with: the listener asked for it gone.

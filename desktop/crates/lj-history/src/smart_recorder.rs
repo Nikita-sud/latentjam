@@ -202,7 +202,7 @@ impl<S: SmartLogStore> SmartLogRecorder<S> {
 
     /// The log as one text for the listener's export: a header naming the format, then every
     /// line, oldest first (`exportSmartLogText`). Bounded by the log's cap.
-    pub fn export_text(&self) -> String {
+    pub fn export_text(&self) -> std::io::Result<String> {
         export_text(&self.log)
     }
 
@@ -213,14 +213,14 @@ impl<S: SmartLogStore> SmartLogRecorder<S> {
     }
 }
 
-/// `exportSmartLogText` over any log.
-pub fn export_text<S: SmartLogStore>(log: &SmartImpressionLog<S>) -> String {
+/// `exportSmartLogText` over any log; an error when not every line could be read.
+pub fn export_text<S: SmartLogStore>(log: &SmartImpressionLog<S>) -> std::io::Result<String> {
     let mut out = String::from(EXPORT_HEADER);
     log.for_each_line(&mut |line| {
         out.push_str(line);
         out.push('\n');
-    });
-    out
+    })?;
+    Ok(out)
 }
 
 /// What a favourites change added and removed, in `after`'s / `before`'s order

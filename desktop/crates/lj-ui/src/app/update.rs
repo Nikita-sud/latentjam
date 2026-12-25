@@ -284,6 +284,12 @@ impl App {
                 self.accent_for = None;
                 self.on_player_change();
                 let left = self.keep_pages(&old);
+                // The playing song's file was edited: so may its words be.
+                let lyrics = if self.playing_file_changed(&old) {
+                    self.load_lyrics()
+                } else {
+                    Task::none()
+                };
                 // The last generation's files go on another thread, and with them the memory
                 // they held goes back to the system (`release`).
                 crate::app::release::later((old, tree, folder, folders));
@@ -307,7 +313,8 @@ impl App {
                     Page::Statistics => self.load_history(),
                     _ => Task::none(),
                 };
-                let duplicates = Task::batch([left, stats, self.duplicates_after_library()]);
+                let duplicates =
+                    Task::batch([left, stats, lyrics, self.duplicates_after_library()]);
                 if self.scanning.is_none() && !self.x.m3u_waiting.is_empty() {
                     let waiting = std::mem::take(&mut self.x.m3u_waiting);
                     return Task::batch([
@@ -563,9 +570,14 @@ impl App {
             }
             Message::Lyrics(id, l) => {
                 if self.ps.track.as_ref().map(|t| &t.id.0) == Some(&id) {
+                    // Words read again after an edit: the list stays where it is.
+                    let again =
+                        l.is_some() && matches!(&self.lyrics, Some((of, Some(_))) if *of == id);
                     self.lyrics = Some((id, l));
-                    self.lyrics_follow.reset();
-                    self.lyrics_glide.stop();
+                    if !again {
+                        self.lyrics_follow.reset();
+                        self.lyrics_glide.stop();
+                    }
                 }
                 Task::none()
             }
@@ -610,6 +622,9 @@ impl App {
                 }
                 Task::none()
             }
+            // A minimised window (Windows): it comes back as it was.
+            Message::Resized(s) if !crate::place::is_size(s.width, s.height) => Task::none(),
+            Message::Moved(p) if !crate::place::is_position(p.x, p.y) => Task::none(),
             Message::Resized(s) => {
                 self.size = s;
                 self.lyrics_follow.again();
@@ -626,15 +641,8 @@ impl App {
                 self.place_later()
             }
             Message::SavePlace(g) => {
-                if g == self.place_gen && !self.fullscreen && self.window.is_some() {
-                    let place = crate::place::Place {
-                        width: self.size.width,
-                        height: self.size.height,
-                        at: self.at.map(|p| (p.x, p.y)),
-                    };
-                    if let Err(e) = crate::place::save(&self.deps.dirs.data, &place) {
-                        eprintln!("[ui] window place not saved: {e}");
-                    }
+                if g == self.place_gen {
+                    crate::place::save_noted(&self.deps.dirs.data);
                 }
                 Task::none()
             }
@@ -642,11 +650,7 @@ impl App {
                 let Some(id) = self.window else {
                     return Task::none();
                 };
-                let now = crate::place::Place {
-                    width: self.size.width,
-                    height: self.size.height,
-                    at: self.at.map(|p| (p.x, p.y)),
-                };
+                let now = self.place();
                 match screen {
                     Some(s) => {
                         let fit = now.fit((s.width, s.height));
@@ -879,8 +883,15 @@ impl App {
         }
     }
 
+    /// Reads the playing song's lyrics. The words of the same song stay until the new are read;
+    /// another song's go at once.
     pub(super) fn load_lyrics(&mut self) -> Task<Message> {
-        self.lyrics = None;
+        use std::sync::atomic::Ordering::SeqCst;
+        let number = self.lyrics_asked.fetch_add(1, SeqCst) + 1;
+        let playing = self.ps.track.as_ref().map(|t| &t.id.0);
+        if self.lyrics.as_ref().map(|(id, _)| id) != playing {
+            self.lyrics = None;
+        }
         let Some(t) = &self.ps.track else {
             return Task::none();
         };
@@ -888,13 +899,34 @@ impl App {
         let Some(path) = t.audio_uri.clone() else {
             return Task::none();
         };
+        let asked = Arc::clone(&self.lyrics_asked);
         blocking(
             move || {
                 let path = std::path::PathBuf::from(path);
                 (id, super::lyrics::for_panel(&path))
             },
-            |(id, l)| Message::Lyrics(id, l),
+            move |(id, l)| {
+                if asked.load(SeqCst) == number {
+                    Message::Lyrics(id, l)
+                } else {
+                    // Asked for again meanwhile: these may be the words from before an edit.
+                    Message::Nothing
+                }
+            },
         )
+    }
+
+    /// Whether the playing song's file is another one than in the library `old`, by its time or
+    /// size.
+    fn playing_file_changed(&self, old: &Lib) -> bool {
+        let Some(t) = &self.ps.track else {
+            return false;
+        };
+        let file = |lib: &Lib| {
+            let &i = lib.by_id.get(&t.id.0)?;
+            lib.core.get(i).map(|t| (t.mtime_ms, t.file_size))
+        };
+        matches!((file(old), file(&self.lib)), (Some(a), Some(b)) if a != b)
     }
 
     /// Keeps the line being sung in view (`lyrics::Follow`): only when it changes, the lyrics
@@ -1308,12 +1340,11 @@ impl App {
         if songs.is_empty() {
             return;
         }
-        if self.page == Page::Search
-            && self.settings.remember_searches
-            && !self.search.trim().is_empty()
-        {
-            let q = self.search.trim().to_string();
-            self.x.stores.record_search(&q);
+        if self.page == Page::Search && self.settings.remember_searches {
+            let q = self.answered_search();
+            if !q.is_empty() {
+                self.x.stores.record_search(&q);
+            }
         }
         self.start_from(source);
         let index = index.min(songs.len() - 1);
@@ -1620,8 +1651,21 @@ impl App {
         operation::scroll_to(QUEUE_LIST, AbsoluteOffset { x: 0.0, y })
     }
 
-    /// Saves the window's place half a second after it stops changing.
+    /// The window's place now.
+    fn place(&self) -> crate::place::Place {
+        crate::place::Place {
+            width: self.size.width,
+            height: self.size.height,
+            at: self.at.map(|p| (p.x, p.y)),
+        }
+    }
+
+    /// Saves the window's place half a second after it stops changing, or at the end of the
+    /// program (`finish_writing`). In full screen the place from before it stays.
     fn place_later(&mut self) -> Task<Message> {
+        if !self.fullscreen && self.window.is_some() {
+            crate::place::note(&self.deps.dirs.data, self.place());
+        }
         self.place_gen += 1;
         let g = self.place_gen;
         Task::perform(

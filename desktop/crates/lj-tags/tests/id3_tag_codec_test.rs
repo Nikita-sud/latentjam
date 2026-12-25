@@ -252,19 +252,21 @@ fn an_untagged_mpeg_given_a_full_date_keeps_its_year() {
 }
 
 #[test]
-fn a_total_alone_over_an_unreadable_number_is_refused_not_erased() {
+fn a_total_alone_leaves_a_number_that_cannot_be_read() {
     let vinyl = cat(&[
         &build(3, &[TestFrame::new("TRCK", latin1_body("A1"))], 512),
         &mp3_payload(),
     ]);
     let total = |t: &str| TagEdits {
         track_total: s(t),
+        title: s("New"),
         ..TagEdits::default()
     };
-    assert_eq!(
-        TagRefusal::UnreadableNumber,
-        refusal_of(plan(&vinyl, &total("12")))
-    );
+    let out = write(&vinyl, &total("12"));
+    let track = |f: &[u8]| id3_tags::read_fields(f, &[]).unwrap().track;
+    assert_eq!(s("A1/12"), track(&out));
+    assert_eq!(s("A1/14"), track(&write(&out, &total("14"))));
+    assert_eq!(s("A1"), track(&write(&out, &total(""))));
     assert_eq!(
         TagRefusal::InvalidNumber,
         refusal_of(plan(&tagged(0, 3), &total("1000")))

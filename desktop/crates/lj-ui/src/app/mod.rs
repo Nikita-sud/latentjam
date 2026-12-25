@@ -17,6 +17,8 @@ pub mod delete;
 #[cfg(test)]
 mod delete_tests;
 pub mod duplicates;
+#[cfg(test)]
+mod edit_tests;
 pub mod eq_presets;
 #[cfg(test)]
 mod exit_tests;
@@ -468,6 +470,8 @@ pub struct App {
     pub queue_edits: queue_edits::QueueEdits,
     pub drag: Option<usize>,
     pub lyrics: Option<(String, Option<lj_tags::Lyrics>)>,
+    /// How many reads of lyrics were asked for: only the last one's answer counts.
+    lyrics_asked: Arc<std::sync::atomic::AtomicU64>,
     /// How the lyrics list follows the line being sung.
     pub lyrics_follow: lyrics::Follow,
     /// The lyrics list's travel to that line.
@@ -483,6 +487,9 @@ pub struct App {
     pub x: extra::State,
     /// What SMART and the player were last told of SMART (see [`App::sync_smart`]).
     pub smart_sent: SmartSent,
+    /// The newest start of For You's or the Map's, one that waits for SMART's plan or a row SMART
+    /// goes on after: an older one's plan is dropped (`ForYouPlaybackLauncher`, which both share).
+    launch: u64,
     /// The For You page's model and state.
     pub fy: foryou::ForYou,
     /// The Map page's state.
@@ -640,6 +647,7 @@ impl App {
             queue_sel_id: None,
             queue_edits: Default::default(),
             lyrics: None,
+            lyrics_asked: Default::default(),
             lyrics_follow: lyrics::Follow::default(),
             lyrics_glide: lyrics::Glide::default(),
             covers,
@@ -655,6 +663,7 @@ impl App {
             analysis_wake: pace::WakeGuard(Arc::new(pace::Wake::default())),
             focused: true,
             smart_sent: SmartSent::default(),
+            launch: 0,
             fy,
             map: map::MapState::default(),
             map_service,

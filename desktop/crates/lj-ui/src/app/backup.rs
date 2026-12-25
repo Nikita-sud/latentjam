@@ -8,6 +8,8 @@
 //! is held by the player while the restore rewrites it; afterwards the window reads its lists
 //! again, takes the restored settings and says what came of it in the phone's words.
 
+use std::collections::HashSet;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -15,10 +17,10 @@ use iced::Task;
 use lj_backup::settings::{GroupSortOrders, ShapeStyle, SortChoice, ThemeMode};
 use lj_backup::{
     export_to_path, read_backup, restore_from_path, restore_outcome, suggested_file_name,
-    DesktopSettings, KnownTracks, RestoreMessage, RestoreMode, RestoreOutcome, RestoreReport,
+    BackupLibrary, DesktopSettings, RestoreMessage, RestoreMode, RestoreOutcome, RestoreReport,
     Section, Sections,
 };
-use lj_library::{AlbumSort, SongSort, SongSortDirection};
+use lj_library::{AlbumSort, SongSort, SongSortDirection, TrackDescriptor, TrackId};
 use lj_player::Command;
 
 use super::extra::{run_blocking, Dialog};
@@ -151,8 +153,38 @@ pub struct BackupState {
 /// What an export or a restore works on: the data folder, the library and the settings now.
 pub struct Job {
     pub data: PathBuf,
-    pub library: KnownTracks,
+    pub library: ScannedLibrary,
     pub desktop: DesktopSettings,
+}
+
+/// The songs of the last scan, and what it can say of the ones it did not find.
+pub struct ScannedLibrary {
+    tracks: Vec<TrackDescriptor>,
+    reach: Arc<lj_core::ScanReach>,
+    /// Files with a save that was interrupted: never taken as gone.
+    unfinished: HashSet<String>,
+}
+
+impl BackupLibrary for ScannedLibrary {
+    fn all_known_tracks(&mut self) -> io::Result<Vec<TrackDescriptor>> {
+        Ok(self.tracks.clone())
+    }
+
+    /// Gone for the scan, and not back since. All else (a drive unplugged, a folder taken off the
+    /// list, a file that cannot be looked at) may still be somewhere, and a replace keeps it.
+    fn missing_track_ids(&mut self, ids: &[TrackId]) -> io::Result<HashSet<TrackId>> {
+        let absent = |id: &str| {
+            lj_core::pathcodec::decode(id).is_some_and(|path| {
+                std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+            })
+        };
+        Ok(ids
+            .iter()
+            .filter(|id| self.reach.vouches_gone(&id.0) && !self.unfinished.contains(&id.0))
+            .filter(|id| absent(&id.0))
+            .cloned()
+            .collect())
+    }
 }
 
 /// A scanned file as the backup matches it: its id and the tags a reference carries.
@@ -388,11 +420,19 @@ impl App {
         // An earlier version's one order for all playlists, else given out over what a restore
         // brings.
         self.settle_playlist_orders();
+        // Before a scan of this session has ended, and without a song found, none is known gone.
+        let reach = if self.x.scanned_once && !self.x.scanned.is_empty() {
+            Arc::clone(&self.x.scan_reach)
+        } else {
+            Arc::new(lj_core::ScanReach::nowhere())
+        };
+        let unfinished = self.interrupted.records.iter().map(|r| r.target.clone());
         Job {
             data: self.deps.dirs.data.clone(),
-            library: KnownTracks {
+            library: ScannedLibrary {
                 tracks: self.x.scanned.iter().map(descriptor).collect(),
-                missing: Default::default(),
+                reach,
+                unfinished: unfinished.collect(),
             },
             desktop: self.backup_settings(),
         }
@@ -521,6 +561,16 @@ impl App {
     /// started while a merge runs would only find the files changed under it and stop.
     pub fn transfer_busy(&self) -> bool {
         self.backup.busy || self.listens.running() || self.dups.busy
+    }
+
+    /// What a merge of duplicates, or its undo, says when it waits for what
+    /// [`App::transfer_busy`] sees.
+    pub(super) fn busy_words(&self) -> &'static str {
+        if self.dups.busy {
+            s::lists_busy()
+        } else {
+            s::transfer_busy()
+        }
     }
 
     pub(super) fn update_backup(&mut self, b: Bk) -> Task<Message> {
