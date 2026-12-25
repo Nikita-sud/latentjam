@@ -19,9 +19,11 @@ use lj_history::files::atomic_replace_text;
 
 static UPDATE: Mutex<()> = Mutex::new(());
 
+/// A damaged byte costs the line it is in, not the record: the payloads' readers pass over what is
+/// no line of theirs.
 fn read(dir: &Path, name: &str) -> io::Result<Option<String>> {
-    match fs::read_to_string(dir.join(name)) {
-        Ok(text) => Ok(Some(text)),
+    match fs::read(dir.join(name)) {
+        Ok(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
     }
@@ -106,4 +108,32 @@ pub fn forget_shown_in(
         return Ok(());
     }
     forget_merges(dir, &listed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_damaged_byte_costs_its_line_only() {
+        let dir = std::env::temp_dir().join(format!("lj-records-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let ids = |a: &str, b: &str| [a.to_owned(), b.to_owned()];
+
+        fs::write(dir.join(DUPLICATE_MERGES_FILE), b"m1|61|62\nm1|6\xff|65\n").unwrap();
+        assert_eq!(merges(&dir).survivor("a"), "b");
+        remember_merges(&dir, &[("c".into(), "d".into())]).unwrap();
+        let map = merges(&dir);
+        assert_eq!((map.survivor("a"), map.survivor("c")), ("b", "d"));
+
+        fs::write(
+            dir.join(DUPLICATE_DISMISSALS_FILE),
+            b"v2|61|62\nv2|6\xff|65\n",
+        )
+        .unwrap();
+        remember_dismissal(&dir, &ids("c", "d")).unwrap();
+        let said = dismissed(&dir);
+        assert!(said.excludes("a", "b") && said.excludes("c", "d"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }
