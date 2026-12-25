@@ -8,7 +8,9 @@ mod support;
 
 use lj_tags::embedded_lyrics;
 use lj_tags::tag_model::TagEdits;
-use lj_tags::vorbis_comments::{apply_fields, read_fields, VorbisComments, VorbisEntry, MANAGED};
+use lj_tags::vorbis_comments::{
+    apply_fields, read_fields, read_first_values, VorbisComments, VorbisEntry, MANAGED,
+};
 use support::entries;
 
 fn keys(list: &[VorbisEntry]) -> Vec<String> {
@@ -354,4 +356,56 @@ fn managed_keys_cover_every_written_field() {
         .filter(|k| !MANAGED.contains(&k.as_str()))
         .collect();
     assert_eq!(Vec::<String>::new(), unmanaged);
+}
+
+#[test]
+fn several_album_artists_are_all_read_and_none_is_lost_by_an_edit() {
+    let before = entries(&[("ALBUMARTIST", "A"), ("TITLE", "t"), ("ALBUMARTIST", "B")]);
+    assert_eq!(s("A; B"), read_fields(&before).album_artist);
+    let same = apply_fields(&before, &edits(|e| e.album_artist = s("A; B")));
+    assert_eq!(keys(&before), keys(&same));
+    let after = apply_fields(&before, &edits(|e| e.album_artist = s("A; C")));
+    assert_eq!(strs(&["ALBUMARTIST=A; C", "TITLE=t"]), keys(&after));
+    assert_eq!(s("A; C"), read_fields(&after).album_artist);
+    let removed = apply_fields(&before, &edits(|e| e.album_artist = s("")));
+    assert_eq!(strs(&["TITLE=t"]), keys(&removed));
+}
+
+#[test]
+fn an_album_artist_under_two_names_is_read_once() {
+    let same = entries(&[("ALBUM ARTIST", "X"), ("ALBUMARTIST", "X")]);
+    assert_eq!(s("X"), read_fields(&same).album_artist);
+    let kept = apply_fields(&same, &edits(|e| e.album_artist = s("X")));
+    assert_eq!(keys(&same), keys(&kept));
+    // Where the names disagree the one that is shown is written, and the other goes.
+    let apart = entries(&[
+        ("ALBUM ARTIST", "Y"),
+        ("ALBUMARTIST", "X"),
+        ("ALBUMARTIST", "Z"),
+    ]);
+    assert_eq!(s("X; Z"), read_fields(&apart).album_artist);
+    let written = apply_fields(&apart, &edits(|e| e.album_artist = s("X; Z")));
+    assert_eq!(strs(&["ALBUMARTIST=X; Z"]), keys(&written));
+    // An empty entry says nothing, so the next name is read.
+    let empty = entries(&[
+        ("ALBUMARTIST", ""),
+        ("ALBUM ARTIST", "V"),
+        ("ALBUM ARTIST", "W"),
+    ]);
+    assert_eq!(s("V; W"), read_fields(&empty).album_artist);
+}
+
+#[test]
+fn the_library_takes_the_first_album_artist() {
+    for (list, first) in [
+        (&[("ALBUMARTIST", "A"), ("ALBUMARTIST", "B")][..], s("A")),
+        (&[("ALBUM ARTIST", "Y"), ("ALBUMARTIST", "X")][..], s("X")),
+        (&[("ALBUMARTIST", ""), ("ALBUM ARTIST", "V")][..], s("V")),
+        (&[("TITLE", "t")][..], None),
+    ] {
+        assert_eq!(first, read_first_values(&entries(list)).album_artist);
+    }
+    // The other fields are the editor's.
+    let list = entries(&[("ARTIST", "A"), ("ARTIST", "B"), ("GENRE", "Rock")]);
+    assert_eq!(read_fields(&list), read_first_values(&list));
 }

@@ -321,3 +321,39 @@ fn a_second_comment_block_is_refused() {
         codec::read(&Bytes(&file)).refusal
     );
 }
+
+fn two_album_artists() -> Vec<u8> {
+    flac::file(&[
+        (
+            VORBIS_COMMENT,
+            flac::comments(&[("ALBUMARTIST", "A"), ("TITLE", "t"), ("ALBUMARTIST", "B")]),
+        ),
+        (PADDING, vec![0u8; 500]),
+    ])
+}
+
+#[test]
+fn a_file_with_several_album_artists_verifies_after_every_edit() {
+    let file = two_album_artists();
+    assert_eq!(s("A; B"), codec::read(&Bytes(&file)).album_artist);
+    for e in [
+        edits(|e| e.title = s("x")),
+        edits(|e| e.album_artist = s("A; B")),
+        edits(|e| e.album_artist = s("A; C")),
+        edits(|e| e.album_artist = s("A")),
+        edits(|e| e.album_artist = s("")),
+    ] {
+        assert_write(FLAC, &file, &e);
+    }
+}
+
+#[test]
+fn the_library_still_takes_the_first_album_artist() {
+    // The album keeps its name: a list there would part it from its other songs.
+    let file = two_album_artists();
+    let source = lj_tags::ByteArraySource::new(&file);
+    let scanned = lj_tags::read_tags(&source).unwrap().unwrap();
+    assert_eq!(s("A"), scanned.album_artist);
+    let shown = lj_tags::read_tags_to_show(&source).unwrap().unwrap();
+    assert_eq!(s("A; B"), shown.album_artist);
+}

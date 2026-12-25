@@ -15,7 +15,7 @@ use crate::tag_io::Source;
 use crate::tag_model::{
     CoverEdit, CoverInfo, CoverPicture, TagEdits, TagFormat, TagRefusal, TagSnapshot,
 };
-use crate::vorbis_comments::{self, VorbisComments};
+use crate::vorbis_comments::{self, VorbisComments, VorbisEntry, VorbisFieldValues};
 use crate::write_plan::{self, OutputSegment, WritePlan, SPARE_BYTES};
 
 const MAGIC: &[u8; 4] = b"fLaC";
@@ -241,7 +241,17 @@ fn parts(layout: &Layout) -> Option<Parts> {
     })
 }
 
+/// The tags as the editor shows and keeps them: a list of values whole.
 pub fn read(source: &dyn Source) -> TagSnapshot {
+    read_with(source, vorbis_comments::read_fields)
+}
+
+/// The tags as the library takes them ([`vorbis_comments::read_first_values`]).
+pub fn read_first_values(source: &dyn Source) -> TagSnapshot {
+    read_with(source, vorbis_comments::read_first_values)
+}
+
+fn read_with(source: &dyn Source, fields: fn(&[VorbisEntry]) -> VorbisFieldValues) -> TagSnapshot {
     let layout = match parse(source) {
         Err(reason) => return TagSnapshot::refused(TagFormat::Flac, "FLAC", reason),
         Ok(layout) => layout,
@@ -262,7 +272,7 @@ pub fn read(source: &dyn Source) -> TagSnapshot {
     let entries = parts.comments.map(|c| c.entries).unwrap_or_default();
     let refusal = (!sound_is_where_the_blocks_end(source, &layout))
         .then_some(TagRefusal::FlacMalformedMetadata);
-    let snapshot = vorbis_comments::read_fields(&entries).to_snapshot(
+    let snapshot = fields(&entries).to_snapshot(
         TagFormat::Flac,
         "FLAC",
         parts
