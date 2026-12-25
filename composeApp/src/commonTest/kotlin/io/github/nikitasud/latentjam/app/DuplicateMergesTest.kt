@@ -232,6 +232,21 @@ internal class DuplicateMergesTest {
         assertEquals(id("kept"), DuplicateMerges.read(settings).survivorOf(id("two")))
     }
 
+    @Test
+    fun copiesMergedEarlierIntoADeletedCopyFollowItToTheTrackKeptNow() = runTest {
+        val settings = MergeSettings()
+        DuplicateMerges.rememberIn(settings, merged("early" to "copy"))
+        DuplicateMerges.rememberIn(settings, merged("copy" to "kept"), deleting = true)
+        // The library is looked at while the system asks: the copy is still a track of it.
+        val library = listOf("copy", "kept").map { TrackDescriptor(id = id(it), title = it) }
+        DuplicateMerges.forgetShownIn(settings, library, hidden = { setOf(id("early")) }, gone = { emptySet() })
+        DuplicateMerges.deletionEndedIn(settings, setOf(id("copy")), setOf(id("copy")))
+        assertEquals(id("kept"), DuplicateMerges.read(settings).survivorOf(id("early")))
+
+        DuplicateMerges.deletionEndedIn(settings, setOf(id("kept")), setOf(id("kept")))
+        assertEquals(id("early"), DuplicateMerges.read(settings).survivorOf(id("early")))
+    }
+
     private class MergeSettings : AppSettings by GenreEnrichmentTest.MemorySettings() {
         private var payload: String? = null
         override fun readDuplicateMergesPayload(): String? = payload

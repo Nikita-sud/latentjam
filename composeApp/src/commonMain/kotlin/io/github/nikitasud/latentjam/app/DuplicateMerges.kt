@@ -270,8 +270,8 @@ internal object DuplicateMerges {
         val gone = awaitingDeletion.filter { (copy, _) -> copy in deleted }
         awaitingDeletion = awaitingDeletion.filterNot { (copy, _) -> copy in requested }
         val before = settings.readDuplicateMergesPayload().orEmpty()
-        val left = forgetInto(before, deleted)
-        val after = if (gone.isEmpty()) left else remember(left, gone)
+        // The merges of the deleted copies first: a copy merged into one of them earlier follows it to the track kept now.
+        val after = forgetInto(if (gone.isEmpty()) before else remember(before, gone), deleted)
         if (after != before) store(settings, after)
     }
 
