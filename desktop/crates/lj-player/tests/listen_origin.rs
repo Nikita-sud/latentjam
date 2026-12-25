@@ -228,7 +228,7 @@ fn a_file_that_will_not_play_leaves_the_queue_its_collection() {
     for path in [words, empty] {
         rig.send(Command::OpenFiles(vec![path]));
         let now = rig.core.publish_now();
-        assert_eq!(now.source, playlist());
+        assert_eq!(now.source.as_deref(), playlist().as_ref());
         assert_eq!(now.user_starts, starts);
     }
     rig.run_ms(2_500);
