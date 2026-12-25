@@ -7,7 +7,8 @@
 //! The finder runs on a thread of its own: when the listener asks ("Find duplicates", "Try
 //! again") and, once asked, again whenever the library changes; never on a timer. A merge hides
 //! the copies that go after their playlist rows, hearts and listens moved to the kept one: no
-//! file is deleted or written. Its snackbar's Undo puts all of it back, which the phone's cannot.
+//! file is deleted or written. A group whose kept file cannot be read is left as it is. Its
+//! snackbar's Undo puts all of it back, which the phone's cannot.
 //! With "Move the other files to the Trash" every copy is merged and hidden first, as without
 //! the Trash, and only then do the files go; a copy whose file went is shown again for the scan
 //! to take away, a copy whose file stayed keeps the Undo (`merge_job`).
@@ -161,8 +162,8 @@ pub struct Ask {
     /// "Move the other files to the Trash" chosen: always off when the question opens (the
     /// phone's dialog starts from the safe choice every time).
     pub delete_files: bool,
-    /// Every copy that goes is a file inside the library's folders (`canDeleteDuplicateFiles`):
-    /// the choice is offered.
+    /// Every copy that goes is named inside the library's folders (`canDeleteDuplicateFiles`):
+    /// the choice is offered. The merge looks at the files themselves.
     pub can_delete: bool,
 }
 
@@ -177,6 +178,9 @@ pub struct Merged {
     pub merged: usize,
     /// With "Move the other files to the Trash": what became of the files.
     pub deleted: Option<super::delete::Report>,
+    /// Without the Trash: how many copies were left as they are because the file of the copy to
+    /// keep could not be read (with it, the report says so).
+    pub unread: usize,
     /// The merge stopped part-way and its record stays, for the next start to finish it: the
     /// record's number, which its Undo takes away with the rest.
     pub pending: Option<u64>,
@@ -202,7 +206,10 @@ pub fn trash_merge_note(m: &Merged, report: &super::delete::Report) -> String {
     if !m.ok {
         words.push(s::dup_stopped().to_string());
     }
-    words.push(result);
+    // Every group left as it is: nothing was merged, and nothing says so.
+    if !m.ok || m.merged > 0 || report.unread == 0 {
+        words.push(result);
+    }
     if m.ok {
         if report.failed > 0 {
             let refused = if bin {
@@ -234,17 +241,26 @@ fn with_aside(m: &Merged, text: String) -> String {
 
 /// What a merge came to, in the snackbar's words.
 fn merged_words(m: &Merged) -> String {
-    let text = if let Some(report) = &m.deleted {
-        trash_merge_note(m, report)
-    } else if m.ok {
-        s::dup_merged().to_string()
-    } else if m.pending.is_some() {
+    if let Some(report) = &m.deleted {
+        return with_aside(m, trash_merge_note(m, report));
+    }
+    let mut words = Vec::new();
+    if !m.ok {
         // Stopped part-way, it is finished at the next start unless undone.
-        s::dup_stopped().to_string()
-    } else {
-        s::manage_failed().to_string()
-    };
-    with_aside(m, text)
+        let stopped = m.pending.is_some();
+        words.push(if stopped {
+            s::dup_stopped().to_string()
+        } else {
+            s::manage_failed().to_string()
+        });
+    } else if m.merged > 0 || m.unread == 0 {
+        words.push(s::dup_merged().to_string());
+    }
+    if m.unread > 0 {
+        let unread = crate::i18n::tmpl::dup_kept_unread();
+        words.push(crate::i18n::fmt(unread, &[&m.unread]));
+    }
+    with_aside(m, words.join(" "))
 }
 
 /// What the start's finish of a merge left part-way came to, when there was one.
@@ -431,6 +447,8 @@ struct MergeJob {
     merges: Vec<(DuplicateGroup, String)>,
     /// The program's heart times: the hearted copies' go to the kept one.
     hearts: Arc<super::hearts::HeartTimes>,
+    /// Each kept track's file, by its id: it must be there and read before a copy of it goes.
+    keep: HashMap<String, PathBuf>,
     /// "Move the other files to the Trash": where each copy's file is, the library's folders and
     /// the Trash.
     delete: Option<DeleteJob>,
@@ -604,8 +622,6 @@ impl Drop for ListsLock {
 struct DeleteJob {
     /// Each copy that goes, by its id.
     paths: HashMap<String, PathBuf>,
-    /// Each kept track, by its id: its file must be there and read before a copy of it goes.
-    keep: HashMap<String, PathBuf>,
     folders: Vec<PathBuf>,
     /// The files of every track that stays: the kept copies and the rest of the library. A copy
     /// whose file one of them plays (through a link, or as another name of it) is not trashed.
@@ -1069,11 +1085,12 @@ fn merge_recorded(
 /// the Trash refused, or one a kept track plays, is merged and hidden with an Undo, as without
 /// the Trash. None for a copy whose file went: its file is in the Trash.
 ///
-/// No copy goes unless the file of the track that stands for it can be read, asked of the file
-/// itself and not of the library's list. It is asked first, before a store changes: a group whose
-/// kept file cannot be read is left out, its files, rows and hearts as they were, and the other
-/// groups go on. It is asked again right before each copy's file goes, as a drive can go away
-/// meanwhile: a copy left by that is merged and hidden with an Undo, as one the Trash refused.
+/// No copy goes, hidden or to the Trash, unless the file of the track that stands for it can be
+/// read, asked of the file itself and not of the library's list. It is asked first, before a store
+/// changes: a group whose kept file cannot be read is left out, its files, rows and hearts as they
+/// were, and the other groups go on. It is asked again right before each copy's file goes, as a
+/// drive can go away meanwhile: a copy left by that is merged and hidden with an Undo, as one the
+/// Trash refused.
 ///
 /// A merge that stops in its first part moves no file: what it merged has an Undo, as without
 /// the Trash. A program stopped after the first part leaves a merge without the Trash, the
@@ -1086,6 +1103,7 @@ fn merge_job(job: MergeJob) -> Merged {
         history,
         merges,
         hearts,
+        keep: kept_files,
         delete,
         #[cfg(test)]
         before,
@@ -1099,6 +1117,54 @@ fn merge_job(job: MergeJob) -> Merged {
         merges.iter().map(|(g, _)| g.key()).collect()
     };
     let unread = left_unread(&dir);
+    // Every copy that goes must have a file inside the library's folders (`canDeleteDuplicateFiles`).
+    let elsewhere = delete.as_ref().is_some_and(|d| {
+        !lj_duplicates::can_delete_duplicate_files(&merges, &|t| d.paths.contains_key(&t.id.0))
+    });
+    if elsewhere {
+        eprintln!("[duplicates] a copy that goes has no file of the library's: nothing done");
+        return Merged {
+            ok: false,
+            merged: 0,
+            journal: MergeJournal::default(),
+            keys: keys_of(&merges),
+            deleted: Some(super::delete::Report::default()),
+            unread: 0,
+            pending: None,
+            aside: false,
+        };
+    }
+    let stands: fn(&Path) -> bool = if delete.is_some() {
+        super::delete::can_stand_for_copies
+    } else {
+        super::delete::can_be_read
+    };
+    let (merges, left_out): (Vec<_>, Vec<_>) =
+        (merges.into_iter()).partition(|(_, kept)| kept_files.get(kept).is_some_and(|p| stands(p)));
+    let keys = keys_of(&merges);
+    let copies_left_out = lj_duplicates::duplicate_copies_to_remove(&left_out);
+    if !left_out.is_empty() {
+        eprintln!(
+            "[duplicates] {} groups left as they are: the copy to keep cannot be read",
+            left_out.len()
+        );
+    }
+    let mut report = super::delete::Report {
+        unread: copies_left_out.len(),
+        ..Default::default()
+    };
+    if merges.is_empty() {
+        return Merged {
+            ok: true,
+            merged: 0,
+            journal: MergeJournal::default(),
+            keys,
+            unread: copies_left_out.len(),
+            deleted: delete.is_some().then_some(report),
+            pending: None,
+            aside: false,
+        };
+    }
     let Some(d) = delete else {
         let _data = ListsLock::take(&history);
         let Recorded {
@@ -1110,51 +1176,13 @@ fn merge_job(job: MergeJob) -> Merged {
             ok: outcome.error.is_none(),
             merged: outcome.journal.merged.len(),
             journal: outcome.journal,
-            keys: keys_of(&merges),
+            keys,
             deleted: None,
+            unread: copies_left_out.len(),
             pending,
             aside,
         };
     };
-    // Every copy that goes must have a file inside the library's folders (`canDeleteDuplicateFiles`).
-    if !lj_duplicates::can_delete_duplicate_files(&merges, &|t| d.paths.contains_key(&t.id.0)) {
-        eprintln!("[duplicates] a copy that goes has no file of the library's: nothing done");
-        return Merged {
-            ok: false,
-            merged: 0,
-            journal: MergeJournal::default(),
-            keys: keys_of(&merges),
-            deleted: Some(super::delete::Report::default()),
-            pending: None,
-            aside: false,
-        };
-    }
-    let (merges, left_out): (Vec<_>, Vec<_>) = merges.into_iter().partition(|(_, kept)| {
-        (d.keep.get(kept)).is_some_and(|p| super::delete::can_stand_for_copies(p))
-    });
-    let keys = keys_of(&merges);
-    let copies_left_out = lj_duplicates::duplicate_copies_to_remove(&left_out);
-    let mut report = super::delete::Report {
-        unread: copies_left_out.len(),
-        ..Default::default()
-    };
-    if !left_out.is_empty() {
-        eprintln!(
-            "[duplicates] {} groups left as they are: the copy to keep cannot be read",
-            left_out.len()
-        );
-    }
-    if merges.is_empty() {
-        return Merged {
-            ok: true,
-            merged: 0,
-            journal: MergeJournal::default(),
-            keys,
-            deleted: Some(report),
-            pending: None,
-            aside: false,
-        };
-    }
     let Recorded {
         outcome: all,
         pending,
@@ -1170,6 +1198,7 @@ fn merge_job(job: MergeJob) -> Merged {
             journal: all.journal,
             keys,
             deleted: Some(report),
+            unread: 0,
             pending,
             aside,
         };
@@ -1191,7 +1220,7 @@ fn merge_job(job: MergeJob) -> Merged {
         kept.add(path);
     }
     let keep: HashMap<String, PathBuf> = (all.journal.merged.iter())
-        .filter_map(|(copy, to)| d.keep.get(to).map(|p| (copy.clone(), p.clone())))
+        .filter_map(|(copy, to)| kept_files.get(to).map(|p| (copy.clone(), p.clone())))
         .collect();
     let left_out = report.unread;
     report = super::delete::delete_copies(&targets, &d.folders, &mut kept, &keep, &d.trash);
@@ -1220,6 +1249,7 @@ fn merge_job(job: MergeJob) -> Merged {
         journal,
         keys,
         deleted: Some(report),
+        unread: 0,
         pending: None,
         aside,
     }
@@ -1302,18 +1332,18 @@ impl App {
     }
 
     fn merge_job_now(&self, merges: Vec<(DuplicateGroup, String)>, delete: bool) -> MergeJob {
+        let kept: HashSet<&str> = merges.iter().map(|(_, kept)| kept.as_str()).collect();
+        let keep = (self.lib.core.iter())
+            .filter(|t| kept.contains(t.id.0.as_str()))
+            .map(|t| (t.id.0.clone(), t.path.clone()))
+            .collect();
         let delete = delete.then(|| {
             let going: Vec<String> = lj_duplicates::duplicate_copies_to_remove(&merges)
                 .into_iter()
                 .map(|t| t.id.0)
                 .collect();
-            let keep: HashSet<&str> = merges.iter().map(|(_, kept)| kept.as_str()).collect();
             DeleteJob {
                 paths: self.copy_paths(&merges),
-                keep: (self.lib.core.iter())
-                    .filter(|t| keep.contains(t.id.0.as_str()))
-                    .map(|t| (t.id.0.clone(), t.path.clone()))
-                    .collect(),
                 folders: self.library.folders().to_vec(),
                 staying: self.paths_staying(&going.iter().map(String::as_str).collect()),
                 trash: super::delete::until_the_end(&self.x.delete.trash, &self.deps.writing),
@@ -1324,13 +1354,15 @@ impl App {
             history: self.history_for_duplicates(),
             merges,
             hearts: Arc::clone(&self.hearts.times),
+            keep,
             delete,
             #[cfg(test)]
             before: None,
         }
     }
 
-    /// Where the file of each copy a merge takes away is, for those inside the library's folders.
+    /// Where the file of each copy a merge takes away is, for those named inside the library's
+    /// folders. The disk is not asked here: a drive that is gone would hold up the window.
     fn copy_paths(&self, merges: &[(DuplicateGroup, String)]) -> HashMap<String, PathBuf> {
         let going: HashSet<String> = lj_duplicates::duplicate_copies_to_remove(merges)
             .into_iter()
@@ -1341,7 +1373,7 @@ impl App {
             .core
             .iter()
             .filter(|t| going.contains(&t.id.0))
-            .filter(|t| super::delete::inside_folders(&t.path, folders))
+            .filter(|t| super::delete::named_inside(&t.id.0, folders))
             .map(|t| (t.id.0.clone(), t.path.clone()))
             .collect()
     }
@@ -1492,13 +1524,13 @@ impl App {
         merges: Vec<(DuplicateGroup, String)>,
         recommended: bool,
     ) -> Task<Message> {
-        if merges.is_empty()
-            || self.dups.busy
-            || self.x.dialog.as_ref().is_some_and(|d| d.holds_work())
-        {
+        if merges.is_empty() || self.x.dialog.as_ref().is_some_and(|d| d.holds_work()) {
             return Task::none();
         }
         self.menu = None;
+        if self.transfer_busy() {
+            return self.tell(s::lists_busy().to_string());
+        }
         let paths = self.copy_paths(&merges);
         let can_delete =
             lj_duplicates::can_delete_duplicate_files(&merges, &|t| paths.contains_key(&t.id.0));
@@ -1521,9 +1553,17 @@ impl App {
         Task::batch([self.rebuild_library(), self.reread_history()])
     }
 
-    pub(super) fn undo_duplicates(&mut self, undone: Undone) -> Task<Message> {
-        if self.dups.busy || self.transfer_busy() {
-            return Task::none();
+    /// The Undo of the snackbar that said `said`. While something else writes the lists that
+    /// snackbar comes back, its Undo with it, and says so.
+    pub(super) fn undo_duplicates(&mut self, undone: Undone, said: String) -> Task<Message> {
+        if self.transfer_busy() {
+            let busy = s::lists_busy();
+            let text = if said.ends_with(busy) {
+                said
+            } else {
+                format!("{said}\n{busy}")
+            };
+            return self.snack(text, Some(Undo::Duplicates(undone)));
         }
         self.dups.busy = true;
         let dir = self.deps.dirs.data.clone();
@@ -1608,6 +1648,11 @@ impl App {
                 Task::none()
             }
             Dp::Merge => {
+                let asked = matches!(self.x.dialog, Some(Dialog::Duplicates(_)));
+                if asked && self.transfer_busy() {
+                    // The question stays, to be answered again.
+                    return self.tell(s::lists_busy().to_string());
+                }
                 let ask = match self.x.dialog.take() {
                     Some(Dialog::Duplicates(ask)) => ask,
                     other => {
@@ -1615,9 +1660,6 @@ impl App {
                         return Task::none();
                     }
                 };
-                if self.dups.busy || self.transfer_busy() {
-                    return Task::none();
-                }
                 self.dups.busy = true;
                 // The window's changes of the lists wait (are refused) until the merge is done.
                 self.x.stores.held = true;
@@ -1626,8 +1668,10 @@ impl App {
                 self.run_writing(
                     move |_| Arc::new(merge_job(job)),
                     |m| {
-                        let whole =
-                            m.ok && !m.aside && (m.deleted.as_ref()).is_none_or(|r| r.failed == 0);
+                        let whole = m.ok
+                            && !m.aside
+                            && m.unread == 0
+                            && (m.deleted.as_ref()).is_none_or(|r| r.failed == 0 && r.unread == 0);
                         (!whole).then(|| merged_words(m))
                     },
                     |m| dp(Dp::Merged(m)),

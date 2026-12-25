@@ -168,6 +168,7 @@ fn failed_words() -> &'static str {
 
 /// Whether `path` is a file inside one of `folders` (followed through links, so a link out of
 /// a folder does not count as inside it). The file itself may be a link: the link is trashed.
+/// Waits as long as the drive does: not for the window's thread.
 pub fn inside_folders(path: &Path, folders: &[PathBuf]) -> bool {
     let (Some(parent), Some(_)) = (path.parent(), path.file_name()) else {
         return false;
@@ -179,6 +180,12 @@ pub fn inside_folders(path: &Path, folders: &[PathBuf]) -> bool {
         f.canonicalize()
             .is_ok_and(|folder| parent.starts_with(&folder))
     })
+}
+
+/// Whether the track `id` lies inside one of `folders` by its name alone. No disk is asked, so
+/// the window's thread may; [`inside_folders`] has the last word before a file goes.
+pub fn named_inside(id: &str, folders: &[PathBuf]) -> bool {
+    (folders.iter()).any(|f| id.starts_with(&lj_core::reach::dir_prefix(f)))
 }
 
 /// Which file a path plays, links followed: the system's numbers for it, never its name, size or
@@ -891,5 +898,22 @@ mod tests {
         ));
         assert!(!inside_folders(Path::new("/"), &folders));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_track_is_named_inside_a_folder_without_the_disk_being_asked() {
+        // No such folder: a drive that is gone.
+        let music = std::env::temp_dir()
+            .join("latentjam-no-such-drive")
+            .join("Music");
+        let folders = [music.clone()];
+        let named = |p: &Path| named_inside(&lj_core::track_key(p).0, &folders);
+        assert!(named(&music.join("x.mp3")) && named(&music.join("a").join("x.mp3")));
+        assert!(!named(&music.with_file_name("Music 2").join("x.mp3")));
+        assert!(!named(&music.with_file_name("x.mp3")) && !named(&music));
+        assert!(!named_inside(
+            &lj_core::track_key(&music.join("x.mp3")).0,
+            &[]
+        ));
     }
 }

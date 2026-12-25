@@ -2668,7 +2668,7 @@ impl App {
                         self.rebuild();
                         Task::none()
                     }
-                    Some(Undo::Duplicates(undone)) => self.undo_duplicates(undone),
+                    Some(Undo::Duplicates(undone)) => self.undo_duplicates(undone, snack.text),
                     Some(Undo::Favorites(change)) => {
                         match self.x.stores.undo_favorites(&change) {
                             Ok(true) => {}

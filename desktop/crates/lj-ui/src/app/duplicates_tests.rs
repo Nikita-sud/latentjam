@@ -284,6 +284,7 @@ fn a_merge_hides_the_copy_moves_its_heart_and_playlist_row_and_undo_puts_them_ba
     let root = scratch("merge");
     let data = root.join("data");
     let tracks = tracks(&root);
+    write_song_files(&tracks);
     let (flac, mp3) = (tracks[0].id.0.clone(), tracks[1].id.0.clone());
     // The MP3 is the one hearted and in a playlist.
     favorites_in(&data)
@@ -384,8 +385,11 @@ fn a_merge_hides_the_copy_moves_its_heart_and_playlist_row_and_undo_puts_them_ba
     assert_eq!(records::merges(&data).survivor_of(&mp3, &|_| false), mp3);
     // The heart times as they were, the file byte for byte.
     assert_eq!(std::fs::read(&times_file).unwrap(), times_before);
-    // No music file came to be.
-    assert!(!root.join("music").exists());
+    // The music files are as they were.
+    for t in &tracks[..2] {
+        let sound = std::fs::read_to_string(&t.path).unwrap();
+        assert_eq!(sound, format!("the sound of {}", t.id.0));
+    }
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -849,11 +853,23 @@ fn log_bytes(root: &Path, events: &[lj_history::ListenEvent]) -> Vec<u8> {
     std::fs::read(elsewhere.join(names::LISTENING_HISTORY)).expect("the log written")
 }
 
+/// The file of a kept track, which a merge into it reads.
+fn write_kept(path: &Path) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, "a sound").unwrap();
+}
+
 fn plain_job(
     data: &Path,
     history: &Arc<ListeningHistory<FileHistoryStore>>,
     merges: Vec<(DuplicateGroup, String)>,
 ) -> MergeJob {
+    let keep = (merges.iter())
+        .filter_map(|(g, kept)| {
+            let copy = g.copies.iter().find(|c| c.track.id.0 == *kept)?;
+            Some((kept.clone(), PathBuf::from(copy.track.audio_uri.clone()?)))
+        })
+        .collect();
     MergeJob {
         dir: data.to_path_buf(),
         history: Arc::clone(history),
@@ -861,6 +877,7 @@ fn plain_job(
         hearts: Arc::new(super::super::hearts::HeartTimes::new(
             super::super::hearts::Noted::new(LinesFile::new(data.join(names::FAVORITE_TIMES))),
         )),
+        keep,
         delete: None,
         before: None,
     }
@@ -874,6 +891,7 @@ fn a_restore_cannot_commit_in_the_middle_of_a_merge() {
         in_music(&root, "a", "song.flac"),
         in_music(&root, "b", "song.mp3"),
     );
+    write_kept(&flac);
     favorites_in(&data)
         .add_all(&[lj_history::TrackId::new(id(&mp3))])
         .unwrap();
@@ -963,6 +981,7 @@ fn a_merge_after_a_restore_the_player_has_not_read_yet_merges_the_restored_log()
         in_music(&root, "a", "song.flac"),
         in_music(&root, "b", "song.mp3"),
     );
+    write_kept(&flac);
     let history = log_in(&data);
     history.record(played(&id(&mp3), 1_000)).unwrap();
     // The player's copy of the log is read; then a restore replaces the file under it.
@@ -1073,7 +1092,6 @@ impl Three {
         let mut job = plain_job(&self.data, &self.history, groups_of(&self.pairs));
         job.delete = Some(DeleteJob {
             paths: self.pairs.iter().map(|(_, c)| (id(c), c.clone())).collect(),
-            keep: self.pairs.iter().map(|(k, _)| (id(k), k.clone())).collect(),
             folders: vec![self.music.clone()],
             staying: self.pairs.iter().map(|(k, _)| k.clone()).collect(),
             trash,
@@ -1336,10 +1354,7 @@ fn kept_unread(name: &str, spoil: &dyn Fn(&Path)) {
     let report = m.deleted.as_ref().unwrap();
     assert_eq!((report.unread, report.deleted.len()), (1, 0));
     let unread = crate::i18n::fmt(crate::i18n::tmpl::dup_kept_unread(), &[&1usize]);
-    assert_eq!(
-        trash_merge_note(&m, report),
-        note(0, 0, std::slice::from_ref(&unread))
-    );
+    assert_eq!(trash_merge_note(&m, report), unread, "nothing was merged");
 
     let m = merge_job(three.job(into_bin(&three)));
     assert_eq!(in_place(&three), [false, true, false]);
@@ -1493,6 +1508,124 @@ fn a_drive_that_goes_away_among_the_files_keeps_the_copies_left() {
     let _ = std::fs::remove_dir_all(&three.root);
 }
 
+/// Without the Trash: a group whose kept file is gone or empty is left as it is and counted, the
+/// others are merged; when none is, nothing says "merged" and no store changes.
+#[test]
+fn a_merge_without_the_trash_leaves_out_a_kept_file_that_cannot_be_read() {
+    let three = plain_three("plain-kept-unread");
+    let data = &three.data;
+    std::fs::remove_file(&three.pairs[0].0).unwrap();
+    std::fs::write(&three.pairs[1].0, "").unwrap();
+    let unread = |n: usize| crate::i18n::fmt(crate::i18n::tmpl::dup_kept_unread(), &[&n]);
+    let groups = groups_of(&three.pairs);
+
+    let before = stores_on_disk(data);
+    let m = merge_job(plain_job(data, &three.history, groups[..2].to_vec()));
+    assert!(m.ok && m.merged == 0 && m.keys.is_empty() && m.journal.is_empty());
+    assert_eq!(stores_on_disk(data), before);
+    assert!(!pending::exists(data));
+    assert_eq!(merged_words(&m), unread(2));
+
+    let m = merge_job(plain_job(data, &three.history, groups.clone()));
+    assert!(m.ok && m.merged == 1);
+    assert_eq!(m.keys, [groups[2].0.key()]);
+    assert_eq!(hidden_on_disk(data), [three.copies[2].clone()]);
+    assert_eq!(
+        merged_words(&m),
+        format!("{} {}", s::dup_merged(), unread(2))
+    );
+    let _ = std::fs::remove_dir_all(&three.root);
+}
+
+/// The question names the Trash by the copies' places alone: no file is looked at on the
+/// window's thread. The merge's own thread looks, and leaves the group as it is.
+#[test]
+fn the_question_does_not_ask_the_drive() {
+    let root = scratch("ask-no-drive");
+    write_vectors(&root.join("vectors"), &tracks(&root));
+    let r = renderer();
+    let mut a = window(&root);
+    // The library's folder is on a drive that is gone.
+    a.library.add_folder(root.join("music")).unwrap();
+    find(&r, &mut a, &root.join("vectors"));
+    let _ = a.update(dp(Dp::AskKeepAll));
+    assert!(matches!(&a.x.dialog, Some(Dialog::Duplicates(ask)) if ask.can_delete));
+    let _ = a.update(dp(Dp::DeleteFiles(true)));
+    let done = finish(a.update(dp(Dp::Merge)));
+    let [Message::Duplicates(Dp::Merged(m))] = done.as_slice() else {
+        panic!("{done:?}");
+    };
+    let report = m.deleted.as_ref().expect("the Trash was chosen");
+    assert_eq!((m.merged, report.unread), (0, 1));
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A copy named inside the library's folder that lies elsewhere, through a link to a folder, is
+/// merged and hidden, and its file stays.
+#[test]
+fn a_copy_behind_a_link_out_of_the_library_is_hidden_and_not_trashed() {
+    let three = Three::new("copy-elsewhere");
+    if super::super::delete::links_can_be_made(&three.root) {
+        let (b, elsewhere) = (three.music.join("b"), three.root.join("elsewhere"));
+        std::fs::rename(&b, &elsewhere).unwrap();
+        super::super::delete::link_to_folder(&elsewhere, &b);
+        let m = merge_job(three.job(into_bin(&three)));
+        assert_eq!(in_place(&three), [true, true, true]);
+        assert_eq!(m.deleted.as_ref().unwrap().failed, 3);
+        assert_eq!(hidden_on_disk(&three.data).len(), 3);
+        assert!(!m.journal.is_empty(), "with an Undo");
+    }
+    let _ = std::fs::remove_dir_all(&three.root);
+}
+
+/// While a backup or an import of listens runs, a merge is refused with words: before the
+/// question, at its button (the question stays) and at the snackbar's Undo (it stays too).
+#[test]
+fn a_merge_and_its_undo_wait_for_a_backup_and_say_so() {
+    let root = scratch("merge-while-busy");
+    let tracks = tracks(&root);
+    write_song_files(&tracks);
+    write_vectors(&root.join("vectors"), &tracks);
+    let r = renderer();
+    let mut a = window(&root);
+    find(&r, &mut a, &root.join("vectors"));
+    let told = |a: &App| a.x.snack.as_ref().map(|s| s.text.clone());
+
+    a.backup.busy = true;
+    let _ = a.update(dp(Dp::AskKeepAll));
+    assert!(a.x.dialog.is_none());
+    assert_eq!(told(&a).as_deref(), Some(s::lists_busy()));
+    a.x.snack = None;
+
+    a.backup.busy = false;
+    let _ = a.update(dp(Dp::AskKeepAll));
+    a.backup.busy = true;
+    let _ = a.update(dp(Dp::Merge));
+    assert!(matches!(a.x.dialog, Some(Dialog::Duplicates(_))));
+    assert_eq!(told(&a).as_deref(), Some(s::lists_busy()));
+    a.x.snack = None;
+
+    a.backup.busy = false;
+    for m in finish(a.update(dp(Dp::Merge))) {
+        let _ = a.update(m);
+    }
+    assert_eq!(told(&a).as_deref(), Some(s::dup_merged()));
+    a.backup.busy = true;
+    for _ in 0..2 {
+        let _ = a.update(Message::X(X::SnackAction));
+        assert_eq!(
+            told(&a),
+            Some(format!("{}\n{}", s::dup_merged(), s::lists_busy()))
+        );
+    }
+    a.backup.busy = false;
+    assert!(undo(&mut a));
+    assert!(a.x.stores.hidden_set.is_empty());
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The kept file is the copy's own, by a link or by another name of it: it stays, hidden.
 fn kept_is_the_copy(name: &str, make: &dyn Fn(&Path, &Path)) {
     let three = Three::new(name);
@@ -1589,7 +1722,7 @@ fn the_window_says_a_copy_stayed_as_the_kept_file_could_not_be_read() {
     assert!(!a.dups.busy && !a.x.stores.held);
     let snack = a.x.snack.as_ref().expect("a snackbar");
     let unread = crate::i18n::fmt(crate::i18n::tmpl::dup_kept_unread(), &[&1usize]);
-    assert_eq!(snack.text, note(0, 0, &[unread]));
+    assert_eq!(snack.text, unread);
     assert!(snack.undo.is_none());
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
@@ -1600,6 +1733,7 @@ fn the_window_says_a_copy_stayed_as_the_kept_file_could_not_be_read() {
 fn merge_asked(root: &Path) -> (App, iced::Task<Message>, String, String) {
     let data = root.join("data");
     let tracks = tracks(root);
+    write_song_files(&tracks);
     let (flac, mp3) = (tracks[0].id.0.clone(), tracks[1].id.0.clone());
     favorites_in(&data)
         .add_all(&[lj_history::TrackId::new(&mp3)])
@@ -2234,6 +2368,7 @@ fn a_merge_stopped_in_the_window_says_so_and_its_undo_leaves_nothing_to_finish()
     let root = scratch("stopped-window");
     let data = root.join("data");
     let tracks = tracks(&root);
+    write_song_files(&tracks);
     let (flac, mp3) = (tracks[0].id.0.clone(), tracks[1].id.0.clone());
     favorites_in(&data)
         .add_all(&[lj_history::TrackId::new(&mp3)])
