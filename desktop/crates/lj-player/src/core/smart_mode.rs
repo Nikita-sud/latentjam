@@ -295,19 +295,38 @@ impl PlayerCore {
                 self.smart.future_invalidation_pending = false;
             }
         }
+        // With no row to move on to (the last of an album) it stays owed: the next mode may have one.
         if owed {
-            self.move_on_from_end();
+            self.smart.ended_while_playing = !self.move_on_from_end();
         }
     }
 
-    /// Plays the row after the one the queue ended on, if there is one.
-    fn move_on_from_end(&mut self) {
+    /// Plays the row after the one the queue ended on; false when there is none to play.
+    fn move_on_from_end(&mut self) -> bool {
         let Some(s) = self.session.as_mut() else {
-            return;
+            return false;
         };
         let next = (s.index() + 1).max(0) as usize;
-        if s.now_playing_without_queue().paused_at_item_end && next < s.queue().len() {
-            s.play_row(next, Some(StartCause::AutoAdvance), true);
+        if !s.now_playing_without_queue().paused_at_item_end || next >= s.queue().len() {
+            return false;
+        }
+        s.play_row(next, Some(StartCause::AutoAdvance), true);
+        s.is_playing()
+    }
+
+    /// The listener put a row into the queue. When it follows the current one, what waited for
+    /// SMART's next track, a queue that ran out or a Next at its end, takes this row instead.
+    pub(super) fn row_put_in_queue(&mut self) {
+        let moved = if self.smart.ended_while_playing {
+            self.move_on_from_end()
+        } else if self.smart.advance_after_planning {
+            (self.session.as_mut())
+                .is_some_and(|s| s.index() + 1 < s.queue().len() as i32 && s.skip_next())
+        } else {
+            false
+        };
+        if moved {
+            self.smart.listener_acted();
         }
     }
 

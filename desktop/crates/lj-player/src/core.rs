@@ -1483,6 +1483,7 @@ impl PlayerCore {
                 s.ledger_mut().queued_by_hand(id);
             }
         }
+        self.row_put_in_queue();
     }
 
     /// `appendSmartPlan(tracks, positions)` behind the guards `playFromForYou` reads at the last
@@ -1547,6 +1548,7 @@ impl PlayerCore {
                 s.ledger_mut().queued_by_hand(track.id);
             }
         }
+        self.row_put_in_queue();
     }
 
     fn remove_row(&mut self, row: usize) {

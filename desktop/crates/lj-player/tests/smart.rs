@@ -875,6 +875,101 @@ fn a_mode_change_at_the_end_of_a_song_smart_had_no_next_for_yet_plays_on() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The song that ended was the last of its album: with SMART off nothing follows it, and the mode
+/// after that one brings the next.
+#[test]
+fn a_song_that_ended_goes_on_after_a_second_mode_change() {
+    let dir = temp_dir("smart-ended-two-modes");
+    let all = tracks(&dir, 5, 0.5);
+    for second in [ShuffleMode::On, ShuffleMode::Smart] {
+        let (mut rig, requests) = smart_rig(None);
+        rig.send(Command::SetSmartQueueLength(1));
+        rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+        rig.send(Command::PlayTracks {
+            tracks: all[..4].to_vec(),
+            index: 3,
+        });
+        let _ = requests.only();
+        rig.run_ms(1_500);
+        rig.send(Command::SetShuffleMode(ShuffleMode::Off));
+        assert!(!state(&mut rig).playing, "nothing follows it");
+        rig.send(Command::SetShuffleMode(second));
+        if second == ShuffleMode::Smart {
+            let r = requests.only();
+            rig.send(answer(&r, &all[4], 1));
+        }
+        assert!(state(&mut rig).playing, "{second:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A song queued while SMART still looks for the next one of a queue that ran out is that next
+/// one, whatever SMART finds; so it is for a Next pressed at the queue's end.
+#[test]
+fn a_song_queued_at_the_end_plays_before_what_smart_adds() {
+    let dir = temp_dir("smart-ended-queued");
+    let all = tracks(&dir, 4, 0.5);
+    for ended in [true, false] {
+        for smart_adds in [true, false] {
+            let (mut rig, requests) = smart_rig(None);
+            rig.send(Command::SetSmartQueueLength(2));
+            rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+            rig.send(Command::PlayTracks {
+                tracks: all.clone(),
+                index: 0,
+            });
+            let _ = requests.only();
+            if ended {
+                rig.run_ms(1_500);
+            } else {
+                rig.run_ms(100);
+                rig.send(Command::Next);
+            }
+            rig.send(Command::AddToQueue(vec![all[3].clone()]));
+            let r = requests.only();
+            rig.send(if smart_adds {
+                answer(&r, &all[2], 1)
+            } else {
+                Command::SmartAnswer(SmartAnswer::nothing(r.token))
+            });
+            let s = state(&mut rig);
+            assert_eq!(
+                (s.playing, s.queue_index),
+                (true, 1),
+                "ended: {ended}, SMART adds: {smart_adds}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// As above with an earlier row dragged below the song that ended.
+#[test]
+fn a_row_moved_after_the_song_that_ended_plays() {
+    let dir = temp_dir("smart-ended-moved");
+    let all = tracks(&dir, 4, 0.5);
+    let (mut rig, requests) = smart_rig(None);
+    rig.send(Command::SetSmartQueueLength(1));
+    rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+    rig.send(Command::PlayTracks {
+        tracks: all.clone(),
+        index: 0,
+    });
+    let r = requests.only();
+    rig.send(answer(&r, &all[1], 1));
+    rig.send(Command::Next);
+    rig.run_ms(1_500);
+    assert!(!state(&mut rig).playing, "the queue ran out");
+    rig.send(Command::MoveQueueItem {
+        from: QueueRow::now(0),
+        to: 1,
+    });
+    let s = state(&mut rig);
+    assert_eq!(ids(&s), ["id:t1", "id:t0"]);
+    assert_eq!((s.playing, s.queue_index), (true, 1));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The sleep timer stopped the music at the end of the song: what SMART adds then does not start.
 #[test]
 fn a_track_smart_adds_after_the_sleep_timer_ended_the_music_stays_silent() {
