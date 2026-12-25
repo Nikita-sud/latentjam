@@ -73,6 +73,8 @@ class EngineNextTrackChooser(
     private var plansInQueue = 0
     /** The unserved rest of the current plan, each id with its index in that plan. */
     private var planned = ArrayDeque<IndexedValue<TrackId>>()
+    /** The slot served by the last [choose]. The log hears of it with the next one, once it was not [declined]. */
+    private var lastServed: IndexedValue<TrackId>? = null
     private var expectedNext: TrackId? = null
     /** The queue's last track when [expectedNext] was served: where the queue ends if that row goes. */
     private var servedAfter: TrackId? = null
@@ -88,6 +90,8 @@ class EngineNextTrackChooser(
         recentIds: List<TrackId>,
         candidates: List<TrackDescriptor>,
     ): SmartChoice? = mutex.withLock {
+        lastServed?.let { smartLog?.served(it.value) }
+        lastServed = null
         val sameQueue = continuesSmartPlan(expectedPrecedingIds, recentIds)
         // Removing the row served last, or moving it up, ends the queue where that row was served
         // from. The rest of the plan still follows there, and a removed row is not served again.
@@ -106,9 +110,10 @@ class EngineNextTrackChooser(
         }
         suspend fun nextPlanned(): SmartChoice? {
             while (planned.isNotEmpty()) {
-                val (index, id) = planned.removeFirst()
+                val slot = planned.removeFirst()
+                val (index, id) = slot
                 val chosen = candidates.firstOrNull { it.id == id } ?: continue
-                smartLog?.served(chosen.id)
+                lastServed = slot
                 expectedNext = chosen.id
                 servedAfter = current.id
                 expectedPrecedingIds = (recentIds + current.id).takeLast(CHAIN_LENGTH)
@@ -184,6 +189,13 @@ class EngineNextTrackChooser(
         expectedPrecedingIds = emptyList()
         println("SMART: no eligible local plan candidates=${candidates.size}")
         null
+    }
+
+    /** The slot goes back to the head of the plan: the queue still ends where it was served from ([servedAfter]). */
+    override suspend fun declined(id: TrackId): Unit = mutex.withLock {
+        val slot = lastServed?.takeIf { it.value == id } ?: return@withLock
+        lastServed = null
+        planned.addFirst(slot)
     }
 
     /**

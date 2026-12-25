@@ -1712,6 +1712,7 @@ internal class IosPlaybackController(
                     chosenId = chosen.id,
                 )
             ) {
+                recommended?.let { chooser.declined(it.track.id) }
                 // Only after a change: the same queue would be given the same answer.
                 if (
                     queueGeneration != commitGuard.queueGeneration &&

@@ -195,6 +195,43 @@ class EngineNextTrackChooserTest {
     }
 
     @Test
+    fun `a row the queue did not take is served again`() = runTest {
+        // The library was published while the fifth row was chosen: the controller refused it.
+        val (planner, queue) = smartQueue(upcoming = 5)
+        queue.refuseLast()
+        assertEquals(SmartChoice(planned[4], planPosition = 5), queue.topUp())
+        assertEquals(SmartChoice(planned[5], planPosition = 6), queue.topUp())
+        assertEquals(1, planner.calls)
+    }
+
+    @Test
+    fun `a refused row that is no longer eligible is skipped`() = runTest {
+        val (planner, queue) = smartQueue(upcoming = 5)
+        queue.refuseLast()
+        queue.excluded += planned[4].id
+        assertEquals(SmartChoice(planned[5], planPosition = 6), queue.topUp())
+        assertEquals(1, planner.calls)
+    }
+
+    @Test
+    fun `the log counts a row as served unless the queue refused it`() = runTest {
+        val log = ServedLog()
+        val (_, queue) = smartQueue(upcoming = 3, log = log)
+        queue.refuseLast()
+        // Another list: the refused row's plan is dropped and never comes back to it.
+        queue.rows.retainAll(listOf(planned[0]))
+        queue.topUp()
+        assertEquals(listOf("plan", planned[0].id.value, planned[1].id.value, "plan"), log.lines)
+
+        val removed = ServedLog()
+        val (_, edited) = smartQueue(upcoming = 3, log = removed)
+        // Taken out by the listener: it was in the queue, and stays served.
+        edited.rows.remove(planned[2])
+        edited.topUp()
+        assertEquals(listOf("plan") + planned.take(3).map { it.id.value }, removed.lines)
+    }
+
+    @Test
     fun `moving the row served last up keeps serving the rest of the plan`() = runTest {
         val (planner, queue) = smartQueue(upcoming = 5)
         queue.rows.remove(planned[4])
@@ -270,14 +307,14 @@ class EngineNextTrackChooserTest {
      * A SMART queue started from a seed and topped up to [upcoming] tracks, as that queue length
      * setting keeps it. A third plan would come from the chooser throwing the second one away.
      */
-    private suspend fun smartQueue(upcoming: Int): Pair<Planner, SmartQueue> {
+    private suspend fun smartQueue(upcoming: Int, log: SmartPlanLog? = null): Pair<Planner, SmartQueue> {
         val replanned = track("replanned")
         val planner = Planner(listOf(
             planned.take(12).map { it.id },
             planned.drop(12).map { it.id },
             listOf(replanned.id),
         ))
-        val queue = SmartQueue(EngineNextTrackChooser(planner.engine, history), planned + replanned, track("seed"))
+        val queue = SmartQueue(EngineNextTrackChooser(planner.engine, history, smartLog = log), planned + replanned, track("seed"))
         repeat(upcoming) { queue.topUp() }
         return planner to queue
     }
@@ -292,12 +329,31 @@ class EngineNextTrackChooserTest {
         seed: TrackDescriptor,
     ) {
         val rows = mutableListOf(seed)
+        val excluded = mutableSetOf<TrackId>()
+
+        /** The last row never got into the queue: the controller refused it. */
+        suspend fun refuseLast() {
+            chooser.declined(rows.removeAt(rows.lastIndex).id)
+        }
 
         suspend fun topUp(): SmartChoice? {
             val queued = rows.mapTo(HashSet()) { it.id }
             val recentIds = rows.dropLast(1).takeLast(10).map { it.id }
-            return chooser.choose(rows.last(), recentIds, library.filter { it.id !in queued })
+            return chooser.choose(rows.last(), recentIds, library.filter { it.id !in queued && it.id !in excluded })
                 ?.also { rows += it.track }
+        }
+    }
+
+    /** What the chooser told the impression log, in order: "plan" for a plan, the id for a served row. */
+    private class ServedLog : SmartPlanLog {
+        val lines = mutableListOf<String>()
+
+        override suspend fun planned(queue: String, plan: Int, rankOffset: Int, model: String, rows: List<SmartPlanRow>) {
+            lines += "plan"
+        }
+
+        override suspend fun served(id: TrackId) {
+            lines += id.value
         }
     }
 

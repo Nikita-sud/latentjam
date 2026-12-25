@@ -179,6 +179,12 @@ public interface NextTrackChooser {
         recentIds: List<TrackId>,
         candidates: List<TrackDescriptor>,
     ): TrackDescriptor? = null
+
+    /**
+     * The track [choose] has just returned was not put into the queue, which had changed meanwhile: it does not count
+     * as served. Not called for a row the listener takes out of the queue.
+     */
+    public suspend fun declined(id: TrackId) {}
 }
 
 /**

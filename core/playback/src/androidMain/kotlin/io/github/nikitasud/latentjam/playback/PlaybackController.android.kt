@@ -1639,6 +1639,7 @@ internal class AndroidPlaybackController(
                 player.mediaItemCount != expectedItemCount ||
                 player.getMediaItemAt(player.mediaItemCount - 1).mediaId != tailId
             ) {
+                recommended?.let { chooser.declined(it.track.id) }
                 if (controller === player && smartTopUpStartsAnew(mode, player.mediaItemCount, player.currentMediaItemIndex)) {
                     guard = smartLookahead
                     continue
@@ -1646,6 +1647,7 @@ internal class AndroidPlaybackController(
                 break
             }
             if ((0 until player.mediaItemCount).any { player.getMediaItemAt(it).mediaId == chosen.id.value }) {
+                recommended?.let { chooser.declined(it.track.id) }
                 break
             }
             player.addMediaItem(chosen.toMediaItem())
