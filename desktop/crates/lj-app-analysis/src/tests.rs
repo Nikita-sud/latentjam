@@ -53,6 +53,8 @@ impl Drop for Scratch {
 #[derive(Default)]
 struct Seen {
     prepared: AtomicUsize,
+    /// The engine is one that makes text vectors (it makes none here).
+    text: AtomicBool,
     started: Mutex<Vec<String>>,
     /// Worker counts of the passes started.
     pass_workers: Mutex<Vec<usize>>,
@@ -127,7 +129,7 @@ impl Engine for FakeEngine {
         false
     }
     fn makes_text(&self) -> bool {
-        false
+        self.seen.text.load(Ordering::SeqCst)
     }
     fn prepare(&mut self, _: &Path) -> Result<(), String> {
         self.seen.prepared.fetch_add(1, Ordering::SeqCst);
@@ -645,6 +647,26 @@ fn planned(messages: &[FromWorker]) -> (usize, usize, Vec<String>, usize, usize)
 }
 
 // ----- the job: the store reconciled with the library -----
+
+/// A song without tags has no text vector and never will: nothing is left to do for it.
+#[test]
+fn a_song_that_tells_nothing_of_itself_loads_no_models_again() {
+    let music = Scratch::new("untold-music");
+    let data = Scratch::new("untold-data");
+    let seen = Arc::new(Seen::default());
+    seen.text.store(true, Ordering::SeqCst);
+    let mut tracks = library(&music.0, &["a.mp3"]);
+    (tracks[0].artists, tracks[0].year, tracks[0].genre) = (Vec::new(), None, None);
+    run_one(&job(&data.0, &tracks, &[], true), &seen);
+    let prepared = seen.prepared.load(Ordering::SeqCst);
+    assert_eq!(prepared, 1);
+    run_one(&job(&data.0, &tracks, &[], true), &seen);
+    assert_eq!(seen.prepared.load(Ordering::SeqCst), prepared);
+    // One that has an artist is missing its vector.
+    tracks[0].artists = vec!["Artist".into()];
+    run_one(&job(&data.0, &tracks, &[], true), &seen);
+    assert_eq!(seen.prepared.load(Ordering::SeqCst), prepared + 1);
+}
 
 #[test]
 fn new_changed_and_removed_files_are_reconciled_by_the_file_revision() {

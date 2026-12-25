@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use lj_analysis::audio::AudioError;
 use lj_analysis::library::{Library, Track, TrackOutcome};
 use lj_analysis::scheduler::{Observer, Options, Progress, TrackEvent};
+use lj_analysis::unicode::kotlin_is_blank;
 
 use crate::engine::{Engine, ModelEngine, Pass};
 use crate::limit::{limit_for, Clocks};
@@ -311,7 +312,11 @@ pub fn run_job(
     // Text vectors and energies are work too, cheap but needing the models.
     let text_missing = run.engine.makes_text() && {
         let lib = lock(&library);
-        visible.iter().any(|t| lib.text_vector(&t.id).is_none())
+        // A song that tells nothing of itself never has one.
+        visible.iter().any(|t| {
+            lib.text_vector(&t.id).is_none()
+                && !kotlin_is_blank(&t.text_string(knowledge.as_deref(), true))
+        })
     };
     let energies_missing = {
         let c = lock(&library).counts();
@@ -425,17 +430,16 @@ impl Reported {
             .cloned()
             .collect();
         let key = (indexed, p.errors.len(), finishing);
-        if self.sent == Some(key) {
-            return;
+        if self.sent != Some(key) {
+            self.sent = Some(key);
+            self.now = p.indexed;
+            self.failures = p.errors.len();
+            emit(&FromWorker::Progress {
+                indexed,
+                failed: new_failures,
+                finishing,
+            });
         }
-        self.sent = Some(key);
-        self.now = p.indexed;
-        self.failures = p.errors.len();
-        emit(&FromWorker::Progress {
-            indexed,
-            failed: new_failures,
-            finishing,
-        });
         if last {
             self.indexed_before += p.indexed;
             self.now = 0;
@@ -769,4 +773,39 @@ fn rows_of(lib: &Library, id: &str) -> Option<protocol::Rows> {
         text: lib.text_vector(id).map(bits),
         sem_text: lib.semantic_text_vector(id).map(bits),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use lj_analysis::scheduler::Phase;
+
+    use super::*;
+
+    /// The last look at a pass may find what the one before it told.
+    #[test]
+    fn a_pass_told_whole_before_its_end_still_counts_in_the_next() {
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let emit: Emit = {
+            let told = Arc::clone(&told);
+            Arc::new(move |m: &FromWorker| {
+                if let FromWorker::Progress {
+                    indexed, failed, ..
+                } = m
+                {
+                    lock(&told).push((*indexed, failed.len()));
+                }
+            })
+        };
+        let of = |indexed, phase, failed: usize| Progress {
+            indexed,
+            phase,
+            errors: vec![("a".into(), "broken".into()); failed],
+            ..Progress::default()
+        };
+        let mut reported = Reported::default();
+        reported.report(&of(1, Phase::Audio, 1), &emit, false);
+        reported.report(&of(1, Phase::Done, 1), &emit, true);
+        reported.report(&of(2, Phase::Audio, 1), &emit, false);
+        assert_eq!(*lock(&told), [(1, 1), (3, 1)]);
+    }
 }
