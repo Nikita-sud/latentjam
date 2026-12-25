@@ -30,6 +30,9 @@ const WANTED_FOR: Duration = Duration::from_secs(60);
 /// How long one that is no longer wanted may hold up the one that is; and how long one may keep
 /// the player silent once another open has been given up.
 const UNWANTED_FOR: Duration = Duration::from_secs(10);
+/// With this many opens that never came back the silence no longer hurries the next one: a long
+/// queue on a drive that is gone would else leave a thread behind every few seconds.
+const MANY_LOST: usize = 32;
 /// The most one step of time counts for: a longer one is a computer that slept, or a player at
 /// rest, which nobody asks for the time.
 const LONGEST_STEP: Duration = Duration::from_secs(1);
@@ -395,7 +398,9 @@ impl SourceOpener for AppOpener {
                 true => WANTED_FOR * (1 << self.lost.len().min(6)),
                 false => UNWANTED_FOR,
             };
-            let held_up = open.wanted && !self.lost.is_empty() && open.silent >= UNWANTED_FOR;
+            let held_up = open.wanted
+                && (1..MANY_LOST).contains(&self.lost.len())
+                && open.silent >= UNWANTED_FOR;
             if open.ran < limit && !held_up {
                 self.under_way = Some(open);
                 return None;
