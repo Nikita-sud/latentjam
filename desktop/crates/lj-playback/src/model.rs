@@ -46,7 +46,6 @@ impl TrackDescriptor {
         }
     }
 
-    /// A descriptor with only an id and a title (the shape most tests build).
     /// The file `audio_uri` is the address of (`lj_core::pathcodec::to_address`).
     pub fn file(&self) -> Option<std::path::PathBuf> {
         self.audio_uri
@@ -54,6 +53,7 @@ impl TrackDescriptor {
             .map(lj_core::pathcodec::from_address)
     }
 
+    /// A descriptor with only an id and a title (the shape most tests build).
     pub fn titled(id: &str, title: &str) -> TrackDescriptor {
         TrackDescriptor {
             title: Some(title.to_string()),
