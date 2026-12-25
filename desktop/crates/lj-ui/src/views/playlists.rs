@@ -41,22 +41,19 @@ const CARD_NARROW: f32 = 112.0;
 /// more lines in a narrow window): that much more of them is built than the window shows.
 const ABOVE_ROWS: f32 = 1000.0;
 
-fn total_ms(app: &App, songs: &[usize]) -> i64 {
-    songs.iter().map(|&i| app.lib.songs[i].duration_ms).sum()
-}
-
-fn tracks_and_time(count: usize, ms: i64) -> String {
-    if count == 0 {
-        return s::tracks(0);
+/// "3 tracks • 12 min", as [`s::playing_time`] knows the time.
+fn tracks_and_time(app: &App, songs: &[usize]) -> String {
+    let count = s::tracks(songs.len());
+    match s::playing_time(songs.iter().map(|&i| app.lib.songs[i].duration_ms)) {
+        Some(time) => format!("{count} \u{2022} {time}"),
+        None => count,
     }
-    format!("{} \u{2022} {}", s::tracks(count), s::duration_words(ms))
 }
 
 /// What a playlist's row says of its songs that are in the library.
 #[derive(Clone, Default)]
 struct Summary {
-    count: usize,
-    ms: i64,
+    words: String,
     /// The songs its picture is looked for in, from its first.
     first: Arc<[usize]>,
 }
@@ -86,8 +83,7 @@ fn summary(app: &App, playlist: &Playlist) -> Summary {
         .filter_map(|t| app.lib.by_id.get(t).copied())
         .collect();
     let summary = Summary {
-        count: songs.len(),
-        ms: total_ms(app, &songs),
+        words: tracks_and_time(app, &songs),
         first: songs.iter().take(PICTURE_WALK).copied().collect(),
     };
     #[cfg(test)]
@@ -144,11 +140,7 @@ fn playlist_row<'a>(app: &'a App, n: usize) -> El<'a> {
     let base = container(
         row![
             cover(p, picture, TILE_COVER.0, app.look.r(TILE_COVER.1), 1.0),
-            column![
-                name,
-                clip(tracks_and_time(songs.count, songs.ms), SECONDARY).color(p.dim)
-            ]
-            .width(Length::Fill),
+            column![name, clip(songs.words, SECONDARY).color(p.dim)].width(Length::Fill),
             icon(Icon::ChevronRight, 20.0, p.dim, true),
         ]
         .spacing(12)
@@ -353,11 +345,7 @@ pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
     };
     let mut info = column![
         clip(title, ALBUM_TITLE).color(p.on),
-        label(
-            tracks_and_time(songs.len(), total_ms(app, &songs)),
-            BODY,
-            p.dim
-        ),
+        label(tracks_and_time(app, &songs), BODY, p.dim),
     ];
     if !app.x.pl_gone.is_empty() {
         let remove = button(label(

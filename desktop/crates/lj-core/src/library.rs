@@ -963,7 +963,7 @@ pub(crate) mod tests {
         track_key(path).0
     }
 
-    fn scan_of(folders: &[PathBuf], cache: &Path, reader: &CountingReader) -> ScanResult {
+    fn scan_of(folders: &[PathBuf], cache: &Path, reader: &dyn TagReader) -> ScanResult {
         scan(folders, cache, reader, &mut |_| {})
     }
 

@@ -947,8 +947,9 @@ fn group_page<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let songs = app.page_songs();
     let mut facts = vec![s::tracks(tracks.len())];
     facts.extend(albums.map(s::albums));
-    let ms = songs.iter().map(|&i| app.lib.songs[i].duration_ms).sum();
-    facts.push(s::duration_words(ms));
+    facts.extend(s::playing_time(
+        songs.iter().map(|&i| app.lib.songs[i].duration_ms),
+    ));
     let info = column![
         clip(name.to_string(), ALBUM_TITLE).color(p.on),
         clip(facts.join(" \u{2022} "), BODY).color(p.dim),

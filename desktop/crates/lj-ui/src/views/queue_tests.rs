@@ -117,10 +117,13 @@ fn a_press_between_two_answers_goes_on_from_the_row_shown() {
         letters(&player.state()) == "ACDEBFG"
     });
     // Only the first answer has reached the window.
-    let first = (told.lock().unwrap().iter())
-        .find(|s| letters(s) == "ACBDEFG")
-        .cloned()
-        .expect("the first move's answer");
+    let first = {
+        // With whatever was told before it: a slow machine may still have been on that.
+        let mut told = told.lock().unwrap();
+        let at = told.iter().position(|s| letters(s) == "ACBDEFG");
+        let at = at.expect("the first move's answer");
+        told.drain(..=at).next_back().expect("it")
+    };
     let _ = a.update(Message::Player(Box::new(first)));
     keys(&mut a, Action::MoveItem(1), 1);
     settles(&mut a, &told, "ACDEFBG", Some("B"));

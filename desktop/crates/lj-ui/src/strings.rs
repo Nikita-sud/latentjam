@@ -487,18 +487,30 @@ pub fn comparison(delta_ms: i64, days: i32) -> String {
 pub fn comparison_first(days: i32) -> String {
     f(tmpl::comparison_first(), &[&days])
 }
-/// "41 h 12 min", "52 min", "< 1 min" (the phone's short units).
+/// "41 h 12 min", "52 min", "< 1 min", and "0 min" for nothing at all (the phone's
+/// `durationLabel`).
 pub fn duration_words(ms: i64) -> String {
-    let min = ms / 60_000;
-    if min < 1 {
+    if (1..60_000).contains(&ms) {
         return under_minute().to_string();
     }
+    let min = ms.max(0) / 60_000;
     let (h, m) = (min / 60, min % 60);
     match (h, m) {
         (0, m) => format!("{m} {}", minutes_short()),
         (h, 0) => format!("{h} {}", hours_short()),
         (h, m) => format!("{h} {} {m} {}", hours_short(), minutes_short()),
     }
+}
+/// How long songs of these lengths play (the phone's `playlistDurationLabel`): "3 min+" when some
+/// lengths are not known, nothing when none is.
+pub fn playing_time(lengths: impl IntoIterator<Item = i64>) -> Option<String> {
+    let (mut sum, mut whole) = (0i64, true);
+    for ms in lengths {
+        whole &= ms > 0;
+        sum = sum.saturating_add(ms.max(0));
+    }
+    let more = if whole { "" } else { "+" };
+    (sum > 0).then(|| format!("{}{more}", duration_words(sum)))
 }
 /// "on 3 days · 12 listens".
 pub fn on_days(days: i32, plays: i32) -> String {
@@ -765,7 +777,12 @@ mod tests {
 
     #[test]
     fn durations_and_levels_keep_their_numbers() {
-        assert_eq!(duration_words(30_000), "< 1 min");
+        assert_eq!(duration_words(0), "0 min");
+        assert_eq!(duration_words(1), "< 1 min");
+        assert_eq!(duration_words(59_999), "< 1 min");
+        assert_eq!(playing_time([200_000, 0]).as_deref(), Some("3 min+"));
+        assert_eq!(playing_time([200_000, 1]).as_deref(), Some("3 min"));
+        assert_eq!(playing_time([0, 0]), None);
         assert_eq!(duration_words(52 * 60_000), "52 min");
         assert_eq!(duration_words(120 * 60_000), "2 h");
         assert_eq!(db_words(-3.0), "\u{2212}3 dB");

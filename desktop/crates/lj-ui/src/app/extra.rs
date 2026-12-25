@@ -931,7 +931,9 @@ fn read_info(t: Arc<lj_core::Track>, plays: Option<i32>) -> Info {
             rows.push((s::info_first_released(), oy.to_string()));
         }
     }
-    rows.push((s::info_duration(), s::time(t.duration_ms as i64)));
+    if t.duration_ms > 0 {
+        rows.push((s::info_duration(), s::time(t.duration_ms as i64)));
+    }
     let kind = snap
         .as_ref()
         .map(|sn| kind_of(sn, &t.path))
