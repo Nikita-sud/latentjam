@@ -9,6 +9,7 @@ import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 internal class DuplicateMergesTest {
@@ -49,6 +50,40 @@ internal class DuplicateMergesTest {
         assertEquals(id("b"), early.survivorOf(id("b")) { it == id("b") })
         // Nothing to drop leaves the payload as it was.
         assertEquals(stored, DuplicateMerges.forget(stored, setOf(id("c"), id("nobody"))))
+    }
+
+    @Test
+    fun aSongUnderAnotherIdIsFollowedLikeAMergeAndToldFromOne() {
+        val stored = DuplicateMerges.rememberSuperseded(null, merged("old" to "new"))
+        val map = DuplicateMerges.decode(stored)
+        assertEquals(id("new"), map.survivorOf(id("old")))
+        assertEquals(listOf(id("new")), map.takersOf(id("old")))
+        assertFalse(map.mergedInto(id("old"), id("new")))
+        // Read and written again, and beside a merge stored later, it is what it was.
+        val beside = DuplicateMerges.remember(stored, merged("a" to "b"))
+        assertFalse(DuplicateMerges.decode(beside).mergedInto(id("old"), id("new")))
+        assertTrue(DuplicateMerges.decode(beside).mergedInto(id("a"), id("b")))
+        // Release 0.9.9 reads the lines it knows and skips any other.
+        assertEquals("s1|${hex("old")}|${hex("new")}\nm1|${hex("a")}|${hex("b")}", beside)
+    }
+
+    @Test
+    fun aSongUnderAnotherIdThatIsThenMergedIsAMergedCopy() {
+        // The listener merged the song's track of now into another one.
+        val moved = DuplicateMerges.rememberSuperseded(null, merged("old" to "new"))
+        val later = DuplicateMerges.decode(DuplicateMerges.remember(moved, merged("new" to "kept")))
+        assertEquals(id("kept"), later.survivorOf(id("old")))
+        assertTrue(later.mergedInto(id("old"), id("kept")))
+        // Merged into the very track that stands for it, in either order.
+        val after = DuplicateMerges.decode(DuplicateMerges.remember(moved, merged("old" to "new")))
+        assertTrue(after.mergedInto(id("old"), id("new")))
+        val before = DuplicateMerges.remember(null, merged("old" to "new"))
+        assertEquals(before, DuplicateMerges.rememberSuperseded(before, merged("old" to "new")))
+        // The track it was merged into has another id now: still a merged copy.
+        val on = DuplicateMerges.decode(DuplicateMerges.rememberSuperseded(before, merged("new" to "newer")))
+        assertTrue(on.mergedInto(id("old"), id("newer")))
+        assertFalse(on.mergedInto(id("new"), id("newer")))
+        assertFalse(on.mergedInto(id("other"), id("newer")))
     }
 
     @Test

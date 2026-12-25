@@ -1939,7 +1939,8 @@ internal class LocalBackupService(
      * heart or a listen of a copy whose file is gone belongs to the copy that is left, and [resolved] says so. "Not
      * this file" does not: a hidden copy found only by its tags hid the very track its duplicates were merged into.
      * So a reference under another id than its own does not count where the backup names that track by a reference
-     * outside this list too, or where this device merged the copy into it. A reference that is [keptOut] by another
+     * outside this list too, or where this device merged the copy into it. A song that only has another id here now is
+     * no such copy, and keeps its mark. A reference that is [keptOut] by another
      * list says nothing here: the hidden copy of a song is no sign that the song itself is wanted.
      */
     private fun namedTracks(
@@ -1954,7 +1955,7 @@ internal class LocalBackupService(
         }
         return references.mapNotNullTo(linkedSetOf()) { id ->
             resolved[id]?.takeIf { track ->
-                track.value == id || (track !in namedOutside && merges.survivorOf(TrackId(id)) != track)
+                track.value == id || (track !in namedOutside && !merges.mergedInto(TrackId(id), track))
             }
         }
     }

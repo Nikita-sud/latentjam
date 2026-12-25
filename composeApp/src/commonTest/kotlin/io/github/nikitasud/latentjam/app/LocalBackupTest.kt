@@ -183,6 +183,30 @@ internal class LocalBackupTest {
     }
 
     @Test
+    fun aSongWhoseFileHasAnotherIdNowIsHiddenAndOutOfSmartAgainAfterARestore() = runTest {
+        val hidden = track("5", "Hidden", "Band", "Album", 200_000)
+        val excluded = track("6", "Excluded", "Band", "Album", 150_000)
+        val other = track("7", "Else", "Band", "Album", 100_000)
+        val before = fixture(listOf(hidden, excluded, other))
+        before.library.hide(hidden.id)
+        before.exclusions.excludeTrack(excluded.id)
+        before.favorites.replace(listOf(other.id))
+        val backup = before.service.exportEncoded()
+
+        for (mode in LocalBackupRestoreMode.entries) {
+            val device = fixture(listOf(hidden.copy(id = TrackId("105")), excluded.copy(id = TrackId("106")), other))
+            device.library.hide(TrackId("105"))
+            device.exclusions.excludeTrack(TrackId("106"))
+            DuplicateMerges.supersededIn(
+                device.settings, listOf(hidden.id to TrackId("105"), excluded.id to TrackId("106")),
+            )
+            device.service.importEncoded(backup, mode)
+            assertEquals(setOf(TrackId("105")), device.library.hiddenTrackIds(), "$mode")
+            assertEquals(setOf(TrackId("106")), device.exclusions.load().trackIds, "$mode")
+        }
+    }
+
+    @Test
     fun aRestoreDoesNotExcludeTheKeptCopyFromSmartInPlaceOfAnExcludedOneThatIsGone() = runTest {
         val kept = track("kept", "Song", "Band", "Album", 200_000)
         val copy = track("copy", "Song", "Band", "Album", 200_900)

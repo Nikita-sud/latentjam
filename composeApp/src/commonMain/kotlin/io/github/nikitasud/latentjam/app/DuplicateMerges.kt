@@ -9,11 +9,17 @@ import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/** Which merged-away copy went into which track, as [DuplicateMerges] keeps it. */
-internal class DuplicateMergeMap internal constructor(private val survivors: Map<TrackId, TrackId>) {
-    val size: Int get() = survivors.size
+/**
+ * Where a track that is none of the library's any more leads: to [survivor], another song's track that a merge put it
+ * into, or, where [sameSong] says so, the track the same song has now ([DuplicateMerges.supersededIn]).
+ */
+internal data class DuplicateLead(val survivor: TrackId, val sameSong: Boolean = false)
 
-    fun isEmpty(): Boolean = survivors.isEmpty()
+/** Which merged-away copy went into which track, as [DuplicateMerges] keeps it. */
+internal class DuplicateMergeMap internal constructor(private val leads: Map<TrackId, DuplicateLead>) {
+    val size: Int get() = leads.size
+
+    fun isEmpty(): Boolean = leads.isEmpty()
 
     /**
      * The track that stands for [id] now: where its merges lead (a copy merged into a track that was
@@ -24,22 +30,37 @@ internal class DuplicateMergeMap internal constructor(private val survivors: Map
         var current = id
         // A chain visits each merge at most once; more steps than there are merges is a circle,
         // which the store never writes. Nothing can be said then, and the track is itself.
-        repeat(survivors.size) {
+        repeat(leads.size) {
             if (shown(current)) return current
-            current = survivors[current] ?: return current
+            current = leads[current]?.survivor ?: return current
         }
-        return if (survivors.containsKey(current) && !shown(current)) id else current
+        return if (leads.containsKey(current) && !shown(current)) id else current
     }
 
     /** Every track [id] went into, the first merge's first; none when it was never merged away, or in a circle. */
     fun takersOf(id: TrackId): List<TrackId> {
         val takers = ArrayList<TrackId>()
         var current = id
-        repeat(survivors.size) {
-            current = survivors[current] ?: return takers
+        repeat(leads.size) {
+            current = leads[current]?.survivor ?: return takers
             takers += current
         }
-        return if (survivors.containsKey(current)) emptyList() else takers
+        return if (leads.containsKey(current)) emptyList() else takers
+    }
+
+    /**
+     * Whether [track] stands for [id] because the listener merged one song into another, somewhere on the way there.
+     * False where every step is one song under another id: what was decided about [id] is then meant for [track].
+     */
+    fun mergedInto(id: TrackId, track: TrackId): Boolean {
+        if (id == track || survivorOf(id) != track) return false
+        var current = id
+        while (current != track) {
+            val lead = leads[current] ?: return false
+            if (!lead.sameSong) return true
+            current = lead.survivor
+        }
+        return false
     }
 }
 
@@ -57,12 +78,17 @@ internal class DuplicateMergeMap internal constructor(private val survivors: Map
  * were made, never flattened: with a into b and b into c, a leads to c, and to b again once b is
  * shown again.
  *
+ * A song whose file has another id now ([SupersededTracks]) is followed by the same record, under a mark of its own
+ * ([supersededIn]): no two songs were merged there, and a restore must not take it for that. Release 0.9.9 skips
+ * those lines. A line without the mark is a merge, also one an earlier build wrote for such a song.
+ *
  * Hex-encoded lines, bounded like [DuplicateDismissals]; both decoding and encoding enforce the
  * bounds. Device-local and not part of a backup: the ids are this device's, and a restore finds its
  * tracks by what they are.
  */
 internal object DuplicateMerges {
     private const val PREFIX = "m1|"
+    private const val SAME_SONG_PREFIX = "s1|"
 
     /** The most merges kept; past it the oldest leave first. */
     const val MAX_MERGES = 2_000
@@ -87,7 +113,24 @@ internal object DuplicateMerges {
             if (copy == survivor || copy.value.isEmpty() || survivor.value.isEmpty()) continue
             merges.remove(copy)
             if (DuplicateMergeMap(merges).survivorOf(survivor) == copy) merges.remove(survivor)
-            merges[copy] = survivor
+            merges[copy] = DuplicateLead(survivor)
+        }
+        return encode(merges)
+    }
+
+    /**
+     * [payload] with each (gone, successor) of [moved] added as one song under two ids. A track that leads to its
+     * successor already stays as it is on record: a copy the listener merged into the track that then also took its
+     * place is a merged copy.
+     */
+    fun rememberSuperseded(payload: String?, moved: List<Pair<TrackId, TrackId>>): String {
+        val merges = readMerges(payload)
+        for ((gone, successor) in moved) {
+            if (gone == successor || gone.value.isEmpty() || successor.value.isEmpty()) continue
+            if (successor in DuplicateMergeMap(merges).takersOf(gone)) continue
+            merges.remove(gone)
+            if (DuplicateMergeMap(merges).survivorOf(successor) == gone) merges.remove(successor)
+            merges[gone] = DuplicateLead(successor, sameSong = true)
         }
         return encode(merges)
     }
@@ -112,6 +155,12 @@ internal object DuplicateMerges {
         if (merged.isEmpty()) return@withLock
         if (deleting) awaitingDeletion = awaitingDeletion + merged
         settings.writeDuplicateMergesPayload(remember(settings.readDuplicateMergesPayload(), merged))
+    }
+
+    /** Stores that the songs of [moved] have other ids now, each as the track that went and its successor. */
+    suspend fun supersededIn(settings: AppSettings, moved: List<Pair<TrackId, TrackId>>): Unit = updateLock.withLock {
+        if (moved.isEmpty()) return@withLock
+        settings.writeDuplicateMergesPayload(rememberSuperseded(settings.readDuplicateMergesPayload(), moved))
     }
 
     /**
@@ -159,12 +208,13 @@ internal object DuplicateMerges {
     }
 
     /** The stored merges, oldest first. A line that cannot be read costs that line only. */
-    private fun readMerges(payload: String?): LinkedHashMap<TrackId, TrackId> {
-        val merges = LinkedHashMap<TrackId, TrackId>()
+    private fun readMerges(payload: String?): LinkedHashMap<TrackId, DuplicateLead> {
+        val merges = LinkedHashMap<TrackId, DuplicateLead>()
         if (payload.isNullOrEmpty()) return merges
         // A clipped first line lacks its prefix and is ignored; the newest merges are the ones kept.
         for (line in payload.takeLast(MAX_PAYLOAD_CHARS).lineSequence()) {
-            if (!line.startsWith(PREFIX)) continue
+            val sameSong = line.startsWith(SAME_SONG_PREFIX)
+            if (!sameSong && !line.startsWith(PREFIX)) continue
             val fields = line.substring(PREFIX.length).split('|')
             if (fields.size != 2) continue
             val copy = fields[0].hexToId() ?: continue
@@ -172,18 +222,18 @@ internal object DuplicateMerges {
             if (copy == survivor) continue
             // Put last again: a copy named twice counts once, as its newer line says.
             merges.remove(copy)
-            merges[copy] = survivor
+            merges[copy] = DuplicateLead(survivor, sameSong)
         }
         while (merges.size > MAX_MERGES) merges.remove(merges.keys.first())
         return merges
     }
 
-    private fun encode(merges: Map<TrackId, TrackId>): String {
+    private fun encode(merges: Map<TrackId, DuplicateLead>): String {
         val kept = ArrayDeque<String>()
         var characters = 0
-        for ((copy, survivor) in merges.entries.reversed()) {
+        for ((copy, lead) in merges.entries.reversed()) {
             if (kept.size >= MAX_MERGES) break
-            val line = PREFIX + copy.value.toHex() + "|" + survivor.value.toHex()
+            val line = (if (lead.sameSong) SAME_SONG_PREFIX else PREFIX) + copy.value.toHex() + "|" + lead.survivor.value.toHex()
             val needed = line.length + if (kept.isEmpty()) 0 else 1
             if (needed > MAX_PAYLOAD_CHARS - characters) break
             kept.addFirst(line)
