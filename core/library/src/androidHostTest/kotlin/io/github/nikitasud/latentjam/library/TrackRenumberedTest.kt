@@ -304,4 +304,30 @@ internal class TrackRenumberedTest {
         f.restart()
         assertEquals(listOf("10", "11"), f.scan(stays, new).map { it.id.value })
     }
+
+    @Test fun whatIsReadFromAFileOfAnotherSizeIsNotKept() {
+        // The database was rebuilt while the background pass ran: number 10 opens song 11's file by then.
+        val f = fixture(tagged)
+        f.scan(song(10, 10), song(11, 11))
+        val right = f.marker
+        f.marker = { row -> right(if (row.id.value == "10") song(11, 10) else row) }
+        f.remember()
+        assertEquals(listOf("11"), f.markLines().map { it.substringBefore('|') })
+        assertEquals(mapOf("10" to null, "11" to tagged), Registry096.read(f.disk.payload!!).mapValues { it.value.tags })
+        // Nothing was recorded as read: the file is opened again, and kept when it is the one the row names.
+        f.marker = right
+        f.remember()
+        assertEquals(listOf("10", "11"), f.markLines().map { it.substringBefore('|') })
+        assertEquals(tagged, Registry096.read(f.disk.payload!!).getValue("10").tags)
+    }
+
+    @Test fun aFileIsOfAnotherSizeOnlyWhereBothSizesAreKnown() {
+        val row = mp3(10, 200_000, 4_800_000)
+        assertTrue(isOtherSize(row, 4_800_001))
+        assertTrue(!isOtherSize(row, 4_800_000))
+        // An empty file, or a mark that says there is none, and a row that names no size.
+        assertTrue(!isOtherSize(row, 0))
+        assertTrue(!isOtherSize(row.copy(sourceRevision = "android-mediastore-v1:-:1700000000:7"), 4_800_001))
+        assertTrue(!isOtherSize(row.copy(sourceRevision = null), 4_800_001))
+    }
 }

@@ -85,7 +85,8 @@ internal class MediaStoreMusicLibrary(
                 // serves the content mark and the tags, each read only when it is asked for.
                 ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
                     val source = ChannelSource(input.channel)
-                    fileEvidenceOf(source, mark, tags)
+                    // Asked here too: a file opened for its tags alone has no mark to tell its size by.
+                    if (isOtherSize(track, source.length)) null else fileEvidenceOf(source, mark, tags)
                 }
             }
         },

@@ -81,7 +81,8 @@ internal class AndroidTrackIdentities(
     private val allRowsIncludeTrash: Boolean = true,
     /**
      * One opening of [track]'s file: its content mark when [mark] asks and its identity tags when [tags] asks, and
-     * nothing read for what is not asked. Null when the file cannot be opened.
+     * nothing read for what is not asked. Null when the file cannot be opened, or is not as large as the track's
+     * revision says ([isOtherSize]).
      */
     private val readFile: (track: TrackDescriptor, mark: Boolean, tags: Boolean) -> FileEvidence?,
 ) {
@@ -1119,6 +1120,11 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
     /**
      * What one opening of [track]'s file found, its mark when [mark] asks and its tags when [tags] asks: null when
      * the file could not be opened, and each of the two null when it alone could not be read or was not asked for.
+     *
+     * Null also when the file is not as large as [track]'s revision says: the number has been another file's since
+     * the scan (a database rebuilt while the background pass ran), or the file has changed. What it holds is not
+     * this track's at this revision, neither the mark nor the tags.
+     *
      * [tooLarge] is the answer for tags that
      * break the reader with an Error (a tag larger than the heap is an OutOfMemoryError): one file another app
      * wrote must not end the scan or the process.
@@ -1130,11 +1136,12 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
         tooLarge: TrackIdentityTags? = null,
     ): FileEvidence? = try {
         val evidence = readFile(track, mark, tags)
-        when (val failure = evidence?.tagsFailure) {
+        val mark = evidence?.mark
+        if (mark != null && isOtherSize(track, mark.size)) null else when (val failure = evidence?.tagsFailure) {
             null -> evidence
             is CancellationException -> throw failure
-            is Exception -> FileEvidence(evidence.mark, null)
-            else -> FileEvidence(evidence.mark, tooLarge)
+            is Exception -> FileEvidence(mark, null)
+            else -> FileEvidence(mark, tooLarge)
         }
     } catch (cancelled: CancellationException) {
         throw cancelled
@@ -1776,6 +1783,10 @@ internal const val SCAN_MARK_READS = 32
  * was put there.
  */
 internal const val SUPERSEDING_WINDOW_MS = 30L * 24 * 60 * 60 * 1000
+
+/** Whether a file of [bytes] bytes is not as large as [track]'s revision says; false when either names no size. */
+internal fun isOtherSize(track: TrackDescriptor, bytes: Long): Boolean =
+    bytes > 0 && Revision.of(track.sourceRevision.orEmpty()).bytes.let { it != null && it != bytes }
 
 /** What a scan knows of whether MediaStore's row ids still name the files they named when the registry was saved. */
 internal enum class RowIds {
