@@ -125,6 +125,10 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Hand<'_, Message>
                 shell.publish((self.on_hand)(false));
             }
             Event::Touch(touch::Event::FingerPressed { id, .. }) if cursor.is_over(b) => {
+                if let Some((.., true)) = state.finger.take() {
+                    // Another finger takes over from the one that held the list.
+                    shell.publish((self.on_hand)(false));
+                }
                 let scrolls = cursor.is_over(strip);
                 state.finger = Some((*id, pointer(), scrolls));
                 if scrolls {

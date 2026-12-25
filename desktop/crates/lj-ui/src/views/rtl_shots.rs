@@ -768,6 +768,29 @@ fn a_finger_on_the_words_scrolls_them_and_only_a_tap_plays_from_there() {
         .collect();
     assert_eq!(hands, [true, false], "{said:?}");
     assert!(!said.iter().any(|m| matches!(m, Message::LyricsSeek(_))));
+
+    // A second finger comes and goes: the list is let go with the last of them all the same.
+    let to = Point::new(at.x, at.y - 40.0);
+    let press = |id, position| {
+        (
+            Event::Touch(Touch::FingerPressed { id, position }),
+            position,
+        )
+    };
+    let lift = |id, position| (Event::Touch(Touch::FingerLifted { id, position }), position);
+    let id = Finger(1);
+    let said = s.hear(&[
+        press(id, at),
+        (Event::Touch(Touch::FingerMoved { id, position: to }), to),
+        press(Finger(2), at),
+        lift(Finger(2), at),
+        lift(id, to),
+    ]);
+    let last = said.iter().rev().find_map(|m| match m {
+        Message::LyricsHand(on) => Some(*on),
+        _ => None,
+    });
+    assert_eq!(last, Some(false), "{said:?}");
 }
 
 /// ↑ and ↓ are the list's, also while the pointer rests on the volume line.
