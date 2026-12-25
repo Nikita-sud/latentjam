@@ -45,7 +45,8 @@ pub struct SegmentInfo {
     /// block of the audio track, when one was found ([`duration_estimated`](Self::duration_estimated)).
     pub duration: Option<f64>,
     /// The file states no Duration and [`duration`](Self::duration) is the end of its last
-    /// audio block (from the Cues, else from the clusters at the end of the file).
+    /// audio block (from the Cues, else from the clusters at the end of the file), counted from
+    /// its first one: a live stream saved part-way keeps the timestamps of the stream.
     pub duration_estimated: bool,
     pub title: Option<String>,
 }
@@ -579,8 +580,8 @@ impl<R: Read + Seek> MkvDemuxer<R> {
         Ok(d)
     }
 
-    /// The end of the audio track's last block, in ticks: for a file that states no Duration
-    /// (a recording cut short, a stream saved to disk). The last cluster is the last cue
+    /// The end of the audio track's last block, in ticks from its first block: for a file that states
+    /// no Duration (a recording cut short, a stream saved to disk). The last cluster is the last cue
     /// point's, or the last cluster start in the file's end; it alone is read, bounded, and the
     /// demuxer is left where it was. A block's length is its BlockDuration, else the track's
     /// DefaultDuration per frame, else nothing (the estimate is then short by one block).
@@ -609,9 +610,16 @@ impl<R: Read + Seek> MkvDemuxer<R> {
                 None => break,
             }
         }
+        let last = match last {
+            Some(b) => {
+                self.rewind();
+                self.next_block()?.map(|first| (first.timestamp, b))
+            }
+            None => None,
+        };
         (self.pos, self.cluster, self.ended, self.damaged) = saved;
         self.clusters = known;
-        let Some(b) = last else {
+        let Some((origin, b)) = last else {
             return Ok(None);
         };
         let scale = self.info.timestamp_scale.max(1);
@@ -621,7 +629,8 @@ impl<R: Read + Seek> MkvDemuxer<R> {
                 .default_duration_ns
                 .map_or(0, |ns| (ns.saturating_mul(b.frames as u64) / scale) as i64),
         };
-        Ok(Some(b.timestamp.saturating_add(length).max(0)))
+        let start = b.timestamp.saturating_sub(origin);
+        Ok(Some(start.saturating_add(length).max(0)))
     }
 
     /// Where the last cluster starts: the last Cluster ID in the file's last megabyte that reads
@@ -1060,6 +1069,8 @@ fn split_lacing(flags: u8, body: &[u8], sizes: &mut Vec<usize>) -> Option<usize>
             sizes.extend(std::iter::repeat_n(rest / count, count));
             return Some(at);
         }
+        // One frame is the last one, whose size is never written.
+        _ if count == 1 => {}
         // EBML: the first size, then signed differences.
         _ => {
             let (first, n) = ebml::parse_vint(body.get(at..)?)?;
@@ -1105,6 +1116,11 @@ mod lacing_tests {
         b.extend(vec![0u8; 5 + 3 + 7]);
         assert_eq!(split_lacing(0x06, &b, &mut s), Some(3));
         assert_eq!(s, vec![5, 3, 7]);
+        // One frame alone: no size is written for it.
+        for flags in [0x02, 0x04, 0x06] {
+            assert_eq!(split_lacing(flags, &[0, 0x81, 9, 9], &mut s), Some(1));
+            assert_eq!(s, vec![3]);
+        }
         // Sizes past the data.
         assert_eq!(split_lacing(0x06, &[2, 0x85, 0xBD, 0], &mut s), None);
         assert_eq!(split_lacing(0x02, &[3, 255, 255], &mut s), None);

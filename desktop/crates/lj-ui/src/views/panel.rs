@@ -3,8 +3,11 @@
 
 //! The right panel: Queue or Lyrics (340 px, 360 from 1600 px; the whole page in a narrow window).
 
+use std::ops::Range;
+
 use iced::widget::{column, container, mouse_area, row, scrollable, Space};
-use iced::{Alignment, Background, Length, Padding};
+use iced::{Alignment, Background, Color, Length, Padding};
+use lj_tags::LyricLine;
 
 use super::rows::{track_row, RowKind, RowSpec};
 use super::El;
@@ -17,6 +20,7 @@ use crate::ui::icons::Icon;
 use crate::ui::layout::Frame;
 use crate::ui::vlist;
 use crate::ui::widgets::hand::hand;
+use crate::ui::widgets::kept::kept;
 use crate::ui::widgets::mirror::bar_at_end;
 use crate::ui::widgets::reorder::reorder;
 use crate::ui::widgets::row::anchor;
@@ -253,14 +257,61 @@ pub fn lyrics<'a>(app: &'a App, size_px: f32, pad: Padding) -> El<'a> {
     } else {
         0..0
     };
-    let mut col = column![];
-    for (i, line) in l.lines.iter().enumerate() {
-        let on = lit.contains(&i);
+    let col = column(l.lines.chunks(STRETCH).enumerate().map(|(n, lines)| {
+        let start = n * STRETCH;
+        let within = |i: usize| i.saturating_sub(start).min(lines.len());
+        let look = LinesLook {
+            size_px,
+            synced,
+            lit: within(lit.start)..within(lit.end),
+            now: (!lit.is_empty() && (start..start + lines.len()).contains(&lit.start))
+                .then(|| lit.start - start),
+            on: p.on,
+            dim: p.dim,
+            rtl: crate::i18n::rtl(),
+        };
+        kept(lines, look, lyric_lines)
+    }));
+    let list = bar_at_end(
+        scrollable(container(col.width(Length::Fill)).padding(Padding {
+            bottom: pad.bottom + if synced { END_ROOM } else { 0.0 },
+            ..pad
+        }))
+        .id(crate::app::LYRICS_LIST)
+        .style(styles::scrollbar(p))
+        .width(Length::Fill)
+        .height(Length::Fill),
+    );
+    hand(12.0, Message::LyricsHand, list).into()
+}
+
+/// So many lines are built and laid out together, and only when one of them changes its looks: the
+/// lyrics may be a whole book's.
+const STRETCH: usize = 50;
+
+/// How a stretch of the lyrics is drawn; its lines are counted from its first.
+#[derive(Clone, PartialEq)]
+struct LinesLook {
+    size_px: f32,
+    synced: bool,
+    lit: Range<usize>,
+    /// The line the list follows.
+    now: Option<usize>,
+    on: Color,
+    dim: Color,
+    /// Where a line starts depends on it.
+    rtl: bool,
+}
+
+fn lyric_lines(lines: &[LyricLine], look: &LinesLook) -> El<'static> {
+    let size_px = look.size_px;
+    let cells = lines.iter().enumerate().map(|(i, line)| -> El<'static> {
+        let on = look.lit.contains(&i);
         // Plain lyrics are all one ink; timed ones dim but for the lines being sung.
-        let color = if !synced || on {
-            p.on
+        let color = if !look.synced || on {
+            look.on
         } else {
-            crate::theme::alpha(p.dim, 0.6)
+            crate::theme::alpha(look.dim, 0.6)
         };
         let font = if on { SEMIBOLD } else { REGULAR };
         // A timed but wordless line is an instrumental gap; it shows that it is one.
@@ -281,27 +332,16 @@ pub fn lyrics<'a>(app: &'a App, size_px: f32, pad: Padding) -> El<'a> {
             bottom: size_px - 4.0,
             left: 0.0,
         });
-        if i == lit.start && on {
+        if look.now == Some(i) {
             cell = cell.id(LYRICS_NOW);
         }
-        let cell: El<'a> = match line.time_ms {
+        match line.time_ms {
             Some(ms) => mouse_area(cell)
                 .on_press(Message::LyricsSeek(ms))
                 .interaction(iced::mouse::Interaction::Pointer)
                 .into(),
             None => cell.into(),
-        };
-        col = col.push(cell);
-    }
-    let list = bar_at_end(
-        scrollable(container(col.width(Length::Fill)).padding(Padding {
-            bottom: pad.bottom + if synced { END_ROOM } else { 0.0 },
-            ..pad
-        }))
-        .id(crate::app::LYRICS_LIST)
-        .style(styles::scrollbar(p))
-        .width(Length::Fill)
-        .height(Length::Fill),
-    );
-    hand(12.0, Message::LyricsHand, list).into()
+        }
+    });
+    column(cells).width(Length::Fill).into()
 }

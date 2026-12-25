@@ -151,6 +151,7 @@ pub(crate) fn parse<R: Read + Seek>(src: &mut Source<R>) -> Result<Layout> {
     let mut comm: Option<Comm> = None;
     // (start of samples, bytes of samples)
     let mut ssnd: Option<(u64, u64)> = None;
+    let mut unpatched = false;
     while comm.is_none() || ssnd.is_none() {
         if src.fill(8)? < 8 {
             break;
@@ -172,7 +173,8 @@ pub(crate) fn parse<R: Read + Seek>(src: &mut Source<R>) -> Result<Layout> {
                 let offset = be32(&h, 0) as u64;
                 let start = body + 8 + offset;
                 // A size of zero (or past the end) comes from writers that never patched it.
-                let declared = if size < 8 {
+                unpatched = size < 8;
+                let declared = if unpatched {
                     u64::MAX
                 } else {
                     size - 8 - offset.min(size - 8)
@@ -191,7 +193,13 @@ pub(crate) fn parse<R: Read + Seek>(src: &mut Source<R>) -> Result<Layout> {
     let comm = comm.ok_or_else(|| bad("no COMM chunk"))?;
     let (start, len) = ssnd.ok_or_else(|| bad("no SSND chunk"))?;
     let frame_bytes = (comm.encoding.bytes() * comm.channels as usize) as u64;
-    let frames = (len / frame_bytes).min(comm.frames as u64);
+    let stored = len / frame_bytes;
+    // Such a writer left COMM's count at zero too.
+    let frames = if unpatched && comm.frames == 0 {
+        stored
+    } else {
+        stored.min(comm.frames as u64)
+    };
     let valid_bits = match comm.encoding {
         Encoding::Int { .. } => comm.bits.clamp(1, comm.encoding.int_bits() as u16),
         e => e.int_bits() as u16,
@@ -297,5 +305,27 @@ mod tests {
         let mut r = reader_from(Cursor::new(file)).unwrap();
         r.read_i32(&mut out, 10).unwrap();
         assert_eq!(out, [1, -2, 300, -32768]);
+    }
+
+    /// A recording cut short: neither the frame count nor the size of the samples was filled in.
+    #[test]
+    fn a_file_whose_sizes_were_never_written_plays_to_its_end() {
+        let file = |frames: u32, size: u32| {
+            let mut comm = 1u16.to_be_bytes().to_vec();
+            comm.extend_from_slice(&frames.to_be_bytes());
+            comm.extend_from_slice(&16u16.to_be_bytes());
+            comm.extend_from_slice(&ext(44100));
+            let mut ssnd = b"SSND".to_vec();
+            ssnd.extend_from_slice(&size.to_be_bytes());
+            ssnd.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2, 0, 3]);
+            aiff(b"AIFF", &[chunk(b"COMM", &comm), ssnd])
+        };
+        for (frames, size, want) in [(0, 0, 3), (2, 0, 2), (0, 14, 0), (3, 14, 3)] {
+            let mut r = reader_from(Cursor::new(file(frames, size))).unwrap();
+            let mut out = Vec::new();
+            let n = r.read_i32(&mut out, 10).unwrap();
+            assert_eq!(n, want, "{frames} frames, size {size}");
+            assert_eq!(out[..], [1, 2, 3][..want]);
+        }
     }
 }

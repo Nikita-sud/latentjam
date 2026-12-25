@@ -246,3 +246,86 @@ fn a_history_too_long_for_a_backup_is_told_with_its_numbers() {
         "{told}"
     );
 }
+
+struct NoTags;
+
+impl lj_core::TagReader for NoTags {
+    fn read(&self, _: &Path) -> lj_core::Result<lj_core::TagInfo> {
+        Ok(lj_core::TagInfo::default())
+    }
+}
+
+/// The folders as they are now, scanned and taken by the window.
+fn rescan(a: &mut App, root: &Path, folders: &[PathBuf]) {
+    let cache = root.join("cache");
+    let scan = lj_core::library::scan(folders, &cache, &NoTags, &mut |_| {});
+    let _ = a.update(Message::ScanFinished(
+        a.scan_generation,
+        Arc::from(scan.tracks),
+        Arc::new(scan.stats),
+        Arc::new(scan.reach),
+    ));
+}
+
+/// A replace drops the songs the scan saw deleted and says how many, and keeps the ones it cannot
+/// be sure of: on a drive that is away, or with a save that was interrupted.
+#[test]
+fn a_replace_brings_no_deleted_song_back_and_keeps_the_ones_that_may_only_be_away() {
+    use lj_tags::write::{JournalRecord, JournalState};
+    let root = scratch("gone");
+    let (music, drive) = (root.join("music"), root.join("drive"));
+    std::fs::create_dir_all(&music).unwrap();
+    std::fs::create_dir_all(&drive).unwrap();
+    let song = |name: &str| music.join(name);
+    let (here, deleted, torn) = (song("here.mp3"), song("deleted.mp3"), song("torn.mp3"));
+    let away = drive.join("away.mp3");
+    for file in [&here, &deleted, &torn, &away] {
+        std::fs::write(file, b"x").unwrap();
+    }
+    let id = |p: &Path| lj_core::track_key(p).0;
+    let (mut a, _) = App::boot(deps(&root));
+    // Not this test's business: no analysis process.
+    a.deps.analysis.set_enabled(false);
+    let folders = [music.clone(), drive.clone()];
+    rescan(&mut a, &root, &folders);
+    assert_eq!(a.x.scanned.len(), 4);
+    let all = [&here, &deleted, &torn, &away].map(|p| id(p));
+    a.x.stores.toggle_favorites(&all).unwrap();
+    let backup = root.join("backup.ljbackup");
+    export_job(a.backup_job(), 1_000, &backup).unwrap();
+
+    std::fs::remove_file(&deleted).unwrap();
+    std::fs::remove_file(&torn).unwrap();
+    std::fs::remove_dir_all(&drive).unwrap();
+    let ids = all.each_ref().map(|i| TrackId(i.clone()));
+    let gone = |a: &mut App| a.backup_job().library.missing_track_ids(&ids).unwrap();
+    // The scan before saw them all; a window that has not scanned yet knows nothing either.
+    a.x.scanned_once = false;
+    assert!(gone(&mut a).is_empty());
+    rescan(&mut a, &root, &folders);
+    let state = JournalState::Replacing;
+    a.interrupted.records = vec![JournalRecord::new("w", &id(&torn), state, 1, 1)];
+    assert_eq!(gone(&mut a), HashSet::from([TrackId(id(&deleted))]));
+    // Back since the scan: not gone.
+    std::fs::write(&deleted, b"x").unwrap();
+    assert!(gone(&mut a).is_empty());
+    std::fs::remove_file(&deleted).unwrap();
+
+    let restored = restore_job(
+        a.backup_job(),
+        &backup,
+        RestoreMode::Replace,
+        Sections::default(),
+    );
+    assert!(restored.outcome.reload_app);
+    assert_eq!(restored.outcome.unmatched_track_references, 1);
+    let hearts = crate::app::data::Stores::open(&root.join("data")).favorite_set;
+    assert_eq!(hearts, HashSet::from([&here, &torn, &away].map(|p| id(p))));
+
+    // With no song found the library may only be out of sight.
+    a.x.scanned = Arc::from(Vec::new());
+    assert!(gone(&mut a).is_empty());
+    a.deps.player.shutdown();
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}

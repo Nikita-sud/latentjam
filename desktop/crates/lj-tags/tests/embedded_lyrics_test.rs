@@ -414,10 +414,33 @@ fn a_line_with_thousands_of_times_does_not_fill_the_memory() {
     assert_eq!(Some(1_000), lyrics.lines.first().unwrap().time_ms);
     assert_eq!("the end", lyrics.lines.last().unwrap().text);
     let held: usize = lyrics.lines.iter().map(|l| l.text.len()).sum();
-    assert!(held < line.len() + 256 * 1024, "{held} bytes");
+    assert!(held <= 1_048_576, "{held} bytes");
     // Short words: the lines themselves are bounded.
     let many = parse(&format!("{}la", "[00:01.00]".repeat(100_000))).unwrap();
-    assert!(many.lines.len() < 25_000, "{} lines", many.lines.len());
+    assert_eq!(20_000, many.lines.len());
+}
+
+/// What is built from a lyrics text stays bounded, far above any real lyrics.
+#[test]
+fn endless_lyrics_end() {
+    let many = parse(&"la la\n".repeat(170_000)).unwrap();
+    assert_eq!(20_000, many.lines.len());
+    let stamps = parse(&format!("la la{}", "\n[00:01]".repeat(120_000))).unwrap();
+    assert_eq!(20_000, stamps.lines.len());
+    assert_eq!("la la", stamps.lines[0].text);
+    let long = format!("{}\n", "é".repeat(100_000)).repeat(30);
+    let long = parse(&long).unwrap();
+    assert_eq!(10, long.lines.len());
+    // Line breaks alone are none, and between two lines they are one stanza break.
+    assert_eq!(None, parse(&"\n".repeat(1_000_000)));
+    let spaced = parse(&format!("one{}two\n\n", "\n".repeat(900_000))).unwrap();
+    let texts: Vec<&str> = spaced.lines.iter().map(|l| l.text.as_str()).collect();
+    assert_eq!(vec!["one", "", "two"], texts);
+    // A whole book reads in full.
+    let book: String = (0..15_000)
+        .map(|i| format!("[{}:{}]Line number {i} of a book\n", i * 4 / 60, i * 4 % 60))
+        .collect();
+    assert_eq!(15_000, parse(&book).unwrap().lines.len());
 }
 
 #[test]

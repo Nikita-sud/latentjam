@@ -242,6 +242,52 @@ fn the_lyrics_panel_keeps_the_sung_line_a_third_down_and_a_click_plays_from_a_li
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Long lyrics are built in stretches: the lines stand as in one list, every one a click away, and
+/// the sung one is followed wherever a stretch begins or ends.
+#[test]
+fn long_lyrics_are_one_list_and_are_followed_all_through() {
+    let root = scratch("lyrics-long");
+    let r = renderer();
+    let mut a = super::library_shots::window(&root, tracks());
+    a.size = Size::new(1280.0, 800.0);
+    let playing = TrackDescriptor::from(&tracks()[0]);
+    let id = playing.id.0.clone();
+    a.ps.track = Some(playing);
+    a.ps.position_ms = 0;
+    let words = |i: i64| LyricLine {
+        time_ms: Some(10_000 + i * 2_000),
+        text: format!("Line {i}"),
+    };
+    let _ = a.update(Message::TogglePanel(Panel::Lyrics));
+    let long = Lyrics {
+        lines: (0..230).map(words).collect(),
+    };
+    let _ = a.update(Message::Lyrics(id, Some(long)));
+    let shown = texts(&r, &a);
+    let lines: Vec<Rectangle> = (shown.iter())
+        .filter(|(t, _)| t.starts_with("Line "))
+        .map(|(_, b)| *b)
+        .collect();
+    assert_eq!(lines.len(), 230);
+    let step = lines[1].y - lines[0].y;
+    for (i, pair) in lines.windows(2).enumerate() {
+        let gap = pair[1].y - pair[0].y;
+        assert!(
+            (gap - step).abs() < 0.1,
+            "after line {i}: {gap}, not {step}"
+        );
+    }
+    for i in [49, 50, 51, 149, 150, 180] {
+        a.ps.position_ms = 10_000 + i * 2_000;
+        a.patch.note_position(a.ps.position_ms);
+        let _ = a.update(Message::Nothing);
+        let at = follow_and_place(&r, &a);
+        assert!((at - ACTIVE_LINE_FRACTION).abs() < 0.01, "line {i}: {at}");
+    }
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// How many subscriptions the window holds now.
 fn subscriptions(app: &App) -> usize {
     iced::advanced::subscription::into_recipes(app.subscription()).len()

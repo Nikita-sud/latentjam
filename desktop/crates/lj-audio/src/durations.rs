@@ -477,6 +477,11 @@ fn mpeg(source: &dyn RandomAccessSource) -> Option<u64> {
     let reader = lj_codec_mp3::reader_from(Stream::new(source)).ok()?;
     let info = reader.info();
     let rate = u64::from(info.sample_rate);
+    if let (Some(_), Some(samples)) = (info.gapless, reader.total_samples()) {
+        // What the encoder added is not played. Rounded as the player rounds it, so that both show
+        // the same second.
+        return (samples.checked_mul(1000)? + rate / 2).checked_div(rate);
+    }
     let counted = info.tag.as_ref().and_then(|t| t.frames).map(u64::from);
     if let Some(frames) = counted.or(reader.total_frames()) {
         return (frames * u64::from(info.samples_per_frame) * 1000).checked_div(rate);
@@ -643,6 +648,24 @@ mod tests {
         assert_eq!(ms(&f[..]), Some(11_520));
         let f = [mp3_frames(1, 64), mp3_frames(1, 128)].concat().repeat(441);
         assert_eq!(ms(&f[..]), Some(23_040));
+    }
+
+    /// What an encoder adds at both ends is not played, so it is no part of the length either.
+    #[test]
+    fn mp3_with_a_lame_tag_is_as_long_as_the_player_plays_it() {
+        use lj_core::Decoder;
+        let mut f = mp3_frames(1, 128);
+        f[36..44].copy_from_slice(b"Info\0\0\0\x01");
+        f[44..48].copy_from_slice(&100u32.to_be_bytes());
+        f[48..57].copy_from_slice(b"LAME3.100");
+        // Delay 576, padding 1000.
+        f[69..72].copy_from_slice(&[0x24, 0x03, 0xE8]);
+        f.extend(mp3_frames(100, 128));
+        // 113,624 samples.
+        assert_eq!(ms(&f[..]), Some(2577));
+        let reader = lj_codec_mp3::reader_from(io::Cursor::new(f)).unwrap();
+        let played = lj_codec_mp3::Mp3Decoder::new(reader).duration_ms();
+        assert_eq!(played, Some(2577));
     }
 
     /// The bit rate changes later than the first frames, which share one.
