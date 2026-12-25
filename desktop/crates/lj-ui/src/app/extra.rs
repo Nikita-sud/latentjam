@@ -2754,6 +2754,13 @@ impl App {
                 let Some(snack) = self.x.snack.take() else {
                     return Task::none();
                 };
+                // The lists take no change now: the Undo waits. That of a merge looks for itself.
+                let waits =
+                    (snack.undo.as_ref()).is_some_and(|u| !matches!(u, Undo::Duplicates(_)));
+                if self.x.stores.held && waits {
+                    let text = self.said_busy(&snack.text);
+                    return self.snack_again(text, snack);
+                }
                 match snack.undo {
                     Some(Undo::Hide(ids)) => {
                         if let Err(e) = self.x.stores.unhide(&ids) {

@@ -1560,12 +1560,7 @@ impl App {
     /// snackbar comes back, its Undo with it, and says so.
     pub(super) fn undo_duplicates(&mut self, undone: Undone, said: String) -> Task<Message> {
         if self.transfer_busy() {
-            let busy = self.busy_words();
-            let text = if said.ends_with(busy) {
-                said
-            } else {
-                format!("{said}\n{busy}")
-            };
+            let text = self.said_busy(&said);
             return self.snack(text, Some(Undo::Duplicates(undone)));
         }
         self.dups.busy = true;

@@ -149,6 +149,13 @@ fn settings_pages_reorder_the_sidebar_and_choose_the_opening_page() {
     let mut want = StartPage::ALL.to_vec();
     want.swap(3, 4);
     assert_eq!(order(&a.settings), want);
+    // In a narrow window the list of sections takes the page's place: the order is not in sight.
+    let wide = std::mem::replace(&mut a.size, Size::new(700.0, 800.0));
+    let _ = a.update(Message::X(X::SectionBack));
+    let _ = a.update(Message::Key(Key::Named(Named::ArrowUp), Modifiers::ALT));
+    assert_eq!(order(&a.settings), want);
+    let _ = a.update(Message::X(X::Section(Section::Pages)));
+    a.size = wide;
 
     // Its arrows: the rightmost moves it down, the one before it up.
     let arrows = along(&r, &a, StartPage::Albums);

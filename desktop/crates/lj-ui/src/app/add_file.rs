@@ -16,7 +16,6 @@ use iced::Task;
 use lj_core::copy_in::{copy_in, CopyIn};
 use lj_player::Command;
 
-use super::delete::inside_folders;
 use super::extra::{run_blocking, Dialog, FileTrouble, X};
 use super::{App, Message};
 use crate::i18n::{fmt, tmpl};
@@ -70,10 +69,21 @@ fn af(a: Af) -> Message {
     Message::X(X::AddFile(a))
 }
 
-/// Whether a scan of a folder leaves the file out for a name that begins with a dot.
-fn hidden_by_name(file: &Path) -> bool {
-    file.components()
-        .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+/// Whether a scan of one of `folders` reads the file: it lies inside, and no name on the way to it
+/// from there begins with a dot. The folder's own name, and those above it, do not count.
+fn a_scan_reads(file: &Path, folders: &[PathBuf]) -> bool {
+    let (Some(parent), Some(name)) = (file.parent(), file.file_name()) else {
+        return false;
+    };
+    let Ok(parent) = parent.canonicalize() else {
+        return false;
+    };
+    let hidden = |name: &std::ffi::OsStr| name.as_encoded_bytes().starts_with(b".");
+    folders.iter().any(|folder| {
+        let folder = folder.canonicalize();
+        let below = folder.as_ref().map(|f| parent.strip_prefix(f));
+        matches!(below, Ok(Ok(below)) if !below.iter().chain([name]).any(hidden))
+    })
 }
 
 /// Why a copy into `folder` failed.
@@ -105,7 +115,7 @@ impl App {
                     move || {
                         if !file.is_file() {
                             Message::X(X::FileNotShown(FileTrouble::Missing(file)))
-                        } else if inside_folders(&file, &folders) && !hidden_by_name(&file) {
+                        } else if a_scan_reads(&file, &folders) {
                             af(Af::Inside(file))
                         } else {
                             let there = folders.into_iter().filter(|f| f.is_dir()).collect();
@@ -267,5 +277,24 @@ impl App {
         } else {
             s::already_in_library().to_string()
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_library_below_a_dotted_folder_has_its_new_files() {
+        let root = std::env::temp_dir().join(format!("lj-add-dotted-{}", std::process::id()));
+        let library = root.join(".local").join("music");
+        std::fs::create_dir_all(library.join("a")).unwrap();
+        std::fs::create_dir_all(library.join(".x")).unwrap();
+        let folders = [library.clone()];
+        assert!(a_scan_reads(&library.join("a").join("new.mp3"), &folders));
+        assert!(!a_scan_reads(&library.join(".x").join("new.mp3"), &folders));
+        assert!(!a_scan_reads(&library.join(".new.mp3"), &folders));
+        assert!(!a_scan_reads(&root.join("new.mp3"), &folders));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

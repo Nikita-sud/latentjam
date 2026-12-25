@@ -763,6 +763,16 @@ fn files_that_are_gone_are_told_of_and_taken_off_a_playlist() {
     )));
     assert_eq!(ids(&a), [all[0].clone(), all[2].clone()]);
     assert_eq!(told(&a), Some(s::removed_from_playlist("Mix").as_str()));
+    // While duplicates are merged the Undo waits, and stays.
+    a.x.stores.held = true;
+    a.dups.busy = true;
+    for _ in 0..2 {
+        let _ = a.update(Message::X(X::SnackAction));
+        let words = format!("{}\n{}", s::removed_from_playlist("Mix"), s::lists_busy());
+        assert_eq!(told(&a), Some(words.as_str()));
+    }
+    a.x.stores.held = false;
+    a.dups.busy = false;
     let _ = a.update(Message::X(X::SnackAction));
     assert_eq!(ids(&a), all);
     let _ = std::fs::remove_dir_all(&root);

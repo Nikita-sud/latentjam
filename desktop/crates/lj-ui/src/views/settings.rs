@@ -1576,9 +1576,19 @@ fn scroll<'a>(app: &'a App, inner: El<'a>) -> El<'a> {
     )
 }
 
+/// The sections and the open one have no room beside each other: one of them is shown.
+fn is_narrow(f: &Frame) -> bool {
+    f.mode == Mode::Narrow || f.list_width(false) < NAV + 360.0
+}
+
+/// Whether the open section is on screen, not the list of sections in its place.
+pub fn section_shown(app: &App) -> bool {
+    app.x.section_open || !is_narrow(&app.frame())
+}
+
 pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let p = app.look.p;
-    let narrow = f.mode == Mode::Narrow || f.list_width(false) < NAV + 360.0;
+    let narrow = is_narrow(f);
     let name = meta(app.x.section).0;
     if narrow {
         if !app.x.section_open {

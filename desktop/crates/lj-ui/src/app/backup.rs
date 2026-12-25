@@ -596,6 +596,16 @@ impl App {
         }
     }
 
+    /// What a snackbar whose Undo has to wait says: its own words `said`, then why, once.
+    pub(super) fn said_busy(&self, said: &str) -> String {
+        let busy = self.busy_words();
+        if said.ends_with(busy) {
+            said.to_string()
+        } else {
+            format!("{said}\n{busy}")
+        }
+    }
+
     /// Asks what to restore from the backup at `path`.
     fn ask_restore(&mut self, path: PathBuf) {
         self.menu = None;

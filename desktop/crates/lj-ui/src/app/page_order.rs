@@ -199,6 +199,7 @@ impl App {
         self.page == Page::Settings
             && self.x.section == super::extra::Section::Pages
             && !self.page_hidden()
+            && crate::views::settings::section_shown(self)
             && self.page_state.chosen.is_some()
     }
 
