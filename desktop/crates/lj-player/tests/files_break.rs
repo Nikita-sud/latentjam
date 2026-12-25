@@ -368,6 +368,10 @@ fn a_good_song_after_broken_ones_plays_to_the_end_of_the_queue() {
 fn the_place_moves_with_its_row() {
     let dir = temp_dir("drive-edit");
     let album = songs(&dir, &ALBUM);
+    // Of another rate, the next song is read ahead by itself: one that joins the song before it is
+    // read only after that one's end, and would have nothing to play here.
+    let next = Path::new(album[1].audio_uri.as_deref().unwrap());
+    write_wav(next, RATE / 2, &level(3277, 10.0, RATE / 2));
     for removed in [false, true] {
         let away = Arc::new(Plug::default());
         let mut rig = on_drive(&dir.join(format!("data-{removed}")), &away);
