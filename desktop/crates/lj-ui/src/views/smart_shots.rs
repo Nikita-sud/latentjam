@@ -918,6 +918,23 @@ fn the_for_you_page_draws_its_hero_its_rows_and_its_states() {
     }
 }
 
+/// A history that cannot be read makes no page, and the listener is told.
+#[test]
+fn a_for_you_page_that_cannot_be_built_says_so() {
+    let root = std::env::temp_dir().join(format!("lj-fy-unread-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let history = lj_history::files::FileHistoryStore::in_directory(&root.join("data"));
+    std::fs::create_dir_all(history.path()).expect("a folder in the history's place");
+    let clock = stand_clock();
+    let tracks = foryou_tracks(clock.now_ms());
+    let a = foryou_app(&root, &clock, false, 1000.0, 700.0, tracks);
+    assert!(a.fy.shown.is_none());
+    let told = a.x.snack.as_ref().map(|snack| snack.text.as_str());
+    assert!(told.is_some_and(|t| t.contains(crate::strings::manage_failed())));
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The player's state once `ok` holds of it (or, at the deadline, as it is: the caller's
 /// assertion then says what differs).
 pub(super) fn player_until(

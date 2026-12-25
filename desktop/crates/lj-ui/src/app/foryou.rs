@@ -649,8 +649,17 @@ impl App {
                                     .zip(&shown.page.sections)
                                     .all(|(a, b)| a.kind == b.kind)
                         });
+                        let mut back = Vec::new();
                         if !same_rows {
                             self.fy.row_x.clear();
+                            // The widgets keep their own scroll, by their place on the page.
+                            back.extend((0..shown.page.sections.len()).map(|i| {
+                                let start = scrollable::AbsoluteOffset {
+                                    x: Some(0.0),
+                                    y: None,
+                                };
+                                operation::scroll_to(row_id(i), start)
+                            }));
                         }
                         self.fy.shown = Some(shown);
                         self.fy.failed = false;
@@ -658,6 +667,7 @@ impl App {
                         self.fy.seen_at = None;
                         self.fy.current_since_shown = self.foryou_in_view();
                         self.fy.cursor = self.fy.cursor.filter(|&c| c < self.foryou_card_count());
+                        Task::batch(back)
                     }
                     Err(e) => {
                         // The last good page stays; a page made of nothing would be a false one.
@@ -666,9 +676,13 @@ impl App {
                         self.fy.failed = self.fy.shown.is_none();
                         self.fy.built = want;
                         self.fy.current_since_shown = self.foryou_in_view();
+                        if self.fy.current_since_shown {
+                            self.tell(s::manage_failed().to_string())
+                        } else {
+                            Task::none()
+                        }
                     }
                 }
-                Task::none()
             }
             Fy::Refresh => {
                 self.fy.refresh += 1;
