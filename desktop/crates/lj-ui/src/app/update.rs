@@ -339,6 +339,7 @@ impl App {
                     lyrics,
                     self.duplicates_after_library(),
                     self.listens_after_library(),
+                    self.backup_after_library(),
                 ]);
                 if self.scanning.is_none() && !self.x.m3u_waiting.is_empty() {
                     let waiting = std::mem::take(&mut self.x.m3u_waiting);

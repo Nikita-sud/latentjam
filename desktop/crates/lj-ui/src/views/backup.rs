@@ -53,6 +53,7 @@ pub(super) fn section<'a>(app: &'a App) -> El<'a> {
             free.then_some(Message::Listens(Ls::Pick)),
         )),
     };
+    let waits = (app.backup.waits()).then(|| label(s::reading_library(), BODY, p.on));
     column![
         card(
             app,
@@ -79,6 +80,7 @@ pub(super) fn section<'a>(app: &'a App) -> El<'a> {
                     ),
                 ]),
             ]
+            .push(waits)
             .spacing(12)
             .into()
         ),

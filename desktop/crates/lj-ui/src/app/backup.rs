@@ -150,6 +150,22 @@ pub struct BackupState {
     pub busy: bool,
     /// A backup read while a dialog with work in it was open: asked about once that closes.
     held: Option<PathBuf>,
+    /// Chosen while the library is being read: begins once its songs are known.
+    waiting: Option<Waiting>,
+}
+
+/// An export or a restore that waits for the library.
+#[derive(Debug)]
+enum Waiting {
+    Export(PathBuf),
+    Restore(Box<Ask>, RestoreMode),
+}
+
+impl BackupState {
+    /// Whether what was chosen waits for the library.
+    pub fn waits(&self) -> bool {
+        self.waiting.is_some()
+    }
 }
 
 /// What an export or a restore works on: the data folder, the library and the settings now.
@@ -597,6 +613,51 @@ impl App {
         }
     }
 
+    /// Writes the backup to `target`: once the library is read, as the songs it does not know yet
+    /// would go into the file without a name to find them by elsewhere.
+    fn start_export(&mut self, target: PathBuf) -> Task<Message> {
+        self.backup.busy = true;
+        if self.scanning.is_some() {
+            self.backup.waiting = Some(Waiting::Export(target));
+            return Task::none();
+        }
+        let job = self.backup_job();
+        let now = self.clock.now_ms();
+        run_blocking(
+            move || export_job(job, now, &target),
+            |r| bk(Bk::Exported(r)),
+        )
+    }
+
+    /// Restores what was asked for: once the library is read, as nothing of the backup would be
+    /// found among songs that are not known yet.
+    fn start_restore(&mut self, ask: Box<Ask>, mode: RestoreMode) -> Task<Message> {
+        self.backup.busy = true;
+        if self.scanning.is_some() {
+            self.backup.waiting = Some(Waiting::Restore(ask, mode));
+            return Task::none();
+        }
+        // The player writes no listen into the log while it is replaced.
+        self.send(Command::HoldHistory(true));
+        let job = self.backup_job();
+        run_blocking(
+            move || Arc::new(restore_job(job, &ask.path, mode, ask.sections)),
+            |r| bk(Bk::Restored(r)),
+        )
+    }
+
+    /// The library has been read: the export or the restore that waited for it begins.
+    pub(super) fn backup_after_library(&mut self) -> Task<Message> {
+        if self.scanning.is_some() {
+            return Task::none();
+        }
+        match self.backup.waiting.take() {
+            Some(Waiting::Export(target)) => self.start_export(target),
+            Some(Waiting::Restore(ask, mode)) => self.start_restore(ask, mode),
+            None => Task::none(),
+        }
+    }
+
     pub(super) fn update_backup(&mut self, b: Bk) -> Task<Message> {
         match b {
             Bk::Export => {
@@ -623,13 +684,7 @@ impl App {
                     // Begun while the chooser was open: no backup is written, and it is said.
                     return self.tell(self.busy_words().to_string());
                 }
-                self.backup.busy = true;
-                let job = self.backup_job();
-                let now = self.clock.now_ms();
-                run_blocking(
-                    move || export_job(job, now, &target),
-                    |r| bk(Bk::Exported(r)),
-                )
+                self.start_export(target)
             }
             Bk::Exported(r) => {
                 self.backup.busy = false;
@@ -734,14 +789,7 @@ impl App {
                         return Task::none();
                     }
                 };
-                self.backup.busy = true;
-                // The player writes no listen into the log while it is replaced.
-                self.send(Command::HoldHistory(true));
-                let job = self.backup_job();
-                run_blocking(
-                    move || Arc::new(restore_job(job, &ask.path, mode, ask.sections)),
-                    |r| bk(Bk::Restored(r)),
-                )
+                self.start_restore(ask, mode)
             }
             Bk::Restored(r) => {
                 self.backup.busy = false;

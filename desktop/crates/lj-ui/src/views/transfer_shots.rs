@@ -607,6 +607,54 @@ fn listens_picked_while_the_library_is_read_wait_for_it() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A backup asked for while the library is being read waits for its songs, and says so: written
+/// at once it would name none of them, and restored at once it would find none of them here.
+#[test]
+fn a_backup_asked_for_while_the_library_is_read_waits_for_it() {
+    let root = scratch("backup-wait");
+    let r = renderer();
+    let mut a = window(&root);
+    a.x.stores.toggle_favorites(&["d01".to_string()]).unwrap();
+    let songs = std::mem::replace(&mut a.x.scanned, Arc::from(Vec::new()));
+    let read = |a: &mut App| {
+        a.scanning = None;
+        a.x.scanned = songs.clone();
+        let lib = Arc::new(Lib::build(songs.clone()));
+        let task = a.update(Message::LibraryReady(a.scan_generation, lib));
+        take(a, finish(task));
+    };
+
+    let target = root.join("early.ljbackup");
+    a.scanning = Some(Default::default());
+    let task = a.update(Message::Backup(Bk::ExportTo(Some(target.clone()))));
+    assert!(finish(task).is_empty());
+    assert!(a.backup.busy && !target.exists());
+    assert!(shows(&r, &a, s::reading_library()));
+    read(&mut a);
+    assert!(!a.backup.busy);
+    let written = lj_backup::read_backup(&target).expect("a backup");
+    let named = written
+        .tracks
+        .iter()
+        .any(|t| t.title.as_deref() == Some("Song 2"));
+    assert!(named, "{:?}", written.tracks);
+
+    let path = root.join("phone.ljbackup");
+    std::fs::write(&path, phone_backup()).unwrap();
+    a.x.scanned = Arc::from(Vec::new());
+    a.scanning = Some(Default::default());
+    let _ = a.update(Message::Backup(Bk::Read(path, Ok(()))));
+    assert!(finish(a.update(Message::Backup(Bk::Merge))).is_empty());
+    assert!(a.backup.busy && a.x.dialog.is_none());
+    read(&mut a);
+    assert!(!a.backup.busy);
+    let playlist = &a.x.stores.playlist_list;
+    assert_eq!(playlist.len(), 1, "{playlist:?}");
+    assert_eq!(playlist[0].track_ids, ["d00", "d02"]);
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Cancel while the import reads: nothing is written and nothing is said. The export comes
 /// through a pipe that the test fills only after Cancel, so the stop always comes first.
 #[cfg(unix)]
