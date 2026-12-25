@@ -53,7 +53,7 @@ impl<'a> Head<'a> {
 /// The page header: 64 high, title 22/28 600, then the page's controls, the count and Shuffle all.
 pub fn header<'a>(app: &'a App, h: Head<'a>) -> El<'a> {
     let p = app.look.p;
-    let content = app.frame().content;
+    let content = app.frame().page_width();
     let left = if h.back { 12.0 } else { 24.0 };
     let mut count = h.count;
     // A long name is cut before it pushes the page's controls out of the window.
@@ -61,12 +61,12 @@ pub fn header<'a>(app: &'a App, h: Head<'a>) -> El<'a> {
     let mut most = (content - others).max(80.0);
     if let (Some(t), Some((_, mid)), true) = (&h.title, &h.mid, h.right.is_empty()) {
         // What the name and the count have between them, each part 14 from the next. Too little
-        // for both: the count goes, not the name or Shuffle all.
+        // for both whole: the count goes, not the name's end or Shuffle all.
         let back = if h.back { 36.0 + 14.0 } else { 0.0 };
         let shuffle = if h.shuffle { 14.0 + 40.0 } else { 0.0 };
         let room = content - left - 20.0 - back - shuffle - mid - 2.0 * 14.0;
         let mut beside = (count.as_ref()).map_or(0.0, |c| 14.0 + width_of(c, SECONDARY));
-        if room - beside < width_of(t, PAGE_TITLE).min(most) {
+        if room - beside < width_of(t, PAGE_TITLE) {
             count = None;
             beside = 0.0;
         }
@@ -794,6 +794,8 @@ pub(super) fn hero<'a>(
     info: iced::widget::Column<'a, Message>,
 ) -> (El<'a>, f32) {
     let (p, side, height) = (app.look.p, hero_side(f), app.hero_height());
+    // The title, a line and the buttons are 134 high, the small cover only 132.
+    let top = if f.mode == Mode::Narrow { 2.0 } else { 4.0 };
     let block = container(
         row![
             cover(p, picture, side, app.look.r(HERO_COVER.1), 1.0),
@@ -803,7 +805,7 @@ pub(super) fn hero<'a>(
         .align_y(Alignment::End),
     )
     .padding(Padding {
-        top: 4.0,
+        top,
         right: 12.0,
         bottom: 20.0,
         left: 12.0,

@@ -5,11 +5,13 @@
 //! as its words or wrapped, no button is squeezed. The widths come from the fonts at hand, so
 //! only how the parts lie to each other is checked.
 
+use std::cell::RefCell;
 use std::sync::Arc;
 
 use iced::advanced::layout::{Layout, Limits};
+use iced::advanced::text::{self, Paragraph as _};
 use iced::advanced::widget::{Id, Operation, Tree};
-use iced::{Point, Rectangle, Size};
+use iced::{alignment, Pixels, Point, Rectangle, Size};
 
 use super::sound_shots::{deps, renderer, scratch, tracks};
 use crate::app::extra::{BulkScope, Dialog, PlRef, Section, X};
@@ -19,13 +21,43 @@ use crate::app::{App, Message, Page, Panel};
 use crate::i18n::Lang;
 use crate::strings as s;
 use crate::theme::{Type, BODY, CAPTION, MEDIUM, PAGE_TITLE, SEMIBOLD};
-use crate::ui::widgets::clip::width_of;
+use crate::ui::widgets::clip::{font_version, width_of, Para};
 
 /// A button's words.
 const BUTTON: Type = Type::new(13.0, 18.0, MEDIUM);
 
 /// Widths are measured to a fraction of a pixel, boxes are not always.
-const SLACK: f32 = 1.5;
+const SLACK: f32 = 1.0;
+
+thread_local! {
+    /// What [`every_language`] found wrong in the language it is at.
+    static WRONG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Notes `what` when it is not `right`.
+fn expect(right: bool, what: impl FnOnce() -> String) {
+    if !right {
+        WRONG.with_borrow_mut(|w| w.push(what()));
+    }
+}
+
+/// The least width that shows `words` whole on one line. iced shapes a plain Latin line more
+/// simply than [`width_of`] does, which the clipped lines go by: a pixel or two apart, and which
+/// of them drew the words is not told.
+fn need(words: &str, ty: Type) -> f32 {
+    let plain = Para::with_text(text::Text {
+        content: words,
+        bounds: Size::INFINITE,
+        size: Pixels(ty.size),
+        line_height: text::LineHeight::Absolute(Pixels(ty.line)),
+        font: ty.font,
+        align_x: text::Alignment::Default,
+        align_y: alignment::Vertical::Top,
+        shaping: text::Shaping::default(),
+        wrapping: text::Wrapping::None,
+    });
+    plain.min_width().min(width_of(words, ty))
+}
 
 /// Every text of the window with its box, and the boxes around it, the innermost last.
 #[derive(Default)]
@@ -72,12 +104,12 @@ impl Laid {
     /// `words` are shown whole: as wide as they are on one line, or on more lines than one. A
     /// heading or a button may say them too, in smaller letters.
     fn whole(&self, words: &str, ty: Type, at: &str) {
-        let need = width_of(words, ty);
+        let need = need(words, ty);
         let said = self.texts.iter().filter(|(t, ..)| t == words);
         let boxes: Vec<Rectangle> = said.map(|(_, b, _)| *b).collect();
-        assert!(
+        expect(
             (boxes.iter()).any(|b| b.height > 1.5 * ty.line || b.width + SLACK >= need),
-            "{at}: {words:?} needs {need}, has {boxes:?}"
+            || format!("{at}: {words:?} needs {need}, has {boxes:?}"),
         );
     }
 
@@ -91,17 +123,17 @@ impl Laid {
     fn button(&self, words: &str, height: f32, at: &str) {
         // A button holds a box that holds the row of its icon and words.
         let found = (self.texts.iter().rev()).find(|(t, ..)| t == words);
-        let (_, text, around) = found.unwrap_or_else(|| panic!("{at}: no button {words:?}"));
+        let Some((_, text, around)) = found else {
+            return expect(false, || format!("{at}: no button {words:?}"));
+        };
         let button = around[around.len() - 3];
-        assert!(
-            button.height >= height - 0.1,
-            "{at}: {words:?} is squeezed to {button:?}"
-        );
-        let need = width_of(words, BUTTON);
-        assert!(
-            text.width + SLACK >= need,
-            "{at}: {words:?} needs {need}, has {text:?}"
-        );
+        expect(button.height >= height - 0.1, || {
+            format!("{at}: {words:?} is squeezed to {button:?}")
+        });
+        let need = need(words, BUTTON);
+        expect(text.width + SLACK >= need, || {
+            format!("{at}: {words:?} needs {need}, has {text:?}")
+        });
     }
 }
 
@@ -114,14 +146,29 @@ fn window(root: &std::path::Path) -> App {
     a
 }
 
-/// Runs `check` in every language.
+/// Runs `check` in every language, then fails with all that was wrong in any. The fonts are the
+/// whole process's: another test that sets them up for its own language between a layout and its
+/// measuring makes both worthless, and the language is checked again.
 fn every_language(a: &mut App, mut check: impl FnMut(&mut App, &str)) {
+    let mut wrong = Vec::new();
     for l in Lang::ALL {
         let _ = a.update(Message::SetLanguage(Some(l)));
-        crate::fonts::install(l, &[]);
-        check(a, l.code());
+        for again in 0..=20 {
+            crate::fonts::install(l, &[]);
+            let fonts = font_version();
+            check(a, l.code());
+            let found = WRONG.take();
+            if found.is_empty() {
+                break;
+            }
+            if fonts == font_version() || again == 20 {
+                wrong.extend(found);
+                break;
+            }
+        }
     }
     let _ = a.update(Message::SetLanguage(Some(Lang::En)));
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]
@@ -447,10 +494,12 @@ fn the_tracks_header_keeps_its_title_and_shuffle_in_a_narrow_window() {
                 width - 100.0
             };
             let end = Rectangle::new(Point::new(x, 0.0), Size::new(100.0, 100.0));
-            assert!(laid.round(40.0, end), "{at}: Shuffle all is squeezed");
+            expect(laid.round(40.0, end), || {
+                format!("{at}: Shuffle all is squeezed")
+            });
             let count = s::tracks(a.lib.songs.len());
             let shown = laid.texts.iter().any(|(t, ..)| *t == count);
-            assert!(shown || width < 1000.0, "{at}: no count");
+            expect(shown || width < 1000.0, || format!("{at}: no count"));
         }
     });
     drop(a);

@@ -171,7 +171,7 @@ fn crumb<'a>(app: &'a App, f: &Frame) -> El<'a> {
             let start = 32.0 + 4.0 + width_of(s::tab_folders(), BODY) + 4.0;
             // The open folder's name has its own width, or this much of it.
             let open = 4.0 + 18.0 + 4.0 + width_of(name, ty).min(120.0);
-            let room = f.list_width(false) - 12.0 - start - open;
+            let room = f.page_width() - 24.0 - 12.0 - start - open;
             let mut wide: f32 = above.iter().map(|(name, _)| link_w(name)).sum();
             let mut hidden = 0;
             while hidden < above.len() && wide > room {

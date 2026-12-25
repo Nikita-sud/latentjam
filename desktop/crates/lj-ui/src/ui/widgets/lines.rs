@@ -9,7 +9,8 @@
 //!   outside its box.
 //! - cosmic-text never breaks a line right where the direction changes ("من listenbrainz.org"):
 //!   the word past the change stayed on a line that had no room for it, and the paragraph's
-//!   start was cut off. Such a paragraph is wrapped a little narrower until it fits.
+//!   start was cut off. Such a paragraph is wrapped a little narrower until it fits, and a word
+//!   longer than the room is broken where the room ends.
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
@@ -50,6 +51,7 @@ fn shape(
     ty: Type,
     align_x: text::Alignment,
     shaping: text::Shaping,
+    wrapping: text::Wrapping,
     bounds: Size,
 ) -> Para {
     Para::with_text(text::Text {
@@ -61,16 +63,23 @@ fn shape(
         align_x,
         align_y: alignment::Vertical::Top,
         shaping,
-        wrapping: text::Wrapping::Word,
+        wrapping,
     })
 }
 
 /// The height `content` takes wrapped at `room`, as `crate::ui::components::para` draws it.
 pub(crate) fn height_of(content: &str, ty: Type, room: f32) -> f32 {
-    fitted(room, |width| {
+    fitted(room, |width, wrapping| {
         let bounds = Size::new(width, f32::INFINITY);
         let align = text::Alignment::Default;
-        shape(content, ty, align, text::Shaping::default(), bounds)
+        shape(
+            content,
+            ty,
+            align,
+            text::Shaping::default(),
+            wrapping,
+            bounds,
+        )
     })
     .min_height()
 }
@@ -82,16 +91,19 @@ struct Shaped {
     lines: Para,
 }
 
-/// `shape(room)`, or, when a line of it is wider than the room, the widest wrap that is not;
-/// `shape(room)` still when a single word is too long for any.
-fn fitted(room: f32, shape: impl Fn(f32) -> Para) -> Para {
+/// `shape(room, …)` between words, or, when a line of it is wider than the room, the widest wrap
+/// that is not. When a single word is too long for any, that word is broken.
+fn fitted(room: f32, shape: impl Fn(f32, text::Wrapping) -> Para) -> Para {
     let fits = |p: &Para| p.min_width() <= room + 0.5;
-    let first = shape(room);
+    let first = shape(room, text::Wrapping::Word);
     if fits(&first) {
         return first;
     }
-    (1..=20)
-        .map(|n| shape(room * (1.0 - 0.025 * n as f32)))
+    [text::Wrapping::Word, text::Wrapping::WordOrGlyph]
+        .into_iter()
+        .flat_map(|wrapping| (0..=20).map(move |n| (n, wrapping)))
+        .skip(1)
+        .map(|(n, wrapping)| shape(room * (1.0 - 0.025 * n as f32), wrapping))
         .find(fits)
         .unwrap_or(first)
 }
@@ -133,12 +145,13 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Lines {
         });
         if !same {
             let laid = |align_x| {
-                fitted(room.width, |width| {
+                fitted(room.width, |width, wrapping| {
                     shape(
                         &self.content,
                         self.ty,
                         align_x,
                         text::Shaping::Advanced,
+                        wrapping,
                         Size::new(width, room.height),
                     )
                 })
@@ -206,25 +219,50 @@ mod tests {
             for words in &texts {
                 for room in (260..700).step_by(3) {
                     let room = room as f32;
-                    let shape = |width| {
-                        Para::with_text(text::Text {
-                            content: words.as_str(),
-                            bounds: Size::new(width, f32::INFINITY),
-                            size: Pixels(ty.size),
-                            line_height: text::LineHeight::Absolute(Pixels(ty.line)),
-                            font: ty.font,
-                            align_x: text::Alignment::Default,
-                            align_y: alignment::Vertical::Top,
-                            shaping: text::Shaping::Advanced,
-                            wrapping: text::Wrapping::Word,
-                        })
-                    };
-                    refitted += usize::from(shape(room).min_width() > room + 0.5);
+                    let shape = |width, wrapping| wrapped(words, ty, width, wrapping);
+                    let first = shape(room, text::Wrapping::Word);
+                    refitted += usize::from(first.min_width() > room + 0.5);
                     let width = fitted(room, shape).min_width();
                     assert!(width <= room + 0.5, "{lang:?} at {room}: {width}, {words}");
                 }
             }
         }
         eprintln!("{refitted} wraps were too wide");
+    }
+
+    fn wrapped(words: &str, ty: Type, width: f32, wrapping: text::Wrapping) -> Para {
+        let bounds = Size::new(width, f32::INFINITY);
+        let align = text::Alignment::Default;
+        shape(words, ty, align, text::Shaping::Advanced, wrapping, bounds)
+    }
+
+    /// A name that is one word longer than the room, in an Arabic or Hebrew question: broken, with
+    /// nothing outside the room and no letter lost.
+    #[test]
+    fn a_word_longer_than_the_room_is_broken_in_a_right_to_left_line() {
+        iced::advanced::graphics::text::font_system()
+            .write()
+            .expect("font system")
+            .load_font(std::borrow::Cow::Borrowed(crate::ROBOTO));
+        let ty = crate::theme::PAGE_TITLE;
+        let long = "M".repeat(32);
+        for words in [
+            format!("هل تريد حذف الإعداد المسبق «\u{2068}{long}\u{2069}»؟"),
+            format!("למחוק את \u{2068}{long}\u{2069}?"),
+            long.clone(),
+        ] {
+            for room in [512.0, 372.0, 232.0] {
+                let para = fitted(room, |width, wrapping| wrapped(&words, ty, width, wrapping));
+                assert!(para.min_width() <= room + 0.5, "{room}: {words}");
+                assert!(para.min_height() > 1.5 * ty.line, "{room}: {words}");
+                let letters: usize = (para.buffer().layout_runs())
+                    .map(|run| {
+                        let of = |g: &&cosmic_text::LayoutGlyph| &run.text[g.start..g.end] == "M";
+                        run.glyphs.iter().filter(of).count()
+                    })
+                    .sum();
+                assert_eq!(letters, long.len(), "{room}: {words}");
+            }
+        }
     }
 }
