@@ -1,3 +1,9 @@
+[analysis_stopped_not_saved]
+## The same place: what was analysed could not be written to the disk. It is kept while the program
+## runs; a "Try again" button is beside it.
+en: The results could not be saved. Check that the disk with the app’s data has free space, then try again.
+es: No se han podido guardar los resultados. Comprueba que haya espacio libre en el disco con los datos de la aplicación e inténtalo de nuevo.
+
 # LatentJam desktop: the window's own words in Spanish (es).
 # Translated for the desktop, not reviewed by a native speaker.
 #

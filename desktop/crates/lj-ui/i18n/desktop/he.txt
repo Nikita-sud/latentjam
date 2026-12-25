@@ -1,3 +1,9 @@
+[analysis_stopped_not_saved]
+## The same place: what was analysed could not be written to the disk. It is kept while the program
+## runs; a "Try again" button is beside it.
+en: The results could not be saved. Check that the disk with the app’s data has free space, then try again.
+he: לא ניתן היה לשמור את התוצאות. יש לוודא שיש מקום פנוי בכונן שבו נשמרים נתוני האפליקציה, ואז לנסות שוב.
+
 # LatentJam desktop: the window's own words in Hebrew (he).
 # Translated for the desktop, not reviewed by a native speaker.
 #

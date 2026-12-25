@@ -470,6 +470,9 @@ analysis_stopped_crashes : The analysis stopped unexpectedly several times. It i
 ## The same place: three files in a row took so long that the analysis gave them up. The drive with
 ## the music is likely gone or very slow. A "Try again" button is beside it.
 analysis_stopped_no_answer : Several files in a row took too long to read. The drive with your music may not be responding.
+## The same place: what was analysed could not be written to the disk. It is kept while the program
+## runs; a "Try again" button is beside it.
+analysis_stopped_not_saved : The results could not be saved. Check that the disk with the app’s data has free space, then try again.
 analysis_pause = analysis_action_pause
 analysis_continue = analysis_action_continue
 ## Button: show the list of tracks the analysis could not read.

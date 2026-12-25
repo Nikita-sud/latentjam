@@ -1,3 +1,9 @@
+[analysis_stopped_not_saved]
+## The same place: what was analysed could not be written to the disk. It is kept while the program
+## runs; a "Try again" button is beside it.
+en: The results could not be saved. Check that the disk with the app’s data has free space, then try again.
+ko: 결과를 저장할 수 없습니다. 앱 데이터가 있는 디스크에 여유 공간이 있는지 확인한 뒤 다시 시도하세요.
+
 # LatentJam desktop: the window's own words in Korean (ko).
 # Translated for the desktop, not reviewed by a native speaker.
 #

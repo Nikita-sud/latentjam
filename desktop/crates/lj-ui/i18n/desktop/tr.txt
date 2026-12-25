@@ -1,3 +1,9 @@
+[analysis_stopped_not_saved]
+## The same place: what was analysed could not be written to the disk. It is kept while the program
+## runs; a "Try again" button is beside it.
+en: The results could not be saved. Check that the disk with the app’s data has free space, then try again.
+tr: Sonuçlar kaydedilemedi. Uygulama verilerinin bulunduğu diskte boş yer olduğundan emin olup yeniden deneyin.
+
 # LatentJam desktop: the window's own words in Turkish (tr).
 # Translated for the desktop, not reviewed by a native speaker.
 #

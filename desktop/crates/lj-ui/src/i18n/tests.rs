@@ -386,6 +386,7 @@ fn the_analysis_reasons_are_said_in_every_language() {
             R::NotStarted,
             R::Crashes,
             R::NoAnswer,
+            R::NotSaved,
         ];
         let failed = [
             F::Skipped,

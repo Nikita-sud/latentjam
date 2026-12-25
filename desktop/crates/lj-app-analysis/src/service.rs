@@ -88,6 +88,9 @@ pub enum StopReason {
     Crashes,
     /// Several files in a row took longer than any file should: the drive does not answer.
     NoAnswer,
+    /// What was analysed could not be written (no room, a folder that takes nothing). The
+    /// analysis process keeps it, and trying again writes it.
+    NotSaved,
 }
 
 impl StopReason {
@@ -1510,6 +1513,7 @@ impl Scheduler {
                 FromWorker::Done {
                     cancelled,
                     complete,
+                    saved,
                 } => {
                     self.jobs_done += 1;
                     if self.job_running() {
@@ -1536,7 +1540,11 @@ impl Scheduler {
                                 self.indexed,
                                 self.failed_ids.len()
                             );
-                            self.state = State::Done;
+                            self.state = if saved {
+                                State::Done
+                            } else {
+                                State::Stopped(StopReason::NotSaved)
+                            };
                             if self.user_paused {
                                 self.user_paused = false;
                                 self.persisted.paused = false;
@@ -1553,7 +1561,8 @@ impl Scheduler {
                             self.persisted.save(&self.cfg.data_dir);
                         }
                     }
-                    self.linger_until = Some(now + self.cfg.linger);
+                    // What could not be saved is in that process alone: it stays.
+                    self.linger_until = saved.then(|| now + self.cfg.linger);
                 }
             },
             WorkerEvent::Exited { clean } => {

@@ -1,3 +1,9 @@
+[analysis_stopped_not_saved]
+## The same place: what was analysed could not be written to the disk. It is kept while the program
+## runs; a "Try again" button is beside it.
+en: The results could not be saved. Check that the disk with the app’s data has free space, then try again.
+zh-Hans: 无法保存分析结果。请确认存放应用数据的磁盘有可用空间，然后重试。
+
 # LatentJam desktop: the window's own words in Simplified Chinese (zh-Hans).
 # Translated for the desktop, not reviewed by a native speaker.
 #

@@ -680,7 +680,8 @@ fn new_changed_and_removed_files_are_reconciled_by_the_file_revision() {
         first.last(),
         Some(FromWorker::Done {
             cancelled: false,
-            complete: true
+            complete: true,
+            saved: true
         })
     ));
     assert_eq!(Library::open_dir(&data.0).counts()[0], 3);
@@ -1393,6 +1394,7 @@ fn an_analysis_that_cannot_go_on_says_which_way() {
         sink(WorkerEvent::Message(FromWorker::Done {
             cancelled: false,
             complete: false,
+            saved: true,
         }));
     };
     let crash: fn(Sink) = |mut sink| sink(WorkerEvent::Exited { clean: false });
@@ -2029,7 +2031,8 @@ fn a_pass_whose_last_save_failed_is_done_again_at_the_next_start() {
     let file = vectors_file(&data.0);
     *r.seen.block.lock().unwrap() = Some(file.clone());
     r.analysis.set_library(tracks.clone().into(), [], true);
-    wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    let unsaved = State::Stopped(StopReason::NotSaved);
+    wait_for(&r.analysis, "the end", |s| s.state == unsaved);
     drop(r);
     // There is room again.
     std::fs::remove_dir(&file).unwrap();
@@ -2037,6 +2040,27 @@ fn a_pass_whose_last_save_failed_is_done_again_at_the_next_start() {
     let r = rig(&data.0, Duration::from_millis(1));
     r.analysis.set_library(tracks.into(), [], true);
     wait_for(&r.analysis, "done again", |s| s.state == State::Done);
+    drop(r);
+    assert_eq!(Library::open_dir(&data.0).counts()[0], 1);
+}
+
+/// Hours of work that find no room wait for it: Try again saves them, and analyses nothing anew.
+#[test]
+fn what_could_not_be_saved_is_kept_and_saved_by_trying_again() {
+    let music = Scratch::new("unsaved-music");
+    let data = Scratch::new("unsaved-data");
+    let tracks = library(&music.0, &["a.mp3"]);
+    let r = rig(&data.0, Duration::from_millis(1));
+    let file = vectors_file(&data.0);
+    *r.seen.block.lock().unwrap() = Some(file.clone());
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    let unsaved = State::Stopped(StopReason::NotSaved);
+    assert!(StopReason::NotSaved.can_retry());
+    wait_for(&r.analysis, "the end", |s| s.state == unsaved);
+    std::fs::remove_dir(&file).unwrap();
+    r.analysis.try_again();
+    wait_for(&r.analysis, "saved", |s| s.state == State::Done);
+    assert_eq!(starts(&r.seen, &tracks[0]), 1);
     drop(r);
     assert_eq!(Library::open_dir(&data.0).counts()[0], 1);
 }

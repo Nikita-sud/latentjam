@@ -191,7 +191,12 @@ pub enum FromWorker {
     /// The job ended; `cancelled` when it was stopped before its end. `complete`: another run over
     /// the same library would find nothing to do. Not so when files could not be read (their drive
     /// is away), the results could not be saved or the stored ones could not be read.
-    Done { cancelled: bool, complete: bool },
+    /// `saved`: false where that is what is wrong, and the results are in this process alone.
+    Done {
+        cancelled: bool,
+        complete: bool,
+        saved: bool,
+    },
     /// The process is not the build the app was started from (the program was replaced while
     /// the app ran: an update): it does nothing and ends. Its first and only message.
     OtherBuild { worker: String, app: String },
@@ -296,6 +301,7 @@ mod tests {
         let done = FromWorker::Done {
             cancelled: false,
             complete: true,
+            saved: true,
         };
         assert_eq!(decode::<FromWorker>(&encode(&done)), Some(done));
     }

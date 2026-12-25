@@ -256,6 +256,7 @@ pub fn run_job(
             emit(&FromWorker::Done {
                 cancelled: false,
                 complete: false,
+                saved: true,
             });
             return JobEnd::Finished;
         }
@@ -323,10 +324,11 @@ pub fn run_job(
         c[3] < c[0] && run.engine.has_head(&run.models_dir)
     };
     if to_do == 0 && !text_missing && !energies_missing {
-        let complete = run.complete();
+        let (complete, saved) = run.complete();
         emit(&FromWorker::Done {
             cancelled: false,
             complete,
+            saved,
         });
         return JobEnd::Finished;
     }
@@ -348,6 +350,7 @@ pub fn run_job(
         emit(&FromWorker::Done {
             cancelled: true,
             complete: false,
+            saved: true,
         });
         return run.controls.end.take().unwrap_or(JobEnd::Finished);
     }
@@ -357,6 +360,7 @@ pub fn run_job(
         emit(&FromWorker::Done {
             cancelled: false,
             complete: false,
+            saved: true,
         });
         return JobEnd::Finished;
     }
@@ -397,10 +401,15 @@ pub fn run_job(
         // Asked for beside the suspects, and the job was cancelled before its turn.
         emit(&no_rows(first.track.id, None));
     }
-    let complete = !run.controls.cancelled && run.complete();
+    let (complete, saved) = if run.controls.cancelled {
+        (false, true)
+    } else {
+        run.complete()
+    };
     emit(&FromWorker::Done {
         cancelled: run.controls.cancelled,
         complete,
+        saved,
     });
     run.controls.end.take().unwrap_or(JobEnd::Finished)
 }
@@ -628,8 +637,8 @@ impl<'a> Run<'a> {
     }
 
     /// Whether the job did all there is to do: every file was read, and everything is saved (what
-    /// an earlier save could not write is tried once more).
-    fn complete(&self) -> bool {
+    /// an earlier save could not write is tried once more); and whether it is saved.
+    fn complete(&self) -> (bool, bool) {
         let mut lib = lock(&self.library);
         let read = self.unread.iter().all(|id| lib.audio_vector(id).is_some());
         let saved = lib.persist();
@@ -638,7 +647,8 @@ impl<'a> Run<'a> {
                 text: format!("the last save failed: {e}"),
             });
         }
-        read && saved.is_ok() && !lib.audio_restore_failed()
+        let whole = read && saved.is_ok() && !lib.audio_restore_failed();
+        (whole, saved.is_ok())
     }
 
     fn note_save(&self, p: &Progress) {

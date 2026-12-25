@@ -1,3 +1,9 @@
+[analysis_stopped_not_saved]
+## The same place: what was analysed could not be written to the disk. It is kept while the program
+## runs; a "Try again" button is beside it.
+en: The results could not be saved. Check that the disk with the app’s data has free space, then try again.
+ro: Rezultatele nu au putut fi salvate. Verifică dacă există spațiu liber pe discul cu datele aplicației, apoi încearcă din nou.
+
 # LatentJam desktop: the window's own words in Romanian (ro).
 # Translated for the desktop, not reviewed by a native speaker.
 #

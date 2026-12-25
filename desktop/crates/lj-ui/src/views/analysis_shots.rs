@@ -52,6 +52,7 @@ fn a_stopped_analysis_is_tried_again_where_that_can_help() {
         StopReason::NotStarted,
         StopReason::Crashes,
         StopReason::NoAnswer,
+        StopReason::NotSaved,
         StopReason::Updated,
     ] {
         a.x.analysis = status(State::Stopped(why), &[]);

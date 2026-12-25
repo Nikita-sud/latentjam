@@ -216,6 +216,7 @@ pub fn analysis_stop_reason(why: lj_app_analysis::StopReason) -> &'static str {
         R::NotStarted => analysis_stopped_start(),
         R::Crashes => analysis_stopped_crashes(),
         R::NoAnswer => analysis_stopped_no_answer(),
+        R::NotSaved => analysis_stopped_not_saved(),
     }
 }
 
