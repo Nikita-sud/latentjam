@@ -158,7 +158,8 @@ internal class AndroidPlaybackController(
 
     private var poolById: Map<String, TrackDescriptor> = emptyMap()
     private var smartById: Map<String, TrackDescriptor> = emptyMap()
-    private var mode: ShuffleMode = ShuffleMode.OFF
+    private val followedShuffle = FollowedShuffleMode()
+    private var mode: ShuffleMode by followedShuffle::mode
 
     /** Bridges the few milliseconds between a Play-from-cold callback and timeline installation. */
     private var anticipatedResumption: MediaPlaybackResume? = null
@@ -427,12 +428,9 @@ internal class AndroidPlaybackController(
         }
 
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
-            // SMART deliberately disables ExoPlayer's random shuffle because LatentJam owns the
-            // queue. Do not mistake that internal transition for the user switching SMART off.
-            if (!(mode == ShuffleMode.SMART && !shuffleModeEnabled)) {
-                mode = if (shuffleModeEnabled) ShuffleMode.ON else ShuffleMode.OFF
-                AndroidShuffleModeRegistry.set(mode)
-            }
+            // Switched outside the app: the registry's flow brings the change ([applyShuffleMode]), and until then
+            // nothing is published of a queue that is not in that mode yet.
+            if (!followedShuffle.onPlayerShuffle(shuffleModeEnabled)) return
             rebuildQueueSnapshot()
             pushState()
         }
@@ -1281,15 +1279,7 @@ internal class AndroidPlaybackController(
 
     /** Applies a mode chosen by either the app UI or the notification. Main-thread only. */
     private suspend fun applyShuffleMode(nextMode: ShuffleMode) {
-        val currentPlayer = controller
-        if (
-            mode == nextMode &&
-            (
-                currentPlayer == null ||
-                    nextMode == ShuffleMode.SMART ||
-                    currentPlayer.shuffleModeEnabled == (nextMode == ShuffleMode.ON)
-                )
-        ) {
+        if (followedShuffle.isIn(nextMode, playerShuffles = controller?.shuffleModeEnabled)) {
             pushState()
             return
         }
