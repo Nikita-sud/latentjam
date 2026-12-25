@@ -89,6 +89,8 @@ pub enum Command {
     Next,
     Previous,
     SeekTo(i64),
+    /// The panel's and the keyboard's Stop: a pause that ends the listen at once. The song and
+    /// its place stay, and Play goes on from there.
     Stop,
     SetRepeat(RepeatMode),
     /// Off → all → one → off.

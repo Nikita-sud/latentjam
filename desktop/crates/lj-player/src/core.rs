@@ -1122,9 +1122,7 @@ impl PlayerCore {
             }
             Command::SeekTo(ms) => self.seek(ms),
             Command::Stop => {
-                if let Some(s) = self.session.as_mut() {
-                    s.stop();
-                }
+                self.pause();
                 let now = (self.clock)();
                 self.publish(now, true);
                 if let Some(h) = self.history.as_mut() {
