@@ -1354,6 +1354,10 @@ impl PlayerCore {
         }
         if self.ensure_session() {
             if let Some(s) = self.session.as_mut() {
+                if s.open_track().is_none() {
+                    // A file is tried again: that it fails again is news.
+                    self.last_error = None;
+                }
                 s.resume();
             }
         }
@@ -1998,6 +2002,16 @@ impl PlayerCore {
             s.poll();
         }
         self.note_smart_queue_end();
+        // A song whose file broke has no end to wait for: the music has stopped, and Play later is
+        // not held to that song.
+        let stopped = |s: &PlaybackSession<AppOpener>| !s.is_playing() && s.stopped_within();
+        if self.state.playing
+            && self.sleep.state() == SleepTimerState::EndOfTrack
+            && self.session.as_ref().is_some_and(stopped)
+        {
+            self.sleep.cancel();
+            self.apply_sleep_requests();
+        }
     }
 
     fn shutdown(&mut self) {

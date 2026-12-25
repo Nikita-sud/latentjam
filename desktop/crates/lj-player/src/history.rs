@@ -883,7 +883,7 @@ impl HistoryRecorder {
         if self.last.as_ref() == Some(view) {
             return;
         }
-        self.last = Some(view.clone());
+        let before = self.last.replace(view.clone());
         if !self.enabled {
             return;
         }
@@ -903,6 +903,14 @@ impl HistoryRecorder {
             self.settled = false;
         } else if self.paused_since.is_none() {
             self.paused_since = Some(now_ms);
+        }
+        // Back in the play before: the files after it broke as they began (a drive pulled out),
+        // and the player returned. The seconds read of the last one before that are no listen of it,
+        // still less a skip, and would stand between the two halves of the one gone back to.
+        let was = before.as_ref().and_then(|view| view.start.as_ref());
+        let went_back = |(was, now): (&PlaybackStart, &PlaybackStart)| now.sequence < was.sequence;
+        if was.zip(view.start.as_ref()).is_some_and(went_back) {
+            self.tracker.flush(None);
         }
         if self.replays_counted(view) {
             return;

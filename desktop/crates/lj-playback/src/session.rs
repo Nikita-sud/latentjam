@@ -57,7 +57,9 @@ use crate::crossfade::{
     continues_album, normalization_ramp_volume, overlap_in_gain, overlap_knee, overlap_length_ms,
     overlap_out_gain, sanitize_crossfade_seconds, soft_clip, NORMALIZATION_RAMP_MS,
 };
-use crate::model::{NowPlaying, PlaybackFailure, RepeatMode, StartCause, TrackDescriptor, TrackId};
+use crate::model::{
+    NowPlaying, PlaybackFailure, PlaybackStart, RepeatMode, StartCause, TrackDescriptor, TrackId,
+};
 use crate::queue_transitions::{
     playback_error_recovery_traversal, playback_queue_traversal, previous_playback_queue_index,
 };
@@ -67,6 +69,10 @@ use crate::transport_fade::{ManualChange, TransportFadeState};
 
 const COMMAND_SLOTS: usize = 64;
 const EVENT_SLOTS: usize = 256;
+
+/// A song whose file breaks sooner than this after one that broke is of the same trouble: it was
+/// opened, and its start read, before the drive went. The history calls a shorter listen skipped.
+const BREAKS_AT_ONCE_MS: i64 = 30_000;
 
 /// How the session is built.
 #[derive(Clone, Copy, Debug)]
@@ -382,6 +388,9 @@ pub struct PlaybackSession<O: SourceOpener> {
     withdrawn: Vec<LiveDeck>,
     /// Where playback rests with no track open.
     rest: Option<Place>,
+    /// Where the first of the files that broke or would not open in a row was left, while
+    /// playback has gone on from it and no song has ended whole since.
+    broke_at: Option<BrokeAt>,
     /// The [`Command::Resume`]s sent so far.
     resumes_sent: u64,
     track_volumes: HashMap<TrackId, f32>,
@@ -439,6 +448,15 @@ struct LiveDeck {
     overlap_ms: i64,
     /// The deck it was queued behind (0: none).
     after: u64,
+    /// Its file broke: it ends short of its length, once what was read is played.
+    broken: bool,
+}
+
+/// The place in a song whose file broke, and the number of its start when it had begun.
+#[derive(Clone, Debug)]
+struct BrokeAt {
+    place: Place,
+    sequence: Option<i64>,
 }
 
 /// A row of the queue and where playback is in it, to go on from there: in the same session, with
@@ -569,6 +587,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
             seen: (0, 0),
             withdrawn: Vec::new(),
             rest: None,
+            broke_at: None,
             resumes_sent: 0,
             track_volumes: HashMap::new(),
             seams: SeamCrossfades::new(Box::new(NoTransitionFits)),
@@ -887,10 +906,10 @@ impl<O: SourceOpener> PlaybackSession<O> {
             position_ms: target,
             ..place
         };
-        if !self.reopen(&place, ManualChange::Seek) {
-            if let Some(rest) = self.rest.as_mut().filter(|rest| !rest.over) {
-                rest.position_ms = target;
-            }
+        if self.reopen(&place, ManualChange::Seek) {
+            self.broke_at = None;
+        } else if let Some(rest) = self.rest.as_mut().filter(|rest| !rest.over) {
+            rest.position_ms = target;
         }
     }
 
@@ -1016,6 +1035,13 @@ impl<O: SourceOpener> PlaybackSession<O> {
         Some(&self.queue.get(current.index as usize)?.id)
     }
 
+    /// Playback rests in the middle of a song: its file, and what was to follow, could not be read
+    /// on.
+    pub fn stopped_within(&self) -> bool {
+        let within = |rest: &Place| rest.begun && !rest.over;
+        self.current.is_none() && self.rest.as_ref().is_some_and(within)
+    }
+
     /// Output volume, 0..=1 (applied after the limiter, ramped over one `render` call).
     pub fn set_volume(&mut self, volume: f32) {
         let volume = if volume.is_nan() {
@@ -1056,6 +1082,11 @@ impl<O: SourceOpener> PlaybackSession<O> {
         for deck in self.withdrawn.iter_mut().chain(self.queued.as_mut()) {
             deck.index = row_after_edit(&self.queue, &tracks, deck.index, moved).unwrap_or(-1);
         }
+        self.broke_at = self.broke_at.take().and_then(|mut broke| {
+            let row = row_after_edit(&self.queue, &tracks, broke.place.row as i32, moved)?;
+            broke.place.row = usize::try_from(row).ok()?;
+            Some(broke)
+        });
         self.queue = tracks;
         self.index = current_index;
         if let Some(current) = self.current.as_mut() {
@@ -1119,6 +1150,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
         self.failures.append(&mut self.failures_ahead);
         self.withdrawn.clear();
         self.rest = None;
+        self.broke_at = None;
         self.send(Command::Stop);
     }
 
@@ -1138,15 +1170,16 @@ impl<O: SourceOpener> PlaybackSession<O> {
             _ => current.start_ms,
         };
         // The renderer has gone on to the track behind this one, which is not known here yet: this
-        // one is at its end, or as far into the overlap as the other.
+        // one is at its end, or as far into the overlap as the other. (Not one whose file broke:
+        // it ended where it was seen last.)
         let next = self.queued.iter().chain(&self.withdrawn);
         match next.into_iter().find(|deck| deck.seq == sounds) {
-            Some(next) => current.duration_ms.map_or(last_seen, |duration_ms| {
+            Some(next) if !current.broken => current.duration_ms.map_or(last_seen, |duration_ms| {
                 let into_ms = position_ms.min(next.overlap_ms);
                 (duration_ms - next.overlap_ms + into_ms).max(last_seen)
             }),
             // Not heard yet.
-            None => last_seen,
+            _ => last_seen,
         }
     }
 
@@ -1250,9 +1283,12 @@ impl<O: SourceOpener> PlaybackSession<O> {
             self.seen = (seq, self.position_ms());
         }
         let failures = &mut self.failures;
+        let mut broken: Vec<(u64, Option<TrackId>)> = Vec::new();
         self.pumps.retain_mut(|entry| {
             entry.pump.pump();
             if let Some(error) = entry.pump.take_error() {
+                let silent = entry.pump.silent();
+                broken.push((entry.seq, silent.then(|| entry.track.id.clone())));
                 // The track ends where its file broke; the queue goes on with the next one.
                 failures.push(PlaybackFailure {
                     track_id: entry.track.id.clone(),
@@ -1263,6 +1299,20 @@ impl<O: SourceOpener> PlaybackSession<O> {
             }
             !entry.pump.done()
         });
+        for (seq, silent) in broken {
+            let mut decks = (self.current.iter_mut())
+                .chain(self.queued.as_mut())
+                .chain(&mut self.withdrawn);
+            let Some(deck) = decks.find(|deck| deck.seq == seq) else {
+                continue;
+            };
+            deck.broken = true;
+            // A file that opens and gives nothing at all would come round again and again under
+            // repeat, with no sound in between.
+            if let Some(track) = silent.filter(|_| deck.start_ms == 0) {
+                self.failed_ahead.insert(track);
+            }
+        }
     }
 
     fn on_started(&mut self, seq: u64) {
@@ -1289,6 +1339,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
 
     /// The renderer went on by itself to `next`.
     fn go_on_with(&mut self, next: LiveDeck) {
+        self.note_break();
         self.index = next.index;
         self.begin(next);
         self.requeue();
@@ -1308,6 +1359,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
     /// The renderer went on to a row that has just left the queue: the row that follows the
     /// current one now takes its place, or the queue has ended.
     fn leave_removed(&mut self) {
+        self.note_break();
         for (row, cause) in self.following_rows() {
             let place = Place::new(row as usize, 0, Some(cause));
             if self.reopen(&place, ManualChange::Track) {
@@ -1315,8 +1367,36 @@ impl<O: SourceOpener> PlaybackSession<O> {
             }
         }
         let last = self.current.take();
+        let broke_at = self.broke_at.take();
         self.stop();
+        self.broke_at = broke_at;
         self.rest_after(last);
+    }
+
+    /// The current track is over (call while it is still the current one). Where its file broke,
+    /// the place it was heard up to is kept for the case that nothing after it plays, unless it is
+    /// one more file of the trouble that began before it.
+    fn note_break(&mut self) {
+        let Some(current) = self.current.as_ref() else {
+            return;
+        };
+        if !current.broken {
+            self.broke_at = None;
+            return;
+        }
+        let heard_ms = self.position_ms() - current.start_ms;
+        if self.broke_at.is_some() && heard_ms < BREAKS_AT_ONCE_MS {
+            return;
+        }
+        self.broke_at = self.place().map(|place| self.broken_at(place));
+    }
+
+    fn broken_at(&self, place: Place) -> BrokeAt {
+        let start = self.ledger.current().filter(|_| place.begun);
+        BrokeAt {
+            sequence: start.map(|start| start.sequence),
+            place,
+        }
     }
 
     fn on_queue_ended(&mut self, seq: u64, resumes: u64) {
@@ -1335,6 +1415,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
         // Play was pressed after the end (under a pause) and before this news: it is meant.
         let pressed = self.playing && self.resumes_sent > resumes;
         self.playing = false;
+        self.note_break();
         let last = self.current.take();
         self.rest_after(last);
         if pressed {
@@ -1342,8 +1423,13 @@ impl<O: SourceOpener> PlaybackSession<O> {
         }
     }
 
-    /// Rests at the end of `last`, the row the queue ended on.
+    /// Rests at the end of `last`, the row the queue ended on; or, when files broke and nothing
+    /// played after them, where the first of them was left, for Play to try it again from there.
     fn rest_after(&mut self, last: Option<LiveDeck>) {
+        if let Some(broke) = self.broke_at.take() {
+            self.go_back_to(broke);
+            return;
+        }
         self.rest = last.map(|deck| Place {
             row: deck.index.max(0) as usize,
             position_ms: deck.duration_ms.unwrap_or(0),
@@ -1352,6 +1438,25 @@ impl<O: SourceOpener> PlaybackSession<O> {
             begun: deck.begun,
             cause: deck.cause,
         });
+    }
+
+    /// Rests where the file of `broke` was left. What is heard of it later belongs to the listen
+    /// that was cut off there.
+    fn go_back_to(&mut self, broke: BrokeAt) {
+        let left = self.ledger.current().map(|start| start.sequence) != broke.sequence;
+        let track = self.queue.get(broke.place.row);
+        if let Some(track) = track.filter(|_| left && broke.place.begun) {
+            let track_id = track.id.clone();
+            let earlier = broke.sequence.map(|sequence| PlaybackStart {
+                sequence,
+                track_id: track_id.clone(),
+                cause: None,
+            });
+            self.ledger
+                .announce_return(track_id.clone(), earlier.as_ref());
+            self.ledger.begin(track_id, None);
+        }
+        self.rest_at(broke.place);
     }
 
     fn gain_of(&self, id: &TrackId) -> f32 {
@@ -1381,6 +1486,8 @@ impl<O: SourceOpener> PlaybackSession<O> {
                 )
             };
             if opened {
+                // Passed on from a row that would not open: back to it if nothing plays after all.
+                self.broke_at = (candidate != row).then(|| self.broken_at(place.clone()));
                 return true;
             }
         }
@@ -1469,6 +1576,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
                     link: opened.link,
                     overlap_ms: 0,
                     after: 0,
+                    broken: false,
                 };
                 Ok((deck, live))
             }
