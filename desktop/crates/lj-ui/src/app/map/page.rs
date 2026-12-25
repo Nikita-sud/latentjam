@@ -634,14 +634,15 @@ pub fn model(geometry: Arc<Geometry>, stats: &LinkedMap<HistoryId, TrackStats>) 
     }
 }
 
-/// What a snapshot holds that the page is built from, compared by identity, never by value.
-/// Weak references: they keep no layout or library alive, yet no other one can take the same
-/// address while the key is held.
+/// What a snapshot holds that the page is built from, compared by identity, never by value, and
+/// the window's language: the page carries the regions' names in it. Weak references: they keep
+/// no layout or library alive, yet no other one can take the same address while the key is held.
 #[derive(Clone, Debug)]
 pub struct GeometryKey {
     layout: std::sync::Weak<MapLayout>,
     worlds: std::sync::Weak<[LibraryWorld]>,
     library: std::sync::Weak<crate::app::library::Lib>,
+    lang: crate::i18n::Lang,
 }
 
 impl PartialEq for GeometryKey {
@@ -649,6 +650,7 @@ impl PartialEq for GeometryKey {
         self.layout.ptr_eq(&o.layout)
             && self.worlds.ptr_eq(&o.worlds)
             && self.library.ptr_eq(&o.library)
+            && self.lang == o.lang
     }
 }
 
@@ -662,6 +664,7 @@ impl GeometryKey {
             layout: Arc::downgrade(layout),
             worlds: Arc::downgrade(&snapshot.map_regions),
             library: Arc::downgrade(library),
+            lang: crate::i18n::lang(),
         })
     }
 }

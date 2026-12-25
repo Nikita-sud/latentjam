@@ -1110,6 +1110,32 @@ fn a_region_named_by_what_it_holds_has_the_windows_word() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The language changed: the regions are named anew, once.
+#[test]
+fn a_new_language_names_the_regions_anew() {
+    use crate::i18n::Lang;
+    let root = scratch("new-language");
+    let mut stand = synthetic(200, 1, 5);
+    stand.worlds = vec![LibraryWorld::new("Discovery mix", stand.tracks.clone())
+        .with_source(LibraryWorldNameSource::Generic)];
+    let mut a = ready(&root, true, 1280.0, 800.0, &stand);
+    let names = |a: &App| a.map.model.as_ref().unwrap().names().to_vec();
+    assert_eq!(names(&a), ["Discovery mix"]);
+    let before = a.map.counters.builds;
+    let task = a.update(Message::SetLanguage(Some(Lang::Ru)));
+    assert_eq!(a.map.counters.builds, before + 1);
+    for m in super::transfer_shots::finish(task) {
+        let _ = a.update(m);
+    }
+    let word = crate::strings::for_you_discovery_mix();
+    assert_ne!(word, "Discovery mix");
+    assert_eq!(names(&a), [word]);
+    let _ = a.update(Message::Nothing);
+    assert_eq!(a.map.counters.builds, before + 1, "built once");
+    let _ = a.update(Message::SetLanguage(Some(Lang::En)));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A still map does no work: messages that change nothing the page shows build nothing and
 /// draw no picture, and there is nothing in the page that wakes the window by itself.
 #[test]
