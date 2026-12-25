@@ -465,7 +465,7 @@ pub(super) fn output_level<'a>(app: &'a App) -> El<'a> {
                 kind_button(
                     look,
                     Kind::Tonal,
-                    "\u{2212}0.5",
+                    &s::db_number(-0.5),
                     None,
                     32.0,
                     (pre > -3000).then_some(Message::X(X::Preamp(pre - 50)))
@@ -476,7 +476,7 @@ pub(super) fn output_level<'a>(app: &'a App) -> El<'a> {
                 kind_button(
                     look,
                     Kind::Tonal,
-                    "+0.5",
+                    &s::db_number(0.5),
                     None,
                     32.0,
                     (pre < 0).then_some(Message::X(X::Preamp(pre + 50)))
@@ -613,7 +613,7 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
         row![
             label(s::bass(), BODY, p.on),
             Space::new().width(Length::Fill),
-            label(format!("{}%", eq.bass / 10), SECONDARY, p.dim)
+            label(crate::i18n::percent(eq.bass / 10), SECONDARY, p.dim)
         ],
         amount(p, eq.enabled, (0.0, 1000.0), eq.bass as f32, 10.0, |x| {
             Message::X(X::EqBass(((x / 10.0).round() * 10.0) as i32))

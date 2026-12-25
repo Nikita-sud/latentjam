@@ -298,3 +298,31 @@ fn the_choices_of_keeping_a_copy_are_whole_in_every_language() {
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The figures of the sound page are written as the language writes numbers.
+#[test]
+fn the_level_steps_and_the_bass_are_in_the_languages_figures() {
+    let root = scratch("fits-figures");
+    let r = renderer();
+    let mut a = window(&root);
+    let _ = a.update(Message::Go(Page::Settings));
+    let _ = a.update(Message::X(X::Section(Section::Sound)));
+    a.size = Size::new(1280.0, 800.0);
+    a.ps.equalizer.bass = 200;
+    for (l, shown) in [
+        (Lang::En, ["\u{2212}0.5", "+0.5", "20%"]),
+        (Lang::De, ["\u{2212}0,5", "+0,5", "20\u{a0}%"]),
+        (Lang::Tr, ["\u{2212}0,5", "+0,5", "%20"]),
+    ] {
+        let _ = a.update(Message::SetLanguage(Some(l)));
+        a.ps.equalizer.bass = 200;
+        let laid = Laid::of(&r, &a);
+        for figure in shown {
+            let said = laid.texts.iter().any(|(t, ..)| t == figure);
+            assert!(said, "{}: no {figure:?}", l.code());
+        }
+    }
+    let _ = a.update(Message::SetLanguage(Some(Lang::En)));
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
