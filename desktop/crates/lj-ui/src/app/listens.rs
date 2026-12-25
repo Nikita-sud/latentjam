@@ -116,7 +116,7 @@ impl Summary {
 
 /// A scanned file as the matcher reads it (the phone's scanned `TrackDescriptor`).
 fn descriptor(t: &lj_core::Track) -> lj_smart::TrackDescriptor {
-    let artist = t.artist_line();
+    let artist = t.credit_line();
     lj_smart::TrackDescriptor {
         title: Some(t.title.clone()),
         artist: (!artist.is_empty()).then_some(artist),
@@ -214,7 +214,8 @@ impl App {
     /// messages, nothing is asked meanwhile.
     pub fn start_listens_import(&mut self, path: PathBuf) -> Task<Message> {
         if self.transfer_busy() {
-            return Task::none();
+            // Begun while the chooser was open.
+            return self.tell(self.busy_words().to_string());
         }
         if self.scanning.is_some() {
             self.listens.progress = Some(0);

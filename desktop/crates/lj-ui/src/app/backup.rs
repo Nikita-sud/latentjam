@@ -148,6 +148,8 @@ pub struct Restored {
 #[derive(Debug, Default)]
 pub struct BackupState {
     pub busy: bool,
+    /// A backup read while a dialog with work in it was open: asked about once that closes.
+    held: Option<PathBuf>,
 }
 
 /// What an export or a restore works on: the data folder, the library and the settings now.
@@ -189,7 +191,7 @@ impl BackupLibrary for ScannedLibrary {
 
 /// A scanned file as the backup matches it: its id and the tags a reference carries.
 fn descriptor(t: &lj_core::Track) -> lj_library::TrackDescriptor {
-    let artist = t.artist_line();
+    let artist = t.credit_line();
     lj_library::TrackDescriptor {
         id: lj_library::TrackId(t.id.0.clone()),
         title: Some(t.title.clone()),
@@ -576,6 +578,25 @@ impl App {
         }
     }
 
+    /// Asks what to restore from the backup at `path`.
+    fn ask_restore(&mut self, path: PathBuf) {
+        self.menu = None;
+        self.x.dialog = Some(Dialog::Backup(Box::new(Ask {
+            path,
+            sections: Sections::default(),
+            replace: false,
+        })));
+    }
+
+    /// The backup held back by a dialog that has closed since is asked about now.
+    pub(super) fn held_backup(&mut self) {
+        if self.x.dialog.is_none() {
+            if let Some(path) = self.backup.held.take() {
+                self.ask_restore(path);
+            }
+        }
+    }
+
     pub(super) fn update_backup(&mut self, b: Bk) -> Task<Message> {
         match b {
             Bk::Export => {
@@ -599,7 +620,8 @@ impl App {
             Bk::ExportTo(None) => Task::none(),
             Bk::ExportTo(Some(target)) => {
                 if self.transfer_busy() {
-                    return Task::none();
+                    // Begun while the chooser was open: no backup is written, and it is said.
+                    return self.tell(self.busy_words().to_string());
                 }
                 self.backup.busy = true;
                 let job = self.backup_job();
@@ -651,7 +673,7 @@ impl App {
                     return Task::none();
                 };
                 if self.transfer_busy() {
-                    return Task::none();
+                    return self.tell(self.busy_words().to_string());
                 }
                 self.backup.busy = true;
                 run_blocking(
@@ -667,14 +689,10 @@ impl App {
                 match r {
                     Ok(()) => {
                         if self.x.dialog.as_ref().is_some_and(|d| d.holds_work()) {
-                            return Task::none();
+                            self.backup.held = Some(path);
+                        } else {
+                            self.ask_restore(path);
                         }
-                        self.menu = None;
-                        self.x.dialog = Some(Dialog::Backup(Box::new(Ask {
-                            path,
-                            sections: Sections::default(),
-                            replace: false,
-                        })));
                         Task::none()
                     }
                     Err(m) => self.show_snack(message_text(m, 0)),
@@ -705,6 +723,10 @@ impl App {
                 } else {
                     RestoreMode::Replace
                 };
+                if matches!(self.x.dialog, Some(Dialog::Backup(_))) && self.transfer_busy() {
+                    // The question stays for when that is done.
+                    return self.tell(self.busy_words().to_string());
+                }
                 let ask = match self.x.dialog.take() {
                     Some(Dialog::Backup(ask)) if any_chosen(&ask.sections) => ask,
                     other => {
@@ -712,9 +734,6 @@ impl App {
                         return Task::none();
                     }
                 };
-                if self.transfer_busy() {
-                    return Task::none();
-                }
                 self.backup.busy = true;
                 // The player writes no listen into the log while it is replaced.
                 self.send(Command::HoldHistory(true));

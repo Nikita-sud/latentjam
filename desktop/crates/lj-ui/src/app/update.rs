@@ -88,6 +88,7 @@ impl App {
         if self.list.sel.revision() != picked && !self.list.sel.is_empty() {
             self.queue_sel = None;
         }
+        self.held_backup();
         let held = self.held_import();
         // A change of the lists refused while a duplicate merge writes them is said, not dropped
         // without a word.

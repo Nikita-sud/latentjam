@@ -239,6 +239,10 @@ struct CacheEntry {
     /// without it that names no title, artist or album is read once more, as above.
     #[serde(default)]
     refused_read: bool,
+    /// Read by a version that names the genres older taggers wrote as numbers ("(17)"); an entry
+    /// without it whose genre holds a digit is read once more, as above.
+    #[serde(default)]
+    genres_named: bool,
     /// When the song joined the library, unless that is `mtime_ms`: a second copy of what
     /// [`added`] keeps, for when that file is lost.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -251,7 +255,7 @@ impl CacheEntry {
     }
 
     /// What the cache file holds of the read (not `added_ms`, filled in later).
-    fn state(&self) -> (u64, i64, TagInfo, [bool; 5]) {
+    fn state(&self) -> (u64, i64, TagInfo, [bool; 6]) {
         let tags = TagInfo {
             incomplete: false,
             ..self.tags.clone()
@@ -262,6 +266,7 @@ impl CacheEntry {
             self.original_read,
             self.read_anew,
             self.refused_read,
+            self.genres_named,
         ];
         (self.size, self.mtime_ms, tags, read)
     }
@@ -270,8 +275,11 @@ impl CacheEntry {
     fn settled(&self) -> bool {
         let tags = &self.tags;
         let named = tags.title.is_some() || !tags.artists.is_empty() || tags.album.is_some();
+        let numbered =
+            (tags.genre.as_deref()).is_some_and(|g| g.contains(|c: char| c.is_ascii_digit()));
         self.original_read
             && self.read_anew
+            && (self.genres_named || !numbered)
             && (self.refused_read || named)
             && (!self.failed || self.damaged)
     }
@@ -565,6 +573,7 @@ fn read_tags_parallel(
                     original_read: true,
                     read_anew: true,
                     refused_read: true,
+                    genres_named: true,
                     added_ms: None,
                 };
                 out.lock().unwrap().push((i, entry));
@@ -1011,6 +1020,41 @@ pub(crate) mod tests {
         assert_ne!(older, text);
         fs::write(&file, &older).unwrap();
         assert_eq!(scan_of(folders, &cache, &reader).stats.tags_read, 3);
+        assert_eq!(scan_of(folders, &cache, &reader).stats.tags_read, 0);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// A cache with genres as numbers: those files are read once more, and the others are not.
+    #[test]
+    fn files_with_numbered_genres_are_read_again_once() {
+        struct Genres(AtomicUsize);
+        impl TagReader for Genres {
+            fn read(&self, path: &Path) -> Result<TagInfo> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                let numbered = path.to_string_lossy().contains("numbered");
+                Ok(TagInfo {
+                    title: Some("Song".to_string()),
+                    genre: Some(if numbered { "(17)" } else { "Rock" }.to_string()),
+                    ..Default::default()
+                })
+            }
+        }
+        let root = temp_dir("numbered-genres");
+        let music = root.join("music");
+        fs::create_dir_all(&music).unwrap();
+        for name in ["numbered.mp3", "named.mp3"] {
+            fs::write(music.join(name), b"x").unwrap();
+        }
+        let cache = root.join("cache");
+        let reader = Genres(AtomicUsize::new(0));
+        let folders = std::slice::from_ref(&music);
+        scan_of(folders, &cache, &reader);
+        let file = cache.join(CACHE_FILE);
+        let text = fs::read_to_string(&file).unwrap();
+        let older = text.replace(",\"genres_named\":true", "");
+        assert_ne!(older, text);
+        fs::write(&file, &older).unwrap();
+        assert_eq!(scan_of(folders, &cache, &reader).stats.tags_read, 1);
         assert_eq!(scan_of(folders, &cache, &reader).stats.tags_read, 0);
         let _ = fs::remove_dir_all(root);
     }

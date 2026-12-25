@@ -53,7 +53,16 @@ struct IndexedTrack<'a> {
     track: &'a TrackDescriptor,
     title: Option<String>,
     artist: Option<String>,
+    /// The artists the tags list, joined, where that is not the credit: what backups of the
+    /// desktop's first versions name the song's artist by.
+    listed: Option<String>,
     album: Option<String>,
+}
+
+impl IndexedTrack<'_> {
+    fn has_artist(&self, artist: &Option<String>) -> bool {
+        artist == &self.artist || (artist.is_some() && artist == &self.listed)
+    }
 }
 
 struct NormalizedReference {
@@ -95,13 +104,13 @@ impl NormalizedReference {
         length_once_misread(&track.track.id.0)
             && self.title.is_some()
             && self.title == track.title
-            && self.artist == track.artist
+            && track.has_artist(&self.artist)
             && self.album == track.album
     }
 
     fn is_compatible_with(&self, track: &IndexedTrack<'_>) -> bool {
         (self.title.is_none() || self.title == track.title)
-            && (self.artist.is_none() || self.artist == track.artist)
+            && (self.artist.is_none() || track.has_artist(&self.artist))
             && (self.album.is_none() || self.album == track.album)
             && self.duration_ms.is_none_or(|saved| {
                 track
@@ -194,6 +203,12 @@ impl<'a> Resolver<'a> {
                 track,
                 title: normalized_identity(track.title.as_deref()),
                 artist: normalized_identity(track.artist.as_deref()),
+                listed: (track.artists.len() > 1)
+                    .then(|| normalized_identity(Some(&track.artists.join(", "))))
+                    .flatten()
+                    .filter(|listed| {
+                        Some(listed) != normalized_identity(track.artist.as_deref()).as_ref()
+                    }),
                 album: normalized_identity(track.album.as_deref()),
             })
             .collect();
@@ -219,14 +234,14 @@ impl<'a> Resolver<'a> {
                 }
             };
             add(None, None);
-            if item.artist.is_some() {
-                add(item.artist.as_ref(), None);
+            for artist in [&item.artist, &item.listed].into_iter().flatten() {
+                add(Some(artist), None);
+                if item.album.is_some() {
+                    add(Some(artist), item.album.as_ref());
+                }
             }
             if item.album.is_some() {
                 add(None, item.album.as_ref());
-            }
-            if item.artist.is_some() && item.album.is_some() {
-                add(item.artist.as_ref(), item.album.as_ref());
             }
         }
         let metadata_by_key: HashMap<MetadataKey, MetadataCandidates> = builders
@@ -380,7 +395,7 @@ impl<'a> Resolver<'a> {
             .unique_near(&self.indexed, Some(length))?;
         let found = &self.indexed[index];
         let same_length = found.track.duration_ms == Some(length);
-        (found.artist == reference.artist
+        (found.has_artist(&reference.artist)
             && found.album.is_none()
             && (same_length || found.artist.is_some()))
         .then_some(index)

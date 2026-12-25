@@ -40,6 +40,7 @@ fn featuring_and_joiners_name_every_artist() {
         vec!["Marshmello", "Anne-Marie"],
         split("Marshmello x Anne-Marie", &nobody())
     );
+    assert_eq!(vec!["YOASOBI", "Ado"], split("YOASOBI × Ado", &nobody()));
     assert_eq!(
         vec!["Don Omar", "Tego Calderon"],
         split("Don Omar ft. Tego Calderon", &nobody())

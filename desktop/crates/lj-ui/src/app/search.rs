@@ -782,6 +782,8 @@ impl App {
         let q = self.trimmed_search();
         if lj_library::kt::is_blank(&q) {
             self.searching.cancel.store(true, Relaxed);
+            // An answer already on its way fills nothing in.
+            self.searching.run += 1;
             self.searching.running = false;
             self.searching.songs.clear();
             self.searching.ids.clear();

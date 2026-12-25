@@ -16,7 +16,7 @@ use lj_core::AppDirs;
 use lj_player::{Player, PlayerConfig, PlayerCore};
 
 use super::*;
-use crate::app::extra::Dialog;
+use crate::app::extra::{Dialog, X};
 use crate::Deps;
 
 fn scratch(name: &str) -> PathBuf {
@@ -392,5 +392,41 @@ fn a_replace_brings_no_deleted_song_back_and_keeps_the_ones_that_may_only_be_awa
     assert!(gone(&mut a).is_empty());
     a.deps.player.shutdown();
     drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Merging duplicates began while the chooser was open: no backup is written, and it is said. A
+/// backup read while a dialog with work in it is open is asked about once that closes.
+#[test]
+fn a_file_chosen_at_a_busy_moment_is_not_dropped_without_a_word() {
+    let root = scratch("busy-moment");
+    let (mut a, _) = App::boot(deps(&root));
+    let path = backup_file(&root);
+    let said = |a: &mut App| a.x.snack.take().map(|snack| snack.text);
+    said(&mut a);
+    a.dups.busy = true;
+    let target = root.join("new.ljbackup");
+    for m in [
+        Bk::ExportTo(Some(target.clone())),
+        Bk::Picked(Some(vec![path.clone()])),
+    ] {
+        assert!(finish(a.update(Message::Backup(m))).is_empty());
+        assert_eq!(said(&mut a).as_deref(), Some(s::lists_busy()));
+    }
+    assert!(!target.exists() && !a.backup.busy);
+    let _ = a.update(Message::Backup(Bk::Read(path.clone(), Ok(()))));
+    let _ = a.update(Message::Backup(Bk::Merge));
+    assert_eq!(said(&mut a).as_deref(), Some(s::lists_busy()));
+    assert!(matches!(a.x.dialog, Some(Dialog::Backup(_))), "still asked");
+    a.x.dialog = None;
+    a.dups.busy = false;
+
+    let _ = a.update(Message::X(X::NewPlaylist(Arc::from(Vec::new()))));
+    assert!(matches!(a.x.dialog, Some(Dialog::Name { .. })));
+    let _ = a.update(Message::Backup(Bk::Read(path, Ok(()))));
+    assert!(matches!(a.x.dialog, Some(Dialog::Name { .. })));
+    let _ = a.update(Message::X(X::Cancel));
+    assert!(matches!(a.x.dialog, Some(Dialog::Backup(_))));
+    a.deps.player.shutdown();
     let _ = std::fs::remove_dir_all(&root);
 }

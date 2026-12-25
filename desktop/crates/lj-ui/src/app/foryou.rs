@@ -134,7 +134,7 @@ struct Inputs {
 /// The library's track as the page reads it (the phone's scanned `TrackDescriptor`; its date
 /// added is the day it was first seen, as the Tracks page's "Date added").
 fn descriptor(t: &lj_core::Track) -> lj_smart::TrackDescriptor {
-    let artist = t.artist_line();
+    let artist = t.credit_line();
     lj_smart::TrackDescriptor {
         title: Some(t.title.clone()),
         artist: (!artist.is_empty()).then_some(artist),
@@ -1443,12 +1443,17 @@ mod tests {
                 mtime_ms: 0,
                 added_ms: 0,
             };
-            lj_foryou::sections::primary_artist_key(&descriptor(&t))
+            let d = descriptor(&t);
+            // "On a roll" goes by the credit alone.
+            let by_credit = lj_foryou::sections::primary_artist_key_of(d.artist.as_deref());
+            (lj_foryou::sections::primary_artist_key(&d), by_credit)
         };
         for credit in ["Eminem", "Eminem feat. Dido", "Eminem ft. Rihanna"] {
-            assert_eq!(key(&[credit], None), "eminem", "{credit}");
+            assert_eq!(key(&[credit], None).0, "eminem", "{credit}");
         }
-        let listed = key(&["Simon with Garfunkel", "Dido"], Some("Both"));
+        let (listed, by_credit) = key(&["Eminem", "Dido"], Some("Eminem feat. Dido"));
+        assert_eq!((listed.as_str(), by_credit.as_str()), ("eminem", "eminem"));
+        let (listed, _) = key(&["Simon with Garfunkel", "Dido"], Some("Both"));
         assert_eq!(listed, "simon with garfunkel");
     }
 

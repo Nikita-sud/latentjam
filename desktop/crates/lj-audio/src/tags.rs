@@ -6,6 +6,7 @@ use std::io;
 use std::path::Path;
 
 use lj_core::{Error, Result, TagInfo, TagReader};
+use lj_tags::genre_tags;
 use lj_tags::tag_values::parse_year;
 use lj_tags::text_repair::TextRepair;
 use lj_tags::{FileSource, RandomAccessSource};
@@ -94,6 +95,10 @@ fn read_from(source: &dyn RandomAccessSource) -> io::Result<TagInfo> {
         .and_then(|f| f.original_year)
         .or(original_year);
     repair_text(&mut info);
+    // "(17)" is Rock, to SMART, the search and the map as to the genres' page.
+    if (info.genre.as_deref()).is_some_and(|g| g.contains(|c: char| c.is_ascii_digit())) {
+        info.genre = genre_tags::canonical(&genre_tags::split(info.genre.as_deref()));
+    }
     Ok(info)
 }
 
@@ -172,6 +177,27 @@ mod tests {
     }
 
     /// The ID3v2.2 tag of an old iTunes, which no edit takes, still names the song.
+    #[test]
+    fn a_genre_written_as_a_number_has_its_name() {
+        for (written, genre) in [
+            ("(17)", Some("Rock")),
+            ("17", Some("Rock")),
+            ("(17)(4)Custom", Some("Rock; Disco; Custom")),
+            ("Pop/Rock", Some("Pop/Rock")),
+            ("80s", Some("80s")),
+        ] {
+            let mut file = b"ID3\x03\0\0\0\0\0".to_vec();
+            file.push(written.len() as u8 + 11);
+            file.extend_from_slice(b"TCON\0\0\0");
+            file.extend_from_slice(&[written.len() as u8 + 1, 0, 0, 0]);
+            file.extend_from_slice(written.as_bytes());
+            file.extend_from_slice(b"\xff\xfb\x90\x64");
+            file.resize(600, 0);
+            let info = read_from(&lj_tags::ByteArraySource::new(&file)).unwrap();
+            assert_eq!(info.genre.as_deref(), genre, "{written}");
+        }
+    }
+
     #[test]
     fn a_song_whose_tag_cannot_be_edited_has_its_names() {
         let mut body = Vec::new();

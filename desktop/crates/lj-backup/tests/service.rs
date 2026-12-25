@@ -1668,3 +1668,44 @@ fn only_references_the_restored_sections_use_may_be_unmatched() {
         assert_eq!(0, report.resolved_track_references);
     }
 }
+
+/// A song with guests: the phone names it by its credit, and so does the desktop now; the
+/// desktop's first versions wrote the listed artists joined.
+#[test]
+fn a_song_with_guests_is_found_by_its_credit_and_by_its_listed_artists() {
+    for (credit, found) in [
+        ("Gorillaz feat. Bootie Brown", 1),
+        ("Gorillaz, Bootie Brown", 1),
+        ("Gorillaz", 0),
+    ] {
+        let mut source = device(vec![track(
+            "a",
+            "Dirty Harry",
+            credit,
+            "Demon Days",
+            230_000,
+        )]);
+        source
+            .playlists()
+            .create("Mix", &[TrackId::new("a")])
+            .unwrap();
+        let encoded = source.export();
+        let mut here = track(
+            "x",
+            "Dirty Harry",
+            "Gorillaz feat. Bootie Brown",
+            "Demon Days",
+            230_000,
+        );
+        here.artists = vec!["Gorillaz".into(), "Bootie Brown".into()];
+        let mut other = device(vec![here]);
+        let sections = Sections {
+            playlists: true,
+            ..no_sections()
+        };
+        let report = other
+            .import_sections(&encoded, RestoreMode::Merge, sections)
+            .unwrap();
+        assert_eq!(report.resolved_track_references, found, "{credit}");
+    }
+}

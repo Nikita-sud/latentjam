@@ -409,6 +409,23 @@ fn an_answer_for_an_older_query_is_dropped() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The field was emptied while the answer was on its way: no unseen songs for Enter to play.
+#[test]
+fn an_answer_that_comes_after_the_field_was_emptied_is_dropped() {
+    let root = scratch("emptied");
+    let mut a = window(&root);
+    a.settings.smart_enabled = false;
+    typed(&mut a, "wonder");
+    let late = take_job(&mut a, "Find");
+    typed(&mut a, "");
+    Searching::uncancel(&late);
+    a.search_run(late);
+    assert!(a.searching.songs.is_empty() && a.searching.result_query.is_empty());
+    assert_eq!(a.list.sections.count(), 0);
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The songs of the last answer stay while a newer search runs: one played then was found by
 /// that answer's words.
 #[test]

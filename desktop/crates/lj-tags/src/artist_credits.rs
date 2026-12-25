@@ -46,7 +46,7 @@ const GROUP_WORDS: [&str; 29] = [
 ];
 
 /// The word separators of the second group (`feat.`, `vs.`, `x`...) and the weak third group.
-const STRONG_WORDS: [&str; 9] = [
+const STRONG_WORDS: [&str; 10] = [
     "feat.",
     "feat",
     "ft.",
@@ -56,6 +56,7 @@ const STRONG_WORDS: [&str; 9] = [
     "vs",
     "versus",
     "x",
+    "×",
 ];
 const WEAK_WORDS: [&str; 6] = ["&", "and", "и", "+", "/", "with"];
 

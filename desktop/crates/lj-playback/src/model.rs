@@ -56,17 +56,13 @@ impl TrackDescriptor {
 }
 
 impl From<&lj_core::Track> for TrackDescriptor {
-    /// The desktop library's track as playback sees it. Several artists read as one credit,
-    /// joined with ", ".
+    /// The desktop library's track as playback, and the system's media panel, see it: the artist
+    /// is the credit as the tags write it.
     fn from(track: &lj_core::Track) -> TrackDescriptor {
         TrackDescriptor {
             id: track.id.clone(),
             title: Some(track.title.clone()),
-            artist: if track.artists.is_empty() {
-                None
-            } else {
-                Some(track.artists.join(", "))
-            },
+            artist: Some(track.credit_line()).filter(|a| !a.is_empty()),
             album: track.album.clone(),
             album_artist: track.album_artist.clone(),
             genre: track.genre.clone(),
@@ -284,5 +280,12 @@ mod tests {
         assert_eq!(d.duration_ms, None);
         assert_eq!(d.track_number, Some(3));
         assert_eq!(d.year, Some(1999));
+        // As the tags write it: what the system's media panel shows.
+        let credit = Some("A feat. B".to_string());
+        let d = TrackDescriptor::from(&lj_core::Track {
+            credit: credit.clone(),
+            ..track
+        });
+        assert_eq!(d.artist, credit);
     }
 }
