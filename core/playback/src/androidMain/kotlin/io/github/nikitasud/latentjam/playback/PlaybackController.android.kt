@@ -1294,6 +1294,8 @@ internal class AndroidPlaybackController(
             return
         }
         val previousMode = mode
+        // Asked before the queue gets another number below.
+        val owesMove = pendingAdvance.owesMoveFrom(queueId)
         pendingAdvance.invalidate()
         beginFreshRecoveryAttempt()
         queueGeneration++
@@ -1400,6 +1402,7 @@ internal class AndroidPlaybackController(
                 }
             }
             rebuildQueueSnapshot()
+            if (owesMove && mode != ShuffleMode.SMART) moveOnFromEnd(player)
         }
         pushState()
         // Queue planning can load local models. It is not part of the transport-mode transaction:
@@ -1429,6 +1432,9 @@ internal class AndroidPlaybackController(
         val queueSizeBefore = player.mediaItemCount
         if (queueSizeBefore == 0) return
         val tailIdBefore = player.getMediaItemAt(queueSizeBefore - 1).mediaId
+        // Owed for this queue, and only while the planning lasts: one that ended for good is not moved on by a later
+        // change of mode.
+        pendingAdvance.ended(queueId)
         pendingAdvance.afterPlanning(plan = ::appendSmartNextIfNeeded) {
             // Planning suspends. A replacement, seek or pause must supersede this old end event,
             // even if a later queue happens to contain the same tail ID at the same index.
@@ -1449,6 +1455,28 @@ internal class AndroidPlaybackController(
             announceStart(player, StartCause.AUTO_ADVANCE, resumeIndex)
             player.seekTo(resumeIndex, 0L)
             player.play()
+        }
+        pendingAdvance.endTakenBack()
+    }
+
+    /**
+     * Main-thread only. A song played out and still waited for SMART's next row when SMART was left: playback goes on
+     * to the row that follows it now. The service is asked for that row, behind the commands that changed the queue:
+     * only it knows the shuffled order. The move itself is made after its answer, not inside it, where a new current
+     * row counts as the same one refreshed and the listening history would not hear of it.
+     */
+    private fun moveOnFromEnd(player: MediaController) {
+        player.enqueueQueueChange { held ->
+            val next = rowAfterEnd(held) ?: return@enqueueQueueChange
+            val nextId = held.getMediaItemAt(next).mediaId
+            mainScope.launch {
+                // Paused, sought or moved on meanwhile: this controller shows its own commands at once.
+                if (controller !== player || player.playbackState != Player.STATE_ENDED || !player.playWhenReady) return@launch
+                if (next >= player.mediaItemCount || player.getMediaItemAt(next).mediaId != nextId) return@launch
+                announceStart(player, StartCause.AUTO_ADVANCE, next)
+                player.seekTo(next, 0L)
+                player.play()
+            }
         }
     }
 
@@ -2143,6 +2171,11 @@ public actual fun playbackModule(): Module = module {
     single<PlaybackController> {
         AndroidPlaybackController(context = get(), chooser = get(), engine = get())
     }
+}
+
+/** The row that follows the one [player] has played out while meant to play; null when it has not, or none follows. */
+internal fun rowAfterEnd(player: Player): Int? = player.nextMediaItemIndex.takeIf {
+    player.playbackState == Player.STATE_ENDED && player.playWhenReady && it in 0 until player.mediaItemCount
 }
 
 /**
