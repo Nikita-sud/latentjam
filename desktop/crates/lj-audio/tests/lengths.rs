@@ -10,10 +10,10 @@ use lj_audio::{AppDecoders, OwnTagReader};
 use lj_codec_vorbis::testenc as vorbis;
 use lj_core::{DecoderFactory, TagReader};
 
-/// Rounded down by the library and to the nearest by the player.
+/// Rounded down by the library (but for an MP3 with a LAME tag) and to the nearest by the player.
 const ROUNDING: u64 = 1;
-/// The library counts the encoder's delay and padding of MP3 and AAC, which the player leaves
-/// out: under three frames of 1152 samples, or of 2048 at 44.1 kHz.
+/// The library counts the encoder's delay and padding of AAC, which the player leaves out: under
+/// three frames of 2048 samples at 44.1 kHz.
 const PADDING: u64 = 140;
 /// Where a file says no length, library and player agree on an estimate: an MP3's from its bit
 /// rate (the frames here lack the odd padding byte), a Matroska file's without its last packet.
@@ -364,8 +364,8 @@ fn the_library_and_the_player_agree_on_every_length() {
         ),
         ("vorbis file", fixture("vorbis.ogg"), ROUNDING),
         ("opus file", fixture("opus-music.opus"), ROUNDING),
-        ("mp3 file", fixture("mp3-128.mp3"), PADDING),
-        ("mp3 vbr file", fixture("mp3-v0.mp3"), PADDING),
+        ("mp3 file", fixture("mp3-128.mp3"), 0),
+        ("mp3 vbr file", fixture("mp3-v0.mp3"), 0),
         ("mp3 no count", mp3(300), ESTIMATE),
         ("mp3 no count tagged", tagged(mp3(300)), ESTIMATE),
         ("mp3 counted", mp3_counted(300), ROUNDING),
