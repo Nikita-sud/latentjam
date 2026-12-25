@@ -10,6 +10,7 @@ mod common;
 use std::path::Path;
 
 use common::*;
+use lj_history::ListenStart;
 use lj_player::{
     Command, PickSurface, QueueRow, QueueSource, QueueSourceKind, RepeatMode, ShuffleMode,
     SmartAnswer, SmartPlanner, SmartRequest, TrackDescriptor,
@@ -271,6 +272,31 @@ fn what_the_queue_was_started_from_survives_a_restart() {
     let mut rig = Rig::new(config(Some(data)));
     let state = rig.core.publish_now().clone();
     assert_eq!((state.queue.len(), state.source), (2, None));
+    rig.send(Command::Shutdown);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A song added to the saved queue before the first Play after a start is one the listener queued.
+#[test]
+fn a_song_queued_before_the_first_play_was_queued_by_hand() {
+    let dir = temp_dir("origin-queued");
+    let data = dir.join("data");
+    let all = tracks(&dir, 2);
+    let mut rig = Rig::new(config(Some(data.clone())));
+    start(&mut rig, None, &all[..1]);
+    rig.send(Command::Pause);
+    rig.send(Command::Shutdown);
+
+    let mut rig = Rig::new(config(Some(data)));
+    rig.send(Command::AddToQueue(vec![all[1].clone()]));
+    rig.send(Command::Play);
+    rig.run_ms(2_600);
+    listens(&mut rig);
+    let events = rig.core.history().unwrap().history().all_events().unwrap();
+    let last = events.last().unwrap();
+    assert_eq!(last.track_id.as_str(), "id:t1");
+    let how = last.origin.as_ref().and_then(|o| o.start);
+    assert_eq!(how, Some(ListenStart::Queued));
     rig.send(Command::Shutdown);
     let _ = std::fs::remove_dir_all(&dir);
 }

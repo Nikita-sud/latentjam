@@ -35,6 +35,8 @@ use crate::smart::{
 struct InFlight {
     token: u64,
     guard: SmartAppendGuard,
+    /// The row that was playing.
+    row: i32,
 }
 
 /// SMART's part of the player's state.
@@ -64,9 +66,10 @@ pub(super) struct SmartQueue {
     next_token: u64,
     /// The last answer whose track joined the queue.
     taken: Option<u64>,
-    /// SMART had nothing to add after this tail at this generation: not asked again until either
-    /// moves.
-    stalled: Option<(i64, TrackId)>,
+    /// SMART had nothing to add after this tail at this generation while this row played: not
+    /// asked again until one of them moves, or the queue is at its end. The phone asks at every
+    /// new song too: SMART abstains for a while where the analysis has only begun.
+    stalled: Option<(i64, TrackId, i32)>,
     /// Next was pressed at the end of the queue while SMART was choosing (`pendingAdvance`).
     advance_after_planning: bool,
     /// The queue ran out while playing: a track SMART adds next starts at once
@@ -571,7 +574,7 @@ impl PlayerCore {
             .smart
             .stalled
             .as_ref()
-            .is_some_and(|(g, id)| *g == generation && *id == tail.id)
+            .is_some_and(|(g, id, row)| *g == generation && *id == tail.id && *row == index)
         {
             return;
         }
@@ -604,6 +607,7 @@ impl PlayerCore {
                 queue_size: size,
                 tail_id: seed.id.clone(),
             },
+            row: index,
         });
         let request = SmartRequest {
             token,
@@ -628,7 +632,8 @@ impl PlayerCore {
         };
         let advance = std::mem::take(&mut self.smart.advance_after_planning);
         let Some(track) = answer.track else {
-            self.smart.stalled = Some((flight.guard.queue_generation, flight.guard.tail_id));
+            let guard = flight.guard;
+            self.smart.stalled = Some((guard.queue_generation, guard.tail_id, flight.row));
             return;
         };
         // SMART may have chosen it before its tags were edited.
@@ -689,6 +694,7 @@ impl PlayerCore {
         if self.mode == ShuffleMode::Smart {
             self.smart.advance_after_planning = true;
             self.smart.ended_while_playing = ran_out;
+            self.smart.stalled = None;
         }
     }
 
@@ -701,6 +707,7 @@ impl PlayerCore {
         if let Some(s) = self.session.as_ref() {
             if !s.is_playing() && s.now_playing_without_queue().paused_at_item_end {
                 self.smart.ended_while_playing = true;
+                self.smart.stalled = None;
             }
         }
     }

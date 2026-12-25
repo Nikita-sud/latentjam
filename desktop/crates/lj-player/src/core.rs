@@ -824,6 +824,16 @@ impl PlayerCore {
         Ok(())
     }
 
+    /// How each queued song came to be there; a queue that waits for its session keeps it for
+    /// that session.
+    fn ledger_mut(&mut self) -> Option<&mut PlaybackStartLedger> {
+        match (self.session.as_mut(), self.pending.as_mut()) {
+            (Some(s), _) => Some(s.ledger_mut()),
+            (None, Some(p)) => Some(p.ledger.get_or_insert_with(PlaybackStartLedger::new)),
+            (None, None) => None,
+        }
+    }
+
     fn load(&mut self, p: Pending) {
         let Some(s) = self.session.as_mut() else {
             return;
@@ -1481,8 +1491,8 @@ impl PlayerCore {
         }
         for id in ids {
             self.smart.release(&id);
-            if let Some(s) = self.session.as_mut() {
-                s.ledger_mut().queued_by_hand(id);
+            if let Some(ledger) = self.ledger_mut() {
+                ledger.queued_by_hand(id);
             }
         }
         self.row_put_in_queue();
@@ -1546,8 +1556,8 @@ impl PlayerCore {
             source_queue_after_visible_reorder(&self.source_queue, &queue, self.mode);
         self.apply_queue(queue, new_index);
         if toward {
-            if let Some(s) = self.session.as_mut() {
-                s.ledger_mut().queued_by_hand(track.id);
+            if let Some(ledger) = self.ledger_mut() {
+                ledger.queued_by_hand(track.id);
             }
         }
         self.row_put_in_queue();
@@ -1565,8 +1575,8 @@ impl PlayerCore {
             // No copy of it is left: it leaves the order shuffle off returns to as well, and a
             // later row of it is not the one the listener queued.
             self.source_queue.retain(|t| t.id != removed.id);
-            if let Some(s) = self.session.as_mut() {
-                s.ledger_mut().unqueued(&removed.id);
+            if let Some(ledger) = self.ledger_mut() {
+                ledger.unqueued(&removed.id);
             }
         }
         if row as i32 != index {
@@ -1664,8 +1674,8 @@ impl PlayerCore {
             // As in `remove_row`, all of them at once: the queue changes one time.
             for (_, gone) in queue.iter().enumerate().filter(|(r, _)| !stays(*r)) {
                 self.smart.removed(gone.id.clone());
-                if let Some(s) = self.session.as_mut() {
-                    s.ledger_mut().unqueued(&gone.id);
+                if let Some(ledger) = self.ledger_mut() {
+                    ledger.unqueued(&gone.id);
                 }
             }
             let index = playing.map_or(index, |p| (0..p).filter(|r| stays(*r)).count() as i32);

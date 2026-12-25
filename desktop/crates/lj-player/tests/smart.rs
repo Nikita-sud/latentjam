@@ -185,6 +185,52 @@ fn nothing_to_add_is_not_asked_again_until_the_queue_changes() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// SMART that abstains for a while (the analysis has only begun) keeps the music going with songs of
+/// the library, three at a time: it is asked again as the songs play on, and at the end.
+#[test]
+fn smart_that_had_nothing_is_asked_again_at_the_next_song_and_at_the_end() {
+    let dir = temp_dir("smart-again");
+    let all = tracks(&dir, 6, 0.5);
+    let (mut rig, requests) = smart_rig(None);
+    rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+    rig.send(Command::PlayTracks {
+        tracks: all.clone(),
+        index: 0,
+    });
+    for next in &all[1..4] {
+        let asked = requests.only();
+        assert!(asked.may_continue);
+        rig.send(Command::SmartAnswer(SmartAnswer {
+            token: asked.token,
+            track: Some(next.clone()),
+            plan_position: None,
+            personal_changed: None,
+            continuation: true,
+        }));
+    }
+    let full = requests.only();
+    assert!(!full.may_continue, "three are enough for now");
+    rig.send(Command::SmartAnswer(SmartAnswer::nothing(full.token)));
+    assert!(requests.take().is_empty());
+
+    for left in [2, 1, 0] {
+        rig.send(Command::Next);
+        let again = requests.only();
+        assert_eq!(again.seed.id, id("t3"));
+        assert!(again.may_continue, "{left} ahead");
+        rig.send(Command::SmartAnswer(SmartAnswer::nothing(again.token)));
+        assert!(requests.take().is_empty(), "once for each song");
+    }
+    // The last song plays to its end; by now SMART knows what comes next.
+    rig.run_ms(1_500);
+    let last = requests.only();
+    rig.send(answer(&last, &all[4], 1));
+    let s = state(&mut rig);
+    assert!(s.playing);
+    assert_eq!(s.queue_index, 4);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The mode button: off → shuffle → SMART → off, SMART left out while it is not available; a
 /// SMART queue whose SMART is switched off goes on in plain order with what it holds.
 #[test]
