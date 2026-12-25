@@ -360,12 +360,14 @@ impl Device {
             mode,
             &sections,
         )?;
-        if let Some(settings) = &report.settings {
+        if let Some(restored) = &report.settings {
             // The player folds the levels into its own.
             let own = self.desktop.output_levels.take();
-            self.desktop = settings.clone();
-            self.desktop.output_levels =
-                lj_backup::output_levels::lowest(own.as_deref(), settings.output_levels.as_deref());
+            self.desktop = restored.over(&self.desktop);
+            self.desktop.output_levels = lj_backup::output_levels::lowest(
+                own.as_deref(),
+                self.desktop.output_levels.as_deref(),
+            );
         }
         Ok(report)
     }

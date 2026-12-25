@@ -18,7 +18,7 @@ use lj_backup::settings::{GroupSortOrders, ShapeStyle, SortChoice, ThemeMode};
 use lj_backup::{
     export_to_path, read_backup, restore_from_path, restore_outcome, suggested_file_name,
     BackupLibrary, DesktopSettings, RestoreMessage, RestoreMode, RestoreOutcome, RestoreReport,
-    Section, Sections,
+    RestoredSettings, Section, Sections,
 };
 use lj_library::{AlbumSort, SongSort, SongSortDirection, TrackDescriptor, TrackId};
 use lj_player::Command;
@@ -136,8 +136,8 @@ pub struct Ask {
 #[derive(Debug)]
 pub struct Restored {
     pub outcome: RestoreOutcome,
-    /// The desktop's settings as the restore leaves them, with the settings section.
-    pub settings: Option<DesktopSettings>,
+    /// What the backup brings for the settings, with the settings section.
+    pub settings: Option<RestoredSettings>,
     /// The sections a replace left as they were (`RestoreReport::sections_kept`).
     pub kept: Vec<Section>,
     /// The sections a replace merged instead (`RestoreReport::sections_merged`).
@@ -438,8 +438,8 @@ impl App {
         }
     }
 
-    /// Takes the settings a restore left: the window's own, then the player's.
-    fn apply_backup_settings(&mut self, d: &DesktopSettings) {
+    /// Makes `d` the settings: the window's own, then the player's.
+    pub(crate) fn apply_backup_settings(&mut self, d: &DesktopSettings) {
         let st = &mut self.settings;
         st.theme = theme_pref(d.theme);
         st.shape = Shape::from_name(d.shape.persisted())
@@ -515,8 +515,11 @@ impl App {
     /// Takes the settings a restore left ([`lj_backup::pending_settings`]), then, once the
     /// window's settings file and the player's hold them on disk, removes the note of them: a
     /// stop before that leaves the note, and the next start takes them again. The same after a
-    /// restore and at a start after one a stop cut off, so both end in the same settings.
-    pub(crate) fn take_restored_settings(&mut self, d: DesktopSettings) -> Task<Message> {
+    /// restore and at a start after one a stop cut off, so both end in the same settings. They
+    /// go over the settings of now: one changed while the restore ran stays, unless the backup
+    /// says otherwise.
+    fn take_restored_settings(&mut self, restored: RestoredSettings) -> Task<Message> {
+        let d = restored.over(&self.backup_settings());
         self.apply_backup_settings(&d);
         let data = self.deps.dirs.data.clone();
         let player = Arc::clone(&self.deps.player);
@@ -530,7 +533,7 @@ impl App {
                     );
                     return;
                 }
-                if let Err(e) = lj_backup::settings_taken(&data, &d) {
+                if let Err(e) = lj_backup::settings_taken(&data, &restored) {
                     eprintln!("[backup] the note of the restored settings stays: {e}");
                 }
             },
@@ -542,9 +545,9 @@ impl App {
     /// was stopped during the restore, which `recover` finished, or right after it).
     pub(super) fn take_settings_left_by_a_restore(&mut self) -> Task<Message> {
         match lj_backup::pending_settings(&self.deps.dirs.data) {
-            Ok(Some(d)) => {
+            Ok(Some(restored)) => {
                 eprintln!("[backup] the settings of a restore cut off are taken now");
-                let task = self.take_restored_settings(d);
+                let task = self.take_restored_settings(restored);
                 self.page = super::page_order::opening_page(&self.settings);
                 task
             }
@@ -737,7 +740,7 @@ impl App {
                 stores.exclusions_revision += self.x.stores.exclusions_revision + 1;
                 self.x.stores = stores;
                 let settings = match r.settings.clone() {
-                    Some(d) => self.take_restored_settings(d),
+                    Some(restored) => self.take_restored_settings(restored),
                     None => Task::none(),
                 };
                 self.rebuild();

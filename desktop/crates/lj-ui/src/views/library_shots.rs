@@ -648,7 +648,7 @@ fn artists_and_genres_run_z_to_a_and_the_backup_carries_it() {
     let orders = kept.group_sort_orders.unwrap();
     assert_eq!(orders.encode(), "DESCENDING,ASCENDING,ASCENDING");
     let mut other = window(&scratch("lib-names-2"), rock());
-    let _ = other.take_restored_settings(kept);
+    other.apply_backup_settings(&kept);
     let _ = other.update(Message::Go(Page::Artists));
     assert_eq!(first(&other), first(&a));
     let _ = std::fs::remove_dir_all(&root);
