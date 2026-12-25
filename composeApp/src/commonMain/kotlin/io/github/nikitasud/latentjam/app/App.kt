@@ -4235,11 +4235,13 @@ private fun AppShell(
                 },
                 onHide = {
                     scope.launch {
+                        // A merged copy that plays on is hidden already: the song in the lists is the kept one.
+                        val listed = DuplicateMerges.standingFor(AppGraph.settings, target.id)
                         val collectionBeforeHide = selectedCollection
                         val sourceCollectionRevision = collectionRevision
                         val sourceRootTab = rootTabSnapshot()
                         val hidden = try {
-                            library.hide(target.id)
+                            library.hide(listed)
                             true
                         } catch (cancelled: CancellationException) {
                             throw cancelled
@@ -4253,10 +4255,10 @@ private fun AppShell(
                             return@launch
                         }
                         libraryScan.order.changedLocally()
-                        libraryLoader.publishWithout(setOf(target.id))
+                        libraryLoader.publishWithout(setOf(listed))
                         libraryScan.hasHiddenTracks = true
                         val collectionAfterHide = collectionBeforeHide?.let { selection ->
-                            selection.filterTracksForCollection { it.id != target.id }
+                            selection.filterTracksForCollection { it.id != listed }
                                 ?.let { remaining ->
                                     remaining.recounted()
                                 }
@@ -4275,7 +4277,7 @@ private fun AppShell(
                         )
                         if (result == SnackbarResult.ActionPerformed) {
                             val restored = try {
-                                library.unhide(target.id)
+                                library.unhide(listed)
                                 scanLibrary()
                                 libraryScan.hasHiddenTracks = library.hasHiddenTracks()
                                 true
