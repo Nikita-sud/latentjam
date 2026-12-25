@@ -246,14 +246,17 @@ struct Deck {
     gain_from: f32,
     gain_to: f32,
     gain_elapsed: u64,
+    /// Some of it was played.
+    heard: bool,
     /// [`Event::Started`] was sent for it.
     announced: bool,
 }
 
 impl Deck {
-    /// Moves to the normalisation gain `gain` over the ramp, from the one it has.
+    /// Moves to the normalisation gain `gain` over the ramp, from the one it has; before the
+    /// first sample at once (CrossfadeAudioProcessor.kt `beginGainRamp`).
     fn move_gain(&mut self, gain: f32, rate: u64) {
-        self.gain_from = self.gain(0, rate);
+        self.gain_from = if self.heard { self.gain(0, rate) } else { gain };
         self.gain_to = gain;
         self.gain_elapsed = 0;
     }
@@ -273,6 +276,7 @@ impl Deck {
     }
 
     fn advance_gain(&mut self, frames: u64, rate: u64) {
+        self.heard |= frames > 0;
         if self.gain_from == self.gain_to {
             return;
         }
@@ -452,6 +456,10 @@ struct LiveDeck {
     overlap_ms: i64,
     /// The deck it was queued behind (0: none).
     after: u64,
+    /// What was opened: the track, and the source it was joined to.
+    of: (TrackDescriptor, Option<u64>),
+    /// Its file was written anew since.
+    outdated: bool,
     /// Its file broke: it ends short of its length, once what was read is played.
     broken: bool,
 }
@@ -926,6 +934,9 @@ impl<O: SourceOpener> PlaybackSession<O> {
                 .is_some_and(&changed)
         };
         let (current, queued) = (hit(&self.current), hit(&self.queued));
+        if let Some(deck) = self.queued.as_mut().filter(|_| queued) {
+            deck.outdated = true;
+        }
         let opening = self.opening.as_mut().filter(|o| changed(&o.track));
         let opening = opening.map(|o| o.outdated = true).is_some();
         let again = |t: &&TrackDescriptor| changed(t);
@@ -1571,6 +1582,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
                     gain_from: gain,
                     gain_to: gain,
                     gain_elapsed: 0,
+                    heard: false,
                     announced: false,
                 };
                 let live = LiveDeck {
@@ -1583,6 +1595,8 @@ impl<O: SourceOpener> PlaybackSession<O> {
                     link: opened.link,
                     overlap_ms: 0,
                     after: 0,
+                    of: (track.clone(), None),
+                    outdated: false,
                     broken: false,
                 };
                 Ok((deck, live))
@@ -1624,6 +1638,10 @@ impl<O: SourceOpener> PlaybackSession<O> {
     /// meanwhile. Not one whose row has left the queue, when the new one is opened elsewhere and
     /// may take long.
     fn requeue(&mut self) {
+        if self.keeps_queued() {
+            self.failures.append(&mut self.failures_ahead);
+            return;
+        }
         let old = self.queued.take();
         self.withdrawn.extend(old);
         let opening = self.opening.take();
@@ -1646,6 +1664,57 @@ impl<O: SourceOpener> PlaybackSession<O> {
         if taken_back {
             self.send(Command::Unqueue(after));
         }
+    }
+
+    /// Whether the track queued is still the one to follow, and in the same way: it stays, since
+    /// another opening of it would break a join sample after sample. Its row may be another one.
+    fn keeps_queued(&mut self) -> bool {
+        let (Some(current), Some(queued)) = (self.current.clone(), self.queued.clone()) else {
+            return false;
+        };
+        if queued.after != current.seq || queued.outdated || queued.broken {
+            return false;
+        }
+        let track = |row: i32| self.queue.get(usize::try_from(row).ok()?).cloned();
+        let failed = |row: i32| track(row).is_none_or(|t| self.failed_ahead.contains(&t.id));
+        let first = (self.following_rows().into_iter()).find(|(row, _)| !failed(*row));
+        let Some((row, cause)) = first else {
+            return false;
+        };
+        let (Some(previous), Some(next)) = (track(current.index), track(row)) else {
+            return false;
+        };
+        let (opened, joined) = &queued.of;
+        let file = |t: &TrackDescriptor| (t.id.clone(), t.audio_uri.clone(), t.duration_ms);
+        let link = current.link.filter(|_| !self.fades(&previous, &next));
+        if file(opened) != file(&next)
+            || *joined != link
+            || queued.overlap_ms != self.overlap_ms(&current, &previous, &queued, &next)
+        {
+            return false;
+        }
+        if let Some(queued) = self.queued.as_mut() {
+            queued.index = row;
+            queued.cause = Some(cause);
+        }
+        true
+    }
+
+    /// How long `next` sounds together with the end of `previous`: the slider, or the length SMART
+    /// fitted to this pair.
+    fn overlap_ms(
+        &mut self,
+        current: &LiveDeck,
+        previous: &TrackDescriptor,
+        incoming: &LiveDeck,
+        next: &TrackDescriptor,
+    ) -> i64 {
+        if !self.fades(previous, next) {
+            return 0;
+        }
+        let seam_ms = (self.seams).length_for(&previous.id, &next.id, self.crossfade_ms);
+        let (out_ms, in_ms) = (current.duration_ms, incoming.duration_ms);
+        overlap_length_ms(seam_ms, out_ms.unwrap_or(0), in_ms.unwrap_or(0)).max(0)
     }
 
     /// Whether `next` comes in under the end of `previous`. An album seam played in order is left
@@ -1730,19 +1799,10 @@ impl<O: SourceOpener> PlaybackSession<O> {
         let Some(current) = self.current.clone() else {
             return false;
         };
-        let previous = self.queue.get(current.index as usize).cloned();
-        if let Some(previous) = previous.filter(|previous| self.fades(previous, next)) {
-            // The slider, or the length SMART fitted to this pair.
-            let seam_ms = self
-                .seams
-                .length_for(&previous.id, &next.id, self.crossfade_ms);
-            let overlap_ms = overlap_length_ms(
-                seam_ms,
-                current.duration_ms.unwrap_or(0),
-                live.duration_ms.unwrap_or(0),
-            );
-            live.overlap_ms = overlap_ms.max(0);
+        if let Some(previous) = self.queue.get(current.index as usize).cloned() {
+            live.overlap_ms = self.overlap_ms(&current, &previous, &live, next);
             deck.overlap_frames = live.overlap_ms as u64 * self.format.sample_rate as u64 / 1000;
+            live.of.1 = current.link.filter(|_| !self.fades(&previous, next));
         }
         live.after = current.seq;
         self.queued = Some(live);

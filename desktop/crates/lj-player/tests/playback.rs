@@ -97,10 +97,13 @@ fn a_gapless_join_through_the_resampler_sounds_as_one_file() {
     write_flac(&dir.join("a.flac"), 44_100, &all[..split]);
     write_flac(&dir.join("b.flac"), 44_100, &all[split..]);
     let ms = |frames: usize| (frames * 1000 / 44_100) as i64;
+    // A change that leaves the next song the next one, meanwhile, breaks no join.
     let play = |tracks: Vec<TrackDescriptor>| {
         let mut rig = Rig::new(config(None));
         rig.send(Command::PlayTracks { tracks, index: 0 });
-        rig.run_ms(5_500);
+        rig.run_ms(500);
+        rig.send(Command::SetRepeat(RepeatMode::All));
+        rig.run_ms(5_000);
         rig.out
     };
     let whole = play(vec![track(&dir.join("whole.flac"), "whole", ms(total))]);

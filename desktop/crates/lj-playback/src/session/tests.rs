@@ -875,6 +875,51 @@ fn normalisation_gain_applies_and_moves_over_400_ms() {
     }
 }
 
+/// The next song is measured while the one before it plays: it begins at its gain, with no slide.
+#[test]
+fn a_gain_that_comes_before_the_song_sounds_is_there_from_its_first_sample() {
+    for crossfade in [0, 1] {
+        let opener = TestOpener::default()
+            .with("a", level(96_000, 0.5))
+            .with("b", level(480_000, 0.5));
+        let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+        session.set_crossfade_seconds(crossfade);
+        session.play(vec![track("a"), track("b")], 0);
+        run(&mut session, &mut renderer, 4_800, 480);
+        session.set_track_volumes(HashMap::from([(TrackId("b".into()), 0.5)]));
+        let out = left(&run(&mut session, &mut renderer, 144_000, 480));
+        // From the end of a on, b alone.
+        assert!(out[91_200..].iter().all(|&s| s == 0.25), "{crossfade}");
+    }
+}
+
+/// A change of the queue or a setting that leaves the next song the next one leaves it open: a
+/// join sample after sample would break with a second opening.
+#[test]
+fn the_next_song_stays_open_while_it_stays_the_next() {
+    let opener = TestOpener::default()
+        .with("a", ramp(48_000, 0))
+        .with("b", ramp(48_000, 1_000_000))
+        .with("c", ramp(48_000, 2_000_000));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.play(vec![track("a"), track("b")], 0);
+    let mut out = left(&run(&mut session, &mut renderer, 4_800, 480));
+    session.edit_queue(vec![track("a"), track("b"), track("c")], 0);
+    session.set_repeat_mode(RepeatMode::All);
+    // A row before the playing one: every row is another.
+    session.edit_queue(vec![track("c"), track("a"), track("b")], 1);
+    assert_eq!(session.opener_mut().opened.len(), 2);
+    out.extend(left(&run(&mut session, &mut renderer, 72_000, 480)));
+    assert_eq!(session.now_playing().queue_index, 2);
+    let mut expected = expected_ramp(0, 0, 48_000);
+    expected.extend(expected_ramp(1_000_000, 0, 28_800));
+    assert_eq!(out, expected);
+    // Its file written anew: opened again.
+    let before = session.opener_mut().opened.len();
+    session.reread(|t| t.id.0 == "c");
+    assert_eq!(session.opener_mut().opened.len(), before + 1);
+}
+
 #[test]
 fn the_volume_scales_the_output_after_a_one_block_ramp() {
     let opener = TestOpener::default().with("a", level(480_000, 0.5));
@@ -1111,9 +1156,10 @@ fn parked_changes_wait_on_this_side_and_drop_the_decks_they_replace() {
     for _ in 0..10 {
         session.poll();
     }
-    // 80 seeks opened a and the b behind it each, seven changes a b each: 167 decks. Kept: the
+    // 80 seeks opened a and the b behind it each, the crossfade set and unset a b each: 164
+    // decks (the other changes leave the seam to b as it is). Kept: the
     // last place of a and the b behind it, as two commands, beside the two the renderer holds.
-    assert_eq!(session.opener_mut().opened.len(), 2 + 80 * 2 + 7);
+    assert_eq!(session.opener_mut().opened.len(), 2 + 80 * 2 + 2);
     assert_eq!(session.held_commands(), 2);
     assert_eq!(live.load(Ordering::SeqCst), 4);
     // Nothing reached the renderer: rendering now (it is not called while parked) changes nothing.
