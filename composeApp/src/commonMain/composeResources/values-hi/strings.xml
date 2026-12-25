@@ -739,7 +739,7 @@
         <item quantity="one">%1$d फ़ाइल में टैग सहेजे गए</item>
         <item quantity="other">%1$d फ़ाइलों में टैग सहेजे गए</item>
     </plurals>
-    <string name="tags_saved_partly">%2$d में से %1$d फ़ाइलों में टैग सहेजे गए</string>
+    <string name="tags_saved_partly">टैग सहेजी गई फ़ाइलें: %2$d में से %1$d</string>
     <plurals name="tag_recovery_done">
         <item quantity="one">%1$d फ़ाइल का सहेजना पूरा हुआ</item>
         <item quantity="other">%1$d फ़ाइलों का सहेजना पूरा हुआ</item>

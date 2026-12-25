@@ -875,7 +875,7 @@
         <item quantity="many">حُفظت الوسوم في %1$d ملفًا</item>
         <item quantity="other">حُفظت الوسوم في %1$d ملف</item>
     </plurals>
-    <string name="tags_saved_partly">حُفظت الوسوم في %1$d من أصل %2$d ملف</string>
+    <string name="tags_saved_partly">الملفات التي حُفظت وسومها: %1$d من أصل %2$d</string>
     <plurals name="tag_recovery_done">
         <item quantity="zero">اكتمل حفظ %1$d ملف</item>
         <item quantity="one">اكتمل حفظ %1$d ملف</item>

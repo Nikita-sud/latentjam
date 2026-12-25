@@ -751,7 +751,7 @@
         <item quantity="one">Tags enregistrés dans %1$d fichier</item>
         <item quantity="other">Tags enregistrés dans %1$d fichiers</item>
     </plurals>
-    <string name="tags_saved_partly">Tags enregistrés dans %1$d fichiers sur %2$d</string>
+    <string name="tags_saved_partly">Fichiers dont les tags sont enregistrés : %1$d sur %2$d</string>
     <plurals name="tag_recovery_done">
         <item quantity="one">Enregistrement terminé pour %1$d fichier</item>
         <item quantity="other">Enregistrement terminé pour %1$d fichiers</item>

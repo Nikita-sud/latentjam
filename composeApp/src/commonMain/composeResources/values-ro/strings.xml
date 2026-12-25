@@ -804,10 +804,10 @@
     <!-- Listening dashboard -->
     <string name="stats_dashboard_title">Audițiile tale</string>
     <string name="stats_recording_off">Istoricul audițiilor este suspendat. Statisticile salvate rămân disponibile; audițiile noi vor fi adăugate când activezi istoricul din setările de confidențialitate.</string>
-    <string name="stats_comparison_more">Cu %1$s mai mult decât în cele %2$d zile anterioare</string>
-    <string name="stats_comparison_less">Cu %1$s mai puțin decât în cele %2$d zile anterioare</string>
-    <string name="stats_comparison_same">Același timp de audiție ca în cele %1$d zile anterioare</string>
-    <string name="stats_comparison_first">Nicio audiție în cele %1$d zile anterioare</string>
+    <string name="stats_comparison_more">Cu %1$s mai mult decât în perioada anterioară (zile: %2$d)</string>
+    <string name="stats_comparison_less">Cu %1$s mai puțin decât în perioada anterioară (zile: %2$d)</string>
+    <string name="stats_comparison_same">Același timp de audiție ca în perioada anterioară (zile: %1$d)</string>
+    <string name="stats_comparison_first">Nicio audiție în perioada anterioară (zile: %1$d)</string>
     <string name="stats_under_minute">&lt; 1 min</string>
     <string name="stats_activity">Ritmul tău zilnic</string>
     <plurals name="stats_calendar_days">
@@ -875,7 +875,7 @@
         <item quantity="few">%1$d artiști noi</item>
         <item quantity="other">%1$d de artiști noi</item>
     </plurals>
-    <string name="stats_new_previous">Precedentele %1$d zile: %2$s noi</string>
+    <string name="stats_new_previous">Perioada anterioară (zile: %1$d): %2$s noi</string>
     <string name="stats_stuck_artists">Artiști noi care au rămas</string>
     <string name="stats_stuck_artists_recent">Artiști noi care au rămas · ultimele 3 luni</string>
     <plurals name="stats_log_age">
@@ -941,7 +941,7 @@
     <string name="duplicates_hide_copy">Ascunde această copie</string>
     <string name="duplicates_hide_files">Ascunde celelalte copii; fișierele rămân pe dispozitiv</string>
     <string name="duplicates_delete_files">Șterge celelalte fișiere de pe dispozitiv</string>
-    <string name="duplicates_merge_all_confirm">În toate cele %1$d grupuri va fi păstrată copia recomandată.</string>
+    <string name="duplicates_merge_all_confirm">În toate grupurile (%1$d) va fi păstrată copia recomandată.</string>
     <plurals name="duplicates_merge_confirm_body">
         <item quantity="one">Playlisturile și favoritele vor indica spre copia păstrată. Cealaltă copie (%1$d):</item>
         <item quantity="few">Playlisturile și favoritele vor indica spre copia păstrată. Celelalte %1$d copii:</item>

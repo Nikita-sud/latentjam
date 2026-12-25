@@ -71,9 +71,12 @@ internal class PluralFormsTest {
         for (language in listOf("es", "it", "pt", "pt-rBR", "hi", "ro", "ru", "uk", "pl", "he", "iw")) {
             assertEquals(emptyList(), inflected.findAll(text("values-$language", "library_import_partial")).map { it.value }.toList(), language)
         }
-        for (language in listOf("ro", "ru", "uk")) {
+        for (language in listOf("ro", "ru", "uk", "fr", "hi", "ar")) {
             val saved = text("values-$language", "tags_saved_partly")
-            assertTrue(": %1\$d" in saved && saved.endsWith("%2\$d"), saved)
+            assertTrue(Regex("(?<=: )%").containsMatchIn(saved) && Regex("%[12]\\\$d\$").containsMatchIn(saved), saved)
         }
+        // Romanian says "20 de grupuri" and "30 de zile", but "7 zile": only a plural can say both.
+        val counted = Regex("%\\d\\\$[ds] (zile|grupuri)")
+        assertEquals(emptyList(), folders.getValue("values-ro").lines().filter { "<string " in it && counted.containsMatchIn(it) })
     }
 }
