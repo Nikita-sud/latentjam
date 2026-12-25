@@ -631,7 +631,7 @@ internal class ShellSheets {
     var showSelectionRemoval by mutableStateOf(false)
     var worldTarget by mutableStateOf<ForYouCard?>(null)
 
-    /** The order of a selection made on the Artists or the Genres tab. */
+    /** The order of a selection made on the Artists, the Genres or the Folders tab. */
     val groupSelection = GroupSelectionOrder()
 
     /**

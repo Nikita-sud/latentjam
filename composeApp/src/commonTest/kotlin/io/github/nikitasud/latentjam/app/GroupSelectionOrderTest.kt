@@ -5,12 +5,15 @@
 package io.github.nikitasud.latentjam.app
 
 import io.github.nikitasud.latentjam.library.AlbumSort
+import io.github.nikitasud.latentjam.library.FolderSort
 import io.github.nikitasud.latentjam.library.LibraryCatalog
 import io.github.nikitasud.latentjam.library.SongSortDirection
+import io.github.nikitasud.latentjam.library.trackOrder
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** A selection of artists or genres plays each as its own page does. */
 internal class GroupSelectionOrderTest {
@@ -116,5 +119,79 @@ internal class GroupSelectionOrderTest {
             listOf("money", "time", "wall", "yes"),
             GroupSelectionOrder().genres(genres, ids("wall", "money", "yes", "time")).map { it.id.value },
         )
+    }
+
+    /** Forty songs in five folders, two of them inside another, no two orders of them alike. */
+    private fun folderLibrary(dateStep: Long = 7) = List(40) { index ->
+        TrackDescriptor(
+            id = TrackId("s$index"),
+            title = "Song ${(index * 11) % 40}",
+            artist = "X",
+            folderPath = listOf("Music", "Music/B", "Music/A", "Download", "Music/A/Deep")[index % 5],
+            addedAtMs = if (index % 9 == 0) null else (index * dateStep) % 40,
+        )
+    }
+
+    private val byName = SortChoice(FolderSort.NAME, SongSortDirection.ASCENDING)
+    private val newestAdded = SortChoice(FolderSort.RECENT, SongSortDirection.DESCENDING)
+
+    @Test
+    fun aTapInALargeFolderSelectionSortsNothingAgain() {
+        val catalog = LibraryCatalog.build(folderLibrary())
+        val all = catalog.songs.mapTo(HashSet()) { it.id }
+        for (view in FolderView.entries) {
+            var compared = 0
+            val counting = Comparator<TrackDescriptor> { left, right ->
+                compared++
+                newestAdded.sort.trackOrder(newestAdded.direction).compare(left, right)
+            }
+            val order = GroupSelectionOrder()
+            fun tap(selected: Set<TrackId>) =
+                order.folders(catalog, SongSortDirection.ASCENDING, selected, view, newestAdded, counting)
+            tap(all)
+            assertTrue(compared > 0)
+            compared = 0
+            tap(all - TrackId("s7"))
+            tap(all - TrackId("s7") - TrackId("s12"))
+            tap(all - TrackId("s12"))
+            assertEquals(0, compared, "$view")
+        }
+    }
+
+    @Test
+    fun theFirstSongsSelectedInAFolderDoNotSortTheWholeLibrary() {
+        val catalog = LibraryCatalog.build(folderLibrary())
+        var compared = 0
+        val counting = Comparator<TrackDescriptor> { left, right ->
+            compared++
+            LibraryCatalog.FOLDER_TRACK_ORDER.compare(left, right)
+        }
+        val order = GroupSelectionOrder()
+        order.folders(catalog, SongSortDirection.ASCENDING, ids("s0"), FolderView.TREE, byName, counting)
+        order.folders(catalog, SongSortDirection.ASCENDING, ids("s0", "s5"), FolderView.TREE, byName, counting)
+        assertTrue(compared <= 1, "$compared")
+    }
+
+    @Test
+    fun aFolderSelectionPlaysAsIfSortedAnewWhateverChangedBefore() {
+        val order = GroupSelectionOrder()
+        val libraries = listOf(folderLibrary(), folderLibrary(dateStep = 13), folderLibrary().drop(6))
+        val all = libraries.first().map { it.id }
+        val selections = listOf(
+            all.take(1), all.take(3), all, all - all[7], all.filterIndexed { index, _ -> index % 3 == 0 }, all.drop(20), all.drop(19),
+        ).map { it.toSet() }
+        for (library in libraries) for (view in FolderView.entries) for (direction in SongSortDirection.entries) {
+            val catalog = LibraryCatalog.build(library).inGroupOrder(GroupSortOrders(folders = direction))
+            for (sort in listOf(byName, newestAdded, newestAdded.copy(direction = SongSortDirection.ASCENDING))) {
+                for (selected in selections) {
+                    fun List<TrackDescriptor>.played() = selectedInOrder(this, selected, rest = catalog.songs).map { it.id.value }
+                    assertEquals(
+                        folderTabSelectionOrder(catalog, direction, selected, view, sort.sort.trackOrder(sort.direction)).played(),
+                        order.folders(catalog, direction, selected, view, sort).played(),
+                        "$view $direction $sort ${selected.size}",
+                    )
+                }
+            }
+        }
     }
 }

@@ -176,6 +176,10 @@ internal fun AppSettings.folderTrackOrder(): Comparator<TrackDescriptor> =
 internal fun currentFolderTrackOrder(): Comparator<TrackDescriptor> =
     AppGraph.settingsOrNull?.folderTrackOrder() ?: LibraryCatalog.FOLDER_TRACK_ORDER
 
+/** The running app's [AppSettings.folderSort]; Name before the app has started (host tests). */
+internal fun currentFolderSort(): SortChoice<FolderSort> =
+    AppGraph.settingsOrNull?.folderSort?.value ?: SortChoice(FolderSort.NAME, SongSortDirection.ASCENDING)
+
 /** Whether the Folders tab orders each folder's tracks by a date rather than by folder order. */
 internal fun currentFolderSortIsDate(): Boolean = AppGraph.settingsOrNull?.folderSort?.value?.sort?.let { it != FolderSort.NAME } == true
 

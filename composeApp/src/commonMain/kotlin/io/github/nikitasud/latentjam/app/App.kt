@@ -1401,7 +1401,7 @@ private fun AppShell(
                         sheets.groupSelection.genres(shown.genres, selectedTrackIds)
                     }
                     StartPage.FOLDERS -> groupOrderedCatalog?.let { shown ->
-                        folderTabSelectionOrder(shown, groupSortOrders.folders, selectedTrackIds, settings.folderView.value)
+                        sheets.groupSelection.folders(shown, groupSortOrders.folders, selectedTrackIds, settings.folderView.value)
                     }
                     else -> null
                 }
