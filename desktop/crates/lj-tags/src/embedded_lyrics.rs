@@ -45,11 +45,10 @@ const FLAC_MAGIC: &[u8; 4] = b"fLaC";
 const OGG_MAGIC: &[u8; 4] = b"OggS";
 const MAX_ID3_PREFIX: i32 = 8 * 1024 * 1024;
 
-/// Room for the words of lines sung more than once, each repeat written out with its stamp. The
-/// words of a whole song are a few kilobytes; a short chorus at ten thousand times still fits.
-const MAX_REPEATED_BYTES: usize = 256 * 1024;
-/// `[mm:ss.xx]`.
-const STAMP_BYTES: usize = 10;
+/// A line every four seconds for 22 hours; a song has a few hundred.
+const MAX_LINES: usize = 20_000;
+/// The characters of all lines together: as many as the largest lyrics file can hold.
+const MAX_TEXT: usize = crate::sidecar_lyrics::MAX_BYTES;
 
 /// The ID tags of LRC files and their common extensions.
 const LRC_ID_TAGS: [&str; 15] = [
@@ -179,13 +178,27 @@ struct Keyed {
     order: usize,
 }
 
-/// LRC or plain text into lines; `None` when nothing but ID tags and blanks remains.
+/// LRC or plain text into lines; `None` when nothing but ID tags and blanks remains. No more than
+/// [`MAX_LINES`] lines and [`MAX_TEXT`] characters come of any text, a line counted once for each
+/// of its stamps: a file of line breaks, or one long line under a thousand stamps, otherwise grows
+/// to many times its size. What is past the limit is left out.
 pub fn parse(value: &str) -> Option<Lyrics> {
     let mut offset_ms: i64 = 0;
     let mut raws: Vec<Raw> = Vec::new();
+    let mut lines_left = MAX_LINES;
+    let mut text_left = MAX_TEXT;
+    // Blank rows show as one at most (below); a run of them is not collected to be dropped there.
+    let after_blank = |raws: &[Raw]| {
+        raws.last()
+            .is_none_or(|r| r.times.is_empty() && r.text.is_empty())
+    };
     let value = value.strip_prefix('\u{FEFF}').unwrap_or(value);
     for raw_line in kt::lines(value) {
-        let line: Vec<char> = kt::trim(raw_line).chars().collect();
+        let trimmed = kt::trim(raw_line);
+        if trimmed.is_empty() && after_blank(&raws) {
+            continue;
+        }
+        let line: Vec<char> = trimmed.chars().collect();
         if let Some((name, body)) = id_tag(&line) {
             if LRC_ID_TAGS.contains(&kt::lowercase(&name).as_str()) {
                 if kt::equals_ignore_case(&name, "offset") {
@@ -202,23 +215,41 @@ pub fn parse(value: &str) -> Option<Lyrics> {
                 None => timestamp(&line, cursor),
             };
             let Some((ms, end)) = found else { break };
-            times.push(ms);
+            if times.len() < lines_left {
+                times.push(ms);
+            }
             cursor = end;
             while line.get(cursor).is_some_and(|&c| kt::is_whitespace(c)) {
                 cursor += 1;
             }
         }
         let rest = remove_inline_stamps(line.get(cursor..).unwrap_or(&[]));
+        let text = kt::trim(&rest);
+        if times.is_empty() && text.is_empty() && after_blank(&raws) {
+            continue;
+        }
+        let room = text_left.checked_div(text.chars().count());
+        let count = (times.len().max(1))
+            .min(lines_left)
+            .min(room.unwrap_or(lines_left));
+        if count == 0 {
+            break;
+        }
+        times.truncate(count);
+        lines_left -= count;
+        text_left -= count * text.chars().count();
         raws.push(Raw {
             times,
-            text: kt::trim(&rest).to_string(),
+            text: text.to_string(),
         });
+        if lines_left == 0 {
+            break;
+        }
     }
 
     // Expand chorus stamps, keep unstamped lines beside the stamped line they follow, sort by time.
     let mut keyed: Vec<Keyed> = Vec::new();
     let mut last_key: i64 = 0;
-    let mut repeats_left = MAX_REPEATED_BYTES;
     for raw in raws {
         if raw.times.is_empty() {
             let order = keyed.len();
@@ -231,14 +262,7 @@ pub fn parse(value: &str) -> Option<Lyrics> {
                 order,
             });
         } else {
-            for (sung, &time) in raw.times.iter().enumerate() {
-                if sung > 0 {
-                    // A damaged file may give one long line any number of times.
-                    let Some(left) = repeats_left.checked_sub(raw.text.len() + STAMP_BYTES) else {
-                        break;
-                    };
-                    repeats_left = left;
-                }
+            for &time in &raw.times {
                 let shifted = if offset_ms >= time {
                     0
                 } else if offset_ms < 0 && time > i64::MAX + offset_ms {
