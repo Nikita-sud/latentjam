@@ -155,7 +155,11 @@ fn a_song_that_ends_under_the_next_one_is_a_whole_listen() {
     let first = &events[0];
     let whole = 2_900..=3_000;
     assert!(whole.contains(&first.played_ms), "{first:?}");
-    assert!(whole.contains(&first.listened_ms.unwrap()), "{first:?}");
+    // The second the two sounded together is counted once, for the one that came in.
+    let alone = 1_900..=2_100;
+    assert!(alone.contains(&first.listened_ms.unwrap()), "{first:?}");
+    let listened: i64 = events.iter().filter_map(|e| e.listened_ms).sum();
+    assert!(listened <= 3_600, "{events:?}");
     assert_eq!(first.left_at_ms, None);
     rig.send(Command::Shutdown);
     let _ = std::fs::remove_dir_all(&dir);
