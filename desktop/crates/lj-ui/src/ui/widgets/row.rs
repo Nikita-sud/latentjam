@@ -48,14 +48,23 @@ pub fn click_mods() -> Mods {
     }
 }
 
-/// Wraps the whole window to keep the pointer position and the modifier keys.
+/// Wraps the whole window to keep the pointer position and the modifier keys, and to say which
+/// files are dropped on it.
 pub struct Tracker<'a, Message> {
     content: Element<'a, Message>,
+    dropped: fn(std::path::PathBuf) -> Message,
 }
 
-pub fn tracker<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Tracker<'a, Message> {
+/// `dropped`: each file dropped on the window. The system tells them one by one, and here all of
+/// one drop come out together; iced's event subscription passes on about a hundred at a time and
+/// loses what does not fit.
+pub fn tracker<'a, Message: 'a>(
+    content: impl Into<Element<'a, Message>>,
+    dropped: fn(std::path::PathBuf) -> Message,
+) -> Tracker<'a, Message> {
     Tracker {
         content: content.into(),
+        dropped,
     }
 }
 
@@ -112,6 +121,9 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Tracker<'_, Messa
             }
             Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
                 MODIFIERS.with(|c| c.set(*m));
+            }
+            Event::Window(iced::window::Event::FileDropped(path)) => {
+                shell.publish((self.dropped)(path.clone()));
             }
             _ => {
                 if let Some(p) = cursor.position() {

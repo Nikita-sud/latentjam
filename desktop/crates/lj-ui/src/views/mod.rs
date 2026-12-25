@@ -210,9 +210,10 @@ impl App {
                 layers.push(placed(entries, at, size, self.size));
             }
         }
-        tracker(mirror(
-            stack(layers).width(Length::Fill).height(Length::Fill),
-        ))
+        tracker(
+            mirror(stack(layers).width(Length::Fill).height(Length::Fill)),
+            |file| Message::M3u(crate::app::m3u::M3::Dropped(file)),
+        )
         .into()
     }
 }

@@ -887,3 +887,25 @@ fn the_wheel_turned_to_the_end_of_the_song_leaves_the_next_one_alone() {
     // Back at once is meant.
     assert_eq!(turn(&mut a, 1_016, -1.0), 0);
 }
+
+/// The system tells the files of one drop one by one: they are one queue, however many they are.
+#[test]
+fn every_file_of_a_large_drop_arrives_at_once_and_in_order() {
+    let root = scratch("rescan-drop");
+    let r = renderer();
+    let mut a = window(&root, six());
+    let file = |n: usize| root.join(format!("{n:03}.flac"));
+    let drops = (0..300).map(|n| {
+        let dropped = iced::window::Event::FileDropped(file(n));
+        (iced::Event::Window(dropped), Point::ORIGIN)
+    });
+    let said = super::sound_shots::hear_any(&r, &a, drops);
+    assert_eq!(said.len(), 300);
+    for m in said {
+        assert!(matches!(m, Message::M3u(M3::Dropped(_))));
+        let _ = a.update(m);
+    }
+    assert_eq!(a.x.dropped, (0..300).map(file).collect::<Vec<_>>());
+    let _ = a.update(Message::M3u(M3::DropsDone));
+    assert!(a.x.dropped.is_empty());
+}

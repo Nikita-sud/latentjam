@@ -145,6 +145,16 @@ pub(super) fn hear(
     app: &App,
     events: &[(mouse::Event, Point)],
 ) -> Vec<Message> {
+    let events = events.iter().map(|(e, at)| (iced::Event::Mouse(*e), *at));
+    hear_any(r, app, events)
+}
+
+/// [`hear`] of events of any kind.
+pub(super) fn hear_any(
+    r: &iced::Renderer,
+    app: &App,
+    events: impl IntoIterator<Item = (iced::Event, Point)>,
+) -> Vec<Message> {
     let mut root = app.view();
     let mut tree = Tree::new(&root);
     let node = root
@@ -156,9 +166,9 @@ pub(super) fn hear(
         let mut shell = Shell::new(&mut messages);
         root.as_widget_mut().update(
             &mut tree,
-            &iced::Event::Mouse(*event),
+            &event,
             Layout::new(&node),
-            mouse::Cursor::Available(*at),
+            mouse::Cursor::Available(at),
             r,
             &mut clipboard::Null,
             &mut shell,

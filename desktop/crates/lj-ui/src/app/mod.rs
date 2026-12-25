@@ -907,9 +907,6 @@ impl App {
                 iced::Event::Window(window::Event::Rescaled(s)) => Some(Message::Scale(s)),
                 iced::Event::Window(window::Event::Moved(p)) => Some(Message::Moved(p)),
                 iced::Event::Window(window::Event::Focused) => Some(Message::Focus(true)),
-                iced::Event::Window(window::Event::FileDropped(p)) => {
-                    Some(Message::M3u(m3u::M3::Dropped(p)))
-                }
                 iced::Event::Window(window::Event::Unfocused) => Some(Message::Focus(false)),
                 iced::Event::Keyboard(keyboard::Event::KeyPressed {
                     key: keyboard::Key::Named(keyboard::key::Named::Escape),
