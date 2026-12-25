@@ -73,6 +73,7 @@ fn ending_in_a_bulk_save_finishes_the_file_at_hand_and_the_next_start_says_the_r
         error: None,
         saving: false,
         discard: false,
+        reading: Arc::default(),
     });
     // The first file's save waits for this lock: the program ends while it is at that file.
     let held = interrupted::store();
