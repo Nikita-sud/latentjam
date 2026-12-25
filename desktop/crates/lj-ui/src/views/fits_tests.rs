@@ -12,13 +12,13 @@ use iced::advanced::widget::{Id, Operation, Tree};
 use iced::{Rectangle, Size};
 
 use super::sound_shots::{deps, renderer, scratch, tracks};
-use crate::app::extra::{BulkScope, Dialog};
+use crate::app::extra::{BulkScope, Dialog, Section, X};
 use crate::app::library::Lib;
 use crate::app::tagform::{BulkForm, TagForm};
-use crate::app::{App, Message};
+use crate::app::{App, Message, Page, Panel};
 use crate::i18n::Lang;
 use crate::strings as s;
-use crate::theme::{Type, MEDIUM};
+use crate::theme::{Type, BODY, MEDIUM};
 use crate::ui::widgets::clip::width_of;
 
 /// A button's words.
@@ -65,6 +65,18 @@ impl Laid {
         root.as_widget_mut()
             .operate(&mut tree, Layout::new(&node), r, &mut laid);
         laid
+    }
+
+    /// `words` are shown whole: as wide as they are on one line, or on more lines than one. A
+    /// heading or a button may say them too, in smaller letters.
+    fn whole(&self, words: &str, ty: Type, at: &str) {
+        let need = width_of(words, ty);
+        let said = self.texts.iter().filter(|(t, ..)| t == words);
+        let boxes: Vec<Rectangle> = said.map(|(_, b, _)| *b).collect();
+        assert!(
+            (boxes.iter()).any(|b| b.height > 1.5 * ty.line || b.width + SLACK >= need),
+            "{at}: {words:?} needs {need}, has {boxes:?}"
+        );
     }
 
     /// The button that says `words`, `height` high and wide enough for them.
@@ -157,6 +169,104 @@ fn the_tag_editors_buttons_keep_their_height_under_a_long_error() {
             }
         }
         a.x.dialog = None;
+    });
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A window with room for a panel, the narrowest that shows two columns beside one, and the
+/// smallest there is.
+const WINDOWS: [(f32, f32, Option<Panel>); 3] = [
+    (1280.0, 800.0, Some(Panel::Queue)),
+    (1244.0, 800.0, Some(Panel::Queue)),
+    (560.0, 480.0, None),
+];
+
+/// Shows the window at each of [`WINDOWS`] in every language.
+fn every_window(a: &mut App, mut check: impl FnMut(&mut App, &str)) {
+    every_language(a, |a, lang| {
+        for (width, height, panel) in WINDOWS {
+            a.size = Size::new(width, height);
+            a.panel = panel;
+            check(a, &format!("{lang} at {width}"));
+        }
+    });
+}
+
+#[test]
+fn the_settings_titles_and_buttons_fit_in_every_language() {
+    let root = scratch("fits-settings");
+    let r = renderer();
+    let mut a = window(&root);
+    a.settings.smart_enabled = true;
+    a.scanning = Some(lj_core::ScanProgress::default());
+    let songs = tracks();
+    let copy = |n: usize| lj_duplicates::DuplicateCopy {
+        track: lj_library::TrackDescriptor::new(songs[n].id.0.as_str()),
+        format: None,
+        lossless: false,
+        bitrate_kbps: None,
+        plays: 0,
+        favorite: false,
+        playlists: 0,
+    };
+    let group = lj_duplicates::DuplicateGroup::new(vec![copy(0), copy(1)], copy(0));
+    a.dups.asked = true;
+    a.dups.groups = vec![group];
+    let _ = a.update(Message::Go(Page::Settings));
+    let open = |a: &mut App, section: Section| {
+        let _ = a.update(Message::X(X::Section(section)));
+        Laid::of(&r, a)
+    };
+    every_window(&mut a, |a, at| {
+        let laid = open(a, Section::Sound);
+        for title in [
+            s::equalizer(),
+            s::freq_response(),
+            s::normalize_volume(),
+            s::adaptive_crossfade(),
+        ] {
+            laid.whole(title, BODY, at);
+        }
+        laid.button(s::eq_preset_save(), 32.0, at);
+
+        let laid = open(a, Section::Library);
+        laid.whole(s::relative_paths(), BODY, at);
+        for words in [s::add_folder(), s::refreshing(), s::dup_keep_recommended()] {
+            laid.button(words, 36.0, at);
+        }
+
+        let laid = open(a, Section::Smart);
+        for title in [
+            s::use_smart(),
+            s::learn_habits(),
+            s::novelty_mixes(),
+            s::smart_engine(),
+            s::smart_library(),
+            s::smart_fingerprints(),
+            s::smart_rebuild(),
+        ] {
+            laid.whole(title, BODY, at);
+        }
+        laid.button(s::smart_rebuild(), 36.0, at);
+        if crate::app::smart_page::LOG_EXPORT_SHOWN {
+            laid.whole(s::smart_log_export(), BODY, at);
+            laid.button(s::smart_log_export(), 36.0, at);
+        }
+
+        let laid = open(a, Section::Privacy);
+        for title in [
+            s::listening_history(),
+            s::clear_history(),
+            s::remember_searches(),
+            s::clear_searches(),
+        ] {
+            laid.whole(title, BODY, at);
+        }
+
+        let laid = open(a, Section::Backup);
+        laid.button(s::backup_export(), 36.0, at);
+        laid.button(s::backup_import(), 36.0, at);
     });
     drop(a);
     let _ = std::fs::remove_dir_all(&root);

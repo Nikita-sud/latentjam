@@ -18,10 +18,10 @@ use crate::i18n::{fmt, tmpl};
 use crate::strings as s;
 use crate::theme::styles::{self, Kind};
 use crate::theme::{Type, BODY, CAPTION, SECONDARY, SEMIBOLD};
-use crate::ui::components::{icon_button, kind_button, label, para, progress};
+use crate::ui::components::{icon_button, kind_button, kind_button_width, label, para, progress};
 use crate::ui::icons::Icon;
 use crate::ui::layout::Frame;
-use crate::ui::widgets::clip::clip;
+use crate::ui::widgets::clip::{clip, width_of};
 use crate::ui::widgets::mirror::bar_at_end;
 use lj_duplicates::{DuplicateCopy, DuplicateGroup};
 
@@ -233,8 +233,9 @@ fn compared(app: &App) -> El<'_> {
     para(s::analysis_done(c.analysed, c.tracks), BODY, app.look.p.on)
 }
 
-/// Settings → Library's "Audio duplicates" card; only with SMART on, as on the phone.
-pub(super) fn card_view<'a>(app: &'a App) -> El<'a> {
+/// Settings → Library's "Audio duplicates" card, with `room` inside; only with SMART on, as on
+/// the phone.
+pub(super) fn card_view<'a>(app: &'a App, room: f32) -> El<'a> {
     let p = app.look.p;
     let look = app.look;
     let d = &app.dups;
@@ -286,33 +287,34 @@ pub(super) fn card_view<'a>(app: &'a App) -> El<'a> {
             .map(|g| g.reclaimable_bytes_keeping(&d.survivor(g).track.id.0))
             .sum();
         let extra: usize = d.groups.iter().map(|g| g.copies.len() - 1).sum();
-        body = body.push(
-            row![
-                column![
-                    label(
-                        fmt(
-                            tmpl::dup_summary(),
-                            &[&d.groups.len(), &megabytes(reclaimable)]
-                        ),
-                        Type::new(14.0, 20.0, SEMIBOLD),
-                        p.on
-                    ),
-                    label(fmt(tmpl::dup_extra(), &[&extra]), CAPTION, p.dim),
-                ]
-                .spacing(2)
-                .width(Length::Fill),
-                kind_button(
-                    look,
-                    Kind::Tonal,
-                    s::dup_keep_recommended(),
-                    None,
-                    36.0,
-                    (enabled && d.any_recommended()).then_some(dp(Dp::AskKeepAll)),
-                ),
-            ]
-            .spacing(12)
-            .align_y(Alignment::Center),
+        let summary = fmt(
+            tmpl::dup_summary(),
+            &[&d.groups.len(), &megabytes(reclaimable)],
         );
+        let extra = fmt(tmpl::dup_extra(), &[&extra]);
+        let ty = Type::new(14.0, 20.0, SEMIBOLD);
+        let keep = s::dup_keep_recommended();
+        let beside = width_of(&summary, ty).max(width_of(&extra, CAPTION))
+            + 12.0
+            + kind_button_width(Kind::Tonal, keep, false)
+            <= room;
+        let words = column![para(summary, ty, p.on), para(extra, CAPTION, p.dim)]
+            .spacing(2)
+            .width(Length::Fill);
+        let keep = kind_button(
+            look,
+            Kind::Tonal,
+            keep,
+            None,
+            36.0,
+            (enabled && d.any_recommended()).then_some(dp(Dp::AskKeepAll)),
+        );
+        // Under the words where both do not fit in a line.
+        body = body.push(if beside {
+            El::from(row![words, keep].spacing(12).align_y(Alignment::Center))
+        } else {
+            column![words, keep].spacing(8).into()
+        });
         if d.coverage.partial() {
             body = body.push(compared(app));
         }

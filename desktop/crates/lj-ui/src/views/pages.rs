@@ -17,7 +17,7 @@ use crate::theme::styles::{self, Kind};
 use crate::theme::{alpha, size, Type, ALBUM_TITLE, BODY, CAPTION, MEDIUM, PAGE_TITLE, SECONDARY};
 use crate::ui::components::{
     alphabet, cover, empty_state, icon_button, icon_button_under, kbd, kind_button, label,
-    letter_header, primary_key, tip,
+    letter_header, para, primary_key, tip,
 };
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::{Frame, Mode};
@@ -1182,9 +1182,14 @@ pub(super) fn card<'a>(app: &'a App, title: &str, inner: El<'a>) -> El<'a> {
         .into()
 }
 
-pub(super) fn setting_row<'a>(app: &'a App, title: &str, sub: &str, control: El<'a>) -> El<'a> {
+/// A setting's title and the note under it, wrapped where they are longer than their room.
+pub(super) fn setting_words<'a>(
+    app: &'a App,
+    title: &str,
+    sub: &str,
+) -> iced::widget::Column<'a, Message> {
     let p = app.look.p;
-    let mut words = column![label(title.to_string(), BODY, p.on)];
+    let mut words = column![para(title.to_string(), BODY, p.on)];
     if !sub.is_empty() {
         words = words.push(
             text(sub.to_string())
@@ -1193,8 +1198,12 @@ pub(super) fn setting_row<'a>(app: &'a App, title: &str, sub: &str, control: El<
                 .color(p.dim),
         );
     }
+    words.width(Length::Fill)
+}
+
+pub(super) fn setting_row<'a>(app: &'a App, title: &str, sub: &str, control: El<'a>) -> El<'a> {
     container(
-        row![words.width(Length::Fill), control]
+        row![setting_words(app, title, sub), control]
             .spacing(16)
             .align_y(Alignment::Center),
     )

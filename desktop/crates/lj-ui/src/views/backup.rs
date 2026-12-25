@@ -8,6 +8,7 @@
 use iced::widget::{column, row};
 
 use super::pages::card;
+use super::settings::chips_row;
 use super::El;
 use crate::app::backup::Bk;
 use crate::app::listens::Ls;
@@ -40,7 +41,8 @@ pub(super) fn section<'a>(app: &'a App) -> El<'a> {
                 ),
             ]
             .spacing(12)
-            .align_y(iced::Alignment::Center),
+            .align_y(iced::Alignment::Center)
+            .wrap(),
         ),
         None => history.push(kind_button(
             look,
@@ -58,7 +60,7 @@ pub(super) fn section<'a>(app: &'a App) -> El<'a> {
             column![
                 para(s::backup_body(), SECONDARY, p.dim),
                 para(s::backup_destination(), SECONDARY, p.dim),
-                row![
+                chips_row(vec![
                     kind_button(
                         look,
                         Kind::Tonal,
@@ -75,8 +77,7 @@ pub(super) fn section<'a>(app: &'a App) -> El<'a> {
                         36.0,
                         free.then_some(bk(Bk::Import))
                     ),
-                ]
-                .spacing(8),
+                ]),
             ]
             .spacing(12)
             .into()

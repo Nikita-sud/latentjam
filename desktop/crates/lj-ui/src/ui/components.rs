@@ -15,7 +15,7 @@ use iced::{alignment, Alignment, Background, Border, Color, Element, Length, Pad
 
 use super::icons::{icon, Icon};
 use super::menu::{Entry, Item};
-use super::widgets::clip::clip;
+use super::widgets::clip::{clip, width_of};
 use super::widgets::lines::lines;
 use super::widgets::mirror::bar_at_end;
 use crate::i18n::{has_rtl, reads_rtl, rtl};
@@ -264,6 +264,13 @@ pub fn kind_button<'a, M: Clone + 'a>(
         .style(styles::kind_button(p, kind, h / 2.0, None))
         .on_press_maybe(on_press)
         .into()
+}
+
+/// The width of a [`kind_button`] without an icon, or with one.
+pub fn kind_button_width(kind: Kind, words: &str, icon: bool) -> f32 {
+    let pad = if kind == Kind::Text { 10.0 } else { 16.0 };
+    let icon = if icon { 18.0 + 8.0 } else { 0.0 };
+    2.0 * pad + icon + width_of(words, Type::new(13.0, 18.0, MEDIUM))
 }
 
 /// A filter chip (32 high): selected = chip surface and a check; else a 1 px line.
