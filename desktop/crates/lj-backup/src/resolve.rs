@@ -9,11 +9,14 @@
 //!
 //! 1. The id still names a track: taken when the reference fits it (every field it gives equal
 //!    after [`crate::kt::normalized_identity`], the length within 2 s), or, for a reference that
-//!    is its id alone, while every described reference of the backup fits its id's track.
+//!    is its id alone, while every described reference of the backup fits its id's track. The
+//!    length is passed over for a file of a kind it was once read wrongly for
+//!    ([`length_once_misread`]) when the tags are the same and leave no doubt which song it is.
 //! 2. Else the title (with the artist and album the reference gives) names one track within 2 s
 //!    of the saved length, or several of which exactly one has the saved length.
 //! 3. Else, on the device that made the backup (its ids trusted), the id's track if its length is
-//!    within 2 s: the tags were edited since.
+//!    within 2 s: the tags were edited since. Or, for the kinds of file of rule 1, if its title is
+//!    the saved one.
 //! 4. Else, on another device, the title and artist with the album left aside, if the one track
 //!    they fit has none: a phone names the folder of a song without an album for one.
 
@@ -34,6 +37,16 @@ pub fn durations_near(first: i64, second: i64) -> bool {
     } else {
         first >= second.wrapping_sub(DURATION_TOLERANCE_MS)
     }
+}
+
+/// Whether `id` is the path of a file of a kind whose length an earlier version read wrongly for
+/// some: a backup it made holds the wrong length. Ids are in capitals on Windows.
+pub(crate) fn length_once_misread(id: &str) -> bool {
+    const KINDS: [&str; 9] = [
+        "aac", "aif", "aifc", "aiff", "mp3", "oga", "ogg", "opus", "wav",
+    ];
+    id.rsplit_once('.')
+        .is_some_and(|(_, kind)| KINDS.iter().any(|k| kind.eq_ignore_ascii_case(k)))
 }
 
 struct IndexedTrack<'a> {
@@ -65,6 +78,25 @@ impl NormalizedReference {
             || self.artist.is_some()
             || self.album.is_some()
             || self.duration_ms.is_some()
+    }
+
+    /// The title, with the artist and the album: `None` without a title.
+    fn key(&self) -> Option<MetadataKey> {
+        Some(MetadataKey {
+            title: self.title.clone()?,
+            artist: self.artist.clone(),
+            album: self.album.clone(),
+        })
+    }
+
+    /// Whether `track`, which has this reference's id, may differ from it in length alone: a file
+    /// of a kind whose length was once misread, with a title, and the same tags.
+    fn differs_in_length_alone(&self, track: &IndexedTrack<'_>) -> bool {
+        length_once_misread(&track.track.id.0)
+            && self.title.is_some()
+            && self.title == track.title
+            && self.artist == track.artist
+            && self.album == track.album
     }
 
     fn is_compatible_with(&self, track: &IndexedTrack<'_>) -> bool {
@@ -132,6 +164,8 @@ pub struct Resolver<'a> {
     normalized_by_id: HashMap<&'a str, NormalizedReference>,
     exact_by_id: HashMap<&'a str, usize>,
     metadata_by_key: HashMap<MetadataKey, MetadataCandidates>,
+    /// The title, artist and album several references have: two songs, or two copies of one.
+    shared_keys: HashSet<MetadataKey>,
     ids_preserved: bool,
     ids_trusted: bool,
 }
@@ -171,30 +205,6 @@ impl<'a> Resolver<'a> {
                 exact_by_id.insert(id, index);
             }
         }
-        let ids_preserved = normalized_by_id.iter().all(|(id, reference)| {
-            if !reference.has_identity() {
-                return true;
-            }
-            exact_by_id
-                .get(id)
-                .is_some_and(|i| reference.is_compatible_with(&indexed[*i]))
-        });
-        let mut held = 0usize;
-        let mut fitting = 0usize;
-        for (id, reference) in &normalized_by_id {
-            if !reference.has_identity() {
-                continue;
-            }
-            let Some(index) = exact_by_id.get(id) else {
-                continue;
-            };
-            held += 1;
-            // A reference that gives a length alone fits any track of that length: no evidence.
-            if reference.title.is_some() && reference.is_compatible_with(&indexed[*index]) {
-                fitting += 1;
-            }
-        }
-        let ids_trusted = fitting > 0 && fitting * 2 >= held;
         let mut builders: HashMap<MetadataKey, Vec<usize>> = HashMap::new();
         for (index, item) in indexed.iter().enumerate() {
             let Some(title) = &item.title else { continue };
@@ -219,7 +229,7 @@ impl<'a> Resolver<'a> {
                 add(item.artist.as_ref(), item.album.as_ref());
             }
         }
-        let metadata_by_key = builders
+        let metadata_by_key: HashMap<MetadataKey, MetadataCandidates> = builders
             .into_iter()
             .map(|(key, tracks)| {
                 (
@@ -231,14 +241,79 @@ impl<'a> Resolver<'a> {
                 )
             })
             .collect();
-        Resolver {
+        let mut resolver = Resolver {
             indexed,
             normalized_by_id,
             exact_by_id,
             metadata_by_key,
-            ids_preserved,
-            ids_trusted,
+            shared_keys: HashSet::new(),
+            ids_preserved: false,
+            ids_trusted: false,
+        };
+        let mut keys: HashSet<MetadataKey> = HashSet::new();
+        for key in resolver.normalized_by_id.values().filter_map(|r| r.key()) {
+            if keys.contains(&key) {
+                resolver.shared_keys.insert(key);
+            } else {
+                keys.insert(key);
+            }
         }
+        resolver.ids_trusted = resolver.are_ids_trusted();
+        resolver.ids_preserved = resolver.normalized_by_id.iter().all(|(id, reference)| {
+            !reference.has_identity()
+                || resolver
+                    .exact_by_id
+                    .get(id)
+                    .is_some_and(|i| resolver.still_names(reference, &resolver.indexed[*i]))
+        });
+        resolver
+    }
+
+    fn are_ids_trusted(&self) -> bool {
+        let mut held = 0usize;
+        let mut fitting = 0usize;
+        for (id, reference) in &self.normalized_by_id {
+            if !reference.has_identity() {
+                continue;
+            }
+            let Some(index) = self.exact_by_id.get(id) else {
+                continue;
+            };
+            let track = &self.indexed[*index];
+            // A reference that gives a length alone fits any track of that length: no evidence.
+            if reference.title.is_some() && self.fits(reference, track) {
+                fitting += 1;
+            } else if reference.differs_in_length_alone(track) {
+                // Its length may have been misread then: no evidence against the ids either.
+                continue;
+            }
+            held += 1;
+        }
+        fitting > 0 && fitting * 2 >= held
+    }
+
+    /// Whether `reference` describes `track`, which has its id, on its own evidence. Without the
+    /// length, title, artist and album must all be known and name one song in the backup and one
+    /// in the library: an untagged file is titled by its name, and another computer has its own
+    /// "Track 01.mp3".
+    fn fits(&self, reference: &NormalizedReference, track: &IndexedTrack<'_>) -> bool {
+        reference.is_compatible_with(track)
+            || (reference.differs_in_length_alone(track)
+                && reference.artist.is_some()
+                && reference.album.is_some()
+                && reference.key().is_some_and(|key| {
+                    !self.shared_keys.contains(&key)
+                        && self
+                            .metadata_by_key
+                            .get(&key)
+                            .is_some_and(|found| found.tracks.len() == 1)
+                }))
+    }
+
+    /// [`Self::fits`], or the length alone differs where the ids are this device's.
+    fn still_names(&self, reference: &NormalizedReference, track: &IndexedTrack<'_>) -> bool {
+        self.fits(reference, track)
+            || (self.ids_trusted && reference.differs_in_length_alone(track))
     }
 
     /// True while the backup's ids are this device's: of the described references whose id the
@@ -317,7 +392,7 @@ impl<'a> Resolver<'a> {
         let exact = self.exact_by_id.get(&*reference.original_id).copied();
         if let Some(index) = exact {
             let matches = if normalized.has_identity() {
-                normalized.is_compatible_with(&self.indexed[index])
+                self.still_names(normalized, &self.indexed[index])
             } else {
                 self.ids_preserved
             };
@@ -325,12 +400,7 @@ impl<'a> Resolver<'a> {
                 return Some(self.indexed[index].track.id.0.clone());
             }
         }
-        if let Some(title) = &normalized.title {
-            let key = MetadataKey {
-                title: title.clone(),
-                artist: normalized.artist.clone(),
-                album: normalized.album.clone(),
-            };
+        if let Some(key) = normalized.key() {
             if let Some(found) = self
                 .metadata_by_key
                 .get(&key)
@@ -339,13 +409,18 @@ impl<'a> Resolver<'a> {
                 return Some(self.indexed[found].track.id.0.clone());
             }
         }
-        // The id still names a track of the same length and the description singles out no
-        // other: the tags were edited after the backup. Only on the device that made it.
-        let index = exact?;
-        let saved = normalized.duration_ms?;
-        let current = self.indexed[index].track.duration_ms?;
-        (self.ids_trusted && durations_near(saved, current))
-            .then(|| self.indexed[index].track.id.0.clone())
+        // The id still names a track of the same length, or of the same title where the length may
+        // have been misread, and the description singles out no other: the tags were edited after
+        // the backup. Only on the device that made it.
+        let here = &self.indexed[exact?];
+        let same_length = normalized
+            .duration_ms
+            .zip(here.track.duration_ms)
+            .is_some_and(|(saved, current)| durations_near(saved, current));
+        let same_title = normalized.title.is_some()
+            && normalized.title == here.title
+            && length_once_misread(&here.track.id.0);
+        (self.ids_trusted && (same_length || same_title)).then(|| here.track.id.0.clone())
     }
 }
 
@@ -359,5 +434,15 @@ mod tests {
         assert!(durations_near(3_000, 1_000));
         assert!(!durations_near(1_000, 3_001));
         assert!(durations_near(i64::MAX, i64::MAX - 2_000));
+    }
+
+    #[test]
+    fn the_kinds_of_file_whose_length_was_misread() {
+        for id in ["/m/a.mp3", "C:\\M\\A.OGG", "/m/b.c.aiff", "/m/a.Wav"] {
+            assert!(length_once_misread(id), "{id}");
+        }
+        for id in ["/m/a.flac", "/m/a.m4a", "77", "/m/mp3", "/m.mp3/song", ""] {
+            assert!(!length_once_misread(id), "{id}");
+        }
     }
 }

@@ -4,6 +4,7 @@
 // Kotlin: TagCodec.kt (EditChecks and Digests live in write_plan.rs)
 
 use crate::flac_tag_codec;
+use crate::id3_reading;
 use crate::id3_tag_codec;
 use crate::mp4_tag_codec;
 use crate::ogg_tag_codec;
@@ -47,6 +48,17 @@ impl Codec {
             Codec::Ogg => ogg_tag_codec::read(source),
             Codec::Mp4 => mp4_tag_codec::read(source),
             Codec::Id3 => id3_tag_codec::read(source),
+        }
+    }
+
+    /// The tags as the library takes them: the first of several values where an album would come
+    /// apart by them, and of a file the editor leaves alone what can be read, still refused.
+    pub fn read_first_values(self, source: &dyn Source) -> TagSnapshot {
+        match self {
+            Codec::Flac => flac_tag_codec::read_first_values(source),
+            Codec::Ogg => ogg_tag_codec::read_first_values(source),
+            Codec::Mp4 => mp4_tag_codec::read_first_values(source),
+            Codec::Id3 => id3_tag_codec::read_first_values(source),
         }
     }
 
@@ -154,7 +166,22 @@ pub fn read(source: &dyn RandomAccessSource) -> std::io::Result<Option<TagSnapsh
 }
 
 pub fn read_cover_inner(source: &dyn Source, max_bytes: i32) -> Option<CoverPicture> {
-    let stored = for_source_inner(source)?.read_cover_from(source)?;
+    let codec = for_source_inner(source)?;
+    offered(codec.read_cover_from(source)?, max_bytes)
+}
+
+/// The cover of a file the editor leaves alone, as [`read_cover_inner`] gives that of the others.
+pub fn read_refused_cover(source: &dyn Source, max_bytes: i32) -> Option<CoverPicture> {
+    match for_source_inner(source)? {
+        Codec::Flac => None,
+        Codec::Ogg => offered(ogg_tag_codec::read_refused_cover(source)?, max_bytes),
+        Codec::Mp4 => offered(mp4_tag_codec::read_refused_cover(source)?, max_bytes),
+        Codec::Id3 => id3_reading::read_cover(source, max_bytes),
+    }
+}
+
+/// `stored`, unless it is too large, named by what its bytes probe as.
+pub(crate) fn offered(stored: CoverPicture, max_bytes: i32) -> Option<CoverPicture> {
     if stored.bytes.len() as i64 > i64::from(max_bytes) {
         return None;
     }

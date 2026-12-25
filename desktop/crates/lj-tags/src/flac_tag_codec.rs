@@ -10,6 +10,7 @@
 //! moves. Only a region that cannot hold the edit is laid out anew, with `SPARE_BYTES` spare.
 
 use crate::checksums::{flac_crc8, Crc32};
+use crate::genre_tags;
 use crate::pictures::{CoverTarget, FlacPicture};
 use crate::tag_io::Source;
 use crate::tag_model::{
@@ -246,9 +247,16 @@ pub fn read(source: &dyn Source) -> TagSnapshot {
     read_with(source, vorbis_comments::read_fields)
 }
 
-/// The tags as the library takes them ([`vorbis_comments::read_first_values`]).
+/// The tags as the library takes them ([`vorbis_comments::read_first_values`]), of a file the
+/// editor leaves alone what can be read, still refused.
 pub fn read_first_values(source: &dyn Source) -> TagSnapshot {
-    read_with(source, vorbis_comments::read_first_values)
+    let tags = read_with(source, vorbis_comments::read_first_values);
+    // Refused for where its sound begins alone, it has its fields already.
+    let refused_whole = |reason| tags == TagSnapshot::refused(TagFormat::Flac, "FLAC", reason);
+    if !tags.refusal.is_some_and(refused_whole) {
+        return tags;
+    }
+    genre_tags::refused_comments(source, tags)
 }
 
 fn read_with(source: &dyn Source, fields: fn(&[VorbisEntry]) -> VorbisFieldValues) -> TagSnapshot {

@@ -65,7 +65,12 @@ fn read_from(source: &dyn RandomAccessSource) -> io::Result<TagInfo> {
         ..Default::default()
     };
     let tags = lj_tags::read_tags(source)?;
+    let mut original_year = None;
     if let Some(t) = tags {
+        // The facts below come from tags in good order only.
+        original_year = (t.original_dates.iter())
+            .filter(|_| t.refusal.is_some())
+            .find_map(|d| parse_year(&d.value));
         info.title = t.title;
         set_artists(&mut info, t.artist, t.artists);
         info.album = t.album;
@@ -85,7 +90,9 @@ fn read_from(source: &dyn RandomAccessSource) -> io::Result<TagInfo> {
         info.track_number = t.track_number.and_then(|n| u32::try_from(n).ok());
         info.disc_number = t.disc_number.and_then(|n| u32::try_from(n).ok());
     }
-    info.original_year = lj_tags::read_facts(source).and_then(|f| f.original_year);
+    info.original_year = lj_tags::read_facts(source)
+        .and_then(|f| f.original_year)
+        .or(original_year);
     repair_text(&mut info);
     Ok(info)
 }
@@ -162,5 +169,34 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The ID3v2.2 tag of an old iTunes, which no edit takes, still names the song.
+    #[test]
+    fn a_song_whose_tag_cannot_be_edited_has_its_names() {
+        let mut body = Vec::new();
+        for (id, text) in [
+            (b"TT2", "Song"),
+            (b"TP1", "Artist"),
+            (b"TAL", "Album"),
+            (b"TYE", "1999"),
+            (b"TOR", "1971"),
+            (b"TRK", "4/9"),
+        ] {
+            body.extend_from_slice(id);
+            body.extend_from_slice(&[0, 0, text.len() as u8 + 1, 0]);
+            body.extend_from_slice(text.as_bytes());
+        }
+        let mut file = b"ID3\x02\0\0\0\0\0".to_vec();
+        file.push(body.len() as u8);
+        file.extend(body);
+        file.extend_from_slice(b"\xff\xfb\x90\x64");
+        file.resize(600, 0);
+        let info = read_from(&lj_tags::ByteArraySource::new(&file)).unwrap();
+        assert_eq!(info.title.as_deref(), Some("Song"));
+        assert_eq!(info.artists, ["Artist"]);
+        assert_eq!(info.album.as_deref(), Some("Album"));
+        assert_eq!((info.year, info.original_year), (Some(1999), Some(1971)));
+        assert_eq!(info.track_number, Some(4));
     }
 }

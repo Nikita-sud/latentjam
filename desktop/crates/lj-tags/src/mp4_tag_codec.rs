@@ -120,17 +120,16 @@ pub fn recognizes(head: &[u8]) -> bool {
     head.len() >= 8 && head.get(4..8) == Some(b"ftyp")
 }
 
-/// The file's `moov` as a tree. For anything but `for_reading` it must reproduce its own bytes.
+/// The file's `moov` as a tree. For anything but `for_reading` it must reproduce its own bytes, and
+/// the file must be one whose sound can be found again after an edit.
 fn parse(source: &dyn Source, for_reading: bool) -> Result<Layout, TagRefusal> {
     let atoms = mp4_boxes::top_level(source).ok_or(TagRefusal::Mp4MalformedAtoms)?;
-    if atoms
-        .iter()
-        .any(|a| &a.kind == b"moof" || &a.kind == b"mfra" || &a.kind == b"sidx")
-    {
+    let holds = |kind: &[u8; 4]| !for_reading && atoms.iter().any(|a| &a.kind == kind);
+    if holds(b"moof") || holds(b"mfra") || holds(b"sidx") {
         return Err(TagRefusal::Mp4Fragmented);
     }
     // A top-level ISO meta may carry an iloc that addresses items anywhere in the file.
-    if atoms.iter().any(|a| &a.kind == b"meta") {
+    if holds(b"meta") {
         return Err(TagRefusal::Mp4UnknownOffsetBox);
     }
     let moovs: Vec<&Mp4Atom> = atoms.iter().filter(|a| &a.kind == b"moov").collect();
@@ -155,8 +154,19 @@ fn parse(source: &dyn Source, for_reading: bool) -> Result<Layout, TagRefusal> {
         if !(written && same.same && same.position == bytes.len()) {
             return Err(TagRefusal::Mp4MalformedAtoms);
         }
+        refuse_unmovable(&tree)?;
     }
-    let boxes = mp4_boxes::walk(&tree);
+    Ok(Layout {
+        atoms,
+        moov_atom: atom,
+        moov_bytes: bytes,
+        moov: tree,
+    })
+}
+
+/// Refuses a protected file, and one with a table of offsets no edit knows how to move.
+fn refuse_unmovable(tree: &Mp4Box) -> Result<(), TagRefusal> {
+    let boxes = mp4_boxes::walk(tree);
     for stsd in boxes.iter().filter(|b| &b.kind == b"stsd") {
         // Entries that do not add up could hide the one that marks the file protected.
         let types = sample_entry_types(stsd).ok_or(TagRefusal::Mp4MalformedAtoms)?;
@@ -167,12 +177,7 @@ fn parse(source: &dyn Source, for_reading: bool) -> Result<Layout, TagRefusal> {
     if boxes.iter().any(|b| OFFSET_BOXES.contains(&&b.kind)) {
         return Err(TagRefusal::Mp4UnknownOffsetBox);
     }
-    Ok(Layout {
-        atoms,
-        moov_atom: atom,
-        moov_bytes: bytes,
-        moov: tree,
-    })
+    Ok(())
 }
 
 /// The sample entry types, or `None` unless exactly the declared entries tile the box.
@@ -407,16 +412,30 @@ pub fn read(source: &dyn Source) -> TagSnapshot {
     read_with(source, joined)
 }
 
-/// The tags as the library takes them: the first value of a list.
+/// The tags as the library takes them: the first value of a list, and of a file the editor leaves
+/// alone what can be read, still refused.
 pub fn read_first_values(source: &dyn Source) -> TagSnapshot {
-    read_with(source, text)
+    let tags = read_with(source, text);
+    if tags.editable() {
+        return tags;
+    }
+    match parse(source, true) {
+        Err(_) => tags,
+        Ok(layout) => TagSnapshot {
+            refusal: tags.refusal,
+            ..snapshot(&layout, text)
+        },
+    }
 }
 
 fn read_with(source: &dyn Source, list: fn(&[Mp4Box], &[u8; 4]) -> Option<String>) -> TagSnapshot {
-    let layout = match parse(source, false) {
-        Err(reason) => return TagSnapshot::refused(TagFormat::Mp4, "MP4", reason),
-        Ok(layout) => layout,
-    };
+    match parse(source, false) {
+        Err(reason) => TagSnapshot::refused(TagFormat::Mp4, "MP4", reason),
+        Ok(layout) => snapshot(&layout, list),
+    }
+}
+
+fn snapshot(layout: &Layout, list: fn(&[Mp4Box], &[u8; 4]) -> Option<String>) -> TagSnapshot {
     let items = items(&layout.moov);
     // Every image of every covr item, in order: the first is the cover, the rest are kept.
     let covers: Vec<CoverInfo> = cover_images(items)
@@ -461,7 +480,15 @@ pub fn read_lyrics(source: &dyn Source) -> Option<String> {
 
 /// Parsed as `read` parses, so both name the same picture.
 pub fn read_cover(source: &dyn Source) -> Option<CoverPicture> {
-    let layout = parse(source, false).ok()?;
+    cover_in(&parse(source, false).ok()?)
+}
+
+/// The cover of a file [`read`] refuses, for a reader that changes nothing.
+pub fn read_refused_cover(source: &dyn Source) -> Option<CoverPicture> {
+    cover_in(&parse(source, true).ok()?)
+}
+
+fn cover_in(layout: &Layout) -> Option<CoverPicture> {
     cover_images(items(&layout.moov))
         .first()
         .and_then(|d| cover_picture(d))

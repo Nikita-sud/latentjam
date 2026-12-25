@@ -29,6 +29,7 @@ pub mod genre_tags;
 pub mod id3_codec;
 pub mod id3_facts_prefix;
 pub mod id3_model;
+mod id3_reading;
 pub mod id3_tag_codec;
 pub mod id3_tags;
 pub mod id3_text;
@@ -79,16 +80,14 @@ pub fn read_facts(source: &dyn RandomAccessSource) -> Option<EmbeddedTagFacts> {
 
 /// The file's tags as the library takes them, or `None` when no codec recognises it: as the editor
 /// shows them, but the first value only where an MP4 file stores a genre or an artist as a list, or
-/// a FLAC or Ogg file several album artists.
+/// a FLAC or Ogg file several album artists. A file the editor leaves alone is refused here too, but
+/// with the fields that can be read, which are only to be shown.
 pub fn read_tags(source: &dyn RandomAccessSource) -> std::io::Result<Option<TagSnapshot>> {
-    let read_first_values = match tag_codec::for_source(source)? {
-        Some(Codec::Mp4) => mp4_tag_codec::read_first_values,
-        Some(Codec::Flac) => flac_tag_codec::read_first_values,
-        Some(Codec::Ogg) => ogg_tag_codec::read_first_values,
-        _ => return tag_codec::read(source),
+    let Some(codec) = tag_codec::for_source(source)? else {
+        return Ok(None);
     };
     let reader = tag_io::Reader::new(source);
-    let tags = read_first_values(&reader);
+    let tags = codec.read_first_values(&reader);
     reader.finish(Some(tags))
 }
 
@@ -102,12 +101,18 @@ pub fn read_tags_to_show(source: &dyn RandomAccessSource) -> std::io::Result<Opt
 }
 
 /// The file's cover, at most `max_bytes` long (Kotlin's default is [`MAX_COVER_BYTES`]). For
-/// Matroska and WebM, which no tag codec takes, the cover attachment ([`matroska`]).
+/// Matroska and WebM, which no tag codec takes, the cover attachment ([`matroska`]). A file the
+/// editor leaves alone gives its cover all the same where that can be read.
 pub fn read_cover(
     source: &dyn RandomAccessSource,
     max_bytes: i32,
 ) -> std::io::Result<Option<CoverPicture>> {
-    match tag_codec::read_cover(source, max_bytes)? {
+    if let Some(c) = tag_codec::read_cover(source, max_bytes)? {
+        return Ok(Some(c));
+    }
+    let reader = tag_io::Reader::new(source);
+    let refused = tag_codec::read_refused_cover(&reader, max_bytes);
+    match reader.finish(refused)? {
         Some(c) => Ok(Some(c)),
         None => matroska::read_cover(source, max_bytes),
     }
@@ -118,5 +123,10 @@ pub fn read_lyrics(source: &dyn RandomAccessSource) -> std::io::Result<Option<Ly
     if let Some(comments) = matroska::comments(source)? {
         return Ok(embedded_lyrics::from_comments(Some(&comments)));
     }
-    embedded_lyrics::read(source)
+    if let Some(lyrics) = embedded_lyrics::read(source)? {
+        return Ok(Some(lyrics));
+    }
+    let reader = tag_io::Reader::new(source);
+    let lyrics = id3_reading::read_lyrics(&reader);
+    reader.finish(lyrics)
 }

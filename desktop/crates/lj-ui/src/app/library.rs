@@ -494,38 +494,41 @@ pub fn title_sections(lib: &Lib, tracks: &[lj_library::Track]) -> Sections<usize
 }
 
 /// An artist's songs, an album after the other in the order chosen, each album in its own
-/// (`artistAlbumSections`). Two releases of one title are two chapters; songs of no album close
-/// the page. One album alone has no title over it.
+/// (`artistAlbumSections`). The chapters are the Albums page's own albums: two releases of one title
+/// are two, and so are the artist's own "Live" and another's "Live" they are a guest on. Songs of
+/// no album close the page. One album alone has no title over it.
 pub fn artist_sections(
     lib: &Lib,
     tracks: &[lj_library::Track],
     by: AlbumSort,
     dir: SongSortDirection,
 ) -> Sections<usize> {
-    use lj_library::catalog::{album_title_key, in_album_order, separate_releases};
-    let mut of_title: Vec<Vec<lj_library::Track>> = Vec::new();
-    let mut place: HashMap<Option<String>, usize> = HashMap::new();
+    // The song's album as judged over the whole library, which these songs alone cannot tell.
+    let album_of = |t: &lj_library::Track| lib.songs.get(lib.index_of(t)?)?.album;
+    let mut chapters: Vec<(Option<u32>, Vec<lj_library::Track>)> = Vec::new();
+    let mut place: HashMap<Option<u32>, usize> = HashMap::new();
     for t in tracks {
-        let at = *place.entry(album_title_key(t)).or_insert(of_title.len());
-        if at == of_title.len() {
-            of_title.push(Vec::new());
+        let album = album_of(t);
+        let at = *place.entry(album).or_insert(chapters.len());
+        if at == chapters.len() {
+            chapters.push((album, Vec::new()));
         }
-        of_title[at].push(t.clone());
+        chapters[at].1.push(t.clone());
     }
-    let mut albums: Vec<AlbumGroup> = Vec::new();
-    for group in &of_title {
-        // An album title of nothing but spaces names no album.
-        let title = album_title_key(&group[0]).and(group[0].album.clone());
-        for release in separate_releases(group) {
-            albums.push(AlbumGroup {
-                // The last word of the sort: albums equal in all else stay as they came.
-                key: format!("{:010}", albums.len()),
-                title: title.clone(),
-                artist: None,
-                artwork_uri: None,
-                tracks: in_album_order(&release),
-            });
-        }
+    let mut albums: Vec<AlbumGroup> = (chapters.into_iter())
+        .map(|(album, songs)| AlbumGroup {
+            key: String::new(),
+            title: album.and(songs[0].album.clone()),
+            artist: None,
+            artwork_uri: None,
+            tracks: lj_library::catalog::in_album_order(&songs),
+        })
+        .collect();
+    // Two discs of one title and year can be two chapters: disc 1 comes before disc 2.
+    albums.sort_by_key(|a| a.tracks.first().and_then(|t| t.disc_number).unwrap_or(1));
+    for (n, a) in albums.iter_mut().enumerate() {
+        // The last word of the sort: albums equal in all else stay as they are here.
+        a.key = format!("{n:010}");
     }
     let mut albums = album_sorting::sort(&albums, by, dir);
     albums.sort_by_key(|a| a.title.is_none());
@@ -688,6 +691,80 @@ mod tests {
         assert_eq!(marked.album(0), Some("Loose Tapes"));
         assert_eq!(marked.album(1), Some("Tagged"));
         assert!(marked.tree.node(&folder_key(&a).unwrap()).is_some());
+    }
+
+    /// The chapters of the artist's page by title, A to Z: each title with its songs' titles.
+    fn chapters(l: &Lib, artist: &str) -> Vec<(String, Vec<String>)> {
+        let artist = &l.catalog.artists[l.artist_named(artist).unwrap()];
+        let (by, dir) = (AlbumSort::Title, SongSortDirection::Ascending);
+        let mut out: Vec<(String, Vec<String>)> = Vec::new();
+        for item in &artist_sections(l, &artist.tracks, by, dir).items {
+            match item {
+                Item::Chapter(title) => out.push((title.clone(), Vec::new())),
+                Item::Row(_, i) => out.last_mut().unwrap().1.push(l.title(*i).to_owned()),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// The artist's own "Live" and the "Live" of another they are a guest on are two albums on the
+    /// Albums page and in the count over the artist's page, so they are two chapters of it.
+    #[test]
+    fn an_artists_page_has_the_albums_of_the_albums_page() {
+        let song = |title: &str, by: &str, n: u32| {
+            let mut t = track(title, by, "Live", n);
+            t.album_artist = Some(by.to_owned());
+            t
+        };
+        let mut guest = song("y9", "Y", 9);
+        guest.artists.push("X".into());
+        let mut loose = track("loose", "X", " ", 1);
+        loose.year = None;
+        let songs = vec![
+            song("x1", "X", 1),
+            song("x2", "X", 2),
+            song("y1", "Y", 1),
+            guest,
+            loose,
+        ];
+        let l = Lib::build(Arc::from(songs));
+        assert_eq!(l.catalog.albums.len(), 2);
+        let x = &l.catalog.artists[l.artist_named("X").unwrap()];
+        assert_eq!(x.album_count, 2);
+        let mut shown = chapters(&l, "X");
+        let last = shown.pop().unwrap();
+        assert_eq!(
+            last,
+            (
+                crate::strings::unknown_album().to_string(),
+                vec!["loose".into()]
+            )
+        );
+        shown.sort();
+        let live = |songs: &[&str]| {
+            let songs = songs.iter().map(|s| s.to_string()).collect();
+            ("Live".to_string(), songs)
+        };
+        assert_eq!(shown, [live(&["x1", "x2"]), live(&["y9"])]);
+    }
+
+    /// Two discs that stay two albums (they lie in folders of their own, and a copy of one lies in a
+    /// third) stand in the order of their discs, whichever title comes first.
+    #[test]
+    fn disc_one_stands_before_disc_two_on_an_artists_page() {
+        let song = |title: &str, disc: u32| {
+            let mut t = track(title, "X", "Box", 1);
+            t.path = PathBuf::from(format!("/m/{title}/{title}/song.mp3"));
+            t.id = lj_core::TrackId(t.path.to_string_lossy().into_owned());
+            t.disc_number = Some(disc);
+            t
+        };
+        let songs = vec![song("Alpha", 2), song("Beta", 1), song("Gamma", 2)];
+        let l = Lib::build(Arc::from(songs));
+        assert_eq!(l.catalog.albums.len(), 3);
+        let shown: Vec<String> = chapters(&l, "X").into_iter().flat_map(|c| c.1).collect();
+        assert_eq!(shown, ["Beta", "Alpha", "Gamma"]);
     }
 
     #[test]

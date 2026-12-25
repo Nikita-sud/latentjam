@@ -309,7 +309,7 @@ public class KotlinOracle {
                 + ids(PlaylistSorting.INSTANCE.sort(tracks, by, d, newest, playsOf)));
         }
         StringBuilder auto = new StringBuilder("auto");
-        for (AutoPlaylist a : AutoPlaylists.INSTANCE.build(tracks, playsMap, lastMap, favList)) auto.append(' ').append(a.getKind()).append('|').append(ids(a.getTracks()));
+        for (AutoPlaylist a : AutoPlaylists.INSTANCE.build(tracks, playsMap, lastMap, favList, List.of())) auto.append(' ').append(a.getKind()).append('|').append(ids(a.getTracks()));
         out.println(auto);
 
         out.println("albumorder " + ids(LibraryCatalog.Companion.inAlbumOrder(tracks)));

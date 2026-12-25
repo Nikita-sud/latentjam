@@ -5,6 +5,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use lj_tags::{artist_credits, genre_tags};
 
@@ -529,7 +530,13 @@ fn holds_track_keyed(album: &AlbumGroup, key: &str) -> bool {
     let named = format!("album:v2:{}:", stable_component(Some(&title)));
     key.starts_with(&named)
         && album.tracks.iter().any(|t| {
-            own(AlbumDiscriminator::Artist(name_key(album_owner(t))))
+            let owner = name_key(album_owner(t));
+            let part = |release| own(AlbumDiscriminator::Release(owner.clone(), release));
+            own(AlbumDiscriminator::Artist(owner.clone()))
+                // A disc of a set, saved while each disc's folder was an album of its own, and the
+                // set, saved while another copy of a song of it lay elsewhere.
+                || part(folder_release(t))
+                || disc_set_releases(t).into_iter().any(part)
                 || album_artwork(t).is_some_and(|a| own(AlbumDiscriminator::Artwork(a.into())))
         })
 }
@@ -726,25 +733,185 @@ fn album_groups(tracks: &[Track]) -> Vec<(AlbumIdentity, Vec<Track>)> {
 
 /// One artist's releases that share a title: both number their tracks from one, so a disc and
 /// track number taken twice gives them away. They separate by folder, else by year, whichever
-/// leaves every place taken once. `None` keeps them one album.
+/// leaves every place taken once. A set stored disc by disc takes no place twice and stays whole,
+/// also beside another copy or edition of the title ([`with_disc_folders_joined`]). `None` keeps
+/// them one album.
 fn releases(tracks: &[Track]) -> Option<Vec<(String, Vec<Track>)>> {
     if !takes_a_place_twice(tracks) {
         return None;
     }
-    type ReleaseOf = fn(&TrackDescriptor) -> Option<String>;
-    let keys: [(&str, ReleaseOf); 2] = [
-        ("folder", |t| t.folder_path.clone()),
-        ("year", |t| t.year.map(|y| y.to_string())),
-    ];
-    for (kind, release) in keys {
-        let parts = group_by(tracks.iter().cloned(), |t| {
-            format!("{kind}:{}", stable_component(release(t).as_deref()))
-        });
-        if parts.len() > 1 && parts.iter().all(|(_, g)| !takes_a_place_twice(g)) {
-            return Some(parts);
+    let apart = |parts: &[(String, Vec<Track>)]| {
+        parts.len() > 1 && parts.iter().all(|(_, g)| !takes_a_place_twice(g))
+    };
+    let folders = group_by(tracks.iter().cloned(), |t| folder_release(t));
+    if apart(&folders) {
+        return Some(with_disc_folders_joined(tracks, folders));
+    }
+    let years = group_by(tracks.iter().cloned(), |t| {
+        release_key("year", t.year.map(|y| y.to_string()).as_deref())
+    });
+    apart(&years).then_some(years)
+}
+
+fn release_key(kind: &str, value: Option<&str>) -> String {
+    format!("{kind}:{}", stable_component(value))
+}
+
+fn folder_release(track: &TrackDescriptor) -> String {
+    release_key("folder", track.folder_path.as_deref())
+}
+
+/// The disc folders of one set, by the folder that holds them and what their names have in common.
+fn disc_set_release(parent: &str, name: &str) -> String {
+    if name.is_empty() {
+        return release_key("discs", Some(parent));
+    }
+    // No path has two slashes in a row, so a name is never taken for a folder.
+    release_key("discs", Some(&format!("{parent}//{name}")))
+}
+
+/// Every [`disc_set_release`] the folder of `track` could be a part of.
+fn disc_set_releases(track: &Track) -> Vec<String> {
+    let Some(parent) = parent_folder(track.folder_path.as_deref()) else {
+        return Vec::new();
+    };
+    let of_folder = std::slice::from_ref(track);
+    (DISC_FOLDER_NAMES.iter())
+        .filter_map(|name_of| Some(disc_set_release(&parent, &name_of(of_folder)?)))
+        .collect()
+}
+
+/// `parts`, the tracks of one title by folder, with the discs of one set as one release again: the
+/// folders side by side in one folder whose numbered tracks all state their disc, when no two of
+/// them hold the same disc. Where two do, as two editions side by side or a folder of other music
+/// with a copy in it, the sets are looked for by the folders' names ([`DISC_FOLDER_NAMES`]). A
+/// folder whose tracks name no disc stays on its own.
+fn with_disc_folders_joined(
+    tracks: &[Track],
+    parts: Vec<(String, Vec<Track>)>,
+) -> Vec<(String, Vec<Track>)> {
+    let mut set_of_part: HashMap<String, String> = HashMap::new();
+    let siblings = group_by(
+        parts.iter().filter(|(_, g)| state_their_discs(g)),
+        |(_, g)| parent_folder(g.first().and_then(|t| t.folder_path.as_deref())),
+    );
+    for (parent, mut apart) in siblings {
+        let Some(parent) = parent else { continue };
+        for name_of in DISC_FOLDER_NAMES {
+            for (name, set) in group_by(apart.iter().copied(), |(_, g)| name_of(g)) {
+                let Some(name) = name.filter(|_| set.len() > 1) else {
+                    continue;
+                };
+                let mut taken: HashSet<i32> = HashSet::new();
+                let disc_taken_twice = set.iter().any(|(_, g)| {
+                    let discs: HashSet<i32> = g.iter().filter_map(|t| t.disc_number).collect();
+                    discs.into_iter().any(|disc| !taken.insert(disc))
+                });
+                if disc_taken_twice {
+                    continue;
+                }
+                let release = disc_set_release(&parent, &name);
+                for (part, _) in set {
+                    set_of_part.insert(part.clone(), release.clone());
+                }
+            }
+            apart.retain(|(part, _)| !set_of_part.contains_key(part));
         }
     }
-    None
+    if set_of_part.is_empty() {
+        return parts;
+    }
+    group_by(tracks.iter().cloned(), |t| {
+        let part = folder_release(t);
+        set_of_part.get(&part).cloned().unwrap_or(part)
+    })
+}
+
+/// What the folders of one set have in common, tried in this order: nothing but the folder they
+/// lie in; the whole name but for the disc's number ("Box CD1", "Box CD2"); the name up to that
+/// number, for discs with names of their own ("CD1 - The Beginning", "CD2 - The End"). `None` for
+/// a folder whose name does not tell.
+const DISC_FOLDER_NAMES: [fn(&[Track]) -> Option<String>; 3] =
+    [no_name, name_but_for_disc, name_up_to_disc];
+
+fn no_name(_: &[Track]) -> Option<String> {
+    Some(String::new())
+}
+
+fn name_but_for_disc(tracks: &[Track]) -> Option<String> {
+    let (name, number) = disc_folder(tracks)?;
+    Some(format!("{}#{}", &name[..number.start], &name[number.end..]))
+}
+
+fn name_up_to_disc(tracks: &[Track]) -> Option<String> {
+    let (name, number) = disc_folder(tracks)?;
+    is_disc_mark(&name, number.start).then(|| format!("{}#", &name[..number.start]))
+}
+
+/// The name of these tracks' folder, in lower case, and where their disc's number stands in it;
+/// `None` when it does not.
+fn disc_folder(tracks: &[Track]) -> Option<(String, Range<usize>)> {
+    let mut discs = tracks.iter().filter_map(|t| t.disc_number);
+    let disc = discs.next()?;
+    if discs.any(|d| d != disc) {
+        return None;
+    }
+    let disc = disc.to_string();
+    let folder = plain_folder(tracks.first()?.folder_path.as_deref()?);
+    let name = kt::lowercase(kt::substring_after_last(&folder, '/'));
+    let mut numbers = digit_runs(&name);
+    numbers.retain(|n| name[n.clone()].trim_start_matches('0') == disc);
+    // In "Disc 2 of 2" the first number is the disc's; without such a word it is usually the last.
+    let number = (numbers.iter())
+        .find(|n| is_disc_mark(&name, n.start))
+        .or(numbers.last())?
+        .clone();
+    Some((name, number))
+}
+
+/// Where the runs of the digits 0 to 9 stand in `name`.
+fn digit_runs(name: &str) -> Vec<Range<usize>> {
+    let mut runs: Vec<Range<usize>> = Vec::new();
+    for (at, byte) in name.bytes().enumerate() {
+        if !byte.is_ascii_digit() {
+            continue;
+        }
+        match runs.last_mut() {
+            Some(run) if run.end == at => run.end += 1,
+            _ => runs.push(at..at + 1),
+        }
+    }
+    runs
+}
+
+/// Whether what stands before `at` in `name` ends in a word for a disc.
+fn is_disc_mark(name: &str, at: usize) -> bool {
+    let before = name[..at].trim_end_matches(|c: char| !kt::is_letter(c));
+    ["cd", "disc", "disk", "dvd"]
+        .iter()
+        .any(|mark| before.ends_with(mark))
+}
+
+fn state_their_discs(tracks: &[Track]) -> bool {
+    let mut numbered = tracks.iter().filter(|t| t.track_number.is_some());
+    let first = numbered.next();
+    first.is_some_and(|t| t.disc_number.is_some()) && numbered.all(|t| t.disc_number.is_some())
+}
+
+/// `folder` with `/` between its parts and none around them, whichever separator its system uses.
+fn plain_folder(folder: &str) -> String {
+    let folder = folder.replace('\\', "/");
+    folder.trim_matches('/').to_string()
+}
+
+/// The folder that holds `folder`, empty for one at the top of its storage; `None` when the folder
+/// is not known, or is a whole drive.
+fn parent_folder(folder: Option<&str>) -> Option<String> {
+    let folder = plain_folder(folder?);
+    match folder.rsplit_once('/') {
+        Some((parent, _)) => Some(parent.to_string()),
+        None => (!kt::is_blank(&folder) && !folder.ends_with(':')).then(String::new),
+    }
 }
 
 fn takes_a_place_twice(tracks: &[Track]) -> bool {

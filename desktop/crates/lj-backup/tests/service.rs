@@ -1120,6 +1120,203 @@ fn described(
     }
 }
 
+/// A backup of a device with `songs`: a playlist and hearts of all, a listen of each, the first one
+/// hidden and out of SMART.
+fn backup_of(songs: &[TrackDescriptor]) -> String {
+    let mut source = device(songs.to_vec());
+    let ids: Vec<&str> = songs.iter().map(|t| t.id.0.as_str()).collect();
+    create(&source, "Mix", &ids);
+    source.set_hearts(&ids);
+    for (at, id) in ids.iter().enumerate() {
+        source.record(event(id, 1_001 + at as i64));
+    }
+    source.hide(ids[0]);
+    source.exclusions().exclude_track(&hid(ids[0])).unwrap();
+    source.export()
+}
+
+/// Every list of [`backup_of`] `songs` is on `d` again.
+fn assert_holds_all(d: &Device, songs: &[TrackDescriptor], context: &str) {
+    let ids: Vec<String> = songs.iter().map(|t| t.id.0.clone()).collect();
+    let first = BTreeSet::from([ids[0].clone()]);
+    assert_eq!(ids, only_playlist(d).track_ids, "{context}");
+    assert_eq!(ids, d.hearts(), "{context}");
+    assert_eq!(ids, event_ids(d), "{context}");
+    assert_eq!(first, d.hidden_ids(), "{context}");
+    assert_eq!(first, excluded_ids(d), "{context}");
+}
+
+fn of_length(track: &TrackDescriptor, duration_ms: i64) -> TrackDescriptor {
+    TrackDescriptor {
+        duration_ms: Some(duration_ms),
+        ..track.clone()
+    }
+}
+
+#[test]
+fn a_song_whose_length_an_older_version_misread_keeps_its_places_in_a_restore() {
+    for kind in [
+        "aac", "aif", "aiff", "AIFC", "mp3", "OGG", "oga", "opus", "wav",
+    ] {
+        let long = track(
+            &format!("/m/a.{kind}"),
+            "Song A",
+            "Artist",
+            "Album",
+            968_500,
+        );
+        let retagged = track("/m/b.flac", "song b (live", "Artist", "Album", 200_000);
+        let songs = [long.clone(), retagged.clone()];
+        let old = backup_of(&songs);
+        // The true length, and the other song's tags corrected, which only trusted ids get over.
+        let now = vec![
+            of_length(&long, 240_000),
+            TrackDescriptor {
+                title: Some("Song B (Live)".into()),
+                ..retagged
+            },
+        ];
+        for mode in [MERGE, REPLACE] {
+            let mut d = device(now.clone());
+            let report = d.import(&old, mode);
+            assert_eq!(0, report.unresolved_track_references, "{kind} {mode:?}");
+            assert_holds_all(&d, &songs, &format!("{kind} {mode:?}"));
+        }
+    }
+}
+
+#[test]
+fn a_song_without_tags_and_of_another_length_keeps_its_places_only_where_the_ids_are_known() {
+    let song = TrackDescriptor {
+        duration_ms: Some(243_800),
+        ..titled("/m/Track 01.ogg", "Track 01")
+    };
+    let now = of_length(&song, 240_000);
+    // Another song that did not change shows that the ids are this computer's.
+    let steady = track("/m/b.flac", "Song B", "Artist", "Album", 200_000);
+    let songs = [song.clone(), steady.clone()];
+    let mut here = device(vec![now.clone(), steady]);
+    here.import(&backup_of(&songs), REPLACE);
+    assert_holds_all(&here, &songs, "beside a song that did not change");
+    // Another computer has another "Track 01.ogg".
+    let mut other = device(vec![now]);
+    other.import(&backup_of(&[song]), MERGE);
+    assert!(only_playlist(&other).track_ids.is_empty());
+    assert!(other.hearts().is_empty());
+    assert!(other.events().is_empty());
+}
+
+#[test]
+fn songs_that_differ_in_length_alone_say_nothing_against_the_ids() {
+    // Three files titled by their names: only trusted ids find them.
+    let untagged = |n: i64| TrackDescriptor {
+        duration_ms: Some(100_000 + n * 50_000),
+        ..titled(&format!("/m/{n}.wav"), &format!("Track {n}"))
+    };
+    let steady = track("/m/a.flac", "Song A", "Artist", "Album", 200_000);
+    let songs = [untagged(1), untagged(2), untagged(3), steady.clone()];
+    let old = backup_of(&songs);
+    let mut now: Vec<TrackDescriptor> = songs[..3].iter().map(|t| of_length(t, 40_000)).collect();
+    now.push(steady);
+    let mut d = device(now);
+    d.import(&old, REPLACE);
+    assert_holds_all(&d, &songs, "");
+}
+
+#[test]
+fn another_length_is_another_song_where_the_length_was_never_misread_or_the_tags_differ() {
+    let hearts_after = |saved: &TrackDescriptor, here: TrackDescriptor| {
+        let mut source = device(vec![saved.clone()]);
+        source.set_hearts(&[saved.id.0.as_str()]);
+        let mut d = device(vec![here]);
+        d.import(&source.export(), MERGE);
+        d.hearts()
+    };
+    let mp3 = track("/m/a.mp3", "Song A", "Artist", "Album", 243_800);
+    assert_eq!(
+        ids(&["/m/a.mp3"]),
+        hearts_after(&mp3, of_length(&mp3, 240_000))
+    );
+    for other in [
+        track("/m/a.mp3", "Song Z", "Artist", "Album", 240_000),
+        track("/m/a.mp3", "Song A", "Another", "Album", 240_000),
+        track("/m/a.mp3", "Song A", "Artist", "Live", 240_000),
+    ] {
+        assert!(hearts_after(&mp3, other).is_empty());
+    }
+    for id in ["/m/a.flac", "/m/a.m4a", "77"] {
+        let saved = track(id, "Song A", "Artist", "Album", 243_800);
+        assert!(
+            hearts_after(&saved, of_length(&saved, 240_000)).is_empty(),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn two_songs_of_the_same_tags_are_still_told_apart_by_their_length() {
+    // On another computer the two files have each other's names.
+    let short = track("/m/Interlude.ogg", "Interlude", "Artist", "Album", 40_000);
+    let long = track(
+        "/m/Interlude (2).ogg",
+        "Interlude",
+        "Artist",
+        "Album",
+        60_000,
+    );
+    let old = backup_of(&[short.clone(), long.clone()]);
+    let mut both = device(vec![of_length(&short, 60_000), of_length(&long, 40_000)]);
+    both.import(&old, REPLACE);
+    assert_eq!(
+        ids(&["/m/Interlude (2).ogg", "/m/Interlude.ogg"]),
+        only_playlist(&both).track_ids
+    );
+    let mut one = device(vec![of_length(&short, 60_000)]);
+    let report = one.import(&old, REPLACE);
+    assert_eq!(1, report.unresolved_track_references);
+    let starts: Vec<i64> = one.events().iter().map(|e| e.started_at_ms).collect();
+    assert_eq!(vec![1_002], starts);
+}
+
+#[test]
+fn a_listen_written_with_a_misread_length_is_one_listen_after_a_merge() {
+    let of_kind = |kind: &str| {
+        let id = format!("/m/a.{kind}");
+        let song = track(&id, "Song A", "Artist", "Album", 240_000);
+        let old = of_length(&song, 243_800);
+        // One of this player, and one taken from another service: that one has the song's length
+        // for what was played.
+        let listens = |length: i64| {
+            [
+                ListenEvent::new(hid(&id), 5_001, 60_000, Some(length), false, false),
+                ListenEvent::new(hid(&id), 7_000, length, Some(length), true, false),
+            ]
+        };
+        let mut source = device(vec![old]);
+        for listen in listens(243_800) {
+            source.record(listen);
+        }
+        let mut d = device(vec![song]);
+        for listen in listens(240_000) {
+            d.record(listen);
+        }
+        d.import(&source.export(), MERGE);
+        (d.events(), listens(240_000).to_vec())
+    };
+    for kind in ["opus", "mp3", "wav"] {
+        let (merged, own) = of_kind(kind);
+        assert_eq!(own, merged, "{kind}");
+    }
+    // Another listen of the song is one of its own.
+    let song = track("/m/a.mp3", "Song A", "Artist", "Album", 240_000);
+    let mut source = device(vec![song.clone()]);
+    source.record(event("/m/a.mp3", 5_001));
+    let mut d = device(vec![song]);
+    d.record(event("/m/a.mp3", 5_002));
+    d.import(&source.export(), MERGE);
+    assert_eq!(2, d.events().len());
+}
+
 #[test]
 fn indexed_resolver_preserves_duration_uniqueness_and_ambiguity() {
     let mut d = device(vec![
