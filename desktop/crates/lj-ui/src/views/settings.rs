@@ -11,7 +11,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Background, Color, Length, Padding};
 
-use super::pages::{card, main_area, setting_row, Head};
+use super::pages::{card, main_area, setting_row, setting_words, Head};
 use super::El;
 use crate::app::extra::{Section, X};
 use crate::app::{App, Message};
@@ -20,11 +20,11 @@ use crate::strings as s;
 use crate::theme::styles::{self, Kind};
 use crate::theme::{alpha, Pal, Shape, Type, BODY, CAPTION, MEDIUM, SECONDARY, SEMIBOLD};
 use crate::ui::components::{
-    chip, icon_button, kind_button, label, para, switch, switch_maybe, tip,
+    chip, icon_button, kind_button, kind_button_width, label, para, switch, switch_maybe, tip,
 };
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::{Frame, Mode};
-use crate::ui::widgets::clip::clip;
+use crate::ui::widgets::clip::{clip, width_of};
 use crate::ui::widgets::mirror::{self, bar_at_end, upright};
 
 const NAV: f32 = 300.0;
@@ -465,7 +465,7 @@ pub(super) fn output_level<'a>(app: &'a App) -> El<'a> {
                 kind_button(
                     look,
                     Kind::Tonal,
-                    "\u{2212}0.5",
+                    &s::db_number(-0.5),
                     None,
                     32.0,
                     (pre > -3000).then_some(Message::X(X::Preamp(pre - 50)))
@@ -476,7 +476,7 @@ pub(super) fn output_level<'a>(app: &'a App) -> El<'a> {
                 kind_button(
                     look,
                     Kind::Tonal,
-                    "+0.5",
+                    &s::db_number(0.5),
                     None,
                     32.0,
                     (pre < 0).then_some(Message::X(X::Preamp(pre + 50)))
@@ -525,35 +525,29 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
     let preset_tools = {
         use crate::app::eq_presets::{ep, Ep};
         // A curve that is not heard is not offered for saving: the equalizer must be on.
-        let mut r = row![kind_button(
+        let mut tools = vec![kind_button(
             look,
             Kind::Tonal,
             s::eq_preset_save(),
             None,
             32.0,
-            eq.enabled.then(|| ep(Ep::AskSave))
-        )]
-        .spacing(8);
+            eq.enabled.then(|| ep(Ep::AskSave)),
+        )];
         if playing.is_some() {
-            r = r
-                .push(kind_button(
+            let mut tool = |words, press| {
+                tools.push(kind_button(
                     look,
                     Kind::Text,
-                    s::rename(),
+                    words,
                     None,
                     32.0,
-                    Some(ep(Ep::AskRename)),
-                ))
-                .push(kind_button(
-                    look,
-                    Kind::Text,
-                    s::delete(),
-                    None,
-                    32.0,
-                    Some(ep(Ep::AskDelete)),
+                    Some(press),
                 ));
+            };
+            tool(s::rename(), ep(Ep::AskRename));
+            tool(s::delete(), ep(Ep::AskDelete));
         }
-        r
+        chips_row(tools)
     };
     const SCALE_W: f32 = 44.0;
     let curve_w = (width - 36.0).clamp(200.0, 620.0) - SCALE_W;
@@ -619,7 +613,7 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
         row![
             label(s::bass(), BODY, p.on),
             Space::new().width(Length::Fill),
-            label(format!("{}%", eq.bass / 10), SECONDARY, p.dim)
+            label(crate::i18n::percent(eq.bass / 10), SECONDARY, p.dim)
         ],
         amount(p, eq.enabled, (0.0, 1000.0), eq.bass as f32, 10.0, |x| {
             Message::X(X::EqBass(((x / 10.0).round() * 10.0) as i32))
@@ -659,8 +653,7 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
             chips_row(chips),
             preset_tools,
             row![
-                label(s::freq_response(), BODY, p.on),
-                Space::new().width(Length::Fill),
+                container(para(s::freq_response(), BODY, p.on)).width(Length::Fill),
                 label(s::level_reserve(-headroom), SECONDARY, p.dim)
             ],
             // Low to high is left to right in every language: an axis, not a line of words.
@@ -747,7 +740,7 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
     .into()
 }
 
-fn library<'a>(app: &'a App) -> El<'a> {
+fn library<'a>(app: &'a App, room: f32) -> El<'a> {
     let p = app.look.p;
     let look = app.look;
     let mut folders = column![].spacing(4);
@@ -797,7 +790,7 @@ fn library<'a>(app: &'a App) -> El<'a> {
             column![
                 folders,
                 label(scan_words, SECONDARY, p.dim),
-                row![
+                chips_row(vec![
                     kind_button(
                         look,
                         Kind::Tonal,
@@ -819,8 +812,7 @@ fn library<'a>(app: &'a App) -> El<'a> {
                         (app.scanning.is_none() && !app.library.folders().is_empty())
                             .then_some(Message::Refresh)
                     ),
-                ]
-                .spacing(8),
+                ]),
                 para(s::folder_remove_note(), CAPTION, p.dim),
             ]
             .spacing(12)
@@ -831,7 +823,7 @@ fn library<'a>(app: &'a App) -> El<'a> {
             s::hidden_tracks(),
             column![
                 para(s::hidden_tracks_body(), SECONDARY, p.dim),
-                label(
+                para(
                     if hidden == 0 {
                         s::hidden_tracks_empty().to_string()
                     } else {
@@ -847,7 +839,7 @@ fn library<'a>(app: &'a App) -> El<'a> {
         ),
         // The phone's Library > Audio duplicates, only with SMART on (it compares SMART's vectors).
         if app.settings.smart_enabled {
-            super::duplicates::card_view(app)
+            super::duplicates::card_view(app, room)
         } else {
             Space::new().height(0.0).into()
         },
@@ -900,21 +892,20 @@ fn hidden_list<'a>(app: &'a App) -> El<'a> {
         );
     }
     let more = rows.len().saturating_sub(app.x.hidden_shown);
-    let mut tools = row![kind_button(
+    let mut tools = vec![kind_button(
         app.look,
         Kind::Tonal,
         s::restore_all(),
         Some(Icon::VisibilityOff),
         36.0,
-        Some(Message::X(X::AskRestoreHidden))
-    )]
-    .spacing(8);
+        Some(Message::X(X::AskRestoreHidden)),
+    )];
     if more > 0 {
         let words = format!("+ {}", crate::i18n::count(more as u64));
         let press = Some(Message::X(X::HiddenMore));
-        tools = tools.push(kind_button(app.look, Kind::Text, &words, None, 36.0, press));
+        tools.push(kind_button(app.look, Kind::Text, &words, None, 36.0, press));
     }
-    column![list, tools].spacing(12).into()
+    column![list, chips_row(tools)].spacing(12).into()
 }
 
 fn privacy<'a>(app: &'a App) -> El<'a> {
@@ -1095,7 +1086,7 @@ fn docs<'a>(app: &'a App) -> El<'a> {
 
 /// SMART, as the phone's Intelligence settings: Use SMART, the queue length, artist variety,
 /// Learn from my habits, the exclusions, then the analysis.
-fn smart<'a>(app: &'a App) -> El<'a> {
+fn smart<'a>(app: &'a App, room: f32) -> El<'a> {
     let p = app.look.p;
     let look = app.look;
     let on = app.settings.smart_enabled;
@@ -1182,7 +1173,7 @@ fn smart<'a>(app: &'a App) -> El<'a> {
         // Off, the library is not analysed (as on the phone, whose switch hides all below it).
         col = col.push(smart_status(app));
         col = col.push(analysis(app));
-        col = col.push(smart_tools(app));
+        col = col.push(smart_tools(app, room));
     }
     col.into()
 }
@@ -1226,7 +1217,7 @@ fn smart_status<'a>(app: &'a App) -> El<'a> {
     let stat = |name: &'static str, value: String| {
         El::from(
             row![
-                container(label(name, BODY, p.on)).width(Length::Fill),
+                container(para(name, BODY, p.on)).width(Length::Fill),
                 label(value, BODY, p.dim)
             ]
             .spacing(16)
@@ -1246,10 +1237,29 @@ fn smart_status<'a>(app: &'a App) -> El<'a> {
     )
 }
 
+/// A setting whose button says its title again, in a card with `room` inside: the button beside
+/// the words, or under them where the title would not stay on one line.
+fn tool<'a>(
+    app: &'a App,
+    room: f32,
+    (title, sub): (&'static str, &'static str),
+    kind: Kind,
+    which: Option<Icon>,
+    press: Option<Message>,
+) -> El<'a> {
+    let button = kind_button(app.look, kind, title, which, 36.0, press);
+    let button_w = kind_button_width(kind, title, which.is_some());
+    if width_of(title, BODY) + 16.0 + button_w <= room {
+        return setting_row(app, title, sub, button);
+    }
+    container(column![setting_words(app, title, sub), button].spacing(8))
+        .padding(Padding::from([4.0, 0.0]))
+        .into()
+}
+
 /// "Rebuild SMART analysis" (SettingsScreens.kt:2217-2227) and, in debug builds as on the phone,
 /// "Export SMART log (test)" (SettingsScreens.kt:2167-2181).
-fn smart_tools<'a>(app: &'a App) -> El<'a> {
-    let look = app.look;
+fn smart_tools<'a>(app: &'a App, room: f32) -> El<'a> {
     let page = &app.x.smart;
     let running = crate::app::smart_page::rebuild_blocked(&app.x.analysis.state);
     let sub = if running {
@@ -1258,34 +1268,24 @@ fn smart_tools<'a>(app: &'a App) -> El<'a> {
         s::smart_rebuild_body()
     };
     let rebuild = Message::X(X::Smart(crate::app::smart_page::Sp::AskRebuild));
-    let mut col = column![setting_row(
+    let mut col = column![tool(
         app,
-        s::smart_rebuild(),
-        sub,
-        kind_button(
-            look,
-            Kind::Tonal,
-            s::smart_rebuild(),
-            None,
-            36.0,
-            (!running && !page.rebuilding).then_some(rebuild)
-        )
+        room,
+        (s::smart_rebuild(), sub),
+        Kind::Tonal,
+        None,
+        (!running && !page.rebuilding).then_some(rebuild)
     )]
     .spacing(10);
     if crate::app::smart_page::LOG_EXPORT_SHOWN {
         let export = Message::X(X::Smart(crate::app::smart_page::Sp::Export));
-        col = col.push(setting_row(
+        col = col.push(tool(
             app,
-            s::smart_log_export(),
-            s::smart_log_export_body(),
-            kind_button(
-                look,
-                Kind::Text,
-                s::smart_log_export(),
-                Some(Icon::FileOpen),
-                36.0,
-                (!page.exporting).then_some(export),
-            ),
+            room,
+            (s::smart_log_export(), s::smart_log_export_body()),
+            Kind::Text,
+            Some(Icon::FileOpen),
+            (!page.exporting).then_some(export),
         ));
     }
     card(app, "", col.into())
@@ -1478,13 +1478,14 @@ pub(super) fn bar<'a>(app: &'a App, share: f32) -> El<'a> {
         .into()
 }
 
-fn section<'a>(app: &'a App, width: f32) -> El<'a> {
+/// The open section, in a column `width` wide whose cards have `room` inside.
+fn section<'a>(app: &'a App, width: f32, room: f32) -> El<'a> {
     match app.x.section {
         Section::Appearance => appearance(app),
         Section::Pages => super::page_order::section(app),
         Section::Sound => sound(app, width),
-        Section::Library => library(app),
-        Section::Smart => smart(app),
+        Section::Library => library(app, room),
+        Section::Smart => smart(app, room),
         Section::Privacy => privacy(app),
         Section::Backup => super::backup::section(app),
         Section::About => about(app),
@@ -1545,13 +1546,17 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         .center_y(Length::Fixed(crate::theme::size::HEADER));
         let _ = h;
         let width = f.list_width(false) - 32.0;
-        return main_area(app, head.into(), scroll(app, section(app, width)), false);
+        let room = f.content - 32.0 - 36.0;
+        let body = section(app, width, room);
+        return main_area(app, head.into(), scroll(app, body), false);
     }
     let head = super::pages::header(app, Head::new(s::tab_settings()));
     let width = (f.list_width(false) - NAV - 48.0).min(720.0);
+    // The list and its line, the page's padding, the card's.
+    let room = (f.content - NAV - 9.0 - 32.0).min(720.0) - 36.0;
     let right = column![
         label(name, Type::new(22.0, 28.0, SEMIBOLD), p.on),
-        container(section(app, width)).max_width(720)
+        container(section(app, width, room)).max_width(720)
     ]
     .spacing(14);
     let body = row![

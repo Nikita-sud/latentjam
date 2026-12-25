@@ -498,6 +498,13 @@ impl App {
                 Task::none()
             }
             Message::TogglePanel(p) => {
+                if self.big && self.frame().mode == crate::ui::layout::Mode::Narrow {
+                    // No room beside the big player here: the panel opens in the window under
+                    // it, whatever was open there.
+                    self.big = false;
+                    self.menu = None;
+                    self.panel = None;
+                }
                 self.panel = if self.panel == Some(p) { None } else { Some(p) };
                 if self.big {
                     // In the big player, Lyrics swaps the right card; the queue is always there.
@@ -1348,7 +1355,17 @@ impl App {
         let narrow = self.frame().mode == crate::ui::layout::Mode::Narrow;
         // Narrow, the line on files that are gone does not fit beside the small cover.
         let gone = !self.x.pl_gone.is_empty() && matches!(self.page, Page::Playlist(_));
-        let more = if narrow && gone { 56.0 } else { 0.0 };
+        let mut more = if narrow && gone { 56.0 } else { 0.0 };
+        // Nor does the line that SMART keeps its songs together, above the buttons.
+        let together = match &self.page {
+            Page::Playlist(super::extra::PlRef::User(id)) => {
+                (self.x.stores.playlist(id)).is_some_and(|p| p.include_in_smart)
+            }
+            _ => false,
+        };
+        if narrow && together {
+            more += 24.0;
+        }
         (if narrow { 132.0 } else { 200.0 }) + 24.0 + more
     }
 

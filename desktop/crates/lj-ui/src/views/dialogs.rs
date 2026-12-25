@@ -16,6 +16,7 @@ use crate::app::cover_edit::{Ce, PREVIEW};
 use crate::app::extra::{BulkScope, Dialog, HistoryChoice, DIALOG_FIELD, X};
 use crate::app::tagform::{BulkForm, CoverChoice, CoverField, Field, TagForm};
 use crate::app::{App, Message};
+use crate::i18n::has_rtl;
 use crate::strings as s;
 use crate::theme::styles::{self, Kind};
 use crate::theme::{alpha, Pal, Type, BODY, CAPTION, MEDIUM, REGULAR, SECONDARY, SEMIBOLD};
@@ -23,7 +24,11 @@ use crate::ui::components::{cover, kind_button, label, para, progress};
 use crate::ui::layout::Frame;
 use crate::ui::widgets::clip::clip;
 use crate::ui::widgets::field::field as text_field;
+use crate::ui::widgets::lines::height_of;
 use crate::ui::widgets::mirror::bar_at_end;
+
+/// A dialog's title.
+const TITLE: Type = Type::new(22.0, 28.0, SEMIBOLD);
 
 /// The lyrics' box is at least and at most this high.
 const LYRICS_ROOM: (f32, f32) = (96.0, 220.0);
@@ -75,12 +80,28 @@ fn fields_room(f: &Frame, head: f32) -> f32 {
     (f.height - 96.0 - 36.0 - 40.0 - 40.0 - head).max(120.0)
 }
 
+/// The height left for the scrolling part beside `used` of everything else in the dialog.
+fn room_beside(f: &Frame, used: f32) -> f32 {
+    (f.height - 96.0 - used).max(0.0)
+}
+
+/// The width of a dialog `width` wide inside its padding, as [`modal`] makes it.
+fn inside(f: &Frame, width: f32) -> f32 {
+    width.min(f.width - 32.0).max(280.0) - 48.0
+}
+
 pub(super) fn title<'a>(app: &'a App, t: &str) -> El<'a> {
-    label(
-        t.to_string(),
-        Type::new(22.0, 28.0, SEMIBOLD),
-        app.look.p.on,
-    )
+    if has_rtl(t) {
+        return para(t.to_string(), TITLE, app.look.p.on);
+    }
+    // A name in it may be one word longer than the dialog is wide.
+    text(t.to_string())
+        .size(TITLE.size)
+        .line_height(text::LineHeight::Absolute(TITLE.line.into()))
+        .font(TITLE.font)
+        .color(app.look.p.on)
+        .wrapping(text::Wrapping::WordOrGlyph)
+        .into()
 }
 
 /// A dialog's answers at its end side; those that do not fit in a line go under it.
@@ -122,7 +143,7 @@ fn field<'a>(
     });
     let mut col = column![label(caption.to_string(), CAPTION, p.dim), input].spacing(6);
     if let Some(e) = error {
-        col = col.push(label(e.to_string(), CAPTION, p.err));
+        col = col.push(para(e.to_string(), CAPTION, p.err));
     }
     col.width(Length::Fill).into()
 }
@@ -233,7 +254,7 @@ fn eq_preset_dialog<'a>(
             ]
             .spacing(8);
             if let Some(note) = note {
-                col = col.push(label(note, CAPTION, if error { p.err } else { p.dim }));
+                col = col.push(para(note, CAPTION, if error { p.err } else { p.dim }));
             }
             column![
                 col,
@@ -556,6 +577,9 @@ fn tags_dialog<'a>(
     let width = 640.0f32.min(f.width - 32.0);
     let wide = width >= 520.0;
     let mut body = column![head].spacing(18);
+    // The buttons keep their height however long the error is: the fields give way to it.
+    let said = error.map_or(0.0, |e| 18.0 + height_of(e, SECONDARY, inside(f, 640.0)));
+    let room = fields_room(f, 72.0).min(room_beside(f, 86.0 + 18.0 + 18.0 + 40.0 + said));
     match form {
         None if error.is_none() => body = body.push(label(s::reading_file(), BODY, p.dim)),
         None => {}
@@ -573,7 +597,7 @@ fn tags_dialog<'a>(
                     .style(styles::scrollbar(p))
                     .height(Length::Shrink),
                 ))
-                .max_height(fields_room(f, 72.0)),
+                .max_height(room),
             )
         }
     }
@@ -649,6 +673,9 @@ fn bulk_dialog<'a>(
         label(s::bulk_files(count), SECONDARY, p.dim)
     ]
     .spacing(14);
+    // The title, the count and the buttons with their gaps, and the error, however long.
+    let said = error.map_or(0.0, |e| 14.0 + height_of(e, SECONDARY, inside(f, 640.0)));
+    let used = 28.0 + 14.0 + 18.0 + 14.0 + 14.0 + 40.0 + said;
     match form {
         None if error.is_none() => body = body.push(label(s::reading_file(), BODY, p.dim)),
         None => {}
@@ -738,6 +765,9 @@ fn bulk_dialog<'a>(
                     .spacing(8),
                 );
             }
+            // The bar and its words while it saves.
+            let bar = if saving { 44.0 } else { 0.0 };
+            let room = fields_room(f, 48.0 + if saving { 32.0 } else { 0.0 });
             body = body.push(
                 container(bar_at_end(
                     scrollable(container(col).padding(Padding {
@@ -749,7 +779,7 @@ fn bulk_dialog<'a>(
                     .style(styles::scrollbar(p))
                     .height(Length::Shrink),
                 ))
-                .max_height(fields_room(f, 48.0 + if saving { 32.0 } else { 0.0 })),
+                .max_height(room.min(room_beside(f, used + bar))),
             );
         }
     }
@@ -780,7 +810,7 @@ fn bulk_dialog<'a>(
                     .style(styles::scrollbar(p))
                     .height(Length::Shrink),
             ))
-            .max_height(fields_room(f, 80.0)),
+            .max_height(fields_room(f, 80.0).min(room_beside(f, used + 34.0))),
         );
         body = body.push(buttons(vec![kind_button(
             look,
@@ -1151,7 +1181,8 @@ fn m3u_dialog<'a>(app: &'a App, f: &Frame, offer: &'a crate::app::m3u::Offer) ->
     let any = playlists > 0;
     let body = column![
         column![
-            title(app, &offer.title()),
+            // A file's name, as long as it likes: the list under it keeps its room.
+            clip(offer.title(), TITLE).color(p.on),
             label(offer.found_line(), BODY, p.dim),
         ]
         .spacing(4),
@@ -1460,6 +1491,8 @@ fn failures_dialog<'a>(app: &'a App, f: &Frame) -> El<'a> {
             p.dim,
         ));
     }
+    let words = height_of(s::analysis_problems_body(), BODY, inside(f, 560.0));
+    let room = room_beside(f, 28.0 + 3.0 * 20.0 + 40.0 + words);
     let body = column![
         title(app, s::analysis_problems()),
         para(s::analysis_problems_body(), BODY, p.dim),
@@ -1473,7 +1506,7 @@ fn failures_dialog<'a>(app: &'a App, f: &Frame) -> El<'a> {
             .style(styles::scrollbar(p))
             .height(Length::Shrink)
         ),)
-        .max_height(fields_room(f, 48.0)),
+        .max_height(fields_room(f, 48.0).min(room)),
         buttons(vec![
             kind_button(
                 look,

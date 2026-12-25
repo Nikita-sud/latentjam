@@ -16,6 +16,8 @@ mod dialogs;
 mod duplicates;
 #[cfg(test)]
 mod eq_preset_shots;
+#[cfg(test)]
+mod fits_tests;
 mod folders;
 mod foryou;
 #[cfg(test)]

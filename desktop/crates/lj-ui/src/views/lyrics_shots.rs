@@ -432,6 +432,57 @@ fn the_lyrics_button_shows_only_for_a_song_with_lyrics_or_while_the_panel_is_ope
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A narrow big player has no card for the words: the button there opens them in the window under
+/// it, also when they were open beside a wide one made narrow since.
+#[test]
+fn the_lyrics_and_the_queue_open_from_a_narrow_big_player() {
+    let root = scratch("lyrics-narrow");
+    let r = renderer();
+    let (mut a, _) = App::boot(deps(&root));
+    let first = TrackDescriptor::from(&tracks()[0]);
+    let id = first.id.0.clone();
+    a.ps.track = Some(first);
+    let _ = a.update(Message::Lyrics(id, Some(song_words())));
+    let words_shown = |a: &App| {
+        let mut root = a.view();
+        let mut tree = Tree::new(&root);
+        let node = root
+            .as_widget_mut()
+            .layout(&mut tree, &r, &Limits::new(Size::ZERO, a.size));
+        let mut seen = Seen::default();
+        root.as_widget_mut()
+            .operate(&mut tree, Layout::new(&node), &r, &mut seen);
+        seen.list.is_some()
+    };
+    let (narrow, wide) = (Size::new(700.0, 600.0), Size::new(1280.0, 800.0));
+    let lyrics = || Message::TogglePanel(Panel::Lyrics);
+
+    a.size = narrow;
+    let _ = a.update(Message::BigPlayer(true));
+    let _ = a.update(lyrics());
+    assert_eq!((a.big, a.panel), (false, Some(Panel::Lyrics)));
+    assert!(words_shown(&a));
+    let _ = a.update(lyrics());
+    assert_eq!((a.big, a.panel), (false, None));
+
+    a.size = wide;
+    let _ = a.update(Message::BigPlayer(true));
+    let _ = a.update(lyrics());
+    assert_eq!((a.big, a.panel), (true, Some(Panel::Lyrics)));
+    assert!(words_shown(&a));
+    a.size = narrow;
+    assert!(!words_shown(&a));
+    let _ = a.update(lyrics());
+    assert_eq!((a.big, a.panel), (false, Some(Panel::Lyrics)));
+    assert!(words_shown(&a));
+
+    let _ = a.update(Message::BigPlayer(true));
+    let _ = a.update(Message::TogglePanel(Panel::Queue));
+    assert_eq!((a.big, a.panel), (false, Some(Panel::Queue)));
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The texts of the window's overlays (the scrub bubble, an open tooltip) as laid out now.
 fn floating(r: &iced::Renderer, app: &App) -> Vec<(String, Rectangle)> {
     struct Texts(Vec<(String, Rectangle)>);

@@ -386,7 +386,7 @@ pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
             info = info.push(
                 row![
                     icon(Icon::Mark, 15.0, p.smart, true),
-                    label(s::keep_together_note(), CAPTION, p.dim)
+                    clip(s::keep_together_note(), CAPTION).color(p.dim)
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),

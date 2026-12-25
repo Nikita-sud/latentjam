@@ -18,7 +18,7 @@ use std::sync::Arc;
 const DAY: i64 = 86_400_000;
 
 /// Listens of (track, days ago), each heard whole and started from `parent`.
-fn log(data: &Path, now: i64, parent: &str, listens: &[(&str, i64)]) {
+pub(super) fn log(data: &Path, now: i64, parent: &str, listens: &[(&str, i64)]) {
     let mut events: Vec<_> = (listens.iter().enumerate())
         .map(|(i, (id, days))| ListenEvent {
             track_id: TrackId::new(*id),
@@ -42,7 +42,7 @@ fn log(data: &Path, now: i64, parent: &str, listens: &[(&str, i64)]) {
         .expect("history written");
 }
 
-fn page(root: &Path, period: Period) -> App {
+pub(super) fn page(root: &Path, period: Period) -> App {
     let (mut a, _) = App::boot(deps(root));
     a.set_clock(super::smart_shots::stand_clock());
     let lib = Arc::new(Lib::build(Arc::from(tracks())));
