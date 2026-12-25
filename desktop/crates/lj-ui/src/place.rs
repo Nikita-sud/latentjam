@@ -23,8 +23,10 @@ pub struct Place {
 /// Sizes beyond this are a damaged file, not a window.
 const MAX_SIDE: f32 = 16_384.0;
 
-/// Windows says a minimised window is at about (-32000, -32000), which is no place on a screen.
-const FAR_OFF: f32 = -10_000.0;
+/// Windows says a minimised window is at (-32000, -32000) in pixels, which is no place on a screen.
+/// Its largest scaling is 500 %, which makes that -6400 here; no window is this far both left of
+/// and above the main screen.
+const FAR_OFF: f32 = -5_000.0;
 
 /// Whether a window can have this size: Windows says a minimised one has none.
 pub fn is_size(width: f32, height: f32) -> bool {
@@ -192,8 +194,9 @@ mod tests {
     #[test]
     fn a_minimised_window_has_no_size_and_no_place() {
         assert!(!is_size(0.0, 0.0) && !is_size(800.0, 0.0) && is_size(800.0, 600.0));
-        // As Windows reports it, at 100 % and at 200 %.
-        assert!(!is_position(-32_000.0, -32_000.0) && !is_position(-16_000.0, -16_000.0));
+        // As Windows reports it, at 100 % and at its largest scaling, 500 %.
+        assert!(!is_position(-32_000.0, -32_000.0) && !is_position(-6_400.0, -6_400.0));
+        assert!(is_position(-3_840.0, -2_160.0));
         assert!(is_position(-12_000.0, 40.0) && is_position(40.0, -12_000.0));
         let p = Place::parse("1000x700-32000-32000", MIN).unwrap();
         assert_eq!((p.width, p.height, p.at), (1000.0, 700.0, None));
