@@ -14,8 +14,9 @@
 //! never flattened: with a into b and b into c, a leads to c, and to b again once b is shown.
 //!
 //! The payload is the phone's: one merge a line, `m1|`, the copy's id and the survivor's in hex,
-//! oldest first, at most [`MAX_MERGES`] and 262,144 characters. Device-local, like the phone's: a
-//! backup does not carry it (the ids are this device's).
+//! oldest first. It holds more of them than the phone's (2,000 and 262,144 characters): an id here
+//! is a whole path, and a merge that left the record would have a restore hide the track that was
+//! kept. Device-local, like the phone's: a backup does not carry it (the ids are this device's).
 
 use std::collections::{HashMap, HashSet};
 
@@ -25,8 +26,8 @@ use crate::kt;
 /// The data folder's file of the merges.
 pub const DUPLICATE_MERGES_FILE: &str = "duplicate_merges.txt";
 /// The most merges kept; past it the oldest leave first.
-pub const MAX_MERGES: usize = 2_000;
-const MAX_PAYLOAD_CHARS: usize = 262_144;
+pub const MAX_MERGES: usize = 100_000;
+const MAX_PAYLOAD_CHARS: usize = 64 * 1024 * 1024;
 const PREFIX: &str = "m1|";
 
 /// Which merged-away copy went into which track (`DuplicateMergeMap`), oldest first.
@@ -99,11 +100,6 @@ fn hex_to_id(hex: &str) -> Option<String> {
     String::from_utf8(kt::field_hex_bytes(hex)?).ok()
 }
 
-fn put(merges: &mut Vec<(String, String)>, copy: String, survivor: String) {
-    merges.retain(|(c, _)| *c != copy);
-    merges.push((copy, survivor));
-}
-
 /// The stored merges, oldest first. A line that cannot be read costs that line only.
 fn read(payload: Option<&str>) -> Vec<(String, String)> {
     let mut merges = Vec::new();
@@ -125,9 +121,17 @@ fn read(payload: Option<&str>) -> Vec<(String, String)> {
         if copy == survivor {
             continue;
         }
-        // Put last again: a copy named twice counts once, as its newer line says.
-        put(&mut merges, copy, survivor);
+        merges.push((copy, survivor));
     }
+    // A copy named twice counts once, as its newer line says.
+    let mut seen = HashSet::with_capacity(merges.len());
+    let newest: Vec<bool> = merges
+        .iter()
+        .rev()
+        .map(|(copy, _)| seen.insert(copy.as_str()))
+        .collect();
+    let mut newest = newest.into_iter().rev();
+    merges.retain(|_| newest.next().unwrap_or(false));
     let excess = merges.len().saturating_sub(MAX_MERGES);
     merges.drain(..excess);
     merges
@@ -161,17 +165,38 @@ pub fn decode(payload: Option<&str>) -> MergeMap {
 /// survivor's own earlier merges lead back to the copy, they are the ones dropped: it is a track
 /// of the library now, or the finder could not have kept it.
 pub fn remember(payload: Option<&str>, merged: &[(String, String)]) -> String {
-    let mut merges = read(payload);
+    // By copy: when it was merged (its place in the list) and into which track.
+    let mut merges: HashMap<String, (usize, String)> = read(payload)
+        .into_iter()
+        .enumerate()
+        .map(|(at, (copy, survivor))| (copy, (at, survivor)))
+        .collect();
+    let mut at = merges.len();
     for (copy, survivor) in merged {
         if copy == survivor || copy.is_empty() || survivor.is_empty() {
             continue;
         }
-        merges.retain(|(c, _)| c != copy);
-        if MergeMap::of(merges.clone()).survivor(survivor) == *copy {
-            merges.retain(|(c, _)| c != survivor);
+        merges.remove(copy);
+        let mut end = survivor;
+        // No chain is longer than there are merges, but a circle in a damaged record.
+        for _ in 0..merges.len() {
+            match merges.get(end) {
+                Some((_, next)) => end = next,
+                None => break,
+            }
         }
-        put(&mut merges, copy.clone(), survivor.clone());
+        if end == copy {
+            merges.remove(survivor);
+        }
+        merges.insert(copy.clone(), (at, survivor.clone()));
+        at += 1;
     }
+    let mut merges: Vec<(usize, (String, String))> = merges
+        .into_iter()
+        .map(|(copy, (at, survivor))| (at, (copy, survivor)))
+        .collect();
+    merges.sort_unstable_by_key(|(at, _)| *at);
+    let merges: Vec<(String, String)> = merges.into_iter().map(|(_, m)| m).collect();
     encode(&merges)
 }
 
@@ -315,6 +340,30 @@ mod tests {
         )));
         assert_eq!(1, again.len());
         assert_eq!("elsewhere", again.survivor(odd));
+    }
+
+    #[test]
+    fn a_big_merge_of_long_paths_is_kept_whole() {
+        let path = |i: usize, name: &str| {
+            format!("/Volumes/Музыка/Исполнитель {i}/Альбом {i}/{i:02} Песня {i}{name}.flac")
+        };
+        let many: Vec<(String, String)> =
+            (0..3_000).map(|i| (path(i, " (1)"), path(i, ""))).collect();
+        let stored = remember(Some(&remember(None, &many[..1_000])), &many[1_000..]);
+        assert!(stored.len() > 262_144);
+        let map = decode(Some(&stored));
+        assert_eq!(3_000, map.len());
+        assert_eq!(path(0, ""), map.survivor(&path(0, " (1)")));
+        assert!(map.copies().eq(many.iter().map(|(copy, _)| copy.as_str())));
+    }
+
+    #[test]
+    fn a_copy_named_twice_counts_as_its_newer_line_says() {
+        let line = |c: &str, s: &str| format!("m1|{}|{}", kt::hex(c), kt::hex(s));
+        let stored = [line("a", "b"), line("x", "y"), line("a", "c")].join("\n");
+        let map = decode(Some(&stored));
+        assert_eq!(["x", "a"], map.copies().collect::<Vec<_>>()[..]);
+        assert_eq!("c", map.survivor("a"));
     }
 
     #[test]
