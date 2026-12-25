@@ -30,7 +30,7 @@ use lj_history::types::TrackId;
 use std::sync::Arc;
 
 fn h2<'a>(app: &'a App, t: &str) -> El<'a> {
-    container(label(
+    container(para(
         t.to_string(),
         Type::new(18.0, 24.0, SEMIBOLD),
         app.look.p.on,
@@ -48,11 +48,7 @@ fn card<'a>(app: &'a App, title: &str, inner: El<'a>) -> El<'a> {
     let p = app.look.p;
     let mut col = column![].spacing(12);
     if !title.is_empty() {
-        col = col.push(label(
-            title.to_string(),
-            Type::new(16.0, 22.0, MEDIUM),
-            p.on,
-        ));
+        col = col.push(para(title.to_string(), Type::new(16.0, 22.0, MEDIUM), p.on));
     }
     container(col.push(inner))
         .padding(18)
@@ -67,7 +63,7 @@ fn note<'a>(app: &'a App, t: &str) -> El<'a> {
 
 /// A heading inside a card.
 fn sub<'a>(app: &'a App, t: &str) -> El<'a> {
-    label(t.to_string(), BODY.weight(MEDIUM), app.look.p.on)
+    para(t.to_string(), BODY.weight(MEDIUM), app.look.p.on)
 }
 
 /// Songs named by the page that are in the library now, in its order; a row plays them all from
@@ -390,7 +386,7 @@ fn hero<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
     ]
     .spacing(4);
     if let Some(compare) = compare {
-        col = col.push(label(compare, SECONDARY, p.dim));
+        col = col.push(para(compare, SECONDARY, p.dim));
     }
     col = col.push(Space::new().height(8));
     col = col.push(

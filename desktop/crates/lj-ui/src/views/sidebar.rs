@@ -10,7 +10,7 @@ use super::El;
 use crate::app::{App, Message, Page, SEARCH_FIELD};
 use crate::strings as s;
 use crate::theme::{size, styles, Type, BODY, BRAND, CAPTION, REGULAR, SEMIBOLD};
-use crate::ui::components::{icon_button_under, kbd, label, primary_key, tip};
+use crate::ui::components::{icon_button_under, kbd, label, para, primary_key, tip};
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::{Frame, Mode};
 use crate::ui::widgets::field::field as text_field;
@@ -117,7 +117,7 @@ fn analysis(app: &App) -> Option<El<'_>> {
         _ => return None,
     };
     let inner = column![
-        label(words, CAPTION, p.dim),
+        para(words, CAPTION, p.dim),
         super::settings::bar(app, st.done as f32 / st.total as f32),
     ]
     .spacing(6);

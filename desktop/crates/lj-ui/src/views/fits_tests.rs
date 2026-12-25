@@ -18,7 +18,7 @@ use crate::app::tagform::{BulkForm, TagForm};
 use crate::app::{App, Message, Page, Panel};
 use crate::i18n::Lang;
 use crate::strings as s;
-use crate::theme::{Type, BODY, MEDIUM};
+use crate::theme::{Type, BODY, CAPTION, MEDIUM, SEMIBOLD};
 use crate::ui::widgets::clip::width_of;
 
 /// A button's words.
@@ -323,6 +323,67 @@ fn the_level_steps_and_the_bass_are_in_the_languages_figures() {
         }
     }
     let _ = a.update(Message::SetLanguage(Some(Lang::En)));
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_analysis_line_is_whole_in_every_language() {
+    use lj_app_analysis::State;
+    let root = scratch("fits-analysis");
+    let r = renderer();
+    let mut a = window(&root);
+    a.size = Size::new(1280.0, 800.0);
+    every_language(&mut a, |a, lang| {
+        a.x.analysis.done = 48_213;
+        a.x.analysis.total = 51_907;
+        for (state, words) in [
+            (State::Running, s::analysis_sidebar(48_213, 51_907)),
+            (State::Paused, s::analysis_sidebar_paused().to_string()),
+            (
+                State::WaitingBattery,
+                s::analysis_waiting_battery().to_string(),
+            ),
+        ] {
+            a.x.analysis.state = state;
+            Laid::of(&r, a).whole(&words, CAPTION, lang);
+        }
+    });
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_statistics_headings_are_whole_in_every_language() {
+    use crate::app::stats::Period;
+    let root = scratch("fits-stats");
+    let r = renderer();
+    let now = super::smart_shots::stand_clock().now_ms();
+    let mut listens: Vec<(&str, i64)> = (0..30).map(|d| ("s01", d)).collect();
+    listens.extend([("s02", 200), ("s03", 400), ("s03", 900)]);
+    super::stats_shots::log(&root.join("data"), now, "", &listens);
+    let mut a = super::stats_shots::page(&root, Period::All);
+    let read = a.x.stats.clone().expect("statistics").expect("read");
+    let mut data = (*read).clone();
+    data.habits.slipping_away_locked = true;
+    let stuck = lj_history::insights::RankedName {
+        name: "Ferris Light".into(),
+        plays: 4,
+        played_ms: 800_000,
+        subtitle: None,
+        track_id: None,
+    };
+    data.period_insights.stuck_artists = vec![stuck];
+    let data = Arc::new(data);
+    every_window(&mut a, |a, at| {
+        a.x.stats = Some(Ok(Arc::clone(&data)));
+        let laid = Laid::of(&r, a);
+        let card = Type::new(16.0, 22.0, MEDIUM);
+        laid.whole(s::stats_activity_over_time(), card, at);
+        laid.whole(s::stats_more_appears(), card, at);
+        laid.whole(s::stats_stuck_recent(), BODY.weight(MEDIUM), at);
+        laid.whole(s::stats_over_time(), Type::new(18.0, 24.0, SEMIBOLD), at);
+    });
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }
