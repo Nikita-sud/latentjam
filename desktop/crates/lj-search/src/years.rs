@@ -172,9 +172,10 @@ impl SearchYears {
     /// `anii` / `jaren` / `lata` / `década` (`anni '80`). A bare `80` or `85` is not a time. The
     /// decades `00s` to `20s` and the years `'00` to `'29` are this century's.
     pub fn parse(query: &str) -> Option<SearchYears> {
-        // `split(Regex("\\s+"))`: Java's `\s` is the ASCII whitespace only.
+        // `split(Regex("\\s+"))`: Android's `\s` has the spaces of Unicode too, the wide one of
+        // Japanese typing among them.
         let tokens: Vec<&str> = kt::trim(query)
-            .split([' ', '\t', '\n', '\u{0B}', '\u{0C}', '\r'])
+            .split(kt::is_whitespace)
             .filter(|t| !t.is_empty())
             .collect();
         for index in 0..tokens.len() {

@@ -226,3 +226,15 @@ fn a_credit_of_very_many_names_asks_the_list_a_bounded_number_of_times() {
     assert_eq!(band, found[400]);
     assert_eq!(vec![whole.clone()], split(&whole, &knowing(&[&whole])));
 }
+
+#[test]
+fn guests_are_told_apart_by_any_space() {
+    assert_eq!(
+        vec!["歌手A", "歌手B"],
+        split("歌手A\u{3000}feat.\u{3000}歌手B", &nobody())
+    );
+    assert_eq!(
+        vec!["Jay", "Kanye"],
+        split("Jay\u{A0}feat. Kanye", &nobody())
+    );
+}

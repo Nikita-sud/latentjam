@@ -53,6 +53,7 @@ fn a_decade_reads_in_english_russian_and_the_other_app_languages() {
         "80'ler",
         "80-talet",
         "80年代",
+        "\u{3000}80年代\u{3000}",
         "80년대",
     ] {
         assert_eq!(SearchYears::parse(q), years(1980, 1989, ""), "{q}");
@@ -160,4 +161,17 @@ fn a_lyric_hit_from_another_year_does_not_answer_a_year_query() {
         },
     );
     assert!(result.is_empty());
+}
+
+/// The wide space of Japanese typing and the space that does not break part words too.
+#[test]
+fn a_year_is_read_beside_any_space() {
+    assert_eq!(
+        SearchYears::parse("80年代\u{3000}ロック"),
+        years(1980, 1989, "ロック")
+    );
+    assert_eq!(
+        SearchYears::parse("rock\u{A0}80s"),
+        years(1980, 1989, "rock")
+    );
 }

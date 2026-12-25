@@ -3,8 +3,8 @@
 
 // Kotlin: ArtistCredits.kt (library package)
 //
-// The Kotlin regexes are matched by hand. On the JVM, `\s` is ASCII whitespace
-// [ \t\n\x0B\f\r], and Kotlin's IGNORE_CASE also turns on Unicode case folding.
+// The Kotlin regexes are matched by hand. On Android `\s` has the spaces of Unicode too, and
+// Kotlin's IGNORE_CASE also turns on Unicode case folding.
 
 use crate::kt;
 
@@ -64,9 +64,9 @@ const WEAK_WORDS: [&str; 6] = ["&", "and", "и", "+", "/", "with"];
 /// credit aside: every span of a tag of thousands of names would take minutes.
 const MAX_NAME_PIECES: usize = 32;
 
-/// JVM regex `\s`.
+/// Android's regex `\s`.
 fn is_space(c: char) -> bool {
-    matches!(c, ' ' | '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r')
+    kt::is_whitespace(c)
 }
 
 /// Case-insensitive match of `word` at `at`, as JVM CASE_INSENSITIVE | UNICODE_CASE compares
