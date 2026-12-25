@@ -32,9 +32,11 @@
 //! ALAC, a quarter of the short block for Vorbis); where one timestamp leaves more than one
 //! grid point open (Vorbis with 128- or 256-sample short blocks at 1 ms ticks) the decode
 //! starts further back, and again further back while the timestamps leave it open. FLAC
-//! frames carry their own sample numbers. The output after a seek is then the decode from the
-//! start's, sample for sample for the codecs whose decode carries no state past the warm-up
-//! (Vorbis, FLAC, PCM, MPEG, ALAC); Opus and AAC restart from a pre-roll and converge.
+//! frames carry their own sample numbers, counted here from the first packet's; where they
+//! start again (files joined without encoding again) the timestamps say so, to about a tick.
+//! The output after a seek is then the decode from the start's, sample for sample for the
+//! codecs whose decode carries no state past the warm-up (Vorbis, FLAC, PCM, MPEG, ALAC); Opus
+//! and AAC restart from a pre-roll and converge.
 #![forbid(unsafe_code)]
 
 mod codecs;
@@ -126,6 +128,11 @@ pub struct MkvDecoder<R> {
     /// Played-timeline position of the next sample the codec gives; `None` until a block start
     /// after a seek says it.
     pos: Option<i64>,
+    /// Added to the positions the packets themselves say: not 0 in a part of the file whose
+    /// numbers do not go on from the first packet's.
+    shift: i64,
+    /// Samples the current block has given so far; `None` after a damaged packet in it.
+    into_block: Option<i64>,
     /// Output before this position is dropped (the delay, a seek's pre-roll).
     discard_before: i64,
     warmup_left: usize,
@@ -281,6 +288,8 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
             delay,
             preroll: ns_to_samples(preroll_ns, rate).min(10 * rate as i64),
             pos: None,
+            shift: 0,
+            into_block: None,
             discard_before: 0,
             warmup_left: 0,
             offset: (0, 0),
@@ -432,6 +441,39 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
         }
     }
 
+    /// The played-timeline position of a packet that says itself it is at `number`, `into`
+    /// samples after the start of a block with timestamp `ts`. Lost packets move number and
+    /// timestamp alike. A number that neither goes on from the packet before nor is near the
+    /// timestamp belongs to another count (files joined, or a piece cut out, without encoding
+    /// again): the packet is then where the one before ended, or where its timestamp says.
+    fn numbered_pos(&mut self, number: i64, ts: i64, into: Option<i64>) -> i64 {
+        let number = number - self.delay;
+        let here = number + self.shift;
+        let Some(into) = into else {
+            return here;
+        };
+        if self.pos == Some(here) {
+            return here;
+        }
+        let (lo, hi) = self.block_window(ts);
+        let (lo, hi) = (lo.saturating_add(into), hi.saturating_add(into));
+        let near = |at: i64, by: i64| lo.saturating_sub(by) <= at && at <= hi.saturating_add(by);
+        // A second, as in `learn_offset`, and half a percent for timestamps that run slightly
+        // fast or slow (a packet's length rounded to the tick, added up).
+        let slack = self.rate as i64 + lo.saturating_abs() / 200;
+        if near(here, slack) {
+            return here;
+        }
+        let at = match self.pos {
+            Some(p) if near(p, self.window_width()) => p,
+            // Back in the part the first packet's count holds for.
+            _ if near(number, slack) => number,
+            _ => self.block_pos(ts).saturating_add(into),
+        };
+        self.shift = at - number;
+        at
+    }
+
     /// Decodes until some output is pending; `false` at the end.
     fn decode_next(&mut self) -> Result<bool> {
         let ch = self.channels;
@@ -445,6 +487,7 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
                     Ok(Some(b)) => {
                         self.block = Some(b);
                         self.next_frame = 0;
+                        self.into_block = Some(0);
                     }
                     Ok(None) => {
                         self.settle();
@@ -469,8 +512,10 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
             if self.pkt.len() < n * ch {
                 self.pkt.resize(n * ch, 0.0);
             }
+            let into = self.into_block;
+            self.into_block = into.filter(|_| n > 0).map(|x| x + n as i64);
             if let Some(p) = self.codec.exact_position() {
-                self.pos = Some(p as i64 - self.delay);
+                self.pos = Some(self.numbered_pos(p, b.timestamp, into));
                 self.warmup_left = 0;
                 self.anchor = None;
             } else if self.pos.is_none() {
@@ -590,6 +635,7 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
         let from = target.saturating_add(self.delay).saturating_sub(margin);
         let from_start = if from <= 0 {
             self.demux.rewind();
+            self.shift = 0;
             true
         } else {
             let ns = from as i128 * 1_000_000_000 / self.rate as i128;
