@@ -88,7 +88,7 @@ impl Laid {
     }
 
     /// The button that says `words`, `height` high and wide enough for them.
-    fn button(&self, words: &str, height: f32, at: &str) -> Rectangle {
+    fn button(&self, words: &str, height: f32, at: &str) {
         // A button holds a box that holds the row of its icon and words.
         let found = (self.texts.iter().rev()).find(|(t, ..)| t == words);
         let (_, text, around) = found.unwrap_or_else(|| panic!("{at}: no button {words:?}"));
@@ -102,7 +102,6 @@ impl Laid {
             text.width + SLACK >= need,
             "{at}: {words:?} needs {need}, has {text:?}"
         );
-        button
     }
 }
 
@@ -207,7 +206,7 @@ fn the_settings_titles_and_buttons_fit_in_every_language() {
     let r = renderer();
     let mut a = window(&root);
     a.settings.smart_enabled = true;
-    a.scanning = Some(lj_core::ScanProgress::default());
+    a.scanning = Some(lj_core::library::ScanProgress::default());
     let songs = tracks();
     let copy = |n: usize| lj_duplicates::DuplicateCopy {
         track: lj_library::TrackDescriptor::new(songs[n].id.0.as_str()),
