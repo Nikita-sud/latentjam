@@ -504,3 +504,20 @@ fn a_row_of_broken_files_is_told_of_at_once() {
     }
     assert_eq!(session.opener_mut().asked(), ["x", "y", "b"]);
 }
+
+/// A drive that was away and is back: its songs play one after another again, not one per press.
+#[test]
+fn songs_that_were_away_follow_one_another_once_they_are_back() {
+    let opener = TestOpener::default().with("a", level(4_800, 0.1));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.play(row(&["a", "b", "c"]), 0);
+    run(&mut session, &mut renderer, 9_600, 48);
+    assert_eq!(shown(&session), (false, 0, Some("a".into())));
+    let specs = &mut session.opener_mut().specs;
+    specs.insert("b".into(), level(4_800, 0.2));
+    specs.insert("c".into(), level(48_000, 0.3));
+    session.resume();
+    let out = left(&run(&mut session, &mut renderer, 9_600, 48));
+    assert_eq!(shown(&session), (true, 2, Some("c".into())));
+    assert_eq!(out[9_599], 0.3);
+}

@@ -393,7 +393,8 @@ pub struct PlaybackSession<O: SourceOpener> {
     /// or none is left: thousands may fail in a row, each opened apart from the others.
     failures_ahead: Vec<PlaybackFailure>,
     /// Tracks that would not open while choosing the track after the current one: not tried again
-    /// for that until the queue is replaced, so a settings change does not report them anew.
+    /// for that until the queue is replaced or a row is started, so a settings change does not
+    /// report them anew.
     failed_ahead: HashSet<TrackId>,
     /// The renderer is paused and is to play the row being opened ([`play_row_on`](Self::play_row_on)).
     resume_with_row: bool,
@@ -1327,6 +1328,8 @@ impl<O: SourceOpener> PlaybackSession<O> {
     /// Opens `place`, or the first row that opens from it on as `search` says, from its start. When
     /// none does, false, and everything stays as it is: what sounds goes on.
     fn start_row(&mut self, place: &Place, search: Search) -> bool {
+        // Files that were not there may be by now (a drive plugged in again).
+        self.failed_ahead.clear();
         let size = self.queue.len() as i32;
         let row = place.row as i32;
         let direction = if search == Search::Previous { -1 } else { 1 };
