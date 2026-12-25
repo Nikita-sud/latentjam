@@ -12,7 +12,7 @@ use iced::advanced::widget::{Id, Operation, Tree};
 use iced::{Rectangle, Size};
 
 use super::sound_shots::{deps, renderer, scratch, tracks};
-use crate::app::extra::{BulkScope, Dialog, Section, X};
+use crate::app::extra::{BulkScope, Dialog, PlRef, Section, X};
 use crate::app::library::Lib;
 use crate::app::tagform::{BulkForm, TagForm};
 use crate::app::{App, Message, Page, Panel};
@@ -31,6 +31,7 @@ const SLACK: f32 = 1.5;
 #[derive(Default)]
 struct Laid {
     texts: Vec<(String, Rectangle, Vec<Rectangle>)>,
+    boxes: Vec<Rectangle>,
     around: Vec<Rectangle>,
     last: Option<Rectangle>,
 }
@@ -46,6 +47,7 @@ impl Operation for Laid {
 
     fn container(&mut self, _id: Option<&Id>, bounds: Rectangle) {
         self.last = Some(bounds);
+        self.boxes.push(bounds);
     }
 
     fn text(&mut self, _id: Option<&Id>, bounds: Rectangle, text: &str) {
@@ -384,6 +386,35 @@ fn the_statistics_headings_are_whole_in_every_language() {
         laid.whole(s::stats_stuck_recent(), BODY.weight(MEDIUM), at);
         laid.whole(s::stats_over_time(), Type::new(18.0, 24.0, SEMIBOLD), at);
     });
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Play stays round at the top of a playlist that SMART keeps together, beside a small cover too.
+#[test]
+fn a_kept_together_playlists_play_button_is_round_in_a_narrow_window() {
+    let root = scratch("fits-playlist");
+    let r = renderer();
+    let mut a = window(&root);
+    let ids: Vec<String> = tracks()[..3].iter().map(|t| t.id.0.clone()).collect();
+    let mine = a.x.stores.create_playlist("Mine", &ids).unwrap().id;
+    let _ = a.update(Message::Go(Page::Playlist(PlRef::User(mine.clone()))));
+    for together in [false, true] {
+        if together {
+            let _ = a.update(Message::X(X::ToggleSmart(mine.clone())));
+        }
+        for width in [1280.0, 700.0, 560.0] {
+            a.size = Size::new(width, 800.0);
+            let laid = Laid::of(&r, &a);
+            let note = (laid.texts.iter()).any(|(t, ..)| t == s::keep_together_note());
+            assert_eq!(note, together, "{width}");
+            // The hero's Play is 52 across; the player at the bottom has its own.
+            let round = laid.boxes.iter().any(|b| {
+                b.y < 400.0 && (b.width - 52.0).abs() < 0.1 && (b.height - 52.0).abs() < 0.1
+            });
+            assert!(round, "{width}, together: {together}");
+        }
+    }
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }
