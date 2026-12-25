@@ -68,11 +68,12 @@ pub fn header<'a>(app: &'a App, h: Head<'a>) -> El<'a> {
     let back = if h.back { 36.0 + 14.0 } else { 0.0 };
     let shuffle = if h.shuffle { 14.0 + 40.0 } else { 0.0 };
     let right: f32 = h.right.iter().map(|(_, w)| 14.0 + w).sum();
-    // What the name, the sort control and the count have between them, each part 14 from the next.
-    let mut room = content - left - 20.0 - back - shuffle - right - 14.0;
+    // What the name, the sort control and the count have between them, each part 14 from the next;
+    // lines take whole pixels, which is what the last 2 are for.
+    let mut room = content - left - 20.0 - back - shuffle - right - 14.0 - 2.0;
     // Where even the name's going leaves the sort control too little, its field is in the tooltip.
     let mid = h.mid.map(|m| match m.short {
-        Some(short) if room < m.whole.1 + 2.0 => short,
+        Some(short) if room < m.whole.1 => short,
         _ => m.whole,
     });
     if let Some((_, w)) = &mid {
@@ -610,15 +611,21 @@ fn albums<'a>(app: &'a App, f: &Frame) -> El<'a> {
         selection_header(app)
     } else {
         let mut h = Head::new(s::tab_albums());
-        h.mid = Some(sort_pill(
-            app,
-            label_s,
-            app.album_sort.1 == lj_library::SongSortDirection::Descending,
-        ));
+        if !app.lib.catalog.albums.is_empty() {
+            h.mid = Some(sort_pill(
+                app,
+                label_s,
+                app.album_sort.1 == lj_library::SongSortDirection::Descending,
+            ));
+            h.shuffle = true;
+        }
         h.count = Some(s::albums(app.lib.catalog.albums.len()));
-        h.shuffle = true;
         header(app, h)
     };
+    if app.lib.catalog.albums.is_empty() {
+        // Songs there are, and none names an album.
+        return main_area(app, head, empty_state(p, s::no_albums(), "", None), false);
+    }
     let grid = album_grid(app);
     let cell = grid.cell;
     let side = (cell - 16.0).max(40.0);

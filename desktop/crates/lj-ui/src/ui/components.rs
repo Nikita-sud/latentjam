@@ -273,7 +273,7 @@ pub fn kind_button<'a, M: Clone + 'a>(
 pub fn kind_button_width(kind: Kind, words: &str, icon: bool) -> f32 {
     let pad = if kind == Kind::Text { 10.0 } else { 16.0 };
     let icon = if icon { 18.0 + 8.0 } else { 0.0 };
-    2.0 * pad + icon + width_of(words, CHIP)
+    2.0 * pad + icon + width_of(words, CHIP).ceil()
 }
 
 /// A button's words, and a chip's.
@@ -281,7 +281,7 @@ const CHIP: Type = Type::new(13.0, 18.0, MEDIUM);
 
 /// The width of a [`chip`] with all its words.
 pub fn chip_width(words: &str, on: bool) -> f32 {
-    2.0 * 12.0 + if on { 16.0 + 6.0 } else { 0.0 } + width_of(words, CHIP)
+    2.0 * 12.0 + if on { 16.0 + 6.0 } else { 0.0 } + width_of(words, CHIP).ceil()
 }
 
 /// A filter chip (32 high): selected = chip surface and a check; else a 1 px line.

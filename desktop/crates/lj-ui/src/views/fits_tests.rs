@@ -1101,7 +1101,7 @@ fn names_buttons_and_sentences_are_whole_beside_the_queue() {
     a.settings.smart_enabled = true;
     a.panel = Some(Panel::Queue);
     let mut bare = window(&root);
-    bare.library.add_folder(music);
+    assert!(bare.library.add_folder(music).unwrap());
     bare.x.scanned_once = true;
     bare.scanning = None;
     bare.panel = Some(Panel::Queue);

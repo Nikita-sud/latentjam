@@ -710,7 +710,8 @@ fn the_for_you_page_draws_its_hero_its_rows_and_its_states() {
             iced::keyboard::Modifiers::empty(),
         ));
     };
-    let (_, none) = render(&mut r, &a, "fy-3-wide-dark-no-keys", None);
+    let mut fonts = crate::ui::widgets::clip::font_version();
+    let (_, mut none) = render(&mut r, &a, "fy-3-wide-dark-no-keys", None);
     let ring = a.focus_ring();
     let width = a.size.width as usize;
     press(&mut a, Named::ArrowDown);
@@ -730,7 +731,19 @@ fn the_for_you_page_draws_its_hero_its_rows_and_its_states() {
         Some(2),
         "Right, Right: the first row's second card"
     );
-    let (_, card) = render(&mut r, &a, "fy-3b-wide-dark-keys-down-right-right", None);
+    let (_, mut card) = render(&mut r, &a, "fy-3b-wide-dark-keys-down-right-right", None);
+    // Another test that sets up the fonts of its language meanwhile draws the page's words anew.
+    for _ in 0..20 {
+        let now = crate::ui::widgets::clip::font_version();
+        if now == fonts {
+            break;
+        }
+        fonts = now;
+        a.fy.cursor = None;
+        none = render(&mut r, &a, "fy-3-wide-dark-no-keys", None).1;
+        a.fy.cursor = Some(2);
+        card = render(&mut r, &a, "fy-3b-wide-dark-keys-down-right-right", None).1;
+    }
     let ((x0, y0, x1, y1), coloured) =
         difference(&none, &card, width, ring).expect("the card's ring shows");
     // One card's box, below the hero: nothing else on the page changed.
