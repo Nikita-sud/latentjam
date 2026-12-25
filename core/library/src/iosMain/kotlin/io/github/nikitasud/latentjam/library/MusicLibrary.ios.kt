@@ -6,6 +6,7 @@ package io.github.nikitasud.latentjam.library
 
 import io.github.nikitasud.latentjam.library.tags.GenreTags
 import io.github.nikitasud.latentjam.library.tags.Mp4Boxes
+import io.github.nikitasud.latentjam.library.tags.RandomAccessSource
 import io.github.nikitasud.latentjam.library.tags.TagCodecs
 import io.github.nikitasud.latentjam.library.tags.TextRepair
 import io.github.nikitasud.latentjam.library.tags.cleanGenre
@@ -771,6 +772,7 @@ internal class IosMusicLibrary(
                 }
             }
         }
+        if (artwork == null) artwork = coverOfAnotherType(absolutePath)
 
         val seconds = trueOggSeconds(absolutePath) ?: CMTimeGetSeconds(asset.duration)
         return ImportedFileTags(
@@ -798,6 +800,16 @@ internal class IosMusicLibrary(
             ),
             coverFile = artwork?.let { cacheArtwork(it, onNotWritten = { coverNotWritten += relativePath }) },
         )
+    }
+
+    /**
+     * The cover of the FLAC or Ogg file at [path] by the tag editor's reader; null for any other file, and where there
+     * is none. AVFoundation hands out only a picture typed as the front cover (iOS 26.5), and ffmpeg types the one it
+     * writes as "other": such a song had its cover in the editor and nowhere else.
+     */
+    private fun coverOfAnotherType(path: String): NSData? {
+        if (path.substringAfterLast('.', "").lowercase() !in VORBIS_COMMENT_EXTENSIONS) return null
+        return withFile(path) { source -> TagCodecs.readCover(source) }?.bytes?.toNSData()
     }
 
     /**
@@ -840,7 +852,7 @@ internal class IosMusicLibrary(
         forEach { raw ->
             val item = raw as? AVMetadataItem ?: return@forEach
             // An ID3v2.2 item has no identifier (iOS 26.5), only its key.
-            val name = item.identifier?.substringAfterLast('/') ?: item.key as? String ?: return@forEach
+            val name = item.identifier?.substringAfterLast('/') ?: (item.key as Any?) as? String ?: return@forEach
             val at = names.indexOfFirst { it.equals(name, ignoreCase = true) }
             if (at < 0 || at >= foundAt) return@forEach
             found = item.stringValue.knownOrNull() ?: return@forEach
@@ -997,6 +1009,7 @@ internal class IosMusicLibrary(
 
         /** File name extensions of the Ogg container. */
         val OGG_EXTENSIONS = setOf("opus", "ogg", "oga")
+        val VORBIS_COMMENT_EXTENSIONS = OGG_EXTENSIONS + "flac"
 
         /** The raw names of a year, in order of preference; the last is ID3v2.2's, whose names have three letters. */
         val YEAR_NAMES = listOf("DATE", "YEAR", "TYE")
@@ -1047,6 +1060,32 @@ internal fun endsBlank(path: String): Boolean {
         val tail = ByteArray(minOf(size, BLANK_TAIL_BYTES).toInt())
         val read = tail.usePinned { pread(file, it.addressOf(0), tail.size.toULong(), size - tail.size) }
         return read == tail.size.toLong() && tail.all { it == 0.toByte() }
+    } finally {
+        posixClose(file)
+    }
+}
+
+/** [block] on the file at [path], open for as long as it runs; null when it cannot be opened. */
+@OptIn(ExperimentalForeignApi::class)
+private fun <T> withFile(path: String, block: (RandomAccessSource) -> T): T? {
+    val file = posixOpen(path, O_RDONLY)
+    if (file < 0) return null
+    try {
+        return block(object : RandomAccessSource {
+            override val length: Long = maxOf(lseek(file, 0L, SEEK_END), 0L)
+
+            override fun read(offset: Long, count: Int): ByteArray? {
+                if (offset < 0 || count < 0 || offset > length - count) return null
+                val bytes = ByteArray(count)
+                var done = 0
+                while (done < count) {
+                    val more = bytes.usePinned { pread(file, it.addressOf(done), (count - done).toULong(), offset + done) }
+                    if (more <= 0L) return null
+                    done += more.toInt()
+                }
+                return bytes
+            }
+        })
     } finally {
         posixClose(file)
     }

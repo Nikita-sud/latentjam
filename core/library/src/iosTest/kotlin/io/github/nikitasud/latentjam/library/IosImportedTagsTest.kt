@@ -4,7 +4,9 @@
  */
 package io.github.nikitasud.latentjam.library
 
+import io.github.nikitasud.latentjam.library.tags.Base64Codec
 import io.github.nikitasud.latentjam.library.tags.ByteArraySink
+import io.github.nikitasud.latentjam.library.tags.FlacPicture
 import io.github.nikitasud.latentjam.library.tags.Mp4Fixtures
 import io.github.nikitasud.latentjam.library.tags.OggFixtures
 import io.github.nikitasud.latentjam.library.tags.OggPages
@@ -115,6 +117,31 @@ class IosImportedTagsTest {
             val track = scanned("song.opus", silentOpus(40, listOf("ALBUM" to "Album"), packetSize))
             val length = assertNotNull(track.durationMs)
             assertTrue(length in 39_900L..40_100L, "$length ms")
+        }
+    }
+
+    @Test
+    fun aCoverIsFoundWhetherItIsTypedAsTheFrontOneOrAsAnother() {
+        // A PNG of one black dot.
+        val image = Base64Codec.decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR42mNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==",
+        )!!
+        val root = NSTemporaryDirectory() + "latentjam-cover-test-${NSUUID().UUIDString}"
+        assertTrue(manager.createDirectoryAtPath("$root/caches", true, null, null))
+        assertTrue(manager.createDirectoryAtPath("$root/music", true, null, null))
+        try {
+            for (type in listOf(FlacPicture.FRONT_COVER, FlacPicture.OTHER)) {
+                val picture = FlacPicture(type, "image/png", "", 1, 1, 8, 0, image)
+                val song = silentOpus(2, listOf("ALBUM" to "Album", "METADATA_BLOCK_PICTURE" to Base64Codec.encode(picture.encode())))
+                assertTrue(manager.createFileAtPath("$root/music/$type.opus", song.toNSData(), null))
+            }
+            assertTrue(manager.createFileAtPath("$root/music/none.opus", silentOpus(2, listOf("ALBUM" to "Album")).toNSData(), null))
+            val covers = IosMusicLibrary(caches = { "$root/caches" }).scan("$root/music").associate { it.fileName to it.artworkUri }
+            assertNotNull(covers.getValue("3.opus"))
+            assertEquals(covers.getValue("3.opus"), covers.getValue("0.opus"))
+            assertNull(covers.getValue("none.opus"))
+        } finally {
+            manager.removeItemAtPath(root, null)
         }
     }
 
