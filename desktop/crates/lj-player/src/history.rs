@@ -131,6 +131,9 @@ pub struct HistoryRecorder {
     /// Tests: the held listens' files cannot be removed (a busy file on Windows).
     #[cfg(test)]
     held_delete_fails: bool,
+    /// Tests: a listen appended to the held file is written, and then not synced.
+    #[cfg(test)]
+    held_sync_fails: bool,
     /// Tests: [`HistoryRecorder::forget`] ends after this many of its steps, as a power cut would.
     #[cfg(test)]
     stops_after: Option<usize>,
@@ -216,6 +219,8 @@ impl HistoryRecorder {
             data_dir: data_dir.to_path_buf(),
             #[cfg(test)]
             held_delete_fails: false,
+            #[cfg(test)]
+            held_sync_fails: false,
             #[cfg(test)]
             stops_after: None,
         };
@@ -1017,13 +1022,20 @@ impl HistoryRecorder {
         }
         if let Some(held) = self.held.as_mut() {
             // Kept on disk at once, beside the log (no restore touches that file); in memory
-            // only when that fails. SMART's log hears of it now, in its order among the states.
-            match self.held_file.append(&event.serialize()) {
-                Ok(()) => self.held_on_disk = true,
-                Err(e) => {
-                    eprintln!("[history] a held listen is kept in memory only: {e}");
-                    held.push(event.clone());
-                }
+            // too when that fails. SMART's log hears of it now, in its order among the states.
+            let kept = self.held_file.append(&event.serialize());
+            #[cfg(test)]
+            let kept = if self.held_sync_fails {
+                Err(std::io::Error::other("not synced (test)"))
+            } else {
+                kept
+            };
+            // Also when it failed: the line may be there all the same, not synced. Whoever adds
+            // the listen from memory looks in the file first.
+            self.held_on_disk = true;
+            if let Err(e) = kept {
+                eprintln!("[history] a held listen is kept in memory too: {e}");
+                held.push(event.clone());
             }
             self.smart_log.on_listen(&event, by_pause, at_ms);
             return;
@@ -1656,6 +1668,29 @@ mod tests {
         let recorder = HistoryRecorder::in_directory(&dir);
         assert_eq!(ids(&recorder), ["a"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The first held listen's append fails at its sync, the line written: the listen is kept in
+    /// memory too, and neither a quit nor the end of the restore writes it a second time.
+    #[test]
+    fn a_held_listen_written_but_not_synced_is_counted_once() {
+        for quits in [true, false] {
+            let dir = scratch(&format!("held-unsynced-{quits}"));
+            let mut recorder = HistoryRecorder::in_directory(&dir);
+            recorder.hold();
+            recorder.held_sync_fails = true;
+            recorder.write(listen("a", 3_000), false, 3_000);
+            assert_eq!(recorder.held.as_ref().map(Vec::len), Some(1));
+            if quits {
+                recorder.quit();
+            } else {
+                recorder.release();
+            }
+            drop(recorder);
+            let recorder = HistoryRecorder::in_directory(&dir);
+            assert_eq!(ids(&recorder), ["a"], "quits: {quits}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     /// Makes `path` refuse appends, as long as what is returned lives: the file is made read-only

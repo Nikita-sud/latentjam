@@ -19,6 +19,13 @@ pub trait HistoryStore: Send {
     /// Appends one line durably (the store frames it).
     fn append(&mut self, line: &str) -> io::Result<()>;
 
+    /// After an [append](Self::append) that failed: hands the lines it left in the log all the
+    /// same to [consume] (its line whole when only the sync failed, or a part of it), without
+    /// reading the rest of the log. The default is for a store whose failed append adds nothing.
+    fn read_failed_append(&mut self, _consume: &mut dyn FnMut(&str)) -> io::Result<()> {
+        Ok(())
+    }
+
     /// Hands every line to [consume] in order.
     fn read_each(&mut self, consume: &mut dyn FnMut(&str)) -> io::Result<()>;
 
@@ -234,16 +241,24 @@ impl<S: HistoryStore> ListeningHistory<S> {
         Ok(inner)
     }
 
-    /// Appends one finished listening session. Published only after the append succeeded.
+    /// Appends one finished listening session. Published only once it is in the log: after an
+    /// append that failed, what it left there all the same (a line written, then not synced) is,
+    /// so that a caller that tries again can see whether the listen is there. The append's error
+    /// is returned either way.
     pub fn record(&self, event: ListenEvent) -> Result<()> {
-        {
+        let appended = {
             let mut inner = self.loaded()?;
-            inner.store.append(&event.serialize())?;
-            inner.aggregates.add(&event);
-            inner.events.push(Arc::new(event));
-        }
+            let appended = inner.store.append(&event.serialize());
+            if appended.is_ok() {
+                inner.aggregates.add(&event);
+                inner.events.push(Arc::new(event));
+            } else if !take_failed_append(&mut inner) {
+                return appended.map_err(Error::Io);
+            }
+            appended
+        };
         self.changed();
-        Ok(())
+        appended.map_err(Error::Io)
     }
 
     /// Per-track aggregates over the whole log, in order of each track's first line; a copy.
@@ -486,6 +501,38 @@ fn read_log<S: HistoryStore>(inner: &mut Inner<S>) -> io::Result<()> {
     inner.newer = newer;
     inner.loaded = true;
     Ok(())
+}
+
+/// Adds to memory the lines a failed append left in the log, read as [read_log] reads them;
+/// whether there was a listen among them. When they cannot be read, memory stays as it was.
+fn take_failed_append<S: HistoryStore>(inner: &mut Inner<S>) -> bool {
+    let mut lines: Vec<String> = Vec::new();
+    let read = inner
+        .store
+        .read_failed_append(&mut |line| lines.push(line.to_owned()));
+    if read.is_err() {
+        return false;
+    }
+    let before = inner.events.len();
+    let mut reader = ListenReader::default();
+    for line in lines {
+        match reader.read(&line) {
+            Some(event) => {
+                inner.aggregates.add(&event);
+                let event = Arc::new(event);
+                if is_later_format(&line) {
+                    inner.newer.push(NewerLine {
+                        event: Arc::clone(&event),
+                        line: line.into_boxed_str(),
+                    });
+                }
+                inner.events.push(event);
+            }
+            None if line.trim().is_empty() => {}
+            None => inner.unread.push(line.into_boxed_str()),
+        }
+    }
+    inner.events.len() > before
 }
 
 /// Rounds of "the log changed meanwhile, read it again" one rewrite goes through before it gives
