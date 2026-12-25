@@ -1990,6 +1990,36 @@ fn a_song_whose_drive_was_away_is_tried_again_with_the_same_library() {
     assert_eq!(r.spawned.load(Ordering::SeqCst), 0);
 }
 
+/// The stored vectors were cut short after the pass (a disk error, a power cut): the same library
+/// is no reason to leave them so.
+#[test]
+fn a_damaged_analysis_is_repaired_at_the_next_start_with_the_same_library() {
+    let music = Scratch::new("cut-music");
+    let data = Scratch::new("cut-data");
+    let tracks = library(&music.0, &["a.mp3", "b.mp3"]);
+    let r = rig(&data.0, Duration::from_millis(1));
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    drop(r);
+    let cut = std::fs::read_dir(&data.0)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            let name = p.file_name().unwrap().to_string_lossy();
+            name.starts_with("smart_index") && !name.ends_with(".manifest.bin")
+        })
+        .unwrap();
+    let whole = std::fs::read(&cut).unwrap();
+    std::fs::write(&cut, &whole[..whole.len() / 2]).unwrap();
+    assert!(Library::open_dir(&data.0).counts()[0] < 2);
+    let r = rig(&data.0, Duration::from_millis(1));
+    r.analysis.set_library(tracks.into(), [], true);
+    wait_for(&r.analysis, "done again", |s| s.state == State::Done);
+    assert_eq!(r.spawned.load(Ordering::SeqCst), 1);
+    drop(r);
+    assert_eq!(Library::open_dir(&data.0).counts()[0], 2);
+}
+
 #[test]
 fn a_pass_whose_last_save_failed_is_done_again_at_the_next_start() {
     let music = Scratch::new("nosave-music");

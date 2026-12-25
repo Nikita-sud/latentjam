@@ -312,6 +312,32 @@ struct LastPass {
     analysed: usize,
     total: usize,
     failed: Vec<String>,
+    /// The analysis files as the pass left them ([`store_files`]).
+    #[serde(default)]
+    stores: Vec<(String, u64)>,
+}
+
+/// The names and lengths of the analysis' tables in `dir`, by name. A table that is missing or
+/// cut short since a pass ended shows here without reading any.
+fn store_files(dir: &Path) -> Vec<(String, u64)> {
+    const TABLES: [&str; 4] = [
+        "smart_index",
+        "smart_text_index",
+        "smart_energy",
+        "smart_semantic_text",
+    ];
+    let mut files: Vec<(String, u64)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let table = name.ends_with(".bin") && TABLES.iter().any(|t| name.starts_with(t));
+            Some((name, e.metadata().ok()?.len())).filter(|_| table)
+        })
+        .collect();
+    files.sort();
+    files
 }
 
 /// The version of [`STATE_FILE`]. Before 2 its last pass could have left work undone.
@@ -1042,13 +1068,10 @@ impl Scheduler {
         format!("{hash:016x}:{}", tracks.len())
     }
 
-    /// Whether the analysis files are there (a finished pass is only trusted while they are).
-    fn store_exists(&self) -> bool {
-        std::fs::read_dir(&self.cfg.data_dir).is_ok_and(|entries| {
-            entries
-                .flatten()
-                .any(|e| e.file_name().to_string_lossy().starts_with("smart_index"))
-        })
+    /// Whether the analysis files are those `last` left: a finished pass is only trusted while
+    /// they are. SMART passes over a damaged table without a word, and only a pass repairs it.
+    fn stores_are_of(&self, last: &LastPass) -> bool {
+        !last.stores.is_empty() && last.stores == store_files(&self.cfg.data_dir)
     }
 
     fn start_job(&mut self) {
@@ -1101,7 +1124,7 @@ impl Scheduler {
             && self.persisted.retry.is_empty()
         {
             if let (Some(last), Some(fp)) = (&self.persisted.last, &self.fingerprint) {
-                if &last.fingerprint == fp && self.store_exists() {
+                if &last.fingerprint == fp && self.stores_are_of(last) {
                     self.total = last.total;
                     self.analysed = last.analysed;
                     self.failed_ids = last.failed.clone();
@@ -1525,6 +1548,7 @@ impl Scheduler {
                                 analysed: self.analysed + self.indexed,
                                 total: self.total,
                                 failed: self.failed_ids.clone(),
+                                stores: store_files(&self.cfg.data_dir),
                             });
                             self.persisted.save(&self.cfg.data_dir);
                         }
