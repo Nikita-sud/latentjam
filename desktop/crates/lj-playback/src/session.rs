@@ -402,6 +402,9 @@ pub struct PlaybackSession<O: SourceOpener> {
     /// The play left last for one that came in under its end: its number, and how long the two
     /// sound together ([`take_left_under`](Self::take_left_under)).
     left_under: Option<(i64, i64)>,
+    /// The deck last left for one that came in under its end, and its track: while the two sound
+    /// together its gain still follows [`set_track_volumes`](Self::set_track_volumes).
+    leaving: Option<(u64, TrackId)>,
     /// The [`Command::Resume`]s sent so far.
     resumes_sent: u64,
     track_volumes: HashMap<TrackId, f32>,
@@ -604,6 +607,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
             rest: None,
             broke_at: None,
             left_under: None,
+            leaving: None,
             resumes_sent: 0,
             track_volumes: HashMap::new(),
             seams: SeamCrossfades::new(Box::new(NoTransitionFits)),
@@ -1077,6 +1081,10 @@ impl<O: SourceOpener> PlaybackSession<O> {
     /// track not listed plays at 1. A playing track moves to its new gain over 400 ms.
     pub fn set_track_volumes(&mut self, volumes: HashMap<TrackId, f32>) {
         self.track_volumes = volumes;
+        if let Some((seq, track)) = self.leaving.clone() {
+            let gain = self.gain_of(&track);
+            self.send(Command::SetGain(seq, gain));
+        }
         let decks: Vec<LiveDeck> = [self.current.clone(), self.queued.clone()]
             .into_iter()
             .flatten()
@@ -1269,7 +1277,10 @@ impl<O: SourceOpener> PlaybackSession<O> {
         while let Ok(event) = self.events.try_recv() {
             match event {
                 Event::Started(seq) => self.on_started(seq),
-                Event::Finished(seq) => self.pumps.retain(|entry| entry.seq != seq),
+                Event::Finished(seq) => {
+                    self.pumps.retain(|entry| entry.seq != seq);
+                    self.leaving.take_if(|(leaving, _)| *leaving == seq);
+                }
                 Event::QueueEnded { seq, resumes } => self.on_queue_ended(seq, resumes),
                 Event::Paused => {}
                 Event::Release(seq, source) => {
@@ -1382,6 +1393,11 @@ impl<O: SourceOpener> PlaybackSession<O> {
                 self.left_under = Some((start.sequence, next.overlap_ms));
             }
         }
+        let left = self.current.as_ref().filter(|_| next.overlap_ms > 0);
+        self.leaving = left.and_then(|deck| {
+            let track = self.queue.get(deck.index as usize)?;
+            Some((deck.seq, track.id.clone()))
+        });
         self.index = next.index;
         self.begin(next);
         self.requeue();
@@ -2088,7 +2104,9 @@ impl SessionRenderer {
                 Command::SetGain(seq, gain) => {
                     let rate = self.rate;
                     let changing = self.change.as_mut().map(|(deck, _)| deck);
-                    for deck in [self.current.as_mut(), self.next.as_mut(), changing]
+                    let outgoing = self.outgoing.as_mut().map(|(deck, _)| deck);
+                    let (current, next) = (self.current.as_mut(), self.next.as_mut());
+                    for deck in [current, next, changing, outgoing]
                         .into_iter()
                         .flatten()
                         .filter(|deck| deck.seq == seq)

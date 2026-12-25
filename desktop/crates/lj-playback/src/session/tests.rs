@@ -895,6 +895,33 @@ fn normalisation_gain_applies_and_moves_over_400_ms() {
     }
 }
 
+/// Normalisation switched off while one song goes out under the next: both follow.
+#[test]
+fn a_gain_changed_during_an_overlap_reaches_the_song_that_leaves() {
+    let opener = TestOpener::default()
+        .with("a", level(480_000, 0.5))
+        .with("b", level(480_000, 0.0));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.set_track_volumes(HashMap::from([(TrackId("a".into()), 0.5)]));
+    session.set_crossfade_seconds(3);
+    session.play(vec![track("a"), track("b")], 0);
+    let overlap = 3 * 48_000usize;
+    let before = left(&run(&mut session, &mut renderer, 336_000 + 24_000, 480));
+    assert_eq!(session.now_playing().queue_index, 1);
+    let heard = |k: usize, gain: f32| {
+        let p = k as f32 / overlap as f32;
+        let (out, into) = (overlap_out_gain(p), overlap_in_gain(p));
+        soft_clip(0.5 * gain * out, overlap_knee(4.0 * out * into))
+    };
+    assert!((before[336_000 + 12_000] - heard(12_000, 0.5)).abs() < 1e-6);
+    session.set_track_volumes(HashMap::new());
+    let after = left(&run(&mut session, &mut renderer, 48_000, 480));
+    for k in (24_000..48_000).step_by(100) {
+        let want = heard(24_000 + k, 1.0);
+        assert!((after[k] - want).abs() < 1e-6, "{k}: {} {want}", after[k]);
+    }
+}
+
 /// The next song is measured while the one before it plays: it begins at its gain, with no slide.
 #[test]
 fn a_gain_that_comes_before_the_song_sounds_is_there_from_its_first_sample() {
