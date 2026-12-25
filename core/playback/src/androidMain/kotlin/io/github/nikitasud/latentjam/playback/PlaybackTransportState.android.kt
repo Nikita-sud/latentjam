@@ -62,6 +62,15 @@ internal class PressesAfterPlay(private val windowMs: Long) {
 }
 
 /**
+ * Goes on from the end of the queue to [row] with a transport that never stopped meaning to play: out of the ended
+ * state the player then plays by itself. A play() of our own on top asks the system for the sound anew, and took it
+ * from an alarm, an internet call or the assistant that had come meanwhile, though nobody had pressed Play.
+ */
+internal fun Player.moveOnStillMeaningToPlay(row: Int) {
+    seekTo(row, 0L)
+}
+
+/**
  * Whether a phone call holds the sound back while the transport still means to play. Media3 asks for the audio focus
  * anew at every Play and takes the system's "later" for a yes: a Play a car repeats would start the music in the call.
  * The end of the call goes on with it by itself. Any other loss of focus may be taken back by a Play, as ever.

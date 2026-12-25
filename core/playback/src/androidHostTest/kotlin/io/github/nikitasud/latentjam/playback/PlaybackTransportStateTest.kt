@@ -6,6 +6,7 @@ package io.github.nikitasud.latentjam.playback
 
 import androidx.media3.common.Player
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -34,6 +35,17 @@ class PlaybackTransportStateTest {
     fun stoppedFailedAndCompletedPlayersOfferPlayEvenWithStaleIntent() {
         assertFalse(showPauseButton(true, Player.STATE_IDLE, pausePending = false))
         assertFalse(showPauseButton(true, Player.STATE_ENDED, pausePending = false))
+    }
+
+    @Test
+    fun aRowThatComesAfterTheEndIsGoneToWithoutAPlayOfOurOwn() {
+        val calls = mutableListOf<String>()
+        val player = java.lang.reflect.Proxy.newProxyInstance(Player::class.java.classLoader, arrayOf(Player::class.java)) { _, method, args ->
+            calls += method.name + args.orEmpty().toList()
+            null
+        } as Player
+        player.moveOnStillMeaningToPlay(3)
+        assertEquals(listOf("seekTo[3, 0]"), calls)
     }
 
     @Test

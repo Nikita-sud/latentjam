@@ -1441,8 +1441,7 @@ internal class AndroidPlaybackController(
             val resumeIndex = ended.next(player) ?: return@whileEndPlans
             // The queue ran dry at a natural end; this row continues it the way an advance would.
             announceStart(player, StartCause.AUTO_ADVANCE, resumeIndex)
-            player.seekTo(resumeIndex, 0L)
-            player.play()
+            player.moveOnStillMeaningToPlay(resumeIndex)
         }
     }
 
@@ -1462,8 +1461,7 @@ internal class AndroidPlaybackController(
                 if (next >= player.mediaItemCount || player.getMediaItemAt(next).mediaId != nextId) return@launch
                 pendingAdvance.endTakenBack()
                 announceStart(player, StartCause.AUTO_ADVANCE, next)
-                player.seekTo(next, 0L)
-                player.play()
+                player.moveOnStillMeaningToPlay(next)
             }
         }
     }
