@@ -70,13 +70,6 @@ pub fn header<'a>(app: &'a App, h: Head<'a>) -> El<'a> {
     let right: f32 = h.right.iter().map(|(_, w)| 14.0 + w).sum();
     // What the name, the sort control and the count have between them, each part 14 from the next.
     let mut room = content - left - 20.0 - back - shuffle - right - 14.0;
-    // A long name is cut before it pushes the page's controls out of the window.
-    let others = if h.mid.is_some() { 440.0 } else { 280.0 };
-    let cap = if h.mid.is_some() && h.right.is_empty() {
-        f32::INFINITY
-    } else {
-        (content - others).max(80.0)
-    };
     // Where even the name's going leaves the sort control too little, its field is in the tooltip.
     let mid = h.mid.map(|m| match m.short {
         Some(short) if room < m.whole.1 + 2.0 => short,
@@ -90,13 +83,13 @@ pub fn header<'a>(app: &'a App, h: Head<'a>) -> El<'a> {
     // Too little for the name and the count: the count goes first, then the name, and never a
     // control.
     let title = h.title.filter(|t| {
-        let whole = width_of(t, PAGE_TITLE).min(cap);
+        let whole = width_of(t, PAGE_TITLE);
         let mut beside = (count.as_ref()).map_or(0.0, |c| 14.0 + width_of(c, SECONDARY));
         if room - beside < whole {
             count = None;
             beside = 0.0;
         }
-        most = (room - beside).min(cap);
+        most = room - beside;
         most >= whole.min(LEAST_TITLE)
     });
     let mut r = row![].spacing(14).align_y(Alignment::Center);
@@ -1041,7 +1034,7 @@ fn search<'a>(app: &'a App, f: &Frame) -> El<'a> {
     };
     let q = app.search.trim();
     if q.is_empty() {
-        let mut col = column![label(s::search_hint(app.lib.songs.len()), BODY, p.dim)].spacing(4);
+        let mut col = column![para(s::search_hint(app.lib.songs.len()), BODY, p.dim)].spacing(4);
         let recent = &app.x.stores.recent_list;
         if app.settings.remember_searches && !recent.is_empty() {
             col = col.push(Space::new().height(12));
@@ -1248,6 +1241,7 @@ pub(super) fn library_empty<'a>(app: &'a App, f: &Frame) -> El<'a> {
                 let (words, hint) = (s::library_empty(), s::add_folder_hint());
                 (words.to_string(), hint.to_string())
             };
+            let action = action.wrap().vertical_spacing(8).align_x(Alignment::Center);
             empty_state(p, &words, &hint, Some(action.into()))
         }
     };

@@ -103,6 +103,20 @@ fn nav<'a>(app: &'a App, width: Length, beside: bool) -> El<'a> {
         .into()
 }
 
+/// A chip whose name is too long for the `room` of its card is cut: the tooltip has it whole.
+fn whole_in_tip<'a>(app: &'a App, room: f32, chip: El<'a>, name: &str, on: bool) -> El<'a> {
+    if chip_width(name, on) <= room {
+        chip
+    } else {
+        tip(
+            chip,
+            name,
+            app.look.p,
+            iced::widget::tooltip::Position::Bottom,
+        )
+    }
+}
+
 pub(super) fn chips_row<'a>(items: Vec<El<'a>>) -> El<'a> {
     let mut r = row![].spacing(8);
     for i in items {
@@ -366,14 +380,9 @@ pub(super) fn output_device<'a>(app: &'a App, room: f32) -> El<'a> {
     let look = app.look;
     let choice = &app.ps.output_choice;
     let default_name = app.outputs.default_device().map(|d| d.name.as_str());
-    // A name too long for the card is cut: the tooltip has it whole.
     let device = |name: &str, on: bool, to: OutputChoice| -> El<'a> {
         let chip = chip(look, name, on, Message::Output(Out::Choose(to)));
-        if chip_width(name, on) <= room {
-            chip
-        } else {
-            tip(chip, name, p, iced::widget::tooltip::Position::Bottom)
-        }
+        whole_in_tip(app, room, chip, name, on)
     };
     let mut chips = vec![device(
         &s::output_system_default_named(default_name),
@@ -524,12 +533,10 @@ fn sound<'a>(app: &'a App, width: f32, room: f32) -> El<'a> {
     let saved = app.saved_eq_presets();
     let playing = app.playing_eq_preset(&saved);
     for (i, preset) in saved.iter().enumerate() {
-        chips.push(chip(
-            look,
-            &preset.name,
-            playing == Some(i),
-            crate::app::eq_presets::ep(crate::app::eq_presets::Ep::Apply(i)),
-        ));
+        let on = playing == Some(i);
+        let apply = crate::app::eq_presets::ep(crate::app::eq_presets::Ep::Apply(i));
+        let chip = chip(look, &preset.name, on, apply);
+        chips.push(whole_in_tip(app, room, chip, &preset.name, on));
     }
     let preset_tools = {
         use crate::app::eq_presets::{ep, Ep};
@@ -559,7 +566,7 @@ fn sound<'a>(app: &'a App, width: f32, room: f32) -> El<'a> {
         chips_row(tools)
     };
     const SCALE_W: f32 = 44.0;
-    let curve_w = (width - 36.0).clamp(200.0, 620.0) - SCALE_W;
+    let curve_w = (width - 36.0).clamp(150.0, 620.0) - SCALE_W;
     // The curve as the stream in use gets it; before one is open, as most do.
     let rate = app
         .ps
@@ -649,6 +656,25 @@ fn sound<'a>(app: &'a App, width: f32, room: f32) -> El<'a> {
     .spacing(6);
     let end = app.x.eq_scale.get() as i32;
     let mark = |words: String| label(words, CAPTION, p.dim);
+    // The rate between the ends of the scale, or under them where it would lie on them.
+    let ends = [
+        "20 Hz".to_string(),
+        format!("{} kHz", s::trim_khz(curve_top(rate))),
+    ];
+    let preview = s::eq_rate(app.ps.stream_rate, rate);
+    let taken: f32 = ends.iter().map(|w| width_of(w, CAPTION)).sum();
+    let between = taken + width_of(&preview, CAPTION) + 2.0 * 8.0 <= curve_w;
+    let [low, high] = ends.map(mark);
+    let (middle, under): (El<'a>, Option<El<'a>>) = if between {
+        let words = container(mark(preview)).center_x(Length::Fill);
+        (words.into(), None)
+    } else {
+        let words = container(para(preview, CAPTION, p.dim)).padding(Padding {
+            left: SCALE_W,
+            ..Padding::ZERO
+        });
+        (Space::new().width(Length::Fill).into(), Some(words.into()))
+    };
     let graph = column![
         row![
             column![
@@ -666,12 +692,13 @@ fn sound<'a>(app: &'a App, width: f32, room: f32) -> El<'a> {
         ],
         row![
             Space::new().width(Length::Fixed(SCALE_W)),
-            mark("20 Hz".into()),
-            container(mark(s::eq_rate(app.ps.stream_rate, rate))).center_x(Length::Fill),
-            mark(format!("{} kHz", s::trim_khz(curve_top(rate)))),
+            low,
+            middle,
+            high,
         ]
         .width(Length::Fixed(SCALE_W + curve_w)),
     ]
+    .push(under)
     .spacing(2);
     let reserve = s::level_reserve(-headroom);
     let beside = width_of(s::freq_response(), BODY) + 8.0 + width_of(&reserve, SECONDARY) <= room;
@@ -966,7 +993,7 @@ fn privacy<'a>(app: &'a App) -> El<'a> {
                         Message::X(X::HistorySwitch(!app.settings.save_history))
                     )
                 ),
-                label(
+                para(
                     if !plays.known {
                         "\u{2026}".to_string()
                     } else if plays.events == 0 {
@@ -1204,7 +1231,7 @@ fn smart<'a>(app: &'a App, room: f32) -> El<'a> {
         ));
         col = col.push(exclusions(app));
         // Off, the library is not analysed (as on the phone, whose switch hides all below it).
-        col = col.push(smart_status(app));
+        col = col.push(smart_status(app, room));
         col = col.push(analysis(app));
         col = col.push(smart_tools(app, room));
     }
@@ -1213,7 +1240,7 @@ fn smart<'a>(app: &'a App, room: f32) -> El<'a> {
 
 /// The phone's Status rows (SettingsScreens.kt:2010-2040): the engine, the library and the sound
 /// fingerprints the engine holds, from the SMART service's status as last read.
-fn smart_status<'a>(app: &'a App) -> El<'a> {
+fn smart_status<'a>(app: &'a App, room: f32) -> El<'a> {
     use lj_app_analysis::State as A;
     let p = app.look.p;
     let st = &app.x.smart.status;
@@ -1248,15 +1275,20 @@ fn smart_status<'a>(app: &'a App) -> El<'a> {
     } else {
         s::analysis_progress(st.audio_rows.min(target), target, None)
     };
+    // The state beside its name, or under it where the two are too long for one line.
     let stat = |name: &'static str, value: String| {
-        El::from(
-            row![
-                container(para(name, BODY, p.on)).width(Length::Fill),
-                label(value, BODY, p.dim)
-            ]
-            .spacing(16)
-            .align_y(Alignment::Center),
-        )
+        if width_of(name, BODY) + 16.0 + width_of(&value, BODY) + 2.0 <= room {
+            El::from(
+                row![
+                    container(para(name, BODY, p.on)).width(Length::Fill),
+                    label(value, BODY, p.dim)
+                ]
+                .spacing(16)
+                .align_y(Alignment::Center),
+            )
+        } else {
+            column![para(name, BODY, p.on), para(value, BODY, p.dim)].into()
+        }
     };
     card(
         app,
@@ -1385,7 +1417,7 @@ fn exclusions<'a>(app: &'a App) -> El<'a> {
         column![
             para(s::exclusions_body(), SECONDARY, p.dim),
             if empty {
-                El::from(label(s::exclusions_empty(), BODY, p.dim))
+                El::from(para(s::exclusions_empty(), BODY, p.dim))
             } else {
                 list.into()
             },

@@ -258,7 +258,8 @@ pub fn kind_button<'a, M: Clone + 'a>(
     if let Some(i) = which {
         content = content.push(icon(i, 18.0, ink, true));
     }
-    content = content.push(label(words.to_string(), Type::new(13.0, 18.0, MEDIUM), ink));
+    // Words longer than the room there is are cut inside the button, not drawn past it.
+    content = content.push(clip(words, CHIP).color(ink).width(Length::Shrink));
     let pad = if kind == Kind::Text { 10.0 } else { 16.0 };
     button(container(content).center_y(Length::Fixed(h)))
         .padding(Padding::from([0.0, pad]))
@@ -272,10 +273,10 @@ pub fn kind_button<'a, M: Clone + 'a>(
 pub fn kind_button_width(kind: Kind, words: &str, icon: bool) -> f32 {
     let pad = if kind == Kind::Text { 10.0 } else { 16.0 };
     let icon = if icon { 18.0 + 8.0 } else { 0.0 };
-    2.0 * pad + icon + width_of(words, Type::new(13.0, 18.0, MEDIUM))
+    2.0 * pad + icon + width_of(words, CHIP)
 }
 
-/// A chip's words.
+/// A button's words, and a chip's.
 const CHIP: Type = Type::new(13.0, 18.0, MEDIUM);
 
 /// The width of a [`chip`] with all its words.

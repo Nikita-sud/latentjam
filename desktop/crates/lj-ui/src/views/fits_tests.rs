@@ -858,8 +858,10 @@ fn the_selections_header_keeps_its_controls_in_every_language() {
                     format!("{at}: {round} whole round buttons of {want}")
                 });
                 let count = s::tracks(a.list.picked.1.len());
+                let title = Type::new(18.0, 24.0, SEMIBOLD);
                 let said = (laid.texts.iter()).any(|(t, b, _)| {
-                    t.contains(count.as_str()) && b.y < size::HEADER && b.width > 40.0
+                    let least = need(&count, title).min(40.0);
+                    t.contains(count.as_str()) && b.y < size::HEADER && b.width + SLACK >= least
                 });
                 expect(said, || format!("{at}: the selection is not counted"));
             }
@@ -921,6 +923,9 @@ fn the_control_at_a_headers_end_is_whole_beside_the_queue() {
                     expect(found == round, || {
                         format!("{at}: {found} whole round buttons of {round}")
                     });
+                    if page == Page::Folders && sort == "name" && width == 1000.0 {
+                        laid.whole(s::tab_folders(), PAGE_TITLE, &at);
+                    }
                     if page == Page::Folders {
                         let halves: std::collections::BTreeSet<i32> = (laid.boxes.iter())
                             .filter(|b| {
@@ -929,7 +934,9 @@ fn the_control_at_a_headers_end_is_whole_beside_the_queue() {
                             .filter(|b| heads(width).contains(b.center()))
                             .map(|b| b.x.round() as i32)
                             .collect();
-                        expect(halves.len() == 2, || {
+                        // The two lie side by side; the words of the order may be as wide.
+                        let pair = halves.iter().any(|x| halves.contains(&(x + 40)));
+                        expect(pair, || {
                             format!("{at}: Tree and List are squeezed, {halves:?}")
                         });
                     }
@@ -1064,6 +1071,7 @@ fn the_equalizers_words_are_whole_beside_the_queue() {
                     || format!("{at}: {words:?} needs {need}, has {boxes:?}"),
                 );
             }
+            laid.whole(&s::eq_rate(None, 48_000), CAPTION, &at);
             let heading = s::freq_response();
             let room = (laid.texts.iter())
                 .filter(|(t, ..)| t == heading)
@@ -1078,5 +1086,66 @@ fn the_equalizers_words_are_whole_beside_the_queue() {
         }
     });
     drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Beside the queue: the name of For You, the button that looks again into a folder without music,
+/// and sentences that stand alone on their line.
+#[test]
+fn names_buttons_and_sentences_are_whole_beside_the_queue() {
+    let root = scratch("fits-sentences");
+    let music = root.join("empty");
+    std::fs::create_dir_all(&music).unwrap();
+    let r = renderer();
+    let mut a = window(&root);
+    a.settings.smart_enabled = true;
+    a.panel = Some(Panel::Queue);
+    let mut bare = window(&root);
+    bare.library.add_folder(music);
+    bare.x.scanned_once = true;
+    bare.scanning = None;
+    bare.panel = Some(Panel::Queue);
+    let empty = Lib::build(Arc::from(Vec::new()));
+    let _ = bare.update(Message::LibraryReady(bare.scan_generation, Arc::new(empty)));
+    every_language(&mut a, |a, lang| {
+        for width in BESIDE {
+            a.size = Size::new(width, 800.0);
+            let at = format!("{lang} at {width}");
+            let _ = a.update(Message::Go(Page::ForYou));
+            if width >= 900.0 {
+                Laid::of(&r, a).whole(s::tab_for_you(), PAGE_TITLE, &at);
+            }
+            let _ = a.update(Message::Go(Page::Search));
+            Laid::of(&r, a).whole(&s::search_hint(a.lib.songs.len()), BODY, &at);
+            let _ = a.update(Message::Go(Page::Settings));
+            let _ = a.update(Message::X(X::Section(Section::Smart)));
+            a.x.analysis.state = lj_app_analysis::State::Syncing;
+            let laid = Laid::of(&r, a);
+            laid.whole(s::exclusions_empty(), BODY, &at);
+            laid.whole(s::analysis_syncing(), BODY, &at);
+            for name in [
+                s::smart_engine(),
+                s::smart_library(),
+                s::smart_fingerprints(),
+            ] {
+                let wide = (laid.texts.iter())
+                    .filter(|(t, ..)| t == name)
+                    .map(|(_, b, _)| b.width)
+                    .fold(0.0, f32::max);
+                for word in name.split_whitespace() {
+                    let need = need(word, BODY);
+                    expect(wide + SLACK >= need, || {
+                        format!("{at}: {word:?} of {name:?} needs {need}, has {wide}")
+                    });
+                }
+            }
+        }
+        for width in BESIDE {
+            bare.size = Size::new(width, 800.0);
+            let _ = bare.update(Message::Go(Page::Tracks));
+            Laid::of(&r, &bare).button(s::refresh(), 40.0, &format!("{lang}, no music at {width}"));
+        }
+    });
+    drop((a, bare));
     let _ = std::fs::remove_dir_all(&root);
 }
