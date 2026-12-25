@@ -80,7 +80,7 @@ mod stats_shots;
 mod transfer_shots;
 
 use iced::widget::{column, container, mouse_area, pin, row, stack, Column, Space};
-use iced::{Element, Length, Point, Size};
+use iced::{Element, Length, Padding, Point, Size};
 
 use crate::app::{App, Message, MENU_LIST, SUBMENU_LIST};
 use crate::patch;

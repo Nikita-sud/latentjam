@@ -737,8 +737,8 @@ fn a_message_leaves_the_keyboard_in_the_dialog() {
         value: "Ro".into(),
         failed: false,
     });
-    let field = Id::new(crate::app::extra::DIALOG_FIELD);
-    let mut focus = iced::advanced::widget::operation::focusable::focus::<()>(field.clone());
+    let field = [Id::new(crate::app::extra::DIALOG_FIELD)];
+    let mut focus = iced::advanced::widget::operation::focusable::focus::<()>(field[0].clone());
     s.operate(&mut iced::advanced::widget::operation::black_box(
         &mut focus,
     ));
@@ -747,11 +747,11 @@ fn a_message_leaves_the_keyboard_in_the_dialog() {
         s.operate(&mut seen);
         seen.focused
     };
-    assert_eq!(focused(&mut s), [field.clone()]);
+    assert_eq!(focused(&mut s), field);
     let _ = s.a.snack("Saved".into(), None);
-    assert_eq!(focused(&mut s), [field.clone()], "it came");
+    assert_eq!(focused(&mut s), field, "it came");
     s.a.x.snack = None;
-    assert_eq!(focused(&mut s), [field], "it went");
+    assert_eq!(focused(&mut s), field, "it went");
 }
 
 /// For You's rows start at the right and go on to the left, by the wheel, the arrows and keys.
