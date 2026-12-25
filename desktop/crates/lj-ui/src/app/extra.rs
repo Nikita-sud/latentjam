@@ -2566,6 +2566,12 @@ impl App {
             }
             X::Saved(g, results) => {
                 self.forget_outside_key();
+                // The playing song may be one of them. Its words now stay until these are read.
+                let lyrics = if results.iter().any(|r| *r != Saved::Nothing) {
+                    self.load_lyrics()
+                } else {
+                    Task::none()
+                };
                 // The save's files are closed: the journal is read again, and swept.
                 if g == self.x.dialog_for {
                     if let Some(Dialog::Tags { saving, .. }) | Some(Dialog::Bulk { saving, .. }) =
@@ -2575,6 +2581,7 @@ impl App {
                     }
                 }
                 let saves = self.update_interrupted(super::interrupted::Is::Refresh);
+                let saves = Task::batch([saves, lyrics]);
                 if g != self.x.dialog_for {
                     return saves;
                 }

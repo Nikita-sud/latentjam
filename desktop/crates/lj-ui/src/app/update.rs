@@ -280,6 +280,12 @@ impl App {
                 self.accent_for = None;
                 self.on_player_change();
                 let left = self.keep_pages(&old);
+                // The playing song's file was edited: so may its words be.
+                let lyrics = if self.playing_file_changed(&old) {
+                    self.load_lyrics()
+                } else {
+                    Task::none()
+                };
                 // The last generation's files go on another thread, and with them the memory
                 // they held goes back to the system (`release`).
                 crate::app::release::later((old, tree, folder, folders));
@@ -303,7 +309,8 @@ impl App {
                     Page::Statistics => self.load_history(),
                     _ => Task::none(),
                 };
-                let duplicates = Task::batch([left, stats, self.duplicates_after_library()]);
+                let duplicates =
+                    Task::batch([left, stats, lyrics, self.duplicates_after_library()]);
                 if self.scanning.is_none() && !self.x.m3u_waiting.is_empty() {
                     let waiting = std::mem::take(&mut self.x.m3u_waiting);
                     return Task::batch([
@@ -551,9 +558,14 @@ impl App {
             }
             Message::Lyrics(id, l) => {
                 if self.ps.track.as_ref().map(|t| &t.id.0) == Some(&id) {
+                    // Words read again after an edit: the list stays where it is.
+                    let again =
+                        l.is_some() && matches!(&self.lyrics, Some((of, Some(_))) if *of == id);
                     self.lyrics = Some((id, l));
-                    self.lyrics_follow.reset();
-                    self.lyrics_glide.stop();
+                    if !again {
+                        self.lyrics_follow.reset();
+                        self.lyrics_glide.stop();
+                    }
                 }
                 Task::none()
             }
@@ -835,8 +847,15 @@ impl App {
         }
     }
 
+    /// Reads the playing song's lyrics. The words of the same song stay until the new are read;
+    /// another song's go at once.
     pub(super) fn load_lyrics(&mut self) -> Task<Message> {
-        self.lyrics = None;
+        use std::sync::atomic::Ordering::SeqCst;
+        let number = self.lyrics_asked.fetch_add(1, SeqCst) + 1;
+        let playing = self.ps.track.as_ref().map(|t| &t.id.0);
+        if self.lyrics.as_ref().map(|(id, _)| id) != playing {
+            self.lyrics = None;
+        }
         let Some(t) = &self.ps.track else {
             return Task::none();
         };
@@ -844,13 +863,34 @@ impl App {
         let Some(path) = t.audio_uri.clone() else {
             return Task::none();
         };
+        let asked = Arc::clone(&self.lyrics_asked);
         blocking(
             move || {
                 let path = std::path::PathBuf::from(path);
                 (id, super::lyrics::for_panel(&path))
             },
-            |(id, l)| Message::Lyrics(id, l),
+            move |(id, l)| {
+                if asked.load(SeqCst) == number {
+                    Message::Lyrics(id, l)
+                } else {
+                    // Asked for again meanwhile: these may be the words from before an edit.
+                    Message::Nothing
+                }
+            },
         )
+    }
+
+    /// Whether the playing song's file is another one than in the library `old`, by its time or
+    /// size.
+    fn playing_file_changed(&self, old: &Lib) -> bool {
+        let Some(t) = &self.ps.track else {
+            return false;
+        };
+        let file = |lib: &Lib| {
+            let &i = lib.by_id.get(&t.id.0)?;
+            lib.core.get(i).map(|t| (t.mtime_ms, t.file_size))
+        };
+        matches!((file(old), file(&self.lib)), (Some(a), Some(b)) if a != b)
     }
 
     /// Keeps the line being sung in view (`lyrics::Follow`): only when it changes, the lyrics
