@@ -56,8 +56,13 @@ impl LyricsSearchStorage for FileLyricsStorage {
         let mut temporary = self.path.clone().into_os_string();
         temporary.push(".tmp");
         let temporary = PathBuf::from(temporary);
-        std::fs::write(&temporary, payload)?;
-        std::fs::rename(&temporary, &self.path)
+        let written = std::fs::write(&temporary, payload)
+            .and_then(|()| std::fs::rename(&temporary, &self.path));
+        if written.is_err() {
+            // On a full disk it would hold the last of the room.
+            let _ = std::fs::remove_file(&temporary);
+        }
+        written
     }
 }
 

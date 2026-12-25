@@ -752,3 +752,17 @@ fn corrupted_cache_is_rebuilt() {
     assert_eq!(result.len(), 1);
     assert!(!storage.payload.unwrap().contains("!!!"));
 }
+
+/// An index the disk has no room for leaves no half of itself in the room that is left (a rename
+/// onto a folder that is not empty fails as the write would).
+#[test]
+fn an_index_that_cannot_be_written_leaves_nothing_behind() {
+    let dir = std::env::temp_dir().join(format!("lj-lyrics-full-{}", std::process::id()));
+    let target = dir.join("lyrics-search-v1");
+    std::fs::create_dir_all(target.join("x")).unwrap();
+    let mut storage = lj_search::lyrics_cache::FileLyricsStorage::new(target);
+    let written = lj_search::lyrics_cache::LyricsSearchStorage::write(&mut storage, "lyrics-v2\n");
+    assert!(written.is_err());
+    assert!(!dir.join("lyrics-search-v1.tmp").exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

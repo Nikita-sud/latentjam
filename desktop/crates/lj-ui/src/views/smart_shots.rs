@@ -948,7 +948,7 @@ fn a_for_you_page_that_failed_out_of_sight_is_tried_again_when_opened() {
     a.set_clock(clock.clone());
     let lib = Lib::build(Arc::from(foryou_tracks(clock.now_ms())));
     let _ = a.update(Message::LibraryReady(a.scan_generation, Arc::new(lib)));
-    let _ = a.update(Message::Go(Page::Songs));
+    let _ = a.update(Message::Go(Page::Tracks));
     a.foryou_build_now();
     assert!(a.fy.shown.is_none() && a.x.snack.is_none());
     let _ = a.update(Message::Nothing);
@@ -960,7 +960,7 @@ fn a_for_you_page_that_failed_out_of_sight_is_tried_again_when_opened() {
     assert!(told.is_some_and(|t| t.contains(crate::strings::manage_failed())));
     let _ = a.update(Message::Nothing);
     assert!(!a.foryou_building(), "once a visit");
-    let _ = a.update(Message::Go(Page::Songs));
+    let _ = a.update(Message::Go(Page::Tracks));
     let _ = a.update(Message::Go(Page::ForYou));
     assert!(a.foryou_building());
     drop(a);

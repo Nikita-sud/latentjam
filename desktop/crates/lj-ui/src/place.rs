@@ -259,12 +259,17 @@ pub fn save(data: &Path, place: &Place) -> std::io::Result<()> {
     std::fs::create_dir_all(data)?;
     let target = path(data);
     let tmp = data.join(format!("{FILE}.tmp"));
-    {
+    let write = || {
         let mut f = std::fs::File::create(&tmp)?;
         f.write_all(place.encode().as_bytes())?;
-        lj_core::atomic_file::sync(&f)?;
+        lj_core::atomic_file::sync(&f)
+    };
+    let written = write().and_then(|()| std::fs::rename(&tmp, &target));
+    if written.is_err() {
+        // On a full disk it would hold the last of the room.
+        let _ = std::fs::remove_file(&tmp);
     }
-    std::fs::rename(&tmp, &target)
+    written
 }
 
 /// The places not saved yet, by the data folder they go to.

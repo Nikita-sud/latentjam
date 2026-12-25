@@ -18,7 +18,7 @@ pub mod sampler;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
-use std::io::{self, Read as _, Write as _};
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime};
@@ -379,11 +379,12 @@ fn write_meta(dir: &Path, key: FileKey, meta: Meta) {
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let tmp = path.with_extension("tmp");
-    {
-        let mut f = fs::File::create(&tmp)?;
-        f.write_all(bytes)?;
+    let written = fs::write(&tmp, bytes).and_then(|()| fs::rename(&tmp, path));
+    if written.is_err() {
+        // On a full disk it would hold the last of the room.
+        let _ = fs::remove_file(&tmp);
     }
-    fs::rename(tmp, path)
+    written
 }
 
 const MAGIC: &[u8; 4] = b"LJC1";
@@ -972,6 +973,16 @@ mod tests {
         assert_eq!(read_thumb(&t, 2), Some(vec![1; 16]));
         // A thumbnail of another size is not taken.
         assert_eq!(read_thumb(&t, 3), None);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_write_that_fails_leaves_nothing_behind() {
+        let dir = std::env::temp_dir().join(format!("lj-covers-full-{}", std::process::id()));
+        let target = dir.join("a.rgba");
+        fs::create_dir_all(target.join("x")).unwrap();
+        assert!(write_atomic(&target, &[1; 16]).is_err());
+        assert!(!dir.join("a.tmp").exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 
