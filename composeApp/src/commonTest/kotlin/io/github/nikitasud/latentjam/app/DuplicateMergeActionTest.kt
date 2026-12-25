@@ -254,6 +254,7 @@ internal class DuplicateMergeActionTest {
         playlists.create("Mix", listOf(TrackId("2")))
         var published = false
         var deleteRequested = false
+        val stayed = mutableListOf<Set<TrackId>>()
         val operation = launch {
             val operationContext = currentCoroutineContext()
             mergeDuplicatesToTheEnd(
@@ -264,6 +265,7 @@ internal class DuplicateMergeActionTest {
                 onDataChanged = { published = true },
                 onCopiesMerged = { operationContext.cancel() },
                 mayKeepOnly = { _, _ -> true },
+                onCopiesStay = { stayed += it },
             )
         }
         operation.join()
@@ -271,6 +273,7 @@ internal class DuplicateMergeActionTest {
         assertTrue(published, "the merge went on to its end")
         assertEquals(listOf("1"), playlists.all().single().trackIds)
         assertFalse(deleteRequested)
+        assertEquals(listOf(setOf(TrackId("2"))), stayed, "the copy is a track of its own again")
 
         // On a page that is still there the prompt opens as before.
         mergeDuplicatesToTheEnd(
@@ -280,8 +283,10 @@ internal class DuplicateMergeActionTest {
             onDeleteTracks = { deleteRequested = true },
             onDataChanged = {},
             mayKeepOnly = { _, _ -> true },
+            onCopiesStay = { stayed += it },
         )
         assertTrue(deleteRequested)
+        assertEquals(1, stayed.size, "the listener is asked about these")
     }
 
     @Test

@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 internal fun duplicateCopiesToRemove(
@@ -144,6 +145,7 @@ internal suspend fun performDuplicateMerge(
  * the kept track while the copy itself stayed in the library, with nothing left of its own and no word about it.
  * The files are another matter. Deleting them opens the system's prompt, and that is asked only of a listener who
  * is still on the page: the copies of a merge that outlived it stay, and are listed as duplicates again.
+ * [onCopiesStay] is told of them.
  */
 internal suspend fun mergeDuplicatesToTheEnd(
     merges: List<Pair<DuplicateGroup, DuplicateCopy>>,
@@ -158,7 +160,9 @@ internal suspend fun mergeDuplicatesToTheEnd(
     onCopiesMerged: suspend (List<Pair<TrackId, TrackId>>) -> Unit = {},
     favoriteTimes: io.github.nikitasud.latentjam.history.FavoriteTimes? = null,
     mayKeepOnly: suspend (kept: TrackDescriptor, going: List<TrackDescriptor>) -> Boolean = ::keptCopyIsSafe,
+    onCopiesStay: suspend (Set<TrackId>) -> Unit = {},
 ): List<DuplicateGroup> {
+    val page = currentCoroutineContext()
     var leftAlone = emptyList<DuplicateGroup>()
     var toDelete: List<TrackDescriptor>? = null
     runToTheEnd {
@@ -167,6 +171,7 @@ internal suspend fun mergeDuplicatesToTheEnd(
             onDeleteTracks = { toDelete = it },
             onDataChanged, onListensMoved, onCopiesMerged, favoriteTimes, mayKeepOnly,
         )
+        if (!page.isActive) toDelete?.let { copies -> runCatching { onCopiesStay(copies.mapTo(HashSet()) { it.id }) } }
     }
     currentCoroutineContext().ensureActive()
     toDelete?.let(onDeleteTracks)

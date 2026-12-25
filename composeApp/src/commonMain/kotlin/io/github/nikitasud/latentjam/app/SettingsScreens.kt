@@ -2598,6 +2598,7 @@ private fun DuplicatesSettings(
                         DuplicateMerges.rememberIn(settings, merged, deleting = delete)
                     },
                     favoriteTimes = AppGraph.favoriteTimes,
+                    onCopiesStay = { DuplicateMerges.stayedIn(settings, it) },
                 )
                 if (!delete) {
                     val mergedKeys = merges.mapTo(HashSet()) { it.first.key } - leftAlone.mapTo(HashSet()) { it.key }

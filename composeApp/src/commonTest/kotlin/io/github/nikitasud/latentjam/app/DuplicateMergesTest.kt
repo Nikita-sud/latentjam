@@ -247,6 +247,16 @@ internal class DuplicateMergesTest {
         assertEquals(id("early"), DuplicateMerges.read(settings).survivorOf(id("early")))
     }
 
+    @Test
+    fun aCopyWhoseFileIsNotDeletedAfterAllStandsForItself() = runTest {
+        val settings = MergeSettings()
+        DuplicateMerges.rememberIn(settings, merged("one" to "kept"))
+        DuplicateMerges.rememberIn(settings, merged("two" to "kept"), deleting = true)
+        DuplicateMerges.stayedIn(settings, setOf(id("two")))
+        assertEquals(id("two"), DuplicateMerges.standingFor(settings, id("two")))
+        assertEquals(id("kept"), DuplicateMerges.standingFor(settings, id("one")))
+    }
+
     private class MergeSettings : AppSettings by GenreEnrichmentTest.MemorySettings() {
         private var payload: String? = null
         override fun readDuplicateMergesPayload(): String? = payload

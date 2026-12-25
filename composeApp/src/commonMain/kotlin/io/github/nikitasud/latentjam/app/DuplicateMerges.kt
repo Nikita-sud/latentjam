@@ -276,6 +276,17 @@ internal object DuplicateMerges {
     }
 
     /**
+     * The files of [copies] are not going to be deleted after all, and nothing was asked: they stay tracks of the
+     * library, and what the listener does to one is meant for it, not for the track its listens went to.
+     */
+    suspend fun stayedIn(settings: AppSettings, copies: Set<TrackId>): Unit = updateLock.withLock {
+        awaitingDeletion = awaitingDeletion.filterNot { (copy, _) -> copy in copies }
+        val before = settings.readDuplicateMergesPayload().orEmpty()
+        val after = forget(before, copies)
+        if (after != before) store(settings, after)
+    }
+
+    /**
      * Drops the merges of copies that are tracks of the library again: those [shown], a list the
      * library was read into, holds. The list may be older than a merge, so the library is asked as
      * it is now before anything is dropped: a copy it still hides ([hidden]), or whose file it can
