@@ -261,6 +261,143 @@ fn flac_in_matroska_is_bit_exact_with_native_flac() {
     }
 }
 
+/// A 48 kHz stereo FLAC track of 1152-sample frames with these frame numbers, and its samples.
+fn numbered_flac(numbers: &[u64]) -> (MuxTrack, Vec<Vec<u8>>, Vec<f32>) {
+    use lj_codecs::flac::testenc::*;
+    let mut rng = lj_codecs::flac::testenc::Rng(11);
+    let mut frames = Vec::new();
+    let mut want = Vec::new();
+    for (i, &number) in numbers.iter().enumerate() {
+        let chans = vec![
+            signal(&mut rng, 1152, 16, 0, i as f64),
+            signal(&mut rng, 1152, 16, 0, i as f64 + 0.4),
+        ];
+        let h = Header {
+            variable: false,
+            number,
+            rate_code: 0,
+            rate: 0,
+            size_code: 0,
+            block_code: None,
+        };
+        let s = Sub::new(Kind::Fixed(2));
+        frames.push(frame(&h, Assign::LeftSide, 16, &chans, &[s.clone(), s]));
+        for (l, r) in chans[0].iter().zip(&chans[1]) {
+            want.extend([*l as f32 / 32768.0, *r as f32 / 32768.0]);
+        }
+    }
+    let info = Info {
+        rate: 48000,
+        channels: 2,
+        bits: 16,
+        total: 0,
+        min_block: 1152,
+        max_block: 1152,
+        md5: [0; 16],
+    };
+    let mut cp = b"fLaC".to_vec();
+    cp.extend([0x80, 0, 0, 34]);
+    cp.extend(streaminfo(&info));
+    (MuxTrack::audio("A_FLAC", cp, 48000.0, 2), frames, want)
+}
+
+/// Short clusters, so that a seek starts near its target; one frame per block, and three
+/// (which puts the join of 40 and 40 frames inside a block).
+fn short_clusters() -> [Options; 2] {
+    let one = Options {
+        cluster_ns: 100_000_000,
+        ..Options::default()
+    };
+    let laced = Options {
+        lacing: Lacing::Xiph,
+        per_block: 3,
+        cues: false,
+        ..one.clone()
+    };
+    [one, laced]
+}
+
+/// Seeks to `t` where only a timestamp tells the place: the output starts within a tick (48
+/// samples) of it.
+fn check_seek_within_a_tick(d: &mut Dec, full: &[f32], t: usize) {
+    assert_eq!(d.seek_sample(t as u64).expect("seek"), t as u64);
+    let rest = drain(d);
+    let start = (full.len() - rest.len()) / 2;
+    assert!(start.abs_diff(t) <= 48, "{start} for target {t}");
+    assert!(rest == full[start * 2..], "samples after {t}");
+}
+
+/// A piece cut out of a longer file without encoding again keeps the frame numbers it had.
+#[test]
+fn flac_cut_from_a_longer_file_seeks_exactly() {
+    let numbers: Vec<u64> = (1000..1040).collect();
+    let (track, mut frames, want) = numbered_flac(&numbers);
+    for o in short_clusters() {
+        let f = mux(&track, &timed(&frames, &[1152; 40], 48000), &o);
+        assert!(drain(&mut open(&f)) == want);
+        check_seeks(&f, &want, 2, &[0, 1, 1152, 30_000, 46_079, 46_080, 5], true);
+    }
+    // With its first frame damaged the timestamps say where the others are.
+    *frames[0].last_mut().unwrap() ^= 0x55;
+    let [o, _] = short_clusters();
+    let f = mux(&track, &timed(&frames, &[1152; 40], 48000), &o);
+    let mut d = open(&f);
+    assert!(drain(&mut d) == want[1152 * 2..]);
+    for t in [30_000, 45_000, 2000] {
+        check_seek_within_a_tick(&mut d, &want, t);
+    }
+}
+
+/// Two files joined without encoding again: the frame numbers start again at the join.
+#[test]
+fn flac_joined_from_two_files_seeks_in_both() {
+    let numbers: Vec<u64> = (0..80).map(|i| i % 40).collect();
+    let (track, frames, want) = numbered_flac(&numbers);
+    for o in short_clusters() {
+        let f = mux(&track, &timed(&frames, &[1152; 80], 48000), &o);
+        assert!(drain(&mut open(&f)) == want);
+        // From a start in the first part, over the join.
+        let near = [34_567, 46_079, 46_080, 46_081, 60 * 1152 + 3, 100, 0];
+        check_seeks(&f, &want, 2, &near, true);
+        // From a start in the second part, and back into the first.
+        let mut d = open(&f);
+        for _ in 0..2 {
+            check_seek_within_a_tick(&mut d, &want, 79 * 1152 + 100);
+            for t in [60 * 1152 + 3, 40_000, 5000] {
+                assert_eq!(d.seek_sample(t).unwrap(), t);
+                assert!(drain(&mut d) == want[t as usize * 2..], "samples after {t}");
+            }
+        }
+    }
+}
+
+/// Frames missing from a file leave a hole in the numbers and in the timestamps alike: what
+/// follows keeps its place.
+#[test]
+fn flac_with_lost_frames_keeps_the_places_of_the_rest() {
+    let numbers: Vec<u64> = (0..120).collect();
+    let (track, frames, want) = numbered_flac(&numbers);
+    // 60 frames are 1.44 s.
+    let (from, to) = (20, 80);
+    for o in short_clusters() {
+        let mut packets = timed(&frames, &[1152; 120], 48000);
+        packets.drain(from..to);
+        let f = mux(&track, &packets, &o);
+        let (before, after) = (&want[..from * 1152 * 2], &want[to * 1152 * 2..]);
+        let mut d = open(&f);
+        assert!(drain(&mut d) == [before, after].concat());
+        for t in [119 * 1152 + 7, 90 * 1152, to * 1152, 137_000] {
+            assert_eq!(d.seek_sample(t as u64).unwrap(), t as u64);
+            assert!(drain(&mut d) == want[t * 2..], "samples after {t}");
+        }
+        assert_eq!(d.seek_sample(5000).unwrap(), 5000);
+        assert!(drain(&mut d) == [&before[5000 * 2..], after].concat());
+        // Into the hole: what comes after it.
+        assert_eq!(d.seek_sample(50 * 1152).unwrap(), to as u64 * 1152);
+        assert!(drain(&mut d) == after);
+    }
+}
+
 // --- Vorbis -------------------------------------------------------------------------------
 
 fn xiph_private(parts: &[&[u8]]) -> Vec<u8> {

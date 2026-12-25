@@ -52,9 +52,10 @@ pub(crate) trait PacketCodec: Send {
     fn scan_len(&self, pkt: &[u8], _state: &mut u64) -> Option<u64> {
         self.frames_of(pkt)
     }
-    /// The position (counted from the stream's first sample) of the packet just decoded, when
-    /// the packet itself says it (FLAC frame headers).
-    fn exact_position(&self) -> Option<u64> {
+    /// The position of the packet just decoded, when the packet itself says it (FLAC frame
+    /// headers), counted from the track's first packet. Negative when the numbers started
+    /// again lower.
+    fn exact_position(&self) -> Option<i64> {
         None
     }
 }
@@ -85,7 +86,7 @@ pub(crate) fn codec_for(t: &TrackInfo, first: &[Vec<u8>]) -> Result<Box<dyn Pack
     match id {
         "A_OPUS" => Ok(Box::new(Opus::new(t)?)),
         "A_VORBIS" => Ok(Box::new(Vorbis::new(t)?)),
-        "A_FLAC" => Ok(Box::new(Flac::new(t)?)),
+        "A_FLAC" => Ok(Box::new(Flac::new(t, first)?)),
         "A_ALAC" => Ok(Box::new(Alac::new(t)?)),
         "A_MPEG/L3" | "A_MPEG/L2" | "A_MPEG/L1" => Ok(Box::new(Mpeg::new(t)?)),
         "A_PCM/INT/LIT" | "A_PCM/INT/BIG" | "A_PCM/FLOAT/IEEE" => Ok(Box::new(Pcm::new(t)?)),
@@ -313,16 +314,26 @@ struct Flac {
     dec: lj_codecs::flac::FrameDecoder,
     ints: Vec<i32>,
     scale: f32,
-    last: Option<u64>,
+    /// The first packet's sample number: not 0 in a file cut out of a longer one without
+    /// encoding again.
+    base: i64,
+    last: Option<i64>,
 }
 
 impl Flac {
-    fn new(t: &TrackInfo) -> Result<Self> {
-        let dec = lj_codecs::flac::FrameDecoder::from_metadata(&t.codec_private)?;
+    fn new(t: &TrackInfo, first: &[Vec<u8>]) -> Result<Self> {
+        let mut dec = lj_codecs::flac::FrameDecoder::from_metadata(&t.codec_private)?;
         let bits = dec.info().bits_per_sample;
+        let mut ints = Vec::new();
+        // Only the first packet can say it: a later one's number has the packets before in it.
+        let base = first
+            .first()
+            .and_then(|p| dec.decode(p, &mut ints).ok())
+            .map_or(0, |f| f.first_sample as i64);
         Ok(Flac {
             dec,
-            ints: Vec::new(),
+            ints,
+            base,
             scale: 1.0 / (1u64 << (bits.clamp(4, 32) - 1)) as f32,
             last: None,
         })
@@ -340,7 +351,7 @@ impl PacketCodec for Flac {
         out.clear();
         match self.dec.decode(pkt, &mut self.ints) {
             Ok(f) => {
-                self.last = Some(f.first_sample);
+                self.last = Some(f.first_sample as i64 - self.base);
                 let s = self.scale;
                 out.extend(self.ints.iter().map(|&v| v as f32 * s));
                 f.frames
@@ -364,7 +375,7 @@ impl PacketCodec for Flac {
     fn max_packet(&self) -> u64 {
         self.dec.info().max_block.max(1) as u64
     }
-    fn exact_position(&self) -> Option<u64> {
+    fn exact_position(&self) -> Option<i64> {
         self.last
     }
 }
