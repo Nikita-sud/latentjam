@@ -506,8 +506,14 @@ impl MapModel {
 }
 
 /// Builds the geometry: the layout's points re-normalized to their box, each tagged with the
-/// region that claimed it (region ids are indices into `worlds`).
-pub fn geometry(layout: &MapLayout, worlds: &Arc<[LibraryWorld]>, discovery: &str) -> Geometry {
+/// region that claimed it (region ids are indices into `worlds`). `discovery` and `semantic` are
+/// the window's words for regions with no name of their own ([`region_display_names`]).
+pub fn geometry(
+    layout: &MapLayout,
+    worlds: &Arc<[LibraryWorld]>,
+    discovery: &str,
+    semantic: &HashMap<LibraryWorldSemanticTitle, String>,
+) -> Geometry {
     let n = layout.ids.len().min(layout.xy.len());
     let mut region_of_id: HashMap<&str, i32> = HashMap::new();
     for (i, w) in worlds.iter().enumerate() {
@@ -559,7 +565,7 @@ pub fn geometry(layout: &MapLayout, worlds: &Arc<[LibraryWorld]>, discovery: &st
         .enumerate()
         .map(|(i, id)| (id.clone(), i as u32))
         .collect();
-    let names = region_display_names(worlds, discovery, &HashMap::new());
+    let names = region_display_names(worlds, discovery, semantic);
     let plain: Vec<MapDot> = (0..n)
         .map(|i| MapDot {
             id: ids[i].clone(),

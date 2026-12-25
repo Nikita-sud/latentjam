@@ -197,8 +197,8 @@ fn build(i: Inputs) -> Result<Shown, String> {
 }
 
 /// The titles of the mixes of regions named by what they hold (`rememberSemanticMixLabels`,
-/// App.kt): the app's words, not the region's own English name.
-fn semantic_mix_labels() -> HashMap<LibraryWorldSemanticTitle, String> {
+/// App.kt), here and on the Map: the app's words, not the region's own English name.
+pub(super) fn semantic_mix_labels() -> HashMap<LibraryWorldSemanticTitle, String> {
     use LibraryWorldSemanticTitle as T;
     [
         (T::MemeViralAudio, s::for_you_mix_meme_viral()),

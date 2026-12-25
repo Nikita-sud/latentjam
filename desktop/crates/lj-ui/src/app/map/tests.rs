@@ -1427,6 +1427,7 @@ fn history_updates_and_clearing_change_facts_without_loading_or_computing_geomet
         &layout(&["a", "b"]),
         &two_worlds(),
         "Discovery mix",
+        &HashMap::new(),
     ));
     let first = model(g.clone(), &plays(7));
     let second = model(g.clone(), &plays(8));
@@ -1446,12 +1447,34 @@ fn new_labels_and_region_membership_invalidate_only_the_presentation() {
         LibraryWorld::new("А", vec![track("a")]),
     ]);
     let page = model(
-        Arc::new(geometry(&l, &regrouped, "Discovery mix")),
+        Arc::new(geometry(&l, &regrouped, "Discovery mix", &HashMap::new())),
         &plays(4),
     );
     assert_eq!(page.names(), &names(&["Б", "А"])[..]);
     assert_eq!(page.dots[page.dot_of("a").unwrap()].region, 1);
     assert_eq!(page.region(1).unwrap().plays, 4);
+}
+
+/// A region named by what it holds has the window's word for it on the page, not the engine's.
+#[test]
+fn the_page_names_a_semantic_region_in_the_windows_language() {
+    let worlds: Arc<[LibraryWorld]> = Arc::from(vec![
+        LibraryWorld::new("Meme & Viral Audio", vec![track("a")])
+            .with_source(LibraryWorldNameSource::Semantic)
+            .with_semantic_title(LibraryWorldSemanticTitle::MemeViralAudio),
+        LibraryWorld::new("Discovery mix", vec![track("b")])
+            .with_source(LibraryWorldNameSource::Generic),
+    ]);
+    let page = geometry(
+        &layout(&["a", "b"]),
+        &worlds,
+        "Микс открытий",
+        &semantic_labels(),
+    );
+    assert_eq!(
+        page.names,
+        names(&["Мемы и вирусные аудиозаписи", "Микс открытий"])
+    );
 }
 
 #[test]
@@ -1461,7 +1484,12 @@ fn unclaimed_dots_and_regions_without_dots_retain_their_identities() {
         LibraryWorld::new("B", vec![track("not drawable")]),
     ]);
     let page = model(
-        Arc::new(geometry(&layout(&["a", "b"]), &worlds, "Discovery mix")),
+        Arc::new(geometry(
+            &layout(&["a", "b"]),
+            &worlds,
+            "Discovery mix",
+            &HashMap::new(),
+        )),
         &plays(1),
     );
     assert_eq!(page.dots[page.dot_of("b").unwrap()].region, NO_REGION);
@@ -1472,7 +1500,12 @@ fn unclaimed_dots_and_regions_without_dots_retain_their_identities() {
 #[test]
 fn history_updates_reuse_static_map_geometry_and_region_changes_invalidate_the_page() {
     let l = layout(&["a", "b"]);
-    let g = Arc::new(geometry(&l, &two_worlds(), "Discovery mix"));
+    let g = Arc::new(geometry(
+        &l,
+        &two_worlds(),
+        "Discovery mix",
+        &HashMap::new(),
+    ));
     let first = model(g.clone(), &plays(3));
     let after_play = model(g.clone(), &plays(4));
     assert!(Arc::ptr_eq(&first.geometry, &after_play.geometry));
@@ -1480,7 +1513,10 @@ fn history_updates_reuse_static_map_geometry_and_region_changes_invalidate_the_p
         LibraryWorld::new("Indie Rock", vec![track("a")]),
         LibraryWorld::new("B", vec![track("b")]),
     ]);
-    let rebuilt = model(Arc::new(geometry(&l, &renamed, "Discovery mix")), &plays(4));
+    let rebuilt = model(
+        Arc::new(geometry(&l, &renamed, "Discovery mix", &HashMap::new())),
+        &plays(4),
+    );
     assert!(!Arc::ptr_eq(&after_play.geometry, &rebuilt.geometry));
     assert_eq!(rebuilt.name(0), "Indie Rock");
 }
@@ -1488,7 +1524,12 @@ fn history_updates_reuse_static_map_geometry_and_region_changes_invalidate_the_p
 #[test]
 fn deleted_tracks_do_not_survive_in_cached_positions() {
     let page = model(
-        Arc::new(geometry(&layout(&["a"]), &two_worlds(), "Discovery mix")),
+        Arc::new(geometry(
+            &layout(&["a"]),
+            &two_worlds(),
+            "Discovery mix",
+            &HashMap::new(),
+        )),
         &plays(2),
     );
     assert_eq!(

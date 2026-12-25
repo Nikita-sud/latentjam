@@ -1082,6 +1082,34 @@ fn a_dot_stays_its_song_when_the_library_changes_under_the_map() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A region named by what it holds is called by the app's own word for it: on the map, in the
+/// list of regions and by "Playing from".
+#[test]
+fn a_region_named_by_what_it_holds_has_the_windows_word() {
+    use crate::i18n::{self, Lang};
+    use lj_smart::cluster::LibraryWorldSemanticTitle;
+    let root = scratch("semantic-name");
+    let mut stand = synthetic(200, 1, 5);
+    stand.worlds = vec![LibraryWorld::new("Spoken Audio", stand.tracks.clone())
+        .with_source(LibraryWorldNameSource::Semantic)
+        .with_semantic_title(LibraryWorldSemanticTitle::SpokenAudio)];
+    let mut a = ready(&root, true, 1280.0, 800.0, &stand);
+    i18n::set(Lang::Ru);
+    a.map_build_now();
+    let word = crate::strings::for_you_mix_spoken_audio();
+    assert_ne!(word, "Spoken audio");
+    assert_eq!(a.map.model.as_ref().unwrap().names(), [word]);
+    let _ = a.update(mp(Mp::RegionMenu(Rectangle::new(
+        Point::new(1000.0, 260.0),
+        Size::new(200.0, 32.0),
+    ))));
+    assert_eq!(menu_labels(&a), [word]);
+    let _ = a.update(mp(Mp::PlayRegion));
+    assert_eq!(a.playing_from(), word);
+    i18n::set(Lang::En);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A still map does no work: messages that change nothing the page shows build nothing and
 /// draw no picture, and there is nothing in the page that wakes the window by itself.
 #[test]
