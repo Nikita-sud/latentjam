@@ -122,7 +122,9 @@ fn a_press_between_two_answers_goes_on_from_the_row_shown() {
         let mut told = told.lock().unwrap();
         let at = told.iter().position(|s| letters(s) == "ACBDEFG");
         let at = at.expect("the first move's answer");
-        told.drain(..=at).next_back().expect("it")
+        let first = told[at].clone();
+        told.drain(..=at);
+        first
     };
     let _ = a.update(Message::Player(Box::new(first)));
     keys(&mut a, Action::MoveItem(1), 1);

@@ -301,20 +301,19 @@ pub async fn save_file(
     kind: &str,
     extensions: &[&str],
 ) -> Option<PathBuf> {
-    rfd::AsyncFileDialog::new()
+    let path = rfd::AsyncFileDialog::new()
         .set_title(title)
         .set_file_name(file_name)
         .add_filter(kind, extensions)
         .save_file()
-        .await
-        .map(|h| h.path().to_path_buf())
-        .map(|path| {
-            // The portal and zenity give the name as typed; the other systems' panels add the
-            // ending, without which the file is not offered when it is to be opened again.
-            #[cfg(target_os = "linux")]
-            let path = with_ending(path, extensions);
-            path
-        })
+        .await?
+        .path()
+        .to_path_buf();
+    // The portal and zenity give the name as typed; the other systems' panels add the ending,
+    // without which the file is not offered when it is to be opened again.
+    #[cfg(target_os = "linux")]
+    let path = with_ending(path, extensions);
+    Some(path)
 }
 
 /// `path` with the first of `endings` added when it has none of them. The chooser asked only
