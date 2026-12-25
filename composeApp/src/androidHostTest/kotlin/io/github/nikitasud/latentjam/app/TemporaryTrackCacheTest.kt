@@ -37,6 +37,16 @@ internal class TemporaryTrackCacheTest {
         cache.stage(ByteArrayInputStream(bytes), declared, freeBytes = { free }, checkActive = {})
 
     @Test
+    fun `a genre number of an opened file is shown as its name`() {
+        assertEquals("Rock", genreNames("(17)"))
+        assertEquals("Rock", genreNames("17"))
+        assertEquals("Heavy Metal", genreNames("(137)"))
+        assertEquals("Trip Hop; Jazz", genreNames(" Trip Hop / Jazz "))
+        assertNull(genreNames(null))
+        assertNull(genreNames("  "))
+    }
+
+    @Test
     fun `a kept copy rebuilds the same track after a restart`() {
         val bytes = ByteArray(10_000) { it.toByte() }
         val kept = cache.keep(stage(bytes), info, cover = byteArrayOf(1, 2, 3))

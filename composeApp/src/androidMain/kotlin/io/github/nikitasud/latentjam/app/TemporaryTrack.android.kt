@@ -13,6 +13,7 @@ import android.os.CancellationSignal
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
+import io.github.nikitasud.latentjam.library.tags.GenreTags
 import io.github.nikitasud.latentjam.library.tags.TagCodecs
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
@@ -352,7 +353,7 @@ private fun readTemporaryAudio(file: File): TemporaryAudioRead? {
             artist = snapshot?.artist.clean() ?: meta(MediaMetadataRetriever.METADATA_KEY_ARTIST),
             album = snapshot?.album.clean() ?: meta(MediaMetadataRetriever.METADATA_KEY_ALBUM),
             albumArtist = snapshot?.albumArtist.clean() ?: meta(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST),
-            genre = snapshot?.genre.clean() ?: meta(MediaMetadataRetriever.METADATA_KEY_GENRE),
+            genre = genreNames(snapshot?.genre) ?: genreNames(meta(MediaMetadataRetriever.METADATA_KEY_GENRE)),
             year = yearOf(snapshot?.year) ?: yearOf(meta(MediaMetadataRetriever.METADATA_KEY_YEAR)),
             trackNumber = snapshot?.trackNumber ?: leadingNumber(meta(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)),
             discNumber = snapshot?.discNumber ?: leadingNumber(meta(MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER)),
@@ -372,6 +373,9 @@ private fun readTemporaryAudio(file: File): TemporaryAudioRead? {
         }
     }
 }
+
+/** A genre field as the library shows it: "(17)" and "17" are Rock. The tag editor's reader keeps the field as it stands. */
+internal fun genreNames(field: String?): String? = GenreTags.canonical(GenreTags.split(field))
 
 private fun String?.clean(): String? = this?.trim()?.takeIf { it.isNotEmpty() }
 
