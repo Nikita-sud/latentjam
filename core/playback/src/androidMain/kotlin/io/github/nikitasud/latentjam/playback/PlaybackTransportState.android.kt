@@ -62,6 +62,23 @@ internal class PressesAfterPlay(private val windowMs: Long) {
 }
 
 /**
+ * Tells the second press of a double press, which is Next on a headset with one button. Media3 makes a Next of it by
+ * itself, after the session's callback has seen the two toggles, and drops that Next where no row follows. It takes two
+ * presses within [windowMs] for one, and any other key between them ends the first.
+ */
+internal class DoublePress(private val windowMs: Long) {
+    private var firstMs: Long? = null
+
+    fun isSecond(keyCode: Int, action: Int, repeatCount: Int, nowMs: Long): Boolean {
+        if (action != android.view.KeyEvent.ACTION_DOWN) return false
+        val toggle = keyCode == android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || keyCode == android.view.KeyEvent.KEYCODE_HEADSETHOOK
+        val second = toggle && repeatCount == 0 && firstMs?.let { nowMs - it < windowMs } == true
+        firstMs = nowMs.takeIf { toggle && repeatCount == 0 && !second }
+        return second
+    }
+}
+
+/**
  * Whether a Next key (a headset, most Bluetooth devices) has to wait for the row SMART is about to plan, as the app's
  * own Next does. With no row after the playing one Media3 withdraws the command, and dropped the press. A song that
  * ended goes on by itself, so the press adds nothing there; outside SMART, and after a temporary track, no row comes.
@@ -74,7 +91,7 @@ internal fun nextKeyWaitsForSmart(
     currentId: String?,
     hasNext: Boolean,
     playbackState: Int,
-): Boolean = keyCode == android.view.KeyEvent.KEYCODE_MEDIA_NEXT &&
+): Boolean = (keyCode == android.view.KeyEvent.KEYCODE_MEDIA_NEXT || keyCode == android.view.KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD) &&
     action == android.view.KeyEvent.ACTION_DOWN && repeatCount == 0 &&
     mode == ShuffleMode.SMART && !hasNext && playbackState != Player.STATE_ENDED &&
     currentId != null && smartMayPlanFrom(TrackId(currentId))

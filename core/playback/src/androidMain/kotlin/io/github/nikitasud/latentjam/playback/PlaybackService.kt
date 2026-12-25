@@ -208,6 +208,8 @@ public class PlaybackService : MediaLibraryService() {
 
         private val pressesAfterPlay = PressesAfterPlay(android.view.ViewConfiguration.getDoubleTapTimeout().toLong())
 
+        private val doublePress = DoublePress(android.view.ViewConfiguration.getDoubleTapTimeout().toLong())
+
         override fun onMediaButtonEvent(
             session: MediaSession,
             controllerInfo: MediaSession.ControllerInfo,
@@ -237,13 +239,17 @@ public class PlaybackService : MediaLibraryService() {
                 return true
             }
             val fades = transportFades
+            // Media3 looks for double presses only in what comes from outside, as these keys do.
+            val doubled = keyEvent != null && controllerInfo.controllerVersion == MediaSession.ControllerInfo.LEGACY_CONTROLLER_VERSION &&
+                doublePress.isSecond(keyEvent.keyCode, keyEvent.action, keyEvent.repeatCount, nowMs)
             if (keyEvent != null && fades != null && nextKeyWaitsForSmart(
-                    keyEvent.keyCode, keyEvent.action, keyEvent.repeatCount, AndroidShuffleModeRegistry.mode.value,
+                    if (doubled) android.view.KeyEvent.KEYCODE_MEDIA_NEXT else keyEvent.keyCode, keyEvent.action, keyEvent.repeatCount, AndroidShuffleModeRegistry.mode.value,
                     player.currentMediaItem?.mediaId, player.hasNextMediaItem(), player.playbackState,
                 )
             ) {
                 fades.next(deferrable = true, appOp = true) { playbackPlayer?.seekToNextMediaItem() }
-                return true
+                // Media3 holds the first of two presses and would make a pause of it: it has to see the second.
+                if (!doubled) return true
             }
             return super.onMediaButtonEvent(session, controllerInfo, intent)
         }

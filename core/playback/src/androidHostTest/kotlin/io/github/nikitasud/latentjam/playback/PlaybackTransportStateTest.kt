@@ -37,6 +37,33 @@ class PlaybackTransportStateTest {
     }
 
     @Test
+    fun theSecondOfTwoQuickPressesIsADoublePress() {
+        val hook = android.view.KeyEvent.KEYCODE_HEADSETHOOK
+        val toggle = android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+        val down = android.view.KeyEvent.ACTION_DOWN
+        val up = android.view.KeyEvent.ACTION_UP
+        for (key in listOf(hook, toggle)) {
+            val presses = DoublePress(300)
+            assertFalse(presses.isSecond(key, down, 0, 1_000))
+            assertFalse(presses.isSecond(key, up, 0, 1_050))
+            assertTrue(presses.isSecond(key, down, 0, 1_200))
+            assertFalse(presses.isSecond(key, down, 0, 1_300), "a third press is the first of the next two")
+            assertTrue(presses.isSecond(key, down, 0, 1_400))
+        }
+        val slow = DoublePress(300)
+        assertFalse(slow.isSecond(hook, down, 0, 1_000))
+        assertFalse(slow.isSecond(hook, down, 0, 1_300))
+        val mixed = DoublePress(300)
+        assertFalse(mixed.isSecond(hook, down, 0, 1_000))
+        assertFalse(mixed.isSecond(android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS, down, 0, 1_050))
+        assertFalse(mixed.isSecond(hook, down, 0, 1_100), "another key between")
+        val held = DoublePress(300)
+        assertFalse(held.isSecond(hook, down, 0, 1_000))
+        assertFalse(held.isSecond(hook, down, 1, 1_100), "a long press")
+        assertFalse(held.isSecond(hook, down, 0, 1_200))
+    }
+
+    @Test
     fun aNextKeyWaitsOnlyWhereSmartStillPlansTheRowAfterThisSong() {
         val next = android.view.KeyEvent.KEYCODE_MEDIA_NEXT
         val down = android.view.KeyEvent.ACTION_DOWN
@@ -51,6 +78,7 @@ class PlaybackTransportStateTest {
         ) = nextKeyWaitsForSmart(key, action, repeat, mode, id, hasNext, state)
 
         assertTrue(waits())
+        assertTrue(waits(key = android.view.KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD), "Media3 takes it for Next too")
         assertTrue(waits(state = Player.STATE_BUFFERING))
         // Media3 skips by itself where there is a row, and elsewhere nothing will come.
         assertFalse(waits(hasNext = true))
