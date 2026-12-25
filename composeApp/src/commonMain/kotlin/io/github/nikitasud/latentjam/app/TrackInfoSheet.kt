@@ -204,23 +204,27 @@ private fun TrackInfoSheetContent(
     // True from "Replace" until the pick reports back. The picked image is read and decoded after the system's
     // picker has closed (seconds for a photo kept in a cloud), with the editor already back on screen: a save
     // started then went without the new cover, said "saved", and the image was dropped.
-    var picking by remember(track.id) { mutableStateOf(false) }
+    val coverPick = rememberSaveable(track.id.value, saver = EditCoverPick.Saver) { EditCoverPick() }
     val pickCover = rememberTagCoverPicker { pick ->
-        picking = false
-        when (pick) {
-            is TagCoverPick.Picked -> {
+        val wanted = coverPick.reported()
+        when {
+            // Asked for by an edit that was cancelled since: neither the image nor its failure is the next edit's.
+            !wanted -> (pick as? TagCoverPick.Picked)?.let {
+                AppGraph.appScope.launch { deleteTagCover(it.reference) }
+            }
+            pick is TagCoverPick.Picked -> {
                 forgetPickedCover()
                 form = form?.copy(cover = CoverChoice.Replace(pick.reference))
             }
-            TagCoverPick.Failed -> failure = TagProblem.BAD_IMAGE
-            TagCoverPick.Cancelled -> Unit
+            pick is TagCoverPick.Failed -> failure = TagProblem.BAD_IMAGE
+            else -> Unit
         }
     }
     // True from the Save tap until the saver owns the request: reading a picked cover suspends.
     var starting by remember(track.id) { mutableStateOf(false) }
     val base = baseline
     val edits = base?.let { form?.edits(it) }
-    val canSave = !saving && !starting && !picking && !interrupted && fileForm != null && base != null &&
+    val canSave = !saving && !starting && !coverPick.awaited && !interrupted && fileForm != null && base != null &&
         form?.hasChanges(base) == true && edits?.numbersAreValid == true && edits?.yearIsValid == true
 
     val focus = LocalFocusManager.current
@@ -254,6 +258,7 @@ private fun TrackInfoSheetContent(
             discard()
         } else {
             forgetEdit()
+            coverPick.editLeft()
             form = fileForm
             baseline = fileForm
             failure = null
@@ -373,10 +378,10 @@ private fun TrackInfoSheetContent(
                                 currentUri = track.artworkUri,
                                 canRemove = snapshot?.cover != null,
                                 otherPictures = snapshot?.otherPictures ?: 0,
-                                enabled = enabled && !picking,
-                                picking = picking,
+                                enabled = enabled && !coverPick.picking,
+                                picking = coverPick.picking,
                                 onReplace = {
-                                    picking = true
+                                    coverPick.begin()
                                     pickCover()
                                 },
                                 onRemove = { form = current.copy(cover = CoverChoice.Remove) },
@@ -517,7 +522,7 @@ private fun TrackInfoSheetContent(
                         // canSave holds only with a baseline, so base is known non-null here. It is a value of the
                         // last composition: a second tap before the next one read it as still true and asked for
                         // the same save again, so what a tap may start is read at the tap, as the bulk editor does.
-                        if (canSave && !starting && !picking && saver?.busy != true && current != null) {
+                        if (canSave && !starting && !coverPick.awaited && saver?.busy != true && current != null) {
                             focus.clearFocus()
                             keyboard?.hide()
                             failure = null

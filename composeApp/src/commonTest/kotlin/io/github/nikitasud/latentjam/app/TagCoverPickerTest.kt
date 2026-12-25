@@ -135,4 +135,32 @@ internal class TagCoverPickerTest {
         assertNull(pngWithoutItsNotes(signature + header + end))
         assertNull(pngWithoutItsNotes(ByteArray(64)))
     }
+
+    @Test
+    fun aPickBelongsToTheEditThatAskedForIt() {
+        val pick = EditCoverPick()
+        pick.begin()
+        assertTrue(pick.picking)
+        assertTrue(pick.awaited, "the edit's save waits for the image it asked for")
+        assertTrue(pick.reported())
+        assertFalse(pick.picking)
+        assertFalse(pick.awaited)
+    }
+
+    @Test
+    fun aPickOfACancelledEditIsNotTheNextEdits() {
+        val pick = EditCoverPick()
+        pick.begin()
+        pick.editLeft()
+        assertTrue(pick.picking, "the picker is still at work and refuses another pick")
+        assertFalse(pick.awaited, "the next edit's save does not wait for an image it did not ask for")
+        assertFalse(pick.reported())
+        assertFalse(pick.picking)
+
+        // The next edit's own pick is its own, also after a Cancel with no pick at work.
+        pick.editLeft()
+        pick.begin()
+        assertTrue(pick.awaited)
+        assertTrue(pick.reported())
+    }
 }

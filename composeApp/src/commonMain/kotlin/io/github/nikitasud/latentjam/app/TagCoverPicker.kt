@@ -5,6 +5,10 @@
 package io.github.nikitasud.latentjam.app
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.setValue
 
 /**
  * A cover picked for writing into tags (spec §3.4, §6.4). [Picked.reference] names a file in the
@@ -14,6 +18,45 @@ internal sealed interface TagCoverPick {
     data class Picked(val reference: String) : TagCoverPick
     data object Cancelled : TagCoverPick
     data object Failed : TagCoverPick
+}
+
+/**
+ * The cover pick of an editor that can be cancelled without closing its sheet. The picker reports to the sheet, not to
+ * the edit that asked: a photo that arrived after Cancel landed in the form the next edit starts from, ready to be
+ * written over the file's own cover. A pick is therefore dropped with its edit ([editLeft]). [picking] stays up until
+ * the picker reports, because it refuses a second pick while the first is at work.
+ */
+internal class EditCoverPick(dropped: Boolean = false) {
+    /** From "Replace" until the picker reports back, whether the pick is still wanted or not. */
+    var picking by mutableStateOf(false)
+        private set
+
+    /** The edit that asked was cancelled. Saved, as Android's picker outlives a recreated screen. */
+    private var dropped by mutableStateOf(dropped)
+
+    /** A save has to wait for the image: this edit asked for it. */
+    val awaited: Boolean get() = picking && !dropped
+
+    fun begin() {
+        picking = true
+        dropped = false
+    }
+
+    fun editLeft() {
+        dropped = true
+    }
+
+    /** The picker reported: whether its edit still wants it. If not, a picked file is the caller's to delete. */
+    fun reported(): Boolean {
+        val wanted = !dropped
+        picking = false
+        dropped = false
+        return wanted
+    }
+
+    companion object {
+        val Saver: Saver<EditCoverPick, Boolean> = Saver(save = { it.dropped }, restore = { EditCoverPick(dropped = it) })
+    }
 }
 
 internal const val TAG_COVER_MAX_EDGE = 1000
