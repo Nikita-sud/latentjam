@@ -199,6 +199,8 @@ pub struct Device {
     pub paused: Arc<AtomicBool>,
     pub events: Arc<Mutex<VecDeque<OutputEvent>>>,
     pub opened: Arc<Mutex<Vec<PcmFormat>>>,
+    /// The formats the player asked for, in order.
+    pub asked: Arc<Mutex<Vec<PcmFormat>>>,
     pub fail_open: Arc<AtomicBool>,
     /// A suspended stream resumed (`set_paused(false)` while paused).
     pub resumes: Arc<AtomicU64>,
@@ -211,7 +213,8 @@ pub struct Device {
 pub struct ManualOutput(pub Device);
 
 impl AudioOutput for ManualOutput {
-    fn open(&mut self, _preferred: PcmFormat) -> Result<PcmFormat> {
+    fn open(&mut self, preferred: PcmFormat) -> Result<PcmFormat> {
+        self.0.asked.lock().unwrap().push(preferred);
         if self.0.fail_open.load(Ordering::SeqCst) {
             return Err(Error::Device("no device".into()));
         }
@@ -305,6 +308,7 @@ impl Rig {
             paused: Arc::new(AtomicBool::new(false)),
             events: Arc::new(Mutex::new(VecDeque::new())),
             opened: Arc::new(Mutex::new(Vec::new())),
+            asked: Arc::new(Mutex::new(Vec::new())),
             fail_open: Arc::new(AtomicBool::new(false)),
             resumes: Arc::new(AtomicU64::new(0)),
             suspends: Arc::new(AtomicU64::new(0)),

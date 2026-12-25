@@ -346,6 +346,31 @@ fn crossfade_overlaps_by_its_length() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// An output that takes the music's rate (Linux) keeps it for every later song: speech at a low
+/// rate, played first, does not lower the music after it.
+#[test]
+fn speech_played_first_does_not_lower_the_output_rate() {
+    let dir = temp_dir("speech-first");
+    for (rate, asked) in [
+        (8_000, 48_000),
+        (22_050, 48_000),
+        (44_100, 44_100),
+        (96_000, 96_000),
+    ] {
+        let path = dir.join(format!("{rate}.wav"));
+        write_wav(&path, rate, &level(1000, 1.0, rate));
+        let mut rig = Rig::new(config(None));
+        rig.send(Command::PlayTracks {
+            tracks: vec![track(&path, "first", 1_000)],
+            index: 0,
+        });
+        let formats = rig.device.asked.lock().unwrap().clone();
+        let rates: Vec<u32> = formats.iter().map(|f| f.sample_rate).collect();
+        assert_eq!(rates, [asked], "a file at {rate}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// (b) The device moves to another rate: the player opens it again at the new rate and keeps the
 /// queue, the place (within 50 ms) and playing.
 #[test]

@@ -86,6 +86,9 @@ const MEDIA_PUBLISH_MS: i64 = 1_000;
 const MEDIA_JUMP_MS: i64 = 1_000;
 /// Jumps are told at most this often: a dragged scrubber or a held arrow makes many.
 const MEDIA_JUMP_GAP_MS: i64 = 100;
+/// The lowest rate the output is asked for: a compact disc's.
+const MUSIC_RATE: u32 = 44_100;
+
 /// After the device failed to open, the next try waits this long.
 const DEVICE_RETRY_MS: i64 = 2_000;
 /// A setting (the volume, the equalizer, ...) is written once it has not changed for this long:
@@ -745,9 +748,12 @@ impl PlayerCore {
         let pending = self.pending.take();
         let mut preferred = self.config.preferred_format;
         if let Some(track) = pending.as_ref().and_then(|p| p.queue.get(p.place.row)) {
-            if let Some(f) = probe_format(self.factory.as_ref(), track) {
-                preferred.sample_rate = f.sample_rate;
-            }
+            // Every later song is played at this rate too: one of speech (8 or 22 kHz) would take
+            // the highs from the music after it.
+            preferred.sample_rate = probe_format(self.factory.as_ref(), track)
+                .map(|f| f.sample_rate)
+                .filter(|&rate| rate >= MUSIC_RATE)
+                .unwrap_or(preferred.sample_rate);
         }
         match self.build(preferred) {
             Ok(()) => {
