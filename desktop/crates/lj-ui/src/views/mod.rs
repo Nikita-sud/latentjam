@@ -61,7 +61,7 @@ mod return_tests;
 mod rows;
 #[cfg(test)]
 mod rtl_shots;
-mod settings;
+pub(crate) mod settings;
 #[cfg(test)]
 mod settings_shots;
 mod sidebar;
