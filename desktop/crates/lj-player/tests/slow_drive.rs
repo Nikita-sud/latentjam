@@ -260,6 +260,8 @@ fn a_file_that_never_opens_is_passed_over() {
     assert_eq!(rig.core.publish_now().last_error, None);
     rig.run_ms(12_000);
     news.recv_timeout(LONG).expect("c is open");
+    // What the wake does: the time above may have run out before c was open.
+    rig.core.tick();
     let s = rig.core.publish_now();
     assert_eq!(s.failed_songs, 1);
     assert!(s.last_error.as_ref().unwrap().starts_with("slow b: "));
