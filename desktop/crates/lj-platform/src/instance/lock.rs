@@ -94,7 +94,17 @@ pub const WAIT_PAUSE: std::time::Duration = std::time::Duration::from_millis(100
 
 /// The wait [`lock_data_folder`] uses at the program's start: [`WAIT_ROUNDS`] × [`WAIT_PAUSE`].
 pub fn wait_at_start(round: u32) -> bool {
-    if round >= WAIT_ROUNDS {
+    wait_for(round, WAIT_ROUNDS)
+}
+
+/// The wait of a process started in the place of one that lost its graphics device and is ending:
+/// six times as long, as the system lets go of a process only when its graphics driver has.
+pub fn wait_after_restart(round: u32) -> bool {
+    wait_for(round, 6 * WAIT_ROUNDS)
+}
+
+fn wait_for(round: u32, rounds: u32) -> bool {
+    if round >= rounds {
         return false;
     }
     std::thread::sleep(WAIT_PAUSE);
