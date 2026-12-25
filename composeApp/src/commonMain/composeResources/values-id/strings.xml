@@ -608,7 +608,9 @@
     <string name="backup_replace_warning">Ganti data aplikasi yang dipilih dengan cadangan ini? File musik tidak pernah diubah.</string>
     <string name="backup_export_success">Cadangan diekspor</string>
     <string name="backup_import_success">Cadangan dipulihkan</string>
-    <string name="backup_import_success_unmatched">Cadangan dipulihkan; %1$d referensi trek tidak dapat dicocokkan di perangkat ini.</string>
+    <plurals name="backup_import_success_unmatched">
+        <item quantity="other">Cadangan dipulihkan; %1$d referensi trek tidak dapat dicocokkan di perangkat ini.</item>
+    </plurals>
     <plurals name="backup_import_decisions_not_kept">
         <item quantity="other">%1$d keputusan pencari duplikat tidak dapat disimpan di perangkat ini.</item>
     </plurals>
@@ -858,7 +860,9 @@
     <string name="duplicates_hide_files">Sembunyikan salinan lain; berkas tetap di perangkat</string>
     <string name="duplicates_delete_files">Hapus berkas lain dari perangkat</string>
     <string name="duplicates_merge_all_confirm">Salinan yang direkomendasikan akan disimpan di semua %1$d grup.</string>
-    <string name="duplicates_merge_confirm_body">Playlist dan favorit akan mengarah ke salinan yang disimpan. %1$d salinan lainnya:</string>
+    <plurals name="duplicates_merge_confirm_body">
+        <item quantity="other">Playlist dan favorit akan mengarah ke salinan yang disimpan. %1$d salinan lainnya:</item>
+    </plurals>
     <string name="duplicates_reclaimable">%1$s bisa dibebaskan</string>
     <string name="duplicates_kbps">%1$d kbps</string>
     <string name="unit_megabytes">%1$s MB</string>

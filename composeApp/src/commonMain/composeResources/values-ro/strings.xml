@@ -638,7 +638,11 @@
     <string name="backup_replace_warning">Înlocuiești datele selectate ale aplicației cu această copie? Fișierele muzicale nu sunt modificate niciodată.</string>
     <string name="backup_export_success">Copia a fost exportată</string>
     <string name="backup_import_success">Copia a fost restabilită</string>
-    <string name="backup_import_success_unmatched">Copia a fost restabilită; %1$d referințe de piese nu au putut fi asociate pe acest dispozitiv.</string>
+    <plurals name="backup_import_success_unmatched">
+        <item quantity="one">Copia a fost restabilită; %1$d referință de piesă nu a putut fi asociată pe acest dispozitiv.</item>
+        <item quantity="few">Copia a fost restabilită; %1$d referințe de piese nu au putut fi asociate pe acest dispozitiv.</item>
+        <item quantity="other">Copia a fost restabilită; %1$d de referințe de piese nu au putut fi asociate pe acest dispozitiv.</item>
+    </plurals>
     <plurals name="backup_import_decisions_not_kept">
         <item quantity="one">%1$d decizie a căutării de dubluri nu a putut fi păstrată pe acest dispozitiv.</item>
         <item quantity="few">%1$d decizii ale căutării de dubluri nu au putut fi păstrate pe acest dispozitiv.</item>
@@ -758,7 +762,7 @@
         <item quantity="few">Etichete salvate în %1$d fișiere</item>
         <item quantity="other">Etichete salvate în %1$d de fișiere</item>
     </plurals>
-    <string name="tags_saved_partly">Etichete salvate în %1$d din %2$d fișiere</string>
+    <string name="tags_saved_partly">Etichete salvate în fișiere: %1$d din %2$d</string>
     <plurals name="tag_recovery_done">
         <item quantity="one">Salvare finalizată pentru %1$d fișier</item>
         <item quantity="few">Salvare finalizată pentru %1$d fișiere</item>
@@ -938,7 +942,11 @@
     <string name="duplicates_hide_files">Ascunde celelalte copii; fișierele rămân pe dispozitiv</string>
     <string name="duplicates_delete_files">Șterge celelalte fișiere de pe dispozitiv</string>
     <string name="duplicates_merge_all_confirm">În toate cele %1$d grupuri va fi păstrată copia recomandată.</string>
-    <string name="duplicates_merge_confirm_body">Playlisturile și favoritele vor indica spre copia păstrată. Celelalte %1$d copii:</string>
+    <plurals name="duplicates_merge_confirm_body">
+        <item quantity="one">Playlisturile și favoritele vor indica spre copia păstrată. Cealaltă copie (%1$d):</item>
+        <item quantity="few">Playlisturile și favoritele vor indica spre copia păstrată. Celelalte %1$d copii:</item>
+        <item quantity="other">Playlisturile și favoritele vor indica spre copia păstrată. Celelalte %1$d de copii:</item>
+    </plurals>
     <string name="duplicates_reclaimable">%1$s se pot elibera</string>
     <string name="duplicates_kbps">%1$d kbps</string>
     <string name="unit_megabytes">%1$s MB</string>

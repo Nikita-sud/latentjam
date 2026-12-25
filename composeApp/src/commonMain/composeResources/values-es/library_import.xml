@@ -7,5 +7,5 @@
         <item quantity="other">%1$d canciones importadas</item>
     </plurals>
     <string name="library_import_none">No se importó ninguna canción nueva.</string>
-    <string name="library_import_partial">%1$d importadas, %2$d omitidas, %3$d con error</string>
+    <string name="library_import_partial">Importadas: %1$d, omitidas: %2$d, con error: %3$d</string>
 </resources>

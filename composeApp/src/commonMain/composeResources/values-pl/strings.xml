@@ -674,7 +674,12 @@
     <string name="backup_replace_warning">Zastąpić wybrane dane aplikacji tą kopią? Pliki muzyczne nigdy nie są zmieniane.</string>
     <string name="backup_export_success">Kopia została wyeksportowana</string>
     <string name="backup_import_success">Kopia została przywrócona</string>
-    <string name="backup_import_success_unmatched">Kopię przywrócono; na tym urządzeniu nie udało się dopasować %1$d odwołań do utworów.</string>
+    <plurals name="backup_import_success_unmatched">
+        <item quantity="one">Kopię przywrócono; na tym urządzeniu nie udało się dopasować %1$d odwołania do utworu.</item>
+        <item quantity="few">Kopię przywrócono; na tym urządzeniu nie udało się dopasować %1$d odwołań do utworów.</item>
+        <item quantity="many">Kopię przywrócono; na tym urządzeniu nie udało się dopasować %1$d odwołań do utworów.</item>
+        <item quantity="other">Kopię przywrócono; na tym urządzeniu nie udało się dopasować %1$d odwołań do utworów.</item>
+    </plurals>
     <plurals name="backup_import_decisions_not_kept">
         <item quantity="one">%1$d decyzja wyszukiwarki duplikatów nie mogła zostać zachowana na tym urządzeniu.</item>
         <item quantity="few">%1$d decyzje wyszukiwarki duplikatów nie mogły zostać zachowane na tym urządzeniu.</item>
@@ -996,7 +1001,12 @@
     <string name="duplicates_hide_files">Ukryj pozostałe kopie; pliki zostaną na urządzeniu</string>
     <string name="duplicates_delete_files">Usuń pozostałe pliki z urządzenia</string>
     <string name="duplicates_merge_all_confirm">We wszystkich %1$d grupach zostanie zachowana polecana kopia.</string>
-    <string name="duplicates_merge_confirm_body">Playlisty i ulubione będą wskazywać zachowaną kopię. Pozostałe kopie (%1$d):</string>
+    <plurals name="duplicates_merge_confirm_body">
+        <item quantity="one">Playlisty i ulubione będą wskazywać zachowaną kopię. Pozostała kopia (%1$d):</item>
+        <item quantity="few">Playlisty i ulubione będą wskazywać zachowaną kopię. Pozostałe kopie (%1$d):</item>
+        <item quantity="many">Playlisty i ulubione będą wskazywać zachowaną kopię. Pozostałe kopie (%1$d):</item>
+        <item quantity="other">Playlisty i ulubione będą wskazywać zachowaną kopię. Pozostałe kopie (%1$d):</item>
+    </plurals>
     <string name="duplicates_reclaimable">%1$s do odzyskania</string>
     <string name="duplicates_kbps">%1$d kb/s</string>
     <string name="unit_megabytes">%1$s MB</string>

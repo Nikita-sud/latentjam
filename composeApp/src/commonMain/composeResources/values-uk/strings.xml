@@ -674,7 +674,12 @@
     <string name="backup_replace_warning">Замінити вибрані дані застосунку цією копією? Музичні файли ніколи не змінюються.</string>
     <string name="backup_export_success">Резервну копію експортовано</string>
     <string name="backup_import_success">Резервну копію відновлено</string>
-    <string name="backup_import_success_unmatched">Резервну копію відновлено; %1$d посилань на треки не вдалося зіставити на цьому пристрої.</string>
+    <plurals name="backup_import_success_unmatched">
+        <item quantity="one">Резервну копію відновлено; %1$d посилання на трек не вдалося зіставити на цьому пристрої.</item>
+        <item quantity="few">Резервну копію відновлено; %1$d посилання на треки не вдалося зіставити на цьому пристрої.</item>
+        <item quantity="many">Резервну копію відновлено; %1$d посилань на треки не вдалося зіставити на цьому пристрої.</item>
+        <item quantity="other">Резервну копію відновлено; %1$d посилання на треки не вдалося зіставити на цьому пристрої.</item>
+    </plurals>
     <plurals name="backup_import_decisions_not_kept">
         <item quantity="one">%1$d рішення пошуку дублікатів не вдалося зберегти на цьому пристрої.</item>
         <item quantity="few">%1$d рішення пошуку дублікатів не вдалося зберегти на цьому пристрої.</item>
@@ -802,7 +807,7 @@
         <item quantity="many">Теги збережено в %1$d файлах</item>
         <item quantity="other">Теги збережено в %1$d файлу</item>
     </plurals>
-    <string name="tags_saved_partly">Теги збережено в %1$d з %2$d файлів</string>
+    <string name="tags_saved_partly">Теги збережено у файлах: %1$d з %2$d</string>
     <plurals name="tag_recovery_done">
         <item quantity="one">Збереження завершено для %1$d файлу</item>
         <item quantity="few">Збереження завершено для %1$d файлів</item>
@@ -998,7 +1003,12 @@
     <string name="duplicates_hide_files">Сховати інші копії, файли залишаться на пристрої</string>
     <string name="duplicates_delete_files">Видалити інші файли з пристрою</string>
     <string name="duplicates_merge_all_confirm">У всіх групах (%1$d) буде залишено рекомендовану копію.</string>
-    <string name="duplicates_merge_confirm_body">Плейлисти та обране вказуватимуть на залишену копію. Інші копії (%1$d):</string>
+    <plurals name="duplicates_merge_confirm_body">
+        <item quantity="one">Плейлисти та обране вказуватимуть на залишену копію. Інші копії (%1$d):</item>
+        <item quantity="few">Плейлисти та обране вказуватимуть на залишену копію. Інші копії (%1$d):</item>
+        <item quantity="many">Плейлисти та обране вказуватимуть на залишену копію. Інші копії (%1$d):</item>
+        <item quantity="other">Плейлисти та обране вказуватимуть на залишену копію. Інші копії (%1$d):</item>
+    </plurals>
     <string name="duplicates_reclaimable">Звільниться %1$s</string>
     <string name="duplicates_kbps">%1$d кбіт/с</string>
     <string name="unit_megabytes">%1$s МБ</string>

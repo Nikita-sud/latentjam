@@ -636,7 +636,10 @@
     <string name="backup_replace_warning">Remplacer les données sélectionnées de l’app par cette sauvegarde ? Les fichiers musicaux ne sont jamais modifiés.</string>
     <string name="backup_export_success">Sauvegarde exportée</string>
     <string name="backup_import_success">Sauvegarde restaurée</string>
-    <string name="backup_import_success_unmatched">Sauvegarde restaurée ; %1$d références de morceaux n’ont pas pu être associées sur cet appareil.</string>
+    <plurals name="backup_import_success_unmatched">
+        <item quantity="one">Sauvegarde restaurée ; %1$d référence de morceau n’a pas pu être associée sur cet appareil.</item>
+        <item quantity="other">Sauvegarde restaurée ; %1$d références de morceaux n’ont pas pu être associées sur cet appareil.</item>
+    </plurals>
     <plurals name="backup_import_decisions_not_kept">
         <item quantity="one">%1$d décision de la recherche de doublons n’a pas pu être conservée sur cet appareil.</item>
         <item quantity="other">%1$d décisions de la recherche de doublons n’ont pas pu être conservées sur cet appareil.</item>
@@ -912,7 +915,10 @@
     <string name="duplicates_hide_files">Masquer les autres copies ; les fichiers restent sur l’appareil</string>
     <string name="duplicates_delete_files">Supprimer les autres fichiers de l’appareil</string>
     <string name="duplicates_merge_all_confirm">La copie recommandée sera gardée dans les %1$d groupes.</string>
-    <string name="duplicates_merge_confirm_body">Les playlists et les favoris pointeront vers la copie gardée. Les %1$d autres copies :</string>
+    <plurals name="duplicates_merge_confirm_body">
+        <item quantity="one">Les playlists et les favoris pointeront vers la copie gardée. L’autre copie (%1$d) :</item>
+        <item quantity="other">Les playlists et les favoris pointeront vers la copie gardée. Les %1$d autres copies :</item>
+    </plurals>
     <string name="duplicates_reclaimable">%1$s récupérables</string>
     <string name="duplicates_kbps">%1$d kbit/s</string>
     <string name="unit_megabytes">%1$s Mo</string>

@@ -724,7 +724,14 @@
     <string name="backup_replace_warning">هل تريد استبدال بيانات التطبيق المحددة بهذه النسخة الاحتياطية؟ لن تتغير ملفات الموسيقى مطلقًا.</string>
     <string name="backup_export_success">تم تصدير النسخة الاحتياطية</string>
     <string name="backup_import_success">تمت استعادة النسخة الاحتياطية</string>
-    <string name="backup_import_success_unmatched">تمت استعادة النسخة الاحتياطية؛ تعذرت مطابقة %1$d من مراجع المقاطع على هذا الجهاز.</string>
+    <plurals name="backup_import_success_unmatched">
+        <item quantity="zero">تمت استعادة النسخة الاحتياطية؛ تعذرت مطابقة %1$d من مراجع المقاطع على هذا الجهاز.</item>
+        <item quantity="one">تمت استعادة النسخة الاحتياطية؛ تعذرت مطابقة %1$d من مراجع المقاطع على هذا الجهاز.</item>
+        <item quantity="two">تمت استعادة النسخة الاحتياطية؛ تعذرت مطابقة %1$d من مراجع المقاطع على هذا الجهاز.</item>
+        <item quantity="few">تمت استعادة النسخة الاحتياطية؛ تعذرت مطابقة %1$d من مراجع المقاطع على هذا الجهاز.</item>
+        <item quantity="many">تمت استعادة النسخة الاحتياطية؛ تعذرت مطابقة %1$d من مراجع المقاطع على هذا الجهاز.</item>
+        <item quantity="other">تمت استعادة النسخة الاحتياطية؛ تعذرت مطابقة %1$d من مراجع المقاطع على هذا الجهاز.</item>
+    </plurals>
     <plurals name="backup_import_decisions_not_kept">
         <item quantity="zero">تعذر الاحتفاظ بـ%1$d من قرارات أداة البحث عن التكرارات على هذا الجهاز.</item>
         <item quantity="one">تعذر الاحتفاظ بـ%1$d من قرارات أداة البحث عن التكرارات على هذا الجهاز.</item>
@@ -1094,7 +1101,14 @@
     <string name="duplicates_hide_files">إخفاء النسخ الأخرى؛ تبقى الملفات على الجهاز</string>
     <string name="duplicates_delete_files">حذف الملفات الأخرى من الجهاز</string>
     <string name="duplicates_merge_all_confirm">سيتم الاحتفاظ بالنسخة الموصى بها في جميع المجموعات (%1$d).</string>
-    <string name="duplicates_merge_confirm_body">ستشير قوائم التشغيل والمفضلة إلى النسخة المحتفظ بها. النسخ الأخرى (%1$d):</string>
+    <plurals name="duplicates_merge_confirm_body">
+        <item quantity="zero">ستشير قوائم التشغيل والمفضلة إلى النسخة المحتفظ بها. النسخ الأخرى (%1$d):</item>
+        <item quantity="one">ستشير قوائم التشغيل والمفضلة إلى النسخة المحتفظ بها. النسخة الأخرى (%1$d):</item>
+        <item quantity="two">ستشير قوائم التشغيل والمفضلة إلى النسخة المحتفظ بها. النسختان الأخريان (%1$d):</item>
+        <item quantity="few">ستشير قوائم التشغيل والمفضلة إلى النسخة المحتفظ بها. النسخ الأخرى (%1$d):</item>
+        <item quantity="many">ستشير قوائم التشغيل والمفضلة إلى النسخة المحتفظ بها. النسخ الأخرى (%1$d):</item>
+        <item quantity="other">ستشير قوائم التشغيل والمفضلة إلى النسخة المحتفظ بها. النسخ الأخرى (%1$d):</item>
+    </plurals>
     <string name="duplicates_reclaimable">يمكن تحرير %1$s</string>
     <string name="duplicates_kbps">%1$d كيلوبت/ث</string>
     <string name="unit_megabytes">%1$s م.ب</string>

@@ -624,7 +624,10 @@
     <string name="backup_replace_warning">Seçilen uygulama verileri bu yedekle değiştirilsin mi? Müzik dosyaları hiçbir zaman değiştirilmez.</string>
     <string name="backup_export_success">Yedek dışa aktarıldı</string>
     <string name="backup_import_success">Yedek geri yüklendi</string>
-    <string name="backup_import_success_unmatched">Yedek geri yüklendi; bu cihazda %1$d parça başvurusu eşleştirilemedi.</string>
+    <plurals name="backup_import_success_unmatched">
+        <item quantity="one">Yedek geri yüklendi; bu cihazda %1$d parça başvurusu eşleştirilemedi.</item>
+        <item quantity="other">Yedek geri yüklendi; bu cihazda %1$d parça başvurusu eşleştirilemedi.</item>
+    </plurals>
     <plurals name="backup_import_decisions_not_kept">
         <item quantity="one">%1$d kopya bulucu kararı bu cihazda saklanamadı.</item>
         <item quantity="other">%1$d kopya bulucu kararı bu cihazda saklanamadı.</item>
@@ -898,7 +901,10 @@
     <string name="duplicates_hide_files">Diğer kopyaları gizle; dosyalar cihazda kalır</string>
     <string name="duplicates_delete_files">Diğer dosyaları cihazdan sil</string>
     <string name="duplicates_merge_all_confirm">%1$d grubun tümünde önerilen kopya tutulacak.</string>
-    <string name="duplicates_merge_confirm_body">Çalma listeleri ve favoriler tutulan kopyayı gösterecek. Diğer %1$d kopya:</string>
+    <plurals name="duplicates_merge_confirm_body">
+        <item quantity="one">Çalma listeleri ve favoriler tutulan kopyayı gösterecek. Diğer %1$d kopya:</item>
+        <item quantity="other">Çalma listeleri ve favoriler tutulan kopyayı gösterecek. Diğer %1$d kopya:</item>
+    </plurals>
     <string name="duplicates_reclaimable">%1$s boşaltılabilir</string>
     <string name="duplicates_kbps">%1$d kb/sn</string>
     <string name="unit_megabytes">%1$s MB</string>

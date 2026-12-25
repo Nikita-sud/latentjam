@@ -7,5 +7,5 @@
         <item quantity="other">%1$d गाने इंपोर्ट किए गए</item>
     </plurals>
     <string name="library_import_none">कोई नया गाना इंपोर्ट नहीं हुआ।</string>
-    <string name="library_import_partial">%1$d इंपोर्ट हुए, %2$d छोड़े गए, %3$d विफल रहे</string>
+    <string name="library_import_partial">इंपोर्ट हुए: %1$d, छोड़े गए: %2$d, विफल रहे: %3$d</string>
 </resources>

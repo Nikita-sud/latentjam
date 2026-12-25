@@ -631,7 +631,10 @@
     <string name="backup_replace_warning">¿Reemplazar los datos seleccionados de la app por esta copia? Los archivos de música nunca se modificarán.</string>
     <string name="backup_export_success">Copia exportada</string>
     <string name="backup_import_success">Copia restaurada</string>
-    <string name="backup_import_success_unmatched">Copia restaurada; no se pudieron asociar %1$d referencias de canciones en este dispositivo.</string>
+    <plurals name="backup_import_success_unmatched">
+        <item quantity="one">Copia restaurada; no se pudo asociar %1$d referencia de canción en este dispositivo.</item>
+        <item quantity="other">Copia restaurada; no se pudieron asociar %1$d referencias de canciones en este dispositivo.</item>
+    </plurals>
     <plurals name="backup_import_decisions_not_kept">
         <item quantity="one">No se pudo conservar %1$d decisión del buscador de duplicados en este dispositivo.</item>
         <item quantity="other">No se pudieron conservar %1$d decisiones del buscador de duplicados en este dispositivo.</item>
@@ -907,7 +910,10 @@
     <string name="duplicates_hide_files">Ocultar las demás copias; los archivos se quedan en el dispositivo</string>
     <string name="duplicates_delete_files">Eliminar los demás archivos del dispositivo</string>
     <string name="duplicates_merge_all_confirm">Se conservará la copia recomendada en los %1$d grupos.</string>
-    <string name="duplicates_merge_confirm_body">Las listas y los favoritos apuntarán a la copia conservada. Las otras %1$d copias:</string>
+    <plurals name="duplicates_merge_confirm_body">
+        <item quantity="one">Las listas y los favoritos apuntarán a la copia conservada. La otra copia (%1$d):</item>
+        <item quantity="other">Las listas y los favoritos apuntarán a la copia conservada. Las otras %1$d copias:</item>
+    </plurals>
     <string name="duplicates_reclaimable">%1$s recuperables</string>
     <string name="duplicates_kbps">%1$d kbps</string>
     <string name="unit_megabytes">%1$s MB</string>

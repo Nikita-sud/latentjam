@@ -608,7 +608,9 @@
     <string name="backup_replace_warning">用此备份替换所选应用数据？音乐文件绝不会更改。</string>
     <string name="backup_export_success">备份已导出</string>
     <string name="backup_import_success">备份已恢复</string>
-    <string name="backup_import_success_unmatched">备份已恢复；有 %1$d 个曲目引用无法在此设备上匹配。</string>
+    <plurals name="backup_import_success_unmatched">
+        <item quantity="other">备份已恢复；有 %1$d 个曲目引用无法在此设备上匹配。</item>
+    </plurals>
     <plurals name="backup_import_decisions_not_kept">
         <item quantity="other">有 %1$d 条重复查找的判定无法在此设备上保存。</item>
     </plurals>
@@ -858,7 +860,9 @@
     <string name="duplicates_hide_files">隐藏其他副本，文件保留在设备上</string>
     <string name="duplicates_delete_files">从设备删除其他文件</string>
     <string name="duplicates_merge_all_confirm">将在全部 %1$d 个分组中保留推荐的副本。</string>
-    <string name="duplicates_merge_confirm_body">播放列表和收藏将指向保留的副本。其他 %1$d 个副本：</string>
+    <plurals name="duplicates_merge_confirm_body">
+        <item quantity="other">播放列表和收藏将指向保留的副本。其他 %1$d 个副本：</item>
+    </plurals>
     <string name="duplicates_reclaimable">可释放 %1$s</string>
     <string name="duplicates_kbps">%1$d kbps</string>
     <string name="unit_megabytes">%1$s MB</string>

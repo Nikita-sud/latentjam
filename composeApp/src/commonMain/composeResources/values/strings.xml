@@ -700,7 +700,10 @@
     <string name="backup_replace_warning">Replace selected app data with this backup? Music files are never changed.</string>
     <string name="backup_export_success">Backup exported</string>
     <string name="backup_import_success">Backup restored</string>
-    <string name="backup_import_success_unmatched">Backup restored; %1$d track references could not be matched on this device.</string>
+    <plurals name="backup_import_success_unmatched">
+        <item quantity="one">Backup restored; %1$d track reference could not be matched on this device.</item>
+        <item quantity="other">Backup restored; %1$d track references could not be matched on this device.</item>
+    </plurals>
     <plurals name="backup_import_decisions_not_kept">
         <item quantity="one">%1$d duplicate finder decision could not be kept on this device.</item>
         <item quantity="other">%1$d duplicate finder decisions could not be kept on this device.</item>
@@ -993,7 +996,11 @@
     <string name="duplicates_hide_files">Hide the other copies; the files stay on the device</string>
     <string name="duplicates_delete_files">Delete the other files from the device</string>
     <string name="duplicates_merge_all_confirm">The recommended copy will be kept in all %1$d groups.</string>
-    <string name="duplicates_merge_confirm_body">Playlists and favorites will point at the kept copy. The other %1$d copies:</string>
+    <!-- "one" is exactly one copy in most languages; the number stays because it is also 21 in some. -->
+    <plurals name="duplicates_merge_confirm_body">
+        <item quantity="one">Playlists and favorites will point at the kept copy. The other copy (%1$d):</item>
+        <item quantity="other">Playlists and favorites will point at the kept copy. The other %1$d copies:</item>
+    </plurals>
     <string name="duplicates_reclaimable">%1$s reclaimable</string>
     <string name="duplicates_kbps">%1$d kbps</string>
     <string name="unit_megabytes">%1$s MB</string>

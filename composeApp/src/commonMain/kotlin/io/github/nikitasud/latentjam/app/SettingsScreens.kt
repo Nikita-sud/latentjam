@@ -2758,7 +2758,7 @@ private fun DuplicatesSettings(
                         )
                     }
                     Text(
-                        text = stringResource(Res.string.duplicates_merge_confirm_body, otherCopies),
+                        text = pluralStringResource(Res.plurals.duplicates_merge_confirm_body, otherCopies, otherCopies),
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(bottom = 8.dp),
                     )
@@ -3268,8 +3268,9 @@ private fun BackupSettings(
                     if (outcome.reloadApp) onBackupRestored()
                     val message = when (outcome.message) {
                         LocalBackupRestoreMessage.RESTORED -> importSuccess
-                        LocalBackupRestoreMessage.RESTORED_UNMATCHED -> org.jetbrains.compose.resources.getString(
-                            Res.string.backup_import_success_unmatched,
+                        LocalBackupRestoreMessage.RESTORED_UNMATCHED -> org.jetbrains.compose.resources.getPluralString(
+                            Res.plurals.backup_import_success_unmatched,
+                            outcome.unmatchedTrackReferences,
                             outcome.unmatchedTrackReferences,
                         )
                         LocalBackupRestoreMessage.PARTIAL -> partialMessage

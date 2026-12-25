@@ -634,7 +634,10 @@
     <string name="backup_replace_warning">Ausgewählte App-Daten durch dieses Backup ersetzen? Musikdateien werden niemals verändert.</string>
     <string name="backup_export_success">Backup exportiert</string>
     <string name="backup_import_success">Backup wiederhergestellt</string>
-    <string name="backup_import_success_unmatched">Backup wiederhergestellt; %1$d Titelverweise konnten auf diesem Gerät nicht zugeordnet werden.</string>
+    <plurals name="backup_import_success_unmatched">
+        <item quantity="one">Backup wiederhergestellt; %1$d Titelverweis konnte auf diesem Gerät nicht zugeordnet werden.</item>
+        <item quantity="other">Backup wiederhergestellt; %1$d Titelverweise konnten auf diesem Gerät nicht zugeordnet werden.</item>
+    </plurals>
     <plurals name="backup_import_decisions_not_kept">
         <item quantity="one">%1$d Entscheidung der Duplikatsuche konnte auf diesem Gerät nicht gespeichert werden.</item>
         <item quantity="other">%1$d Entscheidungen der Duplikatsuche konnten auf diesem Gerät nicht gespeichert werden.</item>
@@ -910,7 +913,10 @@
     <string name="duplicates_hide_files">Die anderen Kopien ausblenden; die Dateien bleiben auf dem Gerät</string>
     <string name="duplicates_delete_files">Die anderen Dateien vom Gerät löschen</string>
     <string name="duplicates_merge_all_confirm">In allen %1$d Gruppen wird die empfohlene Kopie behalten.</string>
-    <string name="duplicates_merge_confirm_body">Playlists und Favoriten zeigen danach auf die behaltene Kopie. Die anderen %1$d Kopien:</string>
+    <plurals name="duplicates_merge_confirm_body">
+        <item quantity="one">Playlists und Favoriten zeigen danach auf die behaltene Kopie. Die andere Kopie (%1$d):</item>
+        <item quantity="other">Playlists und Favoriten zeigen danach auf die behaltene Kopie. Die anderen %1$d Kopien:</item>
+    </plurals>
     <string name="duplicates_reclaimable">%1$s freigebbar</string>
     <string name="duplicates_kbps">%1$d kbit/s</string>
     <string name="unit_megabytes">%1$s MB</string>

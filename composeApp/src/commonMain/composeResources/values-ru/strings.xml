@@ -665,7 +665,12 @@
     <string name="backup_replace_warning">Заменить выбранные данные приложения этой копией? Музыкальные файлы никогда не изменяются.</string>
     <string name="backup_export_success">Резервная копия экспортирована</string>
     <string name="backup_import_success">Резервная копия восстановлена</string>
-    <string name="backup_import_success_unmatched">Резервная копия восстановлена; %1$d ссылок на треки не удалось сопоставить на этом устройстве.</string>
+    <plurals name="backup_import_success_unmatched">
+        <item quantity="one">Резервная копия восстановлена; %1$d ссылку на трек не удалось сопоставить на этом устройстве.</item>
+        <item quantity="few">Резервная копия восстановлена; %1$d ссылки на треки не удалось сопоставить на этом устройстве.</item>
+        <item quantity="many">Резервная копия восстановлена; %1$d ссылок на треки не удалось сопоставить на этом устройстве.</item>
+        <item quantity="other">Резервная копия восстановлена; %1$d ссылки на треки не удалось сопоставить на этом устройстве.</item>
+    </plurals>
     <plurals name="backup_import_decisions_not_kept">
         <item quantity="one">%1$d решение поиска дубликатов не удалось сохранить на этом устройстве.</item>
         <item quantity="few">%1$d решения поиска дубликатов не удалось сохранить на этом устройстве.</item>
@@ -793,7 +798,7 @@
         <item quantity="many">Теги сохранены в %1$d файлах</item>
         <item quantity="other">Теги сохранены в %1$d файла</item>
     </plurals>
-    <string name="tags_saved_partly">Теги сохранены в %1$d из %2$d файлов</string>
+    <string name="tags_saved_partly">Теги сохранены в файлах: %1$d из %2$d</string>
     <plurals name="tag_recovery_done">
         <item quantity="one">Сохранение завершено для %1$d файла</item>
         <item quantity="few">Сохранение завершено для %1$d файлов</item>
@@ -989,7 +994,12 @@
     <string name="duplicates_hide_files">Скрыть остальные копии, файлы остаются на устройстве</string>
     <string name="duplicates_delete_files">Удалить остальные файлы с устройства</string>
     <string name="duplicates_merge_all_confirm">Во всех группах (%1$d) будет оставлена рекомендованная копия.</string>
-    <string name="duplicates_merge_confirm_body">Плейлисты и избранное будут указывать на оставленную копию. Остальные копии (%1$d):</string>
+    <plurals name="duplicates_merge_confirm_body">
+        <item quantity="one">Плейлисты и избранное будут указывать на оставленную копию. Остальные копии (%1$d):</item>
+        <item quantity="few">Плейлисты и избранное будут указывать на оставленную копию. Остальные копии (%1$d):</item>
+        <item quantity="many">Плейлисты и избранное будут указывать на оставленную копию. Остальные копии (%1$d):</item>
+        <item quantity="other">Плейлисты и избранное будут указывать на оставленную копию. Остальные копии (%1$d):</item>
+    </plurals>
     <string name="duplicates_reclaimable">Освободится %1$s</string>
     <string name="duplicates_kbps">%1$d кбит/с</string>
     <string name="unit_megabytes">%1$s МБ</string>
