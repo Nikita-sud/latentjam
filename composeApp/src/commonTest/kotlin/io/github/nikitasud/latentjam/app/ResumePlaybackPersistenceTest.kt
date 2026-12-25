@@ -4,6 +4,7 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import io.github.nikitasud.latentjam.library.LibraryScan
 import io.github.nikitasud.latentjam.playback.NowPlaying
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
@@ -18,7 +19,9 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ResumePlaybackPersistenceTest {
@@ -440,6 +443,16 @@ class ResumePlaybackPersistenceTest {
         assertEquals(null, startWhen(authoritative = false, trackKnown = false, missing = emptySet()))
         assertEquals(null, startWhen(authoritative = false, trackKnown = true, missing = setOf("b")))
         assertEquals(1, startWhen(authoritative = true, trackKnown = false, missing = emptySet())!!.index)
+    }
+
+    @Test
+    fun `a saved track of a folder switched off is known and keeps its queue`() {
+        val rows = listOf(0 to song("a"), 2 to song("c"), 3 to song("d"))
+        val scan = LibraryScan(tracks = rows.map { it.second }, complete = true, notShown = setOf(TrackId("b")))
+        assertTrue(scan.knows(TrackId("b")))
+        assertTrue(scan.knows(TrackId("a")))
+        assertFalse(scan.knows(TrackId("deleted")))
+        assertEquals(null, resumeStart(queued, rows, authoritative = scan.complete, trackKnown = scan.knows(TrackId(queued.trackId))))
     }
 
     @Test

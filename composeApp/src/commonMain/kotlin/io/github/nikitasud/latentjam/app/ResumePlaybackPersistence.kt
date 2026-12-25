@@ -4,6 +4,7 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import io.github.nikitasud.latentjam.library.LibraryScan
 import io.github.nikitasud.latentjam.playback.NowPlaying
 import io.github.nikitasud.latentjam.playback.PlaybackController
 import io.github.nikitasud.latentjam.playback.PlaybackStart
@@ -470,6 +471,9 @@ internal fun resumeStart(
     if (!authoritative || trackKnown || resolved.isEmpty() || saved.queueIndex < 0) return null
     return ResumeStart(resolved.count { it.first < saved.queueIndex }.coerceAtMost(resolved.lastIndex), 0L)
 }
+
+/** Whether the library has [id], shown or not ([LibraryScan.notShown]: hidden, its folder switched off, its card out). */
+internal fun LibraryScan.knows(id: TrackId): Boolean = id in notShown || tracks.any { it.id == id }
 
 /**
  * Whether the saved track [id] may be taken for gone by [resumeStart]: the scan can vouch for itself
