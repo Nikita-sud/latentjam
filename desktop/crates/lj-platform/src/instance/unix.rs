@@ -184,7 +184,7 @@ fn private_dir(dir: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{decide, wire, Decision, Transport as _};
+    use super::super::{claim_late, decide, wire, Decision, Transport as _};
     use super::*;
     use std::sync::mpsc;
     use std::time::Instant;
@@ -314,6 +314,53 @@ mod tests {
         )
         .unwrap();
         assert_eq!(rx.recv_timeout(WAIT).unwrap(), [b"/x".to_vec()]);
+        let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    /// The first has the place and still waits for the data folder: a start that reaches it now is
+    /// answered once it serves.
+    #[test]
+    fn a_first_that_serves_later_still_takes_what_was_handed_over() {
+        let cache = scratch("later");
+        let mut first = transport(&cache);
+        let Some(server) = first.claim().unwrap() else {
+            panic!("first");
+        };
+        let mut second = transport(&cache);
+        let Decision::Second(mut c) = decide(&mut second, true, 3, |_| {}) else {
+            panic!("the place is reached before it serves");
+        };
+        c.set_read_timeout(Some(WAIT)).unwrap();
+        let handing = std::thread::spawn(move || wire::hand_over(&mut c, &[]));
+        let (tx, rx) = mpsc::channel();
+        let _guard = serve(server, move |p| tx.send(p).unwrap()).unwrap();
+        assert!(rx.recv_timeout(WAIT).unwrap().is_empty());
+        handing.join().unwrap().unwrap();
+        let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    /// The first gives up without the data folder: the start that waits for its answer learns it
+    /// from the broken connection, and can have the place itself.
+    #[test]
+    fn a_first_that_gives_up_leaves_its_place_to_the_start_it_kept() {
+        let cache = scratch("gives");
+        let mut first = transport(&cache);
+        let Some(server) = first.claim().unwrap() else {
+            panic!("first");
+        };
+        let mut second = transport(&cache);
+        let Decision::Second(mut c) = decide(&mut second, true, 3, |_| {}) else {
+            panic!("the place is reached before it serves");
+        };
+        drop(server);
+        assert!(wire::hand_over(&mut c, &[]).is_err());
+        // Tries for as long as a process another test starts may hold a copy of the lock.
+        let until = Instant::now() + WAIT;
+        let got = claim_late(&mut second, u32::MAX, |_| {
+            assert!(Instant::now() < until, "the lock was never free again");
+            std::thread::sleep(Duration::from_millis(20));
+        });
+        assert!(got.is_some());
         let _ = std::fs::remove_dir_all(&cache);
     }
 
