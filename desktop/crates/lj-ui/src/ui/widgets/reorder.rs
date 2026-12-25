@@ -254,11 +254,13 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Reorder<'_
         let bounds = layout.bounds();
         let state = tree.state.downcast_mut::<State>();
         let pos = cursor.land().position();
+        let dragging = matches!(state.drag, Drag::Dragging { .. });
         if self.locked {
-            if matches!(state.drag, Drag::Dragging { .. }) {
-                shell.publish(self.on_cancel.clone());
-            }
             state.drag = Drag::Idle;
+        }
+        // A ghost with no drag here: the list was closed in mid-drag, and this is a new one.
+        if (dragging && self.locked) || (!dragging && self.ghost.is_some()) {
+            shell.publish(self.on_cancel.clone());
         }
         match (&mut state.drag, event) {
             _ if self.locked => {}
@@ -688,5 +690,26 @@ mod tests {
         let open = || three().locked(true);
         assert_eq!(hear(&mut tree, open(), moved(75.0), 75.0), [Said::Cancel]);
         assert_eq!(hear(&mut tree, open(), release(), 75.0), []);
+    }
+
+    #[test]
+    fn a_list_opened_again_lets_go_of_the_row_lifted_in_the_one_closed() {
+        let lifted = || three().ghost(Some(iced::widget::Space::new().into()));
+        let frame = || {
+            let now = std::time::Instant::now();
+            Event::Window(iced::window::Event::RedrawRequested(now))
+        };
+        let mut tree = Tree::empty();
+        hear(&mut tree, three(), press(), 15.0);
+        assert_eq!(
+            hear(&mut tree, three(), moved(25.0), 25.0),
+            [Said::Start(0)]
+        );
+        // The list the drag is in keeps it.
+        assert_eq!(hear(&mut tree, lifted(), frame(), 25.0), []);
+        // Another one knows nothing of it, and says so once: the row is no ghost then.
+        let mut tree = Tree::empty();
+        assert_eq!(hear(&mut tree, lifted(), frame(), 25.0), [Said::Cancel]);
+        assert_eq!(hear(&mut tree, three(), frame(), 25.0), []);
     }
 }
