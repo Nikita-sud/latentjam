@@ -360,4 +360,61 @@ internal class TrackRenumberedTest {
         f.now = clock + IdentityFixture.DAY_MS
         assertEquals(listOf("11", "relocated:10:0", "10"), f.scan(stays, song(12, id = 10), song(10, id = 57)).map { it.id.value })
     }
+
+    @Test fun aDeathBetweenTheTwoFilesDoesNotLoseTheSongsThatWait() {
+        // The registry is saved with forty songs numbered anew, and what is kept beside it is not: the storage is
+        // full by then, or the process ends. That file still names the songs by the numbers they had.
+        for (trashVisible in listOf(true, false)) {
+            val f = rebuilt(*(1..40).toList().toIntArray(), trashVisible = trashVisible)
+            val rows = (1..40).map { song(41 - it, id = it, generation = it.toLong()) }.toTypedArray()
+            f.marks.fail = true
+            val first = f.scan(*rows).map { it.id }
+            f.restart()
+            f.marks.fail = false
+            f.later(ms = 5_000)
+            // The version was not recorded: this scan is under a new database again.
+            assertEquals(first, f.scan(*rows).map { it.id })
+            assertEquals(40 - SCAN_MARK_READS, f.waiting().size)
+            f.restart()
+            f.rowIds = RowIds.SAME_DATABASE
+            f.scan(*rows); f.remember()
+            f.later(days = 1)
+            val last = f.scan(*rows).map { it.id }
+            assertEquals(first, last)
+            val owners = f.registry.superseded().associate { it.successor to it.gone }
+            assertEquals((1..40).map { (41 - it).toString() }, last.map { (owners[it] ?: it).value })
+            // A song that was followed in the first scan is as old as it was.
+            val followed = first.first { it.value.startsWith("relocated").not() && it !in owners }
+            assertEquals((f.now - 2 * IdentityFixture.DAY_MS - 5_000).toString(), f.firstSeen()[f.registry.sourceId(followed)])
+        }
+    }
+
+    @Test fun aSongLetGoOnPurposeIsNotTakenUpFromAnOldFile() {
+        // Deleted long before the rebuild, its number taken by it, and the file beside the registry not saved.
+        val f = fixture()
+        f.scan(song(10, 10), song(11, 11)); f.remember()
+        f.scan(song(11, 11))
+        f.later(days = 400)
+        f.rowIds = RowIds.NEW_DATABASE
+        f.marks.fail = true
+        val rows = arrayOf(song(12, id = 10), song(11, id = 11))
+        f.scan(*rows)
+        f.restart()
+        f.marks.fail = false
+        f.scan(*rows)
+        assertEquals(emptyList(), f.waiting())
+        assertEquals("57", f.scan(*rows, song(10, id = 57)).last().id.value)
+    }
+
+    @Test fun theRegistrySaysWhenWhatIsBesideItIsNotOnStorage() {
+        // The library does not record the provider's version then, and the next scan is under a new database again.
+        val f = rebuilt(10, 11)
+        f.marks.fail = true
+        val rows = arrayOf(song(11, id = 10), song(10, id = 11))
+        f.scan(*rows)
+        assertTrue(!f.registry.evidenceSaved())
+        f.marks.fail = false
+        f.scan(*rows)
+        assertTrue(f.registry.evidenceSaved())
+    }
 }

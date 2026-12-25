@@ -144,25 +144,30 @@ internal class TrackContentMarksTest {
     @Test fun whatIsKeptForARowIsKeptForItsTrackAndGivenToNoOther() {
         // MediaStore rebuilt its database and numbers the files anew: row 10 is another file now, and so another
         // track. The file beside the registry could not be written then, and the process died. What it still holds
-        // for row 10 is the old track's: the new one was not first seen when that one was.
-        val f = IdentityFixture(tags)
-        f.rowIds = RowIds.NEW_DATABASE
-        f.scan(identityRow("10", "song.m4a", seconds = 180, size = 4_000_000)); f.remember()
-        val first = f.now
-        assertEquals(mapOf("10" to first.toString()), f.firstSeen())
-        f.later(days = 5)
-        f.marks.fail = true
-        val other = identityRow("10", "other.mp3", seconds = 240, size = 6_000_000, generation = 9)
-        assertEquals("relocated:10:0", f.scan(other).single().id.value)
-        f.marks.fail = false
-        f.restart()
-        assertEquals("relocated:10:0", f.scan(other).single().id.value)
-        f.remember()
-        assertEquals(mapOf("10" to "-"), f.firstSeen())
-        assertEquals(1, f.markLines().size)
-        // The line names the track where its id is not the row's number, as the registry writes an id.
-        val line = f.marks.payload!!.split('\n').single { it.startsWith("r|") }
-        assertTrue(line.startsWith("r|10|${io.github.nikitasud.latentjam.smart.PayloadHex.encode("relocated:10:0")}|-|"), line)
+        // for row 10 is the old track's: the new one was not first seen when that one was. The next scan is under a
+        // new database again and dates it by itself; were it not, its time would stay unknown.
+        for (next in listOf(RowIds.NEW_DATABASE, RowIds.SAME_DATABASE)) {
+            val f = IdentityFixture(tags)
+            f.rowIds = RowIds.NEW_DATABASE
+            f.scan(identityRow("10", "song.m4a", seconds = 180, size = 4_000_000)); f.remember()
+            assertEquals(mapOf("10" to f.now.toString()), f.firstSeen())
+            f.later(days = 5)
+            f.marks.fail = true
+            val other = identityRow("10", "other.mp3", seconds = 240, size = 6_000_000, generation = 9)
+            assertEquals("relocated:10:0", f.scan(other).single().id.value)
+            f.marks.fail = false
+            f.restart()
+            f.rowIds = next
+            assertEquals("relocated:10:0", f.scan(other).single().id.value)
+            f.remember()
+            val seen = if (next == RowIds.NEW_DATABASE) f.now.toString() else "-"
+            assertEquals(seen, f.firstSeen()["10"], "$next")
+            // The line names the track where its id is not the row's number, as the registry writes an id.
+            val line = f.marks.payload!!.split('\n').single { it.startsWith("r|10|") }
+            assertTrue(line.startsWith("r|10|${PayloadHex.encode("relocated:10:0")}|$seen|"), line)
+            // And the old track's evidence is its own again, or gone.
+            assertEquals(if (next == RowIds.NEW_DATABASE) 2 else 1, f.markLines().size, "$next")
+        }
     }
 
     @Test fun aReadingThatFailedOnceDoesNotCostTheFileBesideTheRegistry() {
