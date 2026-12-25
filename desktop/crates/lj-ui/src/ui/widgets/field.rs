@@ -96,6 +96,12 @@ fn caret_x(p: &Para, at: usize) -> Option<f32> {
     })
 }
 
+/// `x` kept inside a field `room` wide whose first point is `left`, the caret's own pixel with it;
+/// at `left` in a field too narrow for a caret.
+fn inside(x: f32, left: f32, room: f32) -> f32 {
+    x.min(left + room - 1.0).max(left)
+}
+
 /// The stretches of the line `bytes` cover: one, or several where directions mix.
 fn covered(p: &Para, bytes: Range<usize>) -> Vec<(f32, f32)> {
     let mut parts: Vec<(f32, f32)> = (p.buffer().layout_runs().next().into_iter())
@@ -283,7 +289,7 @@ impl<Message, Look: Fn(Status) -> Style> Widget<Message, iced::Theme, iced::Rend
                     if shown {
                         let x = caret_x(&text, byte_of(&self.value, i)).unwrap_or(0.0);
                         // Kept inside the field at its two ends.
-                        let x = x.clamp(-spare + scroll, (room.width - spare + scroll) - 1.0);
+                        let x = inside(x, scroll - spare, room.width);
                         renderer.fill_quad(bar(x.floor(), 1.0), look.value);
                     }
                 }
@@ -325,6 +331,16 @@ mod tests {
         let xs: Vec<f32> = (0..=3).map(|n| caret_x(&p, n).expect("a place")).collect();
         assert!(xs.windows(2).all(|w| w[1] > w[0]), "{xs:?}");
         assert_eq!(caret_x(&para(""), 0), None);
+    }
+
+    #[test]
+    fn the_caret_stays_inside_its_field_however_narrow() {
+        assert_eq!(inside(50.0, 10.0, 100.0), 50.0);
+        assert_eq!(inside(0.0, 10.0, 100.0), 10.0);
+        assert_eq!(inside(500.0, 10.0, 100.0), 109.0);
+        // A window drawn very small leaves the field less than the caret's pixel.
+        assert_eq!(inside(50.0, 10.0, 0.5), 10.0);
+        assert_eq!(inside(0.0, 0.0, 0.0), 0.0);
     }
 
     #[test]
