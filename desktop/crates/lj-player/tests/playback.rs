@@ -834,6 +834,34 @@ fn stop_keeps_the_song_and_its_place() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The song chosen while the player waits for a device is the one that plays once there is one.
+#[test]
+fn a_song_chosen_without_a_device_plays_when_it_comes() {
+    let dir = temp_dir("choice-no-device");
+    let mut rig = Rig::new(config(None));
+    rig.device.fail_open.store(true, Ordering::SeqCst);
+    rig.send(Command::PlayTracks {
+        tracks: three_levels(&dir, 4.0),
+        index: 0,
+    });
+    rig.send(Command::PlayAt(2.into()));
+    assert_eq!(state(&mut rig).queue_index, 2);
+    // No row after the last.
+    rig.send(Command::Next);
+    assert_eq!(state(&mut rig).queue_index, 2);
+    rig.send(Command::Previous);
+    rig.send(Command::Previous);
+    assert_eq!(state(&mut rig).queue_index, 0);
+    rig.send(Command::Next);
+    assert_eq!(state(&mut rig).queue_index, 1);
+    rig.device.fail_open.store(false, Ordering::SeqCst);
+    rig.run_ms(3_000);
+    let s = state(&mut rig);
+    assert!(s.playing);
+    assert_eq!(s.queue_index, 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Stop while the player waits for a device to play on ends the wait.
 #[test]
 fn stop_ends_the_wait_for_a_device() {

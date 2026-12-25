@@ -26,7 +26,7 @@ use lj_playback::model::{
 use lj_playback::preamp_routes::{EqualizerPreampRoutes, PreampRouteTable};
 use lj_playback::queue_refresh::refreshed_tracks;
 use lj_playback::queue_transitions::{
-    row_after_removing_current, source_queue_after_manual_inserts,
+    previous_playback_queue_index, row_after_removing_current, source_queue_after_manual_inserts,
     source_queue_after_visible_reorder, SourceQueueInsertion,
 };
 use lj_playback::random::{shuffle, KotlinRandom};
@@ -358,6 +358,8 @@ pub struct PlayerCore {
     media_art: Option<std::sync::mpsc::Receiver<ArtworkRead>>,
     /// The track the panel was told has no cover, and whether its file could not be read then.
     media_art_none: Option<(String, bool)>,
+    /// The track whose cover the panel shows, and the picture.
+    media_art_shown: Option<(String, Arc<[u8]>)>,
     listeners: Vec<Listener>,
     /// Shut down: commands and ticks do nothing more.
     shut: bool,
@@ -518,6 +520,7 @@ impl PlayerCore {
             media_art_for: None,
             media_art: None,
             media_art_none: None,
+            media_art_shown: None,
             user_starts: 0,
             history_clearing: None,
             next_start: (None, None),
@@ -1096,10 +1099,8 @@ impl PlayerCore {
                 self.library_index = None;
                 // A track's artists may have changed (its tags edited): details made again.
                 self.media_details_key = None;
-                // A picture may lie beside the playing song by now.
-                if self.media_art_none.is_some() {
-                    self.media_art_for = None;
-                }
+                // Another picture may lie beside the playing song by now, or none.
+                self.media_art_for = None;
                 self.adopt_library_tracks();
                 self.refresh_library_tracks();
             }
@@ -1115,6 +1116,10 @@ impl PlayerCore {
                         if row < s.queue().len() {
                             s.play_at(row);
                         }
+                    }
+                } else if self.wait_at(row as i32, StartCause::UserPick) {
+                    if let Some(p) = self.pending.as_mut() {
+                        p.play = true;
                     }
                 }
             }
@@ -1134,12 +1139,33 @@ impl PlayerCore {
                         // SMART may be choosing the track after this one.
                         self.smart_next_at_end(ran_out);
                     }
+                } else if let Some(p) = &self.pending {
+                    let next = p.place.row + 1;
+                    let round = self.repeat == RepeatMode::All;
+                    let next = if next < p.queue.len() || !round {
+                        next
+                    } else {
+                        0
+                    };
+                    self.wait_at(next as i32, StartCause::SkipNext);
                 }
             }
             Command::Previous => {
                 if self.ensure_session() {
                     if let Some(s) = self.session.as_mut() {
                         s.previous();
+                    }
+                } else if let Some(p) = &self.pending {
+                    let row = previous_playback_queue_index(
+                        p.queue.len() as i32,
+                        p.place.row as i32,
+                        p.place.position_ms,
+                        self.repeat,
+                    );
+                    if row == p.place.row as i32 {
+                        self.seek(0);
+                    } else {
+                        self.wait_at(row, StartCause::SkipPrevious);
                     }
                 }
             }
@@ -1389,6 +1415,19 @@ impl PlayerCore {
                 }
             }
         }
+    }
+
+    /// Puts the queue that waits for a device at the start of `row`; false when it has none such.
+    fn wait_at(&mut self, row: i32, cause: StartCause) -> bool {
+        let Some(p) = self.pending.as_mut() else {
+            return false;
+        };
+        let row = usize::try_from(row).unwrap_or(usize::MAX);
+        if row >= p.queue.len() {
+            return false;
+        }
+        p.place = Place::new(row, 0, Some(cause));
+        true
     }
 
     fn seek(&mut self, ms: i64) {
@@ -1942,10 +1981,21 @@ impl PlayerCore {
                     self.media_art = None;
                     if Some(&for_id) == id.as_ref() {
                         let known = self.media_art_none.take().filter(|(of, _)| *of == for_id);
+                        let shown = self.media_art_shown.take().filter(|(of, _)| *of == for_id);
+                        let news = match (&art, &shown) {
+                            (Some(art), Some((_, shown))) => art.bytes != *shown,
+                            (Some(_), None) => true,
+                            // A file that cannot be read now takes no cover away.
+                            (None, Some(_)) => there,
+                            (None, None) => known.is_none(),
+                        };
+                        self.media_art_shown = match &art {
+                            Some(art) => Some((for_id.clone(), art.bytes.clone())),
+                            None => shown.filter(|_| !there),
+                        };
                         if art.is_none() {
                             self.media_art_none = Some((for_id, !there));
                         }
-                        let news = art.is_some() || known.is_none();
                         if let Some(m) = self.media.as_mut().filter(|_| news) {
                             m.set_artwork(art);
                         }
@@ -1968,6 +2018,7 @@ impl PlayerCore {
         let (Some(id), Some(path)) = (id, path) else {
             self.media_art = None;
             self.media_art_none = None;
+            self.media_art_shown = None;
             if let Some(m) = self.media.as_mut() {
                 m.set_artwork(None);
             }

@@ -431,6 +431,24 @@ fn itunsmpb_gapless() {
 }
 
 #[test]
+fn the_itunes_tag_counts_samples_whatever_the_timescale() {
+    let tag = gapless::ITunSmpb {
+        delay: 2112,
+        padding: 0,
+        original_samples: 441_000,
+    };
+    let kept = |scale: u32, rate: f64, total: u64| {
+        let tag = gapless::in_timescale(tag, rate, scale);
+        let g = gapless::derive(Some(tag), &[], total, scale, 1000).unwrap();
+        (g.start_trim, total - g.start_trim - g.end_trim)
+    };
+    assert_eq!(kept(44_100, 44_100.0, 444_416), (2112, 441_000));
+    // HE-AAC: the entry may name the core's rate.
+    assert_eq!(kept(44_100, 22_050.0, 444_416), (2112, 441_000));
+    assert_eq!(kept(90_000, 44_100.0, 906_971), (4310, 900_000));
+}
+
+#[test]
 fn edit_list_gapless() {
     let e = |seg: u64, mt: i64| Edit {
         segment_duration: seg,

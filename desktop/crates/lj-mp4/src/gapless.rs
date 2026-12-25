@@ -60,6 +60,27 @@ pub(crate) fn parse_smpb(text: &[u8]) -> Option<ITunSmpb> {
     })
 }
 
+/// Sample rates sound is made at. A track with one of these for its timescale counts samples.
+const RATES: [u32; 15] = [
+    7350, 8000, 11_025, 12_000, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000, 64_000, 88_200,
+    96_000, 176_400, 192_000,
+];
+
+/// The tag's counts, which are of samples, in the track's timescale where that is another unit
+/// (1/90000 s, say). Where the timescale is a sample rate they stand: the rate the file names may
+/// be half of it or twice (HE-AAC).
+pub(crate) fn in_timescale(s: ITunSmpb, sample_rate: f64, track_scale: u32) -> ITunSmpb {
+    if sample_rate < 1.0 || track_scale == 0 || RATES.contains(&track_scale) {
+        return s;
+    }
+    let turned = |samples: u64| (samples as f64 * f64::from(track_scale) / sample_rate).round();
+    ITunSmpb {
+        delay: turned(s.delay.into()) as u32,
+        padding: turned(s.padding.into()) as u32,
+        original_samples: turned(s.original_samples) as u64,
+    }
+}
+
 /// The children of a `meta` box: ISO makes it a full box, QuickTime does not. A version/flags
 /// word is skipped unless the body already starts with a box (`hdlr`).
 fn meta_children(meta: &[u8]) -> &[u8] {

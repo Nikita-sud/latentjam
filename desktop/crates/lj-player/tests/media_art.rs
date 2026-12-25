@@ -256,6 +256,17 @@ fn a_picture_put_beside_the_playing_song_reaches_the_media_panel() {
     rig.send(Command::SetLibrary(Default::default()));
     rig.run_ms(600);
     assert_eq!(told(&mut rig, &seen, 2), [None, Some(PICTURE.to_vec())]);
+    // The same one is not sent again; another in its place is, and that it is gone.
+    rig.send(Command::SetLibrary(Default::default()));
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    rig.run_ms(600);
+    let second = [&PICTURE[..6], &[9, 9, 9], &PICTURE[9..]].concat();
+    std::fs::write(dir.join("Cover.jpg"), &second).unwrap();
+    rig.send(Command::SetLibrary(Default::default()));
+    assert_eq!(told(&mut rig, &seen, 3)[2..], [Some(second)]);
+    std::fs::remove_file(dir.join("Cover.jpg")).unwrap();
+    rig.send(Command::SetLibrary(Default::default()));
+    assert_eq!(told(&mut rig, &seen, 4)[3..], [None]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -447,7 +447,7 @@ impl<R: Read + Seek> Mp4Demuxer<R> {
             .smpb
             .or_else(|| find(&moov, b"udta").and_then(gapless::smpb_in_udta));
         let gapless = gapless::derive(
-            smpb,
+            smpb.map(|s| gapless::in_timescale(s, trak.entry.sample_rate, trak.timescale)),
             &trak.edits,
             table.total_time(),
             trak.timescale,
