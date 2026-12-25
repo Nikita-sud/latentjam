@@ -22,7 +22,7 @@ use lj_tags::RandomAccessSource;
 pub fn duration_ms(source: &dyn RandomAccessSource) -> Option<u64> {
     let head = read(source, 0, 12.min(source.len()))?;
     let ms = if head.starts_with(b"fLaC") {
-        flac(source, 4)
+        flac(source, 4, true)
     } else if head.starts_with(b"OggS") {
         ogg(source)
     } else if head.starts_with(b"RIFF") && at(&head, 8, b"WAVE") {
@@ -41,7 +41,7 @@ pub fn duration_ms(source: &dyn RandomAccessSource) -> Option<u64> {
     } else if head.starts_with(b"ID3") {
         let after = id3_length(source);
         match read(source, after, 4) {
-            Some(next) if next == b"fLaC" => flac(source, after.checked_add(4)?),
+            Some(next) if next == b"fLaC" => flac(source, after.checked_add(4)?, true),
             _ => adts(source).or_else(|| mpeg(source)),
         }
     } else {
@@ -151,8 +151,9 @@ fn id3_length(source: &dyn RandomAccessSource) -> u64 {
 
 /// STREAMINFO is always the first metadata block: sample rate (20 bits), total samples (36 bits).
 /// An encoder that could not go back to write the total leaves it 0; the reader then takes it
-/// from the last frame that decodes.
-fn flac(source: &dyn RandomAccessSource, blocks: u64) -> Option<u64> {
+/// from the last frame that decodes, as it does for a song cut out of a longer file (`native`: the
+/// frames follow the metadata blocks).
+fn flac(source: &dyn RandomAccessSource, blocks: u64, native: bool) -> Option<u64> {
     let b = read(source, blocks, 4 + 34)?;
     if b[0] & 0x7F != 0 {
         return None;
@@ -162,13 +163,33 @@ fn flac(source: &dyn RandomAccessSource, blocks: u64) -> Option<u64> {
     if rate == 0 {
         return None;
     }
-    let samples = if samples > 0 {
+    let samples = if samples > 0 && !(native && begins_late(source, blocks)) {
         samples
     } else {
         let reader = lj_codecs::flac::FlacReader::new(Stream::new(source)).ok()?;
         reader.total_samples()?
     };
     Some(samples.checked_mul(1000)? / rate)
+}
+
+/// Whether the first frame after the metadata blocks is not the one numbered 0.
+fn begins_late(source: &dyn RandomAccessSource, blocks: u64) -> bool {
+    let mut pos = blocks;
+    // More blocks than any file has.
+    for _ in 0..1024 {
+        let Some(h) = read(source, pos, 5) else {
+            return false;
+        };
+        // A frame where a block should be: the last block did not say so.
+        if h[0] == 0xFF {
+            return h[4] != 0;
+        }
+        pos += 4 + u64::from(u32::from_be_bytes([0, h[1], h[2], h[3]]));
+        if h[0] & 0x80 != 0 {
+            return read(source, pos, 5).is_some_and(|f| f[4] != 0);
+        }
+    }
+    false
 }
 
 fn wav(source: &dyn RandomAccessSource) -> Option<u64> {
@@ -319,7 +340,7 @@ fn ogg(source: &dyn RandomAccessSource) -> Option<u64> {
     } else if at(&first, packet, b"\x7FFLAC") {
         // STREAMINFO tells the length of one link, so the reader is asked, which looks for more.
         // For what it does not read: "\x7FFLAC", version, header count, "fLaC", STREAMINFO.
-        return ogg_flac(source).or_else(|| flac(source, packet as u64 + 13));
+        return ogg_flac(source).or_else(|| flac(source, packet as u64 + 13, false));
     } else {
         // Another stream comes first (Skeleton, a picture).
         return ogg_chain(source);

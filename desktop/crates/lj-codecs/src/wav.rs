@@ -193,9 +193,13 @@ pub(crate) fn parse<R: Read + Seek>(src: &mut Source<R>) -> Result<Layout> {
                 let declared = if rf64 && size == u32::MAX {
                     ds64_data
                 } else if size == u32::MAX
-                    || (size == 0 && (riff_size == 0 || riff_size == u32::MAX))
+                    || (size == 0
+                        && (riff_size == 0
+                            || riff_size == u32::MAX
+                            || u64::from(riff_size) + 8 == body))
                 {
-                    // Written to a pipe: the size was never filled in.
+                    // Written to a pipe, or by a program that ended before it closed the file: the
+                    // size was never filled in, and the whole is said to end where the sound begins.
                     None
                 } else {
                     Some(size as u64)
@@ -380,6 +384,24 @@ pub(crate) mod tests {
         ]);
         let d = PcmDecoder::new(reader_from(Cursor::new(file)).unwrap());
         assert_eq!(d.channel_layout(), lj_core::ChannelLayout::default_for(6));
+    }
+
+    #[test]
+    fn a_recording_never_closed_plays_to_the_end_of_the_file() {
+        let head = wav(&[
+            chunk(b"fmt ", &fmt_body(1, 2, 44_100, 16)),
+            chunk(b"data", &[]),
+        ]);
+        let frames = |file: Vec<u8>| reader_from(Cursor::new(file)).unwrap().total_frames();
+        assert_eq!(frames([&head[..], &[1; 4_000]].concat()), 1_000);
+        assert_eq!(frames(head), 0);
+        // Nothing recorded, and a chunk after it: the sizes are true.
+        let empty = wav(&[
+            chunk(b"fmt ", &fmt_body(1, 2, 44_100, 16)),
+            chunk(b"data", &[]),
+            chunk(b"LIST", &[0; 8]),
+        ]);
+        assert_eq!(frames(empty), 0);
     }
 
     #[test]

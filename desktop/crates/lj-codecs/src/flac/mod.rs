@@ -141,7 +141,8 @@ pub struct FlacReader<R> {
     params: StreamParams,
     seektable: Vec<SeekPoint>,
     first_frame: u64,
-    /// Total length from STREAMINFO, or found by decoding the last frame.
+    /// Total length from STREAMINFO, or found by decoding the last frame when that says nothing or
+    /// is of the longer file this one was cut out of.
     total: Option<u64>,
     /// The first frame's own sample number, where positions count from: not 0 in a stream joined
     /// late.
@@ -230,19 +231,28 @@ impl<R: Read + Seek> FlacReader<R> {
             resync_work: 0,
             tl: Timeline::new(&info),
         };
-        if r.total.is_none() {
+        let first = match r.next_frame(false) {
+            Ok(Some((first, _))) if !r.tl.fills(first) => first,
+            Ok(_) | Err(Error::Decode(_)) => 0,
+            Err(e) => return Err(e),
+        };
+        // A song cut out of a longer file without encoding it again keeps that file's frame
+        // numbers, and may keep its total and its seek table too.
+        if first > 0 || r.total.is_none() {
             let end = r.scan_length()?;
-            r.src.seek_to(first_frame)?;
-            r.tl = Timeline::new(&info);
-            match r.next_frame(false) {
-                Ok(Some((first, _))) if !r.tl.fills(first) => r.base = first,
-                Ok(_) | Err(Error::Decode(_)) => {}
-                Err(e) => return Err(e),
-            }
-            r.total = end.map(|end| end.saturating_sub(r.base));
-            r.src.seek_to(first_frame)?;
-            r.tl = Timeline::new(&info);
+            let measured = end.map(|end| end.saturating_sub(first));
+            r.total = match (r.total, measured) {
+                (Some(stated), Some(measured)) => Some(stated.min(measured)),
+                (stated, measured) => measured.or(stated),
+            };
+            r.base = first;
         }
+        if first > 0 {
+            r.seektable.clear();
+        }
+        r.src.seek_to(first_frame)?;
+        r.last_frame_offset = first_frame;
+        r.tl = Timeline::new(&info);
         Ok(r)
     }
 

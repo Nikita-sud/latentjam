@@ -238,6 +238,17 @@ fn many_channels_variable_blocks_and_header_codes() {
 
 /// A 2-channel 16-bit stream of `frames` fixed-size frames, with a SEEKTABLE when asked.
 fn plain_stream(nframes: usize, block: usize, seektable: bool) -> (Vec<u8>, Vec<Vec<i64>>) {
+    cut_stream(nframes, block, seektable, 0)
+}
+
+/// The same without its first `skip` frames, everything else left as it was: what cutting a file
+/// without encoding it again makes.
+fn cut_stream(
+    nframes: usize,
+    block: usize,
+    seektable: bool,
+    skip: usize,
+) -> (Vec<u8>, Vec<Vec<i64>>) {
     let mut rng = Rng(7);
     let mut frames = Vec::new();
     let mut all: Vec<Vec<i64>> = vec![Vec::new(), Vec::new()];
@@ -289,7 +300,10 @@ fn plain_stream(nframes: usize, block: usize, seektable: bool) -> (Vec<u8>, Vec<
         st.extend([0u8; 10]);
         extra.push((3u8, st));
     }
-    (stream(&info, &extra, &frames), all)
+    for a in &mut all {
+        a.drain(..skip * block);
+    }
+    (stream(&info, &extra, &frames[skip..]), all)
 }
 
 fn check_seeks(data: Vec<u8>, all: &[Vec<i64>]) {
@@ -311,6 +325,16 @@ fn check_seeks(data: Vec<u8>, all: &[Vec<i64>]) {
         assert!(n > 0);
         let start = t as usize * 2;
         assert_eq!(&buf[..], &want[start..start + buf.len()], "seek to {t}");
+    }
+}
+
+#[test]
+fn a_song_cut_out_of_a_longer_file_has_its_own_length_and_places() {
+    for seektable in [true, false] {
+        let (data, all) = cut_stream(120, 4096, seektable, 50);
+        let r = FlacReader::new(Cursor::new(data.clone())).unwrap();
+        assert_eq!(r.total_samples(), Some(all[0].len() as u64));
+        check_seeks(data, &all);
     }
 }
 

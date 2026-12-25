@@ -269,6 +269,15 @@ fn the_library_and_the_player_agree_on_every_length() {
             wave(1, 2, 16, 100_000, Some(0)),
             ROUNDING,
         ),
+        (
+            "wav of a program that died",
+            {
+                let mut f = wave(1, 2, 16, 100_000, Some(0));
+                f[4..8].copy_from_slice(&36u32.to_le_bytes());
+                f
+            },
+            ROUNDING,
+        ),
         ("wav to a pipe", wave(1, 2, 16, 100_000, Some(!0)), ROUNDING),
         ("wav cut", half(wave(1, 2, 16, 100_000, None)), ROUNDING),
         ("aiff", aiff(100_000), ROUNDING),
@@ -278,6 +287,7 @@ fn the_library_and_the_player_agree_on_every_length() {
         ("flac no total", flac(0, 0), ROUNDING),
         ("flac tagged no total", tagged(flac(0, 0)), ROUNDING),
         ("flac joined late", flac(20, 0), ROUNDING),
+        ("flac cut", flac(20, 60 * 4410), ROUNDING),
         ("ogg flac", ogg_flac(0, 60 * 4410), ROUNDING),
         ("ogg flac no total", ogg_flac(0, 0), ROUNDING),
         ("ogg flac joined late", ogg_flac(20, 0), ROUNDING),
