@@ -4,6 +4,9 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import io.github.nikitasud.latentjam.library.LibraryScan
+import io.github.nikitasud.latentjam.smart.TrackDescriptor
+import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -26,6 +29,16 @@ class MapRebuildResumeTest {
 
     @Test fun `a refreshed map owed a rebuild is enqueued again at start`() = runTest {
         assertEquals(1, resume(layout = 120 to false, identityPending = 0))
+    }
+
+    @Test fun `a song whose save stopped half-way is left out as on the screens`() {
+        val songs = listOf("1", "2", "3").map { TrackDescriptor(id = TrackId(it), title = it) }
+        val scan = LibraryScan(songs, complete = true, notShown = setOf(TrackId("hidden")))
+        assertEquals(songs to setOf(TrackId("hidden")), MapRebuild.inputsOf(scan, emptySet()))
+        assertEquals(
+            listOf(songs[0], songs[2]) to setOf(TrackId("hidden"), TrackId("2")),
+            MapRebuild.inputsOf(scan, setOf(TrackId("2"))),
+        )
     }
 
     @Test fun `a stale map is enqueued again and keeps its marker`() = runTest {

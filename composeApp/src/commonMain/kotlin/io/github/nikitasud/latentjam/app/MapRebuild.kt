@@ -4,6 +4,7 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import io.github.nikitasud.latentjam.library.LibraryScan
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import io.github.nikitasud.latentjam.smart.cluster.LibraryLayout
@@ -202,6 +203,15 @@ internal object MapRebuild {
     internal fun awaitedByRebuild(loaded: List<TrackDescriptor>, holds: (TrackDescriptor) -> Boolean): List<TrackDescriptor> =
         loaded.filterNot(holds)
 
+    /** The songs the screens leave out because a save of their file stopped half-way ([LibraryLoader]). */
+    @kotlin.concurrent.Volatile
+    var underRepair: Set<TrackId> = emptySet()
+
+    /** The songs of [scan] a rebuild goes by, those the screens show, and with them all it leaves out. */
+    internal fun inputsOf(scan: LibraryScan, underRepair: Set<TrackId>): Pair<List<TrackDescriptor>, Set<TrackId>> =
+        if (underRepair.isEmpty()) scan.tracks to scan.notShown
+        else scan.tracks.filterNot { it.id in underRepair } to scan.notShown + underRepair
+
     private suspend fun rebuild(isActive: () -> Boolean): Outcome {
         if (!MapRefreshFlag.enabled) return Outcome.NOT_NEEDED
         // SMART switched off: nothing is analysed or laid out. The request stays waiting for the day it is on again.
@@ -220,8 +230,9 @@ internal object MapRebuild {
         val scan = AppGraph.library.scan()
         // This process may plan a queue before any screen synchronizes the library (a headset press while the
         // rebuild runs): the engine restored the rows of hidden tracks with its index and must know they are out of sight.
-        engine.setNotShown(scan.notShown, scan.complete)
-        val loaded = GenreEnrichment(AppGraph.settings).apply(scan.tracks)
+        val (shown, notShown) = inputsOf(scan, underRepair)
+        engine.setNotShown(notShown, scan.complete)
+        val loaded = GenreEnrichment(AppGraph.settings).apply(shown)
         val ids = loaded.map(TrackDescriptor::id)
         if (!isActive()) throw CancellationException("Map rebuild cancelled")
         // "Analysis complete" from the index itself: a rebuild never runs on partial audio coverage.

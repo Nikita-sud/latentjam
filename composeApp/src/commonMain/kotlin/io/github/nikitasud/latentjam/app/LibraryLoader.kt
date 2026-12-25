@@ -210,6 +210,7 @@ internal class LibraryLoader(
         val repairing = repairingKeys()
         val playable = withoutFilesUnderRepair(enriched, repairing, keyOf)
         scanState.shownRepairingKeys = repairing
+        MapRebuild.underRepair = scan.leftOut(repairing, keyOf) - scan.notShown
         scanState.scannedTracks = enriched
         publish(
             value = playable,
