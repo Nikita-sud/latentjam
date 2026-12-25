@@ -448,7 +448,7 @@ pub struct State {
     /// The playlist lifted on the Playlists page, by its id: others may come before it meanwhile.
     pub pl_lifted: Option<String>,
     /// Settings' excluded tracks by title, and the exclusions and the library they are of.
-    pub exclusion_rows: std::cell::RefCell<(Option<(u64, u64)>, Vec<HiddenRow>)>,
+    pub exclusion_rows: std::cell::RefCell<ExclusionRows>,
     /// What the Playlists page's rows say.
     pub playlist_summaries: std::cell::RefCell<crate::views::playlists::Summaries>,
     /// The scan `scanned` is from (`scan_generation` then).
@@ -637,6 +637,10 @@ pub fn playlist_sort_label(p: PlaylistSort) -> &'static str {
         PlaylistSort::Plays => s::sort_plays(),
     }
 }
+
+/// The rows, and the exclusions (`Stores::exclusions_revision`) and the library (`Lib::build`)
+/// they are of.
+pub type ExclusionRows = (Option<(u64, u64)>, Vec<HiddenRow>);
 
 /// A hidden track in Settings' list.
 #[derive(Debug, Clone, PartialEq, Eq)]

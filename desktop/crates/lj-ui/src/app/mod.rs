@@ -25,6 +25,7 @@ mod exit_tests;
 pub mod extra;
 #[cfg(test)]
 mod file_tests;
+mod focus;
 pub mod foryou;
 pub mod gate;
 pub mod hearts;

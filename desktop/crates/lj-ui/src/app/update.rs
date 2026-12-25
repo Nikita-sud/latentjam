@@ -89,6 +89,7 @@ impl App {
         let name = began.map(|_| crate::frames::name(&message));
         let picked = self.list.sel.revision();
         let hidden = self.page_hidden();
+        let asked = self.x.dialog.is_some();
         let task = self.update_inner(message);
         let task = match hidden && !self.page_hidden() {
             true => self.page_again().chain(task),
@@ -102,6 +103,12 @@ impl App {
         }
         self.held_backup();
         let held = self.held_import();
+        // A dialog that opens takes the keyboard from the search field under it, before it gives
+        // it to a field of its own.
+        let task = match !asked && self.x.dialog.is_some() {
+            true => super::focus::leave().chain(task),
+            false => task,
+        };
         // A change of the lists refused while a duplicate merge writes them is said, not dropped
         // without a word.
         let refused = if std::mem::take(&mut self.x.stores.refused) {
@@ -892,7 +899,20 @@ impl App {
                 // A result is chosen (↓, a click, Enter before): it plays, as from the list.
                 self.routed(Some(Action::Enter))
             }
-            Message::MenuAction(a) => self.routed(Some(a)),
+            Message::MenuAction(a) => {
+                // The menu bar is there with the window closed or in the Dock: what is done in
+                // the window brings it back first.
+                let away = !self
+                    .x
+                    .window_shown
+                    .load(std::sync::atomic::Ordering::Relaxed);
+                let shown = if away && a.wants_window() {
+                    self.on_outside(crate::Outside::Raise)
+                } else {
+                    Task::none()
+                };
+                shown.chain(self.routed(Some(a)))
+            }
             Message::Key(key, mods) => self.pressed(&key, mods, false),
             Message::KeyHeld(key, mods) => self.pressed(&key, mods, true),
         }
@@ -956,14 +976,7 @@ impl App {
                     self.menu = None;
                     Task::none()
                 }
-                Action::Focus(back) => {
-                    let moved = if back {
-                        operation::focus_previous()
-                    } else {
-                        operation::focus_next()
-                    };
-                    moved.chain(show_focused())
-                }
+                Action::Focus(back) => super::focus::step(back).chain(show_focused()),
                 _ => Task::none(),
             },
             Some(a) => self.key(a),
@@ -2123,10 +2136,11 @@ impl App {
             }
             Action::Tab(i) => {
                 if let Some(page) = self.sidebar_pages().get(i).cloned() {
-                    return self.go(page);
+                    // The search field gives the keyboard up: Space plays and pauses there.
+                    return super::focus::leave().chain(self.go(page));
                 }
             }
-            Action::Settings => return self.go(Page::Settings),
+            Action::Settings => return super::focus::leave().chain(self.go(Page::Settings)),
             Action::AddFolder => return self.update(Message::AddFolder),
             // On For You: the page built again (the phone's pull to refresh).
             Action::Refresh if self.page == Page::ForYou && !self.page_hidden() => {
@@ -2165,7 +2179,7 @@ impl App {
                     self.play(songs, 0);
                 } else if let Some(n) = self.list.sel.only() {
                     if let Some(page) = self.group_at(n) {
-                        return self.go(page);
+                        return super::focus::leave().chain(self.go(page));
                     }
                     if let Some(at) = self.song_place(n) {
                         let songs = self.page_songs();
@@ -2227,7 +2241,7 @@ impl App {
                     self.menu = None;
                     self.panel = None;
                 } else {
-                    return self.go_back();
+                    return super::focus::leave().chain(self.go_back());
                 }
             }
             Action::Escape => {

@@ -1,11 +1,14 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! A line to type in, in a right-to-left window. iced 0.14's own field edits such text rightly
+//! A line to type in. iced's field types the letter of a shortcut (⌘K puts a "k") and keeps the
+//! key from the window; here a shortcut has no letter, so the window hears it.
+//!
+//! In a right-to-left window it is drawn here too. iced 0.14's own field edits such text rightly
 //! but finds its caret and its selection by counting letters from the left, so in Arabic or
 //! Hebrew the caret stood a letter off and the selection covered the wrong words. Here iced's
 //! field keeps doing everything but the drawing of the typed text, the caret and the selection.
-//! Left to right it is iced's field as it is.
+//! Left to right it looks as iced's own.
 
 use std::cell::Cell;
 use std::ops::Range;
@@ -42,6 +45,8 @@ struct Field<'a, Message, Look> {
     /// It can be typed in.
     enabled: bool,
     look: Look,
+    /// The window reads right to left: the words are drawn here.
+    rtl: bool,
 }
 
 /// `input`, which holds `value` in `ty` and hears the keyboard when `enabled`, drawn as `look`
@@ -53,26 +58,51 @@ pub fn field<'a, Message: Clone + 'a>(
     enabled: bool,
     look: impl Fn(Status) -> Style + Copy + 'a,
 ) -> Element<'a, Message> {
-    if !rtl() {
-        return input.style(move |_, status| look(status)).into();
-    }
-    let input = input
-        .font(ty.font)
-        .size(ty.size)
-        .line_height(iced::widget::text::LineHeight::Absolute(ty.line.into()))
-        .align_x(alignment::Horizontal::Right)
-        .style(move |_, status| Style {
-            value: Color::TRANSPARENT,
-            selection: Color::TRANSPARENT,
-            ..look(status)
-        });
+    let rtl = rtl();
+    let input = if rtl {
+        input
+            .font(ty.font)
+            .size(ty.size)
+            .line_height(iced::widget::text::LineHeight::Absolute(ty.line.into()))
+            .align_x(alignment::Horizontal::Right)
+            .style(move |_, status| Style {
+                value: Color::TRANSPARENT,
+                selection: Color::TRANSPARENT,
+                ..look(status)
+            })
+    } else {
+        input.style(move |_, status| look(status))
+    };
     Element::new(Field {
         input: input.into(),
         value: value.to_string(),
         ty,
         enabled,
         look,
+        rtl,
     })
+}
+
+/// Whether a key pressed with these is a shortcut and types nothing. Windows tells AltGr, which
+/// does type, as Ctrl with Alt.
+pub fn is_shortcut(held: keyboard::Modifiers) -> bool {
+    held.command() && !held.alt()
+}
+
+/// A shortcut without the letter its key would type.
+fn wordless(event: &Event) -> Option<Event> {
+    let mut event = match event {
+        Event::Keyboard(keyboard::Event::KeyPressed {
+            modifiers,
+            text: Some(_),
+            ..
+        }) if is_shortcut(*modifiers) => event.clone(),
+        _ => return None,
+    };
+    if let Event::Keyboard(keyboard::Event::KeyPressed { text, .. }) = &mut event {
+        *text = None;
+    }
+    Some(event)
 }
 
 /// The byte where grapheme `n` of `s` starts (its end past the last).
@@ -207,7 +237,11 @@ impl<Message, Look: Fn(Status) -> Style> Widget<Message, iced::Theme, iced::Rend
             Event::Window(window::Event::Unfocused) => CARET.with(|c| c.set((c.get().0, false))),
             _ => {}
         }
-        let turned = reads_rtl(&self.value).then(|| turned(event)).flatten();
+        let wordless = wordless(event);
+        let event = wordless.as_ref().unwrap_or(event);
+        let turned = (self.rtl && reads_rtl(&self.value))
+            .then(|| turned(event))
+            .flatten();
         self.input.as_widget_mut().update(
             tree,
             turned.as_ref().unwrap_or(event),
@@ -246,6 +280,9 @@ impl<Message, Look: Fn(Status) -> Style> Widget<Message, iced::Theme, iced::Rend
         self.input
             .as_widget()
             .draw(tree, renderer, theme, style, layout, cursor, viewport);
+        if !self.rtl {
+            return;
+        }
         let Some(room) = layout.children().next().map(|l| l.bounds()) else {
             return;
         };
@@ -356,6 +393,38 @@ mod tests {
         // From the third Hebrew letter to the first Latin one there is a gap: "bc" between.
         let across = covered(&p, byte_of(words, 2)..byte_of(words, 6));
         assert_eq!(across.len(), 2, "{across:?}");
+    }
+
+    #[test]
+    fn a_shortcut_types_nothing_and_every_other_key_keeps_its_letter() {
+        use keyboard::Modifiers;
+        let press = |modifiers, text: Option<&str>| {
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: Key::Character("k".into()),
+                modified_key: Key::Character("k".into()),
+                physical_key: keyboard::key::Physical::Code(keyboard::key::Code::KeyK),
+                location: keyboard::Location::Standard,
+                modifiers,
+                text: text.map(Into::into),
+                repeat: false,
+            })
+        };
+        for held in [Modifiers::COMMAND, Modifiers::COMMAND | Modifiers::SHIFT] {
+            assert_eq!(wordless(&press(held, Some("k"))), Some(press(held, None)));
+        }
+        // AltGr on Windows, Option on macOS, and a Mac's own Ctrl+letter.
+        let mut typing = vec![
+            Modifiers::empty(),
+            Modifiers::SHIFT,
+            Modifiers::ALT,
+            Modifiers::CTRL | Modifiers::ALT,
+        ];
+        if cfg!(target_os = "macos") {
+            typing.push(Modifiers::CTRL);
+        }
+        for held in typing {
+            assert_eq!(wordless(&press(held, Some("k"))), None, "{held:?}");
+        }
     }
 
     #[test]

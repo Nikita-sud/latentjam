@@ -156,6 +156,8 @@ struct Stage {
     r: iced::Renderer,
     tree: Tree,
     root: std::path::PathBuf,
+    /// A widget kept the last event for itself: the window's own keys do not hear it.
+    kept: bool,
 }
 
 impl Stage {
@@ -164,7 +166,13 @@ impl Stage {
         let a = playing(&root, true, size.width, size.height);
         let tree = Tree::new(a.view());
         let r = renderer("tiny-skia").expect("the software renderer");
-        Stage { a, r, tree, root }
+        Stage {
+            a,
+            r,
+            tree,
+            root,
+            kept: false,
+        }
     }
 
     /// What the window says to these events, the pointer at the place given with each.
@@ -175,6 +183,7 @@ impl Stage {
         let node = (view.as_widget_mut()).layout(&mut self.tree, &self.r, &limits);
         let mut messages = Vec::new();
         for (event, at) in events {
+            let mut shell = Shell::new(&mut messages);
             view.as_widget_mut().update(
                 &mut self.tree,
                 event,
@@ -182,9 +191,10 @@ impl Stage {
                 mouse::Cursor::Available(*at),
                 &self.r,
                 &mut clipboard::Null,
-                &mut Shell::new(&mut messages),
+                &mut shell,
                 &Rectangle::with_size(self.a.size),
             );
+            self.kept = shell.is_event_captured();
         }
         messages
     }
@@ -217,6 +227,21 @@ impl Stage {
                 }
             }
         }
+    }
+
+    /// The names of the fields with the keyboard, and whether any field has it.
+    fn keyboard(&mut self) -> (Vec<Id>, bool) {
+        let mut seen = Seen::default();
+        self.operate(&mut seen);
+        (seen.focused, seen.holds.is_some())
+    }
+
+    /// Gives the keyboard to the field `id`.
+    fn focus(&mut self, id: &'static str) {
+        use iced::advanced::widget::operation::{black_box, focusable};
+        let mut focus = focusable::focus::<()>(Id::new(id));
+        self.operate(&mut black_box(&mut focus));
+        assert_eq!(self.keyboard().0, [Id::new(id)]);
     }
 
     /// Turns the wheel down over `at`; the window hears what the list says of it.
@@ -746,7 +771,8 @@ fn a_finger_on_the_words_scrolls_them_and_only_a_tap_plays_from_there() {
     s.tell(Message::TogglePanel(Panel::Lyrics));
     let id = s.a.ps.track.as_ref().map(|t| t.id.0.clone());
     s.tell(Message::Lyrics(id.unwrap(), Some(song_words())));
-    let at = s.find("Кукушка").center();
+    // Words that no song of the page beside them has for its name.
+    let at = s.find("שיר של בוקר").center();
     let mut finger = |by: f32| {
         let (id, to) = (Finger(1), Point::new(at.x, at.y - by));
         s.hear(&[
@@ -756,7 +782,7 @@ fn a_finger_on_the_words_scrolls_them_and_only_a_tap_plays_from_there() {
         ])
     };
     let said = finger(3.0);
-    let seeks = (said.iter()).filter(|m| matches!(m, Message::LyricsSeek(80_000)));
+    let seeks = (said.iter()).filter(|m| matches!(m, Message::LyricsSeek(60_000)));
     assert_eq!(seeks.count(), 1, "{said:?}");
     assert!(!said.iter().any(|m| matches!(m, Message::LyricsHand(_))));
     let said = finger(40.0);
@@ -857,6 +883,152 @@ fn tab_shows_the_field_it_moves_to() {
     }
     assert!(fields > 8, "{fields}");
     assert!(furthest > 100.0, "{furthest}");
+}
+
+/// A form of tags with nothing in it, open in the window.
+fn open_tags(s: &mut Stage) {
+    let song = tracks()[0].clone();
+    let snap = lj_tags::TagSnapshot::new(lj_tags::TagFormat::Flac, "FLAC");
+    let form = crate::app::tagform::TagForm::new(song.path.clone(), song.id.0.clone(), &snap);
+    s.a.x.dialog = Some(Dialog::Tags {
+        song: Arc::new(song),
+        form: Some(Box::new(form)),
+        error: None,
+        saving: false,
+        discard: false,
+    });
+}
+
+/// The K key, which types a "k" whatever is held with it, as macOS tells it.
+fn press_k(modifiers: iced::keyboard::Modifiers) -> Event {
+    use iced::keyboard::{key, Event as Keyboard, Key, Location};
+    Event::Keyboard(Keyboard::KeyPressed {
+        key: Key::Character("k".into()),
+        modified_key: Key::Character("k".into()),
+        physical_key: key::Physical::Code(key::Code::KeyK),
+        location: Location::Standard,
+        modifiers,
+        text: Some("k".into()),
+        repeat: false,
+    })
+}
+
+/// A shortcut pressed in a field types nothing there and is left for the window.
+#[test]
+fn a_shortcut_in_a_field_is_the_windows() {
+    use iced::keyboard::Modifiers;
+    for turned in [false, true] {
+        let mut s = Stage::new(&format!("field-shortcut-{turned}"), WIDE);
+        if turned {
+            i18n::set(Lang::Ar);
+            crate::fonts::install(Lang::Ar, &[]);
+        }
+        let away = Point::new(700.0, 400.0);
+        s.focus(crate::app::SEARCH_FIELD);
+        let said = s.hear(&[(press_k(Modifiers::COMMAND), away)]);
+        let typed = |m: &Message| matches!(m, Message::SearchInput(_));
+        assert!(!said.iter().any(typed) && !s.kept, "{turned}: {said:?}");
+        let said = s.hear(&[(press_k(Modifiers::empty()), away)]);
+        assert!(said.iter().any(typed) && s.kept, "{turned}: {said:?}");
+
+        // The lyrics are the last field of the form.
+        open_tags(&mut s);
+        s.tell(Message::MenuAction(crate::app::keys::Action::Focus(true)));
+        let said = s.hear(&[(press_k(Modifiers::COMMAND), away)]);
+        let typed = |m: &Message| matches!(m, Message::X(X::LyricsBox(_)));
+        assert!(!said.iter().any(typed) && !s.kept, "{turned}: {said:?}");
+        let said = s.hear(&[(press_k(Modifiers::empty()), away)]);
+        assert!(said.iter().any(typed) && s.kept, "{turned}: {said:?}");
+    }
+}
+
+/// Tab goes round the fields of a dialog and never to the search field under it.
+#[test]
+fn tab_stays_in_the_dialog() {
+    use crate::app::keys::Action;
+    let search = Id::new(crate::app::SEARCH_FIELD);
+    let mut s = Stage::new("tab-dialog", WIDE);
+    for tags in [false, true] {
+        if tags {
+            open_tags(&mut s);
+        } else {
+            s.a.x.dialog = Some(Dialog::Name {
+                rename: None,
+                songs: Vec::new(),
+                value: "Mix".into(),
+                failed: false,
+            });
+        }
+        for back in [false, true] {
+            // Also from the search field, should it have the keyboard.
+            s.focus(crate::app::SEARCH_FIELD);
+            for n in 0..12 {
+                s.tell(Message::MenuAction(Action::Focus(back)));
+                let (names, any) = s.keyboard();
+                assert!(any, "tags {tags}, back {back}, {n}: no field");
+                assert!(!names.contains(&search), "tags {tags}, back {back}, {n}");
+            }
+        }
+    }
+}
+
+/// A dialog opened while the search field is typed in takes the keyboard from it, and gives it
+/// to its own field when it has one.
+#[test]
+fn a_dialog_takes_the_keyboard_from_the_search_field() {
+    let mut s = Stage::new("dialog-over-search", WIDE);
+    s.focus(crate::app::SEARCH_FIELD);
+    s.tell(Message::X(X::HowSmart));
+    assert!(s.a.x.dialog.is_some());
+    assert_eq!(s.keyboard(), (Vec::new(), false));
+    s.tell(Message::X(X::Cancel));
+    assert!(s.a.x.dialog.is_none());
+
+    s.focus(crate::app::SEARCH_FIELD);
+    s.tell(Message::X(X::NewPlaylist(Arc::from(Vec::new()))));
+    let own = Id::new(crate::app::extra::DIALOG_FIELD);
+    assert_eq!(s.keyboard(), (vec![own], true));
+}
+
+/// A page opened by its key leaves no field with the keyboard: Space plays and pauses there.
+#[test]
+fn a_page_opened_by_key_takes_the_keyboard_from_the_search_field() {
+    use crate::app::keys::Action;
+    let mut s = Stage::new("page-by-key", WIDE);
+    for open in [Action::Tab(3), Action::Settings] {
+        s.focus(crate::app::SEARCH_FIELD);
+        s.tell(Message::MenuAction(open));
+        assert_eq!(s.keyboard(), (Vec::new(), false), "{open:?}");
+    }
+    assert_eq!(s.a.page, Page::Settings);
+}
+
+/// With the window closed the menu bar still works: what is done in the window brings it back,
+/// and the player's commands do not.
+#[test]
+fn a_menu_command_done_in_the_window_brings_it_back() {
+    use crate::app::keys::Action;
+    use iced::futures::{FutureExt as _, StreamExt as _};
+    let mut s = Stage::new("menu-window", WIDE);
+    s.a.window = Some(iced::window::Id::unique());
+    let mut asks = |shown: bool, action: Action| {
+        let on = std::sync::atomic::Ordering::Relaxed;
+        s.a.x.window_shown.store(shown, on);
+        let task = s.a.update(Message::MenuAction(action));
+        let Some(mut stream) = iced_runtime::task::into_stream(task) else {
+            return false;
+        };
+        while let Some(Some(action)) = stream.next().now_or_never() {
+            if matches!(action, iced_runtime::Action::Window(_)) {
+                return true;
+            }
+        }
+        false
+    };
+    assert!(asks(false, Action::Settings));
+    assert!(asks(false, Action::Tab(1)));
+    assert!(!asks(true, Action::Settings));
+    assert!(!asks(false, Action::Mute));
 }
 
 /// The title bar over the window goes in full screen and comes back: the parts below it keep

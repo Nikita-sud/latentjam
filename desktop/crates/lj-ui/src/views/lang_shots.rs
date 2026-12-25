@@ -765,12 +765,14 @@ fn m3u_files_are_reported_then_imported_and_exported() {
         let tracks = if relative { &beside } else { &tracks };
         let export = Export {
             name: "Road mix".into(),
-            file_name: lj_library::m3u::export_file_name("Road mix"),
             tracks: tracks.clone(),
             left_out: 0,
             relative,
         };
-        assert_eq!(export.file_name, "Road mix.m3u8");
+        assert_eq!(
+            lj_library::m3u::export_file_name(&export.name),
+            "Road mix.m3u8"
+        );
         assert_eq!(
             write_file(&export, &out).as_deref(),
             Ok(out.file_name().unwrap().to_str().unwrap())

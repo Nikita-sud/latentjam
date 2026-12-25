@@ -488,6 +488,13 @@ fn lyrics_field<'a>(app: &'a App, form: &'a TagForm, saving: bool) -> El<'a> {
         .size(15)
         .padding(Padding::from([10.0, 12.0]))
         .min_height(LYRICS_ROOM.0)
+        // As in the other fields, a shortcut types no letter and goes on to the window.
+        .key_binding(|mut press| {
+            if crate::ui::widgets::field::is_shortcut(press.modifiers) {
+                press.text = None;
+            }
+            text_editor::Binding::from_key_press(press)
+        })
         .style(move |_, status| {
             let look = box_style(p, r, false, box_state(status));
             text_editor::Style {

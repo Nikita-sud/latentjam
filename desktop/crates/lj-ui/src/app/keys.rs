@@ -68,6 +68,26 @@ impl Action {
                 | Action::Focus(_)
         )
     }
+
+    /// Whether it is done in the window, which the menu bar of macOS brings back for it. The
+    /// player's own commands and a new look at the folders do as well without; Esc only puts
+    /// something away.
+    pub fn wants_window(self) -> bool {
+        !matches!(
+            self,
+            Action::Toggle
+                | Action::Next
+                | Action::Previous
+                | Action::Seek(_)
+                | Action::Volume(_)
+                | Action::Mute
+                | Action::Mode
+                | Action::Repeat
+                | Action::Favorite
+                | Action::Refresh
+                | Action::Escape
+        )
+    }
 }
 
 /// A play as the seek line shows it: the song, and the number of its start
@@ -396,6 +416,40 @@ mod tests {
 
     fn play(song: &str, number: i64) -> Play {
         (Some(song.to_string()), Some(number))
+    }
+
+    #[test]
+    fn the_player_is_steered_without_its_window_and_pages_are_not_opened_so() {
+        for a in [
+            Action::Toggle,
+            Action::Next,
+            Action::Previous,
+            Action::Seek(5),
+            Action::Volume(0.05),
+            Action::Mute,
+            Action::Mode,
+            Action::Repeat,
+            Action::Favorite,
+            Action::Refresh,
+            Action::Escape,
+        ] {
+            assert!(!a.wants_window(), "{a:?}");
+        }
+        for a in [
+            Action::Settings,
+            Action::AddFolder,
+            Action::Search,
+            Action::Queue,
+            Action::Lyrics,
+            Action::BigPlayer,
+            Action::Tab(0),
+            Action::Back,
+            Action::Info,
+            Action::EditTags,
+            Action::Fullscreen,
+        ] {
+            assert!(a.wants_window(), "{a:?}");
+        }
     }
 
     #[test]

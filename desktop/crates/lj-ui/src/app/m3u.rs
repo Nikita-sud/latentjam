@@ -172,8 +172,6 @@ pub struct Asked {
 #[derive(Debug)]
 pub struct Export {
     pub name: String,
-    /// What the chooser offers (`export_file_name`).
-    pub file_name: String,
     pub tracks: Vec<lj_library::Track>,
     /// The list's rows left out: tracks whose file this program does not know (not found by a
     /// scan: gone, on a drive not there, or a phone's track that never was here).
@@ -306,7 +304,6 @@ impl App {
             return self.tell(s::reading_library().to_string());
         }
         let export = Export {
-            file_name: export_file_name(&asked.name),
             name: asked.name.clone(),
             tracks,
             left_out,
