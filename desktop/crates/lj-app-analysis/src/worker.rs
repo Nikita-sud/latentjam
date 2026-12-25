@@ -10,7 +10,7 @@
 
 use std::collections::HashSet;
 use std::io::{BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -118,22 +118,66 @@ pub fn refusal(app: Option<&str>, exe: Option<&std::path::Path>, emit: &Emit) ->
 
 /// Serves jobs from `input` (`None`: the input closed) until it closes.
 pub fn serve(input: &Receiver<Option<ToWorker>>, engine: &mut dyn Engine, emit: &Emit) {
+    let mut kept = Kept::default();
     let mut next: Option<Box<Job>> = None;
     loop {
         let end = match next.take() {
-            Some(job) => run_job(&job, engine, input, emit),
+            Some(job) => run_job(&job, &mut kept, engine, input, emit),
             None => match input.recv() {
-                Ok(Some(ToWorker::Job(job))) => run_job(&job, engine, input, emit),
-                Ok(Some(ToWorker::First(first))) => run_first(first, engine, input, emit),
+                Ok(Some(ToWorker::Job(job))) => run_job(&job, &mut kept, engine, input, emit),
+                Ok(Some(ToWorker::First(first))) => {
+                    run_first(first, &mut kept, engine, input, emit)
+                }
                 // Controls with no job under way mean nothing.
                 Ok(Some(_)) => continue,
-                Ok(None) | Err(_) => return,
+                Ok(None) | Err(_) => break,
             },
         };
         match end {
             JobEnd::Finished => {}
             JobEnd::Replaced(job) => next = Some(job),
-            JobEnd::InputClosed => return,
+            JobEnd::InputClosed => break,
+        }
+    }
+    // There may be room by now.
+    kept.save(emit);
+}
+
+/// The library of the last job, while it holds what could not be saved: hours of work that are
+/// nowhere else. The next job goes on with it instead of the files.
+#[derive(Default)]
+pub struct Kept(Option<(PathBuf, Arc<Mutex<Library>>)>);
+
+impl Kept {
+    /// The library in `data_dir`: the one kept, else as its files have it.
+    fn take(&mut self, data_dir: &str, emit: &Emit) -> Arc<Mutex<Library>> {
+        let dir = Path::new(data_dir);
+        match self.0.take() {
+            Some((of, library)) if of == dir => library,
+            other => {
+                self.0 = other;
+                self.save(emit);
+                Arc::new(Mutex::new(Library::open_dir(dir)))
+            }
+        }
+    }
+
+    /// Keeps `library` if it holds anything unsaved. Nothing may run over it any more.
+    fn keep(&mut self, data_dir: &str, library: Arc<Mutex<Library>>) {
+        let unsaved = lock(&library).unsaved();
+        self.0 = unsaved.then(|| (PathBuf::from(data_dir), library));
+    }
+
+    /// Tries once more to save what is kept, and lets it go.
+    fn save(&mut self, emit: &Emit) {
+        let Some((_, library)) = self.0.take() else {
+            return;
+        };
+        let saved = lock(&library).persist();
+        if let Err(e) = saved {
+            emit(&FromWorker::Note {
+                text: format!("what was kept could not be saved: {e}"),
+            });
         }
     }
 }
@@ -203,12 +247,15 @@ fn no_rows(id: String, failed: Option<String>) -> FromWorker {
 /// Analyses one song with no job under way.
 fn run_first(
     first: Box<First>,
+    kept: &mut Kept,
     engine: &mut dyn Engine,
     input: &Receiver<Option<ToWorker>>,
     emit: &Emit,
 ) -> JobEnd {
+    let data_dir = first.data_dir.clone();
+    let library = kept.take(&data_dir, emit);
     let mut run = Run::new(
-        &first.data_dir,
+        Arc::clone(&library),
         &first.models_dir,
         first.track_limit_ms,
         engine,
@@ -217,20 +264,37 @@ fn run_first(
     );
     run.controls.first = Some(first);
     run.drive(None);
-    run.controls.end.take().unwrap_or(JobEnd::Finished)
+    let end = run.controls.end.take().unwrap_or(JobEnd::Finished);
+    kept.keep(&data_dir, library);
+    end
 }
 
 /// Runs one job: reconciles the store with the library, gives up the files named, and, when
 /// anything is missing, loads the models and analyses it (the suspects of an earlier crash first,
-/// one at a time).
+/// one at a time). It goes on with the library in `kept`, and leaves there what it could not save.
 pub fn run_job(
+    job: &Job,
+    kept: &mut Kept,
+    engine: &mut dyn Engine,
+    input: &Receiver<Option<ToWorker>>,
+    emit: &Emit,
+) -> JobEnd {
+    let library = kept.take(&job.data_dir, emit);
+    let end = run_job_over(Arc::clone(&library), job, engine, input, emit);
+    kept.keep(&job.data_dir, library);
+    end
+}
+
+/// [`run_job`] over its library. Every pass it starts has ended when it returns.
+fn run_job_over(
+    library: Arc<Mutex<Library>>,
     job: &Job,
     engine: &mut dyn Engine,
     input: &Receiver<Option<ToWorker>>,
     emit: &Emit,
 ) -> JobEnd {
     let mut run = Run::new(
-        &job.data_dir,
+        Arc::clone(&library),
         &job.models_dir,
         job.track_limit_ms,
         engine,
@@ -238,7 +302,6 @@ pub fn run_job(
         emit,
     );
     run.tracks = &job.tracks;
-    let library = Arc::clone(&run.library);
     let all: Vec<Track> = job.tracks.iter().map(|t| t.to_analysis()).collect();
     let mut visible: Vec<Track> = job
         .tracks
@@ -361,10 +424,12 @@ pub fn run_job(
     emit(&FromWorker::Loading);
     if let Err(error) = run.engine.prepare(&run.models_dir) {
         emit(&FromWorker::ModelsFailed { error });
+        // An earlier job may have left it what it could not save.
+        let (_, saved) = run.complete();
         emit(&FromWorker::Done {
             cancelled: false,
             complete: false,
-            saved: true,
+            saved,
         });
         return JobEnd::Finished;
     }
@@ -501,7 +566,7 @@ struct Run<'a> {
 
 impl<'a> Run<'a> {
     fn new(
-        data_dir: &str,
+        library: Arc<Mutex<Library>>,
         models_dir: &str,
         track_limit_ms: u64,
         engine: &'a mut dyn Engine,
@@ -513,7 +578,7 @@ impl<'a> Run<'a> {
             input,
             emit,
             models_dir: PathBuf::from(models_dir),
-            library: Arc::new(Mutex::new(Library::open_dir(&PathBuf::from(data_dir)))),
+            library,
             tracks: &[],
             limit: Duration::from_millis(track_limit_ms),
             clocks: Arc::default(),
@@ -549,7 +614,7 @@ impl<'a> Run<'a> {
 
     /// `step` passed: reports the tracks over their limit, with what is done saved first (the app
     /// ends this process then).
-    fn watch(&self, step: Duration) {
+    fn watch(&mut self, step: Duration, main: Option<&dyn Pass>) {
         let size = |id: &str| match &self.first {
             Some(f) if f.id == id => f.size,
             _ => {
@@ -566,6 +631,11 @@ impl<'a> Run<'a> {
             (self.emit)(&FromWorker::Note {
                 text: format!("a save failed: {e}"),
             });
+        }
+        // The save may hold failures not told yet. Nothing said after the next message counts,
+        // and the files do not say why a track failed.
+        if let Some(pass) = main {
+            self.reported.report(&pass.progress(), self.emit, false);
         }
         for id in over {
             (self.emit)(&FromWorker::Overdue { id });
@@ -619,7 +689,7 @@ impl<'a> Run<'a> {
                 self.save_asked();
             }
             let now = Instant::now();
-            self.watch(now.saturating_duration_since(looked));
+            self.watch(now.saturating_duration_since(looked), main.as_deref());
             looked = now;
         }
         if let Some(pass) = main {

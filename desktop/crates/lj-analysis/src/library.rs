@@ -887,6 +887,11 @@ impl Library {
         first_error.map_or(Ok(()), Err)
     }
 
+    /// Whether memory holds what the files do not: a save failed, or none came since.
+    pub fn unsaved(&self) -> bool {
+        self.audio_dirty || self.text_dirty || self.sem_text_dirty || self.energies_dirty
+    }
+
     /// Deletes every stored table and empties memory (`clearAnalysis`).
     pub fn clear(&mut self) -> std::io::Result<()> {
         self.stores.audio.clear()?;

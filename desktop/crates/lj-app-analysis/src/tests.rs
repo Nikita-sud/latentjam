@@ -21,7 +21,7 @@ use crate::backend::{Backend, Sink, WorkerEvent, WorkerHandle};
 use crate::engine::{Engine, Pass};
 use crate::protocol::{FromWorker, Job, JobTrack, ToWorker};
 use crate::service::{Analysis, Config, FailureReason, FirstRows, State, Status, StopReason};
-use crate::worker::{refusal, run_job, serve, Emit, JobEnd};
+use crate::worker::{refusal, run_job, serve, Emit, JobEnd, Kept};
 
 // ----- a scratch folder -----
 
@@ -304,7 +304,11 @@ impl Engine for FakeEngine {
             for w in workers {
                 let _ = w.join();
             }
-            if !s.crashed.load(Ordering::SeqCst) {
+            if s.crashed.load(Ordering::SeqCst) {
+                // What a process held goes with it: its thread, still here, has nothing to save.
+                let nowhere = std::env::temp_dir().join("lj-app-analysis-no-such-folder");
+                *library.lock().unwrap() = Library::open_dir(&nowhere);
+            } else {
                 let _ = library.lock().unwrap().persist();
             }
             s.progress.lock().unwrap().phase = Phase::Done;
@@ -623,7 +627,7 @@ fn run_one(job: &Job, seen: &Arc<Seen>) -> Vec<FromWorker> {
         dead: Arc::default(),
     };
     assert!(matches!(
-        run_job(job, &mut engine, &rx, &emit),
+        run_job(job, &mut Kept::default(), &mut engine, &rx, &emit),
         JobEnd::Finished
     ));
     let v = out.lock().unwrap().clone();
@@ -1523,6 +1527,50 @@ fn a_file_that_hangs_is_skipped_by_a_new_process_and_can_be_tried_again() {
     assert!(s.failures.is_empty());
 }
 
+/// The app ends the process at a file over its limit, and hears nothing more from it: by then it
+/// has the reason of every failure in the files.
+#[test]
+fn failures_saved_before_the_process_is_ended_were_told_with_their_reason() {
+    let music = Scratch::new("told-music");
+    let data = Scratch::new("told-data");
+    let tracks = library(&music.0, &["bad.mp3", "hang.mp3"]);
+    let mut job = job(&data.0, &tracks, &[], true);
+    // Over at the first look at the clock, a quarter of a second after the first report; the
+    // broken file fails between the two.
+    job.track_limit_ms = 100;
+    let seen = Arc::new(Seen::default());
+    let told = Arc::new(Mutex::new(Vec::<String>::new()));
+    let untold = Arc::new(Mutex::new(None::<Vec<String>>));
+    let emit: Emit = {
+        let (seen, told, untold) = (Arc::clone(&seen), Arc::clone(&told), Arc::clone(&untold));
+        let data = data.0.clone();
+        Arc::new(move |m: &FromWorker| match m {
+            FromWorker::Progress { failed, .. } => {
+                let ids = failed.iter().map(|(id, _)| id.clone());
+                told.lock().unwrap().extend(ids);
+            }
+            FromWorker::Overdue { .. } => {
+                let mut stored = Library::open_dir(&data).failed_ids();
+                stored.retain(|id| !told.lock().unwrap().contains(id));
+                untold.lock().unwrap().get_or_insert(stored);
+                // Lets the job end.
+                seen.unhung.store(true, Ordering::SeqCst);
+            }
+            _ => {}
+        })
+    };
+    let (_tx, rx) = mpsc::channel::<Option<ToWorker>>();
+    let mut engine = FakeEngine {
+        seen,
+        delay: Duration::from_millis(50),
+        crash: Arc::new(|| panic!("no crash here")),
+        dead: Arc::default(),
+    };
+    run_job(&job, &mut Kept::default(), &mut engine, &rx, &emit);
+    let untold = untold.lock().unwrap().take();
+    assert_eq!(untold, Some(Vec::new()));
+}
+
 /// A file that cannot be analysed is back in the list after another try, with its reason.
 #[test]
 fn a_file_tried_again_in_vain_is_listed_again() {
@@ -2065,6 +2113,70 @@ fn what_could_not_be_saved_is_kept_and_saved_by_trying_again() {
     assert_eq!(Library::open_dir(&data.0).counts()[0], 1);
 }
 
+/// A rig whose pass over `tracks` ended with no room for the sound vectors, and what is in their
+/// place: an empty folder, to be removed for room.
+fn unsaved(data: &Path, tracks: &[lj_core::Track]) -> (Rig, PathBuf) {
+    let r = rig(data, Duration::from_millis(1));
+    let file = vectors_file(data);
+    *r.seen.block.lock().unwrap() = Some(file.clone());
+    r.analysis.set_library(tracks.to_vec().into(), [], true);
+    let unsaved = State::Stopped(StopReason::NotSaved);
+    wait_for(&r.analysis, "the end", |s| s.state == unsaved);
+    (r, file)
+}
+
+/// However often it is tried in vain, no song is analysed twice, nor the models used again.
+#[test]
+fn trying_again_with_still_no_room_keeps_the_work_for_the_next_try() {
+    let music = Scratch::new("still-full-music");
+    let data = Scratch::new("still-full-data");
+    let tracks = many(&music.0, 3);
+    let (r, file) = unsaved(&data.0, &tracks);
+    let states = Arc::new(Mutex::new(Vec::new()));
+    let heard = Arc::clone(&states);
+    r.analysis.watch(Box::new(move |s| {
+        heard.lock().unwrap().push(s.state.clone());
+    }));
+    r.analysis.try_again();
+    // The stop as it was, then the one after the second try.
+    wait_until("the same stop", || {
+        let states = states.lock().unwrap();
+        let stop = State::Stopped(StopReason::NotSaved);
+        states.iter().filter(|s| **s == stop).count() == 2
+    });
+    std::fs::remove_dir(&file).unwrap();
+    r.analysis.try_again();
+    let s = wait_for(&r.analysis, "saved", |s| s.state == State::Done);
+    assert_eq!((s.done, s.total), (3, 3));
+    assert!(tracks.iter().all(|t| starts(&r.seen, t) == 1));
+    assert_eq!(r.seen.prepared.load(Ordering::SeqCst), 1);
+    drop(r);
+    assert_eq!(Library::open_dir(&data.0).counts()[0], 3);
+}
+
+#[test]
+fn what_could_not_be_saved_is_saved_at_the_end_if_there_is_room_by_then() {
+    let music = Scratch::new("end-room-music");
+    let data = Scratch::new("end-room-data");
+    let (r, file) = unsaved(&data.0, &many(&music.0, 3));
+    std::fs::remove_dir(&file).unwrap();
+    drop(r);
+    assert_eq!(Library::open_dir(&data.0).counts()[0], 3);
+}
+
+/// A rebuild wants everything made anew, what was kept too.
+#[test]
+fn a_rebuild_does_not_bring_back_what_could_not_be_saved() {
+    let music = Scratch::new("unsaved-rebuild-music");
+    let data = Scratch::new("unsaved-rebuild-data");
+    let tracks = many(&music.0, 3);
+    let (r, file) = unsaved(&data.0, &tracks);
+    std::fs::remove_dir(&file).unwrap();
+    r.analysis.rebuild().unwrap();
+    wait_for(&r.analysis, "done again", |s| s.state == State::Done);
+    assert!(tracks.iter().all(|t| starts(&r.seen, t) == 2));
+}
+
 #[test]
 fn a_pass_that_could_not_read_the_stored_analysis_is_done_at_the_next_start() {
     let music = Scratch::new("noread-music");
@@ -2367,6 +2479,39 @@ fn a_long_pause_with_a_full_disk_loses_nothing() {
     r.analysis.set_paused(false);
     wait_for(&r.analysis, "done", |s| s.state == State::Done);
     assert!(tracks.iter().all(|t| starts(&r.seen, t) == 1));
+}
+
+/// A scan that finds one more song meanwhile starts a new pass, which has the unsaved work too.
+#[test]
+fn a_new_library_in_a_pause_with_a_full_disk_loses_nothing() {
+    let music = Scratch::new("full-scan-music");
+    let data = Scratch::new("full-scan-data");
+    let tracks = many(&music.0, 4);
+    let r = rig(&data.0, Duration::from_millis(5));
+    let file = vectors_file(&data.0);
+    *r.seen.block.lock().unwrap() = Some(file.clone());
+    r.seen.hold_after.store(1, Ordering::SeqCst);
+    r.analysis
+        .set_library(tracks[..3].to_vec().into(), [], true);
+    wait_for(&r.analysis, "running", |s| s.done == 1);
+    r.analysis.set_paused(true);
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    // Before there is room: the first pass saved nothing at its end.
+    let s = wait_for(&r.analysis, "the new pass", |s| (s.done, s.total) == (1, 4));
+    assert_eq!(s.state, State::Paused);
+    assert_eq!(r.seen.exits.load(Ordering::SeqCst), 0);
+    std::fs::remove_dir(&file).unwrap();
+    wait_until("the process ending", || {
+        r.seen.exits.load(Ordering::SeqCst) == 1
+    });
+    assert_eq!(Library::open_dir(&data.0).counts()[0], 1);
+    r.seen.hold_after.store(0, Ordering::SeqCst);
+    r.analysis.set_paused(false);
+    let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert_eq!((s.done, s.total), (4, 4));
+    assert!(tracks.iter().all(|t| starts(&r.seen, t) == 1));
+    drop(r);
+    assert_eq!(Library::open_dir(&data.0).counts()[0], 4);
 }
 
 #[test]

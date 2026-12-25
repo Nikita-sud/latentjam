@@ -501,3 +501,46 @@ fn every_file_a_table_saves_is_the_one_its_rows_as_floats_save() {
         }
     }
 }
+
+/// Every table that found no room is written by a later save, and counts as unsaved until then.
+#[test]
+fn what_a_save_could_not_write_is_unsaved_until_a_later_one_does() {
+    use crate::store::file_name_for;
+    let dir = TempDir::new("unsaved");
+    let mut lib = Library::open_dir(dir.path());
+    assert!(!lib.unsaved());
+    let t = track("a", "/m/a.flac", 200_000);
+    lib.plan(std::slice::from_ref(&t));
+    lib.install(&t, Ok(unit(1))).unwrap();
+    let row = vec![1.0; TEXT_DIM];
+    lib.text.upsert("a", &row).unwrap();
+    lib.text_identities.put("a", "text");
+    lib.text_dirty = true;
+    lib.sem_text.upsert("a", &row).unwrap();
+    lib.sem_text_identities.put("a", "sem");
+    lib.sem_text_dirty = true;
+    let token = lib.audio_identities.token_for("a").unwrap();
+    lib.energies.insert("a".into(), 0.5);
+    lib.energy_identities.insert("a".into(), token);
+    lib.energies_dirty = true;
+    // A folder in a file's place: the file cannot be written.
+    let audio = file_name_for("smart_index", AUDIO_MODEL_VERSION);
+    let blocked = [
+        audio.replace(".bin", ".manifest.bin"),
+        "smart_text_index.bin".to_string(),
+        file_name_for("smart_semantic_text", SEM_TEXT_INDEX_VERSION),
+        file_name_for("smart_energy", &energy_version(AUDIO_MODEL_VERSION)),
+    ]
+    .map(|name| dir.path().join(name));
+    for path in &blocked {
+        std::fs::create_dir(path).unwrap();
+    }
+    for path in &blocked {
+        assert!(lib.persist().is_err(), "{}", path.display());
+        assert!(lib.unsaved(), "{}", path.display());
+        std::fs::remove_dir(path).unwrap();
+    }
+    lib.persist().unwrap();
+    assert!(!lib.unsaved());
+    assert_eq!(Library::open_dir(dir.path()).counts(), [1, 1, 1, 1, 0]);
+}
