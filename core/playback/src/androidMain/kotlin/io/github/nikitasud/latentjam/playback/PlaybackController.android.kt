@@ -1284,14 +1284,18 @@ internal class AndroidPlaybackController(
             return
         }
         val previousMode = mode
-        // Asked before the queue gets another number below.
         val owesMove = pendingAdvance.owesMoveFrom(queueId)
         pendingAdvance.invalidate()
         beginFreshRecoveryAttempt()
         queueGeneration++
         mode = nextMode
         // SMART's queue is one it builds, and leaving it brings the source back; shuffle only orders the same rows.
-        if (previousMode == ShuffleMode.SMART || nextMode == ShuffleMode.SMART) queueId++
+        // The song that plays is the same, and a move owed at its end is owed in the next mode as well: where nothing
+        // follows it here, a second press may bring the row.
+        if (previousMode == ShuffleMode.SMART || nextMode == ShuffleMode.SMART) {
+            pendingAdvance.renumbered(from = queueId, to = queueId + 1)
+            queueId++
+        }
         var topUpSmartQueue = false
         controller?.let { player ->
             val sourceOrder = sourceOrderForShuffleTransition(
@@ -1397,7 +1401,13 @@ internal class AndroidPlaybackController(
         pushState()
         // Queue planning can load local models. It is not part of the transport-mode transaction:
         // publish the mode/current item immediately and fill the future asynchronously.
-        if (topUpSmartQueue) mainScope.launch { appendSmartNextIfNeeded() }
+        if (topUpSmartQueue) {
+            mainScope.launch {
+                // Back in SMART while the song that ended still waits: its first row is to be played, not only added.
+                val waits = owesMove && controller?.let { it.playbackState == Player.STATE_ENDED && it.playWhenReady } == true
+                if (waits) resumeExhaustedSmartQueue() else appendSmartNextIfNeeded()
+            }
+        }
     }
 
     /**
@@ -1450,6 +1460,7 @@ internal class AndroidPlaybackController(
                 // Paused, sought or moved on meanwhile: this controller shows its own commands at once.
                 if (controller !== player || player.playbackState != Player.STATE_ENDED || !player.playWhenReady) return@launch
                 if (next >= player.mediaItemCount || player.getMediaItemAt(next).mediaId != nextId) return@launch
+                pendingAdvance.endTakenBack()
                 announceStart(player, StartCause.AUTO_ADVANCE, next)
                 player.seekTo(next, 0L)
                 player.play()

@@ -21,14 +21,25 @@ internal class PendingPlaybackAdvance {
     /** The playback item that played out and has not been moved on from, or null. */
     private var endedItem: Long? = null
 
+    /** The newest debt booked, so that the request behind an older one leaves it alone. */
+    private var debt = 0L
+
     /** [item] played out while playing: playback owes the move to the next row. */
-    fun ended(item: Long) { endedItem = item }
+    fun ended(item: Long) {
+        endedItem = item
+        debt++
+    }
 
     /** The track was sought or started again: it is no longer one that has just played out. */
     fun endTakenBack() { endedItem = null }
 
     /** Whether [item], the current one, played out and playback has not moved on. An item loaded since owes nothing. */
     fun owesMoveFrom(item: Long): Boolean = endedItem == item
+
+    /** The item called [from] is called [to] from now on. A move owed for it stays owed, for as long as it was to be. */
+    fun renumbered(from: Long, to: Long) {
+        if (endedItem == from) endedItem = to
+    }
 
     /** A newer transport action or native item transition supersedes the pending command. */
     fun invalidate() { revision++ }
@@ -51,17 +62,19 @@ internal class PendingPlaybackAdvance {
     }
 
     /**
-     * [item] played out: runs [plan], then [advance], and the move is owed only until then. [advance] is called also
+     * [item] played out: runs [plan], then [advance], and the move is owed only until then, unless the song
+     * ended once more or was asked for again meanwhile: that debt is the newer request's. [advance] is called also
      * after an [invalidate] and has to look for itself whether the song still rests at its end. Media3's controller
      * reports a row removed or moved elsewhere in the queue as a jump once the session answers, so there an
      * invalidation does not say that the listener did something with the track.
      */
     suspend fun whileEndPlans(item: Long, plan: suspend () -> Unit, advance: () -> Unit) {
         ended(item)
+        val booked = debt
         plan()
         currentCoroutineContext().ensureActive()
         advance()
-        endTakenBack()
+        if (debt == booked) endTakenBack()
     }
 }
 

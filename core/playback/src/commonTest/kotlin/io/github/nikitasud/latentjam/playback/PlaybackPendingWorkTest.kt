@@ -20,6 +20,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class PlaybackPendingWorkTest {
@@ -169,6 +170,49 @@ internal class PlaybackPendingWorkTest {
         runCurrent()
         assertEquals(1, moves)
         assertFalse(pending.owesMoveFrom(1L), "the debt ends with the planning")
+    }
+
+    @Test
+    fun theMoveOwedStaysOwedWhenTheModeChangesTwiceWhileSmartPlans() = runTest {
+        val pending = PendingPlaybackAdvance()
+        val planning = CompletableDeferred<Unit>()
+        launch { pending.whileEndPlans(item = 1L, plan = { planning.await() }) {} }
+        runCurrent()
+        // SMART is left, and the queue gets another number; nothing follows the song in the source either.
+        pending.renumbered(from = 1L, to = 2L)
+        assertTrue(pending.owesMoveFrom(2L), "the next change of mode moves on")
+        assertFalse(pending.owesMoveFrom(1L))
+        planning.complete(Unit)
+        runCurrent()
+        assertFalse(pending.owesMoveFrom(2L), "once the planning is through the queue has ended for good")
+        pending.renumbered(from = 2L, to = 3L)
+        assertFalse(pending.owesMoveFrom(3L))
+    }
+
+    @Test
+    fun aRequestThatIsThroughEndsOnlyTheDebtItBooked() = runTest {
+        val pending = PendingPlaybackAdvance()
+        val firstPlan = CompletableDeferred<Unit>()
+        val secondPlan = CompletableDeferred<Unit>()
+        launch { pending.whileEndPlans(item = 1L, plan = { firstPlan.await() }) {} }
+        runCurrent()
+        // Left SMART and came back: the ended song asks for a plan of the new queue.
+        pending.renumbered(from = 1L, to = 3L)
+        launch { pending.whileEndPlans(item = 3L, plan = { secondPlan.await() }) {} }
+        runCurrent()
+        firstPlan.complete(Unit)
+        runCurrent()
+        assertTrue(pending.owesMoveFrom(3L), "the second plan is still under way")
+        secondPlan.complete(Unit)
+        runCurrent()
+        assertFalse(pending.owesMoveFrom(3L))
+    }
+
+    @Test
+    fun aQueueThatOwesNothingOwesNothingUnderItsNewNumber() {
+        val pending = PendingPlaybackAdvance()
+        pending.renumbered(from = 1L, to = 2L)
+        assertFalse(pending.owesMoveFrom(2L))
     }
 
     /**
