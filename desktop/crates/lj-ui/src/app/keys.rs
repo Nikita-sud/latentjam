@@ -55,6 +55,78 @@ pub enum Action {
     Focus(bool),
 }
 
+impl Action {
+    /// Whether a key held down goes on doing it. The rest is done once for each press: held a
+    /// moment too long, a key would skip songs, take a heart back or remove one row after another.
+    pub fn repeats(self) -> bool {
+        matches!(
+            self,
+            Action::Seek(_)
+                | Action::Volume(_)
+                | Action::Move(..)
+                | Action::MoveItem(_)
+                | Action::Focus(_)
+        )
+    }
+}
+
+/// A play as the seek line shows it: the song, and the number of its start
+/// (`PlayerState::play_number`).
+pub type Play = (Option<String>, Option<i64>);
+
+/// A seek that goes on: an arrow held down, or the wheel turned without a pause.
+///
+/// It belongs to the play it began in and is spent at an end of the song. A song run to its end
+/// goes on to the next one, or begins again under Repeat one, and what still comes of the same
+/// press would run through that one too.
+#[derive(Debug, Default)]
+pub struct HeldSeek(Option<Held>);
+
+#[derive(Debug)]
+struct Held {
+    play: Play,
+    forward: bool,
+    spent: bool,
+}
+
+impl HeldSeek {
+    /// Whether this step may seek in `play`. `again`: it is a repeat, not a new press; one the
+    /// other way is a press of its own.
+    pub fn moves(&mut self, play: Play, forward: bool, again: bool) -> bool {
+        match &mut self.0 {
+            None if again => false,
+            Some(held) if again && held.forward == forward => {
+                if held.play.0 == play.0 && held.play.1.is_none() {
+                    // Pressed while the song was being opened: this is its start.
+                    held.play.1 = play.1;
+                }
+                held.spent |= held.play != play;
+                !held.spent
+            }
+            _ => {
+                self.0 = Some(Held {
+                    play,
+                    forward,
+                    spent: false,
+                });
+                true
+            }
+        }
+    }
+
+    /// An end of the song is reached: only a new press seeks again.
+    pub fn spend(&mut self) {
+        if let Some(held) = &mut self.0 {
+            held.spent = true;
+        }
+    }
+
+    /// Another key was pressed.
+    pub fn end(&mut self) {
+        self.0 = None;
+    }
+}
+
 /// The key as the table reads it, whatever layout is on. A character outside ASCII (a Cyrillic,
 /// Greek, Hebrew… layout) becomes the Latin character of the same physical key on a US keyboard,
 /// so ⌘K, M, R and the rest work, as in other desktop apps. "/" is the key that `typed` it, with
@@ -273,6 +345,79 @@ mod tests {
     }
 
     const NONE: Modifiers = Modifiers::empty();
+
+    fn play(song: &str, number: i64) -> Play {
+        (Some(song.to_string()), Some(number))
+    }
+
+    #[test]
+    fn an_arrow_held_into_the_next_play_seeks_no_more() {
+        let mut arrow = HeldSeek::default();
+        assert!(!arrow.moves(play("a", 1), true, true), "no press yet");
+        assert!(arrow.moves(play("a", 1), true, false));
+        assert!(arrow.moves(play("a", 1), true, true));
+        assert!(!arrow.moves(play("b", 2), true, true));
+        // Back on the first song the key is still the spent one.
+        assert!(!arrow.moves(play("a", 1), true, true));
+        assert!(arrow.moves(play("b", 2), true, false));
+        // The same song begun again is another play.
+        assert!(!arrow.moves(play("b", 3), true, true));
+    }
+
+    #[test]
+    fn an_arrow_held_to_an_end_is_spent_until_it_is_pressed_again() {
+        let mut arrow = HeldSeek::default();
+        assert!(arrow.moves(play("a", 1), true, false));
+        arrow.spend();
+        assert!(!arrow.moves(play("a", 1), true, true));
+        // The other arrow is a press of its own.
+        assert!(arrow.moves(play("a", 1), false, false));
+        assert!(arrow.moves(play("a", 1), false, true));
+        arrow.end();
+        assert!(!arrow.moves(play("a", 1), false, true));
+    }
+
+    #[test]
+    fn an_arrow_pressed_while_the_song_opens_goes_on_once_it_is_heard() {
+        let mut arrow = HeldSeek::default();
+        assert!(arrow.moves((Some("a".into()), None), true, false));
+        assert!(arrow.moves(play("a", 4), true, true));
+        assert!(!arrow.moves(play("a", 5), true, true));
+    }
+
+    #[test]
+    fn only_moves_the_volume_and_seeks_repeat_while_the_key_is_held() {
+        let ctrl = Modifiers::CTRL;
+        let repeats = |key: Key, m| action(&key, m, false).map(Action::repeats);
+        for (key, m) in [
+            (Named::ArrowRight, NONE),
+            (Named::ArrowLeft, Modifiers::SHIFT),
+            (Named::ArrowUp, ctrl),
+            (Named::ArrowDown, NONE),
+            (Named::PageDown, NONE),
+            (Named::ArrowDown, Modifiers::ALT),
+            (Named::Tab, NONE),
+        ] {
+            assert_eq!(repeats(named_key(key), m), Some(true), "{key:?}");
+        }
+        for (key, m) in [
+            (Named::Space, NONE),
+            (Named::ArrowRight, ctrl),
+            (Named::ArrowLeft, ctrl),
+            (Named::Enter, NONE),
+            (Named::Delete, NONE),
+            (Named::Delete, Modifiers::SHIFT),
+            (Named::Backspace, NONE),
+            (Named::Escape, NONE),
+            (Named::F2, NONE),
+            (Named::F11, NONE),
+        ] {
+            assert_eq!(repeats(named_key(key), m), Some(false), "{key:?}");
+        }
+        for (key, m) in [("f", NONE), ("m", NONE), ("i", ctrl), ("e", ctrl)] {
+            assert_eq!(repeats(ch(key), m), Some(false), "{key}");
+        }
+    }
 
     #[test]
     fn shortcuts_follow_the_physical_key_on_other_layouts() {

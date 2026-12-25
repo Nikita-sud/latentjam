@@ -15,7 +15,8 @@
 //!   [`lj_search::meaning::MIN_SEMANTIC_QUERY_CHARS`] characters or more and
 //!   "Use SMART" on, SMART is asked for the tracks nearest the query by meaning; they count only
 //!   while the trimmed query is still the one they were asked for. Until then the names, years
-//!   and lyrics show alone.
+//!   and lyrics show alone. When the analysis ends under an open query it is asked once more:
+//!   there may be vectors now that the first answer lacked.
 //! - The progress line shows only once a search, or the reading of lyrics, has lasted
 //!   [`SEARCH_PROGRESS_DELAY_MS`].
 //! - The lyrics index loads while the page is open, from the cached index first; statistics and
@@ -508,6 +509,10 @@ pub struct Searching {
     open: bool,
     semantic: Arc<Vec<ScoredTrack>>,
     semantic_query: String,
+    /// The typing has not paused yet: SMART is asked when it does.
+    typing: bool,
+    /// The analysis was at work at the last look.
+    analysing: bool,
     /// The answer shown: song indices of the library, best first.
     pub songs: Vec<usize>,
     /// The same by id, and the excerpts by id: a new library maps them to its own places.
@@ -550,6 +555,8 @@ impl Default for Searching {
             open: false,
             semantic: Arc::default(),
             semantic_query: String::new(),
+            typing: false,
+            analysing: false,
             songs: Vec::new(),
             ids: Vec::new(),
             snippet_ids: HashMap::new(),
@@ -643,6 +650,17 @@ impl App {
                 tasks.push(self.rerun());
             } else {
                 let old = self.searching.index.clone();
+                if old.as_ref().is_some_and(|i| i.songs().is_empty()) {
+                    // The first songs: an answer over none of them, given or on its way, is not
+                    // one for this library.
+                    let st = &mut self.searching;
+                    st.cancel.store(true, Relaxed);
+                    st.run += 1;
+                    st.running = false;
+                    st.index = None;
+                    st.result_query.clear();
+                    tasks.push(self.settle(false));
+                }
                 tasks.push(self.schedule(Job::Index { lib, old }));
             }
             if open && self.searching.open {
@@ -667,6 +685,12 @@ impl App {
         if self.search != self.searching.seen {
             self.searching.seen = self.search.clone();
             tasks.push(self.search_typed());
+        }
+        let analysing = self.x.analysis.active();
+        let ended = std::mem::replace(&mut self.searching.analysing, analysing) && !analysing;
+        // The answer on screen stays until the new one is in.
+        if ended && open && !self.searching.typing {
+            tasks.push(self.ask_meaning());
         }
         if tasks.is_empty() {
             Task::none()
@@ -746,6 +770,7 @@ impl App {
         // Candidates count only for the query they were asked for.
         self.searching.semantic = Arc::default();
         self.searching.semantic_query.clear();
+        self.searching.typing = false;
         self.searching.progress = false;
         let q = self.trimmed_search();
         if lj_library::kt::is_blank(&q) {
@@ -765,6 +790,7 @@ impl App {
         let mut tasks = vec![self.rerun()];
         if self.settings.smart_enabled && wants_semantic(&q) {
             let typed = self.searching.typed;
+            self.searching.typing = true;
             tasks.push(self.schedule(Job::Quiet(typed)));
         }
         tasks.push(self.settle(true));
@@ -830,6 +856,23 @@ impl App {
             run,
             query: q,
             inputs,
+        })
+    }
+
+    /// Asks SMART for the tracks nearest the field's query by meaning.
+    fn ask_meaning(&mut self) -> Task<Message> {
+        let query = self.trimmed_search();
+        if !self.settings.smart_enabled || !wants_semantic(&query) {
+            return Task::none();
+        }
+        let meaning = self.searching.meaning.clone().unwrap_or_else(|| {
+            let smart = self.deps.smart.clone();
+            Arc::new(move |q: &str, n: usize| smart.semantic_search(q, n).candidates)
+        });
+        self.schedule(Job::Meaning {
+            typed: self.searching.typed,
+            query,
+            meaning,
         })
     }
 
@@ -901,22 +944,11 @@ impl App {
                 self.settle(false)
             }
             Sx::Quiet(typed) => {
-                let q = self.trimmed_search();
-                if typed != self.searching.typed
-                    || !self.settings.smart_enabled
-                    || !wants_semantic(&q)
-                {
+                if typed != self.searching.typed {
                     return Task::none();
                 }
-                let meaning = self.searching.meaning.clone().unwrap_or_else(|| {
-                    let smart = self.deps.smart.clone();
-                    Arc::new(move |q: &str, n: usize| smart.semantic_search(q, n).candidates)
-                });
-                self.schedule(Job::Meaning {
-                    typed,
-                    query: q,
-                    meaning,
-                })
+                self.searching.typing = false;
+                self.ask_meaning()
             }
             Sx::Meaning {
                 typed: _,

@@ -1,0 +1,7 @@
+/* Copyright (c) 2026 LatentJam Project. SPDX-License-Identifier: Apache-2.0 */
+/* Shown when macOS asks whether the app may read a folder. Translated for the desktop, not reviewed by a native speaker. */
+"NSDesktopFolderUsageDescription" = "LatentJam, kitaplığına eklediğiniz klasörlerdeki müzikleri okur.";
+"NSDocumentsFolderUsageDescription" = "LatentJam, kitaplığına eklediğiniz klasörlerdeki müzikleri okur.";
+"NSDownloadsFolderUsageDescription" = "LatentJam, kitaplığına eklediğiniz klasörlerdeki müzikleri okur.";
+"NSRemovableVolumesUsageDescription" = "LatentJam, kitaplığına eklediğiniz klasörlerdeki müzikleri okur.";
+"NSNetworkVolumesUsageDescription" = "LatentJam, kitaplığına eklediğiniz klasörlerdeki müzikleri okur.";

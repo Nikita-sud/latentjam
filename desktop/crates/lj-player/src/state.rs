@@ -322,6 +322,9 @@ pub struct PlayerState {
     /// start, opened files, a queue row): a start that plans first reads it when tapped and
     /// stands down if it moved (`LaterStartWatch`).
     pub user_starts: u64,
+    /// The number of the play under way: another one each time a song begins, also the same song
+    /// again (Repeat one). `None` until the song in `track` is heard.
+    pub play_number: Option<i64>,
     /// The last "Clear history" the player carried out, and whether it cleared: `None` before
     /// the first.
     pub history_clearing: Option<HistoryClearing>,
@@ -383,6 +386,7 @@ impl Default for PlayerState {
             file_failures: 0,
             failed_songs: 0,
             user_starts: 0,
+            play_number: None,
             history_clearing: None,
         }
     }

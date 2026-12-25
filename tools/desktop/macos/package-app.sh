@@ -62,6 +62,10 @@ strip -x "$app/Contents/MacOS/latentjam"
 sed -e "s/@VERSION@/$version/g" -e "s/@NUMERIC_VERSION@/${version%%-*}/g" -e "s/@MIN_MACOS@/$MACOSX_DEPLOYMENT_TARGET/g" \
     "$here/Info.plist.in" > "$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist"
+# What the system says for the app, in each language (desktop/app/tests/macos_languages.rs holds
+# these to the list in Info.plist.in).
+cp -R "$here"/*.lproj "$app/Contents/Resources/"
+plutil -lint -s "$app"/Contents/Resources/*.lproj/InfoPlist.strings
 
 # The icon: the iOS app's square 1024 px master put on the rounded plate with the margins a macOS
 # icon has (make-icon.swift), then every size macOS asks for.

@@ -35,7 +35,7 @@ use lj_mkv::{Meta, MkvError, SimpleTag, Tag};
 use crate::pictures::ImageProbe;
 use crate::tag_io::RandomAccessSource;
 use crate::tag_model::{CoverPicture, TagFormat, TagRefusal, TagSnapshot};
-use crate::vorbis_comments::{read_fields, VorbisEntry, VorbisFieldValues};
+use crate::vorbis_comments::{read_fields, read_first_values, VorbisEntry, VorbisFieldValues};
 
 const EBML_MAGIC: [u8; 4] = [0x1A, 0x45, 0xDF, 0xA3];
 
@@ -88,13 +88,14 @@ pub fn read_meta(src: &dyn RandomAccessSource) -> io::Result<Option<Meta>> {
     }
 }
 
-/// The tags of a Matroska file as Vorbis-comment fields; `None` when it is not Matroska.
+/// The tags of a Matroska file as Vorbis-comment fields, as the library takes them; `None` when it
+/// is not Matroska.
 pub fn read_tags(src: &dyn RandomAccessSource) -> io::Result<Option<VorbisFieldValues>> {
-    Ok(read_meta(src)?.map(|m| read_fields(&entries(&m))))
+    Ok(read_meta(src)?.map(|m| read_first_values(&entries(&m))))
 }
 
-/// The tags as the editor shows them: the fields of [`read_tags`], refused as
-/// [`TagRefusal::UnsupportedFormat`] since no tag codec writes Matroska; `None` when it is not
+/// The tags as the editor shows them: the fields of [`read_tags`] with every album artist, refused
+/// as [`TagRefusal::UnsupportedFormat`] since no tag codec writes Matroska; `None` when it is not
 /// Matroska.
 pub fn read_snapshot(src: &dyn RandomAccessSource) -> io::Result<Option<TagSnapshot>> {
     let Some(m) = read_meta(src)? else {
@@ -401,6 +402,20 @@ mod tests {
         assert!(entries(&m)
             .iter()
             .any(|e| e.key() == "REPLAYGAIN_TRACK_GAIN" && e.value() == "-6.5 dB"));
+    }
+
+    #[test]
+    fn several_album_artists_are_shown_and_the_library_takes_the_first() {
+        let names = [("ALBUM", "L"), ("ALBUM_ARTIST", "A"), ("ALBUM_ARTIST", "B")];
+        let f = file(Options {
+            tags: vec![MuxTag::new(None, &names)],
+            ..Options::default()
+        });
+        let src = ByteArraySource::new(&f);
+        let taken = read_tags(&src).unwrap().unwrap();
+        assert_eq!(taken.album_artist.as_deref(), Some("A"));
+        let shown = read_snapshot(&src).unwrap().unwrap();
+        assert_eq!(shown.album_artist.as_deref(), Some("A; B"));
     }
 
     #[test]

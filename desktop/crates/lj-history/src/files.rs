@@ -249,6 +249,11 @@ pub const TAIL_BYTES: usize = 4096;
 pub(crate) struct TrackedFile {
     path: PathBuf,
     known: Known,
+    /// Where the last append began, when it failed ([read_failed_append](Self::read_failed_append)).
+    failed_from: Option<u64>,
+    /// Tests: an append is written whole and then fails, as at a sync the disk refuses.
+    #[cfg(test)]
+    sync_fails: bool,
 }
 
 /// What a [TrackedFile] knows the file to be.
@@ -375,6 +380,9 @@ impl TrackedFile {
         TrackedFile {
             path: path.into(),
             known: Known::Unsure,
+            failed_from: None,
+            #[cfg(test)]
+            sync_fails: false,
         }
     }
 
@@ -513,6 +521,7 @@ impl TrackedFile {
     /// now holds that and [record], nothing more: an append to a file another writer replaced
     /// keeps what it wrote, and the next change reads the file again.
     pub(crate) fn append(&mut self, record: &[u8]) -> io::Result<()> {
+        self.failed_from = None;
         create_parent(&self.path)?;
         let created = !self.path.exists();
         let known = std::mem::replace(&mut self.known, Known::Unsure);
@@ -520,9 +529,15 @@ impl TrackedFile {
             .create(true)
             .append(true)
             .open(&self.path)?;
+        self.failed_from = file.metadata().ok().map(|metadata| metadata.len());
         file.write_all(record)?;
         file.flush()?;
+        #[cfg(test)]
+        if self.sync_fails {
+            return Err(io::Error::other("not synced (test)"));
+        }
         atomic_file::sync(&file)?;
+        self.failed_from = None;
         let added = record.len() as u64;
         self.known = match (known, file.metadata()) {
             (Known::File(mut known), Ok(metadata))
@@ -547,6 +562,18 @@ impl TrackedFile {
             sync_directory_of(&self.path);
         }
         Ok(())
+    }
+
+    /// The lines the file holds from where the last append began, when that append failed: all of
+    /// its record (the write went through, the sync did not), a part of it, or nothing. Only the
+    /// file's end is read, whatever its length. Told once.
+    pub(crate) fn read_failed_append(&mut self, consume: &mut dyn FnMut(&str)) -> io::Result<()> {
+        let Some(from) = self.failed_from.take() else {
+            return Ok(());
+        };
+        let mut file = File::open(&self.path)?;
+        file.seek(SeekFrom::Start(from))?;
+        each_line(BufReader::new(file), consume)
     }
 
     /// Removes the file ([delete_durably]).
@@ -600,6 +627,10 @@ impl HistoryStore for FileHistoryStore {
             ""
         };
         self.file.append(format!("{separator}{line}\n").as_bytes())
+    }
+
+    fn read_failed_append(&mut self, consume: &mut dyn FnMut(&str)) -> io::Result<()> {
+        self.file.read_failed_append(consume)
     }
 
     fn read_each(&mut self, consume: &mut dyn FnMut(&str)) -> io::Result<()> {
@@ -784,5 +815,53 @@ impl LinesStore for MemoryLinesStore {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = lines.to_vec();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ListenEvent, ListeningHistory, TrackId};
+
+    fn listen(id: &str, at: i64) -> ListenEvent {
+        ListenEvent::new(id, at, 60_000, Some(200_000), false, false)
+    }
+
+    fn ids(history: &ListeningHistory<FileHistoryStore>) -> Vec<String> {
+        let events = history.all_events().unwrap();
+        events
+            .iter()
+            .map(|e| e.track_id.as_str().to_owned())
+            .collect()
+    }
+
+    /// Each listen whose line was written but not synced is in memory as it is in the file, once,
+    /// after a torn line as well, and a rewrite later keeps each once.
+    #[test]
+    fn a_listen_written_but_not_synced_is_in_memory_as_in_the_file() {
+        let dir = std::env::temp_dir().join(format!("lj-history-unsynced-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(names::LISTENING_HISTORY);
+        fs::write(&path, format!("{}\nv5|torn", listen("a", 1).serialize())).unwrap();
+        let history = ListeningHistory::new(FileHistoryStore::new(&path));
+        assert_eq!(ids(&history), ["a"]);
+
+        history.with_store(|store| store.file.sync_fails = true);
+        assert!(history.record(listen("b", 2)).is_err());
+        assert!(history.record(listen("c", 3)).is_err());
+        assert_eq!(ids(&history), ["a", "b", "c"]);
+        history.with_store(|store| store.file.sync_fails = false);
+        history.record(listen("d", 4)).unwrap();
+        assert_eq!(ids(&history), ["a", "b", "c", "d"]);
+        let read = ListeningHistory::new(FileHistoryStore::new(&path));
+        assert_eq!(ids(&read), ["a", "b", "c", "d"]);
+
+        let moved = history.move_listens(&[TrackId::new("b")].into(), &TrackId::new("a"));
+        assert_eq!(moved.unwrap(), 1);
+        assert_eq!(ids(&history), ["a", "a", "c", "d"]);
+        let read = ListeningHistory::new(FileHistoryStore::new(&path));
+        assert_eq!(ids(&read), ["a", "a", "c", "d"]);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

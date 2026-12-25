@@ -6,7 +6,8 @@
 //!
 //! A merge rewrites every playlist row and heart of the copies that go to the kept copy, each by
 //! compare-and-swap so that an edit made meanwhile stops the merge instead of being overwritten;
-//! then it gives the kept copy their listens; then the copies are hidden, or, with the phone's
+//! then it gives the kept copies their listens, for all groups in one rewrite of the log, which
+//! holds every listen there is; then the copies are hidden, or, with the phone's
 //! "Delete the other files from the device", their files are handed to [`MergeHooks::delete`]
 //! (the window moves them to the Trash). Nothing here deletes a file or writes into one.
 //!
@@ -231,7 +232,8 @@ pub struct PlaylistEdit {
     pub after_added: Vec<String>,
 }
 
-/// One listen a merge gave the kept copy.
+/// One listen a merge gave the kept copy: from the copy that was played to the track that has it
+/// in the end, also when that copy's kept track went into another one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MovedListen {
     pub from: String,
@@ -271,32 +273,54 @@ fn history_ids(ids: &[String]) -> Vec<HistoryId> {
     ids.iter().map(HistoryId::new).collect()
 }
 
-/// Gives every listen of `from` to `to` in one rewrite, noting each in `journal`; how many moved.
+/// The copies of a group that go into `survivor`.
+fn copies_into(group: &[TrackDescriptor], survivor: &str) -> HashSet<String> {
+    group
+        .iter()
+        .filter(|t| t.id.0 != survivor)
+        .map(|t| t.id.0.clone())
+        .collect()
+}
+
+/// Where the listens of each copy of `groups` (its copies, its kept track) end up when the groups
+/// are merged one after the other: a kept track that a later group puts into another one passes
+/// them on, and a copy named by two groups went with the first.
+fn last_tracks(groups: &[(HashSet<String>, &str)]) -> HashMap<String, HistoryId> {
+    let mut to: HashMap<String, HistoryId> = HashMap::new();
+    // From the last group back: what is known of a kept track then is what comes after its group.
+    for (copies, survivor) in groups.iter().rev() {
+        let last = to
+            .get(*survivor)
+            .cloned()
+            .unwrap_or_else(|| HistoryId::new(survivor));
+        for copy in copies {
+            to.insert(copy.clone(), last.clone());
+        }
+    }
+    to.retain(|copy, last| copy.as_str() != last.as_str());
+    to
+}
+
+/// Gives every listen of each track `to` names to the track it names, in one rewrite, noting each
+/// in `journal`; how many moved.
 fn move_listens(
     history: &dyn MergeHistory,
-    from: &HashSet<String>,
-    to: &str,
+    to: &HashMap<String, HistoryId>,
     journal: &mut MergeJournal,
 ) -> Result<usize, MergeError> {
-    let leaving: HashSet<&str> = from
-        .iter()
-        .map(String::as_str)
-        .filter(|id| *id != to)
-        .collect();
-    if leaving.is_empty() {
+    if to.is_empty() {
         return Ok(0);
     }
-    let target = HistoryId::new(to);
     let mut moved: Vec<MovedListen> = Vec::new();
     history.rewrite(&mut |existing| {
         // Counted afresh on every call: an implementation may run this more than once.
         moved.clear();
         let mut out = Vec::with_capacity(existing.len());
         for event in existing {
-            if leaving.contains(event.track_id.as_str()) {
+            if let Some(target) = to.get(event.track_id.as_str()) {
                 moved.push(MovedListen {
                     from: event.track_id.as_str().to_owned(),
-                    to: to.to_owned(),
+                    to: target.as_str().to_owned(),
                     started_at_ms: event.started_at_ms,
                     played_ms: event.played_ms,
                 });
@@ -328,16 +352,31 @@ pub fn merge_duplicate_group(
     journal: &mut MergeJournal,
     on_hide: &mut dyn FnMut(&TrackDescriptor) -> Result<(), String>,
 ) -> Result<usize, MergeError> {
-    let losers: Vec<&TrackDescriptor> = group.iter().filter(|t| t.id.0 != survivor).collect();
-    let duplicates: HashSet<String> = losers.iter().map(|t| t.id.0.clone()).collect();
+    let duplicates = copies_into(group, survivor);
+    merge_lists(&duplicates, survivor, playlists, favorites, journal)?;
+    let moved = move_listens(history, &last_tracks(&[(duplicates, survivor)]), journal)?;
+    for loser in group.iter().filter(|t| t.id.0 != survivor) {
+        on_hide(loser).map_err(MergeError::Hide)?;
+    }
+    Ok(moved)
+}
+
+/// The first part of a group's merge: every playlist row and heart of `duplicates` goes to
+/// `survivor`.
+fn merge_lists(
+    duplicates: &HashSet<String>,
+    survivor: &str,
+    playlists: &dyn MergePlaylists,
+    favorites: &dyn MergeFavorites,
+    journal: &mut MergeJournal,
+) -> Result<(), MergeError> {
     for playlist in playlists.all()? {
-        let Some(replacement) = merged_membership(&playlist.track_ids, &duplicates, survivor)
-        else {
+        let Some(replacement) = merged_membership(&playlist.track_ids, duplicates, survivor) else {
             continue;
         };
         let added = &playlist.added_track_ids;
         let replacement_added =
-            merged_membership(added, &duplicates, survivor).unwrap_or_else(|| added.clone());
+            merged_membership(added, duplicates, survivor).unwrap_or_else(|| added.clone());
         let swapped = playlists.replace_tracks_if_unchanged(
             &playlist.id,
             &library_ids(&playlist.track_ids),
@@ -364,7 +403,7 @@ pub fn merge_duplicate_group(
         .iter()
         .map(|id| id.as_str().to_owned())
         .collect();
-    if let Some(replacement) = merged_membership(&current, &duplicates, survivor) {
+    if let Some(replacement) = merged_membership(&current, duplicates, survivor) {
         let hearted: Vec<String> = current
             .iter()
             .filter(|id| duplicates.contains(*id))
@@ -385,11 +424,7 @@ pub fn merge_duplicate_group(
         }
         journal.favorites.push((current, replacement));
     }
-    let moved = move_listens(history, &duplicates, survivor, journal)?;
-    for loser in losers {
-        on_hide(loser).map_err(MergeError::Hide)?;
-    }
-    Ok(moved)
+    Ok(())
 }
 
 /// What a whole merge tells its caller, in the phone's order (`performDuplicateMerge`'s
@@ -469,6 +504,13 @@ pub fn can_delete_duplicate_files(
 /// Merges every group into its chosen survivor, then hides the copies that go in one call, or,
 /// with [`MergeHooks::delete`], hands their files over after everything else
 /// (`performDuplicateMerge`).
+///
+/// The playlists and hearts of every group move first, then the listens of all of them in one
+/// rewrite of the log: the caller holds up the player's own writes meanwhile, and a rewrite for
+/// each group would hold them for minutes. A group that stops the merge leaves the groups before
+/// it merged, their listens too. A log that cannot be written leaves every copy unmerged and
+/// shown, only its rows and hearts moved; the journal has them for the undo, and running the
+/// merge again does the rest.
 pub fn perform_duplicate_merge(
     merges: &[(crate::DuplicateGroup, String)],
     playlists: &dyn MergePlaylists,
@@ -516,37 +558,35 @@ pub fn perform_merge_of(
             return outcome;
         }
     }
-    let mut losers: Vec<TrackDescriptor> = Vec::new();
     let mut failure: Option<MergeError> = None;
+    // The groups whose rows and hearts moved.
+    let mut done: Vec<(HashSet<String>, &str)> = Vec::new();
     for (tracks, survivor) in groups {
-        let mut gone: Vec<TrackDescriptor> = Vec::new();
-        let result = merge_duplicate_group(
-            tracks,
-            survivor,
-            playlists,
-            favorites,
-            history,
-            &mut outcome.journal,
-            &mut |t| {
-                gone.push(t.clone());
-                Ok(())
-            },
-        );
-        match result {
-            Ok(moved) => {
-                outcome.listens_moved += moved;
-                for t in gone {
+        let copies = copies_into(tracks, survivor);
+        let journal = &mut outcome.journal;
+        if let Err(e) = merge_lists(&copies, survivor, playlists, favorites, journal) {
+            failure = Some(e);
+            break;
+        }
+        done.push((copies, survivor.as_str()));
+    }
+    let mut losers: Vec<TrackDescriptor> = Vec::new();
+    // Also when a later group failed: what has moved so far moves whole.
+    match move_listens(history, &last_tracks(&done), &mut outcome.journal) {
+        Ok(moved) => {
+            outcome.listens_moved = moved;
+            for (tracks, survivor) in &groups[..done.len()] {
+                for t in tracks.iter().filter(|t| t.id.0 != *survivor) {
                     outcome
                         .journal
                         .merged
                         .push((t.id.0.clone(), survivor.clone()));
-                    losers.push(t);
+                    losers.push(t.clone());
                 }
             }
-            Err(e) => {
-                failure = Some(e);
-                break;
-            }
+        }
+        Err(e) => {
+            failure.get_or_insert(e);
         }
     }
     let mut seen: HashSet<String> = HashSet::new();

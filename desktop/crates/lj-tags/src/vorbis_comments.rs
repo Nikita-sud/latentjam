@@ -197,6 +197,17 @@ fn original_date_of(key: &str, entry: &VorbisEntry) -> OriginalDate {
     }
 }
 
+/// The fields as the library takes them: those of [`read_fields`], but the first album artist alone.
+/// Albums are told apart by that name, as on the phone; a list would part one from its other songs.
+pub fn read_first_values(entries: &[VorbisEntry]) -> VorbisFieldValues {
+    VorbisFieldValues {
+        album_artist: names(ALBUM_ARTIST)
+            .into_iter()
+            .find_map(|name| stored_values(entries, name).into_iter().next()),
+        ..read_fields(entries)
+    }
+}
+
 /// The editor's fields read from Vorbis comment entries, shared by FLAC, Opus and Vorbis.
 pub fn read_fields(entries: &[VorbisEntry]) -> VorbisFieldValues {
     let keyed: Vec<(String, &VorbisEntry)> = entries.iter().map(|e| (e.key(), e)).collect();
@@ -223,7 +234,7 @@ pub fn read_fields(entries: &[VorbisEntry]) -> VorbisFieldValues {
         title: first(TITLE),
         artist: joined(ARTIST),
         album: first(ALBUM),
-        album_artist: first(ALBUM_ARTIST),
+        album_artist: joined_by_name(entries, ALBUM_ARTIST).into_iter().next(),
         genre: joined(GENRE),
         year: first(DATE),
         track_number: track_numbers::parse(track_raw.as_deref()),
@@ -277,7 +288,7 @@ pub fn apply_fields(entries: &[VorbisEntry], edits: &TagEdits) -> Vec<VorbisEntr
         }
     }
     out = set(&out, ALBUM, edits.album.as_deref());
-    out = set(&out, ALBUM_ARTIST, edits.album_artist.as_deref());
+    out = set_album_artist(&out, edits.album_artist.as_deref());
     out = set_joined(&out, GENRE, edits.genre.as_deref(), true);
     let old_year = read_fields(entries).year;
     out = set(&out, DATE, edits.year.as_deref());
@@ -326,6 +337,26 @@ fn stored_values(entries: &[VorbisEntry], key: &str) -> Vec<String> {
         .map(VorbisEntry::value)
         .filter(|v| !v.is_empty())
         .collect()
+}
+
+/// The values of `key` joined with "; ", for each of its names that says something. Programs write
+/// the album artist under two names for the sake of others, so the names' values are not one list.
+fn joined_by_name(entries: &[VorbisEntry], key: &str) -> Vec<String> {
+    names(key)
+        .into_iter()
+        .map(|name| stored_values(entries, name).join("; "))
+        .filter(|v| !v.is_empty())
+        .collect()
+}
+
+/// [`set`] for the album artist, which reads as the first name's values joined with "; ": entries
+/// that read as `value` under each of their names are kept.
+fn set_album_artist(entries: &[VorbisEntry], value: Option<&str>) -> Vec<VorbisEntry> {
+    let stored = joined_by_name(entries, ALBUM_ARTIST);
+    if !stored.is_empty() && stored.iter().all(|v| Some(v.as_str()) == value) {
+        return entries.to_vec();
+    }
+    set(entries, ALBUM_ARTIST, value)
 }
 
 /// [`set`] for a field read as its values joined with "; ".
