@@ -40,20 +40,11 @@ const BAR_AFTER_MS: i64 = 1000;
 const HOVER_COVER: f32 = 44.0;
 const HOVER_W: f32 = 300.0;
 
-/// The map is drawn for these phases when a page was built (an older one while a new one is
-/// worked out).
-fn shows_map(phase: &MapPhase) -> bool {
-    matches!(
-        phase,
-        MapPhase::Ready { .. } | MapPhase::Building { .. } | MapPhase::Indexing { .. }
-    )
-}
-
 /// The Map page.
 pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let p = app.look.p;
     let phase = app.map_phase();
-    let showing = app.map.model.is_some() && shows_map(&phase);
+    let showing = app.map_shown();
     let mut h = Head::new(s::tab_map());
     if showing {
         let updating = !matches!(phase, MapPhase::Ready { rebuilding: false });

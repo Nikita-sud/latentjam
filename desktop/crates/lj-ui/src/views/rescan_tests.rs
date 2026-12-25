@@ -12,7 +12,7 @@ use iced::{Point, Size};
 use lj_core::library::{ScanProgress, ScanStats};
 use lj_core::{ScanReach, Track};
 use lj_library::AutoPlaylistKind;
-use lj_player::TrackDescriptor;
+use lj_player::{QueueSourceKind, TrackDescriptor};
 
 use super::library_shots::{at, items, press_at, show, shows, song, window};
 use super::sound_shots::{renderer, scratch, texts};
@@ -22,7 +22,7 @@ use crate::app::keys::Action;
 use crate::app::m3u::{read_files, M3};
 use crate::app::{App, Message, Page, Panel, QueueEvent, RowEvent};
 use crate::strings as s;
-use crate::ui::selection::Mods;
+use crate::ui::selection::{Mods, Step};
 
 /// Six songs of three artists and three genres, "A" to "F" by title.
 fn six() -> Vec<Track> {
@@ -537,6 +537,170 @@ fn over_the_big_player_no_key_reaches_the_page_behind_it() {
     key(&mut a, Action::Escape);
     assert!(!a.big, "Esc closes what is in front");
     assert_eq!(a.list.sel.len(), 1);
+}
+
+/// A narrow window with the queue or the lyrics open shows no page either: the keys act on the
+/// playing song or the queue's row, and Esc closes the panel.
+#[test]
+fn in_a_narrow_window_no_key_reaches_the_page_under_the_panel() {
+    let root = scratch("rescan-narrow");
+    let mut a = window(&root, six());
+    let _ = a.update(Message::Go(Page::Tracks));
+    a.size = Size::new(700.0, 600.0);
+    press(&mut a, 4);
+    queue(&mut a, &["A", "B", "C"], 0);
+    for panel in [Panel::Queue, Panel::Lyrics] {
+        a.panel = Some(panel);
+        assert!(a.page_hidden());
+        key(&mut a, Action::Enter);
+        assert!(a.ps.source.is_none(), "nothing started from the page");
+        key(&mut a, Action::Delete);
+        key(&mut a, Action::DeleteFromDevice);
+        assert!(hidden(&a) == 0 && a.x.dialog.is_none());
+        assert_eq!(a.ps.queue.len(), 3);
+        key(&mut a, Action::SelectAll);
+        key(&mut a, Action::Move(Step::Down, false));
+        let rows: Vec<usize> = a.list.sel.rows().collect();
+        assert_eq!(rows, [4], "{panel:?}");
+        key(&mut a, Action::Info);
+        assert_eq!(dialog_song(&a).as_deref(), Some("A"), "the song playing");
+        key(&mut a, Action::Escape);
+        assert!(a.x.dialog.is_none() && a.panel == Some(panel));
+        key(&mut a, Action::Escape);
+        assert_eq!(a.panel, None, "Esc closes what is in front");
+        assert_eq!(a.list.sel.len(), 1);
+    }
+    a.panel = Some(Panel::Queue);
+    key(&mut a, Action::Favorite);
+    assert_eq!(a.x.stores.favorite_list, [six()[0].id.0.clone()]);
+
+    // A row picked in the queue has the keys, as beside the page.
+    let _ = a.update(Message::Queue(QueueEvent::Press(1)));
+    key(&mut a, Action::Info);
+    assert_eq!(dialog_song(&a).as_deref(), Some("B"));
+    key(&mut a, Action::Escape);
+    key(&mut a, Action::MoveItem(1));
+    assert_eq!(a.queue_sel, Some(2));
+    key(&mut a, Action::Delete);
+    assert_eq!((a.ps.queue.len(), hidden(&a)), (2, 0));
+
+    // Wide, the page is beside the panel.
+    a.size = Size::new(1280.0, 900.0);
+    assert!(!a.page_hidden());
+    press(&mut a, 4);
+    key(&mut a, Action::Delete);
+    assert_eq!(hidden(&a), 1);
+}
+
+/// The search field is on the page in a narrow window: whatever asks for a search shows it.
+#[test]
+fn a_search_asked_for_under_the_panel_or_the_big_player_is_seen() {
+    let root = scratch("rescan-narrow-search");
+    let r = renderer();
+    let mut a = window(&root, six());
+    a.search_run_all();
+    let _ = a.update(Message::SearchInput("Ann".into()));
+    a.search_run_all();
+    let count = s::search_count(2);
+    queue(&mut a, &["A", "B", "C"], 0);
+    a.size = Size::new(700.0, 600.0);
+    a.panel = Some(Panel::Queue);
+    assert!(!shows(&a, &r, &count));
+    key(&mut a, Action::Search);
+    assert_eq!((&a.page, a.panel), (&Page::Search, None));
+    assert_eq!(a.search, "Ann", "what was typed stays");
+    assert!(shows(&a, &r, &count));
+
+    // "Playing from" a search, clicked where the page is covered.
+    a.ps.source = Some(Arc::new(lj_player::QueueSource::named(
+        QueueSourceKind::Search,
+        "Ann",
+    )));
+    a.panel = Some(Panel::Lyrics);
+    let _ = a.update(Message::OpenSource);
+    assert!(a.panel.is_none() && shows(&a, &r, &count));
+    let _ = a.update(Message::BigPlayer(true));
+    assert!(a.big);
+    let _ = a.update(Message::OpenSource);
+    assert!(!a.big && shows(&a, &r, &count));
+
+    // Beside the page, the panel stays.
+    a.size = Size::new(1280.0, 900.0);
+    a.panel = Some(Panel::Queue);
+    key(&mut a, Action::Search);
+    assert_eq!(a.panel, Some(Panel::Queue));
+}
+
+/// The way back is seen: it uncovers the page first, and only then goes to the one before.
+#[test]
+fn back_in_a_narrow_window_closes_the_panel_before_it_leaves_the_page() {
+    let root = scratch("rescan-narrow-back");
+    let mut a = window(&root, six());
+    let _ = a.update(Message::Go(Page::Artists));
+    open(&mut a, 1);
+    let artist = a.page.clone();
+    assert_ne!(artist, Page::Artists);
+    for panel in [Panel::Queue, Panel::Lyrics] {
+        a.size = Size::new(700.0, 600.0);
+        a.panel = Some(panel);
+        key(&mut a, Action::Back);
+        assert_eq!((&a.page, a.panel), (&artist, None), "{panel:?}");
+    }
+    key(&mut a, Action::Back);
+    assert_eq!(a.page, Page::Artists);
+
+    // Beside the page, the panel stays.
+    a.size = Size::new(1280.0, 900.0);
+    open(&mut a, 1);
+    a.panel = Some(Panel::Queue);
+    key(&mut a, Action::Back);
+    assert_eq!((&a.page, a.panel), (&Page::Artists, Some(Panel::Queue)));
+}
+
+/// The pages with keys of their own give them up under a narrow window's panel too.
+#[test]
+fn under_a_narrow_panel_the_pages_own_keys_rest() {
+    use crate::app::page_order::{order, Po};
+    use iced::keyboard::{key::Named, Key, Modifiers};
+    let root = scratch("rescan-narrow-own");
+    let mut a = window(&root, six());
+    a.size = Size::new(700.0, 600.0);
+    let right = Key::Named(Named::ArrowRight);
+    let none = Modifiers::empty();
+
+    let _ = a.update(Message::Go(Page::ForYou));
+    a.foryou_build_now();
+    assert!(a.foryou_in_view());
+    assert!(a.foryou_key_for(&right, none).is_some());
+    a.panel = Some(Panel::Lyrics);
+    assert!(!a.foryou_in_view());
+    assert_eq!(a.foryou_key_for(&right, none), None);
+    key(&mut a, Action::Move(Step::Down, false));
+    assert_eq!(a.fy.cursor, None);
+
+    let _ = a.update(Message::Go(Page::Albums));
+    press(&mut a, 0);
+    a.panel = Some(Panel::Lyrics);
+    let _ = a.update(Message::Key(right, none));
+    assert_eq!(a.list.sel.cursor(), Some(0), "the arrow seeks");
+    // With nothing to play yet, Space starts the page, not the album selected on it.
+    let kind = |a: &App| a.ps.source.as_ref().map(|s| s.kind);
+    key(&mut a, Action::Toggle);
+    assert_ne!(kind(&a), Some(QueueSourceKind::LibraryGroup));
+    a.panel = None;
+    key(&mut a, Action::Toggle);
+    assert_eq!(kind(&a), Some(QueueSourceKind::LibraryGroup));
+
+    let _ = a.update(Message::Go(Page::Settings));
+    let _ = a.update(Message::X(X::Section(crate::app::extra::Section::Pages)));
+    let first = order(&a.settings)[0];
+    let _ = a.update(Message::Pages(Po::Choose(first)));
+    a.panel = Some(Panel::Lyrics);
+    key(&mut a, Action::MoveItem(1));
+    assert_eq!(order(&a.settings)[0], first);
+    a.panel = None;
+    key(&mut a, Action::MoveItem(1));
+    assert_eq!(order(&a.settings)[1], first);
 }
 
 /// "Import M3U"'s answer for one file that holds the song "A".

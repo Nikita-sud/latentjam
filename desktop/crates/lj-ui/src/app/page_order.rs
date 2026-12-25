@@ -198,7 +198,7 @@ impl App {
     pub(super) fn pages_open(&self) -> bool {
         self.page == Page::Settings
             && self.x.section == super::extra::Section::Pages
-            && !self.big
+            && !self.page_hidden()
             && self.page_state.chosen.is_some()
     }
 

@@ -757,3 +757,106 @@ fn an_open_search_asks_by_meaning_again_once_the_analysis_ends() {
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Enter in the search field, pressed and let go.
+fn enter(a: &mut App) {
+    let _ = a.update(Message::SearchSubmit);
+    let _ = a.update(Message::EnterReleased);
+}
+
+/// The rows selected, by their songs.
+fn chosen(a: &App) -> Vec<String> {
+    let shown = shown(a);
+    a.list.sel.rows().map(|n| shown[n].clone()).collect()
+}
+
+/// The song the player was last told to start, once it has been.
+fn started(a: &App) -> Option<String> {
+    let until = std::time::Instant::now() + crate::test_wait::SLOW_MACHINE;
+    loop {
+        let s = a.deps.player.state();
+        if !s.queue.is_empty() {
+            let at = usize::try_from(s.queue_index).ok()?;
+            return s.queue.get(at)?.title.clone();
+        }
+        assert!(std::time::Instant::now() < until, "nothing was started");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn enter_in_the_field_chooses_the_first_result_and_then_plays_the_chosen_one() {
+    use crate::app::keys::Action;
+    use crate::ui::selection::Step;
+    let root = scratch("enter");
+    let mut a = window(&root);
+    a.settings.smart_enabled = false;
+    typed(&mut a, "teen");
+    a.search_run_all();
+    let found = shown(&a);
+    assert!(found.len() > 1);
+    // A minute of silence each: a song that cannot be read gives way to the next one.
+    let frame: Vec<u8> = [&[0xFF, 0xFB, 0x90, 0x64][..], &[0; 413]].concat();
+    std::fs::create_dir_all(root.join("music")).unwrap();
+    for &i in a.page_songs().iter() {
+        std::fs::write(&a.lib.core[i].path, frame.repeat(60 * 44_100 / 1152)).unwrap();
+    }
+    // Held, the key only chooses.
+    let _ = a.update(Message::SearchSubmit);
+    let _ = a.update(Message::SearchSubmit);
+    assert_eq!(chosen(&a), found[..1]);
+    assert!(a.ps.source.is_none(), "nothing plays yet");
+    let _ = a.update(Message::EnterReleased);
+    let _ = a.update(Message::MenuAction(Action::Move(Step::Down, false)));
+    enter(&mut a);
+    assert_eq!(chosen(&a), found[1..2], "the choice stays");
+    assert_eq!(a.playing_from(), "teen");
+    assert_eq!(started(&a).as_ref(), Some(&found[1]));
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn enter_in_the_field_plays_no_song_chosen_before_the_words_changed() {
+    let root = scratch("enter-stale");
+    let mut a = window(&root);
+    a.settings.smart_enabled = false;
+    // Chosen on Tracks, and found by the words typed next.
+    let _ = a.update(Message::Go(Page::Tracks));
+    let on_tracks = shown(&a);
+    let row = on_tracks
+        .iter()
+        .position(|t| t == "Smells Like Teen Spirit")
+        .unwrap();
+    let press = |a: &mut App, n: usize| {
+        let mods = crate::ui::selection::Mods::default();
+        let _ = a.update(Message::Row(crate::app::RowEvent::Press(n, mods)));
+    };
+    press(&mut a, row);
+    typed(&mut a, "tee");
+    a.search_run_all();
+    assert!(shown(&a).iter().any(|t| t == "Smells Like Teen Spirit"));
+    assert!(a.list.sel.is_empty() && a.list.sel.cursor().is_none());
+    // Chosen among the results of other words.
+    let last = shown(&a).len() - 1;
+    press(&mut a, last);
+    typed(&mut a, "teen");
+    a.search_run_all();
+    assert!(a.list.sel.is_empty());
+    enter(&mut a);
+    assert_eq!(chosen(&a), shown(&a)[..1]);
+    assert!(a.ps.source.is_none(), "nothing was played");
+
+    // Enter before the answer to the newest words: the first of that answer is chosen.
+    typed(&mut a, "spirit");
+    a.search_run_all();
+    let first = shown(&a)[0].clone();
+    typed(&mut a, "teen");
+    enter(&mut a);
+    assert_eq!(chosen(&a), [first]);
+    a.search_run_all();
+    assert_eq!(chosen(&a), shown(&a)[..1]);
+    assert!(a.ps.source.is_none());
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
