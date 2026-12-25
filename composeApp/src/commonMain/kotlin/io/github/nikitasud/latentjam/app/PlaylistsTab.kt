@@ -597,7 +597,7 @@ internal fun PlaylistNameDialog(
                 EditorTextField(
                     label = stringResource(Res.string.playlist_name_placeholder),
                     value = name,
-                    onValueChange = { name = it },
+                    onValueChange = { name = it.withinNameLimit() },
                     enabled = !busy,
                     isError = errorMessage != null,
                     modifier = Modifier.focusRequester(focusRequester),

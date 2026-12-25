@@ -16,6 +16,19 @@ internal fun String.onOneLine(): String =
 
 private const val LINE_BREAKS = "\n\r\t\u000B\u000C\u0085\u2028\u2029"
 
+/**
+ * The most a field for a name takes. The text of an open dialog is kept in the page's saved state, which Android
+ * limits: a book pasted by mistake ended the app when it was left. No name is near this long.
+ */
+internal const val MAX_NAME_INPUT = 1_000
+
+/** What was typed or pasted into a field for a name, cut at [MAX_NAME_INPUT] and never between the halves of a pair. */
+internal fun String.withinNameLimit(): String = when {
+    length <= MAX_NAME_INPUT -> this
+    this[MAX_NAME_INPUT - 1].isHighSurrogate() -> take(MAX_NAME_INPUT - 1)
+    else -> take(MAX_NAME_INPUT)
+}
+
 /** Whether [text] has anything to see: a name made only of spaces and zero-width characters has not. */
 internal fun hasVisibleText(text: String): Boolean = text.any { !it.isWhitespace() && it !in INVISIBLE }
 

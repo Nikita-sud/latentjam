@@ -39,6 +39,22 @@ internal class TextInputTest {
     }
 
     @Test
+    fun aBookPastedAsANameIsCutAndANameIsNotTouched() {
+        // Both name dialogs keep their text in the saved state, which a pasted book overflowed.
+        val name = "Road trip"
+        assertTrue(name.withinNameLimit() === name)
+        val longest = "a".repeat(MAX_NAME_INPUT)
+        assertTrue(longest.withinNameLimit() === longest)
+        assertEquals(longest, "a".repeat(300_000).withinNameLimit())
+        // An emoji across the limit goes whole; one that ends on it stays whole.
+        val across = ("a".repeat(MAX_NAME_INPUT - 1) + "\uD83C\uDFB5".repeat(9)).withinNameLimit()
+        assertEquals("a".repeat(MAX_NAME_INPUT - 1), across)
+        val within = ("a".repeat(MAX_NAME_INPUT - 2) + "\uD83C\uDFB5".repeat(9)).withinNameLimit()
+        assertEquals(MAX_NAME_INPUT, within.length)
+        assertFalse(within.hasLoneSurrogate())
+    }
+
+    @Test
     fun aNameOfNothingVisibleIsNoName() {
         assertFalse(hasVisibleText(""))
         assertFalse(hasVisibleText("  \n"))

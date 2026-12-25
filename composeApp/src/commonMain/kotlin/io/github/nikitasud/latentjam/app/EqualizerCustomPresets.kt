@@ -233,7 +233,7 @@ private fun PresetNameDialog(
                 EditorTextField(
                     label = stringResource(Res.string.equalizer_preset_name),
                     value = name,
-                    onValueChange = { name = it },
+                    onValueChange = { name = it.withinNameLimit() },
                     isError = judged.isError,
                     modifier = Modifier.focusRequester(focusRequester),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
