@@ -56,7 +56,7 @@ fn belongs_to_the_page_before() -> bool {
 }
 
 /// How far a finger may stray and still tap; farther it scrolls.
-const TAP: f32 = 8.0;
+pub(super) const TAP: f32 = 8.0;
 
 /// A finger that went down on a widget, and where in the window.
 type Finger = Option<(touch::Finger, Point)>;
@@ -866,13 +866,13 @@ mod tests {
             super::tracker(r, |_| 0).into()
         };
         assert_eq!(touched(list_row(), 3.0), [1, 2]);
-        assert_eq!(touched(list_row(), 15.0), []);
+        assert!(touched(list_row(), 15.0).is_empty());
         let dots = || -> Element<'static, u8> {
             let b = anchor(button(space()).on_press(9), |_| 4);
             super::tracker(b, |_| 0).into()
         };
         assert_eq!(touched(dots(), 3.0), [4]);
-        assert_eq!(touched(dots(), 15.0), []);
+        assert!(touched(dots(), 15.0).is_empty());
     }
 
     fn tipped() -> Element<'static, ()> {

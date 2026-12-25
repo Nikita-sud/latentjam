@@ -101,7 +101,8 @@ struct Beside {
 struct Queue {
     /// Newest last; workers take from the end (what was asked for last is what is on screen).
     jobs: VecDeque<Job>,
-    queued: HashSet<Thumb>,
+    /// Waiting or being read, and whether what is found will be told.
+    queued: HashMap<Thumb, bool>,
     /// Files found to have no picture. The window asks here instead of being told: a message
     /// per file was a frame per file, and nothing on screen changes (the placeholder stays).
     none: HashSet<FileKey>,
@@ -169,7 +170,8 @@ impl Covers {
 
     fn ask(&self, thumb: Thumb, path: &Path, accent: bool, plain: bool) {
         let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
-        if q.queued.contains(&thumb) {
+        if let Some(told) = q.queued.get_mut(&thumb) {
+            let was = std::mem::replace(told, *told || accent);
             if let Some(i) = q.jobs.iter().position(|j| j.thumb == thumb) {
                 if let Some(mut job) = q.jobs.remove(i) {
                     job.accent |= accent;
@@ -178,11 +180,11 @@ impl Covers {
                 return;
             }
             // Being read: what it finds is told only if that was asked for too.
-            if !accent {
+            if was || !accent {
                 return;
             }
         }
-        q.queued.insert(thumb);
+        q.queued.insert(thumb, accent);
         q.jobs.push_back(Job {
             thumb,
             path: path.to_path_buf(),
@@ -920,6 +922,33 @@ mod tests {
         assert_eq!(t.file_name(), "0000000000000abc-80-20.rgba");
         let other = Thumb { px: 112, ..t };
         assert_ne!(t.file_name(), other.file_name());
+    }
+
+    /// A page drawn again while a cover is being read asks for it again: it is read once, twice
+    /// only where the first reading would not say what it found.
+    #[test]
+    fn a_cover_being_read_is_not_read_again() {
+        let thumb = Thumb {
+            key: FileKey(1),
+            px: 80,
+            radius: 20,
+        };
+        for (first, again) in [(true, 0), (false, 1)] {
+            let shared = Arc::new(Shared {
+                queue: Mutex::new(Queue::default()),
+                beside: Mutex::default(),
+                wake: Condvar::new(),
+            });
+            let covers = Covers {
+                shared: shared.clone(),
+            };
+            let song = Path::new("/music/a.flac");
+            covers.request(thumb, song, first);
+            assert!(shared.queue.lock().unwrap().jobs.pop_back().is_some());
+            covers.request(thumb, song, true);
+            covers.request(thumb, song, true);
+            assert_eq!(shared.queue.lock().unwrap().jobs.len(), again, "{first}");
+        }
     }
 
     #[test]

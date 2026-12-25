@@ -13,7 +13,7 @@ use iced::{Alignment, Background, Border, Color, Length, Padding};
 
 use super::El;
 use crate::app::cover_edit::{Ce, PREVIEW};
-use crate::app::extra::{BulkScope, Dialog, HistoryChoice, DIALOG_FIELD, X};
+use crate::app::extra::{BulkScope, Dialog, HistoryChoice, DIALOG_FIELD, FORM_LIST, X};
 use crate::app::tagform::{BulkForm, CoverChoice, CoverField, Field, TagForm};
 use crate::app::{App, Message};
 use crate::i18n::has_rtl;
@@ -594,6 +594,7 @@ fn tags_dialog<'a>(
                             left: 0.0,
                         }),
                     )
+                    .id(FORM_LIST)
                     .style(styles::scrollbar(p))
                     .height(Length::Shrink),
                 ))
@@ -776,6 +777,7 @@ fn bulk_dialog<'a>(
                         bottom: 0.0,
                         left: 0.0,
                     }))
+                    .id(FORM_LIST)
                     .style(styles::scrollbar(p))
                     .height(Length::Shrink),
                 ))

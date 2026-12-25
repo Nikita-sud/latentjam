@@ -248,6 +248,8 @@ pub struct ForYou {
     pub shown: Option<Arc<Shown>>,
     /// The last build failed and there is no page to keep.
     pub failed: bool,
+    /// The last build failed: the next visit tries again.
+    retry: bool,
     generation: u64,
     pending: Option<(Key, Visit)>,
     built: Option<(Key, Visit)>,
@@ -291,6 +293,7 @@ impl ForYou {
         ForYou {
             shown: None,
             failed: false,
+            retry: false,
             generation: 0,
             pending: None,
             built: None,
@@ -505,6 +508,9 @@ impl App {
             self.fy.was_in_view = true;
             // The zone may have changed while away (a journey).
             self.fy.zone = self.clock.zone();
+            if std::mem::take(&mut self.fy.retry) {
+                self.fy.built = None;
+            }
         }
         let key = self.foryou_key();
         let empty = self.fy.shown.as_ref().is_none_or(|s| s.page.is_empty());
@@ -676,6 +682,7 @@ impl App {
                         }
                         self.fy.shown = Some(shown);
                         self.fy.failed = false;
+                        self.fy.retry = false;
                         self.fy.built = want;
                         self.fy.seen_at = None;
                         self.fy.current_since_shown = self.foryou_in_view();
@@ -687,6 +694,7 @@ impl App {
                         // Tried again when an input changes, not after every message.
                         eprintln!("[foryou] the listening history could not be read: {e}");
                         self.fy.failed = self.fy.shown.is_none();
+                        self.fy.retry = true;
                         self.fy.built = want;
                         self.fy.current_since_shown = self.foryou_in_view();
                         if self.fy.current_since_shown {

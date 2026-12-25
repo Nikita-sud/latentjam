@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
+use iced::advanced::widget::{operation, Id, Operation};
 use iced::widget::text_editor::{Action, Content, Edit};
+use iced::{Rectangle, Vector};
 use lj_tags::tag_io::RandomAccessSource;
 use lj_tags::tag_model::{CoverEdit, TagEdits, TagNumbers};
 use lj_tags::write::{
@@ -756,6 +758,66 @@ pub fn save_and_tell(
             saved
         }
         Err(saved) => saved,
+    }
+}
+
+/// A field's name stands this high over it, and what may stand under it is as high.
+const FIELD_ROOM: f32 = 26.0;
+
+/// Finds how far down the list `list` is to be for the field with the keyboard to be seen, its
+/// name too; nothing when it is.
+pub fn focused_in(list: Id) -> impl Operation<f32> {
+    FocusedIn {
+        list,
+        inside: None,
+        to: None,
+    }
+}
+
+struct FocusedIn {
+    list: Id,
+    /// The list's height, its content's top and its offset, while the traversal is inside it.
+    inside: Option<(f32, f32, f32)>,
+    to: Option<f32>,
+}
+
+impl Operation<f32> for FocusedIn {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<f32>)) {
+        operate(self);
+    }
+
+    fn scrollable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        content: Rectangle,
+        by: Vector,
+        _state: &mut dyn operation::Scrollable,
+    ) {
+        self.inside = (id == Some(&self.list)).then_some((bounds.height, content.y, by.y));
+    }
+
+    fn focusable(
+        &mut self,
+        _id: Option<&Id>,
+        bounds: Rectangle,
+        state: &mut dyn operation::Focusable,
+    ) {
+        let Some((height, top, now)) = self.inside.filter(|_| state.is_focused()) else {
+            return;
+        };
+        let from = (bounds.y - top - FIELD_ROOM).max(0.0);
+        let to = bounds.y - top + bounds.height + FIELD_ROOM;
+        if from < now || to - from > height {
+            self.to = Some(from);
+        } else if to > now + height {
+            self.to = Some(to - height);
+        }
+    }
+
+    fn finish(&self) -> operation::Outcome<f32> {
+        self.to
+            .map_or(operation::Outcome::None, operation::Outcome::Some)
     }
 }
 

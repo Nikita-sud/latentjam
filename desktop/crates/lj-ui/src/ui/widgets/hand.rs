@@ -1,17 +1,19 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! Tells when a hand scrolls a list: a wheel or trackpad step over it, or its scrollbar pressed
-//! and let go. The list's own scroll report cannot tell these from the window's own scrolling.
-//! A click on a row is no scroll and says nothing.
+//! Tells when a hand scrolls a list: a wheel or trackpad step over it, its scrollbar pressed and
+//! let go, or a finger that moves on it. The list's own scroll report cannot tell these from the
+//! window's own scrolling. A click on a row is no scroll and says nothing.
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::overlay;
 use iced::advanced::renderer;
 use iced::advanced::widget::{tree, Operation, Tree, Widget};
 use iced::advanced::{Clipboard, Shell};
-use iced::mouse;
-use iced::{Element, Event, Length, Rectangle, Size, Vector};
+use iced::{mouse, touch};
+use iced::{Element, Event, Length, Point, Rectangle, Size, Vector};
+
+use super::row::{pointer, TAP};
 
 pub struct Hand<'a, Message> {
     content: Element<'a, Message>,
@@ -38,6 +40,8 @@ pub fn hand<'a, Message: 'a>(
 #[derive(Default)]
 struct State {
     pressed: bool,
+    /// A finger on the list, where it went down in the window, and whether it scrolls.
+    finger: Option<(touch::Finger, Point, bool)>,
 }
 
 impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Hand<'_, Message> {
@@ -97,20 +101,20 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Hand<'_, Message>
     ) {
         let b = layout.bounds();
         let state = tree.state.downcast_mut::<State>();
+        let strip = Rectangle {
+            x: if crate::i18n::rtl() {
+                b.x
+            } else {
+                b.x + b.width - self.bar
+            },
+            width: self.bar,
+            ..b
+        };
         match event {
             Event::Mouse(mouse::Event::WheelScrolled { .. }) if cursor.is_over(b) => {
                 shell.publish((self.on_hand)(false));
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                let strip = Rectangle {
-                    x: if crate::i18n::rtl() {
-                        b.x
-                    } else {
-                        b.x + b.width - self.bar
-                    },
-                    width: self.bar,
-                    ..b
-                };
                 if cursor.is_over(strip) {
                     state.pressed = true;
                     shell.publish((self.on_hand)(true));
@@ -119,6 +123,28 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Hand<'_, Message>
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
                 state.pressed = false;
                 shell.publish((self.on_hand)(false));
+            }
+            Event::Touch(touch::Event::FingerPressed { id, .. }) if cursor.is_over(b) => {
+                let scrolls = cursor.is_over(strip);
+                state.finger = Some((*id, pointer(), scrolls));
+                if scrolls {
+                    shell.publish((self.on_hand)(true));
+                }
+            }
+            Event::Touch(touch::Event::FingerMoved { id, .. }) => {
+                if let Some((finger, from, scrolls @ false)) = &mut state.finger {
+                    if finger == id && from.distance(pointer()) > TAP {
+                        *scrolls = true;
+                        shell.publish((self.on_hand)(true));
+                    }
+                }
+            }
+            Event::Touch(
+                touch::Event::FingerLifted { id, .. } | touch::Event::FingerLost { id, .. },
+            ) if state.finger.is_some_and(|(finger, ..)| finger == *id) => {
+                if let Some((.., true)) = state.finger.take() {
+                    shell.publish((self.on_hand)(false));
+                }
             }
             _ => {}
         }

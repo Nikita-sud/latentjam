@@ -279,8 +279,13 @@ impl Settings {
                 let mut w = SAVES.state.lock().unwrap_or_else(PoisonError::into_inner);
                 let n = w.entry(p).or_default();
                 n.tried = n.tried.max(number);
-                if written == Some(true) {
-                    n.written = n.written.max(number);
+                match written {
+                    Some(true) => {
+                        n.written = n.written.max(number);
+                        n.refused = None;
+                    }
+                    Some(false) if !keep_off => n.refused = Some(bytes),
+                    _ => {}
                 }
                 SAVES.done.notify_all();
             });
@@ -298,6 +303,8 @@ struct Saves {
     written: u64,
     /// The file could not be read nor kept aside: it is not written over.
     keep_off: bool,
+    /// The newest settings, where the disk refused them: tried once more before the program ends.
+    refused: Option<Vec<u8>>,
 }
 
 struct Writes {
@@ -336,16 +343,24 @@ fn newest_written(file: &Path) -> bool {
 
 impl Settings {
     /// Returns once every save of the settings in `data_dir` asked for so far has run: whether
-    /// the newest reached the disk (with none asked for, what is there is what there is).
+    /// the newest reached the disk (with none asked for, what is there is what there is). One
+    /// the disk refused is tried once more: there may be room by now.
     pub fn wait_saved(data_dir: &Path) -> bool {
         let file = path(data_dir);
         settled(&file);
-        SAVES
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&file)
-            .is_none_or(|n| n.written == n.asked)
+        let _one_at_a_time = SAVES.io.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut w = SAVES.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(n) = w.get_mut(&file) else {
+            return true;
+        };
+        if let Some(bytes) = n.refused.take() {
+            if lj_core::atomic_file::write(&file, &bytes).is_ok() {
+                n.written = n.tried;
+            } else {
+                n.refused = Some(bytes);
+            }
+        }
+        n.written == n.asked
     }
 }
 
@@ -433,6 +448,24 @@ mod tests {
         assert!(newest_written(&path(&data)));
         let back = Settings::load(&data);
         assert_eq!((back.shape.as_str(), back.time_remaining), ("sharp", true));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_save_the_disk_refused_is_tried_once_more_at_the_end() {
+        let dir = scratch("refused");
+        let data = dir.join("data");
+        std::fs::write(&data, b"in the way").unwrap();
+        let s = Settings {
+            shape: "sharp".into(),
+            ..Settings::default()
+        };
+        s.save(&data);
+        assert!(!Settings::wait_saved(&data));
+        std::fs::remove_file(&data).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        assert!(Settings::wait_saved(&data));
+        assert_eq!(Settings::load(&data).shape, "sharp");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -3419,6 +3419,8 @@ fn read_for_bulk(
 }
 
 pub const DIALOG_FIELD: &str = "dialog-field";
+/// The list of a form's fields, in the one dialog that has it.
+pub const FORM_LIST: &str = "form-list";
 
 /// Where Folders starts: the tree's root, or below it while a folder holds nothing but one other
 /// folder. A computer's paths start at `/`, so a library in /home/me/Music opens on Music, not

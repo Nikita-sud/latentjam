@@ -936,6 +936,37 @@ fn a_for_you_page_that_cannot_be_built_says_so() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// One that could not be built before it was opened is built, or says so, when it is.
+#[test]
+fn a_for_you_page_that_failed_out_of_sight_is_tried_again_when_opened() {
+    let root = std::env::temp_dir().join(format!("lj-fy-ahead-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let history = lj_history::files::FileHistoryStore::in_directory(&root.join("data"));
+    std::fs::create_dir_all(history.path()).expect("a folder in the history's place");
+    let clock = stand_clock();
+    let (mut a, _) = App::boot(deps(&root));
+    a.set_clock(clock.clone());
+    let lib = Lib::build(Arc::from(foryou_tracks(clock.now_ms())));
+    let _ = a.update(Message::LibraryReady(a.scan_generation, Arc::new(lib)));
+    let _ = a.update(Message::Go(Page::Songs));
+    a.foryou_build_now();
+    assert!(a.fy.shown.is_none() && a.x.snack.is_none());
+    let _ = a.update(Message::Nothing);
+    assert!(!a.foryou_building(), "not again out of sight");
+    let _ = a.update(Message::Go(Page::ForYou));
+    assert!(a.foryou_building());
+    a.foryou_build_now();
+    let told = a.x.snack.as_ref().map(|snack| snack.text.as_str());
+    assert!(told.is_some_and(|t| t.contains(crate::strings::manage_failed())));
+    let _ = a.update(Message::Nothing);
+    assert!(!a.foryou_building(), "once a visit");
+    let _ = a.update(Message::Go(Page::Songs));
+    let _ = a.update(Message::Go(Page::ForYou));
+    assert!(a.foryou_building());
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The player's state once `ok` holds of it (or, at the deadline, as it is: the caller's
 /// assertion then says what differs).
 pub(super) fn player_until(

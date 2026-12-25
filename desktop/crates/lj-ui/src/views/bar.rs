@@ -21,6 +21,7 @@ use crate::ui::layout::{Frame, Mode};
 use crate::ui::widgets::bubble::bubble;
 use crate::ui::widgets::clip::clip;
 use crate::ui::widgets::hole::{hole, punched};
+use crate::ui::widgets::keyless::keyless;
 use crate::ui::widgets::mirror::{self, upright};
 use crate::ui::widgets::row::anchor;
 
@@ -423,7 +424,7 @@ pub fn volume<'a>(app: &'a App, ink: Ink, width: f32) -> El<'a> {
             if muted { s::unmute() } else { s::mute() },
             p
         ),
-        container(mirror::slider(|turned| {
+        container(keyless(mirror::slider(|turned| {
             let (value, before, after) = if turned {
                 (1.0 - app.ps.volume, ink.on22, ink.on)
             } else {
@@ -439,7 +440,7 @@ pub fn volume<'a>(app: &'a App, ink: Ink, width: f32) -> El<'a> {
                     look
                 })
                 .into()
-        }))
+        })))
         .width(Length::Fixed(width)),
     ]
     .spacing(6)

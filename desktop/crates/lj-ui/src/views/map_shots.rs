@@ -872,6 +872,85 @@ fn clicks_keys_and_buttons_act_on_the_regions() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// On a page scrolled down a press on a dot is still a press on it, and its menu opens there.
+#[test]
+fn a_dot_of_a_scrolled_page_is_pressed_where_it_is_drawn() {
+    use iced::advanced::widget::operation::scrollable::{scroll_by, AbsoluteOffset};
+    use iced::advanced::{clipboard, Shell};
+    use iced::widget::{column, container, scrollable, Space};
+    use iced::Event;
+    let root = scratch("scrolled");
+    let mut r = renderer("tiny-skia").expect("the software renderer");
+    let stand = synthetic(600, 8, 5);
+    let mut a = ready(&root, true, 1280.0, 800.0, &stand);
+    settle(&mut r, &mut a);
+    let size = a.map.canvas;
+    let frame = a.map.frame().unwrap();
+    let dots = &a.map.model.as_ref().unwrap().dots;
+    // One that no name covers, and that the page still shows once scrolled.
+    let at = (dots.iter().map(|d| frame.point(d.x, d.y)))
+        .find(|&(x, y)| y > 80.0 && a.map.label_at(Point::new(x, y)).is_none());
+    let (x, y) = at.expect("a dot in the open");
+    let dot = a.map.dot_at(Point::new(x, y)).expect("a dot");
+    let canvas = super::map::Canvas {
+        map: &a.map,
+        p: a.look.p,
+        accent: Color::WHITE,
+        radius: 0.0,
+        playing: None,
+    };
+    let page = column![
+        container(canvas).height(size.height),
+        Space::new().height(900)
+    ];
+    let page = scrollable(page).id("page").height(size.height);
+    let mut page: iced::Element<'_, Message> =
+        crate::ui::widgets::row::tracker(page, |_| Message::Nothing).into();
+    let mut tree = Tree::new(&page);
+    let node = (page.as_widget_mut()).layout(&mut tree, &r, &Limits::new(Size::ZERO, size));
+    let down = AbsoluteOffset { x: 0.0, y: 60.0 };
+    let mut down = scroll_by::<()>("page".into(), down);
+    (page.as_widget_mut()).operate(&mut tree, Layout::new(&node), &r, &mut down);
+    let at = Point::new(x, y - 60.0);
+    let by = Point::new(x + 1.0, y - 60.0);
+    let mut hear = |events: &[(mouse::Event, Point)]| {
+        let mut said = Vec::new();
+        for (event, at) in events {
+            page.as_widget_mut().update(
+                &mut tree,
+                &Event::Mouse(*event),
+                Layout::new(&node),
+                mouse::Cursor::Available(*at),
+                &r,
+                &mut clipboard::Null,
+                &mut Shell::new(&mut said),
+                &Rectangle::with_size(size),
+            );
+        }
+        said
+    };
+    let moved = |position| (mouse::Event::CursorMoved { position }, position);
+    let said = hear(&[
+        moved(at),
+        (mouse::Event::ButtonPressed(mouse::Button::Left), at),
+        moved(by),
+        (mouse::Event::ButtonReleased(mouse::Button::Left), by),
+    ]);
+    let is = |m: &Message, f: fn(&Mp) -> bool| matches!(m, Message::Map(m) if f(m));
+    assert!(!said.iter().any(|m| is(m, |m| matches!(m, Mp::Pan(..)))));
+    assert!(said
+        .iter()
+        .any(|m| matches!(m, Message::Map(Mp::Click(d)) if *d == dot)));
+    let said = hear(&[
+        moved(at),
+        (mouse::Event::ButtonPressed(mouse::Button::Right), at),
+    ]);
+    assert!(said
+        .iter()
+        .any(|m| matches!(m, Message::Map(Mp::Context(d, p)) if *d == dot && *p == at)));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// What a task of the window's comes back with.
 fn answers(task: iced::Task<Message>) -> Vec<Message> {
     use iced::futures::StreamExt as _;

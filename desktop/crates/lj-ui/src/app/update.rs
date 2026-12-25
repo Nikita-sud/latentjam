@@ -40,6 +40,13 @@ fn blocking<T: Send + 'static>(
     })
 }
 
+/// Scrolls the form in front so far that the field with the keyboard is seen (iced does not).
+fn show_focused() -> Task<Message> {
+    let list = super::extra::FORM_LIST;
+    iced::advanced::widget::operate(super::tagform::focused_in(list.into()))
+        .then(move |y| operation::scroll_to(list, AbsoluteOffset { x: 0.0, y }))
+}
+
 /// The end of a hand's hold on the lyrics, `ms` from now: one timer, armed only while held.
 fn hold_timer(ms: i64) -> Task<Message> {
     let ms = u64::try_from(ms).unwrap_or(0);
@@ -955,11 +962,12 @@ impl App {
                     Task::none()
                 }
                 Action::Focus(back) => {
-                    if back {
+                    let moved = if back {
                         operation::focus_previous()
                     } else {
                         operation::focus_next()
-                    }
+                    };
+                    moved.chain(show_focused())
                 }
                 _ => Task::none(),
             },

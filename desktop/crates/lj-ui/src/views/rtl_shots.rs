@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use iced::advanced::layout::{Layout, Limits, Node};
 use iced::advanced::widget::operation::scrollable::{scroll_by, AbsoluteOffset};
-use iced::advanced::widget::operation::{Focusable, Scrollable};
+use iced::advanced::widget::operation::{Focusable, Outcome, Scrollable};
 use iced::advanced::widget::{Id, Operation, Tree};
 use iced::advanced::{clipboard, Shell};
 use iced::{mouse, Event, Point, Rectangle, Size, Vector};
@@ -206,8 +206,15 @@ impl Stage {
             return;
         };
         while let Some(Some(action)) = stream.next().now_or_never() {
-            if let iced_runtime::Action::Widget(mut operation) = action {
+            let iced_runtime::Action::Widget(operation) = action else {
+                continue;
+            };
+            let mut next = Some(operation);
+            while let Some(mut operation) = next.take() {
                 self.operate(operation.as_mut());
+                if let Outcome::Chain(then) = operation.finish() {
+                    next = Some(then);
+                }
             }
         }
     }
@@ -317,7 +324,11 @@ fn moved(position: Point) -> Event {
 struct Seen {
     texts: Vec<(String, Rectangle)>,
     scrolled: Vec<(Option<Id>, Vector)>,
+    /// Where the lists with a name are, and how far down.
+    lists: std::collections::HashMap<Id, (Rectangle, Vector)>,
     focused: Vec<Id>,
+    /// What has the keyboard, where its list has it.
+    holds: Option<Rectangle>,
 }
 
 impl Operation for Seen {
@@ -332,16 +343,20 @@ impl Operation for Seen {
     fn scrollable(
         &mut self,
         id: Option<&Id>,
-        _bounds: Rectangle,
+        bounds: Rectangle,
         _content: Rectangle,
         by: Vector,
         _state: &mut dyn Scrollable,
     ) {
+        if let Some(id) = id {
+            self.lists.insert(id.clone(), (bounds, by));
+        }
         self.scrolled.push((id.cloned(), by));
     }
 
-    fn focusable(&mut self, id: Option<&Id>, _bounds: Rectangle, state: &mut dyn Focusable) {
+    fn focusable(&mut self, id: Option<&Id>, bounds: Rectangle, state: &mut dyn Focusable) {
         if state.is_focused() {
+            self.holds = Some(bounds);
             self.focused.extend(id.cloned());
         }
     }
@@ -705,6 +720,8 @@ fn a_double_click_on_a_group_only_opens_it() {
         if began.elapsed().as_millis() < 250 {
             break;
         }
+        // The next round's click is no part of this one's.
+        std::thread::sleep(std::time::Duration::from_millis(310));
     }
     assert!(
         !heard
@@ -719,6 +736,104 @@ fn a_double_click_on_a_group_only_opens_it() {
         heard.iter().any(|m| matches!(m, Message::Row(_))),
         "{heard:?}"
     );
+}
+
+/// Timed words under a finger: a tap plays from there, a longer way scrolls the list and holds it.
+#[test]
+fn a_finger_on_the_words_scrolls_them_and_only_a_tap_plays_from_there() {
+    use iced::touch::{Event as Touch, Finger};
+    let mut s = Stage::new("words-finger", WIDE);
+    s.tell(Message::TogglePanel(Panel::Lyrics));
+    let id = s.a.ps.track.as_ref().map(|t| t.id.0.clone());
+    s.tell(Message::Lyrics(id.unwrap(), Some(song_words())));
+    let at = s.find("Кукушка").center();
+    let mut finger = |by: f32| {
+        let (id, to) = (Finger(1), Point::new(at.x, at.y - by));
+        s.hear(&[
+            (Event::Touch(Touch::FingerPressed { id, position: at }), at),
+            (Event::Touch(Touch::FingerMoved { id, position: to }), to),
+            (Event::Touch(Touch::FingerLifted { id, position: to }), to),
+        ])
+    };
+    let said = finger(3.0);
+    let seeks = (said.iter()).filter(|m| matches!(m, Message::LyricsSeek(80_000)));
+    assert_eq!(seeks.count(), 1, "{said:?}");
+    assert!(!said.iter().any(|m| matches!(m, Message::LyricsHand(_))));
+    let said = finger(40.0);
+    let hands: Vec<bool> = (said.iter())
+        .filter_map(|m| match m {
+            Message::LyricsHand(on) => Some(*on),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(hands, [true, false], "{said:?}");
+    assert!(!said.iter().any(|m| matches!(m, Message::LyricsSeek(_))));
+}
+
+/// ↑ and ↓ are the list's, also while the pointer rests on the volume line.
+#[test]
+fn keys_over_the_volume_line_are_not_its_own() {
+    use iced::keyboard::{self, key};
+    let mut s = Stage::new("volume-keys", WIDE);
+    let volume = |said: &[Message]| said.iter().any(|m| matches!(m, Message::Volume(_)));
+    let places = (0..14).flat_map(|r| (0..14).map(move |c| (r as f32, c as f32)));
+    let mut places = places.map(|(r, c)| Point::new(1270.0 - 20.0 * c, 716.0 + 6.0 * r));
+    let on = places.find(|at| volume(&s.click(*at)));
+    let on = on.expect("the volume line");
+    let down = keyboard::Key::Named(key::Named::ArrowDown);
+    let key = Event::Keyboard(keyboard::Event::KeyPressed {
+        key: down.clone(),
+        modified_key: down,
+        physical_key: key::Physical::Code(key::Code::ArrowDown),
+        location: keyboard::Location::Standard,
+        modifiers: keyboard::Modifiers::empty(),
+        text: None,
+        repeat: false,
+    });
+    let said = s.hear(&[(moved(on), on), (key, on)]);
+    assert!(!volume(&said), "{said:?}");
+}
+
+/// Tab brings the field it moves to into view.
+#[test]
+fn tab_shows_the_field_it_moves_to() {
+    use crate::app::extra::FORM_LIST;
+    use crate::app::keys::Action;
+    use crate::app::tagform::TagForm;
+    let mut s = Stage::new("tab-form", Size::new(560.0, 480.0));
+    let song = tracks()[0].clone();
+    let snap = lj_tags::TagSnapshot::new(lj_tags::TagFormat::Flac, "FLAC");
+    let form = TagForm::new(song.path.clone(), song.id.0.clone(), &snap);
+    s.a.x.dialog = Some(Dialog::Tags {
+        song: Arc::new(song),
+        form: Some(Box::new(form)),
+        error: None,
+        saving: false,
+        discard: false,
+    });
+    let mut furthest = 0.0f32;
+    let mut fields = 0;
+    for _ in 0..12 {
+        s.tell(Message::MenuAction(Action::Focus(false)));
+        let mut seen = Seen::default();
+        s.operate(&mut seen);
+        let (list, by) = seen.lists[&Id::new(FORM_LIST)];
+        // A button under the form may have the keyboard too.
+        let Some(field) = seen.holds.filter(|f| f.y - by.y < list.y + list.height) else {
+            continue;
+        };
+        fields += 1;
+        furthest = furthest.max(by.y);
+        let (top, end) = (field.y - by.y, field.y - by.y + field.height);
+        // The words of a song may be higher than the list: their top is seen.
+        let whole = end <= list.y + list.height + 0.5;
+        assert!(
+            top >= list.y - 0.5 && (whole || field.height + 52.0 > list.height),
+            "{top}..{end} in {list:?}"
+        );
+    }
+    assert!(fields > 8, "{fields}");
+    assert!(furthest > 100.0, "{furthest}");
 }
 
 /// The title bar over the window goes in full screen and comes back: the parts below it keep

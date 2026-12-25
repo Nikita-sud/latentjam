@@ -23,7 +23,7 @@ use crate::ui::widgets::hand::hand;
 use crate::ui::widgets::kept::kept;
 use crate::ui::widgets::mirror::bar_at_end;
 use crate::ui::widgets::reorder::reorder;
-use crate::ui::widgets::row::anchor;
+use crate::ui::widgets::row::{anchor, row as row_area};
 
 pub fn view<'a>(app: &'a App, which: Panel, f: &Frame) -> El<'a> {
     let p = app.look.p;
@@ -337,9 +337,9 @@ fn lyric_lines(lines: &[LyricLine], look: &LinesLook) -> El<'static> {
             cell = cell.id(LYRICS_NOW);
         }
         match line.time_ms {
-            Some(ms) => mouse_area(cell)
-                .on_press(Message::LyricsSeek(ms))
-                .interaction(iced::mouse::Interaction::Pointer)
+            // A finger may scroll the list from here: only its tap is a press.
+            Some(ms) => row_area(mouse_area(cell).interaction(iced::mouse::Interaction::Pointer))
+                .on_press(move |_| Message::LyricsSeek(ms))
                 .into(),
             None => cell.into(),
         }

@@ -24,6 +24,7 @@ use crate::app::map::raster::size_scale;
 use crate::app::map::{mp, MapState, Mp, LABEL_PAD};
 use crate::app::Message;
 use crate::theme::{alpha, Pal};
+use crate::ui::widgets::row;
 
 /// A press that moves less than this is a click, not a drag.
 const DRAG_SLOP: f32 = 3.0;
@@ -162,15 +163,20 @@ impl Widget<Message, Theme, iced::Renderer> for Canvas<'_> {
                 }
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
-                if let (Some(at), Some(window)) = (local, cursor.position()) {
+                if let Some(at) = local {
                     if let Some(dot) = map.dot_at(at) {
-                        shell.publish(mp(Mp::Context(dot, window)));
+                        // In the window: the page may be scrolled.
+                        shell.publish(mp(Mp::Context(dot, row::pointer())));
                         shell.capture_event();
                     }
                 }
             }
-            Event::Mouse(mouse::Event::CursorMoved { position }) => {
-                let at = *position - (b.position() - Point::ORIGIN);
+            Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                // The cursor's place, not the event's: only the former goes with a scrolled page.
+                let Some(at) = cursor.land().position() else {
+                    return;
+                };
+                let at = at - (b.position() - Point::ORIGIN);
                 if let Some((start, last, moved)) = st.press {
                     let moved = moved || start.distance(at) > DRAG_SLOP;
                     if moved {

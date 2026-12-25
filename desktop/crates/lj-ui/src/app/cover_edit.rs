@@ -348,7 +348,7 @@ impl App {
 
 impl App {
     /// The song whose picture a group shows: its first that has one (LibraryCatalog.kt:112).
-    pub fn first_pictured(&self, tracks: &[lj_core::Track]) -> Option<usize> {
+    pub fn first_pictured(&self, tracks: &[lj_library::Track]) -> Option<usize> {
         self.first_with_picture(tracks.iter().filter_map(|t| self.lib.index_of(t)))
     }
 }
