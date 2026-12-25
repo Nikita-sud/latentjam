@@ -612,7 +612,7 @@ internal fun SettingsScreen(
                         listState = libraryListState,
                         settings = settings,
                         trackCount = tracks.size,
-                        loading = libraryReading != LibraryReading.DONE,
+                        libraryReading = libraryReading,
                         refreshing = libraryRefreshing,
                         hasHiddenTracks = hasHiddenTracks,
                         canImportAudio = canImportAudio,
@@ -658,7 +658,8 @@ internal fun SettingsScreen(
                         settings = settings,
                         engine = engine,
                         tracks = tracks,
-                        libraryLoading = libraryReading != LibraryReading.DONE,
+                        libraryReading = libraryReading,
+                        onRefreshLibrary = onLibraryChanged,
                         onRetryIndexing = onRetryIndexing,
                         onRebuildAnalysis = onRebuildAnalysis,
                         permissions = permissions,
@@ -668,7 +669,8 @@ internal fun SettingsScreen(
                     SettingsPage.INTELLIGENCE_PROBLEMS -> IntelligenceProblemsSettings(
                         engine = engine,
                         tracks = tracks,
-                        libraryLoading = libraryReading != LibraryReading.DONE,
+                        libraryReading = libraryReading,
+                        onRefreshLibrary = onLibraryChanged,
                         onRetryTracks = onRetryTracks,
                         onHideTrack = onHideTrack,
                         snackbarHostState = snackbarHostState,
@@ -1339,7 +1341,7 @@ private fun LibrarySettings(
     listState: LazyListState,
     settings: AppSettings,
     trackCount: Int,
-    loading: Boolean,
+    libraryReading: LibraryReading,
     refreshing: Boolean,
     hasHiddenTracks: Boolean,
     canImportAudio: Boolean,
@@ -1365,9 +1367,7 @@ private fun LibrarySettings(
             SettingsSection(stringResource(Res.string.intelligence_section_status)) {
                 StatRow(
                     label = stringResource(Res.string.settings_library_count),
-                    value = if (loading) {
-                        stringResource(Res.string.settings_library_loading)
-                    } else {
+                    value = libraryNotRead(libraryReading) ?: run {
                         pluralStringResource(Res.plurals.count_tracks, trackCount, trackCount)
                     },
                 )
@@ -1453,8 +1453,8 @@ private fun LibrarySettings(
                             Res.string.settings_library_refresh_body
                         },
                     ),
-                    // Not held back while the library has not been read yet: when the first scan fails the library
-                    // stays "loading" for good, and this row was the retry that could not be pressed.
+                    // Not held back while the library has not been read yet: after a first scan that failed this row is
+                    // the retry.
                     enabled = !refreshing,
                     onClick = onRefreshLibrary,
                 )
@@ -1462,11 +1462,11 @@ private fun LibrarySettings(
                     SettingsActionRow(
                         title = stringResource(Res.string.settings_library_import),
                         subtitle = stringResource(Res.string.settings_library_import_body),
-                        enabled = !loading,
+                        enabled = libraryReading == LibraryReading.DONE,
                         onClick = onImportAudio,
                     )
                 }
-                VideoAudioImportRow(enabled = !loading)
+                VideoAudioImportRow(enabled = libraryReading == LibraryReading.DONE)
                 SettingsRow(
                     title = stringResource(Res.string.settings_sources),
                     subtitle = stringResource(Res.string.settings_sources_body),
@@ -1935,13 +1935,15 @@ private fun IntelligenceSettings(
     settings: AppSettings,
     engine: SimilarityEngine,
     tracks: List<TrackDescriptor>,
-    libraryLoading: Boolean,
+    libraryReading: LibraryReading,
+    onRefreshLibrary: () -> Unit,
     onRetryIndexing: () -> Unit,
     onRebuildAnalysis: suspend () -> Unit,
     permissions: AppPermissions,
     snackbarHostState: SnackbarHostState,
     onOpen: (SettingsPage) -> Unit,
 ) {
+    val libraryLoading = libraryReading != LibraryReading.DONE
     val scope = rememberCoroutineScope()
     val state by engine.state.collectAsState()
     val indexing by AppGraph.automaticIndexing.collectAsState()
@@ -2018,9 +2020,7 @@ private fun IntelligenceSettings(
             SettingsSection(stringResource(Res.string.intelligence_section_status)) {
                 StatRow(
                     stringResource(Res.string.intelligence_engine),
-                    if (libraryLoading) {
-                        stringResource(Res.string.settings_library_loading)
-                    } else if (!synchronized && indexing.running) {
+                    libraryNotRead(libraryReading) ?: if (!synchronized && indexing.running) {
                         stringResource(Res.string.intelligence_syncing)
                     } else {
                         describeEngineState(state)
@@ -2028,17 +2028,13 @@ private fun IntelligenceSettings(
                 )
                 StatRow(
                     label = stringResource(Res.string.intelligence_library),
-                    value = if (libraryLoading) {
-                        stringResource(Res.string.settings_library_loading)
-                    } else {
+                    value = libraryNotRead(libraryReading) ?: run {
                         pluralStringResource(Res.plurals.count_tracks, tracks.size, tracks.size)
                     },
                 )
                 StatRow(
                     label = stringResource(Res.string.intelligence_fingerprints),
-                    value = if (libraryLoading) {
-                        stringResource(Res.string.settings_library_loading)
-                    } else if (fingerprintTarget == 0) {
+                    value = libraryNotRead(libraryReading) ?: if (fingerprintTarget == 0) {
                         "—"
                     } else if (!synchronized) {
                         stringResource(Res.string.intelligence_syncing)
@@ -2046,6 +2042,7 @@ private fun IntelligenceSettings(
                         stringResource(Res.string.intelligence_indexed_of, indexed, fingerprintTarget)
                     },
                 )
+                if (libraryReading == LibraryReading.FAILED) LibraryReadFailed(onRefreshLibrary)
                 // Shown once the pass has counted what is already analysed, never as a "0 of N" first.
                 if (!libraryLoading && indexing.running && indexing.progressKnown && tracks.isNotEmpty()) {
                     AppLinearProgress(
@@ -2300,16 +2297,35 @@ private fun actionableIndexingFailures(
     }
 }
 
+/** What stands where a number of the library's would, until it is read; null once it is. */
+@Composable
+private fun libraryNotRead(reading: LibraryReading): String? = when (reading) {
+    LibraryReading.UNDER_WAY -> stringResource(Res.string.settings_library_loading)
+    LibraryReading.FAILED -> "—"
+    LibraryReading.DONE -> null
+}
+
+/** The library could not be read and nothing reads it now: said, with the way to try again. */
+@Composable
+private fun LibraryReadFailed(onRetry: () -> Unit) {
+    SettingsBody(stringResource(Res.string.settings_library_manage_failed))
+    OutlinedButton(onClick = onRetry, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+        Text(stringResource(Res.string.action_retry))
+    }
+}
+
 @Composable
 private fun IntelligenceProblemsSettings(
     engine: SimilarityEngine,
     tracks: List<TrackDescriptor>,
-    libraryLoading: Boolean,
+    libraryReading: LibraryReading,
+    onRefreshLibrary: () -> Unit,
     /** D3: Retry clears only the failures it is pressed for. */
     onRetryTracks: (Collection<TrackId>) -> Unit,
     onHideTrack: suspend (TrackDescriptor) -> Unit,
     snackbarHostState: SnackbarHostState,
 ) {
+    val libraryLoading = libraryReading != LibraryReading.DONE
     val scope = rememberCoroutineScope()
     val indexing by AppGraph.automaticIndexing.collectAsState()
     val ids = remember(tracks) { tracks.map(TrackDescriptor::id) }
@@ -2343,7 +2359,9 @@ private fun IntelligenceProblemsSettings(
                 if (stall != null) SettingsBody(analysisStallText(stall, tracks))
                 // A waiting or pausing pass says why, whether or not failures are listed.
                 indexing.phase?.takeIf { indexing.running }?.let { SettingsBody(analysisPhaseText(it)) }
-                if (libraryLoading || (indexing.running && failures.isEmpty())) {
+                if (libraryReading == LibraryReading.FAILED) {
+                    LibraryReadFailed(onRefreshLibrary)
+                } else if (libraryLoading || (indexing.running && failures.isEmpty())) {
                     AppLinearProgress(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
                     )
