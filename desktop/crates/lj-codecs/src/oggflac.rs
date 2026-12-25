@@ -18,7 +18,7 @@ use lj_core::{Decoder, Error, PcmFormat, Result};
 
 use crate::flac::frame::{decode_frame, is_sync, FrameBuffers, FrameError};
 use crate::flac::timeline::Timeline;
-use crate::flac::{SeekOutcome, StreamInfo, StreamParams};
+use crate::flac::{SeekOutcome, StreamInfo};
 use crate::ogg::{Packet, PacketReader, Page, PageReader, MAX_PAGE, NO_GRANULE};
 use crate::source::Source;
 use crate::{landed_ms, ms_to_frame};
