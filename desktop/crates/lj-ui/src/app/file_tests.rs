@@ -252,3 +252,35 @@ fn a_file_is_not_copied_where_it_already_is_or_without_a_folder() {
     assert!(finish(a.update(Message::X(X::AddFile(Af::Confirm)))).is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_file_added_at_the_place_of_a_hidden_song_is_shown() {
+    let root = scratch("add-hidden");
+    let tracks = tracks(&root);
+    let (mut a, _) = window(&root, &tracks, &[]);
+    let id = |name: &str| lj_core::track_key(&root.join("music").join(name)).0;
+    let hidden = [id("gone.mp3"), id("other.mp3")];
+    a.x.stores.hide(&hidden).unwrap();
+    open(&mut a, &root.join("elsewhere/gone.mp3"));
+    let add = |a: &mut App| {
+        a.x.snack = None;
+        let m = start(a);
+        run(a, m);
+        run(a, Message::X(X::AddFile(Af::Confirm)));
+        assert!(root.join("music/gone.mp3").is_file() && a.scanning.is_some());
+    };
+    add(&mut a);
+    assert_eq!(told(&a).as_deref(), Some(s::added_to_library()));
+    // The other song was not asked for.
+    assert!(a.x.stores.hidden_set.iter().eq([&hidden[1]]));
+
+    // The hidden list cannot be written: it stays hidden, and that is said.
+    std::fs::remove_file(root.join("music/gone.mp3")).unwrap();
+    a.x.stores.hide(&hidden).unwrap();
+    let list = (a.deps.dirs.data).join(lj_library::hidden_tracks::HIDDEN_TRACKS_FILE_NAME);
+    std::fs::remove_file(&list).unwrap();
+    std::fs::create_dir(&list).unwrap();
+    add(&mut a);
+    assert_eq!(told(&a).as_deref(), Some(s::manage_failed()));
+    let _ = std::fs::remove_dir_all(&root);
+}
