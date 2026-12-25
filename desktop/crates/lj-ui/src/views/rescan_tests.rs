@@ -763,6 +763,8 @@ fn plays(a: &mut App, song: &str, number: i64, position_ms: i64) {
     state.duration_ms = 20_000;
     state.play_number = Some(number);
     state.position_ms = position_ms;
+    // As the player's listener does: on macOS the window takes the position from there.
+    a.patch.note_position(position_ms);
     let _ = a.update(Message::Player(Box::new(state)));
 }
 
