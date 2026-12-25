@@ -393,6 +393,32 @@ fn a_queue_that_ran_out_resumes_with_the_track_smart_adds() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The queue ran out while SMART was still choosing. Next asks for the song to come, and it plays;
+/// Pause wants the silence.
+#[test]
+fn next_after_a_queue_ran_out_plays_what_smart_adds() {
+    let dir = temp_dir("smart-next-after-end");
+    let all = tracks(&dir, 4, 0.5);
+    for (command, plays) in [(Command::Next, true), (Command::Pause, false)] {
+        let (mut rig, requests) = smart_rig(None);
+        rig.send(Command::SetSmartQueueLength(1));
+        rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+        rig.send(Command::PlayTracks {
+            tracks: all.clone(),
+            index: 0,
+        });
+        let r = requests.only();
+        rig.run_ms(1_500);
+        assert!(!state(&mut rig).playing, "the queue ran out");
+        rig.send(command);
+        rig.send(answer(&r, &all[2], 1));
+        let s = state(&mut rig);
+        assert_eq!(ids(&s), ["id:t0", "id:t2"]);
+        assert_eq!((s.playing, s.queue_index), (plays, i32::from(plays)));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The whole library is SMART's again, as after a scan: it is asked once more.
 fn scanned(rig: &mut Rig, all: &[TrackDescriptor]) {
     let eligible: HashSet<TrackId> = all.iter().map(|t| t.id.clone()).collect();

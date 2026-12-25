@@ -175,6 +175,11 @@ impl SmartQueue {
         self.advance_after_planning = false;
     }
 
+    /// The queue ran out while playing, and nobody has touched it since.
+    pub(super) fn ended_while_playing(&self) -> bool {
+        self.ended_while_playing
+    }
+
     /// SMART is choosing.
     pub(super) fn planning(&self) -> bool {
         self.in_flight.is_some()
@@ -623,17 +628,24 @@ impl PlayerCore {
             self.smart.ended_while_playing,
         ) {
             self.smart.ended_while_playing = false;
-            s.play_row(row as usize, Some(StartCause::AutoAdvance), true);
+            let cause = if advance {
+                StartCause::SkipNext
+            } else {
+                StartCause::AutoAdvance
+            };
+            s.play_row(row as usize, Some(cause), true);
         } else if advance {
             s.skip_next();
         }
     }
 
     /// Next at the end of a SMART queue: moves on as soon as SMART adds the next track, if it is
-    /// choosing one ([`smart_top_up`](Self::smart_top_up)).
-    pub(super) fn smart_next_at_end(&mut self) {
+    /// choosing one ([`smart_top_up`](Self::smart_top_up)). `ran_out`: the queue had ended while
+    /// playing, and the track plays as it would have without the press.
+    pub(super) fn smart_next_at_end(&mut self, ran_out: bool) {
         if self.mode == ShuffleMode::Smart {
             self.smart.advance_after_planning = true;
+            self.smart.ended_while_playing = ran_out;
         }
     }
 

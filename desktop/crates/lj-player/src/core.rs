@@ -1028,6 +1028,8 @@ impl PlayerCore {
         ) {
             self.user_starts += 1;
         }
+        // Next asks for what SMART is choosing; every other act leaves the silence be.
+        let ran_out = matches!(command, Command::Next) && self.smart.ended_while_playing();
         if matches!(
             command,
             Command::PlayTracks { .. }
@@ -1109,7 +1111,7 @@ impl PlayerCore {
                     let moved = self.session.as_mut().is_some_and(|s| s.skip_next());
                     if !moved {
                         // SMART may be choosing the track after this one.
-                        self.smart_next_at_end();
+                        self.smart_next_at_end(ran_out);
                     }
                 }
             }
