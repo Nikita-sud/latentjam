@@ -443,3 +443,36 @@ fn a_long_book_leaves_room_for_other_undecided_pairs() {
     let found = found(&shared(tracks), |_| None, |_| Some(299_000));
     assert_eq!(found, [["Songs/a.mp3", "Songs/b.mp3"]]);
 }
+
+/// Folders as Windows writes them are told apart like any other: two copies far from each other
+/// are no parts of one release, two disc folders side by side are.
+#[test]
+fn windows_folders_are_read_as_folders() {
+    let windows = |folder: &str, disc: i32, number: i32| TrackDescriptor {
+        folder_path: Some(folder.to_owned()),
+        ..track(&format!("{disc}/song.mp3"), "Song", "Hits", number, disc)
+    };
+    let apart = |a: TrackDescriptor, b: TrackDescriptor| {
+        let tracks = shared(vec![a, b]);
+        ReleaseParts::new(&tracks).are_different(&tracks[0].id.0, &tracks[1].id.0)
+    };
+    let (new, old) = (r"D:\Music\Hits", r"D:\Old\Rips\Hits");
+    for slashes in [false, true] {
+        let written = |f: &str| {
+            if slashes {
+                f.replace('\\', "/")
+            } else {
+                f.to_owned()
+            }
+        };
+        assert!(!apart(
+            windows(&written(new), 1, 5),
+            windows(&written(old), 2, 3)
+        ));
+        let (one, two) = (r"D:\Music\Hits\CD1", r"D:\Music\Hits\CD2");
+        assert!(apart(
+            windows(&written(one), 1, 5),
+            windows(&written(two), 2, 3)
+        ));
+    }
+}

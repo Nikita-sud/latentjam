@@ -317,6 +317,14 @@ fn a_volume_brought_to_nothing_comes_back_quietly() {
     let _ = a.update(Message::Mute);
     let _ = a.update(Message::MenuAction(Action::Volume(0.05)));
     near(&a, 0.35);
+    // From the system's panel, long after a Mute.
+    let outside = |v: f32| Message::Outside(crate::Outside::Volume(v));
+    let _ = a.update(outside(0.0));
+    let _ = a.update(Message::Mute);
+    near(&a, 0.35);
+    let _ = a.update(outside(0.0));
+    let _ = a.update(Message::MenuAction(Action::Volume(0.05)));
+    near(&a, 0.05);
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }

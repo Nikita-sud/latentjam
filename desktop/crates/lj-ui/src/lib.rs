@@ -40,6 +40,8 @@ pub enum Outside {
     Raise,
     /// End the program as closing the window does (MPRIS `Quit`): the queue is saved.
     Quit,
+    /// The volume chosen in the system's panel (MPRIS `Volume`).
+    Volume(f32),
     /// SMART's status changed (`SmartService`'s `on_status`).
     SmartStatus,
 }

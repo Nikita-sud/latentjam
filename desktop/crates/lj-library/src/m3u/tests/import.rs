@@ -128,6 +128,11 @@ fn a_playlist_is_known_by_its_extension() {
     assert!(is_m3u_file_name("content://x/list.m3u?ts=1"));
     assert!(is_m3u_file_name("content://x/list.m3u#top"));
     assert!(is_m3u_file_name("C:\\Lists\\Mix.m3u8"));
+    // In a path these are no fragment and no query.
+    assert!(is_m3u_file_name("/home/me/Best #1.m3u8"));
+    assert!(is_m3u_file_name("/Music/C# mixes/road.m3u"));
+    assert!(is_m3u_file_name("/home/me/What now?.m3u"));
+    assert!(!is_m3u_file_name("/Music/C# mixes/road.mp3"));
     assert!(!is_m3u_file_name("content://media/external/audio/media/42"));
     assert!(!is_m3u_file_name("file:///sdcard/Music/song.mp3"));
     assert!(!is_m3u_file_name("content://x/notes.m3u.txt"));

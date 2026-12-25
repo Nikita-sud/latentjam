@@ -67,7 +67,7 @@ fn open_later(
 }
 
 /// Where a media-controls command goes: the player's command, or `None` once it went to the
-/// window (Raise, Quit, an opened playlist file).
+/// window (Raise, Quit, the volume, an opened playlist file).
 fn media_command(command: MediaCommand, to_window: &lj_ui::OutsideSender) -> Option<Command> {
     match command {
         MediaCommand::SetRepeat(r) => Some(Command::SetRepeat(match r {
@@ -76,7 +76,11 @@ fn media_command(command: MediaCommand, to_window: &lj_ui::OutsideSender) -> Opt
             MediaRepeat::One => RepeatMode::One,
         })),
         MediaCommand::SetShuffle(on) => Some(Command::SetShuffled(on)),
-        MediaCommand::SetVolume(v) => Some(Command::SetVolume(v)),
+        // Unmute and Volume Up are to know that it was not Mute.
+        MediaCommand::SetVolume(v) => {
+            to_window.send(lj_ui::Outside::Volume(v));
+            None
+        }
         MediaCommand::OpenFile(path) => {
             let rest = playlists_to_window(vec![path], to_window);
             (!rest.is_empty()).then_some(Command::OpenFiles(rest))
@@ -514,7 +518,7 @@ fn main() -> std::process::ExitCode {
 mod tests {
     use super::*;
 
-    /// MPRIS: loop, shuffle, volume and a file to play reach the player; Raise, Quit and a
+    /// MPRIS: loop, shuffle and a file to play reach the player; the volume, Raise, Quit and a
     /// playlist file reach the window.
     #[test]
     fn media_commands_go_to_the_player_or_the_window() {
@@ -532,10 +536,7 @@ mod tests {
             media_command(MediaCommand::SetShuffle(true), &tx),
             Some(Command::SetShuffled(true))
         ));
-        assert!(matches!(
-            media_command(MediaCommand::SetVolume(0.25), &tx),
-            Some(Command::SetVolume(v)) if v == 0.25
-        ));
+        assert!(media_command(MediaCommand::SetVolume(0.25), &tx).is_none());
         assert!(matches!(
             media_command(MediaCommand::OpenFile(song.clone()), &tx),
             Some(Command::OpenFiles(p)) if p == [song.clone()]
@@ -551,6 +552,7 @@ mod tests {
         assert_eq!(
             sent,
             [
+                "Volume(0.25)".to_string(),
                 format!("Open([{list:?}])"),
                 "Raise".to_string(),
                 "Quit".to_string()

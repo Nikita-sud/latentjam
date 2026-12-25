@@ -1324,6 +1324,12 @@ impl App {
             }
             // As closing the window: the program saves the queue once the window's loop ends.
             crate::Outside::Quit => iced::exit(),
+            crate::Outside::Volume(v) => {
+                let from = self.ps.volume;
+                self.set_volume(v);
+                self.volume_ran_down(from);
+                Task::none()
+            }
             crate::Outside::SmartStatus => self.update_smart(super::smart_page::Sp::Status),
         }
     }

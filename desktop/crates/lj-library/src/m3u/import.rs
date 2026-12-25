@@ -230,15 +230,18 @@ pub fn playlist_name_from_file_name(file_name: &str) -> Option<String> {
 }
 
 /// Whether a file or URI's name says it is an M3U playlist (`.m3u` or `.m3u8`, any case; a
-/// query or fragment aside), as the phone decides for a file opened without a useful type.
+/// URI's query or fragment aside), as the phone decides for a file opened without a useful type.
 ///
 /// Also `.vlc` (the desktop's addition): shared-mime-info's `freedesktop.org.xml` gives `*.vlc`
 /// the M3U type itself, `audio/x-mpegurl` ("Media playlist", a sub-class of `text/plain`, magic
 /// `#EXTM3U`), which the Linux launcher claims, so a file manager hands such files over as M3U.
 pub fn is_m3u_file_name(name: &str) -> bool {
-    let path = name.split(['#', '?']).next().unwrap_or("");
-    let lower = path.to_ascii_lowercase();
-    lower.ends_with(".m3u") || lower.ends_with(".m3u8") || lower.ends_with(".vlc")
+    let says_so = |name: &str| {
+        let lower = name.to_ascii_lowercase();
+        lower.ends_with(".m3u") || lower.ends_with(".m3u8") || lower.ends_with(".vlc")
+    };
+    // In a plain path `#` and `?` are letters like any other ("Best #1.m3u8").
+    says_so(name) || says_so(name.split(['#', '?']).next().unwrap_or(""))
 }
 
 /// Creates a playlist from `report`'s found tracks in file order, named as the report says or

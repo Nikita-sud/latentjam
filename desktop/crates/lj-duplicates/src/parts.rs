@@ -298,7 +298,9 @@ impl Folder {
     fn of(track: &TrackDescriptor) -> Folder {
         Folder {
             volume: track.storage_volume.clone().unwrap_or_default(),
+            // Windows writes its folders with `\`.
             path: (track.folder_path.as_deref().unwrap_or_default())
+                .replace('\\', "/")
                 .trim_matches('/')
                 .to_owned(),
         }
