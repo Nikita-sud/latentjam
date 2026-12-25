@@ -324,6 +324,7 @@ fn memory_by_owner_with_smart_over_3000_tracks() {
             removed: HashSet::new(),
             pool: None,
             may_continue: true,
+            taken: Some(token - 1),
         };
         app.deps.smart.planner().plan(request);
         loop {

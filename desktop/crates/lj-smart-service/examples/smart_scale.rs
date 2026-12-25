@@ -306,6 +306,7 @@ fn plan(stand: &Stand, n: usize, dir: &Path) {
             removed: HashSet::new(),
             pool: None,
             may_continue: false,
+            taken: None,
         };
         let at = if s == 0 && warm.is_none() {
             started

@@ -112,6 +112,7 @@ fn smart_plays_the_tapped_track_and_tops_up_one_track_at_a_time() {
     let second = requests.only();
     assert_eq!(second.seed.id, id("t4"));
     assert_eq!(second.recent_ids, vec![id("t2")]);
+    assert_eq!((first.taken, second.taken), (None, Some(first.token)));
     assert!(
         !state(&mut rig).smart_planning,
         "a track is queued after the playing one"
@@ -148,6 +149,7 @@ fn an_answer_for_a_queue_that_changed_is_dropped() {
     // The pass after it plans from the new tail.
     let second = requests.only();
     assert_eq!(second.seed.id, id("t3"));
+    assert_eq!(second.taken, None, "SMART learns that it was not taken");
     // An old token changes nothing; a track already queued is not appended.
     rig.send(answer(&first, &all[2], 1));
     assert_eq!(ids(&state(&mut rig)), vec!["id:t0", "id:t3"]);

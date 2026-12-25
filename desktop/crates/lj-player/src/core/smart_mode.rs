@@ -62,6 +62,8 @@ pub(super) struct SmartQueue {
     epoch: u64,
     in_flight: Option<InFlight>,
     next_token: u64,
+    /// The last answer whose track joined the queue.
+    taken: Option<u64>,
     /// SMART had nothing to add after this tail at this generation: not asked again until either
     /// moves.
     stalled: Option<(i64, TrackId)>,
@@ -91,6 +93,7 @@ impl SmartQueue {
             epoch: 0,
             in_flight: None,
             next_token: 1,
+            taken: None,
             stalled: None,
             advance_after_planning: false,
             ended_while_playing: false,
@@ -560,6 +563,7 @@ impl PlayerCore {
             removed: self.smart.removed_ids.clone(),
             pool,
             may_continue,
+            taken: self.smart.taken,
         };
         if let Some(planner) = self.planner.as_mut() {
             planner.plan(request);
@@ -594,6 +598,7 @@ impl PlayerCore {
         let id = track.id.clone();
         grown.push(track.clone());
         self.apply_queue(grown, index);
+        self.smart.taken = Some(answer.token);
         if answer.continuation {
             self.smart.continuation_ids.insert(id.clone());
             self.smart.continuations_dirty = true;
