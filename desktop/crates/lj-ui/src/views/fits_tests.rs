@@ -606,3 +606,33 @@ fn a_deep_folders_trail_keeps_the_open_folders_name() {
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A file's name longer than a line is broken, not drawn past its box, where its end tells it
+/// from others.
+#[test]
+fn a_long_file_name_is_shown_to_its_end() {
+    use crate::app::extra::{Info, Snack};
+    let root = scratch("fits-path");
+    let r = renderer();
+    let mut a = window(&root);
+    let name = "Long_name_of_a_file_".repeat(12);
+    a.x.dialog = Some(Dialog::Info(Info {
+        song: Arc::new(tracks()[0].clone()),
+        rows: vec![(s::info_file(), name.clone())],
+        loading: false,
+    }));
+    let snack = format!("{name}!");
+    a.x.snack = Some(Snack {
+        id: 1,
+        text: snack.clone(),
+        undo: None,
+        edit: None,
+    });
+    let laid = Laid::of(&r, &a);
+    laid.whole(&name, BODY, "Information");
+    laid.whole(&snack, BODY, "the snackbar");
+    let wrong = WRONG.take();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}

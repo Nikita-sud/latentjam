@@ -139,3 +139,31 @@ fn about_opens_the_source_and_the_problem_page() {
     a.deps.player.shutdown();
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The list of what SMART leaves out names a song that is hidden too, by its title, and goes only
+/// after a question.
+#[test]
+fn exclusions_are_named_and_cleared_after_a_question() {
+    let root = scratch("exclusions-list");
+    let r = renderer();
+    let mut a = open(&root, Section::Smart);
+    let lib = crate::app::library::Lib::build(a.x.scanned.clone());
+    let _ = a.update(Message::LibraryReady(a.scan_generation, Arc::new(lib)));
+    let hidden = (a.lib.core.iter()).position(|t| t.id.0 == "s01").unwrap();
+    let _ = a.update(Message::X(X::ExcludeTrack(hidden)));
+    // Hidden since: the library shows it no more.
+    a.lib = Default::default();
+    let said = |a: &App, words: &str| texts(&r, a).iter().any(|(t, _)| t.starts_with(words));
+    assert!(said(&a, "Sound check 2") && !said(&a, "s01"));
+
+    let sent = press(&r, &a, s::exclusions_clear()).unwrap();
+    for m in sent {
+        let _ = a.update(m);
+    }
+    assert!(matches!(a.x.dialog, Some(Dialog::ClearExclusions)));
+    assert!(a.x.stores.track_excluded("s01"));
+    let _ = a.update(Message::X(X::ClearExclusions));
+    assert!(a.x.dialog.is_none() && !a.x.stores.track_excluded("s01"));
+    a.deps.player.shutdown();
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -95,6 +95,8 @@ fn wrapped<'a>(s: impl text::IntoFragment<'a>, ty: Type, color: Color) -> text::
         .size(ty.size)
         .line_height(text::LineHeight::Absolute(ty.line.into()))
         .font(ty.font)
+        // A long word (a file's name) goes on in the next line instead of out of its box.
+        .wrapping(text::Wrapping::WordOrGlyph)
         .color(color)
 }
 

@@ -13,7 +13,7 @@ use iced::{Alignment, Background, Color, Length, Padding};
 
 use super::pages::{card, main_area, setting_row, setting_words, Head};
 use super::El;
-use crate::app::extra::{Section, X};
+use crate::app::extra::{hidden_rows, Section, X};
 use crate::app::{App, Message};
 use crate::settings::ThemePref;
 use crate::strings as s;
@@ -1317,24 +1317,24 @@ fn exclusions<'a>(app: &'a App) -> El<'a> {
         .spacing(12)
         .align_y(Alignment::Center)
     };
-    for id in ex.track_ids.iter() {
-        let words = app
-            .lib
-            .by_id
-            .get(id.as_str())
-            .and_then(|&i| app.lib.core.get(i))
-            .map_or_else(
-                || id.as_str().to_string(),
-                |t| match t.artists.is_empty() {
-                    true => t.title.clone(),
-                    false => crate::i18n::join(&[&t.title, &t.artists.join(", ")], " \u{2014} "),
-                },
-            );
+    let of = Some((app.x.stores.exclusions_revision, app.lib.build));
+    let mut rows = app.x.exclusion_rows.borrow_mut();
+    if rows.0 != of {
+        let ids: std::collections::BTreeSet<String> = (ex.track_ids.iter())
+            .map(|id| id.as_str().to_string())
+            .collect();
+        *rows = (of, hidden_rows(&app.x.scanned, &ids));
+    }
+    for t in &rows.1 {
+        let words = match t.artist.is_empty() {
+            true => t.title.clone(),
+            false => crate::i18n::join(&[&t.title, &t.artist], " \u{2014} "),
+        };
         list = list.push(back(
             words,
             Icon::Block,
             s::include_track(),
-            Message::X(X::IncludeTrackId(id.as_str().to_string())),
+            Message::X(X::IncludeTrackId(t.id.clone())),
         ));
     }
     for artist in ex.artists.iter() {
@@ -1362,7 +1362,7 @@ fn exclusions<'a>(app: &'a App) -> El<'a> {
                 s::exclusions_clear(),
                 None,
                 36.0,
-                (!empty).then_some(Message::X(X::ClearExclusions))
+                (!empty).then_some(Message::X(X::AskClearExclusions))
             ),
         ]
         .spacing(12)

@@ -301,3 +301,24 @@ fn a_window_resized_fast_is_asked_one_question_at_a_time() {
     assert_eq!(questions(done), 0);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The name the empty field shows is the one the playlist gets, in the window's language.
+#[test]
+fn a_playlist_without_a_name_is_called_as_its_field_says() {
+    use crate::i18n::{set, Lang};
+    let root = scratch("edit-untitled");
+    let (mut a, _) = window_over(&root, &[], &[]);
+    set(Lang::De);
+    a.x.dialog = Some(Dialog::Name {
+        rename: None,
+        songs: Vec::new(),
+        value: "  ".into(),
+        failed: false,
+    });
+    let _ = a.update(Message::X(X::Submit));
+    let shown = crate::strings::untitled_playlist();
+    set(Lang::En);
+    assert_ne!(shown, crate::strings::untitled_playlist());
+    assert_eq!(a.x.stores.playlist_list[0].name, shown);
+    let _ = std::fs::remove_dir_all(&root);
+}

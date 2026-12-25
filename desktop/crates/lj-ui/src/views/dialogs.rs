@@ -301,7 +301,7 @@ fn info_dialog<'a>(app: &'a App, f: &Frame, info: &'a crate::app::extra::Info) -
         rows = rows.push(
             row![
                 container(label(k.to_string(), SECONDARY, p.dim)).width(Length::Fixed(130.0)),
-                container(text(v.clone()).size(14).color(p.on)).width(Length::Fill),
+                container(broken(v.clone()).color(p.on)).width(Length::Fill),
             ]
             .spacing(12),
         );
@@ -472,6 +472,11 @@ fn tag_fields<'a>(app: &'a App, form: &'a TagForm, saving: bool, wide: bool) -> 
     }
     col = col.push(lyrics_field(app, form, saving));
     col.into()
+}
+
+/// Words with a file's path in them: a name too long for a line is broken, its end is seen.
+fn broken<'a>(words: String) -> text::Text<'a> {
+    text(words).size(14).wrapping(text::Wrapping::WordOrGlyph)
 }
 
 /// The lyrics with their lines, taller as they are until it scrolls.
@@ -990,6 +995,16 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
                 (Kind::Filled, s::restore(), X::RestoreHidden),
             ],
         ),
+        Dialog::ClearExclusions => question(
+            app,
+            f,
+            s::exclusions_clear(),
+            s::exclusions_body(),
+            vec![
+                (Kind::Text, s::cancel(), X::Cancel),
+                (Kind::Filled, s::clear(), X::ClearExclusions),
+            ],
+        ),
         Dialog::ClearSearches => question(
             app,
             f,
@@ -1487,7 +1502,7 @@ fn failures_dialog<'a>(app: &'a App, f: &Frame) -> El<'a> {
     for fl in st.failures.iter().take(FAILURES_SHOWN) {
         rows = rows.push(
             column![
-                text(fl.path.clone()).size(14).color(p.on),
+                broken(fl.path.clone()).color(p.on),
                 para(s::analysis_failure_reason(fl.reason), SECONDARY, p.dim),
                 buttons(vec![
                     small(
@@ -1589,7 +1604,7 @@ pub fn snackbar<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
     } else {
         Color::from_rgb8(0xF4, 0xEF, 0xF4)
     };
-    let mut r = row![container(text(snack.text.clone()).size(14).color(fg)).width(Length::Fill)]
+    let mut r = row![container(broken(snack.text.clone()).color(fg)).width(Length::Fill)]
         .spacing(12)
         .align_y(Alignment::Center);
     if snack.undo.is_some() {

@@ -971,7 +971,12 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
                 .push(chips(app));
             let mut right = column![];
             if d.overview.plays == 0 {
-                left = left.push(card(app, "", note(app, s::stats_empty())));
+                let words = if app.first_reading() {
+                    s::reading_library()
+                } else {
+                    s::stats_empty()
+                };
+                left = left.push(card(app, "", note(app, words)));
             } else {
                 left = left.extend([hero(app, d), rhythm(app, d), new_and_familiar(app, d)]);
                 right = right.extend([when(app, d), top(app, d), how(app, d)]);

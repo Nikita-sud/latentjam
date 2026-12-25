@@ -4,7 +4,7 @@
 //! One line of text that ends in "…" when it does not fit: iced 0.14 draws an unwrapped line
 //! past its bounds, so the cut is measured here. The text is shaped at full length once; when it
 //! is wider than the room, the longest prefix that fits together with "…" is found by bisection
-//! over character boundaries. Results are kept in a small shared cache, so rows coming back into
+//! between whole letters, as they are read (an accent or an emoji's parts stay with it). Results are kept in a small shared cache, so rows coming back into
 //! view during scrolling do not measure again.
 
 use std::borrow::Cow;
@@ -20,6 +20,7 @@ use iced::advanced::widget::{tree, Tree, Widget};
 use iced::alignment;
 use iced::mouse;
 use iced::{Color, Element, Font, Length, Pixels, Rectangle, Size};
+use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::i18n::{reads_rtl, rtl, FSI, PDI};
 use crate::theme::Type;
@@ -38,7 +39,11 @@ pub fn ellipsize<'a>(
     if measure(text) <= max {
         return Cow::Borrowed(text);
     }
-    let cuts: Vec<usize> = text.char_indices().map(|(i, _)| i).skip(1).collect();
+    let cuts: Vec<usize> = text
+        .grapheme_indices(true)
+        .map(|(i, _)| i)
+        .skip(1)
+        .collect();
     let candidate = |cut: usize| {
         let mut s = text[..cut].trim_end().to_string();
         // Cut inside a piece with its own direction: the "…" belongs to the line, at its end.
@@ -388,6 +393,25 @@ mod tests {
         // Cyrillic and CJK are several bytes per character.
         assert_eq!(ellipsize("Группа крови", 50.0, w), "Груп…");
         assert_eq!(ellipsize("テスト曲 440 Hz", 30.0, w), "テス…");
+    }
+
+    #[test]
+    fn a_letter_of_several_characters_is_not_cut_apart() {
+        // A family of four people, a flag, an accent of its own, a Devanagari syllable.
+        for letter in [
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}",
+            "\u{1F1FA}\u{1F1E6}",
+            "e\u{301}",
+            "\u{915}\u{93F}",
+        ] {
+            let text = format!("ab{letter}cdefgh");
+            let whole = format!("ab{letter}\u{2026}");
+            for px in 0..=text.chars().count() {
+                let cut = ellipsize(&text, px as f32 * 10.0, w).into_owned();
+                let apart = cut.len() > "ab\u{2026}".len() && cut.len() < whole.len();
+                assert!(!apart, "{letter:?} at {px}: {cut:?}");
+            }
+        }
     }
 
     #[test]

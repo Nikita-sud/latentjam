@@ -53,6 +53,8 @@ cosmic-text = "0.15.0"
 # The script of a run, to give each script its own face (`fonts`); already in the build:
 # cosmic-text splits text into runs by it.
 unicode-script = "0.5"
+# Where a clipped line may be cut; already in the build with iced's text.
+unicode-segmentation = "1.14"
 # Embedded covers: only the two formats covers come in, no other decoder.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 

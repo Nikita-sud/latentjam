@@ -267,7 +267,9 @@ pub(super) fn card_view<'a>(app: &'a App, room: f32) -> El<'a> {
         ));
     } else if d.groups.is_empty() {
         body = body
-            .push(if d.coverage.partial() {
+            .push(if app.first_reading() {
+                para(s::reading_library(), BODY, p.on)
+            } else if d.coverage.partial() {
                 compared(app)
             } else {
                 para(s::dup_empty(), BODY, p.on)
@@ -319,7 +321,7 @@ pub(super) fn card_view<'a>(app: &'a App, room: f32) -> El<'a> {
             body = body.push(compared(app));
         }
         body = body.push(label(
-            s::dup_groups().to_uppercase(),
+            crate::i18n::upper(s::dup_groups()),
             Type::new(12.0, 16.0, crate::theme::MEDIUM),
             p.dim,
         ));

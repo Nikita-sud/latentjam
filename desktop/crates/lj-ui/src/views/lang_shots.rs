@@ -681,6 +681,12 @@ fn m3u_files_are_reported_then_imported_and_exported() {
         let _ = a.update(Message::LibraryReady(generation, lib));
         assert!(a.scanning.is_none());
         assert!(a.x.m3u_waiting.is_empty(), "taken once the library is here");
+        // A later scan may bring the songs of a folder just added: the file waits for it too.
+        a.scanning = Some(Default::default());
+        let _ = a.update(Message::M3u(M3::Open(vec![mix.clone()])));
+        assert_eq!(a.x.m3u_waiting, std::slice::from_ref(&mix));
+        a.x.m3u_waiting.clear();
+        a.scanning = None;
     }
 
     let offer = read_files(std::slice::from_ref(&mix), &a.lib.tracks);

@@ -333,22 +333,16 @@ impl App {
                     Page::Statistics => self.load_history(),
                     _ => Task::none(),
                 };
-                let duplicates = Task::batch([
+                Task::batch([
                     left,
                     stats,
                     lyrics,
                     self.duplicates_after_library(),
                     self.listens_after_library(),
                     self.backup_after_library(),
-                ]);
-                if self.scanning.is_none() && !self.x.m3u_waiting.is_empty() {
-                    let waiting = std::mem::take(&mut self.x.m3u_waiting);
-                    return Task::batch([
-                        duplicates,
-                        self.update_m3u(super::m3u::M3::Open(waiting)),
-                    ]);
-                }
-                duplicates
+                    self.m3u_after_library(),
+                    self.add_after_library(),
+                ])
             }
             Message::AddFolder => super::chooser::ask(
                 lj_platform::pick_folder(crate::strings::add_folder()),

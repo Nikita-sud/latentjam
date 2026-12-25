@@ -165,6 +165,8 @@ pub enum Dialog {
     Output,
     /// "Restore all" hidden tracks?
     RestoreHidden,
+    /// "Clear all exclusions"?
+    ClearExclusions,
     /// Turning "Recent searches" off: keep or delete the ones there.
     SearchesOff,
     ClearSearches,
@@ -379,6 +381,8 @@ pub enum X {
     IncludeTrackId(String),
     /// Settings' exclusions list: let this artist back in.
     IncludeArtist(String),
+    /// Asks before every exclusion goes.
+    AskClearExclusions,
     ClearExclusions,
     /// "How SMART works".
     HowSmart,
@@ -443,6 +447,8 @@ pub struct State {
     pub pl_drag: Option<usize>,
     /// The playlist lifted on the Playlists page, by its id: others may come before it meanwhile.
     pub pl_lifted: Option<String>,
+    /// Settings' excluded tracks by title, and the exclusions and the library they are of.
+    pub exclusion_rows: std::cell::RefCell<(Option<(u64, u64)>, Vec<HiddenRow>)>,
     /// What the Playlists page's rows say.
     pub playlist_summaries: std::cell::RefCell<crate::views::playlists::Summaries>,
     /// The scan `scanned` is from (`scan_generation` then).
@@ -477,9 +483,13 @@ pub struct State {
     pub docs: [Option<PathBuf>; 5],
     /// Files dropped on the window and not taken yet (`M3::DropsDone`).
     pub dropped: Vec<PathBuf>,
-    /// Playlist files that came before the first library was read (opened with the program
-    /// at its start): they are looked up once the library is here (`LibraryReady`).
+    /// Playlist files that came while the library was being read: they are looked up once it is
+    /// here (`LibraryReady`).
     pub m3u_waiting: Vec<PathBuf>,
+    /// Exports whose songs were not all known yet, for the same moment.
+    pub m3u_exports_waiting: Vec<(Arc<super::m3u::Asked>, PathBuf)>,
+    /// The file "Add to library" was asked for before the first scan ended.
+    pub add_waiting: Option<PathBuf>,
     /// The library was last built while the hidden tracks could not be read (never read in this
     /// run): the listener was told so once (`hidden_unreadable`), not at every rebuild.
     pub hidden_unread_said: bool,
@@ -528,6 +538,7 @@ impl State {
             stores,
             scanned: Arc::from(Vec::new()),
             hidden_rows: Vec::new(),
+            exclusion_rows: Default::default(),
             hidden_shown: HIDDEN_STEP,
             eq_scale: std::cell::Cell::new(EQ_SCALE_MIN),
             plays: Arc::new(Plays::default()),
@@ -575,6 +586,8 @@ impl State {
             },
             dropped: Vec::new(),
             m3u_waiting: Vec::new(),
+            m3u_exports_waiting: Vec::new(),
+            add_waiting: None,
             hidden_unread_said: false,
             exclusions_unread_said: false,
             unread_notice: None,
@@ -667,8 +680,8 @@ fn flat_folders(tree: &FolderTree, dir: SongSortDirection) -> Vec<Arc<FolderNode
 /// How many hidden tracks the list shows at first, and more at each "Show more".
 pub const HIDDEN_STEP: usize = 100;
 
-/// The hidden tracks by title; one whose file the last scan did not see, by its file's name.
-fn hidden_rows(scanned: &[lj_core::Track], hidden: &BTreeSet<String>) -> Vec<HiddenRow> {
+/// The hidden tracks (or those left out of SMART) by title; one whose file the last scan did not see, by its file's name.
+pub fn hidden_rows(scanned: &[lj_core::Track], hidden: &BTreeSet<String>) -> Vec<HiddenRow> {
     if hidden.is_empty() {
         return Vec::new();
     }
@@ -2828,13 +2841,20 @@ impl App {
             }
             X::IncludeTrackId(id) => self.include(Some(&id), None),
             X::IncludeArtist(name) => self.include(None, Some(&name)),
-            X::ClearExclusions => match self.x.stores.clear_exclusions() {
-                Ok(()) => Task::none(),
-                Err(e) => {
-                    eprintln!("[ui] SMART exclusions not cleared: {e}");
-                    self.snack(s::exclusion_failed().to_string(), None)
+            X::AskClearExclusions => {
+                self.x.dialog = Some(Dialog::ClearExclusions);
+                Task::none()
+            }
+            X::ClearExclusions => {
+                self.x.dialog = None;
+                match self.x.stores.clear_exclusions() {
+                    Ok(()) => Task::none(),
+                    Err(e) => {
+                        eprintln!("[ui] SMART exclusions not cleared: {e}");
+                        self.snack(s::exclusion_failed().to_string(), None)
+                    }
                 }
-            },
+            }
             X::HowSmart => {
                 self.x.dialog = Some(Dialog::HowSmart);
                 Task::none()
@@ -3096,7 +3116,15 @@ impl App {
                         self.rebuild();
                         Task::none()
                     }
-                    None => match self.x.stores.create_playlist(&name, &songs) {
+                    None => match self.x.stores.create_playlist(
+                        // Left empty: the name the field showed.
+                        if name.is_empty() {
+                            s::untitled_playlist()
+                        } else {
+                            name.as_str()
+                        },
+                        &songs,
+                    ) {
                         Ok(pl) => {
                             if self.page == Page::Playlists {
                                 self.rebuild();

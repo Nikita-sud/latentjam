@@ -53,7 +53,22 @@ pub(super) fn section<'a>(app: &'a App) -> El<'a> {
             free.then_some(Message::Listens(Ls::Pick)),
         )),
     };
-    let waits = (app.backup.waits()).then(|| label(s::reading_library(), BODY, p.on));
+    let waits = (app.backup.waits()).then(|| {
+        row![
+            label(s::reading_library(), BODY, p.on),
+            kind_button(
+                look,
+                Kind::Text,
+                s::cancel(),
+                None,
+                36.0,
+                Some(bk(Bk::CancelWait))
+            ),
+        ]
+        .spacing(12)
+        .align_y(iced::Alignment::Center)
+        .wrap()
+    });
     column![
         card(
             app,

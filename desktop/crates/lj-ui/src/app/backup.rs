@@ -58,6 +58,8 @@ pub enum Bk {
     /// The warning's "Replace".
     Replace,
     Restored(Arc<Restored>),
+    /// What was chosen and waits for the library is let go.
+    CancelWait,
 }
 
 /// The sections of the restore's question, in the phone's order.
@@ -660,6 +662,12 @@ impl App {
 
     pub(super) fn update_backup(&mut self, b: Bk) -> Task<Message> {
         match b {
+            Bk::CancelWait => {
+                if self.backup.waiting.take().is_some() {
+                    self.backup.busy = false;
+                }
+                Task::none()
+            }
             Bk::Export => {
                 if self.transfer_busy() {
                     return Task::none();

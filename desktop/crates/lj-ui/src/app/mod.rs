@@ -1179,6 +1179,11 @@ impl App {
         )
     }
 
+    /// No song is known yet because the library is being read: nothing is "empty" for now.
+    pub fn first_reading(&self) -> bool {
+        self.scanning.is_some() && self.lib.core.is_empty()
+    }
+
     pub fn start_scan(&mut self) -> Task<Message> {
         let (tx, rx) = mpsc::unbounded();
         self.scanning = Some(ScanProgress::default());

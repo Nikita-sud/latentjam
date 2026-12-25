@@ -942,6 +942,7 @@ fn a_dialogs_buttons_fit_in_every_language() {
         Box::new(|| Dialog::AnalysisRetry(None)),
         Box::new(|| Dialog::Output),
         Box::new(|| Dialog::RestoreHidden),
+        Box::new(|| Dialog::ClearExclusions),
         Box::new(|| Dialog::SearchesOff),
         Box::new(|| Dialog::ClearSearches),
         Box::new(|| Dialog::AnalysisFailures),

@@ -21,7 +21,7 @@ use lj_core::{AppDirs, Track, TrackId};
 use lj_player::{Player, PlayerConfig, PlayerCore};
 
 use crate::app::backup::{self, Bk};
-use crate::app::extra::{Dialog, Section, X};
+use crate::app::extra::{Dialog, PlRef, Section, X};
 use crate::app::library::Lib;
 use crate::app::{App, Message, Page};
 use crate::strings as s;
@@ -630,6 +630,21 @@ fn a_backup_asked_for_while_the_library_is_read_waits_for_it() {
     assert!(finish(task).is_empty());
     assert!(a.backup.busy && !target.exists());
     assert!(shows(&r, &a, s::reading_library()));
+    // It can be let go meanwhile, and then nothing is written.
+    let cancel = click_text(&r, &a, s::cancel());
+    assert!(
+        matches!(cancel.as_slice(), [Message::Backup(Bk::CancelWait)]),
+        "{cancel:?}"
+    );
+    take(&mut a, cancel);
+    assert!(!a.transfer_busy() && !shows(&r, &a, s::reading_library()));
+    read(&mut a);
+    assert!(!target.exists());
+
+    a.x.scanned = Arc::from(Vec::new());
+    a.scanning = Some(Default::default());
+    let _ = a.update(Message::Backup(Bk::ExportTo(Some(target.clone()))));
+    assert!(a.backup.busy);
     read(&mut a);
     assert!(!a.backup.busy);
     let written = lj_backup::read_backup(&target).expect("a backup");
@@ -651,6 +666,71 @@ fn a_backup_asked_for_while_the_library_is_read_waits_for_it() {
     let playlist = &a.x.stores.playlist_list;
     assert_eq!(playlist.len(), 1, "{playlist:?}");
     assert_eq!(playlist[0].track_ids, ["d00", "d02"]);
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A playlist exported while the library is being read is written once its songs are known, not
+/// without them; one whose songs are all known is written at once.
+#[test]
+fn a_playlist_exported_while_the_library_is_read_keeps_its_songs() {
+    use crate::app::m3u::{Asked, M3};
+    let root = scratch("m3u-wait");
+    let mut a = window(&root);
+    let asked = Arc::new(Asked {
+        name: "Mix".into(),
+        ids: vec!["d01".into(), "d02".into()],
+        relative: false,
+    });
+    let to = |path: &PathBuf| Message::M3u(M3::ExportTo(asked.clone(), Some(path.clone())));
+    let (known, early) = (root.join("known.m3u8"), root.join("early.m3u8"));
+    a.scanning = Some(Default::default());
+    let task = a.update(to(&known));
+    take(&mut a, finish(task));
+    assert!(known.exists() && a.x.m3u_exports_waiting.is_empty());
+
+    let songs = std::mem::replace(&mut a.x.scanned, Arc::from(Vec::new()));
+    a.lib = Default::default();
+    let _ = a.update(to(&early));
+    assert_eq!(snack(&a), Some(s::reading_library()));
+    assert!(!early.exists());
+    a.x.scanned = songs.clone();
+    let lib = Arc::new(Lib::build(songs));
+    let task = a.update(Message::LibraryReady(a.scan_generation, lib));
+    take(&mut a, finish(task));
+    let same = |p: &PathBuf| std::fs::read_to_string(p).expect("a playlist file");
+    assert!(same(&early).contains("d02.flac"));
+    assert_eq!(same(&early), same(&known));
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// While the first scan runs nothing is said to be empty.
+#[test]
+fn pages_without_songs_yet_say_the_library_is_being_read() {
+    let root = scratch("first-scan");
+    let r = renderer();
+    let mut a = window(&root);
+    a.x.stores
+        .create_playlist("Mix", &["d01".to_string()])
+        .unwrap();
+    let id = a.x.stores.playlist_list[0].id.clone();
+    a.lib = Default::default();
+    a.x.scanned = Arc::from(Vec::new());
+    a.dups.asked = true;
+    let _ = a.update(Message::X(X::Section(Section::Library)));
+    for (page, empty) in [
+        (Page::Playlist(PlRef::User(id)), s::playlist_empty()),
+        (Page::Settings, s::dup_empty()),
+    ] {
+        let _ = a.update(Message::Go(page));
+        a.scanning = Some(Default::default());
+        let at = format!("{:?}", a.page);
+        assert!(shows(&r, &a, s::reading_library()), "{at}");
+        assert!(!shows(&r, &a, empty), "{at}");
+        a.scanning = None;
+        assert!(shows(&r, &a, empty), "{at}");
+    }
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }

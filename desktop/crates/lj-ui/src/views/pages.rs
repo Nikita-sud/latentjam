@@ -1197,7 +1197,11 @@ pub(super) fn card<'a>(app: &'a App, title: &str, inner: El<'a>) -> El<'a> {
         column![inner]
     } else {
         column![
-            label(title.to_uppercase(), Type::new(12.0, 16.0, MEDIUM), p.dim),
+            label(
+                crate::i18n::upper(title),
+                Type::new(12.0, 16.0, MEDIUM),
+                p.dim
+            ),
             inner
         ]
         .spacing(12)

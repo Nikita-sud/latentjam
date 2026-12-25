@@ -1822,6 +1822,7 @@ dependencies = [
  "serde_json",
  "tiny-skia",
  "unicode-script",
+ "unicode-segmentation",
  "windows-sys 0.61.2",
 ]
 

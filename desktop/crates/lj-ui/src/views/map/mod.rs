@@ -433,6 +433,15 @@ fn legend<'a>(app: &'a App, l: MapLens) -> El<'a> {
     }
 }
 
+/// How many tracks a region has, and how many of them were never played, if any.
+fn size(tracks: i32, never_played: i32) -> String {
+    let mut line = vec![s::tracks(tracks.max(0) as usize)];
+    if never_played > 0 {
+        line.push(s::map_region_unplayed(never_played));
+    }
+    crate::i18n::dots(&line)
+}
+
 /// The selected region: its name (the region list under it), its size, and what to do with it.
 fn region_card<'a>(app: &'a App) -> El<'a> {
     let p = app.look.p;
@@ -466,16 +475,7 @@ fn region_card<'a>(app: &'a App) -> El<'a> {
         iced::widget::tooltip::Position::Top,
     );
     let lens = app.map.lens();
-    let mut facts_line =
-        facts.map_or_else(String::new, |r| s::tracks(r.track_count.max(0) as usize));
-    if lens == MapLens::NeverPlayed {
-        if let Some(r) = facts {
-            facts_line = format!(
-                "{facts_line} \u{b7} {}",
-                s::map_region_unplayed(r.never_played)
-            );
-        }
-    }
+    let facts_line = facts.map_or_else(String::new, |r| size(r.track_count, r.never_played));
     let mut col = column![picker, label(facts_line, SECONDARY, p.dim),]
         .spacing(4)
         .width(Length::Fill);
@@ -532,4 +532,16 @@ fn region_card<'a>(app: &'a App) -> El<'a> {
         .width(Length::Fill)
         .style(styles::rounded(p.cont, look.r(16.0)))
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_region_says_how_much_of_it_was_never_played_when_some_was_not() {
+        assert_eq!(size(12, 0), s::tracks(12));
+        let line = size(12, 3);
+        assert!(line.contains(&s::tracks(12)) && line.contains(&s::map_region_unplayed(3)));
+    }
 }

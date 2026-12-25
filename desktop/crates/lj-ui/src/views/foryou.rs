@@ -17,7 +17,7 @@ use crate::app::foryou::{
     HEADING_H, HERO_BLOCK, HERO_COVER, HERO_H, HERO_MAX, ROW_PAD, SECTION_H,
 };
 use crate::app::{App, Message, MAIN_LIST};
-use crate::i18n::{dots, rtl};
+use crate::i18n::{dots, rtl, upper};
 use crate::strings as s;
 use crate::theme::styles::{self, Kind};
 use crate::theme::{alpha, Type, BODY, MEDIUM, SECONDARY, SEMIBOLD};
@@ -37,30 +37,28 @@ fn fy(m: Fy) -> Message {
 /// A row's heading (`ForYouSection.title()`): the words in capitals, an artist's name as written.
 fn heading(section: &ForYouSection) -> String {
     match section.kind {
-        ForYouSectionKind::Continue => s::for_you_continue().to_uppercase(),
-        ForYouSectionKind::Daypart => match section.daypart {
+        ForYouSectionKind::Continue => upper(s::for_you_continue()),
+        ForYouSectionKind::Daypart => upper(match section.daypart {
             Some(ForYouDaypart::Morning) => s::for_you_mornings(),
             Some(ForYouDaypart::Day) => s::for_you_afternoons(),
             Some(ForYouDaypart::Evening) => s::for_you_evenings(),
             Some(ForYouDaypart::Night) | None => s::for_you_late_nights(),
-        }
-        .to_uppercase(),
-        ForYouSectionKind::WorthRevisiting => s::for_you_worth_revisiting().to_uppercase(),
+        }),
+        ForYouSectionKind::WorthRevisiting => upper(s::for_you_worth_revisiting()),
         ForYouSectionKind::OnARoll => {
             s::for_you_on_repeat(section.subject.as_deref().unwrap_or_default())
         }
-        ForYouSectionKind::Worlds => s::for_you_worlds().to_uppercase(),
-        ForYouSectionKind::NeverPlayed => s::for_you_never_played().to_uppercase(),
+        ForYouSectionKind::Worlds => upper(s::for_you_worlds()),
+        ForYouSectionKind::NeverPlayed => upper(s::for_you_never_played()),
     }
 }
 
 fn kicker(k: &ForYouKicker) -> String {
-    match k {
+    upper(&match k {
         ForYouKicker::Resume => s::for_you_resume().to_string(),
         ForYouKicker::PlayedTimes(n) => s::for_you_played_times(*n),
         ForYouKicker::NeverPlayed => s::for_you_never_played().to_string(),
-    }
-    .to_uppercase()
+    })
 }
 
 /// A card's second line: the artist, and why the card is here.
@@ -474,4 +472,19 @@ pub fn mix<'a>(app: &'a App, f: &Frame) -> El<'a> {
             .into(),
         true,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::{set, Lang};
+
+    #[test]
+    fn capitals_are_the_languages_own() {
+        set(Lang::Tr);
+        let words = kicker(&ForYouKicker::NeverPlayed);
+        set(Lang::En);
+        assert_eq!(words, "HİÇ ÇALINMADI");
+        assert_eq!(kicker(&ForYouKicker::NeverPlayed), "NEVER PLAYED");
+    }
 }

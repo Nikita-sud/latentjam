@@ -89,6 +89,11 @@ fn failed_words(e: &io::Error, folder: &Path) -> String {
 impl App {
     pub(super) fn update_add_file(&mut self, a: Af) -> Task<Message> {
         match a {
+            // Which songs the library has is not known yet.
+            Af::Start(file) if self.scanning.is_some() && !self.x.scanned_once => {
+                self.x.add_waiting = Some(file);
+                self.tell(s::reading_library().to_string())
+            }
             Af::Start(file) => {
                 let id = lj_core::track_key(&file);
                 if self.x.scanned.iter().any(|t| t.id == id) {
@@ -173,6 +178,17 @@ impl App {
                     }
                 }
             }
+        }
+    }
+
+    /// The library has been read for the first time: the file that waited for it goes on.
+    pub(super) fn add_after_library(&mut self) -> Task<Message> {
+        if self.scanning.is_some() {
+            return Task::none();
+        }
+        match self.x.add_waiting.take() {
+            Some(file) => self.update_add_file(Af::Start(file)),
+            None => Task::none(),
         }
     }
 

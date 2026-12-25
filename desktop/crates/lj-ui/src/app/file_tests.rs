@@ -14,6 +14,7 @@ use lj_player::TrackDescriptor;
 use super::add_file::Af;
 use super::delete_tests::{finish, press, renderer, scratch, shows, song, tracks, window};
 use super::extra::{Dialog, FileTrouble, X};
+use super::library::Lib;
 use super::*;
 use crate::strings as s;
 use crate::ui::menu::Entry;
@@ -103,6 +104,7 @@ fn a_file_from_outside_is_copied_into_the_library_only_after_a_yes() {
     let tracks = tracks(&root);
     let r = renderer();
     let (mut a, _) = window(&root, &tracks, &[]);
+    a.x.scanned_once = true;
     let music = root.join("music");
     let other = root.join("more music");
     std::fs::create_dir_all(&other).unwrap();
@@ -169,6 +171,7 @@ fn a_copy_is_stopped_by_cancel_and_a_failure_is_told() {
     let root = scratch("add-stop");
     let tracks = tracks(&root);
     let (mut a, _) = window(&root, &tracks, &[]);
+    a.x.scanned_once = true;
     let r = renderer();
     let file = root.join("elsewhere/new.mp3");
     open(&mut a, &file);
@@ -217,6 +220,7 @@ fn a_file_is_not_copied_where_it_already_is_or_without_a_folder() {
     let root = scratch("add-none");
     let tracks = tracks(&root);
     let (mut a, _) = window(&root, &tracks, &[]);
+    a.x.scanned_once = true;
     let r = renderer();
     // New in the music folder since the last scan: read again, not copied.
     let inside = root.join("music/new.mp3");
@@ -258,6 +262,7 @@ fn a_file_added_at_the_place_of_a_hidden_song_is_shown() {
     let root = scratch("add-hidden");
     let tracks = tracks(&root);
     let (mut a, _) = window(&root, &tracks, &[]);
+    a.x.scanned_once = true;
     let id = |name: &str| lj_core::track_key(&root.join("music").join(name)).0;
     let hidden = [id("gone.mp3"), id("other.mp3")];
     a.x.stores.hide(&hidden).unwrap();
@@ -282,5 +287,28 @@ fn a_file_added_at_the_place_of_a_hidden_song_is_shown() {
     std::fs::create_dir(&list).unwrap();
     add(&mut a);
     assert_eq!(told(&a).as_deref(), Some(s::manage_failed()));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Before the first scan ends every file looks new: the question waits, and a song the library
+/// turns out to have is not copied a second time.
+#[test]
+fn a_file_added_before_the_library_is_read_waits_for_it() {
+    let root = scratch("add-early");
+    let tracks = tracks(&root);
+    let (mut a, _) = window(&root, &tracks, &[]);
+    a.scanning = Some(Default::default());
+    a.x.scanned_once = false;
+    let m = Message::X(X::AddFile(Af::Start(tracks[1].path.clone())));
+    let _ = a.update(m);
+    assert_eq!(told(&a).as_deref(), Some(s::reading_library()));
+    assert!(a.x.add_waiting.is_some() && a.x.dialog.is_none());
+
+    a.x.scanned = Arc::from(tracks.clone());
+    a.x.scanned_once = true;
+    let lib = Arc::new(Lib::build(Arc::from(tracks)));
+    let _ = a.update(Message::LibraryReady(a.scan_generation, lib));
+    assert_eq!(told(&a).as_deref(), Some(s::already_in_library()));
+    assert!(a.x.add_waiting.is_none() && a.scanning.is_none());
     let _ = std::fs::remove_dir_all(&root);
 }

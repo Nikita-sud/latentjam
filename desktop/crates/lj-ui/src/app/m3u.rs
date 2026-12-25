@@ -47,7 +47,7 @@ pub enum M3 {
     Favorites,
     /// "Export as M3U" of a playlist (its id), or of Favorites (`None`).
     Export(Option<String>),
-    ExportTo(Arc<Export>, Option<PathBuf>),
+    ExportTo(Arc<Asked>, Option<PathBuf>),
     /// The file's name and how many of the list's tracks it left out, or why it failed.
     Exported(Result<(String, usize), String>),
     RelativePaths(bool),
@@ -158,6 +158,14 @@ pub fn reason_words(r: UnresolvedReason) -> &'static str {
         UnresolvedReason::LineTooLong => s::m3u_line_too_long(),
         UnresolvedReason::ControlCharacters => s::m3u_control_characters(),
     }
+}
+
+/// A list to export as it was when asked for. Its songs are looked up once the place is chosen.
+#[derive(Debug)]
+pub struct Asked {
+    pub name: String,
+    pub ids: Vec<String>,
+    pub relative: bool,
 }
 
 /// A playlist to write: its name and tracks in order.
@@ -289,6 +297,41 @@ impl App {
         )
     }
 
+    /// Writes the list to `target`. A song the library does not know may be one the scan under way
+    /// has not come to: the file waits for it.
+    fn export(&mut self, asked: Arc<Asked>, target: PathBuf) -> Task<Message> {
+        let (tracks, left_out) = self.export_tracks(&asked.ids);
+        if left_out > 0 && self.scanning.is_some() {
+            self.x.m3u_exports_waiting.push((asked, target));
+            return self.tell(s::reading_library().to_string());
+        }
+        let export = Export {
+            file_name: export_file_name(&asked.name),
+            name: asked.name.clone(),
+            tracks,
+            left_out,
+            relative: asked.relative,
+        };
+        run_blocking(
+            move || write_file(&export, &target).map(|file| (file, export.left_out)),
+            |r| m3(M3::Exported(r)),
+        )
+    }
+
+    /// The library has been read: the playlist files that waited for it are looked up or written.
+    pub(super) fn m3u_after_library(&mut self) -> Task<Message> {
+        if self.scanning.is_some() {
+            return Task::none();
+        }
+        let mut tasks: Vec<Task<Message>> = std::mem::take(&mut self.x.m3u_exports_waiting)
+            .into_iter()
+            .map(|(asked, target)| self.export(asked, target))
+            .collect();
+        let opened = std::mem::take(&mut self.x.m3u_waiting);
+        tasks.push(self.update_m3u(M3::Open(opened)));
+        Task::batch(tasks)
+    }
+
     pub(super) fn update_m3u(&mut self, m: M3) -> Task<Message> {
         match m {
             M3::Import => super::chooser::ask(
@@ -300,11 +343,10 @@ impl App {
                 if paths.is_empty() {
                     return Task::none();
                 }
-                // A file opened with the program arrives while the first scan still runs:
-                // against an empty library every row would read "not in your library".
-                if self.scanning.is_some() && self.lib.tracks.is_empty() {
+                // Against a library that is not read yet the rows would be "not in your library".
+                if self.scanning.is_some() {
                     self.x.m3u_waiting.extend(paths);
-                    return Task::none();
+                    return self.tell(s::reading_library().to_string());
                 }
                 let tracks = self.lib.tracks.clone();
                 run_blocking(
@@ -409,15 +451,12 @@ impl App {
                         self.x.stores.favorite_list.clone(),
                     ),
                 };
-                let (tracks, left_out) = self.export_tracks(&ids);
-                let export = Arc::new(Export {
-                    file_name: export_file_name(&name),
+                let offered = export_file_name(&name);
+                let asked = Arc::new(Asked {
                     name,
-                    tracks,
-                    left_out,
+                    ids,
                     relative: self.settings.relative_playlist_paths,
                 });
-                let offered = export.file_name.clone();
                 super::chooser::ask(
                     async move {
                         lj_platform::save_file(
@@ -428,14 +467,11 @@ impl App {
                         )
                         .await
                     },
-                    move |target| m3(M3::ExportTo(export.clone(), target)),
+                    move |target| m3(M3::ExportTo(asked.clone(), target)),
                 )
             }
             M3::ExportTo(_, None) => Task::none(),
-            M3::ExportTo(export, Some(target)) => run_blocking(
-                move || write_file(&export, &target).map(|file| (file, export.left_out)),
-                |r| m3(M3::Exported(r)),
-            ),
+            M3::ExportTo(asked, Some(target)) => self.export(asked, target),
             M3::Exported(Ok((file, 0))) => self.tell_result(s::m3u_exported(&file)),
             M3::Exported(Ok((file, left_out))) => {
                 self.tell_result(s::m3u_exported_left_out(&file, left_out))
