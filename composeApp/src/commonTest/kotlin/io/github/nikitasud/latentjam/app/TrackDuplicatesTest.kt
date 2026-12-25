@@ -440,6 +440,30 @@ internal class TrackDuplicatesTest {
     }
 
     @Test
+    fun noTrackIsCalledUniqueBeforeTheLibraryIsRead() {
+        fun view(
+            library: LibraryReading,
+            scanning: Boolean = false,
+            scanFailed: Boolean = false,
+            songs: Int = 3,
+            groups: Int = 0,
+            coverage: DuplicateScanCoverage = DuplicateScanCoverage(),
+        ) = duplicatesView(library, scanning, scanFailed, songs, groups, coverage)
+        assertEquals(DuplicatesView.SCANNING, view(LibraryReading.UNDER_WAY))
+        assertEquals(DuplicatesView.SCANNING, view(LibraryReading.UNDER_WAY, scanning = true))
+        // No library is coming: the page says so with a way to try again, and does not wait for ever.
+        assertEquals(DuplicatesView.FAILED, view(LibraryReading.FAILED, scanning = true))
+
+        assertEquals(DuplicatesView.SCANNING, view(LibraryReading.DONE, scanning = true))
+        assertEquals(DuplicatesView.FAILED, view(LibraryReading.DONE, scanFailed = true))
+        // Read and empty, as without access to the music: nothing was compared either.
+        assertEquals(DuplicatesView.NO_SONGS, view(LibraryReading.DONE, songs = 0))
+        assertEquals(DuplicatesView.NONE, view(LibraryReading.DONE, coverage = DuplicateScanCoverage(3, 3)))
+        assertEquals(DuplicatesView.NONE_SO_FAR, view(LibraryReading.DONE, coverage = DuplicateScanCoverage(3, 2)))
+        assertEquals(DuplicatesView.GROUPS, view(LibraryReading.DONE, groups = 1, coverage = DuplicateScanCoverage(3, 2)))
+    }
+
+    @Test
     fun aPartialScanIsMadeAgainOnceTheAnalysisHasEnded() {
         val partial = DuplicateScanCoverage(tracks = 3, analysed = 2)
         assertTrue(partial.scanAgain(analysisRanSince = true, analysisRunning = false, deciding = false))

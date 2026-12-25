@@ -117,6 +117,8 @@ import io.github.nikitasud.latentjam.app.generated.resources.analysis_retry_cont
 import io.github.nikitasud.latentjam.app.generated.resources.analysis_stopped
 import io.github.nikitasud.latentjam.app.generated.resources.analysis_too_large
 import io.github.nikitasud.latentjam.app.generated.resources.action_back
+import io.github.nikitasud.latentjam.app.generated.resources.library_empty
+import io.github.nikitasud.latentjam.app.generated.resources.permission_audio_rationale
 import io.github.nikitasud.latentjam.app.generated.resources.settings_pages_order
 import io.github.nikitasud.latentjam.app.generated.resources.settings_opens_on_launch
 import io.github.nikitasud.latentjam.app.generated.resources.settings_reorder_page
@@ -445,7 +447,7 @@ internal fun SettingsScreen(
     history: ListeningHistory,
     recentSearches: RecentSearches,
     tracks: List<TrackDescriptor>,
-    libraryLoading: Boolean,
+    libraryReading: LibraryReading,
     libraryRefreshing: Boolean,
     hasHiddenTracks: Boolean,
     canImportAudio: Boolean,
@@ -610,7 +612,7 @@ internal fun SettingsScreen(
                         listState = libraryListState,
                         settings = settings,
                         trackCount = tracks.size,
-                        loading = libraryLoading,
+                        loading = libraryReading != LibraryReading.DONE,
                         refreshing = libraryRefreshing,
                         hasHiddenTracks = hasHiddenTracks,
                         canImportAudio = canImportAudio,
@@ -635,6 +637,8 @@ internal fun SettingsScreen(
                     )
                     SettingsPage.DUPLICATES -> DuplicatesSettings(
                         tracks = tracks,
+                        libraryReading = libraryReading,
+                        onRefreshLibrary = onLibraryChanged,
                         history = history,
                         settings = settings,
                         onHideTracks = onHideTracks,
@@ -654,7 +658,7 @@ internal fun SettingsScreen(
                         settings = settings,
                         engine = engine,
                         tracks = tracks,
-                        libraryLoading = libraryLoading,
+                        libraryLoading = libraryReading != LibraryReading.DONE,
                         onRetryIndexing = onRetryIndexing,
                         onRebuildAnalysis = onRebuildAnalysis,
                         permissions = permissions,
@@ -664,7 +668,7 @@ internal fun SettingsScreen(
                     SettingsPage.INTELLIGENCE_PROBLEMS -> IntelligenceProblemsSettings(
                         engine = engine,
                         tracks = tracks,
-                        libraryLoading = libraryLoading,
+                        libraryLoading = libraryReading != LibraryReading.DONE,
                         onRetryTracks = onRetryTracks,
                         onHideTrack = onHideTrack,
                         snackbarHostState = snackbarHostState,
@@ -2417,6 +2421,8 @@ private fun IntelligenceProblemsSettings(
 @Composable
 private fun DuplicatesSettings(
     tracks: List<TrackDescriptor>,
+    libraryReading: LibraryReading,
+    onRefreshLibrary: () -> Unit,
     history: ListeningHistory,
     settings: AppSettings,
     onHideTracks: suspend (List<TrackDescriptor>) -> Unit,
@@ -2448,7 +2454,9 @@ private fun DuplicatesSettings(
     val mergedMessage = stringResource(Res.string.snack_duplicates_merged)
     val dismissedMessage = stringResource(Res.string.snack_duplicates_dismissed)
 
-    LaunchedEffect(tracks, scanRevision) {
+    LaunchedEffect(tracks, scanRevision, libraryReading) {
+        // [tracks] is empty until the library is read: there is nothing to compare yet, and nothing to say of it.
+        if (libraryReading != LibraryReading.DONE) return@LaunchedEffect
         val generation = scanGeneration + 1L
         scanGeneration = generation
         scanning = true
@@ -2655,8 +2663,8 @@ private fun DuplicatesSettings(
         item(key = "duplicates-intro") {
             SettingsSection(title = null) {
                 SettingsBody(stringResource(Res.string.settings_duplicates_body))
-                when {
-                    scanning -> {
+                when (duplicatesView(libraryReading, scanning, scanFailed, tracks.size, groups.size, coverage)) {
+                    DuplicatesView.SCANNING -> {
                         SettingsBody(stringResource(Res.string.settings_duplicates_scanning))
                         AppLinearProgress(
                             progress = { scanProgress },
@@ -2665,20 +2673,31 @@ private fun DuplicatesSettings(
                                 .padding(horizontal = 20.dp, vertical = 12.dp),
                         )
                     }
-                    scanFailed -> {
+                    DuplicatesView.FAILED -> {
                         SettingsBody(manageFailed)
                         OutlinedButton(
-                            onClick = { scanRevision += 1 },
+                            onClick = {
+                                if (libraryReading == LibraryReading.FAILED) onRefreshLibrary() else scanRevision += 1
+                            },
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                         ) {
                             Text(stringResource(Res.string.action_retry))
                         }
                     }
-                    groups.isEmpty() && !coverage.partial -> {
+                    DuplicatesView.NO_SONGS -> {
+                        val permissions = remember { AppGraph.permissions }
+                        val access by permissions.audioLibraryStatus.collectAsState()
+                        // As on the empty library's own page: without access nothing was looked at.
+                        val barred = emptyLibraryOffersAccess(permissions.canRequestAudioAccess, access)
+                        SettingsBody(
+                            stringResource(if (barred) Res.string.permission_audio_rationale else Res.string.library_empty),
+                        )
+                    }
+                    DuplicatesView.NONE -> {
                         SettingsBody(stringResource(Res.string.settings_duplicates_empty))
                     }
-                    groups.isEmpty() -> DuplicateCoverageNote(coverage)
-                    else -> {
+                    DuplicatesView.NONE_SO_FAR -> DuplicateCoverageNote(coverage)
+                    DuplicatesView.GROUPS -> {
                         if (coverage.partial) DuplicateCoverageNote(coverage)
                         Surface(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),

@@ -4747,7 +4747,7 @@ private fun AppShell(
                         interruptedSaves.filter { it.target == save.record.target }.forEach { tagAccess?.coordinator?.forget(it) }
                     }
                 },
-                libraryLoading = tracks == null,
+                libraryReading = libraryLoader.reading,
                 libraryRefreshing = libraryScan.libraryRefreshing,
                 hasHiddenTracks = libraryScan.hasHiddenTracks,
                 canImportAudio = audioImportAvailable,

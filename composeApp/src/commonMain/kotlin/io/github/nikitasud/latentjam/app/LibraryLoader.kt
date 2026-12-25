@@ -30,6 +30,9 @@ internal enum class LibraryRead {
     NO_ANSWER,
 }
 
+/** Where the first reading of the library stands. Once a library is shown it is [DONE] for good: a later scan replaces it. */
+internal enum class LibraryReading { UNDER_WAY, FAILED, DONE }
+
 /**
  * The library the screens show, and the way it is read: a scan of the device, upgraded by what the files' own tags
  * were remembered to say ([GenreEnrichment]), without the files a tag save left mid-replace, published together with
@@ -96,9 +99,17 @@ internal class LibraryLoader(
      */
     fun songsOnTheirWay(listed: List<TrackDescriptor>?): Boolean {
         if (!listed.isNullOrEmpty()) return false
-        val read = tracks ?: return readsUnderWay > 0 || !readFailed
+        val read = tracks ?: return reading == LibraryReading.UNDER_WAY
         return read.isNotEmpty()
     }
+
+    /** Whether there is a library to show, and if not, whether one is on its way. */
+    val reading: LibraryReading
+        get() = when {
+            tracks != null -> LibraryReading.DONE
+            readsUnderWay > 0 || !readFailed -> LibraryReading.UNDER_WAY
+            else -> LibraryReading.FAILED
+        }
 
     /** Shows [value] as the library; the rest is what the scan behind it allows to conclude. */
     fun publish(

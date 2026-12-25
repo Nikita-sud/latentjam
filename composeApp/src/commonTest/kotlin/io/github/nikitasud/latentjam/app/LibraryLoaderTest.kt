@@ -399,6 +399,7 @@ internal class LibraryLoaderTest {
         ).loader
         assertEquals(LibraryRead.FAILED, loader.read())
         assertFalse(loader.songsOnTheirWay(null))
+        assertEquals(LibraryReading.FAILED, loader.reading)
 
         // Another one runs, and one that fails beside it does not end the wait.
         val second = async { loader.read() }
@@ -407,8 +408,10 @@ internal class LibraryLoaderTest {
         assertEquals(LibraryRead.FAILED, loader.read())
         assertTrue(loader.songsOnTheirWay(null))
         gate.complete(Unit)
+        assertEquals(LibraryReading.UNDER_WAY, loader.reading)
         assertEquals(LibraryRead.SHOWN, second.await())
         assertFalse(loader.songsOnTheirWay(listOf(a)))
+        assertEquals(LibraryReading.DONE, loader.reading)
     }
 
     @Test

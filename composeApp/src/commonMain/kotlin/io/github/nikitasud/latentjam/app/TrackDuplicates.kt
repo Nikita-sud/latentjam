@@ -834,6 +834,42 @@ internal data class DuplicateScanCoverage(val tracks: Int = 0, val analysed: Int
         partial && analysisRanSince && !analysisRunning && !deciding
 }
 
+/** What the duplicates page says above its groups. */
+internal enum class DuplicatesView {
+    SCANNING,
+
+    /** The library could not be read, or the scan failed. */
+    FAILED,
+
+    /** The library shows no song: none on the device, or no access to them. */
+    NO_SONGS,
+
+    /** Every track was compared and no two sound alike. */
+    NONE,
+
+    /** No two alike among the tracks that could be compared, and some could not be. */
+    NONE_SO_FAR,
+    GROUPS,
+}
+
+/** Until the library is read nothing was compared, and the page calls no track unique. */
+internal fun duplicatesView(
+    library: LibraryReading,
+    scanning: Boolean,
+    scanFailed: Boolean,
+    songs: Int,
+    groups: Int,
+    coverage: DuplicateScanCoverage,
+): DuplicatesView = when {
+    library == LibraryReading.FAILED -> DuplicatesView.FAILED
+    library == LibraryReading.UNDER_WAY || scanning -> DuplicatesView.SCANNING
+    scanFailed -> DuplicatesView.FAILED
+    songs == 0 -> DuplicatesView.NO_SONGS
+    groups > 0 -> DuplicatesView.GROUPS
+    coverage.partial -> DuplicatesView.NONE_SO_FAR
+    else -> DuplicatesView.NONE
+}
+
 /**
  * What "Keep recommended copies" acts on: the groups of [groups] whose survivor is the recommended copy, each with
  * it. A group where the listener picked another copy is left to its own "Keep selected copy": acting on it here
