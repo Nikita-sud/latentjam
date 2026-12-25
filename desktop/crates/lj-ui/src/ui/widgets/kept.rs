@@ -211,17 +211,17 @@ mod tests {
     #[test]
     fn the_content_is_built_again_only_when_what_it_is_made_from_changes() {
         let built = || BUILT.with(Cell::get);
-        let mut tree = Tree::new(&kept("la", 2, build));
+        let mut tree = Tree::new(kept("la", 2, build));
         assert_eq!(built(), 1);
         // Another view of the same words.
         let same = String::from("la");
-        tree.diff(&kept(same.as_str(), 2, build));
+        tree.diff(kept(same.as_str(), 2, build));
         assert_eq!(built(), 1);
-        tree.diff(&kept("la", 3, build));
+        tree.diff(kept("la", 3, build));
         assert_eq!(built(), 2);
-        tree.diff(&kept("lu", 3, build));
+        tree.diff(kept("lu", 3, build));
         assert_eq!(built(), 3);
-        tree.diff(&kept("lu", 3, build));
+        tree.diff(kept("lu", 3, build));
         assert_eq!(built(), 3);
     }
 }
