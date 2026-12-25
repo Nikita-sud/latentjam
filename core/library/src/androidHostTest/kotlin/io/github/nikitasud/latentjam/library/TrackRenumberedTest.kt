@@ -330,4 +330,34 @@ internal class TrackRenumberedTest {
         assertTrue(!isOtherSize(row.copy(sourceRevision = "android-mediastore-v1:-:1700000000:7"), 4_800_001))
         assertTrue(!isOtherSize(row.copy(sourceRevision = null), 4_800_001))
     }
+
+    @Test fun aClockFarBehindDropsNothingOfTheSongsThatWait() {
+        // The battery ran empty: the phone starts in 1970, and the app scans before the network sets the clock.
+        val f = rebuilt(*(1..40).toList().toIntArray())
+        val rows = (1..40).map { song(41 - it, id = it, generation = it.toLong()) }.toTypedArray()
+        f.scan(*rows); f.remember()
+        f.rowIds = RowIds.SAME_DATABASE
+        val clock = f.now
+        f.now = IdentityFixture.DAY_MS
+        f.scan(*rows)
+        assertEquals(40 - SCAN_MARK_READS, f.waiting().size)
+        assertEquals(emptyList(), f.registry.superseded())
+        f.now = clock + IdentityFixture.DAY_MS
+        f.scan(*rows)
+        assertEquals(40 - SCAN_MARK_READS, f.registry.superseded().size)
+    }
+
+    @Test fun aSongFoundRenumberedByAClockFarBehindStillWaits() {
+        // Missed by the first scan of the new database, and its number is another song's when the clock is wrong.
+        val f = rebuilt(10, 11)
+        val stays = song(11, id = 11)
+        f.scan(stays)
+        f.rowIds = RowIds.SAME_DATABASE
+        val clock = f.now
+        f.now = IdentityFixture.DAY_MS
+        f.scan(stays, song(12, id = 10))
+        assertEquals(1, f.waiting().size)
+        f.now = clock + IdentityFixture.DAY_MS
+        assertEquals(listOf("11", "relocated:10:0", "10"), f.scan(stays, song(12, id = 10), song(10, id = 57)).map { it.id.value })
+    }
 }

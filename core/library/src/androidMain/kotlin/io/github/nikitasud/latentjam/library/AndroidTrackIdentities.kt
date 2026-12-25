@@ -1391,15 +1391,20 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
          * Whether the file of [entry], whose number a new database gave to another file, is worth looking for at [time]:
          * there is evidence to know it by, and it left the library just now or within [SUPERSEDING_WINDOW_MS] (the
          * scans before may have missed it while the provider was still indexing). A file that was gone long before is
-         * not: nothing ties a new file to it, and its number was all it had.
+         * not: nothing ties a new file to it, and its number was all it had. A clock behind that day does not say it
+         * was long before.
          */
         fun mayBeSought(entry: Entry, time: Long): Boolean =
             (entry.markSize > 0 || lastReleaseTrack(entry) != null) &&
-                (entry.left == 0L || (time > 0 && kotlin.math.abs(time - entry.left) <= SUPERSEDING_WINDOW_MS))
+                (entry.left == 0L || (time > 0 && time - entry.left <= SUPERSEDING_WINDOW_MS))
 
-        /** Whether [entry] waits for its file ([Entry.waits]) for longer than a move takes, by a clock at [time]. */
+        /**
+         * Whether [entry] waits for its file ([Entry.waits]) for longer than a move takes, by a clock at [time]. A
+         * clock behind the day it was missed (a phone that starts in 1970 until the network sets it) says nothing of
+         * how long that is: the evidence dropped then would not come back with the right time.
+         */
         fun waitedTooLong(entry: Entry, time: Long): Boolean =
-            entry.waits && time > 0 && kotlin.math.abs(time - entry.left) > SUPERSEDING_WINDOW_MS
+            entry.waits && time > 0 && time - entry.left > SUPERSEDING_WINDOW_MS
 
         fun hasIds(tags: TrackIdentityTags?): Boolean = tags?.releaseTrack != null || tags?.recording != null
 
