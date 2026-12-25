@@ -82,7 +82,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let narrow = f.mode == Mode::Narrow;
     // A window too low for it keeps its room for the cover.
     let says_next = narrow && f.height - f.top >= 530.0;
-    let lyrics_on = app.panel == Some(Panel::Lyrics);
+    let lyrics_on = !narrow && app.panel == Some(Panel::Lyrics);
     let more = anchor(
         icon_button_under(
             Icon::MoreVert,

@@ -498,6 +498,13 @@ impl App {
                 Task::none()
             }
             Message::TogglePanel(p) => {
+                if self.big && self.frame().mode == crate::ui::layout::Mode::Narrow {
+                    // No room beside the big player here: the panel opens in the window under
+                    // it, whatever was open there.
+                    self.big = false;
+                    self.menu = None;
+                    self.panel = None;
+                }
                 self.panel = if self.panel == Some(p) { None } else { Some(p) };
                 if self.big {
                     // In the big player, Lyrics swaps the right card; the queue is always there.
