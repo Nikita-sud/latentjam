@@ -120,7 +120,13 @@ fn tag(source: &dyn Source) -> Option<Tag> {
     } else {
         0
     };
-    let frames = frames(body.get(start..)?, major, version);
+    let mut frames = frames(body.get(start..)?, major, version);
+    if version == Id3Version::V2_4 && flags & FLAG_UNSYNCHRONISED != 0 {
+        // Or only the tag says it, of all its frames; true of those that can be.
+        for frame in frames.iter_mut().filter(|f| may_be_unsynchronised(&f.body)) {
+            frame.flags[1] |= FRAME_UNSYNCHRONISED;
+        }
+    }
     let length = HEADER + id3_codec::frame_bytes_length(&frames);
     let footer = if major == 4 && flags & FLAG_FOOTER != 0 {
         i64::from(FOOTER_SIZE)
@@ -131,6 +137,14 @@ fn tag(source: &dyn Source) -> Option<Tag> {
         prefix: id3_codec::serialize(version, false, &frames, length)?,
         end: HEADER + size + footer,
     })
+}
+
+/// ID3v2.4's flag of a single frame.
+const FRAME_UNSYNCHRONISED: u8 = 0x02;
+
+/// Whether unsynchronisation could have left `body`: no 0xFF at its end or before three set bits.
+fn may_be_unsynchronised(body: &[u8]) -> bool {
+    body.last() != Some(&0xFF) && !body.windows(2).any(|w| w[0] == 0xFF && w[1] >= 0xE0)
 }
 
 /// Where the frames begin in `body`: at its start when the extended header makes no sense.

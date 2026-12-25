@@ -184,6 +184,23 @@ fn a_tag_unsynchronised_as_a_whole_is_read() {
     assert!(body.len() > plain.len() - 10);
     let third = cat(&[&with_body(&plain, 0x80, &body), &mp3_payload(500)]);
 
+    // Some writers of ID3v2.4 say it of the tag alone, or say it of what is not.
+    let said = BuildOptions {
+        header_flags: 0x80,
+        ..BuildOptions::default()
+    };
+    let untrue = cat(&[&build_with(4, &frames, said), &mp3_payload(500)]);
+    let whole = [0, 1, 2, 3].map(|i| TestFrame {
+        id: frames[i].id.clone(),
+        body: unsynchronised(&frames[i].body),
+        flags: [0, 0],
+    });
+    let said = BuildOptions {
+        header_flags: 0x80,
+        ..BuildOptions::default()
+    };
+    let whole = cat(&[&build_with(4, &whole, said), &mp3_payload(500)]);
+
     // In ID3v2.4 each frame is, and says so.
     let frames = frames.map(|f| TestFrame {
         id: f.id,
@@ -198,7 +215,7 @@ fn a_tag_unsynchronised_as_a_whole_is_read() {
     let fourth = cat(&[&build_with(4, &frames, options(false)), &mp3_payload(500)]);
     let footed = cat(&[&build_with(4, &frames, options(true)), &mp3_payload(500)]);
 
-    for file in [third, fourth, footed] {
+    for file in [third, untrue, whole, fourth, footed] {
         let tags = library_reads(&file, TagRefusal::Id3Unsynchronised);
         assert_eq!(tags.title.as_deref(), Some("Кино"));
         assert_eq!(tags.artist.as_deref(), Some("Artist"));
