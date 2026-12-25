@@ -333,7 +333,7 @@ fn store_files(dir: &Path) -> Vec<(String, u64)> {
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
             let table = name.ends_with(".bin") && TABLES.iter().any(|t| name.starts_with(t));
-            Some((name, e.metadata().ok()?.len())).filter(|_| table)
+            table.then_some((name, e.metadata().ok()?.len()))
         })
         .collect();
     files.sort();

@@ -2448,7 +2448,7 @@ impl PlayerCore {
             ..lj_core::MediaDetails::default()
         };
         let Some(t) = self.state.track.clone() else {
-            return Some(own).filter(|own| *own != lj_core::MediaDetails::default());
+            return (own != lj_core::MediaDetails::default()).then_some(own);
         };
         let split = |v: &Option<String>| {
             v.as_deref()

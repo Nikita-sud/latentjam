@@ -695,12 +695,12 @@ impl Normalizer {
                 .open(path)?;
             // A line cut short by a power cut costs only itself: closed so that it never reads
             // as a whole one.
-            let mut last = [b'\n'];
+            let mut last = *b"\n";
             if file.metadata()?.len() > 0 {
                 file.seek(SeekFrom::End(-1))?;
                 file.read_exact(&mut last)?;
             }
-            let start = if last == [b'\n'] { "" } else { "|\n" };
+            let start = if last == *b"\n" { "" } else { "|\n" };
             file.write_all(format!("{start}{rows}").as_bytes())
         };
         if let Err(e) = added() {

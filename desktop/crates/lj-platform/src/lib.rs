@@ -341,6 +341,18 @@ fn with_ending(path: PathBuf, endings: &[&str]) -> PathBuf {
         .unwrap_or_else(|| path.clone())
 }
 
+fn non_empty_env(name: &str) -> Option<OsString> {
+    std::env::var_os(name).filter(|v| !v.is_empty())
+}
+
+/// The user's home folder from the environment, the same way on every OS family.
+#[allow(dead_code)]
+fn home_dir(var: &str) -> PathBuf {
+    non_empty_env(var)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
 #[cfg(test)]
 mod save_tests {
     use super::*;
@@ -361,16 +373,4 @@ mod save_tests {
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
-}
-
-fn non_empty_env(name: &str) -> Option<OsString> {
-    std::env::var_os(name).filter(|v| !v.is_empty())
-}
-
-/// The user's home folder from the environment, the same way on every OS family.
-#[allow(dead_code)]
-fn home_dir(var: &str) -> PathBuf {
-    non_empty_env(var)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
 }
