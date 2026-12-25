@@ -444,7 +444,11 @@ fn an_exported_file_imports_as_the_same_tracks_in_order() {
 #[test]
 fn a_moved_playlist_and_music_folder_still_import_by_their_relative_rows() {
     // Exported on one machine, then the whole folder copied elsewhere (another user, a disk).
-    let tracks = desk_album(std::path::Path::new("/home/one/Music"));
+    let mut tracks = desk_album(std::path::Path::new("/home/one/Music"));
+    for t in &mut tracks {
+        // Joined on Windows, this Linux path has the other separator in it.
+        t.folder_path = t.folder_path.as_ref().map(|f| f.replace('\\', "/"));
+    }
     let text = encode_m3u(
         "Mix",
         &tracks,
