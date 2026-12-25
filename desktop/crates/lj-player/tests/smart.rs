@@ -663,3 +663,44 @@ fn rows_planned_without_the_seeds_sound_are_planned_again_only_while_it_plays() 
     assert_eq!(requests.only().seed.id, id("t2"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The library's track of `t`, its title edited.
+fn retitled(t: &TrackDescriptor, title: &str) -> lj_core::Track {
+    let path = std::path::PathBuf::from(t.audio_uri.clone().unwrap());
+    let tags = lj_core::TagInfo {
+        title: Some(title.into()),
+        duration_ms: 2_000,
+        ..Default::default()
+    };
+    lj_core::Track {
+        id: t.id.clone(),
+        ..lj_core::Track::from_tags(path, tags, 0, 0)
+    }
+}
+
+/// Tags edited while SMART chooses: what it chooses joins the queue all the same, both songs under
+/// their new titles.
+#[test]
+fn edited_tags_do_not_lose_the_track_smart_is_choosing() {
+    let dir = temp_dir("smart-edited");
+    let all = tracks(&dir, 3, 2.0);
+    let (mut rig, requests) = smart_rig(None);
+    rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+    rig.send(Command::PlayTracks {
+        tracks: all.clone(),
+        index: 0,
+    });
+    let first = requests.only();
+    rig.send(Command::SetLibrary(Arc::from(vec![
+        retitled(&all[0], "new t0"),
+        retitled(&all[1], "new t1"),
+    ])));
+    assert!(requests.take().is_empty(), "it is choosing already");
+    rig.send(answer(&first, &all[1], 1));
+    let s = state(&mut rig);
+    let titles: Vec<_> = s.queue.iter().filter_map(|t| t.title.as_deref()).collect();
+    assert_eq!(titles, ["new t0", "new t1"]);
+    let second = requests.only();
+    assert_eq!(second.seed.title.as_deref(), Some("new t1"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

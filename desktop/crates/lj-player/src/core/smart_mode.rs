@@ -207,6 +207,18 @@ impl PlayerCore {
         self.queue_generation.wrapping_add(self.smart.epoch) as i64
     }
 
+    /// The rows are the same, what is known of their tracks is newer: an answer SMART is still
+    /// choosing joins the queue all the same.
+    pub(super) fn queue_refreshed(&mut self) {
+        let before = self.smart_generation();
+        self.queue_generation += 1;
+        let after = self.smart_generation();
+        let flight = self.smart.in_flight.as_mut().map(|f| &mut f.guard);
+        if let Some(guard) = flight.filter(|g| g.queue_generation == before) {
+            guard.queue_generation = after;
+        }
+    }
+
     /// `applyShuffleMode(requested)`.
     pub(super) fn apply_shuffle_mode(&mut self, requested: ShuffleMode) {
         if self.mode == requested {
@@ -539,6 +551,8 @@ impl PlayerCore {
             self.smart.stalled = Some((flight.guard.queue_generation, flight.guard.tail_id));
             return;
         };
+        // SMART may have chosen it before its tags were edited.
+        let track = self.library_track(&track.id).unwrap_or(track);
         let (queue, index) = self.queue_view();
         if !can_commit_smart_append(
             self.mode,

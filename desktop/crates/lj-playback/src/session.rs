@@ -1067,6 +1067,34 @@ impl<O: SourceOpener> PlaybackSession<O> {
         self.requeue();
     }
 
+    /// The queue's rows with what is known of their tracks now (tags edited since): the same tracks
+    /// in the same rows. What is open stays open; only where the new tags change how the song after
+    /// the current one comes in (an album's seam is not crossfaded) is that one queued anew.
+    pub fn refresh_tracks(&mut self, tracks: Vec<TrackDescriptor>) {
+        let rows = self.queue.iter().map(|t| &t.id);
+        if !tracks.iter().map(|t| &t.id).eq(rows) {
+            return;
+        }
+        let fades = self.fades_into_next();
+        self.queue = tracks;
+        if let Some(opening) = self.opening.as_mut() {
+            if let Some(fresh) = self.queue.get(opening.row as usize) {
+                opening.track = fresh.clone();
+            }
+        }
+        if self.fades_into_next() != fades {
+            self.requeue();
+        }
+    }
+
+    /// Whether the track to follow the current one comes in under its end; `None` without one.
+    fn fades_into_next(&self) -> Option<bool> {
+        let queued = self.queued.as_ref().map(|deck| deck.index);
+        let next = queued.or(self.opening.as_ref().map(|opening| opening.row))?;
+        let current = self.queue.get(self.current.as_ref()?.index as usize)?;
+        Some(self.fades(current, self.queue.get(next as usize)?))
+    }
+
     pub fn queue(&self) -> &[TrackDescriptor] {
         &self.queue
     }
