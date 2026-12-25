@@ -340,14 +340,23 @@ pub enum Fy {
     Card(usize, usize),
     Context(usize, usize, Point),
     PlayCollection(usize, usize),
-    OpenCollection(usize, usize),
-    PlaySimilar(usize, usize),
+    /// Chosen in a collection's menu: the collection by its key, for the page may have been built
+    /// again under the open menu, with other cards in their places.
+    Chosen(Choice, String),
     RowScrolled(usize, scrollable::Viewport),
     Hover(Option<usize>),
     /// A row's arrow: forward or back by a screen.
     Step(usize, bool),
     Planned(Box<Planned>),
     Continuation(u64, Arc<[TrackId]>, Option<PlannedQueue>),
+}
+
+/// What a collection's menu does with it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Choice {
+    Open,
+    Play,
+    Similar,
 }
 
 /// A planned start's plan, back from SMART.
@@ -711,12 +720,19 @@ impl App {
                 let rows = self.rows_of(&ids);
                 self.foryou_play(rows, 0, Some(c.title.clone()))
             }
-            Fy::OpenCollection(i, j) => self.foryou_open(i, j),
-            Fy::PlaySimilar(i, j) => {
-                let Some(card) = self.foryou_card_at(i, j) else {
+            Fy::Chosen(choice, key) => {
+                // Gone from the page meanwhile: nothing.
+                let Some((i, j)) = self.foryou_collection(&key) else {
                     return Task::none();
                 };
-                self.foryou_planned(&card.track.id, None)
+                match choice {
+                    Choice::Open => self.foryou_open(i, j),
+                    Choice::Play => self.update_foryou(Fy::PlayCollection(i, j)),
+                    Choice::Similar => match self.foryou_card_at(i, j) {
+                        Some(card) => self.foryou_planned(&card.track.id, None),
+                        None => Task::none(),
+                    },
+                }
             }
             Fy::RowScrolled(i, v) => {
                 self.fy.row_x.insert(i, v.absolute_offset().x);
@@ -778,6 +794,15 @@ impl App {
             .cards
             .get(j)
             .cloned()
+    }
+
+    /// Where the collection of this key is on the page now.
+    fn foryou_collection(&self, key: &str) -> Option<(usize, usize)> {
+        let sections = &self.fy.shown.as_ref()?.page.sections;
+        sections.iter().enumerate().find_map(|(i, section)| {
+            let is = |c: &ForYouCard| c.collection.as_ref().is_some_and(|c| c.key == key);
+            Some((i, section.cards.iter().position(is)?))
+        })
     }
 
     /// Library rows for these ids, in order, the ones the library lost left out.
@@ -1006,23 +1031,17 @@ impl App {
         let Some(card) = self.foryou_card_at(i, j) else {
             return Vec::new();
         };
-        if card.collection.is_some() {
-            let smart = self
-                .smart_available()
-                .then_some(Act::ForYou(Fy::PlaySimilar(i, j)));
+        if let Some(collection) = card.collection {
+            let chosen = |c: Choice| Act::ForYou(Fy::Chosen(c, collection.key.clone()));
+            let smart = self.smart_available().then(|| chosen(Choice::Similar));
             return vec![
                 Item::new(
                     s::for_you_show_tracks(),
                     Icon::QueueMusic,
-                    Some(Act::ForYou(Fy::OpenCollection(i, j))),
+                    Some(chosen(Choice::Open)),
                 )
                 .into(),
-                Item::new(
-                    s::play(),
-                    Icon::PlayArrow,
-                    Some(Act::ForYou(Fy::PlayCollection(i, j))),
-                )
-                .into(),
+                Item::new(s::play(), Icon::PlayArrow, Some(chosen(Choice::Play))).into(),
                 Item::new(s::for_you_play_similar(), Icon::Mark, smart).into(),
             ];
         }

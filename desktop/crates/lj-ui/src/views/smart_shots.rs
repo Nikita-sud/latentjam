@@ -662,7 +662,7 @@ pub(super) fn stand_clock() -> Clock {
 
 #[test]
 fn the_for_you_page_draws_its_hero_its_rows_and_its_states() {
-    use crate::app::foryou::{Fy, CARDS_H, CARD_W, HERO_BLOCK, HERO_H};
+    use crate::app::foryou::{Choice, Fy, CARDS_H, CARD_W, HERO_BLOCK, HERO_H};
     use lj_foryou::ForYouSectionKind as K;
     let clock = stand_clock();
     let now = clock.now_ms();
@@ -866,7 +866,8 @@ fn the_for_you_page_draws_its_hero_its_rows_and_its_states() {
     // A collection whose playlist is gone opens as a list of its own tracks.
     let id = a.x.stores.playlist_list[0].id.clone();
     a.x.stores.delete_playlist(&id, false).expect("deleted");
-    let _ = a.update(Message::ForYou(Fy::OpenCollection(i, j)));
+    let key = format!("collection:{id}");
+    let _ = a.update(Message::ForYou(Fy::Chosen(Choice::Open, key)));
     assert!(matches!(a.page, Page::Mix(_)), "{:?}", a.page);
     // All four of the playlist's favourites, gone quiet, are in the row.
     assert_eq!(a.page_songs().len(), 4);
@@ -1057,6 +1058,76 @@ fn the_for_you_page_is_the_same_at_every_hour_and_in_every_zone() {
         failures.len(),
         failures.join("\n")
     );
+}
+
+/// The page is built again under an open menu: the menu acts on the collection it was opened on,
+/// and on none when that one is gone.
+#[test]
+fn a_collections_menu_keeps_to_its_collection_when_the_page_changes() {
+    use crate::app::foryou::{Fy, Shown};
+    use lj_foryou::{ForYouCard, ForYouCollection, ForYouPage, ForYouSection, ForYouSectionKind};
+    let clock = stand_clock();
+    let root = scratch("foryou-menu");
+    let tracks = foryou_tracks(clock.now_ms());
+    let mut a = foryou_app(&root, &clock, true, 1280.0, 800.0, tracks);
+    let _ = a.update(Message::X(X::SmartEnabled(false)));
+    let mix = |a: &App, name: &str, song: usize| {
+        let track = lj_smart::TrackDescriptor::new(a.lib.core[song].id.0.clone());
+        ForYouCard {
+            caption: None,
+            collection: Some(ForYouCollection {
+                title: name.to_string(),
+                tracks: vec![track.clone()],
+                playlist_id: None,
+                key: format!("mix:{}", track.id),
+            }),
+            resume_at_ms: None,
+            track,
+        }
+    };
+    let (one, two) = (mix(&a, "One", 0), mix(&a, "Two", 1));
+    let show = |a: &mut App, cards: Vec<ForYouCard>| {
+        let day = a.fy.shown.as_ref().expect("a page").day;
+        let section = ForYouSection {
+            kind: ForYouSectionKind::Worlds,
+            cards,
+            daypart: None,
+            subject: None,
+        };
+        let page = ForYouPage {
+            hero: None,
+            sections: vec![section],
+        };
+        a.fy.shown = Some(Arc::new(Shown { page, day }));
+    };
+    // The menu opened on "One", the first card; then the page as `cards` have it.
+    let choose = |a: &mut App, label: &str, cards: Vec<ForYouCard>| {
+        show(a, vec![one.clone(), two.clone()]);
+        let _ = a.update(Message::ForYou(Fy::Context(0, 0, Point::new(400.0, 400.0))));
+        let entries = &a.menu.as_ref().expect("the menu").entries;
+        let act = entries.iter().find_map(|e| match e {
+            Entry::Item(i) if i.label == label => i.action.clone(),
+            _ => None,
+        });
+        show(a, cards);
+        let _ = a.update(Message::Act(act.expect("an entry that can be chosen")));
+        assert!(a.menu.is_none());
+    };
+    let (tracks, play) = (
+        crate::strings::for_you_show_tracks(),
+        crate::strings::play(),
+    );
+
+    choose(&mut a, play, vec![two.clone()]);
+    assert_eq!(a.playing_from(), "", "gone: nothing plays");
+    choose(&mut a, play, vec![two.clone(), one.clone()]);
+    assert_eq!(a.playing_from(), "One");
+    choose(&mut a, tracks, vec![two.clone()]);
+    assert_eq!(a.page, Page::ForYou, "gone: nothing opens");
+    choose(&mut a, tracks, vec![two.clone(), one.clone()]);
+    let key = one.collection.as_ref().expect("a collection").key.clone();
+    assert_eq!(a.page, Page::Mix(key));
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// `ForYouPlaybackTest.kt`'s window side: which start owns the queue when plans come back late.

@@ -498,7 +498,7 @@ fn the_keys_act_on_a_pages_own_cursor_or_the_queue_whichever_was_used_last() {
     }
 
     pick(&mut a);
-    let _ = a.update(Message::Map(Mp::Select(0)));
+    let _ = a.update(Message::Map(Mp::Label(0)));
     assert_eq!(a.queue_sel, None, "the region has the keys");
 
     let _ = a.update(Message::Go(Page::Settings));

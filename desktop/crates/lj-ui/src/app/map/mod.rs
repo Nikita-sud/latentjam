@@ -78,8 +78,9 @@ pub enum Mp {
     /// A page built off the window's thread (its build number).
     Built(u64, Option<Arc<MapModel>>),
     Lens(MapLens),
-    /// A region chosen from the region list or by its label.
-    Select(i32),
+    /// A region chosen from the region list, by its representative track: the page may have been
+    /// built again under the open list, with its regions numbered anew.
+    Select(Arc<str>),
     /// The region list, under its button.
     RegionMenu(Rectangle),
     /// The canvas' size.
@@ -266,6 +267,15 @@ impl MapState {
         self.saved_region
             .filter(|r| m.listening.regions.iter().any(|x| x.region == *r))
             .unwrap_or_else(|| m.largest_region())
+    }
+
+    /// The region that holds this track.
+    fn region_with(&self, id: &str) -> Option<i32> {
+        let regions = &self.model.as_ref()?.geometry.regions;
+        let at = regions
+            .iter()
+            .position(|w| w.tracks.iter().any(|t| t.id == id))?;
+        i32::try_from(at).ok()
     }
 
     fn select(&mut self, region: i32) {
@@ -611,10 +621,13 @@ impl App {
                 self.map.lens = l;
                 Task::none()
             }
-            Mp::Select(r) => {
+            Mp::Select(rep) => {
                 self.menu = None;
-                self.map.outside_hint = None;
-                self.pick_region(r);
+                // In no region now: nothing.
+                if let Some(r) = self.map.region_with(&rep) {
+                    self.map.outside_hint = None;
+                    self.pick_region(r);
+                }
                 Task::none()
             }
             Mp::Label(r) => {
@@ -907,16 +920,18 @@ impl App {
         m.listening
             .regions
             .iter()
-            .map(|r| {
-                Entry::Item(Item {
+            .filter_map(|r| {
+                let world = m.geometry.regions.get(usize::try_from(r.region).ok()?)?;
+                let rep = Arc::from(world.representative().id.as_str());
+                Some(Entry::Item(Item {
                     label: m.name(r.region).to_string(),
                     icon: None,
                     hint: Some(s::map_region_size(r.track_count.max(0) as usize)),
-                    action: Some(Act::Map(Mp::Select(r.region))),
+                    action: Some(Act::Map(Mp::Select(rep))),
                     danger: false,
                     check: r.region == selected,
                     submenu: None,
-                })
+                }))
             })
             .collect()
     }
