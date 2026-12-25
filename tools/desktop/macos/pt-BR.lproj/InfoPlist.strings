@@ -1,0 +1,7 @@
+/* Copyright (c) 2026 LatentJam Project. SPDX-License-Identifier: Apache-2.0 */
+/* Shown when macOS asks whether the app may read a folder. Translated for the desktop, not reviewed by a native speaker. */
+"NSDesktopFolderUsageDescription" = "O LatentJam lê as músicas das pastas que você adiciona à biblioteca.";
+"NSDocumentsFolderUsageDescription" = "O LatentJam lê as músicas das pastas que você adiciona à biblioteca.";
+"NSDownloadsFolderUsageDescription" = "O LatentJam lê as músicas das pastas que você adiciona à biblioteca.";
+"NSRemovableVolumesUsageDescription" = "O LatentJam lê as músicas das pastas que você adiciona à biblioteca.";
+"NSNetworkVolumesUsageDescription" = "O LatentJam lê as músicas das pastas que você adiciona à biblioteca.";

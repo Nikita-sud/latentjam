@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use lj_history::insights::{self, ActivityScale, InsightsOptions};
-use lj_history::normalization::{normalize, PLAUSIBLE_START_MS};
+use lj_history::normalization::{join_resumed, normalize, PLAUSIBLE_START_MS};
 use lj_history::overview::{self, OverviewOptions};
 use lj_history::{
     ListenEvent, ListenOrigin, ListenStart, LocalTimePoint, TrackDescriptor, TrackId,
@@ -92,6 +92,7 @@ impl Event {
             } else {
                 Some(ListenOrigin::new(self.start, None, None))
             },
+            left_at_ms: None,
         })
     }
 }
@@ -241,6 +242,43 @@ fn a_resumed_half_joins_its_listen() {
         Some(ListenStart::UserPick),
         joined.origin.as_ref().and_then(|o| o.start)
     );
+}
+
+#[test]
+fn a_joined_listen_was_left_where_its_resumed_half_was() {
+    let left = |event: &Arc<ListenEvent>, at: Option<i64>| {
+        Arc::new(ListenEvent {
+            left_at_ms: at,
+            ..(**event).clone()
+        })
+    };
+    let joined = |first: Arc<ListenEvent>, resumed: Arc<ListenEvent>| {
+        let events = join_resumed(&[first, resumed]);
+        assert_eq!(1, events.len());
+        Arc::clone(&events[0])
+    };
+    let first = event("a", 10 * DAY)
+        .listened(Some(90_000))
+        .played(90_000)
+        .completed(false)
+        .build();
+    // On from 1:30 to 2:00, then back to 1:00 and off.
+    let resumed = event("a", 10 * DAY + 22 * MINUTE)
+        .listened(Some(30_000))
+        .played(120_000)
+        .completed(false)
+        .start(None)
+        .build();
+    let back = joined(Arc::clone(&first), left(&resumed, Some(60_000)));
+    assert_eq!(120_000, back.played_ms);
+    assert_eq!(Some(60_000), back.left_at_ms);
+    // The place changes nothing else of the join.
+    let without = joined(Arc::clone(&first), Arc::clone(&resumed));
+    assert_eq!(None, without.left_at_ms);
+    assert_eq!(without, left(&back, None));
+    // Where the first half was left is over once the listener went on.
+    let went_on = joined(left(&first, Some(40_000)), resumed);
+    assert_eq!(None, went_on.left_at_ms);
 }
 
 #[test]

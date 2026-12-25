@@ -50,7 +50,9 @@ use lj_map::kt::map_rebuild::{
     MapRebuildOutcome, MapRebuildRequests, PageFollowUp, RebuildInputs, RequestTimeStore,
     MAP_REFRESH_ENABLED,
 };
-use lj_map::kt::map_refresh_state::{FileMapRefreshStateStore, MapRefreshStateStore};
+use lj_map::kt::map_refresh_state::{
+    FileMapRefreshStateStore, MapRefreshSnapshot, MapRefreshStateStore,
+};
 use lj_map::kt::workers::Workers;
 use lj_smart::cluster::region_identity::{self as identity, FileRegionIdentityStore};
 use lj_smart::cluster::regions::{
@@ -579,6 +581,8 @@ struct Worker {
     // The regions (`LibraryWorldsState`, `RegionIdentityKeeper.current`).
     regions_trigger: u64,
     regions_done: Option<u64>,
+    /// The generation of the rows the regions were last settled for.
+    regions_vectors: u64,
     regions_key: Option<RegionsKey>,
     worlds_ids: Option<Arc<[String]>>,
     discovery_failed: bool,
@@ -737,6 +741,21 @@ fn save_layout(dir: &Path, points: &[library_layout::LayoutPoint], fingerprint: 
     }
 }
 
+/// Keeps the refresh state of the layout just saved. One that cannot be written leaves none (an
+/// older one describes another layout): the next change rebuilds, and nothing is tried again
+/// before it.
+fn save_refresh_state(store: &FileMapRefreshStateStore, snapshot: Option<&MapRefreshSnapshot>) {
+    if let Some(s) = snapshot {
+        match store.save(s) {
+            Ok(()) => return,
+            Err(e) => eprintln!("[map] the refresh state could not be saved: {e}"),
+        }
+    }
+    if let Err(e) = store.clear() {
+        eprintln!("[map] the old refresh state could not be removed: {e}");
+    }
+}
+
 impl Worker {
     fn new(config: MapServiceConfig, shared: Arc<Shared>) -> Worker {
         let dir = config.data_dir;
@@ -773,6 +792,7 @@ impl Worker {
             readiness: None,
             regions_trigger: 1,
             regions_done: None,
+            regions_vectors: 0,
             regions_key: None,
             worlds_ids: None,
             discovery_failed: false,
@@ -956,6 +976,12 @@ impl Worker {
             self.readiness = Some(ready);
             self.regions_trigger += 1;
         }
+        // A replaced file's new sound changes the rows and nothing else. While the analysis runs
+        // they change all the time: the regions wait for its end.
+        let rows = self.vectors.as_ref().map_or(0, |v| v.generation);
+        if self.regions_vectors != rows && !self.analysis.is_some_and(|a| a.running) {
+            self.regions_trigger += 1;
+        }
         if !ready.metadata && !ready.audio {
             let phase = self.indexing_phase();
             self.out.set_phase(phase);
@@ -1072,6 +1098,12 @@ impl Worker {
         c
     }
 
+    /// The regions are as good as the rows held now allow, for the inputs up to `trigger`.
+    fn regions_settled(&mut self, trigger: u64) {
+        self.regions_done = Some(trigger);
+        self.regions_vectors = self.vectors.as_ref().map_or(0, |v| v.generation);
+    }
+
     /// `LibraryRegionsService.refresh`: the worlds for the library unless they were found from the
     /// same inputs; `Err` when cancelled.
     fn regions(
@@ -1086,7 +1118,7 @@ impl Worker {
         let trigger = self.regions_trigger;
         let Some(coverage) = self.coverage() else {
             // No row covers the library: nothing to cluster (the phone returns quietly).
-            self.regions_done = Some(trigger);
+            self.regions_settled(trigger);
             return Ok(());
         };
         let (Some(lib), Some(v)) = (&self.lib, &self.vectors) else {
@@ -1107,12 +1139,12 @@ impl Worker {
             let generation = lib.generation;
             self.out.worlds_library = generation;
             self.out.publish(false);
-            self.regions_done = Some(trigger);
+            self.regions_settled(trigger);
             return Ok(());
         }
         self.memory_limited = self.budget < 4 * coverage.size() as i64 * FUSED_DIM as i64 + RESERVE;
         if self.memory_limited {
-            self.regions_done = Some(trigger);
+            self.regions_settled(trigger);
             if self.pages.0 {
                 self.out.set_phase(MapPhase::MemoryLimited);
             }
@@ -1134,7 +1166,7 @@ impl Worker {
             lj_smart::snapshot::AUDIO_DIM,
             lj_smart::snapshot::TEXT_DIM,
         ) else {
-            self.regions_done = Some(trigger);
+            self.regions_settled(trigger);
             return Ok(());
         };
         if self.pages.0 && self.out.layout.is_none() {
@@ -1206,7 +1238,7 @@ impl Worker {
         self.out.set_worlds(out.worlds, generation);
         self.out.publish(false);
         self.regions_key = Some(key);
-        self.regions_done = Some(trigger);
+        self.regions_settled(trigger);
         self.discovery_failed = false;
         Ok(())
     }
@@ -1494,15 +1526,8 @@ impl Worker {
         }
         save_layout(&self.data_dir, &points, coverage.fingerprint());
         if refresh_on {
-            // Written after the layout it describes; a failed write only means the next change
-            // rebuilds.
-            let r = match &snapshot {
-                Some(s) => self.refresh_store.save(s),
-                None => self.refresh_store.clear(),
-            };
-            if let Err(e) = r {
-                eprintln!("[map] the refresh state could not be saved: {e}");
-            }
+            // Written after the layout it describes.
+            save_refresh_state(&self.refresh_store, snapshot.as_ref());
         }
         match follow_up {
             Some(PageFollowUp::BuiltInPage) => {
@@ -1688,13 +1713,7 @@ impl Worker {
         }
         // The old map stays until both files are written: layout first, then its state.
         save_layout(&self.data_dir, &result.points, coverage.fingerprint());
-        let r = match &result.snapshot {
-            Some(s) => self.refresh_store.save(s),
-            None => self.refresh_store.clear(),
-        };
-        if let Err(e) = r {
-            eprintln!("[map] the refresh state could not be saved: {e}");
-        }
+        save_refresh_state(&self.refresh_store, result.snapshot.as_ref());
         if result.points.is_empty() {
             return MapRebuildOutcome::NotReady;
         }

@@ -292,6 +292,57 @@ fn a_song_found_without_its_album_is_not_also_another_song_of_that_name() {
 }
 
 #[test]
+fn a_song_named_by_its_file_is_found_in_either_spelling_of_its_letters() {
+    // A Mac's or an iPhone's file system gives a name back with its marks apart, and an untagged
+    // song is titled by its file.
+    for (apart, composed) in [
+        (
+            "\u{41C}\u{43E}\u{438}\u{306} \u{440}\u{430}\u{438}\u{306}",
+            "\u{41C}\u{43E}\u{439} \u{440}\u{430}\u{439}",
+        ),
+        ("Cafe\u{301}", "Caf\u{e9}"),
+        (
+            "\u{30AB}\u{3099}\u{30E9}\u{30B9}",
+            "\u{30AC}\u{30E9}\u{30B9}",
+        ),
+        ("\u{1100}\u{1161}\u{1102}\u{1161}", "\u{AC00}\u{B098}"),
+    ] {
+        let here = TrackDescriptor {
+            duration_ms: Some(200_000),
+            ..titled("1", apart)
+        };
+        let android = TrackDescriptor {
+            title: Some(composed.to_owned()),
+            ..untagged("9", Some("Download"), None, 200_000)
+        };
+        let to_android = heart_of(here.clone(), vec![android.clone()]);
+        assert_eq!((ids(&["9"]), 0), to_android, "{composed}");
+        assert_eq!(
+            (ids(&["1"]), 0),
+            heart_of(android, vec![here]),
+            "{composed}"
+        );
+    }
+}
+
+#[test]
+fn two_songs_one_in_each_spelling_are_two_copies_of_one_name() {
+    let saved = track("1", "Caf\u{e9}", "Artist", "Album", 200_000);
+    let composed = track("8", "Caf\u{e9}", "Artist", "Album", 200_000);
+    let apart = track("9", "Cafe\u{301}", "Artist", "Album", 200_000);
+    assert_eq!(
+        (Vec::<String>::new(), 1),
+        heart_of(saved.clone(), vec![composed.clone(), apart.clone()])
+    );
+    // The copy of exactly the saved length is the one, as for two copies spelled alike.
+    let near = TrackDescriptor {
+        duration_ms: Some(200_400),
+        ..composed
+    };
+    assert_eq!((ids(&["9"]), 0), heart_of(saved, vec![near, apart]));
+}
+
+#[test]
 fn a_replace_with_the_drive_unplugged_keeps_the_marks_of_a_copy_on_it() {
     let mut source = device(vec![kept(), copy(), other()]);
     source.set_hearts(&["other"]);

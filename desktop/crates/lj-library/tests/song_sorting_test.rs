@@ -6,8 +6,11 @@
 mod common;
 
 use common::*;
+use lj_library::catalog::in_album_order;
 use lj_library::kt;
-use lj_library::song_sorting::{self, bucket, sections, sort, sort_key};
+use lj_library::song_sorting::{
+    self, bucket, follows_in_title_order, sections, sort, sort_key, SongOrders,
+};
 use lj_library::{SongSort, SongSortDirection, Track, TrackDescriptor};
 
 fn track(id: &str, title: Option<&str>, artist: Option<&str>, added: Option<i64>) -> Track {
@@ -376,4 +379,287 @@ fn letters_that_are_letters_of_their_own_stay_where_their_alphabet_puts_them() {
     );
     assert_eq!("wall", sort_key(Some("The Wall")));
     assert_eq!("кафель", sort_key(Some("Кафель")));
+}
+
+#[test]
+fn a_name_with_its_marks_apart_is_filed_as_the_same_name_in_one_piece() {
+    // File names from a Mac or an iPhone: "Йога" and "가방" in separate characters.
+    let yoga = "\u{418}\u{306}ога";
+    let bag = "\u{1100}\u{1161}\u{1107}\u{1161}\u{11BC}";
+    let titles = [
+        yoga,
+        "Иа",
+        "나라",
+        "Игра",
+        bag,
+        "Йод",
+        "カラス",
+        "Коло",
+        "가나",
+        "Яма",
+    ];
+    let tracks: Vec<Track> = titles
+        .iter()
+        .enumerate()
+        .map(|(i, t)| titled(&i.to_string(), t))
+        .collect();
+    assert_eq!(
+        title_strs(&sort(&tracks, SongSort::Title, ASC)),
+        strings(&[
+            "Иа",
+            "Игра",
+            yoga,
+            "Йод",
+            "Коло",
+            "Яма",
+            "カラス",
+            "가나",
+            bag,
+            "나라"
+        ])
+    );
+    assert_eq!(
+        buckets(&sections(&tracks, SongSort::Title, ASC)),
+        strings(&["И", "Й", "К", "Я", "カ", "가", "나"])
+    );
+    for (apart, composed) in [
+        ("\u{418}\u{306}ога", "\u{419}ога"),
+        ("\u{415}\u{308}лка", "\u{401}лка"),
+        (
+            "\u{30AB}\u{3099}\u{30E9}\u{30B9}",
+            "\u{30AC}\u{30E9}\u{30B9}",
+        ),
+        ("\u{1100}\u{1161}\u{1102}\u{1161}", "\u{AC00}\u{B098}"),
+        ("\u{627}\u{654}\u{646}\u{627}", "\u{623}\u{646}\u{627}"),
+        ("Bjo\u{308}rk", "Bj\u{F6}rk"),
+        ("\u{C6}\u{301}on", "\u{1FC}on"),
+    ] {
+        assert_same_place(apart, composed);
+    }
+    assert_eq!("A", bucket(Some("\u{1FC}on")));
+}
+
+fn assert_same_place(apart: &str, composed: &str) {
+    assert_eq!(
+        sort_key(Some(composed)),
+        sort_key(Some(apart)),
+        "{composed}"
+    );
+    assert_eq!(bucket(Some(composed)), bucket(Some(apart)), "{composed}");
+}
+
+/// `ordered` is found again from its reverse and from a shuffle of it, A to Z and Z to A, with
+/// `headers` over it, each standing once, and with a name that says nothing last both ways.
+fn assert_alphabet(ordered: &[&str], headers: &[&str]) {
+    let reversed: Vec<&str> = ordered.iter().rev().copied().collect();
+    let mut shuffled: Vec<(usize, &str)> = ordered.iter().copied().enumerate().collect();
+    shuffled.sort_by_key(|(i, _)| i * 7 % 11);
+    let shuffled: Vec<&str> = shuffled.into_iter().map(|(_, t)| t).collect();
+    let up = |names: &[&str], last: &str| -> Vec<String> {
+        names.iter().chain([&last]).map(|n| n.to_string()).collect()
+    };
+    let down = |names: &[&str], last: &str| -> Vec<String> {
+        let names: Vec<&str> = names.iter().rev().copied().collect();
+        up(&names, last)
+    };
+    for input in [&reversed, &shuffled] {
+        let mut tracks = vec![track("none", None, None, None)];
+        tracks.extend((input.iter().enumerate()).map(|(i, t)| titled(&i.to_string(), t)));
+        let orders = SongOrders::new(&tracks);
+        for (direction, names, letters) in [
+            (ASC, up(ordered, ""), up(headers, "?")),
+            (DESC, down(ordered, ""), down(headers, "?")),
+        ] {
+            // The track without a title reads as "" here.
+            let sorted = sort(&tracks, SongSort::Title, direction);
+            assert_eq!(title_strs(&sorted), names, "{direction:?}");
+            let found = sections(&tracks, SongSort::Title, direction);
+            assert_eq!(buckets(&found), letters, "{direction:?}");
+            // What the window shows.
+            let shown = orders.sections(SongSort::Title, direction);
+            let heads: Vec<String> = shown.iter().map(|(b, _)| b.clone()).collect();
+            assert_eq!(heads, letters, "{direction:?}");
+        }
+    }
+    // An album nobody numbered lists its titles in natural order: the letters stand in the same
+    // runs there.
+    let album: Vec<Track> = (reversed.iter().enumerate())
+        .map(|(i, t)| titled(&i.to_string(), t))
+        .collect();
+    assert_eq!(title_strs(&in_album_order(&album)), strings(ordered));
+    let keys: Vec<String> = ordered.iter().map(|t| sort_key(Some(t))).collect();
+    for pair in keys.windows(2) {
+        assert!(follows_in_title_order(&pair[0], &pair[1]), "{pair:?}");
+        assert!(!follows_in_title_order(&pair[1], &pair[0]), "{pair:?}");
+    }
+}
+
+#[test]
+fn ukrainian_and_belarusian_letters_stand_where_their_alphabets_put_them() {
+    // Their code units are above "я": "Їжак" and "Єва" came after "Яблуко", at the bottom of the
+    // list and the rail.
+    assert_alphabet(
+        &[
+            "Арфа",
+            "Гора",
+            "Гуси",
+            "Ґанок",
+            "Дім",
+            "Есе",
+            "Єва",
+            "Жито",
+            "Ирій",
+            "Іва",
+            "Іній",
+            "Їжак",
+            "Йод",
+            "Калина",
+            "Хвиля",
+            "Яблуко",
+        ],
+        &[
+            "А", "Г", "Ґ", "Д", "Е", "Є", "Ж", "И", "І", "Ї", "Й", "К", "Х", "Я",
+        ],
+    );
+    assert_alphabet(
+        &["Зорка", "Ільвы", "Йод", "Ута", "Ўзор", "Фарба"],
+        &["З", "І", "Й", "У", "Ў", "Ф"],
+    );
+    // Inside a name as at its beginning, and in small letters.
+    assert_alphabet(&["вигін", "віз", "вїзд", "вйо", "вода"], &["В"]);
+    // Written as a letter and a mark of its own, they are the same names.
+    assert_same_place("\u{406}\u{308}жак", "\u{407}жак");
+    assert_same_place("\u{423}\u{306}зор", "\u{40E}зор");
+}
+
+#[test]
+fn letters_of_other_cyrillic_alphabets_stand_where_those_alphabets_put_them() {
+    // Serbian, then Macedonian, then the letters every Turkic and Mongolian alphabet that has them
+    // puts there.
+    assert_alphabet(
+        &[
+            "Дом",
+            "Ђаво",
+            "Ехо",
+            "Игра",
+            "Јутро",
+            "Киша",
+            "Лето",
+            "Љубав",
+            "Мир",
+            "Небо",
+            "Његош",
+            "Очи",
+            "Туга",
+            "Ћук",
+            "Улица",
+            "Чаша",
+            "Џез",
+            "Шума",
+        ],
+        &[
+            "Д", "Ђ", "Е", "И", "Ј", "К", "Л", "Љ", "М", "Н", "Њ", "О", "Т", "Ћ", "У", "Ч", "Џ",
+            "Ш",
+        ],
+    );
+    assert_alphabet(
+        &[
+            "Дом",
+            "Ѓавол",
+            "Елен",
+            "Зора",
+            "Ѕвезда",
+            "Игра",
+            "Јаболко",
+            "Тага",
+            "Ќерка",
+            "Утро",
+        ],
+        &["Д", "Ѓ", "Е", "З", "Ѕ", "И", "Ј", "Т", "Ќ", "У"],
+    );
+    assert_alphabet(
+        &[
+            "Нан",
+            "Ңәрсә",
+            "Ой",
+            "Өлең",
+            "Пана",
+            "Ут",
+            "Ұлы",
+            "Үміт",
+            "Фото",
+        ],
+        &["Н", "Ң", "О", "Ө", "П", "У", "Ұ", "Ү", "Ф"],
+    );
+}
+
+#[test]
+fn greek_letters_with_accents_file_with_their_plain_letters() {
+    // "άνοιξη" came before every "α" and "όνειρο" after "ωδή", each under a letter of its own.
+    assert_alphabet(
+        &[
+            "Αγάπη",
+            "Άνοιξη",
+            "Απόψε",
+            "Έλα",
+            "Ελπίδα",
+            "Ήλιος",
+            "Ημέρα",
+            "Ίσως",
+            "Ιωάννα",
+            "Όνειρο",
+            "Ουρανός",
+            "Ύμνος",
+            "Υπόσχεση",
+            "Ωδή",
+            "Ώρα",
+        ],
+        &["Α", "Ε", "Η", "Ι", "Ο", "Υ", "Ω"],
+    );
+    assert_eq!("Α", bucket(Some("\u{1F00}\u{3B3}\u{3AC}\u{3C0}\u{3B7}")));
+    assert_same_place("\u{39F}\u{301}νειρο", "\u{38C}νειρο");
+}
+
+#[test]
+fn hindi_letters_with_a_dot_file_with_the_letters_under_it() {
+    // In one character these came after "ह"; as a letter and a dot they were among their plain
+    // letters already.
+    for zindagi in ["\u{95B}िंदगी", "\u{91C}\u{93C}िंदगी"] {
+        assert_alphabet(
+            &["चलो", "जादू", zindagi, "जीवन", "झूम", "हम"],
+            &["च", "ज", "झ", "ह"],
+        );
+    }
+}
+
+#[test]
+fn persian_and_urdu_letters_stand_beside_the_arabic_ones_they_follow() {
+    // Their code units are above the last Arabic letter.
+    let letters = [
+        "ا", "ب", "پ", "ت", "ٹ", "ث", "ج", "چ", "ح", "د", "ڈ", "ذ", "ر", "ڑ", "ز", "ژ", "س", "ف",
+        "ڤ", "ق", "ک", "گ", "ل", "م", "ن", "ی",
+    ];
+    let names: Vec<String> = letters.iter().map(|l| format!("{l}ا")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    assert_alphabet(&names, &letters);
+}
+
+#[test]
+fn names_without_such_letters_keep_the_key_they_had() {
+    for name in [
+        "яблоко",
+        "йога",
+        "объем",
+        "zebra",
+        "αγαπη",
+        "楽章",
+        "가방",
+        "カラス",
+        "كتاب",
+        "أنا",
+        "שלום",
+        "हम",
+    ] {
+        assert_eq!(name, sort_key(Some(name)));
+    }
 }

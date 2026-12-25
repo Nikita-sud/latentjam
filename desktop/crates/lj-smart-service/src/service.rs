@@ -1425,6 +1425,9 @@ impl Worker {
             return answer;
         }
         self.ensure_engine();
+        // Unlike a press, a search is not hurried: rows written since are read first, for it may
+        // be asked just because the analysis has ended.
+        self.reload_if_changed();
         self.sync();
         if !self.engine.as_ref().is_some_and(SmartEngine::is_ready) {
             return answer;

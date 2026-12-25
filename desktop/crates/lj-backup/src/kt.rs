@@ -8,6 +8,7 @@
 //! parsed as `toLongOrNull` parses them (an optional sign, any Unicode decimal digit).
 
 use lj_history::kotlin;
+use lj_library::text_unicode::{normalize_unicode, UnicodeForm};
 
 /// `String.length`: UTF-16 units. ASCII text (every file this codec writes) is its byte length.
 pub fn len16(s: &str) -> usize {
@@ -158,11 +159,16 @@ pub fn field_hex_bytes(s: &str) -> Option<Vec<u8>> {
 
 /// A track's tag as the resolver compares it (`normalizedBackupIdentity`): trimmed, lower-cased
 /// as `String.lowercase()` does, every run of the JVM's `\s` (ASCII whitespace) made one space;
-/// `None` when nothing is left.
+/// `None` when nothing is left. An untagged song is titled by its file name, which a Mac or an
+/// iPhone gives back with its marks written apart ("й" as two characters), so the marks are
+/// composed as well.
 pub fn normalized_identity(value: Option<&str>) -> Option<String> {
     let lowered = lj_library::kt::lowercase(trim(value?));
     let collapsed = kotlin::collapse_ascii_whitespace(&lowered);
-    (!collapsed.is_empty()).then_some(collapsed)
+    if collapsed.is_ascii() {
+        return (!collapsed.is_empty()).then_some(collapsed);
+    }
+    Some(normalize_unicode(&collapsed, UnicodeForm::Nfc))
 }
 
 #[cfg(test)]
@@ -181,6 +187,18 @@ mod tests {
         );
         assert_eq!(normalized_identity(Some(" \u{3000} ")), None);
         assert_eq!(normalized_identity(None), None);
+    }
+
+    #[test]
+    fn an_identity_is_one_in_either_spelling_of_its_letters() {
+        assert_eq!(
+            normalized_identity(Some("\u{41C}\u{43E}\u{418}\u{306}  Cafe\u{301}")),
+            Some("\u{43C}\u{43E}\u{439} caf\u{e9}".into())
+        );
+        assert_ne!(
+            normalized_identity(Some("Cafe")),
+            normalized_identity(Some("Caf\u{e9}"))
+        );
     }
 
     #[test]

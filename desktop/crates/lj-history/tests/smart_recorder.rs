@@ -135,12 +135,12 @@ fn with_the_history_off_nothing_is_logged_and_clearing_empties_the_log() {
     log.planned("q", 0, 0, "chain", &[row("a")], 3);
     log.favourites_changed(&["key-a".into()], &["key-b".into()], 4);
     assert_eq!(lines(&dir.0).len(), 3);
-    let text = log.export_text();
+    let text = log.export_text().unwrap();
     assert!(text.starts_with(EXPORT_HEADER));
     assert_eq!(text.lines().count(), 4);
     log.forget_all().unwrap();
     assert!(lines(&dir.0).is_empty());
-    assert_eq!(log.export_text(), EXPORT_HEADER);
+    assert_eq!(log.export_text().unwrap(), EXPORT_HEADER);
 }
 
 #[test]

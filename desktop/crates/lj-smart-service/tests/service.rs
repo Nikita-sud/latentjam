@@ -462,6 +462,7 @@ fn the_habits_are_given_to_the_statistics_and_not_with_smart_off() {
         shuffle_mode: Some("OFF".into()),
         listened_ms: Some(200_000),
         origin: None,
+        left_at_ms: None,
     });
     history.replace(listens.collect()).unwrap();
     let tracks = library(100);
@@ -652,6 +653,33 @@ fn search_by_meaning_answers_the_nearest_shown_text_rows_and_nothing_without_sma
         ..SmartSettings::default()
     });
     assert!(service.semantic_search("rock", 200).candidates.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A search asked as the analysis ends reads what it wrote, and is not answered from the rows of
+/// before.
+#[test]
+fn search_by_meaning_reads_the_rows_written_since_the_last_one() {
+    let dir = temp_dir("semantic-new-rows");
+    let tracks = library(60);
+    write_rows(&dir, &tracks, |_| true);
+    let service = SmartService::start(ServiceConfig {
+        models_dir: Some(lj_analysis::assets::models_dir()),
+        clock: Some(Arc::new(|| 1_797_336_000_000)),
+        zone: Some(Arc::new(|_ms: i64| 0)),
+        ..ServiceConfig::new(dir.clone())
+    });
+    let (tx, rx) = mpsc::channel();
+    service.connect(tx);
+    service.set_library(Arc::clone(&tracks), HashSet::new(), true);
+    eligible_of(&rx);
+    assert!(service.semantic_search("rock", 200).candidates.is_empty());
+    service.set_analysis_running(true);
+    write_text_rows(&dir, &tracks);
+    service.set_analysis_running(false);
+    let found = service.semantic_search("rock", 200).candidates;
+    assert_eq!(found.len(), 60);
+    drop(service);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

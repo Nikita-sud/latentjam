@@ -334,6 +334,8 @@ pub enum Message {
     /// The listening history changed (`ListeningHistory::watch`).
     HistoryChanged,
     Key(keyboard::Key, keyboard::Modifiers),
+    /// The key is still held: the system repeats it.
+    KeyHeld(keyboard::Key, keyboard::Modifiers),
     /// A command of the system menu bar (macOS), as the action its shortcut would give.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     MenuAction(keys::Action),
@@ -441,6 +443,11 @@ pub struct App {
     pub ps: PlayerState,
     /// Where the seek line is held while it is dragged (ms).
     pub seeking: Option<f32>,
+    /// The seek of an arrow held down, and that of the wheel over the seek line with the time of
+    /// its last turn (`Clock::steady_ms`).
+    pub seek_key: keys::HeldSeek,
+    pub seek_wheel: keys::HeldSeek,
+    pub wheel_at: Option<i64>,
     pub panel: Option<Panel>,
     /// Which of the player's reports are drawn.
     pub gate: gate::Gate,
@@ -480,6 +487,9 @@ pub struct App {
     pub x: extra::State,
     /// What SMART and the player were last told of SMART (see [`App::sync_smart`]).
     pub smart_sent: SmartSent,
+    /// The newest start of For You's or the Map's, one that waits for SMART's plan or a row SMART
+    /// goes on after: an older one's plan is dropped (`ForYouPlaybackLauncher`, which both share).
+    launch: u64,
     /// The For You page's model and state.
     pub fy: foryou::ForYou,
     /// The Map page's state.
@@ -624,6 +634,9 @@ impl App {
             search: String::new(),
             searching: Default::default(),
             seeking: None,
+            seek_key: keys::HeldSeek::default(),
+            seek_wheel: keys::HeldSeek::default(),
+            wheel_at: None,
             panel: None,
             big: false,
             menu: None,
@@ -650,6 +663,7 @@ impl App {
             analysis_wake: pace::WakeGuard(Arc::new(pace::Wake::default())),
             focused: true,
             smart_sent: SmartSent::default(),
+            launch: 0,
             fy,
             map: map::MapState::default(),
             map_service,
@@ -872,11 +886,16 @@ impl App {
                     modified_key,
                     physical_key,
                     modifiers,
+                    repeat,
                     ..
-                } => Some(Message::Key(
-                    keys::layout_free(key, &modified_key, physical_key, modifiers),
-                    modifiers,
-                )),
+                } => {
+                    let key = keys::layout_free(key, &modified_key, physical_key, modifiers);
+                    Some(if repeat {
+                        Message::KeyHeld(key, modifiers)
+                    } else {
+                        Message::Key(key, modifiers)
+                    })
+                }
                 _ => None,
             }),
             window::resize_events().map(|(_, s)| Message::Resized(s)),

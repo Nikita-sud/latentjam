@@ -106,7 +106,9 @@ pub enum Mp {
     PlayUnheard,
     OpenRegion,
     SmartRegion,
-    Planned(Box<(u64, u64, Row, Option<PlannedQueue>)>),
+    /// SMART's plan from a region: the start's number, the player's starts then, the seed, the
+    /// region's name when it was asked for, the plan.
+    Planned(Box<(u64, u64, Row, String, Option<PlannedQueue>)>),
     /// "Show on the Map": a track id.
     Focus(Arc<str>),
     Key(Key),
@@ -176,7 +178,6 @@ pub struct MapState {
     pub picture: Option<Picture>,
     /// Pictures are drawn on the window's thread (the picture tests).
     pub draw_here: bool,
-    launch: u64,
     pub counters: Counters,
     labels: RefCell<Option<Arc<LabelSet>>>,
     /// Where the canvas was last drawn in the window (the picture tests read pixels by it).
@@ -754,8 +755,15 @@ impl App {
             }
             Mp::SmartRegion => self.map_smart_region(),
             Mp::Planned(p) => {
-                let (launch, seen, seed, plan) = *p;
-                if launch != self.map.launch || seen != self.ps.user_starts {
+                let (launch, seen, seed, name, plan) = *p;
+                // A newer planned start, or music the listener started while SMART planned, wins.
+                if launch != self.launch || seen != self.ps.user_starts {
+                    return Task::none();
+                }
+                let from = QueueSource::named(QueueSourceKind::Map, name);
+                // SMART switched off meanwhile: as For You's planned starts.
+                if !self.settings.smart_enabled {
+                    self.play_library_from(from, seed, None, Some(seen));
                     return Task::none();
                 }
                 let (rest, positions) = match plan {
@@ -765,11 +773,7 @@ impl App {
                 let mut tracks = Vec::with_capacity(rest.len() + 1);
                 tracks.push(seed);
                 tracks.extend(rest);
-                self.start_from(Some(QueueSource {
-                    name: (self.map.model.as_ref())
-                        .map(|m| m.name(self.map.selected()).to_string()),
-                    ..QueueSource::of(QueueSourceKind::Map)
-                }));
+                self.start_from(Some(from));
                 self.send(Command::PlayPlanned {
                     tracks,
                     index: 0,
@@ -947,21 +951,25 @@ impl App {
     /// `onSmartFromRegion`: SMART plans from the region's representative, then it and the plan
     /// play, unless the listener started other music meanwhile.
     fn map_smart_region(&mut self) -> Task<Message> {
-        let Some(rep) = self.map_representative() else {
+        let (Some(rep), Some(model)) = (self.map_representative(), &self.map.model) else {
             return Task::none();
         };
+        // The region of now: another may be selected when the plan comes.
+        let name = model.name(self.map.selected()).to_string();
         let Some(&song) = self.lib.by_id.get(&rep) else {
             return Task::none();
         };
         let seed = Row::from(&self.lib.core[song]);
-        self.map.launch += 1;
-        let launch = self.map.launch;
+        let launch = self.next_launch();
         let seen = self.ps.user_starts;
         let smart = self.deps.smart.clone();
         let length = self.settings.smart_queue_length;
         super::extra::run_blocking(
             move || smart.plan_queue(&rep, length),
-            move |plan| mp(Mp::Planned(Box::new((launch, seen, seed.clone(), plan)))),
+            move |plan| {
+                let (seed, name) = (seed.clone(), name.clone());
+                mp(Mp::Planned(Box::new((launch, seen, seed, name, plan))))
+            },
         )
     }
 

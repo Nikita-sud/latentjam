@@ -37,7 +37,7 @@ fn audio_rows<'a>(ids: &[String], matrix: &'a [f32], dim: usize) -> LibraryVecto
 }
 
 fn state_of(snapshot: &MapRefreshSnapshot) -> MapRefreshState {
-    codec::read(codec::encode(snapshot)).expect("a stored state reads back")
+    codec::read(codec::encode(snapshot).unwrap()).expect("a stored state reads back")
 }
 
 fn positions(points: &[LayoutPoint]) -> Previous {

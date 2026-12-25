@@ -54,6 +54,10 @@ fn put_lyrics(y: f32) -> Task<Message> {
     operation::scroll_to(super::LYRICS_LIST, AbsoluteOffset { x: 0.0, y })
 }
 
+/// Turns of the wheel closer than this are one: a flick on a trackpad goes on by itself for a
+/// while, with a turn for nearly every frame of the screen.
+const WHEEL_PAUSE_MS: i64 = 300;
+
 /// A number that changes from call to call, for picking where a shuffle starts.
 fn random_below(n: usize) -> usize {
     if n == 0 {
@@ -468,7 +472,15 @@ impl App {
             }
             Message::SeekWheel(dy) => {
                 if self.ps.track.is_some() && dy != 0.0 {
-                    self.seek_by(if dy > 0.0 { 5 } else { -5 });
+                    let now = self.clock.steady_ms();
+                    let last = self.wheel_at.replace(now);
+                    let again = last.is_some_and(|at| now - at < WHEEL_PAUSE_MS);
+                    let forward = dy > 0.0;
+                    if self.seek_wheel.moves(self.play_shown(), forward, again)
+                        && self.seek_by(if forward { 5 } else { -5 })
+                    {
+                        self.seek_wheel.spend();
+                    }
                 }
                 Task::none()
             }
@@ -773,20 +785,44 @@ impl App {
                 Task::none()
             }
             Message::MenuAction(a) => self.routed(Some(a)),
-            Message::Key(key, mods) => {
-                if let Some(k) = self.map_key_for(&key, mods) {
-                    return self.update_map(super::map::Mp::Key(k));
-                }
-                if let Some(forward) = self.foryou_key_for(&key, mods) {
-                    return self.foryou_across(forward);
-                }
-                if let Some(n) = self.album_key_for(&key, mods) {
-                    self.list.sel.move_to(n, false);
-                    return self.reveal(n);
-                }
-                self.routed(keys::action(&key, mods, cfg!(target_os = "macos")))
-            }
+            Message::Key(key, mods) => self.pressed(&key, mods, false),
+            Message::KeyHeld(key, mods) => self.pressed(&key, mods, true),
         }
+    }
+
+    /// A key no text field took. `again`: it is held, and the system repeats it.
+    fn pressed(
+        &mut self,
+        key: &iced::keyboard::Key,
+        mods: iced::keyboard::Modifiers,
+        again: bool,
+    ) -> Task<Message> {
+        if let Some(k) = self.map_key_for(key, mods) {
+            if again && k == super::map::Key::Enter {
+                return Task::none();
+            }
+            return self.update_map(super::map::Mp::Key(k));
+        }
+        if let Some(forward) = self.foryou_key_for(key, mods) {
+            return self.foryou_across(forward);
+        }
+        if let Some(n) = self.album_key_for(key, mods) {
+            self.list.sel.move_to(n, false);
+            return self.reveal(n);
+        }
+        let action = keys::action(key, mods, cfg!(target_os = "macos"));
+        match action {
+            Some(a) if again && !a.repeats() => return Task::none(),
+            Some(Action::Seek(secs)) => {
+                if !self.seek_key.moves(self.play_shown(), secs > 0, again) {
+                    return Task::none();
+                }
+            }
+            // Shift alone is no action: pressed on the way, it only changes the step.
+            Some(_) if !again => self.seek_key.end(),
+            _ => {}
+        }
+        self.routed(action)
     }
 
     /// Playlist files that waited for a dialog: offered now that none is open.
@@ -1304,12 +1340,11 @@ impl App {
         if songs.is_empty() {
             return;
         }
-        if self.page == Page::Search
-            && self.settings.remember_searches
-            && !self.search.trim().is_empty()
-        {
-            let q = self.search.trim().to_string();
-            self.x.stores.record_search(&q);
+        if self.page == Page::Search && self.settings.remember_searches {
+            let q = self.answered_search();
+            if !q.is_empty() {
+                self.x.stores.record_search(&q);
+            }
         }
         self.start_from(source);
         let index = index.min(songs.len() - 1);
@@ -1371,15 +1406,25 @@ impl App {
         }
     }
 
-    fn seek_by(&mut self, secs: i64) {
+    /// The play the seek line shows.
+    fn play_shown(&self) -> keys::Play {
+        (
+            self.ps.track.as_ref().map(|t| t.id.0.clone()),
+            self.ps.play_number,
+        )
+    }
+
+    /// Seeks from where the song is; true when that is the end it went towards.
+    fn seek_by(&mut self, secs: i64) -> bool {
         let Some(t) = &self.ps.track else {
-            return;
+            return false;
         };
-        let dur = self.ps.duration_ms.max(t.duration_ms.unwrap_or(0));
-        let to = (self.ps.position_ms + secs * 1000).clamp(0, dur.max(0));
+        let end = self.ps.duration_ms.max(t.duration_ms.unwrap_or(0)).max(0);
+        let to = (self.ps.position_ms + secs * 1000).clamp(0, end);
         self.send(Command::SeekTo(to));
         self.ps.position_ms = to;
         self.patch.note_position(to);
+        to == if secs > 0 { end } else { 0 }
     }
 
     fn set_volume(&mut self, v: f32) {
@@ -1871,7 +1916,11 @@ impl App {
             Action::Toggle => self.toggle(),
             Action::Next => self.send(Command::Next),
             Action::Previous => self.send(Command::Previous),
-            Action::Seek(s) => self.seek_by(s),
+            Action::Seek(s) => {
+                if self.seek_by(s) {
+                    self.seek_key.spend();
+                }
+            }
             Action::Volume(d) => self.set_volume(stepped_volume(
                 self.ps.volume,
                 self.settings.unmuted_volume,

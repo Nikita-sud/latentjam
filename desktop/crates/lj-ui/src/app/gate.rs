@@ -36,7 +36,7 @@ pub struct Rest(String);
 impl Rest {
     pub fn of(s: &PlayerState) -> Rest {
         Rest(format!(
-            "{:?}|{}|{}|{:p}|{}|{}|{:?}|{:?}|{}|{}|{:p}|{}|{}|{}|{:?}|{}|{:?}|{:?}|{:?}|{}|{:?}|{}|{}|{:?}|{}|{:?}",
+            "{:?}|{}|{}|{:p}|{}|{}|{:?}|{:?}|{}|{}|{:p}|{}|{}|{}|{:?}|{}|{:?}|{:?}|{:?}|{}|{:?}|{}|{}|{:?}|{}|{:?}|{:?}",
             s.track.as_ref().map(|t| &t.id),
             s.playing,
             s.duration_ms,
@@ -66,6 +66,8 @@ impl Rest {
             s.file_failures,
             // The equalizer's graph follows it.
             s.stream_rate,
+            // The same song begun again (an arrow held on the seek line ends there).
+            s.play_number,
         ))
     }
 }

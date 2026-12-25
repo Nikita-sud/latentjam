@@ -78,16 +78,18 @@ pub fn read_facts(source: &dyn RandomAccessSource) -> Option<EmbeddedTagFacts> {
 }
 
 /// The file's tags as the library takes them, or `None` when no codec recognises it: as the editor
-/// shows them, but the first value only where an MP4 file stores a genre or an artist as a list.
+/// shows them, but the first value only where an MP4 file stores a genre or an artist as a list, or
+/// a FLAC or Ogg file several album artists.
 pub fn read_tags(source: &dyn RandomAccessSource) -> std::io::Result<Option<TagSnapshot>> {
-    match tag_codec::for_source(source)? {
-        Some(tag_codec::Codec::Mp4) => {
-            let reader = tag_io::Reader::new(source);
-            let tags = mp4_tag_codec::read_first_values(&reader);
-            reader.finish(Some(tags))
-        }
-        _ => tag_codec::read(source),
-    }
+    let read_first_values = match tag_codec::for_source(source)? {
+        Some(Codec::Mp4) => mp4_tag_codec::read_first_values,
+        Some(Codec::Flac) => flac_tag_codec::read_first_values,
+        Some(Codec::Ogg) => ogg_tag_codec::read_first_values,
+        _ => return tag_codec::read(source),
+    };
+    let reader = tag_io::Reader::new(source);
+    let tags = read_first_values(&reader);
+    reader.finish(Some(tags))
 }
 
 /// The file's tags as the editor shows them, else a Matroska or WebM file's, which are read only
