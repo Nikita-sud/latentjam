@@ -1102,7 +1102,10 @@ impl App {
         Some(keys::SeekLine {
             big: self.big,
             picture: self.picture_on(),
-            backdrop: self.big && self.backdrop().is_some(),
+            // Only where a picture can stand for it is it another widget over the cover.
+            backdrop: self.big
+                && self.patch.mode() == crate::patch::Mode::Under
+                && self.backdrop().is_some(),
         })
     }
 

@@ -8,7 +8,7 @@
 mod common;
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
 
 use common::*;
@@ -19,13 +19,29 @@ use lj_player::{
     SmartAnswer, SmartPlanner, SmartRequest, TrackDescriptor,
 };
 
+/// A drive's plug, and how many files were opened while it was in.
+#[derive(Default)]
+struct Plug {
+    away: AtomicBool,
+    opened: AtomicUsize,
+}
+
+impl Plug {
+    fn load(&self, order: Ordering) -> bool {
+        self.away.load(order)
+    }
+    fn store(&self, away: bool, order: Ordering) {
+        self.away.store(away, order);
+    }
+}
+
 /// Files whose name holds "drive" are on a drive that may be away: none opens then, and what is
 /// open cannot be read on.
-struct Drive(Arc<AtomicBool>);
+struct Drive(Arc<Plug>);
 
 struct OnDrive {
     inner: Box<dyn Decoder>,
-    away: Arc<AtomicBool>,
+    away: Arc<Plug>,
 }
 
 fn unplugged() -> Error {
@@ -65,8 +81,10 @@ impl DecoderFactory for Drive {
         if self.0.load(Ordering::SeqCst) {
             return Err(unplugged());
         }
+        let inner = lj_audio::AppDecoders.open(path)?;
+        self.0.opened.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(OnDrive {
-            inner: lj_audio::AppDecoders.open(path)?,
+            inner,
             away: self.0.clone(),
         }))
     }
@@ -88,7 +106,7 @@ fn songs(dir: &Path, names: &[&str]) -> Vec<TrackDescriptor> {
         .collect()
 }
 
-fn on_drive(data: &Path, away: &Arc<AtomicBool>) -> Rig {
+fn on_drive(data: &Path, away: &Arc<Plug>) -> Rig {
     let factory = Arc::new(Drive(away.clone()));
     Rig::with_factory(config(Some(data.to_path_buf())), FORMAT, factory)
 }
@@ -104,9 +122,21 @@ fn listens(rig: &Rig) -> Vec<Arc<ListenEvent>> {
 const ALBUM: [&str; 5] = ["drive1", "drive2", "drive3", "drive4", "drive5"];
 
 /// Plays the album for three seconds and pulls the drive out.
-fn pulled_out(rig: &mut Rig, away: &AtomicBool, tracks: Vec<TrackDescriptor>) {
+fn pulled_out(rig: &mut Rig, away: &Plug, tracks: Vec<TrackDescriptor>) {
+    let next = tracks.get(1).is_some_and(|t| t.id.0.contains("drive"));
     rig.send(Command::PlayTracks { tracks, index: 0 });
-    rig.run_ms(3_000);
+    rig.run_ms(2_700);
+    // The next song is opened on a thread of its own, which a busy machine may keep waiting.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while next && away.opened.load(Ordering::SeqCst) < 2 {
+        assert!(
+            std::time::Instant::now() < until,
+            "the next song is not opened"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    rig.run_ms(300);
     away.store(true, Ordering::SeqCst);
 }
 
@@ -124,7 +154,7 @@ fn a_drive_pulled_out_and_put_back_loses_no_place() {
     .enumerate()
     {
         let data = dir.join(format!("data{case}"));
-        let away = Arc::new(AtomicBool::new(false));
+        let away = Arc::new(Plug::default());
         let mut rig = on_drive(&data, &away);
         rig.send(Command::SetRepeat(repeat));
         rig.send(Command::SetCrossfadeSeconds(crossfade));
@@ -189,7 +219,7 @@ fn a_drive_pulled_out_and_put_back_loses_no_place() {
 #[test]
 fn the_rest_of_a_song_cut_off_is_the_same_listen() {
     let dir = temp_dir("drive-back");
-    let away = Arc::new(AtomicBool::new(false));
+    let away = Arc::new(Plug::default());
     let mut rig = on_drive(&dir.join("data"), &away);
     pulled_out(&mut rig, &away, songs(&dir, &ALBUM));
     rig.run_ms(8_000);
@@ -317,7 +347,7 @@ fn a_song_damaged_for_good_does_not_hold_play_for_ever() {
 #[test]
 fn a_good_song_after_broken_ones_plays_to_the_end_of_the_queue() {
     let dir = temp_dir("drive-and-disk");
-    let away = Arc::new(AtomicBool::new(false));
+    let away = Arc::new(Plug::default());
     let mut rig = on_drive(&dir.join("data"), &away);
     let tracks = songs(&dir, &["drive1", "drive2", "disk"]);
     pulled_out(&mut rig, &away, tracks);
@@ -338,7 +368,7 @@ fn the_place_moves_with_its_row() {
     let dir = temp_dir("drive-edit");
     let album = songs(&dir, &ALBUM);
     for removed in [false, true] {
-        let away = Arc::new(AtomicBool::new(false));
+        let away = Arc::new(Plug::default());
         let mut rig = on_drive(&dir.join(format!("data-{removed}")), &away);
         pulled_out(&mut rig, &away, album.clone());
         while state(&mut rig).queue_index == 0 {
@@ -372,7 +402,7 @@ fn the_place_moves_with_its_row() {
 #[test]
 fn the_sleep_timer_ends_with_a_song_that_breaks() {
     let dir = temp_dir("drive-sleep");
-    let away = Arc::new(AtomicBool::new(false));
+    let away = Arc::new(Plug::default());
     let mut rig = on_drive(&dir.join("data"), &away);
     pulled_out(&mut rig, &away, songs(&dir, &ALBUM));
     rig.send(Command::SleepTimer(SleepRequest::EndOfTrack));
@@ -397,7 +427,7 @@ impl SmartPlanner for Asked {
 #[test]
 fn smart_starts_nothing_after_a_broken_stop() {
     let dir = temp_dir("drive-smart");
-    let away = Arc::new(AtomicBool::new(false));
+    let away = Arc::new(Plug::default());
     let mut rig = on_drive(&dir.join("data"), &away);
     let (asks, asked) = mpsc::channel();
     rig.core.set_smart_planner(Box::new(Asked(asks)));

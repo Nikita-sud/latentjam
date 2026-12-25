@@ -347,8 +347,7 @@ pub(super) fn sort_pill_dir<'a>(
 /// The page with its cloud behind the header.
 pub(super) fn main_area<'a>(app: &'a App, head: El<'a>, body: El<'a>, wash_on: bool) -> El<'a> {
     // The cloud starts at the window's top, under the title bar where one lies over the window.
-    let top = Space::new().height(Length::Fixed(app.frame().top));
-    let col = column![top, head, body]
+    let col = super::below_bar(app.frame().top, column![head, body])
         .width(Length::Fill)
         .height(Length::Fill);
     if !wash_on {

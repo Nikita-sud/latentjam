@@ -81,7 +81,12 @@ impl App {
         let began = crate::frames::step();
         let name = began.map(|_| crate::frames::name(&message));
         let picked = self.list.sel.revision();
+        let hidden = self.page_hidden();
         let task = self.update_inner(message);
+        let task = match hidden && !self.page_hidden() {
+            true => self.page_again().chain(task),
+            false => task,
+        };
         self.follow_held_line();
         // One list at a time is what the keys act on: rows picked on the page take over from the
         // queue's (`pick_queue_row` is the other way).
@@ -652,11 +657,25 @@ impl App {
             Message::Resized(s) if !crate::place::is_size(s.width, s.height) => Task::none(),
             Message::Moved(p) if !crate::place::is_position(p.x, p.y) => Task::none(),
             Message::Resized(s) => {
+                let narrow = |app: &App| app.frame().mode == crate::ui::layout::Mode::Narrow;
+                let was = narrow(self);
                 self.size = s;
                 self.lyrics_follow.again();
                 // Aimed again from where the list now is, in its new size.
                 self.lyrics_glide.stop();
-                self.place_later()
+                // The queue has another place in a narrow window, and none beside the big player
+                // there: where it comes to is a new widget, at its start.
+                let queue = match was != narrow(self) {
+                    true if self.big && was && self.panel != Some(Panel::Lyrics) => {
+                        self.reveal_playing_in_queue()
+                    }
+                    true if !self.big && self.panel == Some(Panel::Queue) => {
+                        let y = self.queue_scroll;
+                        operation::scroll_to(QUEUE_LIST, AbsoluteOffset { x: 0.0, y })
+                    }
+                    _ => Task::none(),
+                };
+                Task::batch([queue, self.place_later()])
             }
             Message::FieldEscape => match self.menu {
                 None => self.dialog_escape().unwrap_or_else(Task::none),
@@ -1123,6 +1142,22 @@ impl App {
 
     fn scroll_top(&mut self) -> Task<Message> {
         self.scroll_page(0.0)
+    }
+
+    /// The page is seen again after the big player, or a panel in its place: its lists are new
+    /// widgets, at their start, and go back to where they were.
+    fn page_again(&mut self) -> Task<Message> {
+        let mut tasks = vec![self.scroll_page(self.list.scroll)];
+        if self.page == Page::ForYou {
+            tasks.extend(self.fy.row_x.iter().map(|(&row, &x)| {
+                let to = AbsoluteOffset {
+                    x: Some(x),
+                    y: None,
+                };
+                operation::scroll_to(super::foryou::row_id(row), to)
+            }));
+        }
+        Task::batch(tasks)
     }
 
     fn scroll_page(&mut self, to: f32) -> Task<Message> {

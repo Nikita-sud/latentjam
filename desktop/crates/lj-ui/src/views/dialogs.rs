@@ -872,6 +872,17 @@ fn question<'a>(
 pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
     let look = app.look;
     let p = look.p;
+    // Over the form, which keeps its place in its fields for "Keep editing".
+    let asked = |form: El<'a>, discard: bool| -> El<'a> {
+        let question = match discard {
+            true => opaque(discard_box(app, f)),
+            false => Space::new().into(),
+        };
+        iced::widget::stack![form, question]
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    };
     Some(match app.x.dialog.as_ref()? {
         Dialog::Name {
             rename,
@@ -880,31 +891,35 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
             ..
         } => name_dialog(app, f, rename.is_some(), value, *failed),
         Dialog::Info(info) => info_dialog(app, f, info),
-        Dialog::Tags { discard: true, .. } | Dialog::Bulk { discard: true, .. } => {
-            discard_box(app, f)
-        }
         Dialog::Tags {
             song,
             form,
             error,
             saving,
-            ..
-        } => tags_dialog(app, f, song, form.as_deref(), error.as_deref(), *saving),
+            discard,
+        } => asked(
+            tags_dialog(app, f, song, form.as_deref(), error.as_deref(), *saving),
+            *discard,
+        ),
         Dialog::Bulk {
             count,
             scope,
             form,
             error,
             saving,
+            discard,
             ..
-        } => bulk_dialog(
-            app,
-            f,
-            *count,
-            *scope,
-            form.as_deref(),
-            error.as_deref(),
-            *saving,
+        } => asked(
+            bulk_dialog(
+                app,
+                f,
+                *count,
+                *scope,
+                form.as_deref(),
+                error.as_deref(),
+                *saving,
+            ),
+            *discard,
         ),
         Dialog::HistoryOff => modal(
             app,

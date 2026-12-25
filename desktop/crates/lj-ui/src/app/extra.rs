@@ -1874,6 +1874,16 @@ impl App {
     // ----- the messages -----
 
     pub fn update_x(&mut self, m: X) -> Task<Message> {
+        // The form under "Discard your changes?" takes no keys.
+        if matches!(
+            m,
+            X::Input(..) | X::LyricsBox(_) | X::BulkRemove(_) | X::BulkKeep(_) | X::Submit
+        ) && matches!(
+            self.x.dialog,
+            Some(Dialog::Tags { discard: true, .. } | Dialog::Bulk { discard: true, .. })
+        ) {
+            return Task::none();
+        }
         match m {
             X::Favorite(songs) => {
                 let ids = self.ids(&songs);

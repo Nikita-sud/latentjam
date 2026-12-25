@@ -79,7 +79,7 @@ mod stats_shots;
 #[cfg(test)]
 mod transfer_shots;
 
-use iced::widget::{column, container, mouse_area, pin, row, stack, Space};
+use iced::widget::{column, container, mouse_area, pin, row, stack, Column, Space};
 use iced::{Element, Length, Point, Size};
 
 use crate::app::{App, Message, MENU_LIST, SUBMENU_LIST};
@@ -107,6 +107,16 @@ fn placed(menu: El<'_>, at: Point, size: Size, window: Size) -> El<'_> {
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
+}
+
+/// `parts` under the title bar where one lies over the window ([`Frame::top`]). Room left by an
+/// empty widget of no height would be no child at all (iced leaves those out): in full screen
+/// every part would move up a place, and a list would start over at its top.
+fn below_bar<'a>(top: f32, parts: Column<'a, Message>) -> Column<'a, Message> {
+    parts.padding(Padding {
+        top,
+        ..Padding::ZERO
+    })
 }
 
 impl App {

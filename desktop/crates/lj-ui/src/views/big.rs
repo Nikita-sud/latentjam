@@ -273,25 +273,35 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
             .height(Length::Fill),
         );
     }
-    let page = column![Space::new().height(Length::Fixed(f.top)), head, body]
+    let page = super::below_bar(f.top, column![head, body])
         .width(Length::Fill)
         .height(Length::Fill);
-    match backdrop {
+    let (back, floor): (El<'a>, El<'a>) = match backdrop {
         // PlayerCloud.kt `PlayerCoverBackdrop`: the cover filling the player, blurred, under
         // the floor at the dim the words need. A still picture: nothing moves at rest.
-        Some(b) => stack![
+        Some(b) => (
             image(b.picture.clone())
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .content_fit(ContentFit::Cover)
-                .filter_method(FilterMethod::Linear),
+                .filter_method(FilterMethod::Linear)
+                .into(),
             container(Space::new())
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .style(styles::surface(alpha(p.bg, b.dim))),
-            page,
-        ]
-        .into(),
-        None => wash(paints.cloud, size::CLOUD_PLAYER, app.scale, page).into(),
-    }
+                .style(styles::surface(alpha(p.bg, b.dim)))
+                .into(),
+        ),
+        None => {
+            let empty = || Space::new().width(Length::Fill).height(Length::Fill);
+            let cloud = wash(paints.cloud, size::CLOUD_PLAYER, app.scale, empty());
+            (cloud.into(), empty().into())
+        }
+    };
+    // The page has the same place over either: the cover comes and goes with the songs, and the
+    // queue beside it stays where it was scrolled to.
+    stack![back, floor, page]
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
 }

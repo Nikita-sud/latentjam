@@ -198,6 +198,38 @@ impl Stage {
             .operate(&mut self.tree, Layout::new(&node), &self.r, operation);
     }
 
+    /// Hears `message`, and does to the widgets what its answer says at once.
+    fn tell(&mut self, message: Message) {
+        use iced::futures::{FutureExt as _, StreamExt as _};
+        let task = self.a.update(message);
+        let Some(mut stream) = iced_runtime::task::into_stream(task) else {
+            return;
+        };
+        while let Some(Some(action)) = stream.next().now_or_never() {
+            if let iced_runtime::Action::Widget(mut operation) = action {
+                self.operate(operation.as_mut());
+            }
+        }
+    }
+
+    /// Turns the wheel down over `at`; the window hears what the list says of it.
+    fn wheel(&mut self, at: Point, by: f32) {
+        let delta = mouse::ScrollDelta::Pixels { x: 0.0, y: -by };
+        let wheel = Event::Mouse(mouse::Event::WheelScrolled { delta });
+        for m in self.hear(&[(moved(at), at), (wheel, at)]) {
+            let _ = self.a.update(m);
+        }
+    }
+
+    /// How far down the list `id` is.
+    fn down(&mut self, id: &'static str) -> f32 {
+        let mut seen = Seen::default();
+        self.operate(&mut seen);
+        let id = Some(Id::from(id));
+        let list = seen.scrolled.iter().find(|(i, _)| *i == id);
+        list.expect("the list is shown").1.y
+    }
+
     /// Draws the window as it is, into a picture when asked.
     fn draw(&mut self, name: &str) {
         let mut view = self.a.view();
@@ -567,6 +599,132 @@ fn the_window_turns_with_its_language_and_keeps_its_state() {
     at_a_third(&mut s.a);
     assert!(s.find(crate::strings::tab_albums()).x < 300.0);
     assert_eq!(state(&mut s), kept);
+}
+
+/// The page behind the big player, or behind a panel in a narrow window, and the queue in a
+/// window made narrow and wide again, are where they were left.
+#[test]
+fn lists_seen_again_are_where_they_were() {
+    use crate::app::{MAIN_LIST, QUEUE_LIST};
+    let mut s = Stage::new("lists-again", Size::new(1280.0, 500.0));
+    s.wheel(Point::new(700.0, 300.0), 250.0);
+    let kept = s.down(MAIN_LIST);
+    assert!(kept > 200.0, "{kept}");
+    for open in [true, false] {
+        s.tell(Message::BigPlayer(open));
+        let mut seen = Seen::default();
+        s.operate(&mut seen);
+    }
+    assert_eq!(s.down(MAIN_LIST), kept, "after the big player");
+
+    s.tell(Message::Resized(Size::new(700.0, 500.0)));
+    let kept = s.down(MAIN_LIST);
+    assert!(kept > 200.0, "{kept}");
+    for _ in 0..2 {
+        s.tell(Message::TogglePanel(Panel::Queue));
+        let mut seen = Seen::default();
+        s.operate(&mut seen);
+    }
+    assert_eq!(s.down(MAIN_LIST), kept, "after the queue in its place");
+
+    s.tell(Message::TogglePanel(Panel::Queue));
+    s.wheel(Point::new(400.0, 300.0), 60.0);
+    let queue = s.down(QUEUE_LIST);
+    assert!(queue > 30.0, "{queue}");
+    for width in [1280.0, 700.0] {
+        s.tell(Message::Resized(Size::new(width, 500.0)));
+        assert_eq!(s.down(QUEUE_LIST), queue, "{width} wide");
+    }
+}
+
+/// The queue beside the big player stays where it is while the blurred cover comes and goes with
+/// the songs.
+#[test]
+fn a_cover_behind_the_player_leaves_the_queue_where_it_is() {
+    use crate::app::look::{backdrop_thumb, Lk};
+    use crate::app::QUEUE_LIST;
+    use lj_backup::settings::PlayerBackground;
+    let mut s = Stage::new("cover-queue", Size::new(1280.0, 500.0));
+    s.tell(Message::Look(Lk::Background(
+        PlayerBackground::BlurredCover,
+    )));
+    s.tell(Message::BigPlayer(true));
+    s.wheel(Point::new(1000.0, 300.0), 60.0);
+    let queue = s.down(QUEUE_LIST);
+    assert!(queue > 30.0, "{queue}");
+    assert!(s.a.backdrop().is_none());
+    let key = s.a.playing_key().expect("a song plays");
+    let source: Vec<u8> = (0..24 * 24).flat_map(|_| [90, 60, 30, 255]).collect();
+    s.tell(Message::Covers(vec![crate::covers::Done::Image {
+        thumb: backdrop_thumb(key),
+        rgba: Arc::new(source),
+    }]));
+    assert!(s.a.backdrop().is_some());
+    assert_eq!(s.down(QUEUE_LIST), queue, "it came");
+    s.tell(Message::Look(Lk::Background(PlayerBackground::Cloud)));
+    assert_eq!(s.down(QUEUE_LIST), queue, "it went");
+}
+
+/// The title bar over the window goes in full screen and comes back: the parts below it keep
+/// their state.
+#[test]
+fn a_list_stays_where_it_is_when_the_title_bar_goes() {
+    use iced::widget::{column, scrollable, text, Space};
+    let r = renderer("tiny-skia").expect("the software renderer");
+    let view = |top: f32| -> iced::Element<'static, Message> {
+        let list = scrollable(column![text("a"), Space::new().height(900)]).id("list");
+        super::below_bar(top, column![text("head"), list]).into()
+    };
+    let mut tree = Tree::new(view(26.0));
+    let mut operate = |top: f32, operation: &mut dyn Operation| {
+        let mut view = view(top);
+        tree.diff(&view);
+        let limits = Limits::new(Size::ZERO, Size::new(300.0, 200.0));
+        let node = view.as_widget_mut().layout(&mut tree, &r, &limits);
+        (view.as_widget_mut()).operate(&mut tree, Layout::new(&node), &r, operation);
+    };
+    let by = AbsoluteOffset { x: 0.0, y: 120.0 };
+    operate(26.0, &mut scroll_by::<()>(Id::new("list"), by));
+    for top in [26.0, 0.0, 26.0] {
+        let mut seen = Seen::default();
+        operate(top, &mut seen);
+        assert_eq!(seen.scrolled[0].1.y, 120.0, "{top}");
+    }
+}
+
+/// "Keep editing" goes back to the place in the form; under the question it takes no keys.
+#[test]
+fn keep_editing_goes_back_to_the_same_place_in_the_form() {
+    use crate::app::tagform::{Field, TagForm};
+    let mut s = Stage::new("keep-editing", Size::new(1280.0, 500.0));
+    let tags = lj_tags::TagSnapshot::new(lj_tags::TagFormat::Flac, "FLAC");
+    let mut form = TagForm::new(std::path::PathBuf::new(), "t00".into(), &tags);
+    form.set(Field::Title, "Changed".into());
+    s.a.x.dialog = Some(Dialog::Tags {
+        song: Arc::new(s.a.lib.core[0].clone()),
+        form: Some(Box::new(form)),
+        error: None,
+        saving: false,
+        discard: false,
+    });
+    let scrolled = |s: &mut Stage| -> f32 {
+        let mut seen = Seen::default();
+        s.operate(&mut seen);
+        // The dialog's list comes after the page's.
+        seen.scrolled.last().expect("the form's fields").1.y
+    };
+    s.wheel(Point::new(640.0, 250.0), 150.0);
+    let kept = scrolled(&mut s);
+    assert!(kept > 50.0, "{kept}");
+    s.tell(Message::X(X::Cancel));
+    s.find(crate::strings::keep_editing());
+    s.tell(Message::X(X::Input(Field::Title, "Typed under it".into())));
+    s.tell(Message::X(X::KeepEditing));
+    assert_eq!(scrolled(&mut s), kept);
+    let Some(Dialog::Tags { form: Some(f), .. }) = &s.a.x.dialog else {
+        panic!("the editor stays open");
+    };
+    assert_eq!(f.get(Field::Title), "Changed");
 }
 
 /// A message that comes or goes leaves the keyboard in the field being typed in.
