@@ -314,53 +314,30 @@ pub fn smart_history_through_current<T: Clone>(rows: &[T], current_row_index: i3
     rows[..=keep_through].to_vec()
 }
 
-/// The last row a SMART policy change keeps: the current one, or, while rows of a curated start are
-/// still ahead, the last of them (the listener chose those rows; a moved slider must not delete the
-/// rest of a For You row). `curated_tail_id` is the curated start's last row id; `id_at` reads a
-/// row's id.
-pub fn smart_future_keep_through<'a>(
-    row_count: i32,
-    current_row_index: i32,
-    curated_tail_id: Option<&str>,
-    id_at: impl Fn(i32) -> &'a str,
-) -> i32 {
-    let current = if (0..row_count).contains(&current_row_index) {
-        current_row_index
-    } else {
-        0
-    };
-    let Some(tail) = curated_tail_id else {
-        return current;
-    };
-    let mut index = row_count.wrapping_sub(1);
-    while index > current {
-        if id_at(index) == tail {
-            return index;
-        }
-        index -= 1;
-    }
-    current
-}
-
 /// The rows a SMART policy change removes, as indices of `ids` from the last one down (so each stays
-/// valid while the ones after it go): every row after `keep_through` except those the listener put
-/// in the queue by hand (Play next, Add to queue, a row they moved). A policy change says what SMART
-/// plans from here on; it does not take back what the listener asked to hear.
+/// valid while the ones after it go): every row after the current one that SMART put there
+/// (`smart_owned`: it has a plan position or a continuation mark), except one the listener has taken
+/// over (`queued_by_hand`: Play next, Add to queue, a row they moved). A policy change says what SMART
+/// plans from here on; it does not take back what the listener asked to hear: a row queued by hand,
+/// or the rest of a For You row. SMART's marks are saved with the queue and the listener's are not,
+/// so after a restart only SMART's can tell.
+///
+/// Without a current row the first one is kept: a SMART queue is never emptied.
 pub fn smart_future_rows_to_drop<S: AsRef<str>>(
     ids: &[S],
-    keep_through: i32,
+    current_row_index: i32,
+    smart_owned: impl Fn(&str) -> bool,
     queued_by_hand: impl Fn(&str) -> bool,
 ) -> Vec<i32> {
-    let first = keep_through.wrapping_add(1);
-    let mut out = Vec::new();
-    let mut index = ids.len() as i32 - 1;
-    while index >= first {
-        if !queued_by_hand(ids[index as usize].as_ref()) {
-            out.push(index);
-        }
-        index -= 1;
-    }
-    out
+    let current = index_in(current_row_index, ids.len()).unwrap_or(0);
+    (current + 1..ids.len())
+        .rev()
+        .filter(|row| {
+            let id = ids[*row].as_ref();
+            smart_owned(id) && !queued_by_hand(id)
+        })
+        .map(|row| row as i32)
+        .collect()
 }
 
 /// Whether a restored or active SMART queue is short enough to need another chooser call.

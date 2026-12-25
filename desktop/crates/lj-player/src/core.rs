@@ -24,6 +24,7 @@ use lj_playback::model::{
     NowPlaying, PlaybackFailure, RepeatMode, StartCause, TrackDescriptor, TrackId,
 };
 use lj_playback::preamp_routes::{EqualizerPreampRoutes, PreampRouteTable};
+use lj_playback::queue_refresh::refreshed_tracks;
 use lj_playback::queue_transitions::{
     row_after_removing_current, source_queue_after_manual_inserts,
     source_queue_after_visible_reorder, SourceQueueInsertion,
@@ -1063,6 +1064,7 @@ impl PlayerCore {
                 // A track's artists may have changed (its tags edited): details made again.
                 self.media_details_key = None;
                 self.adopt_library_tracks();
+                self.refresh_library_tracks();
             }
             Command::FileAdded { from, to } => {
                 self.added_files
@@ -1333,6 +1335,8 @@ impl PlayerCore {
     }
 
     fn pause(&mut self) {
+        // Nothing SMART adds from now on starts by itself: the sleep timer may be what pauses.
+        self.smart.listener_acted();
         match self.session.as_mut() {
             Some(s) => s.pause(),
             None => {
@@ -1618,6 +1622,7 @@ impl PlayerCore {
 
     /// [`Command::RemoveTracks`]: the other rows from the last, then the playing one.
     fn remove_tracks(&mut self, ids: &std::collections::HashSet<TrackId>) {
+        let generation = self.queue_generation;
         let (queue, index) = self.queue_and_index();
         let playing = usize::try_from(index).ok().filter(|r| *r < queue.len());
         let playing_goes = playing.is_some_and(|r| ids.contains(&queue[r].id));
@@ -1643,7 +1648,12 @@ impl PlayerCore {
                 self.remove_row(row);
             }
         }
+        let listed = self.source_queue.len();
         self.source_queue.retain(|t| !ids.contains(&t.id));
+        if self.source_queue.len() != listed && self.queue_generation == generation {
+            // Only the order shuffle off returns to held them: it is saved with the queue.
+            self.queue_generation += 1;
+        }
     }
 
     /// Temporary tracks (files opened from outside the library) that the new library holds
@@ -1723,7 +1733,46 @@ impl PlayerCore {
         }
         if changed {
             self.apply_queue(new_queue, index);
+        } else if !renames.is_empty() {
+            // Only the order shuffle off returns to changed: it is saved with the queue.
+            self.queue_generation += 1;
         }
+    }
+
+    /// The queue's tracks as the library knows them now (tags edited since they were queued), in
+    /// place: what plays plays on.
+    fn refresh_library_tracks(&mut self) {
+        let queued: HashSet<TrackId> = (self.queue_view().0.iter())
+            .chain(self.source_queue.iter())
+            .map(|t| &t.id)
+            .filter(|id| !is_temporary_track_id(&id.0))
+            .cloned()
+            .collect();
+        let fresh: HashMap<TrackId, TrackDescriptor> = queued
+            .into_iter()
+            .filter_map(|id| {
+                let track = self.library_track(&id)?;
+                Some((id, track))
+            })
+            .collect();
+        let queue = refreshed_tracks(self.queue_view().0, &fresh);
+        let source = refreshed_tracks(&self.source_queue, &fresh);
+        if queue.is_none() && source.is_none() {
+            return;
+        }
+        if let Some(source) = source {
+            self.source_queue = source;
+        }
+        if let Some(queue) = queue {
+            // Which song plays now, before the one after it is looked at.
+            self.hear_session();
+            match (self.session.as_mut(), self.pending.as_mut()) {
+                (Some(s), _) => s.refresh_tracks(queue),
+                (None, Some(p)) => p.queue = queue,
+                (None, None) => {}
+            }
+        }
+        self.queue_refreshed();
     }
 
     fn library_track(&mut self, id: &TrackId) -> Option<TrackDescriptor> {

@@ -856,29 +856,30 @@ fn smart_entry_with_unresolved_current_keeps_nothing() {
     );
 }
 
+/// What a policy change drops of `rows` while the row at `current` plays, by name.
+fn dropped<'a>(rows: &[&'a str], current: i32, smart: &[&str], by_hand: &[&str]) -> Vec<&'a str> {
+    let owned = |id: &str| smart.contains(&id);
+    let queued = |id: &str| by_hand.contains(&id);
+    smart_future_rows_to_drop(rows, current, owned, queued)
+        .into_iter()
+        .map(|row| rows[row as usize])
+        .collect()
+}
+
+const NONE: [&str; 0] = [];
+
 #[test]
 fn policy_change_keeps_the_rest_of_a_curated_start() {
-    let rows = ["r1", "r2", "r3", "s1", "s2"];
-    let n = rows.len() as i32;
     // Playing r1 of a For You row (r1..r3) with SMART rows s1, s2 after it: only SMART's own
-    // future goes, the row the listener picked stays.
-    assert_eq!(
-        2,
-        smart_future_keep_through(n, 0, Some("r3"), |it| rows[it as usize])
-    );
-    // Once the row is behind the playhead, a policy change prunes from the current row as usual.
-    assert_eq!(
-        3,
-        smart_future_keep_through(n, 3, Some("r3"), |it| rows[it as usize])
-    );
-    assert_eq!(
-        0,
-        smart_future_keep_through(n, 0, None, |it| rows[it as usize])
-    );
-    assert_eq!(
-        0,
-        smart_future_keep_through(n, -1, Some("missing"), |it| rows[it as usize])
-    );
+    // future goes.
+    let smart = ["s1", "s2"];
+    let rows = ["r1", "r2", "r3", "s1", "s2"];
+    assert_eq!(dropped(&rows, 0, &smart, &[]), ["s2", "s1"]);
+    // Its last song taken out, or moved up: the rest of the row stays all the same.
+    assert_eq!(dropped(&["r1", "r2", "s1"], 0, &smart, &[]), ["s1"]);
+    assert_eq!(dropped(&["r1", "r3", "r2"], 0, &smart, &["r3"]), NONE);
+    // Once the row is behind the playhead, SMART's later rows go as usual.
+    assert_eq!(dropped(&rows, 3, &smart, &[]), ["s2"]);
 }
 
 #[test]
@@ -886,29 +887,22 @@ fn policy_change_leaves_the_rows_the_listener_queued_by_hand() {
     // Playing cur in SMART with a Play next row, two SMART rows and an Add to queue row at the
     // tail: a moved slider replaces SMART's rows and nothing the listener put there.
     let rows = ["cur", "next", "s1", "s2", "added"];
-    let by_hand: HashSet<&str> = ["next", "added"].into_iter().collect();
-    assert_eq!(
-        vec![3, 2],
-        smart_future_rows_to_drop(&rows, 0, |it| by_hand.contains(it))
-    );
-    // With nothing queued by hand every later row goes, as before.
-    assert_eq!(
-        vec![4, 3, 2, 1],
-        smart_future_rows_to_drop(&rows, 0, |_| false)
-    );
-    // What is kept anyway (history, the current row, the rest of a curated start) is not looked at.
-    assert_eq!(
-        vec![3],
-        smart_future_rows_to_drop(&rows, 2, |it| by_hand.contains(it))
-    );
-    assert_eq!(
-        Vec::<i32>::new(),
-        smart_future_rows_to_drop(&rows, 4, |_| false)
-    );
-    assert_eq!(
-        Vec::<i32>::new(),
-        smart_future_rows_to_drop::<&str>(&[], -1, |_| false)
-    );
+    let smart = ["s1", "s2"];
+    let by_hand = ["next", "added"];
+    assert_eq!(dropped(&rows, 0, &smart, &by_hand), ["s2", "s1"]);
+    // After a restart nobody remembers what was queued by hand; SMART's own marks were saved.
+    assert_eq!(dropped(&rows, 0, &smart, &[]), ["s2", "s1"]);
+    // A pick of SMART's that the listener moved up is theirs.
+    assert_eq!(dropped(&rows, 0, &smart, &["s1"]), ["s2"]);
+}
+
+#[test]
+fn policy_change_never_takes_history_or_the_current_row() {
+    let rows = ["s1", "s2", "s3"];
+    assert_eq!(dropped(&rows, 1, &rows, &[]), ["s3"]);
+    // No current row yet: the first one is kept.
+    assert_eq!(dropped(&rows, -1, &rows, &[]), ["s3", "s2"]);
+    assert_eq!(dropped(&[], -1, &rows, &[]), NONE);
 }
 
 #[test]
