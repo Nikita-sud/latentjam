@@ -814,7 +814,9 @@ fn plays(a: &mut App, song: &str, number: i64, position_ms: i64) {
     state.duration_ms = 20_000;
     state.play_number = Some(number);
     state.position_ms = position_ms;
-    // As the player's listener does: on macOS the window takes the position from there.
+    // As the player's listener does: on macOS the window takes the position from there. A fresh
+    // one: the test's own empty player answers the seeks at 0, from its thread, at any moment.
+    a.patch = crate::patch::Shared::new(crate::patch::Mode::get());
     a.patch.note_position(position_ms);
     let _ = a.update(Message::Player(Box::new(state)));
 }
