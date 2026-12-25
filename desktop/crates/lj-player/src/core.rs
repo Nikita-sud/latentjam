@@ -1622,6 +1622,7 @@ impl PlayerCore {
 
     /// [`Command::RemoveTracks`]: the other rows from the last, then the playing one.
     fn remove_tracks(&mut self, ids: &std::collections::HashSet<TrackId>) {
+        let generation = self.queue_generation;
         let (queue, index) = self.queue_and_index();
         let playing = usize::try_from(index).ok().filter(|r| *r < queue.len());
         let playing_goes = playing.is_some_and(|r| ids.contains(&queue[r].id));
@@ -1647,7 +1648,12 @@ impl PlayerCore {
                 self.remove_row(row);
             }
         }
+        let listed = self.source_queue.len();
         self.source_queue.retain(|t| !ids.contains(&t.id));
+        if self.source_queue.len() != listed && self.queue_generation == generation {
+            // Only the order shuffle off returns to held them: it is saved with the queue.
+            self.queue_generation += 1;
+        }
     }
 
     /// Temporary tracks (files opened from outside the library) that the new library holds

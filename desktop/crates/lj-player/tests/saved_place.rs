@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use common::*;
 use lj_player::persist::{self, Place, SavedPlayback, FILE_NAME, PLACE_FILE_NAME};
-use lj_player::{Command, QueueRow, RepeatMode, TrackDescriptor};
+use lj_player::{Command, QueueRow, RepeatMode, ShuffleMode, TrackDescriptor};
 
 fn songs(dir: &Path, names: &[&str], seconds: f64) -> Vec<TrackDescriptor> {
     names
@@ -479,5 +479,27 @@ fn a_clock_set_back_holds_nothing_up() {
     rig.run_ms(2_000);
     assert!(rig.device.paused.load(Ordering::SeqCst), "never at rest");
     assert_eq!(rig.core.idle_wait_ms(), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Deleted songs that only the order shuffle off returns to still held leave the saved file too.
+#[test]
+fn a_deleted_song_outside_the_queue_is_forgotten_on_the_disk() {
+    let dir = temp_dir("place-deleted");
+    let data = dir.join("data");
+    let mut rig = Rig::new(config(Some(data.clone())));
+    let tracks = songs(&dir, &["a", "b", "c"], 5.0);
+    let gone = tracks[2].id.clone();
+    rig.send(Command::SetSmartAvailable(true));
+    rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+    rig.send(Command::PlayTracks { tracks, index: 0 });
+    let listed = |data: &Path| -> (usize, Vec<String>) {
+        let saved = big(data);
+        let titles = saved.source_queue.iter().filter_map(|t| t.title.clone());
+        (saved.queue.len(), titles.collect())
+    };
+    assert_eq!(listed(&data).1, ["a", "b", "c"]);
+    rig.send(Command::RemoveTracks([gone].into()));
+    assert_eq!(listed(&data), (1, vec!["a".to_string(), "b".to_string()]));
     let _ = std::fs::remove_dir_all(&dir);
 }
