@@ -878,4 +878,28 @@ internal class TrackSupersededTest {
         f.restart()
         assertEquals(emptyList(), f.registry.superseded())
     }
+
+    @Test fun askingAgainForEachOfManyPairsTakesATimeInStepWithTheirNumber() {
+        // The app asks for each successor's pairs before it moves them. One pair on record ended, as one stays for good.
+        val count = 20_000
+        val f = IdentityFixture(TrackIdentityTags())
+        val size = { row: TrackDescriptor -> Revision.of(row.sourceRevision.orEmpty()).bytes!! }
+        f.marker = { ContentMark(size(it), 1, 1) }
+        fun row(id: Int, song: Int) = identityRow(id.toString(), "song.mp3", seconds = 200, size = 1_000_000L + song)
+        val originals = (1..count).map { row(it, it) }
+        val copies = (1..count).map { row(count + it, it) }
+        f.scan(*originals.toTypedArray()); f.remember()
+        f.later(days = 1)
+        f.scan(*(originals + copies).toTypedArray()); f.remember()
+        f.later(days = 1)
+        f.scan(*copies.toTypedArray())
+        f.scan(*(copies + originals.first()).toTypedArray())
+        val pairs = f.registry.superseded()
+        assertEquals(count - 1, pairs.size)
+        val started = System.nanoTime()
+        for (pair in pairs) assertEquals(listOf(pair), f.registry.stillSuperseded(listOf(pair)))
+        val ms = (System.nanoTime() - started) / 1_000_000
+        // 20,000 looks into a map: some milliseconds. With a walk over every pair for each it is 400 million steps.
+        assertTrue(ms < 1_000, "$ms ms for $count pairs")
+    }
 }

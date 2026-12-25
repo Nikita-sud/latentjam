@@ -1062,7 +1062,7 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
     @Synchronized
     fun superseded(): List<SupersededTrack> {
         val known = load()
-        val pairs = standing(supersedings)
+        val pairs = supersedings
         val reported = pairs.keys.mapNotNullTo(ArrayList()) { reportable(known, pairs, it) }
         reported.sortBy { it.gone.value }
         return reported
@@ -1072,17 +1072,17 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
     @Synchronized
     fun stillSuperseded(tracks: Collection<SupersededTrack>): List<SupersededTrack> {
         val known = load()
-        val pairs = standing(supersedings)
+        val pairs = supersedings
         return tracks.filter { reportable(known, pairs, it.gone.value) == it }
     }
 
-    /** The pair of [gone] as [superseded] reports it, or null when it does not. */
+    /** The pair of [gone] among [pairs], the ended ones too, as [superseded] reports it, or null when it does not. */
     private fun reportable(
         known: Map<String, Entry>,
         pairs: Map<String, Superseding>,
         gone: String,
     ): SupersededTrack? {
-        val pair = pairs[gone]?.takeIf { !it.told && gone in known } ?: return null
+        val pair = standingPair(pairs, gone)?.takeIf { !it.told && gone in known } ?: return null
         val successor = lastSuccessor(pairs, pair) ?: return null
         val last = known[successor] ?: return null
         if (last.source.isEmpty() || last.left != 0L) return null
@@ -1101,12 +1101,11 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
     fun forgetSuperseded(acted: Collection<SupersededTrack>) {
         val known = load()
         val pairs = supersedings
-        val standing = standing(pairs)
         var told: HashMap<String, Superseding>? = null
         for (one in acted) {
             val id = one.gone
-            val pair = standing[id.value]?.takeIf { !it.told } ?: continue
-            if (lastSuccessor(standing, pair) != one.successor.value) continue
+            val pair = standingPair(pairs, id.value)?.takeIf { !it.told } ?: continue
+            if (lastSuccessor(pairs, pair) != one.successor.value) continue
             val all = told ?: HashMap(pairs).also { told = it }
             all[id.value] = Superseding(pair.successor, told = true)
         }
@@ -1500,20 +1499,23 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
         fun onlyHolder(holders: List<Entry>): Entry? = holders.singleOrNull()
             ?: holders.filter { !it.waits }.takeIf { it.size < holders.size }?.singleOrNull()?.takeIf { it.left == 0L }
 
+        /** The pair of [gone] in [all], if it stands: for one track, where [standing] goes through them all. */
+        fun standingPair(all: Map<String, Superseding>, gone: String): Superseding? = all[gone]?.takeIf { !it.ended }
+
         /** The pairs of [all] that stand: all of them, but for the few that ended. */
         fun standing(all: Map<String, Superseding>): Map<String, Superseding> =
             if (all.values.none { it.ended }) all else all.filterValues { !it.ended }
 
         /**
-         * The track that what was kept for a track comes to rest on, [pair] being its pair among the [standing]
-         * ones: its successor, or the last one where that track was superseded in its turn. A chain is no longer
+         * The track that what was kept for a track comes to rest on, [pair] being its pair among those of [all] that
+         * stand: its successor, or the last one where that track was superseded in its turn. A chain is no longer
          * than the pairs; a ring (a file changed by hand) has no end, and null says so.
          */
-        fun lastSuccessor(standing: Map<String, Superseding>, pair: Superseding): String? {
+        fun lastSuccessor(all: Map<String, Superseding>, pair: Superseding): String? {
             var successor = pair.successor
-            var steps = standing.size
-            while (steps-- > 0) successor = standing[successor]?.successor ?: return successor
-            return successor.takeIf { it !in standing }
+            var steps = all.size
+            while (steps-- > 0) successor = standingPair(all, successor)?.successor ?: return successor
+            return successor.takeIf { standingPair(all, it) == null }
         }
 
         /**
