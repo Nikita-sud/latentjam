@@ -1050,3 +1050,8 @@ zh-Hans: 分析此文件用时过长。在文件更改之前会跳过它。
 ## row took so long that the analysis gave them up. A "Try again" button is beside it.
 en: Several files in a row took too long to read. The drive with your music may not be responding.
 zh-Hans: 连续多个文件读取时间过长。存放音乐的驱动器可能没有响应。
+
+[no_albums]
+## The Albums page of a library that has songs, none of which has an album in its tags.
+en: None of your songs has an album in its tags.
+zh-Hans: 你的歌曲标签中都没有专辑信息。

@@ -1257,3 +1257,22 @@ fn every_file_of_a_large_drop_arrives_at_once_and_in_order() {
     let _ = a.update(Message::M3u(M3::DropsDone));
     assert!(a.x.dropped.is_empty());
 }
+
+/// A library whose songs name no album: the page says so, offers no dead button, and Space plays
+/// the songs there are.
+#[test]
+fn albums_without_an_album_say_so_and_space_plays_the_tracks() {
+    let root = scratch("rescan-no-albums");
+    let mut songs = six();
+    for song in &mut songs {
+        song.album = None;
+    }
+    let mut a = window(&root, songs);
+    let _ = a.update(Message::Go(Page::Albums));
+    assert!(a.lib.catalog.albums.is_empty());
+    assert_eq!(a.page_songs().len(), a.lib.songs.len());
+    key(&mut a, Action::Toggle);
+    let kind = a.ps.source.as_ref().map(|s| s.kind);
+    assert_eq!(kind, Some(QueueSourceKind::Tracks));
+    let _ = std::fs::remove_dir_all(root);
+}

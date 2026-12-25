@@ -1062,3 +1062,8 @@ he: ניתוח הקובץ הזה ארך זמן רב מדי. הקובץ מדול�
 ## row took so long that the analysis gave them up. A "Try again" button is beside it.
 en: Several files in a row took too long to read. The drive with your music may not be responding.
 he: קריאת כמה קבצים ברצף ארכה זמן רב מדי. ייתכן שהכונן שבו המוזיקה שלך אינו מגיב.
+
+[no_albums]
+## The Albums page of a library that has songs, none of which has an album in its tags.
+en: None of your songs has an album in its tags.
+he: לאף אחד מהשירים שלך אין אלבום בתגיות.

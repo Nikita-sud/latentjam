@@ -1056,3 +1056,8 @@ tr: Bu dosyanın analizi çok uzun sürdü. Dosya değişene kadar atlanır.
 ## row took so long that the analysis gave them up. A "Try again" button is beside it.
 en: Several files in a row took too long to read. The drive with your music may not be responding.
 tr: Art arda birkaç dosyanın okunması çok uzun sürdü. Müziğinizin bulunduğu sürücü yanıt vermiyor olabilir.
+
+[no_albums]
+## The Albums page of a library that has songs, none of which has an album in its tags.
+en: None of your songs has an album in its tags.
+tr: Şarkılarınızın hiçbirinin etiketinde albüm yok.

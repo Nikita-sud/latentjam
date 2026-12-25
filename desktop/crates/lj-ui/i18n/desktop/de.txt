@@ -1056,3 +1056,8 @@ de: Die Analyse dieser Datei hat zu lange gedauert. Die Datei wird übersprungen
 ## row took so long that the analysis gave them up. A "Try again" button is beside it.
 en: Several files in a row took too long to read. The drive with your music may not be responding.
 de: Mehrere Dateien nacheinander ließen sich nicht in angemessener Zeit lesen. Vielleicht reagiert das Laufwerk mit deiner Musik nicht.
+
+[no_albums]
+## The Albums page of a library that has songs, none of which has an album in its tags.
+en: None of your songs has an album in its tags.
+de: Keiner deiner Titel hat ein Album in seinen Tags.

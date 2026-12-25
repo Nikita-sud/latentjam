@@ -1056,3 +1056,8 @@ it: L’analisi di questo file ha richiesto troppo tempo. Il file viene saltato 
 ## row took so long that the analysis gave them up. A "Try again" button is beside it.
 en: Several files in a row took too long to read. The drive with your music may not be responding.
 it: La lettura di più file di seguito ha richiesto troppo tempo. L’unità con la tua musica potrebbe non rispondere.
+
+[no_albums]
+## The Albums page of a library that has songs, none of which has an album in its tags.
+en: None of your songs has an album in its tags.
+it: Nessuno dei tuoi brani ha un album nei tag.

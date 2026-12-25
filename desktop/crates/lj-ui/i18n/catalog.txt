@@ -1042,6 +1042,8 @@ next_up = now_playing_next
 ## chosen, to open or to save, and no window can be opened for it, because the programs that show it
 ## are not installed. The names xdg-desktop-portal and zenity stay as they are.
 file_chooser_missing : The window for choosing a file or folder could not be opened: this system has no program that shows it. Install xdg-desktop-portal with the backend for your desktop, or zenity, and try again.
+## The Albums page of a library that has songs, none of which has an album in its tags.
+no_albums : None of your songs has an album in its tags.
 edit_artist = action_edit_artist
 bulk_refused = bulk_not_editable
 bulk_more = bulk_more_files

@@ -1050,3 +1050,8 @@ id: Analisis file ini terlalu lama. File dilewati sampai berubah.
 ## row took so long that the analysis gave them up. A "Try again" button is beside it.
 en: Several files in a row took too long to read. The drive with your music may not be responding.
 id: Beberapa file berturut-turut terlalu lama dibaca. Drive berisi musik Anda mungkin tidak merespons.
+
+[no_albums]
+## The Albums page of a library that has songs, none of which has an album in its tags.
+en: None of your songs has an album in its tags.
+id: Tidak ada lagu Anda yang memiliki album di tagnya.

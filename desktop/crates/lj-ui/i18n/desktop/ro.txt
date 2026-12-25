@@ -1062,3 +1062,8 @@ ro: Analiza acestui fișier a durat prea mult. Fișierul este omis până când 
 ## row took so long that the analysis gave them up. A "Try again" button is beside it.
 en: Several files in a row took too long to read. The drive with your music may not be responding.
 ro: Citirea mai multor fișiere la rând a durat prea mult. Este posibil ca unitatea cu muzica ta să nu răspundă.
+
+[no_albums]
+## The Albums page of a library that has songs, none of which has an album in its tags.
+en: None of your songs has an album in its tags.
+ro: Niciuna dintre melodiile tale nu are un album în etichete.

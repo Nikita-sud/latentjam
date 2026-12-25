@@ -1050,3 +1050,8 @@ ko: 이 파일을 분석하는 데 너무 오래 걸렸습니다. 파일이 바�
 ## row took so long that the analysis gave them up. A "Try again" button is beside it.
 en: Several files in a row took too long to read. The drive with your music may not be responding.
 ko: 여러 파일을 연달아 읽는 데 너무 오래 걸렸습니다. 음악이 있는 드라이브가 응답하지 않을 수 있습니다.
+
+[no_albums]
+## The Albums page of a library that has songs, none of which has an album in its tags.
+en: None of your songs has an album in its tags.
+ko: 태그에 앨범이 있는 곡이 없습니다.

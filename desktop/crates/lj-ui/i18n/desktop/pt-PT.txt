@@ -1056,3 +1056,8 @@ pt-PT: A análise deste ficheiro demorou demasiado. O ficheiro é ignorado até 
 ## row took so long that the analysis gave them up. A "Try again" button is beside it.
 en: Several files in a row took too long to read. The drive with your music may not be responding.
 pt-PT: Vários ficheiros seguidos demoraram demasiado a ler. A unidade com a sua música pode não estar a responder.
+
+[no_albums]
+## The Albums page of a library that has songs, none of which has an album in its tags.
+en: None of your songs has an album in its tags.
+pt-PT: Nenhuma das suas músicas tem um álbum nas etiquetas.

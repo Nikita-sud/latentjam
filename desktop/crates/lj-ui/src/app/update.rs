@@ -1374,7 +1374,7 @@ impl App {
     /// The songs of the page, in its order.
     pub fn page_songs(&self) -> Arc<[usize]> {
         if !self.page.is_track_list() {
-            if self.page == Page::Albums {
+            if self.page == Page::Albums && !self.lib.catalog.albums.is_empty() {
                 // Every album's tracks, album after album.
                 return (self.list.sections.values())
                     .flat_map(|&a| self.lib.indices(&self.lib.catalog.albums[a].tracks))
@@ -1560,7 +1560,8 @@ impl App {
             let at = cursor.and_then(|n| self.song_place(n));
             let songs = self.page_songs();
             // No list of their own songs is on these: all songs play, and are named so.
-            if matches!(self.page, Page::ForYou | Page::Map) {
+            let no_albums = self.page == Page::Albums && self.lib.catalog.albums.is_empty();
+            if no_albums || matches!(self.page, Page::ForYou | Page::Map) {
                 let source = QueueSource::of(QueueSourceKind::Tracks);
                 return self.play_from(Some(source), songs, 0);
             }

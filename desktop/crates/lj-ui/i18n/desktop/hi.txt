@@ -1056,3 +1056,8 @@ hi: इस फ़ाइल के विश्लेषण में बहु�
 ## row took so long that the analysis gave them up. A "Try again" button is beside it.
 en: Several files in a row took too long to read. The drive with your music may not be responding.
 hi: लगातार कई फ़ाइलों को पढ़ने में बहुत ज़्यादा समय लगा। शायद आपके संगीत वाली ड्राइव जवाब नहीं दे रही है।
+
+[no_albums]
+## The Albums page of a library that has songs, none of which has an album in its tags.
+en: None of your songs has an album in its tags.
+hi: आपके किसी भी गाने के टैग में एल्बम नहीं है।

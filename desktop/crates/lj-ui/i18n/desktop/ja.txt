@@ -1050,3 +1050,8 @@ ja: このファイルの解析に時間がかかりすぎました。ファイ�
 ## row took so long that the analysis gave them up. A "Try again" button is beside it.
 en: Several files in a row took too long to read. The drive with your music may not be responding.
 ja: 続けて複数のファイルの読み込みに時間がかかりすぎました。音楽が入っているドライブが応答していない可能性があります。
+
+[no_albums]
+## The Albums page of a library that has songs, none of which has an album in its tags.
+en: None of your songs has an album in its tags.
+ja: タグにアルバムがある曲はありません。

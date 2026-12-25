@@ -1056,3 +1056,8 @@ fr: L’analyse de ce fichier a pris trop de temps. Il est ignoré jusqu’à ce
 ## row took so long that the analysis gave them up. A "Try again" button is beside it.
 en: Several files in a row took too long to read. The drive with your music may not be responding.
 fr: La lecture de plusieurs fichiers de suite a pris trop de temps. Le disque qui contient votre musique ne répond peut-être pas.
+
+[no_albums]
+## The Albums page of a library that has songs, none of which has an album in its tags.
+en: None of your songs has an album in its tags.
+fr: Aucun de vos morceaux n’a d’album dans ses tags.

@@ -1062,3 +1062,8 @@ uk: Аналіз цього файлу тривав надто довго. Фа�
 ## row took so long that the analysis gave them up. A "Try again" button is beside it.
 en: Several files in a row took too long to read. The drive with your music may not be responding.
 uk: Читання кількох файлів поспіль тривало надто довго. Можливо, диск із музикою не відповідає.
+
+[no_albums]
+## The Albums page of a library that has songs, none of which has an album in its tags.
+en: None of your songs has an album in its tags.
+uk: У жодної пісні в тегах не вказано альбом.
