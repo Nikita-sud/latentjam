@@ -13,13 +13,28 @@
 //! Render Driver") is the system's stand-in for a missing card: the processor draws there too,
 //! the long way round.
 //!
-//! Off unless asked for: with a listener in place the toolkit looks over every card a second
-//! time to list them, which a start has no need of.
+//! Off unless asked for: with a listener of its notes in place the toolkit looks over every card a
+//! second time to list them, which a start has no need of.
+//!
+//! Its errors alone are always listened to (not on macOS): one of them is the only sign of a
+//! graphics device lost between two frames (`graphics_loss`).
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
 
+use crate::graphics_loss;
+
 /// The switch.
 pub const GRAPHICS_ENV: &str = "LATENTJAM_GRAPHICS";
+
+/// The pause after each note of a lost device where the program does not start again: the toolkit
+/// draws again at once, and would keep a processor core busy with it.
+const PAUSE: Duration = Duration::from_millis(250);
+
+/// Whether the notes are written down.
+static ASKED: AtomicBool = AtomicBool::new(false);
 
 struct Listener;
 
@@ -43,28 +58,41 @@ impl Log for Listener {
     }
 
     fn log(&self, record: &Record) {
-        if self.enabled(record.metadata()) {
-            if let Some(line) = line_for(record.level(), &record.args().to_string()) {
+        if !self.enabled(record.metadata()) {
+            return;
+        }
+        let text = record.args().to_string();
+        if ASKED.load(Ordering::Relaxed) {
+            if let Some(line) = line_for(record.level(), &text) {
                 eprintln!("{line}");
             }
+        }
+        if graphics_loss::is_loss_note(record.target(), record.level(), &text) {
+            graphics_loss::restart("no frame can be begun");
+            std::thread::sleep(PAUSE);
         }
     }
 
     fn flush(&self) {}
 }
 
-/// Starts listening, if asked to. Before the window is made.
-pub fn listen_if_asked() {
-    if std::env::var_os(GRAPHICS_ENV).is_none() {
+/// Starts listening: to everything if asked to, else to the errors. Before the window is made.
+pub fn listen() {
+    let level = if std::env::var_os(GRAPHICS_ENV).is_some() {
+        match std::env::var("ICED_BACKEND") {
+            Ok(asked) => eprintln!("[graphics] asked for: {asked}"),
+            Err(_) => eprintln!("[graphics] asked for: nothing, the card first"),
+        }
+        ASKED.store(true, Ordering::Relaxed);
+        LevelFilter::Info
+    } else if cfg!(target_os = "macos") {
         return;
-    }
-    match std::env::var("ICED_BACKEND") {
-        Ok(asked) => eprintln!("[graphics] asked for: {asked}"),
-        Err(_) => eprintln!("[graphics] asked for: nothing, the card first"),
-    }
+    } else {
+        LevelFilter::Error
+    };
     static LISTENER: Listener = Listener;
     if log::set_logger(&LISTENER).is_ok() {
-        log::set_max_level(LevelFilter::Info);
+        log::set_max_level(level);
     }
 }
 
@@ -97,6 +125,7 @@ mod tests {
         };
         assert!(from("iced_wgpu::window::compositor", Level::Info));
         assert!(from("wgpu_core::instance", Level::Warn));
+        assert!(from("iced_winit", Level::Error));
         assert!(!from("iced_wgpu::window::compositor", Level::Debug));
         assert!(!from("cosmic_text::font", Level::Warn));
     }

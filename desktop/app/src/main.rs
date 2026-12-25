@@ -8,6 +8,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod graphics;
+mod graphics_loss;
 mod renderer;
 
 use std::path::PathBuf;
@@ -104,10 +105,15 @@ enum Folder {
 
 /// The data folder's lock for this start. When another process holds it: `paths` go to it when
 /// it takes them (`hand_over`: this start did not already try), else this start waits a few
-/// seconds for it to end (a copy whose window closed is saving its last files), else it says so
-/// in a message box.
-fn take_data_folder(dirs: &lj_core::AppDirs, paths: &[PathBuf], hand_over: bool) -> Folder {
-    use lj_platform::instance::{lock, lock_data_folder, Locked};
+/// seconds for it to end (a copy whose window closed is saving its last files; `wait` as
+/// `lock_data_folder` takes it), else it says so in a message box.
+fn take_data_folder(
+    dirs: &lj_core::AppDirs,
+    paths: &[PathBuf],
+    hand_over: bool,
+    wait: fn(u32) -> bool,
+) -> Folder {
+    use lj_platform::instance::{lock_data_folder, Locked};
     let mut found = lock_data_folder(&dirs.data, |_| false);
     if matches!(found, Locked::Busy) {
         if hand_over && lj_platform::instance::hand_over_to_running(&dirs.data, &dirs.cache, paths)
@@ -115,7 +121,7 @@ fn take_data_folder(dirs: &lj_core::AppDirs, paths: &[PathBuf], hand_over: bool)
             eprintln!("[app] another copy uses the data folder: the files went to it");
             return Folder::HandedOver;
         }
-        found = lock_data_folder(&dirs.data, lock::wait_at_start);
+        found = lock_data_folder(&dirs.data, wait);
     }
     match found {
         Locked::Held(l) => {
@@ -161,6 +167,7 @@ fn take_data_folder(dirs: &lj_core::AppDirs, paths: &[PathBuf], hand_over: bool)
 }
 
 fn main() -> std::process::ExitCode {
+    let started = std::time::Instant::now();
     lj_platform::memory::keep_large_blocks_apart();
     // The library analysis runs in a process of its own: this program, started by itself with
     // this switch (lj-app-analysis). It opens no window and plays nothing. It starts no log of
@@ -172,6 +179,8 @@ fn main() -> std::process::ExitCode {
     {
         return lj_app_analysis::worker_main();
     }
+    // Whether this process takes the place of one that lost its graphics device.
+    let restart = graphics_loss::told_at_start();
     // One running copy per data folder: a later start hands its files to the running copy, which
     // opens them as if started with them and comes to the front, and ends here. Before anything
     // else is started; it never keeps the program from starting (lj_platform::instance).
@@ -181,7 +190,11 @@ fn main() -> std::process::ExitCode {
         &dirs.data,
         &dirs.cache,
         &opened_at_start,
-        lj_platform::instance::part_from_env(),
+        match (restart, lj_platform::instance::part_from_env()) {
+            // The copy it could hand over to is the one that ends.
+            (Some(_), lj_platform::instance::Part::Full) => lj_platform::instance::Part::ListenOnly,
+            (_, part) => part,
+        },
     ) {
         lj_platform::instance::Start::HandedOver => return std::process::ExitCode::SUCCESS,
         lj_platform::instance::Start::First(listener) => Some(listener),
@@ -190,13 +203,22 @@ fn main() -> std::process::ExitCode {
     // One process per data folder, for as long as this one runs: every other guard of the
     // folder's files holds inside one process only (lj_platform::instance::lock). Taken before a
     // file of the folder is read and before any sweep or recovery of it runs.
-    let _data_lock = match take_data_folder(&dirs, &opened_at_start, instance.is_none()) {
+    let _data_lock = match take_data_folder(
+        &dirs,
+        &opened_at_start,
+        instance.is_none() && restart.is_none(),
+        if restart.is_some() {
+            lj_platform::instance::lock::wait_after_restart
+        } else {
+            lj_platform::instance::lock::wait_at_start
+        },
+    ) {
         Folder::Use(lock) => lock,
         Folder::HandedOver => return std::process::ExitCode::SUCCESS,
         Folder::Refused => return std::process::ExitCode::FAILURE,
     };
     // Which renderer and which graphics card: before the toolkit and before any thread.
-    renderer::settle();
+    renderer::settle(restart.map(|r| r.draw));
     // The log file in the cache folder (lj_platform::log): from here on the standard error, this
     // program's and the analysis process's, goes there too, and so does a panic. Only once the
     // data folder is held: a second copy must not move the running one's log aside.
@@ -208,6 +230,9 @@ fn main() -> std::process::ExitCode {
         cache: &dirs.cache,
     }) {
         eprintln!("[log] no log file: {e}");
+    }
+    if let Some(restart) = &restart {
+        eprintln!("[app] started again after the graphics device was lost: {restart:?}");
     }
     // Files opened from Finder or the Dock arrive through the application delegate, which must be
     // in place before the window toolkit starts the run loop. They wait here for the player.
@@ -238,7 +263,7 @@ fn main() -> std::process::ExitCode {
             .ok()
     });
 
-    graphics::listen_if_asked();
+    graphics::listen();
     eprintln!(
         "[app] data {} | cache {}",
         dirs.data.display(),
@@ -313,6 +338,10 @@ fn main() -> std::process::ExitCode {
     {
         let mut slot = player_slot.lock().unwrap_or_else(PoisonError::into_inner);
         *slot = Some(player.sender());
+        // The queue is there, paused at its place: it goes on if it played before the restart.
+        for command in restart.iter().flat_map(|r| r.commands()) {
+            player.send(command);
+        }
         let mut opened =
             std::mem::take(&mut *waiting.lock().unwrap_or_else(PoisonError::into_inner));
         opened.extend(playlists_to_window(opened_at_start, &to_window));
@@ -343,10 +372,9 @@ fn main() -> std::process::ExitCode {
         analysis.watch(Box::new(move |s| smart.set_analysis_running(s.active())));
     }
     // What every end of the program does, whichever way it comes. The jobs on music files are told
-    // first and waited for last: the file being written is finished, however long it takes. A
-    // second call does nothing.
+    // first and waited for last: the file being written is finished, however long it takes.
     let writing = lj_ui::Writing::default();
-    let save_and_end = {
+    let save = {
         let writing = writing.clone();
         let player = player.clone();
         let analysis = analysis.clone();
@@ -371,6 +399,13 @@ fn main() -> std::process::ExitCode {
             lj_ui::finish_writing(&data);
             writing.wait();
         }
+    };
+    // Once: a second call only waits for the first, should that be under way on another thread.
+    let ending = graphics_loss::Ending::default();
+    let save_and_end = {
+        let ending = ending.clone();
+        let save = save.clone();
+        move || ending.once(&save)
     };
     // `kill`, Ctrl+C in a terminal and the end of a session elsewhere than on Windows: the same
     // end as Quit.
@@ -413,6 +448,25 @@ fn main() -> std::process::ExitCode {
         });
         lj_platform::on_session_end(save_and_end.clone());
     }
+    // A graphics device that is lost takes the window with it: the program starts again.
+    graphics_loss::watch(
+        started,
+        restart,
+        ending,
+        graphics_loss::Work {
+            look: {
+                let player = player.clone();
+                Box::new(move || {
+                    let now = player.state();
+                    graphics_loss::Playing {
+                        playing: now.playing,
+                        sleep: now.sleep_timer,
+                    }
+                })
+            },
+            save: Box::new(save),
+        },
+    );
     let deps = lj_ui::Deps {
         dirs,
         tag_reader,

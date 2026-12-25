@@ -120,6 +120,10 @@ pub use os::{set_window_icons, set_window_icons_of};
 #[cfg(target_os = "windows")]
 pub use os::{on_session_end, session_end_waits_for, SESSION_END_WINDOW_CLASS};
 
+/// Ending the process at once, without the clean-up of its libraries.
+mod end_now;
+pub use end_now::end_now;
+
 /// The signals that ask the program to end.
 #[cfg(unix)]
 mod signals;

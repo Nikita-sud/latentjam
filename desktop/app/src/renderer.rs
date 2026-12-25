@@ -15,6 +15,8 @@
 //! frugal one (a laptop's built-in card rather than its discrete one, which a music player has
 //! no use for and which costs battery to wake). What the person set themself is never changed.
 
+use crate::graphics_loss::Draw;
+
 /// The renderer setting and the card setting.
 pub const BACKEND_ENV: &str = "ICED_BACKEND";
 pub const POWER_ENV: &str = "WGPU_POWER_PREF";
@@ -36,9 +38,23 @@ pub fn choose(real_card: Option<bool>, backend: Option<&str>, power: Option<&str
     }
 }
 
-/// Settles the renderer for this run. To be called first thing, before any thread is started.
-pub fn settle() {
-    let backend = std::env::var(BACKEND_ENV).ok();
+/// The renderer setting of a start that was told what is to draw (`None`: an ordinary one), with
+/// the one the person gave. The processor goes before that: the graphics card they asked for was
+/// lost twice in a short time.
+fn asked_for(draw: Option<Draw>, person: Option<String>) -> Option<String> {
+    match draw {
+        Some(Draw::Processor) => Some("tiny-skia".to_string()),
+        Some(Draw::Card) | None => person,
+    }
+}
+
+/// Settles the renderer for this run; `draw`: what this start was told is to draw, after a lost
+/// graphics device. To be called first thing, before any thread is started.
+pub fn settle(draw: Option<Draw>) {
+    let backend = asked_for(draw, std::env::var(BACKEND_ENV).ok());
+    if let Some(v) = &backend {
+        std::env::set_var(BACKEND_ENV, v);
+    }
     let power = std::env::var(POWER_ENV).ok();
     let choice = choose(
         // The answer of the last start where there is one (the question costs the start some
@@ -108,6 +124,17 @@ mod tests {
     fn the_frugal_card_is_asked_for() {
         assert_eq!(choose(Some(true), None, None).power, Some("low"));
         assert_eq!(choose(None, None, Some("  ")).power, Some("low"));
+    }
+
+    #[test]
+    fn after_a_card_lost_twice_the_processor_draws() {
+        let wgpu = || Some("wgpu".to_string());
+        let processor = Some("tiny-skia".to_string());
+        assert_eq!(asked_for(Some(Draw::Processor), None), processor);
+        assert_eq!(asked_for(Some(Draw::Processor), wgpu()), processor);
+        assert_eq!(asked_for(Some(Draw::Card), wgpu()), wgpu());
+        assert_eq!(asked_for(Some(Draw::Card), None), None);
+        assert_eq!(asked_for(None, None), None);
     }
 
     #[test]
