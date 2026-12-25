@@ -17,9 +17,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use lj_analysis::audio::AudioError;
+use lj_analysis::kotlin_is_blank;
 use lj_analysis::library::{Library, Track, TrackOutcome};
 use lj_analysis::scheduler::{Observer, Options, Progress, TrackEvent};
-use lj_analysis::unicode::kotlin_is_blank;
 
 use crate::engine::{Engine, ModelEngine, Pass};
 use crate::limit::{limit_for, Clocks};

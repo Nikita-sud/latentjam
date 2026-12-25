@@ -42,7 +42,7 @@ mod unicode;
 
 /// The Unicode version of the character tables the tokenizer and the text rules use (Android's
 /// ICU differs by device; see the crate's notes).
-pub use unicode::UNICODE_VERSION;
+pub use unicode::{kotlin_is_blank, UNICODE_VERSION};
 
 #[cfg(test)]
 mod kotlin_random;
