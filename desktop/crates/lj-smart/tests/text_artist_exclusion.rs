@@ -127,3 +127,28 @@ fn the_display_match_ignores_case_unit_by_unit() {
     assert!(hides.hides(&credit("  ΣΊΣΥΦΟΣ\t")));
     assert!(!hides.hides(&credit("σίσυφο")));
 }
+
+/// The artist guessed for the rows of an album that name none.
+#[test]
+fn an_album_is_its_most_credited_artists_and_a_tie_the_first_ones() {
+    let on = |album: &str, artist: Option<&str>, n: usize| {
+        let mut t = track(artist, &format!("{album} {n}"), &[]);
+        t.album = Some(album.to_string());
+        t
+    };
+    let tracks = [
+        on("Tied", Some("Zed"), 1),
+        on("Most", Some("Zed"), 1),
+        on("Tied", Some("Abe"), 2),
+        on("Most", Some("Abe"), 2),
+        on("MOST", Some("Abe"), 3),
+        on("Nobody's", None, 1),
+    ];
+    let mut found: Vec<_> = EngineText::new(None, true)
+        .album_artists(&tracks)
+        .into_iter()
+        .collect();
+    found.sort();
+    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert_eq!(found, [pair("most", "abe"), pair("tied", "zed")]);
+}

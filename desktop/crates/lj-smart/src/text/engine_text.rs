@@ -206,7 +206,7 @@ impl EngineText {
 
     /// `albumArtists`: album key → its most credited artist key (ties: first seen).
     pub fn album_artists(&self, tracks: &[TrackDescriptor]) -> HashMap<String, String> {
-        let mut counts: Vec<(String, Vec<(String, i32)>)> = Vec::new();
+        let mut counts: HashMap<String, Vec<(String, i32)>> = HashMap::new();
         for t in tracks {
             let Some(album) = album_key(t.ranking_album()) else {
                 continue;
@@ -219,14 +219,7 @@ impl EngineText {
             let Some(key) = keys.into_iter().find(|k| !k.is_empty()) else {
                 continue;
             };
-            let at = match counts.iter().position(|(a, _)| *a == album) {
-                Some(at) => at,
-                None => {
-                    counts.push((album, Vec::new()));
-                    counts.len() - 1
-                }
-            };
-            let m = &mut counts[at].1;
+            let m = counts.entry(album).or_default();
             match m.iter_mut().find(|(k, _)| *k == key) {
                 Some((_, n)) => *n += 1,
                 None => m.push((key, 1)),
