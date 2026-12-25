@@ -185,6 +185,8 @@ struct Progress {
     begun: bool,
     done: bool,
     asked_again: bool,
+    /// Told to end, by a way that only reaches the window.
+    leaving: bool,
 }
 
 impl Ending {
@@ -209,13 +211,20 @@ impl Ending {
         changed.notify_all();
     }
 
-    /// Whether the end was asked for more than once.
-    fn asked_again(&self) -> bool {
+    /// The program was told to end and the window is about to hear of it, which then saves. A
+    /// window without its graphics device never hears it: the program does not start again.
+    pub fn leave(&self) {
         self.0
              .0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .asked_again
+            .leaving = true;
+    }
+
+    /// Whether anyone but the one who saves wants the program to end.
+    fn for_good(&self) -> bool {
+        let now = self.0 .0.lock().unwrap_or_else(PoisonError::into_inner);
+        now.asked_again || now.leaving
     }
 }
 
@@ -229,8 +238,8 @@ pub struct Work {
 
 /// Does `work` on a thread of its own and waits for it, at most `bound`: the thread that calls
 /// this may have stopped anywhere, with any lock held. What the player was doing; `None` when the
-/// program is ending for another reason too (closed by the person, by the end of the session or
-/// by an installer), and so must not start again.
+/// program is ending for another reason too (closed by the person, by a signal, by the end of the
+/// session or by an installer), and so must not start again.
 fn save_within(bound: Duration, ending: &Ending, work: Work) -> Option<Playing> {
     let by = Instant::now() + bound;
     let (tell, told) = mpsc::channel();
@@ -247,7 +256,7 @@ fn save_within(bound: Duration, ending: &Ending, work: Work) -> Option<Playing> 
     let playing = told.recv_timeout(bound).unwrap_or_default();
     // Nothing more is sent: this ends when the thread does.
     let _ = told.recv_timeout(by.saturating_duration_since(Instant::now()));
-    (!ending.asked_again()).then_some(playing)
+    (!ending.for_good()).then_some(playing)
 }
 
 /// Writes a line for the log, waiting only so long for a pipe that no one empties.
@@ -337,11 +346,16 @@ pub fn restart(how: &str) {
         .unwrap_or_else(PoisonError::into_inner)
         .take();
     let was = work.and_then(|work| save_within(SAVE_BOUND, &watch.ending, work));
+    // Before the next start, not after it: this process then ends at once. The log may take a
+    // moment, in which the program can still be told to end.
+    lj_platform::log::finish();
+    let was = was.filter(|_| !watch.ending.for_good());
     let code = match (next, was) {
         (Some(draw), Some(was)) => match start(watch.program.as_deref(), &Restart { draw, was }) {
             Ok(()) => 0,
             Err(e) => {
                 say(format!("[graphics] the program did not start again: {e}"));
+                lj_platform::log::finish();
                 1
             }
         },
@@ -349,7 +363,6 @@ pub fn restart(how: &str) {
         // It was ending anyway.
         (_, None) => 0,
     };
-    lj_platform::log::finish();
     // At once, without the system's crash report and without the graphics driver's own clean-up,
     // which may wait for the lost device. The data folder's lock goes with the process and not
     // before: nothing of this one may write there once the next has it. The next one waits for it.
@@ -563,6 +576,41 @@ mod tests {
         other.join().unwrap();
     }
 
+    /// A signal or the desktop's Quit only reaches the window, which hears nothing any more.
+    #[test]
+    fn a_program_told_to_end_saves_and_does_not_start_again() {
+        for before in [true, false] {
+            let ending = Ending::default();
+            let saved = Arc::new(AtomicBool::new(false));
+            let (theirs, sets) = (ending.clone(), saved.clone());
+            if before {
+                ending.leave();
+            }
+            let was = save_within(
+                LONG,
+                &ending,
+                work(NOTHING, move || {
+                    if !before {
+                        theirs.leave();
+                    }
+                    sets.store(true, Ordering::SeqCst);
+                }),
+            );
+            assert_eq!(was, None, "told before the saving: {before}");
+            assert!(saved.load(Ordering::SeqCst));
+        }
+    }
+
+    #[test]
+    fn a_window_that_hears_the_quit_still_saves() {
+        let ending = Ending::default();
+        ending.leave();
+        let mut saved = 0;
+        ending.once(|| saved += 1);
+        ending.once(|| saved += 1);
+        assert_eq!(saved, 1);
+    }
+
     /// Windows waits for the end of the session until the saving another thread began is done.
     #[test]
     fn a_second_end_waits_for_the_first() {
@@ -579,10 +627,10 @@ mod tests {
             });
         });
         has_begun.recv().unwrap();
-        assert!(!ending.asked_again());
+        assert!(!ending.for_good());
         ending.once(|| panic!("saved a second time"));
         assert!(done.load(Ordering::SeqCst));
-        assert!(ending.asked_again());
+        assert!(ending.for_good());
         first.join().unwrap();
     }
 }

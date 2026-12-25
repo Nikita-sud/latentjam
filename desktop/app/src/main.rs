@@ -305,6 +305,8 @@ fn main() -> std::process::ExitCode {
     // by the player.
     let mut core = PlayerCore::with_device_output(config, Arc::new(lj_audio::AppDecoders));
     core.set_tag_reader(tag_reader.clone());
+    // The end of the program, whoever asks for it.
+    let ending = graphics_loss::Ending::default();
     // The system's media panel and keys: made here, on the main thread, once.
     if let Some(mut media) = lj_platform::system_media_controls() {
         let slot = player_slot.clone();
@@ -317,7 +319,11 @@ fn main() -> std::process::ExitCode {
         // window (MPRIS on Linux; the other systems' controls send none of them).
         let slot = player_slot.clone();
         let to_window = to_window.clone();
+        let ending = ending.clone();
         media.set_command_handler(Box::new(move |command| {
+            if matches!(command, MediaCommand::Quit) {
+                ending.leave();
+            }
             let to_player = media_command(command, &to_window);
             if let Some(c) = to_player {
                 if let Some(player) = slot.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
@@ -412,7 +418,6 @@ fn main() -> std::process::ExitCode {
         }
     };
     // Once: a second call only waits for the first, should that be under way on another thread.
-    let ending = graphics_loss::Ending::default();
     let save_and_end = {
         let ending = ending.clone();
         let save = save.clone();
@@ -427,7 +432,11 @@ fn main() -> std::process::ExitCode {
         #[cfg(not(target_os = "macos"))]
         let quit = {
             let to_window = to_window.clone();
-            move || to_window.send(lj_ui::Outside::Quit)
+            let ending = ending.clone();
+            move || {
+                ending.leave();
+                to_window.send(lj_ui::Outside::Quit)
+            }
         };
         if let Err(e) = lj_platform::on_quit_signal(quit) {
             eprintln!("[app] signals end the program without its saving: {e}");
