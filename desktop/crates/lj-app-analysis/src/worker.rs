@@ -157,6 +157,8 @@ struct Controls {
     paused: bool,
     throttled: bool,
     cancelled: bool,
+    /// A save was asked for.
+    save: bool,
     end: Option<JobEnd>,
     /// The song to analyse next, whatever the other controls say.
     first: Option<Box<First>>,
@@ -170,6 +172,7 @@ impl Controls {
             Ok(Some(ToWorker::Pause { on })) => self.paused = on,
             Ok(Some(ToWorker::Throttle { on })) => self.throttled = on,
             Ok(Some(ToWorker::Cancel)) => self.cancelled = true,
+            Ok(Some(ToWorker::Save)) => self.save = true,
             Ok(Some(ToWorker::First(first))) => {
                 if let Some(older) = self.first.replace(first) {
                     emit(&no_rows(older.track.id, None));
@@ -343,6 +346,7 @@ pub fn run_job(
             run.drive(None);
         } else {
             run.controls.take(input, Duration::from_secs(1), emit);
+            run.save_asked();
         }
     }
     run.waiting = HashSet::new();
@@ -612,6 +616,7 @@ impl<'a> Run<'a> {
                 std::thread::sleep(wait);
             } else {
                 self.controls.take(self.input, wait, self.emit);
+                self.save_asked();
             }
             let now = Instant::now();
             self.watch(now.saturating_duration_since(looked));
@@ -623,6 +628,20 @@ impl<'a> Run<'a> {
             self.note_unread(&p.errors);
             self.reported.report(&p, self.emit, true);
         }
+    }
+
+    /// Saves what is done, when the app asked for it, and answers.
+    fn save_asked(&mut self) {
+        if !std::mem::take(&mut self.controls.save) {
+            return;
+        }
+        let saved = lock(&self.library).persist();
+        if let Err(e) = &saved {
+            (self.emit)(&FromWorker::Note {
+                text: format!("a save failed: {e}"),
+            });
+        }
+        (self.emit)(&FromWorker::Saved { ok: saved.is_ok() });
     }
 
     /// Remembers which of the failures may be another day's success: the file could not be read.

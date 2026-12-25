@@ -143,6 +143,8 @@ pub enum ToWorker {
     Throttle { on: bool },
     /// Stop the job; the process waits for the next one.
     Cancel,
+    /// Save what the job did so far, and say with [`FromWorker::Saved`] whether that worked.
+    Save,
 }
 
 /// From the analysis process to the app.
@@ -197,6 +199,8 @@ pub enum FromWorker {
         complete: bool,
         saved: bool,
     },
+    /// The answer to a [`ToWorker::Save`]: whether all that was analysed is on the disk.
+    Saved { ok: bool },
     /// The process is not the build the app was started from (the program was replaced while
     /// the app ran: an update): it does nothing and ends. Its first and only message.
     OtherBuild { worker: String, app: String },

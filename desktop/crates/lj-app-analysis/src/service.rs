@@ -46,6 +46,14 @@ const SHUTDOWN_WAIT: Duration = Duration::from_secs(3);
 /// The same where nothing waits for its end: a big library on a slow disk is saved in peace.
 const SAVE_WAIT: Duration = Duration::from_secs(30);
 
+/// The save before the process of a paused pass ends.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ParkSave {
+    NotAsked,
+    Asked,
+    Saved,
+}
+
 /// What the analysis is doing, for the window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
@@ -709,6 +717,8 @@ struct Scheduler {
     restart_at: Option<Instant>,
     /// When the process of a paused pass is told to end.
     park_at: Option<Instant>,
+    /// What it did is saved before that.
+    park_save: ParkSave,
     /// The pass is paused with no process (or one told to end): the end of the pause starts it
     /// again.
     parked: bool,
@@ -781,6 +791,7 @@ impl Scheduler {
             linger_until: None,
             restart_at: None,
             park_at: None,
+            park_save: ParkSave::NotAsked,
             parked: false,
             next_power: now,
             bare_crashes: 0,
@@ -1196,6 +1207,7 @@ impl Scheduler {
         self.eta = None;
         self.wait_since = paused.then(Instant::now);
         self.park_at = paused.then(|| Instant::now() + self.cfg.linger);
+        self.park_save = ParkSave::NotAsked;
     }
 
     /// The pause goes on: the process saves what it did and ends, and its models with it.
@@ -1336,6 +1348,7 @@ impl Scheduler {
             if paused != was_paused {
                 let now = Instant::now();
                 self.park_at = paused.then(|| now + self.cfg.linger);
+                self.park_save = ParkSave::NotAsked;
                 if paused {
                     self.wait_since = Some(now);
                 } else if let Some(since) = self.wait_since.take() {
@@ -1461,7 +1474,8 @@ impl Scheduler {
                         }
                         (a.reply)(rows.clone());
                     }
-                    if !self.job_running() {
+                    let unsaved = self.state == State::Stopped(StopReason::NotSaved);
+                    if !self.job_running() && !unsaved {
                         self.linger_until = Some(now + self.cfg.linger);
                     }
                 }
@@ -1497,6 +1511,19 @@ impl Scheduler {
                     }
                 }
                 FromWorker::Note { text } => eprintln!("[analysis] {text}"),
+                FromWorker::Saved { ok } => {
+                    if self.park_at.is_some() && self.park_save == ParkSave::Asked {
+                        if ok {
+                            self.park_save = ParkSave::Saved;
+                            self.park_at = Some(now);
+                        } else {
+                            // No room for it: the work stays in the process, and is tried again
+                            // now and then.
+                            self.park_save = ParkSave::NotAsked;
+                            self.park_at = Some(now + self.cfg.linger * 5);
+                        }
+                    }
+                }
                 FromWorker::ModelsFailed { error } => {
                     eprintln!("[analysis] the models cannot be used: {error}");
                     self.models_failed = true;
@@ -1804,7 +1831,15 @@ impl Scheduler {
             if self.state == State::Syncing || !self.asked.is_empty() || self.replace_at.is_some() {
                 // The counts, or a song someone waits for, come first.
                 self.park_at = Some(now + self.cfg.linger);
+                self.park_save = ParkSave::NotAsked;
+            } else if self.park_save == ParkSave::NotAsked {
+                self.park_save = ParkSave::Asked;
+                self.park_at = Some(now + SAVE_WAIT);
+                if let Some(w) = self.worker.as_mut() {
+                    let _ = w.send(&ToWorker::Save);
+                }
             } else {
+                // Saved, or so stuck that it does not even answer.
                 self.park();
             }
         }

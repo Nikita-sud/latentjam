@@ -2342,6 +2342,33 @@ fn a_long_pause_ends_the_process_and_loses_nothing() {
     assert!(tracks.iter().all(|t| starts(&r.seen, t) == 1));
 }
 
+/// With no room to save what a paused pass did, the process stays with it until there is.
+#[test]
+fn a_long_pause_with_a_full_disk_loses_nothing() {
+    let music = Scratch::new("full-pause-music");
+    let data = Scratch::new("full-pause-data");
+    let tracks = many(&music.0, 3);
+    let r = rig(&data.0, Duration::from_millis(5));
+    let file = vectors_file(&data.0);
+    *r.seen.block.lock().unwrap() = Some(file.clone());
+    r.seen.hold_after.store(1, Ordering::SeqCst);
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    wait_for(&r.analysis, "running", |s| s.done == 1);
+    r.analysis.set_paused(true);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(r.seen.exits.load(Ordering::SeqCst), 0);
+    // There is room again: it is saved, and the process goes.
+    std::fs::remove_dir(&file).unwrap();
+    wait_until("the process ending", || {
+        r.seen.exits.load(Ordering::SeqCst) == 1
+    });
+    assert_eq!(Library::open_dir(&data.0).counts()[0], 1);
+    r.seen.hold_after.store(0, Ordering::SeqCst);
+    r.analysis.set_paused(false);
+    wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert!(tracks.iter().all(|t| starts(&r.seen, t) == 1));
+}
+
 #[test]
 fn a_long_wait_for_power_ends_the_process_and_power_starts_it_again() {
     let music = Scratch::new("long-battery-music");
