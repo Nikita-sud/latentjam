@@ -2841,12 +2841,6 @@ internal class DefaultSimilarityEngine(
         const val ENERGY_HIGH_INDEX = 6
         const val ENERGY_LOW_INDEX = 5
 
-        /** The e store's version key: the semantic head's output on this encoder's vectors. */
-        const val ENERGY_VERSION = "semantic-energy-v1"
-
-        /** The e cache is keyed by the encoder that produced the vectors as well as the head that read them. */
-        fun energyVersion(encoder: String): String = "$ENERGY_VERSION-$encoder"
-
         const val AUDIO_IDENTITY_VERSION = "audio-v1"
         private val HUB_RETRY_AFTER = kotlin.time.Duration.parse("5m")
         /**

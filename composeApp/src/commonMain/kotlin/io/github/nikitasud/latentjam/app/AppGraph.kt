@@ -247,7 +247,7 @@ object AppGraph {
                                 // re-indexes the library instead of mixing two spaces.
                                 // The FMA-only A0 encoder: every audio asset the ranker
                                 // uses (tagger, semantic head, audioWeight, the energy constants) was fitted on it.
-                                modelVersion = io.github.nikitasud.latentjam.smart.AUDIO_MODEL_VERSION,
+                                modelVersion = io.github.nikitasud.latentjam.smart.audioIndexVersion,
                                 // EXPERIMENT CONCLUDED, off. Two weeks live at 0.3f
                                 // (2026-07-27 → 08-12): SMART skip rate 0.469 pre vs 0.463
                                 // post over 783/363 events, Fisher p=0.90, with the

@@ -218,9 +218,36 @@ enum IosAudioWindowDecoder {
         return AVAudioFormat(streamDescription: basic, channelLayout: layout)
     }
 
+    /// The channels' average, as Android takes it, or the buffer itself when it is mono. AVAudioConverter does not mix
+    /// by itself: it kept the left channel of a stereo song, the centre of 5.1 and nothing of four channels.
+    private static func averaged(_ input: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        let channels = Int(input.format.channelCount)
+        if channels == 1 { return input }
+        guard let format = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: input.format.sampleRate,
+            channels: 1,
+            interleaved: false
+        ),
+            let mono = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: input.frameLength),
+            let source = input.floatChannelData,
+            let target = mono.floatChannelData?[0]
+        else { return nil }
+        let frames = Int(input.frameLength)
+        let stride = input.stride
+        mono.frameLength = input.frameLength
+        for frame in 0..<frames {
+            var sum: Float = 0
+            for channel in 0..<channels { sum += source[channel][frame * stride] }
+            target[frame] = sum / Float(channels)
+        }
+        return mono
+    }
+
     /// Up to 10 s of decoded audio in its own format, to the model's 32 kHz mono window.
-    private static func convert(_ input: AVAudioPCMBuffer) throws -> DecodedWindow? {
-        guard input.frameLength > 0,
+    private static func convert(_ decoded: AVAudioPCMBuffer) throws -> DecodedWindow? {
+        guard decoded.frameLength > 0,
+              let input = averaged(decoded),
               let outputFormat = AVAudioFormat(
                 commonFormat: .pcmFormatFloat32,
                 sampleRate: 32_000,

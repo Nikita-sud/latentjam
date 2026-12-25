@@ -10,10 +10,12 @@ package io.github.nikitasud.latentjam.smart
  * installing one never makes the other re-analyse the library. A version's first load adopts the legacy file when
  * it holds that version (the stores check the version on load). The first successful save of a version deletes the
  * legacy file: by then the versioned file holds everything it could have offered, and an upgrade whose encoder
- * changed would otherwise keep the previous release's vectors on disk forever (up to 64 MiB).
+ * changed would otherwise keep the previous release's vectors on disk forever (up to 64 MiB). The files of the versions
+ * in [replaced], which no build will read again, go with it.
  */
 public class VersionedIndexStore(
     private val baseName: String,
+    private val replaced: List<String> = emptyList(),
     private val store: (fileName: String) -> IndexStore,
 ) : IndexStore {
     private val stores = HashMap<String, IndexStore>()
@@ -62,6 +64,7 @@ public class VersionedIndexStore(
         if (legacyRetired) return
         legacyRetired = true
         runCatching { legacy.clear() }
+        for (version in replaced) runCatching { forVersion(version).clear() }
     }
 
     /** Deletes the snapshots of the versions this store has used, and the legacy file. */

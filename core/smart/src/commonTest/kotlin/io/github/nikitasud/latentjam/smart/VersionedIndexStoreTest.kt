@@ -26,7 +26,7 @@ class VersionedIndexStoreTest {
     fun twoEncodersKeepTheirOwnVectorsAndTheLegacyFileIsAdoptedThenRetired() = runTest {
         // An earlier release's single file holds encoder A; this build runs encoder B.
         files["smart_index.bin"] = "A" to row(1f)
-        val store = VersionedIndexStore("smart_index", ::file)
+        val store = VersionedIndexStore("smart_index", store = ::file)
         assertNull(store.load("B"), "B has nothing yet")
         assertEquals(1f, store.load("A")!!.getValue(TrackId("t"))[0], "A's first load adopts the legacy file")
         store.save("A", row(1f))
@@ -38,6 +38,17 @@ class VersionedIndexStoreTest {
         assertNull(files["smart_index.bin"])
         assertEquals("smart_index.mnv4-960-clean-a0-fma-v1-p50q4aq.bin", VersionedIndexStore.fileNameFor("smart_index", "mnv4-960-clean-a0-fma-v1-p50q4aq"))
         assertEquals("smart_energy.semantic-energy-v1-x_y.bin", VersionedIndexStore.fileNameFor("smart_energy", "semantic-energy-v1-x/y"))
+    }
+
+    @Test
+    fun theFilesOfAReplacedVersionGoOnceTheNewOneIsSaved() = runTest {
+        files["smart_index.A.bin"] = "A" to row(1f)
+        files["smart_index.C.bin"] = "C" to row(3f)
+        val store = VersionedIndexStore("smart_index", replaced = listOf("A"), store = ::file)
+        assertNull(store.load("B"), "the old vectors are not taken for the new version's")
+        assertEquals(setOf("smart_index.A.bin", "smart_index.C.bin"), files.keys)
+        store.save("B", row(2f))
+        assertEquals(setOf("smart_index.B.bin", "smart_index.C.bin"), files.keys)
     }
 
     /** A store that only streams: a whole-snapshot load fails the test. [damagedAfter] rows, then damage (null). */
