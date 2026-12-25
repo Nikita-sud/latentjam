@@ -61,6 +61,39 @@ internal suspend fun MusicLibrary.showImported(result: AudioImportResult): Audio
     }
 }
 
+/**
+ * Shows the song the app has just put into the library at [place] (a `content:` row or a path), where it was removed
+ * from LatentJam before. On Android a file with the bytes of a song that is gone gets that song's id back, and a hidden
+ * id outlives its file: the song was reported as added and never seen. Only the id that very file has now is shown,
+ * and nothing else changes, as when a hidden track is shown in Settings. A file with an id of its own needs nothing.
+ */
+internal suspend fun MusicLibrary.showAdded(place: String) {
+    try {
+        val hidden = hiddenTrackIds()
+        if (hidden.isEmpty()) return
+        // Reading the library is what gives the new row its id.
+        val present = allKnownTracks().filter { it.id in hidden }
+        val added = if (place.startsWith(CONTENT_SCHEME)) {
+            // One row has several addresses (by its volume, or by all of them): its number is the same in each.
+            val row = mediaRow(place) ?: return
+            present.firstOrNull { it.audioUri?.let(::mediaRow) == row }?.id
+        } else {
+            filePaths(present.map { it.id }).entries.firstOrNull { it.value == place }?.key
+        }
+        if (added != null) unhide(added)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Throwable) {
+        // The file is in the library's folder all the same, and Settings lists the track among the hidden ones.
+        println("Library: could not show the added song: ${failure::class.simpleName}")
+    }
+}
+
+private const val CONTENT_SCHEME = "content:"
+
+private fun mediaRow(uri: String): Long? =
+    uri.takeIf { it.startsWith(CONTENT_SCHEME) }?.substringAfterLast('/')?.toLongOrNull()
+
 /** Android already discovers shared audio through MediaStore; iOS needs a Files picker. */
 internal expect val audioImportAvailable: Boolean
 

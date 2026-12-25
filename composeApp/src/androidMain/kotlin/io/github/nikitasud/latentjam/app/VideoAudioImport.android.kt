@@ -29,6 +29,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
@@ -54,7 +56,10 @@ internal actual fun rememberVideoAudioImporter(): VideoAudioImporter {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             run.start {
-                importPickedVideo(context, uri).also { outcome ->
+                var published: String? = null
+                importPickedVideo(context, uri) { published = it }.also { outcome ->
+                    // A cancel that comes now is too late: the track is in the library, and is reported.
+                    published?.let { withContext(NonCancellable) { AppGraph.library.showAdded(it) } }
                     // Read the library at once, wherever the listener is: the report below waits for Settings, and
                     // the track was missing until Settings opened again.
                     if (outcome == VideoAudioImportOutcome.IMPORTED) AndroidTagWrites.requestLibraryRescan()
@@ -92,13 +97,19 @@ internal actual fun VideoAudioImportOutcomes(onOutcome: (VideoAudioImportOutcome
 }
 
 /** Blocks its thread for as long as the copy takes: the run that starts it puts it on one meant for that. */
-private suspend fun importPickedVideo(context: Context, uri: Uri): VideoAudioImportOutcome {
+private suspend fun importPickedVideo(
+    context: Context,
+    uri: Uri,
+    onPublished: (String) -> Unit,
+): VideoAudioImportOutcome {
     val place = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         MediaStoreAudioPlace(context.contentResolver, M4A_MIME_TYPE)
     } else {
         AppMediaFolderPlace(appMediaFolder(context)) { file -> awaitIndexed(context, file, M4A_MIME_TYPE) }
     }
-    return ContentPickedVideo(context, uri).use { video -> importAudioOfVideo(video, place, context.cacheDir) }
+    return ContentPickedVideo(context, uri).use { video ->
+        importAudioOfVideo(video, place, context.cacheDir, onPublished)
+    }
 }
 
 /** A document of another app's provider, read through the platform's own demuxer. */

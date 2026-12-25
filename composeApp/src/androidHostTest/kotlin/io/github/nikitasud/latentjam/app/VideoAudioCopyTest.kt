@@ -87,6 +87,8 @@ class VideoAudioCopyTest {
                     published[fileName] = bytes.toByteArray()
                 }
 
+                override val publishedAt: String? get() = fileName.takeIf { it in published }
+
                 override fun discard() {
                     discarded += fileName
                 }
@@ -95,6 +97,15 @@ class VideoAudioCopyTest {
     }
 
     private fun assertNothingStaged() = assertEquals(emptyList(), staging.list().orEmpty().toList())
+
+    @Test
+    fun `the place of a track is told once it is published and only then`() = runTest {
+        val told = ArrayList<String>()
+        importAudioOfVideo(FakeVideo(), FakePlace(onPublish = { throw IOException("the row is gone") }), staging) { told += it }
+        assertEquals(emptyList(), told)
+        importAudioOfVideo(FakeVideo(), FakePlace(), staging) { told += it }
+        assertEquals(listOf("Evening talk.m4a"), told)
+    }
 
     @Test
     fun `a video with sound becomes one track named after it`() = runTest {

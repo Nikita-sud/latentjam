@@ -157,6 +157,8 @@ internal suspend fun importAudioOfVideo(
     video: PickedVideo,
     place: ImportedAudioPlace,
     stagingDirectory: File,
+    /** Told where the track is ([PendingAudio.publishedAt]) once it is published. */
+    onPublished: (String) -> Unit = {},
 ): VideoAudioImportOutcome {
     val context = currentCoroutineContext()
     val checkActive = { context.ensureActive() }
@@ -197,6 +199,7 @@ internal suspend fun importAudioOfVideo(
         checkActive()
         track.publish()
         published = true
+        track.publishedAt?.let(onPublished)
         return VideoAudioImportOutcome.IMPORTED
     } catch (cancelled: CancellationException) {
         throw cancelled

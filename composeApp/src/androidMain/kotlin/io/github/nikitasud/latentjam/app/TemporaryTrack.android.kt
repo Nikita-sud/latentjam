@@ -539,8 +539,11 @@ private suspend fun copyIntoLibrary(context: Context, entry: TemporaryTrackEntry
         println("Add to library: the file could not be copied: ${failure.message ?: failure::class.simpleName}")
         return null
     }
+    val published = pending.publishedAt.orEmpty()
+    // Before the scan that lists it.
+    AppGraph.library.showAdded(published)
     AndroidTagWrites.requestLibraryRescan()
-    return pending.publishedAt.orEmpty()
+    return published
 }
 
 private const val TEMPORARY_TRACK_FOLDER = "external-track"
