@@ -245,6 +245,23 @@ internal class TrackDuplicatesTest {
     }
 
     @Test
+    fun aVerdictFollowsASongWhoseFileWasReplacedByACopy() {
+        fun ids(vararg values: String) = values.map(::TrackId)
+        val moves = mapOf(TrackId("a") to TrackId("a2"))
+        var payload = DuplicateDismissals.remember(null, ids("a", "b"))
+        payload = DuplicateDismissals.remember(payload, ids("a", "a2"))
+        payload = DuplicateDismissals.remember(payload, ids("x", "y"))
+        payload = DuplicateDismissals.remember(payload, ids("a2", "b"))
+
+        val moved = DuplicateDismissals.withSuccessors(payload, moves)
+        // A song and its own copy need no verdict, and two that say the same are one.
+        assertEquals(listOf(ids("x", "y"), ids("a2", "b")), DuplicateDismissals.verdicts(moved))
+        assertTrue(DuplicateDismissals.decode(moved).excludes(TrackId("a2"), TrackId("b")))
+        assertEquals(moved, DuplicateDismissals.withSuccessors(moved, moves), "said twice, it changes nothing")
+        assertNull(DuplicateDismissals.withSuccessors(null, moves))
+    }
+
+    @Test
     fun aFullStoreKeepsEveryVerdictOfItsOwnAndLeavesTheRestoredOnesOut() {
         var payload = ""
         repeat(DuplicateDismissals.MAX_VERDICTS) { index ->

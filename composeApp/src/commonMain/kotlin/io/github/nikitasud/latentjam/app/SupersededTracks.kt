@@ -237,9 +237,11 @@ internal fun SupersededTracksEffect(
             library, AppGraph.playlists, AppGraph.favorites, AppGraph.history, AppGraph::noteHistoryImported,
             // What a duplicate merge passes on, for the same reason: the listener's "not in SMART" follows the song,
             // and the record of where a copy went leads on to the track that took the place of the one it went to.
+            // Here also "not duplicates": in a merge the listener picks between two songs, and this is one song.
             onMoved = { moved ->
                 runCatching { carrySmartExclusions(AppGraph.smartExclusions, moved) }
                 DuplicateMerges.rememberIn(AppGraph.settings, moved)
+                DuplicateDismissals.moveIn(AppGraph.settings, moved)
             },
             favoriteTimes = AppGraph.favoriteTimes,
         )

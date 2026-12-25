@@ -933,6 +933,27 @@ internal object DuplicateDismissals {
     }
 
     /**
+     * Songs whose files were replaced by copies ([moved]: the track that went, and its copy) keep their verdicts under
+     * the new ids. One that names only a song and its own copy says nothing any more and goes.
+     */
+    suspend fun moveIn(settings: AppSettings, moved: List<Pair<TrackId, TrackId>>): Unit = updateLock.withLock {
+        val payload = settings.readDuplicateDismissalsPayload()
+        val next = withSuccessors(payload, moved.toMap())
+        if (next != payload) settings.writeDuplicateDismissalsPayload(next.orEmpty())
+    }
+
+    /** [payload] with every track of [successors] standing as its successor; [payload] itself when it names none. */
+    fun withSuccessors(payload: String?, successors: Map<TrackId, TrackId>): String? {
+        val records = readRecords(payload)
+        if (records.none { verdict -> verdict.any(successors::containsKey) }) return payload
+        val rewritten = records
+            .map { verdict -> verdict.map { successors[it] ?: it }.distinct().sortedBy(TrackId::value) }
+            .filter { it.size >= 2 }
+        // Two that became one count as the newer.
+        return encodeRecords(rewritten.asReversed().distinct().asReversed())
+    }
+
+    /**
      * Writes the verdicts a backup restore resolved on this device: they become the stored ones
      * when [replace], and are merged into them otherwise ([merged] says how).
      *
