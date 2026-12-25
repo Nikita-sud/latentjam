@@ -290,6 +290,9 @@ pub struct PlayerCore {
     stopping_since: Option<i64>,
     retry_at: Option<i64>,
     pending: Option<Pending>,
+    /// The count of starts while neither a session nor a waiting queue holds it: the listening
+    /// log knows them by number for the whole run.
+    kept_ledger: Option<PlaybackStartLedger>,
     repeat: RepeatMode,
     /// Off, shuffle or SMART.
     mode: ShuffleMode,
@@ -476,6 +479,7 @@ impl PlayerCore {
             stopping_since: None,
             retry_at: None,
             pending: None,
+            kept_ledger: None,
             repeat: RepeatMode::Off,
             mode: ShuffleMode::Off,
             smart: SmartQueue::new(),
@@ -840,6 +844,22 @@ impl PlayerCore {
         }
     }
 
+    /// The waiting queue goes; the count of its starts goes on with the next one.
+    fn drop_pending(&mut self) {
+        if let Some(ledger) = self.pending.take().and_then(|p| p.ledger) {
+            self.kept_ledger = Some(ledger);
+        }
+    }
+
+    /// The starts counted so far, for a new queue that waits for its session: what the listener
+    /// put in the one before is forgotten.
+    fn ledger_for_new_queue(&mut self) -> Option<PlaybackStartLedger> {
+        self.drop_pending();
+        let mut ledger = self.kept_ledger.take()?;
+        ledger.forget_queued();
+        Some(ledger)
+    }
+
     fn load(&mut self, p: Pending) {
         let Some(s) = self.session.as_mut() else {
             return;
@@ -868,12 +888,18 @@ impl PlayerCore {
                 let place =
                     (s.place()).unwrap_or_else(|| Place::new(row, 0, Some(StartCause::UserPick)));
                 let queue = s.queue().to_vec();
-                (!queue.is_empty()).then(|| Pending {
-                    place,
-                    play: s.is_playing(),
-                    ledger: Some(s.ledger().clone()),
-                    queue,
-                })
+                let ledger = Some(s.ledger().clone());
+                if queue.is_empty() {
+                    self.kept_ledger = ledger;
+                    None
+                } else {
+                    Some(Pending {
+                        place,
+                        play: s.is_playing(),
+                        ledger,
+                        queue,
+                    })
+                }
             }
             None => self.pending.take(),
         };
@@ -1463,7 +1489,7 @@ impl PlayerCore {
             (Some(s), _) => s.edit_queue(queue, index),
             (None, Some(p)) => {
                 if queue.is_empty() {
-                    self.pending = None;
+                    self.drop_pending();
                 } else {
                     p.queue = queue;
                     p.place.row = index.max(0) as usize;
@@ -1517,11 +1543,12 @@ impl PlayerCore {
             self.set_source(None);
             // Nothing was current: the new row is put in place, paused (cueIfNothingCurrent).
             self.queue_generation += 1;
+            let ledger = self.ledger_for_new_queue();
             self.pending = Some(Pending {
                 queue,
                 place: Place::new(0, 0, None),
                 play: false,
-                ledger: None,
+                ledger,
             });
             if self.session.is_some() {
                 let p = self.pending.take();
@@ -1635,7 +1662,7 @@ impl PlayerCore {
         // The playing row goes: as if it ended (row_after_removing_current).
         if queue.is_empty() {
             self.queue_generation += 1;
-            self.pending = None;
+            self.drop_pending();
             if let Some(s) = self.session.as_mut() {
                 s.stop();
                 s.edit_queue(Vec::new(), -1);

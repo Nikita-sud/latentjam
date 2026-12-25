@@ -11,7 +11,9 @@ use std::sync::atomic::Ordering;
 
 use common::*;
 use lj_core::OutputEvent;
-use lj_player::{Command, PlayerState, RepeatMode, SleepRequest, SleepTimerState, TrackDescriptor};
+use lj_player::{
+    Command, PlayerState, QueueRow, RepeatMode, SleepRequest, SleepTimerState, TrackDescriptor,
+};
 
 const L1: i16 = 3277;
 const L2: i16 = 6554;
@@ -280,5 +282,40 @@ fn a_command_just_after_a_seam_makes_no_second_listen_of_the_song_before() {
         rig.run_ms(1_000);
         let log: Vec<String> = listens(&mut rig).into_iter().map(|l| l.0).collect();
         assert_eq!(log, ["a", "b"], "crossfade {crossfade}");
+    }
+}
+
+/// A queue emptied by hand, then another device: the next listen still has its cause.
+#[test]
+fn an_empty_queue_and_a_new_device_do_not_lose_how_the_next_song_began() {
+    for away in [false, true] {
+        let dir = temp_dir(if away { "away-empty" } else { "back-empty" });
+        let all = [
+            song(&dir, "a", L1, 3.0),
+            song(&dir, "b", L2, 3.0),
+            song(&dir, "c", L1, 3.0),
+        ];
+        let mut rig = Rig::new(config(Some(dir.join("data"))));
+        play(&mut rig, &all[..2], 0);
+        rig.run_ms(6_500);
+        let empty = |rig: &mut Rig| {
+            for _ in 0..2 {
+                rig.send(Command::RemoveQueueItem(QueueRow::now(0)));
+            }
+            assert!(state(rig).queue.is_empty());
+        };
+        if away {
+            rig.device.fail_open.store(true, Ordering::SeqCst);
+            reopen(&mut rig);
+            empty(&mut rig);
+            rig.device.fail_open.store(false, Ordering::SeqCst);
+        } else {
+            empty(&mut rig);
+            reopen(&mut rig);
+        }
+        play(&mut rig, &all[2..], 0);
+        rig.run_ms(2_500);
+        let last = listens(&mut rig).pop().unwrap();
+        assert_eq!(last.1.as_deref(), Some("UserPick"), "{away} {}", last.0);
     }
 }

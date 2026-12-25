@@ -421,10 +421,7 @@ impl PlayerCore {
             s.play_from(queue, start, position_ms);
             return;
         }
-        let mut ledger = self.pending.take().and_then(|p| p.ledger);
-        if let Some(ledger) = ledger.as_mut() {
-            ledger.forget_queued();
-        }
+        let ledger = self.ledger_for_new_queue();
         self.pending = Some(super::Pending {
             queue,
             place: Place::new(start, position_ms, Some(StartCause::UserPick)),
