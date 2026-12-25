@@ -138,7 +138,11 @@ fn descriptor(t: &lj_core::Track) -> lj_smart::TrackDescriptor {
     lj_smart::TrackDescriptor {
         title: Some(t.title.clone()),
         artist: (!artist.is_empty()).then_some(artist),
-        artists: t.artists.clone(),
+        // One credit is not a list of artists: "X feat. Y" is X's song to the page's rules.
+        artists: match t.credit.is_none() && t.artists.len() == 1 {
+            true => Vec::new(),
+            false => t.artists.clone(),
+        },
         album: t.album.clone(),
         album_artist: t.album_artist.clone(),
         genre: t.genre.clone(),
@@ -1414,6 +1418,38 @@ mod tests {
         assert_eq!(labels[&T::SpokenAudio], "Spoken audio");
         assert_eq!(labels[&T::SoundEffects], "Sound effects");
         assert_eq!(labels.len(), all.len());
+    }
+
+    /// A credit with guests is the main artist's to "at most two per artist"; a list of artists in
+    /// the tags stays one.
+    #[test]
+    fn a_song_with_guests_is_its_main_artists() {
+        let key = |artists: &[&str], credit: Option<&str>| {
+            let t = lj_core::Track {
+                id: lj_core::TrackId("t".into()),
+                path: "/m/t.mp3".into(),
+                title: "Song".into(),
+                artists: artists.iter().map(|a| a.to_string()).collect(),
+                credit: credit.map(String::from),
+                album: None,
+                album_artist: None,
+                track_number: None,
+                disc_number: None,
+                year: None,
+                original_year: None,
+                genre: None,
+                duration_ms: 1000,
+                file_size: 1,
+                mtime_ms: 0,
+                added_ms: 0,
+            };
+            lj_foryou::sections::primary_artist_key(&descriptor(&t))
+        };
+        for credit in ["Eminem", "Eminem feat. Dido", "Eminem ft. Rihanna"] {
+            assert_eq!(key(&[credit], None), "eminem", "{credit}");
+        }
+        let listed = key(&["Simon with Garfunkel", "Dido"], Some("Both"));
+        assert_eq!(listed, "simon with garfunkel");
     }
 
     #[test]
