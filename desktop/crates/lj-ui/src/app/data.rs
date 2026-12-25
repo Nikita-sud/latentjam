@@ -761,6 +761,8 @@ pub struct Plays {
     pub last: LinkedMap<String, i64>,
     /// Every start, skipped ones too: what "Clear history" would forget.
     pub events: usize,
+    /// The listens as Statistics counts them, the skipped starts left out.
+    pub listens: usize,
     /// The log was read; one that never was is not an empty one.
     pub known: bool,
     /// "Clear history" has something to clear, listens or not: one of its files holds anything
@@ -778,6 +780,7 @@ impl Plays {
                 .map(|(t, s)| (id(t), s.last_listened_at_ms))
                 .collect(),
             events: stats.values().map(|s| s.plays.max(0) as usize).sum(),
+            listens: stats.values().map(|s| s.listens.max(0) as usize).sum(),
             known: true,
             to_clear: false,
         }
@@ -1446,6 +1449,7 @@ mod tests {
         assert_eq!(p.count.get("c").copied().unwrap_or(0), 0);
         assert_eq!(p.last.get("c").copied().unwrap_or(0), 0, "only skipped");
         assert_eq!(p.events, 4, "every start, the halves of one joined");
+        assert_eq!(p.listens, 2, "what the page on privacy tells");
         let _ = fs::remove_dir_all(d);
     }
 

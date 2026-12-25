@@ -911,7 +911,7 @@ fn hidden_list<'a>(app: &'a App) -> El<'a> {
 fn privacy<'a>(app: &'a App) -> El<'a> {
     let p = app.look.p;
     let look = app.look;
-    let n = app.x.plays.events;
+    let plays = &app.x.plays;
     let searches = app.x.stores.recent_total;
     column![
         card(
@@ -934,12 +934,12 @@ fn privacy<'a>(app: &'a App) -> El<'a> {
                     )
                 ),
                 label(
-                    if !app.x.plays.known {
+                    if !plays.known {
                         "\u{2026}".to_string()
-                    } else if n == 0 {
+                    } else if plays.events == 0 {
                         s::history_empty().to_string()
                     } else {
-                        s::listens(n)
+                        s::listens(plays.listens)
                     },
                     SECONDARY,
                     p.dim
