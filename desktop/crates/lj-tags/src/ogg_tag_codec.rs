@@ -17,6 +17,7 @@
 use std::rc::Rc;
 
 use crate::checksums::Crc32;
+use crate::genre_tags;
 use crate::ogg_pages::{self, OggPage, OggRenumberer, PageContent};
 use crate::pictures::{CoverTarget, FlacPicture};
 use crate::tag_io::Source;
@@ -144,8 +145,13 @@ pub fn identity_comments(source: &dyn Source) -> Option<Vec<(String, String)>> {
 }
 
 fn parse(source: &dyn Source) -> Result<Layout, TagRefusal> {
+    parse_pages(source, true)
+}
+
+/// [`parse`]; without `checksums`, for a reader that changes nothing, a damaged page is taken as it is.
+fn parse_pages(source: &dyn Source, checksums: bool) -> Result<Layout, TagRefusal> {
     let first = ogg_pages::read_at(source, 0).ok_or(TagRefusal::OggMalformedPages)?;
-    if !first.crc_valid {
+    if checksums && !first.crc_valid {
         return Err(TagRefusal::OggBadPageCrc);
     }
     if !first.is_beginning() || first.continues() {
@@ -183,7 +189,7 @@ fn parse(source: &dyn Source) -> Result<Layout, TagRefusal> {
         if page.serial != first.serial || page.is_beginning() {
             return Err(TagRefusal::OggMultipleStreams);
         }
-        if !page.crc_valid {
+        if checksums && !page.crc_valid {
             return Err(TagRefusal::OggBadPageCrc);
         }
         offset += page.size();
@@ -289,9 +295,14 @@ pub fn read(source: &dyn Source) -> TagSnapshot {
     read_with(source, vorbis_comments::read_fields)
 }
 
-/// The tags as the library takes them ([`vorbis_comments::read_first_values`]).
+/// The tags as the library takes them ([`vorbis_comments::read_first_values`]), of a file the
+/// editor leaves alone what can be read, still refused.
 pub fn read_first_values(source: &dyn Source) -> TagSnapshot {
-    read_with(source, vorbis_comments::read_first_values)
+    let tags = read_with(source, vorbis_comments::read_first_values);
+    if tags.editable() {
+        return tags;
+    }
+    genre_tags::refused_comments(source, tags)
 }
 
 fn read_with(source: &dyn Source, fields: fn(&[VorbisEntry]) -> VorbisFieldValues) -> TagSnapshot {
@@ -339,8 +350,16 @@ fn read_with(source: &dyn Source, fields: fn(&[VorbisEntry]) -> VorbisFieldValue
 }
 
 pub fn read_cover(source: &dyn Source) -> Option<CoverPicture> {
-    let layout = parse(source).ok()?;
-    let comment = comment(&layout)?;
+    cover_in(&parse(source).ok()?)
+}
+
+/// The cover of a file refused for the checksum of a page, for a reader that changes nothing.
+pub fn read_refused_cover(source: &dyn Source) -> Option<CoverPicture> {
+    cover_in(&parse_pages(source, false).ok()?)
+}
+
+fn cover_in(layout: &Layout) -> Option<CoverPicture> {
+    let comment = comment(layout)?;
     let indexed: Vec<(usize, &VorbisEntry)> = comment.block.entries.iter().enumerate().collect();
     cover_entry(&indexed).map(|(_, p)| CoverPicture {
         bytes: p.data,

@@ -7,7 +7,8 @@
 
 use crate::id3_codec;
 use crate::id3_model::Id3Version;
-use crate::id3_tags;
+use crate::id3_reading;
+use crate::id3_tags::{self, Id3Fields};
 use crate::id3v1;
 use crate::kt;
 use crate::tag_io::Source;
@@ -108,6 +109,16 @@ fn refusal(head: &Head) -> Option<TagRefusal> {
     None
 }
 
+/// The tags as the library takes them: of a tag the editor leaves alone, what can be read
+/// ([`id3_reading`]), still refused.
+pub fn read_first_values(source: &dyn Source) -> TagSnapshot {
+    let tags = read(source);
+    if tags.editable() {
+        return tags;
+    }
+    id3_reading::read(source, tags)
+}
+
 pub fn read(source: &dyn Source) -> TagSnapshot {
     let Some(head) = head(source) else {
         return TagSnapshot::refused(TagFormat::Mp3, "none", TagRefusal::Truncated);
@@ -136,6 +147,11 @@ pub fn read(source: &dyn Source) -> TagSnapshot {
     } else {
         "ID3v2.3"
     };
+    snapshot(fields, version)
+}
+
+/// `fields` as the other formats give them.
+pub(crate) fn snapshot(fields: Id3Fields, version: &str) -> TagSnapshot {
     TagSnapshot {
         title: fields.title,
         artist: fields.artist,

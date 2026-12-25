@@ -9,6 +9,8 @@ use crate::id3_tags;
 use crate::kt;
 use crate::ogg_comment_reader;
 use crate::tag_io::Source;
+use crate::tag_model::TagSnapshot;
+use crate::vorbis_comments::{read_first_values, VorbisEntry};
 
 /// Canonical list separator inside a joined genre string.
 pub const SEPARATOR: &str = "; ";
@@ -351,6 +353,24 @@ pub fn embedded_comments(source: &dyn Source) -> Option<Vec<(String, String)>> {
         source,
         position: 0,
     })
+}
+
+/// `refused`, what the FLAC or Ogg codec said of a file it takes nothing from, with the fields of
+/// the comments that can be read all the same. It stays refused.
+pub(crate) fn refused_comments(source: &dyn Source, refused: TagSnapshot) -> TagSnapshot {
+    let Some(comments) = embedded_comments(source) else {
+        return refused;
+    };
+    let entries: Vec<VorbisEntry> = comments
+        .iter()
+        .filter(|(key, _)| key != INCOMPLETE)
+        .map(|(key, value)| VorbisEntry::of(key, value))
+        .collect();
+    let fields = read_first_values(&entries);
+    TagSnapshot {
+        refusal: refused.refusal,
+        ..fields.to_snapshot(refused.format, &refused.version, None, 0, None, Vec::new())
+    }
 }
 
 fn id3_comments(prefix: &[u8]) -> Option<Vec<(String, String)>> {

@@ -235,6 +235,10 @@ struct CacheEntry {
     /// text; an entry without it is read once more, as above.
     #[serde(default)]
     read_anew: bool,
+    /// Read by a version that takes what can be read of tags the editor leaves alone; an entry
+    /// without it that names no title, artist or album is read once more, as above.
+    #[serde(default)]
+    refused_read: bool,
     /// When the song joined the library, unless that is `mtime_ms`: a second copy of what
     /// [`added`] keeps, for when that file is lost.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -247,7 +251,7 @@ impl CacheEntry {
     }
 
     /// What the cache file holds of the read (not `added_ms`, filled in later).
-    fn state(&self) -> (u64, i64, TagInfo, [bool; 4]) {
+    fn state(&self) -> (u64, i64, TagInfo, [bool; 5]) {
         let tags = TagInfo {
             incomplete: false,
             ..self.tags.clone()
@@ -257,13 +261,19 @@ impl CacheEntry {
             self.damaged,
             self.original_read,
             self.read_anew,
+            self.refused_read,
         ];
         (self.size, self.mtime_ms, tags, read)
     }
 
     /// Nothing more is to be learned from the file while it stays the same.
     fn settled(&self) -> bool {
-        self.original_read && self.read_anew && (!self.failed || self.damaged)
+        let tags = &self.tags;
+        let named = tags.title.is_some() || !tags.artists.is_empty() || tags.album.is_some();
+        self.original_read
+            && self.read_anew
+            && (self.refused_read || named)
+            && (!self.failed || self.damaged)
     }
 
     /// The same file read once more: a length known before stays when the new one is within a
@@ -554,6 +564,7 @@ fn read_tags_parallel(
                     damaged,
                     original_read: true,
                     read_anew: true,
+                    refused_read: true,
                     added_ms: None,
                 };
                 out.lock().unwrap().push((i, entry));
@@ -1001,6 +1012,41 @@ pub(crate) mod tests {
         fs::write(&file, &older).unwrap();
         assert_eq!(scan_of(folders, &cache, &reader).stats.tags_read, 3);
         assert_eq!(scan_of(folders, &cache, &reader).stats.tags_read, 0);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// A cache written when a file whose tags the editor leaves alone came out with none: those
+    /// files are read once more, and the others are not.
+    #[test]
+    fn files_that_came_out_without_tags_are_read_again_once() {
+        struct Titles(AtomicUsize);
+        impl TagReader for Titles {
+            fn read(&self, path: &Path) -> Result<TagInfo> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                let untagged = path.to_string_lossy().contains("untagged");
+                Ok(TagInfo {
+                    title: (!untagged).then(|| "Song".to_string()),
+                    ..Default::default()
+                })
+            }
+        }
+        let root = temp_dir("without-tags");
+        let music = root.join("music");
+        fs::create_dir_all(&music).unwrap();
+        for name in ["a.mp3", "b.mp3", "untagged.mp3"] {
+            fs::write(music.join(name), b"x").unwrap();
+        }
+        let cache = root.join("cache");
+        let reader = Titles(AtomicUsize::new(0));
+        let folders = std::slice::from_ref(&music);
+        let read = || scan(folders, &cache, &reader, &mut |_| {}).stats.tags_read;
+        assert_eq!((read(), read()), (3, 0));
+        let file = cache.join(CACHE_FILE);
+        let text = fs::read_to_string(&file).unwrap();
+        let older = text.replace(",\"refused_read\":true", "");
+        assert_ne!(older, text);
+        fs::write(&file, &older).unwrap();
+        assert_eq!((read(), read()), (1, 0));
         let _ = fs::remove_dir_all(root);
     }
 
