@@ -457,17 +457,23 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
         }
         let (lo, hi) = self.block_window(ts);
         let (lo, hi) = (lo.saturating_add(into), hi.saturating_add(into));
-        let near = |at: i64, by: i64| lo.saturating_sub(by) <= at && at <= hi.saturating_add(by);
+        // How far a place is from what the timestamp allows.
+        let off = |at: i64| lo.saturating_sub(at).max(at.saturating_sub(hi)).max(0);
+        let tick = self.window_width();
         // A second, as in `learn_offset`, and half a percent for timestamps that run slightly
         // fast or slow (a packet's length rounded to the tick, added up).
         let slack = self.rate as i64 + lo.saturating_abs() / 200;
-        if near(here, slack) {
-            return here;
-        }
+        // The part the first packet's count holds for may be the one decoded now.
+        let counted = if off(number) < off(here) {
+            number
+        } else {
+            here
+        };
         let at = match self.pos {
-            Some(p) if near(p, self.window_width()) => p,
-            // Back in the part the first packet's count holds for.
-            _ if near(number, slack) => number,
+            // The timestamp goes on from the packet before and the number does not: a join, also
+            // of parts shorter than the slack.
+            Some(p) if off(p) <= tick && off(counted) > tick => p,
+            _ if off(counted) <= slack => counted,
             _ => self.block_pos(ts).saturating_add(into),
         };
         self.shift = at - number;

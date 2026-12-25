@@ -301,8 +301,7 @@ fn numbered_flac(numbers: &[u64]) -> (MuxTrack, Vec<Vec<u8>>, Vec<f32>) {
     (MuxTrack::audio("A_FLAC", cp, 48000.0, 2), frames, want)
 }
 
-/// Short clusters, so that a seek starts near its target; one frame per block, and three
-/// (which puts the join of 40 and 40 frames inside a block).
+/// Short clusters, so that a seek starts near its target; one frame per block, and three.
 fn short_clusters() -> [Options; 2] {
     let one = Options {
         cluster_ns: 100_000_000,
@@ -351,23 +350,46 @@ fn flac_cut_from_a_longer_file_seeks_exactly() {
 /// Two files joined without encoding again: the frame numbers start again at the join.
 #[test]
 fn flac_joined_from_two_files_seeks_in_both() {
-    let numbers: Vec<u64> = (0..80).map(|i| i % 40).collect();
+    // The first part is over a second long, and ends inside a block of three.
+    let join = 61 * 1152;
+    let numbers: Vec<u64> = (0..121).map(|i| i % 61).collect();
     let (track, frames, want) = numbered_flac(&numbers);
     for o in short_clusters() {
-        let f = mux(&track, &timed(&frames, &[1152; 80], 48000), &o);
+        let f = mux(&track, &timed(&frames, &[1152; 121], 48000), &o);
         assert!(drain(&mut open(&f)) == want);
         // From a start in the first part, over the join.
-        let near = [34_567, 46_079, 46_080, 46_081, 60 * 1152 + 3, 100, 0];
+        let near = [
+            50_000,
+            join - 1,
+            join,
+            join + 1,
+            80 * 1152 + 3,
+            40_000,
+            100,
+            0,
+        ];
         check_seeks(&f, &want, 2, &near, true);
         // From a start in the second part, and back into the first.
         let mut d = open(&f);
         for _ in 0..2 {
-            check_seek_within_a_tick(&mut d, &want, 79 * 1152 + 100);
+            check_seek_within_a_tick(&mut d, &want, 120 * 1152 + 100);
             for t in [60 * 1152 + 3, 40_000, 5000] {
                 assert_eq!(d.seek_sample(t).unwrap(), t);
                 assert!(drain(&mut d) == want[t as usize * 2..], "samples after {t}");
             }
         }
+    }
+}
+
+/// As above with parts of under a second: the join is seen where the decode passes it.
+#[test]
+fn flac_joined_from_short_files_plays_on_over_the_join() {
+    let numbers: Vec<u64> = (0..80).map(|i| i % 40).collect();
+    let (track, frames, want) = numbered_flac(&numbers);
+    for o in short_clusters() {
+        let f = mux(&track, &timed(&frames, &[1152; 80], 48000), &o);
+        let near = [34_567, 46_079, 46_080, 46_081, 60 * 1152 + 3, 100, 0];
+        check_seeks(&f, &want, 2, &near, true);
     }
 }
 
