@@ -12,6 +12,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
+use iced::advanced::graphics::text::{font_system, Version};
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
 use iced::advanced::text::{self, Paragraph as _};
@@ -67,9 +68,16 @@ pub fn ellipsize<'a>(
 pub(crate) type Para = <iced::Renderer as text::Renderer>::Paragraph;
 
 thread_local! {
-    /// Shaped lines, ready to draw, by (text, size, font, room). A paragraph is a shared pointer:
-    /// a row scrolled back into view draws the line shaped before instead of shaping it again.
-    static LINES: RefCell<HashMap<u64, Para>> = RefCell::new(HashMap::new());
+    /// Shaped lines, ready to draw, by (text, type, room), and the fonts they were shaped with. A
+    /// paragraph is a shared pointer: a row scrolled back into view draws the line shaped before
+    /// instead of shaping it again.
+    static LINES: RefCell<(Version, HashMap<u64, Para>)> =
+        RefCell::new((Version::default(), HashMap::new()));
+}
+
+/// Another one once the fonts are others: a line shaped before may show another face's glyphs.
+pub(crate) fn font_version() -> Version {
+    font_system().read().expect("font system").version()
 }
 
 /// Cached lines are bounded; the whole cache is dropped when it gets this big (cheap, and a
@@ -80,6 +88,7 @@ fn key(text: &str, ty: Type, width: f32) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     text.hash(&mut h);
     ty.size.to_bits().hash(&mut h);
+    ty.line.to_bits().hash(&mut h);
     ty.font.hash(&mut h);
     // Widths change by whole pixels while a window is resized: one entry per pixel.
     (width.floor() as i32).hash(&mut h);
@@ -141,7 +150,15 @@ pub(crate) fn width_of(text: &str, ty: Type) -> f32 {
 /// before.
 pub(crate) fn line(text: &str, ty: Type, width: f32) -> Para {
     let k = key(text, ty, width);
-    if let Some(hit) = LINES.with(|c| c.borrow().get(&k).cloned()) {
+    let fonts = font_version();
+    let hit = LINES.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.0 != fonts {
+            *c = (fonts, HashMap::new());
+        }
+        c.1.get(&k).cloned()
+    });
+    if let Some(hit) = hit {
         return hit;
     }
     // Half a pixel of slack: shaping widths are fractional and the last glyph's side bearing
@@ -155,10 +172,11 @@ pub(crate) fn line(text: &str, ty: Type, width: f32) -> Para {
     };
     LINES.with(|c| {
         let mut c = c.borrow_mut();
-        if c.len() >= CACHE_LIMIT {
-            c.clear();
+        let lines = &mut c.1;
+        if lines.len() >= CACHE_LIMIT {
+            lines.clear();
         }
-        c.insert(k, out.clone());
+        lines.insert(k, out.clone());
     });
     out
 }
@@ -220,8 +238,16 @@ impl Clip {
 #[derive(Default)]
 struct State {
     paragraph: Para,
-    /// What the paragraph was made from: (content, room).
-    made: Option<(String, i32)>,
+    made: Option<Made>,
+}
+
+/// What a paragraph was made from.
+struct Made {
+    content: String,
+    parts: Option<(Vec<(String, bool)>, Color)>,
+    ty: Type,
+    room: i32,
+    fonts: Version,
 }
 
 impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Clip {
@@ -257,13 +283,26 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Clip {
         let state = tree.state.downcast_mut::<State>();
         let room = limits.max().width;
         let room_px = room.floor() as i32;
-        let fresh = !matches!(&state.made, Some((c, w)) if *w == room_px && *c == self.content);
-        if fresh {
+        let fonts = font_version();
+        let same = state.made.as_ref().is_some_and(|m| {
+            m.room == room_px
+                && m.fonts == fonts
+                && m.ty == self.ty
+                && m.content == self.content
+                && m.parts == self.parts
+        });
+        if !same {
             state.paragraph = match &self.parts {
                 Some((parts, mark)) => shape_parts(parts, self.ty, *mark),
                 None => line(&self.content, self.ty, room),
             };
-            state.made = Some((self.content.clone(), room_px));
+            state.made = Some(Made {
+                content: self.content.clone(),
+                parts: self.parts.clone(),
+                ty: self.ty,
+                room: room_px,
+                fonts,
+            });
         }
         let w = match self.width {
             Length::Shrink => state.paragraph.min_width().ceil().min(room),
@@ -357,6 +396,90 @@ mod tests {
         assert_eq!(ellipsize("", 0.0, w), "");
     }
 
+    fn software() -> iced::Renderer {
+        use iced::advanced::renderer::Headless;
+        font_system()
+            .write()
+            .expect("font system")
+            .load_font(Cow::Borrowed(crate::ROBOTO));
+        iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::theme::REGULAR,
+            Pixels(14.0),
+            Some("tiny-skia"),
+        ))
+        .expect("the software renderer")
+    }
+
+    /// Fonts that are others as far as anyone can tell.
+    fn other_fonts() {
+        font_system()
+            .write()
+            .expect("font system")
+            .load_font(Cow::Owned(Vec::new()));
+    }
+
+    /// The weight and the colour of every letter of `c`, laid out in `tree` after what was there.
+    fn letters(tree: &mut Tree, r: &iced::Renderer, c: Clip) -> Vec<(u16, Option<u32>)> {
+        let mut c: Element<'_, ()> = c.into();
+        tree.diff(&c);
+        let room = layout::Limits::new(Size::ZERO, Size::new(300.0, 40.0));
+        c.as_widget_mut().layout(tree, r, &room);
+        let line = &tree.state.downcast_ref::<State>().paragraph;
+        (line.buffer().layout_runs())
+            .flat_map(|run| run.glyphs.iter())
+            .map(|g| (g.font_weight.0, g.color_opt.map(|c| c.0)))
+            .collect()
+    }
+
+    #[test]
+    fn a_line_is_made_again_when_its_type_or_its_marks_change() {
+        let r = software();
+        let ty = crate::theme::BODY;
+        let marked = |first: bool, mark: Color| {
+            let parts = vec![("So".to_string(), first), ("und".to_string(), !first)];
+            clip("Sound", ty).marked(parts, mark)
+        };
+        let red = Color::from_rgb(1.0, 0.0, 0.0);
+        let steps: [&dyn Fn() -> Clip; 6] = [
+            &|| clip("Sound", ty),
+            &|| clip("Sound", ty.weight(crate::theme::SEMIBOLD)),
+            &|| marked(true, red),
+            &|| marked(false, red),
+            &|| marked(false, Color::WHITE),
+            &|| clip("Sound", ty),
+        ];
+        let mut tree = Tree::empty();
+        let mut before = Vec::new();
+        for (n, step) in steps.iter().enumerate() {
+            let now = letters(&mut tree, &r, step());
+            assert_eq!(now.len(), 5, "step {n}");
+            assert_ne!(now, before, "step {n}");
+            assert_eq!(now, letters(&mut Tree::empty(), &r, step()), "step {n}");
+            before = now;
+        }
+    }
+
+    #[test]
+    fn a_line_is_made_again_with_other_fonts() {
+        let r = software();
+        let ty = crate::theme::BODY;
+        let made = |tree: &Tree| {
+            let state = tree.state.downcast_ref::<State>();
+            state.made.as_ref().map(|m| m.fonts)
+        };
+        let mut tree = Tree::empty();
+        letters(&mut tree, &r, clip("Sound", ty));
+        let before = made(&tree);
+        assert!(before.is_some());
+        other_fonts();
+        letters(&mut tree, &r, clip("Sound", ty));
+        assert_ne!(made(&tree), before);
+        // Nor does a line of the old fonts wait in the shared cache.
+        other_fonts();
+        line("Library", ty, 300.0);
+        assert_eq!(LINES.with(|c| c.borrow().1.len()), 1);
+    }
+
     /// Right-to-left and mixed lines drawn by the software renderer: nothing panics, every glyph
     /// sits at a finite place, and the ink falls inside the line's box (and only there).
     #[test]
@@ -366,19 +489,7 @@ mod tests {
         use iced::widget::container;
         use iced::Padding;
 
-        iced::advanced::graphics::text::font_system()
-            .write()
-            .expect("font system")
-            .load_font(Cow::Borrowed(crate::ROBOTO));
-        let Some(mut renderer) =
-            iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
-                crate::theme::REGULAR,
-                Pixels(14.0),
-                Some("tiny-skia"),
-            ))
-        else {
-            panic!("no software renderer");
-        };
+        let mut renderer = software();
         let ty = crate::theme::BODY;
         let long = "بحر نور في الليل الطويل على شاطئ البحر الأبيض المتوسط";
         // (text, the box's width, whether it must be cut)

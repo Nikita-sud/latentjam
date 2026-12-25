@@ -144,6 +144,8 @@ pub struct Counters {
 pub struct LabelSet {
     pub model: u64,
     pub selected: i32,
+    /// The fonts `text` was shaped with.
+    fonts: iced::advanced::graphics::text::Version,
     pub layout: LabelLayout,
     /// Shaped text by label id (a region's id, or `-1 - index` for a family label).
     pub text: HashMap<i32, crate::ui::widgets::clip::Para>,
@@ -292,8 +294,9 @@ impl MapState {
         let m = self.model.as_ref()?;
         let key = m.serial;
         let selected = self.selected();
+        let fonts = crate::ui::widgets::clip::font_version();
         if let Some(l) = self.labels.borrow().as_ref() {
-            if l.model == key && l.selected == selected {
+            if l.model == key && l.selected == selected && l.fonts == fonts {
                 return Some(l.clone());
             }
         }
@@ -334,6 +337,7 @@ impl MapState {
         let set = Arc::new(LabelSet {
             model: key,
             selected,
+            fonts,
             layout: LabelLayout::new(anchors),
             text,
         });

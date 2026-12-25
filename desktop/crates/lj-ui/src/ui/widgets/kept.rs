@@ -9,7 +9,7 @@
 
 use std::borrow::Borrow;
 
-use iced::advanced::graphics::text::{font_system, Version};
+use iced::advanced::graphics::text::Version;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
 use iced::advanced::widget::{tree, Operation, Tree, Widget};
@@ -110,7 +110,7 @@ where
     ) -> layout::Node {
         let stored = tree.state.downcast_mut::<Stored<S::Owned, K, Message>>();
         // Text is measured anew once another font is there.
-        let fonts = font_system().read().expect("font system").version();
+        let fonts = super::clip::font_version();
         match &stored.laid {
             Some((l, f, node)) if l == limits && *f == fonts => node.clone(),
             _ => {
