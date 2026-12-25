@@ -331,7 +331,10 @@ pub enum Message {
     SetLanguage(Option<crate::i18n::Lang>),
     ToggleRemaining,
     SearchInput(String),
+    /// Enter in the search field; the system repeats it while the key is held.
     SearchSubmit,
+    /// Enter let go, wherever it was pressed.
+    EnterReleased,
     /// The search's threads answer.
     Search(search::Sx),
     /// The listening history changed (`ListeningHistory::watch`).
@@ -454,6 +457,8 @@ pub struct App {
     pub seek_key: keys::HeldSeek,
     pub seek_wheel: keys::HeldSeek,
     pub wheel_at: Option<i64>,
+    /// Enter pressed in the search field is still down.
+    pub enter_held: bool,
     pub panel: Option<Panel>,
     /// Which of the player's reports are drawn.
     pub gate: gate::Gate,
@@ -644,6 +649,7 @@ impl App {
             seek_key: keys::HeldSeek::default(),
             seek_wheel: keys::HeldSeek::default(),
             wheel_at: None,
+            enter_held: false,
             panel: None,
             big: false,
             menu: None,
@@ -915,6 +921,10 @@ impl App {
                     key: keyboard::Key::Named(keyboard::key::Named::Escape),
                     ..
                 }) if s == iced::event::Status::Captured => Some(Message::FieldEscape),
+                iced::Event::Keyboard(keyboard::Event::KeyReleased {
+                    key: keyboard::Key::Named(keyboard::key::Named::Enter),
+                    ..
+                }) => Some(Message::EnterReleased),
                 _ => None,
             }),
             iced::system::theme_changes().map(Message::SystemTheme),

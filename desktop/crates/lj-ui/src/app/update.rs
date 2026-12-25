@@ -162,6 +162,8 @@ impl App {
         match message {
             Message::Focus(focused) => {
                 self.focused = focused;
+                // Let go in another window, it is not told of here.
+                self.enter_held = false;
                 if focused {
                     // The seek line and the clock catch up at once.
                     self.gate.reset();
@@ -785,6 +787,12 @@ impl App {
             Message::Look(lk) => self.update_look(lk),
             Message::Pages(po) => self.update_pages(po),
             Message::SearchInput(q) => {
+                if q != self.search || self.page != Page::Search {
+                    // Rows chosen on another page or for other words are not a choice among what
+                    // is found now: Enter would play one of them.
+                    self.list.sel.clear();
+                }
+                self.enter_held = false;
                 self.search = q;
                 if self.page != Page::Search {
                     self.back.push((self.page.clone(), self.list.scroll));
@@ -819,15 +827,28 @@ impl App {
             Message::Duplicates(d) => self.update_duplicates(d),
             Message::Interrupted(i) => self.update_interrupted(i),
             Message::Outside(o) => self.on_outside(o),
+            Message::EnterReleased => {
+                self.enter_held = false;
+                Task::none()
+            }
             Message::SearchSubmit => {
+                // One press does one thing, however long the key is held.
+                if std::mem::replace(&mut self.enter_held, true) {
+                    return Task::none();
+                }
                 if self.settings.remember_searches && !self.search.trim().is_empty() {
                     let q = self.search.trim().to_string();
                     self.x.stores.record_search(&q);
                 }
-                if self.page == Page::Search && self.list.sections.count() > 0 {
-                    self.list.sel.move_to(0, false);
+                if self.page != Page::Search || self.list.sections.count() == 0 {
+                    return Task::none();
                 }
-                Task::none()
+                if self.list.sel.is_empty() {
+                    self.list.sel.move_to(0, false);
+                    return Task::none();
+                }
+                // A result is chosen (↓, a click, Enter before): it plays, as from the list.
+                self.routed(Some(Action::Enter))
             }
             Message::MenuAction(a) => self.routed(Some(a)),
             Message::Key(key, mods) => self.pressed(&key, mods, false),

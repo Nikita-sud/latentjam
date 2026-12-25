@@ -940,12 +940,17 @@ impl App {
                     .filter_map(|&p| songs.get(p).map(|t| t.id.clone()))
                     .collect();
                 self.searching.snippet_ids = outcome.lyric_snippets.clone();
+                let other_words = self.searching.result_query != query;
                 self.searching.result_query = query;
-                // Enter in the field picks the first result: it stays the first of these.
+                // Enter in the field picks the first result: it stays the first of these, and
+                // picked before this answer to newer words was in, it is this answer's first.
                 let sel = &self.list.sel;
                 let first = self.page == Page::Search && sel.len() == 1 && sel.contains(0);
                 self.place_results();
-                if first && self.list.sel.is_empty() && self.list.sections.count() > 0 {
+                if first
+                    && (other_words || self.list.sel.is_empty())
+                    && self.list.sections.count() > 0
+                {
                     self.list.sel.move_to(0, false);
                 }
                 self.settle(false)
