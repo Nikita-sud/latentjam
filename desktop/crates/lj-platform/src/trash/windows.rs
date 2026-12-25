@@ -47,6 +47,7 @@ use windows::Win32::UI::Shell::{
     IShellItem, SHCreateItemFromParsingName, FOFX_EARLYFAILURE, FOFX_RECYCLEONDELETE,
     FOF_ALLOWUNDO, FOF_NO_UI, SIGDN_FILESYSPATH, TSF_DELETE_RECYCLE_IF_POSSIBLE,
 };
+use windows_sys::Win32::Foundation::MAX_PATH;
 use windows_sys::Win32::Storage::FileSystem::{
     GetDriveTypeW, GetVolumeNameForVolumeMountPointW, GetVolumePathNameW,
 };
@@ -167,7 +168,15 @@ fn recycle_with(path: &Path, look_first: bool) -> (io::Result<PathBuf>, Seen) {
         }
         (performed, false, _) => {
             let why = match performed {
-                Err(why) => why,
+                Err(why) => match path.as_os_str().encode_wide().count() {
+                    // The words for a path the system cannot take may be "not found".
+                    n if n >= MAX_PATH as usize => format!(
+                        "its path has {n} characters, and the system may take no more than {} \
+                         here ({why})",
+                        MAX_PATH - 1
+                    ),
+                    _ => why,
+                },
                 Ok(()) if seen.stopped => "the system would have destroyed it".to_string(),
                 Ok(()) => "the system left it in place".to_string(),
             };
@@ -305,7 +314,7 @@ fn process_running(pid: u32) -> bool {
 /// (`MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` nor `MOVEFILE_COPY_ALLOWED`).
 fn move_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
-    let (from_w, to_w) = (wide(from.as_os_str()), wide(to.as_os_str()));
+    let (from_w, to_w) = (wide_path(from), wide_path(to));
     // SAFETY: two NUL-terminated paths alive for the call.
     if unsafe { MoveFileExW(from_w.as_ptr(), to_w.as_ptr(), 0) } == 0 {
         return Err(io::Error::last_os_error());
@@ -320,7 +329,7 @@ fn open(path: &Path, access: u32) -> io::Result<Option<Handle>> {
         CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE,
         FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
     };
-    let path_w = wide(path.as_os_str());
+    let path_w = wide_path(path);
     // SAFETY: a NUL-terminated path alive for the call; no security attributes, no template.
     let handle = unsafe {
         CreateFileW(
@@ -487,7 +496,7 @@ fn remove_second_name(second: &Path, other: &Path) -> io::Result<()> {
             io::Error::last_os_error()
         }
     };
-    let second_w = wide(second.as_os_str());
+    let second_w = wide_path(second);
     // SAFETY: a NUL-terminated path alive for the call.
     let attributes = unsafe { GetFileAttributesW(second_w.as_ptr()) };
     if attributes == INVALID_FILE_ATTRIBUTES || attributes & FILE_ATTRIBUTE_READONLY == 0 {
@@ -500,7 +509,7 @@ fn remove_second_name(second: &Path, other: &Path) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     let removed = std::fs::remove_file(second);
-    let other_w = wide(other.as_os_str());
+    let other_w = wide_path(other);
     // The file's own attributes again, through the name it keeps (through `second` when that
     // could not be removed).
     let back_on = if removed.is_ok() { &other_w } else { &second_w };
@@ -522,7 +531,10 @@ fn refusal(path: &Path) -> Option<String> {
     // SAFETY: a NUL-terminated path and a buffer of the stated length, both alive for the call.
     if unsafe { GetVolumePathNameW(path_w.as_ptr(), root_w.as_mut_ptr(), root_w.len() as u32) } == 0
     {
-        return Some("its drive cannot be named".into());
+        return Some(format!(
+            "its drive cannot be named ({})",
+            io::Error::last_os_error()
+        ));
     }
     let root = from_wide(&root_w);
     // SAFETY: `root_w` is NUL-terminated by the call above and outlives this one.
@@ -601,6 +613,25 @@ fn number(hive: HKEY, key: &str, name: &str) -> Option<u32> {
         )
     };
     (status == 0).then_some(value)
+}
+
+/// `path` for the calls on files made here, in the form without a limit of length: the second name
+/// is longer than the file's own, and the standard library, which makes it, has no such limit
+/// either. An absolute path is first written out in full, for that form knows no `.`, `..` or `/`.
+/// The Shell and the question for the drive get the plain form ([`wide`]).
+fn wide_path(path: &Path) -> Vec<u16> {
+    let full = Some(path)
+        .filter(|p| p.is_absolute())
+        .and_then(|p| std::path::absolute(p).ok());
+    let units: Vec<u16> = full
+        .as_deref()
+        .unwrap_or(path)
+        .as_os_str()
+        .encode_wide()
+        .collect();
+    let mut long = super::long_form(&units);
+    long.push(0);
+    long
 }
 
 fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
@@ -1283,6 +1314,101 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn units(path: &Path) -> usize {
+        path.as_os_str().encode_wide().count()
+    }
+
+    /// A folder made inside `dir` in which the path of a file called `name` has `length` units.
+    fn deep(dir: &Path, name: &str, length: usize) -> PathBuf {
+        let mut folder = dir.to_path_buf();
+        let mut left = length
+            .checked_sub(units(dir) + 1 + name.len())
+            .expect("the temporary folder's path is short");
+        while left > 0 {
+            let part = if left > 100 { 50 } else { left };
+            folder.push("d".repeat(part - 1));
+            left -= part;
+        }
+        std::fs::create_dir_all(&folder).unwrap();
+        assert_eq!(units(&folder.join(name)), length);
+        folder
+    }
+
+    /// Runs everywhere: a path of 250 units is an ordinary one, and its second name is past the
+    /// 259 of the system's plain form; at 300 both are.
+    #[test]
+    fn a_second_name_past_the_plain_length_of_a_path_is_seen_and_goes() {
+        let dir = scratch("long");
+        for length in [250, 300] {
+            let folder = deep(&dir, "song.txt", length);
+            let file = folder.join("song.txt");
+            std::fs::write(&file, WORDS).unwrap();
+            let second = keep_name(&file);
+            assert!(units(&second) >= 260);
+            std::fs::hard_link(&file, &second).unwrap();
+            assert_eq!(same_file(&file, &second).unwrap(), Some(true));
+            remove_second_name(&second, &file).unwrap();
+            assert!(!second.exists());
+
+            // Left by a program that stopped: gone while the file has its own name.
+            let left = super::super::keep::name(&file, GONE);
+            std::fs::hard_link(&file, &left).unwrap();
+            tidy_second_names(&folder);
+            assert!(!left.exists());
+            assert_eq!(std::fs::read(&file).unwrap(), WORDS);
+
+            // And the file's name again when it has no other.
+            std::fs::rename(&file, &left).unwrap();
+            tidy_second_names(&folder);
+            assert!(!left.exists());
+            assert_eq!(std::fs::read(&file).unwrap(), WORDS);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Runs everywhere: a name with no room for the ending of a second name gets a shorter one,
+    /// and it is dealt with as any other.
+    #[test]
+    fn a_file_with_the_longest_name_gets_a_second_name_too() {
+        let dir = scratch("longest");
+        let file = dir.join(format!("{}.txt", "n".repeat(251)));
+        std::fs::write(&file, WORDS).unwrap();
+        let second = keep_name(&file);
+        std::fs::hard_link(&file, &second).unwrap();
+        remove_second_name(&second, &file).unwrap();
+        assert!(!second.exists());
+
+        let left = super::super::keep::name(&file, GONE);
+        std::fs::hard_link(&file, &left).unwrap();
+        tidy_second_names(&dir);
+        assert!(!left.exists());
+        assert_eq!(std::fs::read(&file).unwrap(), WORDS);
+
+        // The file's only name: it becomes a file with a shorter name, not nothing.
+        std::fs::rename(&file, &left).unwrap();
+        tidy_second_names(&dir);
+        assert!(!left.exists());
+        let names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        assert_eq!(names.len(), 1, "{names:?}");
+        assert!(names[0].extension().is_some_and(|e| e == "txt"));
+        assert_eq!(std::fs::read(&names[0]).unwrap(), WORDS);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Runs everywhere: what the form without a limit does not know is written out before.
+    #[test]
+    fn a_path_is_written_out_before_it_gets_the_long_form() {
+        let long = |path: &str| from_wide(&wide_path(Path::new(path)));
+        assert_eq!(long(r"C:\m\.\b\..\a.txt"), r"\\?\C:\m\a.txt");
+        assert_eq!(long("C:/m/a.txt"), r"\\?\C:\m\a.txt");
+        assert_eq!(long(r"\\nas\music\a.txt"), r"\\?\UNC\nas\music\a.txt");
+        assert_eq!(long(r"\\?\C:\m\a.txt"), r"\\?\C:\m\a.txt");
+        assert_eq!(long(r"m\a.txt"), r"m\a.txt");
+    }
+
     /// Opens `file` as a program does that shares it for reading only, as most players do.
     fn hold(file: &Path) -> std::fs::File {
         use std::os::windows::fs::OpenOptionsExt;
@@ -1337,6 +1463,38 @@ mod tests {
         assert!(why.contains("in use by another program"), "{why}");
         assert_eq!(std::fs::read(&file).unwrap(), WORDS);
         drop(held);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_with_a_long_path_leaves_no_second_name_behind() {
+        if std::env::var_os("GITHUB_ACTIONS").is_none_or(|v| v != "true") {
+            println!("only on the machines of the automatic checks: it needs the bin on");
+            return;
+        }
+        let _settings = bin_settings();
+        let dir = scratch("long-bin");
+        // The Shell takes the path, and only the second name is past its plain length.
+        let file = deep(&dir, "song.txt", 250).join("song.txt");
+        std::fs::write(&file, WORDS).unwrap();
+        let told = moved(&file, true, &dir);
+        assert!(told.result.is_ok(), "{told:?}");
+        kept_or_in_the_bin("a path of 250", &file, &told);
+        // The path itself is past it, by its folders or by its name: in the bin or in place, and
+        // the reason is not the drive.
+        let longest = format!("{}.txt", "n".repeat(251));
+        for file in [
+            deep(&dir, "song.txt", 300).join("song.txt"),
+            dir.join(&longest),
+        ] {
+            std::fs::write(&file, WORDS).unwrap();
+            let told = moved(&file, true, &dir);
+            kept_or_in_the_bin("a path past 259", &file, &told);
+            if let Err(why) = &told.result {
+                assert!(!why.contains("no second name"), "{why}");
+            }
+            assert_eq!(std::fs::read(&file).unwrap(), WORDS);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
