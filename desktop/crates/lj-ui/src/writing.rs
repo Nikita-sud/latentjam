@@ -118,7 +118,7 @@ fn last_words(data: &Path) -> PathBuf {
 }
 
 /// Adds `words` to those the next start says.
-fn keep_last_words(data: &Path, words: &str) {
+pub(crate) fn keep_last_words(data: &Path, words: &str) {
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     eprintln!("[ui] for the next start: {words}");

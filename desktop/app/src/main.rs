@@ -360,7 +360,7 @@ fn main() -> std::process::ExitCode {
             analysis.shutdown();
             smart.shutdown();
             lj_ui::wait_settings_saved(&data);
-            lj_ui::finish_writing();
+            lj_ui::finish_writing(&data);
             writing.wait();
         }
     };
@@ -387,7 +387,7 @@ fn main() -> std::process::ExitCode {
         let save_and_end = save_and_end.clone();
         let writing = writing.clone();
         lj_platform::on_will_terminate(move || {
-            if writing.busy() {
+            if lj_ui::still_writing(&writing) {
                 lj_platform::hide_all_windows();
             }
             save_and_end();
@@ -395,12 +395,14 @@ fn main() -> std::process::ExitCode {
         });
     }
     // Signing out of Windows, restarting or shutting down stops the program without closing its
-    // window, so `run` below never returns: the save is done here as well. While a music file is
-    // written Windows is asked for more than its few seconds.
+    // window, so `run` below never returns: the save is done here as well. While a music file or
+    // a playlist is written Windows is asked for more than its few seconds.
     #[cfg(target_os = "windows")]
     {
         let writing = writing.clone();
-        lj_platform::session_end_waits_for(move || writing.busy().then(lj_ui::saving_words));
+        lj_platform::session_end_waits_for(move || {
+            lj_ui::still_writing(&writing).then(lj_ui::saving_words)
+        });
         lj_platform::on_session_end(save_and_end.clone());
     }
     let deps = lj_ui::Deps {

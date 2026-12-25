@@ -598,6 +598,9 @@ impl App {
                 }
                 Task::none()
             }
+            // A minimised window (Windows): it comes back as it was.
+            Message::Resized(s) if !crate::place::is_size(s.width, s.height) => Task::none(),
+            Message::Moved(p) if !crate::place::is_position(p.x, p.y) => Task::none(),
             Message::Resized(s) => {
                 self.size = s;
                 self.lyrics_follow.again();
@@ -614,15 +617,8 @@ impl App {
                 self.place_later()
             }
             Message::SavePlace(g) => {
-                if g == self.place_gen && !self.fullscreen && self.window.is_some() {
-                    let place = crate::place::Place {
-                        width: self.size.width,
-                        height: self.size.height,
-                        at: self.at.map(|p| (p.x, p.y)),
-                    };
-                    if let Err(e) = crate::place::save(&self.deps.dirs.data, &place) {
-                        eprintln!("[ui] window place not saved: {e}");
-                    }
+                if g == self.place_gen {
+                    crate::place::save_noted(&self.deps.dirs.data);
                 }
                 Task::none()
             }
@@ -630,11 +626,7 @@ impl App {
                 let Some(id) = self.window else {
                     return Task::none();
                 };
-                let now = crate::place::Place {
-                    width: self.size.width,
-                    height: self.size.height,
-                    at: self.at.map(|p| (p.x, p.y)),
-                };
+                let now = self.place();
                 match screen {
                     Some(s) => {
                         let fit = now.fit((s.width, s.height));
@@ -1574,8 +1566,21 @@ impl App {
         operation::scroll_to(QUEUE_LIST, AbsoluteOffset { x: 0.0, y })
     }
 
-    /// Saves the window's place half a second after it stops changing.
+    /// The window's place now.
+    fn place(&self) -> crate::place::Place {
+        crate::place::Place {
+            width: self.size.width,
+            height: self.size.height,
+            at: self.at.map(|p| (p.x, p.y)),
+        }
+    }
+
+    /// Saves the window's place half a second after it stops changing, or at the end of the
+    /// program (`finish_writing`). In full screen the place from before it stays.
     fn place_later(&mut self) -> Task<Message> {
+        if !self.fullscreen && self.window.is_some() {
+            crate::place::note(&self.deps.dirs.data, self.place());
+        }
         self.place_gen += 1;
         let g = self.place_gen;
         Task::perform(

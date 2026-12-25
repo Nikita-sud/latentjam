@@ -144,17 +144,28 @@ pub struct Deps {
 /// Roboto 3.015 (variable: weights 100–900, widths 75–100), Open Font License 1.1.
 const ROBOTO: &[u8] = include_bytes!("../assets/fonts/Roboto-wdth-wght.ttf");
 
-/// Returns once what the window writes on threads of its own is written (or failed): called where
-/// the program ends, which would stop those threads.
-pub fn finish_writing() {
+/// Returns once what the window writes on threads of its own is in the data folder `data` (or
+/// failed), and its last place: called where the program ends, which would stop those threads. A
+/// change of the playlists that failed with no window left to say so is said at the next start.
+pub fn finish_writing(data: &std::path::Path) {
+    place::save_noted(data);
     app::playlist_edits::wait_until_written();
+    if app::playlist_edits::take_untold(data) {
+        writing::keep_last_words(data, strings::manage_failed());
+    }
+}
+
+/// Whether a music file or a playlist is being written: the end of the program waits for it.
+pub fn still_writing(writing: &Writing) -> bool {
+    writing.busy() || app::playlist_edits::unwritten()
 }
 
 /// Opens the window and runs until it is closed.
 pub fn run(deps: Deps) -> iced::Result {
     let (min_w, min_h) = ui::layout::MIN_WINDOW;
     let (dw, dh) = ui::layout::DEFAULT_WINDOW;
-    let saved = place::load(&deps.dirs.data, (min_w, min_h));
+    let data = deps.dirs.data.clone();
+    let saved = place::load(&data, (min_w, min_h));
     let (w, h) = saved.map_or((dw, dh), |p| (p.width, p.height));
     let position = match saved.and_then(|p| p.at) {
         Some((x, y)) => window::Position::Specific(iced::Point::new(x, y)),
@@ -208,6 +219,6 @@ pub fn run(deps: Deps) -> iced::Result {
         // On macOS closing the window leaves the program in the Dock, playing (`CloseRequested`).
         .exit_on_close_request(!cfg!(target_os = "macos"))
         .run();
-    finish_writing();
+    finish_writing(&data);
     ended
 }
