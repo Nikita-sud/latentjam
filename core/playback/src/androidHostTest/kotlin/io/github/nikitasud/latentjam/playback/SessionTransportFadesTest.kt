@@ -163,6 +163,7 @@ internal class SessionTransportFadesTest {
         val published = mutableListOf<Boolean>()
         var fromApp = false
         var noCaller = false
+        var inCall = false
         val fades = SessionTransportFades(
             player = exo.player,
             scope = scope.backgroundScope,
@@ -170,6 +171,7 @@ internal class SessionTransportFadesTest {
             announce = { cause, index -> announced += cause to index },
             publishPausePending = { published += it },
             output = output,
+            heldByCall = { inCall },
         )
         val session = TransportFadingPlayer(exo.player, fades) { !fromApp && !noCaller }
     }
@@ -523,6 +525,19 @@ internal class SessionTransportFadesTest {
         advanceTimeBy(100L)
         runCurrent()
         assertEquals(1, rig.exo.index)
+    }
+
+    @Test
+    fun aRepeatedPlayDoesNotReachThePlayerInAPhoneCall() = runTest {
+        val rig = Rig(this)
+        rig.inCall = true
+        rig.exo.calls.clear()
+        rig.session.play()
+        assertFalse("play" in rig.exo.calls)
+        // Paused by hand, a Play is the listener's own wish.
+        rig.exo.changePlayWhenReady(false)
+        rig.session.play()
+        assertTrue("play" in rig.exo.calls)
     }
 
     @Test

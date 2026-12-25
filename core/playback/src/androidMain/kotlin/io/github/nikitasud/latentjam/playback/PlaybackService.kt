@@ -1043,6 +1043,9 @@ public class PlaybackService : MediaLibraryService() {
             nowMs = SystemClock::elapsedRealtime,
             routeGuardHoldMs = { routeGuardHoldMs(AndroidEqualizerController.get(this).meter.outputBufferUs) },
             output = AndroidEqualizerController.get(this).meter,
+            heldByCall = {
+                phoneCallHoldsSound(player.playbackSuppressionReason, getSystemService(android.media.AudioManager::class.java)?.mode ?: android.media.AudioManager.MODE_NORMAL)
+            },
             // During an overlap the next row is already sounding: Next from any controller
             // carries on from there instead of replaying its opening.
             landNext = {

@@ -64,6 +64,8 @@ internal class SessionTransportFades(
     private val nowMs: () -> Long,
     /** Next during an overlap: land on the point of the next track already heard, if there is one. */
     private val landNext: () -> Boolean = { false },
+    /** See [phoneCallHoldsSound]. */
+    private val heldByCall: () -> Boolean = { false },
     private val announce: (StartCause, Int) -> Unit = { cause, index ->
         AndroidPlaybackStarts.announce(cause, TrackId(player.getMediaItemAt(index).mediaId))
     },
@@ -341,7 +343,7 @@ internal class SessionTransportFades(
     fun play() {
         // A redundant PLAY from a head unit or a voice request must not dip the music.
         if (player.playWhenReady && !fade.pausePending) {
-            player.play()
+            if (!heldByCall()) player.play()
             return
         }
         runNow { changes.flush() }

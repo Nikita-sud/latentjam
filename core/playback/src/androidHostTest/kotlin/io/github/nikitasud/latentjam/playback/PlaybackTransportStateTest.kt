@@ -37,6 +37,16 @@ class PlaybackTransportStateTest {
     }
 
     @Test
+    fun onlyAPhoneCallHoldsTheSoundAgainstARepeatedPlay() {
+        val lost = Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
+        assertTrue(phoneCallHoldsSound(lost, android.media.AudioManager.MODE_IN_CALL))
+        assertTrue(phoneCallHoldsSound(lost, android.media.AudioManager.MODE_RINGTONE))
+        assertFalse(phoneCallHoldsSound(lost, android.media.AudioManager.MODE_NORMAL), "a spoken direction, a recording")
+        assertFalse(phoneCallHoldsSound(lost, android.media.AudioManager.MODE_IN_COMMUNICATION), "the system lets a Play take the sound there")
+        assertFalse(phoneCallHoldsSound(Player.PLAYBACK_SUPPRESSION_REASON_NONE, android.media.AudioManager.MODE_IN_CALL))
+    }
+
+    @Test
     fun theSecondOfTwoQuickPressesIsADoublePress() {
         val hook = android.view.KeyEvent.KEYCODE_HEADSETHOOK
         val toggle = android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE

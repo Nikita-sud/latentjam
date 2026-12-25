@@ -62,6 +62,15 @@ internal class PressesAfterPlay(private val windowMs: Long) {
 }
 
 /**
+ * Whether a phone call holds the sound back while the transport still means to play. Media3 asks for the audio focus
+ * anew at every Play and takes the system's "later" for a yes: a Play a car repeats would start the music in the call.
+ * The end of the call goes on with it by itself. Any other loss of focus may be taken back by a Play, as ever.
+ */
+internal fun phoneCallHoldsSound(suppressionReason: Int, audioMode: Int): Boolean =
+    suppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS &&
+        (audioMode == android.media.AudioManager.MODE_IN_CALL || audioMode == android.media.AudioManager.MODE_RINGTONE)
+
+/**
  * Tells the second press of a double press, which is Next on a headset with one button. Media3 makes a Next of it by
  * itself, after the session's callback has seen the two toggles, and drops that Next where no row follows. It takes two
  * presses within [windowMs] for one, and any other key between them ends the first.
