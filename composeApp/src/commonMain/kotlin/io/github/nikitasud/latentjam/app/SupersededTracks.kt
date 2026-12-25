@@ -249,6 +249,7 @@ internal fun SupersededTracksEffect(
                 runCatching { carrySmartExclusions(AppGraph.smartExclusions, moved) }
                 DuplicateMerges.supersededIn(AppGraph.settings, moved, library::hiddenTrackIds)
                 DuplicateDismissals.moveIn(AppGraph.settings, moved)
+                AppGraph.folderSync.sync.renamedLocked(moved)
             },
             favoriteTimes = AppGraph.favoriteTimes,
         )
@@ -260,7 +261,9 @@ internal fun SupersededTracksEffect(
         val shown by lazy { request?.tracks.orEmpty().mapTo(HashSet()) { it.id } }
         // Off the main thread: a library numbered anew by the system can have thousands of pairs at once.
         withContext(Dispatchers.Default) {
-            superseded.settle(authoritative = request?.librarySnapshotAuthoritative == true, shown = { it in shown })
+            AppGraph.libraryEdits.withLock {
+                superseded.settle(authoritative = request?.librarySnapshotAuthoritative == true, shown = { it in shown })
+            }
         }
     }
     val passes by superseded.passes.collectAsState()

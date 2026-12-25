@@ -235,6 +235,9 @@ import io.github.nikitasud.latentjam.app.generated.resources.privacy_remember_se
 import io.github.nikitasud.latentjam.app.generated.resources.privacy_save_history_body
 import io.github.nikitasud.latentjam.app.generated.resources.privacy_setting_save_failed
 import io.github.nikitasud.latentjam.app.generated.resources.settings_about
+import io.github.nikitasud.latentjam.app.generated.resources.sync_clear_note
+import io.github.nikitasud.latentjam.app.sync.SyncPrivacyNote
+import io.github.nikitasud.latentjam.app.sync.SyncSection
 import io.github.nikitasud.latentjam.app.generated.resources.settings_about_body
 import io.github.nikitasud.latentjam.app.generated.resources.settings_about_subtitle
 import io.github.nikitasud.latentjam.app.generated.resources.settings_appearance
@@ -2168,6 +2171,7 @@ private fun IntelligenceSettings(
                     enabled = true,
                     onCheckedChange = settings::setLearnFromHabits,
                 )
+                SyncPrivacyNote()
                 // Product-check tools: debuggable builds only.
                 if (isDebuggableBuild()) {
                     SettingsRow(
@@ -2569,8 +2573,10 @@ private fun DuplicatesSettings(
                         // Each on its own: where the copies went is remembered whatever becomes of the mark.
                         runCatching { carrySmartExclusions(AppGraph.smartExclusions, merged) }
                         DuplicateMerges.rememberIn(settings, merged, deleting = delete)
+                        AppGraph.folderSync.sync.renamedLocked(merged)
                     },
                     favoriteTimes = AppGraph.favoriteTimes,
+                    edits = AppGraph.libraryEdits,
                 )
                 if (!delete) {
                     val mergedKeys = merges.mapTo(HashSet()) { it.first.key }
@@ -3256,7 +3262,7 @@ private fun BackupSettings(
                 try {
                     val outcome = localBackupRestoreOutcome(
                         try {
-                            Result.success(withContext(Dispatchers.Default) { service.restore(backup, mode, selectedSections) })
+                            Result.success(withContext(Dispatchers.Default) { AppGraph.restoring(mode) { service.restore(backup, mode, selectedSections) } })
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (failure: Throwable) {
@@ -3363,6 +3369,7 @@ private fun BackupSettings(
                 )
             }
         }
+        item { SyncSection(snackbarHostState) }
         item {
             ListenBrainzImportSection(settings = settings, library = library, snackbarHostState = snackbarHostState)
         }
@@ -3641,6 +3648,7 @@ private fun PrivacySettings(
             item {
                 SettingsSection(stringResource(Res.string.settings_section_privacy)) {
                     SettingsBody(stringResource(Res.string.privacy_local_body))
+                    SyncPrivacyNote()
                 }
             }
             item {
@@ -3710,7 +3718,8 @@ private fun PrivacySettings(
         if (confirmHistory) {
             ConfirmSettingsAction(
                 title = stringResource(Res.string.privacy_clear_history),
-                body = stringResource(Res.string.privacy_clear_history_confirm),
+                body = stringResource(Res.string.privacy_clear_history_confirm) +
+                    if (AppGraph.folderSync.place.chosen.value != null) "\n\n" + stringResource(Res.string.sync_clear_note) else "",
                 onConfirm = {
                     confirmHistory = false
                     clearHistory()
@@ -3888,7 +3897,9 @@ private fun AboutSettings(listState: LazyListState, snackbarHostState: SnackbarH
     ) {
         item {
             SettingsSection(title = null) {
-                SettingsBody(stringResource(Res.string.settings_about_body))
+                // With sync on, "nothing leaves this device" is not so; the note says what does.
+                if (AppGraph.folderSync.place.chosen.collectAsState().value == null) SettingsBody(stringResource(Res.string.settings_about_body))
+                SyncPrivacyNote()
                 version?.let {
                     StatRow(stringResource(Res.string.settings_version), it)
                 }

@@ -286,6 +286,8 @@ fun CoroutineScope.launchFavoriteRecorder(
     log: SmartImpressionLog?,
     logEnabled: () -> Boolean,
     trackKey: (List<TrackId>) -> Map<TrackId, String>,
+    /** Of the songs that changed, those another device's decision changed: their times are kept already, and no act was made here. */
+    bySync: (Set<TrackId>) -> Set<TrackId> = { emptySet() },
     clock: () -> Long = ::epochMillis,
 ): kotlinx.coroutines.Job = launch {
     var previous: List<TrackId>? = null
@@ -304,13 +306,16 @@ fun CoroutineScope.launchFavoriteRecorder(
             if (stale.isNotEmpty()) times.update(emptyList(), stale, clock())
             return@collect
         }
-        val (added, removed) = favoriteChanges(before, current)
-        if (added.isEmpty() && removed.isEmpty()) return@collect
+        val changes = favoriteChanges(before, current)
+        if (changes.first.isEmpty() && changes.second.isEmpty()) return@collect
+        val others = bySync((changes.first + changes.second).toHashSet())
+        val added = changes.first.filter { it !in others }
+        val removed = changes.second.filter { it !in others }
         val at = clock()
         val recording = logEnabled()
         // When a song was hearted is listening data: kept only while the history is.
-        times.update(if (recording) added else emptyList(), removed, at)
-        if (log != null && recording) {
+        times.update(if (recording) added else emptyList(), changes.second, at)
+        if (log != null && recording && (added.isNotEmpty() || removed.isNotEmpty())) {
             val keys = trackKey(added + removed)
             log.recordFavorites(
                 added.map { io.github.nikitasud.latentjam.history.SmartFavoriteEvent(at, keys[it].orEmpty(), true) } +

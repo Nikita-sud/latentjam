@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sync between devices through a folder: Settings, Backup. -->
+<resources>
+    <string name="sync_title">Klasör üzerinden eşitleme</string>
+    <string name="sync_body">Çalma listelerini, favorileri ve dinleme geçmişini cihazlarınızda aynı tutar. LatentJam’in internet erişimi yoktur: yalnızca seçtiğiniz klasörü okur ve bu klasöre yazar. Bu klasörü cihazlar arasında, her iki yönde, Syncthing gibi başka bir uygulamanın taşıması gerekir. Müzik dosyaları kopyalanmaz.</string>
+    <string name="sync_warning">Çalma listelerinin ve şarkıların adları ile neyi ne zaman dinlediğiniz bu klasöre şifrelenmemiş dosyalar olarak yazılır. Klasörü açabilen her uygulama, kişi ve cihaz bunları okuyabilir. Diğer cihazlarda dinledikleriniz de istatistiklerde ve SMART’ta sayılır.</string>
+    <string name="sync_choose">Klasör seç</string>
+    <string name="sync_change">Klasörü değiştir</string>
+    <string name="sync_folder">Klasör: %1$s</string>
+    <string name="sync_now">Şimdi eşitle</string>
+    <string name="sync_running">Eşitleniyor…</string>
+    <string name="sync_done">Bu cihaz ve klasör birbiriyle aynı.</string>
+    <string name="sync_no_devices">Henüz başka bir cihaz bu klasöre yazmadı.</string>
+    <string name="sync_no_access">LatentJam artık bu klasörü açamıyor. Klasörü yeniden seçin.</string>
+    <string name="sync_folder_missing">Bu klasör şu anda yok. Hafıza kartını geri takın veya başka bir klasör seçin.</string>
+    <string name="sync_failed">Klasör okunamadı veya klasöre yazılamadı. LatentJam yeniden deneyecek.</string>
+    <string name="sync_no_library">Bu cihazda henüz şarkı bulunamadı, bu yüzden diğer cihazlardan hiçbir şey aktarılmadı.</string>
+    <string name="sync_later_version">Başka bir cihazda LatentJam’in daha yeni bir sürümü var. Bu cihazdaki uygulamayı güncelleyin.</string>
+    <string name="sync_unreadable">Bazı dosyalar bozuk veya eksik ulaştı. LatentJam bunları yeniden okumayı deneyecek.</string>
+    <string name="sync_listens_waiting">Diğer cihazlardaki dinleme geçmişinin tamamı bu cihaza sığmıyor.</string>
+    <string name="sync_turn_off">Eşitlemeyi kapat</string>
+    <string name="sync_turn_off_body">Şimdiye kadar gelenler bu cihazda kalır. Bu cihazın dosyalarını silerseniz diğer cihazlarda kopyaları kalabilir.</string>
+    <string name="sync_keep_files">Dosyaları tut</string>
+    <string name="sync_delete_files">Bu cihazın dosyalarını sil</string>
+    <string name="sync_privacy_note">Eşitleme açık: çalma listeleri, favoriler ve dinleme geçmişi seçtiğiniz klasöre de yazılır.</string>
+    <string name="sync_clear_note">Eşitlenen diğer cihazlar kendi geçmişini korur.</string>
+    <string name="sync_history_off">Dinleme geçmişi bu cihazda kaydedilmiyor, bu yüzden eşitlenmiyor.</string>
+    <string name="sync_turn_off_others">Bu klasördeki diğer cihazlara ait dosyalar, bu cihazdan aldıklarını da içerir.</string>
+    <string name="sync_delete_failed">Dosyalar silinemedi, bu yüzden eşitleme hâlâ açık.</string>
+    <plurals name="sync_device_absent">
+        <item quantity="one">%1$s: listelerindeki %2$d parça bu cihazda yok</item>
+        <item quantity="other">%1$s: listelerindeki %2$d parça bu cihazda yok</item>
+    </plurals>
+</resources>

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sync between devices through a folder: Settings, Backup. -->
+<resources>
+    <string name="sync_title">Sincronizza tramite una cartella</string>
+    <string name="sync_body">Mantiene uguali playlist, preferiti e cronologia di ascolto sui tuoi dispositivi. LatentJam non ha accesso a Internet: legge e scrive solo in una cartella scelta da te. Un’altra app, come Syncthing, deve trasferire quella cartella tra i dispositivi, in entrambe le direzioni. I file musicali non vengono copiati.</string>
+    <string name="sync_warning">I nomi di playlist e brani, e cosa hai ascoltato e quando, vengono scritti in questa cartella in file non cifrati. Ogni app, persona e dispositivo che può aprire la cartella può leggerli. Ciò che hai ascoltato su altri dispositivi conta anche nelle statistiche e in SMART.</string>
+    <string name="sync_choose">Scegli cartella</string>
+    <string name="sync_change">Cambia cartella</string>
+    <string name="sync_folder">Cartella: %1$s</string>
+    <string name="sync_now">Sincronizza ora</string>
+    <string name="sync_running">Sincronizzazione…</string>
+    <string name="sync_done">Questo dispositivo e la cartella corrispondono.</string>
+    <string name="sync_no_devices">Nessun altro dispositivo ha ancora scritto in questa cartella.</string>
+    <string name="sync_no_access">LatentJam non può più aprire questa cartella. Sceglila di nuovo.</string>
+    <string name="sync_folder_missing">Questa cartella al momento non c’è. Reinserisci la scheda di memoria o scegli un’altra cartella.</string>
+    <string name="sync_failed">Impossibile leggere la cartella o scriverci. LatentJam riproverà.</string>
+    <string name="sync_no_library">Su questo dispositivo non sono ancora stati trovati brani, quindi non è stato importato nulla dagli altri dispositivi.</string>
+    <string name="sync_later_version">Un altro dispositivo ha una versione più recente di LatentJam. Aggiorna l’app su questo.</string>
+    <string name="sync_unreadable">Alcuni file sono danneggiati o non sono arrivati completi. LatentJam riproverà a leggerli.</string>
+    <string name="sync_listens_waiting">La cronologia di ascolto degli altri dispositivi non entra tutta in questo dispositivo.</string>
+    <string name="sync_turn_off">Disattiva sincronizzazione</string>
+    <string name="sync_turn_off_body">Ciò che è già arrivato resta su questo dispositivo. Se elimini i file di questo dispositivo, possono restarne copie su altri dispositivi.</string>
+    <string name="sync_keep_files">Conserva i file</string>
+    <string name="sync_delete_files">Elimina i file di questo dispositivo</string>
+    <string name="sync_privacy_note">La sincronizzazione è attiva: playlist, preferiti e cronologia di ascolto vengono scritti anche nella cartella che hai scelto.</string>
+    <string name="sync_clear_note">Gli altri dispositivi sincronizzati conservano la loro cronologia.</string>
+    <string name="sync_history_off">La cronologia di ascolto non viene salvata su questo dispositivo, quindi non viene sincronizzata.</string>
+    <string name="sync_turn_off_others">I file degli altri dispositivi in questa cartella contengono anche ciò che hanno ricevuto da questo.</string>
+    <string name="sync_delete_failed">Non è stato possibile eliminare i file, quindi la sincronizzazione è ancora attiva.</string>
+    <plurals name="sync_device_absent">
+        <item quantity="one">%1$s: %2$d brano dei suoi elenchi non è su questo dispositivo</item>
+        <item quantity="other">%1$s: %2$d brani dei suoi elenchi non sono su questo dispositivo</item>
+    </plurals>
+</resources>

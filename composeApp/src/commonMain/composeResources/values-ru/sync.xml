@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sync between devices through a folder: Settings, Backup. -->
+<resources>
+    <string name="sync_title">Синхронизация через папку</string>
+    <string name="sync_body">Плейлисты, избранное и история прослушивания становятся одинаковыми на ваших устройствах. У LatentJam нет доступа к интернету: приложение только читает и пишет выбранную вами папку. Переносить её между устройствами, в обе стороны, должно другое приложение, например Syncthing. Музыкальные файлы не копируются.</string>
+    <string name="sync_warning">Названия плейлистов и песен, а также что и когда вы слушали, записываются в эту папку открытыми файлами. Их может прочитать любое приложение, человек и устройство с доступом к папке. Прослушанное на других устройствах тоже учитывается в статистике и SMART.</string>
+    <string name="sync_choose">Выбрать папку</string>
+    <string name="sync_change">Сменить папку</string>
+    <string name="sync_folder">Папка: %1$s</string>
+    <string name="sync_now">Синхронизировать</string>
+    <string name="sync_running">Синхронизация…</string>
+    <string name="sync_done">Данные на этом устройстве и в папке совпадают.</string>
+    <string name="sync_no_devices">Другие устройства пока ничего не записали в эту папку.</string>
+    <string name="sync_no_access">LatentJam больше не может открыть эту папку. Выберите её снова.</string>
+    <string name="sync_folder_missing">Сейчас этой папки нет. Верните карту памяти или выберите другую папку.</string>
+    <string name="sync_failed">Не удалось прочитать папку или записать в неё. LatentJam попробует снова.</string>
+    <string name="sync_no_library">На этом устройстве пока не найдено песен, поэтому с других устройств ничего не перенесено.</string>
+    <string name="sync_later_version">На другом устройстве более новая версия LatentJam. Обновите приложение на этом.</string>
+    <string name="sync_unreadable">Некоторые файлы повреждены или пришли не полностью. LatentJam попробует прочитать их снова.</string>
+    <string name="sync_listens_waiting">История прослушивания с других устройств помещается на этом не целиком.</string>
+    <string name="sync_turn_off">Выключить синхронизацию</string>
+    <string name="sync_turn_off_body">Всё, что уже пришло, останется на этом устройстве. Если удалить файлы этого устройства, их копии на других устройствах могут остаться.</string>
+    <string name="sync_keep_files">Оставить файлы</string>
+    <string name="sync_delete_files">Удалить файлы этого устройства</string>
+    <string name="sync_privacy_note">Синхронизация включена: плейлисты, избранное и история прослушивания записываются и в выбранную вами папку.</string>
+    <string name="sync_clear_note">На других синхронизируемых устройствах история останется.</string>
+    <string name="sync_history_off">История прослушивания на этом устройстве не сохраняется, поэтому и не синхронизируется.</string>
+    <string name="sync_turn_off_others">В файлах других устройств в этой папке тоже есть то, что они получили от этого.</string>
+    <string name="sync_delete_failed">Не удалось удалить файлы, поэтому синхронизация осталась включена.</string>
+    <plurals name="sync_device_absent">
+        <item quantity="one">%1$s: %2$d песни из его списков нет на этом устройстве</item>
+        <item quantity="few">%1$s: %2$d песен из его списков нет на этом устройстве</item>
+        <item quantity="many">%1$s: %2$d песен из его списков нет на этом устройстве</item>
+        <item quantity="other">%1$s: %2$d песни из его списков нет на этом устройстве</item>
+    </plurals>
+</resources>

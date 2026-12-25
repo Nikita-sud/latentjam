@@ -14,6 +14,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal fun duplicateCopiesToRemove(
@@ -159,15 +161,19 @@ internal suspend fun mergeDuplicatesToTheEnd(
     onCopiesMerged: suspend (List<Pair<TrackId, TrackId>>) -> Unit = {},
     favoriteTimes: io.github.nikitasud.latentjam.history.FavoriteTimes? = null,
     mayKeepOnly: suspend (kept: TrackDescriptor, going: List<TrackDescriptor>) -> Boolean = ::keptCopyIsSafe,
+    /** Held while the references move, not while the system asks about the files; see AppGraph.libraryEdits. */
+    edits: Mutex = Mutex(),
 ): List<DuplicateGroup> {
     var leftAlone = emptyList<DuplicateGroup>()
     var toDelete: List<TrackDescriptor>? = null
     runToTheEnd {
-        leftAlone = performDuplicateMerge(
-            merges, deleteFiles, playlists, favorites, history, onHideTracks,
-            onDeleteTracks = { toDelete = it },
-            onDataChanged, onListensMoved, onCopiesMerged, favoriteTimes, mayKeepOnly,
-        )
+        leftAlone = edits.withLock {
+            performDuplicateMerge(
+                merges, deleteFiles, playlists, favorites, history, onHideTracks,
+                onDeleteTracks = { toDelete = it },
+                onDataChanged, onListensMoved, onCopiesMerged, favoriteTimes, mayKeepOnly,
+            )
+        }
     }
     currentCoroutineContext().ensureActive()
     toDelete?.let(onDeleteTracks)

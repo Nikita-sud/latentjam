@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sync between devices through a folder: Settings, Backup. -->
+<resources>
+    <string name="sync_title">通过文件夹同步</string>
+    <string name="sync_body">让播放列表、收藏和收听历史在你的各台设备上保持一致。LatentJam 无法访问互联网，只会读写你选择的文件夹。需要由其他应用（例如 Syncthing）在设备之间双向传送该文件夹。音乐文件不会被复制。</string>
+    <string name="sync_warning">播放列表和歌曲的名称，以及你在何时播放了什么，都会以未加密文件的形式写入此文件夹。任何能打开此文件夹的应用、人员和设备都能读取这些文件。你在其他设备上播放的内容也会计入统计和 SMART。</string>
+    <string name="sync_choose">选择文件夹</string>
+    <string name="sync_change">更改文件夹</string>
+    <string name="sync_folder">文件夹：%1$s</string>
+    <string name="sync_now">立即同步</string>
+    <string name="sync_running">正在同步…</string>
+    <string name="sync_done">此设备与文件夹内容一致。</string>
+    <string name="sync_no_devices">还没有其他设备写入此文件夹。</string>
+    <string name="sync_no_access">LatentJam 无法再打开此文件夹。请重新选择。</string>
+    <string name="sync_folder_missing">此文件夹目前不存在。请重新插入存储卡，或选择其他文件夹。</string>
+    <string name="sync_failed">无法读取或写入文件夹。LatentJam 会再次尝试。</string>
+    <string name="sync_no_library">此设备上尚未找到歌曲，因此没有从其他设备导入任何内容。</string>
+    <string name="sync_later_version">另一台设备上的 LatentJam 版本更新。请更新此设备上的应用。</string>
+    <string name="sync_unreadable">部分文件已损坏或未完整送达。LatentJam 会再次尝试读取。</string>
+    <string name="sync_listens_waiting">此设备容纳不下其他设备的全部收听历史。</string>
+    <string name="sync_turn_off">关闭同步</string>
+    <string name="sync_turn_off_body">已送达的内容会保留在此设备上。如果删除此设备的文件，其他设备上可能仍留有副本。</string>
+    <string name="sync_keep_files">保留文件</string>
+    <string name="sync_delete_files">删除此设备的文件</string>
+    <string name="sync_privacy_note">同步已开启：播放列表、收藏和收听历史也会写入你选择的文件夹。</string>
+    <string name="sync_clear_note">其他参与同步的设备会保留各自的历史。</string>
+    <string name="sync_history_off">此设备不保存收听历史，因此不会同步收听历史。</string>
+    <string name="sync_turn_off_others">此文件夹中其他设备的文件也包含它们从此设备收到的内容。</string>
+    <string name="sync_delete_failed">无法删除文件，因此同步仍处于开启状态。</string>
+    <plurals name="sync_device_absent">
+        <item quantity="other">%1$s：其列表中有 %2$d 首歌曲不在此设备上</item>
+    </plurals>
+</resources>

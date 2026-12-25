@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sync between devices through a folder: Settings, Backup. -->
+<resources>
+    <string name="sync_title">Sync through a folder</string>
+    <string name="sync_body">Keeps playlists, favorites and listening history the same on your devices. LatentJam has no internet access: it only reads and writes a folder you choose. Another app, such as Syncthing, has to carry that folder between the devices, in both directions. Music files are not copied.</string>
+    <string name="sync_warning">Names of playlists and songs, and what you played and when, are written to this folder as readable files. Every app, person and device that can open the folder can read them. What you played on other devices also counts in statistics and SMART.</string>
+    <string name="sync_choose">Choose folder</string>
+    <string name="sync_change">Change folder</string>
+    <string name="sync_folder">Folder: %1$s</string>
+    <string name="sync_now">Sync now</string>
+    <string name="sync_running">Syncing…</string>
+    <string name="sync_done">This device and the folder match.</string>
+    <string name="sync_no_devices">No other device has written to this folder yet.</string>
+    <string name="sync_no_access">LatentJam can no longer open this folder. Choose it again.</string>
+    <string name="sync_folder_missing">This folder is not there now. Put the memory card back or choose another folder.</string>
+    <string name="sync_failed">The folder could not be read or written. LatentJam will try again.</string>
+    <string name="sync_no_library">No songs have been found on this device yet, so nothing was brought in from other devices.</string>
+    <string name="sync_later_version">Another device has a newer version of LatentJam. Update the app on this one.</string>
+    <string name="sync_unreadable">Some files are damaged or have not arrived whole. LatentJam will try them again.</string>
+    <string name="sync_listens_waiting">Not all of the listening history from other devices fits on this device.</string>
+    <string name="sync_turn_off">Turn off sync</string>
+    <string name="sync_turn_off_body">What has already arrived stays on this device. If you delete this device’s files, copies on other devices can remain.</string>
+    <string name="sync_keep_files">Keep files</string>
+    <string name="sync_delete_files">Delete this device’s files</string>
+    <string name="sync_privacy_note">Sync is on: playlists, favorites and listening history are also written to the folder you chose.</string>
+    <string name="sync_clear_note">Other devices in sync keep their history.</string>
+    <string name="sync_history_off">Listening history is not saved on this device, so it is not synced.</string>
+    <string name="sync_turn_off_others">Files of other devices in this folder also hold what they received from this one.</string>
+    <string name="sync_delete_failed">The files could not be deleted, so sync is still on.</string>
+    <plurals name="sync_device_absent">
+        <item quantity="one">%1$s: %2$d song from its lists is not on this device</item>
+        <item quantity="other">%1$s: %2$d songs from its lists are not on this device</item>
+    </plurals>
+</resources>

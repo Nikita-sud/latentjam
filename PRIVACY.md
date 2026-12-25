@@ -1,6 +1,6 @@
 # LatentJam privacy policy
 
-Effective 29 October 2026. Applies to the LatentJam app for Android and iOS, whether
+Effective 25 December 2026. Applies to the LatentJam app for Android and iOS, whether
 installed from Google Play, the App Store, or a build downloaded from this repository.
 
 ## The short version
@@ -8,7 +8,7 @@ installed from Google Play, the App Store, or a build downloaded from this repos
 LatentJam collects no personal data. It has no account, no analytics, no advertising, no
 crash reporting and no server. The Android app does not even request the internet permission,
 so it cannot send anything anywhere. Everything the app knows lives on your device and
-leaves it only if you copy it out yourself. Like every music player, though, it hands the
+leaves it only if you copy it out yourself or turn on sync through a folder. Like every music player, though, it hands the
 track that is playing (and, on Android, the queue) to the system's media controls, where the
 operating system and apps allowed to control media or read notifications, such as a voice
 assistant, can read them on their own terms.
@@ -37,8 +37,8 @@ assistant, can read them on their own terms.
   there instead. That note is removed when float audio plays on the output again, and when the
   app is updated. Device names often contain a person's name.
 
-All of this is stored in the app's private storage on the device. Nothing is shared with the
-developer or with any third party.
+All of this is stored in the app's private storage on the device. The app shares nothing
+with the developer or with any third party.
 
 ## Permissions and why they are asked for
 
@@ -70,6 +70,19 @@ developer or with any third party.
   exclusions, the duplicate finder's decisions and settings. The settings include your output
   levels, each saved with the name of its output (for example the name of a Bluetooth headset or a
   USB DAC), and the equaliser presets you saved, with the names you gave them.
+- **Sync through a folder** is off until you choose a folder. The app then writes files there with your
+  playlists, favourites and listening history: names of playlists (also deleted ones), titles, artists
+  and albums of songs, when each playlist was made, when each song was hearted or put into a playlist, everything the listening history
+  above holds (also the name or folder path of what playback started from), and the model of the
+  device. While *Save listening history* is off, no listens are
+  written, and for new hearts and playlist songs only the order of your decisions, not their time; times written before,
+  or received from your other devices, stay in the files. Clearing the history
+  removes the listens from this device's files, not the times of hearts and playlist songs. The files are not
+  encrypted: every app, person and device that can open the folder can read them. The app also reads
+  the files your other devices put there and adds their listens to this device's history, statistics
+  and recommendations, and passes on what it received. It sends nothing itself; what carries the folder to other devices is the
+  program you set up for that. Turning sync off can delete this device's files from the folder, but
+  not what other devices received and keep in their own files, nor older versions that program keeps.
 - **Listening history import** reads a file you choose (a ListenBrainz export or a Last.fm CSV),
   on the device, and adds the listens that match your library to the listening history.
 
@@ -81,7 +94,8 @@ own terms, described in that store's privacy policy; LatentJam itself sends noth
 
 ## Deleting your data
 
-Uninstalling the app removes everything it stored. Inside the app, Settings offers separate
+Uninstalling the app removes everything it stored, except backup files and the files in a sync
+folder: turn sync off first to delete this device's. Inside the app, Settings offers separate
 controls to clear the listening history and the audio analysis.
 
 ## Children

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sync between devices through a folder: Settings, Backup. -->
+<resources>
+    <string name="sync_title">Sincronizare printr-un dosar</string>
+    <string name="sync_body">Păstrează playlisturile, favoritele și istoricul de ascultare la fel pe dispozitivele tale. LatentJam nu are acces la internet: doar citește și scrie într-un dosar ales de tine. O altă aplicație, cum ar fi Syncthing, trebuie să transfere acest dosar între dispozitive, în ambele sensuri. Fișierele muzicale nu sunt copiate.</string>
+    <string name="sync_warning">Numele playlisturilor și ale pieselor, precum și ce ai ascultat și când, sunt scrise în acest dosar ca fișiere necriptate. Orice aplicație, persoană sau dispozitiv care poate deschide dosarul le poate citi. Ce ai ascultat pe alte dispozitive contează și în statistici și în SMART.</string>
+    <string name="sync_choose">Alege dosarul</string>
+    <string name="sync_change">Schimbă dosarul</string>
+    <string name="sync_folder">Dosar: %1$s</string>
+    <string name="sync_now">Sincronizează acum</string>
+    <string name="sync_running">Se sincronizează…</string>
+    <string name="sync_done">Acest dispozitiv și dosarul corespund.</string>
+    <string name="sync_no_devices">Niciun alt dispozitiv nu a scris încă în acest dosar.</string>
+    <string name="sync_no_access">LatentJam nu mai poate deschide acest dosar. Alege-l din nou.</string>
+    <string name="sync_folder_missing">Acest dosar nu există acum. Pune la loc cardul de memorie sau alege alt dosar.</string>
+    <string name="sync_failed">Dosarul nu a putut fi citit sau nu s-a putut scrie în el. LatentJam va încerca din nou.</string>
+    <string name="sync_no_library">Pe acest dispozitiv nu s-au găsit încă piese, așa că nu a fost preluat nimic de pe alte dispozitive.</string>
+    <string name="sync_later_version">Alt dispozitiv are o versiune mai nouă de LatentJam. Actualizează aplicația pe acesta.</string>
+    <string name="sync_unreadable">Unele fișiere sunt deteriorate sau nu au ajuns întregi. LatentJam va încerca din nou să le citească.</string>
+    <string name="sync_listens_waiting">Istoricul de ascultare de pe celelalte dispozitive nu încape în întregime pe acest dispozitiv.</string>
+    <string name="sync_turn_off">Oprește sincronizarea</string>
+    <string name="sync_turn_off_body">Ce a ajuns deja rămâne pe acest dispozitiv. Dacă ștergi fișierele acestui dispozitiv, pot rămâne copii pe alte dispozitive.</string>
+    <string name="sync_keep_files">Păstrează fișierele</string>
+    <string name="sync_delete_files">Șterge fișierele acestui dispozitiv</string>
+    <string name="sync_privacy_note">Sincronizarea este pornită: playlisturile, favoritele și istoricul de ascultare sunt scrise și în dosarul ales de tine.</string>
+    <string name="sync_clear_note">Celelalte dispozitive sincronizate își păstrează istoricul.</string>
+    <string name="sync_history_off">Istoricul de ascultare nu este salvat pe acest dispozitiv, așa că nu este sincronizat.</string>
+    <string name="sync_turn_off_others">Fișierele altor dispozitive din acest dosar conțin și ce au primit ele de la acesta.</string>
+    <string name="sync_delete_failed">Fișierele nu au putut fi șterse, așa că sincronizarea este încă pornită.</string>
+    <plurals name="sync_device_absent">
+        <item quantity="one">%1$s: %2$d piesă din listele sale nu este pe acest dispozitiv</item>
+        <item quantity="few">%1$s: %2$d piese din listele sale nu sunt pe acest dispozitiv</item>
+        <item quantity="other">%1$s: %2$d de piese din listele sale nu sunt pe acest dispozitiv</item>
+    </plurals>
+</resources>

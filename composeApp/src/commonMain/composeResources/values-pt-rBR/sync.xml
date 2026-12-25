@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sync between devices through a folder: Settings, Backup. -->
+<resources>
+    <string name="sync_title">Sincronizar por uma pasta</string>
+    <string name="sync_body">Mantém playlists, favoritas e histórico de reprodução iguais nos seus dispositivos. O LatentJam não tem acesso à internet: ele só lê e grava em uma pasta que você escolhe. Outro app, como o Syncthing, precisa levar essa pasta de um dispositivo ao outro, nos dois sentidos. Os arquivos de música não são copiados.</string>
+    <string name="sync_warning">Os nomes de playlists e músicas, e o que você ouviu e quando, são gravados nesta pasta em arquivos não criptografados. Qualquer app, pessoa ou dispositivo que possa abrir a pasta pode lê-los. O que você ouviu em outros dispositivos também conta nas estatísticas e no SMART.</string>
+    <string name="sync_choose">Escolher pasta</string>
+    <string name="sync_change">Trocar pasta</string>
+    <string name="sync_folder">Pasta: %1$s</string>
+    <string name="sync_now">Sincronizar agora</string>
+    <string name="sync_running">Sincronizando…</string>
+    <string name="sync_done">Este dispositivo e a pasta estão iguais.</string>
+    <string name="sync_no_devices">Nenhum outro dispositivo gravou nesta pasta ainda.</string>
+    <string name="sync_no_access">O LatentJam não consegue mais abrir esta pasta. Escolha-a de novo.</string>
+    <string name="sync_folder_missing">Esta pasta não está disponível agora. Recoloque o cartão de memória ou escolha outra pasta.</string>
+    <string name="sync_failed">Não foi possível ler a pasta ou gravar nela. O LatentJam vai tentar de novo.</string>
+    <string name="sync_no_library">Nenhuma música foi encontrada neste dispositivo ainda, por isso nada foi trazido de outros dispositivos.</string>
+    <string name="sync_later_version">Outro dispositivo tem uma versão mais recente do LatentJam. Atualize o app neste.</string>
+    <string name="sync_unreadable">Alguns arquivos estão danificados ou não chegaram inteiros. O LatentJam vai tentar lê-los de novo.</string>
+    <string name="sync_listens_waiting">O histórico de reprodução dos outros dispositivos não cabe inteiro neste dispositivo.</string>
+    <string name="sync_turn_off">Desativar sincronização</string>
+    <string name="sync_turn_off_body">O que já chegou fica neste dispositivo. Se você excluir os arquivos deste dispositivo, podem restar cópias em outros dispositivos.</string>
+    <string name="sync_keep_files">Manter arquivos</string>
+    <string name="sync_delete_files">Excluir os arquivos deste dispositivo</string>
+    <string name="sync_privacy_note">A sincronização está ativada: playlists, favoritas e histórico de reprodução também são gravados na pasta que você escolheu.</string>
+    <string name="sync_clear_note">Os outros dispositivos sincronizados mantêm o histórico deles.</string>
+    <string name="sync_history_off">O histórico de reprodução não é salvo neste dispositivo, por isso não é sincronizado.</string>
+    <string name="sync_turn_off_others">Os arquivos de outros dispositivos nesta pasta também contêm o que eles receberam deste.</string>
+    <string name="sync_delete_failed">Não foi possível excluir os arquivos, por isso a sincronização continua ativada.</string>
+    <plurals name="sync_device_absent">
+        <item quantity="one">%1$s: %2$d música das listas dele não está neste dispositivo</item>
+        <item quantity="other">%1$s: %2$d músicas das listas dele não estão neste dispositivo</item>
+    </plurals>
+</resources>
