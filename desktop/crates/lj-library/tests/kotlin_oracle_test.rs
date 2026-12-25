@@ -21,6 +21,14 @@ use lj_library::{
 
 const FIXTURE: &str = include_str!("fixtures/kotlin_oracle.txt");
 
+/// The answers in the fixture are of the app's version 0.9.9, which made an album of each disc's
+/// folder where another copy of the title lay elsewhere. The discs are one album since
+/// (library_catalog_album_order_test.rs), so what is said of albums is not compared for the
+/// libraries that have such folders.
+const LIBRARIES_WITH_SETS: [&str; 3] = ["7", "24", "64"];
+/// The same where all songs of the library are taken for one title's.
+const TITLES_WITH_SETS: [&str; 6] = ["9", "11", "15", "21", "25", "46"];
+
 // ------------------------------------------------------------------- decoding
 
 fn s(field: &str) -> Option<String> {
@@ -503,6 +511,9 @@ fn expected_lines(lib: &Library, first: &str, second: Option<&str>) -> Vec<Strin
 fn catalogs_group_and_order_as_kotlin() {
     let mut check = Check::default();
     for lib in libraries() {
+        if LIBRARIES_WITH_SETS.contains(&lib.index.as_str()) {
+            continue;
+        }
         let known: Vec<String> = lib
             .lines
             .iter()
@@ -558,8 +569,11 @@ fn song_album_and_playlist_sorts_agree_with_kotlin() {
         let mut play_entries = Vec::new();
         let mut last_played = Vec::new();
         let mut favorites = Vec::new();
+        let sets = LIBRARIES_WITH_SETS.contains(&lib.index.as_str());
         for f in &lib.lines {
             match f[0] {
+                "albums" | "albumsec" if sets => {}
+                "plsort" if sets && f[1] == "ALBUM" => {}
                 "songs" => {
                     let got = song_sorting::sort(&lib.tracks, song_sort(f[1]), direction(f[2]));
                     check.eq(
@@ -679,6 +693,8 @@ fn album_and_folder_helpers_agree_with_kotlin() {
         let ctx = format!("library {}", lib.index);
         for f in &lib.lines {
             match f[0] {
+                "albumkeys" if LIBRARIES_WITH_SETS.contains(&lib.index.as_str()) => {}
+                "releases" if TITLES_WITH_SETS.contains(&lib.index.as_str()) => {}
                 "albumorder" => check.eq(
                     "inAlbumOrder",
                     &ctx,
