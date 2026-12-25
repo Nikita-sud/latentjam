@@ -499,7 +499,8 @@ fn needs_publishing(previous: Option<(&NowPlaying, u64)>, now: Option<&NowPlayin
         return true;
     }
     if !old.playing {
-        return old.position_ms.abs_diff(now.position_ms) > POSITION_SLACK_MS;
+        // At rest only a seek moves the position, however short.
+        return old.position_ms != now.position_ms;
     }
     since_ms >= POSITION_REFRESH_MS
         || old

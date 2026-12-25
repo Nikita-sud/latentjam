@@ -292,11 +292,11 @@ fn needs_publishing(previous: Option<(&NowPlaying, u64)>, now: Option<&NowPlayin
     {
         return true;
     }
-    let expected = if old.playing {
-        old.position_ms.saturating_add(since_ms)
-    } else {
-        old.position_ms
-    };
+    if !old.playing {
+        // At rest only a seek moves the position, however short.
+        return old.position_ms != now.position_ms;
+    }
+    let expected = old.position_ms.saturating_add(since_ms);
     expected.abs_diff(now.position_ms) > POSITION_SLACK_MS
 }
 
@@ -355,6 +355,10 @@ mod tests {
         assert!(needs_publishing(
             Some((&old, 60_000)),
             Some(&track(70_000, false))
+        ));
+        assert!(needs_publishing(
+            Some((&old, 60_000)),
+            Some(&track(10_800, false))
         ));
     }
 
