@@ -123,6 +123,8 @@ pub struct DecoderPump {
     block: Vec<f32>,
     offset: usize,
     done: bool,
+    /// It gave audio.
+    given: bool,
     /// Why the track ended early, once: the session reports it.
     error: Option<lj_core::Error>,
 }
@@ -160,6 +162,7 @@ impl DecoderPump {
                 block: Vec::new(),
                 offset: 0,
                 done: false,
+                given: false,
                 error: None,
             },
             RingSource { reader, channels },
@@ -187,7 +190,10 @@ impl DecoderPump {
                 }
             }
             match self.producer.pull(&mut self.block) {
-                Ok(Pull::Frames(_)) => self.offset = 0,
+                Ok(Pull::Frames(frames)) => {
+                    self.given |= frames > 0;
+                    self.offset = 0;
+                }
                 Ok(Pull::Pending) => {
                     self.block.clear();
                     self.offset = 0;
@@ -216,6 +222,11 @@ impl DecoderPump {
     /// Whether the file is fully decoded (or the pump stopped).
     pub fn done(&self) -> bool {
         self.done
+    }
+
+    /// Whether the file has given no audio so far.
+    pub fn silent(&self) -> bool {
+        !self.given
     }
 
     /// The error that ended the track early, once.

@@ -602,3 +602,160 @@ fn a_song_written_anew_as_it_fades_out_makes_no_noise() {
         assert_eq!(session.position_ms(), 5_500, "in queue {in_queue}");
     }
 }
+
+/// Songs of ten seconds whose files break off: each gives so many frames from where it is opened,
+/// then an error. One not listed will not open.
+struct BreakingOff(HashMap<String, u64>);
+
+struct BreaksOff {
+    left: u64,
+}
+
+impl lj_core::Decoder for BreaksOff {
+    fn format(&self) -> PcmFormat {
+        config(false).format
+    }
+    fn duration_ms(&self) -> Option<u64> {
+        Some(10_000)
+    }
+    fn read(&mut self, out: &mut Vec<f32>) -> lj_core::Result<usize> {
+        if self.left == 0 {
+            return Err(lj_core::Error::Decode("broken frame".into()));
+        }
+        let frames = self.left.min(480);
+        self.left -= frames;
+        out.clear();
+        out.resize(frames as usize * 2, 0.4);
+        Ok(frames as usize)
+    }
+    fn seek(&mut self, ms: u64) -> lj_core::Result<u64> {
+        Ok(ms)
+    }
+}
+
+impl DecoderFactory for BreakingOff {
+    fn open(&self, path: &Path) -> lj_core::Result<Box<dyn lj_core::Decoder>> {
+        let left = self.0.get(&*path.to_string_lossy()).copied();
+        let left = left.ok_or_else(|| lj_core::Error::Decode("no such file".into()))?;
+        Ok(Box::new(BreaksOff { left }))
+    }
+}
+
+/// Every id of `ids` in a queue; `files` say which of them open, and how many frames each gives.
+fn breaking_off(
+    ids: &[&str],
+    files: &[(&str, u64)],
+) -> (
+    PlaybackSession<DecoderOpener<BreakingOff>>,
+    SessionRenderer,
+    Vec<TrackDescriptor>,
+) {
+    let opener = DecoderOpener {
+        factory: BreakingOff(files.iter().map(|(id, n)| (id.to_string(), *n)).collect()),
+        format: config(false).format,
+        ring_frames: 4_096,
+    };
+    let mut songs = row(ids);
+    for song in &mut songs {
+        song.audio_uri = Some(song.id.0.clone());
+    }
+    let (session, renderer) = PlaybackSession::new(opener, config(false));
+    (session, renderer, songs)
+}
+
+/// The files break one after another and nothing plays any more: playback rests where the first
+/// one broke, within the same listen, whether the queue repeats or fades, and stays there when Play
+/// finds the files gone.
+#[test]
+fn files_that_break_in_a_row_lead_back_to_where_it_began() {
+    for repeat in [RepeatMode::Off, RepeatMode::All] {
+        for crossfade in [0, 3] {
+            let (mut session, mut renderer, songs) =
+                breaking_off(&["a", "b", "c", "d"], &[("a", 48_000), ("b", 4_800)]);
+            session.set_repeat_mode(repeat);
+            session.set_crossfade_seconds(crossfade);
+            session.play(songs, 0);
+            run(&mut session, &mut renderer, 45_600, 48);
+            // The drive goes: what is open plays out, nothing opens again.
+            session.opener_mut().factory.0.clear();
+            // The renderer goes on to b with nobody told: a is not at its end for that.
+            session.feed();
+            unheard(&mut renderer, 2_880);
+            session.feed();
+            let at = session.position_ms();
+            assert_eq!(at, 950, "{repeat:?} {crossfade}");
+            run(&mut session, &mut renderer, 48, 48);
+            assert_eq!(shown(&session), (true, 1, Some("b".into())));
+
+            run(&mut session, &mut renderer, 9_600, 48);
+            assert_eq!(shown(&session), (false, 0, Some("a".into())), "{repeat:?}");
+            let place = session.place().unwrap();
+            assert_eq!(
+                (place.position_ms, place.over, place.begun),
+                (at, false, true)
+            );
+            assert_eq!(place.duration_ms, Some(10_000));
+            assert!(session.stopped_within());
+            assert_eq!(cause(&session), Some(("a".into(), None, 1)));
+
+            session.resume();
+            run(&mut session, &mut renderer, 480, 48);
+            assert_eq!(shown(&session), (false, 0, Some("a".into())), "{repeat:?}");
+            assert_eq!(session.place(), Some(place));
+
+            // The drive is back.
+            session.opener_mut().factory.0.insert("a".into(), 48_000);
+            session.resume();
+            run(&mut session, &mut renderer, 4_800, 48);
+            assert_eq!(shown(&session), (true, 0, Some("a".into())), "{repeat:?}");
+            assert_eq!(session.position_ms(), at + 100);
+            assert_eq!(cause(&session), Some(("a".into(), None, 1)));
+        }
+    }
+}
+
+/// The place moves with its row, and is forgotten with it.
+#[test]
+fn the_place_of_a_broken_file_follows_the_edits_of_the_queue() {
+    for (edited, playing, ends) in [
+        (vec!["c", "a", "b"], 2, ("a", 1)),
+        (vec!["b", "c"], 0, ("b", 0)),
+    ] {
+        let (mut session, mut renderer, songs) =
+            breaking_off(&["a", "b", "c"], &[("a", 9_600), ("b", 9_600)]);
+        session.play(songs.clone(), 0);
+        run(&mut session, &mut renderer, 12_000, 48);
+        assert_eq!(shown(&session), (true, 1, Some("b".into())));
+        let song = |id: &&str| songs.iter().find(|s| s.id.0 == **id).unwrap().clone();
+        session.edit_queue(edited.iter().map(song).collect(), playing);
+        run(&mut session, &mut renderer, 14_400, 48);
+        let (id, row) = ends;
+        assert_eq!(shown(&session), (false, row, Some(id.into())));
+        let at = session.position_ms();
+        assert!((190..=200).contains(&at), "{at}");
+    }
+}
+
+/// A song that breaks after another has been heard for long is a trouble of its own.
+#[test]
+fn a_song_heard_for_long_after_a_broken_one_keeps_its_own_place() {
+    let (mut session, mut renderer, songs) =
+        breaking_off(&["a", "b"], &[("a", 4_800), ("b", 48_000 * 31)]);
+    session.play(songs, 0);
+    run(&mut session, &mut renderer, 48_000 * 32, 480);
+    assert_eq!(shown(&session), (false, 1, Some("b".into())));
+    assert_eq!(cause(&session).map(|c| c.2), Some(2));
+}
+
+/// Files that open and give nothing do not go round and round in silence.
+#[test]
+fn a_repeated_file_that_gives_nothing_stops() {
+    for repeat in [RepeatMode::One, RepeatMode::All] {
+        let (mut session, mut renderer, songs) = breaking_off(&["a", "b"], &[("a", 0), ("b", 0)]);
+        session.set_repeat_mode(repeat);
+        session.play(songs, 0);
+        run(&mut session, &mut renderer, 4_800, 48);
+        assert_eq!(shown(&session), (false, 0, Some("a".into())), "{repeat:?}");
+        assert_eq!(session.position_ms(), 0);
+    }
+}
