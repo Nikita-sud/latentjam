@@ -22,6 +22,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -308,16 +309,18 @@ internal class LibraryLoaderTest {
             val fixture = Fixture(arrayListOf(suspend { LibraryScan(listOf(a), complete = true) }, *second))
             fixture.loader.scan()
             val told = ArrayList<StringResource>()
-            repeat(second.size) {
-                fixture.loader.scanState.requestRefresh(
-                    scope = this,
-                    library = fixture.library,
-                    tell = { told += it },
-                    indexNewFiles = false,
-                    scan = fixture.loader::read,
-                )
+            // Waited for: a pass leaves the test's dispatcher to read the remembered tags.
+            coroutineScope {
+                repeat(second.size) {
+                    fixture.loader.scanState.requestRefresh(
+                        scope = this,
+                        library = fixture.library,
+                        tell = { told += it },
+                        indexNewFiles = false,
+                        scan = fixture.loader::read,
+                    )
+                }
             }
-            runCurrent()
             return told
         }
         val good = suspend { LibraryScan(listOf(a, b), complete = true) }
