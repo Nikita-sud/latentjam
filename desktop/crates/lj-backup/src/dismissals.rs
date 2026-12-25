@@ -5,8 +5,10 @@
 
 //! The duplicate finder's "Not duplicates" verdicts, in the phone's own payload: one verdict a
 //! line, `v2|` and the hex of each track id joined by `|` (`v1|` lines are legacy pairs), oldest
-//! first, at most [`MAX_VERDICTS`] and 262,144 characters. The desktop's duplicate finder writes
-//! the same payload beside its data, so a phone's verdicts and the desktop's come back to either.
+//! first, at most [`MAX_VERDICTS`]. The desktop's duplicate finder writes the same payload beside
+//! its data, so a phone's verdicts and the desktop's come back to either. The phone also stops at
+//! 262,144 characters; an id here is a whole path, and they would leave long before their number
+//! is reached.
 
 use std::collections::{HashMap, HashSet};
 
@@ -14,7 +16,7 @@ use crate::kt;
 
 /// The most verdicts kept; past it the oldest leave first.
 pub const MAX_VERDICTS: usize = 2_000;
-const MAX_PAYLOAD_CHARS: usize = 262_144;
+const MAX_PAYLOAD_CHARS: usize = 64 * 1024 * 1024;
 const LEGACY_PREFIX: &str = "v1|";
 const PREFIX: &str = "v2|";
 
@@ -249,11 +251,10 @@ pub fn forget(payload: Option<&str>, group: &[String]) -> String {
 
 /// `DuplicateDismissals.remember`: the finder's verdict on `group`, replacing an equal one.
 pub fn remember(payload: Option<&str>, group: &[String]) -> String {
-    let verdict = sorted_distinct(group.iter().cloned());
     let previous = verdicts(payload);
-    if verdict.len() < 2 {
+    let Some(verdict) = storable(group) else {
         return encode_records(&previous);
-    }
+    };
     let mut records: Vec<Verdict> = previous.into_iter().filter(|v| *v != verdict).collect();
     records.push(verdict);
     encode_records(&records)
@@ -341,15 +342,22 @@ mod tests {
         assert!(!legacy.excludes("0", "x"));
         assert!(legacy.excludes("2499", "x"));
 
-        let long = "x".repeat(2_000);
-        let mut payload = String::new();
-        for i in 0..100 {
-            payload = remember(Some(&payload), &[format!("a-{i}-{long}"), format!("b-{i}")]);
-        }
-        assert!(payload.len() <= 262_144);
-        let bounded = decode(Some(&payload));
-        assert!(!bounded.excludes(&format!("a-0-{long}"), "b-0"));
-        assert!(bounded.excludes(&format!("a-99-{long}"), "b-99"));
+        // Whole paths take more characters than the phone's ids: their number alone is bounded.
+        let path = |i: usize, name: &str| {
+            format!("/Volumes/Музыка/Исполнитель {i}/Альбом {i}/{i:02} Песня {i}{name}.flac")
+        };
+        let pair = |i: usize| vec![path(i, ""), path(i, " (live)")];
+        let many: Vec<Verdict> = (0..MAX_VERDICTS).map(pair).collect();
+        let (payload, kept) = restored(&[], &many);
+        assert_eq!(kept, MAX_VERDICTS);
+        assert!(payload.len() > 262_144);
+        let holds = |payload: &str, i: usize| {
+            decode(Some(payload)).excludes(&path(i, ""), &path(i, " (live)"))
+        };
+        assert!(holds(&payload, 0) && holds(&payload, MAX_VERDICTS - 1));
+        let payload = remember(Some(&payload), &pair(MAX_VERDICTS));
+        assert!(!holds(&payload, 0));
+        assert!(holds(&payload, 1) && holds(&payload, MAX_VERDICTS));
     }
 
     #[test]
