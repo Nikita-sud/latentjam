@@ -426,7 +426,7 @@ fn the_finders_verdict_and_a_restore_write_through_the_same_store() {
 }
 
 #[test]
-fn a_decision_that_outgrows_the_store_under_this_devices_ids_is_reported_not_claimed() {
+fn a_decision_that_outgrows_the_phones_store_under_this_devices_ids_is_kept_whole() {
     let tracks: Vec<TrackDescriptor> = (1..=1_000)
         .map(|i| {
             track(
@@ -467,20 +467,45 @@ fn a_decision_that_outgrows_the_store_under_this_devices_ids_is_reported_not_cla
                 },
             )
             .unwrap();
-        assert!(destination.verdicts().is_empty(), "{mode:?}");
+        assert_eq!(destination.verdicts()[0].len(), 1_000, "{mode:?}");
         assert_eq!(0, report.unresolved_track_references, "{mode:?}");
-        assert_eq!(0, report.duplicate_decisions_applied, "{mode:?}");
-        assert_eq!(1, report.duplicate_decisions_not_kept, "{mode:?}");
-        assert_eq!(
-            RestoreOutcome {
-                reload_app: true,
-                message: RestoreMessage::Restored,
-                unmatched_track_references: 0,
-                duplicate_decisions_not_kept: 1,
-            },
-            restore_outcome(&Ok(report))
-        );
+        assert_eq!(1, report.duplicate_decisions_applied, "{mode:?}");
+        assert_eq!(0, report.duplicate_decisions_not_kept, "{mode:?}");
     }
+}
+
+#[test]
+fn a_restored_decision_a_full_store_leaves_out_is_reported_not_claimed() {
+    let tracks = songs(&["a", "b"], "");
+    let mut source = device(tracks.clone());
+    let both: Vec<&str> = tracks.iter().map(|t| t.id.0.as_ref()).collect();
+    source.remember_verdict(&both);
+    let encoded = source.export();
+
+    let mut destination = device(tracks.clone());
+    let mine: Vec<Vec<String>> = (1..=dismissals::MAX_VERDICTS)
+        .map(|i| vec![format!("m{i}"), format!("n{i}")])
+        .collect();
+    destination.set_dismissals_payload(&dismissals::restored(&[], &mine).0);
+    let sections = Sections {
+        duplicate_decisions: true,
+        ..no_sections()
+    };
+    let report = destination
+        .import_sections(&encoded, MERGE, sections)
+        .unwrap();
+    assert_eq!(mine, destination.verdicts());
+    assert_eq!(0, report.duplicate_decisions_applied);
+    assert_eq!(1, report.duplicate_decisions_not_kept);
+    assert_eq!(
+        RestoreOutcome {
+            reload_app: true,
+            message: RestoreMessage::Restored,
+            unmatched_track_references: 0,
+            duplicate_decisions_not_kept: 1,
+        },
+        restore_outcome(&Ok(report))
+    );
 }
 
 #[test]
