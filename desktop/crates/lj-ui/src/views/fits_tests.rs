@@ -457,3 +457,30 @@ fn the_tracks_header_keeps_its_title_and_shuffle_in_a_narrow_window() {
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_long_preset_name_is_whole_in_the_question_before_its_deletion() {
+    use crate::app::eq_presets::EqDialog;
+    use crate::i18n::{fmt, tmpl};
+    let root = scratch("fits-preset");
+    let r = renderer();
+    let mut a = window(&root);
+    let title = Type::new(22.0, 28.0, SEMIBOLD);
+    every_window(&mut a, |a, at| {
+        for name in [
+            "Late evenings with the big ones",
+            "Mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+        ] {
+            let name = name.to_string();
+            let asked = fmt(tmpl::eq_preset_delete_title(), &[&name]);
+            a.x.dialog = Some(Dialog::EqPreset(EqDialog::Delete { name }));
+            let laid = Laid::of(&r, a);
+            laid.whole(&asked, title, at);
+            laid.button(s::cancel(), 40.0, at);
+            laid.button(s::delete(), 40.0, at);
+        }
+        a.x.dialog = None;
+    });
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}

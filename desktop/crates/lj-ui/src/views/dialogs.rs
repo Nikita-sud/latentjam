@@ -16,6 +16,7 @@ use crate::app::cover_edit::{Ce, PREVIEW};
 use crate::app::extra::{BulkScope, Dialog, HistoryChoice, DIALOG_FIELD, X};
 use crate::app::tagform::{BulkForm, CoverChoice, CoverField, Field, TagForm};
 use crate::app::{App, Message};
+use crate::i18n::has_rtl;
 use crate::strings as s;
 use crate::theme::styles::{self, Kind};
 use crate::theme::{alpha, Pal, Type, BODY, CAPTION, MEDIUM, REGULAR, SECONDARY, SEMIBOLD};
@@ -25,6 +26,9 @@ use crate::ui::widgets::clip::clip;
 use crate::ui::widgets::field::field as text_field;
 use crate::ui::widgets::lines::height_of;
 use crate::ui::widgets::mirror::bar_at_end;
+
+/// A dialog's title.
+const TITLE: Type = Type::new(22.0, 28.0, SEMIBOLD);
 
 /// The lyrics' box is at least and at most this high.
 const LYRICS_ROOM: (f32, f32) = (96.0, 220.0);
@@ -87,11 +91,17 @@ fn inside(f: &Frame, width: f32) -> f32 {
 }
 
 pub(super) fn title<'a>(app: &'a App, t: &str) -> El<'a> {
-    label(
-        t.to_string(),
-        Type::new(22.0, 28.0, SEMIBOLD),
-        app.look.p.on,
-    )
+    if has_rtl(t) {
+        return para(t.to_string(), TITLE, app.look.p.on);
+    }
+    // A name in it may be one word longer than the dialog is wide.
+    text(t.to_string())
+        .size(TITLE.size)
+        .line_height(text::LineHeight::Absolute(TITLE.line.into()))
+        .font(TITLE.font)
+        .color(app.look.p.on)
+        .wrapping(text::Wrapping::WordOrGlyph)
+        .into()
 }
 
 /// A dialog's answers at its end side; those that do not fit in a line go under it.
@@ -133,7 +143,7 @@ fn field<'a>(
     });
     let mut col = column![label(caption.to_string(), CAPTION, p.dim), input].spacing(6);
     if let Some(e) = error {
-        col = col.push(label(e.to_string(), CAPTION, p.err));
+        col = col.push(para(e.to_string(), CAPTION, p.err));
     }
     col.width(Length::Fill).into()
 }
@@ -244,7 +254,7 @@ fn eq_preset_dialog<'a>(
             ]
             .spacing(8);
             if let Some(note) = note {
-                col = col.push(label(note, CAPTION, if error { p.err } else { p.dim }));
+                col = col.push(para(note, CAPTION, if error { p.err } else { p.dim }));
             }
             column![
                 col,
@@ -1171,7 +1181,8 @@ fn m3u_dialog<'a>(app: &'a App, f: &Frame, offer: &'a crate::app::m3u::Offer) ->
     let any = playlists > 0;
     let body = column![
         column![
-            title(app, &offer.title()),
+            // A file's name, as long as it likes: the list under it keeps its room.
+            clip(offer.title(), TITLE).color(p.on),
             label(offer.found_line(), BODY, p.dim),
         ]
         .spacing(4),
