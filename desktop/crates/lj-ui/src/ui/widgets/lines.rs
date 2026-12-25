@@ -44,6 +44,37 @@ pub fn lines<'a, Message: 'a>(
     })
 }
 
+/// `content` wrapped to `bounds`.
+fn shape(
+    content: &str,
+    ty: Type,
+    align_x: text::Alignment,
+    shaping: text::Shaping,
+    bounds: Size,
+) -> Para {
+    Para::with_text(text::Text {
+        content,
+        bounds,
+        size: Pixels(ty.size),
+        line_height: text::LineHeight::Absolute(Pixels(ty.line)),
+        font: ty.font,
+        align_x,
+        align_y: alignment::Vertical::Top,
+        shaping,
+        wrapping: text::Wrapping::Word,
+    })
+}
+
+/// The height `content` takes wrapped at `room`, as `crate::ui::components::para` draws it.
+pub(crate) fn height_of(content: &str, ty: Type, room: f32) -> f32 {
+    fitted(room, |width| {
+        let bounds = Size::new(width, f32::INFINITY);
+        let align = text::Alignment::Default;
+        shape(content, ty, align, text::Shaping::default(), bounds)
+    })
+    .min_height()
+}
+
 /// The laid out lines and what they were laid out for.
 #[derive(Default)]
 struct Shaped {
@@ -78,6 +109,17 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Lines {
         Size::new(Length::Shrink, Length::Shrink)
     }
 
+    /// Its whole text, as iced's own text gives it.
+    fn operate(
+        &mut self,
+        _tree: &mut Tree,
+        layout: Layout<'_>,
+        _renderer: &iced::Renderer,
+        operation: &mut dyn iced::advanced::widget::Operation,
+    ) {
+        operation.text(None, layout.bounds(), &self.content);
+    }
+
     fn layout(
         &mut self,
         tree: &mut Tree,
@@ -90,24 +132,20 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Lines {
             (c, *ty, *align, *r, *l) == (&self.content, self.ty, self.align, room, i18n::lang())
         });
         if !same {
-            let shape = |align_x| {
+            let laid = |align_x| {
                 fitted(room.width, |width| {
-                    Para::with_text(text::Text {
-                        content: self.content.as_str(),
-                        bounds: Size::new(width, room.height),
-                        size: Pixels(self.ty.size),
-                        line_height: text::LineHeight::Absolute(Pixels(self.ty.line)),
-                        font: self.ty.font,
+                    shape(
+                        &self.content,
+                        self.ty,
                         align_x,
-                        align_y: alignment::Vertical::Top,
-                        shaping: text::Shaping::Advanced,
-                        wrapping: text::Wrapping::Word,
-                    })
+                        text::Shaping::Advanced,
+                        Size::new(width, room.height),
+                    )
                 })
             };
-            let mut lines = shape(text::Alignment::Default);
+            let mut lines = laid(text::Alignment::Default);
             if self.align != text::Alignment::Default && lines.min_height() > 1.5 * self.ty.line {
-                lines = shape(self.align);
+                lines = laid(self.align);
             }
             state.lines = lines;
             let of = (

@@ -23,6 +23,7 @@ use crate::ui::components::{cover, kind_button, label, para, progress};
 use crate::ui::layout::Frame;
 use crate::ui::widgets::clip::clip;
 use crate::ui::widgets::field::field as text_field;
+use crate::ui::widgets::lines::height_of;
 use crate::ui::widgets::mirror::bar_at_end;
 
 /// The lyrics' box is at least and at most this high.
@@ -73,6 +74,16 @@ pub(super) fn modal<'a>(app: &'a App, f: &Frame, width: f32, inner: El<'a>) -> E
 /// gaps (36) and the buttons (40), and room for one error line (40).
 fn fields_room(f: &Frame, head: f32) -> f32 {
     (f.height - 96.0 - 36.0 - 40.0 - 40.0 - head).max(120.0)
+}
+
+/// The height left for the scrolling part beside `used` of everything else in the dialog.
+fn room_beside(f: &Frame, used: f32) -> f32 {
+    (f.height - 96.0 - used).max(0.0)
+}
+
+/// The width of a dialog `width` wide inside its padding, as [`modal`] makes it.
+fn inside(f: &Frame, width: f32) -> f32 {
+    width.min(f.width - 32.0).max(280.0) - 48.0
 }
 
 pub(super) fn title<'a>(app: &'a App, t: &str) -> El<'a> {
@@ -556,6 +567,9 @@ fn tags_dialog<'a>(
     let width = 640.0f32.min(f.width - 32.0);
     let wide = width >= 520.0;
     let mut body = column![head].spacing(18);
+    // The buttons keep their height however long the error is: the fields give way to it.
+    let said = error.map_or(0.0, |e| 18.0 + height_of(e, SECONDARY, inside(f, 640.0)));
+    let room = fields_room(f, 72.0).min(room_beside(f, 86.0 + 18.0 + 18.0 + 40.0 + said));
     match form {
         None if error.is_none() => body = body.push(label(s::reading_file(), BODY, p.dim)),
         None => {}
@@ -573,7 +587,7 @@ fn tags_dialog<'a>(
                     .style(styles::scrollbar(p))
                     .height(Length::Shrink),
                 ))
-                .max_height(fields_room(f, 72.0)),
+                .max_height(room),
             )
         }
     }
@@ -649,6 +663,9 @@ fn bulk_dialog<'a>(
         label(s::bulk_files(count), SECONDARY, p.dim)
     ]
     .spacing(14);
+    // The title, the count and the buttons with their gaps, and the error, however long.
+    let said = error.map_or(0.0, |e| 14.0 + height_of(e, SECONDARY, inside(f, 640.0)));
+    let used = 28.0 + 14.0 + 18.0 + 14.0 + 14.0 + 40.0 + said;
     match form {
         None if error.is_none() => body = body.push(label(s::reading_file(), BODY, p.dim)),
         None => {}
@@ -738,6 +755,9 @@ fn bulk_dialog<'a>(
                     .spacing(8),
                 );
             }
+            // The bar and its words while it saves.
+            let bar = if saving { 44.0 } else { 0.0 };
+            let room = fields_room(f, 48.0 + if saving { 32.0 } else { 0.0 });
             body = body.push(
                 container(bar_at_end(
                     scrollable(container(col).padding(Padding {
@@ -749,7 +769,7 @@ fn bulk_dialog<'a>(
                     .style(styles::scrollbar(p))
                     .height(Length::Shrink),
                 ))
-                .max_height(fields_room(f, 48.0 + if saving { 32.0 } else { 0.0 })),
+                .max_height(room.min(room_beside(f, used + bar))),
             );
         }
     }
@@ -780,7 +800,7 @@ fn bulk_dialog<'a>(
                     .style(styles::scrollbar(p))
                     .height(Length::Shrink),
             ))
-            .max_height(fields_room(f, 80.0)),
+            .max_height(fields_room(f, 80.0).min(room_beside(f, used + 34.0))),
         );
         body = body.push(buttons(vec![kind_button(
             look,
@@ -1460,6 +1480,8 @@ fn failures_dialog<'a>(app: &'a App, f: &Frame) -> El<'a> {
             p.dim,
         ));
     }
+    let words = height_of(s::analysis_problems_body(), BODY, inside(f, 560.0));
+    let room = room_beside(f, 28.0 + 3.0 * 20.0 + 40.0 + words);
     let body = column![
         title(app, s::analysis_problems()),
         para(s::analysis_problems_body(), BODY, p.dim),
@@ -1473,7 +1495,7 @@ fn failures_dialog<'a>(app: &'a App, f: &Frame) -> El<'a> {
             .style(styles::scrollbar(p))
             .height(Length::Shrink)
         ),)
-        .max_height(fields_room(f, 48.0)),
+        .max_height(fields_room(f, 48.0).min(room)),
         buttons(vec![
             kind_button(
                 look,
