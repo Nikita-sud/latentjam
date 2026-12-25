@@ -1165,16 +1165,18 @@ impl FileRegionIdentityStore {
     pub fn save(&self, bytes: &[u8]) -> std::io::Result<()> {
         fs::create_dir_all(&self.directory)?;
         let staging = self.temp();
-        {
+        let written = (|| {
             let mut file = fs::File::create(&staging)?;
             file.write_all(bytes)?;
             lj_core::atomic_file::sync(&file)?;
-        }
-        if let Err(e) = fs::rename(&staging, self.file()) {
+            drop(file);
+            fs::rename(&staging, self.file())
+        })();
+        // Half a file would keep the room it took on a disk that has none.
+        if written.is_err() {
             let _ = fs::remove_file(&staging);
-            return Err(e);
         }
-        Ok(())
+        written
     }
 
     /// `clear`.

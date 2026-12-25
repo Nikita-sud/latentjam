@@ -345,6 +345,21 @@ fn the_file_store_replaces_atomically_and_ignores_a_missing_file() {
     let _ = std::fs::remove_dir(&dir);
 }
 
+/// A full disk: the new file is not left half written.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_save_the_disk_has_no_room_for_leaves_nothing() {
+    let dir = std::env::temp_dir().join(format!("lj-region-identity-full-{}", std::process::id()));
+    let store = FileRegionIdentityStore::new(&dir);
+    store.save(b"first").unwrap();
+    let staging = dir.join(format!("{FILE_NAME}.tmp"));
+    std::os::unix::fs::symlink("/dev/full", &staging).unwrap();
+    assert!(store.save(b"second").is_err());
+    assert!(std::fs::symlink_metadata(&staging).is_err());
+    assert_eq!(Some(b"first".to_vec()), store.load());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_jvm_int_map_order_is_bucket_then_insertion() {
     // Small keys: ascending, whatever the insertion order.
