@@ -315,6 +315,82 @@ fn seeked_is_sent_for_jumps_not_for_the_clock() {
 }
 
 #[test]
+fn at_rest_every_moved_position_is_told() {
+    let t0 = Instant::now();
+    let paused = |position_us: i64| PlayerState {
+        status: PlaybackStatus::Paused,
+        ..playing("t1", position_us)
+    };
+    let mut model = Model::new(root(), paused(10_000_000), t0);
+    let t = t0 + Duration::from_secs(5);
+    assert!(model.set_player(paused(10_000_000), t).is_empty());
+    let signals = model.set_player(paused(10_500_000), t);
+    assert_eq!(signals.len(), 1);
+    assert_eq!(signals[0].member.as_deref(), Some("Seeked"));
+    assert_eq!(signals[0].body, vec![Value::I64(10_500_000)]);
+}
+
+/// A client's keys come faster than the player tells of each.
+#[test]
+fn quick_relative_seeks_add_up() {
+    let t0 = Instant::now();
+    let seek = |model: &Model, offset: i64, at: Instant| {
+        let body = vec![Value::I64(offset)];
+        model
+            .handle(&call(PLAYER_INTERFACE, "Seek", body), at)
+            .request
+    };
+    let paused = |position_us: i64| PlayerState {
+        status: PlaybackStatus::Paused,
+        ..playing("t1", position_us)
+    };
+    let ms = |n: u64| t0 + Duration::from_millis(n);
+    let mut model = Model::new(root(), paused(0), t0);
+    assert_eq!(
+        seek(&model, 10_000_000, ms(0)),
+        Some(Request::SetPosition(10_000_000))
+    );
+    assert_eq!(
+        seek(&model, 10_000_000, ms(50)),
+        Some(Request::SetPosition(20_000_000))
+    );
+    // The player's word of the first one: the second is still on its way.
+    model.set_player(paused(10_000_000), ms(60));
+    assert_eq!(
+        get(&model, PLAYER_INTERFACE, "Position", ms(60)),
+        Value::I64(10_000_000)
+    );
+    assert_eq!(
+        seek(&model, 10_000_000, ms(70)),
+        Some(Request::SetPosition(30_000_000))
+    );
+    // There; then moved elsewhere by the player's own window.
+    model.set_player(paused(30_000_000), ms(100));
+    model.set_player(paused(90_000_000), ms(200));
+    assert_eq!(
+        seek(&model, -5_000_000, ms(210)),
+        Some(Request::SetPosition(85_000_000))
+    );
+    // Never done: the position told counts again.
+    assert_eq!(
+        seek(&model, -5_000_000, ms(5_000)),
+        Some(Request::SetPosition(85_000_000))
+    );
+    // While playing the position asked for runs on, and another track begins anew.
+    let mut model = Model::new(root(), playing("t1", 0), t0);
+    seek(&model, 10_000_000, ms(0));
+    assert_eq!(
+        seek(&model, 10_000_000, ms(500)),
+        Some(Request::SetPosition(20_500_000))
+    );
+    model.set_player(playing("t2", 0), ms(600));
+    assert_eq!(
+        seek(&model, 10_000_000, ms(600)),
+        Some(Request::SetPosition(10_000_000))
+    );
+}
+
+#[test]
 fn methods_become_requests_by_the_specifications_rules() {
     let t0 = Instant::now();
     let mut model = Model::new(root(), playing("t1", 10_000_000), t0);

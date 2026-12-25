@@ -22,8 +22,9 @@ mod service;
 #[cfg(test)]
 mod tests;
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[cfg(unix)]
 pub use service::{Connector, Service, RETRY_DELAYS};
@@ -51,6 +52,11 @@ pub const TRACK_PATH_PREFIX: &str = "/org/latentjam/track/";
 /// output's clock; between two handovers that clock and the wall clock agree to well under a
 /// tenth of a second, while a seek by hand moves seconds. The Windows panel uses the same slack.
 pub const SEEK_SLACK_US: i64 = 1_500_000;
+/// A position a client asked for stands for the player's own this long, unless that comes first:
+/// the player tells of a jump within a fraction of it.
+const ASKED_FOR: Duration = Duration::from_secs(1);
+/// The position told is the one asked for when it is this close.
+const ASKED_SLACK_US: i64 = 500_000;
 
 /// Standard error names.
 pub mod errors {
@@ -247,6 +253,9 @@ pub struct Model {
     player: PlayerState,
     /// When `player.position_us` was true.
     anchor: Instant,
+    /// The position a client asked for last, and when: the player's word of it comes later, and
+    /// a second `Seek` meanwhile goes on from here.
+    asked: Cell<Option<(i64, Instant)>>,
     machine_id: Option<String>,
 }
 
@@ -264,6 +273,7 @@ impl Model {
             root,
             player,
             anchor: now,
+            asked: Cell::new(None),
             machine_id: None,
         }
     }
@@ -280,9 +290,23 @@ impl Model {
     /// The position now: the last one given, run on by the clock while playing, and never past
     /// the track's end.
     pub fn position_us(&self, now: Instant) -> i64 {
-        let mut p = self.player.position_us;
+        self.run_on(self.player.position_us, self.anchor, now)
+    }
+
+    /// Where a relative `Seek` starts: the position asked for a moment ago, else the one now.
+    fn seek_from_us(&self, now: Instant) -> i64 {
+        match self.asked.get() {
+            Some((p, at)) if now.saturating_duration_since(at) < ASKED_FOR => {
+                self.run_on(p, at, now)
+            }
+            _ => self.position_us(now),
+        }
+    }
+
+    /// Where the position `p` of the moment `since` is now.
+    fn run_on(&self, mut p: i64, since: Instant, now: Instant) -> i64 {
         if self.player.status == PlaybackStatus::Playing {
-            let run = now.saturating_duration_since(self.anchor).as_micros();
+            let run = now.saturating_duration_since(since).as_micros();
             p = p.saturating_add(i64::try_from(run).unwrap_or(i64::MAX));
         }
         if let Some(l) = self.length_us() {
@@ -307,14 +331,32 @@ impl Model {
     /// `PropertiesChanged` with only the properties that differ, and `Seeked` when the position
     /// is not where the clock put it.
     pub fn set_player(&mut self, new: PlayerState, now: Instant) -> Vec<Message> {
-        let expected = if self.track_id() == new.metadata.as_ref().map(|m| m.track_id.as_str()) {
+        let same_track = self.track_id() == new.metadata.as_ref().map(|m| m.track_id.as_str());
+        if let Some((p, at)) = self.asked.get() {
+            // Anything else told meanwhile is from before the player heard of it.
+            let there = new
+                .position_us
+                .saturating_sub(self.run_on(p, at, now))
+                .abs();
+            if !same_track || there <= ASKED_SLACK_US {
+                self.asked.set(None);
+            }
+        }
+        let expected = if same_track {
             self.position_us(now)
         } else {
             // A new track is expected to start at its beginning.
             0
         };
-        let seeked = new.metadata.is_some()
-            && new.position_us.saturating_sub(expected).abs() > SEEK_SLACK_US;
+        // At rest no clock moves the position: whatever moved it is a jump.
+        let playing = |p: &PlayerState| p.status == PlaybackStatus::Playing;
+        let slack = if same_track && !playing(&self.player) && !playing(&new) {
+            0
+        } else {
+            SEEK_SLACK_US
+        };
+        let seeked =
+            new.metadata.is_some() && new.position_us.saturating_sub(expected).abs() > slack;
         let old = std::mem::replace(&mut self.player, new);
         self.anchor = now;
         let mut changed = Vec::new();
@@ -377,6 +419,11 @@ impl Model {
             Ok((body, request)) => (Message::method_return(call, body), request),
             Err((name, text)) => (Message::error(call, name, &text), None),
         };
+        match &request {
+            Some(Request::SetPosition(p)) => self.asked.set(Some((*p, now))),
+            Some(Request::Next | Request::Previous | Request::OpenFile(_)) => self.asked.set(None),
+            _ => {}
+        }
         Outcome {
             reply: (!call.no_reply_expected()).then_some(reply),
             request,
@@ -489,7 +536,7 @@ impl Model {
                 if !p.can_seek || p.metadata.is_none() {
                     return done();
                 }
-                let target = self.position_us(now).saturating_add(*offset).max(0);
+                let target = self.seek_from_us(now).saturating_add(*offset).max(0);
                 let request = match self.length_us() {
                     // Past the end acts like Next.
                     Some(l) if target > l => p.can_go_next.then_some(Request::Next),
