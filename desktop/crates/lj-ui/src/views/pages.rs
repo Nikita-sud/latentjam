@@ -30,7 +30,8 @@ use crate::ui::widgets::wash::wash;
 pub struct Head<'a> {
     pub title: Option<String>,
     pub back: bool,
-    pub mid: Option<El<'a>>,
+    /// The sort control and its width.
+    pub mid: Option<(El<'a>, f32)>,
     pub right: Vec<El<'a>>,
     pub count: Option<String>,
     pub shuffle: bool,
@@ -52,6 +53,25 @@ impl<'a> Head<'a> {
 /// The page header: 64 high, title 22/28 600, then the page's controls, the count and Shuffle all.
 pub fn header<'a>(app: &'a App, h: Head<'a>) -> El<'a> {
     let p = app.look.p;
+    let content = app.frame().content;
+    let left = if h.back { 12.0 } else { 24.0 };
+    let mut count = h.count;
+    // A long name is cut before it pushes the page's controls out of the window.
+    let others = if h.mid.is_some() { 440.0 } else { 280.0 };
+    let mut most = (content - others).max(80.0);
+    if let (Some(t), Some((_, mid)), true) = (&h.title, &h.mid, h.right.is_empty()) {
+        // What the name and the count have between them, each part 14 from the next. Too little
+        // for both: the count goes, not the name or Shuffle all.
+        let back = if h.back { 36.0 + 14.0 } else { 0.0 };
+        let shuffle = if h.shuffle { 14.0 + 40.0 } else { 0.0 };
+        let room = content - left - 20.0 - back - shuffle - mid - 2.0 * 14.0;
+        let mut beside = (count.as_ref()).map_or(0.0, |c| 14.0 + width_of(c, SECONDARY));
+        if room - beside < width_of(t, PAGE_TITLE).min(most) {
+            count = None;
+            beside = 0.0;
+        }
+        most = (room - beside).max(0.0);
+    }
     let mut r = row![].spacing(14).align_y(Alignment::Center);
     if h.back {
         r = r.push(icon_button_under(
@@ -67,20 +87,17 @@ pub fn header<'a>(app: &'a App, h: Head<'a>) -> El<'a> {
         ));
     }
     if let Some(t) = h.title {
-        // A long name is cut before it pushes the page's controls out of the window.
-        let others = if h.mid.is_some() { 440.0 } else { 280.0 };
-        let most = (app.frame().content - others).max(80.0);
         r = r
             .push(container(clip(t, PAGE_TITLE).color(p.on).width(Length::Shrink)).max_width(most));
     }
-    if let Some(m) = h.mid {
+    if let Some((m, _)) = h.mid {
         r = r.push(m);
     }
     r = r.push(Space::new().width(Length::Fill));
     for e in h.right {
         r = r.push(e);
     }
-    if let Some(c) = h.count {
+    if let Some(c) = count {
         r = r.push(label(c, SECONDARY, p.dim));
     }
     if h.shuffle {
@@ -101,7 +118,7 @@ pub fn header<'a>(app: &'a App, h: Head<'a>) -> El<'a> {
             top: 0.0,
             right: 20.0,
             bottom: 0.0,
-            left: if h.back { 12.0 } else { 24.0 },
+            left,
         })
         .height(Length::Fixed(size::HEADER))
         .center_y(Length::Fixed(size::HEADER))
@@ -216,13 +233,16 @@ pub(super) fn selection_header<'a>(app: &'a App) -> El<'a> {
     .into()
 }
 
-/// The sort control: [sort icon + field] | [arrow].
-pub(super) fn sort_pill<'a>(app: &'a App, field: &str, descending: bool) -> El<'a> {
+/// The letters of the sort control.
+const PILL: Type = Type::new(13.0, 18.0, MEDIUM);
+
+/// The sort control: [sort icon + field] | [arrow]; and its width.
+pub(super) fn sort_pill<'a>(app: &'a App, field: &str, descending: bool) -> (El<'a>, f32) {
     sort_pill_dir(app, field, Some(descending))
 }
 
-/// The sort control of a list that only names order: a press turns it round.
-fn name_pill<'a>(app: &'a App, descending: bool) -> El<'a> {
+/// The sort control of a list that only names order: a press turns it round. With its width.
+fn name_pill<'a>(app: &'a App, descending: bool) -> (El<'a>, f32) {
     let p = app.look.p;
     let arrow = if descending {
         Icon::ArrowDownward
@@ -231,7 +251,7 @@ fn name_pill<'a>(app: &'a App, descending: bool) -> El<'a> {
     };
     let inside = row![
         icon(Icon::Sort, 16.0, p.dim, false),
-        label(s::name(), Type::new(13.0, 18.0, MEDIUM), p.on),
+        label(s::name(), PILL, p.on),
         icon(arrow, 16.0, p.on, false)
     ]
     .spacing(6)
@@ -242,22 +262,29 @@ fn name_pill<'a>(app: &'a App, descending: bool) -> El<'a> {
         .style(styles::row_button(app.look, p.on, false, 16.0))
         .on_press(Message::ToggleSortDir);
     let press = tip(press, s::reverse_order(), p, tooltip::Position::Bottom);
-    container(press)
+    let pill = container(press)
         .height(Length::Fixed(34.0))
         .center_y(Length::Fixed(34.0))
-        .style(styles::outlined_box(Color::TRANSPARENT, p.line, 17.0))
-        .into()
+        .style(styles::outlined_box(Color::TRANSPARENT, p.line, 17.0));
+    let icons = 2.0 * (12.0 + 16.0 + 6.0);
+    (pill.into(), icons + width_of(s::name(), PILL))
 }
 
-/// The sort control; without a direction (`None`: Custom order) there is no arrow to press.
-pub(super) fn sort_pill_dir<'a>(app: &'a App, field: &str, descending: Option<bool>) -> El<'a> {
+/// The sort control and its width; without a direction (`None`: Custom order) there is no arrow
+/// to press.
+pub(super) fn sort_pill_dir<'a>(
+    app: &'a App,
+    field: &str,
+    descending: Option<bool>,
+) -> (El<'a>, f32) {
     let p = app.look.p;
+    let width = 12.0 + 16.0 + 6.0 + width_of(field, PILL) + 10.0;
     let open = anchor(
         button(
             container(
                 row![
                     icon(Icon::Sort, 16.0, p.dim, false),
-                    label(field.to_string(), Type::new(13.0, 18.0, MEDIUM), p.on)
+                    label(field.to_string(), PILL, p.on)
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -276,11 +303,11 @@ pub(super) fn sort_pill_dir<'a>(app: &'a App, field: &str, descending: Option<bo
         |r: Rectangle| Message::Menu(MenuKind::Sort, r),
     );
     let Some(descending) = descending else {
-        return container(open)
+        let pill = container(open)
             .height(Length::Fixed(34.0))
             .center_y(Length::Fixed(34.0))
-            .style(styles::outlined_box(Color::TRANSPARENT, p.line, 17.0))
-            .into();
+            .style(styles::outlined_box(Color::TRANSPARENT, p.line, 17.0));
+        return (pill.into(), width);
     };
     let arrow = button(
         container(icon(
@@ -303,7 +330,7 @@ pub(super) fn sort_pill_dir<'a>(app: &'a App, field: &str, descending: Option<bo
         .width(Length::Fixed(1.0))
         .height(Length::Fixed(16.0))
         .style(styles::line(p.line));
-    container(
+    let pill = container(
         row![
             open,
             divider,
@@ -313,8 +340,8 @@ pub(super) fn sort_pill_dir<'a>(app: &'a App, field: &str, descending: Option<bo
     )
     .height(Length::Fixed(34.0))
     .center_y(Length::Fixed(34.0))
-    .style(styles::outlined_box(Color::TRANSPARENT, p.line, 17.0))
-    .into()
+    .style(styles::outlined_box(Color::TRANSPARENT, p.line, 17.0));
+    (pill.into(), width + 1.0 + 34.0)
 }
 
 /// The page with its cloud behind the header.

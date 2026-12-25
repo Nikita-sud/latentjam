@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use iced::advanced::layout::{Layout, Limits};
 use iced::advanced::widget::{Id, Operation, Tree};
-use iced::{Rectangle, Size};
+use iced::{Point, Rectangle, Size};
 
 use super::sound_shots::{deps, renderer, scratch, tracks};
 use crate::app::extra::{BulkScope, Dialog, PlRef, Section, X};
@@ -18,7 +18,7 @@ use crate::app::tagform::{BulkForm, TagForm};
 use crate::app::{App, Message, Page, Panel};
 use crate::i18n::Lang;
 use crate::strings as s;
-use crate::theme::{Type, BODY, CAPTION, MEDIUM, SEMIBOLD};
+use crate::theme::{Type, BODY, CAPTION, MEDIUM, PAGE_TITLE, SEMIBOLD};
 use crate::ui::widgets::clip::width_of;
 
 /// A button's words.
@@ -79,6 +79,12 @@ impl Laid {
             (boxes.iter()).any(|b| b.height > 1.5 * ty.line || b.width + SLACK >= need),
             "{at}: {words:?} needs {need}, has {boxes:?}"
         );
+    }
+
+    /// A round button `size` across lies in `area`.
+    fn round(&self, size: f32, area: Rectangle) -> bool {
+        let is = |v: f32| (v - size).abs() < 0.1;
+        (self.boxes.iter()).any(|b| is(b.width) && is(b.height) && area.contains(b.center()))
     }
 
     /// The button that says `words`, `height` high and wide enough for them.
@@ -409,12 +415,45 @@ fn a_kept_together_playlists_play_button_is_round_in_a_narrow_window() {
             let note = (laid.texts.iter()).any(|(t, ..)| t == s::keep_together_note());
             assert_eq!(note, together, "{width}");
             // The hero's Play is 52 across; the player at the bottom has its own.
-            let round = laid.boxes.iter().any(|b| {
-                b.y < 400.0 && (b.width - 52.0).abs() < 0.1 && (b.height - 52.0).abs() < 0.1
-            });
+            let round = laid.round(52.0, Rectangle::with_size(Size::new(width, 400.0)));
             assert!(round, "{width}, together: {together}");
         }
     }
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_tracks_header_keeps_its_title_and_shuffle_in_a_narrow_window() {
+    use lj_library::{SongSort, SongSortDirection};
+    let root = scratch("fits-header");
+    let r = renderer();
+    let mut a = window(&root);
+    let _ = a.update(Message::Go(Page::Tracks));
+    every_language(&mut a, |a, lang| {
+        for (width, sort) in [
+            (560.0, SongSort::Modified),
+            (560.0, SongSort::Recent),
+            (1280.0, SongSort::Modified),
+        ] {
+            a.size = Size::new(width, 480.0);
+            a.track_sort = (sort, SongSortDirection::Descending);
+            let at = format!("{lang} at {width}");
+            let laid = Laid::of(&r, a);
+            laid.whole(s::tab_tracks(), PAGE_TITLE, &at);
+            // At the header's end, the far side from the sidebar and its buttons.
+            let x = if crate::i18n::rtl() {
+                0.0
+            } else {
+                width - 100.0
+            };
+            let end = Rectangle::new(Point::new(x, 0.0), Size::new(100.0, 100.0));
+            assert!(laid.round(40.0, end), "{at}: Shuffle all is squeezed");
+            let count = s::tracks(a.lib.songs.len());
+            let shown = laid.texts.iter().any(|(t, ..)| *t == count);
+            assert!(shown || width < 1000.0, "{at}: no count");
+        }
+    });
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }
