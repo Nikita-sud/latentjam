@@ -174,6 +174,20 @@ internal object DuplicateMerges {
         return if (merges.keys.removeAll(shown)) encode(merges) else payload.orEmpty()
     }
 
+    /**
+     * [payload] without the merges that lead to a track of [deleted]: the listener deleted the song, and its hidden
+     * copies stay hidden ([SupersededTracks]). One song under another id keeps its line.
+     */
+    fun forgetInto(payload: String?, deleted: Set<TrackId>): String {
+        val merges = readMerges(payload)
+        val map = DuplicateMergeMap(LinkedHashMap(merges))
+        return if (merges.keys.removeAll { copy -> map.survivorOf(copy).let { it in deleted && map.mergedInto(copy, it) } }) {
+            encode(merges)
+        } else {
+            payload.orEmpty()
+        }
+    }
+
     fun read(settings: AppSettings): DuplicateMergeMap = decode(settings.readDuplicateMergesPayload())
 
     /** The merges as they are now and after every change, read off the caller's thread. */
@@ -245,6 +259,7 @@ internal object DuplicateMerges {
      * A request to delete files has ended, and the files of [deleted] are gone. While the system asked the listener
      * their copies were still tracks of the library, neither hidden nor gone, and any look at it meanwhile dropped
      * their merges ([forgetShownIn]): stored again here. The merge of a copy that was not deleted stays dropped.
+     * The merges into a deleted track are dropped ([forgetInto]).
      * [requested] are all the tracks this request was for: another one, of a second window, may still be under way.
      */
     suspend fun deletionEndedIn(
@@ -254,8 +269,10 @@ internal object DuplicateMerges {
     ): Unit = updateLock.withLock {
         val gone = awaitingDeletion.filter { (copy, _) -> copy in deleted }
         awaitingDeletion = awaitingDeletion.filterNot { (copy, _) -> copy in requested }
-        if (gone.isEmpty()) return@withLock
-        store(settings, remember(settings.readDuplicateMergesPayload(), gone))
+        val before = settings.readDuplicateMergesPayload().orEmpty()
+        val left = forgetInto(before, deleted)
+        val after = if (gone.isEmpty()) left else remember(left, gone)
+        if (after != before) store(settings, after)
     }
 
     /**

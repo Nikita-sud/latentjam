@@ -205,6 +205,18 @@ internal class DuplicateMergesTest {
     }
 
     @Test
+    fun aSongDeletedInTheAppTakesTheMergesIntoItAlong() {
+        val merged = DuplicateMerges.remember(null, listOf(id("copy") to id("kept"), id("other") to id("stays")))
+        val after = DuplicateMerges.decode(DuplicateMerges.forgetInto(merged, setOf(id("kept"))))
+        assertEquals(id("copy"), after.survivorOf(id("copy")))
+        assertEquals(id("stays"), after.survivorOf(id("other")))
+        // A copy that is deleted is no such song, and neither is one song under another id.
+        assertEquals(merged, DuplicateMerges.forgetInto(merged, setOf(id("copy"))))
+        val moved = DuplicateMerges.rememberSuperseded(null, listOf(id("old") to id("new")))
+        assertEquals(moved, DuplicateMerges.forgetInto(moved, setOf(id("new"))))
+    }
+
+    @Test
     fun aDeletionThatEndsLeavesTheMergesOfTheOthersUnderWay() = runTest {
         // One merge waits for the system's answer; another, and a song that no merge named, are deleted meanwhile.
         val settings = MergeSettings()

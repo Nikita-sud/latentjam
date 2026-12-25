@@ -219,6 +219,35 @@ internal class SupersededTracksTest {
     }
 
     @Test
+    fun aCopyHiddenByAMergeComesBackWhenTheTrackThatStoodForItIsGone() = runTest {
+        val kept = kept()
+        val library = object : MusicLibrary by Library(listOf(pair("original", "copy"))) {
+            var hidden = setOf(id("copy"))
+            override suspend fun hiddenTrackIds() = hidden
+            override suspend fun unhide(trackId: TrackId) { hidden = hidden - trackId }
+        }
+        var rescans = 0
+        val merges = DuplicateMerges.decode(DuplicateMerges.remember(null, listOf(id("copy") to id("original"))))
+        val mover = SupersededTracks(
+            library, kept.playlists, kept.favorites, kept.history, merges = { merges }, onShownAgain = { rescans++ },
+        )
+
+        // The scan that found the pair does not list the hidden copy: it is shown again, and the pair waits.
+        mover.settle(authoritative = true, shown = { it != id("copy") })
+        assertEquals(emptySet(), library.hidden)
+        assertEquals(1, rescans)
+        assertEquals(listOf(pair("original", "copy")), library.supersededTracks())
+        assertEquals(3, kept.plays("original"))
+
+        mover.settle(authoritative = true)
+        assertEquals(listOf("a", "copy", "b"), kept.rows("Morning"))
+        assertEquals(ids("a", "copy"), kept.favorites.all())
+        assertEquals(4, kept.plays("copy"))
+        assertEquals(emptyList(), library.supersededTracks())
+        assertEquals(1, rescans)
+    }
+
+    @Test
     fun aSuccessorInAFolderSwitchedOffWaitsUntilItIsShown() = runTest {
         // The files were moved into a folder the listener switched off as a source: the copy is in no list. Nothing
         // is moved onto it, and the pair is not settled either: switched on again, the folder brings the track

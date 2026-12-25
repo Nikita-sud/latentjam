@@ -9,6 +9,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import io.github.nikitasud.latentjam.history.Favorites
 import io.github.nikitasud.latentjam.history.ListenEvent
 import io.github.nikitasud.latentjam.history.ListeningHistory
@@ -34,7 +35,8 @@ import kotlinx.coroutines.withContext
  * listens are the app's, and move here, as they do when duplicate copies are merged ([mergeDuplicateGroup]).
  *
  * Nothing is hidden and no file is touched, and a pair either of whose tracks the listener hid is left as it is,
- * unless the two are one file that the system numbered anew ([SupersededTrack.sameFile]).
+ * unless the two are one file that the system numbered anew ([SupersededTrack.sameFile]), or it was a duplicate merge
+ * that hid the successor: then it is shown again, and takes over at the next scan.
  * Every step can be repeated: a pair is acknowledged to the library only after all that was kept for it has moved,
  * so a process that died in between, or a playlist that was edited under the rewrite, leaves the pair to the next
  * scan, which moves what is left and nothing twice.
@@ -56,6 +58,10 @@ internal class SupersededTracks(
      */
     private val onMoved: suspend (List<Pair<TrackId, TrackId>>) -> Unit = {},
     private val favoriteTimes: io.github.nikitasud.latentjam.history.FavoriteTimes? = null,
+    /** Which copy a duplicate merge put into which track. */
+    private val merges: () -> DuplicateMergeMap = { DuplicateMerges.decode(null) },
+    /** Hidden songs were shown again: the library has to be read anew. */
+    private val onShownAgain: () -> Unit = {},
 ) {
     private val mutablePasses = MutableStateFlow(0L)
 
@@ -83,6 +89,7 @@ internal class SupersededTracks(
         // Whether listens moved, or may have: a pass cancelled while the history was written cannot tell.
         var listensMoved = false
         var found = false
+        var shownAgain = false
         val settled = ArrayList<SupersededTrack>()
         // The pairs whose playlist rows and hearts are moved and whose listens are still to move: they move together,
         // in one rewrite of the log, when the pass ends. One rewrite a pair it was: a library reorganised by copying
@@ -106,6 +113,18 @@ internal class SupersededTracks(
                 // Then everything follows, onto a hidden track too: shown again, it is the song it was.
                 val (numberedAnew, copies) = group.partition { it.sameFile }
                 val (leftAlone, moved) = copies.partition { it.gone in hidden || successor in hidden }
+                // Nor so where it was a duplicate merge that hid the successor: the track that is gone stood for it, and
+                // without that one the song would be in no list though its file is there. It is shown again, and the pair
+                // waits for the scan that lists it. A song deleted in LatentJam has no such merge left ([deletionEndedIn]).
+                val stoodFor = if (leftAlone.isEmpty() || successor !in hidden) emptyList() else {
+                    val merged = merges()
+                    leftAlone.filter { it.gone !in hidden && merged.mergedInto(successor, it.gone) }
+                }
+                if (stoodFor.isNotEmpty() && library.stillSuperseded(stoodFor).isNotEmpty()) {
+                    library.unhide(successor)
+                    shownAgain = true
+                    continue
+                }
                 settled += leftAlone
                 val kept = numberedAnew.filter { it.gone !in hidden } + moved
                 if (kept.isEmpty() || (successor !in hidden && !shown(successor))) continue
@@ -170,6 +189,7 @@ internal class SupersededTracks(
                         }
                     }
                     if (listensMoved) onListensMoved()
+                    if (shownAgain) onShownAgain()
                     mutablePasses.value += 1
                 }
             }
@@ -239,6 +259,7 @@ internal fun SupersededTracksEffect(
     request: AutomaticIndexingRequest?,
     playlistsState: PlaylistsState,
 ) {
+    val rescan by rememberUpdatedState(rememberTagWriteAccess()?.coordinator)
     val superseded = remember(library) {
         SupersededTracks(
             library, AppGraph.playlists, AppGraph.favorites, AppGraph.history, AppGraph::noteHistoryImported,
@@ -251,6 +272,8 @@ internal fun SupersededTracksEffect(
                 DuplicateDismissals.moveIn(AppGraph.settings, moved)
             },
             favoriteTimes = AppGraph.favoriteTimes,
+            merges = { DuplicateMerges.read(AppGraph.settings) },
+            onShownAgain = { rescan?.requestRescan() },
         )
     }
     // Also when a scan found a pair and the list of tracks is what it was (see MusicLibrary.supersededChanges).
