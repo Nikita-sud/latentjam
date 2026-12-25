@@ -10,6 +10,9 @@
 //! It takes no input and claims no cursor: the drag under it goes on. There is nothing to draw
 //! when no bubble is given, and the bubble only changes with the drag's own messages, so it
 //! asks for no frame of its own.
+//!
+//! Keys do not reach the row: the slider would take ↑ and ↓ from the list while the pointer
+//! rests on it, and hold the line at a place no release ever ends.
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::overlay;
@@ -110,6 +113,9 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Bubble<'_, Messag
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        if matches!(event, Event::Keyboard(_)) {
+            return;
+        }
         self.content.as_widget_mut().update(
             &mut tree.children[0],
             event,

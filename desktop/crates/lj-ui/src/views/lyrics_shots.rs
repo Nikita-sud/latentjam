@@ -535,10 +535,10 @@ fn a_held_seek_line_shows_the_time_and_the_lyric_line_over_its_handle() {
     assert!(floating(&r, &a).is_empty(), "nothing floats at rest");
 
     // Held at 0:31: line 10 is sung from 0:30.
-    let _ = a.update(Message::SeekPreview(31_000.0));
     let time = crate::strings::time(31_000);
     for big in [false, true] {
         let _ = a.update(Message::BigPlayer(big));
+        let _ = a.update(Message::SeekPreview(31_000.0));
         let shown = floating(&r, &a);
         let words: Vec<&str> = shown.iter().map(|(t, _)| t.as_str()).collect();
         assert_eq!(words, [time.as_str(), "Line 10"], "big: {big}");

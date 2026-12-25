@@ -74,6 +74,15 @@ impl Action {
 /// (`PlayerState::play_number`).
 pub type Play = (Option<String>, Option<i64>);
 
+/// Whether what began in `held` goes on while `now` is shown: the same play.
+fn goes_on(held: &mut Play, now: &Play) -> bool {
+    if held.0 == now.0 && held.1.is_none() {
+        // Pressed while the song was being opened: this is its start.
+        held.1 = now.1;
+    }
+    *held == *now
+}
+
 /// A seek that goes on: an arrow held down, or the wheel turned without a pause.
 ///
 /// It belongs to the play it began in and is spent at an end of the song. A song run to its end
@@ -96,11 +105,7 @@ impl HeldSeek {
         match &mut self.0 {
             None if again => false,
             Some(held) if again && held.forward == forward => {
-                if held.play.0 == play.0 && held.play.1.is_none() {
-                    // Pressed while the song was being opened: this is its start.
-                    held.play.1 = play.1;
-                }
-                held.spent |= held.play != play;
+                held.spent |= !goes_on(&mut held.play, &play);
                 !held.spent
             }
             _ => {
@@ -124,6 +129,49 @@ impl HeldSeek {
     /// Another key was pressed.
     pub fn end(&mut self) {
         self.0 = None;
+    }
+}
+
+/// A seek line on screen, told from the others: in the big player or not, a picture of its own
+/// or not (`crate::patch`), over the blurred cover or not. Another one is another widget, and a
+/// drag of the one before never says that it ended.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SeekLine {
+    pub big: bool,
+    pub picture: bool,
+    pub backdrop: bool,
+}
+
+/// The seek line held by the pointer, from the first place it is dragged to until it is let go.
+///
+/// It belongs to the play it began in, as the phone's (PlayerSeekBar.kt keys the held place on
+/// the song and its row in the queue): once another one is shown, what still comes of the same
+/// drag seeks nothing, its end included.
+#[derive(Debug)]
+pub struct HeldLine {
+    play: Play,
+    line: Option<SeekLine>,
+    lost: bool,
+}
+
+impl HeldLine {
+    pub fn new(play: Play, line: Option<SeekLine>) -> HeldLine {
+        HeldLine {
+            play,
+            line,
+            lost: false,
+        }
+    }
+
+    /// Whether the drag still seeks while `play` is shown.
+    pub fn seeks(&mut self, play: &Play) -> bool {
+        self.lost |= !goes_on(&mut self.play, play);
+        !self.lost
+    }
+
+    /// Whether the line it holds is the one on screen.
+    pub fn is_on(&self, line: Option<SeekLine>) -> bool {
+        self.line == line
     }
 }
 

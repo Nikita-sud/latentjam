@@ -864,6 +864,106 @@ fn an_arrow_held_to_an_end_of_the_song_leaves_what_plays_next_alone() {
     assert_eq!(a.x.stores.favorite_list.len(), 1);
 }
 
+/// A drag of the seek line belongs to the play it began in, and goes with its line.
+#[test]
+fn a_seek_line_held_into_the_next_song_seeks_nothing_there() {
+    let root = scratch("rescan-held-line");
+    let mut a = window(&root, six());
+    let drag = |a: &mut App, ms: f32| {
+        let _ = a.update(Message::SeekPreview(ms));
+        a.seeking
+    };
+    let let_go = |a: &mut App| {
+        let _ = a.update(Message::SeekCommit);
+        assert_eq!(a.seeking, None);
+        a.ps.position_ms
+    };
+    plays(&mut a, "A", 1, 1_000);
+    assert_eq!(drag(&mut a, 8_000.0), Some(8_000.0));
+    plays(&mut a, "A", 1, 2_000);
+    assert_eq!(a.seeking, Some(8_000.0), "the same play goes on");
+    assert_eq!(let_go(&mut a), 8_000);
+
+    // The song ends under the hand: the line shows the next one at once.
+    assert_eq!(drag(&mut a, 9_000.0), Some(9_000.0));
+    plays(&mut a, "B", 2, 500);
+    assert_eq!(a.seeking, None);
+    assert_eq!(drag(&mut a, 9_500.0), None, "the same drag");
+    assert_eq!(let_go(&mut a), 500);
+    // The next drag is this song's own.
+    assert_eq!(drag(&mut a, 4_000.0), Some(4_000.0));
+    assert_eq!(let_go(&mut a), 4_000);
+
+    // Repeat one: the same song begun again is another play.
+    assert_eq!(drag(&mut a, 5_000.0), Some(5_000.0));
+    plays(&mut a, "B", 3, 0);
+    assert_eq!(drag(&mut a, 6_000.0), None);
+    assert_eq!(let_go(&mut a), 0);
+
+    // The big player opens or closes, or the bar gets narrow: the line held is gone, and tells
+    // of no release.
+    assert_eq!(drag(&mut a, 5_000.0), Some(5_000.0));
+    key(&mut a, Action::BigPlayer);
+    assert!(a.big);
+    assert_eq!(a.seeking, None);
+    assert_eq!(drag(&mut a, 6_000.0), Some(6_000.0), "the other line's own");
+    key(&mut a, Action::BigPlayer);
+    assert_eq!(a.seeking, None);
+    assert_eq!(drag(&mut a, 7_000.0), Some(7_000.0));
+    let _ = a.update(Message::Resized(Size::new(700.0, 600.0)));
+    assert_eq!(a.seeking, None);
+    assert_eq!(a.ps.position_ms, 0, "nothing was sought");
+}
+
+/// The seek line is held by the pointer alone: a key or a turn of the wheel with Ctrl over it
+/// sets no place that is never let go.
+#[test]
+fn keys_over_the_seek_line_do_not_hold_it() {
+    use iced::keyboard::{self, key};
+    use iced::{mouse, Event};
+    let root = scratch("rescan-line-keys");
+    let r = renderer();
+    let mut a = window(&root, six());
+    plays(&mut a, "A", 1, 10_000);
+    let clock = (texts(&r, &a).into_iter())
+        .filter(|(t, _)| *t == s::time(10_000))
+        .map(|(_, b)| b)
+        .max_by(|x, y| x.y.total_cmp(&y.y))
+        .expect("the position");
+    let on = Point::new(clock.x + clock.width + 40.0, clock.center_y());
+    let hear = |events: Vec<Event>| {
+        super::sound_shots::hear_any(&r, &a, events.into_iter().map(|e| (e, on)))
+    };
+    let button = |e: mouse::Event| Event::Mouse(e);
+    let said = hear(vec![
+        button(mouse::Event::ButtonPressed(mouse::Button::Left)),
+        button(mouse::Event::ButtonReleased(mouse::Button::Left)),
+    ]);
+    let held = |said: &[Message]| said.iter().any(|m| matches!(m, Message::SeekPreview(_)));
+    assert!(held(&said), "the pointer is on the line: {said:?}");
+    assert!(said.iter().any(|m| matches!(m, Message::SeekCommit)));
+
+    let up = keyboard::Key::Named(key::Named::ArrowUp);
+    let said = hear(vec![Event::Keyboard(keyboard::Event::KeyPressed {
+        key: up.clone(),
+        modified_key: up,
+        physical_key: key::Physical::Code(key::Code::ArrowUp),
+        location: keyboard::Location::Standard,
+        modifiers: keyboard::Modifiers::empty(),
+        text: None,
+        repeat: false,
+    })]);
+    assert!(!held(&said), "{said:?}");
+    let ctrl = keyboard::Modifiers::CTRL;
+    let delta = mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 };
+    let said = hear(vec![
+        Event::Keyboard(keyboard::Event::ModifiersChanged(ctrl)),
+        button(mouse::Event::WheelScrolled { delta }),
+    ]);
+    assert!(!held(&said), "{said:?}");
+    assert!(said.iter().any(|m| matches!(m, Message::SeekWheel(_))));
+}
+
 /// A flick over the seek line goes on by itself; it too ends with the song.
 #[test]
 fn the_wheel_turned_to_the_end_of_the_song_leaves_the_next_one_alone() {

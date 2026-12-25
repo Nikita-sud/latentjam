@@ -445,8 +445,10 @@ pub struct App {
     /// The search engine's state (`search`).
     pub searching: search::Searching,
     pub ps: PlayerState,
-    /// Where the seek line is held while it is dragged (ms).
+    /// Where the seek line is held while it is dragged (ms), and the drag itself: one that began
+    /// in a song before this one goes on with no place.
     pub seeking: Option<f32>,
+    pub held_line: Option<keys::HeldLine>,
     /// The seek of an arrow held down, and that of the wheel over the seek line with the time of
     /// its last turn (`Clock::steady_ms`).
     pub seek_key: keys::HeldSeek,
@@ -638,6 +640,7 @@ impl App {
             search: String::new(),
             searching: Default::default(),
             seeking: None,
+            held_line: None,
             seek_key: keys::HeldSeek::default(),
             seek_wheel: keys::HeldSeek::default(),
             wheel_at: None,
@@ -1077,6 +1080,20 @@ impl App {
                     self.menu.is_none() && self.x.dialog.is_none() && self.x.snack.is_none()
                 }
             }
+    }
+
+    /// The seek line on screen that can be held; the narrow bar's only shows.
+    pub(super) fn seek_line(&self) -> Option<keys::SeekLine> {
+        if self.ps.track.is_none()
+            || (!self.big && self.frame().mode == crate::ui::layout::Mode::Narrow)
+        {
+            return None;
+        }
+        Some(keys::SeekLine {
+            big: self.big,
+            picture: self.picture_on(),
+            backdrop: self.big && self.backdrop().is_some(),
+        })
     }
 
     /// The positions between which the window shows the same, the seek line and clock aside:
