@@ -198,6 +198,10 @@ impl Dialog {
     pub(super) fn holds_work(&self) -> bool {
         match self {
             Dialog::Name { .. }
+            | Dialog::EqPreset(
+                super::eq_presets::EqDialog::Save { .. }
+                | super::eq_presets::EqDialog::Rename { .. },
+            )
             | Dialog::Tags { saving: true, .. }
             | Dialog::Bulk { saving: true, .. } => true,
             Dialog::Bulk { form: Some(f), .. } if f.result.is_some() => true,
@@ -1206,7 +1210,7 @@ impl App {
             Edit::Artwork { .. } => {
                 eprintln!("[ui] playlist cover not saved: {e}");
                 self.playlist_cover_written(&w.edit, false);
-                self.show_snack(s::playlist_cover_error().to_string())
+                self.tell_result(s::playlist_cover_error().to_string())
             }
             // The dialog comes back with the name typed, and says so.
             Edit::Create { new, named: true } if self.x.dialog.is_none() && !new.is_empty() => {

@@ -196,7 +196,7 @@ impl App {
                 self.x.cover_edit.busy = false;
                 match reference {
                     Some(r) => self.set_playlist_cover(&id, Some(r)),
-                    None => self.show_snack(s::playlist_cover_error().to_string()),
+                    None => self.tell_result(s::playlist_cover_error().to_string()),
                 }
             }
             Ce::PlaylistReset(id) => {
@@ -225,7 +225,7 @@ impl App {
             Err(e) => {
                 eprintln!("[ui] playlist cover not saved: {e}");
                 self.discard_unused_cover(reference.as_deref());
-                self.show_snack(s::playlist_cover_error().to_string())
+                self.tell_result(s::playlist_cover_error().to_string())
             }
         }
     }

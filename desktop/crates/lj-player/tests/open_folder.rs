@@ -115,3 +115,21 @@ fn descending_stops_at_the_file_limit() {
     assert_eq!(got[0], dir.join("A").join("0.mp3"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A long walk calls back on the way, so that the song playing is fed.
+#[test]
+fn a_walk_through_many_folders_calls_back_in_each() {
+    let dir = scratch("walk");
+    for i in 0..50 {
+        let album = dir.join(format!("album {i}"));
+        std::fs::create_dir_all(&album).unwrap();
+        std::fs::write(album.join("song.mp3"), b"x").unwrap();
+    }
+    let mut calls = 0;
+    let paths = std::slice::from_ref(&dir);
+    let got = lj_player::expand_opened_with(paths, &mut || calls += 1);
+    assert_eq!(got.len(), 50);
+    assert_eq!(got, lj_player::expand_opened(paths));
+    assert!(calls >= 50, "{calls}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

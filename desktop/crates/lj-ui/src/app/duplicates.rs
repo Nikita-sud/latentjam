@@ -1620,7 +1620,7 @@ impl App {
                     }
                     Err(()) => {
                         self.dups.failed = true;
-                        self.show_snack(s::manage_failed().to_string())
+                        self.tell_result(s::manage_failed().to_string())
                     }
                 }
             }

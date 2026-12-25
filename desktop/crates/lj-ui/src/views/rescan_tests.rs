@@ -800,6 +800,31 @@ fn a_playlist_file_waits_for_the_dialog_that_holds_work() {
         let _ = a.update(Message::X(X::Cancel));
         assert!(a.x.dialog.is_none());
     }
+    // A preset's name being typed.
+    let value = "Mine".to_string();
+    let save = crate::app::eq_presets::EqDialog::Save { value };
+    a.x.dialog = Some(Dialog::EqPreset(save));
+    let m = offer(&a, &root, "three.m3u");
+    let _ = a.update(m);
+    assert!(matches!(a.x.dialog, Some(Dialog::EqPreset(_))));
+    let _ = a.update(Message::X(X::Cancel));
+    assert!(matches!(a.x.dialog, Some(Dialog::M3u(_))));
+}
+
+/// The end of a job started before does not take the Undo of what was done meanwhile.
+#[test]
+fn a_finished_save_leaves_the_undo_on_screen() {
+    use crate::app::extra::Undo;
+    use crate::app::interrupted::{Finished, Is};
+    let root = scratch("rescan-undo-stays");
+    let mut a = window(&root, six());
+    let _ = a.snack("Hidden".into(), Some(Undo::Hide(vec!["id".into()])));
+    let done = Arc::new(vec![("k".into(), Finished::Restored)]);
+    let _ = a.update(Message::Interrupted(Is::Finished(done)));
+    let snack = a.x.snack.as_ref().unwrap();
+    assert!(snack.undo.is_some());
+    assert!(snack.text.starts_with("Hidden\n"), "{}", snack.text);
+    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]

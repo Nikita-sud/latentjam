@@ -78,7 +78,9 @@ impl Resampler {
         let want = (self.frames_in * self.to_rate).div_ceil(self.from_rate);
         // Silence pushes the remaining sound through; the surplus is cut off below.
         let mut rounds = 0;
-        while self.frames_out < want && rounds < 64 {
+        // Rates with no divisor in common go in blocks as long as the rate itself.
+        let most = 64 + 4 * self.from_rate as usize / CHUNK_FRAMES;
+        while self.frames_out < want && rounds < most {
             let need = self.inner.input_frames_next() * ch;
             let fill = need.saturating_sub(self.pending.len()).max(ch);
             self.pending.extend(std::iter::repeat_n(0.0, fill));
@@ -150,6 +152,24 @@ mod tests {
         out.clear();
         remix(&[1.0, 2.0], 2, 3, &mut out);
         assert_eq!(out, vec![1.0, 2.0, 0.0]);
+    }
+
+    /// Rates with nothing in common: the end of the song comes out too.
+    #[test]
+    fn resampler_ends_whole_at_an_odd_rate() {
+        for (from, to) in [(48_001u32, 44_100u32), (44_099, 48_000), (88_199, 48_000)] {
+            let frames = from as usize * 7 / 2;
+            let mut r = Resampler::new(from, to, 1).unwrap();
+            let mut out = Vec::new();
+            r.process(&vec![0.5; frames], &mut out);
+            r.finish(&mut out);
+            let want = (frames as u64 * u64::from(to)).div_ceil(u64::from(from)) as usize;
+            assert_eq!(out.len(), want, "{from} to {to}");
+            assert!(
+                out[want - 200] > 0.4,
+                "{from} to {to}: the sound ends early"
+            );
+        }
     }
 
     /// The treble of a file with a very high rate comes through, on time and at its level.

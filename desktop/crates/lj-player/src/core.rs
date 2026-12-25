@@ -1691,7 +1691,8 @@ impl PlayerCore {
     /// its real start.
     fn adopt_library_tracks(&mut self) {
         let (queue, index) = self.queue_and_index();
-        let mut found: Vec<(String, TrackDescriptor)> = Vec::new();
+        // By file; `None` for one looked for and not found.
+        let mut found: HashMap<String, Option<TrackDescriptor>> = HashMap::new();
         let candidates: Vec<String> = queue
             .iter()
             .chain(self.source_queue.iter())
@@ -1699,30 +1700,26 @@ impl PlayerCore {
             .filter_map(|t| t.audio_uri.clone())
             .collect();
         for uri in candidates {
-            if found.iter().any(|(u, _)| *u == uri) {
+            if found.contains_key(&uri) {
                 continue;
             }
             let own = self.library_track(&track_key(Path::new(&uri)));
             let copy = self.added_files.get(&uri).cloned();
-            if let Some(d) = own.or_else(|| self.library_track(&copy?)) {
-                found.push((uri, d));
-            }
+            let track = own.or_else(|| self.library_track(&copy?));
+            found.insert(uri, track);
         }
-        if found.is_empty() {
+        if found.values().all(Option::is_none) {
             return;
         }
         let swap = |t: &TrackDescriptor| -> Option<TrackDescriptor> {
             if !is_temporary_track_id(&t.id.0) {
                 return None;
             }
-            let uri = t.audio_uri.as_ref()?;
-            found.iter().find(|(u, _)| u == uri).map(|(_, d)| d.clone())
+            found.get(t.audio_uri.as_ref()?)?.clone()
         };
-        let mut renames: Vec<(TrackId, TrackId)> = Vec::new();
+        let mut renames: HashMap<TrackId, TrackId> = HashMap::new();
         let mut note = |from: &TrackId, to: &TrackId| {
-            if !renames.iter().any(|(f, _)| f == from) {
-                renames.push((from.clone(), to.clone()));
-            }
+            renames.entry(from.clone()).or_insert_with(|| to.clone());
         };
         let mut changed = false;
         let new_queue: Vec<TrackDescriptor> = queue
@@ -1823,7 +1820,7 @@ impl PlayerCore {
     /// with `play(listOf(track), 0)`); one the library does not hold is a temporary track. When none
     /// of them can be played, the queue there is (at launch, the saved one) stays.
     fn open_files(&mut self, paths: &[PathBuf]) {
-        let paths = expand_opened(paths);
+        let paths = expand_opened_with(paths, &mut || self.feed_song());
         let artists = std::mem::take(&mut self.opened_artists);
         // The artists' source changed: the details are made again even for the same track.
         self.media_details_key = None;
@@ -2766,20 +2763,25 @@ pub const OPEN_LIMIT: usize = 5000;
 /// single files only, so the folder rule is the desktop's own; it plays them as a temporary
 /// queue like any opened file (library files keep their library identity).
 pub fn expand_opened(paths: &[PathBuf]) -> Vec<PathBuf> {
+    expand_opened_with(paths, &mut || {})
+}
+
+/// [`expand_opened`], calling `between` again and again on the way: a drive may take seconds.
+pub fn expand_opened_with(paths: &[PathBuf], between: &mut dyn FnMut()) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for path in paths {
         if !path.is_dir() {
             out.push(path.clone());
             continue;
         }
-        let (dirs, files) = folder_entries(path);
+        let (dirs, files) = folder_entries(path, between);
         if !files.is_empty() {
             out.extend(files.into_iter().take(OPEN_LIMIT));
             continue;
         }
         let mut found = Vec::new();
         for dir in dirs {
-            descend(&dir, 1, &mut found);
+            descend(&dir, 1, &mut found, between);
         }
         out.extend(found);
     }
@@ -2787,33 +2789,40 @@ pub fn expand_opened(paths: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 /// The files under `dir` (at `depth` below the opened folder): sub-folders first, then its own.
-fn descend(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+fn descend(dir: &Path, depth: usize, out: &mut Vec<PathBuf>, between: &mut dyn FnMut()) {
     if depth > OPEN_DEPTH || out.len() >= OPEN_LIMIT {
         return;
     }
-    let (dirs, files) = folder_entries(dir);
+    let (dirs, files) = folder_entries(dir, between);
     for sub in dirs {
-        descend(&sub, depth + 1, out);
+        descend(&sub, depth + 1, out, between);
     }
     let room = OPEN_LIMIT.saturating_sub(out.len());
     out.extend(files.into_iter().take(room));
 }
 
 /// A folder's sub-folders and audio files, each in natural name order, hidden ones left out.
-fn folder_entries(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+fn folder_entries(dir: &Path, between: &mut dyn FnMut()) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    between();
     let Ok(entries) = std::fs::read_dir(dir) else {
         return (Vec::new(), Vec::new());
     };
     let (mut dirs, mut files) = (Vec::new(), Vec::new());
-    for p in entries.filter_map(|e| e.ok()).map(|e| e.path()) {
+    for (i, entry) in entries.filter_map(|e| e.ok()).enumerate() {
+        if i % 64 == 63 {
+            between();
+        }
+        let p = entry.path();
         if p.file_name()
             .is_some_and(|n| n.to_string_lossy().starts_with('.'))
         {
             continue;
         }
-        if p.is_dir() {
+        // The folder's listing tells the kind; only a link is followed.
+        let kind = entry.file_type().ok().filter(|k| !k.is_symlink());
+        if kind.map_or_else(|| p.is_dir(), |k| k.is_dir()) {
             dirs.push(p);
-        } else if p.is_file() && is_audio_file(&p) {
+        } else if is_audio_file(&p) && kind.map_or_else(|| p.is_file(), |k| k.is_file()) {
             files.push(p);
         }
     }

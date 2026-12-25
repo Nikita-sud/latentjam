@@ -749,7 +749,7 @@ impl App {
                 self.send(Command::HoldHistory(false));
                 let text = outcome_text(&r.outcome, &r.kept, &r.merged);
                 if !r.outcome.reload_app {
-                    return self.show_snack(text);
+                    return self.tell_result(text);
                 }
                 // Read anew from the files (the stores keep what they read): the revisions move on,
                 // so SMART and For You take the restored lists.

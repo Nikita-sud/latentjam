@@ -22,7 +22,8 @@ mod source;
 mod state;
 
 pub use crate::core::{
-    expand_opened, read_artwork, Clock, Listener, PlayerConfig, PlayerCore, OPEN_DEPTH, OPEN_LIMIT,
+    expand_opened, expand_opened_with, read_artwork, Clock, Listener, PlayerConfig, PlayerCore,
+    OPEN_DEPTH, OPEN_LIMIT,
 };
 pub use player::Player;
 pub use queue_row::QueueRow;

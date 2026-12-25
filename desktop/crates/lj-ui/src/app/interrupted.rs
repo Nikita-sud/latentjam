@@ -761,7 +761,7 @@ impl App {
                     tasks.push(self.start_scan());
                 }
                 if let Some(words) = finish_words(&results) {
-                    tasks.push(self.show_snack(words));
+                    tasks.push(self.tell_result(words));
                 }
                 Task::batch(tasks)
             }
@@ -816,7 +816,7 @@ impl App {
                     tasks.push(self.start_scan());
                 }
                 if let Some(words) = forget_words(&forgot) {
-                    tasks.push(self.show_snack(words));
+                    tasks.push(self.tell_result(words));
                 }
                 Task::batch(tasks)
             }

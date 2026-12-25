@@ -167,12 +167,11 @@ impl App {
             patch::Mode::Over => punched(self.patch.clone(), None, true, base).into(),
         };
         let mut layers: Vec<El<'_>> = vec![base];
-        if let Some(snack) = dialogs::snackbar(self, &f) {
-            layers.push(snack);
-        }
-        if let Some(d) = dialogs::view(self, &f) {
-            layers.push(d);
-        }
+        // Each has its place whether it shows or not: a layer is known by its place, and a
+        // message that comes or goes must not take the keyboard from the form above it.
+        let nothing = || -> El<'_> { Space::new().into() };
+        layers.push(dialogs::snackbar(self, &f).unwrap_or_else(nothing));
+        layers.push(dialogs::view(self, &f).unwrap_or_else(nothing));
         if let Some(m) = &self.menu {
             // A click outside the menu closes it.
             layers.push(

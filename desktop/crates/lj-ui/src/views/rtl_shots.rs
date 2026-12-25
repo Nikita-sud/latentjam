@@ -569,6 +569,33 @@ fn the_window_turns_with_its_language_and_keeps_its_state() {
     assert_eq!(state(&mut s), kept);
 }
 
+/// A message that comes or goes leaves the keyboard in the field being typed in.
+#[test]
+fn a_message_leaves_the_keyboard_in_the_dialog() {
+    let mut s = Stage::new("dialog-keyboard", Size::new(1280.0, 800.0));
+    s.a.x.dialog = Some(Dialog::Name {
+        rename: None,
+        songs: Vec::new(),
+        value: "Ro".into(),
+        failed: false,
+    });
+    let field = Id::new(crate::app::extra::DIALOG_FIELD);
+    let mut focus = iced::advanced::widget::operation::focusable::focus::<()>(field.clone());
+    s.operate(&mut iced::advanced::widget::operation::black_box(
+        &mut focus,
+    ));
+    let focused = |s: &mut Stage| {
+        let mut seen = Seen::default();
+        s.operate(&mut seen);
+        seen.focused
+    };
+    assert_eq!(focused(&mut s), [field.clone()]);
+    let _ = s.a.snack("Saved".into(), None);
+    assert_eq!(focused(&mut s), [field.clone()], "it came");
+    s.a.x.snack = None;
+    assert_eq!(focused(&mut s), [field], "it went");
+}
+
 /// For You's rows start at the right and go on to the left, by the wheel, the arrows and keys.
 #[test]
 fn a_row_of_cards_goes_on_to_the_left() {
