@@ -8,7 +8,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use iced::futures::StreamExt as _;
 use iced::widget::operation;
@@ -22,6 +22,7 @@ use lj_library::{
     PlaylistTrackChange, SongSortDirection,
 };
 use lj_player::{ClearOutcome, Command, PlayerErrorKind};
+use lj_tags::TagSnapshot;
 
 use super::data::{Plays, Stores};
 use super::library::{Lib, Sections};
@@ -151,6 +152,9 @@ pub enum Dialog {
         error: Option<String>,
         saving: bool,
         discard: bool,
+        /// Goes with the dialog, however it closes: the thread that reads the files for it holds
+        /// a weak one and stops ([`read_for_bulk`]).
+        reading: Arc<()>,
     },
     /// Turning the history off: keep or delete what is there.
     HistoryOff,
@@ -2424,6 +2428,8 @@ impl App {
                         move |r| xm(X::TagsReady(g, r)),
                     );
                 }
+                let reading = Arc::new(());
+                let open = Arc::downgrade(&reading);
                 self.x.dialog = Some(Dialog::Bulk {
                     count: files.len(),
                     scope: BulkScope::Tracks,
@@ -2431,24 +2437,10 @@ impl App {
                     error: None,
                     saving: false,
                     discard: false,
+                    reading,
                 });
                 blocking(
-                    move || {
-                        let (mut read, mut unread) = (Vec::new(), Vec::new());
-                        for (p, id) in files {
-                            match tagform::read(&p) {
-                                Ok(s) => read.push((p, id, s)),
-                                Err(why) => unread.push((id, why)),
-                            }
-                        }
-                        let mut form = BulkForm::new(read);
-                        form.left_out.extend(unread);
-                        if form.files.is_empty() {
-                            Err(s::bulk_nothing().to_string())
-                        } else {
-                            Ok(Box::new(form))
-                        }
-                    },
+                    move || read_for_bulk(files, &open, tagform::read),
                     move |r| xm(X::BulkReady(g, r)),
                 )
             }
@@ -2574,6 +2566,12 @@ impl App {
             }
             X::Saved(g, results) => {
                 self.forget_outside_key();
+                // The playing song may be one of them. Its words now stay until these are read.
+                let lyrics = if results.iter().any(|r| *r != Saved::Nothing) {
+                    self.load_lyrics()
+                } else {
+                    Task::none()
+                };
                 // The save's files are closed: the journal is read again, and swept.
                 if g == self.x.dialog_for {
                     if let Some(Dialog::Tags { saving, .. }) | Some(Dialog::Bulk { saving, .. }) =
@@ -2583,6 +2581,7 @@ impl App {
                     }
                 }
                 let saves = self.update_interrupted(super::interrupted::Is::Refresh);
+                let saves = Task::batch([saves, lyrics]);
                 if g != self.x.dialog_for {
                     return saves;
                 }
@@ -2668,7 +2667,7 @@ impl App {
                         self.rebuild();
                         Task::none()
                     }
-                    Some(Undo::Duplicates(undone)) => self.undo_duplicates(undone),
+                    Some(Undo::Duplicates(undone)) => self.undo_duplicates(undone, snack.text),
                     Some(Undo::Favorites(change)) => {
                         match self.x.stores.undo_favorites(&change) {
                             Ok(true) => {}
@@ -3076,6 +3075,7 @@ impl App {
                 error,
                 saving: false,
                 discard,
+                reading,
             }) => {
                 if !form.can_save() {
                     self.x.dialog = Some(Dialog::Bulk {
@@ -3085,6 +3085,7 @@ impl App {
                         error,
                         saving: false,
                         discard,
+                        reading,
                     });
                     return Task::none();
                 }
@@ -3100,6 +3101,7 @@ impl App {
                     error: None,
                     saving: true,
                     discard: false,
+                    reading,
                 });
                 let g = self.x.dialog_for;
                 let recovery = self.deps.dirs.data.join("tag-recovery");
@@ -3297,6 +3299,32 @@ impl App {
     }
 }
 
+/// The form of the editor of several files, from the tags `read` finds in them. Once the dialog
+/// that waits for it is gone (`open`) no further file is read, and the answer reaches nobody.
+fn read_for_bulk(
+    files: Vec<(PathBuf, String)>,
+    open: &Weak<()>,
+    read: impl Fn(&Path) -> Result<TagSnapshot, String>,
+) -> Result<Box<BulkForm>, String> {
+    let (mut found, mut unread) = (Vec::new(), Vec::new());
+    for (p, id) in files {
+        if open.strong_count() == 0 {
+            return Err(s::tag_stopped().to_string());
+        }
+        match read(&p) {
+            Ok(tags) => found.push((p, id, tags)),
+            Err(why) => unread.push((id, why)),
+        }
+    }
+    let mut form = BulkForm::new(found);
+    form.left_out.extend(unread);
+    if form.files.is_empty() {
+        Err(s::bulk_nothing().to_string())
+    } else {
+        Ok(Box::new(form))
+    }
+}
+
 pub const DIALOG_FIELD: &str = "dialog-field";
 
 /// Where Folders starts: the tree's root, or below it while a folder holds nothing but one other
@@ -3348,6 +3376,31 @@ pub fn preamp_step(current: i32, wanted: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_editor_of_several_files_reads_none_further_once_it_is_closed() {
+        let files = || -> Vec<(PathBuf, String)> {
+            (0..3)
+                .map(|i| (PathBuf::from(format!("{i}.mp3")), i.to_string()))
+                .collect()
+        };
+        let asked = std::cell::Cell::new(0);
+        let dialog = std::cell::RefCell::new(Some(Arc::new(())));
+        let open = Arc::downgrade(dialog.borrow().as_ref().unwrap());
+        let count = |_: &Path| {
+            asked.set(asked.get() + 1);
+            Err::<TagSnapshot, _>(String::new())
+        };
+        assert!(read_for_bulk(files(), &open, count).is_err());
+        assert_eq!(asked.replace(0), 3);
+        // Closed while the first file is read.
+        let closed = |p: &Path| {
+            drop(dialog.take());
+            count(p)
+        };
+        assert!(read_for_bulk(files(), &open, closed).is_err());
+        assert_eq!(asked.get(), 1);
+    }
 
     #[test]
     fn a_file_that_is_not_shown_says_why() {

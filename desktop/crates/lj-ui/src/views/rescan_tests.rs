@@ -667,6 +667,7 @@ fn a_dialogs_buttons_fit_in_every_language() {
                 recommended: false,
                 delete_files: false,
                 can_delete: false,
+                error: None,
             }))
         }),
         Box::new(|| {

@@ -864,6 +864,12 @@ it: LatentJam è già in esecuzione con la cartella dati %1$s, quindi questa cop
 en: Duplicates are being merged. Nothing was changed; try again in a moment.
 it: Unione dei duplicati in corso. Non è stato modificato nulla; riprova tra un momento.
 
+[transfer_busy]
+## In the merge question of Audio duplicates, or a snackbar: a merge of duplicates or its Undo was
+## asked for while a backup is saved or restored, or a listening history is imported.
+en: A backup, a restore or an import is running. Nothing was changed; try again when it has finished.
+it: È in corso un backup, un ripristino o un’importazione. Non è stato modificato nulla; riprova al termine.
+
 [m3u_exported_left_out]
 ## After "Export as M3U" wrote the file, when some of the list's tracks have no file on this
 ## computer (gone, on a drive not connected, or a phone's track that was never here) and are not

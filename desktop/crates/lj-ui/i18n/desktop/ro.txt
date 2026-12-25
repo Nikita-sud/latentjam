@@ -867,6 +867,12 @@ ro: LatentJam rulează deja cu dosarul de date %1$s, așa că această copie nu 
 en: Duplicates are being merged. Nothing was changed; try again in a moment.
 ro: Duplicatele se unesc acum. Nu s-a schimbat nimic; încearcă din nou peste câteva momente.
 
+[transfer_busy]
+## In the merge question of Audio duplicates, or a snackbar: a merge of duplicates or its Undo was
+## asked for while a backup is saved or restored, or a listening history is imported.
+en: A backup, a restore or an import is running. Nothing was changed; try again when it has finished.
+ro: O copiere de rezervă, o restaurare sau un import este în curs. Nu s-a schimbat nimic; încearcă din nou după ce se termină.
+
 [m3u_exported_left_out]
 ## After "Export as M3U" wrote the file, when some of the list's tracks have no file on this
 ## computer (gone, on a drive not connected, or a phone's track that was never here) and are not

@@ -5,8 +5,10 @@
 //! used at the next start. `LATENTJAM_WINDOW=WxH` sets the size for checks (and the position is
 //! then left to the system), as `LATENTJAM_THEME` does for the theme.
 
+use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 pub const FILE: &str = "window.txt";
 
@@ -20,6 +22,21 @@ pub struct Place {
 
 /// Sizes beyond this are a damaged file, not a window.
 const MAX_SIDE: f32 = 16_384.0;
+
+/// Windows says a minimised window is at (-32000, -32000) in pixels, which is no place on a screen.
+/// Its largest scaling is 500 %, which makes that -6400 here; no window is this far both left of
+/// and above the main screen.
+const FAR_OFF: f32 = -5_000.0;
+
+/// Whether a window can have this size: Windows says a minimised one has none.
+pub fn is_size(width: f32, height: f32) -> bool {
+    width >= 1.0 && height >= 1.0
+}
+
+/// Whether a window's corner can be here, on a screen left of or above the main one too.
+pub fn is_position(x: f32, y: f32) -> bool {
+    x > FAR_OFF || y > FAR_OFF
+}
 
 impl Place {
     /// "1280x800" or "1280x800+120+64" (the position may be negative on a screen left of or
@@ -57,6 +74,7 @@ impl Place {
                 let y: f32 = nums[1].parse().ok()?;
                 (x.is_finite() && y.is_finite() && x.abs() < 100_000.0 && y.abs() < 100_000.0)
                     .then_some((x, y))
+                    .filter(|&(x, y)| is_position(x, y))
             }
         };
         Some(Place {
@@ -122,6 +140,25 @@ pub fn save(data: &Path, place: &Place) -> std::io::Result<()> {
     std::fs::rename(&tmp, &target)
 }
 
+/// The places not saved yet, by the data folder they go to.
+static NOTED: Mutex<BTreeMap<PathBuf, Place>> = Mutex::new(BTreeMap::new());
+
+/// Keeps `place` to be saved by the next [`save_noted`].
+pub fn note(data: &Path, place: Place) {
+    let mut noted = NOTED.lock().unwrap_or_else(PoisonError::into_inner);
+    noted.insert(data.to_path_buf(), place);
+}
+
+/// Saves the place last noted for `data`, unless it is saved already.
+pub fn save_noted(data: &Path) {
+    let mut noted = NOTED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(place) = noted.remove(data) {
+        if let Err(e) = save(data, &place) {
+            eprintln!("[ui] window place not saved: {e}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,6 +189,17 @@ mod tests {
         assert_eq!((p.width, p.height), MIN);
         let p = Place::parse("99999x99999", MIN).unwrap();
         assert_eq!(p.width, MAX_SIDE);
+    }
+
+    #[test]
+    fn a_minimised_window_has_no_size_and_no_place() {
+        assert!(!is_size(0.0, 0.0) && !is_size(800.0, 0.0) && is_size(800.0, 600.0));
+        // As Windows reports it, at 100 % and at its largest scaling, 500 %.
+        assert!(!is_position(-32_000.0, -32_000.0) && !is_position(-6_400.0, -6_400.0));
+        assert!(is_position(-3_840.0, -2_160.0));
+        assert!(is_position(-12_000.0, 40.0) && is_position(40.0, -12_000.0));
+        let p = Place::parse("1000x700-32000-32000", MIN).unwrap();
+        assert_eq!((p.width, p.height, p.at), (1000.0, 700.0, None));
     }
 
     #[test]

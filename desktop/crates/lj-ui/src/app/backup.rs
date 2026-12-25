@@ -523,6 +523,16 @@ impl App {
         self.backup.busy || self.listens.running() || self.dups.busy
     }
 
+    /// What a merge of duplicates, or its undo, says when it waits for what
+    /// [`App::transfer_busy`] sees.
+    pub(super) fn busy_words(&self) -> &'static str {
+        if self.dups.busy {
+            s::lists_busy()
+        } else {
+            s::transfer_busy()
+        }
+    }
+
     pub(super) fn update_backup(&mut self, b: Bk) -> Task<Message> {
         match b {
             Bk::Export => {

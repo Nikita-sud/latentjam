@@ -864,6 +864,12 @@ de: LatentJam läuft bereits mit dem Datenordner %1$s, daher startet diese Kopie
 en: Duplicates are being merged. Nothing was changed; try again in a moment.
 de: Duplikate werden zusammengeführt. Es wurde nichts geändert; versuche es gleich noch einmal.
 
+[transfer_busy]
+## In the merge question of Audio duplicates, or a snackbar: a merge of duplicates or its Undo was
+## asked for while a backup is saved or restored, or a listening history is imported.
+en: A backup, a restore or an import is running. Nothing was changed; try again when it has finished.
+de: Ein Backup, eine Wiederherstellung oder ein Import läuft gerade. Es wurde nichts geändert; versuche es noch einmal, wenn der Vorgang abgeschlossen ist.
+
 [m3u_exported_left_out]
 ## After "Export as M3U" wrote the file, when some of the list's tracks have no file on this
 ## computer (gone, on a drive not connected, or a phone's track that was never here) and are not

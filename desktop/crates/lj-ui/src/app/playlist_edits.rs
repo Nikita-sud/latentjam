@@ -11,10 +11,12 @@
 //! ([`Written`]), with the list as the file has it now when that is not what the window shows.
 //!
 //! What must see every change on the disk (the end of the program, a duplicate merge, a backup)
-//! waits for them first ([`wait_until_written`]).
+//! waits for them first ([`wait_until_written`]). One that failed once the window is gone is said
+//! at the next start ([`take_untold`]).
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use iced::futures::channel::mpsc;
@@ -248,6 +250,18 @@ pub struct Written {
     pub known: bool,
 }
 
+impl Written {
+    /// The listener is to hear of it: it could not be written, or the file, changed by someone
+    /// else, does not take it.
+    fn failed(&self) -> bool {
+        match (&self.result, &*self.edit) {
+            (Err(_), _) => true,
+            (Ok(Done::No), Edit::PutBack(..) | Edit::Create { .. }) => true,
+            (Ok(_), _) => false,
+        }
+    }
+}
+
 /// The store of the window's lists, which the writing thread shares: what it held at its last
 /// read or write is what the window's list started from.
 pub type FilePlaylists = DefaultPlaylists<FilePlaylistStore>;
@@ -270,12 +284,23 @@ struct Line {
 }
 
 /// The line of changes to be written, and of those that were.
-#[derive(Clone, Default)]
-pub struct Writer(Arc<Mutex<Line>>);
+#[derive(Clone)]
+pub struct Writer {
+    line: Arc<Mutex<Line>>,
+    /// The data folder the playlists are in.
+    data: Arc<Path>,
+}
 
 impl Writer {
+    pub fn in_dir(data: &Path) -> Writer {
+        Writer {
+            line: Arc::default(),
+            data: Arc::from(data),
+        }
+    }
+
     fn line(&self) -> MutexGuard<'_, Line> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.line.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Rings whenever a change was written, or was not ([`Writer::take_written`]).
@@ -313,7 +338,10 @@ impl Writer {
     }
 
     pub fn take_written(&self) -> Vec<Written> {
-        self.line().done.drain(..).collect()
+        let mut line = self.line();
+        // The window says them.
+        take_untold(&self.data);
+        line.done.drain(..).collect()
     }
 
     fn run(&self) {
@@ -328,6 +356,9 @@ impl Writer {
             };
             let done = write(jobs.make_contiguous());
             let mut line = self.line();
+            if done.iter().any(Written::failed) {
+                untold().insert(self.data.to_path_buf());
+            }
             line.done.extend(done);
             if let Some(bell) = &line.bell {
                 let _ = bell.unbounded_send(());
@@ -403,6 +434,19 @@ fn unread_ids(playlists: &FilePlaylists, jobs: &[Job]) -> io::Result<HashSet<Str
     Ok(lines.iter().flat_map(|l| ids_in_unread(l)).collect())
 }
 
+/// The data folders with a change that failed and that the window has not heard of.
+static UNTOLD: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+fn untold() -> MutexGuard<'static, BTreeSet<PathBuf>> {
+    UNTOLD.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether a change of the playlists in `data` failed and the window has not heard of it; said
+/// once.
+pub fn take_untold(data: &Path) -> bool {
+    untold().remove(data)
+}
+
 static UNWRITTEN: Mutex<usize> = Mutex::new(0);
 static WRITTEN: Condvar = Condvar::new();
 
@@ -421,6 +465,11 @@ impl Drop for Unwritten {
         *UNWRITTEN.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
         WRITTEN.notify_all();
     }
+}
+
+/// Whether a change of the playlists is on its way to the file.
+pub fn unwritten() -> bool {
+    *UNWRITTEN.lock().unwrap_or_else(PoisonError::into_inner) > 0
 }
 
 /// Returns once every change of the playlists made so far is in the file, or failed. Never
