@@ -355,7 +355,9 @@ pub struct PlayerCore {
     /// The track whose cover the media controls were given (its id), and the cover being read
     /// for the next one, off this thread.
     media_art_for: Option<String>,
-    media_art: Option<std::sync::mpsc::Receiver<(String, Option<lj_core::Artwork>)>>,
+    media_art: Option<std::sync::mpsc::Receiver<ArtworkRead>>,
+    /// The track the panel was told has no cover, and whether its file could not be read then.
+    media_art_none: Option<(String, bool)>,
     listeners: Vec<Listener>,
     /// Shut down: commands and ticks do nothing more.
     shut: bool,
@@ -515,6 +517,7 @@ impl PlayerCore {
             added_files: HashMap::new(),
             media_art_for: None,
             media_art: None,
+            media_art_none: None,
             user_starts: 0,
             history_clearing: None,
             next_start: (None, None),
@@ -1093,6 +1096,10 @@ impl PlayerCore {
                 self.library_index = None;
                 // A track's artists may have changed (its tags edited): details made again.
                 self.media_details_key = None;
+                // A picture may lie beside the playing song by now.
+                if self.media_art_none.is_some() {
+                    self.media_art_for = None;
+                }
                 self.adopt_library_tracks();
                 self.refresh_library_tracks();
             }
@@ -1931,10 +1938,15 @@ impl PlayerCore {
         let id = self.state.track.as_ref().map(|t| t.id.0.clone());
         if let Some(rx) = &self.media_art {
             match rx.try_recv() {
-                Ok((for_id, art)) => {
+                Ok((for_id, art, there)) => {
                     self.media_art = None;
                     if Some(&for_id) == id.as_ref() {
-                        if let Some(m) = self.media.as_mut() {
+                        let known = self.media_art_none.take().filter(|(of, _)| *of == for_id);
+                        if art.is_none() {
+                            self.media_art_none = Some((for_id, !there));
+                        }
+                        let news = art.is_some() || known.is_none();
+                        if let Some(m) = self.media.as_mut().filter(|_| news) {
                             m.set_artwork(art);
                         }
                     }
@@ -1955,6 +1967,7 @@ impl PlayerCore {
             .map(PathBuf::from);
         let (Some(id), Some(path)) = (id, path) else {
             self.media_art = None;
+            self.media_art_none = None;
             if let Some(m) = self.media.as_mut() {
                 m.set_artwork(None);
             }
@@ -1966,7 +1979,9 @@ impl PlayerCore {
         let _ = std::thread::Builder::new()
             .name("lj-media-art".into())
             .spawn(move || {
-                if tx.send((id, read_artwork(&path))).is_ok() {
+                let art = read_artwork(&path);
+                let there = std::fs::metadata(&path).is_ok();
+                if tx.send((id, art, there)).is_ok() {
                     if let Some(wake) = wake {
                         wake();
                     }
@@ -2226,6 +2241,15 @@ impl PlayerCore {
         }
     }
 
+    /// A file that was away when its loudness and its cover were looked for (on a drive not
+    /// plugged in) may be back, now that it is played. Whether its loudness is looked for again.
+    fn look_at_files_again(&mut self) -> bool {
+        if matches!(self.media_art_none, Some((_, true))) {
+            self.media_art_for = None;
+        }
+        self.normalizer.look_again()
+    }
+
     /// Where the session reads seams' fits: SMART's, when it has a planner.
     fn transition_fits(&self) -> Box<dyn TransitionFitSource + Send> {
         self.planner
@@ -2297,7 +2321,11 @@ impl PlayerCore {
 
     fn publish(&mut self, now: i64, force: bool) {
         self.normalize();
-        let state = self.build_state();
+        let mut state = self.build_state();
+        if state.playing && !self.state.playing && self.look_at_files_again() {
+            self.normalize();
+            state = self.build_state();
+        }
         let changed = !same_but_position(&state, &self.state);
         let moved = state.position_ms != self.state.position_ms;
         if !(force || changed || (moved && now - self.published_at >= POSITION_PUBLISH_MS)) {
@@ -2847,6 +2875,9 @@ fn folder_entries(dir: &Path, between: &mut dyn FnMut()) -> (Vec<PathBuf>, Vec<P
     files.sort_by(by_name);
     (dirs, files)
 }
+
+/// A track's id, its cover, and whether its file was there.
+type ArtworkRead = (String, Option<lj_core::Artwork>, bool);
 
 /// A track's cover, as the system panels take it: a JPEG or PNG as stored; a WebP, GIF, BMP or
 /// HEIC (where this system decodes it) as a PNG made from the decoded picture

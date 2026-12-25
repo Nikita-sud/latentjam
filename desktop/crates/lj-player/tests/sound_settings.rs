@@ -76,6 +76,47 @@ fn until(rig: &mut Rig, what: &str, done: impl Fn(&mut Rig) -> bool) {
     }
 }
 
+/// A start with the drive of the saved song away: the song's measurement is kept, and is applied
+/// when the drive is back and Play is pressed.
+#[test]
+fn a_measured_song_whose_drive_comes_back_has_its_gain_again() {
+    let dir = temp_dir("normalize-away");
+    let (data, drive, away) = (dir.join("data"), dir.join("drive"), dir.join("away"));
+    std::fs::create_dir_all(&drive).unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    let path = drive.join("loud.wav");
+    write_wav(&path, RATE, &sine(0.5, 8.0));
+    let mut rig = Rig::new(config(Some(data.clone())));
+    rig.send(Command::SetNormalizeVolume(true));
+    rig.send(Command::PlayTracks {
+        tracks: vec![track(&path, "loud", 8_000)],
+        index: 0,
+    });
+    rig.run_ms(500);
+    until(&mut rig, "measured", |r| r.core.track_volumes().len() == 1);
+    let gain = rig.core.track_volumes();
+    rig.send(Command::Pause);
+    rig.run_ms(500);
+    rig.send(Command::Shutdown);
+    drop(rig);
+
+    std::fs::rename(&drive, &away).unwrap();
+    let mut rig = Rig::new(config(Some(data)));
+    until(&mut rig, "away", |r| {
+        state(r).normalization.phase == NormalizationPhase::Unavailable
+    });
+    std::fs::rename(&away, &drive).unwrap();
+    rig.send(Command::Play);
+    rig.run_ms(500);
+    assert_eq!(
+        state(&mut rig).normalization.phase,
+        NormalizationPhase::Ready
+    );
+    assert_eq!(rig.core.track_volumes(), gain);
+    rig.send(Command::Shutdown);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// (b) With normalization on, the session gets each measured track's gain (the playing track's
 /// and the next one's, measured as they come to play) and the loud track sounds turned down;
 /// off, it gets none, and every track plays at 1.

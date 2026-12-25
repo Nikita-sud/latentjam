@@ -292,8 +292,8 @@ impl PlayerCore {
                     self.apply_queue(history, last);
                 }
                 // The rows ahead are gone, and with them what the listener queued there.
-                if let Some(s) = self.session.as_mut() {
-                    s.ledger_mut().forget_queued();
+                if let Some(ledger) = self.ledger_mut() {
+                    ledger.forget_queued();
                 }
                 self.smart.future_invalidation_pending = false;
             }

@@ -301,6 +301,41 @@ fn a_song_queued_before_the_first_play_was_queued_by_hand() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A song the listener queued, dropped by a switch to SMART before the first Play, is SMART's own
+/// when SMART comes to choose it.
+#[test]
+fn a_song_dropped_from_the_saved_queue_is_no_longer_queued_by_hand() {
+    let dir = temp_dir("origin-dropped");
+    let data = dir.join("data");
+    let all = tracks(&dir, 2);
+    let mut rig = Rig::new(config(Some(data.clone())));
+    start(&mut rig, None, &all[..1]);
+    rig.send(Command::Pause);
+    rig.send(Command::Shutdown);
+
+    let mut rig = Rig::new(config(Some(data)));
+    let (tx, answers) = std::sync::mpsc::channel();
+    (rig.core).set_smart_planner(Box::new(Next(all[1..].to_vec(), tx)));
+    rig.send(Command::SetSmartAvailable(true));
+    rig.send(Command::AddToQueue(vec![all[1].clone()]));
+    rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+    rig.send(Command::Play);
+    for _ in 0..13 {
+        rig.run_ms(200);
+        while let Ok(answer) = answers.try_recv() {
+            rig.send(Command::SmartAnswer(answer));
+        }
+    }
+    listens(&mut rig);
+    let events = rig.core.history().unwrap().history().all_events().unwrap();
+    let last = events.last().unwrap();
+    assert_eq!(last.track_id.as_str(), "id:t1");
+    let how = last.origin.as_ref().and_then(|o| o.start);
+    assert_ne!(how, Some(ListenStart::Queued));
+    rig.send(Command::Shutdown);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// "Remember searches" off: the words of a search are shown while it plays, and are in no file;
 /// switched off later, they leave the file.
 #[test]

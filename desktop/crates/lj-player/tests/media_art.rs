@@ -224,6 +224,75 @@ fn a_cover_edited_while_its_song_plays_reaches_the_media_panel() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Waits until the panel was told `n` covers, and gives them.
+fn told(rig: &mut Rig, seen: &Mutex<Seen>, n: usize) -> Vec<Option<Vec<u8>>> {
+    let start = std::time::Instant::now();
+    while seen.lock().unwrap().artwork.len() < n {
+        assert!(start.elapsed().as_secs() < 60, "no cover {n}");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        rig.core.tick();
+    }
+    let seen = seen.lock().unwrap();
+    (seen.artwork.iter())
+        .map(|a| a.as_ref().map(|a| a.bytes.to_vec()))
+        .collect()
+}
+
+/// A picture put beside the playing song reaches the panel once the library was read again.
+#[test]
+fn a_picture_put_beside_the_playing_song_reaches_the_media_panel() {
+    let dir = temp_dir("media-art-put");
+    let path = dir.join("bare.flac");
+    write_flac(&path, RATE, &level(3000, 10.0, RATE));
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let mut rig = Rig::new(config(None));
+    rig.core.set_media_controls(Box::new(Panel(seen.clone())));
+    rig.send(Command::PlayTracks {
+        tracks: vec![track(&path, "bare", 10_000)],
+        index: 0,
+    });
+    assert_eq!(told(&mut rig, &seen, 1), [None]);
+    std::fs::write(dir.join("Cover.jpg"), PICTURE).unwrap();
+    rig.send(Command::SetLibrary(Default::default()));
+    rig.run_ms(600);
+    assert_eq!(told(&mut rig, &seen, 2), [None, Some(PICTURE.to_vec())]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A start with the drive of the saved song away: the panel has its cover once the drive is back
+/// and Play is pressed.
+#[test]
+fn a_song_whose_drive_comes_back_has_its_cover_on_the_media_panel() {
+    let dir = temp_dir("media-art-away");
+    let (data, drive, away) = (dir.join("data"), dir.join("drive"), dir.join("away"));
+    std::fs::create_dir_all(&drive).unwrap();
+    let path = drive.join("song.flac");
+    std::fs::write(&path, flac_with_cover(RATE, &level(3000, 10.0, RATE))).unwrap();
+    let mut rig = Rig::new(config(Some(data.clone())));
+    rig.send(Command::PlayTracks {
+        tracks: vec![track(&path, "song", 10_000)],
+        index: 0,
+    });
+    rig.run_ms(1_000);
+    rig.send(Command::Pause);
+    rig.run_ms(500);
+    rig.send(Command::Shutdown);
+    drop(rig);
+
+    std::fs::rename(&drive, &away).unwrap();
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let mut rig = Rig::new(config(Some(data)));
+    rig.core.set_media_controls(Box::new(Panel(seen.clone())));
+    rig.core.publish_now();
+    assert_eq!(told(&mut rig, &seen, 1), [None]);
+    std::fs::rename(&away, &drive).unwrap();
+    rig.send(Command::Play);
+    rig.run_ms(500);
+    assert_eq!(told(&mut rig, &seen, 2), [None, Some(PICTURE.to_vec())]);
+    rig.send(Command::Shutdown);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The positions the panel was told.
 struct Positions(Arc<Mutex<Vec<i64>>>);
 

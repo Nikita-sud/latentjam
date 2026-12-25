@@ -389,6 +389,8 @@ struct Seen {
     track: TrackDescriptor,
     identity: String,
     attempt: String,
+    /// The file was there to look at (its drive may be away).
+    there: bool,
 }
 
 impl Seen {
@@ -397,6 +399,7 @@ impl Seen {
         Seen {
             attempt: format!("{}|{identity}", track.id.0),
             identity,
+            there: (track.audio_uri.as_deref()).is_some_and(|p| std::fs::metadata(p).is_ok()),
             track: track.clone(),
         }
     }
@@ -467,6 +470,16 @@ impl Normalizer {
             self.ids = (None, None);
             self.dirty = true;
         }
+    }
+
+    /// Whether a file was away when it was looked at; the next [`step`](Self::step) looks again.
+    pub fn look_again(&mut self) -> bool {
+        let mut seen = [&self.current, &self.upcoming].into_iter().flatten();
+        let away = seen.any(|seen| !seen.there);
+        if away {
+            self.ids = (None, None);
+        }
+        away
     }
 
     pub fn status(&self) -> NormalizationStatus {
@@ -543,6 +556,10 @@ impl Normalizer {
         self.status = match &self.current {
             None => NormalizationStatus {
                 phase: NormalizationPhase::Waiting,
+                reduction_db: 0.0,
+            },
+            Some(seen) if !seen.there => NormalizationStatus {
+                phase: NormalizationPhase::Unavailable,
                 reduction_db: 0.0,
             },
             Some(seen) => match self.measured.get(&seen.track.id.0) {
@@ -638,6 +655,10 @@ impl Normalizer {
         let mut wanted = HashSet::new();
         let mut jobs = Vec::new();
         for seen in [&self.current, &self.upcoming].into_iter().flatten() {
+            // Nothing to measure, and what is known of it is no other file's.
+            if !seen.there {
+                continue;
+            }
             let id = &seen.track.id.0;
             match self.measured.get(id) {
                 Some(stored) if stored.identity == seen.identity => continue,

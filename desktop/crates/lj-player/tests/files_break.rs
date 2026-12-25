@@ -128,7 +128,8 @@ fn pulled_out(rig: &mut Rig, away: &Plug, tracks: Vec<TrackDescriptor>) {
     rig.run_ms(2_700);
     // The next song is opened on a thread of its own, which a busy machine may keep waiting.
     let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while next && away.opened.load(Ordering::SeqCst) < 2 {
+    // The first song is opened twice: for its rate, then to play.
+    while next && away.opened.load(Ordering::SeqCst) < 3 {
         assert!(
             std::time::Instant::now() < until,
             "the next song is not opened"
