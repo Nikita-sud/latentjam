@@ -3524,7 +3524,7 @@ private fun PrivacySettings(
     // Settings are an overlay over a queue that keeps playing, so without it the counters below
     // would only ever show what the log held when the screen opened.
     val historyRevision by AppGraph.historyRevision.collectAsState()
-    var listens by remember { mutableStateOf<Int?>(null) }
+    var listens by remember { mutableStateOf<HistoryCount?>(null) }
     var searches by remember { mutableStateOf<Int?>(null) }
     var changingHistory by remember { mutableStateOf(false) }
     var changingSearches by remember { mutableStateOf(false) }
@@ -3538,7 +3538,7 @@ private fun PrivacySettings(
 
     LaunchedEffect(history, recentSearches, historyRevision) {
         val loadedListens = try {
-            history.stats().values.sumOf { it.plays }
+            HistoryCount(history.stats().values)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {
@@ -3590,7 +3590,7 @@ private fun PrivacySettings(
             try {
                 if (persist { settings.setSaveListeningHistory(enabled) } && deleteExisting) {
                     // After a clearing that failed in part the log may be empty all the same: the count is read.
-                    listens = if (clear { runToTheEnd(onClearListeningHistory) }) 0 else history.statsOrNone().values.sumOf { it.plays }
+                    listens = if (clear { runToTheEnd(onClearListeningHistory) }) HistoryCount.NONE else HistoryCount(history.statsOrNone().values)
                 }
             } finally {
                 changingHistory = false
@@ -3615,7 +3615,7 @@ private fun PrivacySettings(
         scope.launch {
             clearingHistory = true
             try {
-                listens = if (clear { runToTheEnd(onClearListeningHistory) }) 0 else history.statsOrNone().values.sumOf { it.plays }
+                listens = if (clear { runToTheEnd(onClearListeningHistory) }) HistoryCount.NONE else HistoryCount(history.statsOrNone().values)
             } finally {
                 clearingHistory = false
             }
@@ -3651,7 +3651,7 @@ private fun PrivacySettings(
                         checked = saveListeningHistory,
                         enabled = listens != null && !changingHistory && !clearingHistory,
                         onCheckedChange = { enabled ->
-                            if (!enabled && (listens ?: 0) > 0) {
+                            if (!enabled && listens?.isEmpty == false) {
                                 confirmDisable = PrivacyRecording.LISTENING
                             } else {
                                 setHistoryRecording(enabled)
@@ -3661,17 +3661,17 @@ private fun PrivacySettings(
                     StatRow(
                         label = stringResource(Res.string.privacy_listening_history),
                         value = listens?.let { count ->
-                            if (count == 0) {
+                            if (count.isEmpty) {
                                 stringResource(Res.string.privacy_history_empty)
                             } else {
-                                pluralStringResource(Res.plurals.privacy_history_listens, count, count)
+                                pluralStringResource(Res.plurals.privacy_history_listens, count.listens, count.listens)
                             }
                         } ?: "…",
                     )
                     SettingsActionRow(
                         title = stringResource(Res.string.privacy_clear_history),
                         subtitle = stringResource(Res.string.privacy_clear_history_body),
-                        enabled = (listens ?: 0) > 0 && !clearingHistory,
+                        enabled = listens?.isEmpty == false && !clearingHistory,
                         destructive = true,
                         onClick = { confirmHistory = true },
                     )
