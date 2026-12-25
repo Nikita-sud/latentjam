@@ -12,6 +12,7 @@ use std::time::Instant;
 
 use lj_backup::dismissals::Exclusions;
 use lj_duplicates::scan::{find_audio_duplicates, Gatherers};
+use lj_duplicates::ReleaseParts;
 
 const TRACKS: usize = 10_000;
 const DIM: usize = 960;
@@ -62,6 +63,7 @@ fn ten_thousand_tracks_are_scanned_in_reasonable_time() {
         &vectors,
         &durations,
         &Exclusions::default(),
+        &ReleaseParts::new(&[]),
         &gather,
         &AtomicBool::new(false),
         &mut |_| {},

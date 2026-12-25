@@ -21,9 +21,13 @@ use lj_library::kt;
 use lj_playback::sound_edges::SoundSpan;
 use lj_tags::TrackRecordingIds;
 
-/// Two files closer than this in audio space are treated as the same recording. The audio
+use crate::parts::ReleaseParts;
+
+/// Two files closer than this in audio space sound like the same recording. The audio
 /// embeddings are L2-normalized, so different encodes of one recording land at ~0.995+, while
-/// covers, remixes and live versions stay clearly below.
+/// covers, remixes and live versions stay clearly below. Not only encodes reach it: so do
+/// different texts read by one voice, the parts of an audiobook. [`ReleaseParts`] tells those
+/// apart.
 pub const DUPLICATE_SIMILARITY: f32 = 0.99;
 
 /// How much lower the similarity of two files may be when they carry an equal MusicBrainz
@@ -151,20 +155,40 @@ pub fn is_duplicate_verdict(
     audio_matches || same_recording_id(ids_a, ids_b)
 }
 
+/// Whether two files may be one copy: not two parts of one work, unless both carry one recording
+/// id.
+fn may_be_one(
+    separate_parts: bool,
+    a: Option<&DuplicateEvidence>,
+    b: Option<&DuplicateEvidence>,
+) -> bool {
+    !separate_parts
+        || same_recording_id(
+            a.and_then(|e| e.ids.as_ref()),
+            b.and_then(|e| e.ids.as_ref()),
+        )
+}
+
 /// Two files the audio nearly matches but that the rule could not accept with what it knew.
 /// `audio_matches`: the similarity meets the plain threshold, as the scan compared it.
+/// `separate_parts`: their tags or names say they are different parts of one work
+/// ([`ReleaseParts::are_different`]), which only an equal recording id outweighs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UndecidedPair {
     pub a: String,
     pub b: String,
     pub audio_matches: bool,
+    pub separate_parts: bool,
 }
 
 /// A scan's complete-link groups, and the pairs more evidence might still turn into duplicates.
+/// Those kept apart as parts of one work are in a list of their own: one audiobook has enough of
+/// them to leave no room for any other pair.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DuplicateScan {
     pub groups: Vec<Vec<String>>,
     pub undecided: Vec<UndecidedPair>,
+    pub separate_parts: Vec<UndecidedPair>,
 }
 
 /// Why a scan gave no groups.
@@ -195,6 +219,8 @@ pub struct Scan<'a> {
     pub durations_ms: Option<&'a HashMap<String, i64>>,
     pub dismissed: Option<&'a Exclusions>,
     pub evidence: Option<&'a HashMap<String, DuplicateEvidence>>,
+    /// Keeps the different parts of one work apart; without it only sound and length decide.
+    pub parts: Option<&'a ReleaseParts<'a>>,
     pub max_undecided: usize,
     pub cancel: Option<&'a AtomicBool>,
 }
@@ -207,6 +233,7 @@ impl<'a> Scan<'a> {
             durations_ms: None,
             dismissed: None,
             evidence: None,
+            parts: None,
             max_undecided: MAX_UNDECIDED_DUPLICATE_PAIRS,
             cancel: None,
         }
@@ -224,6 +251,11 @@ impl<'a> Scan<'a> {
 
     pub fn evidence(mut self, evidence: &'a HashMap<String, DuplicateEvidence>) -> Self {
         self.evidence = Some(evidence);
+        self
+    }
+
+    pub fn parts(mut self, parts: &'a ReleaseParts<'a>) -> Self {
+        self.parts = Some(parts);
         self
     }
 
@@ -282,6 +314,7 @@ impl<'a> Scan<'a> {
             .map(|id| self.evidence.and_then(|e| e.get(*id)))
             .collect();
         let mut undecided: Vec<UndecidedPair> = Vec::new();
+        let mut part_pairs: Vec<UndecidedPair> = Vec::new();
 
         let squared_distance = |a_index: usize, b_index: usize, bound: f32| -> Option<f32> {
             if let Some(dismissed) = self.dismissed {
@@ -309,19 +342,27 @@ impl<'a> Scan<'a> {
                 return false;
             };
             let audio_matches = distance <= strict;
-            let duplicate = is_duplicate_verdict(
-                audio_matches,
-                true,
-                duration_a,
-                duration_b,
-                facts[a_index],
-                facts[b_index],
-            );
-            if !duplicate && undecided.len() < self.max_undecided {
-                undecided.push(UndecidedPair {
+            let separate_parts =
+                (self.parts).is_some_and(|p| p.are_different(ids[a_index], ids[b_index]));
+            let duplicate = may_be_one(separate_parts, facts[a_index], facts[b_index])
+                && is_duplicate_verdict(
+                    audio_matches,
+                    true,
+                    duration_a,
+                    duration_b,
+                    facts[a_index],
+                    facts[b_index],
+                );
+            let open = match separate_parts {
+                true => &mut part_pairs,
+                false => &mut undecided,
+            };
+            if !duplicate && open.len() < self.max_undecided {
+                open.push(UndecidedPair {
                     a: ids[b_index].to_owned(),
                     b: ids[a_index].to_owned(),
                     audio_matches,
+                    separate_parts,
                 });
             }
             duplicate
@@ -419,6 +460,7 @@ impl<'a> Scan<'a> {
         Ok(DuplicateScan {
             groups: found,
             undecided,
+            separate_parts: part_pairs,
         })
     }
 }
@@ -500,6 +542,9 @@ pub fn sound_length_ms(span: Option<SoundSpan>, duration_ms: Option<i64>) -> Opt
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EvidenceLimits {
     pub max_tag_reads: usize,
+    /// Those of them spent on parts of one work, after all other pairs: few carry the one id that
+    /// could join them.
+    pub max_part_tag_reads: usize,
     pub tag_read_timeout_ms: u64,
     pub tag_read_budget_ms: i64,
     pub max_sound_measurements: usize,
@@ -510,6 +555,7 @@ pub struct EvidenceLimits {
 impl EvidenceLimits {
     pub const PHONE: EvidenceLimits = EvidenceLimits {
         max_tag_reads: 256,
+        max_part_tag_reads: 64,
         tag_read_timeout_ms: 5_000,
         tag_read_budget_ms: 20_000,
         max_sound_measurements: 24,
@@ -589,12 +635,15 @@ const SOUND_SHARE: f32 = 0.1;
 
 /// The finder's whole scan (`findAudioDuplicates`, TrackDuplicates.kt:404): the plain scan, then,
 /// only for its undecided pairs, the files' recording ids, then, where the declared lengths still
-/// disagree, their sound lengths, and one more scan when that evidence decides a pair.
+/// disagree, their sound lengths, and one more scan when that evidence decides a pair. `parts`
+/// keeps the different parts of one work apart in both scans: their tags are read for an equal
+/// recording id, and no sound is measured for them.
 /// `progress` runs from 0 to 1.
 pub fn find_audio_duplicates(
     vectors: &HashMap<String, Vec<f32>>,
     durations_ms: &HashMap<String, i64>,
     dismissed: &Exclusions,
+    parts: &ReleaseParts<'_>,
     gather: &Gatherers,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(f32),
@@ -609,13 +658,14 @@ pub fn find_audio_duplicates(
     let base = Scan::new(vectors)
         .durations(durations_ms)
         .dismissed(dismissed)
+        .parts(parts)
         .cancel(cancel);
     let first = base.run(&mut |done, total| {
         if total > 0 {
             progress(FIRST_SCAN_SHARE * done as f32 / total as f32);
         }
     })?;
-    if first.undecided.is_empty() {
+    if first.undecided.is_empty() && first.separate_parts.is_empty() {
         progress(1.0);
         return Ok(first.groups);
     }
@@ -625,9 +675,13 @@ pub fn find_audio_duplicates(
     let mut ids: HashMap<String, TrackRecordingIds> = HashMap::new();
     let mut seen: HashSet<&str> = HashSet::new();
     let mut to_read: Vec<&str> = Vec::new();
-    for pair in &first.undecided {
-        for id in [pair.a.as_str(), pair.b.as_str()] {
-            if to_read.len() < limits.max_tag_reads && seen.insert(id) {
+    for (pairs, most) in [
+        (&first.undecided, limits.max_tag_reads),
+        (&first.separate_parts, limits.max_part_tag_reads),
+    ] {
+        let most = (to_read.len() + most).min(limits.max_tag_reads);
+        for id in pairs.iter().flat_map(|p| [p.a.as_str(), p.b.as_str()]) {
+            if to_read.len() < most && seen.insert(id) {
                 to_read.push(id);
             }
         }
@@ -652,14 +706,16 @@ pub fn find_audio_duplicates(
         ids: ids.get(id).cloned(),
     };
     let decides = |pair: &UndecidedPair, sound: &HashMap<String, i64>| {
-        is_duplicate_verdict(
-            pair.audio_matches,
-            true,
-            duration(&pair.a),
-            duration(&pair.b),
-            Some(&evidence_of(&pair.a, sound)),
-            Some(&evidence_of(&pair.b, sound)),
-        )
+        let (a, b) = (evidence_of(&pair.a, sound), evidence_of(&pair.b, sound));
+        may_be_one(pair.separate_parts, Some(&a), Some(&b))
+            && is_duplicate_verdict(
+                pair.audio_matches,
+                true,
+                duration(&pair.a),
+                duration(&pair.b),
+                Some(&a),
+                Some(&b),
+            )
     };
     let none = HashMap::new();
     // Sound lengths can only win a pair whose audio meets the plain threshold and whose declared
@@ -731,7 +787,8 @@ pub fn find_audio_duplicates(
     }
 
     // A second full scan only when the evidence turns at least one undecided pair into a duplicate.
-    if !first.undecided.iter().any(|p| decides(p, &sound)) {
+    let mut open = first.undecided.iter().chain(&first.separate_parts);
+    if !open.any(|p| decides(p, &sound)) {
         progress(1.0);
         return Ok(first.groups);
     }

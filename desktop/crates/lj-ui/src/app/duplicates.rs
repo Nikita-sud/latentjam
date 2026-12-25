@@ -33,6 +33,7 @@ use lj_duplicates::pending::{self, CopyState, Pending, PendingMerge};
 use lj_duplicates::{
     describe_duplicate_group, find_audio_duplicates, perform_merge_of, picks_after_scan,
     recommended_copy, records, sound_length_ms, undo_merge, DuplicateGroup, Gatherers,
+    ReleaseParts,
 };
 use lj_history::favorites::Favorites;
 use lj_history::files::{names, FileHistoryStore, LinesFile};
@@ -396,8 +397,16 @@ fn scan_job(job: ScanJob, cancel: &AtomicBool, progress: &mut dyn FnMut(f32)) ->
             measure_sound(path, *duration)
         }),
     );
-    let found = find_audio_duplicates(&vectors, &durations, &dismissed, &gather, cancel, progress)
-        .map_err(|_| ())?;
+    let found = find_audio_duplicates(
+        &vectors,
+        &durations,
+        &dismissed,
+        &ReleaseParts::new(&job.tracks),
+        &gather,
+        cancel,
+        progress,
+    )
+    .map_err(|_| ())?;
     let by_id: HashMap<&str, &lj_library::Track> =
         job.tracks.iter().map(|t| (t.id.0.as_str(), t)).collect();
     let plays = |id: &str| job.plays.get(id).copied().unwrap_or(0);

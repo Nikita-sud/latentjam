@@ -24,6 +24,7 @@
 
 pub mod groups;
 pub mod merge;
+pub mod parts;
 pub mod pending;
 pub mod records;
 pub mod scan;
@@ -38,6 +39,7 @@ pub use merge::{
     journal_without, merge_duplicate_group, merged_membership, perform_duplicate_merge,
     perform_merge_of, undo_merge, MergeError, MergeHooks, MergeJournal, MergeOutcome,
 };
+pub use parts::ReleaseParts;
 pub use scan::{
     audio_duplicate_groups, find_audio_duplicates, is_duplicate_pair, is_duplicate_verdict,
     names_same_recording, same_recording_id, sound_length_ms, DuplicateEvidence, DuplicateScan,

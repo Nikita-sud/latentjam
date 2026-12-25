@@ -525,6 +525,7 @@ fn found_with(gather: Gatherers) -> Vec<Vec<String>> {
         &dragon_vectors(),
         &dragon_durations(),
         &Exclusions::default(),
+        &ReleaseParts::new(&[]),
         &gather,
         &AtomicBool::new(false),
         &mut |_| {},
@@ -617,6 +618,7 @@ fn a_scan_without_undecided_pairs_gathers_nothing() {
         &vectors(&[("a", at(1.0)), ("b", at(0.999)), ("c", at(0.5))]),
         &durations(&[("a", 100_000), ("b", 101_000), ("c", 100_000)]),
         &Exclusions::default(),
+        &ReleaseParts::new(&[]),
         &Gatherers::new(
             Arc::new(|_| panic!("not needed")),
             Arc::new(|_| panic!("not needed")),
@@ -646,6 +648,7 @@ fn decodes_are_capped_per_scan() {
         &v,
         &d,
         &Exclusions::default(),
+        &ReleaseParts::new(&[]),
         &Gatherers::new(
             Arc::new(|_| None),
             Arc::new(move |_| {
@@ -714,6 +717,7 @@ fn an_exhausted_decode_budget_still_uses_stored_sound_lengths() {
         &v,
         &d,
         &Exclusions::default(),
+        &ReleaseParts::new(&[]),
         &gather,
         &AtomicBool::new(false),
         &mut |_| {},
