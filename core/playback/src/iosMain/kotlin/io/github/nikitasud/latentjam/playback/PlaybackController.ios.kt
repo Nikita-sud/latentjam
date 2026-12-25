@@ -1712,6 +1712,14 @@ internal class IosPlaybackController(
                     chosenId = chosen.id,
                 )
             ) {
+                // Only after a change: the same queue would be given the same answer.
+                if (
+                    queueGeneration != commitGuard.queueGeneration &&
+                    smartTopUpStartsAnew(mode, queue.size, queueIndex)
+                ) {
+                    guard = smartLookahead
+                    continue
+                }
                 break
             }
             queue = queue + chosen

@@ -1639,6 +1639,10 @@ internal class AndroidPlaybackController(
                 player.mediaItemCount != expectedItemCount ||
                 player.getMediaItemAt(player.mediaItemCount - 1).mediaId != tailId
             ) {
+                if (controller === player && smartTopUpStartsAnew(mode, player.mediaItemCount, player.currentMediaItemIndex)) {
+                    guard = smartLookahead
+                    continue
+                }
                 break
             }
             if ((0 until player.mediaItemCount).any { player.getMediaItemAt(it).mediaId == chosen.id.value }) {

@@ -51,6 +51,14 @@ internal class PendingPlaybackAdvance {
     }
 }
 
+/**
+ * Whether a top-up whose choice was refused, because the queue or the library changed while the chooser worked, plans
+ * anew instead of giving up. It does while no row follows the playing one: a Next or the end of the track may be waiting
+ * for this very top-up, and makes its move as soon as it is through, before the one the change itself asked for.
+ */
+internal fun smartTopUpStartsAnew(mode: ShuffleMode, queueSize: Int, currentIndex: Int): Boolean =
+    mode == ShuffleMode.SMART && smartQueueNeedsTopUp(queueSize, currentIndex, lookahead = 1)
+
 /** Failed inference is an abstention; cancelled inference must never append a fallback row. */
 internal suspend fun <T : Any> awaitPlaybackRecommendation(
     recommend: suspend () -> T?,

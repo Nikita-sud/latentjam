@@ -156,6 +156,111 @@ internal class PlaybackPendingWorkTest {
         assertEquals(0, sounding.moves)
     }
 
+    /**
+     * A SMART queue on its last row, topped up the way both controllers do it. [choose] gets the number of the request
+     * and may change the queue before it answers, as the app does while the chooser works.
+     */
+    private class DryQueue(private val choose: (DryQueue, Int) -> String?) {
+        val pending = PendingPlaybackAdvance()
+        var mode = ShuffleMode.SMART
+        var generation = 0L
+        var rows = listOf(track("played"), track("playing"))
+        var current = 1
+        var asked = 0
+
+        suspend fun next() = pending.afterPlanning(plan = ::topUp) { if (current < rows.lastIndex) current++ }
+
+        private suspend fun topUp() {
+            var guard = LOOKAHEAD
+            while (guard-- > 0 && smartQueueNeedsTopUp(rows.size, current, LOOKAHEAD)) {
+                val before = SmartAppendGuard(generation, rows.size, rows.last().id)
+                val chosen = awaitPlaybackRecommendation { choose(this, ++asked) } ?: break
+                if (!canCommitSmartAppend(mode, generation, rows, before, TrackId(chosen))) {
+                    if (generation != before.queueGeneration && smartTopUpStartsAnew(mode, rows.size, current)) {
+                        guard = LOOKAHEAD
+                        continue
+                    }
+                    break
+                }
+                rows = rows + track(chosen)
+                generation++
+            }
+        }
+
+        val playing: String get() = rows[current].id.value
+
+        companion object {
+            const val LOOKAHEAD = 3
+            fun track(id: String) = TrackDescriptor(id = TrackId(id))
+        }
+    }
+
+    @Test
+    fun aNextWaitingForSmartIsMadeAlsoWhenTheLibraryChangedMeanwhile() = runTest {
+        val queue = DryQueue { queue, request ->
+            if (request == 1) queue.generation++
+            "pick-$request"
+        }
+        queue.next()
+        assertEquals("pick-2", queue.playing)
+        assertEquals(listOf("played", "playing", "pick-2", "pick-3", "pick-4"), queue.rows.map { it.id.value })
+    }
+
+    @Test
+    fun aNextWaitingForSmartIsMadeAlsoWhenTheRowsPlannedForItWereDropped() = runTest {
+        // Artist variety changed at the last row of the top-up: what it had added is taken out again.
+        val queue = DryQueue { queue, request ->
+            if (request == DryQueue.LOOKAHEAD) {
+                queue.rows = queue.rows.take(2)
+                queue.generation++
+            }
+            "pick-$request"
+        }
+        queue.next()
+        assertEquals("pick-4", queue.playing)
+    }
+
+    @Test
+    fun aRefusedTopUpIsNotRepeatedWithARowAheadOrOutsideSmartOrWithoutAChange() = runTest {
+        val handQueued = DryQueue { queue, request ->
+            queue.rows = queue.rows + DryQueue.track("by-hand")
+            queue.generation++
+            "pick-$request"
+        }
+        handQueued.next()
+        assertEquals("by-hand", handQueued.playing)
+
+        val leftSmart = DryQueue { queue, request ->
+            queue.mode = ShuffleMode.OFF
+            queue.generation++
+            "pick-$request"
+        }
+        leftSmart.next()
+        // The chooser answers with a row the queue holds: it would do so for ever.
+        val stuck = DryQueue { _, _ -> "played" }
+        stuck.next()
+        val abstaining = DryQueue { queue, _ ->
+            queue.generation++
+            null
+        }
+        abstaining.next()
+        for (queue in listOf(leftSmart, stuck, abstaining)) assertEquals("playing", queue.playing)
+        for (queue in listOf(handQueued, leftSmart, stuck, abstaining)) assertEquals(1, queue.asked)
+    }
+
+    @Test
+    fun aNextSupersededWhileItsTopUpStartedAnewIsNotMade() = runTest {
+        val queue = DryQueue { queue, request ->
+            if (request == 1) {
+                queue.generation++
+                queue.pending.invalidate() // Paused, or another song picked.
+            }
+            "pick-$request"
+        }
+        queue.next()
+        assertEquals("playing", queue.playing)
+    }
+
     @Test
     fun failedRecommendationAbstainsButCancellationPropagates() = runTest {
         assertNull(awaitPlaybackRecommendation { error("Unavailable local model") })
