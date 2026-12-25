@@ -123,7 +123,7 @@ fn aggregate(stats: &mut LinkedMap<TrackId, TrackStats>, event: &ListenEvent) {
     stats.insert(event.track_id.clone(), next);
 }
 
-/// A listen read from a line of a format later than v5, and that line, unknown fields and all.
+/// A listen read from a line of a format later than v6, and that line, unknown fields and all.
 struct NewerLine {
     event: Arc<ListenEvent>,
     line: Box<str>,
@@ -148,14 +148,14 @@ struct Inner<S> {
 /// [move_listens](Self::move_listens)), though this build may not understand it:
 ///
 /// * A line this build cannot read (damaged, edited by hand, a later format that is not an
-///   extension of v5) is no listen here and is never fatal. It is kept as it was read and written
+///   extension of v6) is no listen here and is never fatal. It is kept as it was read and written
 ///   back by every rewrite, all such lines first, in the order they had, before every listen. First
 ///   because the log is read oldest first: there such a line counts as an old listen to a later
 ///   build that can read it, not as the latest one, and its place does not hang on listens the
 ///   rewrite may move or drop. New listens are still appended at the end. A torn last line (a crash
 ///   in the middle of an append) is such a line too: the next append starts on a line of its own,
 ///   and a rewrite moves the fragment to the front as a whole line.
-/// * A line of a format later than v5 is read as its v5 fields (later formats only append). While
+/// * A line of a format later than v6 is read as its v6 fields (later formats only append). While
 ///   the listen stands (the same listen, or one equal to it built again) its line is written back
 ///   verbatim, unknown fields included. Given to another track (a duplicates merge, or its undo)
 ///   it keeps the line with only the track field changed: that field is the track in every format
@@ -579,8 +579,8 @@ fn write_all<S: HistoryStore>(
 
 /// Which listens of [replacement] (by index) are written as the later format's line they were read
 /// from: the same shared listen first; then a listen built again with every field equal but
-/// perhaps the track, whose line then gets the new track ([with_track]). Each line stands for one
-/// listen at most.
+/// perhaps the track, whose line then gets the new track ([with_track]), or the place it was left
+/// at, which a backup does not carry. Each line stands for one listen at most.
 fn kept_newer_lines(
     newer: &[NewerLine],
     replacement: &[Arc<ListenEvent>],
@@ -649,6 +649,7 @@ fn equal_but_the_track(read: &ListenEvent, written: &ListenEvent) -> bool {
         shuffle_mode,
         listened_ms,
         origin,
+        left_at_ms,
     } = written;
     read.started_at_ms == *started_at_ms
         && read.played_ms == *played_ms
@@ -658,6 +659,7 @@ fn equal_but_the_track(read: &ListenEvent, written: &ListenEvent) -> bool {
         && read.shuffle_mode == *shuffle_mode
         && read.listened_ms == *listened_ms
         && read.origin == *origin
+        && (left_at_ms.is_none() || read.left_at_ms == *left_at_ms)
 }
 
 /// [line] with its second field, the hex-escaped track id, now [track]'s. A later format's line

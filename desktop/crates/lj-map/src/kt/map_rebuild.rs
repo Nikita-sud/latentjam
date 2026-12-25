@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::library_layout::{cache_version, covers_positions, StoredLibraryLayout, MAX_TRACKS};
-use super::library_layout_refresh::MapLayoutResult;
+use super::library_layout_refresh::{refreshable, MapLayoutResult};
 use super::library_vector_fusion::LibraryVectorSource;
 
 /// `MapRefreshFlag.DEFAULT`: the Map refreshes small library changes (on since 0.9.3).
@@ -403,8 +403,15 @@ impl MapLayoutCache {
             return Ok(Some(disk));
         }
         // Prefer the last valid in-memory coordinates as the warm start (a disk save may have
-        // failed). Never cache a partial or mismatched layout.
-        let warm = self.stored.as_deref().unwrap_or(&disk);
+        // failed). After a background rebuild memory is the older of the two, and the refresh
+        // state on disk belongs to the rebuilt layout: started from memory, a refresh put the old
+        // picture back and left songs the rebuild had placed at the centre. Only a library that
+        // can be refreshed has such a state. Never cache a partial or mismatched layout.
+        let rebuilt = !current && !disk.positions.is_empty() && refreshable(track_ids.len());
+        let warm = match self.stored.as_deref() {
+            Some(stored) if !rebuilt => stored,
+            _ => &disk,
+        };
         let Some(built) = compute(warm)? else {
             return Ok(None);
         };

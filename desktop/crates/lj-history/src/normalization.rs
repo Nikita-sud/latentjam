@@ -299,12 +299,15 @@ pub fn join(first: &ListenEvent, resumed: &ListenEvent) -> ListenEvent {
         resumed.listened_ms.unwrap_or(0),
     );
     let completed = first.completed || resumed.completed;
+    let played_ms = first.played_ms.max(resumed.played_ms);
     ListenEvent {
-        played_ms: first.played_ms.max(resumed.played_ms),
+        played_ms,
         track_duration_ms: first.track_duration_ms.or(resumed.track_duration_ms),
         completed,
         skipped: !completed && listened < SKIP_THRESHOLD_MS,
         listened_ms: Some(listened),
+        // The listener left where the resumed half ended, however far the first one had come.
+        left_at_ms: Some(resumed.leaving_position_ms()).filter(|at| *at < played_ms),
         ..first.clone()
     }
 }

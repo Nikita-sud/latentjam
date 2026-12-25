@@ -864,5 +864,6 @@ pub fn read_listen_event(v: Json) -> Result<ListenEvent, JsonError> {
         shuffle_mode: shuffle_mode.map(|s| Arc::from(s.as_str())),
         listened_ms,
         origin,
+        left_at_ms: None,
     })
 }

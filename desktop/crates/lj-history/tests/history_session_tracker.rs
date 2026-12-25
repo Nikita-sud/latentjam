@@ -229,6 +229,67 @@ fn ordinary_backward_seek_does_not_split_the_session() {
 }
 
 #[test]
+fn a_listen_names_the_place_the_listener_went_back_to_and_went_on_from() {
+    let (a, b) = (a(), b());
+    let mut tracker = HistorySessionTracker::default();
+    tracker.on_snapshot(&snap(Some(&a), 0, 200_000, Some("OFF"), 1_000));
+    // Ahead to 1:20, back to 0:20, on to 1:10, and off.
+    tracker.on_snapshot(&snap(Some(&a), 80_000, 200_000, Some("OFF"), 2_000));
+    tracker.on_snapshot(&snap(Some(&a), 20_000, 200_000, Some("OFF"), 3_000));
+    tracker.on_snapshot(&snap(Some(&a), 70_000, 200_000, Some("OFF"), 53_000));
+    let event = tracker
+        .on_snapshot(&snap(Some(&b), 0, 100_000, Some("OFF"), 53_500))
+        .expect("event");
+    assert_eq!(80_000, event.played_ms);
+    assert_eq!(Some(70_000), event.left_at_ms);
+    assert_eq!(70_000, event.leaving_position_ms());
+}
+
+#[test]
+fn a_listen_left_at_its_furthest_point_names_no_other_place() {
+    let a = a();
+    let place = |tracker: &HistorySessionTracker| {
+        let standing = tracker.in_progress(None).expect("standing");
+        standing.left_at_ms
+    };
+    let mut tracker = HistorySessionTracker::default();
+    tracker.on_snapshot(&snap(Some(&a), 0, 200_000, Some("OFF"), 1_000));
+    tracker.on_snapshot(&snap(Some(&a), 80_000, 200_000, Some("OFF"), 81_000));
+    assert_eq!(None, place(&tracker));
+    // The clock of a pause reads a little less.
+    tracker.on_snapshot(&snap(Some(&a), 79_800, 200_000, Some("OFF"), 81_100).playing(false));
+    assert_eq!(None, place(&tracker));
+    // A player that lost its track reports 0.
+    tracker.on_snapshot(&snap(Some(&a), 0, 200_000, Some("OFF"), 82_000).playing(false));
+    let event = tracker.flush(None).expect("event");
+    assert_eq!(None, event.left_at_ms);
+    assert_eq!(80_000, event.leaving_position_ms());
+}
+
+#[test]
+fn going_back_changes_nothing_but_the_place() {
+    let a = a();
+    let listen = |back: bool| {
+        let mut tracker = HistorySessionTracker::default();
+        tracker.on_snapshot(&snap(Some(&a), 0, 200_000, Some("OFF"), 1_000));
+        tracker.on_snapshot(&snap(Some(&a), 80_000, 200_000, Some("OFF"), 81_000));
+        if back {
+            tracker.on_snapshot(&snap(Some(&a), 20_000, 200_000, Some("OFF"), 81_000));
+        }
+        tracker.flush(None).expect("event")
+    };
+    let went_back = listen(true);
+    assert_eq!(Some(20_000), went_back.left_at_ms);
+    assert_eq!(
+        listen(false),
+        ListenEvent {
+            left_at_ms: None,
+            ..went_back
+        }
+    );
+}
+
+#[test]
 fn forward_seek_does_not_inflate_elapsed_listening_time() {
     let (a, b) = (a(), b());
     let mut tracker = HistorySessionTracker::default();
