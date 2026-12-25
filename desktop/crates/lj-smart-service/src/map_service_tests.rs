@@ -471,9 +471,11 @@ fn leaving_the_map_stops_its_layout() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn a_join_that_leaves_work_is_rebuilt_when_the_computer_is_idle() {
-    let Some(mut s) = stand(160) else { return };
+/// A library whose last join left work, so that the rebuild is asked for; `None` without the stand.
+fn joined_with_work_left(
+    name: &str,
+) -> Option<(Vec<TrackDescriptor>, std::path::PathBuf, MapService)> {
+    let mut s = stand(160)?;
     // The gate wants every track analysed (or failed): tracks whose stand row was made from
     // another file (its identity) stay out.
     let analysed: HashMap<String, Option<String>> = s
@@ -497,7 +499,7 @@ fn a_join_that_leaves_work_is_rebuilt_when_the_computer_is_idle() {
             })
         })
     });
-    let dir = temp_dir("rebuild");
+    let dir = temp_dir(name);
     write_rows(&dir, &s.audio, &s.text);
     let (service, _) = start(&dir, |_| {});
     service.set_library_descriptors(s.tracks.clone(), albums(&s.tracks));
@@ -526,6 +528,14 @@ fn a_join_that_leaves_work_is_rebuilt_when_the_computer_is_idle() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(stored_identity_pending(&FileRegionIdentityStore::new(&dir)) > 0);
+    Some((s.tracks, dir, service))
+}
+
+#[test]
+fn a_join_that_leaves_work_is_rebuilt_when_the_computer_is_idle() {
+    let Some((_, dir, service)) = joined_with_work_left("rebuild") else {
+        return;
+    };
     // Neither page open, on mains, nothing passed on: the rebuild runs.
     service.set_pages(false, false);
     let until = Instant::now() + Duration::from_secs(120);
@@ -858,5 +868,41 @@ fn a_refresh_state_that_cannot_be_written_leaves_none() {
     assert!(store.load().is_some());
     save_refresh_state(&store, Some(&state("a".repeat(5_000))));
     assert!(store.load().is_none(), "the older layout's state is gone");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The rebuild nobody got to in a day runs on a visit to the Map: the map there is shows
+/// meanwhile, and the page has the regions found then.
+#[test]
+fn a_visit_a_day_later_shows_the_map_there_is_and_then_the_new_regions() {
+    let Some((tracks, dir, service)) = joined_with_work_left("fallback") else {
+        return;
+    };
+    drop(service);
+    let request = dir.join(REBUILD_REQUEST_FILE);
+    let asked: i64 = std::fs::read_to_string(&request)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    std::fs::write(&request, (asked - 25 * 3_600_000).to_string()).unwrap();
+    let mut shown_before = false;
+    let (service, _) = start(&dir, |_| {});
+    service.set_library_descriptors(tracks.clone(), albums(&tracks));
+    service.set_analysis(complete());
+    service.set_pages(true, false);
+    let until = Instant::now() + Duration::from_secs(120);
+    while request.exists() {
+        assert!(Instant::now() < until, "the rebuild ran");
+        let there = service.reader().snapshot().layout.is_some();
+        if there && request.exists() {
+            shown_before = true;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(shown_before, "the map showed meanwhile");
+    let same = |s: &MapSnapshot| s.map_regions[..] == s.worlds[..];
+    wait(&service, 60, "the new regions on the Map", same);
+    drop(service);
     let _ = std::fs::remove_dir_all(&dir);
 }

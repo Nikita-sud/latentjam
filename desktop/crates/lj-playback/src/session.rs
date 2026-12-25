@@ -422,6 +422,8 @@ pub struct PlaybackSession<O: SourceOpener> {
     /// Tracks that opened and gave nothing at all: not tried again until the queue is replaced or
     /// a row is started, or they would go round and round in silence.
     silent: HashSet<TrackId>,
+    /// The deck the renderer ran out of while the one to follow it was not there yet.
+    ran_out: Option<u64>,
     /// The renderer is paused and is to play the row being opened ([`play_row_on`](Self::play_row_on)).
     resume_with_row: bool,
     /// The renderer is not being called (the stream is suspended at rest): commands wait in
@@ -619,6 +621,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
             failures_ahead: Vec::new(),
             failed_ahead: HashSet::new(),
             silent: HashSet::new(),
+            ran_out: None,
             resume_with_row: false,
             parked: false,
         };
@@ -1324,6 +1327,12 @@ impl<O: SourceOpener> PlaybackSession<O> {
         }
     }
 
+    /// Whether the current track is over and nothing sounds until the one to follow it is open.
+    pub fn waits_in_silence(&self) -> bool {
+        let current = self.current.as_ref().map(|deck| deck.seq);
+        self.playing && self.opening.is_some() && current.is_some() && self.ran_out == current
+    }
+
     /// Keeps the decoders fed and nothing else: what the renderer did stays unread
     /// ([`poll`](Self::poll)).
     pub fn feed(&mut self) {
@@ -1484,6 +1493,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
             // A later command has replaced that track.
             return;
         }
+        self.ran_out = Some(seq);
         // A track queued behind it is on its way there and will follow, as one being opened will;
         // of one taken back too, the renderer is still to say whether it began.
         if self.queued.is_some()

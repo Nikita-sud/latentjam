@@ -1023,7 +1023,23 @@ impl Worker {
         }
         if map {
             self.layout(ready);
+            // The map there is shows meanwhile; then what the rebuild found.
+            if self.fallback_due(ready) {
+                let trigger = self.requests.next_fallback();
+                self.run_rebuild(&trigger, Need::Layout);
+                self.layout(ready);
+            }
         }
+    }
+
+    /// Whether the rebuild nobody got to in a day is due on this visit to the Map.
+    fn fallback_due(&mut self, ready: Readiness) -> bool {
+        MAP_REFRESH_ENABLED
+            && ready.audio
+            && matches!(self.out.phase, MapPhase::Ready { .. })
+            && self
+                .requests
+                .fallback_due((self.clock)(), (self.on_mains)())
     }
 
     /// "Use SMART" off: no worlds are shown, so none are kept (App.kt 4730-4740).
@@ -1318,18 +1334,6 @@ impl Worker {
             self.out.set_phase(phase);
             return;
         }
-        if MAP_REFRESH_ENABLED
-            && ready.audio
-            && self
-                .requests
-                .fallback_due((self.clock)(), (self.on_mains)())
-        {
-            let trigger = self.requests.next_fallback();
-            self.run_rebuild(&trigger, Need::Layout);
-        }
-        let Some(lib) = &self.lib else {
-            return;
-        };
         let key = LayoutKey {
             library: lib.generation,
             vectors: self.vectors.as_ref().map_or(0, |v| v.generation),

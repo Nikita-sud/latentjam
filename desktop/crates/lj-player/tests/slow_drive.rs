@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use common::*;
 use lj_core::{Decoder, DecoderFactory, PcmFormat, Result};
-use lj_player::{Command, QueueRow, TrackDescriptor};
+use lj_player::{Command, QueueRow, RepeatMode, TrackDescriptor};
 
 /// Long enough on any machine; only a failing test waits so long.
 const LONG: Duration = Duration::from_secs(60);
@@ -280,5 +280,56 @@ fn a_file_that_never_opens_is_passed_over() {
     rig.run_ms(12_000);
     news.recv_timeout(LONG).expect("c is open");
     assert!(!drive.look(|s| s.held_the_player), "the player waited");
+    drive.wake();
+}
+
+/// Under repeat all a file that never opens is waited for once: every later round passes it by.
+#[test]
+fn a_repeated_queue_waits_once_for_a_file_that_never_opens() {
+    let dir = temp_dir("slow-rounds");
+    let drive = Drive::default();
+    let (mut rig, news) = rig(&drive);
+    rig.send(Command::SetRepeat(RepeatMode::All));
+    rig.send(Command::PlayTracks {
+        tracks: vec![
+            song(&dir, "a", 3277, 75.0),
+            song(&dir, "slow b", 6554, 5.0),
+            song(&dir, "c", 9830, 75.0),
+        ],
+        index: 0,
+    });
+    // Each song is there well before the one before it is over.
+    for n in 0..5 {
+        rig.run_ms(if n == 0 { 62_000 } else { 75_000 });
+        news.recv_timeout(LONG).expect("the next song is open");
+        while news.try_recv().is_ok() {}
+        rig.core.tick();
+    }
+    assert!(no_gap(&rig.out), "a gap");
+    assert_eq!(drive.look(|s| s.most), 1, "threads that wait for it");
+    drive.wake();
+}
+
+/// After one file has been given up, another that does not open keeps the player silent for some
+/// seconds only.
+#[test]
+fn a_second_file_that_never_opens_does_not_keep_it_silent_for_long() {
+    let dir = temp_dir("slow-second");
+    let drive = Drive::default();
+    let (mut rig, news) = rig(&drive);
+    rig.send(Command::PlayTracks {
+        tracks: vec![
+            song(&dir, "a", 3277, 62.0),
+            song(&dir, "slow b", 6554, 5.0),
+            song(&dir, "slow c", 6554, 5.0),
+            song(&dir, "d", 9830, 30.0),
+        ],
+        index: 0,
+    });
+    rig.run_ms(74_000);
+    news.recv_timeout(LONG).expect("d is open");
+    rig.core.tick();
+    let heard = rig.run_ms(2_000);
+    assert_eq!(level_sequence(&heard, 480, 20), [0.3]);
     drive.wake();
 }

@@ -25,9 +25,10 @@ use crate::chain::{Chain, WeakChain};
 /// How long the track to follow may take to open before the row after it is tried. A disk spins up
 /// in some seconds; a long MP3 file without a frame count is read whole, on a slow share for much
 /// of a minute. Doubled for every open given up that has not come back: a drive that is gone gets
-/// ever fewer threads.
+/// ever fewer threads. Not with nothing to hear, though: then the next row has its turn sooner.
 const WANTED_FOR: Duration = Duration::from_secs(60);
-/// How long one that is no longer wanted may hold up the one that is.
+/// How long one that is no longer wanted may hold up the one that is; and how long one may keep
+/// the player silent once another open has been given up.
 const UNWANTED_FOR: Duration = Duration::from_secs(10);
 /// The most one step of time counts for: a longer one is a computer that slept, or a player at
 /// rest, which nobody asks for the time.
@@ -48,7 +49,14 @@ pub struct AppOpener {
     /// Asked for while another file was being opened.
     waiting: Option<Order>,
     /// The opens given up that have not come back.
-    lost: Vec<Receiver<Result<Ahead>>>,
+    lost: Vec<Lost>,
+}
+
+struct Lost {
+    answer: Receiver<Result<Ahead>>,
+    /// The file, when it had all the time there is for one that is wanted: it is not asked for
+    /// again until that open comes back.
+    file: Option<String>,
 }
 
 /// A track to be opened ahead: the number it was asked for under, and the source it is joined onto.
@@ -63,7 +71,10 @@ struct UnderWay {
     request: u64,
     after: Option<u64>,
     answer: Receiver<Result<Ahead>>,
+    file: Option<String>,
     ran: Duration,
+    /// How long of it nothing has been heard.
+    silent: Duration,
     wanted: bool,
 }
 
@@ -213,10 +224,21 @@ impl AppOpener {
     }
 
     /// `step` has passed since the last call, for the limits on an open that does not come back.
-    pub fn time_passed(&mut self, step: Duration) {
+    /// `silent`: the song before has run out, and all wait for it.
+    pub fn time_passed(&mut self, step: Duration, silent: bool) {
         if let Some(open) = self.under_way.as_mut() {
-            open.ran += step.min(LONGEST_STEP);
+            let step = step.min(LONGEST_STEP);
+            open.ran += step;
+            if silent {
+                open.silent += step;
+            }
         }
+    }
+
+    /// The opens that came back after they were given up: their files are closed here.
+    fn forget_returned(&mut self) {
+        self.lost
+            .retain(|lost| matches!(lost.answer.try_recv(), Err(TryRecvError::Empty)));
     }
 
     fn opened(&mut self, converted: Converted) -> OpenedSource {
@@ -259,6 +281,11 @@ impl AppOpener {
 
     /// Opens the file on a thread of its own; when there can be none, here.
     fn start(&mut self, order: Order, wake: Wake) -> Option<Result<OpenedSource>> {
+        self.forget_returned();
+        let file = order.track.audio_uri.clone();
+        if file.is_some() && self.lost.iter().any(|lost| lost.file == file) {
+            return Some(Err(given_up()));
+        }
         let joins = order.after.and_then(|link| self.links.get(&link));
         let joins = joins.and_then(|(chain, _)| chain.upgrade());
         let joins = joins.map(|chain| chain.takes());
@@ -283,7 +310,9 @@ impl AppOpener {
             request: order.request,
             after: order.after,
             answer,
+            file,
             ran: Duration::ZERO,
+            silent: Duration::ZERO,
             wanted: true,
         });
         None
@@ -295,6 +324,10 @@ impl AppOpener {
             None => self.open(track, 0),
         }
     }
+}
+
+fn given_up() -> Error {
+    Error::Io(std::io::ErrorKind::TimedOut.into())
 }
 
 fn duration_of(decoder: &dyn Decoder, track: &TrackDescriptor) -> Option<i64> {
@@ -348,9 +381,7 @@ impl SourceOpener for AppOpener {
     }
 
     fn opened_ahead(&mut self) -> Option<(u64, Result<OpenedSource>)> {
-        // One that came back after it was given up: its file is closed here.
-        self.lost
-            .retain(|lost| matches!(lost.try_recv(), Err(TryRecvError::Empty)));
+        self.forget_returned();
         let answer = match self.under_way.as_ref()?.answer.try_recv() {
             Ok(answer) => Some(answer),
             Err(TryRecvError::Disconnected) => {
@@ -364,15 +395,18 @@ impl SourceOpener for AppOpener {
                 true => WANTED_FOR * (1 << self.lost.len().min(6)),
                 false => UNWANTED_FOR,
             };
-            if open.ran < limit {
+            let held_up = open.wanted && !self.lost.is_empty() && open.silent >= UNWANTED_FOR;
+            if open.ran < limit && !held_up {
                 self.under_way = Some(open);
                 return None;
             }
-            self.lost.push(open.answer);
+            self.lost.push(Lost {
+                answer: open.answer,
+                file: open.file.filter(|_| open.wanted),
+            });
         }
         if open.wanted {
-            let given_up = || Err(Error::Io(std::io::ErrorKind::TimedOut.into()));
-            let opened = match answer.unwrap_or_else(given_up) {
+            let opened = match answer.unwrap_or_else(|| Err(given_up())) {
                 Ok(Ahead::Alone(converted)) => Ok(self.opened(converted)),
                 Ok(Ahead::Joins(decoder, duration_ms)) => {
                     self.joined(decoder, duration_ms, open.after)

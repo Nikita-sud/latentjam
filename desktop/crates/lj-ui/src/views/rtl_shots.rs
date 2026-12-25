@@ -419,9 +419,16 @@ fn every_box_is_on_the_other_side_but_time_and_the_equalizer() {
                 i18n::set_rtl(None);
                 out
             };
-            let mut rtl = boxes(true);
+            // Another test that sets up the fonts of its language in between makes both worthless.
+            let (mut rtl, ltr) = loop {
+                let fonts = crate::ui::widgets::clip::font_version();
+                let both = (boxes(true), boxes(false));
+                if fonts == crate::ui::widgets::clip::font_version() {
+                    break both;
+                }
+            };
             let mut stayed = Vec::new();
-            for b in boxes(false) {
+            for b in ltr {
                 let x = a.size.width - b.x - b.width;
                 // iced measures a centred line a hair wider than the same line on its own.
                 // A result's marked words take the whole line there.

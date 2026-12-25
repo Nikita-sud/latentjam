@@ -238,3 +238,23 @@ fn privacy_counts_a_listen_recorded_while_it_is_open() {
     assert_eq!(a.x.plays.events, 1);
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// Information counts a listen made since the window last read the history.
+#[test]
+fn information_counts_the_listens_there_are_now() {
+    use crate::app::extra::Dialog;
+    use crate::strings as s;
+    let root = scratch("return-info");
+    let mut a = window(&root, tracks());
+    send(&mut a, Message::Go(Page::Tracks));
+    let id = a.lib.core[0].id.0.clone();
+    listen(&a, &id, HOUR);
+    send(&mut a, Message::X(X::Info(0)));
+    let Some(Dialog::Info(info)) = &a.x.dialog else {
+        panic!("no Information");
+    };
+    let plays = info.rows.iter().find(|(name, _)| *name == s::info_plays());
+    assert_eq!(plays.map(|(_, n)| n.as_str()), Some("1"));
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}

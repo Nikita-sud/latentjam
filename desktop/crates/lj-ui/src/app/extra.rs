@@ -2490,9 +2490,15 @@ impl App {
                     rows: Vec::new(),
                     loading: true,
                 }));
-                let plays = self.x.plays.count.get(&t.id.0).copied();
+                // The counts the window holds are as old as the last page that shows them.
+                let held = self.x.plays.clone();
+                let dir = self.deps.dirs.data.clone();
                 blocking(
-                    move || read_info(t, plays),
+                    move || {
+                        let plays = held.followed_by(Arc::new(Plays::read(&dir)));
+                        let plays = plays.count.get(&t.id.0).copied();
+                        read_info(t, plays)
+                    },
                     move |i| xm(X::InfoReady(g, Box::new(i))),
                 )
             }

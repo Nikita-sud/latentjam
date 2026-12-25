@@ -43,6 +43,7 @@ use lj_history::ListeningHistory;
 use lj_library::hidden_tracks::HiddenTracks;
 use lj_library::{DefaultPlaylists, FilePlaylistStore};
 
+use super::data::Plays;
 use super::extra::{run_blocking, Dialog, Undo};
 use super::{App, Message};
 use crate::strings as s;
@@ -294,7 +295,8 @@ struct ScanJob {
     dir: PathBuf,
     core: Arc<[lj_core::Track]>,
     tracks: Vec<lj_library::Track>,
-    plays: HashMap<String, i32>,
+    /// The counts the window holds, for a log that cannot be read now.
+    plays: Arc<Plays>,
     favorites: HashSet<String>,
     playlists: HashMap<String, usize>,
     playing: bool,
@@ -424,7 +426,8 @@ fn scan_job(job: ScanJob, cancel: &AtomicBool, progress: &mut dyn FnMut(f32)) ->
     .map_err(|_| ())?;
     let by_id: HashMap<&str, &lj_library::Track> =
         job.tracks.iter().map(|t| (t.id.0.as_str(), t)).collect();
-    let plays = |id: &str| job.plays.get(id).copied().unwrap_or(0);
+    let held = job.plays.followed_by(Arc::new(Plays::read(&job.dir)));
+    let plays = |id: &str| held.count.get(id).copied().unwrap_or(0);
     let groups = found
         .into_iter()
         .map(|ids| {
@@ -1323,9 +1326,7 @@ impl App {
             dir: self.deps.dirs.data.clone(),
             core: self.lib.core.clone(),
             tracks: self.lib.tracks.clone(),
-            plays: (self.x.plays.count.iter())
-                .map(|(id, n)| (id.clone(), *n))
-                .collect(),
+            plays: self.x.plays.clone(),
             favorites: self.x.stores.favorite_set.clone(),
             playlists,
             playing: self.ps.playing,

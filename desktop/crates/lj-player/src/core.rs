@@ -2220,7 +2220,8 @@ impl PlayerCore {
             self.ensure_session();
         }
         if let Some(s) = self.session.as_mut() {
-            s.opener_mut().time_passed(passed);
+            let silent = s.waits_in_silence();
+            s.opener_mut().time_passed(passed, silent);
         }
         self.hear_session();
         if let Some(s) = self.session.as_mut() {
