@@ -205,9 +205,9 @@ impl Dialog {
                 | super::eq_presets::EqDialog::Rename { .. },
             )
             | Dialog::Tags { saving: true, .. }
-            | Dialog::Bulk { saving: true, .. } => true,
+            | Dialog::Bulk { saving: true, .. }
+            | Dialog::AddFile(_) => true,
             Dialog::Bulk { form: Some(f), .. } if f.result.is_some() => true,
-            Dialog::AddFile(ask) => ask.copying.is_some(),
             _ => self.has_changes(),
         }
     }
@@ -488,8 +488,9 @@ pub struct State {
     pub m3u_waiting: Vec<PathBuf>,
     /// Exports whose songs were not all known yet, for the same moment.
     pub m3u_exports_waiting: Vec<(Arc<super::m3u::Asked>, PathBuf)>,
-    /// The file "Add to library" was asked for before the first scan ended.
-    pub add_waiting: Option<PathBuf>,
+    /// Files "Add to library" was asked for before the first scan ended, or whose question found
+    /// a dialog open (`held_file`).
+    pub add_waiting: Vec<PathBuf>,
     /// The library was last built while the hidden tracks could not be read (never read in this
     /// run): the listener was told so once (`hidden_unreadable`), not at every rebuild.
     pub hidden_unread_said: bool,
@@ -587,7 +588,7 @@ impl State {
             dropped: Vec::new(),
             m3u_waiting: Vec::new(),
             m3u_exports_waiting: Vec::new(),
-            add_waiting: None,
+            add_waiting: Vec::new(),
             hidden_unread_said: false,
             exclusions_unread_said: false,
             unread_notice: None,
@@ -2379,7 +2380,8 @@ impl App {
             X::RemoveFolder(path) => match self.library.remove_folder(&path) {
                 Ok(true) => {
                     if self.library.folders().is_empty() {
-                        // A scan that still runs is not waited for, and brings nothing back.
+                        // A scan that still runs is over, and brings nothing back.
+                        self.library.stop_scan();
                         self.scan_generation += 1;
                         self.scanning = None;
                         self.x.scanned_by = self.scan_generation;

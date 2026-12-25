@@ -103,6 +103,7 @@ impl App {
         }
         self.held_backup();
         let held = self.held_import();
+        let adding = self.held_file();
         // A dialog that opens takes the keyboard from the search field under it, before it gives
         // it to a field of its own.
         let task = match !asked && self.x.dialog.is_some() {
@@ -138,6 +139,7 @@ impl App {
         let task = Task::batch([
             task,
             held,
+            adding,
             refused,
             unread,
             left_restore,
@@ -348,7 +350,6 @@ impl App {
                     self.listens_after_library(),
                     self.backup_after_library(),
                     self.m3u_after_library(),
-                    self.add_after_library(),
                 ])
             }
             Message::AddFolder => super::chooser::ask(
@@ -1460,10 +1461,10 @@ impl App {
     }
 
     pub fn hero_height(&self) -> f32 {
-        let narrow = self.frame().mode == crate::ui::layout::Mode::Narrow;
-        // Narrow, the line on files that are gone does not fit beside the small cover.
+        let small = self.frame().hero_side() < super::HERO_COVER.0;
+        // The line on files that are gone does not fit beside the small cover.
         let gone = !self.x.pl_gone.is_empty() && matches!(self.page, Page::Playlist(_));
-        let mut more = if narrow && gone { 56.0 } else { 0.0 };
+        let mut more = if small && gone { 56.0 } else { 0.0 };
         // Nor does the line that SMART keeps its songs together, above the buttons.
         let together = match &self.page {
             Page::Playlist(super::extra::PlRef::User(id)) => {
@@ -1471,10 +1472,10 @@ impl App {
             }
             _ => false,
         };
-        if narrow && together {
+        if small && together {
             more += 24.0;
         }
-        (if narrow { 132.0 } else { 200.0 }) + 24.0 + more
+        (if small { 132.0 } else { 200.0 }) + 24.0 + more
     }
 
     // ----- playing -----

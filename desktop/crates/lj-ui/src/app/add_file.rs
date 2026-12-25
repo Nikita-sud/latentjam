@@ -91,7 +91,7 @@ impl App {
         match a {
             // Which songs the library has is not known yet.
             Af::Start(file) if self.scanning.is_some() && !self.x.scanned_once => {
-                self.x.add_waiting = Some(file);
+                self.keep_waiting(file);
                 self.tell(s::reading_library().to_string())
             }
             Af::Start(file) => {
@@ -117,15 +117,18 @@ impl App {
             }
             Af::Inside(file) => self.file_added(file.clone(), file),
             Af::Ask(file, folders) => {
-                if self.x.dialog.is_none() {
-                    self.menu = None;
-                    self.x.dialog = Some(Dialog::AddFile(Box::new(Ask {
-                        file,
-                        folders,
-                        chosen: 0,
-                        copying: None,
-                    })));
+                if self.x.dialog.is_some() {
+                    // One opened meanwhile: this question comes after it.
+                    self.keep_waiting(file);
+                    return Task::none();
                 }
+                self.menu = None;
+                self.x.dialog = Some(Dialog::AddFile(Box::new(Ask {
+                    file,
+                    folders,
+                    chosen: 0,
+                    copying: None,
+                })));
                 Task::none()
             }
             Af::Folder(n) => {
@@ -181,15 +184,21 @@ impl App {
         }
     }
 
-    /// The library has been read for the first time: the file that waited for it goes on.
-    pub(super) fn add_after_library(&mut self) -> Task<Message> {
-        if self.scanning.is_some() {
+    fn keep_waiting(&mut self, file: PathBuf) {
+        if !self.x.add_waiting.contains(&file) {
+            self.x.add_waiting.push(file);
+        }
+    }
+
+    /// The next file that waits (`add_waiting`), once the library has been read and no dialog is
+    /// open. Asked after every message.
+    pub(super) fn held_file(&mut self) -> Task<Message> {
+        let reading = self.scanning.is_some() && !self.x.scanned_once;
+        if self.x.add_waiting.is_empty() || reading || self.x.dialog.is_some() {
             return Task::none();
         }
-        match self.x.add_waiting.take() {
-            Some(file) => self.update_add_file(Af::Start(file)),
-            None => Task::none(),
-        }
+        let file = self.x.add_waiting.remove(0);
+        self.update_add_file(Af::Start(file))
     }
 
     fn copy_file(&mut self) -> Task<Message> {

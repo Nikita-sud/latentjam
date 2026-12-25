@@ -302,13 +302,72 @@ fn a_file_added_before_the_library_is_read_waits_for_it() {
     let m = Message::X(X::AddFile(Af::Start(tracks[1].path.clone())));
     let _ = a.update(m);
     assert_eq!(told(&a).as_deref(), Some(s::reading_library()));
-    assert!(a.x.add_waiting.is_some() && a.x.dialog.is_none());
+    assert!(a.x.add_waiting.len() == 1 && a.x.dialog.is_none());
 
     a.x.scanned = Arc::from(tracks.clone());
     a.x.scanned_once = true;
     let lib = Arc::new(Lib::build(Arc::from(tracks)));
     let _ = a.update(Message::LibraryReady(a.scan_generation, lib));
-    assert_eq!(told(&a).as_deref(), Some(s::already_in_library()));
-    assert!(a.x.add_waiting.is_none() && a.scanning.is_none());
+    // Below the words still showing, not over them.
+    let words = told(&a).expect("an answer");
+    assert_eq!(words.lines().last(), Some(s::already_in_library()));
+    assert!(a.x.add_waiting.is_empty() && a.scanning.is_none());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Files that waited for the library, and a dialog open when it comes: their questions follow,
+/// one after the other.
+#[test]
+fn a_file_that_waited_is_asked_about_after_the_dialog_that_is_open() {
+    let root = scratch("add-behind");
+    let tracks = tracks(&root);
+    let (mut a, _) = window(&root, &tracks, &[]);
+    a.scanning = Some(Default::default());
+    a.x.scanned_once = false;
+    std::fs::create_dir_all(root.join("elsewhere")).unwrap();
+    let files = ["one.mp3", "two.mp3"].map(|name| root.join("elsewhere").join(name));
+    for file in &files {
+        std::fs::write(file, b"x").unwrap();
+        for _ in 0..2 {
+            let _ = a.update(Message::X(X::AddFile(Af::Start(file.clone()))));
+        }
+    }
+    assert_eq!(a.x.add_waiting, files);
+
+    /// Does `m` and all that comes of it.
+    fn run(a: &mut App, m: Message) {
+        let mut next = vec![m];
+        while let Some(m) = next.pop() {
+            let task = a.update(m);
+            next.extend(finish(task));
+        }
+    }
+    let asked = |a: &App| match &a.x.dialog {
+        Some(Dialog::AddFile(ask)) => Some(ask.file.clone()),
+        _ => None,
+    };
+    a.x.scanned = Arc::from(tracks.clone());
+    a.x.scanned_once = true;
+    a.x.dialog = Some(Dialog::HowSmart);
+    let lib = Arc::new(Lib::build(Arc::from(tracks)));
+    let _ = a.update(Message::LibraryReady(a.scan_generation, lib));
+    assert!(matches!(a.x.dialog, Some(Dialog::HowSmart)));
+    // The first question is on its way when another dialog opens.
+    a.x.dialog = None;
+    let task = a.held_file();
+    a.x.dialog = Some(Dialog::HowSmart);
+    for m in finish(task) {
+        run(&mut a, m);
+    }
+    assert_eq!(a.x.add_waiting.len(), 2);
+    run(&mut a, Message::X(X::Cancel));
+    let first = asked(&a).expect("the first question");
+    run(&mut a, Message::X(X::Cancel));
+    let second = asked(&a).expect("the second question");
+    run(&mut a, Message::X(X::Cancel));
+    assert!(a.x.dialog.is_none() && a.x.add_waiting.is_empty());
+    let mut both = [first, second];
+    both.sort();
+    assert_eq!(both, files);
     let _ = std::fs::remove_dir_all(&root);
 }
