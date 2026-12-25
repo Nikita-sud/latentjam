@@ -2146,6 +2146,10 @@ impl PlayerCore {
             };
             self.queue_arc_generation = self.queue_generation;
         }
+        // While a song is being opened the last start is the one before it.
+        let play_number = (np.playback_start.as_ref())
+            .filter(|start| (np.track.as_ref()).is_some_and(|t| t.id == start.track_id))
+            .map(|start| start.sequence);
         PlayerState {
             track: np.track,
             playing: np.is_playing,
@@ -2180,6 +2184,7 @@ impl PlayerCore {
             file_failures: self.file_failures,
             failed_songs: self.failed_songs,
             user_starts: self.user_starts,
+            play_number,
             history_clearing: self.history_clearing,
         }
     }
@@ -2564,6 +2569,7 @@ fn same_but_position(a: &PlayerState, b: &PlayerState) -> bool {
         && a.failed_file == b.failed_file
         && a.file_failures == b.file_failures
         && a.user_starts == b.user_starts
+        && a.play_number == b.play_number
         && a.history_clearing == b.history_clearing
 }
 
