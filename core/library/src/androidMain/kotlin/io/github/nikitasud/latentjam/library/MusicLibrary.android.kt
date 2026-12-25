@@ -198,9 +198,9 @@ internal class MediaStoreMusicLibrary(
     )
 
     override suspend fun scan(): LibraryScan = withContext(Dispatchers.IO) {
-        val hidden = visibilityMutex.withLock { readHiddenIds() }
         val excludedSources = visibilityMutex.withLock { readExcludedSourceIds() }
         val snapshot = queryTracks()
+        val hidden = hiddenIdsAfterScan()
         val shown = snapshot.tracks.filterNot { track ->
             track.id.value in hidden || sourceId(track.folderPath) in excludedSources
         }
@@ -797,6 +797,31 @@ internal class MediaStoreMusicLibrary(
         if (hiddenFile.exists()) hiddenFile.readLines().filter(String::isNotBlank).toSet()
         else emptySet()
 
+    /**
+     * The hidden ids for the scan just made. A hidden song whose file MediaStore only numbered anew is hidden under
+     * its new id from here on, in one write that takes the old one out: done again it changes nothing, also when the
+     * listener has shown the song again since. A set that cannot be saved holds for this scan, and the app leaves
+     * the pair alone until a later one saves it.
+     */
+    private suspend fun hiddenIdsAfterScan(): Set<String> = visibilityMutex.withLock {
+        val hidden = readHiddenIds()
+        if (hidden.isEmpty()) return@withLock hidden
+        val pairs = try {
+            identities.superseded()
+        } catch (_: java.io.IOException) {
+            return@withLock hidden
+        }
+        val now = hiddenUnderNewIds(hidden, pairs)
+        if (now != hidden) {
+            try {
+                writeHiddenIds(now)
+            } catch (_: java.io.IOException) {
+                // Tried again by the next scan.
+            }
+        }
+        now
+    }
+
     private fun writeHiddenIds(ids: Set<String>) {
         hiddenFile.atomicReplaceText(ids.sorted().joinToString("\n"))
     }
@@ -936,6 +961,16 @@ internal fun identityTagsOf(
  * pixels on the long edge, and a picture kept as it was is at most 500 KiB (TAG_COVER_PNG_KEEP_BYTES in the app).
  */
 private const val ORDINARY_TAG_BYTES = 1024L * 1024
+
+/**
+ * [hidden] with each track of [pairs] whose very file has another id now ([SupersededTrack.sameFile]) under that id.
+ * A copy is another file, and is not hidden for its original.
+ */
+internal fun hiddenUnderNewIds(hidden: Set<String>, pairs: List<SupersededTrack>): Set<String> {
+    val renumbered = pairs.filter { it.sameFile && it.gone.value in hidden }
+    if (renumbered.isEmpty()) return hidden
+    return hidden - renumbered.mapTo(HashSet()) { it.gone.value } + renumbered.map { it.successor.value }
+}
 
 /**
  * Whether a scan may record MediaStore's version as the one the registry was saved under; see [RowIds]. Only a scan

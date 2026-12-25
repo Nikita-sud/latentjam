@@ -514,4 +514,36 @@ internal class SupersededTracksTest {
         favoriteTimes.update(listOf(TrackId("copy")), listOf(TrackId("original")), 999_999L)
         assertEquals(mapOf(TrackId("copy") to 123_456L), favoriteTimes.all())
     }
+
+    @Test
+    fun aHiddenSongWhoseFileWasOnlyNumberedAnewTakesEverythingWithIt() = runTest {
+        // The library has hidden it under its new id: it is the same file, and what was kept for it is not left behind.
+        val kept = kept()
+        val library = Library(listOf(pair("original", "copy").copy(sameFile = true)), hidden = setOf(id("copy")))
+
+        // No list shows it, so it is not among the tracks shown either.
+        kept.mover(library).settle(authoritative = true, shown = { false })
+
+        assertEquals(listOf("a", "copy", "b"), kept.rows("Morning"))
+        assertEquals(ids("a", "copy"), kept.favorites.all())
+        assertEquals(4, kept.plays("copy"))
+        assertEquals(listOf(pair("original", "copy").copy(sameFile = true)), library.forgotten)
+    }
+
+    @Test
+    fun aHiddenSongNumberedAnewWaitsUntilItIsHiddenUnderItsNewId() = runTest {
+        // Settled before that, nothing would say any more that the file is a hidden one.
+        val kept = kept()
+        val library = Library(listOf(pair("original", "copy").copy(sameFile = true)), hidden = setOf(id("original")))
+        val mover = kept.mover(library)
+
+        mover.settle(authoritative = true)
+        assertEquals(listOf("a", "original", "b"), kept.rows("Morning"))
+        assertTrue(library.forgotten.isEmpty())
+
+        library.hidden = setOf(id("copy"))
+        mover.settle(authoritative = true, shown = { false })
+        assertEquals(listOf("a", "copy", "b"), kept.rows("Morning"))
+        assertEquals(1, library.forgotten.size)
+    }
 }

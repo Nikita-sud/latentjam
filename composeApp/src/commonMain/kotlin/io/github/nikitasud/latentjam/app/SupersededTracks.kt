@@ -33,7 +33,8 @@ import kotlinx.coroutines.withContext
  * library says which tracks those are ([MusicLibrary.supersededTracks]); the playlists, the favourites and the
  * listens are the app's, and move here, as they do when duplicate copies are merged ([mergeDuplicateGroup]).
  *
- * Nothing is hidden and no file is touched, and a pair either of whose tracks the listener hid is left as it is.
+ * Nothing is hidden and no file is touched, and a pair either of whose tracks the listener hid is left as it is,
+ * unless the two are one file that the system numbered anew ([SupersededTrack.sameFile]).
  * Every step can be repeated: a pair is acknowledged to the library only after all that was kept for it has moved,
  * so a process that died in between, or a playlist that was edited under the rewrite, leaves the pair to the next
  * scan, which moves what is left and nothing twice.
@@ -99,9 +100,15 @@ internal class SupersededTracks(
                 // shows a hidden track, so the playlists would lose a song and the listens would count for a track
                 // out of sight. Either pair is acknowledged all the same, so that it is not asked about at every
                 // scan from now on; what was kept for the track that went stays under its id.
-                val (leftAlone, kept) = group.partition { it.gone in hidden || successor in hidden }
+                //
+                // Not so where the successor is the very file under a new number: it is the song that was hidden, or
+                // that was not. The library hides it under its new id by itself, and until it has, the pair waits.
+                // Then everything follows, onto a hidden track too: shown again, it is the song it was.
+                val (numberedAnew, copies) = group.partition { it.sameFile }
+                val (leftAlone, moved) = copies.partition { it.gone in hidden || successor in hidden }
                 settled += leftAlone
-                if (kept.isEmpty() || !shown(successor)) continue
+                val kept = numberedAnew.filter { it.gone !in hidden } + moved
+                if (kept.isEmpty() || (successor !in hidden && !shown(successor))) continue
                 // As the library holds them now, not as they were read above: see the class.
                 val moving = library.stillSuperseded(kept)
                 if (moving.isEmpty()) continue

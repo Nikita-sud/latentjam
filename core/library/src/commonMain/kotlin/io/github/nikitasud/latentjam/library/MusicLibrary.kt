@@ -75,7 +75,16 @@ public data class LibraryScan(
  * library first saw after it, and not long before or after it left (see [MusicLibrary.supersededTracks]). Nothing
  * changed hands yet: what is kept under [gone] (playlists, favourites, listens) is still under it.
  */
-public data class SupersededTrack(public val gone: TrackId, public val successor: TrackId)
+public data class SupersededTrack(
+    public val gone: TrackId,
+    public val successor: TrackId,
+    /**
+     * Whether [successor] is certain to be the very file of [gone], which the system only gave another number, and
+     * not a copy of it. Then all that was decided about the one holds for the other: the library itself hides it
+     * under its new id when it was hidden. False where that is not known.
+     */
+    public val sameFile: Boolean = false,
+)
 
 private val noSupersededChanges: StateFlow<Long> = MutableStateFlow(0L)
 

@@ -37,7 +37,9 @@ internal class TrackRenumberedTest {
             f.rowIds = RowIds.NEW_DATABASE
         }
 
-    private fun pair(gone: String, successor: String) = SupersededTrack(TrackId(gone), TrackId(successor))
+    /** A song and its own file under the number a new database gave it ([sameFile]), or a copy of it. */
+    private fun pair(gone: String, successor: String, sameFile: Boolean = true) =
+        SupersededTrack(TrackId(gone), TrackId(successor), sameFile)
 
     /** The lines beside the registry for tracks that wait for their file. */
     private fun IdentityFixture.waiting(): List<String> = marks.payload!!.split('\n').filter { it.startsWith("r|gone:") }
@@ -200,11 +202,12 @@ internal class TrackRenumberedTest {
         f.scan(song(10, 10), song(10, 20)); f.remember()
         f.later(days = 1)
         f.scan(song(10, 20))
-        assertEquals(listOf(pair("10", "20")), f.registry.superseded())
+        assertEquals(listOf(pair("10", "20", sameFile = false)), f.registry.superseded())
         f.rowIds = RowIds.NEW_DATABASE
         // The number of the song that went is another file's, and its successor's file has a new number.
         assertEquals(listOf("relocated:10:0", "20"), f.scan(song(12, id = 10), song(10, id = 57)).map { it.id.value })
-        assertEquals(listOf(pair("10", "20")), f.registry.superseded())
+        // The successor is a copy all the same: that the number went later does not make it the song's own file.
+        assertEquals(listOf(pair("10", "20", sameFile = false)), f.registry.superseded())
         assertEquals(emptyList(), f.waiting())
     }
 
@@ -416,5 +419,55 @@ internal class TrackRenumberedTest {
         f.marks.fail = false
         f.scan(*rows)
         assertTrue(f.registry.evidenceSaved())
+    }
+
+    @Test fun aSongFollowedToItsNewNumberIsToldFromACopy() {
+        // First scanned with the card out, so that the song is followed by its pair, a day or forty days later.
+        for (days in listOf(1, 40)) {
+            val f = rebuilt(10, 11)
+            val rows = arrayOf(song(12, id = 10), song(11, id = 11), song(10, id = 57))
+            f.scan(*rows, storage = false); f.remember()
+            f.rowIds = RowIds.SAME_DATABASE
+            f.later(days = days)
+            f.scan(*rows)
+            assertEquals(listOf(pair("10", "57")), f.registry.superseded(), "$days")
+            // The same after a restart, a later scan and its question whether the pair still stands.
+            f.restart()
+            f.later(days = 1)
+            f.scan(*rows)
+            assertEquals(listOf(pair("10", "57")), f.registry.stillSuperseded(f.registry.superseded()), "$days")
+            // Then that file is copied and deleted: where the song ends now is a copy.
+            f.scan(*rows, song(10, id = 58)); f.remember()
+            f.later(days = 1)
+            f.scan(rows[0], rows[1], song(10, id = 58))
+            assertEquals(
+                setOf(pair("10", "58", sameFile = false), pair("57", "58", sameFile = false)),
+                f.registry.superseded().toSet(), "$days",
+            )
+            // Once the app has acted, nothing is kept for longer than before.
+            f.forget("10", "57")
+            f.later(days = 31)
+            f.scan(rows[0], rows[1], song(10, id = 58))
+            assertEquals(emptyList(), f.waiting(), "$days")
+        }
+    }
+
+    @Test fun aSongWhoseNumberWasNotDealtAgainIsNotToldFromACopy() {
+        // Its row is only missing, as after a copy and a deletion: nothing on record says more.
+        val f = rebuilt(10, 11)
+        val rows = arrayOf(song(11, id = 11), song(10, id = 57))
+        f.scan(*rows, storage = false); f.remember()
+        f.later(days = 1)
+        f.scan(*rows)
+        assertEquals(listOf(pair("10", "57", sameFile = false)), f.registry.superseded())
+    }
+
+    @Test fun aHiddenSongIsHiddenUnderItsNewIdAndNoOtherIs() {
+        val pairs = listOf(pair("10", "57"), pair("11", "58"), pair("20", "30", sameFile = false))
+        assertEquals(setOf("57", "20", "99"), hiddenUnderNewIds(setOf("10", "20", "99"), pairs))
+        // Repeated, and after the listener showed the song again, it changes nothing.
+        assertEquals(setOf("57", "20", "99"), hiddenUnderNewIds(setOf("57", "20", "99"), pairs))
+        assertEquals(setOf("20", "99"), hiddenUnderNewIds(setOf("20", "99"), pairs))
+        assertEquals(emptySet(), hiddenUnderNewIds(emptySet(), pairs))
     }
 }

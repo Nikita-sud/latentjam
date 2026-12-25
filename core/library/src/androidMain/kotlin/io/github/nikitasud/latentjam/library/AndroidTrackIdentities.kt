@@ -312,7 +312,7 @@ internal class AndroidTrackIdentities(
         val records = supersedings
         // Evidence whose time is up is dropped by a scan that could still have used it: one that is told of all rows.
         val time = now()
-        if (known.values.any { waitedTooLong(it, time) }) return true
+        if (known.values.any { isOverdue(it, time, records) }) return true
         val whereabouts = Whereabouts(known, sourceAliases, tracks)
         val renumbered = renumbered(known, sourceAliases, tracks, rowIds, whereabouts)
         val ids = tracks.mapTo(HashSet()) { it.id.value }
@@ -822,7 +822,7 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
         }
         // The evidence of a renumbered track is not kept for ever: after its time the first scan that could have used
         // it, this one, drops it. Not while a row that may hold its bytes is unread, for then it was not tried.
-        val overdue = if (allSeen) previous.values.filter { waitedTooLong(it, time) } else emptyList()
+        val overdue = if (allSeen) previous.values.filter { it.id !in superseded && isOverdue(it, time, records) } else emptyList()
         if (overdue.isNotEmpty()) {
             val unread = UnreadSizes()
             for (track in tracks) if (markOf(track) == null) unread.add(revision(track).bytes)
@@ -1086,8 +1086,31 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
         val successor = lastSuccessor(pairs, pair) ?: return null
         val last = known[successor] ?: return null
         if (last.source.isEmpty() || last.left != 0L) return null
-        return SupersededTrack(gone = TrackId(gone), successor = TrackId(successor))
+        return SupersededTrack(TrackId(gone), TrackId(successor), sameFile = isSameFile(known, pairs, gone))
     }
+
+    /**
+     * Whether the track that [gone] is followed to is its own file under another number, at every step of the way.
+     * An entry says so while it [waits][Entry.waits]: it lost its number to a new database, and what follows it is
+     * the one file with its bytes, on a row first seen since. A track copied and deleted keeps its number; when that
+     * falls to another file later, its pair stands already and it does not wait. A track whose number was not dealt
+     * again keeps it too, and is not told from a copied one.
+     */
+    private fun isSameFile(known: Map<String, Entry>, pairs: Map<String, Superseding>, gone: String): Boolean {
+        var id = gone
+        while (true) {
+            val pair = standingPair(pairs, id) ?: return true
+            if (known[id]?.waits != true) return false
+            id = pair.successor
+        }
+    }
+
+    /**
+     * Whether the evidence of [entry] is to be dropped: it waited too long, and no pair of its among [pairs] waits for
+     * the app, which must still be told whose file it is ([isSameFile]).
+     */
+    private fun isOverdue(entry: Entry, time: Long, pairs: Map<String, Superseding>): Boolean =
+        waitedTooLong(entry, time) && standingPair(pairs, entry.id)?.told != false
 
     /**
      * [acted] were acted on: they are not reported again. An IOException when that cannot be saved, and then they
