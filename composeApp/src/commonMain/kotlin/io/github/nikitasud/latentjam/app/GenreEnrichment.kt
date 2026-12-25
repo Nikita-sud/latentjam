@@ -495,8 +495,8 @@ internal class GenreEnrichment(
             // would find without opening the file, and leaves a sound name as it is.
             return Stored(
                 revision = revision,
-                joinedGenres = genres.split(GenreTags.SEPARATOR)
-                    .joinToString(GenreTags.SEPARATOR, transform = TextRepair::repair),
+                joinedGenres = named(genres.split(GenreTags.SEPARATOR).map(TextRepair::repair))
+                    .joinToString(GenreTags.SEPARATOR),
                 artists = artistsJoined.split(ARTIST_JOIN).filter { it.isNotEmpty() }.map(TextRepair::repair),
                 originalYear = parts[5].toIntOrNull(),
                 language = language.takeIf { it.isNotEmpty() }?.let(TextRepair::repair),
@@ -508,6 +508,19 @@ internal class GenreEnrichment(
                 stale = previous,
             )
         }
+
+        /**
+         * [genres] with each bare genre number under its name. 0.9.9 knew the numbers up to 125 and stored a later
+         * one ("137") as it stood. Such a line is of today's format and its file has not changed, so nothing would
+         * read the file again. A number the table does not have stays as it is, and a list with no number in it, as
+         * nearly every one is, is only looked at.
+         */
+        private fun named(genres: List<String>): List<String> {
+            if (genres.none { isGenreNumber(it) }) return genres
+            return genres.flatMap { if (isGenreNumber(it)) GenreTags.split(it) else listOf(it) }.distinctBy { it.lowercase() }
+        }
+
+        private fun isGenreNumber(genre: String): Boolean = genre.length in 1..3 && genre.all { it in '0'..'9' }
 
         private fun String.unhexOrNull(): String? = PayloadHex.decode(this)
     }

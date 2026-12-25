@@ -76,6 +76,24 @@ internal class GenreEnrichmentTest {
     }
 
     @Test
+    fun aGenreNumberStoredByAnOlderAppIsReadAsItsNameWithoutReadingTheFile() = runTest {
+        // 0.9.9 did not know the numbers from 126 on and stored them as they stood.
+        suspend fun shown(stored: String): String? {
+            val settings = MemorySettings()
+            GenreEnrichment(settings) { EmbeddedTagFacts(genres = listOf("STORED"), album = "Blue") }.backfill(listOf(track))
+            settings.trackGenresPayload = settings.trackGenresPayload!!.replace("STORED".hex(), stored.hex())
+            val later = GenreEnrichment(settings) { error("the file is not read again") }
+            assertFalse(later.backfill(listOf(track)))
+            return later.apply(listOf(track)).single().genre
+        }
+        assertEquals("Heavy Metal", shown("137"))
+        assertEquals("Rock; Heavy Metal; Black Metal", shown("Rock; 137; heavy metal; 138"))
+        // No known number, a year, and names that only hold a number stay as they are.
+        assertEquals("300", shown("300"))
+        assertEquals("1980; 80s; Top 40; Pop/Funk", shown("1980; 80s; Top 40; Pop/Funk"))
+    }
+
+    @Test
     fun aLengthTheScannerReportedIsNeverReplaced() = runTest {
         val timed = TrackDescriptor(id = TrackId("aac"), fileName = "song.m4a", durationMs = 180_000, sourceRevision = "r1")
         val enrichment = GenreEnrichment(MemorySettings()) { EmbeddedTagFacts(durationMs = 999_000) }
