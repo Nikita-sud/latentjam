@@ -864,6 +864,21 @@ internal class PlaybackHistoryRecorderTest {
     }
 
     @Test
+    fun `a listen left on a merged copy goes on under the track it went into`() {
+        val left = ListenEvent(a.id, startedAtMs = 1_000, playedMs = 58_000, trackDurationMs = 100_000,
+            completed = false, skipped = false, listenedMs = 58_000, origin = ListenOrigin())
+        for (back in listOf(a, c)) {
+            val gate = PlaybackHistoryGate(initiallyEnabled = true)
+            gate.countedAtLaunch(left, writtenAs = c.id)
+            gate.onSnapshot(now(back, 50_000), enabled = true, nowMs = 200_000)
+            assertNull(gate.inProgress(200_000))
+            gate.onSnapshot(now(back, 58_000), enabled = true, nowMs = 208_000)
+            gate.onSnapshot(now(back, 90_000), enabled = true, nowMs = 240_000)
+            assertEquals(32_000, gate.inProgress(240_000)?.listenedMs)
+        }
+    }
+
+    @Test
     fun `the listen in progress is described without closing it`() {
         val gate = PlaybackHistoryGate(initiallyEnabled = true)
         assertNull(gate.inProgress(1))

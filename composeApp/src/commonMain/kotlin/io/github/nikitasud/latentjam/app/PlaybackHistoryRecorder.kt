@@ -115,7 +115,8 @@ fun CoroutineScope.launchPlaybackHistoryRecorder(
     owed?.let { left ->
         writeOwed(again = false)
         // Not onListen: what follows the queue was told of this play, if at all, by the process that played it.
-        gate.countedAtLaunch(left)
+        // The queue comes back on the track a merged copy went into, or on the copy where that is shown again.
+        gate.countedAtLaunch(left, runCatching { writtenAs(left.trackId) }.getOrDefault(left.trackId))
     }
     if (owed == null) checkpoint?.clear()
     // One merged stream, one collector: snapshots and flushes are serialized through the same
@@ -207,7 +208,7 @@ internal class PlaybackHistoryGate(initiallyEnabled: Boolean) {
     /** The listen a checkpoint brought into the log at this start; see [countedAtLaunch]. */
     private var counted: CountedListen? = null
 
-    private class CountedListen(val trackId: TrackId, val untilMs: Long)
+    private class CountedListen(val trackIds: Set<TrackId>, val untilMs: Long)
 
     /** The play of [ignoredTrackAfterEnabling] that is being kept out; a later start of that track is a new listen. */
     private var ignoredStart: Long? = null
@@ -277,9 +278,10 @@ internal class PlaybackHistoryGate(initiallyEnabled: Boolean) {
      * session opens when the playhead reaches the end of the written one. The rest then begins where that one
      * stopped, which is what makes the log read the two as one listen
      * ([io.github.nikitasud.latentjam.history.ListeningNormalization.joinResumed]) and count no second twice.
+     * [writtenAs] is the track it is in the log under, another one where [left] was heard on a merged copy.
      */
-    fun countedAtLaunch(left: ListenEvent) {
-        if (recording) counted = CountedListen(left.trackId, left.playedMs)
+    fun countedAtLaunch(left: ListenEvent, writtenAs: TrackId = left.trackId) {
+        if (recording) counted = CountedListen(setOf(left.trackId, writtenAs), left.playedMs)
     }
 
     /**
@@ -295,7 +297,7 @@ internal class PlaybackHistoryGate(initiallyEnabled: Boolean) {
         val track = now.track?.id
         val chosenAnew = now.playbackStart?.takeIf { it.trackId == track }?.cause != null
         val before = listen.untilMs - now.positionMs
-        if (track == listen.trackId && !chosenAnew && before > 0 && before <= RETURN_WINDOW_MS) return true
+        if (track in listen.trackIds && !chosenAnew && before > 0 && before <= RETURN_WINDOW_MS) return true
         counted = null
         return false
     }
