@@ -127,6 +127,34 @@ internal class DuplicateMergeActionTest {
     }
 
     @Test
+    fun aGroupThatStaysListedShowsWhereItsHeartAndListensWent() = runTest {
+        // The listener refused the system's question: the copy stays, and what it had is the kept one's.
+        val keep = track("1")
+        val other = track("2")
+        val untouched = describeDuplicateGroup(listOf(track("3"), track("4")), emptyMap(), emptySet(), emptyMap())
+        val playlists = DefaultPlaylists(PlaylistMemory())
+        playlists.create("Mix", listOf(other.id))
+        val favorites = DefaultFavorites(FavoritesMemory()).apply { replace(listOf(other.id)) }
+        val history = historyOf(listen("2", 1_000))
+        val listed = readCopyFacts(history, favorites, playlists).describe(listOf(keep, other))
+        assertEquals(other, listed.recommended.track)
+
+        performDuplicateMerge(
+            listOf(listed to listed.copy(keep.id)!!), true, playlists, favorites, history,
+            onHideTracks = { error("deletion must not hide files") },
+            onDeleteTracks = {},
+            onDataChanged = {},
+            mayKeepOnly = { _, _ -> true },
+        )
+
+        val facts = readCopyFacts(history, favorites, playlists)
+        val shown = listOf(listed, untouched).describedAnew(setOf(listed.key), facts)
+        assertEquals(listOf(Triple(1, true, 1), Triple(0, false, 0)), shown[0].copies.map { Triple(it.plays, it.favorite, it.playlists) })
+        assertEquals(keep, shown[0].recommended.track)
+        assertSame(untouched, shown[1])
+    }
+
+    @Test
     fun bulkHideRunsOnceAfterEveryGroupsReferencesAreSafe() = runTest {
         val first = selection(track("1"), track("2"))
         val second = selection(track("3"), track("4"))

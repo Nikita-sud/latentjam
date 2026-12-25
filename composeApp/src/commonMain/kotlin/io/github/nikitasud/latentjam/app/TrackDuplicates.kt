@@ -877,6 +877,33 @@ internal fun describeDuplicateGroup(
     return DuplicateGroup(copies = copies, recommended = recommendedCopy(copies))
 }
 
+/** What the listener has of every track: its listens, hearts and playlists, as they are now. */
+internal class CopyFacts(
+    private val stats: Map<TrackId, TrackStats>,
+    private val favorites: Set<TrackId>,
+    private val playlistCounts: Map<TrackId, Int>,
+) {
+    fun describe(group: List<TrackDescriptor>): DuplicateGroup =
+        describeDuplicateGroup(group, stats, favorites, playlistCounts)
+}
+
+internal suspend fun readCopyFacts(history: ListeningHistory, favorites: Favorites, playlists: Playlists): CopyFacts {
+    val stats = history.stats()
+    val favoriteIds = favorites.all().toSet()
+    val playlistCounts = HashMap<TrackId, Int>()
+    for (playlist in playlists.all()) {
+        for (member in playlist.trackIds.toSet()) {
+            val id = TrackId(member)
+            playlistCounts[id] = (playlistCounts[id] ?: 0) + 1
+        }
+    }
+    return CopyFacts(stats, favoriteIds, playlistCounts)
+}
+
+/** The list with the groups of [merged] described anew by [facts]: what their copies had was moved. */
+internal fun List<DuplicateGroup>.describedAnew(merged: Set<String>, facts: CopyFacts): List<DuplicateGroup> =
+    map { group -> if (group.key in merged) facts.describe(group.copies.map { it.track }) else group }
+
 /**
  * Each verdict is a clique of ids the listener says must stay separate. Membership lookup keeps
  * a large dismissed group linear in storage, instead of expanding it to every possible pair.

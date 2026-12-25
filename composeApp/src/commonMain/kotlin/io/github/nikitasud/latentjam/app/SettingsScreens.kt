@@ -2475,15 +2475,7 @@ private fun DuplicatesSettings(
                 // only when a pair needs it: most scans never do.
                 val loudness by lazy { decodeTrackLoudness(settings.readTrackLoudnessPayload().orEmpty()) }
                 val meter = AppGraph.loudnessMeter
-                val stats = history.stats()
-                val favoriteIds = AppGraph.favorites.all().toSet()
-                val playlistCounts = HashMap<TrackId, Int>()
-                for (playlist in AppGraph.playlists.all()) {
-                    for (member in playlist.trackIds.toSet()) {
-                        val id = TrackId(member)
-                        playlistCounts[id] = (playlistCounts[id] ?: 0) + 1
-                    }
-                }
+                val facts = readCopyFacts(history, AppGraph.favorites, AppGraph.playlists)
                 findAudioDuplicates(
                     vectors = vectors,
                     durationsMs = durations,
@@ -2504,14 +2496,7 @@ private fun DuplicatesSettings(
                     },
                     parts = ReleaseParts(tracks),
                     onProgress = { scanProgress = it },
-                ).map { group ->
-                    describeDuplicateGroup(
-                        group = group.mapNotNull(byId::get),
-                        stats = stats,
-                        favorites = favoriteIds,
-                        playlistCounts = playlistCounts,
-                    )
-                }.filter { it.copies.size > 1 }
+                ).map { group -> facts.describe(group.mapNotNull(byId::get)) }.filter { it.copies.size > 1 }
             }
             if (scanGeneration == generation) {
                 groups = computed
@@ -2546,6 +2531,20 @@ private fun DuplicatesSettings(
     fun survivorOf(group: DuplicateGroup): DuplicateCopy =
         chosenSurvivor(group, chosen)
 
+    // The listener may refuse to delete the files: the groups stay listed then, and what their copies had has moved.
+    suspend fun describeAnew(merges: List<Pair<DuplicateGroup, DuplicateCopy>>) {
+        try {
+            val facts = withContext(Dispatchers.Default) {
+                readCopyFacts(AppGraph.history, AppGraph.favorites, AppGraph.playlists)
+            }
+            groups = groups.describedAnew(merges.mapTo(HashSet()) { it.first.key }, facts)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // The next scan of the page reads them.
+        }
+    }
+
     fun finishMerge(merges: List<Pair<DuplicateGroup, DuplicateCopy>>, delete: Boolean) {
         if (busy || duplicateMergeRunning) return
         busy = true
@@ -2577,6 +2576,8 @@ private fun DuplicatesSettings(
                     val mergedKeys = merges.mapTo(HashSet()) { it.first.key }
                     groups = groups.filterNot { it.key in mergedKeys }
                     message = mergedMessage
+                } else {
+                    describeAnew(merges)
                 }
                 // Their kept file could not be read, or is one of the copies: nothing of them was touched.
                 if (leftAlone.isNotEmpty()) message = manageFailed
@@ -2586,6 +2587,7 @@ private fun DuplicatesSettings(
                 // Native deletion can reject unsupported/stale URIs or a request larger than
                 // the platform permits. Report it without crashing after reference updates.
                 message = manageFailed
+                describeAnew(merges)
             } finally {
                 busy = false
                 duplicateMergeRunning = false
