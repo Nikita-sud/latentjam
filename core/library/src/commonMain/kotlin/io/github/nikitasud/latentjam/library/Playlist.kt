@@ -7,6 +7,9 @@ package io.github.nikitasud.latentjam.library
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -103,6 +106,20 @@ public interface Playlists {
     }
 
     /**
+     * Exact compare-and-set of the whole list, for a change that was put together outside the store's lock.
+     *
+     * @return false, with nothing written, when the playlists are no longer [expected].
+     */
+    public suspend fun replaceIfUnchanged(expected: List<Playlist>, replacement: List<Playlist>): Boolean {
+        if (all() != expected) return false
+        replaceAll(replacement)
+        return true
+    }
+
+    /** Advances after every change that was stored; for whoever has to notice an edit made anywhere in the app. */
+    public val revision: StateFlow<Long> get() = NO_REVISIONS
+
+    /**
      * Whether the store holds playlists this version cannot read (see [DefaultPlaylists]): [all] does not list
      * them, so whoever cleans up what "no playlist uses" must not conclude that from [all] alone.
      */
@@ -122,6 +139,8 @@ public interface Playlists {
     }
 }
 
+private val NO_REVISIONS: StateFlow<Long> = MutableStateFlow(0L)
+
 /** Whole-list storage; playlists are few and small. */
 public interface PlaylistStore {
     public suspend fun read(): List<String>
@@ -140,6 +159,8 @@ public class DefaultPlaylists(
     private val store: PlaylistStore,
 ) : Playlists {
 
+    private val mutableRevision = MutableStateFlow(0L)
+    override val revision: StateFlow<Long> = mutableRevision.asStateFlow()
     private val mutex = Mutex()
     private var loaded = false
     private val playlists = mutableListOf<Playlist>()
@@ -297,6 +318,13 @@ public class DefaultPlaylists(
         replaceLocked(transform(playlists.toList()))
     }
 
+    override suspend fun replaceIfUnchanged(expected: List<Playlist>, replacement: List<Playlist>): Boolean = mutex.withLock {
+        ensureLoaded()
+        if (playlists != expected) return@withLock false
+        if (replacement != expected) replaceLocked(replacement)
+        true
+    }
+
     private suspend fun replaceLocked(playlists: List<Playlist>) {
         val replacement = playlists.map { it.normalizedForRestore() }
         require(replacement.map(Playlist::id).toSet().size == replacement.size) {
@@ -356,6 +384,7 @@ public class DefaultPlaylists(
         store.write(lines + unread)
         playlists.clear()
         playlists += replacement
+        mutableRevision.value += 1L
     }
 
     private fun Playlist.normalizedForRestore(): Playlist {
