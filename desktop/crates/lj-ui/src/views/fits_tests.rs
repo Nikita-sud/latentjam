@@ -525,7 +525,9 @@ fn the_buttons_at_the_top_of_a_page_keep_their_width_beside_the_queue() {
     let mine = a.x.stores.create_playlist("Mine", &ids).unwrap().id;
     let _ = a.update(Message::X(X::ToggleSmart(mine.clone())));
     let album = a.lib.album_key(0).unwrap();
+    let gone = a.x.stores.create_playlist("Gone", &ids).unwrap().id;
     for (page, name) in [
+        (Page::Playlist(PlRef::User(gone)), "Gone"),
         (Page::Album(album), "First"),
         (Page::Artist(Some("Ann".into())), "Ann"),
         (Page::Genre(Some("Rock".into())), "Rock"),
@@ -533,6 +535,11 @@ fn the_buttons_at_the_top_of_a_page_keep_their_width_beside_the_queue() {
         (Page::Playlist(PlRef::User(mine)), "Mine"),
     ] {
         let _ = a.update(Message::Go(page));
+        // Songs of it that are not on this computer: a line and a button more.
+        a.x.pl_gone = match name {
+            "Gone" => (0..3).map(|i| format!("gone{i}")).collect(),
+            _ => Vec::new(),
+        };
         a.panel = Some(Panel::Queue);
         for width in [820.0, 900.0, 960.0, 1000.0, 1028.0, 1280.0] {
             a.size = Size::new(width, 800.0);

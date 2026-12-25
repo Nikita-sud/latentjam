@@ -1464,7 +1464,8 @@ impl App {
         let small = self.frame().hero_side() < super::HERO_COVER.0;
         // The line on files that are gone does not fit beside the small cover.
         let gone = !self.x.pl_gone.is_empty() && matches!(self.page, Page::Playlist(_));
-        let mut more = if small && gone { 56.0 } else { 0.0 };
+        // It takes two lines there, and the button under it a third.
+        let mut more = if small && gone { 62.0 } else { 0.0 };
         // Nor does the line that SMART keeps its songs together, above the buttons.
         let together = match &self.page {
             Page::Playlist(super::extra::PlRef::User(id)) => {
