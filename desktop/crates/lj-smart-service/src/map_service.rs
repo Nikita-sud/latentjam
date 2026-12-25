@@ -881,6 +881,15 @@ impl Worker {
                 };
                 let ids: Arc<[String]> = tracks.iter().map(|t| t.id.clone()).collect();
                 let tags = fnv(tracks.iter().map(track_tag_hash));
+                // The rows held are those of the songs there were: one that is back (its drive was
+                // away) has its row in files that did not change.
+                let gained = self.lib.as_ref().is_some_and(|old| {
+                    let old: HashSet<&str> = old.ids.iter().map(String::as_str).collect();
+                    ids.iter().any(|id| !old.contains(id.as_str()))
+                });
+                if gained {
+                    self.vectors = None;
+                }
                 self.lib = Some(Lib {
                     generation,
                     tracks,

@@ -715,6 +715,25 @@ fn noise_rows(n: usize, dim: usize, seed: u32) -> Vec<StoredRow> {
 }
 
 #[test]
+fn songs_that_come_back_are_on_the_open_map() {
+    let dir = temp_dir("came-back");
+    let audio = noise_rows(12, lj_smart::snapshot::AUDIO_DIM, 1);
+    let text = noise_rows(12, lj_smart::snapshot::TEXT_DIM, 2);
+    write_rows(&dir, &audio, &text);
+    let mut w = waiting_worker(&dir, &Arc::new(AtomicBool::new(true)));
+    give_tracks(&mut w, 6);
+    assert!(w.handle(Input::Analysis(complete())));
+    w.shared.map_active.store(true, Ordering::Release);
+    assert!(w.handle(Input::Pages));
+    w.step();
+    assert_eq!(w.coverage().map(|c| c.size()), Some(6));
+    give_tracks(&mut w, 12);
+    w.step();
+    assert_eq!(w.coverage().map(|c| c.size()), Some(12));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_replaced_files_sound_finds_the_regions_again_once_the_analysis_is_over() {
     let dir = temp_dir("replaced");
     let mut audio = noise_rows(12, lj_smart::snapshot::AUDIO_DIM, 1);
