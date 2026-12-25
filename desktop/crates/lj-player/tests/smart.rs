@@ -704,3 +704,31 @@ fn edited_tags_do_not_lose_the_track_smart_is_choosing() {
     assert_eq!(second.seed.title.as_deref(), Some("new t1"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// After a restart nobody remembers which rows were queued by hand or belong to a For You row: a
+/// changed SMART setting still takes only SMART's own.
+#[test]
+fn a_policy_change_after_a_restart_drops_only_smart_rows() {
+    let dir = temp_dir("smart-curated-restart");
+    let data = dir.join("data");
+    let all = tracks(&dir, 8, 2.0);
+    {
+        let (mut rig, requests) = smart_rig(Some(data.clone()));
+        rig.send(Command::SetSmartQueueLength(4));
+        rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+        rig.send(Command::PlayInOrder {
+            tracks: all[..3].to_vec(),
+            index: 0,
+        });
+        let first = requests.only();
+        rig.send(answer(&first, &all[5], 1));
+        rig.send(Command::AddToQueue(vec![all[7].clone()]));
+        rig.send(Command::Shutdown);
+    }
+    let (mut rig, _requests) = smart_rig(Some(data));
+    let before = ["id:t0", "id:t1", "id:t2", "id:t5", "id:t7"];
+    assert_eq!(ids(&state(&mut rig)), before);
+    rig.send(Command::InvalidateSmartFuture);
+    assert_eq!(ids(&state(&mut rig)), ["id:t0", "id:t1", "id:t2", "id:t7"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

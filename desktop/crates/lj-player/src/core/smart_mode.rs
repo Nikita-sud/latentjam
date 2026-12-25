@@ -13,9 +13,8 @@ use std::sync::Arc;
 
 use lj_playback::model::{ShuffleMode, SmartChoice, StartCause, TrackDescriptor, TrackId};
 use lj_playback::queue_transitions::{
-    can_commit_smart_append, smart_future_keep_through, smart_future_rows_to_drop,
-    smart_queue_needs_top_up, smart_retained_history, source_order_keeping_current,
-    SmartAppendGuard,
+    can_commit_smart_append, smart_future_rows_to_drop, smart_queue_needs_top_up,
+    smart_retained_history, source_order_keeping_current, SmartAppendGuard,
 };
 use lj_playback::random::shuffle;
 use lj_playback::session::Place;
@@ -54,7 +53,7 @@ pub(super) struct SmartQueue {
     personal_changed: HashMap<TrackId, bool>,
     /// Tracks the listener removed from this queue (`smartRemovedIds`).
     removed_ids: HashSet<TrackId>,
-    /// The last row of a start that keeps its order in SMART (`curatedTailId`).
+    /// The last row of a start that keeps its order in SMART: what SMART goes on from.
     curated_tail_id: Option<String>,
     /// The tracks SMART may recommend, once supplied (`smartLibrary`).
     eligible: Option<Arc<HashSet<TrackId>>>,
@@ -148,6 +147,11 @@ impl SmartQueue {
             id,
         );
         self.continuations_dirty = true;
+    }
+
+    /// SMART put `id` into the queue: only those tracks have one of its marks.
+    fn owns(&self, id: &TrackId) -> bool {
+        self.plan_positions.contains_key(id) || self.continuation_ids.contains(id)
     }
 
     /// `id` is the plan's row `position` (an appended continuation).
@@ -387,16 +391,14 @@ impl PlayerCore {
             return;
         }
         let smart = &self.smart;
-        let kept = retain_eligible_smart_tail(queue, index, &eligible, |id| {
-            smart.plan_positions.contains_key(id) || smart.continuation_ids.contains(id)
-        });
+        let kept = retain_eligible_smart_tail(queue, index, &eligible, |id| smart.owns(id));
         if kept.len() != queue.len() {
             self.apply_queue(kept, index);
         }
     }
 
-    /// `invalidateSmartFuture()`: the SMART rows ahead go, except those the listener queued by
-    /// hand and the rest of a curated start; SMART plans them again.
+    /// `invalidateSmartFuture()`: the rows ahead that SMART put there go, except those the listener
+    /// has taken over; SMART plans them again.
     pub(super) fn invalidate_smart_future(&mut self) {
         self.smart.epoch += 1;
         self.smart.stalled = None;
@@ -409,18 +411,15 @@ impl PlayerCore {
             return;
         }
         let ids: Vec<&str> = queue.iter().map(|t| t.id.0.as_str()).collect();
-        let keep_through = smart_future_keep_through(
-            ids.len() as i32,
-            index,
-            self.smart.curated_tail_id.as_deref(),
-            |i| ids[i as usize],
-        );
-        let by_hand = |id: &str| {
-            self.session
-                .as_ref()
-                .is_some_and(|s| s.ledger().is_queued_by_hand(&TrackId(id.to_string())))
+        let ledger = match (&self.session, &self.pending) {
+            (Some(s), _) => Some(s.ledger()),
+            (None, Some(p)) => p.ledger.as_ref(),
+            (None, None) => None,
         };
-        let dropped: HashSet<i32> = smart_future_rows_to_drop(&ids, keep_through, by_hand)
+        let owned = |id: &str| self.smart.owns(&TrackId(id.to_string()));
+        let by_hand =
+            |id: &str| ledger.is_some_and(|l| l.is_queued_by_hand(&TrackId(id.to_string())));
+        let dropped: HashSet<i32> = smart_future_rows_to_drop(&ids, index, owned, by_hand)
             .into_iter()
             .collect();
         self.smart.future_invalidation_pending = false;
