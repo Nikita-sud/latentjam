@@ -101,6 +101,25 @@ internal class LocalBackupTest {
     }
 
     @Test
+    fun aBackupFromBeforeAMergeLeavesNoListenWithAHiddenCopyThatHasAnotherIdNow() = runTest {
+        val copy = track("copy", "Song", "Band", "Album", 200_000)
+        val kept = track("kept", "Song", "Band", "Album Remastered", 200_000)
+        val before = fixture(listOf(copy, kept))
+        before.history.record(event(copy.id, 1_000))
+        val backup = before.service.exportEncoded()
+
+        // The copy was merged into the other and hidden, and a rebuilt media database gave its file another number.
+        val again = copy.copy(id = TrackId("again"))
+        val device = fixture(listOf(again, kept))
+        device.history.record(event(kept.id, 1_000))
+        device.library.hide(again.id)
+        DuplicateMerges.rememberIn(device.settings, listOf(copy.id to kept.id))
+        DuplicateMerges.supersededIn(device.settings, listOf(copy.id to again.id), device.library::hiddenTrackIds)
+        device.service.importEncoded(backup, LocalBackupRestoreMode.MERGE)
+        assertEquals(listOf(event(kept.id, 1_000)), device.history.allEvents())
+    }
+
+    @Test
     fun aBackupFromBeforeAMergeBringsTheCopysHeartAndRowsToTheSurvivor() = runTest {
         val copy = track("copy", "Song", "Band", "Album", 200_000)
         val kept = track("kept", "Song", "Band", "Album Remastered", 200_000)
@@ -199,6 +218,7 @@ internal class LocalBackupTest {
             device.exclusions.excludeTrack(TrackId("106"))
             DuplicateMerges.supersededIn(
                 device.settings, listOf(hidden.id to TrackId("105"), excluded.id to TrackId("106")),
+                device.library::hiddenTrackIds,
             )
             device.service.importEncoded(backup, mode)
             assertEquals(setOf(TrackId("105")), device.library.hiddenTrackIds(), "$mode")

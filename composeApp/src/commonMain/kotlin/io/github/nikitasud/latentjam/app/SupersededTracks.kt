@@ -247,7 +247,7 @@ internal fun SupersededTracksEffect(
             // Here also "not duplicates": in a merge the listener picks between two songs, and this is one song.
             onMoved = { moved ->
                 runCatching { carrySmartExclusions(AppGraph.smartExclusions, moved) }
-                DuplicateMerges.supersededIn(AppGraph.settings, moved)
+                DuplicateMerges.supersededIn(AppGraph.settings, moved, library::hiddenTrackIds)
                 DuplicateDismissals.moveIn(AppGraph.settings, moved)
             },
             favoriteTimes = AppGraph.favoriteTimes,

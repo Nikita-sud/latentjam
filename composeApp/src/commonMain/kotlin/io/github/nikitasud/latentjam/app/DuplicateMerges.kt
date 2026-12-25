@@ -6,6 +6,7 @@ package io.github.nikitasud.latentjam.app
 
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -122,14 +123,23 @@ internal object DuplicateMerges {
      * [payload] with each (gone, successor) of [moved] added as one song under two ids. A track that leads to its
      * successor already stays as it is on record: a copy the listener merged into the track that then also took its
      * place is a merged copy.
+     *
+     * A merged copy that is [hidden] under its new id too is no track of its own there either: the merge goes on from
+     * the successor, or what is recorded or restored under either id would rest on a track in no list. A successor
+     * that is shown is one, and nothing leads on from it.
      */
-    fun rememberSuperseded(payload: String?, moved: List<Pair<TrackId, TrackId>>): String {
+    fun rememberSuperseded(
+        payload: String?,
+        moved: List<Pair<TrackId, TrackId>>,
+        hidden: Set<TrackId> = emptySet(),
+    ): String {
         val merges = readMerges(payload)
         for ((gone, successor) in moved) {
             if (gone == successor || gone.value.isEmpty() || successor.value.isEmpty()) continue
             if (successor in DuplicateMergeMap(merges).takersOf(gone)) continue
-            merges.remove(gone)
+            val before = merges.remove(gone)
             if (DuplicateMergeMap(merges).survivorOf(successor) == gone) merges.remove(successor)
+            if (before != null && !before.sameSong && successor in hidden && successor !in merges) merges[successor] = before
             merges[gone] = DuplicateLead(successor, sameSong = true)
         }
         return encode(merges)
@@ -157,10 +167,31 @@ internal object DuplicateMerges {
         settings.writeDuplicateMergesPayload(remember(settings.readDuplicateMergesPayload(), merged))
     }
 
-    /** Stores that the songs of [moved] have other ids now, each as the track that went and its successor. */
-    suspend fun supersededIn(settings: AppSettings, moved: List<Pair<TrackId, TrackId>>): Unit = updateLock.withLock {
+    /**
+     * Stores that the songs of [moved] have other ids now, each as the track that went and its successor; see
+     * [rememberSuperseded]. [hidden] are the tracks the library hides.
+     */
+    suspend fun supersededIn(
+        settings: AppSettings,
+        moved: List<Pair<TrackId, TrackId>>,
+        hidden: suspend () -> Set<TrackId>,
+    ): Unit = updateLock.withLock {
         if (moved.isEmpty()) return@withLock
-        settings.writeDuplicateMergesPayload(rememberSuperseded(settings.readDuplicateMergesPayload(), moved))
+        val payload = settings.readDuplicateMergesPayload()
+        val merges = readMerges(payload)
+        // Asked only where a merged copy is among them, which is rare.
+        val hiddenNow = if (moved.none { (gone, _) -> merges[gone]?.sameSong == false }) emptySet() else {
+            try {
+                hidden()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (problem: Exception) {
+                // The songs are followed all the same; only where a hidden copy was merged into is not known then.
+                println("Library: could not ask which tracks are hidden: $problem")
+                emptySet()
+            }
+        }
+        settings.writeDuplicateMergesPayload(rememberSuperseded(payload, moved, hiddenNow))
     }
 
     /**

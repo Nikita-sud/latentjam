@@ -87,6 +87,41 @@ internal class DuplicateMergesTest {
     }
 
     @Test
+    fun aHiddenCopyWhoseFileHasAnotherIdNowStillLeadsToTheTrackItWasMergedInto() = runTest {
+        val settings = MergeSettings()
+        DuplicateMerges.rememberIn(settings, merged("copy" to "kept"))
+        // The whole library is numbered anew: the hidden copy, and the track it went into.
+        DuplicateMerges.supersededIn(settings, merged("copy" to "copy2", "kept" to "kept2")) { setOf(id("copy2")) }
+        for (one in listOf("copy", "copy2", "kept")) {
+            assertEquals(id("kept2"), DuplicateMerges.read(settings).survivorOf(id(one)), one)
+        }
+        assertTrue(DuplicateMerges.read(settings).mergedInto(id("copy2"), id("kept2")))
+        // Told of the same again (the app ended before the library knew), nothing changes.
+        val stored = settings.readDuplicateMergesPayload()
+        DuplicateMerges.supersededIn(settings, merged("copy" to "copy2", "kept" to "kept2")) { setOf(id("copy2")) }
+        assertEquals(stored, settings.readDuplicateMergesPayload())
+        // And once more under another id.
+        DuplicateMerges.supersededIn(settings, merged("copy2" to "copy3")) { setOf(id("copy3")) }
+        assertEquals(id("kept2"), DuplicateMerges.read(settings).survivorOf(id("copy")))
+        assertEquals(id("kept2"), DuplicateMerges.read(settings).survivorOf(id("copy3")))
+        // Shown again it is a track of its own, for what names it by its first id too.
+        val shown = listOf(TrackDescriptor(id = id("copy3")))
+        DuplicateMerges.forgetShownIn(settings, shown, hidden = { emptySet() }, gone = { emptySet() })
+        assertEquals(id("copy3"), DuplicateMerges.read(settings).survivorOf(id("copy3")))
+        assertEquals(id("copy3"), DuplicateMerges.read(settings).survivorOf(id("copy")))
+    }
+
+    @Test
+    fun aMergedCopyFollowedToATrackThatIsShownStopsThere() = runTest {
+        // The merge deleted the copy's file, and another file of it, which the library shows, took its place.
+        val settings = MergeSettings()
+        DuplicateMerges.rememberIn(settings, merged("copy" to "kept"))
+        DuplicateMerges.supersededIn(settings, merged("copy" to "copy2")) { emptySet() }
+        assertEquals(id("copy2"), DuplicateMerges.read(settings).survivorOf(id("copy")))
+        assertEquals(id("copy2"), DuplicateMerges.read(settings).survivorOf(id("copy2")))
+    }
+
+    @Test
     fun aMergeNeverClosesACircle() {
         // b went into a; b came back, the store had not heard of it yet, and now a goes into b.
         val first = DuplicateMerges.remember(null, merged("b" to "a"))
