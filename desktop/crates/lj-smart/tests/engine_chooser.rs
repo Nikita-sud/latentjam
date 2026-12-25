@@ -135,6 +135,47 @@ fn choice(track: &TrackDescriptor, plan_position: usize) -> Option<SmartChoice> 
     })
 }
 
+/// A served track the queue did not take is served again; one that moved elsewhere is planned
+/// anew.
+#[test]
+fn a_declined_track_is_the_next_one_again() {
+    let all: Vec<TrackDescriptor> = (0..8).map(|i| track(&format!("p{i}"))).collect();
+    let plan: Vec<&str> = all.iter().map(|t| t.id.as_str()).collect();
+    let (before, seed, other) = (track("before"), track("seed"), track("other"));
+    let mut planner = Planner::new(vec![plan, vec!["p6"]]);
+    let mut chooser = EngineNextTrackChooser::new();
+    let mut queue = vec![&before, &seed];
+    let mut serve = |chooser: &mut EngineNextTrackChooser, queue: &[&TrackDescriptor]| {
+        let (current, recent) = queue.split_last().expect("a queue");
+        let left: Vec<&TrackDescriptor> = all
+            .iter()
+            .filter(|t| queue.iter().all(|q| q.id != t.id))
+            .collect();
+        let choice = choose(chooser, &mut planner, current, recent, &left);
+        (choice, planner.calls)
+    };
+    // The plan's first track, declined.
+    assert_eq!(serve(&mut chooser, &queue), (choice(&all[0], 1), 1));
+    chooser.declined("p0");
+    for (i, next) in all.iter().enumerate().take(4) {
+        assert_eq!(serve(&mut chooser, &queue), (choice(next, i + 1), 1));
+        queue.push(next);
+    }
+    assert_eq!(serve(&mut chooser, &queue), (choice(&all[4], 5), 1));
+    // Not the one served last: nothing changes.
+    chooser.declined("p3");
+    chooser.declined("p4");
+    // Once is enough.
+    chooser.declined("p4");
+    assert_eq!(serve(&mut chooser, &queue), (choice(&all[4], 5), 1));
+    queue.push(&all[4]);
+    assert_eq!(serve(&mut chooser, &queue), (choice(&all[5], 6), 1));
+    // Declined because the listener queued another track: the plan is of another place.
+    chooser.declined("p5");
+    queue.push(&other);
+    assert_eq!(serve(&mut chooser, &queue), (choice(&all[6], 1), 2));
+}
+
 #[test]
 fn an_excluded_cached_plan_is_rebuilt_in_the_same_call() {
     let (seed, a, b, other) = (track("seed"), track("a"), track("b"), track("other"));

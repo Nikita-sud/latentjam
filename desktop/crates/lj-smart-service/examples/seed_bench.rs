@@ -104,6 +104,7 @@ impl Bench {
             removed: HashSet::new(),
             pool: None,
             may_continue: false,
+            taken: None,
         });
         loop {
             match self.player.recv().unwrap() {

@@ -80,6 +80,12 @@ const SEAM_AHEAD_MS: i64 = 200;
 const POSITION_PUBLISH_MS: i64 = 500;
 /// The system's media panel is told the position at most this often (it extrapolates between).
 const MEDIA_PUBLISH_MS: i64 = 1_000;
+/// A position this far from where the panel's own clock has it by now is a jump (a seek), told
+/// without waiting for [`MEDIA_PUBLISH_MS`]. At rest that clock stands still, and any other
+/// position is one.
+const MEDIA_JUMP_MS: i64 = 1_000;
+/// Jumps are told at most this often: a dragged scrubber or a held arrow makes many.
+const MEDIA_JUMP_GAP_MS: i64 = 100;
 /// After the device failed to open, the next try waits this long.
 const DEVICE_RETRY_MS: i64 = 2_000;
 /// A setting (the volume, the equalizer, ...) is written once it has not changed for this long:
@@ -331,6 +337,8 @@ pub struct PlayerCore {
     published_at: i64,
     media: Option<Box<dyn MediaControls>>,
     media_published: Option<(lj_core::NowPlaying, i64)>,
+    /// The position jumped too soon after that to be told: it is, [`MEDIA_JUMP_GAP_MS`] later.
+    media_behind: bool,
     /// The details last given to the media controls (sent again only when they change).
     media_details: Option<lj_core::MediaDetails>,
     /// The artists of the files opened last that the library does not hold, by their
@@ -497,6 +505,7 @@ impl PlayerCore {
             published_at: i64::MIN / 2,
             media: None,
             media_published: None,
+            media_behind: false,
             media_details: None,
             media_details_key: None,
             opened_artists: HashMap::new(),
@@ -565,7 +574,7 @@ impl PlayerCore {
         self.media_published = None;
         self.media_details = None;
         self.media_details_key = None;
-        self.publish_media(true);
+        self.publish_media(true, self.state.position_ms);
     }
 
     pub fn add_listener(&mut self, listener: Listener) {
@@ -634,7 +643,8 @@ impl PlayerCore {
 
     /// While [`idle`](Self::idle): the milliseconds until [`tick`](Self::tick) has something to
     /// do on its own (a pause settling in the listening history, the sleep timer's countdown, a
-    /// changed setting to be saved), 0 when it is due. `None`: nothing waits on the clock, and
+    /// changed setting to be saved, the last of several quick seeks to be told to the system's
+    /// panel), 0 when it is due. `None`: nothing waits on the clock, and
     /// only a command or a wake moves the player.
     pub fn idle_wait_ms(&mut self) -> Option<i64> {
         let now = self.note_clock();
@@ -650,6 +660,10 @@ impl PlayerCore {
                 .and_then(HistoryRecorder::next_wake_ms),
             self.sleep.next_wake_ms(),
             self.save_due_ms(),
+            self.media_published
+                .as_ref()
+                .filter(|_| self.media_behind)
+                .map(|(_, at)| at.saturating_add(MEDIA_JUMP_GAP_MS)),
         ]
         .into_iter()
         .flatten()
@@ -1108,9 +1122,7 @@ impl PlayerCore {
             }
             Command::SeekTo(ms) => self.seek(ms),
             Command::Stop => {
-                if let Some(s) = self.session.as_mut() {
-                    s.stop();
-                }
+                self.pause();
                 let now = (self.clock)();
                 self.publish(now, true);
                 if let Some(h) = self.history.as_mut() {
@@ -1216,11 +1228,16 @@ impl PlayerCore {
             Command::Reread(paths) => {
                 // Which song plays now, before one is taken for it.
                 self.hear_session();
+                let written = |t: &TrackDescriptor| {
+                    let uri = t.audio_uri.as_deref().map(Path::new);
+                    uri.is_some_and(|uri| paths.iter().any(|p| p == uri))
+                };
                 if let Some(s) = self.session.as_mut() {
-                    s.reread(|t| {
-                        let uri = t.audio_uri.as_deref().map(Path::new);
-                        uri.is_some_and(|uri| paths.iter().any(|p| p == uri))
-                    });
+                    s.reread(written);
+                }
+                // Its cover may be another one now: read again for the system's panel.
+                if self.state.track.as_ref().is_some_and(written) {
+                    self.media_art_for = None;
                 }
             }
             Command::SetEqualizer(settings) => {
@@ -2244,6 +2261,9 @@ impl PlayerCore {
         let changed = !same_but_position(&state, &self.state);
         let moved = state.position_ms != self.state.position_ms;
         if !(force || changed || (moved && now - self.published_at >= POSITION_PUBLISH_MS)) {
+            if self.media_position_due(state.position_ms, now) {
+                self.publish_media(false, state.position_ms);
+            }
             return;
         }
         self.published_at = now;
@@ -2270,14 +2290,43 @@ impl PlayerCore {
             };
             h.on_state(&view, &self.state.queue, now);
         }
-        self.publish_media(changed);
+        self.publish_media(changed, self.state.position_ms);
         self.save(self.state.playing);
         for listener in self.listeners.iter_mut() {
             listener(&self.state);
         }
     }
 
-    fn publish_media(&mut self, changed: bool) {
+    /// Whether the system's panel is to be told `position_ms` now because it is not where the
+    /// panel has it: it runs on by itself from the position told last while playing. A jump too
+    /// soon after that is remembered, and the player wakes for it.
+    fn media_position_due(&mut self, position_ms: i64, now: i64) -> bool {
+        self.media_behind = false;
+        let Some((told, at)) = &self.media_published else {
+            return false;
+        };
+        let passed = now.saturating_sub(*at).max(0);
+        let run = if told.playing { passed } else { 0 };
+        let expected = i64::try_from(told.position_ms)
+            .unwrap_or(i64::MAX)
+            .saturating_add(run);
+        // A pause fades out, and the position moves on a little meanwhile.
+        let sounding =
+            !self.output_paused && (self.session.as_ref()).is_some_and(|s| s.status().sounding());
+        let slack = if told.playing || sounding {
+            MEDIA_JUMP_MS
+        } else {
+            0
+        };
+        if position_ms.max(0).saturating_sub(expected).abs() <= slack {
+            return false;
+        }
+        let due = passed >= MEDIA_JUMP_GAP_MS;
+        self.media_behind = !due;
+        due
+    }
+
+    fn publish_media(&mut self, changed: bool, position_ms: i64) {
         if self.media.is_none() {
             return;
         }
@@ -2285,22 +2334,24 @@ impl PlayerCore {
         // The details go first and only when they changed; a change is published at once, as
         // it takes effect with the next `set_now_playing`.
         let details_changed = self.media_details_due();
+        let now_ms = (self.clock)();
+        let jumped = self.media_position_due(position_ms, now_ms);
         let Some(media) = self.media.as_mut() else {
             return;
         };
         if details_changed {
             media.set_details(self.media_details.as_ref());
         }
-        let now_ms = (self.clock)();
         let now = self.state.track.as_ref().map(|t| lj_core::NowPlaying {
             title: t.title.clone().unwrap_or_default(),
             artist: t.artist.clone().unwrap_or_default(),
             album: t.album.clone().unwrap_or_default(),
             duration_ms: self.state.duration_ms.max(0) as u64,
-            position_ms: self.state.position_ms.max(0) as u64,
+            position_ms: position_ms.max(0) as u64,
             playing: self.state.playing,
         });
         let due = details_changed
+            || jumped
             || match &self.media_published {
                 None => true,
                 Some((old, at)) => {
@@ -2313,6 +2364,7 @@ impl PlayerCore {
             return;
         }
         media.set_now_playing(now.as_ref());
+        self.media_behind = false;
         self.media_published = Some((
             now.unwrap_or(lj_core::NowPlaying {
                 title: String::new(),

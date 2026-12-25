@@ -182,6 +182,7 @@ fn the_service_tops_up_the_stand_libraries_as_the_kotlin_chooser() {
                     removed: HashSet::new(),
                     pool: None,
                     may_continue: false,
+                    taken: Some(token - 1),
                 };
                 let at = Instant::now();
                 planner.plan(request);

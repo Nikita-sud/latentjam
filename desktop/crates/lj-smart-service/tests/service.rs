@@ -194,6 +194,7 @@ fn request(token: u64, seed: &str, queued: &[&str]) -> SmartRequest {
         removed: HashSet::new(),
         pool: None,
         may_continue: false,
+        taken: None,
     }
 }
 
@@ -369,6 +370,42 @@ fn rows_the_analysis_wrote_are_read_once_it_stops() {
         "no habits to change it yet"
     );
     assert_eq!(service.status().last_label, Some(QueueLabel::AudioGeometry));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An answer the queue did not take (it changed while SMART chose) is not lost: its track is
+/// the next answer, and the plan goes on after it.
+#[test]
+fn an_answer_the_queue_did_not_take_comes_again() {
+    let dir = temp_dir("declined");
+    let tracks = library(100);
+    write_rows(&dir, &tracks, |_| true);
+    let (service, rx) = start(&dir, SmartSettings::default());
+    service.set_library(Arc::clone(&tracks), HashSet::new(), true);
+    eligible_of(&rx);
+    let next = |token: u64, queue: &[&str], taken: Option<u64>| {
+        let (seed, before) = queue.split_last().expect("a queue");
+        let a = ask(
+            &service,
+            &rx,
+            SmartRequest {
+                recent_ids: before.iter().map(|q| TrackId(q.to_string())).collect(),
+                taken,
+                ..request(token, seed, queue)
+            },
+        );
+        (a.track.expect("a track").id.0, a.plan_position)
+    };
+    let first = next(1, &["t1", "t5"], None);
+    assert_eq!(first.1, Some(1));
+    assert_eq!(next(2, &["t1", "t5"], None), first);
+    let queue = ["t1", "t5", first.0.as_str()];
+    let second = next(3, &queue, Some(2));
+    assert_eq!(second.1, Some(2));
+    assert_ne!(second.0, first.0);
+    assert_eq!(next(4, &queue, Some(2)), second);
+    let queue = ["t1", "t5", first.0.as_str(), second.0.as_str()];
+    assert_eq!(next(5, &queue, Some(4)).1, Some(3));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

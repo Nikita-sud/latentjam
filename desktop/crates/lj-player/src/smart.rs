@@ -45,6 +45,9 @@ pub struct SmartRequest {
     pub pool: Option<Arc<[TrackDescriptor]>>,
     /// Whether a continuation may be appended when SMART abstains (`smartMayContinue`).
     pub may_continue: bool,
+    /// The token of the last answer whose track joined the queue: a later one was dropped, and
+    /// its track is still to come.
+    pub taken: Option<u64>,
 }
 
 /// SMART's answer to a [`SmartRequest`].

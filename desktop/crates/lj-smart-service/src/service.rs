@@ -637,6 +637,9 @@ struct Worker {
     player: Option<Sender<Command>>,
     engine: Option<SmartEngine>,
     chooser: EngineNextTrackChooser,
+    /// The last answer from the plan: its token and its track. The next request says whether it
+    /// joined the queue.
+    last_planned: Option<(u64, String)>,
     continuations: Continuations,
     personal: Option<PersonalModelCache>,
     tracks: Arc<[lj_core::Track]>,
@@ -695,6 +698,7 @@ impl Worker {
             player: None,
             engine: None,
             chooser: EngineNextTrackChooser::new(),
+            last_planned: None,
             continuations: Continuations::default(),
             personal: None,
             tracks: Arc::from(Vec::new()),
@@ -1277,7 +1281,22 @@ impl Worker {
         }
     }
 
+    /// What became of the last answer from the plan: served, or given back to the plan when the
+    /// queue had changed and did not take it. The impression log needs no word of a last answer
+    /// no request follows: a track that plays counts as served there.
+    fn settle_last_planned(&mut self, taken: Option<u64>) {
+        let Some((token, id)) = self.last_planned.take() else {
+            return;
+        };
+        if taken != Some(token) {
+            self.chooser.declined(&id);
+        } else if let Some(log) = &self.smart_log {
+            log.served(&lj_history::types::TrackId::new(&id));
+        }
+    }
+
     fn answer(&mut self, r: &SmartRequest) -> SmartAnswer {
+        self.settle_last_planned(r.taken);
         if !self.settings.enabled {
             return SmartAnswer::nothing(r.token);
         }
@@ -1367,8 +1386,12 @@ impl Worker {
         let Labelled { label, planned, .. } = planner;
         self.note_adopted();
         if self.seeds.given_up() {
-            // Planned for nobody, perhaps without the seed's sound: not to be served later.
-            self.chooser = EngineNextTrackChooser::new();
+            if planned.is_some() {
+                // Planned for nobody, perhaps without the seed's sound: not to be served later.
+                self.chooser = EngineNextTrackChooser::new();
+            } else if let Some(choice) = &choice {
+                self.chooser.declined(&choice.track.id);
+            }
             return SmartAnswer::nothing(r.token);
         }
         if let Some(label) = label {
@@ -1381,9 +1404,7 @@ impl Worker {
             self.log_plan(&seed, &recent, &candidates, &ids);
         }
         if let Some(choice) = choice {
-            if let Some(log) = &self.smart_log {
-                log.served(&lj_history::types::TrackId::new(&choice.track.id));
-            }
+            self.last_planned = Some((r.token, choice.track.id.clone()));
             return SmartAnswer {
                 token: r.token,
                 track: Some(self.playback_track(&choice.track.id, r)),

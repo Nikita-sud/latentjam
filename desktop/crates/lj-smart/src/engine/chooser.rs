@@ -4,7 +4,8 @@
 //! `EngineNextTrackChooser.kt` (composeApp, `app`): the engine as the playback layer's next-track
 //! chooser. SMART is a walk: a chain of [`CHAIN_LENGTH`] tracks is planned from a seed and then
 //! served in order; it is replanned when it runs out, when playback lands where the plan did not
-//! predict, or when the marked playlists change.
+//! predict, or when the marked playlists change. A served track the queue did not take is given
+//! back ([`EngineNextTrackChooser::declined`]) and served again.
 //!
 //! Not ported: the impression log (`SmartPlanLog`), `PersonalSignals` and the abstention
 //! continuation (`continuation`, `smartContinuationTrack`), which the playback side owns.
@@ -108,6 +109,15 @@ pub struct EngineNextTrackChooser {
     served_after: Option<String>,
     expected_preceding_ids: Vec<String>,
     planned_with_groups: Vec<Vec<String>>,
+    last_served: Option<Served>,
+}
+
+/// The row served last, and `served_after` as it was before it.
+#[derive(Debug)]
+struct Served {
+    index: usize,
+    id: String,
+    served_after_before: Option<String>,
 }
 
 impl EngineNextTrackChooser {
@@ -124,6 +134,17 @@ impl EngineNextTrackChooser {
             .unwrap_or_default()
     }
 
+    /// The track `id`, served last, did not join the queue (it had changed meanwhile): it is the
+    /// plan's next one again, after the same track.
+    pub fn declined(&mut self, id: &str) {
+        let Some(served) = self.last_served.take_if(|s| s.id == id) else {
+            return;
+        };
+        self.expected_next = self.served_after.take();
+        self.served_after = served.served_after_before;
+        self.planned.push_front((served.index, served.id));
+    }
+
     /// `nextPlanned()`: the first planned id still among `candidates`, served.
     fn next_planned(
         &mut self,
@@ -136,7 +157,12 @@ impl EngineNextTrackChooser {
                 continue;
             };
             self.expected_next = Some(chosen.id.clone());
-            self.served_after = Some(current.id.clone());
+            let served_after_before = self.served_after.replace(current.id.clone());
+            self.last_served = Some(Served {
+                index,
+                id,
+                served_after_before,
+            });
             let mut preceding: Vec<String> = recent_ids.to_vec();
             preceding.push(current.id.clone());
             let start = preceding.len().saturating_sub(CHAIN_LENGTH);
@@ -161,6 +187,8 @@ impl EngineNextTrackChooser {
     ) -> Option<SmartChoice> {
         let candidates: Vec<&TrackDescriptor> = candidates.iter().map(Borrow::borrow).collect();
         let candidates = candidates.as_slice();
+        // What was served before and not declined was taken.
+        self.last_served = None;
         let same_queue = continues_smart_plan(&self.expected_preceding_ids, recent_ids);
         let on_plan = self.expected_next.as_deref() == Some(current.id.as_str())
             || self.served_after.as_deref() == Some(current.id.as_str());
@@ -240,6 +268,7 @@ impl EngineNextTrackChooser {
                 personal,
             );
             self.planned = plan.ids.into_iter().enumerate().collect();
+            self.served_after = None;
         }
         if let Some(choice) = self.next_planned(current, recent_ids, candidates) {
             return Some(choice);

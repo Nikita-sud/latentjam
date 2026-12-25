@@ -112,6 +112,7 @@ fn smart_plays_the_tapped_track_and_tops_up_one_track_at_a_time() {
     let second = requests.only();
     assert_eq!(second.seed.id, id("t4"));
     assert_eq!(second.recent_ids, vec![id("t2")]);
+    assert_eq!((first.taken, second.taken), (None, Some(first.token)));
     assert!(
         !state(&mut rig).smart_planning,
         "a track is queued after the playing one"
@@ -148,6 +149,7 @@ fn an_answer_for_a_queue_that_changed_is_dropped() {
     // The pass after it plans from the new tail.
     let second = requests.only();
     assert_eq!(second.seed.id, id("t3"));
+    assert_eq!(second.taken, None, "SMART learns that it was not taken");
     // An old token changes nothing; a track already queued is not appended.
     rig.send(answer(&first, &all[2], 1));
     assert_eq!(ids(&state(&mut rig)), vec!["id:t0", "id:t3"]);
@@ -388,6 +390,85 @@ fn a_queue_that_ran_out_resumes_with_the_track_smart_adds() {
     let s = state(&mut rig);
     assert_eq!(s.track.as_ref().unwrap().id, id("t3"));
     assert!(!s.playing);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The whole library is SMART's again, as after a scan: it is asked once more.
+fn scanned(rig: &mut Rig, all: &[TrackDescriptor]) {
+    let eligible: HashSet<TrackId> = all.iter().map(|t| t.id.clone()).collect();
+    rig.send(Command::SetSmartLibrary(Arc::new(eligible)));
+}
+
+/// Next at the end while SMART has nothing to add does nothing: a track it adds much later
+/// waits its turn, and the song playing then is not cut off.
+#[test]
+fn next_with_nothing_to_come_does_not_skip_later() {
+    let dir = temp_dir("smart-late-next");
+    let all = tracks(&dir, 4, 8.0);
+    for asked_before in [true, false] {
+        let (mut rig, requests) = smart_rig(None);
+        rig.send(Command::SetSmartQueueLength(1));
+        rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+        rig.send(Command::PlayTracks {
+            tracks: all.clone(),
+            index: 0,
+        });
+        let r = requests.only();
+        let nothing = Command::SmartAnswer(SmartAnswer::nothing(r.token));
+        // The answer "nothing" comes before Next, or after it.
+        if asked_before {
+            rig.send(nothing);
+            rig.send(Command::Next);
+        } else {
+            rig.send(Command::Next);
+            rig.send(nothing);
+        }
+        rig.run_ms(1_000);
+        scanned(&mut rig, &all);
+        let r = requests.only();
+        rig.send(answer(&r, &all[2], 1));
+        rig.run_ms(500);
+        let s = state(&mut rig);
+        assert_eq!(ids(&s), ["id:t0", "id:t2"], "{asked_before}");
+        assert_eq!((s.playing, s.queue_index), (true, 0), "{asked_before}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The queue ran out and SMART had nothing to go on with: a track it adds after a later scan
+/// does not start music in a room that has been silent since.
+#[test]
+fn a_queue_that_ended_for_good_stays_silent() {
+    let dir = temp_dir("smart-ended");
+    let all = tracks(&dir, 4, 0.5);
+    for answered_before in [true, false] {
+        let (mut rig, requests) = smart_rig(None);
+        rig.send(Command::SetSmartQueueLength(1));
+        rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+        rig.send(Command::PlayTracks {
+            tracks: all.clone(),
+            index: 0,
+        });
+        let r = requests.only();
+        let nothing = Command::SmartAnswer(SmartAnswer::nothing(r.token));
+        // SMART says so while the song still plays, or after its end.
+        if answered_before {
+            rig.send(nothing);
+            rig.run_ms(1_500);
+        } else {
+            rig.run_ms(1_500);
+            rig.send(nothing);
+        }
+        assert!(!state(&mut rig).playing, "the queue ran out");
+        rig.run_ms(5_000);
+        scanned(&mut rig, &all);
+        let r = requests.only();
+        rig.send(answer(&r, &all[2], 1));
+        rig.run_ms(500);
+        let s = state(&mut rig);
+        assert_eq!(ids(&s), ["id:t0", "id:t2"], "{answered_before}");
+        assert_eq!((s.playing, s.queue_index), (false, 0), "{answered_before}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

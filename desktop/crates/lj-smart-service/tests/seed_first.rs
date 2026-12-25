@@ -187,6 +187,7 @@ fn send(service: &SmartService, token: u64, seed: &str, queued: &[&str]) {
         removed: HashSet::new(),
         pool: None,
         may_continue: false,
+        taken: None,
     });
 }
 
@@ -417,6 +418,7 @@ fn a_long_queue_asks_for_one_song_in_twelve_rows() {
             removed: HashSet::new(),
             pool: None,
             may_continue: false,
+            taken: token.checked_sub(1),
         });
         let next = loop {
             if let Ok((_, reply)) = r.asked.try_recv() {

@@ -6,6 +6,7 @@
 
 mod common;
 
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use common::*;
@@ -168,6 +169,136 @@ fn the_cover_goes_to_the_media_panel_once_per_track() {
     let s = seen.lock().unwrap();
     assert_eq!(s.artwork.len(), 2, "one answer a track, not one a tick");
     assert_eq!(s.artwork[1], None, "a file without a cover clears it");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The playing song's cover edited: the panel gets the new one, playing or paused; an edit of
+/// another file sends nothing.
+#[test]
+fn a_cover_edited_while_its_song_plays_reaches_the_media_panel() {
+    let dir = temp_dir("media-art-edited");
+    let path = dir.join("song.flac");
+    let other = dir.join("other.flac");
+    let frames = level(3000, 10.0, RATE);
+    std::fs::write(&path, flac_with_cover(RATE, &frames)).unwrap();
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let mut rig = Rig::new(config(None));
+    rig.core.set_media_controls(Box::new(Panel(seen.clone())));
+    rig.send(Command::PlayTracks {
+        tracks: vec![track(&path, "song", 10_000)],
+        index: 0,
+    });
+    // A cover is read on a thread of its own, however long that takes here; the music stands
+    // still meanwhile, but for the half second to the next state.
+    let covers = |rig: &mut Rig, n: usize| -> Vec<u8> {
+        rig.run_ms(600);
+        let start = std::time::Instant::now();
+        while seen.lock().unwrap().artwork.len() < n {
+            assert!(start.elapsed().as_secs() < 60, "no cover {n}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            rig.core.tick();
+        }
+        let s = seen.lock().unwrap();
+        assert_eq!(s.artwork.len(), n);
+        s.artwork[n - 1].as_ref().expect("a cover").bytes.to_vec()
+    };
+    assert_eq!(covers(&mut rig, 1), PICTURE);
+
+    let second = [&PICTURE[..6], &[9, 9, 9], &PICTURE[9..]].concat();
+    std::fs::write(
+        &path,
+        flac_with_picture(RATE, &frames, &second, b"image/jpeg"),
+    )
+    .unwrap();
+    rig.send(Command::Reread(vec![path.clone()]));
+    assert_eq!(covers(&mut rig, 2), second);
+
+    rig.send(Command::Pause);
+    rig.run_ms(2_000);
+    std::fs::write(&path, flac_with_cover(RATE, &frames)).unwrap();
+    rig.send(Command::Reread(vec![path]));
+    assert_eq!(covers(&mut rig, 3), PICTURE);
+
+    rig.send(Command::Reread(vec![other]));
+    assert_eq!(covers(&mut rig, 3), PICTURE);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The positions the panel was told.
+struct Positions(Arc<Mutex<Vec<i64>>>);
+
+impl MediaControls for Positions {
+    fn set_now_playing(&mut self, now: Option<&NowPlaying>) {
+        let position = now.map_or(-1, |n| n.position_ms as i64);
+        self.0.lock().unwrap().push(position);
+    }
+    fn set_button_handler(&mut self, _: Box<dyn Fn(MediaButton) + Send>) {}
+}
+
+/// The panel moves its position on by itself: a jump is told to it at once, the last of many
+/// quick ones for sure, and nothing wakes the player after that.
+#[test]
+fn a_seek_reaches_the_media_panel_at_once() {
+    let dir = temp_dir("media-seek");
+    let path = dir.join("long.wav");
+    write_wav(&path, RATE, &level(3000, 30.0, RATE));
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let take = || std::mem::take(&mut *told.lock().unwrap());
+    let mut rig = Rig::new(config(None));
+    rig.core
+        .set_media_controls(Box::new(Positions(told.clone())));
+    rig.send(Command::PlayTracks {
+        tracks: vec![track(&path, "long", 30_000)],
+        index: 0,
+    });
+    rig.run_ms(1_000);
+    rig.send(Command::Pause);
+    rig.run_ms(2_000);
+    assert!(rig.core.idle());
+    assert_eq!(rig.core.idle_wait_ms(), None);
+    // Where the fade of the pause ended, not where it began.
+    assert_eq!(take().last(), Some(&rig.core.publish_now().position_ms));
+    take();
+
+    // At rest, also a small step.
+    rig.clock.fetch_add(200, Ordering::SeqCst);
+    rig.send(Command::SeekTo(5_000));
+    assert_eq!(take(), [5_000]);
+    rig.clock.fetch_add(200, Ordering::SeqCst);
+    rig.send(Command::SeekTo(5_300));
+    assert_eq!(take(), [5_300]);
+    assert_eq!(rig.core.idle_wait_ms(), None);
+
+    // A dragged scrubber: a hundred places a second.
+    for i in 1..=25 {
+        rig.clock.fetch_add(10, Ordering::SeqCst);
+        rig.send(Command::SeekTo(6_000 + i * 100));
+    }
+    assert_eq!(take(), [7_000, 8_000]);
+    let wait = rig.core.idle_wait_ms().expect("the last place is owed");
+    assert!((1..=100).contains(&wait), "{wait}");
+    rig.clock.fetch_add(wait, Ordering::SeqCst);
+    rig.core.tick();
+    assert_eq!(take(), [8_500]);
+    assert_eq!(rig.core.idle_wait_ms(), None, "a timer is left");
+
+    // Playing along, the panel is told about once a second.
+    rig.send(Command::Play);
+    rig.run_ms(1_000);
+    take();
+    rig.run_ms(5_000);
+    let steady = take();
+    assert!((3..=6).contains(&steady.len()), "{steady:?}");
+    // A seek between two of those does not wait for the next.
+    while told.lock().unwrap().is_empty() {
+        rig.render_block();
+    }
+    rig.run_ms(300);
+    take();
+    rig.send(Command::SeekTo(20_000));
+    let jump = take();
+    assert_eq!(jump.len(), 1, "{jump:?}");
+    assert!((20_000..=20_100).contains(&jump[0]), "{jump:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

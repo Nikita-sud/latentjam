@@ -62,6 +62,8 @@ pub(super) struct SmartQueue {
     epoch: u64,
     in_flight: Option<InFlight>,
     next_token: u64,
+    /// The last answer whose track joined the queue.
+    taken: Option<u64>,
     /// SMART had nothing to add after this tail at this generation: not asked again until either
     /// moves.
     stalled: Option<(i64, TrackId)>,
@@ -91,6 +93,7 @@ impl SmartQueue {
             epoch: 0,
             in_flight: None,
             next_token: 1,
+            taken: None,
             stalled: None,
             advance_after_planning: false,
             ended_while_playing: false,
@@ -480,6 +483,16 @@ impl PlayerCore {
     /// SMART queue has fewer than its length ahead and nothing is being chosen. Cheap when there
     /// is nothing to do (it runs after every command and tick).
     pub(super) fn smart_top_up(&mut self) {
+        self.ask_smart();
+        // Nothing is being chosen: neither a Next at the end nor a queue that ran out waits for
+        // it any more. A track SMART adds much later is no answer to either.
+        if !self.smart.planning() {
+            self.smart.advance_after_planning = false;
+            self.smart.ended_while_playing = false;
+        }
+    }
+
+    fn ask_smart(&mut self) {
         if self.mode != ShuffleMode::Smart || self.planner.is_none() {
             return;
         }
@@ -550,6 +563,7 @@ impl PlayerCore {
             removed: self.smart.removed_ids.clone(),
             pool,
             may_continue,
+            taken: self.smart.taken,
         };
         if let Some(planner) = self.planner.as_mut() {
             planner.plan(request);
@@ -584,6 +598,7 @@ impl PlayerCore {
         let id = track.id.clone();
         grown.push(track.clone());
         self.apply_queue(grown, index);
+        self.smart.taken = Some(answer.token);
         if answer.continuation {
             self.smart.continuation_ids.insert(id.clone());
             self.smart.continuations_dirty = true;
@@ -614,7 +629,8 @@ impl PlayerCore {
         }
     }
 
-    /// Next at the end of a SMART queue: moves on as soon as SMART adds the next track.
+    /// Next at the end of a SMART queue: moves on as soon as SMART adds the next track, if it is
+    /// choosing one ([`smart_top_up`](Self::smart_top_up)).
     pub(super) fn smart_next_at_end(&mut self) {
         if self.mode == ShuffleMode::Smart {
             self.smart.advance_after_planning = true;

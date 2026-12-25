@@ -6,6 +6,8 @@
 
 mod common;
 
+use std::sync::atomic::Ordering;
+
 use common::*;
 use lj_core::{OutputEvent, PcmFormat};
 use lj_player::{Command, PlayerState, QueueRow, RepeatMode, TrackDescriptor};
@@ -753,6 +755,79 @@ fn history_lines_follow_the_tracker() {
     rig.send(Command::Shutdown);
     let events = rig.core.history().unwrap().history().all_events().unwrap();
     assert_eq!(events.len(), 3, "{events:#?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Stop keeps the song and its place, also over a restart, and ends the listen at once; Play
+/// goes on from there.
+#[test]
+fn stop_keeps_the_song_and_its_place() {
+    let dir = temp_dir("stop");
+    let data = dir.join("data");
+    let tracks = three_levels(&dir, 20.0);
+    let mut rig = Rig::new(config(Some(data.clone())));
+    rig.send(Command::PlayTracks { tracks, index: 1 });
+    rig.run_ms(5_000);
+    rig.send(Command::Stop);
+    let listens = |rig: &Rig| {
+        let log = rig.core.history().unwrap().history();
+        log.all_events().unwrap().len()
+    };
+    assert_eq!(listens(&rig), 1, "written at once");
+    rig.run_ms(3_000);
+    assert_eq!(listens(&rig), 1, "and once");
+    let s = state(&mut rig);
+    assert!(!s.playing);
+    assert_eq!(s.track.as_ref().unwrap().id.0, "id:two");
+    assert_eq!((s.queue_index, s.queue.len()), (1, 3));
+    assert!((4_900..=5_500).contains(&s.position_ms), "{s:?}");
+    assert!(rig.core.idle());
+
+    // Pressed again, nothing more happens.
+    rig.send(Command::Stop);
+    let again = state(&mut rig);
+    assert_eq!((again.queue_index, again.position_ms), (1, s.position_ms));
+
+    rig.send(Command::Play);
+    rig.run_ms(1_000);
+    let on = state(&mut rig);
+    assert!(on.playing);
+    let moved = on.position_ms - s.position_ms;
+    assert!((900..=1_200).contains(&moved), "{moved}");
+
+    rig.send(Command::Stop);
+    rig.run_ms(2_000);
+    let stopped = state(&mut rig).position_ms;
+    rig.send(Command::Shutdown);
+    drop(rig);
+    let mut rig = Rig::new(config(Some(data)));
+    let s = state(&mut rig);
+    assert_eq!((s.queue_index, s.position_ms), (1, stopped));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Stop while the player waits for a device to play on ends the wait.
+#[test]
+fn stop_ends_the_wait_for_a_device() {
+    let dir = temp_dir("stop-no-device");
+    let mut rig = Rig::new(config(None));
+    rig.device.fail_open.store(true, Ordering::SeqCst);
+    rig.send(Command::PlayTracks {
+        tracks: three_levels(&dir, 4.0),
+        index: 1,
+    });
+    assert!(!rig.core.idle(), "waits for a device");
+    rig.send(Command::Stop);
+    assert!(rig.core.idle(), "still waits");
+    rig.device.fail_open.store(false, Ordering::SeqCst);
+    rig.run_ms(5_000);
+    let s = state(&mut rig);
+    assert!(!s.playing);
+    assert_eq!((s.queue_index, s.position_ms), (1, 0));
+    assert!(rig.out.iter().all(|v| *v == 0.0), "music from nowhere");
+    rig.send(Command::Play);
+    rig.run_ms(500);
+    assert!(state(&mut rig).playing);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
