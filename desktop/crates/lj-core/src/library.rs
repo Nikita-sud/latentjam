@@ -1031,7 +1031,7 @@ pub(crate) mod tests {
         impl TagReader for Genres {
             fn read(&self, path: &Path) -> Result<TagInfo> {
                 self.0.fetch_add(1, Ordering::Relaxed);
-                let numbered = path.to_string_lossy().contains("numbered");
+                let numbered = path.ends_with("numbered.mp3");
                 Ok(TagInfo {
                     title: Some("Song".to_string()),
                     genre: Some(if numbered { "(17)" } else { "Rock" }.to_string()),
