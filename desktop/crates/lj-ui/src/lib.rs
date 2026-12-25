@@ -167,10 +167,7 @@ pub fn run(deps: Deps) -> iced::Result {
     let data = deps.dirs.data.clone();
     let saved = place::load(&data, (min_w, min_h));
     let (w, h) = saved.map_or((dw, dh), |p| (p.width, p.height));
-    let position = match saved.and_then(|p| p.at) {
-        Some((x, y)) => window::Position::Specific(iced::Point::new(x, y)),
-        None => window::Position::default(),
-    };
+    let position = saved.and_then(place::Place::position).unwrap_or_default();
     // macOS: no strip of the system's above the window. The window draws up to its top edge,
     // the three window buttons lie over the sidebar, and the title is left to the Window menu
     // and Mission Control. The columns leave the bar's room free at their tops (`title_top`),

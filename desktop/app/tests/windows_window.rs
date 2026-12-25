@@ -64,8 +64,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, FindWindowExW, GetClientRect, GetForegroundWindow, GetSystemMetrics,
     GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
     PostMessageW, SendMessageTimeoutW, SendMessageW, ShowWindow, SystemParametersInfoW, ICON_BIG,
-    SMTO_ABORTIFHUNG, SM_CXSCREEN, SM_CYSCREEN, SW_MINIMIZE, WM_CLOSE, WM_ENDSESSION, WM_GETICON,
-    WM_QUERYENDSESSION,
+    SMTO_ABORTIFHUNG, SM_CXSCREEN, SM_CYSCREEN, SW_MAXIMIZE, SW_MINIMIZE, WM_CLOSE, WM_ENDSESSION,
+    WM_GETICON, WM_QUERYENDSESSION,
 };
 
 const EXE: &str = env!("CARGO_BIN_EXE_latentjam");
@@ -1570,6 +1570,73 @@ fn close_and_end(running: &mut Running, window: HWND, what: &str, log: &Path) {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// Starts the program where `window.txt` in `data` says, waits until it is at rest, lets `then` do
+/// something to the window and closes it; the window's top-left pixel as it came up.
+fn open_where_it_was(home: &Path, log: &Path, what: &str, then: impl FnOnce(HWND)) -> (i32, i32) {
+    let mut running = Running(
+        Command::new(EXE)
+            .env("LATENTJAM_HOME", home)
+            .env_remove("LATENTJAM_WINDOW")
+            .env("LATENTJAM_AUDIO_OUTPUT", "null")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(std::fs::File::create(log).unwrap())
+            .spawn()
+            .expect("latentjam.exe starts"),
+    );
+    let window = window_within(&mut running, what, log);
+    std::thread::sleep(SETTLE);
+    let mut at = RECT::default();
+    // SAFETY: a live window and a valid out-value.
+    assert_ne!(unsafe { GetWindowRect(window, &mut at) }, 0, "{what}");
+    then(window);
+    close_and_end(&mut running, window, what, log);
+    (at.left, at.top)
+}
+
+/// The window comes back to the pixel it was at, start after start; a maximised one to its
+/// ordinary place; one whose screen is gone to the main screen.
+#[test]
+fn the_window_comes_back_where_it_was() {
+    let _one = one_at_a_time();
+    see_real_dots();
+    let dpi = screen_dpi();
+    if !fits((900, 600 + TITLE_BAR), dpi) {
+        eprintln!("the screen is too small for a window with room around it: not checked");
+        return;
+    }
+    let home = scratch("place");
+    let log = shots_dir().join("place.log");
+    let file = home.join("data").join("window.txt");
+    std::fs::create_dir_all(home.join("data")).unwrap();
+    let kept = || std::fs::read_to_string(&file).unwrap();
+
+    let logical = |pixels: i32| pixels as f32 * DPI_100 as f32 / dpi as f32;
+    let place = format!("900.{dpi:03}x600{:+.3}{:+.3}", logical(61), logical(35));
+    std::fs::write(&file, &place).unwrap();
+    for start in ["the first start", "the second start"] {
+        assert_eq!(open_where_it_was(&home, &log, start, |_| ()), (61, 35));
+        assert_eq!(kept(), place, "{start}");
+    }
+
+    open_where_it_was(&home, &log, "maximised", |window| {
+        // SAFETY: a plain call on a live window.
+        unsafe { ShowWindow(window, SW_MAXIMIZE) };
+        std::thread::sleep(SETTLE);
+    });
+    assert_eq!(kept(), place, "maximised");
+
+    // As the version before wrote it, on a screen that is gone.
+    std::fs::write(&file, "900x600+30000+20000").unwrap();
+    let (x, y) = open_where_it_was(&home, &log, "a screen that is gone", |_| ());
+    let (w, h) = screen_size();
+    assert!(
+        (0..w as i32).contains(&x) && (0..h as i32).contains(&y),
+        "opened at {x}, {y}"
+    );
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// One running copy per data folder, through the real program and the real named pipe: a second

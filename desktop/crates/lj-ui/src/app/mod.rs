@@ -312,6 +312,9 @@ pub enum Message {
     FieldEscape,
     /// Write the window's place if nothing moved it since the request of that number.
     SavePlace(u64),
+    /// What the window is, asked as it moved, or (with the request's number) before its place is
+    /// written.
+    WindowNow(Option<u64>, crate::place::Now),
     /// The screen the window opened on: fit a remembered place to it.
     Screen(Option<Size>),
     /// The desktop's own light/dark answer on Linux (gsettings), used when the window system
@@ -430,8 +433,9 @@ pub struct App {
     /// The window's top-left corner as last reported, and the requests to save it.
     pub at: Option<Point>,
     pub place_gen: u64,
+    /// The request at which the window was asked what it is, until it answers.
+    pub place_asked: Option<u64>,
     pub scale: f32,
-    pub fullscreen: bool,
     pub page: Page,
     pub back: Vec<(Page, f32)>,
     pub list: ListState,
@@ -624,8 +628,8 @@ impl App {
             ),
             at: None,
             place_gen: 0,
+            place_asked: None,
             scale: 1.0,
-            fullscreen: false,
             page: opening,
             back: Vec::new(),
             list: ListState::default(),
