@@ -25,6 +25,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.koin.core.module.Module
 import org.koin.dsl.module
+import platform.AVFAudio.AVAudioFile
 import platform.AVFoundation.AVMetadataCommonKeyAlbumName
 import platform.AVFoundation.AVMetadataCommonKeyArtist
 import platform.AVFoundation.AVMetadataCommonKeyArtwork
@@ -38,11 +39,11 @@ import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataReleaseDate
 import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataUserGenre
 import platform.AVFoundation.AVMetadataItem
 import platform.AVFoundation.AVURLAsset
-import platform.AVFoundation.AVURLAssetPreferPreciseDurationAndTimingKey
 import platform.AVFoundation.commonKey
 import platform.AVFoundation.commonMetadata
 import platform.AVFoundation.dataValue
 import platform.AVFoundation.duration
+import platform.AVFoundation.key
 import platform.AVFoundation.metadata
 import platform.AVFoundation.metadataItemsFromArray
 import platform.AVFoundation.stringValue
@@ -740,7 +741,7 @@ internal class IosMusicLibrary(
         filesRead++
         coverNotWritten -= relativePath
         val url = fileUrl(absolutePath)
-        val asset = AVURLAsset(url, lengthOptions(absolutePath))
+        val asset = AVURLAsset(url, null)
 
         var title: String? = null
         var artist: String? = null
@@ -771,7 +772,7 @@ internal class IosMusicLibrary(
             }
         }
 
-        val seconds = CMTimeGetSeconds(asset.duration)
+        val seconds = trueOggSeconds(absolutePath) ?: CMTimeGetSeconds(asset.duration)
         return ImportedFileTags(
             // An untagged file still deserves a readable row, and this is what
             // MediaStore does on Android too, so the platforms agree.
@@ -800,17 +801,21 @@ internal class IosMusicLibrary(
     }
 
     /**
-     * How the file at [path] is opened: with precise timing for the Ogg formats, whose length the system otherwise
-     * guesses from the bitrate it first meets (a song that starts quietly read several times too long).
+     * The length of the Ogg file at [path], counted by the reader that also plays it; null for any other file, and
+     * where it cannot be counted. An asset guesses it from the bitrate it first meets (a song that starts quietly read
+     * several times too long), with precise timing asked for as well (iOS 26.5).
      *
-     * Not for the others, whose lengths are right without it: the length is part of what a song's analysis is filed
-     * under, and any change of it, however small, has the song analysed again. Nor for a file that [endsBlank]:
+     * Not for the other formats, whose lengths are right without it: the length is part of what a song's analysis is
+     * filed under, and any change of it, however small, has the song analysed again. Nor for a file that [endsBlank]:
      * finding its length means searching all the blank for one more page, seconds in a large file.
      */
-    private fun lengthOptions(path: String): Map<Any?, *>? {
+    @OptIn(ExperimentalForeignApi::class)
+    private fun trueOggSeconds(path: String): Double? {
         val ogg = path.substringAfterLast('.', "").lowercase() in OGG_EXTENSIONS
         if (!ogg || endsBlank(path)) return null
-        return mapOf<Any?, Any?>(AVURLAssetPreferPreciseDurationAndTimingKey to true)
+        val file = runCatching { AVAudioFile(forReading = fileUrl(path), error = null) }.getOrNull() ?: return null
+        val rate = file.processingFormat.sampleRate
+        return (file.length / rate).takeIf { rate > 0 && it > 0 }
     }
 
     /**
@@ -834,7 +839,8 @@ internal class IosMusicLibrary(
         var foundAt = names.size
         forEach { raw ->
             val item = raw as? AVMetadataItem ?: return@forEach
-            val name = item.identifier?.substringAfterLast('/') ?: return@forEach
+            // An ID3v2.2 item has no identifier (iOS 26.5), only its key.
+            val name = item.identifier?.substringAfterLast('/') ?: item.key as? String ?: return@forEach
             val at = names.indexOfFirst { it.equals(name, ignoreCase = true) }
             if (at < 0 || at >= foundAt) return@forEach
             found = item.stringValue.knownOrNull() ?: return@forEach
