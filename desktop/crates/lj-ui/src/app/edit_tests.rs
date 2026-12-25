@@ -138,6 +138,47 @@ fn the_editor_of_several_files_stops_reading_however_it_is_closed() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Runs `task` and all that comes of it with a window that says it is in `mode` and, where that is
+/// asked, whether it is `maximised`. Without `at_rest` the program ends before the place is
+/// written half a second later.
+fn run(a: &mut App, task: Task<Message>, mode: window::Mode, maximised: bool, at_rest: bool) {
+    use iced::futures::{executor::block_on, StreamExt as _};
+    use iced_runtime::{window::Action as Ask, Action};
+    let mut tasks = vec![task];
+    while let Some(task) = tasks.pop() {
+        let Some(mut stream) = iced_runtime::task::into_stream(task) else {
+            continue;
+        };
+        while let Some(action) = block_on(stream.next()) {
+            match action {
+                Action::Window(Ask::GetMode(_, answer)) => {
+                    let _ = answer.send(mode);
+                }
+                Action::Window(Ask::GetMaximized(_, answer)) => {
+                    let _ = answer.send(maximised);
+                }
+                Action::Output(Message::SavePlace(_)) if !at_rest => {}
+                Action::Output(m) => tasks.push(a.update(m)),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// How many times `task` asks the window for its mode; it gets no answer.
+fn questions(task: Task<Message>) -> usize {
+    use iced::futures::{executor::block_on, StreamExt as _};
+    use iced_runtime::{window::Action as Ask, Action};
+    let Some(mut stream) = iced_runtime::task::into_stream(task) else {
+        return 0;
+    };
+    let mut n = 0;
+    while let Some(action) = block_on(stream.next()) {
+        n += usize::from(matches!(action, Action::Window(Ask::GetMode(..))));
+    }
+    n
+}
+
 #[test]
 fn a_window_moved_just_before_the_end_opens_there_again() {
     if std::env::var_os("LATENTJAM_WINDOW").is_some() {
@@ -150,31 +191,94 @@ fn a_window_moved_just_before_the_end_opens_there_again() {
         crate::finish_writing(&data);
         place::load(&data, crate::ui::layout::MIN_WINDOW)
     };
+    let tell = |a: &mut App, m: Message, mode: window::Mode| {
+        let task = a.update(m);
+        run(a, task, mode, false, false);
+    };
+    let windowed = window::Mode::Windowed;
     a.window = Some(window::Id::unique());
-    let _ = a.update(Message::Resized(Size::new(1100.0, 720.0)));
-    let _ = a.update(Message::Moved(Point::new(50.0, 60.0)));
+    tell(&mut a, Message::Resized(Size::new(1100.0, 720.0)), windowed);
+    tell(&mut a, Message::Moved(Point::new(50.0, 60.0)), windowed);
     let there = place::Place {
         width: 1100.0,
         height: 720.0,
         at: Some((50.0, 60.0)),
+        dpi: None,
     };
     assert_eq!(saved(), Some(there));
 
     // Minimised, as Windows says it.
-    let _ = a.update(Message::Moved(Point::new(-32_000.0, -32_000.0)));
-    let _ = a.update(Message::Resized(Size::ZERO));
+    let far = Point::new(-32_000.0, -32_000.0);
+    tell(&mut a, Message::Moved(far), windowed);
+    tell(&mut a, Message::Resized(Size::ZERO), windowed);
     assert_eq!(a.size, Size::new(1100.0, 720.0));
     assert_eq!(saved(), Some(there));
 
-    // Moved, then in full screen: the place from before it.
-    let _ = a.update(Message::Moved(Point::new(70.0, 80.0)));
-    a.fullscreen = true;
-    let _ = a.update(Message::Moved(Point::ORIGIN));
-    let _ = a.update(Message::Resized(Size::new(2560.0, 1440.0)));
+    // Moved, then in full screen, by whatever button: the place from before it.
+    tell(&mut a, Message::Moved(Point::new(70.0, 80.0)), windowed);
+    let full = window::Mode::Fullscreen;
+    tell(&mut a, Message::Moved(Point::ORIGIN), full);
+    tell(&mut a, Message::Resized(Size::new(2560.0, 1440.0)), full);
     let moved = place::Place {
         at: Some((70.0, 80.0)),
         ..there
     };
     assert_eq!(saved(), Some(moved));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_maximised_window_keeps_its_ordinary_place() {
+    if std::env::var_os("LATENTJAM_WINDOW").is_some() {
+        return;
+    }
+    let root = scratch("edit-place-maximised");
+    let (mut a, _) = window_over(&root, &[], &[]);
+    let data = root.join("data");
+    let saved = || place::load(&data, crate::ui::layout::MIN_WINDOW);
+    a.window = Some(window::Id::unique());
+    let task = a.update(Message::Resized(Size::new(1100.0, 720.0)));
+    run(&mut a, task, window::Mode::Windowed, false, true);
+    let there = place::Place {
+        width: 1100.0,
+        height: 720.0,
+        at: None,
+        dpi: None,
+    };
+    assert_eq!(saved(), Some(there), "written once it is at rest");
+
+    // Resized first and called maximised after: what was noted between is not written.
+    drop(a.update(Message::Resized(Size::new(2560.0, 1400.0))));
+    drop(a.update(Message::WindowNow(None, place::Now::Own(None))));
+    let g = a.place_gen;
+    drop(a.update(Message::WindowNow(Some(g), place::Now::Maximised)));
+    crate::finish_writing(&data);
+    assert_eq!(saved(), Some(there));
+
+    // macOS has no maximised windows: a zoomed one is of that size.
+    if !cfg!(target_os = "macos") {
+        let task = a.update(Message::Resized(Size::new(2560.0, 1410.0)));
+        run(&mut a, task, window::Mode::Windowed, true, true);
+        crate::finish_writing(&data);
+        assert_eq!(saved(), Some(there));
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_window_resized_fast_is_asked_one_question_at_a_time() {
+    let root = scratch("edit-place-fast");
+    let (mut a, _) = window_over(&root, &[], &[]);
+    a.window = Some(window::Id::unique());
+    let size = |a: &mut App, w: f32| a.update(Message::Resized(Size::new(w, 720.0)));
+    let first = size(&mut a, 1000.0);
+    let more = [size(&mut a, 1001.0), size(&mut a, 1002.0)];
+    assert_eq!(questions(first), 1);
+    assert_eq!(more.map(questions), [0, 0]);
+    // It moved since it was asked: asked again, once.
+    let again = a.update(Message::WindowNow(None, place::Now::Away));
+    assert_eq!(questions(again), 1);
+    let done = a.update(Message::WindowNow(None, place::Now::Away));
+    assert_eq!(questions(done), 0);
     let _ = std::fs::remove_dir_all(&root);
 }

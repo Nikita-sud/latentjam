@@ -28,6 +28,11 @@ mod icon;
 
 pub use icon::{set_window_icons, set_window_icons_of};
 
+#[path = "windows_place.rs"]
+mod place;
+
+pub use place::{main_screen_dpi, title_in_reach, window_place, WindowPlace};
+
 #[path = "windows_session.rs"]
 mod session;
 

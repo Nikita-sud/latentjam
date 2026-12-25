@@ -641,10 +641,36 @@ impl App {
                 self.place_later()
             }
             Message::SavePlace(g) => {
-                if g == self.place_gen {
-                    crate::place::save_noted(&self.deps.dirs.data);
+                match self.window {
+                    // Asked once more, now that it is at rest: some Linux desktops resize a
+                    // window first and call it maximised after.
+                    Some(id) if g == self.place_gen => {
+                        crate::place::ask(id).map(move |now| Message::WindowNow(Some(g), now))
+                    }
+                    _ => Task::none(),
                 }
-                Task::none()
+            }
+            Message::WindowNow(at_rest, now) => {
+                use crate::place::{self, Now};
+                if at_rest.is_some_and(|g| g != self.place_gen) {
+                    // It moved again: a later request writes the place.
+                    return Task::none();
+                }
+                let data = &self.deps.dirs.data;
+                match now {
+                    Now::Own(own) => place::note(data, own.unwrap_or_else(|| self.place())),
+                    // What was noted on the way there was not its own.
+                    Now::Maximised if at_rest.is_some() => place::forget(data),
+                    Now::Maximised | Now::Away => {}
+                }
+                if at_rest.is_some() {
+                    place::save_noted(data);
+                    return Task::none();
+                }
+                if self.place_asked.take() == Some(self.place_gen) {
+                    return Task::none();
+                }
+                self.ask_place()
             }
             Message::Screen(screen) => {
                 let Some(id) = self.window else {
@@ -660,7 +686,8 @@ impl App {
                         }
                         Task::batch(tasks)
                     }
-                    // On no screen at all (a monitor that is gone): back to the main one.
+                    // On no screen at all (a monitor that is gone): back to the main one. Windows
+                    // never says so; there it is seen to before the window is made (`place`).
                     None => window::move_to(id, Point::new(40.0, 40.0)),
                 }
             }
@@ -1657,18 +1684,33 @@ impl App {
             width: self.size.width,
             height: self.size.height,
             at: self.at.map(|p| (p.x, p.y)),
+            dpi: None,
+        }
+    }
+
+    /// Asks the window what it is, for its place to be noted while it is an ordinary one: one
+    /// question at a time, however fast the window moves (`Message::WindowNow` asks again when it
+    /// moved since).
+    fn ask_place(&mut self) -> Task<Message> {
+        match self.window {
+            Some(id) if self.place_asked.is_none() => {
+                self.place_asked = Some(self.place_gen);
+                crate::place::ask(id).map(|now| Message::WindowNow(None, now))
+            }
+            _ => Task::none(),
         }
     }
 
     /// Saves the window's place half a second after it stops changing, or at the end of the
-    /// program (`finish_writing`). In full screen the place from before it stays.
+    /// program (`finish_writing`). In full screen or maximised the place from before it stays.
     fn place_later(&mut self) -> Task<Message> {
-        if !self.fullscreen && self.window.is_some() {
-            crate::place::note(&self.deps.dirs.data, self.place());
+        if self.window.is_none() {
+            return Task::none();
         }
         self.place_gen += 1;
         let g = self.place_gen;
-        Task::perform(
+        let ask = self.ask_place();
+        let save = Task::perform(
             async move {
                 let (tx, rx) = oneshot::channel();
                 std::thread::spawn(move || {
@@ -1678,7 +1720,8 @@ impl App {
                 let _ = rx.await;
             },
             move |_| Message::SavePlace(g),
-        )
+        );
+        Task::batch([ask, save])
     }
 
     fn window_size(&self) -> Size {
@@ -2064,15 +2107,18 @@ impl App {
             }
             Action::Fullscreen => {
                 if let Some(id) = self.window {
-                    self.fullscreen = !self.fullscreen;
-                    return window::set_mode(
-                        id,
-                        if self.fullscreen {
-                            window::Mode::Fullscreen
-                        } else {
-                            window::Mode::Windowed
-                        },
-                    );
+                    // Asked, not remembered: the green button of macOS changes it too.
+                    return window::mode(id).then(move |mode| {
+                        window::set_mode(
+                            id,
+                            match mode {
+                                window::Mode::Fullscreen => window::Mode::Windowed,
+                                window::Mode::Windowed | window::Mode::Hidden => {
+                                    window::Mode::Fullscreen
+                                }
+                            },
+                        )
+                    });
                 }
             }
         }

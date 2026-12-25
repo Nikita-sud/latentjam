@@ -108,6 +108,9 @@ mod mpris_map;
 /// The name Windows knows the program by; the installer's shortcut carries the same.
 #[cfg(target_os = "windows")]
 pub use os::APP_USER_MODEL_ID;
+/// Where a window is on the screens, in pixels, and whether a place is on one of them.
+#[cfg(target_os = "windows")]
+pub use os::{main_screen_dpi, title_in_reach, window_place, WindowPlace};
 /// Gives a window the program's icon, which a window on Windows does not take from the program
 /// file by itself. Call once the window exists, with its raw id.
 #[cfg(target_os = "windows")]
