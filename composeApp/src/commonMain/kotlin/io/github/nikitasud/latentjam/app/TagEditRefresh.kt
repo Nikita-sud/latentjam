@@ -14,6 +14,7 @@ import io.github.nikitasud.latentjam.app.generated.resources.tags_saved_partly
 import io.github.nikitasud.latentjam.library.AlbumGroup
 import io.github.nikitasud.latentjam.library.ArtistGroup
 import io.github.nikitasud.latentjam.library.LibraryCatalog
+import io.github.nikitasud.latentjam.library.LibraryScan
 import io.github.nikitasud.latentjam.library.tags.CoverEdit
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
@@ -67,6 +68,23 @@ internal fun withoutFilesUnderRepair(
     keyOf: (TrackDescriptor) -> String?,
 ): List<TrackDescriptor> =
     if (repairing.isEmpty()) tracks else tracks.filterNot { track -> keyOf(track)?.let(repairing::contains) == true }
+
+/**
+ * The songs a saved queue waits for: those on a card that is out ([LibraryScan.outOfReach]) and those whose files are
+ * [repairing]. Both are still the listener's and come back; a queue shortened by them is not stored over the full one.
+ */
+internal fun LibraryScan.waitedFor(repairing: Set<String>, keyOf: (TrackDescriptor) -> String?): Set<TrackId> =
+    if (repairing.isEmpty()) outOfReach else outOfReach + idsUnderRepair(repairing, keyOf)
+
+/**
+ * What the library leaves out though it is on the device ([LibraryScan.notShown]), the songs whose files are
+ * [repairing] with it: their rows stay in the queue, and their analysis is not thrown away as a deleted song's.
+ */
+internal fun LibraryScan.leftOut(repairing: Set<String>, keyOf: (TrackDescriptor) -> String?): Set<TrackId> =
+    if (repairing.isEmpty()) notShown else notShown + idsUnderRepair(repairing, keyOf)
+
+private fun LibraryScan.idsUnderRepair(repairing: Set<String>, keyOf: (TrackDescriptor) -> String?): List<TrackId> =
+    tracksWithKeys(tracks, repairing, keyOf).map { it.id }
 
 /** One line to tell the user about a save no editor was there to report. */
 internal data class TagReportNotice(val kind: Kind, val count: Int, val total: Int = count) {

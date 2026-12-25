@@ -151,7 +151,7 @@ public class PlaybackWidgetActionReceiver : BroadcastReceiver() {
         AppGraph.appScope.launchWidgetAction(pending) {
             try {
                 val playback = AppGraph.playback
-                if (intent.action in QUEUE_ACTIONS && !playback.ensureWidgetQueue()) return@launchWidgetAction
+                if (intent.action in QUEUE_ACTIONS && !playback.ensureWidgetQueue(context.applicationContext)) return@launchWidgetAction
                 when (intent.action) {
                     ACTION_PREVIOUS -> playback.previous()
                     ACTION_PLAY_PAUSE -> playback.togglePlayPause()
@@ -188,7 +188,7 @@ public class PlaybackWidgetActionReceiver : BroadcastReceiver() {
 }
 
 /** Restores the last durable queue before a widget command reaches a cold, empty media session. */
-private suspend fun PlaybackController.ensureWidgetQueue(): Boolean = widgetRestoreMutex.withLock {
+private suspend fun PlaybackController.ensureWidgetQueue(context: Context): Boolean = widgetRestoreMutex.withLock {
     // Restoration suspends while reading the saved queue. A second cold-start tap must wait
     // for that restore, while transport commands remain free to interrupt a pending SMART Next.
     synchronizeWithPlatformSession()
@@ -204,7 +204,7 @@ private suspend fun PlaybackController.ensureWidgetQueue(): Boolean = widgetRest
         smartPlanPositions = resume.smartPlanPositions,
     )
     // The widget restored the queue itself, with no screen to give SMART the rest of the library.
-    AppGraph.appScope.launch { supplySmartLibraryQuietly() }
+    AppGraph.appScope.launch { supplySmartLibraryQuietly(context) }
     state.value.queue.isNotEmpty()
 }
 

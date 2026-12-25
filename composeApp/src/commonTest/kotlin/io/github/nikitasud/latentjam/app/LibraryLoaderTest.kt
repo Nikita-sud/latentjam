@@ -245,6 +245,14 @@ internal class LibraryLoaderTest {
         // Settings names the file from the scan, and the repair watch compares the keys it was filtered with.
         assertEquals(listOf(a, b), loader.scanState.scannedTracks)
         assertEquals(setOf(b.audioUri!!), loader.scanState.shownRepairingKeys)
+        // A saved queue waits for it as for a song on a card that is out, and is not stored without it.
+        assertEquals(setOf(b.id), loader.indexingRequest?.outOfReach)
+        // Nor does its row leave the queue that is in the player, as a deleted song's does.
+        assertEquals(setOf(a.id, b.id), queueRetentionIds(loader.indexingRequest!!, hiddenTracks = emptyList()))
+        fixture.repairing = emptySet()
+        fixture.scans += { LibraryScan(listOf(a, b), complete = true) }
+        loader.scan()
+        assertEquals(emptySet(), loader.indexingRequest?.outOfReach)
     }
 
     @Test

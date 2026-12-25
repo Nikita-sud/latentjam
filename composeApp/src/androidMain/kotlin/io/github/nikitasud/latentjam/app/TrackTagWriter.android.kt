@@ -44,6 +44,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.nikitasud.latentjam.library.tags.write.ChannelTargetFile
 import io.github.nikitasud.latentjam.library.tags.write.DurableWriter
 import io.github.nikitasud.latentjam.library.tags.write.FileRecoveryDirectory
+import io.github.nikitasud.latentjam.library.tags.write.JournalState
+import io.github.nikitasud.latentjam.library.tags.write.RecoveryDirectory
 import io.github.nikitasud.latentjam.library.tags.write.TagRecovery
 import io.github.nikitasud.latentjam.library.tags.write.TargetFile
 import kotlinx.coroutines.CancellationException
@@ -52,7 +54,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -218,13 +222,39 @@ actual fun TagWriteHost() {
 }
 
 /**
+ * The keys (audio URIs) of the files whose save stopped while the new bytes were being copied over the old, read with
+ * no screen open: the screens learn them from their coordinator. None when the journal cannot be read, or when a save
+ * holds the store for longer than a press can wait: a list with such a song in it is better than no music.
+ */
+internal suspend fun filesUnderRepair(context: Context): Set<String> = try {
+    withTimeoutOrNull(REPAIR_READ_WAIT_MS) {
+        // Under the lock, as every reader of the store: a record deleted between two looks would be made anew.
+        TagWriteStoreLock.withLock {
+            withContext(Dispatchers.IO) { keysUnderRepair(FileRecoveryDirectory(tagWriteStore(context), ::syncDirectory)) }
+        }
+    }.orEmpty()
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (failure: Exception) {
+    println("Tags: could not read interrupted saves: $failure")
+    emptySet()
+}
+
+internal fun keysUnderRepair(store: RecoveryDirectory): Set<String> =
+    TagRecovery(store).pending().filter { it.state == JournalState.REPLACING }.mapTo(HashSet()) { it.target }
+
+private const val REPAIR_READ_WAIT_MS = 1_000L
+
+private fun tagWriteStore(context: Context) = File(context.noBackupFilesDir, "tag-write")
+
+/**
  * Tag saves through MediaStore. The recovery store is `noBackupFilesDir/tag-write`. Each request's
  * keys and replacement cover live beside it in `tag-write-requests`, never inside the store, whose
  * sweep deletes every name it does not know.
  */
 private class AndroidTagWriteBackend(private val context: Context) : TagWriteBackend<IntentSender> {
     override val strategy = tagWriteStrategy(Build.VERSION.SDK_INT)
-    private val root = File(context.noBackupFilesDir, "tag-write")
+    private val root = tagWriteStore(context)
     private val store = FileRecoveryDirectory(root, ::syncDirectory)
     private val requestFiles = File(context.noBackupFilesDir, "tag-write-requests")
     private val keyDirectory = File(requestFiles, "keys")

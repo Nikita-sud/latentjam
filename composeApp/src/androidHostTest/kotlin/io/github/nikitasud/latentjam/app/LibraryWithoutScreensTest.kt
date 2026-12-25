@@ -5,6 +5,10 @@
 package io.github.nikitasud.latentjam.app
 
 import io.github.nikitasud.latentjam.library.tags.EmbeddedTagFacts
+import io.github.nikitasud.latentjam.library.tags.write.FileRecoveryDirectory
+import io.github.nikitasud.latentjam.library.tags.write.Journal
+import io.github.nikitasud.latentjam.library.tags.write.JournalRecord
+import io.github.nikitasud.latentjam.library.tags.write.JournalState
 import io.github.nikitasud.latentjam.smart.MediaStoreArtwork
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
@@ -34,6 +38,7 @@ class LibraryWithoutScreensTest {
         GenreEnrichment(settings) { EmbeddedTagFacts() }.backfill(listOf(scanned))
 
         val library = libraryWithoutScreens(
+            underRepair = emptySet(),
             scan = { listOf(scanned, unplayable) },
             enrich = { GenreEnrichment(settings) { error("a resume reads no file") }.apply(it) },
         )
@@ -44,6 +49,33 @@ class LibraryWithoutScreensTest {
         // Its own cover or none: no album to fall back to, for the notification, the lock screen and the car.
         assertNull(MediaStoreArtwork.albumFallback(resumed.artworkUri!!))
         assertEquals("content://media/external/audio/media/42", MediaStoreArtwork.audioFallback(resumed.artworkUri!!))
+    }
+
+    @Test
+    fun aFileWhoseSaveStoppedHalfWayIsNotOfferedWithoutScreensEither() = runTest {
+        val whole = TrackDescriptor(id = TrackId("1"), title = "Whole", audioUri = "content://media/external/audio/media/1")
+        val torn = TrackDescriptor(id = TrackId("2"), title = "Torn", audioUri = "content://media/external/audio/media/2")
+        val library = libraryWithoutScreens(setOf(torn.audioUri!!), scan = { listOf(whole, torn) }, enrich = { it })
+        assertEquals(listOf(whole), library)
+    }
+
+    @Test
+    fun onlyAFileCaughtUnderTheCopyIsUnderRepair() {
+        val root = java.nio.file.Files.createTempDirectory("tag-write").toFile()
+        try {
+            val store = FileRecoveryDirectory(root) {}
+            assertEquals(emptySet(), keysUnderRepair(store))
+            val prepared = JournalRecord("w1", "content://1", JournalState.REPLACE_PREPARED, originalLength = 10, finalLength = 12)
+            val journal = Journal(store)
+            journal.append(prepared)
+            journal.append(prepared.copy(writeId = "w2", target = "content://2"))
+            journal.append(prepared.copy(writeId = "w2", target = "content://2", state = JournalState.REPLACING))
+            journal.append(prepared.copy(writeId = "w3", target = "content://3", state = JournalState.REPLACING))
+            journal.append(prepared.copy(writeId = "w3", target = "content://3", state = JournalState.DONE))
+            assertEquals(setOf("content://2"), keysUnderRepair(store))
+        } finally {
+            root.deleteRecursively()
+        }
     }
 
     @Test

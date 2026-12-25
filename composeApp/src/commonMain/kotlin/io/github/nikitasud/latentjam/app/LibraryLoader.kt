@@ -206,9 +206,9 @@ internal class LibraryLoader(
                 scanCompleted = scan.complete,
                 permissionStatus = permissionStatus(),
             ),
-            notShown = scan.notShown,
+            notShown = scan.leftOut(repairing, keyOf),
             shadowed = scan.shadowed,
-            outOfReach = scan.outOfReach,
+            outOfReach = scan.waitedFor(repairing, keyOf),
             listedCopies = scan.listedCopies,
             readWithAccess = scan.answered && scan.audioAccess && permissionStatus().authorizesCompleteLibraryScan(),
         )

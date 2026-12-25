@@ -156,7 +156,7 @@ object AppGraph {
      * without them SMART could choose only from the list the saved queue was started from, and stopped
      * once that list was used up. What the screens supply always wins, before or after this.
      */
-    suspend fun supplySmartLibraryWithoutScreens() {
+    suspend fun supplySmartLibraryWithoutScreens(underRepair: suspend () -> Set<String>) {
         if (smartLibraryFromScreens || !settings.smartEnabled.value) return
         // This keeps the whole library and the index in a process that held only the queue, and the screens
         // build their own copy of the library before they replace this one. A small heap has no room for
@@ -169,13 +169,14 @@ object AppGraph {
         // their rows, and nothing synchronizes the library in a process with no screen. Told before the index is
         // read, the engine never plans with them (a hidden track with history was a snapshot row again).
         val scan = library.scan()
-        engine.setNotShown(scan.notShown, complete = scan.complete)
+        val repairing = underRepair()
+        engine.setNotShown(scan.leftOut(repairing) { it.audioUri }, complete = scan.complete)
         // The index the screens load as they start: without it SMART has every track to choose from and
         // nothing to choose by, and fills the queue with its stand-in rows. Loading reads what is stored;
         // nothing is analysed here. If it cannot be read, the resume stays as it was.
         if (engine.initialize().isFailure) return supplySmartQueueLengthWithoutScreens()
         // The same list the screens build: the scan with its remembered tags, minus what SMART is told to leave out.
-        val tracks = GenreEnrichment(settings).apply(scan.tracks)
+        val tracks = withoutFilesUnderRepair(GenreEnrichment(settings).apply(scan.tracks), repairing) { it.audioUri }
         if (tracks.isEmpty()) return supplySmartQueueLengthWithoutScreens()
         val exclusions = smartExclusions.load()
         val eligible = withContext(Dispatchers.Default) { tracks.filterNot(exclusions.hidesFromSmart()) }
@@ -1476,11 +1477,11 @@ internal class AnalysisOutOfMemory(cause: Throwable) : RuntimeException(cause)
 internal data class AutomaticIndexingRequest(
     val tracks: List<TrackDescriptor>,
     val librarySnapshotAuthoritative: Boolean,
-    /** Songs on the device that [tracks] leaves out (hidden, or of a source switched off): see LibraryScan.notShown. */
+    /** Songs on the device that [tracks] leaves out (hidden, of a source switched off, or under repair): see [leftOut]. */
     val notShown: Set<TrackId> = emptySet(),
     /** Those of [notShown] a copy in [tracks] stands in for: the lists that name one show it (LibraryScan.shadowed). */
     val shadowed: List<TrackDescriptor> = emptyList(),
-    /** Those of [notShown] on a card that is out and that the system no longer lists (LibraryScan.outOfReach). */
+    /** Songs a saved queue waits for: on a card that is out, or their files under repair ([waitedFor]). */
     val outOfReach: Set<TrackId> = emptySet(),
     /** For each of [shadowed], its copy in [tracks] (LibraryScan.listedCopies). */
     val listedCopies: Map<TrackId, TrackId> = emptyMap(),

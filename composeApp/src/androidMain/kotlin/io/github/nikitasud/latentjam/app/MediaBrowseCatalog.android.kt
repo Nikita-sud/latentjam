@@ -32,7 +32,7 @@ internal fun installMediaBrowseCatalog(context: Context) {
     val appContext = context.applicationContext
     MediaBrowseRegistry.catalog = {
         try {
-            val tracks = libraryWithoutScreens()
+            val tracks = libraryWithoutScreens(underRepair = filesUnderRepair(appContext))
             val byId = tracks.associateByIdValue()
             val orders = AppGraph.settings.playlistSortOrders.value
             val playlists = AppGraph.playlists.all()
@@ -64,7 +64,7 @@ internal fun installMediaBrowseCatalog(context: Context) {
         AppGraph.queueSource.value = null
         // A car or a voice request can start playback in a process no screen ever opened. As for a resumed queue
         // below, the app's controller connects, so the queue has history, a saved session and SMART's library.
-        AppGraph.appScope.launch { connectWithoutScreens() }
+        AppGraph.appScope.launch { connectWithoutScreens { supplySmartLibraryQuietly(appContext) } }
     }
     // Settings load their saved queue eagerly from preferences, so this answers without waiting.
     // Without music access the queue cannot be read: the tile then opens the app, which asks again.
@@ -73,7 +73,7 @@ internal fun installMediaBrowseCatalog(context: Context) {
     }
     MediaBrowseRegistry.resumption = { forPlayback ->
         try {
-            buildMediaPlaybackResume()?.also { resume ->
+            buildMediaPlaybackResume(filesUnderRepair(appContext))?.also { resume ->
                 // A headset, the widget or a voice request resumes the saved queue without the UI,
                 // whose launch restore then finds it playing and leaves it be. The saved source
                 // still describes this queue; without it the player, the listening log and the
@@ -90,7 +90,7 @@ internal fun installMediaBrowseCatalog(context: Context) {
                 // A widget/tile/Auto controller can start playback without ever opening the UI.
                 // Connect the app controller too, so it owns queue/source transitions and its
                 // state is hydrated if the Activity is opened later.
-                AppGraph.appScope.launch { connectWithoutScreens() }
+                AppGraph.appScope.launch { connectWithoutScreens { supplySmartLibraryQuietly(appContext) } }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -112,7 +112,7 @@ internal fun installMediaBrowseCatalog(context: Context) {
  */
 internal suspend fun connectWithoutScreens(
     connect: suspend () -> Unit = { AppGraph.playback.synchronizeWithPlatformSession() },
-    supply: suspend () -> Unit = ::supplySmartLibraryQuietly,
+    supply: suspend () -> Unit,
 ) {
     try {
         connect()
@@ -125,9 +125,9 @@ internal suspend fun connectWithoutScreens(
     supply()
 }
 
-internal suspend fun supplySmartLibraryQuietly() {
+internal suspend fun supplySmartLibraryQuietly(context: Context) {
     try {
-        AppGraph.supplySmartLibraryWithoutScreens()
+        AppGraph.supplySmartLibraryWithoutScreens(underRepair = { filesUnderRepair(context) })
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Throwable) {
@@ -140,11 +140,14 @@ internal suspend fun supplySmartLibraryQuietly() {
  * widget, the tile): the scan with its remembered tag facts, as the screens publish it. The scan alone still names a
  * folder as the album of a song whose file names none and lends it that folder's cover, so the notification, the
  * lock screen and the car showed a neighbour's cover where the app's own lists showed none (issues #12, #39).
+ * A file whose save stopped half-way ([underRepair], see [filesUnderRepair]) is left out here as there.
  */
 internal suspend fun libraryWithoutScreens(
+    underRepair: Set<String>,
     scan: suspend () -> List<TrackDescriptor> = { AppGraph.library.tracks() },
     enrich: suspend (List<TrackDescriptor>) -> List<TrackDescriptor> = { GenreEnrichment(AppGraph.settings).apply(it) },
-): List<TrackDescriptor> = enrich(scan()).filter { !it.audioUri.isNullOrBlank() }
+): List<TrackDescriptor> =
+    withoutFilesUnderRepair(enrich(scan()), underRepair) { it.audioUri }.filter { !it.audioUri.isNullOrBlank() }
 
 /**
  * Reuses the exact queue/source fallback rules used by the Compose launch restore, and its care for a scan that
@@ -152,11 +155,11 @@ internal suspend fun libraryWithoutScreens(
  * ended: this also runs for resumptions that are read and not installed, and the saved session's writer ends a
  * hold by itself once the player has another queue.
  */
-private suspend fun buildMediaPlaybackResume(): MediaPlaybackResume? {
+private suspend fun buildMediaPlaybackResume(underRepair: Set<String>): MediaPlaybackResume? {
     val saved = AppGraph.settings.resumePlayback.value ?: return null
     val scan = AppGraph.library.scan()
     // A session that ended on a file opened from another app resumes it from the app's copy, while that copy lasts.
-    val library = withSavedTemporaryTrack(libraryWithoutScreens(scan = { scan.tracks }), saved, ::savedTemporaryTrack)
+    val library = withSavedTemporaryTrack(libraryWithoutScreens(underRepair, scan = { scan.tracks }), saved, ::savedTemporaryTrack)
     if (library.isEmpty()) return null
     // A session saved in SMART is resumed in plain order while SMART is switched off (headset, car, tile, widget).
     val mode = (ShuffleMode.entries.firstOrNull { it.name == saved.shuffleMode } ?: ShuffleMode.OFF)
@@ -182,7 +185,7 @@ private suspend fun buildMediaPlaybackResume(): MediaPlaybackResume? {
     val savedQueueIndex = start?.index ?: -1
 
     if (savedQueueIndex >= 0) {
-        heldResumeQueue(saved, resolvedSavedQueue.map { it.first }, byId::containsKey, scan.complete, outOfReach = scan.outOfReach)
+        heldResumeQueue(saved, resolvedSavedQueue.map { it.first }, byId::containsKey, scan.complete, outOfReach = scan.waitedFor(underRepair) { it.audioUri })
             ?.let { resumeQueueHold.value = it }
         return MediaPlaybackResume(
             tracks = savedQueue,
