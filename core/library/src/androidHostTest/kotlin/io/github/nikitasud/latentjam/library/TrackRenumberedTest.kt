@@ -392,6 +392,67 @@ internal class TrackRenumberedTest {
         }
     }
 
+    /**
+     * Songs 10 and 11, a rebuilt database that the first scan met with no row yet, and then a scan under what is by
+     * now the same database, whose evidence is not saved: song 10's number is another song's. The process ends.
+     */
+    private fun cutShort(vararg rows: TrackDescriptor, storage: Boolean, listFails: Boolean): IdentityFixture {
+        val f = rebuilt(10, 11)
+        f.scan()
+        f.rowIds = RowIds.SAME_DATABASE
+        f.later(ms = 5_000)
+        f.marks.fail = true
+        f.uncheckedFails = listFails
+        runCatching { f.scan(*rows, storage = storage) }
+        f.restart()
+        f.marks.fail = false
+        f.uncheckedFails = false
+        f.later(ms = 5_000)
+        return f
+    }
+
+    @Test fun aDeathBetweenTheTwoFilesDoesNotLoseASongRenumberedAfterTheFirstScan() {
+        val rows = arrayOf(song(12, id = 10), song(11, id = 11))
+        // The process ended before the list of unchecked rows was written, or the storage was full for one file only.
+        for (listFails in listOf(true, false)) for (listLost in listOf(false, true)) {
+            val f = cutShort(*rows, storage = true, listFails = listFails)
+            if (listLost) f.unchecked = null
+            // The song's file is indexed later still.
+            assertEquals(listOf("relocated:10:0", "11"), f.scan(*rows).map { it.id.value })
+            assertEquals(1, f.waiting().size, "$listFails $listLost")
+            assertEquals(IdentityFixture.UNCHECKED_NONE, f.unchecked, "saved: every row has been judged")
+            f.restart()
+            assertEquals("10", f.scan(*rows, song(10, id = 57)).last().id.value, "$listFails $listLost")
+        }
+    }
+
+    @Test fun aSongIsFollowedToARowTheScanThatWasCutShortRegistered() {
+        val rows = arrayOf(song(12, id = 10), song(11, id = 11), song(10, id = 57))
+        for (listFails in listOf(true, false)) {
+            // With a card out nothing is linked in that scan: the file at row 57 is registered as a song of its own.
+            val f = cutShort(*rows, storage = false, listFails = listFails)
+            f.scan(*rows); f.remember()
+            f.later(days = 1)
+            f.scan(*rows)
+            assertEquals(listOf(pair("10", "57")), f.registry.superseded(), "$listFails")
+        }
+    }
+
+    @Test fun theListOfUncheckedRowsKeepsWhatItNamesUntilTheEvidenceIsSaved() {
+        val f = rebuilt(10, 11)
+        f.scan()
+        val both = f.unchecked
+        f.rowIds = RowIds.SAME_DATABASE
+        f.marks.fail = true
+        val rows = arrayOf(song(12, id = 10), song(11, id = 11))
+        val ids = f.scan(*rows).map { it.id }
+        assertEquals(both, f.unchecked)
+        f.marks.fail = false
+        assertEquals(ids, f.scan(*rows).map { it.id })
+        assertEquals(IdentityFixture.UNCHECKED_NONE, f.unchecked)
+        assertEquals(1, f.waiting().size)
+    }
+
     @Test fun aSongLetGoOnPurposeIsNotTakenUpFromAnOldFile() {
         // Deleted long before the rebuild, its number taken by it, and the file beside the registry not saved.
         val f = fixture()

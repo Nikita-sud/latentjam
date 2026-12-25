@@ -444,7 +444,8 @@ internal class MediaStoreMusicLibrary(
                 // before, a scan that then failed would leave the next one believing ids it never checked. Not while a
                 // volume with songs on it is away either: those rows are checked by a scan that can see them. A
                 // version that cannot be kept is checked again. And not before what is kept beside the registry is on
-                // storage too: the evidence of the songs that lost their numbers is taken up only by such a scan.
+                // storage too: after a restart the evidence of the songs that lost their numbers in this scan is taken
+                // up only by a scan that judges those numbers again.
                 val saved = durable && granted && identities.evidenceSaved()
                 if (version != null && recordsProviderVersion(rowIds, saved, ::storageMayBeMissing)) {
                     runCatching { providerVersionFile.atomicReplaceText(version) }

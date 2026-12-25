@@ -55,7 +55,7 @@ internal class AndroidTrackIdentities(
      * under row numbers.
      *
      * Each mark is saved for a row and a revision, so a file older or newer than the registry gives no row a mark
-     * that is not its own. One older than the registry after a scan under a new database still says where the tracks
+     * that is not its own. One older than the registry after a scan that numbered songs anew still says where the tracks
      * without a row were ([Interrupted]). A missing or damaged file is no marks, no times and no pairs, and every
      * loss falls on the safe side: the marks are read again, a file at a time, by [remember]; a row with no time is never a
      * successor; and a track whose pair is lost is an ordinary registered file that is gone again, a known
@@ -181,20 +181,21 @@ internal class AndroidTrackIdentities(
     private var sidecarUnsaved = false
 
     /**
-     * What a scan under a new database left when its registry was saved and the file beside it was not (the process
+     * What a scan that numbered songs anew left when its registry was saved and the file beside it was not (the process
      * ended in between, or the storage was full): the registry has [lost] tracks without a row, and that file still
-     * has their evidence under the numbers they had. [undated] are the tracks the file does not name under the rows
-     * they have, by id: the rows that scan registered, and the tracks it followed to another row, each with the time
-     * the file gives the track under another number, or [SEEN_UNKNOWN].
+     * has their evidence under the numbers they had, which are the keys here. [undated] are the tracks the file does
+     * not name under the rows they have, by id: the rows that scan registered, and the tracks it followed to another
+     * row, each with the time the file gives the track under another number, or [SEEN_UNKNOWN].
      */
-    private class Interrupted(val lost: List<Entry>, val undated: Map<String, Long>)
+    private class Interrupted(val lost: Map<String, Entry>, val undated: Map<String, Long>)
 
     /** Found by [load] and taken up by the next scan, or dropped by it ([takeUpInterrupted]). */
     private var interrupted: Interrupted? = null
 
     /**
      * Whether all that is kept beside the registry is on storage. While it is not, the provider's version must not be
-     * recorded: a restart finds what is missing only in a scan that is again one under a new database.
+     * recorded: a restart finds what is missing only in a scan that is again one under a new database, or for the
+     * numbers that are still on the list of unchecked rows ([recordUnchecked]).
      */
     @Synchronized
     fun evidenceSaved(): Boolean = !sidecarUnsaved
@@ -270,11 +271,16 @@ internal class AndroidTrackIdentities(
      * After a scan of the rows [scanned] is registered ([registered]): the entries it judged leave the list, and
      * under a new database (or with no list on record) every entry it did not hold joins it. An IOException when
      * the list cannot be saved: the caller must not record the provider's version after such a scan.
+     *
+     * Under a database whose version is recorded nothing leaves the list while what is kept beside the registry is not
+     * on storage: that a number is on it is what tells a restart that a track lost its row to a new database
+     * ([takeUpInterrupted]). The next scan judges those rows again.
      */
     private fun recordUnchecked(registered: Map<String, Entry>, scanned: Set<String>, scan: RowIds) {
         val before = unchecked()
         val all = scan == RowIds.NEW_DATABASE || (scan == RowIds.SAME_DATABASE && before == null)
         if (!all && before.isNullOrEmpty()) return
+        if (scan != RowIds.NEW_DATABASE && sidecarUnsaved) return
         val after = HashSet<String>()
         for (entry in registered.values) {
             val source = entry.source
@@ -1265,13 +1271,15 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
     private fun interruption(saved: Sidecar, rowless: List<Entry>, undated: List<String>): Interrupted? {
         if (rowless.isEmpty()) return null
         val wanted = rowless.mapTo(HashSet()) { it.id }
-        val named = HashMap<String, SavedRow>()
-        for ((source, row) in saved.rows) if (row.id in wanted && source != waitingName(row.id)) named[row.id] = row
-        val lost = rowless.mapNotNull { entry ->
+        val named = HashMap<String, String>()
+        for ((source, row) in saved.rows) if (row.id in wanted && source != waitingName(row.id)) named[row.id] = source
+        val lost = HashMap<String, Entry>()
+        for (entry in rowless) {
             // A track that is superseded was not waiting: its pair stands without its evidence.
-            val row = named[entry.id]?.takeIf { supersedings[entry.id]?.ended != false } ?: return@mapNotNull null
+            val source = named[entry.id]?.takeIf { supersedings[entry.id]?.ended != false } ?: continue
+            val row = saved.rows.getValue(source)
             val mark = row.mark?.takeIf { row.revision == entry.revision }
-            (mark?.let(entry::marked) ?: entry).copy(firstSeen = row.firstSeen, left = row.left)
+            lost[source] = (mark?.let(entry::marked) ?: entry).copy(firstSeen = row.firstSeen, left = row.left)
         }
         if (lost.isEmpty()) return null
         val times = undated.associateWithTo(HashMap()) { SEEN_UNKNOWN }
@@ -1283,19 +1291,25 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
     }
 
     /**
-     * Before a scan: when it is one under a new database, as after an interruption it is (the provider's version is
-     * recorded only when both files are saved), the tracks that lost their rows in the interrupted scan wait from now
-     * on, by that scan's own test ([mayBeSought]). And the rows it registered are first seen now, or none of them
-     * could be a file one of these tracks is followed to; a track it followed is as old as it was. In any other scan
-     * nothing is taken up, and such a track is without evidence, as it always was.
+     * Before a scan: the tracks that lost their rows in the interrupted scan because their numbers were judged under a
+     * new database wait from now on, by that scan's own test ([mayBeSought]). Which those are, the number a track had
+     * says, judged as that scan judged it ([rowIdsFor]): all of them in a scan that is again one under a new database
+     * (the provider's version is recorded only when both files are saved), and otherwise those whose number is still on
+     * the list of unchecked rows, which loses none before both files are saved ([recordUnchecked]). A track that lost
+     * its row in any other way is without evidence, as it always was.
+     *
+     * And the rows the interrupted scan registered are first seen now, or none of them could be a file one of these
+     * tracks is followed to; a track it followed is as old as it was.
      */
     private fun takeUpInterrupted(scan: RowIds) {
         val current = load()
         val found = interrupted ?: return
         interrupted = null
         val time = now()
-        if (scan != RowIds.NEW_DATABASE || time <= 0) return
-        val waiting = found.lost.filter { mayBeSought(it, time) }
+        if (time <= 0) return
+        val waiting = found.lost.filter { (source, entry) ->
+            rowIdsFor(source, scan) == RowIds.NEW_DATABASE && mayBeSought(entry, time)
+        }.values
         if (waiting.isEmpty()) return
         // In place, as [remember] does: each id is in the map already, and no line of the registry changes.
         for (entry in waiting) current[entry.id] = if (entry.left > 0) entry else entry.copy(left = time)
