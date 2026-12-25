@@ -60,6 +60,7 @@ internal class UndoAfterMergeTest {
             onDeleteTracks = { error("must not delete") },
             onDataChanged = {},
             onCopiesMerged = { merged -> mergesPayload = DuplicateMerges.remember(mergesPayload, merged) },
+            mayKeepOnly = { _, _ -> true },
         )
     }
 

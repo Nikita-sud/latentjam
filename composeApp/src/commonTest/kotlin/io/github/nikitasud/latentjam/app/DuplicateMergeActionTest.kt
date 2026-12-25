@@ -172,6 +172,7 @@ internal class DuplicateMergeActionTest {
             },
             onDeleteTracks = { error("must not delete") },
             onDataChanged = { events += "publish" },
+            mayKeepOnly = { _, _ -> true },
         )
         assertEquals(listOf("hide", "publish"), events)
     }
@@ -196,6 +197,7 @@ internal class DuplicateMergeActionTest {
                     assertEquals(listOf(keep.id.value), playlists.all().single().trackIds)
                     published = true
                 },
+                mayKeepOnly = { _, _ -> true },
             )
         }
         assertTrue(published)
@@ -213,6 +215,7 @@ internal class DuplicateMergeActionTest {
                 onHideTracks = { throw cancelled },
                 onDeleteTracks = { error("must not delete") },
                 onDataChanged = { published = true },
+                mayKeepOnly = { _, _ -> true },
             )
         }
         assertSame(cancelled, failure)
@@ -324,7 +327,7 @@ internal class DuplicateMergeActionTest {
     }
 
     @Test
-    fun hidingCopiesAsksNoFile() = runTest {
+    fun hidingCopiesAsksOnlyWhetherTheKeptOneCanBeRead() = runTest {
         var hidden = false
         performDuplicateMerge(
             listOf(selection(track("1"), track("2"))), false,
@@ -332,9 +335,29 @@ internal class DuplicateMergeActionTest {
             onHideTracks = { hidden = true },
             onDeleteTracks = { error("must not delete") },
             onDataChanged = {},
-            mayKeepOnly = { _, _ -> error("hiding loses no file") },
+            mayKeepOnly = { kept, going ->
+                assertEquals(TrackId("1"), kept.id)
+                going.isEmpty()
+            },
         )
         assertTrue(hidden)
+    }
+
+    @Test
+    fun aGoodCopyIsNotHiddenForOneThatCannotBeRead() = runTest {
+        val favorites = DefaultFavorites(FavoritesMemory()).apply { replace(listOf(TrackId("2"))) }
+        val history = historyOf(listen("2", 200))
+        val dead = selection(track("1"), track("2"))
+        val leftAlone = performDuplicateMerge(
+            listOf(dead), false, DefaultPlaylists(PlaylistMemory()), favorites, history,
+            onHideTracks = { error("must not hide") },
+            onDeleteTracks = { error("must not delete") },
+            onDataChanged = { error("nothing changed") },
+            mayKeepOnly = { _, _ -> false },
+        )
+        assertEquals(listOf(dead.first), leftAlone)
+        assertEquals(listOf(TrackId("2")), favorites.all())
+        assertEquals(listOf("2"), history.allEvents().map { it.trackId.value })
     }
 
     @Test
@@ -390,6 +413,7 @@ internal class DuplicateMergeActionTest {
             onDeleteTracks = { error("must not delete") },
             onDataChanged = { events += "publish" },
             onListensMoved = { events += "history" },
+            mayKeepOnly = { _, _ -> true },
         )
         assertEquals(listOf("hide", "history", "publish"), events)
         assertEquals(2, history.stats().getValue(TrackId("1")).plays)
@@ -425,6 +449,7 @@ internal class DuplicateMergeActionTest {
             onDeleteTracks = { error("must not delete") },
             onDataChanged = {},
             onListensMoved = { announced++ },
+            mayKeepOnly = { _, _ -> true },
         )
         assertEquals(1, rewrites.size)
         assertEquals(1, announced)
@@ -454,6 +479,7 @@ internal class DuplicateMergeActionTest {
             onDeleteTracks = { error("must not delete") },
             onDataChanged = {},
             onCopiesMerged = { remembered += it },
+            mayKeepOnly = { _, _ -> true },
         )
         assertFailsWith<IllegalStateException> { merge() }
         assertEquals(emptyList(), hidden)
@@ -496,6 +522,7 @@ internal class DuplicateMergeActionTest {
             onDeleteTracks = { error("must not delete") },
             onDataChanged = {},
             onListensMoved = { error("no listen moved") },
+            mayKeepOnly = { _, _ -> true },
         )
         assertEquals(before, history.allEvents())
     }
@@ -516,6 +543,7 @@ internal class DuplicateMergeActionTest {
                 onDeleteTracks = { error("must not delete") },
                 onDataChanged = {},
                 onListensMoved = { announced++ },
+                mayKeepOnly = { _, _ -> true },
             )
         }
         // The first group's listens moved; the second group's merge was refused and its copy keeps its own.
@@ -538,6 +566,7 @@ internal class DuplicateMergeActionTest {
                 remembered += it
                 events += "remember"
             },
+            mayKeepOnly = { _, _ -> true },
         )
         assertEquals(listOf(TrackId("2") to TrackId("1"), TrackId("4") to TrackId("3")), remembered)
         // After the copies are hidden: a library read before that still shows them, and a shown copy is itself.
@@ -559,6 +588,7 @@ internal class DuplicateMergeActionTest {
                 onDeleteTracks = { error("must not delete") },
                 onDataChanged = {},
                 onCopiesMerged = { remembered += it },
+                mayKeepOnly = { _, _ -> true },
             )
         }
         // The first group's references moved; the second group's merge was refused, and its copy is no merged one.
@@ -608,6 +638,7 @@ internal class DuplicateMergeActionTest {
                 onDeleteTracks = { error("must not delete") },
                 onDataChanged = {},
                 onListensMoved = { announced++ },
+                mayKeepOnly = { _, _ -> true },
             )
         }
         writing.await()

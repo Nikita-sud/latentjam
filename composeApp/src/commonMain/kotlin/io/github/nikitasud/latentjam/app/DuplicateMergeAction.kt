@@ -50,7 +50,9 @@ internal suspend fun hideTracksAndRefresh(
  *
  * Before files are deleted [mayKeepOnly] is asked about each group's survivor: a library row can outlive its file,
  * and two rows can name one file, and the copies deleted then were the only ones there were. A group it does not
- * vouch for is left wholly alone, its references too. Returns those groups; none when copies are only hidden.
+ * vouch for is left wholly alone, its references too. Before copies are hidden it is asked about the survivor alone:
+ * no file is lost then, but hearts, playlist rows and listens would go to a track that does not play, away from the
+ * good copy. Returns the groups left alone.
  */
 internal suspend fun performDuplicateMerge(
     merges: List<Pair<DuplicateGroup, DuplicateCopy>>,
@@ -69,12 +71,9 @@ internal suspend fun performDuplicateMerge(
     require(!deleteFiles || canDeleteDuplicateFiles(merges)) {
         "Some duplicate copies cannot be deleted from this source"
     }
-    val (standing, leftAlone) = if (deleteFiles) {
-        merges.partition { (group, survivor) ->
-            mayKeepOnly(survivor.track, group.copies.map { it.track }.filterNot { it.id == survivor.track.id })
-        }
-    } else {
-        merges to emptyList()
+    val (standing, leftAlone) = merges.partition { (group, survivor) ->
+        val going = if (deleteFiles) group.copies.map { it.track }.filterNot { it.id == survivor.track.id } else emptyList()
+        mayKeepOnly(survivor.track, going)
     }
     val refused = leftAlone.map { it.first }
     if (standing.isEmpty() && refused.isNotEmpty()) return refused

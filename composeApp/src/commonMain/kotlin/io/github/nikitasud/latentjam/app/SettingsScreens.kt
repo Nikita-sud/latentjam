@@ -2573,7 +2573,7 @@ private fun DuplicatesSettings(
                     favoriteTimes = AppGraph.favoriteTimes,
                 )
                 if (!delete) {
-                    val mergedKeys = merges.mapTo(HashSet()) { it.first.key }
+                    val mergedKeys = merges.mapTo(HashSet()) { it.first.key } - leftAlone.mapTo(HashSet()) { it.key }
                     groups = groups.filterNot { it.key in mergedKeys }
                     message = mergedMessage
                 } else {
