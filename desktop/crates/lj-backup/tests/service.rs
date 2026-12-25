@@ -302,7 +302,7 @@ fn volume_normalization_travels_with_the_players_settings() {
 
     let mut destination = device(Vec::new());
     let report = destination.import(&encoded, REPLACE);
-    assert!(report.settings.unwrap().normalize_volume);
+    assert!(report.settings.unwrap().file.normalize_volume);
     assert!(destination.desktop.normalize_volume);
 
     // Without the settings section the switch stays as it was.
@@ -430,7 +430,7 @@ fn a_backup_carries_the_computers_levels_and_keeps_the_phones_other_outputs() {
         device.desktop.output_levels = Some(format!("{speaker}:-200,{wired}:-900"));
         let report = device.import(&phone, mode);
         assert_eq!(
-            report.settings.unwrap().output_levels,
+            report.settings.unwrap().file.output_levels,
             Some(format!("{usb}:-1800,{speaker}:-600,{wired}:-100")),
             "{mode:?}: what the player folds in"
         );

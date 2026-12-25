@@ -45,7 +45,7 @@ pub const DUPLICATE_DISMISSALS_FILE: &str = "duplicate_dismissals.txt";
 /// The phone settings the desktop has no switch for, kept as a settings-only backup document so a
 /// backup this desktop writes gives them back to the phone.
 pub const BACKUP_SETTINGS_FILE: &str = "backup_settings.txt";
-/// The desktop's settings a restore left for the window and the player to take. It is written
+/// The settings a restore left for the window and the player to take. It is written
 /// with the restore's other files, in the same commit, so a restore a stop interrupted and
 /// [`crate::device::recover`] finished at the next start leaves it too; the window takes it then
 /// (or at once, after a restore that was not interrupted) and removes it once its own settings
@@ -145,8 +145,9 @@ pub struct RestoreReport {
     pub duplicate_decisions_applied: usize,
     /// Restored verdicts with two matched tracks the store could not keep.
     pub duplicate_decisions_not_kept: usize,
-    /// With the settings section: the desktop's settings as the restore leaves them, to apply.
-    pub settings: Option<DesktopSettings>,
+    /// With the settings section: what the backup brings for them, to apply to the desktop's own
+    /// as they are by then ([`RestoredSettings::over`]).
+    pub settings: Option<RestoredSettings>,
     /// The sections a replace left as they were, in the order they are applied: the file has
     /// nothing for them (no record; only kept lines, read before every list, with no record of a
     /// later kind after them) while this device holds data in them, and does not count its
@@ -160,7 +161,7 @@ pub struct RestoreReport {
 }
 
 /// The settings the desktop has a switch for, as the backup speaks of them. The UI hands its
-/// current ones to export and restore, and applies the ones a restore returns.
+/// current ones to export and restore, and applies what a restore returns to them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DesktopSettings {
     pub theme: ThemeMode,
@@ -195,8 +196,9 @@ pub struct DesktopSettings {
     pub custom_equalizer_presets: Vec<eq_presets::CustomEqualizerPreset>,
     /// How the pages of the playlists and of Favorites are ordered.
     pub playlist_orders: lj_library::PlaylistSortOrders,
-    /// The output levels set by hand here ([`output_levels`]). In what a restore returns: the
-    /// file's, for the player to fold into its own (per output the lower of the two).
+    /// The output levels set by hand here ([`output_levels`]). In what
+    /// [`RestoredSettings::over`] returns: the file's, for the player to fold into its own (per
+    /// output the lower of the two).
     pub output_levels: Option<String>,
     /// Player colors (`trackColorMode`).
     pub track_color_mode: TrackColorMode,
@@ -311,48 +313,130 @@ fn settings_document(settings: &BackupSettings) -> Result<Vec<u8>, BackupError> 
     Ok(codec::encode(&Snapshot::empty(0, settings.clone()))?.into_bytes())
 }
 
-/// [`PENDING_SETTINGS_FILE`]'s bytes: `applied` as a settings-only backup document, the Tracks
-/// order as the desktop holds it (the phone's form would turn "date modified" into "date added").
-fn pending_document(applied: &DesktopSettings) -> Result<Vec<u8>, BackupError> {
-    let mut settings = with_desktop(BackupSettings::phone_defaults(), applied);
-    settings.song_sort = applied.song_sort;
+/// What a restore brings for the settings: the values the backup says, and how they join the ones
+/// held here. [`RestoredSettings::over`] applies them to the settings as they are at that moment,
+/// so what was changed while the restore ran, and the backup does not speak of, stays.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RestoredSettings {
+    /// The backup's, with each playlist called by the id it has here. `None` where the backup
+    /// does not say.
+    pub file: BackupSettings,
+    /// The backup has no look (it is from before v11).
+    pub without_look: bool,
+    /// A merge: the marked folders and the equalizer presets join the ones here.
+    pub merge_lists: bool,
+    /// The playlists' orders join the ones here: not every playlist here is the backup's.
+    pub merge_orders: bool,
+}
+
+/// How the settings of [`PENDING_SETTINGS_FILE`] join the ones here, as a pair of the note's look:
+/// the words of those that hold, with commas between. A note without it (an earlier version's)
+/// holds the whole result of its restore, and every value of it is taken as it is.
+const JOIN_KEY: &str = "restore";
+const WITHOUT_LOOK: &str = "without_look";
+const MERGE_LISTS: &str = "merge_lists";
+const MERGE_ORDERS: &str = "merge_orders";
+
+impl RestoredSettings {
+    /// The desktop's settings `now` with the backup's applied. What the backup says wins; the
+    /// lists of a merge are joined; what it does not say stays as it is.
+    pub fn over(&self, now: &DesktopSettings) -> DesktopSettings {
+        let file = &self.file;
+        let mut applied = now.clone();
+        applied.save_listening_history = file.save_listening_history;
+        applied.remember_searches = file.remember_searches;
+        applied.theme = file.theme_mode;
+        // Always restored: older files carry the default layout (LocalBackup.kt restores it so).
+        applied.page_layout = file.page_layout.clone();
+        applied.start_page = file.page_layout.resolve_start_page(file.start_page);
+        applied.track_color_mode = file.track_color_mode;
+        applied.smart_queue_length = file.smart_queue_length;
+        applied.include_novelty_mixes = file.include_novelty_mixes;
+        applied.normalize_volume = file.normalize_volume;
+        applied.crossfade_seconds = file.crossfade_seconds;
+        applied.artist_variety = file.artist_variety;
+        applied.song_sort = file.song_sort;
+        applied.album_sort = file.album_sort;
+        applied.artist_album_sort = Some(file.artist_album_sort);
+        applied.group_sort_orders = Some(file.group_sort_orders);
+        // A backup from before v11 has no look: restoring it keeps the one chosen since.
+        if !self.without_look {
+            applied.shape = file.appearance.shape;
+            applied.custom_accent = file.appearance.custom_accent;
+            applied.pure_black = file.appearance.pure_black;
+            applied.cloud = file.appearance.cloud;
+            applied.player_background = file.appearance.player_background;
+        }
+        // Switches a file does not speak of stay as they are.
+        if let Some(habits) = file.learn_from_habits {
+            applied.learn_from_habits = habits;
+        }
+        if let Some(adaptive) = file.adaptive_crossfade {
+            applied.adaptive_crossfade = adaptive;
+        }
+        if let Some(smart) = file.smart_enabled {
+            applied.smart_enabled = smart;
+        }
+        if let Some(restored) = &file.album_folders {
+            applied.album_folders = if self.merge_lists {
+                now.album_folders.union(restored).cloned().collect()
+            } else {
+                restored.clone()
+            };
+        }
+        // A list the listener built, as the marked folders: a merge keeps the desktop's and adds
+        // the file's other names, a replace takes the file's; a file from 0.9.7 or older says
+        // nothing (LocalBackup.kt:1486-1496).
+        if let Some(restored) = &file.custom_equalizer_presets {
+            applied.custom_equalizer_presets = if self.merge_lists {
+                eq_presets::merged(&now.custom_equalizer_presets, restored)
+            } else {
+                restored.clone()
+            };
+        }
+        if let Some(restored) = &file.playlist_orders {
+            applied.playlist_orders = if self.merge_orders {
+                now.playlist_orders.merged(restored)
+            } else {
+                restored.clone()
+            };
+        }
+        // In both modes the lower level wins per output: a restore never makes an output louder.
+        // The player folds the file's in (LocalBackup.kt:1483-1485).
+        applied.output_levels = file.output_levels.clone();
+        applied
+    }
+}
+
+/// [`PENDING_SETTINGS_FILE`]'s bytes: `restored` as a settings-only backup document.
+fn pending_document(restored: &RestoredSettings) -> Result<Vec<u8>, BackupError> {
+    let words: Vec<&str> = [
+        (restored.without_look, WITHOUT_LOOK),
+        (restored.merge_lists, MERGE_LISTS),
+        (restored.merge_orders, MERGE_ORDERS),
+    ]
+    .into_iter()
+    .filter_map(|(holds, word)| holds.then_some(word))
+    .collect();
+    let mut settings = restored.file.clone();
+    settings.other_look_pairs = vec![format!("{JOIN_KEY}={}", words.join(","))];
     settings_document(&settings)
 }
 
-/// The settings [`PENDING_SETTINGS_FILE`] holds; `None` for bytes this build does not read.
-pub fn pending_settings_of(bytes: &[u8]) -> Option<DesktopSettings> {
-    let s = codec::decode(std::str::from_utf8(bytes).ok()?)
-        .ok()?
-        .settings;
-    Some(DesktopSettings {
-        theme: s.theme_mode,
-        shape: s.appearance.shape,
-        song_sort: s.song_sort,
-        album_sort: s.album_sort,
-        artist_album_sort: Some(s.artist_album_sort),
-        group_sort_orders: Some(s.group_sort_orders),
-        save_listening_history: s.save_listening_history,
-        remember_searches: s.remember_searches,
-        album_folders: s.album_folders?,
-        smart_enabled: s.smart_enabled?,
-        smart_queue_length: s.smart_queue_length,
-        artist_variety: s.artist_variety,
-        learn_from_habits: s.learn_from_habits?,
-        crossfade_seconds: s.crossfade_seconds,
-        normalize_volume: s.normalize_volume,
-        adaptive_crossfade: s.adaptive_crossfade?,
-        include_novelty_mixes: s.include_novelty_mixes,
-        custom_equalizer_presets: s.custom_equalizer_presets?,
-        // Not said by the note of an earlier version.
-        playlist_orders: s.playlist_orders.unwrap_or_default(),
-        output_levels: s.output_levels,
-        track_color_mode: s.track_color_mode,
-        custom_accent: s.appearance.custom_accent,
-        pure_black: s.appearance.pure_black,
-        cloud: s.appearance.cloud,
-        player_background: s.appearance.player_background,
-        page_layout: s.page_layout,
-        start_page: s.start_page,
+/// What [`PENDING_SETTINGS_FILE`] holds; `None` for bytes this build does not read.
+pub fn pending_settings_of(bytes: &[u8]) -> Option<RestoredSettings> {
+    let mut file = decode_settings(bytes)?;
+    let pairs = std::mem::take(&mut file.other_look_pairs);
+    let words: Vec<&str> = pairs
+        .iter()
+        .filter_map(|pair| pair.strip_prefix(JOIN_KEY)?.strip_prefix('='))
+        .flat_map(|value| value.split(','))
+        .collect();
+    Some(RestoredSettings {
+        without_look: words.contains(&WITHOUT_LOOK),
+        merge_lists: words.contains(&MERGE_LISTS),
+        merge_orders: words.contains(&MERGE_ORDERS),
+        file,
     })
 }
 
@@ -1404,20 +1488,21 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
     }
 
     if sections.settings {
-        let (mut kept, mut applied) =
-            restored_settings(snapshot, mode, stored_settings(files), desktop);
-        if let Some(orders) = snapshot.settings.playlist_orders.clone() {
-            let orders = orders.renamed(|id| placed.get(id).map_or(id, String::as_str).to_owned());
-            applied.playlist_orders = match only_restored {
-                true => orders,
-                false => desktop.playlist_orders.merged(&orders),
-            };
-            kept.playlist_orders = Some(applied.playlist_orders.clone());
-        }
+        let mut file = snapshot.settings.clone();
+        file.playlist_orders = file.playlist_orders.map(|orders| {
+            orders.renamed(|id| placed.get(id).map_or(id, String::as_str).to_owned())
+        });
+        let restored = RestoredSettings {
+            file,
+            without_look: !snapshot.carries_appearance(),
+            merge_lists: mode == RestoreMode::Merge,
+            merge_orders: !only_restored,
+        };
+        let kept = kept_settings(&restored, mode, stored_settings(files), desktop);
         writes.push((BACKUP_SETTINGS_FILE, settings_document(&kept)?));
         // What the window applies is what the note left on disk says, byte for byte: a restore
         // finished by `recover` after a stop gives the window the same settings as this one.
-        let pending = pending_document(&applied)?;
+        let pending = pending_document(&restored)?;
         let taken = pending_settings_of(&pending).ok_or_else(|| {
             BackupError::Io(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -1790,37 +1875,18 @@ fn held_on_this_device<'a, L: BackupLibrary + ?Sized>(
         .collect())
 }
 
-/// The settings section (`restoreLocked`'s last step): the phone settings kept beside the data,
-/// and the desktop's settings as the restore leaves them.
-fn restored_settings(
-    snapshot: &Snapshot,
+/// The phone settings kept beside the data after a restore. `desktop` is the desktop's settings as
+/// the restore began: a later change needs no place here, since a backup takes every value the
+/// desktop has from the desktop itself ([`with_desktop`]).
+fn kept_settings(
+    restored: &RestoredSettings,
     mode: RestoreMode,
     stored: BackupSettings,
     desktop: &DesktopSettings,
-) -> (BackupSettings, DesktopSettings) {
-    let file = &snapshot.settings;
+) -> BackupSettings {
+    let file = &restored.file;
     let mut kept = with_desktop(stored, desktop);
-    let mut applied = desktop.clone();
-    applied.save_listening_history = file.save_listening_history;
-    applied.remember_searches = file.remember_searches;
-    applied.theme = file.theme_mode;
-    // Always restored: older files carry the default layout (LocalBackup.kt restores it so).
-    applied.page_layout = file.page_layout.clone();
-    applied.start_page = file.page_layout.resolve_start_page(file.start_page);
-    applied.track_color_mode = file.track_color_mode;
-    applied.smart_queue_length = file.smart_queue_length;
-    applied.include_novelty_mixes = file.include_novelty_mixes;
-    applied.normalize_volume = file.normalize_volume;
-    applied.crossfade_seconds = file.crossfade_seconds;
-    applied.artist_variety = file.artist_variety;
-    applied.song_sort = file.song_sort;
-    applied.album_sort = file.album_sort;
-    kept.artist_album_sort = file.artist_album_sort;
-    applied.artist_album_sort = Some(file.artist_album_sort);
-    kept.group_sort_orders = file.group_sort_orders;
-    applied.group_sort_orders = Some(file.group_sort_orders);
-    // A backup from before v11 has no look: restoring it keeps the one chosen since.
-    if snapshot.carries_appearance() {
+    if !restored.without_look {
         kept.appearance = file.appearance;
         kept.page_header_style = file.page_header_style;
         // A later build's settings this build cannot read: the file's; a merge keeps the ones
@@ -1838,45 +1904,12 @@ fn restored_settings(
         };
         pairs.extend(file.other_look_pairs.iter().cloned());
         kept.other_look_pairs = pairs;
-        applied.shape = file.appearance.shape;
-        applied.custom_accent = file.appearance.custom_accent;
-        applied.pure_black = file.appearance.pure_black;
-        applied.cloud = file.appearance.cloud;
-        applied.player_background = file.appearance.player_background;
     }
-    // Switches a file does not speak of stay as they are.
-    if let Some(habits) = file.learn_from_habits {
-        applied.learn_from_habits = habits;
-    }
-    if let Some(adaptive) = file.adaptive_crossfade {
-        applied.adaptive_crossfade = adaptive;
-    }
-    if let Some(restored) = &file.album_folders {
-        applied.album_folders = match mode {
-            RestoreMode::Merge => applied.album_folders.union(restored).cloned().collect(),
-            RestoreMode::Replace => restored.clone(),
-        };
-    }
-    // In both modes the lower level wins per output: a restore never makes an output louder. The
-    // player folds the file's in (LocalBackup.kt:1483-1485).
-    applied.output_levels = file.output_levels.clone();
     let levels =
         output_levels::lowest(kept.output_levels.as_deref(), file.output_levels.as_deref());
-    // A list the listener built, as the marked folders: a merge keeps the desktop's and adds the
-    // file's other names, a replace takes the file's; a file from 0.9.7 or older says nothing
-    // (LocalBackup.kt:1486-1496).
-    if let Some(restored) = &file.custom_equalizer_presets {
-        applied.custom_equalizer_presets = match mode {
-            RestoreMode::Merge => eq_presets::merged(&applied.custom_equalizer_presets, restored),
-            RestoreMode::Replace => restored.clone(),
-        };
-    }
-    if let Some(smart) = file.smart_enabled {
-        applied.smart_enabled = smart;
-    }
-    let mut kept = with_desktop(kept, &applied);
+    let mut kept = with_desktop(kept, &restored.over(desktop));
     kept.output_levels = levels;
-    (kept, applied)
+    kept
 }
 
 #[cfg(test)]

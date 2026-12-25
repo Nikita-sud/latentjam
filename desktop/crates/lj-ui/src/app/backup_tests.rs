@@ -214,6 +214,71 @@ fn a_restore_the_program_was_stopped_in_gives_the_settings_an_uninterrupted_one_
     let _ = std::fs::remove_dir_all(&stopped);
 }
 
+/// Settings changed between the start of a merge and its answer stay beside the backup's.
+#[test]
+fn settings_changed_while_a_merge_runs_stay_beside_the_backups() {
+    use crate::app::extra::X;
+    use lj_backup::eq_presets::{self, CustomEqualizerPreset};
+    use lj_library::PlaylistSort;
+    let preset = |name: &str| CustomEqualizerPreset::new(name, vec![100; 10], 0);
+    let order = (PlaylistSort::Title, SongSortDirection::Ascending);
+    let root = scratch("meanwhile");
+    // It says nothing of SMART and of Smart crossfade.
+    let mut s = BackupSettings::phone_defaults();
+    s.theme_mode = ThemeMode::Dark;
+    s.crossfade_seconds = 6;
+    s.album_folders = Some(BTreeSet::from(["0:/file".to_owned()]));
+    s.custom_equalizer_presets = Some(vec![preset("File")]);
+    let mut orders = lj_library::PlaylistSortOrders::default();
+    orders.set_playlist("file", order);
+    s.playlist_orders = Some(orders);
+    let path = root.join("backup.ljbackup");
+    let text = codec::encode(&Snapshot::empty(5_000, s)).expect("a backup");
+    std::fs::write(&path, text).expect("written");
+
+    let (mut a, _) = App::boot(deps(&root));
+    let (smart, adaptive) = (a.settings.smart_enabled, a.ps.adaptive_crossfade);
+    a.x.dialog = Some(Dialog::Backup(Box::new(Ask {
+        path,
+        sections: Sections::default(),
+        replace: false,
+    })));
+    // The restore has ended; its answer has not reached the window.
+    let answer = finish(a.update(Message::Backup(Bk::Merge)));
+    let _ = a.update(Message::X(X::MarkAlbum("0:/since".to_owned(), true)));
+    let _ = a.update(Message::X(X::AdaptiveCrossfade(!adaptive)));
+    a.settings.smart_enabled = !smart;
+    a.settings.equalizer_presets = eq_presets::encode(&[preset("Since")]);
+    a.settings.playlist_orders.set_playlist("since", order);
+    assert_eq!(answer.len(), 1, "{answer:?}");
+    for m in answer {
+        let _ = a.update(m);
+    }
+
+    let now = a.backup_settings();
+    assert_eq!(now.theme, ThemeMode::Dark);
+    assert_eq!(now.crossfade_seconds, 6);
+    assert_eq!(
+        now.album_folders,
+        BTreeSet::from(["0:/file".to_owned(), "0:/since".to_owned()])
+    );
+    assert_eq!(
+        now.custom_equalizer_presets,
+        [preset("Since"), preset("File")]
+    );
+    assert_eq!(now.playlist_orders.playlist("file"), order);
+    assert_eq!(now.playlist_orders.playlist("since"), order);
+    assert_eq!(now.smart_enabled, !smart);
+    assert_eq!(now.adaptive_crossfade, !adaptive);
+    // The note is still known as the one of this restore.
+    until("the note goes once the settings are saved", || {
+        !pending(&root).exists()
+    });
+    a.deps.player.shutdown();
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// ⌘1…9 follow the restored page order; the menu bar names it.
 #[cfg(target_os = "macos")]
 #[test]
@@ -224,7 +289,7 @@ fn the_menu_bar_names_the_restored_page_order() {
     let before = menu_titles(&a.settings);
     let mut d = a.backup_settings();
     d.page_layout = d.page_layout.move_page(order(&a.settings)[0], 1);
-    let _ = a.take_restored_settings(d);
+    a.apply_backup_settings(&d);
     let now = menu_titles(&a.settings);
     assert_ne!(now, before);
     assert_eq!(MENU.with(|m| m.borrow().clone()), Some(now));

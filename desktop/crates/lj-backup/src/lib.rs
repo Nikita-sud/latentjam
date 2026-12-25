@@ -17,9 +17,10 @@
 //!
 //! [`export_to_path`] writes a backup; [`restore_from_path`] applies one, every section or none,
 //! and returns a [`RestoreReport`], whose [`RestoreReport::settings`] the caller applies to its
-//! own settings and player. The same settings wait on disk ([`PENDING_SETTINGS_FILE`], committed
-//! with the restore's other files) until the caller has them saved ([`settings_taken`]): a stop
-//! during the restore or right after it loses none of them ([`pending_settings`] at the start).
+//! own settings and player ([`RestoredSettings::over`]). The same settings wait on disk
+//! ([`PENDING_SETTINGS_FILE`], committed with the restore's other files) until the caller has them
+//! saved ([`settings_taken`]): a stop during the restore or right after it loses none of them
+//! ([`pending_settings`] at the start).
 
 #![forbid(unsafe_code)]
 
@@ -44,8 +45,8 @@ use lj_library::{TrackDescriptor, TrackId};
 
 pub use codec::{CutShort, FormatError, Snapshot};
 pub use engine::{
-    DesktopSettings, RestoreMode, RestoreReport, Section, Sections, BACKUP_SETTINGS_FILE,
-    DUPLICATE_DISMISSALS_FILE, PENDING_SETTINGS_FILE,
+    DesktopSettings, RestoreMode, RestoreReport, RestoredSettings, Section, Sections,
+    BACKUP_SETTINGS_FILE, DUPLICATE_DISMISSALS_FILE, PENDING_SETTINGS_FILE,
 };
 
 /// The backup file's extension (`LOCAL_BACKUP_FILE_EXTENSION`).
@@ -403,7 +404,7 @@ pub fn restore_from_path<L: BackupLibrary + ?Sized>(
 /// until they took them: after a restore, and at the start after a stop (a restore finished by
 /// [`device::recover`], or one that ended before the window took its settings). An error for a
 /// file this build cannot read, which then stays as it is.
-pub fn pending_settings(data_dir: &Path) -> io::Result<Option<DesktopSettings>> {
+pub fn pending_settings(data_dir: &Path) -> io::Result<Option<RestoredSettings>> {
     match std::fs::read(data_dir.join(PENDING_SETTINGS_FILE)) {
         Ok(bytes) => engine::pending_settings_of(&bytes)
             .map(Some)
@@ -421,9 +422,9 @@ pub fn pending_settings(data_dir: &Path) -> io::Result<Option<DesktopSettings>> 
     }
 }
 
-/// The window and the player hold `taken` on disk: the note of them goes, unless a later restore
-/// left other settings in it meanwhile (then it stays, for them). Whether it went.
-pub fn settings_taken(data_dir: &Path, taken: &DesktopSettings) -> io::Result<bool> {
+/// The window and the player hold what `taken` brought on disk: the note of it goes, unless
+/// a later restore left other settings in it meanwhile (then it stays, for them). Whether it went.
+pub fn settings_taken(data_dir: &Path, taken: &RestoredSettings) -> io::Result<bool> {
     let _data = device::lock_data();
     let file = data_dir.join(PENDING_SETTINGS_FILE);
     match pending_settings(data_dir) {
@@ -700,12 +701,13 @@ mod tests {
         )
         .unwrap();
         let applied = report.settings.clone().expect("the settings section");
-        assert_eq!(applied.theme, ThemeMode::Dark);
-        assert_eq!(applied.crossfade_seconds, 6);
-        assert!(applied.normalize_volume && applied.adaptive_crossfade);
-        assert_eq!(applied.song_sort.sort, SongSort::Modified);
+        let taken = applied.over(&desktop());
+        assert_eq!(taken.theme, ThemeMode::Dark);
+        assert_eq!(taken.crossfade_seconds, 6);
+        assert!(taken.normalize_volume && taken.adaptive_crossfade);
+        assert_eq!(taken.song_sort.sort, SongSort::Modified);
         assert_eq!(
-            applied.album_folders,
+            taken.album_folders,
             BTreeSet::from(["0:/new".to_owned(), "0:/old".to_owned()])
         );
         // Until the window took them they are on disk, as the window was given them.
@@ -777,12 +779,120 @@ mod tests {
 
         // Taken: the note goes, and only the note of what was taken.
         let mut other = applied.clone();
-        other.crossfade_seconds = 2;
+        other.file.crossfade_seconds = 2;
         assert!(!settings_taken(&whole, &other).unwrap());
         assert!(settings_taken(&whole, &applied).unwrap());
         assert_eq!(pending_settings(&whole).unwrap(), None);
         assert!(!settings_taken(&whole, &applied).unwrap());
         std::fs::remove_dir_all(&whole).unwrap();
+    }
+
+    /// The settings are changed after the restore read them and before its result is taken, at once
+    /// or at the next start.
+    #[test]
+    fn restored_settings_join_the_ones_held_when_they_are_taken() {
+        use crate::eq_presets::CustomEqualizerPreset;
+        use lj_library::{PlaylistSort, PlaylistSortOrders};
+        let preset = |name: &str| CustomEqualizerPreset::new(name, vec![100; 10], 0);
+        let order = (PlaylistSort::Title, SongSortDirection::Ascending);
+        let orders = |ids: &[&str]| {
+            let mut orders = PlaylistSortOrders::default();
+            for id in ids {
+                orders.set_playlist(id, order);
+            }
+            orders
+        };
+        let folders =
+            |keys: &[&str]| -> BTreeSet<String> { keys.iter().map(|k| (*k).to_owned()).collect() };
+        // It says nothing of SMART, of the habits and of Smart crossfade.
+        let mut says = backup();
+        says.settings.smart_enabled = None;
+        says.settings.learn_from_habits = None;
+        says.settings.adaptive_crossfade = None;
+        says.settings.custom_equalizer_presets = Some(vec![preset("File")]);
+        says.settings.playlist_orders = Some(orders(&["file"]));
+        // And one of a phone before v11, with neither a look nor any of the lists.
+        let mut old = Snapshot::empty(5_000, BackupSettings::phone_defaults());
+        old.format_version = codec::FIRST_VERSION_WITH_APPEARANCE - 1;
+
+        let mut now = desktop();
+        now.theme = ThemeMode::System;
+        now.shape = ShapeStyle::Sharp;
+        now.pure_black = true;
+        now.album_folders = folders(&["0:/since"]);
+        now.smart_enabled = false;
+        now.learn_from_habits = false;
+        now.adaptive_crossfade = true;
+        now.custom_equalizer_presets = vec![preset("Since")];
+        now.playlist_orders = orders(&["since"]);
+
+        for mode in [RestoreMode::Merge, RestoreMode::Replace] {
+            let restore = |name: &str, backup: &Snapshot| {
+                let d = dir(name);
+                let report = restore_snapshot(
+                    backup,
+                    &d,
+                    &mut KnownTracks::default(),
+                    &desktop(),
+                    mode,
+                    &Sections::default(),
+                )
+                .unwrap();
+                let restored = report.settings.expect("the settings section");
+                // The next start finds the same.
+                assert_eq!(pending_settings(&d).unwrap().as_ref(), Some(&restored));
+                assert!(settings_taken(&d, &restored).unwrap());
+                std::fs::remove_dir_all(&d).unwrap();
+                restored.over(&now)
+            };
+            let taken = restore("joined", &says);
+            assert_eq!(taken.theme, ThemeMode::Dark, "{mode:?}");
+            assert_eq!(taken.shape, ShapeStyle::Round, "{mode:?}");
+            assert_eq!(taken.crossfade_seconds, 6, "{mode:?}");
+            assert!(!taken.smart_enabled && !taken.learn_from_habits, "{mode:?}");
+            assert!(taken.adaptive_crossfade, "{mode:?}");
+            if mode == RestoreMode::Merge {
+                assert_eq!(taken.album_folders, folders(&["0:/new", "0:/since"]));
+                let presets = [preset("Since"), preset("File")];
+                assert_eq!(taken.custom_equalizer_presets, presets);
+                assert_eq!(taken.playlist_orders, orders(&["file", "since"]));
+            } else {
+                assert_eq!(taken.album_folders, folders(&["0:/new"]));
+                assert_eq!(taken.custom_equalizer_presets, [preset("File")]);
+                assert_eq!(taken.playlist_orders, orders(&["file"]));
+            }
+
+            let taken = restore("joined-old", &old);
+            assert_eq!(taken.theme, ThemeMode::System, "{mode:?}");
+            assert_eq!(taken.shape, ShapeStyle::Sharp, "{mode:?}");
+            assert!(taken.pure_black && taken.adaptive_crossfade, "{mode:?}");
+            assert!(!taken.smart_enabled && !taken.learn_from_habits, "{mode:?}");
+            assert_eq!(taken.album_folders, now.album_folders);
+            assert_eq!(taken.custom_equalizer_presets, now.custom_equalizer_presets);
+            assert_eq!(taken.playlist_orders, now.playlist_orders);
+        }
+    }
+
+    /// The note of an earlier version holds every value as its restore left it, the merged lists
+    /// too, and no word of how to join them: all of it is taken.
+    #[test]
+    fn a_note_of_an_earlier_version_is_taken_whole() {
+        let d = dir("earliernote");
+        let mut left = desktop();
+        left.theme = ThemeMode::Dark;
+        left.shape = ShapeStyle::Sharp;
+        let settings = engine::with_desktop(BackupSettings::phone_defaults(), &left);
+        let note = codec::encode(&Snapshot::empty(0, settings)).unwrap();
+        std::fs::write(d.join(PENDING_SETTINGS_FILE), note).unwrap();
+        let restored = pending_settings(&d).unwrap().expect("a note");
+        let mut now = desktop();
+        now.album_folders = BTreeSet::from(["0:/other".to_owned()]);
+        let taken = restored.over(&now);
+        assert_eq!(taken.theme, ThemeMode::Dark);
+        assert_eq!(taken.shape, ShapeStyle::Sharp);
+        assert_eq!(taken.album_folders, left.album_folders);
+        assert!(settings_taken(&d, &restored).unwrap());
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

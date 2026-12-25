@@ -11,10 +11,14 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use lj_backup::engine::pending_settings_of;
+use lj_backup::settings::{
+    CloudStrength, PageLayout, PlayerBackground, ShapeStyle, StartPage, ThemeMode, TrackColorMode,
+    CUSTOM_ACCENT_PALETTE, DEFAULT_ALBUM_SORT, DEFAULT_ARTIST_VARIETY, DEFAULT_SMART_QUEUE_LENGTH,
+    DEFAULT_SONG_SORT,
+};
 use lj_backup::{
     export_to_path, read_backup, restore_from_path, DesktopSettings, KnownTracks, RestoreMode,
-    Sections, Snapshot,
+    Sections,
 };
 use lj_history::{ListenEvent, ListenOrigin, ListenStart};
 use lj_library::playlist::{PlaylistSerializer, PLAYLISTS_FILE_NAME};
@@ -47,16 +51,37 @@ fn library() -> KnownTracks {
     }
 }
 
-/// The settings of a desktop never changed, read from a document of the defaults.
+/// The settings of a desktop never changed.
 fn desktop() -> DesktopSettings {
-    let mut settings = lj_backup::settings::BackupSettings::phone_defaults();
-    settings.album_folders = Some(Default::default());
-    settings.smart_enabled = Some(true);
-    settings.learn_from_habits = Some(true);
-    settings.adaptive_crossfade = Some(false);
-    settings.custom_equalizer_presets = Some(Vec::new());
-    let text = lj_backup::codec::encode(&Snapshot::empty(0, settings)).expect("settings");
-    pending_settings_of(text.as_bytes()).expect("settings")
+    DesktopSettings {
+        theme: ThemeMode::System,
+        shape: ShapeStyle::Round,
+        song_sort: DEFAULT_SONG_SORT,
+        album_sort: DEFAULT_ALBUM_SORT,
+        artist_album_sort: None,
+        group_sort_orders: None,
+        save_listening_history: true,
+        remember_searches: true,
+        album_folders: Default::default(),
+        smart_enabled: true,
+        smart_queue_length: DEFAULT_SMART_QUEUE_LENGTH,
+        artist_variety: DEFAULT_ARTIST_VARIETY,
+        learn_from_habits: true,
+        crossfade_seconds: 0,
+        normalize_volume: false,
+        adaptive_crossfade: false,
+        include_novelty_mixes: false,
+        custom_equalizer_presets: Vec::new(),
+        playlist_orders: Default::default(),
+        output_levels: None,
+        track_color_mode: TrackColorMode::Dynamic,
+        custom_accent: CUSTOM_ACCENT_PALETTE[0],
+        pure_black: false,
+        cloud: CloudStrength::Normal,
+        player_background: PlayerBackground::Cloud,
+        page_layout: PageLayout::default(),
+        start_page: StartPage::Tracks,
+    }
 }
 
 fn make(data: &Path, listens: usize, rows: usize) {
