@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use lj_audio::{OutputChoice, OutputDevice, OutputSelection};
 use lj_core::{
-    track_key, AudioOutput, DecoderFactory, MediaButton, MediaControls, OutputEvent, PcmFormat,
-    TagReader, Track, Wake,
+    pathcodec, track_key, AudioOutput, DecoderFactory, MediaButton, MediaControls, OutputEvent,
+    PcmFormat, TagReader, Track, Wake,
 };
 use lj_dsp::EqSettings;
 use lj_history::types::PickSurface;
@@ -1134,7 +1134,7 @@ impl PlayerCore {
             }
             Command::FileAdded { from, to } => {
                 self.added_files
-                    .insert(from.to_string_lossy().into_owned(), track_key(&to));
+                    .insert(pathcodec::to_address(&from), track_key(&to));
                 self.adopt_library_tracks();
             }
             Command::PlayAt(QueueRow { row, .. }) => {
@@ -1305,10 +1305,8 @@ impl PlayerCore {
             Command::Reread(paths) => {
                 // Which song plays now, before one is taken for it.
                 self.hear_session();
-                let written = |t: &TrackDescriptor| {
-                    let uri = t.audio_uri.as_deref().map(Path::new);
-                    uri.is_some_and(|uri| paths.iter().any(|p| p == uri))
-                };
+                let written =
+                    |t: &TrackDescriptor| t.file().is_some_and(|file| paths.contains(&file));
                 if let Some(s) = self.session.as_mut() {
                     s.reread(written);
                 }
@@ -1788,7 +1786,7 @@ impl PlayerCore {
             if found.contains_key(&uri) {
                 continue;
             }
-            let own = self.library_track(&track_key(Path::new(&uri)));
+            let own = self.library_track(&track_key(&pathcodec::from_address(&uri)));
             let copy = self.added_files.get(&uri).cloned();
             let track = own.or_else(|| self.library_track(&copy?));
             found.insert(uri, track);
@@ -1935,7 +1933,7 @@ impl PlayerCore {
         let mut unplayable = Vec::new();
         let mut starts = false;
         for track in &tracks {
-            let path = PathBuf::from(track.audio_uri.as_deref().unwrap_or_default());
+            let path = track.file().unwrap_or_default();
             match self.factory.open(&path) {
                 Ok(_) => {
                     starts = true;
@@ -2043,12 +2041,7 @@ impl PlayerCore {
             return;
         }
         self.media_art_for = id.clone();
-        let path = self
-            .state
-            .track
-            .as_ref()
-            .and_then(|t| t.audio_uri.clone())
-            .map(PathBuf::from);
+        let path = self.state.track.as_ref().and_then(|t| t.file());
         let (Some(id), Some(path)) = (id, path) else {
             self.media_art = None;
             self.media_art_none = None;
@@ -2295,7 +2288,7 @@ impl PlayerCore {
             self.last_error = Some(failure_words(last));
             self.failed_file = Some(FailedFile {
                 title: (last.title.clone().filter(|t| !t.trim().is_empty()))
-                    .unwrap_or_else(|| file_name(Path::new(&last.track_id.0))),
+                    .unwrap_or_else(|| pathcodec::name_in_id(&last.track_id.0).unwrap_or_default()),
                 unsupported: last.unsupported_format,
             });
             self.file_failures += 1;
@@ -2590,7 +2583,7 @@ impl PlayerCore {
         let last = self.state.queue.len().saturating_sub(1);
         Some(lj_core::MediaDetails {
             track_id: t.id.0.clone(),
-            path: t.audio_uri.as_ref().map(PathBuf::from),
+            path: t.file(),
             artists,
             album_artists: split(&t.album_artist),
             genres: split(&t.genre),

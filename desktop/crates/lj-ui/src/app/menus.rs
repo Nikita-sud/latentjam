@@ -401,7 +401,7 @@ impl App {
     fn show_in_folder(&self, track: Option<&TrackDescriptor>) -> Item<Act> {
         let path = track.and_then(|t| match self.lib.by_id.get(&t.id.0) {
             Some(&song) => Some(self.lib.core[song].path.clone()),
-            None => t.audio_uri.as_ref().map(PathBuf::from),
+            None => t.file(),
         });
         folder_item(path)
     }
@@ -410,7 +410,7 @@ impl App {
     fn add_to_library(&self, track: Option<&TrackDescriptor>) -> Vec<Entry<Act>> {
         let file = track
             .filter(|t| t.id.is_temporary())
-            .and_then(|t| t.audio_uri.as_ref().map(PathBuf::from));
+            .and_then(TrackDescriptor::file);
         let Some(file) = file else {
             return Vec::new();
         };

@@ -33,6 +33,27 @@ pub fn decode(text: &str) -> Option<PathBuf> {
     os::decode(text).map(PathBuf::from)
 }
 
+/// A path as a track's address (`audio_uri`): as it is written when it is Unicode, else marked by
+/// a NUL, which no path holds, before its [`encode`]d form.
+pub fn to_address(path: &Path) -> String {
+    match path.to_str() {
+        Some(text) => text.to_string(),
+        None => format!("\0{}", encode(path)),
+    }
+}
+
+/// Reverses [`to_address`].
+pub fn from_address(address: &str) -> PathBuf {
+    let marked = address.strip_prefix('\0').and_then(decode);
+    marked.unwrap_or_else(|| PathBuf::from(address))
+}
+
+/// The name of the file an id ([`key`]) is of, as a person reads it; `None` when it names none.
+pub fn name_in_id(id: &str) -> Option<String> {
+    let path = decode(id).unwrap_or_else(|| PathBuf::from(id));
+    Some(path.file_name()?.to_string_lossy().into_owned())
+}
+
 /// An id on a line of its own, for the stores that keep one id a line: a file name may hold a line
 /// break on Linux and macOS, written `%0A` (`%0D` for a carriage return). An id's own `%` is
 /// already `%25`, so no other id reads the same, and lines written before read as they did.
@@ -126,5 +147,16 @@ mod tests {
         let raw = OsString::from_vec(vec![b'a', 0xff, b'/', 0xc3, b'%']);
         let enc = encode(Path::new(&raw));
         assert_eq!(decode(&enc).unwrap().into_os_string(), raw);
+        let path = PathBuf::from(raw);
+        assert_eq!(from_address(&to_address(&path)), path);
+    }
+
+    #[test]
+    fn a_unicode_address_is_the_path_and_an_id_names_its_file() {
+        let path = Path::new("/m/100% Pure.mp3");
+        assert_eq!(to_address(path), "/m/100% Pure.mp3");
+        assert_eq!(from_address("/m/100% Pure.mp3"), path);
+        assert_eq!(name_in_id(&encode(path)).unwrap(), "100% Pure.mp3");
+        assert_eq!(name_in_id("/m/100% Pure.mp3").unwrap(), "100% Pure.mp3");
     }
 }

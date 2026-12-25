@@ -19,8 +19,8 @@ use std::sync::Arc;
 
 use iced::Task;
 use lj_library::m3u::{
-    export_file_name, export_m3u_file, import_m3u_file, is_m3u_file_name, ExportOptions,
-    ImportReport, M3uLibrary, PathStyle, Platform, UnresolvedReason,
+    export_file_name, export_m3u_file, import_m3u_file, ExportOptions, ImportReport, M3uLibrary,
+    PathStyle, Platform, UnresolvedReason,
 };
 use lj_player::Command;
 
@@ -230,9 +230,7 @@ pub fn write_file(export: &Export, target: &Path) -> Result<String, String> {
 
 /// Splits opened or dropped paths into playlist files and the rest.
 pub fn split_playlists(paths: Vec<PathBuf>) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    paths
-        .into_iter()
-        .partition(|p| p.to_str().is_some_and(is_m3u_file_name) && p.is_file())
+    paths.into_iter().partition(|p| crate::is_playlist_file(p))
 }
 
 /// The tracks of `ids` with a file this program knows, in order: those the library shows, and

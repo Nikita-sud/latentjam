@@ -1443,3 +1443,27 @@ fn a_song_that_begins_again_is_another_play() {
     assert!(s.play_number > play, "{:?} after {play:?}", s.play_number);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A file whose name is no Unicode (an old Latin-1 one) sounds, from the library and opened from
+/// outside. macOS refuses such names.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_with_a_name_that_is_no_unicode_sounds() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = temp_dir("latin1");
+    let path = dir.join(std::ffi::OsStr::from_bytes(b"caf\xe9.wav"));
+    write_wav(&path, RATE, &level(L2, 3.0, RATE));
+    let song = lj_core::Track::from_tags(path.clone(), Default::default(), 1, 0);
+    let play = Command::PlayTracks {
+        tracks: vec![TrackDescriptor::from(&song)],
+        index: 0,
+    };
+    for command in [play, Command::OpenFiles(vec![path])] {
+        let mut rig = Rig::new(config(None));
+        rig.send(command);
+        let out = rig.run_ms(1_000);
+        assert!(out.iter().any(|v| v.abs() > 0.01), "silent");
+        assert_eq!(state(&mut rig).last_error, None);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

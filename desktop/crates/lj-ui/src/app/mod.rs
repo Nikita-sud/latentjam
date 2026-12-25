@@ -1327,7 +1327,7 @@ impl App {
                         self.covers.request(thumb, &path, true);
                     } else {
                         // A file opened from outside the library: its own path names it.
-                        let path = PathBuf::from(t.audio_uri.clone().unwrap_or_default());
+                        let path = t.file().unwrap_or_default();
                         if let Some(key) = self.playing_key() {
                             let thumb = self.thumb_key(key, BAR_COVER.0, BAR_COVER.1);
                             self.covers.request(thumb, &path, true);
@@ -1367,7 +1367,7 @@ impl App {
                 return *key;
             }
         }
-        let path = PathBuf::from(uri);
+        let path = t.file()?;
         let key = std::fs::metadata(&path).ok().map(|meta| {
             let mtime = meta
                 .modified()
@@ -1407,7 +1407,7 @@ impl App {
             return self.thumb(i, (side, radius));
         }
         let key = self.playing_key()?;
-        let path = PathBuf::from(t.audio_uri.as_deref()?);
+        let path = t.file()?;
         self.thumb_of(key, &path, side, radius, false)
     }
 

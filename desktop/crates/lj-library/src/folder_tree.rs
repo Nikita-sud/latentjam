@@ -106,6 +106,16 @@ pub struct FolderTree {
 /// Android's name for the device's own shared storage, which comes first among volumes.
 pub const PRIMARY_VOLUME: &str = "external_primary";
 
+/// The `storage_volume` of a folder that only looks like one of Android's mount points: it is
+/// where it says it is, on a volume nobody named. See [`desktop_volume`].
+const NOT_MOUNTED: &str = "\0";
+
+/// The `storage_volume` for a folder of a desktop computer, where `/storage/Rock` and
+/// `/mnt/sdcard` are folders like any other.
+pub fn desktop_volume(folder_path: &str) -> Option<&'static str> {
+    locate(None, Some(folder_path)).volume.map(|_| NOT_MOUNTED)
+}
+
 /// The key of the library root above several volumes.
 pub const LIBRARY_ROOT_KEY: &str = "";
 
@@ -322,6 +332,12 @@ impl FolderTree {
 pub fn locate(volume: Option<&str>, folder_path: Option<&str>) -> FolderPlace {
     let normalized = folder_path.unwrap_or("").replace('\\', "/");
     let segments: Vec<&str> = normalized.split('/').filter(|s| !s.is_empty()).collect();
+    if volume == Some(NOT_MOUNTED) {
+        return FolderPlace {
+            volume: None,
+            path: segments.join("/"),
+        };
+    }
     match mount_of(&segments, volume.is_some()) {
         None => FolderPlace {
             volume: volume.map(str::to_string),

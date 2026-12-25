@@ -42,7 +42,6 @@
 //! opener's job.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::Arc;
@@ -176,10 +175,9 @@ pub struct DecoderOpener<F: DecoderFactory> {
 impl<F: DecoderFactory> SourceOpener for DecoderOpener<F> {
     fn open(&mut self, track: &TrackDescriptor, start_ms: i64) -> lj_core::Result<OpenedSource> {
         let path = track
-            .audio_uri
-            .as_deref()
+            .file()
             .ok_or_else(|| lj_core::Error::Unsupported("the track has no file".into()))?;
-        let mut decoder = self.factory.open(Path::new(path))?;
+        let mut decoder = self.factory.open(&path)?;
         decoder.set_seek_warmup(SeekWarmup::Full);
         let duration_ms = decoder
             .duration_ms()

@@ -47,6 +47,13 @@ impl TrackDescriptor {
     }
 
     /// A descriptor with only an id and a title (the shape most tests build).
+    /// The file `audio_uri` is the address of (`lj_core::pathcodec::to_address`).
+    pub fn file(&self) -> Option<std::path::PathBuf> {
+        self.audio_uri
+            .as_deref()
+            .map(lj_core::pathcodec::from_address)
+    }
+
     pub fn titled(id: &str, title: &str) -> TrackDescriptor {
         TrackDescriptor {
             title: Some(title.to_string()),
@@ -71,7 +78,7 @@ impl From<&lj_core::Track> for TrackDescriptor {
             } else {
                 None
             },
-            audio_uri: Some(track.path.to_string_lossy().into_owned()),
+            audio_uri: Some(lj_core::pathcodec::to_address(&track.path)),
             artwork_uri: None,
             year: track.year,
             track_number: track.track_number.map(|n| n.min(i32::MAX as u32) as i32),

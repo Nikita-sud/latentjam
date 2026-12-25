@@ -131,8 +131,9 @@ impl std::fmt::Debug for Lib {
 
 /// The key of the folder a file is in, as the folder tree names it.
 pub fn folder_key(t: &lj_core::Track) -> Option<String> {
+    use lj_library::folder_tree::desktop_volume;
     let parent = t.path.parent()?.to_string_lossy().into_owned();
-    let place = lj_library::folder_tree::locate(None, Some(&parent));
+    let place = lj_library::folder_tree::locate(desktop_volume(&parent), Some(&parent));
     Some(lj_library::folder_tree::key_of(
         place.volume.as_deref(),
         &place.path,
@@ -163,6 +164,7 @@ pub(super) fn descriptor(
         }
         a => a.clone(),
     };
+    let folder_path = t.path.parent().map(|p| p.to_string_lossy().into_owned());
     lj_library::TrackDescriptor {
         id: lj_library::TrackId(t.id.0.clone()),
         title: Some(t.title.clone()),
@@ -177,7 +179,10 @@ pub(super) fn descriptor(
         // same-named albums apart, which the album artist does as well, and `mark_compilations`.
         artwork_uri: None,
         added_at_ms: Some(t.added_ms),
-        folder_path: t.path.parent().map(|p| p.to_string_lossy().into_owned()),
+        storage_volume: (folder_path.as_deref())
+            .and_then(lj_library::folder_tree::desktop_volume)
+            .map(str::to_string),
+        folder_path,
         year: t.year,
         original_year: t.original_year,
         // One credit is not a list of artists; `Lib::build_with` splits it.
@@ -691,6 +696,32 @@ mod tests {
         assert_eq!(marked.album(0), Some("Loose Tapes"));
         assert_eq!(marked.album(1), Some("Tagged"));
         assert!(marked.tree.node(&folder_key(&a).unwrap()).is_some());
+    }
+
+    /// Android's mount points are folders like any other here.
+    #[test]
+    fn folders_named_as_androids_mounts_keep_their_names() {
+        let mut core = Vec::new();
+        for (n, folder) in [
+            "storage/Rock",
+            "storage/Jazz",
+            "storage/jazz",
+            "mnt/sdcard/A",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let mut t = track(&format!("Song {n}"), "X", "", n as u32 + 1);
+            t.path = PathBuf::from(format!("/{folder}/{n}.mp3"));
+            core.push(t);
+        }
+        let lib = Lib::build(Arc::from(core.clone()));
+        for (t, folder) in core.iter().zip(["Rock", "Jazz", "jazz", "A"]) {
+            let node = lib.tree.node(&folder_key(t).unwrap()).expect(folder);
+            assert_eq!((node.name(), node.tracks.len()), (folder, 1));
+        }
+        assert_eq!(lib.tree.root.path, "");
+        assert_eq!(lib.tree.root.folders.len(), 2, "mnt and storage");
     }
 
     /// The chapters of the artist's page by title, A to Z: each title with its songs' titles.

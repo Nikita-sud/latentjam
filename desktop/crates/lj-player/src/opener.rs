@@ -10,7 +10,6 @@
 //! is given up after a while ([`WANTED_FOR`], [`UNWANTED_FOR`]) and its thread left to itself.
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::Duration;
@@ -128,10 +127,9 @@ fn chain_for(decoder: &dyn Decoder, format: PcmFormat) -> Result<Chain> {
 
 fn decoder_of(factory: &dyn DecoderFactory, track: &TrackDescriptor) -> Result<Box<dyn Decoder>> {
     let path = track
-        .audio_uri
-        .as_deref()
+        .file()
         .ok_or_else(|| Error::Unsupported("the track has no file".into()))?;
-    let mut decoder = factory.open(Path::new(path))?;
+    let mut decoder = factory.open(&path)?;
     decoder.set_seek_warmup(SeekWarmup::Full);
     Ok(decoder)
 }
@@ -435,8 +433,7 @@ impl SourceOpener for AppOpener {
 
 /// The format of `track`'s file, without reading its audio (for choosing the device's format).
 pub fn probe_format(factory: &dyn DecoderFactory, track: &TrackDescriptor) -> Option<PcmFormat> {
-    let path = track.audio_uri.as_deref()?;
-    factory.open(Path::new(path)).ok().map(|d| d.format())
+    factory.open(&track.file()?).ok().map(|d| d.format())
 }
 
 #[cfg(test)]

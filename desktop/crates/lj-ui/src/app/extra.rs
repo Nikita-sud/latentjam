@@ -703,8 +703,7 @@ pub fn hidden_rows(scanned: &[lj_core::Track], hidden: &BTreeSet<String>) -> Vec
             },
             None => HiddenRow {
                 id: id.clone(),
-                title: (std::path::Path::new(id).file_name())
-                    .map_or_else(|| id.clone(), |n| n.to_string_lossy().into_owned()),
+                title: lj_core::pathcodec::name_in_id(id).unwrap_or_else(|| id.clone()),
                 artist: String::new(),
             },
         })
@@ -3585,6 +3584,13 @@ mod tests {
         assert_eq!(folder_top(&tree).path, "home/me/Music");
         let tree = FolderTree::build(&[track("/a/x"), track("/b/y")]);
         assert_eq!(folder_top(&tree).path, "");
+    }
+
+    #[test]
+    fn a_hidden_file_not_there_shows_its_name_as_it_is_written() {
+        let id = lj_core::pathcodec::encode(std::path::Path::new("/m/100% Pure.mp3"));
+        let rows = hidden_rows(&[], &BTreeSet::from([id]));
+        assert_eq!(rows[0].title, "100% Pure.mp3");
     }
 
     #[test]

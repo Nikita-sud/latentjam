@@ -95,7 +95,8 @@ pub fn outside() -> (OutsideSender, OutsideInbox) {
 
 /// Whether a file opened with the app is an M3U playlist (imported, not played).
 pub fn is_playlist_file(path: &std::path::Path) -> bool {
-    path.is_file() && path.to_str().is_some_and(lj_library::m3u::is_m3u_file_name)
+    let name = path.file_name().map(|n| n.to_string_lossy());
+    name.is_some_and(|n| lj_library::m3u::is_m3u_file_name(&n)) && path.is_file()
 }
 
 pub use covers::trim as trim_covers;

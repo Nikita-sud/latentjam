@@ -300,7 +300,7 @@ impl App {
         }
         let path = match self.playing_song() {
             Some(i) => self.lib.core[i].path.clone(),
-            None => std::path::PathBuf::from(self.ps.track.as_ref()?.audio_uri.clone()?),
+            None => self.ps.track.as_ref()?.file()?,
         };
         self.covers.request(backdrop_thumb(key), &path, false);
         None

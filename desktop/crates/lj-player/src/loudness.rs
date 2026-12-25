@@ -172,8 +172,7 @@ pub struct StoredLoudness {
 /// the same audio. The file's path, the track's length, and the file's size and modification
 /// time where the desktop's descriptor has no source revision.
 pub fn audio_identity(track: &TrackDescriptor) -> String {
-    let path = track.audio_uri.as_deref();
-    let meta = path.and_then(|p| std::fs::metadata(p).ok());
+    let meta = track.file().and_then(|p| std::fs::metadata(p).ok());
     let size = meta.as_ref().map(|m| m.len().to_string());
     let modified = meta
         .and_then(|m| m.modified().ok())
@@ -181,7 +180,7 @@ pub fn audio_identity(track: &TrackDescriptor) -> String {
         .map(|d| d.as_millis().to_string());
     let mut out = String::from("lj-r128");
     for field in [
-        path.map(str::to_string),
+        track.audio_uri.clone(),
         track.duration_ms.map(|d| d.to_string()),
         size,
         modified,
@@ -399,7 +398,7 @@ impl Seen {
         Seen {
             attempt: format!("{}|{identity}", track.id.0),
             identity,
-            there: (track.audio_uri.as_deref()).is_some_and(|p| std::fs::metadata(p).is_ok()),
+            there: track.file().is_some_and(|p| std::fs::metadata(p).is_ok()),
             track: track.clone(),
         }
     }
@@ -674,7 +673,7 @@ impl Normalizer {
             if self.failed.contains(&seen.attempt) {
                 continue;
             }
-            let Some(path) = seen.track.audio_uri.as_deref() else {
+            let Some(path) = seen.track.file() else {
                 continue;
             };
             wanted.insert(seen.attempt.clone());
@@ -683,7 +682,7 @@ impl Normalizer {
                     attempt: seen.attempt.clone(),
                     id: seen.track.id.clone(),
                     identity: seen.identity.clone(),
-                    path: PathBuf::from(path),
+                    path,
                     duration_ms: seen.track.duration_ms,
                 });
             }

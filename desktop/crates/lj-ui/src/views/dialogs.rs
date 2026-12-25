@@ -652,7 +652,7 @@ fn files_and_reasons<'a>(app: &'a App, head: String, files: &[(String, String)])
             Some(t) if !t.title.trim().is_empty() => t.title.to_string(),
             Some(t) => (t.path.file_name())
                 .map_or_else(|| id.clone(), |n| n.to_string_lossy().into_owned()),
-            None => id.clone(),
+            None => lj_core::pathcodec::name_in_id(id).unwrap_or_else(|| id.clone()),
         };
         col = col.push(para(s::bulk_file_reason(&name, why), SECONDARY, p.dim));
     }

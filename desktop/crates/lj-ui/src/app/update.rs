@@ -1031,15 +1031,12 @@ impl App {
             return Task::none();
         };
         let id = t.id.0.clone();
-        let Some(path) = t.audio_uri.clone() else {
+        let Some(path) = t.file() else {
             return Task::none();
         };
         let asked = Arc::clone(&self.lyrics_asked);
         blocking(
-            move || {
-                let path = std::path::PathBuf::from(path);
-                (id, super::lyrics::read_for_panel(&path))
-            },
+            move || (id, super::lyrics::read_for_panel(&path)),
             move |(id, l)| match l {
                 // Asked for again meanwhile: these may be the words from before an edit.
                 _ if asked.load(SeqCst) != number => Message::Nothing,
