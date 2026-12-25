@@ -4,6 +4,8 @@
 //! Commands given while the renderer's news waits unread, and rows that will not open: single
 //! cases, and tracks that open late. [`super::model_tests`] plays them at random.
 
+use std::path::Path;
+
 use super::tests::*;
 use super::*;
 use crate::transport_fade::TRANSPORT_FADE_OUT_MS;

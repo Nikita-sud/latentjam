@@ -39,6 +39,15 @@ impl Drive {
         self.0 .1.notify_all();
     }
 
+    /// Returns once a thread waits for the drive: the player's time here runs faster than a new
+    /// thread may start.
+    fn asked(&self) {
+        let state = self.0 .0.lock().unwrap();
+        let late = |s: &mut State| s.waiting == 0;
+        let (_state, out) = self.0 .1.wait_timeout_while(state, LONG, late).unwrap();
+        assert!(!out.timed_out(), "no file was asked for");
+    }
+
     fn look<T>(&self, look: impl Fn(&State) -> T) -> T {
         look(&self.0 .0.lock().unwrap())
     }
@@ -222,6 +231,7 @@ fn a_drive_that_never_answers_holds_nothing_up() {
         index: 0,
     });
     rig.run_ms(500);
+    drive.asked();
     rig.send(Command::RemoveQueueItem(QueueRow::now(1)));
     rig.send(Command::MoveQueueItem {
         from: QueueRow::now(1),

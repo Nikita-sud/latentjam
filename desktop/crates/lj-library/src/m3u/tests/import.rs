@@ -398,6 +398,27 @@ fn a_file_too_large_to_be_a_playlist_is_refused_before_it_is_read() {
 
 // --- Whole files ---
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_playlist_in_a_folder_that_is_no_unicode_finds_the_songs_beside_it() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = scratch("latin1");
+    let folder = dir.join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let list = folder.join(std::ffi::OsStr::from_bytes(b"\xe9t\xe9.m3u"));
+    std::fs::write(&list, "01.mp3\n").unwrap();
+    let song = |id: &str, folder: &std::path::Path| TrackDescriptor {
+        folder_path: Some(folder.to_string_lossy().into_owned()),
+        file_name: Some("01.mp3".into()),
+        ..TrackDescriptor::new(id)
+    };
+    let tracks = [song("other", &dir.join("other")), song("own", &folder)];
+    let report = import_m3u_file(&list, &lib(&tracks)).unwrap();
+    assert_eq!(report.tracks(), [TrackId("own".into())]);
+    assert_eq!(report.name.as_deref(), Some("\u{fffd}t\u{fffd}"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Desktop tracks under `root`, as the catalog builds them (absolute folder, file name).
 fn desk_album(root: &std::path::Path) -> Vec<TrackDescriptor> {
     let folder = root.join("Bj\u{f6}rk").join("Album");

@@ -41,6 +41,12 @@ lj-smart-service = { path = "crates/lj-smart-service" }
 wayland-protocols-misc = { path = "patches/wayland-protocols-misc" }
 wayland-protocols-plasma = { path = "patches/wayland-protocols-plasma" }
 
+# The tests lay out every page in every language: with the text and window libraries not optimised at
+# all they took more than 20 minutes on a Linux runner (run 51844179775). The workspace's own crates
+# stay as they are, and overflow and debug checks stay on everywhere.
+[profile.dev.package."*"]
+opt-level = 1
+
 [profile.release]
 opt-level = "s"
 lto = "fat"

@@ -63,8 +63,8 @@ jobs:
         system:
           - name: Linux x86-64
             os: ubuntu-24.04
-            timeout: 50
-            tests: 20
+            timeout: 60
+            tests: 30
           - name: Windows x64
             os: windows-2025
             host: x86_64-pc-windows-gnullvm
@@ -81,8 +81,8 @@ jobs:
             rest: 25
           - name: macOS arm64
             os: macos-15
-            timeout: 50
-            tests: 20
+            timeout: 60
+            tests: 30
     defaults:
       run:
         shell: bash

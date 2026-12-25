@@ -254,16 +254,19 @@ impl HistoryRecorder {
         if clearing::is_to_be_cleared(&self.data_dir, CHECKPOINT_FILE) {
             return;
         }
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
             Err(e) => {
                 eprintln!("[history] the listen in progress noted last cannot be read: {e}");
                 self.notes_progress = false;
                 return;
             }
         };
-        let Some(event) = ListenEvent::parse(text.trim_end_matches(['\r', '\n'])) else {
-            if text.trim().is_empty() {
+        // Text that is damaged is no listen of a track the library knows.
+        let text = std::str::from_utf8(&bytes).ok();
+        let event = text.and_then(|t| ListenEvent::parse(t.trim_end_matches(['\r', '\n'])));
+        let Some(event) = event else {
+            if text.is_some_and(|t| t.trim().is_empty()) {
                 return self.clear_note();
             }
             match lj_core::atomic_file::keep_aside(&path, "history") {
@@ -382,9 +385,13 @@ impl HistoryRecorder {
     /// was playing, or still stands in the queue, plays on under its own id; the merges are read
     /// as the listen is written, so one made while it played counts.
     fn written_as(&self, id: &str) -> String {
-        match std::fs::read_to_string(self.data_dir.join(lj_backup::merges::DUPLICATE_MERGES_FILE))
-        {
-            Ok(text) if !text.is_empty() => lj_backup::merges::decode(Some(&text)).survivor(id),
+        let path = self.data_dir.join(lj_backup::merges::DUPLICATE_MERGES_FILE);
+        match std::fs::read(path) {
+            // A damaged byte costs its own line only.
+            Ok(bytes) if !bytes.is_empty() => {
+                let text = String::from_utf8_lossy(&bytes);
+                lj_backup::merges::decode(Some(&text)).survivor(id)
+            }
             _ => id.to_owned(),
         }
     }
@@ -1443,6 +1450,23 @@ mod tests {
 
     /// A line of the held file that is no listen (damaged, or the end of an append a stop cut
     /// off) is kept aside with the file; the good ones land in the log.
+    /// A byte that is no UTF-8 costs its own line, not the whole file at every start from then on.
+    #[test]
+    fn a_damaged_byte_costs_only_its_own_line() {
+        let dir = scratch("damaged-byte");
+        let note = dir.join(CHECKPOINT_FILE);
+        std::fs::write(&note, b"\xff").unwrap();
+        let merges = dir.join(lj_backup::merges::DUPLICATE_MERGES_FILE);
+        let good = lj_backup::merges::remember(None, &[("a".into(), "b".into())]);
+        let mut bytes = good.into_bytes();
+        bytes.extend(b"\nm1|\xff");
+        std::fs::write(&merges, bytes).unwrap();
+        let recorder = HistoryRecorder::open(&dir, true);
+        assert!(recorder.notes_progress && !note.exists());
+        assert_eq!(recorder.written_as("a"), "b");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_damaged_held_line_is_kept_aside_and_the_good_ones_land() {
         let dir = scratch("held-damaged");

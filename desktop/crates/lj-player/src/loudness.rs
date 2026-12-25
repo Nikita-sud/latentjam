@@ -520,7 +520,9 @@ impl Normalizer {
         if !self.loaded {
             self.loaded = true;
             if let Some(path) = &self.cache_path {
-                if let Ok(mut text) = std::fs::read_to_string(path) {
+                if let Ok(bytes) = std::fs::read(path) {
+                    // A damaged byte costs its own line only.
+                    let mut text = String::from_utf8_lossy(&bytes).into_owned();
                     // A line cut short by a power cut may still read as a whole one, its last
                     // number shorter.
                     text.truncate(text.rfind('\n').map_or(0, |end| end + 1));

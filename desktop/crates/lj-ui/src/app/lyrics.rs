@@ -91,21 +91,31 @@ fn sidecar_names(audio_file_name: &str, every_form: bool) -> Vec<String> {
         .collect()
 }
 
+/// Where a `.lrc` beside `audio` may be.
+fn sidecar_paths(audio: &Path) -> Vec<std::path::PathBuf> {
+    let (Some(dir), Some(name)) = (audio.parent(), audio.file_name()) else {
+        return Vec::new();
+    };
+    match name.to_str() {
+        Some(name) => (sidecar_names(name, EVERY_FORM).iter())
+            .map(|n| dir.join(n))
+            .collect(),
+        // A name that is no Unicode has one spelling.
+        None => ["lrc", "LRC"].map(|e| audio.with_extension(e)).to_vec(),
+    }
+}
+
 /// The first `.lrc` beside `audio` that decodes, in the order of `candidateNames`
 /// (TrackLyrics.android.kt:96 `readSiblingFile`): a candidate that is not a file, is larger than
 /// [`MAX_BYTES`], cannot be read or decoded is passed over for the next.
 pub fn read_sidecar(audio: &Path) -> Option<Lyrics> {
-    let (dir, name) = (audio.parent()?, audio.file_name()?);
-    sidecar_names(&name.to_string_lossy(), EVERY_FORM)
-        .into_iter()
-        .find_map(|n| {
-            let path = dir.join(n);
-            let meta = std::fs::metadata(&path).ok()?;
-            if !meta.is_file() || meta.len() > MAX_BYTES as u64 {
-                return None;
-            }
-            sidecar_lyrics::decode(&read_at_most(&path, MAX_BYTES + 1).ok()?)
-        })
+    sidecar_paths(audio).into_iter().find_map(|path| {
+        let meta = std::fs::metadata(&path).ok()?;
+        if !meta.is_file() || meta.len() > MAX_BYTES as u64 {
+            return None;
+        }
+        sidecar_lyrics::decode(&read_at_most(&path, MAX_BYTES + 1).ok()?)
+    })
 }
 
 /// One byte past the cap at most, so a file that grew past it is declined without reading it
@@ -122,13 +132,11 @@ fn read_at_most(path: &Path, limit: usize) -> std::io::Result<Vec<u8>> {
 /// there is none (LyricsFolderDocuments.kt:97 `siblingFingerprint`). Two looks at the disk per song,
 /// four for a name with marked letters.
 pub fn sidecar_fingerprint(audio: &Path) -> String {
-    let (Some(dir), Some(name)) = (audio.parent(), audio.file_name()) else {
-        return String::new();
-    };
-    sidecar_names(&name.to_string_lossy(), EVERY_FORM)
+    sidecar_paths(audio)
         .into_iter()
-        .filter_map(|n| {
-            let m = std::fs::metadata(dir.join(&n)).ok()?;
+        .filter_map(|path| {
+            let m = std::fs::metadata(&path).ok()?;
+            let n = path.file_name()?.to_string_lossy();
             if !m.is_file() {
                 return None;
             }
@@ -793,6 +801,19 @@ mod file_tests {
         std::fs::create_dir(dir.join("Song.lrc")).unwrap();
         assert_eq!(read_sidecar(&song), None);
         assert_eq!(sidecar_fingerprint(&song), "");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_lrc_beside_a_song_whose_name_is_no_unicode_is_found() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = scratch("latin1");
+        let name = |bytes: &[u8]| dir.join(std::ffi::OsStr::from_bytes(bytes));
+        std::fs::write(name(b"caf\xe9.lrc"), "[00:01.00]Hello").unwrap();
+        let song = name(b"caf\xe9.mp3");
+        assert_eq!(read_sidecar(&song).unwrap().lines[0].text, "Hello");
+        assert_ne!(sidecar_fingerprint(&song), "");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

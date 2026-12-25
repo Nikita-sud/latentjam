@@ -257,6 +257,12 @@ fn a_new_measurement_is_added_to_the_file() {
     std::fs::write(&path, first.repeat(3)).unwrap();
     measure(&one, "b", 1.0);
     assert_eq!(text(), first);
+    // A damaged line before a good one: only it is lost.
+    std::fs::write(&path, [b"\xff\n", first.as_bytes()].concat()).unwrap();
+    let mut n = Normalizer::new(decoders(), Some(&dir));
+    n.set_enabled(true);
+    n.step(None, None);
+    assert_eq!(n.volumes().len(), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

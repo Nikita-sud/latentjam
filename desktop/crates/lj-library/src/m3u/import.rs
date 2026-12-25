@@ -125,13 +125,14 @@ pub fn import_m3u_file(path: &Path, library: &M3uLibrary) -> io::Result<ImportRe
     if bytes.len() as u64 > MAX_M3U_FILE_BYTES {
         return Err(too_large());
     }
+    // As the library writes the folders of its songs, also one that is no Unicode.
     let folder = std::path::absolute(path)
         .ok()
-        .and_then(|p| p.parent().and_then(Path::to_str).map(FilePath::parse));
-    let file_name = path.file_name().and_then(|n| n.to_str());
+        .and_then(|p| Some(FilePath::parse(&p.parent()?.to_string_lossy())));
+    let file_name = path.file_name().map(|n| n.to_string_lossy());
     Ok(import_m3u_bytes(
         &bytes,
-        file_name,
+        file_name.as_deref(),
         folder.as_ref(),
         library,
     ))

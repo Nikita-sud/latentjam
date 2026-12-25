@@ -7,6 +7,8 @@ use std::collections::HashMap;
 
 use lj_core::{Decoder, PcmFormat, SeekWarmup};
 
+use std::path::Path;
+
 use super::*;
 use crate::adaptive_crossfade::{fitted_crossfade_ms, TransitionFit, TransitionFitSource};
 use crate::crossfade::{overlap_in_gain, overlap_knee, overlap_out_gain, soft_clip};
