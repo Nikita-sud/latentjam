@@ -187,6 +187,7 @@ fn draggable<'a>(
         Message::X(X::PlDrag(PlDrag::Cancel)),
     )
     .ghost(ghost)
+    .locked(app.menu.is_some())
     .lift(p.highest, p.line, app.look.r(12.0))
     .into()
 }

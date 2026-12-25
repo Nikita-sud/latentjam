@@ -70,6 +70,7 @@ pub struct Reorder<'a, Message> {
     lift: Color,
     lift_border: Color,
     radius: f32,
+    locked: bool,
     on_start: Box<dyn Fn(usize) -> Message + 'a>,
     on_drop: Box<dyn Fn(usize, usize) -> Message + 'a>,
     on_scroll: Box<dyn Fn(f32) -> Message + 'a>,
@@ -96,6 +97,7 @@ pub fn reorder<'a, Message: 'a>(
         lift: Color::TRANSPARENT,
         lift_border: Color::TRANSPARENT,
         radius: 12.0,
+        locked: false,
         on_start: Box::new(on_start),
         on_drop: Box::new(on_drop),
         on_scroll: Box::new(on_scroll),
@@ -114,6 +116,13 @@ impl<'a, Message> Reorder<'a, Message> {
         self.lift = bg;
         self.lift_border = border;
         self.radius = radius;
+        self
+    }
+
+    /// No row is lifted while `on`: a menu is open. The press that opened it is still held then,
+    /// and a hand that moves a little must not carry the row away under the menu.
+    pub fn locked(mut self, on: bool) -> Self {
+        self.locked = on;
         self
     }
 }
@@ -245,7 +254,14 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Reorder<'_
         let bounds = layout.bounds();
         let state = tree.state.downcast_mut::<State>();
         let pos = cursor.land().position();
+        if self.locked {
+            if matches!(state.drag, Drag::Dragging { .. }) {
+                shell.publish(self.on_cancel.clone());
+            }
+            state.drag = Drag::Idle;
+        }
         match (&mut state.drag, event) {
+            _ if self.locked => {}
             (Drag::Idle, Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))) => {
                 if let Some(p) = cursor.position_over(bounds) {
                     if p.y >= viewport.y && p.y <= viewport.y + viewport.height {
@@ -565,5 +581,112 @@ mod tests {
         assert_eq!(autoscroll(900.0, 0.0, 600.0), MAX_STEP);
         // A view too short for edge bands does not scroll by itself.
         assert_eq!(autoscroll(5.0, 0.0, 100.0), 0.0);
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Said {
+        Start(usize),
+        Drop(usize, usize),
+        Scroll,
+        Cancel,
+    }
+
+    const ROW: f32 = 30.0;
+
+    /// Three empty rows.
+    fn three() -> Reorder<'static, Said> {
+        let rows = (0..3).map(|_| iced::widget::Space::new().into()).collect();
+        let scroll = |_| Said::Scroll;
+        reorder(
+            rows,
+            0,
+            3,
+            ROW,
+            Said::Start,
+            Said::Drop,
+            scroll,
+            Said::Cancel,
+        )
+    }
+
+    /// What `list` says to `event` with the pointer at `y`, in the state the lists before it left.
+    fn hear(tree: &mut Tree, list: Reorder<'static, Said>, event: Event, y: f32) -> Vec<Said> {
+        use iced::advanced::renderer::Headless;
+        let r = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::theme::REGULAR,
+            iced::Pixels(14.0),
+            Some("tiny-skia"),
+        ))
+        .expect("the software renderer");
+        let room = Size::new(100.0, 3.0 * ROW);
+        let mut list: Element<'_, Said> = list.into();
+        tree.diff(&list);
+        let node = list
+            .as_widget_mut()
+            .layout(tree, &r, &layout::Limits::new(Size::ZERO, room));
+        let mut said = Vec::new();
+        let mut shell = Shell::new(&mut said);
+        list.as_widget_mut().update(
+            tree,
+            &event,
+            Layout::new(&node),
+            mouse::Cursor::Available(Point::new(50.0, y)),
+            &r,
+            &mut iced::advanced::clipboard::Null,
+            &mut shell,
+            &Rectangle::with_size(room),
+        );
+        said
+    }
+
+    fn press() -> Event {
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+    }
+
+    fn release() -> Event {
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+    }
+
+    fn moved(y: f32) -> Event {
+        let position = Point::new(50.0, y);
+        Event::Mouse(mouse::Event::CursorMoved { position })
+    }
+
+    #[test]
+    fn a_press_that_opened_a_menu_lifts_no_row() {
+        // The gesture itself: a row lifted and dropped two rows down.
+        let mut tree = Tree::empty();
+        assert_eq!(hear(&mut tree, three(), press(), 15.0), []);
+        assert_eq!(
+            hear(&mut tree, three(), moved(25.0), 25.0),
+            [Said::Start(0)]
+        );
+        assert_eq!(hear(&mut tree, three(), moved(75.0), 75.0), []);
+        assert_eq!(
+            hear(&mut tree, three(), release(), 75.0),
+            [Said::Drop(0, 2)]
+        );
+
+        // The same with a menu open since the press; nor once it is closed, the button still held.
+        let mut tree = Tree::empty();
+        assert_eq!(hear(&mut tree, three(), press(), 15.0), []);
+        let open = || three().locked(true);
+        assert_eq!(hear(&mut tree, open(), moved(25.0), 25.0), []);
+        assert_eq!(hear(&mut tree, open(), moved(75.0), 75.0), []);
+        assert_eq!(hear(&mut tree, three(), moved(15.0), 15.0), []);
+        assert_eq!(hear(&mut tree, three(), release(), 15.0), []);
+    }
+
+    #[test]
+    fn a_menu_opened_in_mid_drag_puts_the_row_back() {
+        let mut tree = Tree::empty();
+        hear(&mut tree, three(), press(), 15.0);
+        assert_eq!(
+            hear(&mut tree, three(), moved(25.0), 25.0),
+            [Said::Start(0)]
+        );
+        let open = || three().locked(true);
+        assert_eq!(hear(&mut tree, open(), moved(75.0), 75.0), [Said::Cancel]);
+        assert_eq!(hear(&mut tree, open(), release(), 75.0), []);
     }
 }

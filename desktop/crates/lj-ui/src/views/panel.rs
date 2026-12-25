@@ -211,6 +211,7 @@ pub fn queue_list<'a>(app: &'a App, pad_x: f32, height: f32) -> El<'a> {
         Message::Queue(QueueEvent::DragCancel),
     )
     .ghost(ghost)
+    .locked(app.menu.is_some())
     .lift(p.highest, p.line, app.look.r(12.0));
     bar_at_end(
         scrollable(container(list).padding(Padding::from([0.0, pad_x])))
