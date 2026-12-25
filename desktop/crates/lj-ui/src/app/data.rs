@@ -51,6 +51,8 @@ pub struct Stores {
     pub exclusions: SmartExclusionState,
     /// Changes whenever the favorites or the playlists do (SMART reads both).
     pub lists_revision: u64,
+    /// How many of those were hearts.
+    hearts_revision: u64,
     /// Changes whenever the exclusions do.
     pub exclusions_revision: u64,
     /// Whether the favourites, the playlists, the hidden tracks and the exclusions were read (once is enough:
@@ -104,6 +106,7 @@ impl Stores {
             )),
             exclusions: SmartExclusionState::default(),
             lists_revision: 0,
+            hearts_revision: 0,
             exclusions_revision: 0,
             favorites_known: false,
             playlists_known: false,
@@ -369,6 +372,12 @@ impl Stores {
             Err(e) => eprintln!("[stores] favorites: {e}"),
         }
         self.lists_revision += 1;
+        self.hearts_revision += 1;
+    }
+
+    /// Grows with every change of the playlists, and with no heart.
+    pub fn playlists_revision(&self) -> u64 {
+        self.lists_revision - self.hearts_revision
     }
 
     fn reload_playlists(&mut self) {

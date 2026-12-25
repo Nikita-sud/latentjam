@@ -349,3 +349,36 @@ fn the_favorites_card_follows_a_playlist_added_whole() {
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A heart given while For You is read leaves the page as it is; a new playlist does not.
+#[test]
+fn a_heart_does_not_lay_for_you_out_anew() {
+    let root = scratch("return-foryou-heart");
+    let mut a = window(&root, tracks());
+    send(&mut a, Message::Go(Page::ForYou));
+    a.foryou_build_now();
+    let _ = a.update(Message::X(X::Favorite(Arc::from([0]))));
+    assert!(!a.foryou_building(), "for a heart");
+    a.x.stores.create_playlist("New", &[]).expect("a playlist");
+    let _ = a.update(Message::Focus(true));
+    assert!(a.foryou_building(), "for a playlist");
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// What went wrong while the window was closed is told when it is back, not to nobody.
+#[test]
+fn a_player_error_waits_for_the_window() {
+    let root = scratch("return-error");
+    let mut a = window(&root, tracks());
+    let shown = a.x.window_shown.clone();
+    let mut failed = a.ps.clone();
+    failed.last_error = Some(lj_player::DEVICE_ERROR.to_string());
+    for on in [false, true] {
+        shown.store(on, std::sync::atomic::Ordering::Relaxed);
+        let _ = a.update(Message::Player(Box::new(failed.clone())));
+        assert_eq!(a.x.snack.is_some(), on);
+    }
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}

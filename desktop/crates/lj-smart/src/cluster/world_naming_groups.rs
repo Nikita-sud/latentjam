@@ -11,6 +11,17 @@ use std::collections::{HashMap, HashSet};
 use crate::kt::strings::{is_regex_space, lowercase, trim};
 use crate::TrackDescriptor;
 
+/// Kotlin's `\s` as Android reads it (ICU: `[\t\n\f\r\p{Z}]`), which a Japanese tag's full-width
+/// space is; the JVM's, which the rest of the port follows, knows ASCII only.
+fn is_space(c: char) -> bool {
+    is_regex_space(c)
+        || matches!(
+            c,
+            '\u{A0}' | '\u{1680}' | '\u{2000}'
+                ..='\u{200A}' | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
+        )
+}
+
 /// `ALBUM_ARTIST_SHARE`: the share of an album one artist must be credited on for the album to
 /// name a region.
 pub const ALBUM_ARTIST_SHARE: f64 = 0.5;
@@ -135,7 +146,7 @@ fn credit_key(name: Option<&str>) -> Option<String> {
     let mut collapsed = String::with_capacity(trimmed.len());
     let mut in_space = false;
     for c in trimmed.chars() {
-        if is_regex_space(c) {
+        if is_space(c) {
             if !in_space {
                 collapsed.push(' ');
             }
@@ -161,12 +172,12 @@ fn before_featuring(part: &str) -> &str {
     let chars: Vec<(usize, char)> = part.char_indices().collect();
     let mut i = 0;
     while i < chars.len() {
-        if !is_regex_space(chars[i].1) {
+        if !is_space(chars[i].1) {
             i += 1;
             continue;
         }
         let start = i;
-        while i < chars.len() && is_regex_space(chars[i].1) {
+        while i < chars.len() && is_space(chars[i].1) {
             i += 1;
         }
         if featuring_follows(&chars, i) {
@@ -184,10 +195,10 @@ fn featuring_follows(chars: &[(usize, char)], at: usize) -> bool {
                 continue;
             };
             let dotted = word != "featuring" && chars.get(after).is_some_and(|c| c.1 == '.');
-            if dotted && chars.get(after + 1).is_some_and(|c| is_regex_space(c.1)) {
+            if dotted && chars.get(after + 1).is_some_and(|c| is_space(c.1)) {
                 return true;
             }
-            if chars.get(after).is_some_and(|c| is_regex_space(c.1)) {
+            if chars.get(after).is_some_and(|c| is_space(c.1)) {
                 return true;
             }
         }

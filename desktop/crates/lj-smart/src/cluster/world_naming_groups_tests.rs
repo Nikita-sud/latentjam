@@ -255,3 +255,15 @@ fn the_featuring_split_is_the_kotlin_regex() {
     assert_eq!("Drake feat.", before_featuring("Drake feat."));
     assert_eq!("A", before_featuring("A\tft.\tB"));
 }
+
+#[test]
+fn a_full_width_space_before_feat_ends_the_lead_credit() {
+    let tracks: Vec<TrackDescriptor> = ["A", "B", "C"]
+        .iter()
+        .map(|guest| TrackDescriptor {
+            artist: Some(format!("歌手\u{3000}feat. {guest}")),
+            ..TrackDescriptor::new(*guest)
+        })
+        .collect();
+    assert!(looks_like_album(&tracks.iter().collect::<Vec<_>>()));
+}

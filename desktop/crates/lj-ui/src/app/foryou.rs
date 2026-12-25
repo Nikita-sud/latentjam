@@ -449,7 +449,9 @@ impl App {
     fn foryou_key(&self) -> Key {
         Key {
             library: self.fy.map_sent.generation(),
-            lists: self.x.stores.lists_revision,
+            // Not the hearts: nothing of the page is made from them, and it is not to be laid out
+            // anew under a reader who gives one.
+            lists: self.x.stores.playlists_revision(),
             not_recommended: self.deps.smart.not_recommended().0,
             smart: self.settings.smart_enabled,
             refresh: self.fy.refresh,

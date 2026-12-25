@@ -3008,6 +3008,14 @@ impl App {
     /// that fails anew (`file_failures`) is told again, in the same words too. Only
     /// a compare at each report: no work while nothing happens.
     pub(super) fn tell_player_error(&mut self) -> Task<Message> {
+        // Nobody sees the window: it is told when it is back.
+        if !self
+            .x
+            .window_shown
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return Task::none();
+        }
         let kind = self.ps.last_error_kind();
         let key = match kind {
             None => None,
