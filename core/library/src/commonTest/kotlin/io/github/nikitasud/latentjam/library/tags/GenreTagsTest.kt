@@ -244,6 +244,11 @@ class GenreTagsTest {
     fun aNumberOutsideTheTableIsNoGenre() {
         assertEquals("Blues", GenreTags.ofNumber(0))
         assertEquals("Rock", GenreTags.ofNumber(17))
-        for (number in listOf(-1, 126, 254, 65_534)) assertNull(GenreTags.ofNumber(number))
+        assertEquals("Goa", GenreTags.ofNumber(126))
+        assertEquals("Heavy Metal", GenreTags.ofNumber(137))
+        assertEquals("Psybient", GenreTags.ofNumber(191))
+        assertEquals(listOf("Heavy Metal"), GenreTags.split("(137)"))
+        assertEquals(listOf("Heavy Metal"), GenreTags.split("137"))
+        for (number in listOf(-1, 192, 254, 65_534)) assertNull(GenreTags.ofNumber(number))
     }
 }

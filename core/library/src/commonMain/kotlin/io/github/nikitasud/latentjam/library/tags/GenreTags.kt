@@ -323,7 +323,7 @@ public object GenreTags {
     private const val MAX_COMMENT_COUNT = 512
     private const val MAX_SANE_U32 = Int.MAX_VALUE - 8
 
-    /** The ID3v1 genre table (0–79) plus the universally adopted Winamp extensions (80–125). */
+    /** The ID3v1 genre table (0–79) plus the Winamp extensions (80–191), the later ones as Media3's Id3Util has them. */
     private val ID3V1_GENRES = listOf(
         "Blues", "Classic Rock", "Country", "Dance", "Disco", "Funk", "Grunge", "Hip-Hop",
         "Jazz", "Metal", "New Age", "Oldies", "Other", "Pop", "R&B", "Rap",
@@ -344,5 +344,15 @@ public object GenreTags {
         "Slow Jam", "Club", "Tango", "Samba", "Folklore", "Ballad", "Power Ballad",
         "Rhythmic Soul", "Freestyle", "Duet", "Punk Rock", "Drum Solo", "A cappella",
         "Euro-House", "Dance Hall",
+        "Goa", "Drum & Bass", "Club-House", "Hardcore", "Terror", "Indie", "BritPop", "Afro-Punk",
+        "Polsk Punk", "Beat", "Christian Gangsta Rap", "Heavy Metal", "Black Metal", "Crossover",
+        "Contemporary Christian", "Christian Rock", "Merengue", "Salsa", "Thrash Metal", "Anime",
+        "Jpop", "Synthpop", "Abstract", "Art Rock", "Baroque", "Bhangra", "Big beat", "Breakbeat",
+        "Chillout", "Downtempo", "Dub", "EBM", "Eclectic", "Electro", "Electroclash", "Emo",
+        "Experimental", "Garage", "Global", "IDM", "Illbient", "Industro-Goth", "Jam Band",
+        "Krautrock", "Leftfield", "Lounge", "Math Rock", "New Romantic", "Nu-Breakz", "Post-Punk",
+        "Post-Rock", "Psytrance", "Shoegaze", "Space Rock", "Trop Rock", "World Music",
+        "Neoclassical", "Audiobook", "Audio theatre", "Neue Deutsche Welle", "Podcast",
+        "Indie-Rock", "G-Funk", "Dubstep", "Garage Rock", "Psybient",
     )
 }

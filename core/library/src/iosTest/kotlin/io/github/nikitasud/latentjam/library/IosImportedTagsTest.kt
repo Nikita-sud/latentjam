@@ -234,7 +234,7 @@ class IosImportedTagsTest {
 
     @Test
     fun aNumericGenreThatNamesNothingIsNoGenre() {
-        for (value in listOf(numericGenre(0, 0), numericGenre(0, 127), numericGenre(1, 44), numericGenre(18))) {
+        for (value in listOf(numericGenre(0, 0), numericGenre(0, 193.toByte()), numericGenre(1, 44), numericGenre(18))) {
             assertNull(scanned("song.m4a", m4aWith(value)).genre)
         }
     }
