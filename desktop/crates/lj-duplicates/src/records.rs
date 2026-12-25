@@ -124,7 +124,7 @@ mod tests {
         assert_eq!(merges(&dir).survivor("a"), "b");
         remember_merges(&dir, &[("c".into(), "d".into())]).unwrap();
         let map = merges(&dir);
-        assert_eq!((map.survivor("a"), map.survivor("c")), ("b", "d"));
+        assert_eq!([map.survivor("a"), map.survivor("c")], ["b", "d"]);
 
         fs::write(
             dir.join(DUPLICATE_DISMISSALS_FILE),
