@@ -484,3 +484,52 @@ fn a_long_preset_name_is_whole_in_the_question_before_its_deletion() {
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The open folder's name has room however deep it lies: the first folders of the trail give way.
+#[test]
+fn a_deep_folders_trail_keeps_the_open_folders_name() {
+    use super::library_shots::{show, song};
+    let root = scratch("fits-trail");
+    let r = renderer();
+    let mut a = window(&root);
+    let trail = [
+        "Recorded from the radio",
+        "Concerts of the summer",
+        "Second evening",
+        "Before the interval",
+    ];
+    let deep = song(&trail.join("/"), "Deep", &["Ann"], "First", 1, 2001);
+    show(
+        &mut a,
+        vec![deep, song("Loose", "Near", &["Bob"], "Second", 1, 2002)],
+    );
+    let mut node = crate::app::extra::folder_top(&a.lib.tree);
+    for name in trail {
+        let next = node.folders.iter().find(|n| n.name() == name).cloned();
+        node = next.unwrap_or_else(|| panic!("no folder {name:?}"));
+    }
+    let _ = a.update(Message::Go(Page::Folder(node.key.clone())));
+    let open = trail[3];
+    let ty = BODY.weight(SEMIBOLD);
+    let shows = |laid: &Laid, words: &str| laid.texts.iter().any(|(t, ..)| t == words);
+    for width in [1280.0, 700.0, 560.0] {
+        a.size = Size::new(width, 600.0);
+        let laid = Laid::of(&r, &a);
+        // The header says the name too, in larger letters.
+        let room = (laid.texts.iter())
+            .filter(|(t, b, _)| t == open && b.height < 25.0)
+            .map(|(_, b, _)| b.width)
+            .fold(0.0, f32::max);
+        let need = width_of(open, ty).min(120.0);
+        assert!(room + SLACK >= need, "{width}: {room} of {need}");
+        // All of the trail in a wide window, its start behind "…" in the narrowest.
+        if width > 1000.0 {
+            assert!(trail.iter().all(|t| shows(&laid, t)));
+            assert!(!shows(&laid, "\u{2026}"));
+        } else if width < 600.0 {
+            assert!(!shows(&laid, trail[0]) && shows(&laid, "\u{2026}"));
+        }
+    }
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -18,7 +18,7 @@ use crate::theme::{size, BODY, SECONDARY};
 use crate::ui::components::{icon_button_under, label, tip};
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::Frame;
-use crate::ui::widgets::clip::clip;
+use crate::ui::widgets::clip::{clip, width_of};
 use crate::ui::widgets::row::anchor;
 
 const CRUMB: f32 = 40.0;
@@ -122,8 +122,9 @@ fn view_switch<'a>(app: &'a App) -> El<'a> {
     .into()
 }
 
-/// The trail back up: ← Folders › Music › Rock.
-fn crumb<'a>(app: &'a App) -> El<'a> {
+/// The trail back up: ← Folders › Music › Rock. Where it is longer than the page, the folders at
+/// its start give way to one "…", which opens the last of them.
+fn crumb<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let p = app.look.p;
     let mut r = row![icon_button_under(
         Icon::ArrowBack,
@@ -150,28 +151,48 @@ fn crumb<'a>(app: &'a App) -> El<'a> {
         let tree = app.x.folder_tree.as_ref().map(|t| t.2.clone());
         let tree = tree.unwrap_or_else(|| app.lib.tree.clone());
         let trail = tree.trail(node);
-        let last = trail.len().saturating_sub(1);
         // "Folders" is the top already: the trail starts below it.
         let top = crate::app::extra::folder_top(&tree);
         let skip = trail
             .iter()
             .position(|n| n.key == top.key)
             .map_or(0, |i| i + 1);
-        for (k, n) in trail.iter().enumerate().skip(skip) {
-            if n.path.is_empty() {
-                continue;
+        let below: Vec<(String, String)> = (trail.iter().skip(skip))
+            .filter(|n| !n.path.is_empty())
+            .map(|n| match n.name() {
+                "" => (n.path.clone(), n.key.clone()),
+                name => (name.to_string(), n.key.clone()),
+            })
+            .collect();
+        if let Some(((name, _), above)) = below.split_last() {
+            let ty = BODY.weight(crate::theme::SEMIBOLD);
+            // A link, the arrow before it and the gaps.
+            let link_w = |words: &str| 4.0 + 18.0 + 4.0 + width_of(words, BODY) + 4.0;
+            let start = 32.0 + 4.0 + width_of(s::tab_folders(), BODY) + 4.0;
+            // The open folder's name has its own width, or this much of it.
+            let open = 4.0 + 18.0 + 4.0 + width_of(name, ty).min(120.0);
+            let room = f.list_width(false) - 12.0 - start - open;
+            let mut wide: f32 = above.iter().map(|(name, _)| link_w(name)).sum();
+            let mut hidden = 0;
+            while hidden < above.len() && wide > room {
+                if hidden == 0 {
+                    wide += link_w("\u{2026}");
+                }
+                wide -= link_w(&above[hidden].0);
+                hidden += 1;
             }
-            r = r.push(icon(Icon::ChevronRight, 18.0, p.dim, false));
-            let name = if n.name().is_empty() {
-                n.path.clone()
-            } else {
-                n.name().to_string()
-            };
-            if k == last {
-                r = r.push(clip(name, BODY.weight(crate::theme::SEMIBOLD)).color(p.on));
-            } else {
-                r = r.push(link(name, Page::Folder(n.key.clone())));
+            let more = hidden.checked_sub(1).map(|n| ("\u{2026}", &above[n].1));
+            let shown = above[hidden..]
+                .iter()
+                .map(|(name, key)| (name.as_str(), key));
+            for (name, key) in more.into_iter().chain(shown) {
+                r = r
+                    .push(icon(Icon::ChevronRight, 18.0, p.dim, false))
+                    .push(link(name.to_string(), Page::Folder(key.clone())));
             }
+            r = r
+                .push(icon(Icon::ChevronRight, 18.0, p.dim, false))
+                .push(clip(name.clone(), ty).color(p.on));
         }
     }
     container(r)
@@ -267,7 +288,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         .center_y(Length::Fixed(ACTIONS))
         .into();
         let block: El<'a> = if matches!(app.page, Page::Folder(_)) {
-            column![crumb(app), actions].into()
+            column![crumb(app, f), actions].into()
         } else {
             actions
         };
