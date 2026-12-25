@@ -2829,7 +2829,11 @@ internal class IosPlaybackController(
         if (mediaPlayer.playbackState != MPMusicPlaybackState.MPMusicPlaybackStateStopped) return
         if (uptimeSeconds() - requestedAt < MEDIA_PLAYER_START_GRACE_S) return
 
-        queue.getOrNull(queueIndex)?.let { mediaStartRefusedIds += it.id }
+        queue.getOrNull(queueIndex)?.let { refused ->
+            mediaStartRefusedIds += refused.id
+            // Said as for a file that cannot be read: without a word the song is silent, and then another one plays.
+            mutablePlaybackFailures.tryEmit(PlaybackFailure(refused.id, unsupportedFormat = false, title = refused.title))
+        }
         pendingAdvance.invalidate()
         // Nothing this row reports later can belong to the attempt that just ended.
         ++playbackItemGeneration
