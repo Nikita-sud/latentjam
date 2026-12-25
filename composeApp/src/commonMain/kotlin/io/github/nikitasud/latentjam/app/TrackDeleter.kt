@@ -20,6 +20,8 @@ data class TrackDeleteReport(
     val cancelled: Int = 0,
     /** The songs whose files were deleted, as far as they are known by name: none after the process was restarted. */
     val deletedIds: Set<TrackId> = emptySet(),
+    /** All the songs the request was for, known as [deletedIds] are. */
+    val requestedIds: Set<TrackId> = emptySet(),
 ) {
     val total: Int get() = deleted + denied + failed + cancelled
     val isSilent: Boolean get() = deleted == 0 && denied == 0 && failed == 0

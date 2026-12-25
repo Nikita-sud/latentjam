@@ -110,7 +110,7 @@ internal object DuplicateMerges {
         deleting: Boolean = false,
     ): Unit = updateLock.withLock {
         if (merged.isEmpty()) return@withLock
-        if (deleting) awaitingDeletion = merged
+        if (deleting) awaitingDeletion = awaitingDeletion + merged
         settings.writeDuplicateMergesPayload(remember(settings.readDuplicateMergesPayload(), merged))
     }
 
@@ -118,10 +118,15 @@ internal object DuplicateMerges {
      * A request to delete files has ended, and the files of [deleted] are gone. While the system asked the listener
      * their copies were still tracks of the library, neither hidden nor gone, and any look at it meanwhile dropped
      * their merges ([forgetShownIn]): stored again here. The merge of a copy that was not deleted stays dropped.
+     * [requested] are all the tracks this request was for: another one, of a second window, may still be under way.
      */
-    suspend fun deletionEndedIn(settings: AppSettings, deleted: Set<TrackId>): Unit = updateLock.withLock {
+    suspend fun deletionEndedIn(
+        settings: AppSettings,
+        requested: Set<TrackId>,
+        deleted: Set<TrackId>,
+    ): Unit = updateLock.withLock {
         val gone = awaitingDeletion.filter { (copy, _) -> copy in deleted }
-        awaitingDeletion = emptyList()
+        awaitingDeletion = awaitingDeletion.filterNot { (copy, _) -> copy in requested }
         if (gone.isEmpty()) return@withLock
         settings.writeDuplicateMergesPayload(remember(settings.readDuplicateMergesPayload(), gone))
     }

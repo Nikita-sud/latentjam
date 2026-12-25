@@ -94,8 +94,8 @@ internal class TrackDeleteViewModel(context: Context, handle: SavedStateHandle) 
     /** [request]'s report with the songs it deleted, for its one delivery. */
     fun reportOf(request: DeleteRequest): TrackDeleteReport {
         val deleted = request.deletedUris.mapNotNullTo(HashSet()) { idsByUri[it] }
-        request.uris.forEach { idsByUri.remove(it) }
-        return request.report.copy(deletedIds = deleted)
+        val requested = request.uris.mapNotNullTo(HashSet()) { idsByUri.remove(it) }
+        return request.report.copy(deletedIds = deleted, requestedIds = requested)
     }
 }
 

@@ -72,6 +72,7 @@ actual fun rememberTrackDeleter(
                         deleted = removed.size,
                         failed = safeRelatives.size - removed.size,
                         deletedIds = removed,
+                        requestedIds = safeRelatives.mapTo(HashSet()) { TrackId(it) },
                     )
                 }
                 currentOnResult.value(report)

@@ -125,13 +125,29 @@ internal class DuplicateMergesTest {
         DuplicateMerges.forgetShownIn(settings, library, hidden = { emptySet() }, gone = { emptySet() })
         assertEquals(id("gone"), DuplicateMerges.read(settings).survivorOf(id("gone")))
 
-        DuplicateMerges.deletionEndedIn(settings, setOf(id("gone")))
+        DuplicateMerges.deletionEndedIn(settings, setOf(id("gone"), id("spared")), setOf(id("gone")))
         assertEquals(id("kept"), DuplicateMerges.read(settings).survivorOf(id("gone")))
         assertEquals(id("spared"), DuplicateMerges.read(settings).survivorOf(id("spared")))
 
         // The copy that was spared is a track of its own: deleted later, it went nowhere.
-        DuplicateMerges.deletionEndedIn(settings, setOf(id("spared")))
+        DuplicateMerges.deletionEndedIn(settings, setOf(id("spared")), setOf(id("spared")))
         assertEquals(id("spared"), DuplicateMerges.read(settings).survivorOf(id("spared")))
+    }
+
+    @Test
+    fun aDeletionThatEndsLeavesTheMergesOfTheOthersUnderWay() = runTest {
+        // One merge waits for the system's answer; another, and a song that no merge named, are deleted meanwhile.
+        val settings = MergeSettings()
+        val library = listOf("one", "two", "other", "kept").map { TrackDescriptor(id = id(it), title = it) }
+        DuplicateMerges.rememberIn(settings, merged("one" to "kept"), deleting = true)
+        DuplicateMerges.rememberIn(settings, merged("two" to "kept"), deleting = true)
+        DuplicateMerges.forgetShownIn(settings, library, hidden = { emptySet() }, gone = { emptySet() })
+
+        for (copy in listOf("other", "two", "one")) {
+            DuplicateMerges.deletionEndedIn(settings, setOf(id(copy)), setOf(id(copy)))
+        }
+        assertEquals(id("kept"), DuplicateMerges.read(settings).survivorOf(id("one")))
+        assertEquals(id("kept"), DuplicateMerges.read(settings).survivorOf(id("two")))
     }
 
     private class MergeSettings : AppSettings by GenreEnrichmentTest.MemorySettings() {
