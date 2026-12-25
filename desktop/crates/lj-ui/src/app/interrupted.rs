@@ -193,13 +193,21 @@ fn all_whole(tr: &TagRecovery, records: &[&JournalRecord], path: Option<&Path>) 
     })
 }
 
-/// Where `record`'s file is: the path its record kept, else the library's.
+/// Where `record`'s file is: the path its record kept, else the library's. A record keeps text, in
+/// which a name that is no Unicode has U+FFFD for what it could not say: then the library's path
+/// counts first, and the id's own while the library is not read yet.
 fn path_of(record: &JournalRecord, paths: &HashMap<String, PathBuf>) -> Option<PathBuf> {
-    record
-        .path
-        .as_ref()
-        .map(PathBuf::from)
-        .or_else(|| paths.get(&record.target).cloned())
+    let kept = record.path.as_ref().map(PathBuf::from);
+    let exact = |text: &String| !text.contains(char::REPLACEMENT_CHARACTER);
+    if record.path.as_ref().is_some_and(exact) {
+        return kept;
+    }
+    (paths.get(&record.target).cloned())
+        .or_else(|| {
+            kept.as_ref()
+                .and_then(|_| lj_core::pathcodec::decode(&record.target))
+        })
+        .or(kept)
 }
 
 /// Reads the open records (TagWriteCoordinator.kt:334 `refreshRecovery`): first the sweep of
@@ -711,11 +719,7 @@ impl App {
                     .iter()
                     .filter(|r| seen.insert(r.target.clone()))
                     .filter_map(|r| {
-                        let path = r
-                            .path
-                            .as_ref()
-                            .map(PathBuf::from)
-                            .or_else(|| paths.get(&r.target).cloned())?;
+                        let path = path_of(r, &paths)?;
                         Some((r.target.clone(), path))
                     })
                     .collect();
@@ -839,6 +843,24 @@ mod tests {
 
     fn set(keys: &[&str]) -> HashSet<String> {
         keys.iter().map(|k| k.to_string()).collect()
+    }
+
+    /// A name that is no Unicode (an old disk on Linux): the record's text of it names no file.
+    #[test]
+    fn a_file_is_looked_for_by_its_real_name_when_the_record_could_not_write_it() {
+        let real = PathBuf::from("/m/as the library has it.mp3");
+        let library: HashMap<String, PathBuf> = [("/m/id.mp3".to_string(), real.clone())].into();
+        let mut r = record("w1", "/m/id.mp3", JournalState::PatchPrepared);
+        r.path = Some("/m/caf\u{FFFD}.mp3".into());
+        assert_eq!(path_of(&r, &library), Some(real.clone()));
+        // At the start, before the library is read.
+        let by_id = lj_core::pathcodec::decode("/m/id.mp3");
+        assert_eq!(path_of(&r, &HashMap::new()), by_id);
+        r.path = Some("/m/whole.mp3".into());
+        assert_eq!(path_of(&r, &library), Some("/m/whole.mp3".into()));
+        r.path = None;
+        assert_eq!(path_of(&r, &library), Some(real));
+        assert_eq!(path_of(&r, &HashMap::new()), None);
     }
 
     // InterruptedSavesTest.kt: eachWaitingFileIsNamedOnceAndMarkedWhenItIsBeingRepaired. Unlike
