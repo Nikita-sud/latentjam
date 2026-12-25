@@ -592,6 +592,45 @@ fn in_a_narrow_window_no_key_reaches_the_page_under_the_panel() {
     assert_eq!(hidden(&a), 1);
 }
 
+/// The search field is on the page in a narrow window: whatever asks for a search shows it.
+#[test]
+fn a_search_asked_for_under_the_panel_or_the_big_player_is_seen() {
+    let root = scratch("rescan-narrow-search");
+    let r = renderer();
+    let mut a = window(&root, six());
+    a.search_run_all();
+    let _ = a.update(Message::SearchInput("Ann".into()));
+    a.search_run_all();
+    let count = s::search_count(2);
+    queue(&mut a, &["A", "B", "C"], 0);
+    a.size = Size::new(700.0, 600.0);
+    a.panel = Some(Panel::Queue);
+    assert!(!shows(&a, &r, &count));
+    key(&mut a, Action::Search);
+    assert_eq!((&a.page, a.panel), (&Page::Search, None));
+    assert_eq!(a.search, "Ann", "what was typed stays");
+    assert!(shows(&a, &r, &count));
+
+    // "Playing from" a search, clicked where the page is covered.
+    a.ps.source = Some(Arc::new(lj_player::QueueSource::named(
+        QueueSourceKind::Search,
+        "Ann",
+    )));
+    a.panel = Some(Panel::Lyrics);
+    let _ = a.update(Message::OpenSource);
+    assert!(a.panel.is_none() && shows(&a, &r, &count));
+    let _ = a.update(Message::BigPlayer(true));
+    assert!(a.big);
+    let _ = a.update(Message::OpenSource);
+    assert!(!a.big && shows(&a, &r, &count));
+
+    // Beside the page, the panel stays.
+    a.size = Size::new(1280.0, 900.0);
+    a.panel = Some(Panel::Queue);
+    key(&mut a, Action::Search);
+    assert_eq!(a.panel, Some(Panel::Queue));
+}
+
 /// The way back is seen: it uncovers the page first, and only then goes to the one before.
 #[test]
 fn back_in_a_narrow_window_closes_the_panel_before_it_leaves_the_page() {

@@ -789,8 +789,9 @@ impl App {
                 if self.page != Page::Search {
                     self.back.push((self.page.clone(), self.list.scroll));
                     self.page = Page::Search;
-                    self.big = false;
                 }
+                // "Playing from" asks for a search from the big player too, and beside the panel.
+                self.uncover();
                 self.rebuild();
                 self.scroll_top()
             }
@@ -1005,13 +1006,17 @@ impl App {
 
     // ----- pages and lists -----
 
-    pub(super) fn go(&mut self, page: Page) -> Task<Message> {
-        self.menu = None;
+    /// Closes what has the page's place: the big player, and in a narrow window the panel.
+    fn uncover(&mut self) {
         self.big = false;
         if self.frame().mode == crate::ui::layout::Mode::Narrow {
-            // The panel covers the page in a narrow window: going somewhere closes it.
             self.panel = None;
         }
+    }
+
+    pub(super) fn go(&mut self, page: Page) -> Task<Message> {
+        self.menu = None;
+        self.uncover();
         // Asked for from what was drawn before the library changed: its list, if it is gone.
         let page = (self.still_there(&page))
             .or_else(|| page.section())
@@ -2027,7 +2032,8 @@ impl App {
                     let go = self.go(Page::Search);
                     return Task::batch([go, operation::focus(SEARCH_FIELD)]);
                 }
-                self.big = false;
+                // The field is on the page in a narrow window: it is typed into where it is seen.
+                self.uncover();
                 return operation::focus(SEARCH_FIELD);
             }
             Action::Tab(i) => {
