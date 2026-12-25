@@ -352,7 +352,15 @@ fn main() -> std::process::ExitCode {
         let analysis = analysis.clone();
         let smart = smart.clone();
         let data = dirs.data.clone();
+        let serving = Arc::new(Mutex::new(serving));
         move || {
+            // A start from now on is a new first copy: files handed to this one would be lost.
+            drop(
+                serving
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take(),
+            );
             writing.end();
             // Saves the queue and writes the listen in progress.
             player.shutdown();
@@ -413,10 +421,6 @@ fn main() -> std::process::ExitCode {
         writing,
     };
     let result = lj_ui::run(deps);
-    // The window is closed and the program is ending: a start from now on is a new first copy.
-    if let Some(serving) = serving {
-        serving.end();
-    }
     save_and_end();
     let code = match result {
         Ok(()) => std::process::ExitCode::SUCCESS,

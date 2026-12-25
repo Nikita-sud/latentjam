@@ -24,6 +24,12 @@ command line tools (`codesign`, `iconutil`, `sips`, `hdiutil`, `strip`, `swift`)
 - In `Info.plist`, the audio types the app plays (mp3, flac, ogg, opus, m4a, aac, wav), so Finder
   offers it under Open With and its Dock icon takes dropped files. It does not make itself the
   default player. The files reach the program through `lj_platform::on_files_opened`.
+- The languages: `CFBundleLocalizations` in `Info.plist`, and for each a folder
+  `<language>.lproj` with `InfoPlist.strings`, the sentences macOS shows when it asks whether the app
+  may read a folder. Without them macOS shows its own parts of the app (the file choosers' buttons)
+  in English. A language added to `desktop/crates/lj-ui/i18n/desktop` needs both: the test
+  `desktop/app/tests/macos_languages.rs` fails until then. The translations have not been reviewed by
+  native speakers.
 - The icon. `make-icon.swift` puts the iOS app's square 1024 px master on a rounded plate of
   824 px with clear margins and a shadow, the shape macOS icons have; without that the icon stands
   larger than its neighbours in the Dock on macOS 14 and 15.

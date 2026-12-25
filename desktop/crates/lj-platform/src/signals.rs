@@ -14,20 +14,30 @@ use std::io::{self, Read};
 use std::os::fd::{FromRawFd, OwnedFd, RawFd};
 use std::sync::atomic::{AtomicI32, Ordering};
 
+// Where the system keeps the calling thread's error number.
+#[cfg(target_os = "linux")]
+use libc::__errno_location as errno;
+#[cfg(not(target_os = "linux"))]
+use libc::__error as errno;
+
 const SIGNALS: [libc::c_int; 3] = [libc::SIGTERM, libc::SIGINT, libc::SIGHUP];
 
 /// The pipe's writing end, open for the life of the program.
 static ASKED: AtomicI32 = AtomicI32::new(-1);
 
-/// Only calls a signal handler may make: `signal` and `write`.
+/// Only calls a signal handler may make: `signal` and `write`. Both may set the error number, which
+/// the code this interrupts may be about to read: it gets its own back.
 extern "C" fn asked(signal: libc::c_int) {
-    // SAFETY: both calls are async-signal-safe; the byte outlives the call.
+    // SAFETY: the calls are async-signal-safe; the byte outlives the call; the error number's place
+    // is this thread's own.
     unsafe {
+        let before = *errno();
         if signal != libc::SIGHUP {
             libc::signal(libc::SIGTERM, libc::SIG_DFL);
             libc::signal(libc::SIGINT, libc::SIG_DFL);
         }
         libc::write(ASKED.load(Ordering::Relaxed), [0u8].as_ptr().cast(), 1);
+        *errno() = before;
     }
 }
 
@@ -175,6 +185,20 @@ mod tests {
             drop(self.child.stdin.take());
             self.child.wait().unwrap().signal()
         }
+    }
+
+    /// The handler called as a function: this process has no pipe, so its `write` fails and sets
+    /// an error number. SIGHUP, for which it changes no signal of the process.
+    #[test]
+    fn the_code_a_signal_interrupts_keeps_its_error_number() {
+        assert_eq!(ASKED.load(Ordering::Relaxed), -1);
+        // SAFETY: this thread's own error number; the handler may be called from anywhere.
+        let after = unsafe {
+            *errno() = libc::ENOENT;
+            asked(libc::SIGHUP);
+            *errno()
+        };
+        assert_eq!(after, libc::ENOENT);
     }
 
     #[test]

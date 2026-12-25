@@ -1,0 +1,7 @@
+/* Copyright (c) 2026 LatentJam Project. SPDX-License-Identifier: Apache-2.0 */
+/* Shown when macOS asks whether the app may read a folder. The same words as in Info.plist.in. */
+"NSDesktopFolderUsageDescription" = "LatentJam reads the music in folders you add to its library.";
+"NSDocumentsFolderUsageDescription" = "LatentJam reads the music in folders you add to its library.";
+"NSDownloadsFolderUsageDescription" = "LatentJam reads the music in folders you add to its library.";
+"NSRemovableVolumesUsageDescription" = "LatentJam reads the music in folders you add to its library.";
+"NSNetworkVolumesUsageDescription" = "LatentJam reads the music in folders you add to its library.";

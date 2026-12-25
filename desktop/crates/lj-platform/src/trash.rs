@@ -37,12 +37,50 @@ pub(crate) mod keep {
     use std::path::{Path, PathBuf};
 
     const MARK: &str = ".latentjam-keep-";
+    /// The longest name a file may have, in UTF-16 units.
+    const LONGEST: usize = 255;
 
-    /// `NAME.latentjam-keep-PID` beside `path`.
+    /// `NAME.latentjam-keep-PID` beside `path`; of a NAME too long for that, [`shorter`].
     pub(crate) fn name(path: &Path, pid: u32) -> PathBuf {
-        let mut name = path.file_name().map(OsString::from).unwrap_or_default();
-        name.push(format!("{MARK}{pid}"));
+        let own = path.file_name().unwrap_or_default();
+        let tail = format!("{MARK}{pid}");
+        let room = LONGEST - tail.len();
+        let mut name = if units(&own.to_string_lossy()) > room {
+            OsString::from(shorter(own, room))
+        } else {
+            own.to_os_string()
+        };
+        name.push(tail);
         path.with_file_name(name)
+    }
+
+    /// `own` in at most `room` units: its beginning, `~` and a number made of the whole name, so
+    /// that no two names become one, and its ending (".flac"). [`parse`] gives this as the file's
+    /// own name, and a file that has no other name left gets it: shorter, but the same music.
+    fn shorter(own: &OsStr, room: usize) -> String {
+        let words = own.to_string_lossy();
+        let (stem, ending) = match words.rfind('.') {
+            Some(at) if words.len() - at <= 16 => words.split_at(at),
+            _ => (&*words, ""),
+        };
+        let end = format!(
+            "~{}{ending}",
+            crate::instance::key_of(own.as_encoded_bytes())
+        );
+        let mut left = room - units(&end);
+        let mut short = String::new();
+        for c in stem.chars() {
+            let Some(rest) = left.checked_sub(c.len_utf16()) else {
+                break;
+            };
+            left = rest;
+            short.push(c);
+        }
+        short + &end
+    }
+
+    fn units(name: &str) -> usize {
+        name.encode_utf16().count()
     }
 
     /// The file's own name and the process of a second name, or `None` for any other name.
@@ -74,6 +112,24 @@ pub(crate) mod keep {
             Some(false) => Action::Leave,
         }
     }
+}
+
+/// `full`, an absolute Windows path without `.`, `..` or `/` in it, in the form the system takes at
+/// any length: `\\?\C:\…`, `\\?\UNC\server\…`. The plain form ends at 259 units. A path in this
+/// form already, one to a device (`\\.\…`) and one that is not absolute stay as they are.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn long_form(full: &[u16]) -> Vec<u16> {
+    const SEP: u16 = b'\\' as u16;
+    const COLON: u16 = b':' as u16;
+    const QUERY: u16 = b'?' as u16;
+    const DOT: u16 = b'.' as u16;
+    let (before, rest) = match full {
+        [SEP, SEP, QUERY | DOT, SEP, ..] => ("", full),
+        [SEP, SEP, rest @ ..] => (r"\\?\UNC\", rest),
+        [_, COLON, SEP, ..] => (r"\\?\", full),
+        _ => ("", full),
+    };
+    before.encode_utf16().chain(rest.iter().copied()).collect()
 }
 
 /// Whether this build moves files to the Trash at all. On Windows since the automatic checks
@@ -208,6 +264,68 @@ mod tests {
         assert_eq!(keep::action(Some(true)), keep::Action::Remove);
         assert_eq!(keep::action(None), keep::Action::PutBack);
         assert_eq!(keep::action(Some(false)), keep::Action::Leave);
+    }
+
+    /// 255 units is the longest name a file may have, its second name included.
+    #[test]
+    fn a_second_name_of_a_long_name_fits_is_known_and_is_no_other_files() {
+        let units = |p: &Path| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .encode_utf16()
+                .count()
+        };
+        let pid = 4_000_000_001;
+        for letter in ["a", "я", "𝄞"] {
+            let each = letter.encode_utf16().count();
+            let long = |last: &str| {
+                let own = format!("{}{last}.flac", letter.repeat(248 / each));
+                Path::new("/m").join(own)
+            };
+            let (one, other) = (keep::name(&long("1"), pid), keep::name(&long("2"), pid));
+            assert!(units(&one) <= 255 && units(&other) <= 255, "{one:?}");
+            assert_ne!(one, other);
+            assert_eq!(one, keep::name(&long("1"), pid));
+            assert_eq!(one.parent(), Some(Path::new("/m")));
+            let (own, of) = keep::parse(one.file_name().unwrap()).expect("known");
+            assert_eq!(of, pid);
+            let own = own.into_string().unwrap();
+            assert!(own.starts_with(&letter.repeat(80)), "{own}");
+            assert!(own.ends_with(".flac"), "{own}");
+        }
+        // The longest name that needs no shortening, and one unit more.
+        let room = 255 - ".latentjam-keep-1".len();
+        let fits = "b".repeat(room);
+        let at = keep::name(&Path::new("/m").join(&fits), 1);
+        assert_eq!(units(&at), 255);
+        assert_eq!(
+            keep::parse(at.file_name().unwrap()),
+            Some((fits.clone().into(), 1))
+        );
+        let at = keep::name(&Path::new("/m").join(fits + "b"), 1);
+        assert_eq!(units(&at), 255);
+    }
+
+    #[test]
+    fn a_path_gets_the_form_without_a_limit_once() {
+        let long = |path: &str| {
+            let units: Vec<u16> = path.encode_utf16().collect();
+            String::from_utf16(&long_form(&units)).unwrap()
+        };
+        assert_eq!(long(r"C:\m\a.flac"), r"\\?\C:\m\a.flac");
+        assert_eq!(long(r"\\nas\music\a.flac"), r"\\?\UNC\nas\music\a.flac");
+        for same in [
+            r"\\?\C:\m\a.flac",
+            r"\\?\UNC\nas\music\a.flac",
+            r"\\.\pipe\x",
+            r"m\a.flac",
+            r"\m\a.flac",
+            r"C:a.flac",
+            "",
+        ] {
+            assert_eq!(long(same), same);
+        }
     }
 
     #[test]

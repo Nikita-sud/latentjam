@@ -4,6 +4,31 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <!-- The languages of the window (desktop/crates/lj-ui/i18n/desktop, and English). macOS shows
+         its own parts of the app, such as the buttons of the file choosers, in one of these only.
+         Each has a folder here with the sentences at the end of this file. -->
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>en</string>
+        <string>ar</string>
+        <string>de</string>
+        <string>es</string>
+        <string>fr</string>
+        <string>he</string>
+        <string>hi</string>
+        <string>id</string>
+        <string>it</string>
+        <string>ja</string>
+        <string>ko</string>
+        <string>pl</string>
+        <string>pt-BR</string>
+        <string>pt-PT</string>
+        <string>ro</string>
+        <string>ru</string>
+        <string>tr</string>
+        <string>uk</string>
+        <string>zh-Hans</string>
+    </array>
     <key>CFBundleDisplayName</key><string>LatentJam</string>
     <key>CFBundleName</key><string>LatentJam</string>
     <key>CFBundleExecutable</key><string>latentjam</string>
@@ -64,7 +89,8 @@
     </array>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
-    <!-- Shown when the system asks whether the app may read a protected folder the user added. -->
+    <!-- Shown when the system asks whether the app may read a protected folder the user added.
+         The other languages' words are in <language>.lproj/InfoPlist.strings beside this file. -->
     <key>NSDesktopFolderUsageDescription</key><string>LatentJam reads the music in folders you add to its library.</string>
     <key>NSDocumentsFolderUsageDescription</key><string>LatentJam reads the music in folders you add to its library.</string>
     <key>NSDownloadsFolderUsageDescription</key><string>LatentJam reads the music in folders you add to its library.</string>
