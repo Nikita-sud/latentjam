@@ -312,6 +312,10 @@ enum Meta {
     Picture(Option<[u8; 3]>),
 }
 
+/// The note of a file without a picture. Its number goes up whenever [`lj_tags::read_cover`] finds
+/// pictures it did not find before, so files noted by an older version are looked at once more.
+const NO_PICTURE: &str = "none 2";
+
 fn meta_path(dir: &Path, key: FileKey) -> PathBuf {
     dir.join(format!("{:016x}.meta", key.0))
 }
@@ -322,7 +326,7 @@ fn read_meta(dir: &Path, key: FileKey) -> Option<Meta> {
     let mut s = String::new();
     f.read_to_string(&mut s).ok()?;
     let s = s.trim();
-    if s == "none" {
+    if s == NO_PICTURE {
         return Some(Meta::NoPicture);
     }
     let rest = s.strip_prefix("picture ")?;
@@ -339,7 +343,7 @@ fn read_meta(dir: &Path, key: FileKey) -> Option<Meta> {
 
 fn write_meta(dir: &Path, key: FileKey, meta: Meta) {
     let s = match meta {
-        Meta::NoPicture => "none".to_string(),
+        Meta::NoPicture => NO_PICTURE.to_string(),
         Meta::Picture(None) => "picture -".to_string(),
         Meta::Picture(Some([r, g, b])) => format!("picture {r:02x}{g:02x}{b:02x}"),
     };
@@ -939,6 +943,49 @@ mod tests {
         assert_eq!(trim_to(&dir, 150, day(90)), 1);
         assert!(today.exists() && !week.exists() && used.exists() && other.exists());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An older version found no picture in some files that have one.
+    #[test]
+    fn a_file_noted_without_a_picture_by_an_older_version_is_looked_at_once_more() {
+        let root = std::env::temp_dir().join(format!("lj-covers-noted-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([200, 30, 30, 255]))
+            .write_to(&mut io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        // The ID3v2.2 tag of an old iTunes, with a picture alone.
+        let mut frame = b"\0PNG\x03\0".to_vec();
+        frame.extend(&png);
+        let mut tag = b"PIC".to_vec();
+        tag.extend(&(frame.len() as u32).to_be_bytes()[1..]);
+        tag.extend(&frame);
+        let size = tag.len();
+        let mut file = b"ID3\x02\0\0\0\0".to_vec();
+        file.extend([(size >> 7) as u8, (size & 0x7F) as u8]);
+        file.extend(&tag);
+        file.extend(b"\xff\xfb\x90\x64");
+        file.resize(file.len() + 600, 0);
+        let job = Job {
+            thumb: Thumb {
+                key: FileKey(9),
+                px: 8,
+                radius: 0,
+            },
+            path: root.join("old.mp3"),
+            accent: false,
+            plain: false,
+        };
+        fs::write(&job.path, &file).unwrap();
+        fs::write(meta_path(&root, FileKey(9)), "none").unwrap();
+        let done = run(&job, &root, &mut false).unwrap();
+        assert!(done.iter().any(|d| matches!(d, Done::Image { .. })));
+        assert!(matches!(
+            read_meta(&root, FileKey(9)),
+            Some(Meta::Picture(_))
+        ));
+        fs::remove_dir_all(&root).unwrap();
     }
 
     /// A file that could not be read just then is not remembered as one without a picture.
