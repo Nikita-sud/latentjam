@@ -425,7 +425,7 @@ impl App {
     /// The page is open and on screen.
     pub fn map_in_view(&self) -> bool {
         self.page == Page::Map
-            && !self.big
+            && !self.page_hidden()
             && self
                 .x
                 .window_shown
@@ -468,7 +468,7 @@ impl App {
     /// The page shows the analysis' progress: its status is wanted at once.
     pub fn map_indexing(&self) -> bool {
         self.page == Page::Map
-            && !self.big
+            && !self.page_hidden()
             && self.map.model.is_none()
             && matches!(self.map_phase(), MapPhase::Indexing { .. })
     }
@@ -900,7 +900,7 @@ impl App {
         mods: iced::keyboard::Modifiers,
     ) -> Option<Key> {
         if self.page != Page::Map
-            || self.big
+            || self.page_hidden()
             || self.menu.is_some()
             || self.x.dialog.is_some()
             || self.map.model.is_none()

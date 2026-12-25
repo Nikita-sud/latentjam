@@ -381,9 +381,9 @@ impl App {
         self.clock = clock;
     }
 
-    /// The page is in view: open, not under the big player, the window on screen.
+    /// The page is in view: open, nothing in its place, the window on screen.
     pub fn foryou_in_view(&self) -> bool {
-        self.page == Page::ForYou && !self.big && self.x.window_shown.load(Relaxed)
+        self.page == Page::ForYou && !self.page_hidden() && self.x.window_shown.load(Relaxed)
     }
 
     /// The regions that apply to the loaded library (`requestedWorlds`): found for this very
@@ -1106,7 +1106,7 @@ impl App {
         mods: iced::keyboard::Modifiers,
     ) -> Option<bool> {
         if self.page != Page::ForYou
-            || self.big
+            || self.page_hidden()
             || self.menu.is_some()
             || self.x.dialog.is_some()
             || self.fy.shown.is_none()

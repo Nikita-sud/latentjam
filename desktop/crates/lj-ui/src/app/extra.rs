@@ -1754,11 +1754,11 @@ impl App {
     }
 
     /// What a key acts on: the queue's row or the page's selection, whichever was picked last,
-    /// else the playing track (over the big player the page is out of sight).
+    /// else the playing track (the selection of a page out of sight does not count).
     fn songs_for_key(&mut self) -> Arc<[usize]> {
         if let Some(i) = self.queue_in_hand() {
             self.queue_song(i).into_iter().collect()
-        } else if self.big || self.list.sel.is_empty() {
+        } else if self.page_hidden() || self.list.sel.is_empty() {
             self.playing_song().into_iter().collect()
         } else {
             self.selected_songs()
@@ -1772,7 +1772,7 @@ impl App {
                 None => Task::none(),
             };
         }
-        let cursor = self.list.sel.cursor().filter(|_| !self.big);
+        let cursor = self.list.sel.cursor().filter(|_| !self.page_hidden());
         let song = match cursor.and_then(|n| self.list.sections.row(n)) {
             // A group has no information of its own.
             Some(_) if self.only_group().is_some() => return Task::none(),

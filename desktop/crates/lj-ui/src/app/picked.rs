@@ -228,7 +228,7 @@ impl App {
         mods: iced::keyboard::Modifiers,
     ) -> Option<usize> {
         if self.page != Page::Albums
-            || self.big
+            || self.page_hidden()
             || self.menu.is_some()
             || self.x.dialog.is_some()
             || self.list.sel.is_empty()

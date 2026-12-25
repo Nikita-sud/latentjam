@@ -1140,10 +1140,17 @@ impl App {
 
     /// The analysis' card in Settings, or the list of its failures, is on screen.
     pub fn analysis_on_screen(&self) -> bool {
-        let card =
-            !self.big && self.page == Page::Settings && self.x.section == extra::Section::Smart;
+        let card = !self.page_hidden()
+            && self.page == Page::Settings
+            && self.x.section == extra::Section::Smart;
         card || matches!(self.x.dialog, Some(extra::Dialog::AnalysisFailures))
             || self.map_indexing()
+    }
+
+    /// The page is out of sight: under the big player, or in a narrow window with the queue or the
+    /// lyrics in its place. No key acts on what it has selected then.
+    pub fn page_hidden(&self) -> bool {
+        self.big || (self.panel.is_some() && self.frame().mode == crate::ui::layout::Mode::Narrow)
     }
 
     pub fn frame(&self) -> Frame {

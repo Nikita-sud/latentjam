@@ -1450,11 +1450,14 @@ impl App {
 
     fn toggle(&mut self) {
         if self.ps.track.is_none() && self.ps.queue.is_empty() {
-            if self.picking() {
+            // What a page out of sight has selected is not what the listener asks for.
+            let seen = !self.page_hidden();
+            if seen && self.picking() {
                 let songs = self.selected_songs();
                 return self.play(songs, 0);
             }
-            let at = self.list.sel.cursor().and_then(|n| self.song_place(n));
+            let cursor = self.list.sel.cursor().filter(|_| seen);
+            let at = cursor.and_then(|n| self.song_place(n));
             let songs = self.page_songs();
             self.play(songs, at.unwrap_or(0));
         } else {
@@ -2035,15 +2038,15 @@ impl App {
             Action::Settings => return self.go(Page::Settings),
             Action::AddFolder => return self.update(Message::AddFolder),
             // On For You: the page built again (the phone's pull to refresh).
-            Action::Refresh if self.page == Page::ForYou && !self.big => {
+            Action::Refresh if self.page == Page::ForYou && !self.page_hidden() => {
                 return self.update(Message::ForYou(super::foryou::Fy::Refresh))
             }
             Action::Refresh => return self.update(Message::Refresh),
-            Action::Move(step, _) if self.page == Page::ForYou && !self.big => {
+            Action::Move(step, _) if self.page == Page::ForYou && !self.page_hidden() => {
                 return self.foryou_move(step);
             }
             Action::Move(step, extend) => {
-                if self.big {
+                if self.page_hidden() {
                     return Task::none();
                 }
                 let (cursor, height) = (self.list.sel.cursor(), self.list_height());
@@ -2062,8 +2065,8 @@ impl App {
             Action::Enter => {
                 if let Some(i) = self.queue_in_hand() {
                     self.send(Command::PlayAt(self.ps.queue_row(i)));
-                } else if self.big {
-                    // The page is out of sight.
+                } else if self.page_hidden() {
+                    // Nothing of it is played.
                 } else if self.page == Page::ForYou {
                     return self.foryou_enter();
                 } else if self.list.sel.len() > 1 {
@@ -2079,7 +2082,7 @@ impl App {
                     }
                 }
             }
-            Action::SelectAll if self.big => {}
+            Action::SelectAll if self.page_hidden() => {}
             Action::SelectAll => {
                 let n = self.list.sections.count();
                 self.list.sel.select_all(n);
@@ -2087,19 +2090,19 @@ impl App {
             Action::Delete => {
                 if let Some(i) = self.queue_in_hand() {
                     self.remove_queue_row(i);
-                } else if !self.big {
+                } else if !self.page_hidden() {
                     return self.key_delete();
                 }
             }
             Action::DeleteFromDevice => {
-                if !self.big && lj_platform::trash::AVAILABLE {
+                if !self.page_hidden() && lj_platform::trash::AVAILABLE {
                     return self.key_delete_from_device();
                 }
             }
             Action::Favorite => return self.key_favorite(),
             Action::Info => return self.key_info(),
             Action::EditTags => return self.key_edit(),
-            Action::Rename if self.big => {}
+            Action::Rename if self.page_hidden() => {}
             Action::Rename => return self.key_rename(),
             Action::Focus(_) => {}
             Action::MoveItem(d) if self.pages_open() && self.queue_in_hand().is_none() => {
@@ -2109,7 +2112,7 @@ impl App {
                 let in_playlist = matches!(self.page, Page::Playlist(super::extra::PlRef::User(_)))
                     && !self.x.pl_positions.is_empty()
                     && self.list.sel.len() == 1
-                    && !self.big;
+                    && !self.page_hidden();
                 if in_playlist {
                     if let Some(n) = self.list.sel.cursor() {
                         let to = n as i64 + d as i64;
@@ -2137,9 +2140,12 @@ impl App {
                     self.menu = None;
                 } else if let Some(t) = self.dialog_escape() {
                     return t;
-                } else if !self.big && !self.list.sel.is_empty() {
+                } else if !self.page_hidden() && !self.list.sel.is_empty() {
                     self.list.sel.clear();
-                } else if !self.big && self.page == Page::Search && !self.search.is_empty() {
+                } else if !self.page_hidden()
+                    && self.page == Page::Search
+                    && !self.search.is_empty()
+                {
                     self.search.clear();
                     return self.go_back();
                 } else if self.big {
