@@ -140,6 +140,13 @@ internal class SessionTransportFadesTest {
             }
         }
 
+        /** The last row played out. */
+        fun end() {
+            playbackState = Player.STATE_ENDED
+            listeners.toList().forEach { it.onPlaybackStateChanged(playbackState) }
+            listeners.toList().forEach { it.onIsPlayingChanged(false) }
+        }
+
         /** The track ran out and the player moved on by itself (gapless or a crossfade). */
         fun advanceByItself() {
             index++
@@ -801,6 +808,34 @@ internal class SessionTransportFadesTest {
         advanceTimeBy(200L)
         runCurrent()
         assertEquals(4, rig.exo.index)
+    }
+
+    @Test
+    fun manyNextsAtTheTailSkipOneRowOnceSmartHasPlannedIt() = smartTest {
+        val rig = Rig(this)
+        rig.exo.index = 3
+        repeat(4) { rig.fades.next(deferrable = true, appOp = true) { rig.exo.player.seekToNextMediaItem() } }
+        rig.exo.append("e")
+        rig.exo.append("f")
+        rig.exo.append("g")
+        advanceTimeBy(500L)
+        runCurrent()
+        assertEquals(4, rig.exo.index)
+        assertEquals(listOf(StartCause.SKIP_NEXT to 4), rig.announced)
+    }
+
+    @Test
+    fun aSongThatEndsDropsTheNextWaitingAtTheTail() = smartTest {
+        // The app moves on from the end by itself once SMART has planned: one move, not a second one into the same row.
+        val rig = Rig(this)
+        rig.exo.index = 3
+        rig.fades.next(deferrable = true, appOp = true) { rig.exo.player.seekToNextMediaItem() }
+        rig.exo.end()
+        rig.exo.append("e")
+        advanceTimeBy(500L)
+        runCurrent()
+        assertEquals(3, rig.exo.index)
+        assertEquals(emptyList(), rig.announced)
     }
 
     @Test

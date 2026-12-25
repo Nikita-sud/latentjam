@@ -5,6 +5,7 @@
 package io.github.nikitasud.latentjam.playback
 
 import androidx.media3.common.Player
+import io.github.nikitasud.latentjam.smart.TrackId
 
 /** A seek can buffer without changing the listener's intent to keep playing. */
 internal fun showPauseButton(
@@ -59,6 +60,24 @@ internal class PressesAfterPlay(private val windowMs: Long) {
         return true
     }
 }
+
+/**
+ * Whether a Next key (a headset, most Bluetooth devices) has to wait for the row SMART is about to plan, as the app's
+ * own Next does. With no row after the playing one Media3 withdraws the command, and dropped the press. A song that
+ * ended goes on by itself, so the press adds nothing there; outside SMART, and after a temporary track, no row comes.
+ */
+internal fun nextKeyWaitsForSmart(
+    keyCode: Int,
+    action: Int,
+    repeatCount: Int,
+    mode: ShuffleMode,
+    currentId: String?,
+    hasNext: Boolean,
+    playbackState: Int,
+): Boolean = keyCode == android.view.KeyEvent.KEYCODE_MEDIA_NEXT &&
+    action == android.view.KeyEvent.ACTION_DOWN && repeatCount == 0 &&
+    mode == ShuffleMode.SMART && !hasNext && playbackState != Player.STATE_ENDED &&
+    currentId != null && smartMayPlanFrom(TrackId(currentId))
 
 /**
  * Whether a change of the transport's intent is the player stopping by itself at the end of the row it played

@@ -236,6 +236,15 @@ public class PlaybackService : MediaLibraryService() {
                 pressesAfterPlay.played(nowMs)
                 return true
             }
+            val fades = transportFades
+            if (keyEvent != null && fades != null && nextKeyWaitsForSmart(
+                    keyEvent.keyCode, keyEvent.action, keyEvent.repeatCount, AndroidShuffleModeRegistry.mode.value,
+                    player.currentMediaItem?.mediaId, player.hasNextMediaItem(), player.playbackState,
+                )
+            ) {
+                fades.next(deferrable = true, appOp = true) { playbackPlayer?.seekToNextMediaItem() }
+                return true
+            }
             return super.onMediaButtonEvent(session, controllerInfo, intent)
         }
 

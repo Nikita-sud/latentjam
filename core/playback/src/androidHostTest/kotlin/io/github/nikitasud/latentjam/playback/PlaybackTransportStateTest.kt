@@ -37,6 +37,41 @@ class PlaybackTransportStateTest {
     }
 
     @Test
+    fun aNextKeyWaitsOnlyWhereSmartStillPlansTheRowAfterThisSong() {
+        val next = android.view.KeyEvent.KEYCODE_MEDIA_NEXT
+        val down = android.view.KeyEvent.ACTION_DOWN
+        fun waits(
+            key: Int = next,
+            action: Int = down,
+            repeat: Int = 0,
+            mode: ShuffleMode = ShuffleMode.SMART,
+            id: String? = "1",
+            hasNext: Boolean = false,
+            state: Int = Player.STATE_READY,
+        ) = nextKeyWaitsForSmart(key, action, repeat, mode, id, hasNext, state)
+
+        assertTrue(waits())
+        assertTrue(waits(state = Player.STATE_BUFFERING))
+        // Media3 skips by itself where there is a row, and elsewhere nothing will come.
+        assertFalse(waits(hasNext = true))
+        assertFalse(waits(mode = ShuffleMode.OFF))
+        assertFalse(waits(mode = ShuffleMode.ON))
+        assertFalse(waits(id = null), "an empty queue")
+        assertFalse(waits(id = temporaryTrackId("content://file").value), "SMART plans nothing after a temporary track")
+        assertFalse(waits(state = Player.STATE_ENDED), "a song that ended goes on by itself")
+        assertFalse(waits(action = android.view.KeyEvent.ACTION_UP))
+        assertFalse(waits(repeat = 1))
+        for (key in listOf(
+            android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+            android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            android.view.KeyEvent.KEYCODE_HEADSETHOOK,
+            android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
+        )) {
+            assertFalse(waits(key = key))
+        }
+    }
+
+    @Test
     fun aToggleOnAPlayerThatOffersPlayPlays() {
         // The queue ended, or a controller stopped the player: it still "means to play", and the button shows Play.
         // A toggle read from that stale intent paused instead, and the first press did nothing.

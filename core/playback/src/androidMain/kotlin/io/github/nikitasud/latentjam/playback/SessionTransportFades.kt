@@ -93,8 +93,9 @@ internal class SessionTransportFades(
     private var autoAdvanced = false
 
     /**
-     * The app's Next found no row after the playhead: the change before it (a pick of the last row,
-     * an earlier Next) got there after the app looked. As the app's own Next at the tail does, it
+     * A Next found no row after the playhead. The app's: the change before it (a pick of the last row,
+     * an earlier Next) got there after the app looked. A headset's: SMART has yet to plan the row
+     * ([nextKeyWaitsForSmart]). As the app's own Next at the tail does, it
      * waits for the row planned next — the app plans when it sees the new row — and goes there when
      * it arrives. Any other command, a pause or a transition drops it, and so does a row that comes
      * only after [NEXT_AT_TAIL_WAIT_MS] (SMART had nothing; a song queued by hand later must not be
@@ -138,6 +139,8 @@ internal class SessionTransportFades(
         override fun onPlaybackStateChanged(playbackState: Int) {
             // A stop, an error or the end released the output and its buffer: nothing old is left to guard.
             if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) clearRouteGuard()
+            // The app goes on from the end by itself as soon as SMART has planned: that is the move this Next asked for.
+            if (playbackState == Player.STATE_ENDED) nextAtTail = null
         }
 
         override fun onPositionDiscontinuity(
