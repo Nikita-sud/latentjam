@@ -291,7 +291,8 @@ internal class AndroidTrackIdentities(
         // Evidence whose time is up is dropped by a scan that could still have used it: one that is told of all rows.
         val time = now()
         if (known.values.any { waitedTooLong(it, time) }) return true
-        val renumbered = renumbered(known, sourceAliases, tracks, rowIds)
+        val whereabouts = Whereabouts(known, sourceAliases, tracks)
+        val renumbered = renumbered(known, sourceAliases, tracks, rowIds, whereabouts)
         val ids = tracks.mapTo(HashSet()) { it.id.value }
         var standing = standing(records)
         var back = emptySet<String>()
@@ -314,7 +315,7 @@ internal class AndroidTrackIdentities(
         val tagged = missing.any { it.tags?.releaseTrack != null }
         val sizes = markSizes(missing)
         val unregistered = tracks.any { track ->
-            entryForSource(known, sourceAliases, track.id.value)?.takeIf { sameFile(it, track, rowIds) } == null &&
+            entryForSource(known, sourceAliases, track.id.value)?.takeIf { sameFile(it, track, rowIds, whereabouts) } == null &&
                 (tagged || sizes.mayBe(revision(track).bytes))
         }
         return unregistered || mayBeSuperseded(known, missing, ids, records, standing, back)
@@ -390,20 +391,29 @@ internal class AndroidTrackIdentities(
      *
      * - [RowIds.SAME_DATABASE]: the row is believed, as it always was. An edit in place may change anything.
      * - [RowIds.NEW_DATABASE]: it is the same file when its revision (size, modified, generation) is the one
-     *   registered, or when the format is and either the size in bytes is the same or the length is within a second.
+     *   registered, or when the format is and either the size in bytes is the same or the length is within a second
+     *   and nothing on record speaks against it ([Whereabouts]).
      *   A retag in place changes the revision and may move the length a little; a file re-encoded to another format
      *   is another file. The size is there for a provider update, which changes the version with its schema while
      *   every row keeps its number: it reads the files again, and a length it now measures more than a second
      *   off, with the new generation it stamps, would cost that song its id. A rebuilt database handing the number
      *   to another file of the same format and exactly the same number of bytes is not a realistic collision (two
      *   constant-bitrate files that long to the byte are also the same length, which passed already).
+     *
+     *   The length alone is weak: about one song in a hundred of a rebuilt library meets the number of another as
+     *   long to a second, and would take over its playlists, favourites and history. It therefore says nothing
+     *   where one of the two is known to be somewhere else, and a length that is not known (a row still being
+     *   indexed) agrees with none. Nor is it believed of a row that comes under a number no scan has held since
+     *   the rebuild, when a list says so: many of those numbers belonged to files deleted long ago, and the next
+     *   new files get them. A retag of a file that was out of the library through the whole change of version is
+     *   the price. With no list on record every row is judged, the ordinary ones too, and the length counts.
      * - [RowIds.UNVERSIONED] (before Android 10 the provider cannot say which database it is): the test runs at
      *   every scan, so it must spare a file trimmed in place, which keeps its row and changes its length. The
      *   length is therefore believed only when the size also changed by more than half: a trim seldom takes that
      *   much, and a cover that doubles a file leaves its length alone. Two songs of one format and a similar size
      *   pass; that much reuse is not detected there.
      */
-    private fun sameFile(old: Entry, track: TrackDescriptor, scan: RowIds): Boolean {
+    private fun sameFile(old: Entry, track: TrackDescriptor, scan: RowIds, whereabouts: Whereabouts): Boolean {
         if (old.volume != volume(track)) return false
         val rowIds = rowIdsFor(old.source, scan)
         if (rowIds == RowIds.SAME_DATABASE) return true
@@ -415,7 +425,46 @@ internal class AndroidTrackIdentities(
         if (rowIds == RowIds.UNVERSIONED && !old.revision.sizeChangedByMoreThanHalf(revision)) return true
         val before = old.duration
         val now = track.durationMs
-        return before == null || now == null || kotlin.math.abs(before - now) <= SAME_FILE_DURATION_MS
+        if (rowIds == RowIds.UNVERSIONED) {
+            return before == null || now == null || kotlin.math.abs(before - now) <= SAME_FILE_DURATION_MS
+        }
+        if (before == null || now == null || kotlin.math.abs(before - now) > SAME_FILE_DURATION_MS) return false
+        if (scan != RowIds.NEW_DATABASE && unchecked() != null) return false
+        return !whereabouts.isAnotherSong(revision, old.volume) && !whereabouts.liesElsewhere(old)
+    }
+
+    /**
+     * What tells two files apart that are only about as long as each other, when a new database has numbered the
+     * files anew: a file keeps its size and its modified time through that. By these two, on one volume, [known] and
+     * the rows [tracks] of a scan say where a registered file is now, without opening any. Gathered when first asked
+     * for: an ordinary scan never asks.
+     */
+    private class Whereabouts(
+        private val known: Map<String, Entry>,
+        private val aliases: Map<String, String>,
+        private val tracks: List<TrackDescriptor>,
+    ) {
+        private val registered: Set<FileStamp> by lazy(LazyThreadSafetyMode.NONE) {
+            known.values.mapNotNullTo(HashSet()) { it.revision.stamp(it.volume) }
+        }
+
+        /**
+         * The rows that are not where the registry has a file of that stamp already: a copy the listener kept, with
+         * its original's date, is at its own row and says nothing of the original.
+         */
+        private val moved: Set<FileStamp> by lazy(LazyThreadSafetyMode.NONE) {
+            tracks.mapNotNullTo(HashSet()) { track ->
+                val stamp = revision(track).stamp(track.storageVolume.orEmpty().lowercase()) ?: return@mapNotNullTo null
+                val there = entryForSource(known, aliases, track.id.value)
+                stamp.takeIf { there == null || there.revision.stamp(there.volume) != stamp }
+            }
+        }
+
+        /** Whether a row at [revision], of another size than the song registered under its number, is a registered file. */
+        fun isAnotherSong(revision: Revision, volume: String): Boolean = revision.stamp(volume)?.let { it in registered } == true
+
+        /** Whether the file of [old] is a row of this scan under another number than its own. */
+        fun liesElsewhere(old: Entry): Boolean = old.revision.stamp(old.volume)?.let { it in moved } == true
     }
 
     /**
@@ -428,6 +477,7 @@ internal class AndroidTrackIdentities(
         aliases: Map<String, String>,
         tracks: List<TrackDescriptor>,
         scan: RowIds,
+        whereabouts: Whereabouts,
     ): Map<String, Entry> {
         if (scan != RowIds.NEW_DATABASE) {
             // The ordinary scan judges no row anew, and is not gone through for it.
@@ -438,7 +488,9 @@ internal class AndroidTrackIdentities(
         val found = HashMap<String, Entry>()
         for (track in tracks) {
             val entry = entryForSource(known, aliases, track.id.value) ?: continue
-            if (rowIdsFor(entry.source, scan) == RowIds.NEW_DATABASE && !sameFile(entry, track, scan)) found[entry.id] = entry
+            if (rowIdsFor(entry.source, scan) == RowIds.NEW_DATABASE && !sameFile(entry, track, scan, whereabouts)) {
+                found[entry.id] = entry
+            }
         }
         return found
     }
@@ -473,11 +525,12 @@ internal class AndroidTrackIdentities(
         @Suppress("NAME_SHADOWING")
         val tracks = tracks.filter { seenIds.add(it.id.value) }
         val currentIds: Set<String> = seenIds
+        val whereabouts = Whereabouts(previous, aliases, tracks)
         fun bySource(source: String): Entry? = entryForSource(previous, aliases, source)
-        fun retained(track: TrackDescriptor): Entry? = bySource(track.id.value)?.takeIf { sameFile(it, track, rowIds) }
+        fun retained(track: TrackDescriptor): Entry? = bySource(track.id.value)?.takeIf { sameFile(it, track, rowIds, whereabouts) }
         val unknown = tracks.filter { retained(it) == null }
         val time = now()
-        val renumbered = renumbered(previous, aliases, tracks, rowIds)
+        val renumbered = renumbered(previous, aliases, tracks, rowIds, whereabouts)
         // The superseded pairs that stand after this scan. A pair ends when the row number of the track that went
         // names a row again, in this scan or among all the audio rows (which a scan is told while a pair waits
         // for the app, [needsRelocationProbe], or when it has something else to look for): with the file it was registered for
@@ -853,12 +906,13 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
             null
         }
         val aliases = sourceAliases
+        val whereabouts = Whereabouts(known.orEmpty(), aliases, tracks)
         val seen = HashSet<String>(tracks.size * 2)
         return tracks.mapNotNull { track ->
             val source = track.id.value
             if (!seen.add(source)) return@mapNotNull null
             if (known == null) return@mapNotNull track
-            val entry = entryForSource(known, aliases, source)?.takeIf { sameFile(it, track, rowIds) }
+            val entry = entryForSource(known, aliases, source)?.takeIf { sameFile(it, track, rowIds, whereabouts) }
             when {
                 entry != null -> if (entry.id == source) track else track.copy(id = TrackId(entry.id))
                 source in known -> null
@@ -1761,6 +1815,10 @@ internal class Revision private constructor(
     /** Whether both name the same size in bytes, of a file that has any; false when either has none. */
     fun sameSizeAs(other: Revision): Boolean = text == null && other.text == null && size > 0 && size == other.size
 
+    /** The file's size and modified time on [volume], which outlast MediaStore's database; null when either is not named. */
+    fun stamp(volume: String): FileStamp? =
+        if (text == null && size > 0 && modified > 0) FileStamp(volume, size, modified) else null
+
     /** Whether both name a size and one is more than twice the other; false when either has none. */
     fun sizeChangedByMoreThanHalf(other: Revision): Boolean {
         if (text != null || other.text != null || size < 0 || other.size < 0) return false
@@ -1805,3 +1863,6 @@ internal class Revision private constructor(
         }
     }
 }
+
+/** What a file keeps when MediaStore numbers it anew: see [Revision.stamp]. */
+internal data class FileStamp(val volume: String, val size: Long, val modified: Long)

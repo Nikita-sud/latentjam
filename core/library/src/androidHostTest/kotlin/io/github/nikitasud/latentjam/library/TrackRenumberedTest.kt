@@ -223,4 +223,85 @@ internal class TrackRenumberedTest {
             assertEquals(emptyList(), f.waiting())
         }
     }
+
+    /** An MP3 at row [id] with a length and a size of its own. */
+    private fun mp3(id: Int, ms: Long?, size: Long, modified: Long = 1_700_000_000, generation: Long = 7): TrackDescriptor =
+        identityRow(id.toString(), "song.mp3", seconds = 0, size = size, modified = modified, generation = generation).copy(durationMs = ms)
+
+    @Test fun twoSongsAboutAsLongThatSwapNumbersKeepTheirIds() {
+        // Lengths less than a second apart are common in a library of some size: they do not make one file of two.
+        val f = fixture()
+        f.scan(mp3(10, 200_000, 4_800_000), mp3(11, 200_600, 5_100_000)); f.remember()
+        f.later(days = 1)
+        f.rowIds = RowIds.NEW_DATABASE
+        val swapped = arrayOf(mp3(10, 200_600, 5_100_000, generation = 1), mp3(11, 200_000, 4_800_000, generation = 2))
+        assertEquals(listOf("11", "10"), f.scan(*swapped).map { it.id.value })
+        // One of them deleted meanwhile, each way round: what is on record of the other still tells.
+        for ((row, id) in listOf(mp3(10, 200_600, 5_100_000, generation = 1) to "11", mp3(11, 200_000, 4_800_000, generation = 1) to "10")) {
+            val g = fixture()
+            g.scan(mp3(10, 200_000, 4_800_000), mp3(11, 200_600, 5_100_000)); g.remember()
+            g.later(days = 1)
+            g.rowIds = RowIds.NEW_DATABASE
+            assertEquals(id, g.scan(row).single().id.value)
+        }
+    }
+
+    @Test fun aNewFileAboutAsLongDoesNotTakeOverASongThatIsStillThere() {
+        // The file at number 10 is on no record; the song that had the number is at 57.
+        val f = fixture()
+        f.scan(mp3(10, 200_000, 4_800_000)); f.remember()
+        f.later(days = 1)
+        f.rowIds = RowIds.NEW_DATABASE
+        val rows = arrayOf(mp3(10, 200_600, 5_100_000, modified = 1_700_050_000, generation = 1), mp3(57, 200_000, 4_800_000, generation = 2))
+        assertEquals(listOf("relocated:10:0", "10"), f.scan(*rows).map { it.id.value })
+    }
+
+    @Test fun aRetagInPlaceTogetherWithAProviderUpdateKeepsTheId() {
+        val retagged = mp3(10, 200_400, 4_810_000, modified = 1_700_050_000, generation = 90)
+        // Also beside another song about as long, and beside a copy of the file as it was, with its date.
+        for (beside in listOf(emptyList(), listOf(mp3(11, 200_600, 5_100_000)), listOf(mp3(11, 200_000, 4_800_000)))) {
+            val f = fixture()
+            f.scan(mp3(10, 200_000, 4_800_000), *beside.toTypedArray()); f.remember()
+            f.later(days = 1)
+            f.rowIds = RowIds.NEW_DATABASE
+            assertEquals(listOf("10") + beside.map { it.id.value }, f.scan(retagged, *beside.toTypedArray()).map { it.id.value })
+        }
+    }
+
+    @Test fun aLengthThatIsNotKnownIsNoAgreementUnderANewDatabase() {
+        for ((before, after) in listOf(200_000L to null, null to 200_000L, null to null)) {
+            fun scanned(mode: RowIds, row: TrackDescriptor): String {
+                val f = fixture()
+                f.scan(mp3(10, before, 4_800_000)); f.remember()
+                f.rowIds = mode
+                return f.scan(row).single().id.value
+            }
+            assertEquals("relocated:10:0", scanned(RowIds.NEW_DATABASE, mp3(10, after, 5_100_000, generation = 1)))
+            // The size still is one, and where the provider names no database nothing changes.
+            assertEquals("10", scanned(RowIds.NEW_DATABASE, mp3(10, after, 4_800_000, generation = 1)))
+            assertEquals("10", scanned(RowIds.UNVERSIONED, mp3(10, after, 15_100_000, generation = 1)))
+        }
+    }
+
+    @Test fun aNumberFreeSinceTheRebuildIsNotBelievedForALengthAlone() {
+        // Song 11 was deleted before the rebuild. Its number waits to be checked, and falls to a new file much later.
+        fun afterTheRebuild() = fixture().also { f ->
+            f.scan(mp3(10, 300_000, 7_000_000), mp3(11, 200_000, 4_800_000)); f.remember()
+            f.later(days = 1)
+            f.rowIds = RowIds.NEW_DATABASE
+            f.scan(mp3(10, 300_000, 7_000_000, generation = 1))
+            f.rowIds = RowIds.SAME_DATABASE
+            f.later(days = 1)
+        }
+        val stays = mp3(10, 300_000, 7_000_000, generation = 1)
+        val new = mp3(11, 200_600, 5_100_000, modified = 1_700_050_000, generation = 9)
+        assertEquals(listOf("10", "relocated:11:0"), afterTheRebuild().scan(stays, new).map { it.id.value })
+        // The song itself, indexed late.
+        assertEquals(listOf("10", "11"), afterTheRebuild().scan(stays, mp3(11, 200_000, 4_800_000, generation = 9)).map { it.id.value })
+        // A list that is lost says nothing of a row: an edit in place keeps its id then.
+        val f = afterTheRebuild()
+        f.unchecked = null
+        f.restart()
+        assertEquals(listOf("10", "11"), f.scan(stays, new).map { it.id.value })
+    }
 }
