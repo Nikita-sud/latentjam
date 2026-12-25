@@ -1055,6 +1055,49 @@ fn enter_on_the_map_plays_what_was_picked_last() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The Map's keys are its own only while the map is drawn: not when a message has its place, nor
+/// under the queue or the lyrics of a narrow window, where its picture is let go as well.
+#[test]
+fn a_map_out_of_sight_takes_no_keys() {
+    use iced::keyboard::{key::Named, Key, Modifiers};
+    let root = scratch("keys-hidden");
+    let stand = synthetic(200, 4, 5);
+    let mut r = renderer("tiny-skia").expect("the software renderer");
+    let mut a = ready(&root, true, 1280.0, 800.0, &stand);
+    settle(&mut r, &mut a);
+    let takes = |a: &App| {
+        let took = |k| a.map_key_for(&Key::Named(k), Modifiers::empty()).is_some();
+        let keys = [Named::Enter, Named::Tab, Named::ArrowLeft].map(took);
+        assert!(keys.iter().all(|k| *k == keys[0]), "{keys:?}");
+        keys[0]
+    };
+    assert!(takes(&a));
+    a.settings.smart_enabled = false;
+    assert!(a.map.model.is_some() && !takes(&a), "SMART off");
+    a.settings.smart_enabled = true;
+    for (phase, drawn) in [
+        (MapPhase::TooLarge { tracks: 12_480 }, false),
+        (MapPhase::MemoryLimited, false),
+        (MapPhase::Ready { rebuilding: true }, true),
+    ] {
+        a.map.snapshot = snapshot(&stand, phase.clone());
+        assert_eq!(takes(&a), drawn, "{phase:?}");
+    }
+
+    let wide = a.size;
+    assert!(a.map.picture.is_some());
+    a.size = Size::new(700.0, 600.0);
+    for panel in [crate::app::Panel::Queue, crate::app::Panel::Lyrics] {
+        a.panel = Some(panel);
+        assert!(!takes(&a), "{panel:?}");
+    }
+    let _ = a.update(Message::Nothing);
+    assert!(a.map.picture.is_none(), "kept under the panel");
+    a.size = wide;
+    assert!(takes(&a), "beside the panel");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The map drawn before a scan stays until its new one is built: its dots are the same songs.
 #[test]
 fn a_dot_stays_its_song_when_the_library_changes_under_the_map() {

@@ -893,7 +893,7 @@ impl App {
         }
     }
 
-    /// The page's own key, when the Map is the page in front.
+    /// The page's own key, when the Map is the page in front and shows a map, not a message.
     pub fn map_key_for(
         &self,
         key: &iced::keyboard::Key,
@@ -903,7 +903,7 @@ impl App {
             || self.page_hidden()
             || self.menu.is_some()
             || self.x.dialog.is_some()
-            || self.map.model.is_none()
+            || !self.map_shown()
         {
             return None;
         }
@@ -998,6 +998,16 @@ impl App {
                 mp(Mp::Planned(Box::new((launch, seen, seed, name, plan))))
             },
         )
+    }
+
+    /// The page draws the map: one was built, and the phase is not one with a message in its
+    /// place (an older map stays while a new one is worked out).
+    pub fn map_shown(&self) -> bool {
+        self.map.model.is_some()
+            && matches!(
+                self.map_phase(),
+                MapPhase::Ready { .. } | MapPhase::Building { .. } | MapPhase::Indexing { .. }
+            )
     }
 
     /// What the page shows instead of the map, or `None` when the map is there.
