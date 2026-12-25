@@ -65,6 +65,9 @@ public object TagFacts {
 
     private const val MAX_ARTISTS = 10
 
+    /** The names an album artist is written under, the one that counts first. */
+    private val ALBUM_ARTIST_KEYS = listOf("ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST", "TPE2")
+
     /**
      * The same cap the genre readers apply (see [GenreTags]): more values than this in one file is
      * tag spam, not curation, and the list is carried into the library as one joined string.
@@ -126,6 +129,7 @@ public object TagFacts {
         var originalYear: Int? = null
         var language: String? = null
         var albumArtist: String? = null
+        var albumArtistRank = Int.MAX_VALUE
         var year: Int? = null
         var album: String? = null
         var complete = true
@@ -138,8 +142,15 @@ public object TagFacts {
                     if (originalYear == null) originalYear = parseYear(value)
                 "DATE", "YEAR", "TDRC", "TYER" ->
                     if (year == null) year = parseYear(value)
-                "ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST", "TPE2" ->
-                    if (albumArtist == null) albumArtist = value.trim().takeIf { it.isNotEmpty() }
+                in ALBUM_ARTIST_KEYS -> {
+                    // By the name of the field, as the tag editor reads it, not by which of them the file has first.
+                    val rank = ALBUM_ARTIST_KEYS.indexOf(rawKey.uppercase())
+                    val name = value.trim()
+                    if (rank < albumArtistRank && name.isNotEmpty()) {
+                        albumArtist = name
+                        albumArtistRank = rank
+                    }
+                }
                 GenreTags.INCOMPLETE -> complete = false
                 "ALBUM", "TALB" ->
                     if (album == null) album = value.trim().takeIf { it.isNotEmpty() }

@@ -202,7 +202,11 @@ class TagFactsTest {
     fun theAlbumArtistComesFromAnySpellingOfTheField() {
         assertEquals("Various Artists", TagFacts.fromComments(listOf("ALBUMARTIST" to " Various Artists ")).albumArtist)
         assertEquals("VA", TagFacts.fromComments(listOf("ALBUM ARTIST" to "VA")).albumArtist)
-        assertEquals("VA", TagFacts.fromComments(listOf("ALBUM_ARTIST" to "VA", "ALBUMARTIST" to "Other")).albumArtist)
+        // The plain name counts before the other spellings, wherever the file has it, as in the tag editor.
+        assertEquals("Main", TagFacts.fromComments(listOf("ALBUM_ARTIST" to "VA", "ALBUMARTIST" to "Main")).albumArtist)
+        assertEquals("Main", TagFacts.fromComments(listOf("ALBUMARTIST" to "Main", "ALBUM ARTIST" to "VA")).albumArtist)
+        assertEquals("VA", TagFacts.fromComments(listOf("ALBUMARTIST" to " ", "ALBUM ARTIST" to "VA")).albumArtist)
+        assertEquals("First", TagFacts.fromComments(listOf("ALBUMARTIST" to "First", "ALBUMARTIST" to "Second")).albumArtist)
         assertNull(TagFacts.fromComments(listOf("ALBUMARTIST" to "  ")).albumArtist)
     }
 
