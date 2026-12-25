@@ -1228,11 +1228,16 @@ impl PlayerCore {
             Command::Reread(paths) => {
                 // Which song plays now, before one is taken for it.
                 self.hear_session();
+                let written = |t: &TrackDescriptor| {
+                    let uri = t.audio_uri.as_deref().map(Path::new);
+                    uri.is_some_and(|uri| paths.iter().any(|p| p == uri))
+                };
                 if let Some(s) = self.session.as_mut() {
-                    s.reread(|t| {
-                        let uri = t.audio_uri.as_deref().map(Path::new);
-                        uri.is_some_and(|uri| paths.iter().any(|p| p == uri))
-                    });
+                    s.reread(written);
+                }
+                // Its cover may be another one now: read again for the system's panel.
+                if self.state.track.as_ref().is_some_and(written) {
+                    self.media_art_for = None;
                 }
             }
             Command::SetEqualizer(settings) => {

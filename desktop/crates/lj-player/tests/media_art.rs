@@ -172,6 +172,58 @@ fn the_cover_goes_to_the_media_panel_once_per_track() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The playing song's cover edited: the panel gets the new one, playing or paused; an edit of
+/// another file sends nothing.
+#[test]
+fn a_cover_edited_while_its_song_plays_reaches_the_media_panel() {
+    let dir = temp_dir("media-art-edited");
+    let path = dir.join("song.flac");
+    let other = dir.join("other.flac");
+    let frames = level(3000, 10.0, RATE);
+    std::fs::write(&path, flac_with_cover(RATE, &frames)).unwrap();
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let mut rig = Rig::new(config(None));
+    rig.core.set_media_controls(Box::new(Panel(seen.clone())));
+    rig.send(Command::PlayTracks {
+        tracks: vec![track(&path, "song", 10_000)],
+        index: 0,
+    });
+    // A cover is read on a thread of its own, however long that takes here; the music stands
+    // still meanwhile, but for the half second to the next state.
+    let covers = |rig: &mut Rig, n: usize| -> Vec<u8> {
+        rig.run_ms(600);
+        let start = std::time::Instant::now();
+        while seen.lock().unwrap().artwork.len() < n {
+            assert!(start.elapsed().as_secs() < 60, "no cover {n}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            rig.core.tick();
+        }
+        let s = seen.lock().unwrap();
+        assert_eq!(s.artwork.len(), n);
+        s.artwork[n - 1].as_ref().expect("a cover").bytes.to_vec()
+    };
+    assert_eq!(covers(&mut rig, 1), PICTURE);
+
+    let second = [&PICTURE[..6], &[9, 9, 9], &PICTURE[9..]].concat();
+    std::fs::write(
+        &path,
+        flac_with_picture(RATE, &frames, &second, b"image/jpeg"),
+    )
+    .unwrap();
+    rig.send(Command::Reread(vec![path.clone()]));
+    assert_eq!(covers(&mut rig, 2), second);
+
+    rig.send(Command::Pause);
+    rig.run_ms(2_000);
+    std::fs::write(&path, flac_with_cover(RATE, &frames)).unwrap();
+    rig.send(Command::Reread(vec![path]));
+    assert_eq!(covers(&mut rig, 3), PICTURE);
+
+    rig.send(Command::Reread(vec![other]));
+    assert_eq!(covers(&mut rig, 3), PICTURE);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The positions the panel was told.
 struct Positions(Arc<Mutex<Vec<i64>>>);
 
