@@ -794,6 +794,8 @@ pub(super) fn hero<'a>(
     info: iced::widget::Column<'a, Message>,
 ) -> (El<'a>, f32) {
     let (p, side, height) = (app.look.p, hero_side(f), app.hero_height());
+    // The title, a line and the buttons are 134 high, the small cover only 132.
+    let top = if f.mode == Mode::Narrow { 2.0 } else { 4.0 };
     let block = container(
         row![
             cover(p, picture, side, app.look.r(HERO_COVER.1), 1.0),
@@ -803,7 +805,7 @@ pub(super) fn hero<'a>(
         .align_y(Alignment::End),
     )
     .padding(Padding {
-        top: 4.0,
+        top,
         right: 12.0,
         bottom: 20.0,
         left: 12.0,
