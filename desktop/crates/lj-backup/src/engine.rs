@@ -32,7 +32,7 @@ use crate::dismissals;
 use crate::eq_presets;
 use crate::merges::{self, MergeMap, DUPLICATE_MERGES_FILE};
 use crate::output_levels;
-use crate::resolve::Resolver;
+use crate::resolve::{length_once_misread, Resolver};
 use crate::settings::{
     sanitize_artist_variety, sanitize_smart_queue_length, song_sort_in_backup_form, BackupSettings,
     CloudStrength, GroupSortOrders, PageLayout, PlayerBackground, ShapeStyle, SortChoice,
@@ -950,7 +950,10 @@ pub fn merged_favorites(current: &[TrackId], restored: &[TrackId]) -> Vec<TrackI
 }
 
 /// What tells two listens apart in a merge: the record without the pick surface and personal flag,
-/// which a v11 backup does not carry, and without the place it was left at, which none does.
+/// which a v11 backup does not carry, and without the place it was left at, which none does. Nor
+/// the track's length where an earlier version may have misread it: a listen written with the
+/// wrong one is the same listen. One taken from another service has that length for what was
+/// played as well.
 fn merge_key(event: &ListenEvent) -> ListenEvent {
     let mut key = event.clone();
     if let Some(origin) = key.origin.as_mut() {
@@ -958,6 +961,14 @@ fn merge_key(event: &ListenEvent) -> ListenEvent {
         origin.personal_changed = None;
     }
     key.left_at_ms = None;
+    if length_once_misread(key.track_id.as_str()) {
+        if event.is_imported() {
+            key.played_ms = 0;
+            key.completed = false;
+            key.origin = None;
+        }
+        key.track_duration_ms = None;
+    }
     key
 }
 
@@ -966,10 +977,9 @@ struct Merged(Arc<ListenEvent>);
 
 impl Hash for Merged {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        // Not the origin: a hash may leave out what the comparison looks at.
+        // No more than this: a hash may leave out what the comparison looks at.
         self.0.track_id.hash(state);
         self.0.started_at_ms.hash(state);
-        self.0.played_ms.hash(state);
     }
 }
 
