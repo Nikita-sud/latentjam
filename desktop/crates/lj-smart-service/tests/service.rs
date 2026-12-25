@@ -462,6 +462,7 @@ fn the_habits_are_given_to_the_statistics_and_not_with_smart_off() {
         shuffle_mode: Some("OFF".into()),
         listened_ms: Some(200_000),
         origin: None,
+        left_at_ms: None,
     });
     history.replace(listens.collect()).unwrap();
     let tracks = library(100);

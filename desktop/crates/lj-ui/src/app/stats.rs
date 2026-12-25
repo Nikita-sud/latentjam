@@ -392,6 +392,7 @@ mod tests {
             shuffle_mode: Some(Arc::from("OFF")),
             listened_ms: Some(played),
             origin: None,
+            left_at_ms: None,
         })
     }
 

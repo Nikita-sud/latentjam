@@ -431,3 +431,46 @@ fn a_merge_keeps_the_devices_own_later_line_of_a_listen_the_backup_carries_too()
     assert_eq!(1, count(&log, NEWER_A), "{log}");
     assert_eq!(2, home.events().len(), "{log}");
 }
+
+#[test]
+fn a_later_formats_line_with_a_place_is_put_back_as_it_is_and_once() {
+    let line = "v7|61|5000|60000|120000|0|0|534d415254|60000|USER_PICK||||1|40000|tail";
+    let mut source = device(vec![titled("a", "A")]);
+    fs::write(
+        source.path().join(names::LISTENING_HISTORY),
+        format!("{line}\n"),
+    )
+    .unwrap();
+    let backup = source.export();
+    for mode in [RestoreMode::Merge, RestoreMode::Replace] {
+        let mut home = device(vec![titled("a", "A")]);
+        for _ in 0..2 {
+            home.import(&backup, mode);
+            let log = log_of(&home);
+            assert_eq!(vec![line], log.lines().collect::<Vec<_>>(), "{mode:?}");
+        }
+    }
+}
+
+#[test]
+fn a_place_a_desktop_that_stops_at_v5_kept_as_a_line_adds_no_second_listen() {
+    // Such a desktop carries the v6 line among the kept ones, and its listen as a record.
+    let line = "v6|61|5000|60000|120000|0|0|534d415254|60000|USER_PICK||||1|40000";
+    let mut home = device(vec![titled("a", "A")]);
+    fs::write(
+        home.path().join(names::LISTENING_HISTORY),
+        format!("{line}\n"),
+    )
+    .unwrap();
+    let mut backup = codec::decode(&home.export()).unwrap();
+    assert!(backup.kept_history_lines.is_empty());
+    backup.kept_history_lines.push(line.to_owned());
+    let backup = codec::encode(&backup).unwrap();
+    home.import(&backup, RestoreMode::Merge);
+    let log = log_of(&home);
+    assert_eq!(vec![line], log.lines().collect::<Vec<_>>());
+
+    let mut empty = device(vec![titled("a", "A")]);
+    empty.import(&backup, RestoreMode::Replace);
+    assert_eq!(1, empty.events().len());
+}

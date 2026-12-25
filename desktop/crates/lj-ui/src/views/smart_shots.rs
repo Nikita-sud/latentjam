@@ -590,6 +590,7 @@ pub(super) fn foryou_history(data: &Path, clock: &Clock) {
         shuffle_mode: Some(Arc::from("OFF")),
         listened_ms: Some(ms),
         origin: None,
+        left_at_ms: None,
     };
     let mut events = Vec::new();
     // Loved long ago: three to five finished plays each, 120 to 160 days back.
@@ -1240,6 +1241,7 @@ fn the_for_you_page_cost_on_the_stand() {
                 shuffle_mode: Some(Arc::from("OFF")),
                 listened_ms: Some(played),
                 origin: None,
+                left_at_ms: None,
             });
         }
     }
