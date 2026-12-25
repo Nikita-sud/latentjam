@@ -861,6 +861,12 @@ ja: LatentJam はすでにデータフォルダ %1$s で実行中のため、こ
 en: Duplicates are being merged. Nothing was changed; try again in a moment.
 ja: 重複を統合しています。何も変更されていません。少し待ってからもう一度お試しください。
 
+[transfer_busy]
+## In the merge question of Audio duplicates, or a snackbar: a merge of duplicates or its Undo was
+## asked for while a backup is saved or restored, or a listening history is imported.
+en: A backup, a restore or an import is running. Nothing was changed; try again when it has finished.
+ja: バックアップ、復元、またはインポートを実行中です。何も変更されていません。完了してからもう一度お試しください。
+
 [m3u_exported_left_out]
 ## After "Export as M3U" wrote the file, when some of the list's tracks have no file on this
 ## computer (gone, on a drive not connected, or a phone's track that was never here) and are not

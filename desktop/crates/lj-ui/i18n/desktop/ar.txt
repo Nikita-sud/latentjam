@@ -876,6 +876,12 @@ ar: LatentJam يعمل بالفعل باستخدام مجلد البيانات %
 en: Duplicates are being merged. Nothing was changed; try again in a moment.
 ar: جارٍ دمج النسخ المكررة. لم يتغير شيء؛ حاول مرة أخرى بعد قليل.
 
+[transfer_busy]
+## In the merge question of Audio duplicates, or a snackbar: a merge of duplicates or its Undo was
+## asked for while a backup is saved or restored, or a listening history is imported.
+en: A backup, a restore or an import is running. Nothing was changed; try again when it has finished.
+ar: يجري نسخ احتياطي أو استعادة أو استيراد. لم يتغير شيء؛ حاول مرة أخرى بعد انتهاء العملية.
+
 [m3u_exported_left_out]
 ## After "Export as M3U" wrote the file, when some of the list's tracks have no file on this
 ## computer (gone, on a drive not connected, or a phone's track that was never here) and are not

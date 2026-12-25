@@ -1590,21 +1590,32 @@ fn a_merge_and_its_undo_wait_for_a_backup_and_say_so() {
     let r = renderer();
     let mut a = window(&root);
     find(&r, &mut a, &root.join("vectors"));
+    let says = |a: &App, words: &str| {
+        let asked = matches!(&a.x.dialog, Some(Dialog::Duplicates(ask))
+            if ask.error.as_deref() == Some(words));
+        asked && shows(&r, a, words)
+    };
     let told = |a: &App| a.x.snack.as_ref().map(|s| s.text.clone());
 
     a.backup.busy = true;
     let _ = a.update(dp(Dp::AskKeepAll));
     assert!(a.x.dialog.is_none());
-    assert_eq!(told(&a).as_deref(), Some(s::lists_busy()));
+    assert_eq!(told(&a).as_deref(), Some(s::transfer_busy()));
     a.x.snack = None;
 
     a.backup.busy = false;
     let _ = a.update(dp(Dp::AskKeepAll));
     a.backup.busy = true;
     let _ = a.update(dp(Dp::Merge));
+    // Said in the question: a snackbar would lie under it.
+    assert!(a.x.snack.is_none());
     assert!(matches!(a.x.dialog, Some(Dialog::Duplicates(_))));
-    assert_eq!(told(&a).as_deref(), Some(s::lists_busy()));
-    a.x.snack = None;
+    assert!(says(&a, s::transfer_busy()));
+    // Another merge is named as what it is.
+    a.dups.busy = true;
+    let _ = a.update(dp(Dp::Merge));
+    assert!(says(&a, s::lists_busy()));
+    a.dups.busy = false;
 
     a.backup.busy = false;
     for m in finish(a.update(dp(Dp::Merge))) {
@@ -1616,7 +1627,7 @@ fn a_merge_and_its_undo_wait_for_a_backup_and_say_so() {
         let _ = a.update(Message::X(X::SnackAction));
         assert_eq!(
             told(&a),
-            Some(format!("{}\n{}", s::dup_merged(), s::lists_busy()))
+            Some(format!("{}\n{}", s::dup_merged(), s::transfer_busy()))
         );
     }
     a.backup.busy = false;

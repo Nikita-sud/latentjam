@@ -864,6 +864,12 @@ pt-PT: O LatentJam já está em execução com a pasta de dados %1$s, por isso e
 en: Duplicates are being merged. Nothing was changed; try again in a moment.
 pt-PT: Os duplicados estão a ser fundidos. Nada foi alterado; tente novamente dentro de momentos.
 
+[transfer_busy]
+## In the merge question of Audio duplicates, or a snackbar: a merge of duplicates or its Undo was
+## asked for while a backup is saved or restored, or a listening history is imported.
+en: A backup, a restore or an import is running. Nothing was changed; try again when it has finished.
+pt-PT: Está em curso um backup, um restauro ou uma importação. Nada foi alterado; tente novamente quando terminar.
+
 [m3u_exported_left_out]
 ## After "Export as M3U" wrote the file, when some of the list's tracks have no file on this
 ## computer (gone, on a drive not connected, or a phone's track that was never here) and are not

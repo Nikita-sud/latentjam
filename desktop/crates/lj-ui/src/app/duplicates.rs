@@ -165,6 +165,8 @@ pub struct Ask {
     /// Every copy that goes is named inside the library's folders (`canDeleteDuplicateFiles`):
     /// the choice is offered. The merge looks at the files themselves.
     pub can_delete: bool,
+    /// Why "Keep" did nothing, said in the question itself: a snackbar lies under it.
+    pub error: Option<String>,
 }
 
 /// What a merge did: its journal, for Undo, and whether it went through.
@@ -1529,7 +1531,7 @@ impl App {
         }
         self.menu = None;
         if self.transfer_busy() {
-            return self.tell(s::lists_busy().to_string());
+            return self.tell(self.busy_words().to_string());
         }
         let paths = self.copy_paths(&merges);
         let can_delete =
@@ -1539,6 +1541,7 @@ impl App {
             recommended,
             delete_files: false,
             can_delete,
+            error: None,
         })));
         Task::none()
     }
@@ -1557,7 +1560,7 @@ impl App {
     /// snackbar comes back, its Undo with it, and says so.
     pub(super) fn undo_duplicates(&mut self, undone: Undone, said: String) -> Task<Message> {
         if self.transfer_busy() {
-            let busy = s::lists_busy();
+            let busy = self.busy_words();
             let text = if said.ends_with(busy) {
                 said
             } else {
@@ -1648,10 +1651,13 @@ impl App {
                 Task::none()
             }
             Dp::Merge => {
-                let asked = matches!(self.x.dialog, Some(Dialog::Duplicates(_)));
-                if asked && self.transfer_busy() {
+                if self.transfer_busy() {
                     // The question stays, to be answered again.
-                    return self.tell(s::lists_busy().to_string());
+                    let words = self.busy_words();
+                    if let Some(Dialog::Duplicates(ask)) = self.x.dialog.as_mut() {
+                        ask.error = Some(words.to_string());
+                    }
+                    return Task::none();
                 }
                 let ask = match self.x.dialog.take() {
                     Some(Dialog::Duplicates(ask)) => ask,
