@@ -10,6 +10,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
+import io.github.nikitasud.latentjam.library.tags.Id3FactsPrefix
 import io.github.nikitasud.latentjam.library.tags.RandomAccessSource
 import io.github.nikitasud.latentjam.library.tags.TagCodecs
 import io.github.nikitasud.latentjam.smart.MediaStoreArtwork
@@ -105,7 +106,19 @@ public object AndroidTrackArtwork {
                     tagsHoldNoPicture(ArtworkChannelSource(FileInputStream(descriptor.fileDescriptor).channel))
                 } ?: false
             },
+            holdsSeveralPictures = { audio ->
+                resolver.openFileDescriptor(Uri.parse(audio), "r")?.use { descriptor ->
+                    tagHoldsSeveralPictures(ArtworkChannelSource(FileInputStream(descriptor.fileDescriptor).channel))
+                } ?: false
+            },
         )
+}
+
+/** True when [source] starts with an ID3 tag of more than one picture; read from the frame headers alone. */
+internal fun tagHoldsSeveralPictures(source: RandomAccessSource): Boolean = try {
+    Id3FactsPrefix.pictureCount(BoundedArtworkSource(source), TagCodecs.MAX_COVER_BYTES * 2) > 1
+} catch (_: RuntimeException) {
+    false
 }
 
 /**
@@ -137,12 +150,17 @@ internal fun decodeEmbeddedArtwork(
  * nothing when [holdsNoPicture] says its tags hold none. MediaProvider answers a file without a
  * picture with an image lying in the same folder, which for such a song is a neighbour's cover
  * (issue #39), so the [provider] is asked only where the file's tags cannot be read.
+ *
+ * MediaProvider answers with the first picture of an ID3 tag whatever its type (seen on Android 11): a back cover
+ * stored before the front one was the song's cover everywhere but in the tag editor. Where [holdsSeveralPictures]
+ * the [embedded] one goes first, which is the one the editor names.
  */
 internal fun <T : Any> loadArtworkWithFallback(
     uri: String,
     provider: (String) -> T?,
     embedded: (String) -> T?,
     holdsNoPicture: (String) -> Boolean = { false },
+    holdsSeveralPictures: (String) -> Boolean = { false },
 ): T? {
     val own = MediaStoreArtwork.audioFallback(uri)
     if (own != null && MediaStoreArtwork.albumFallback(uri) == null) {
@@ -154,6 +172,9 @@ internal fun <T : Any> loadArtworkWithFallback(
         missingArtwork { embedded(own) }?.let { return it }
         missingArtwork { provider(uri) }?.let { return it }
         return MediaStoreArtwork.albumFallback(uri)?.let { album -> missingArtwork { provider(album) } }
+    }
+    if (own != null && missingArtwork { holdsSeveralPictures(own).takeIf { it } } == true) {
+        missingArtwork { embedded(own) }?.let { return it }
     }
     missingArtwork { provider(uri) }?.let { return it }
     MediaStoreArtwork.audioFallback(uri)?.let { audio ->

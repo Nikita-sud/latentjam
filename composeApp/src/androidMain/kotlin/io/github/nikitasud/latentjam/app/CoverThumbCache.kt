@@ -114,7 +114,9 @@ internal class CoverThumbCache(context: Context) {
         }
 
     companion object {
-        private const val DIRECTORY = "cover_thumbs"
+        /** A new name whenever the picture chosen for an unchanged song can differ from the stored one. */
+        private const val DIRECTORY = "cover_thumbs_2"
+        private const val OLD_DIRECTORY = "cover_thumbs"
         private val BUCKETS = listOf(128, 256, 512)
         const val MAX_CACHED_PX = 512
         private const val JPEG_QUALITY = 90
@@ -127,7 +129,10 @@ internal class CoverThumbCache(context: Context) {
 
         fun get(context: Context): CoverThumbCache =
             instance ?: synchronized(this) {
-                instance ?: CoverThumbCache(context.applicationContext).also { instance = it }
+                instance ?: CoverThumbCache(context.applicationContext).also {
+                    instance = it
+                    File(context.cacheDir, OLD_DIRECTORY).deleteRecursively()
+                }
             }
     }
 }

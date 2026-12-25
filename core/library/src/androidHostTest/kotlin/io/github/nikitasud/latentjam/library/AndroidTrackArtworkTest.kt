@@ -32,6 +32,37 @@ internal class AndroidTrackArtworkTest {
     }
 
     @Test
+    fun aSongWithSeveralPicturesShowsTheOneTheEditorNames() {
+        fun cover(embedded: String?) = loadArtworkWithFallback(
+            song, provider = { "back" }, embedded = { embedded }, holdsSeveralPictures = { it == audio },
+        )
+        assertEquals("front", cover("front"))
+        assertEquals("back", cover(null), "nothing readable in the file: the provider's picture is better than none")
+    }
+
+    @Test
+    fun severalPicturesAreCountedWithoutReadingOne() {
+        fun frame(id: String, size: Int) =
+            id.encodeToByteArray() + byteArrayOf(0, 0, (size shr 8).toByte(), size.toByte(), 0, 0) + ByteArray(size) { 1 }
+        fun tagged(vararg frames: ByteArray): ByteArray {
+            val body = frames.fold(ByteArray(0)) { all, next -> all + next } + ByteArray(64)
+            val size = byteArrayOf(0, (body.size shr 14).toByte(), (body.size shr 7 and 0x7F).toByte(), (body.size and 0x7F).toByte())
+            return "ID3".encodeToByteArray() + byteArrayOf(3, 0, 0) + size + body + ByteArray(500)
+        }
+        class Counted(bytes: ByteArray) : RandomAccessSource {
+            private val all = ByteArraySource(bytes)
+            var largest = 0
+            override val length get() = all.length
+            override fun read(offset: Long, count: Int): ByteArray? = all.read(offset, count).also { largest = maxOf(largest, count) }
+        }
+        val two = Counted(tagged(frame("TIT2", 9), frame("APIC", 5000), frame("APIC", 6000)))
+        assertTrue(tagHoldsSeveralPictures(two))
+        assertTrue(two.largest <= 64, "a picture was read: ${two.largest}")
+        assertFalse(tagHoldsSeveralPictures(ByteArraySource(tagged(frame("TIT2", 9), frame("APIC", 5000)))))
+        assertFalse(tagHoldsSeveralPictures(ByteArraySource(ByteArray(300))))
+    }
+
+    @Test
     fun aMissingProviderCoverUsesEmbeddedBeforeTheAlbumsPicture() {
         val reads = mutableListOf<String>()
         assertEquals("embedded", loadArtworkWithFallback(song, {

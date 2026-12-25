@@ -18,6 +18,7 @@ package io.github.nikitasud.latentjam.library.tags
 internal object Id3FactsPrefix {
     /** Every frame [GenreTags]'s ID3 mapping reads; nothing else is loaded. */
     private val KEPT = setOf("TALB", "TCON", "TPE1", "TPE2", "TDOR", "TORY", "TDRC", "TYER", "TLAN", "TXXX")
+    private const val PICTURE = "APIC"
 
     private const val HEADER = Id3Codec.HEADER_SIZE
     private const val FRAME_HEADER = Id3Codec.FRAME_HEADER_SIZE
@@ -27,7 +28,24 @@ internal object Id3FactsPrefix {
      * The reduced tag, or null when there is no tag the parser would accept (refused, truncated,
      * longer than [maxTagLength]): the same cases in which reading it whole yields nothing.
      */
-    fun read(source: RandomAccessSource, maxTagLength: Int): ByteArray? {
+    fun read(source: RandomAccessSource, maxTagLength: Int): ByteArray? = walk(source, maxTagLength, KEPT) {}
+
+    /**
+     * How many pictures the tag holds, from its frame headers alone: no picture is read. 0 as well where there is no
+     * tag the parser would accept.
+     */
+    fun pictureCount(source: RandomAccessSource, maxTagLength: Int): Int {
+        var pictures = 0
+        walk(source, maxTagLength, emptySet()) { id -> if (id == PICTURE) pictures++ } ?: return 0
+        return pictures
+    }
+
+    private inline fun walk(
+        source: RandomAccessSource,
+        maxTagLength: Int,
+        keep: Set<String>,
+        onFrame: (id: String) -> Unit,
+    ): ByteArray? {
         val header = source.read(0, HEADER) ?: return null
         if (!Id3Codec.looksLikeTag(header)) return null
         val tagLength = Id3Codec.tagLength(header) ?: return null
@@ -83,7 +101,8 @@ internal object Id3FactsPrefix {
             }
             val id = frameId(frame, 0) ?: return null
             val frameSize = resolveFrameSize(source, frame, pos, end, version) ?: return null
-            if (id in KEPT) {
+            onFrame(id)
+            if (id in keep) {
                 val body = source.read((pos + FRAME_HEADER).toLong(), frameSize) ?: return null
                 val out = ByteArray(FRAME_HEADER)
                 frame.copyInto(out, 0, 0, 4)
