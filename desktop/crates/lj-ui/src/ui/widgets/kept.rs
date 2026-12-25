@@ -17,7 +17,7 @@ use iced::advanced::{Clipboard, Shell};
 use iced::mouse;
 use iced::{Element, Event, Length, Rectangle, Size};
 
-type Build<S: ?Sized, K, Message> = fn(&S, &K) -> Element<'static, Message>;
+type Build<S, K, Message> = fn(&S, &K) -> Element<'static, Message>;
 
 struct Kept<'a, S: ToOwned + ?Sized, K, Message> {
     of: &'a S,

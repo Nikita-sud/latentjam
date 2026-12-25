@@ -831,8 +831,8 @@ fn with_disc_folders_joined(
 /// lie in; the whole name but for the disc's number ("Box CD1", "Box CD2"); the name up to that
 /// number, for discs with names of their own ("CD1 - The Beginning", "CD2 - The End"). `None` for
 /// a folder whose name does not tell.
-const DISC_FOLDER_NAMES: [fn(&[Track]) -> Option<String>; 3] =
-    [no_name, name_but_for_disc, name_up_to_disc];
+const DISC_FOLDER_NAMES: [FolderName; 3] = [no_name, name_but_for_disc, name_up_to_disc];
+type FolderName = fn(&[Track]) -> Option<String>;
 
 fn no_name(_: &[Track]) -> Option<String> {
     Some(String::new())

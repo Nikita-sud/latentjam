@@ -29,6 +29,7 @@ fn log(data: &Path, now: i64, parent: &str, listens: &[(&str, i64)]) {
             skipped: false,
             shuffle_mode: Some(Arc::from("OFF")),
             listened_ms: Some(200_000),
+            left_at_ms: None,
             origin: Some(ListenOrigin {
                 parent_id: Some(parent.into()),
                 ..Default::default()
