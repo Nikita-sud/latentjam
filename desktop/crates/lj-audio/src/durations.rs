@@ -150,8 +150,8 @@ fn id3_length(source: &dyn RandomAccessSource) -> u64 {
 }
 
 /// STREAMINFO is always the first metadata block: sample rate (20 bits), total samples (36 bits).
-/// An encoder that could not go back to write the total leaves it 0; the readers then take it
-/// from the end of the stream: the last frame that decodes, or the last Ogg page.
+/// An encoder that could not go back to write the total leaves it 0; the reader then takes it
+/// from the last frame that decodes.
 fn flac(source: &dyn RandomAccessSource, blocks: u64) -> Option<u64> {
     let b = read(source, blocks, 4 + 34)?;
     if b[0] & 0x7F != 0 {
@@ -164,9 +164,6 @@ fn flac(source: &dyn RandomAccessSource, blocks: u64) -> Option<u64> {
     }
     let samples = if samples > 0 {
         samples
-    } else if read(source, 0, 4)? == b"OggS" {
-        let reader = lj_codecs::oggflac::OggFlacReader::new(Stream::new(source)).ok()?;
-        reader.total_samples()?
     } else {
         let reader = lj_codecs::flac::FlacReader::new(Stream::new(source)).ok()?;
         reader.total_samples()?
@@ -320,8 +317,9 @@ fn ogg(source: &dyn RandomAccessSource) -> Option<u64> {
     } else if at(&first, packet, b"\x01vorbis") {
         (u32le(&first, packet + 12)?, None)
     } else if at(&first, packet, b"\x7FFLAC") {
-        // Ogg FLAC: "\x7FFLAC", version, header count, "fLaC", then STREAMINFO.
-        return flac(source, packet as u64 + 13);
+        // STREAMINFO tells the length of one link, so the reader is asked, which looks for more.
+        // For what it does not read: "\x7FFLAC", version, header count, "fLaC", STREAMINFO.
+        return ogg_flac(source).or_else(|| flac(source, packet as u64 + 13));
     } else {
         // Another stream comes first (Skeleton, a picture).
         return ogg_chain(source);
@@ -459,6 +457,11 @@ fn ogg_chain(source: &dyn RandomAccessSource) -> Option<u64> {
     if let Ok(o) = lj_codec_opus::OpusReader::new(Stream::new(source)) {
         return frames_ms(o.total_frames(), lj_codec_opus::RATE);
     }
+    ogg_flac(source)
+}
+
+/// All links of an Ogg FLAC file, as its reader counts them.
+fn ogg_flac(source: &dyn RandomAccessSource) -> Option<u64> {
     let f = lj_codecs::oggflac::OggFlacReader::new(Stream::new(source)).ok()?;
     frames_ms(f.total_samples()?, f.info().sample_rate)
 }
@@ -762,6 +765,59 @@ mod tests {
         }
         let three = [link(1, 3000), link(1, 3000), link(1, 3000)].concat();
         assert_eq!(ms(&three[..]), Some(180_000));
+    }
+
+    #[test]
+    fn a_chained_ogg_flac_is_as_long_as_all_its_links() {
+        use lj_codecs::flac::testenc::{frame, streaminfo, Assign, Header, Info, Kind, Sub};
+        // Frames of 4 ms, one a page.
+        let link = |serial: u32, frames: u32, says_total: bool| {
+            let total = if says_total {
+                u64::from(frames) * 192
+            } else {
+                0
+            };
+            let mut head = b"\x7FFLAC\x01\0\0\x01fLaC\0\0\0\x22".to_vec();
+            head.extend(streaminfo(&Info {
+                rate: 48_000,
+                channels: 1,
+                bits: 16,
+                total,
+                min_block: 192,
+                max_block: 192,
+                md5: [0; 16],
+            }));
+            let mut f = ogg_page(2, 0, serial, 0, &head);
+            f.extend(ogg_page(0, 0, serial, 1, b"\x84\0\0\x08\0\0\0\0\0\0\0\0"));
+            for k in 1..=frames {
+                let h = Header {
+                    variable: false,
+                    number: u64::from(k - 1),
+                    rate_code: 0,
+                    rate: 0,
+                    size_code: 0,
+                    block_code: None,
+                };
+                let sub = Sub::new(Kind::Constant);
+                let body = frame(&h, Assign::Independent, 16, &[vec![5; 192]], &[sub]);
+                let end = if k == frames { 4 } else { 0 };
+                f.extend(ogg_page(end, u64::from(k) * 192, serial, 1 + k, &body));
+            }
+            f
+        };
+        for says in [true, false] {
+            assert_eq!(ms(&link(1, 250, says)[..]), Some(1000));
+            for (serial, a, b) in [
+                (2, 500, 250),
+                (1, 500, 250),
+                (1, 6000, 3000),
+                (1, 3000, 6000),
+            ] {
+                let f = [link(1, a, says), link(serial, b, says)].concat();
+                let want = Some(u64::from(a + b) * 4);
+                assert_eq!(ms(&f[..]), want, "{a} and {b} frames, total told: {says}");
+            }
+        }
     }
 
     #[test]

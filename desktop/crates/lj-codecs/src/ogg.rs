@@ -6,7 +6,8 @@
 //! [`PageReader`] finds pages (resyncing on the capture pattern) and checks their CRC.
 //! [`PacketReader`] follows one logical stream, picked from the beginning-of-stream pages by
 //! the codec's own test of its first packet, and reassembles packets across pages. Other
-//! multiplexed streams are ignored; a chained stream ends at the end of its first link.
+//! multiplexed streams are ignored. It stays within one link of a chained file: the first, until
+//! `start` takes it to another.
 
 use std::collections::VecDeque;
 use std::io::{Read, Seek};
@@ -231,6 +232,9 @@ pub struct Packet {
 pub struct PacketReader<R> {
     pages: PageReader<R>,
     serial: u32,
+    /// The link being read: pages at or past `end` belong to a later one.
+    start: u64,
+    end: u64,
     page: Page,
     partial: Vec<u8>,
     /// `partial` holds the start of a packet whose beginning we saw.
@@ -278,6 +282,8 @@ impl<R: Read + Seek> PacketReader<R> {
         let mut r = PacketReader {
             pages,
             serial,
+            start: 0,
+            end: u64::MAX,
             page,
             partial: Vec::new(),
             in_packet: false,
@@ -393,7 +399,7 @@ impl<R: Read + Seek> PacketReader<R> {
             if self.ended {
                 return Ok(None);
             }
-            if !self.pages.next_page(&mut self.page)? {
+            if !self.pages.next_page(&mut self.page)? || self.page.offset >= self.end {
                 if self.in_packet {
                     self.mark_lost();
                 }
@@ -401,7 +407,7 @@ impl<R: Read + Seek> PacketReader<R> {
                 continue;
             }
             if self.page.serial != self.serial {
-                // Another multiplexed stream, or the next link of a chain (ignored).
+                // Another multiplexed stream.
                 continue;
             }
             if self.page.bos() && self.expect_seq.is_some() {
@@ -411,6 +417,14 @@ impl<R: Read + Seek> PacketReader<R> {
             }
             self.process_page();
         }
+    }
+
+    /// Follows the stream `serial` of the link in the bytes `[start, end)`, from its start.
+    pub(crate) fn start(&mut self, serial: u32, start: u64, end: u64) -> Result<()> {
+        self.serial = serial;
+        self.start = start;
+        self.end = end;
+        self.seek_bytes(start)
     }
 
     /// Restarts reading at a byte offset (normally a page start). The first packet fragment
@@ -442,21 +456,21 @@ impl<R: Read + Seek> PacketReader<R> {
         Ok(None)
     }
 
-    /// The granule position of the stream's last page, found by reading the file's tail.
+    /// The granule position of the stream's last page, found by reading the tail of the link.
     pub fn last_granule(&mut self) -> Result<Option<u64>> {
-        let len = self.pages.len();
+        let end = self.end.min(self.pages.len());
         let mut window = (2 * MAX_PAGE) as u64;
         let mut page = Page::default();
         loop {
-            let start = len.saturating_sub(window);
+            let start = end.saturating_sub(window).max(self.start);
             self.pages.seek_to(start)?;
             let mut last = None;
-            while self.pages.next_page(&mut page)? {
+            while self.pages.next_page(&mut page)? && page.offset < end {
                 if page.serial == self.serial && page.granule != NO_GRANULE {
                     last = Some(page.granule);
                 }
             }
-            if last.is_some() || start == 0 || window >= 64 * MAX_PAGE as u64 {
+            if last.is_some() || start == self.start || window >= 64 * MAX_PAGE as u64 {
                 return Ok(last);
             }
             window *= 4;
