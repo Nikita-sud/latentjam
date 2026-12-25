@@ -1413,40 +1413,27 @@ internal class AndroidPlaybackController(
      *
      * Playback parks past the final row in [Player.STATE_ENDED], where `play()` is a no-op and an
      * appended row would sit there silently, so the first new row is selected explicitly. Only a
-     * transport that still wants to play is restarted — see [smartResumeIndexAfterExhaustion].
+     * transport that still wants to play is restarted (see [EndedRow]): launch restore parking a finished
+     * session at its last row must not start audio the listener never asked for.
      */
     private suspend fun resumeExhaustedSmartQueue() {
         val player = controller ?: return
         if (mode != ShuffleMode.SMART) return
         if (player.playbackState != Player.STATE_ENDED || !player.playWhenReady) return
-        val queueSizeBefore = player.mediaItemCount
-        if (queueSizeBefore == 0) return
-        val tailIdBefore = player.getMediaItemAt(queueSizeBefore - 1).mediaId
+        val ended = EndedRow.of(player) ?: return
+        val endedQueue = queueId
         // Owed for this queue, and only while the planning lasts: one that ended for good is not moved on by a later
         // change of mode.
-        pendingAdvance.ended(queueId)
-        pendingAdvance.afterPlanning(plan = ::appendSmartNextIfNeeded) {
-            // Planning suspends. A replacement, seek or pause must supersede this old end event,
-            // even if a later queue happens to contain the same tail ID at the same index.
-            if (controller !== player || mode != ShuffleMode.SMART) return@afterPlanning
-            if (
-                queueSizeBefore > player.mediaItemCount ||
-                player.getMediaItemAt(queueSizeBefore - 1).mediaId != tailIdBefore
-            ) {
-                return@afterPlanning
-            }
-            val resumeIndex = smartResumeIndexAfterExhaustion(
-                queueSizeBefore = queueSizeBefore,
-                queueSizeAfter = player.mediaItemCount,
-                playbackEnded = player.playbackState == Player.STATE_ENDED,
-                playWhenReady = player.playWhenReady,
-            ) ?: return@afterPlanning
+        pendingAdvance.whileEndPlans(endedQueue, plan = ::appendSmartNextIfNeeded) {
+            // Planning suspends, and meanwhile the listener may have paused, sought, picked another song or another
+            // queue: then nothing moves.
+            if (controller !== player || mode != ShuffleMode.SMART || queueId != endedQueue) return@whileEndPlans
+            val resumeIndex = ended.next(player) ?: return@whileEndPlans
             // The queue ran dry at a natural end; this row continues it the way an advance would.
             announceStart(player, StartCause.AUTO_ADVANCE, resumeIndex)
             player.seekTo(resumeIndex, 0L)
             player.play()
         }
-        pendingAdvance.endTakenBack()
     }
 
     /**
@@ -2160,6 +2147,19 @@ internal class AndroidPlaybackController(
 public actual fun playbackModule(): Module = module {
     single<PlaybackController> {
         AndroidPlaybackController(context = get(), chooser = get(), engine = get())
+    }
+}
+
+/**
+ * The row a SMART queue ran dry at, by the song and not by its number: rows before it may leave or move while SMART
+ * plans, and the controller may hear of the end only after the first planned rows are in.
+ */
+internal class EndedRow private constructor(private val id: String) {
+    /** The row playback goes on to: the one after this song, while the player still rests at its end, meant to play. */
+    fun next(player: Player): Int? = rowAfterEnd(player)?.takeIf { player.currentMediaItem?.mediaId == id }
+
+    companion object {
+        fun of(player: Player): EndedRow? = player.currentMediaItem?.let { EndedRow(it.mediaId) }
     }
 }
 

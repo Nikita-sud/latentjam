@@ -36,29 +36,3 @@ internal fun smartMayContinue(
     }
     return true
 }
-
-/**
- * Where playback resumes after a SMART queue that had already run dry gained rows.
- *
- * SMART tops up on queue transitions, so a moment where the recommender cannot answer ends the
- * queue — and nothing transitions afterwards, which used to make that transient abstention
- * permanent for the whole session. Retrying once playback has ENDED is what reopens the walk, but
- * the transport is then parked past the last row: appending alone plays nothing, and `play()` after
- * the final item is a no-op. The new first row has to be selected explicitly.
- *
- * Returns the index to seek to, or `null` when nothing should move: playback that is still running
- * (the ordinary top-up), a pass that appended nothing, and — deliberately — a transport with no
- * playback intent, so launch restore parking a finished session at its last row cannot start audio
- * the listener never asked for.
- */
-internal fun smartResumeIndexAfterExhaustion(
-    queueSizeBefore: Int,
-    queueSizeAfter: Int,
-    playbackEnded: Boolean,
-    playWhenReady: Boolean,
-): Int? = when {
-    !playbackEnded || !playWhenReady -> null
-    queueSizeBefore <= 0 -> null
-    queueSizeAfter <= queueSizeBefore -> null
-    else -> queueSizeBefore
-}

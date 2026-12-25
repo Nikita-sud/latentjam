@@ -156,6 +156,21 @@ internal class PlaybackPendingWorkTest {
         assertEquals(0, sounding.moves)
     }
 
+    @Test
+    fun anEndWaitingForSmartOutlivesTheEchoOfAQueueEdit() = runTest {
+        val pending = PendingPlaybackAdvance()
+        val planning = CompletableDeferred<Unit>()
+        var moves = 0
+        launch { pending.whileEndPlans(item = 1L, plan = { planning.await() }) { moves++ } }
+        runCurrent()
+        // Media3's controller reports a removed or moved row as a jump once the session answers.
+        pending.invalidate()
+        planning.complete(Unit)
+        runCurrent()
+        assertEquals(1, moves)
+        assertFalse(pending.owesMoveFrom(1L), "the debt ends with the planning")
+    }
+
     /**
      * A SMART queue on its last row, topped up the way both controllers do it. [choose] gets the number of the request
      * and may change the queue before it answers, as the app does while the chooser works.

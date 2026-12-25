@@ -49,6 +49,20 @@ internal class PendingPlaybackAdvance {
         if (!owesMoveFrom(item) || !stands()) return
         afterPlanning(plan) { if (owesMoveFrom(item) && stands()) advance() }
     }
+
+    /**
+     * [item] played out: runs [plan], then [advance], and the move is owed only until then. [advance] is called also
+     * after an [invalidate] and has to look for itself whether the song still rests at its end. Media3's controller
+     * reports a row removed or moved elsewhere in the queue as a jump once the session answers, so there an
+     * invalidation does not say that the listener did something with the track.
+     */
+    suspend fun whileEndPlans(item: Long, plan: suspend () -> Unit, advance: () -> Unit) {
+        ended(item)
+        plan()
+        currentCoroutineContext().ensureActive()
+        advance()
+        endTakenBack()
+    }
 }
 
 /**
