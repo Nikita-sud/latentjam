@@ -1448,8 +1448,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A line of the held file that is no listen (damaged, or the end of an append a stop cut
-    /// off) is kept aside with the file; the good ones land in the log.
     /// A byte that is no UTF-8 costs its own line, not the whole file at every start from then on.
     #[test]
     fn a_damaged_byte_costs_only_its_own_line() {
@@ -1467,6 +1465,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A line of the held file that is no listen (damaged, or the end of an append a stop cut
+    /// off) is kept aside with the file; the good ones land in the log.
     #[test]
     fn a_damaged_held_line_is_kept_aside_and_the_good_ones_land() {
         let dir = scratch("held-damaged");

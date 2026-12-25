@@ -2389,6 +2389,60 @@ fn smart_switched_on_again_does_not_wait_for_a_process_that_hangs() {
     assert_eq!(s.done, 1);
 }
 
+/// The end of a pass is told once `hold` is over.
+struct LateEnd(InProcess, Arc<AtomicBool>);
+
+impl Backend for LateEnd {
+    fn spawn(&mut self, mut sink: Sink) -> std::io::Result<Box<dyn WorkerHandle>> {
+        let hold = Arc::clone(&self.1);
+        self.0.spawn(Box::new(move |event| {
+            if matches!(event, WorkerEvent::Message(FromWorker::Done { .. })) {
+                while hold.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            }
+            sink(event);
+        }))
+    }
+}
+
+/// A library that comes with SMART off, before the last pass has told its end, is not taken for
+/// the one that pass was of.
+#[test]
+fn a_library_given_with_smart_off_as_a_pass_ends_is_analysed() {
+    let music = Scratch::new("late-end-music");
+    let data = Scratch::new("late-end-data");
+    let hold = Arc::new(AtomicBool::new(true));
+    let seen = Arc::new(Seen::default());
+    let r = rig_tuned(
+        &data.0,
+        Duration::from_millis(1),
+        Arc::new(Mutex::new(None)),
+        Arc::clone(&seen),
+        |c| {
+            let inner = InProcess {
+                seen: Arc::clone(&seen),
+                delay: Duration::from_millis(1),
+                spawned: Arc::default(),
+            };
+            c.backend = Box::new(LateEnd(inner, Arc::clone(&hold)));
+        },
+    );
+    let tracks = library(&music.0, &["a.mp3", "b.mp3"]);
+    r.analysis.set_library(tracks[..1].into(), [], true);
+    wait_until("the first song", || starts(&seen, &tracks[0]) == 1);
+    // Its analysis is over and the pass waits to tell its end.
+    std::thread::sleep(Duration::from_millis(300));
+    r.analysis.set_enabled(false);
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    hold.store(false, Ordering::SeqCst);
+    wait_until("the end of the process", || {
+        seen.exits.load(Ordering::SeqCst) == 1
+    });
+    r.analysis.set_enabled(true);
+    wait_until("the second song", || starts(&seen, &tracks[1]) == 1);
+}
+
 /// A scan that ends while the idle process goes is not lost.
 #[test]
 fn a_library_given_while_the_idle_process_ends_is_analysed() {

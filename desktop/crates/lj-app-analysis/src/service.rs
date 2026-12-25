@@ -678,6 +678,8 @@ struct Scheduler {
     /// Failed files' paths as shown (`note_failed_paths`).
     paths: HashMap<String, String>,
     fingerprint: Option<String>,
+    /// The one of the last job sent: SMART may be off when a newer library comes, and no job goes.
+    sent_fingerprint: Option<String>,
     worker: Option<Box<dyn WorkerHandle>>,
     generation: u64,
     jobs_sent: u64,
@@ -766,6 +768,7 @@ impl Scheduler {
             library: None,
             paths: HashMap::new(),
             fingerprint: None,
+            sent_fingerprint: None,
             worker: None,
             generation: 0,
             jobs_sent: 0,
@@ -1190,6 +1193,7 @@ impl Scheduler {
             return;
         }
         self.jobs_sent += 1;
+        self.sent_fingerprint = self.fingerprint.clone();
         self.give_up_sent = give_up;
         self.retry_sent = retry;
         self.sent = Some((paused, throttled));
@@ -1577,7 +1581,7 @@ impl Scheduler {
                                 self.persisted.paused = false;
                             }
                             // One that left work undone is no reason to skip the next.
-                            let fingerprint = self.fingerprint.clone().filter(|_| complete);
+                            let fingerprint = self.sent_fingerprint.clone().filter(|_| complete);
                             self.persisted.last = fingerprint.map(|fingerprint| LastPass {
                                 fingerprint,
                                 analysed: self.analysed + self.indexed,
