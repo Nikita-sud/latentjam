@@ -303,6 +303,7 @@ impl PlayerCore {
 
     /// Plays the row after the one the queue ended on; false when there is none to play.
     fn move_on_from_end(&mut self) -> bool {
+        let cause = self.cause_after_end(self.smart.advance_after_planning);
         let Some(s) = self.session.as_mut() else {
             return false;
         };
@@ -310,8 +311,34 @@ impl PlayerCore {
         if !s.now_playing_without_queue().paused_at_item_end || next >= s.queue().len() {
             return false;
         }
-        s.play_row(next, Some(StartCause::AutoAdvance), true);
+        s.play_row(next, Some(cause), true);
         s.is_playing()
+    }
+
+    /// Why the row after the one the queue ended on starts: `pressed`, Next was.
+    fn cause_after_end(&self, pressed: bool) -> StartCause {
+        if pressed {
+            StartCause::SkipNext
+        } else {
+            StartCause::AutoAdvance
+        }
+    }
+
+    /// The Next that waited for a row after the current one. It was pressed while music played: a
+    /// file that broke since is no reason to load the row paused.
+    fn make_owed_next(&mut self) -> bool {
+        let Some(s) = self.session.as_mut() else {
+            return false;
+        };
+        let next = (s.index() + 1).max(0) as usize;
+        if next >= s.queue().len() {
+            false
+        } else if s.stopped_within() {
+            s.play_row(next, Some(StartCause::SkipNext), true);
+            s.is_playing()
+        } else {
+            s.skip_next()
+        }
     }
 
     /// The listener put a row into the queue. When it follows the current one, what waited for
@@ -320,8 +347,7 @@ impl PlayerCore {
         let moved = if self.smart.ended_while_playing {
             self.move_on_from_end()
         } else if self.smart.advance_after_planning {
-            (self.session.as_mut())
-                .is_some_and(|s| s.index() + 1 < s.queue().len() as i32 && s.skip_next())
+            self.make_owed_next()
         } else {
             false
         };
@@ -647,14 +673,12 @@ impl PlayerCore {
             self.smart.ended_while_playing,
         ) {
             self.smart.ended_while_playing = false;
-            let cause = if advance {
-                StartCause::SkipNext
-            } else {
-                StartCause::AutoAdvance
-            };
-            s.play_row(row as usize, Some(cause), true);
+            let cause = self.cause_after_end(advance);
+            if let Some(s) = self.session.as_mut() {
+                s.play_row(row as usize, Some(cause), true);
+            }
         } else if advance {
-            s.skip_next();
+            self.make_owed_next();
         }
     }
 

@@ -74,6 +74,10 @@ const EVENT_SLOTS: usize = 256;
 /// opened, and its start read, before the drive went. The history calls a shorter listen skipped.
 const BREAKS_AT_ONCE_MS: i64 = 30_000;
 
+/// A file opened in its middle that gives less than this is damaged there: one whose drive went
+/// would not open, or would give what is read ahead of it (seconds).
+const DAMAGED_HERE_MS: i64 = 500;
+
 /// How the session is built.
 #[derive(Clone, Copy, Debug)]
 pub struct SessionConfig {
@@ -1388,7 +1392,10 @@ impl<O: SourceOpener> PlaybackSession<O> {
         if self.broke_at.is_some() && heard_ms < BREAKS_AT_ONCE_MS {
             return;
         }
-        self.broke_at = self.place().map(|place| self.broken_at(place));
+        // Tried from this very place in vain, the song is over: Play goes on from here as from an
+        // end instead of trying it for ever.
+        let over = current.start_ms > 0 && heard_ms < DAMAGED_HERE_MS;
+        self.broke_at = (self.place()).map(|place| self.broken_at(Place { over, ..place }));
     }
 
     fn broken_at(&self, place: Place) -> BrokeAt {

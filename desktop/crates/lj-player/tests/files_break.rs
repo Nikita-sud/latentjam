@@ -244,6 +244,75 @@ fn a_single_song_that_breaks_keeps_its_place() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Files that cannot be read past their second second, wherever they are opened.
+struct Damaged;
+
+struct DamagedFile {
+    inner: Box<dyn Decoder>,
+    left: usize,
+}
+
+const GOOD_FRAMES: usize = 96_000;
+
+impl Decoder for DamagedFile {
+    fn format(&self) -> PcmFormat {
+        self.inner.format()
+    }
+    fn duration_ms(&self) -> Option<u64> {
+        self.inner.duration_ms()
+    }
+    fn channel_layout(&self) -> lj_core::ChannelLayout {
+        self.inner.channel_layout()
+    }
+    fn read(&mut self, out: &mut Vec<f32>) -> lj_core::Result<usize> {
+        if self.left == 0 {
+            return Err(Error::Decode("broken frame".into()));
+        }
+        let n = self.inner.read(out)?.min(self.left);
+        out.truncate(n * usize::from(self.inner.format().channels));
+        self.left -= n;
+        Ok(n)
+    }
+    fn seek(&mut self, ms: u64) -> lj_core::Result<u64> {
+        let landed = self.inner.seek(ms)?;
+        let frames = (landed * u64::from(self.inner.format().sample_rate) / 1000) as usize;
+        self.left = GOOD_FRAMES.saturating_sub(frames);
+        Ok(landed)
+    }
+}
+
+impl DecoderFactory for Damaged {
+    fn open(&self, path: &Path) -> lj_core::Result<Box<dyn Decoder>> {
+        Ok(Box::new(DamagedFile {
+            inner: lj_audio::AppDecoders.open(path)?,
+            left: GOOD_FRAMES,
+        }))
+    }
+}
+
+/// A song damaged for good is tried once more from where it broke; the Play after that starts it
+/// again from its beginning, as at the end of the queue.
+#[test]
+fn a_song_damaged_for_good_does_not_hold_play_for_ever() {
+    let dir = temp_dir("damaged");
+    let tracks = songs(&dir, &["one"]);
+    let mut rig = Rig::with_factory(config(None), FORMAT, Arc::new(Damaged));
+    rig.send(Command::PlayTracks { tracks, index: 0 });
+    rig.run_ms(4_000);
+    let s = state(&mut rig);
+    assert!(!s.playing);
+    assert!((1_850..=2_000).contains(&s.position_ms), "{s:?}");
+    rig.send(Command::Play);
+    rig.run_ms(1_000);
+    assert!(!state(&mut rig).playing, "nothing more of it can be read");
+    rig.send(Command::Play);
+    rig.run_ms(1_000);
+    let s = state(&mut rig);
+    assert!(s.playing);
+    assert!((900..=1_100).contains(&s.position_ms), "{s:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A song after the broken ones that can be read plays, and the queue ends with it.
 #[test]
 fn a_good_song_after_broken_ones_plays_to_the_end_of_the_queue() {
