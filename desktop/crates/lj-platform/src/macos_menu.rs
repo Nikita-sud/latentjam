@@ -28,7 +28,7 @@ use dispatch2::{DispatchQueue, DispatchTime};
 use objc2::rc::Retained;
 use objc2::runtime::Sel;
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
-use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem};
+use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem};
 use objc2_foundation::{NSObject, NSObjectProtocol, NSString};
 
 const APP_NAME: &str = "LatentJam";
@@ -371,6 +371,10 @@ define_class!(
             let Some(command) = MenuCommand::from_tag(sender.tag()) else {
                 return;
             };
+            // A shortcut held down does its work once.
+            if key_repeats(self.mtm()) {
+                return;
+            }
             let ivars = self.ivars();
             if ivars.busy.replace(true) {
                 return;
@@ -388,6 +392,14 @@ define_class!(
 
     unsafe impl NSObjectProtocol for MenuTarget {}
 );
+
+/// The event being handled is a key held down that the system repeats.
+fn key_repeats(mtm: MainThreadMarker) -> bool {
+    // Only a key event may be asked whether it is a repeat.
+    NSApplication::sharedApplication(mtm)
+        .currentEvent()
+        .is_some_and(|e| e.r#type() == NSEventType::KeyDown && e.isARepeat())
+}
 
 fn build(mtm: MainThreadMarker, t: &MenuTitles, handler: Box<dyn Fn(MenuCommand)>) -> Menus {
     let target = mtm.alloc::<MenuTarget>().set_ivars(Ivars {

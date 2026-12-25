@@ -1291,3 +1291,24 @@ fn deleted_tracks_leave_the_queue_and_the_playing_one_ends() {
     assert!(s.track.is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The song that repeats is another play each time it begins; a seek within it is not.
+#[test]
+fn a_song_that_begins_again_is_another_play() {
+    let dir = temp_dir("play-number");
+    let tracks = three_levels(&dir, 2.0);
+    let mut rig = Rig::new(config(None));
+    rig.send(Command::SetRepeat(RepeatMode::One));
+    rig.send(Command::PlayTracks { tracks, index: 1 });
+    rig.run_ms(500);
+    let play = state(&mut rig).play_number;
+    assert!(play.is_some());
+    rig.send(Command::SeekTo(1_000));
+    rig.run_ms(300);
+    assert_eq!(state(&mut rig).play_number, play);
+    rig.run_ms(1_500);
+    let s = state(&mut rig);
+    assert_eq!(s.queue_index, 1);
+    assert!(s.play_number > play, "{:?} after {play:?}", s.play_number);
+    let _ = std::fs::remove_dir_all(&dir);
+}
