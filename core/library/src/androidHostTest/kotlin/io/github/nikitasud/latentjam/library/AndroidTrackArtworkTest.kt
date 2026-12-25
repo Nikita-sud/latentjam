@@ -60,6 +60,13 @@ internal class AndroidTrackArtworkTest {
         assertTrue(two.largest <= 64, "a picture was read: ${two.largest}")
         assertFalse(tagHoldsSeveralPictures(ByteArraySource(tagged(frame("TIT2", 9), frame("APIC", 5000)))))
         assertFalse(tagHoldsSeveralPictures(ByteArraySource(ByteArray(300))))
+        fun block(type: Int, size: Int, last: Boolean = false) =
+            byteArrayOf((type or if (last) 128 else 0).toByte(), 0, (size shr 8).toByte(), size.toByte()) + ByteArray(size)
+        fun flac(vararg blocks: ByteArray) = blocks.fold("fLaC".encodeToByteArray() + block(0, 34)) { all, next -> all + next } + ByteArray(90)
+        val flacWithTwo = Counted(flac(block(6, 5000), block(4, 40), block(6, 6000), block(1, 100, last = true)))
+        assertTrue(tagHoldsSeveralPictures(flacWithTwo))
+        assertTrue(flacWithTwo.largest <= 64, "a picture was read: ${flacWithTwo.largest}")
+        assertFalse(tagHoldsSeveralPictures(ByteArraySource(flac(block(6, 5000), block(1, 100, last = true)))))
     }
 
     @Test

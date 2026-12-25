@@ -10,6 +10,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
+import io.github.nikitasud.latentjam.library.tags.FlacTagCodec
 import io.github.nikitasud.latentjam.library.tags.Id3FactsPrefix
 import io.github.nikitasud.latentjam.library.tags.RandomAccessSource
 import io.github.nikitasud.latentjam.library.tags.TagCodecs
@@ -114,9 +115,10 @@ public object AndroidTrackArtwork {
         )
 }
 
-/** True when [source] starts with an ID3 tag of more than one picture; read from the frame headers alone. */
+/** True when [source] starts with an ID3 tag, or is a FLAC, of more than one picture; read from the headers alone. */
 internal fun tagHoldsSeveralPictures(source: RandomAccessSource): Boolean = try {
-    Id3FactsPrefix.pictureCount(BoundedArtworkSource(source), TagCodecs.MAX_COVER_BYTES * 2) > 1
+    val bounded = BoundedArtworkSource(source)
+    Id3FactsPrefix.pictureCount(bounded, TagCodecs.MAX_COVER_BYTES * 2) > 1 || FlacTagCodec.pictureCount(bounded) > 1
 } catch (_: RuntimeException) {
     false
 }
@@ -151,8 +153,8 @@ internal fun decodeEmbeddedArtwork(
  * picture with an image lying in the same folder, which for such a song is a neighbour's cover
  * (issue #39), so the [provider] is asked only where the file's tags cannot be read.
  *
- * MediaProvider answers with the first picture of an ID3 tag whatever its type (seen on Android 11): a back cover
- * stored before the front one was the song's cover everywhere but in the tag editor. Where [holdsSeveralPictures]
+ * MediaProvider answers with the first picture of an ID3 tag and the last of a FLAC, whatever its type (seen on
+ * Android 11): a back cover was the song's cover everywhere but in the tag editor. Where [holdsSeveralPictures]
  * the [embedded] one goes first, which is the one the editor names.
  */
 internal fun <T : Any> loadArtworkWithFallback(

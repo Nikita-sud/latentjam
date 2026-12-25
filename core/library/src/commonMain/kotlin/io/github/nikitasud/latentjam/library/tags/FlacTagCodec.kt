@@ -72,6 +72,20 @@ internal object FlacTagCodec : TagCodec {
         return null
     }
 
+    /** How many pictures a FLAC holds, from its block headers alone: no picture is read. 0 for any other file. */
+    internal fun pictureCount(source: RandomAccessSource): Int {
+        if (source.read(0, 4)?.let(::recognizes) != true) return 0
+        var pictures = 0
+        var position = 4L
+        repeat(MAX_BLOCKS) {
+            val header = source.read(position, 4) ?: return pictures
+            if (header[0].toInt() and 0x7F == PICTURE) pictures++
+            if (header[0].toInt() and 0x80 != 0) return pictures
+            position += 4 + (((header[1].toInt() and 0xFF) shl 16) or ((header[2].toInt() and 0xFF) shl 8) or (header[3].toInt() and 0xFF))
+        }
+        return pictures
+    }
+
     private fun parse(source: RandomAccessSource): Parsed {
         val magic = source.read(0, 4) ?: return Parsed.Bad(TagRefusal.TRUNCATED)
         if (!recognizes(magic)) return Parsed.Bad(TagRefusal.UNSUPPORTED_FORMAT)
