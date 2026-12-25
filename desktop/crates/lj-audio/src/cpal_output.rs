@@ -269,6 +269,32 @@ fn format_of(config: &StreamConfig) -> PcmFormat {
     }
 }
 
+/// What an error cpal reports of a running stream means for it.
+#[derive(Debug, PartialEq, Eq)]
+enum News {
+    /// It plays on another device now.
+    Moved,
+    /// It plays no more and must be made again.
+    Lost,
+    PlaysOn,
+}
+
+/// `ends_on_errors`: the system's stream ends with any error it reports (cpal's WASAPI thread),
+/// say when the Windows Audio service is restarted. Elsewhere it plays on after an underrun or the
+/// PulseAudio ALSA plugin failing a delay query.
+fn news(kind: cpal::ErrorKind, ends_on_errors: bool) -> News {
+    use cpal::ErrorKind as K;
+    match kind {
+        K::DeviceChanged => News::Moved,
+        // `StreamInvalidated`: Windows says so when the default device changes (headphones plugged
+        // in, another output chosen): a stream there stays on the device it was opened on.
+        K::DeviceNotAvailable | K::StreamInvalidated => News::Lost,
+        K::Xrun | K::RealtimeDenied => News::PlaysOn,
+        _ if ends_on_errors => News::Lost,
+        _ => News::PlaysOn,
+    }
+}
+
 fn build_stream<T>(
     device: &cpal::Device,
     config: StreamConfig,
@@ -281,20 +307,13 @@ where
     let channels = usize::from(config.channels.max(1));
     let mut reported = 0u32;
     let on_error = move |e: cpal::Error| {
-        match e.kind() {
-            cpal::ErrorKind::DeviceChanged => events.changed.store(true, Ordering::Release),
-            // `StreamInvalidated`: the stream can no longer play and must be made again. Windows
-            // says so when the default device changes (headphones plugged in, another output
-            // chosen): a stream there stays on the device it was opened on.
-            cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated => {
-                events.lose(&e);
+        match news(e.kind(), cfg!(windows)) {
+            News::Moved => {
+                events.changed.store(true, Ordering::Release);
+                events.wake();
             }
-            // cpal keeps the stream running after everything else (an underrun, or the
-            // PulseAudio ALSA plugin failing a delay query).
-            _ => {}
-        }
-        if e.kind() == cpal::ErrorKind::DeviceChanged {
-            events.wake();
+            News::Lost => events.lose(&e),
+            News::PlaysOn => {}
         }
         if reported < 5 {
             reported += 1;
@@ -533,6 +552,21 @@ mod tests {
         sample_rate: 44_100,
         channels: 2,
     };
+
+    #[test]
+    fn a_stream_the_system_ended_is_made_again() {
+        use cpal::ErrorKind as K;
+        for windows in [false, true] {
+            assert_eq!(news(K::DeviceChanged, windows), News::Moved);
+            assert_eq!(news(K::DeviceNotAvailable, windows), News::Lost);
+            assert_eq!(news(K::StreamInvalidated, windows), News::Lost);
+            assert_eq!(news(K::Xrun, windows), News::PlaysOn);
+        }
+        for kind in [K::HostUnavailable, K::DeviceBusy, K::BackendError] {
+            assert_eq!(news(kind, true), News::Lost);
+            assert_eq!(news(kind, false), News::PlaysOn);
+        }
+    }
 
     /// Opens (never starts: no stream, no sound) with a chosen device that cannot exist. Skipped
     /// on a machine without any output device.
