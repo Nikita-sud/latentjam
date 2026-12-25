@@ -333,6 +333,7 @@ fn each_playlist_keeps_an_order_of_its_own_and_favorites_show_the_newest_heart_f
     open(&mut a, PlRef::User(one.clone()));
     assert_eq!(titles(&a), ["Cherry", "Banana", "Apple"]);
     let _ = a.update(Message::X(X::DeletePlaylist(one.clone())));
+    a.settle_lists();
     drop(a);
     let mut a = window(&root, rock());
     assert_eq!(
