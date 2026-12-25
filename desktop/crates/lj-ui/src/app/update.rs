@@ -318,8 +318,13 @@ impl App {
                     Page::Statistics => self.load_history(),
                     _ => Task::none(),
                 };
-                let duplicates =
-                    Task::batch([left, stats, lyrics, self.duplicates_after_library()]);
+                let duplicates = Task::batch([
+                    left,
+                    stats,
+                    lyrics,
+                    self.duplicates_after_library(),
+                    self.listens_after_library(),
+                ]);
                 if self.scanning.is_none() && !self.x.m3u_waiting.is_empty() {
                     let waiting = std::mem::take(&mut self.x.m3u_waiting);
                     return Task::batch([
@@ -337,7 +342,8 @@ impl App {
             Message::NoFileChooser => self.no_file_chooser(),
             Message::FolderPicked(Some(folder)) => match self.library.add_folder(folder) {
                 Ok(true) => self.start_scan(),
-                Ok(false) => Task::none(),
+                // Picked again: there is music in it now.
+                Ok(false) => self.update(Message::Refresh),
                 Err(e) => {
                     eprintln!("[ui] cannot save the folder list: {e}");
                     self.tell(crate::strings::manage_failed().to_string())

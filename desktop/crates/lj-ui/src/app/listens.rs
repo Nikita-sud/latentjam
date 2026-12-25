@@ -73,6 +73,8 @@ pub struct ListensState {
     pub progress: Option<u64>,
     run: u64,
     cancel: Option<Arc<AtomicBool>>,
+    /// The file picked while the library is being read: its songs are not all known yet.
+    waiting: Option<PathBuf>,
 }
 
 impl ListensState {
@@ -214,6 +216,11 @@ impl App {
         if self.transfer_busy() {
             return Task::none();
         }
+        if self.scanning.is_some() {
+            self.listens.progress = Some(0);
+            self.listens.waiting = Some(path);
+            return Task::none();
+        }
         self.listens.run += 1;
         let run = self.listens.run;
         let cancel = Arc::new(AtomicBool::new(false));
@@ -245,6 +252,18 @@ impl App {
         Task::run(rx, |m| m)
     }
 
+    /// The library has been read: the import that waited for it begins.
+    pub(super) fn listens_after_library(&mut self) -> Task<Message> {
+        if self.scanning.is_some() {
+            return Task::none();
+        }
+        let Some(path) = self.listens.waiting.take() else {
+            return Task::none();
+        };
+        self.listens.progress = None;
+        self.start_listens_import(path)
+    }
+
     pub(super) fn update_listens(&mut self, l: Ls) -> Task<Message> {
         match l {
             Ls::Pick => {
@@ -271,6 +290,10 @@ impl App {
                 Task::none()
             }
             Ls::Cancel => {
+                if self.listens.waiting.take().is_some() {
+                    self.listens.progress = None;
+                    return Task::none();
+                }
                 if let Some(c) = &self.listens.cancel {
                     c.store(true, Ordering::Relaxed);
                 }

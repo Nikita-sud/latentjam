@@ -572,6 +572,41 @@ fn a_listenbrainz_export_and_a_last_fm_csv_add_listens_with_the_phones_counts() 
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A file picked while the library is being read waits for its songs; Cancel lets it go.
+#[test]
+fn listens_picked_while_the_library_is_read_wait_for_it() {
+    use crate::app::listens::Ls;
+    let root = scratch("listens-wait");
+    let mut a = window(&root);
+    let songs = std::mem::replace(&mut a.x.scanned, Arc::from(Vec::new()));
+    let listens = root.join("listens.jsonl");
+    std::fs::write(
+        &listens,
+        "{\"listened_at\": 1796000000, \"track_metadata\": {\"artist_name\": \"Artist 0\", \"track_name\": \"Song 1\"}}\n",
+    )
+    .unwrap();
+    let picked = || Message::Listens(Ls::Picked(Some(vec![listens.clone()])));
+    a.scanning = Some(Default::default());
+    let task = a.update(picked());
+    assert!(finish(task).is_empty());
+    assert!(a.listens.running());
+    let _ = a.update(Message::Listens(Ls::Cancel));
+    assert!(!a.listens.running());
+    let _ = a.update(picked());
+    assert!(a.listens.running() && snack(&a).is_none());
+
+    a.x.scanned = songs.clone();
+    let lib = Arc::new(Lib::build(songs));
+    let task = a.update(Message::LibraryReady(a.scan_generation, lib));
+    take(&mut a, finish(task));
+    let Some(Dialog::HistoryImported(summary)) = &a.x.dialog else {
+        panic!("no summary: {:?}", snack(&a));
+    };
+    assert_eq!(summary.report.imported, 1);
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Cancel while the import reads: nothing is written and nothing is said. The export comes
 /// through a pipe that the test fills only after Cancel, so the stop always comes first.
 #[cfg(unix)]

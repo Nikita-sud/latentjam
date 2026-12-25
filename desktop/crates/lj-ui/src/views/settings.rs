@@ -1184,7 +1184,8 @@ fn smart_status<'a>(app: &'a App) -> El<'a> {
     use lj_app_analysis::State as A;
     let p = app.look.p;
     let st = &app.x.smart.status;
-    let loading = !app.x.scanned_once;
+    // With no folder nothing is being read.
+    let loading = !app.x.scanned_once && !app.library.folders().is_empty();
     let target = app.lib.core.len();
     let syncing = !st.loaded
         && matches!(
@@ -1379,6 +1380,9 @@ fn analysis<'a>(app: &'a App) -> El<'a> {
     let (done, total) = (st.done, st.total);
     let (line, sub): (String, Option<String>) = match &st.state {
         A::NoModels => (s::analysis_no_models().to_string(), None),
+        A::WaitingForLibrary if app.library.folders().is_empty() => {
+            (s::analysis_no_tracks().to_string(), None)
+        }
         A::WaitingForLibrary => (s::analysis_waiting_library().to_string(), None),
         A::Syncing => (s::analysis_syncing().to_string(), None),
         A::Loading => (

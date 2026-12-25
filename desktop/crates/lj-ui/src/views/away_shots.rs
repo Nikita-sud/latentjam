@@ -159,6 +159,10 @@ fn a_folder_without_supported_music_is_named_with_the_formats() {
     assert!(shown(&r, &a, &hint));
     assert!(shown(&r, &a, s::add_folder()));
     assert!(!shown(&r, &a, s::library_empty()));
+    // "Put some there and refresh": from here, or by picking the folder again.
+    assert!(shown(&r, &a, s::refresh()));
+    let _ = a.update(Message::FolderPicked(Some(root.join("My Albums"))));
+    assert!(a.scanning.is_some());
 
     let second = root.join("second");
     std::fs::create_dir_all(&second).unwrap();

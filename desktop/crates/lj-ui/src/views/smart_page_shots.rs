@@ -95,6 +95,23 @@ fn the_smart_section_shows_the_engine_status_and_rebuild_asks_first() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// No folder added yet: nothing is being read, and the rows do not say so.
+#[test]
+fn without_a_folder_the_smart_section_waits_for_nothing() {
+    let root = scratch("smart-no-folder");
+    let r = renderer();
+    let (mut a, _) = App::boot(deps(&root));
+    a.size = Size::new(1280.0, 3200.0);
+    let _ = a.update(Message::Go(Page::Settings));
+    let _ = a.update(Message::X(X::Section(Section::Smart)));
+    a.x.analysis.state = lj_app_analysis::State::WaitingForLibrary;
+    assert!(!shown(&r, &a, s::smart_library_loading()));
+    assert!(!shown(&r, &a, s::analysis_waiting_library()));
+    assert!(shown(&r, &a, s::analysis_no_tracks()));
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The export writes the phone's header and every line of the log, oldest first.
 #[test]
 fn the_log_export_is_the_header_and_every_line() {

@@ -200,7 +200,14 @@ pub fn audio_identity(track: &TrackDescriptor) -> String {
 }
 
 fn hex(s: &str) -> String {
-    s.bytes().map(|b| format!("{b:02x}")).collect()
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(s.len() * 2);
+    for b in s.bytes() {
+        for digit in [b >> 4, b & 15] {
+            out.push(char::from(DIGITS[usize::from(digit)]));
+        }
+    }
+    out
 }
 
 fn unhex(s: &str) -> Option<String> {
@@ -214,30 +221,31 @@ fn unhex(s: &str) -> Option<String> {
     String::from_utf8(bytes?).ok()
 }
 
-/// The measurements as the file holds them, one per line (`encodeTrackLoudness`): the version,
-/// the id and the identity in hex, the loudness and the true peak in hundredths (cut toward zero,
-/// as the phone's `toInt()`). Invalid measurements are left out.
+/// One measurement as the file holds it: the version, the id and the identity in hex, the loudness
+/// and the true peak in hundredths (cut toward zero, as the phone's `toInt()`). Empty when invalid.
+fn row(id: &str, stored: &StoredLoudness) -> String {
+    if !stored.loudness.is_valid() {
+        return String::new();
+    }
+    format!(
+        "{CACHE_VERSION}|{}|{}|{}|{}\n",
+        hex(id),
+        hex(&stored.identity),
+        (stored.loudness.lufs * 100.0) as i32,
+        (stored.loudness.true_peak_dbtp * 100.0) as i32,
+    )
+}
+
+/// The measurements as the file holds them, one per line (`encodeTrackLoudness`). Invalid ones are
+/// left out.
 pub fn encode(measured: &HashMap<String, StoredLoudness>) -> String {
     let mut ids: Vec<&String> = measured.keys().collect();
     ids.sort();
-    let mut out = String::new();
-    for id in ids {
-        let stored = &measured[id];
-        if !stored.loudness.is_valid() {
-            continue;
-        }
-        out.push_str(&format!(
-            "{CACHE_VERSION}|{}|{}|{}|{}\n",
-            hex(id),
-            hex(&stored.identity),
-            (stored.loudness.lufs * 100.0) as i32,
-            (stored.loudness.true_peak_dbtp * 100.0) as i32,
-        ));
-    }
-    out
+    ids.iter().map(|id| row(id, &measured[*id])).collect()
 }
 
-/// [`encode`]'s lines read back; a line of another version or that does not read is skipped.
+/// [`encode`]'s lines read back, a later line of a song before an earlier one; a line of another
+/// version or that does not read is skipped.
 pub fn decode(payload: &str) -> HashMap<String, StoredLoudness> {
     let mut out = HashMap::new();
     for line in payload.lines() {
@@ -503,6 +511,10 @@ impl Normalizer {
                 if let Ok(text) = std::fs::read_to_string(path) {
                     self.measured = decode(&text);
                     self.dirty = true;
+                    // Songs measured again leave their old lines ([`Normalizer::add`]).
+                    if text.lines().count() > 2 * self.measured.len() {
+                        self.write();
+                    }
                 }
             }
         }
@@ -577,7 +589,8 @@ impl Normalizer {
         let Some(m) = &self.measurer else {
             return;
         };
-        let (mut changed, mut looked) = (false, false);
+        let mut looked = false;
+        let mut rows = String::new();
         while let Ok(news) = m.news.try_recv() {
             let done = match news {
                 News::Done(done) => done,
@@ -594,14 +607,13 @@ impl Normalizer {
             self.in_flight.remove(&done.attempt);
             match done.scan {
                 Scan::Measured(loudness) => {
-                    self.measured.insert(
-                        done.id.0,
-                        StoredLoudness {
-                            loudness,
-                            identity: done.identity,
-                        },
-                    );
-                    changed = true;
+                    let stored = StoredLoudness {
+                        loudness,
+                        identity: done.identity,
+                    };
+                    rows.push_str(&row(&done.id.0, &stored));
+                    self.measured.insert(done.id.0, stored);
+                    self.dirty = true;
                 }
                 Scan::Failed => {
                     self.failed.insert(done.attempt);
@@ -609,9 +621,8 @@ impl Normalizer {
                 Scan::Dropped => {}
             }
         }
-        if changed {
-            self.dirty = true;
-            self.write();
+        if !rows.is_empty() {
+            self.add(&rows);
         }
         if looked {
             self.measure_wanted();
@@ -621,17 +632,17 @@ impl Normalizer {
     /// Starts the scans the playing track and the next one need (the playing one first) and lets
     /// every other go.
     fn measure_wanted(&mut self) {
-        let mut changed = false;
         let mut wanted = HashSet::new();
         let mut jobs = Vec::new();
         for seen in [&self.current, &self.upcoming].into_iter().flatten() {
             let id = &seen.track.id.0;
             match self.measured.get(id) {
                 Some(stored) if stored.identity == seen.identity => continue,
-                // Another file under this id: its old gain goes before the new one is measured.
+                // Another file under this id: its old gain goes before the new one is measured. (Its
+                // line in the file is told by its identity.)
                 Some(_) => {
                     self.measured.remove(id);
-                    changed = true;
+                    self.dirty = true;
                 }
                 None => {}
             }
@@ -652,10 +663,6 @@ impl Normalizer {
                 });
             }
         }
-        if changed {
-            self.dirty = true;
-            self.write();
-        }
         if !jobs.is_empty() {
             self.measurer();
         }
@@ -670,7 +677,34 @@ impl Normalizer {
         }
     }
 
-    /// Writes the measurements down; a failure only costs measuring again next time.
+    /// Adds `rows` to the file: the whole of it, with tens of thousands of songs, would hold the
+    /// player up at every new one. A failure only costs measuring again next time.
+    fn add(&self, rows: &str) {
+        use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
+        let Some(path) = &self.cache_path else {
+            return;
+        };
+        let added = || -> std::io::Result<()> {
+            let mut file = std::fs::File::options()
+                .read(true)
+                .append(true)
+                .create(true)
+                .open(path)?;
+            // A line cut short by a power cut costs only itself.
+            let mut last = [b'\n'];
+            if file.metadata()?.len() > 0 {
+                file.seek(SeekFrom::End(-1))?;
+                file.read_exact(&mut last)?;
+            }
+            let start = if last == [b'\n'] { "" } else { "\n" };
+            file.write_all(format!("{start}{rows}").as_bytes())
+        };
+        if let Err(e) = added() {
+            eprintln!("[loudness] a measurement could not be saved: {e}");
+        }
+    }
+
+    /// Writes all measurements down anew.
     fn write(&self) {
         let Some(path) = &self.cache_path else {
             return;

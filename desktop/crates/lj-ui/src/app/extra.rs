@@ -2389,7 +2389,7 @@ impl App {
                 Task::batch([closed, self.reveal_playing_in_queue()])
             }
             // The address, to be typed in by hand.
-            X::WebFailed(address) => self.snack(format!("{}\n{address}", s::manage_failed()), None),
+            X::WebFailed(address) => self.snack(address.to_string(), None),
             X::RecentPick(q) => self.update(Message::SearchInput(q)),
             X::RecentForget(q) => {
                 let gone = self.x.stores.forget_search(&q);

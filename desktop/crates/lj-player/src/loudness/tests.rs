@@ -218,6 +218,44 @@ fn on_the_playing_and_next_track_get_their_gains_and_off_none() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A new measurement is added to the file, not all of them written anew; a line cut short and a
+/// song measured again cost nothing else.
+#[test]
+fn a_new_measurement_is_added_to_the_file() {
+    let dir = scratch("added");
+    let path = dir.join(FILE_NAME);
+    let (one, two) = (dir.join("one.wav"), dir.join("two.wav"));
+    tone(&one, 2, 0.5, 1.0);
+    tone(&two, 2, 0.25, 1.0);
+    let measure = |file: &Path, id: &str, seconds: f64| {
+        let mut n = Normalizer::new(decoders(), Some(&dir));
+        n.set_enabled(true);
+        let t = track(file, id, seconds);
+        n.step(Some(&t), None);
+        assert!(n.settle(Duration::from_secs(20)));
+        n.step(Some(&t), None);
+        assert_eq!(n.status().phase, NormalizationPhase::Ready);
+    };
+    let text = || std::fs::read_to_string(&path).unwrap();
+    measure(&one, "b", 1.0);
+    let first = text();
+    // Before "b" in the order of ids.
+    measure(&two, "a", 1.0);
+    let both = text();
+    assert!(both.starts_with(&first) && both.len() > first.len());
+    // The last line cut short, and the song it was measured again.
+    std::fs::write(&path, &both[..both.len() - 5]).unwrap();
+    tone(&two, 2, 0.25, 2.0);
+    measure(&two, "a", 2.0);
+    assert_eq!(decode(&text()).len(), 2, "{}", text());
+    assert_eq!(text().lines().count(), 3);
+    // Mostly old lines: written anew at the next start.
+    std::fs::write(&path, first.repeat(3)).unwrap();
+    measure(&one, "b", 1.0);
+    assert_eq!(text(), first);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_file_from_outside_and_an_unreadable_one_play_at_their_own_level() {
     let dir = scratch("outside");

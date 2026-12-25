@@ -1152,7 +1152,15 @@ pub(super) fn library_empty<'a>(app: &'a App, f: &Frame) -> El<'a> {
             )),
         ),
         None => {
-            let action = row![
+            // Folders there and read, but with no file LatentJam plays (songs that are all hidden
+            // are not that, nor are files the scan could not look at, such as songs still in the
+            // cloud): not the same as no folder added yet.
+            let folders = app.library.folders();
+            let none_there = !folders.is_empty()
+                && app.x.scanned_once
+                && app.x.scanned.is_empty()
+                && !app.x.scan_reach.passed_over();
+            let mut action = row![
                 kind_button(
                     app.look,
                     Kind::Filled,
@@ -1165,14 +1173,16 @@ pub(super) fn library_empty<'a>(app: &'a App, f: &Frame) -> El<'a> {
             ]
             .spacing(10)
             .align_y(Alignment::Center);
-            // Folders there and read, but with no file LatentJam plays (songs that are all hidden
-            // are not that, nor are files the scan could not look at, such as songs still in the
-            // cloud): not the same as no folder added yet.
-            let folders = app.library.folders();
-            let none_there = !folders.is_empty()
-                && app.x.scanned_once
-                && app.x.scanned.is_empty()
-                && !app.x.scan_reach.passed_over();
+            if none_there {
+                action = action.push(kind_button(
+                    app.look,
+                    Kind::Tonal,
+                    s::refresh(),
+                    None,
+                    40.0,
+                    Some(Message::Refresh),
+                ));
+            }
             let (words, hint) = if none_there {
                 (s::library_no_music(folders), s::library_no_music_hint())
             } else {

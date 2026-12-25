@@ -130,6 +130,11 @@ pub struct Covers {
 impl Covers {
     /// Starts the workers; results arrive on the returned receiver.
     pub fn start(cache_dir: &Path) -> (Covers, UnboundedReceiver<Done>) {
+        Covers::start_with(cache_dir, KEPT_BYTES, TRIM_WRITTEN)
+    }
+
+    /// Keeps the folder to `room` bytes: looked at once a worker has written `every` more.
+    fn start_with(cache_dir: &Path, room: u64, every: u64) -> (Covers, UnboundedReceiver<Done>) {
         let dir = cache_dir.join(DIR);
         let _ = fs::create_dir_all(&dir);
         let shared = Arc::new(Shared {
@@ -146,7 +151,7 @@ impl Covers {
                 .name(format!("lj-covers-{i}"))
                 .spawn(move || {
                     crate::prio::lower_this_thread();
-                    worker(&shared, &dir, &tx);
+                    worker(&shared, &dir, &tx, room, every);
                 });
         }
         (Covers { shared }, rx)
@@ -231,9 +236,11 @@ fn worker_count() -> usize {
     (cores / 2).clamp(1, 3)
 }
 
-fn worker(shared: &Shared, dir: &Path, tx: &UnboundedSender<Done>) {
+fn worker(shared: &Shared, dir: &Path, tx: &UnboundedSender<Done>, room: u64, every: u64) {
     // A picture was decoded since the heap was last trimmed.
     let mut decoded = false;
+    // Thumbnails written since the folder was last trimmed, in bytes.
+    let mut written = 0;
     loop {
         let job = {
             let mut q = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
@@ -269,6 +276,10 @@ fn worker(shared: &Shared, dir: &Path, tx: &UnboundedSender<Done>) {
                         drop(q);
                         crate::prio::give_back_freed_memory();
                         decoded = false;
+                        if written >= every {
+                            written = 0;
+                            trim_to(dir, room, KEPT_UNUSED);
+                        }
                         q = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
                     }
                     continue;
@@ -277,7 +288,14 @@ fn worker(shared: &Shared, dir: &Path, tx: &UnboundedSender<Done>) {
             }
         };
         let thumb = job.thumb;
-        let (results, unread) = run_or_beside(&job, shared, dir, &mut decoded);
+        let mut made = false;
+        let (results, unread) = run_or_beside(&job, shared, dir, &mut made);
+        decoded |= made;
+        for d in results.iter().filter(|_| made) {
+            if let Done::Image { rgba, .. } = d {
+                written += rgba.len() as u64;
+            }
+        }
         // Off the waiting set before the window sees the result: a request made after that (the
         // image was dropped from memory again) must queue a new job, not be taken for this one.
         {
@@ -380,6 +398,10 @@ fn read_thumb(path: &Path, px: u16) -> Option<Vec<u8>> {
 /// it is next shown.
 const KEPT_BYTES: u64 = 1 << 30;
 const KEPT_UNUSED: Duration = Duration::from_secs(90 * 86_400);
+
+/// How much one worker writes before it trims the folder again in a run that lasts for weeks: a
+/// sixteenth of the room, so reading the folder is rare.
+const TRIM_WRITTEN: u64 = KEPT_BYTES / 16;
 
 /// How old a thumbnail's date gets before its use is noted: at most one small write a month.
 const USE_NOTED_AFTER: Duration = Duration::from_secs(30 * 86_400);
@@ -943,6 +965,46 @@ mod tests {
         assert_eq!(trim_to(&dir, 150, day(90)), 1);
         assert!(today.exists() && !week.exists() && used.exists() && other.exists());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A run of weeks: the folder is kept to its room without a new start.
+    #[test]
+    fn the_folder_keeps_to_its_room_while_the_program_runs() {
+        use iced::futures::StreamExt as _;
+        let root = std::env::temp_dir().join(format!("lj-covers-room-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let picture = root.join("cover.png");
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([200, 30, 30, 255]))
+            .save(&picture)
+            .unwrap();
+        // Each thumbnail takes 16 KB: room for two.
+        const ROOM: u64 = 40_000;
+        let (covers, mut done) = Covers::start_with(&root, ROOM, 1);
+        for n in 0..6 {
+            let thumb = Thumb {
+                key: FileKey(n),
+                px: 64,
+                radius: 0,
+            };
+            covers.request_picture(thumb, &picture);
+        }
+        iced::futures::executor::block_on(async {
+            for _ in 0..6 {
+                assert!(matches!(done.next().await, Some(Done::Image { .. })));
+            }
+        });
+        let kept = || -> u64 {
+            (fs::read_dir(root.join(DIR)).unwrap().flatten())
+                .filter_map(|e| Some(e.metadata().ok()?.len()))
+                .sum()
+        };
+        crate::test_wait::wait_until("the trim", crate::test_wait::SLOW_MACHINE, || {
+            kept() <= ROOM
+        });
+        assert!(kept() > 0);
+        drop(covers);
+        let _ = fs::remove_dir_all(&root);
     }
 
     /// An older version found no picture in some files that have one.
