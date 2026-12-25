@@ -307,8 +307,8 @@ internal object Mp4TagCodec : TagCodec {
     private fun numericGenre(items: List<Mp4Box>): String? {
         val bytes = items.firstOrNull { it.type == "gnre" }?.let(::dataBoxes)?.firstOrNull()?.let(::value)
         if (bytes == null || bytes.size < 2) return null
-        val index = Mp4Boxes.be16(bytes, 0) - 1
-        return GenreTags.split("($index)").firstOrNull()
+        // The name whole, as the library reads it: one of them, "Pop/Funk", has a separator of genre lists in it.
+        return GenreTags.ofNumber(Mp4Boxes.be16(bytes, 0) - 1)
     }
 
     // ------------------------------------------------------------------ plan

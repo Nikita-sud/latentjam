@@ -241,6 +241,14 @@ internal class Mp4TagCodecTest {
     }
 
     @Test
+    fun aNumericGenreIsReadWithItsWholeName() {
+        fun genre(value: Byte) =
+            codec.read(ByteArraySource(Mp4Fixtures.file(listOf(Mp4Fixtures.box("gnre", Mp4Fixtures.data(0, byteArrayOf(0, value))))))).genre
+        assertEquals("Pop/Funk", genre(63))
+        assertEquals(null, genre(0))
+    }
+
+    @Test
     fun removingANumberKeepsTheTotal() {
         val out = CodecAssertions.assertWriteMatchesExpectation(codec, Mp4Fixtures.file(items), TagEdits(trackNumber = ""))
         val snapshot = codec.read(ByteArraySource(out))
