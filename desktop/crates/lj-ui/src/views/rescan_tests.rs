@@ -592,6 +592,32 @@ fn in_a_narrow_window_no_key_reaches_the_page_under_the_panel() {
     assert_eq!(hidden(&a), 1);
 }
 
+/// The way back is seen: it uncovers the page first, and only then goes to the one before.
+#[test]
+fn back_in_a_narrow_window_closes_the_panel_before_it_leaves_the_page() {
+    let root = scratch("rescan-narrow-back");
+    let mut a = window(&root, six());
+    let _ = a.update(Message::Go(Page::Artists));
+    open(&mut a, 1);
+    let artist = a.page.clone();
+    assert_ne!(artist, Page::Artists);
+    for panel in [Panel::Queue, Panel::Lyrics] {
+        a.size = Size::new(700.0, 600.0);
+        a.panel = Some(panel);
+        key(&mut a, Action::Back);
+        assert_eq!((&a.page, a.panel), (&artist, None), "{panel:?}");
+    }
+    key(&mut a, Action::Back);
+    assert_eq!(a.page, Page::Artists);
+
+    // Beside the page, the panel stays.
+    a.size = Size::new(1280.0, 900.0);
+    open(&mut a, 1);
+    a.panel = Some(Panel::Queue);
+    key(&mut a, Action::Back);
+    assert_eq!((&a.page, a.panel), (&Page::Artists, Some(Panel::Queue)));
+}
+
 /// The pages with keys of their own give them up under a narrow window's panel too.
 #[test]
 fn under_a_narrow_panel_the_pages_own_keys_rest() {

@@ -2130,6 +2130,11 @@ impl App {
             Action::Back => {
                 if self.big {
                     self.big = false;
+                } else if self.page_hidden() {
+                    // What covers the page goes first, as with the big player and Esc: a page
+                    // left unseen would be a step lost.
+                    self.menu = None;
+                    self.panel = None;
                 } else {
                     return self.go_back();
                 }
