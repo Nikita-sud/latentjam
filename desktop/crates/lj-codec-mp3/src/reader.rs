@@ -38,6 +38,9 @@ const INDEX_STEP: u64 = 16;
 /// How much of a stream without a frame count is looked at frame by frame for another bitrate:
 /// 17 minutes at 128 kbit/s, some milliseconds of reading.
 const WALKED: u64 = 16 << 20;
+/// Frames past the end a tag frame gives are looked for only when at least this many bytes are
+/// left there: less is tags and what encoders miscount.
+const PAST_TAG: u64 = 64 << 10;
 /// In how many places of the rest a few frames are looked at.
 const PROBES: u64 = 64;
 
@@ -52,7 +55,8 @@ pub struct StreamInfo {
     pub channels: u16,
     pub samples_per_frame: u32,
     pub free_format: bool,
-    /// The Xing/Info/VBRI frame, if there was one (it is not played).
+    /// The Xing/Info/VBRI frame, if there was one (it is not played). Without its counts when
+    /// they are only those of the first of several files joined into one.
     pub tag: Option<TagInfo>,
     /// Encoder delay and padding from the LAME tag, when gapless trimming applies.
     pub gapless: Option<(u32, u32)>,
@@ -194,11 +198,45 @@ impl<R: Read + Seek> Mp3Reader<R> {
             last_damage: None,
             gap_reset: false,
         };
+        if r.is_joined(first)? {
+            // The tag speaks of the first part alone.
+            if let Some(t) = &mut r.info.tag {
+                t.frames = None;
+                t.bytes = None;
+                t.toc = None;
+                t.gapless = None;
+            }
+            r.info.gapless = None;
+            r.skip = 0;
+            r.total_out = None;
+        }
         // A stream without a frame count whose bitrate changes: only a scan gives its length.
-        if r.info.tag.as_ref().and_then(|t| t.frames).is_none() && r.looks_vbr()? {
+        if r.total_frames.is_none()
+            && r.info.tag.as_ref().and_then(|t| t.frames).is_none()
+            && r.looks_vbr()?
+        {
             r.scan_until(u64::MAX)?;
         }
         Ok(r)
+    }
+
+    /// Whether these are files joined byte to byte (mixes, audiobooks): the tag frame, at `first`,
+    /// counts only its own part. The whole stream has been walked when it says so.
+    fn is_joined(&mut self, first: u64) -> Result<bool> {
+        let tag = self.info.tag.as_ref();
+        let Some((frames, bytes)) = tag.and_then(|t| Some((t.frames?, t.bytes?))) else {
+            return Ok(false);
+        };
+        let end = first + bytes as u64;
+        if bytes == 0
+            || end + PAST_TAG > self.walker.region.end
+            || self.walker.next_from(end)?.is_none()
+        {
+            return Ok(false);
+        }
+        // The byte count may be wrong by itself: only more frames than counted are more sound.
+        self.scan_until(u64::MAX)?;
+        Ok(self.total_frames.is_some_and(|n| n > frames as u64 + 1))
     }
 
     pub fn info(&self) -> &StreamInfo {

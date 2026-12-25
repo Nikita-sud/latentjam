@@ -27,6 +27,26 @@ pub(crate) fn id3v2_len(b: &[u8]) -> Option<u64> {
     Some(10 + size + footer)
 }
 
+/// Length of the ID3v1 or APEv2 tag at the start of `b` (32 bytes are enough to tell). Such a tag
+/// ends a file, so in the middle of a stream it marks where two files were joined.
+pub(crate) fn end_tag_len(b: &[u8]) -> Option<u64> {
+    if b.starts_with(b"TAG") {
+        return Some(128);
+    }
+    let h = b.get(..32)?;
+    if &h[..8] != b"APETAGEX" {
+        return None;
+    }
+    let size = u32::from_le_bytes([h[12], h[13], h[14], h[15]]) as u64;
+    let flags = u32::from_le_bytes([h[20], h[21], h[22], h[23]]);
+    // The size leaves the header out; without the header's flag this is a footer standing alone.
+    Some(if flags & 0x2000_0000 != 0 {
+        32 + size
+    } else {
+        32
+    })
+}
+
 /// What kind of file the start of `head` is.
 pub(crate) enum Wrapper {
     /// Plain MPEG data (possibly after ID3v2 tags or junk).
@@ -180,6 +200,22 @@ mod tests {
         assert_eq!(id3v2_len(b"ID3\x04\x00\x00\x00\x00\x80\x00"), None);
         assert_eq!(id3v2_len(b"ID3\x04"), None);
         assert_eq!(id3v2_len(b"\xFF\xFB\x90\x64\0\0\0\0\0\0"), None);
+    }
+
+    #[test]
+    fn end_tag_sizes() {
+        let mut ape = b"APETAGEX".to_vec();
+        ape.extend_from_slice(&2000u32.to_le_bytes());
+        ape.extend_from_slice(&72u32.to_le_bytes());
+        ape.extend_from_slice(&2u32.to_le_bytes());
+        ape.extend_from_slice(&0xA000_0000u32.to_le_bytes());
+        ape.extend_from_slice(&[0; 8]);
+        assert_eq!(end_tag_len(&ape), Some(104));
+        ape[23] = 0x80;
+        assert_eq!(end_tag_len(&ape), Some(32));
+        assert_eq!(end_tag_len(&ape[..31]), None);
+        assert_eq!(end_tag_len(b"TAGtitle"), Some(128));
+        assert_eq!(end_tag_len(b"\xFF\xFB\x90\x64"), None);
     }
 
     #[test]

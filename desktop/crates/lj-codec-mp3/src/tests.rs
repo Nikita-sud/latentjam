@@ -253,6 +253,90 @@ fn info_frame_gives_gapless_output() {
     assert_eq!(d.duration_ms(), Some((exact * 1000 + 22050) / 44100));
 }
 
+/// `stream` as an encoder writes it: in front a 128 kbit/s Info frame with a LAME tag, for 44.1 kHz
+/// stereo, that counts `frames` frames and `bytes` bytes.
+fn tagged(stream: &[u8], frames: u32, bytes: usize) -> Vec<u8> {
+    let mut f = vec![0u8; 417];
+    f[..4].copy_from_slice(&[0xFF, 0xFB, 0x90, 0x00]);
+    let t = &mut f[36..];
+    t[..8].copy_from_slice(b"Info\0\0\0\x03");
+    t[8..12].copy_from_slice(&frames.to_be_bytes());
+    t[12..16].copy_from_slice(&(bytes as u32).to_be_bytes());
+    t[16..25].copy_from_slice(b"LAME3.100");
+    // Delay 576, padding 1000.
+    t[37..40].copy_from_slice(&[0x24, 0x03, 0xE8]);
+    f.extend_from_slice(stream);
+    f
+}
+
+/// Files joined byte to byte play to the end of the last one, although the first one's Info frame
+/// counts only its own frames; what stands between them is not heard.
+#[test]
+fn joined_files_play_to_the_end() {
+    let a = layer3_stream(&l3(44100, GenMode::Stereo, false, 40), 9);
+    let mut other = l3(44100, GenMode::Stereo, false, 200);
+    other.bitrate = (9, 11);
+    let b = layer3_stream(&other, 10);
+    let (alone_a, alone_b) = (decode_out(&a), decode_out(&b));
+    let mut v1 = b"TAG".to_vec();
+    v1.resize(128, b' ');
+    let mut ape = b"APETAGEX".to_vec();
+    for n in [2000u32, 72, 1, 0xA000_0000, 0, 0] {
+        ape.extend_from_slice(&n.to_le_bytes());
+    }
+    ape.resize(104, 1);
+    let mut id3 = b"ID3\x03\x00\x00\x00\x00\x4E\x10".to_vec(); // 10,000 bytes
+    id3.resize(10 + 10_000, 0);
+    let short_id3 = b"ID3\x03\x00\x00\x00\x00\x00\x05title".to_vec();
+    for between in [
+        Vec::new(),
+        v1.clone(),
+        id3.clone(),
+        short_id3,
+        [ape, v1.clone(), id3].concat(),
+    ] {
+        let first = tagged(&a, 40, 417 + a.len());
+        let last = tagged(&b, 200, 417 + b.len());
+        let file = [first, between, last, v1.clone()].concat();
+        let (_, _, damaged) = decode_raw(&file);
+        assert_eq!(damaged, 0);
+        let out = decode_out(&file);
+        // The second Info frame is one frame with nothing in it.
+        let second = (40 + 1) * 1152 * 2;
+        assert_eq!(out.len(), second + 200 * 1152 * 2);
+        assert!(out[..alone_a.len()] == alone_a[..]);
+        assert!(out[second - 128..second].iter().all(|v| v.abs() < 1e-6));
+        assert!(out[second..] == alone_b[..]);
+
+        let mut r = Mp3Reader::new(Cursor::new(file)).unwrap();
+        assert_eq!(r.info().gapless, None);
+        assert_eq!(r.total_samples(), Some(241 * 1152));
+        for at in [30_000u64, 46_500, 47_300, 200_000] {
+            assert_eq!(r.seek_sample(at).unwrap(), at);
+            let mut buf = Vec::new();
+            let n = r.read_block(&mut buf).unwrap() * 2;
+            let from = at as usize * 2;
+            assert!(
+                n > 0 && buf[..] == out[from..from + n],
+                "after a seek to {at}"
+            );
+        }
+    }
+}
+
+/// Bytes the tag frame does not count are no second part when there are no more frames than it
+/// counts.
+#[test]
+fn a_wrong_byte_count_does_not_undo_the_tag() {
+    let stream = layer3_stream(&l3(44100, GenMode::Stereo, false, 120), 9);
+    let right = tagged(&stream, 120, 417 + stream.len());
+    let want = decode_out(&right);
+    assert_eq!(want.len(), (120 * 1152 - 576 - 1000) * 2);
+    let junk = [right, vec![0x55; 200_000]].concat();
+    assert!(decode_out(&junk) == want);
+    assert!(decode_out(&tagged(&stream, 120, 1000)) == want);
+}
+
 #[test]
 fn sniffing_accepts_mpeg_and_rejects_the_rest() {
     let stream = layer3_stream(&l3(44100, JOINT, false, 10), 1);
