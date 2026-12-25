@@ -160,6 +160,10 @@ pub fn export_m3u_file<'a>(
 /// absolute with forward slashes, else a `file://` URI. `None` for a path that is not absolute
 /// and cannot stand on a row.
 fn path_row(path: &str, relative_to: Option<&FilePath>, platform: Platform) -> Option<String> {
+    if platform != Platform::Windows && path.starts_with('/') && path.contains('\\') {
+        // Part of a name here, though a playlist's reader takes it for a separator.
+        return Some(format!("file://{}", percent_encode_path(path)));
+    }
     let file = FilePath::parse(path);
     if file.names.is_empty() {
         return None;

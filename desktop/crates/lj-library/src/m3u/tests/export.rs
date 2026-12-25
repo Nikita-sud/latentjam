@@ -279,6 +279,10 @@ fn a_path_no_plain_row_can_carry_becomes_a_file_uri() {
     };
     assert_eq!(row("/home/me/a\nb.mp3", Linux), "file:///home/me/a%0Ab.mp3");
     assert_eq!(
+        row("/home/me/AC\\DC.mp3", Linux),
+        "file:///home/me/AC%5CDC.mp3"
+    );
+    assert_eq!(
         row("/home/me/trailing .mp3 ", Linux),
         "file:///home/me/trailing%20.mp3%20"
     );
