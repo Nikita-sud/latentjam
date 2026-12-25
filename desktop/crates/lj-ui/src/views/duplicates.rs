@@ -360,7 +360,7 @@ pub(super) fn dialog<'a>(app: &'a App, f: &Frame, ask: &'a Ask) -> El<'a> {
             button(
                 row![
                     radio(app, ask.delete_files == delete),
-                    label(words_of, BODY, p.on)
+                    container(para(words_of, BODY, p.on)).width(Length::Fill)
                 ]
                 .spacing(8)
                 .align_y(Alignment::Center),

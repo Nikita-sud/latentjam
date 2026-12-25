@@ -271,3 +271,30 @@ fn the_settings_titles_and_buttons_fit_in_every_language() {
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn the_choices_of_keeping_a_copy_are_whole_in_every_language() {
+    let root = scratch("fits-duplicates");
+    let r = renderer();
+    let mut a = window(&root);
+    every_window(&mut a, |a, at| {
+        a.x.dialog = Some(Dialog::Duplicates(Box::new(crate::app::duplicates::Ask {
+            merges: Vec::new(),
+            recommended: true,
+            delete_files: false,
+            can_delete: true,
+            error: None,
+        })));
+        let laid = Laid::of(&r, a);
+        laid.whole(s::dup_hide_files(), BODY, at);
+        let trash = if cfg!(windows) {
+            s::dup_bin_files()
+        } else {
+            s::dup_trash_files()
+        };
+        laid.whole(trash, BODY, at);
+        a.x.dialog = None;
+    });
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
