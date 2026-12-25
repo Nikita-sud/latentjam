@@ -519,7 +519,7 @@ object AppGraph {
                 deviceName = place.deviceName,
                 lock = libraryEdits,
                 favoriteTimes = favoriteTimes,
-                savesHistory = { false },
+                savesHistory = { settings.saveListeningHistory.value },
                 hasRoomForHistory = { listens -> heapHeadroomBytes() > SYNC_HEADROOM_BYTES + listens * SYNC_BYTES_PER_LISTEN },
                 now = ::epochMillis,
                 onHearts = syncedHearts::add,
