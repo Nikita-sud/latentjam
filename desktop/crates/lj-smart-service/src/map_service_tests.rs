@@ -178,8 +178,8 @@ fn a_job_stops_for_a_newer_input_a_shutdown_and_its_page_closing() {
         library: AtomicU64::new(0),
         sent: Mutex::new(Sent::default()),
     });
-    let regions = Alive::new(&shared, Need::Regions);
-    let layout = Alive::new(&shared, Need::Layout);
+    let regions = Alive::new(&shared, shared.epoch.load(Ordering::Acquire), Need::Regions);
+    let layout = Alive::new(&shared, shared.epoch.load(Ordering::Acquire), Need::Layout);
     assert!(regions.get() && layout.get());
     // For You open instead of the Map: the regions go on, the layout stops.
     shared.map_active.store(false, Ordering::Release);
@@ -187,7 +187,7 @@ fn a_job_stops_for_a_newer_input_a_shutdown_and_its_page_closing() {
     assert!(regions.get() && !layout.get());
     shared.bump();
     assert!(!regions.get());
-    let asked = Alive::new(&shared, Need::Asked);
+    let asked = Alive::new(&shared, shared.epoch.load(Ordering::Acquire), Need::Asked);
     shared.for_you_active.store(false, Ordering::Release);
     assert!(asked.get());
     shared.stopping.store(true, Ordering::Release);
@@ -730,6 +730,30 @@ fn songs_that_come_back_are_on_the_open_map() {
     give_tracks(&mut w, 12);
     w.step();
     assert_eq!(w.coverage().map(|c| c.size()), Some(12));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A change that comes while a turn reads the files, before its job begins, stops that job.
+#[test]
+fn a_job_does_not_begin_with_a_newer_input_waiting() {
+    let dir = temp_dir("late-input");
+    let audio = noise_rows(12, lj_smart::snapshot::AUDIO_DIM, 1);
+    let text = noise_rows(12, lj_smart::snapshot::TEXT_DIM, 2);
+    write_rows(&dir, &audio, &text);
+    let mut w = waiting_worker(&dir, &Arc::new(AtomicBool::new(true)));
+    let (tx, rx) = mpsc::channel();
+    give_tracks(&mut w, 12);
+    assert!(w.handle(Input::Analysis(complete())));
+    w.shared.for_you_active.store(true, Ordering::Release);
+    assert!(w.handle(Input::Pages));
+    assert!(w.take_waiting(&rx));
+    w.shared.bump();
+    tx.send(Input::Playlists(Vec::new())).expect("the input");
+    w.step();
+    assert!(w.regions_key.is_none(), "made of the old inputs");
+    assert!(w.take_waiting(&rx));
+    w.step();
+    assert!(w.regions_key.is_some());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

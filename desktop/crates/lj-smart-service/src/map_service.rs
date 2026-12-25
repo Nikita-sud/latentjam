@@ -562,6 +562,9 @@ struct Worker {
     clock: Arc<dyn Fn() -> i64 + Send + Sync>,
     idle_after: Duration,
     shared: Arc<Shared>,
+    /// The epoch of the inputs taken so far: a job begun with an input still waiting is one of
+    /// old inputs, and stops at once.
+    epoch: u64,
     out: Out,
     lib: Option<Lib>,
     analysis: Option<AnalysisProgress>,
@@ -616,10 +619,10 @@ enum Need {
 }
 
 impl Alive {
-    fn new(shared: &Arc<Shared>, need: Need) -> Alive {
+    fn new(shared: &Arc<Shared>, epoch: u64, need: Need) -> Alive {
         Alive {
             shared: Arc::clone(shared),
-            epoch: shared.epoch.load(Ordering::Acquire),
+            epoch,
             need,
         }
     }
@@ -777,6 +780,7 @@ impl Worker {
                 progress: None,
                 last: Instant::now(),
             },
+            epoch: shared.epoch.load(Ordering::Acquire),
             shared,
             lib: None,
             analysis: None,
@@ -821,16 +825,30 @@ impl Worker {
                     if !self.handle(input) {
                         return;
                     }
-                    while let Ok(input) = rx.try_recv() {
-                        if !self.handle(input) {
-                            return;
-                        }
-                    }
                 }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
+            if !self.take_waiting(rx) {
+                return;
+            }
             self.step();
+        }
+    }
+
+    /// Takes the inputs that wait; false when one of them ends the thread. The epoch is read
+    /// before each look: an input that comes after the last one stops what is begun without it.
+    fn take_waiting(&mut self, rx: &Receiver<Input>) -> bool {
+        loop {
+            self.epoch = self.shared.epoch.load(Ordering::Acquire);
+            match rx.try_recv() {
+                Ok(input) => {
+                    if !self.handle(input) {
+                        return false;
+                    }
+                }
+                Err(_) => return true,
+            }
         }
     }
 
@@ -996,7 +1014,7 @@ impl Worker {
             self.out.set_phase(phase);
             return;
         }
-        let alive = Alive::new(&self.shared, Need::Regions);
+        let alive = Alive::new(&self.shared, self.epoch, Need::Regions);
         if self.regions(ready, false, &|| alive.get()).is_err() {
             return;
         }
@@ -1328,7 +1346,7 @@ impl Worker {
         }
         let stable = self.out.phase.clone();
         let source = coverage.source();
-        let alive = Alive::new(&self.shared, Need::Layout);
+        let alive = Alive::new(&self.shared, self.epoch, Need::Layout);
         let is_active = || alive.get();
         let dir = self.data_dir.clone();
         let mut cache = std::mem::take(&mut self.cache);
@@ -1592,7 +1610,7 @@ impl Worker {
     fn rebuild(&mut self, need: Need) -> MapRebuildOutcome {
         let threads = self.layout_threads();
         let shared = Arc::clone(&self.shared);
-        let epoch = shared.epoch.load(Ordering::Acquire);
+        let epoch = self.epoch;
         let needs_mains = !matches!(need, Need::Asked);
         let idle = matches!(need, Need::Regions);
         let power = Mutex::new((Instant::now(), true));
