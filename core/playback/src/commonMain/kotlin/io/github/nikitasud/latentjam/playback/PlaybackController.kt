@@ -118,8 +118,8 @@ public const val PREVIOUS_RESTART_THRESHOLD_MS: Long = 3_000L
  * @property queueId Which queue this is: another number for each queue put into the player as a whole (a start, a
  *   restore, one from outside the app, and the one SMART builds or leaves when it is switched on or off). Rows added,
  *   removed, moved or shuffled leave it the same, however few of the first rows remain.
- * @property returnsByItself The system silenced the music (a call, Siri) and it is to go on when that ends, on a
- *   player that shows itself as paused meanwhile. One that keeps showing Pause leaves this false.
+ * @property cameBackByItself The music plays because the system gave the sound back after a call or Siri, not because
+ *   somebody pressed Play: true until it stops again. A player that keeps showing Pause meanwhile never says it.
  */
 public data class NowPlaying(
     public val track: TrackDescriptor? = null,
@@ -138,7 +138,7 @@ public data class NowPlaying(
     public val pausedAtItemEnd: Boolean = false,
     public val awaitsSavedQueue: Boolean = false,
     public val queueId: Long = 0L,
-    public val returnsByItself: Boolean = false,
+    public val cameBackByItself: Boolean = false,
 )
 
 /**

@@ -43,11 +43,12 @@ class SleepTimerTest {
             val timer = SleepTimerController(playback, backgroundScope) { testScheduler.currentTime + slept }
             timer.startCountdown(15)
             advanceTimeBy(5_000)
-            // Paused by hand, or silenced by a call; then the clock goes on and the timer's wait does not.
-            playback.mutableState.value = playing.copy(isPlaying = false, showPauseButton = false, returnsByItself = byItself)
+            // Paused by hand, or silenced by a call, which looks the same; then the clock goes on and the timer's wait does not.
+            playback.mutableState.value = playing.copy(isPlaying = false, showPauseButton = false)
             advanceTimeBy(1_000)
             slept = 8 * 3_600_000L
-            playback.mutableState.value = playing
+            // The listener presses Play, whatever stopped the music, or it comes back after the call.
+            playback.mutableState.value = playing.copy(cameBackByItself = byItself)
             advanceTimeBy(20_000)
             runCurrent()
             assertEquals(if (byItself) 1 else 0, playback.pauseCalls)

@@ -92,8 +92,8 @@ public class SleepTimerController(
                 )
                 val startedAgain = withTimeoutOrNull(minOf(remainingMs, COUNTDOWN_REFRESH_MS)) {
                     playback.state.first { now ->
-                        val rests = !now.isPlaying && !now.showPauseButton && !now.returnsByItself
-                        (resting && !rests && !now.returnsByItself).also { resting = rests }
+                        val rests = !now.isPlaying && !now.showPauseButton
+                        (resting && !rests && !now.cameBackByItself).also { resting = rests }
                     }
                 } != null
                 if (startedAgain && elapsedMillis() >= deadline) {

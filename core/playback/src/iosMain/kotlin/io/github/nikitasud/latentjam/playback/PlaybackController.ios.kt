@@ -806,6 +806,12 @@ internal class IosPlaybackController(
      */
     private val interruption = InterruptionResume()
 
+    /** See [NowPlaying.cameBackByItself]; [pushState] takes it back once the music stops. */
+    private var cameBackByItself = false
+
+    /** Apple's player was silenced by the system and nothing has happened to it since. */
+    private var libraryInterrupted = false
+
     /**
      * A recovery of the file player between its re-cue and its restart ([recoverFileOutput]); while it waits, the
      * playing-state check leaves the stopped graph alone.
@@ -1064,7 +1070,6 @@ internal class IosPlaybackController(
             ) {
                 mediaPlayer.pause()
             }
-            tellNoReturn()
             return@withContext
         }
         fadeOutAndPause()
@@ -2375,17 +2380,13 @@ internal class IosPlaybackController(
                 audioSessionActive = false
                 if (playing || transportFade.pausePending) pauseFromSystem(deactivateSession = false)
             } else {
-                if (!interruption.ended(shouldResume)) {
-                    tellNoReturn()
-                    return@launch
-                }
+                if (!interruption.ended(shouldResume)) return@launch
                 // Headphones that went away during the call: the music stays paused instead of coming out of the
                 // speaker. A headset may take a moment to return from the call, so the route gets some time first.
                 var looks = 0
                 while (resumesOnPhoneSpeaker(playingRoute, currentOutputPorts())) {
                     if (++looks > INTERRUPTION_ROUTE_LOOKS) {
                         interruption.callOff()
-                        tellNoReturn()
                         return@launch
                     }
                     delay(INTERRUPTION_ROUTE_LOOK_MS)
@@ -2396,6 +2397,7 @@ internal class IosPlaybackController(
                 audioEngine.refreshOutputRoute()
                 if (queue.isNotEmpty() && (activeBackend == PlaybackBackend.FILE || !libraryLoudJumpNow())) {
                     playing = playActiveBackend()
+                    cameBackByItself = playing
                     if (!playing) deactivateAudioSession()
                     lastSystemTransportChange = uptimeSeconds()
                     updateTicker()
@@ -2467,6 +2469,8 @@ internal class IosPlaybackController(
             // important: deferring into another coroutine lets a user play request replace the
             // queue before an old Stopped event reads these mutable fields.
             if (activeBackend == PlaybackBackend.MEDIA_LIBRARY) {
+                val afterInterruption = libraryInterrupted
+                libraryInterrupted = mediaPlayer.playbackState == MPMusicPlaybackState.MPMusicPlaybackStateInterrupted
                 when (mediaPlayer.playbackState) {
                     MPMusicPlaybackState.MPMusicPlaybackStatePlaying -> {
                         // A Playing state that arrives after the start was called off belongs to the
@@ -2477,6 +2481,8 @@ internal class IosPlaybackController(
                             // A start that did happen ends the failed-recovery chain: a row that
                             // refused earlier gets its chance again in a later pass.
                             mediaStartRefusedIds.clear()
+                            // Nobody asked for this start: Apple's player goes on after a call.
+                            cameBackByItself = afterInterruption && mediaPlayerStartRequestedAt == null
                             mediaPlayerStartRequestedAt = null
                             playing = true
                             // Now it sounds, on the output in use at this moment. That may no longer be the
@@ -2935,11 +2941,6 @@ internal class IosPlaybackController(
         return audioEngine.durationMs()
     }
 
-    /** The music was to come back after a call and is not any more: see [NowPlaying.returnsByItself]. */
-    private fun tellNoReturn() {
-        if (mutableState.value.returnsByItself) pushState()
-    }
-
     private fun pushState() {
         // Reading the position is how the engine notices a gapless seam: from then on it reports the next file's
         // clock, while the row moves on in a later turn of the main queue ([onGaplessSeam], which publishes).
@@ -2947,6 +2948,7 @@ internal class IosPlaybackController(
         // the history read it as that track starting again and being skipped at once.
         val position = positionMs()
         if (gaplessJoin?.let { audioEngine.seamsCrossed != it.seamsBefore } == true) return
+        if (!playing) cameBackByItself = false
         val track = queue.getOrNull(queueIndex)
         // A Music-library song still being fetched is meant to play and does not sound: Pause shows, no listen begins.
         val sounds = playing && libraryStartConfirmed(mediaPlayerStartRequestedAt?.let { uptimeSeconds() - it }) {
@@ -2976,8 +2978,7 @@ internal class IosPlaybackController(
                 endedItemGeneration == playbackItemGeneration,
             awaitsSavedQueue = awaitingRestore.awaitsSavedQueue(playing),
             queueId = queueId,
-            returnsByItself = interruption.pending || (activeBackend == PlaybackBackend.MEDIA_LIBRARY &&
-                mediaPlayer.playbackState == MPMusicPlaybackState.MPMusicPlaybackStateInterrupted),
+            cameBackByItself = cameBackByItself,
         )
         publishNowPlayingInfo(track)
     }
