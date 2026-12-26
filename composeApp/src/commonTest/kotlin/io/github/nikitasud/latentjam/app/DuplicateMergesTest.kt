@@ -254,6 +254,10 @@ internal class DuplicateMergesTest {
         DuplicateMerges.rememberIn(settings, merged("two" to "kept"), deleting = true)
         DuplicateMerges.stayedIn(settings, setOf(id("two")))
         assertEquals(id("two"), DuplicateMerges.standingFor(settings, id("two")))
+        // Asked for, and the file could not be deleted.
+        DuplicateMerges.rememberIn(settings, merged("two" to "kept"), deleting = true)
+        DuplicateMerges.deletionEndedIn(settings, setOf(id("two")), emptySet())
+        assertEquals(id("two"), DuplicateMerges.standingFor(settings, id("two")))
         assertEquals(id("kept"), DuplicateMerges.standingFor(settings, id("one")))
     }
 

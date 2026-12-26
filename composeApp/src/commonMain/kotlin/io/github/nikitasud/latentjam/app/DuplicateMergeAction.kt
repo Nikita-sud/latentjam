@@ -54,6 +54,8 @@ internal suspend fun hideTracksAndRefresh(
  * vouch for is left wholly alone, its references too. Before copies are hidden it is asked about the survivor alone:
  * no file is lost then, but hearts, playlist rows and listens would go to a track that does not play, away from the
  * good copy. Returns the groups left alone.
+ *
+ * [onCopiesStay] is told of the merged copies nothing was done to after all, because the merge failed first.
  */
 internal suspend fun performDuplicateMerge(
     merges: List<Pair<DuplicateGroup, DuplicateCopy>>,
@@ -68,6 +70,7 @@ internal suspend fun performDuplicateMerge(
     onCopiesMerged: suspend (List<Pair<TrackId, TrackId>>) -> Unit = {},
     favoriteTimes: io.github.nikitasud.latentjam.history.FavoriteTimes? = null,
     mayKeepOnly: suspend (kept: TrackDescriptor, going: List<TrackDescriptor>) -> Boolean = ::keptCopyIsSafe,
+    onCopiesStay: suspend (Set<TrackId>) -> Unit = {},
 ): List<DuplicateGroup> {
     require(!deleteFiles || canDeleteDuplicateFiles(merges)) {
         "Some duplicate copies cannot be deleted from this source"
@@ -86,6 +89,7 @@ internal suspend fun performDuplicateMerge(
     val listensLater = ListensLeftForLater(history)
     val merged = mutableListOf<Pair<TrackId, TrackId>>()
     var failure: Throwable? = null
+    var hiding = false
     var listensMoved = 0
     try {
         try {
@@ -116,7 +120,10 @@ internal suspend fun performDuplicateMerge(
         }
         failure?.let { throw it }
         currentCoroutineContext().ensureActive()
-        if (!deleteFiles && losers.isNotEmpty()) onHideTracks(losers.distinctBy { it.id })
+        if (!deleteFiles && losers.isNotEmpty()) {
+            hiding = true
+            onHideTracks(losers.distinctBy { it.id })
+        }
     } catch (problem: Throwable) {
         if (failure == null) failure = problem
     }
@@ -124,6 +131,9 @@ internal suspend fun performDuplicateMerge(
         withContext(NonCancellable) {
             // Best effort: the references are moved whatever becomes of remembering where from.
             if (merged.isNotEmpty()) runCatching { onCopiesMerged(merged.distinct()) }
+            if (failure != null && !hiding && losers.isNotEmpty()) {
+                runCatching { onCopiesStay(losers.mapTo(HashSet()) { it.id }) }
+            }
             // A merge that failed may have moved listens without saying how many: cancelled while the log was
             // rewritten, the write still finishes and only then is the cancellation reported. Reading the history
             // again for nothing costs little; not reading it leaves every count as it was before the move.
@@ -169,7 +179,7 @@ internal suspend fun mergeDuplicatesToTheEnd(
         leftAlone = performDuplicateMerge(
             merges, deleteFiles, playlists, favorites, history, onHideTracks,
             onDeleteTracks = { toDelete = it },
-            onDataChanged, onListensMoved, onCopiesMerged, favoriteTimes, mayKeepOnly,
+            onDataChanged, onListensMoved, onCopiesMerged, favoriteTimes, mayKeepOnly, onCopiesStay,
         )
         if (!page.isActive) toDelete?.let { copies -> runCatching { onCopiesStay(copies.mapTo(HashSet()) { it.id }) } }
     }

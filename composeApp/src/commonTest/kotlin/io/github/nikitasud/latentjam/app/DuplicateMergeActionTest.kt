@@ -585,6 +585,7 @@ internal class DuplicateMergeActionTest {
             override suspend fun replaceIfUnchanged(expected: List<TrackId>, replacement: List<TrackId>) = false
         }
         val remembered = mutableListOf<Pair<TrackId, TrackId>>()
+        val stayed = mutableSetOf<TrackId>()
         assertFailsWith<IllegalStateException> {
             performDuplicateMerge(
                 listOf(selection(track("1"), track("2")), selection(track("3"), track("4"))), false,
@@ -594,10 +595,13 @@ internal class DuplicateMergeActionTest {
                 onDataChanged = {},
                 onCopiesMerged = { remembered += it },
                 mayKeepOnly = { _, _ -> true },
+                onCopiesStay = { stayed += it },
             )
         }
         // The first group's references moved; the second group's merge was refused, and its copy is no merged one.
         assertEquals(listOf(TrackId("2") to TrackId("1")), remembered)
+        // It was neither hidden nor deleted: it stands for itself again.
+        assertEquals(setOf(TrackId("2")), stayed)
     }
 
     @Test

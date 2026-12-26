@@ -258,7 +258,8 @@ internal object DuplicateMerges {
     /**
      * A request to delete files has ended, and the files of [deleted] are gone. While the system asked the listener
      * their copies were still tracks of the library, neither hidden nor gone, and any look at it meanwhile dropped
-     * their merges ([forgetShownIn]): stored again here. The merge of a copy that was not deleted stays dropped.
+     * their merges ([forgetShownIn]): stored again here. The merge of a copy that was not deleted is dropped: it is
+     * still a track of the library, and what the listener does to it is meant for it.
      * The merges into a deleted track are dropped ([forgetInto]).
      * [requested] are all the tracks this request was for: another one, of a second window, may still be under way.
      */
@@ -268,10 +269,11 @@ internal object DuplicateMerges {
         deleted: Set<TrackId>,
     ): Unit = updateLock.withLock {
         val gone = awaitingDeletion.filter { (copy, _) -> copy in deleted }
+        val stayed = awaitingDeletion.mapNotNullTo(HashSet()) { (copy, _) -> copy.takeIf { it in requested && it !in deleted } }
         awaitingDeletion = awaitingDeletion.filterNot { (copy, _) -> copy in requested }
         val before = settings.readDuplicateMergesPayload().orEmpty()
         // The merges of the deleted copies first: a copy merged into one of them earlier follows it to the track kept now.
-        val after = forgetInto(if (gone.isEmpty()) before else remember(before, gone), deleted)
+        val after = forgetInto(forget(if (gone.isEmpty()) before else remember(before, gone), stayed), deleted)
         if (after != before) store(settings, after)
     }
 
