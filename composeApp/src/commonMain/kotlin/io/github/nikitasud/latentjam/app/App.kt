@@ -2822,6 +2822,7 @@ private fun AppShell(
                                                 ),
                                         ) {
                                         MapTab(
+                                            snackbar = snackbar,
                                             onRetryIndexing = { retryAutomaticIndexing() },
                                             currentAccent = browseAccentInk(accent.value),
                                             state = shownMapState,

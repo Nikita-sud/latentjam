@@ -4,6 +4,8 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.SnackbarHostState
 import io.github.nikitasud.latentjam.smart.associateById
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.testTag
@@ -289,6 +291,8 @@ fun MapTab(
     onOpenTrack: (TrackId) -> Unit,
     /** Restarts a library analysis that stopped, as Settings → SMART engine does. */
     onRetryIndexing: () -> Unit = {},
+    /** The app's notices, which the full-screen Map has to show itself: it is a window above theirs. */
+    snackbar: SnackbarHostState? = null,
 ) {
     val page = (state as? MapPageState.Ready)?.page
     if (page == null || page.dots.isEmpty()) {
@@ -969,7 +973,12 @@ fun MapTab(
                 followsSystem = themeMode == ThemeMode.SYSTEM,
             )
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-                content(true)
+                Box {
+                    content(true)
+                    snackbar?.let {
+                        AppSnackbarHost(it, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
+                    }
+                }
             }
         }
     } else {
