@@ -73,15 +73,30 @@ internal object FlacTagCodec : TagCodec {
     }
 
     /** How many pictures a FLAC holds, from its block headers alone: no picture is read. 0 for any other file. */
-    internal fun pictureCount(source: RandomAccessSource): Int {
-        if (source.read(0, 4)?.let(::recognizes) != true) return 0
-        var pictures = 0
+    internal fun pictureCount(source: RandomAccessSource): Int = pictureBlocks(source).size
+
+    /**
+     * The picture [CoverTarget] names among those of a FLAC, the only one that is read. Null where it cannot be decoded:
+     * all of them have to be looked at then ([readCover]).
+     */
+    internal fun coverAlone(source: RandomAccessSource): CoverPicture? {
+        val blocks = pictureBlocks(source)
+        val types = blocks.map { (start, _) -> source.read(start, 4)?.takeIf { it[0] == 0.toByte() }?.get(3)?.toInt() ?: return null }
+        val (start, length) = CoverTarget.index(types)?.let(blocks::get) ?: return null
+        return source.read(start, length)?.let(FlacPicture::decode)?.let { CoverPicture(it.data, it.mime) }
+    }
+
+    /** Where the body of each PICTURE block starts, and its length. */
+    private fun pictureBlocks(source: RandomAccessSource): List<Pair<Long, Int>> {
+        if (source.read(0, 4)?.let(::recognizes) != true) return emptyList()
+        val pictures = ArrayList<Pair<Long, Int>>()
         var position = 4L
         repeat(MAX_BLOCKS) {
             val header = source.read(position, 4) ?: return pictures
-            if (header[0].toInt() and 0x7F == PICTURE) pictures++
+            val length = ((header[1].toInt() and 0xFF) shl 16) or ((header[2].toInt() and 0xFF) shl 8) or (header[3].toInt() and 0xFF)
+            if (header[0].toInt() and 0x7F == PICTURE) pictures += position + 4 to length
             if (header[0].toInt() and 0x80 != 0) return pictures
-            position += 4 + (((header[1].toInt() and 0xFF) shl 16) or ((header[2].toInt() and 0xFF) shl 8) or (header[3].toInt() and 0xFF))
+            position += 4L + length
         }
         return pictures
     }

@@ -114,4 +114,6 @@ private fun readCover(context: Context, uri: String): Bitmap? = try {
     throw cancelled
 } catch (_: Exception) {
     null
+} catch (_: OutOfMemoryError) {
+    null
 }

@@ -12,6 +12,7 @@ import android.media.ExifInterface
 import android.net.Uri
 import io.github.nikitasud.latentjam.library.tags.FlacTagCodec
 import io.github.nikitasud.latentjam.library.tags.Id3FactsPrefix
+import io.github.nikitasud.latentjam.library.tags.Id3Tags
 import io.github.nikitasud.latentjam.library.tags.RandomAccessSource
 import io.github.nikitasud.latentjam.library.tags.TagCodecs
 import io.github.nikitasud.latentjam.smart.MediaStoreArtwork
@@ -140,8 +141,25 @@ internal fun decodeEmbeddedArtwork(
     source: RandomAccessSource,
     maxDimension: Int,
     displaySize: ArtworkDisplaySize? = null,
-): Bitmap? = TagCodecs.readCover(BoundedArtworkSource(source))?.bytes?.let {
+): Bitmap? = embeddedCoverBytes(source)?.let {
     decodeArtwork(it, maxDimension, displaySize)
+}
+
+/**
+ * The picture [TagCodecs.readCover] names, without loading the others where there are several: a song can hold a whole
+ * scanned booklet, and reading it all took two or three times its size of memory for one small cover.
+ */
+internal fun embeddedCoverBytes(source: RandomAccessSource): ByteArray? {
+    if (tagHoldsSeveralPictures(source)) {
+        val bounded = BoundedArtworkSource(source)
+        val cover = try {
+            Id3FactsPrefix.coverTag(bounded, TagCodecs.MAX_COVER_BYTES * 2)?.let(Id3Tags::readCover) ?: FlacTagCodec.coverAlone(bounded)
+        } catch (_: RuntimeException) {
+            null
+        }
+        if (cover != null) return cover.bytes.takeIf { it.size <= TagCodecs.MAX_COVER_BYTES }
+    }
+    return TagCodecs.readCover(BoundedArtworkSource(source))?.bytes
 }
 
 /**
@@ -176,7 +194,11 @@ internal fun <T : Any> loadArtworkWithFallback(
         return MediaStoreArtwork.albumFallback(uri)?.let { album -> missingArtwork { provider(album) } }
     }
     if (own != null && missingArtwork { holdsSeveralPictures(own).takeIf { it } } == true) {
-        missingArtwork { embedded(own) }?.let { return it }
+        try {
+            missingArtwork { embedded(own) }?.let { return it }
+        } catch (_: OutOfMemoryError) {
+            // The system's picture may still fit: another one of this song is better than none.
+        }
     }
     missingArtwork { provider(uri) }?.let { return it }
     MediaStoreArtwork.audioFallback(uri)?.let { audio ->

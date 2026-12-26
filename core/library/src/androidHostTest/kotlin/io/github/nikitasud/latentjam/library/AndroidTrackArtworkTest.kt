@@ -41,6 +41,53 @@ internal class AndroidTrackArtworkTest {
     }
 
     @Test
+    fun aSongWhosePicturesDoNotFitInMemoryStillShowsTheSystemsOne() {
+        assertEquals("back", loadArtworkWithFallback(
+            song, provider = { "back" }, embedded = { throw OutOfMemoryError() }, holdsSeveralPictures = { true },
+        ))
+    }
+
+    @Test
+    fun onlyTheCoverIsReadAmongSeveralPictures() {
+        class Counted(bytes: ByteArray) : RandomAccessSource {
+            private val all = ByteArraySource(bytes)
+            var total = 0
+            override val length get() = all.length
+            override fun read(offset: Long, count: Int): ByteArray? = all.read(offset, count).also { total += count }
+        }
+        fun be32(value: Int) = byteArrayOf((value shr 24).toByte(), (value shr 16).toByte(), (value shr 8).toByte(), value.toByte())
+        fun syncsafe(value: Int) = ByteArray(4) { (value shr (21 - 7 * it) and 0x7F).toByte() }
+        fun data(mark: Int, size: Int) = ByteArray(size) { mark.toByte() }
+        val mime = "image/png".encodeToByteArray()
+        for (major in 3..4) {
+            fun picture(type: Int, data: ByteArray): ByteArray {
+                val body = byteArrayOf(0) + mime + byteArrayOf(0, type.toByte(), 0) + data
+                return "APIC".encodeToByteArray() + (if (major == 4) syncsafe(body.size) else be32(body.size)) + ByteArray(2) + body
+            }
+            fun tagged(vararg frames: ByteArray): ByteArray {
+                val body = frames.fold(ByteArray(0)) { all, next -> all + next } + ByteArray(64)
+                return "ID3".encodeToByteArray() + byteArrayOf(major.toByte(), 0, 0) + syncsafe(body.size) + body +
+                    byteArrayOf(0xFF.toByte(), 0xFB.toByte(), 0x90.toByte(), 0x64) + ByteArray(500)
+            }
+            val song = Counted(tagged(picture(4, data(4, 90_000)), picture(3, data(3, 5_000)), picture(5, data(5, 90_000))))
+            assertContentEquals(data(3, 5_000), embeddedCoverBytes(song))
+            assertTrue(song.total < 20_000, "ID3v2.$major: ${song.total} bytes were read")
+            // Neither is a cover: as the editor says.
+            assertNull(embeddedCoverBytes(ByteArraySource(tagged(picture(4, data(4, 900)), picture(5, data(5, 900))))))
+        }
+        fun block(type: Int, body: ByteArray, last: Boolean = false) =
+            byteArrayOf((type or if (last) 128 else 0).toByte()) + be32(body.size).copyOfRange(1, 4) + body
+        fun picture(type: Int, data: ByteArray) =
+            block(6, be32(type) + be32(mime.size) + mime + ByteArray(20) + be32(data.size) + data)
+        val flac = Counted(
+            "fLaC".encodeToByteArray() + block(0, ByteArray(34)) + picture(3, data(3, 5_000)) + picture(4, data(4, 90_000)) +
+                block(1, ByteArray(10), last = true) + ByteArray(90),
+        )
+        assertContentEquals(data(3, 5_000), embeddedCoverBytes(flac))
+        assertTrue(flac.total < 20_000, "FLAC: ${flac.total} bytes were read")
+    }
+
+    @Test
     fun severalPicturesAreCountedWithoutReadingOne() {
         fun frame(id: String, size: Int) =
             id.encodeToByteArray() + byteArrayOf(0, 0, (size shr 8).toByte(), size.toByte(), 0, 0) + ByteArray(size) { 1 }

@@ -20,6 +20,9 @@ internal object Id3FactsPrefix {
     private val KEPT = setOf("TALB", "TCON", "TPE1", "TPE2", "TDOR", "TORY", "TDRC", "TYER", "TLAN", "TXXX")
     private const val PICTURE = "APIC"
 
+    /** Enough of a picture frame for its encoding byte, MIME type and picture type. */
+    private const val PICTURE_START = 64
+
     private const val HEADER = Id3Codec.HEADER_SIZE
     private const val FRAME_HEADER = Id3Codec.FRAME_HEADER_SIZE
     private const val ZERO_CHUNK = 64 * 1024
@@ -28,7 +31,7 @@ internal object Id3FactsPrefix {
      * The reduced tag, or null when there is no tag the parser would accept (refused, truncated,
      * longer than [maxTagLength]): the same cases in which reading it whole yields nothing.
      */
-    fun read(source: RandomAccessSource, maxTagLength: Int): ByteArray? = walk(source, maxTagLength, KEPT) {}
+    fun read(source: RandomAccessSource, maxTagLength: Int): ByteArray? = walk(source, maxTagLength, KEPT) { _, _, _, _ -> }
 
     /**
      * How many pictures the tag holds, from its frame headers alone: no picture is read. 0 as well where there is no
@@ -36,15 +39,44 @@ internal object Id3FactsPrefix {
      */
     fun pictureCount(source: RandomAccessSource, maxTagLength: Int): Int {
         var pictures = 0
-        walk(source, maxTagLength, emptySet()) { id -> if (id == PICTURE) pictures++ } ?: return 0
+        walk(source, maxTagLength, emptySet()) { id, _, _, _ -> if (id == PICTURE) pictures++ } ?: return 0
         return pictures
+    }
+
+    /**
+     * A tag of the one picture [CoverTarget] names among those of [source]'s tag, the only one that is read. Null where
+     * the types cannot be told from the first bytes alone (a compressed picture, say): the whole tag has to answer then.
+     */
+    fun coverTag(source: RandomAccessSource, maxTagLength: Int): ByteArray? {
+        class Picture(val type: Int, val header: ByteArray, val body: Long, val size: Int)
+        val pictures = ArrayList<Picture>()
+        walk(source, maxTagLength, emptySet()) { id, header, body, size ->
+            if (id != PICTURE) return@walk
+            // Frame options put bytes of their own before the picture's.
+            if (header[9] != 0.toByte()) return null
+            val start = source.read(body, minOf(size, PICTURE_START)) ?: return null
+            val mimeEnd = (1 until start.size - 1).firstOrNull { start[it] == 0.toByte() } ?: return null
+            pictures += Picture(start[mimeEnd + 1].toInt() and 0xFF, header, body, size)
+        } ?: return null
+        val cover = CoverTarget.index(pictures.map { it.type })?.let(pictures::get) ?: return null
+        val version = source.read(0, HEADER) ?: return null
+        val tag = ByteArray(HEADER + FRAME_HEADER + cover.size)
+        version.copyInto(tag, 0, 0, 5)
+        Id3Codec.writeSyncsafe(FRAME_HEADER + cover.size, tag, 6)
+        cover.header.copyInto(tag, HEADER)
+        when (Id3Version.of(version[3].toInt() and 0xFF) ?: return null) {
+            Id3Version.V2_4 -> Id3Codec.writeSyncsafe(cover.size, tag, HEADER + 4)
+            Id3Version.V2_3 -> Id3Codec.writeUInt32BE(cover.size, tag, HEADER + 4)
+        }
+        (source.read(cover.body, cover.size) ?: return null).copyInto(tag, HEADER + FRAME_HEADER)
+        return tag
     }
 
     private inline fun walk(
         source: RandomAccessSource,
         maxTagLength: Int,
         keep: Set<String>,
-        onFrame: (id: String) -> Unit,
+        onFrame: (id: String, header: ByteArray, body: Long, size: Int) -> Unit,
     ): ByteArray? {
         val header = source.read(0, HEADER) ?: return null
         if (!Id3Codec.looksLikeTag(header)) return null
@@ -101,7 +133,7 @@ internal object Id3FactsPrefix {
             }
             val id = frameId(frame, 0) ?: return null
             val frameSize = resolveFrameSize(source, frame, pos, end, version) ?: return null
-            onFrame(id)
+            onFrame(id, frame, (pos + FRAME_HEADER).toLong(), frameSize)
             if (id in keep) {
                 val body = source.read((pos + FRAME_HEADER).toLong(), frameSize) ?: return null
                 val out = ByteArray(FRAME_HEADER)
