@@ -28,13 +28,17 @@ internal fun ForYouCard.withCurrentTracks(byId: Map<TrackId, TrackDescriptor>): 
 
 /**
  * The card without the songs of its collection that left the library since it was built, for a page opened from it: that
- * page lists and counts them. Null when none is left.
+ * page lists and counts them. A cover song that is gone gives its place to the first one left, which SMART then starts
+ * from. Null when none is left.
  */
 internal fun ForYouCard.withoutMissing(byId: Map<TrackId, TrackDescriptor>): ForYouCard? {
-    val group = collection ?: return this
-    val left = group.tracks.filter { it.id in byId }
-    return if (left.isEmpty()) null else copy(collection = group.copy(tracks = left))
+    val left = (collection ?: return this).withoutMissing(byId) ?: return null
+    return copy(track = byId[track.id] ?: left.tracks.first(), collection = left)
 }
+
+/** The collection as the library has its songs now, for what plays or opens it; null when none is left. */
+internal fun ForYouCollection.withoutMissing(byId: Map<TrackId, TrackDescriptor>): ForYouCollection? =
+    tracks.mapNotNull { byId[it.id] }.takeIf { it.isNotEmpty() }?.let { copy(tracks = it) }
 
 /** The cover of a Map region: its central track's, as the library has it now. */
 internal fun LibraryWorld.currentCover(byId: Map<TrackId, TrackDescriptor>): String? =

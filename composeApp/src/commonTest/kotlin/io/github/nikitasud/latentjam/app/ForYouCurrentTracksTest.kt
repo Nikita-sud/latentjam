@@ -56,6 +56,10 @@ class ForYouCurrentTracksTest {
         val left = card.withoutMissing(listOf(old[3], old[0]).associateById())
         assertEquals(listOf(old[3], old[0]), left?.collection?.tracks)
         assertEquals("mix:4", left?.impressionKey)
+        assertEquals(old[3], left?.track)
+        val withoutCover = card.withoutMissing(listOf(old[0], old[1]).associateById())
+        assertEquals(old[1], withoutCover?.track)
+        assertEquals(listOf(old[1], old[0]), withoutCover?.collection?.tracks)
         assertEquals(null, card.withoutMissing(emptyMap()))
         assertEquals(page.sections[0].cards[0], page.sections[0].cards[0].withoutMissing(emptyMap()))
     }

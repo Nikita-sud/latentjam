@@ -2757,7 +2757,8 @@ private fun AppShell(
                                                     )
                                                 }
                                             },
-                                            onPlayCollection = { collection ->
+                                            onPlayCollection = play@{ offered ->
+                                                val collection = offered.withoutMissing(tracksById) ?: return@play
                                                 AppGraph.queueSource.value =
                                                     QueueSource(QueueSourceKind.FOR_YOU, name = collection.title)
                                                 forYouPage.playbackLauncher.launch(scope) { isCurrent ->
@@ -2785,7 +2786,8 @@ private fun AppShell(
                                                 openCollection(build = {
                                                     val playlist = playlistsState.playlists
                                                         .firstOrNull { it.id == collection.playlistId }
-                                                    val resolved = playlist?.let(::tracksOf) ?: collection.tracks
+                                                    val resolved = playlist?.let(::tracksOf)
+                                                        ?: collection.withoutMissing(tracksById)?.tracks.orEmpty()
                                                     CollectionSelection(
                                                         title = playlist?.name ?: collection.title,
                                                         subtitle = trackCountLabel(resolved.size),
