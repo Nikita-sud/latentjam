@@ -8,11 +8,16 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
 import platform.Foundation.NSData
+import platform.Foundation.NSDate
+import platform.Foundation.NSFileCreationDate
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSFileModificationDate
 import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSURL
 import platform.Foundation.NSUUID
 import platform.Foundation.dataWithBytes
+import platform.Foundation.dateWithTimeIntervalSince1970
+import platform.Foundation.timeIntervalSince1970
 import platform.posix.memcpy
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -116,6 +121,20 @@ class AudioImportFilesTest {
         assertContentEquals(bytes, read("$target/song.mp3"))
         assertFalse(manager.fileExistsAtPath("$source/song.mp3"))
         assertEquals(listOf("song.mp3"), manager.contentsOfDirectoryAtPath(target, null))
+    }
+
+    @Test
+    fun anOldFileIsAddedOnTheDayItIsImported() {
+        val old = NSDate.dateWithTimeIntervalSince1970(1_400_000_000.0)
+        for (pickersCopy in listOf(true, false)) withFiles { source, target ->
+            write("$source/song.mp3", ByteArray(4096) { 1 })
+            assertTrue(manager.setAttributes(mapOf<Any?, Any?>(NSFileCreationDate to old, NSFileModificationDate to old), "$source/song.mp3", null))
+            val before = NSDate().timeIntervalSince1970
+            assertEquals(ImportOutcome.IMPORTED, if (pickersCopy) importPickersCopy(source, target) else importFile(source, target))
+            val dates = checkNotNull(manager.attributesOfItemAtPath("$target/song.mp3", null))
+            assertTrue((dates[NSFileCreationDate] as NSDate).timeIntervalSince1970 >= before - 1, "picker's copy: $pickersCopy")
+            assertEquals(1_400_000_000.0, (dates[NSFileModificationDate] as NSDate).timeIntervalSince1970)
+        }
     }
 
     @Test

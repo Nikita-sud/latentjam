@@ -49,6 +49,7 @@ import platform.CoreMedia.kCMTimeZero
 import platform.Foundation.NSDate
 import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSError
+import platform.Foundation.NSFileCreationDate
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSFileModificationDate
 import platform.Foundation.NSFileSize
@@ -404,6 +405,9 @@ private fun copyAtomically(
         println("IOS_IMPORT: copy failed: ${failure ?: "unknown error"}")
         return ImportOutcome.FAILED
     }
+    // The library shows this date as the day the song was added; a copy, and a move, keep the source's own. When it
+    // cannot be set the song is imported all the same.
+    manager.setAttributes(mapOf<Any?, Any?>(NSFileCreationDate to NSDate()), partialPath, null)
     if (!manager.moveItemAtPath(partialPath, destinationPath, null)) {
         manager.removeItemAtPath(partialPath, null)
         println("IOS_IMPORT: could not move the copy into place")
