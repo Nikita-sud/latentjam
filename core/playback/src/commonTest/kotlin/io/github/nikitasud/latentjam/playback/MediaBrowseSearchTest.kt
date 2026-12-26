@@ -199,6 +199,14 @@ internal class MediaBrowseSearchTest {
     }
 
     @Test
+    fun aSongWithItsArtistIsNotTheFirstOfAnAlbumTaggedWithBoth() {
+        fun queen(id: String, title: String) = track(id, title = "$title - Remastered 2011", artist = "Queen", album = "Queen - Innuendo")
+        val slightly = queen("1", "I'm Going Slightly Mad")
+        val innuendo = queen("2", "Innuendo")
+        assertEquals(listOf(innuendo, slightly), rankMediaSearch(listOf(slightly, innuendo), "Queen Innuendo"))
+    }
+
+    @Test
     fun aNameMadeOnlyOfSignsIsStillFoundByTypingIt() {
         val band = track("1", title = "Myth Takes", artist = "!!!")
         val plus = track("2", title = "Perfect", artist = "Ed Sheeran", album = "+")

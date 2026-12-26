@@ -79,28 +79,32 @@ private fun mediaSearchRank(track: TrackDescriptor, needle: String, normalize: (
         needle in title -> 4
         artist.startsWith(needle) -> 5
         needle in artist -> 6
-        album == needle -> 7
-        album.startsWith(needle) -> 8
-        needle in album -> 9
-        genre == needle -> 10
-        genre.startsWith(needle) -> 11
-        needle in genre -> 12
+        // Before an album that is the same phrase: "Queen - Innuendo" is how some tag the album of "Innuendo".
+        songWithArtist(needle, title, artist, wholeName = true) -> 7
+        album == needle -> 8
+        album.startsWith(needle) -> 9
+        needle in album -> 10
+        genre == needle -> 11
+        genre.startsWith(needle) -> 12
+        needle in genre -> 13
         // After every field that holds the whole phrase: "The Who" is that band, not "Who Do You Love" by The Doors.
-        songWithArtist(needle, title, artist) -> 13
+        songWithArtist(needle, title, artist) -> 14
         // A request that names two things at once, "Abbey Road The Beatles" or "Heroes by David Bowie": no one
         // field holds the phrase, but every word of it is a word of the title, the artist or the album.
-        spansFields(needle, title, artist, album) -> 14
+        spansFields(needle, title, artist, album) -> 15
         else -> null
     }
 }
+
+private val GuestWords = listOf("feat", "ft", "featuring")
 
 /** The rank of a [track] whose fields have every word of [needle] between them, or null. */
 private fun mediaSearchRankByWords(track: TrackDescriptor, needle: String): Int? {
     val title = normalizedSearchText(track.title)
     val artist = normalizedSearchText(track.artist)
     return when {
-        songWithArtist(needle, title, artist) -> 13
-        spansFields(needle, title, artist, normalizedSearchText(track.album)) -> 14
+        songWithArtist(needle, title, artist) -> 14
+        spansFields(needle, title, artist, normalizedSearchText(track.album)) -> 15
         else -> null
     }
 }
@@ -108,9 +112,10 @@ private fun mediaSearchRankByWords(track: TrackDescriptor, needle: String): Int?
 /**
  * Whether [needle] is the beginning of [title] and words of [artist], in either order: a tag often says more than the
  * request ("Heroes - 2017 Remaster", "Michael Jackson feat. Vincent Price"), and without this every song of the album
- * "Heroes" answered "Heroes by David Bowie" alike. A request for the artist alone is none.
+ * "Heroes" answered "Heroes by David Bowie" alike. A request for the artist alone is none. With [wholeName] the artist
+ * has to be named in full, up to a guest: "The" is a word of The Band and names nobody.
  */
-private fun songWithArtist(needle: String, title: String, artist: String): Boolean {
+private fun songWithArtist(needle: String, title: String, artist: String, wholeName: Boolean = false): Boolean {
     val words = needle.split(' ')
     if (words.size < 2 || title.isEmpty() || artist.isEmpty()) return false
     val artistWords = artist.split(' ').toHashSet()
@@ -119,11 +124,16 @@ private fun songWithArtist(needle: String, title: String, artist: String): Boole
         val said = part.joinToString(" ")
         return title == said || title.startsWith("$said ")
     }
+    fun names(part: List<String>): Boolean {
+        if (!wholeName) return part.all(artistWords::contains)
+        val said = part.joinToString(" ")
+        return artist == said || GuestWords.any { artist.startsWith("$said $it ") }
+    }
     return (1 until words.size).any { at ->
         val first = words.subList(0, at)
         val rest = words.subList(at, words.size)
         val named = if (rest.size > 1 && rest[0] == "by") rest.drop(1) else rest
-        (named.all(artistWords::contains) && begins(first)) || (first.all(artistWords::contains) && begins(rest))
+        (names(named) && begins(first)) || (names(first) && begins(rest))
     }
 }
 
