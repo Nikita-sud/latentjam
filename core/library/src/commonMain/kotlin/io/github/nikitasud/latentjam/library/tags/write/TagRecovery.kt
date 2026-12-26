@@ -59,8 +59,9 @@ public class TagRecovery(
     /**
      * Finishes [record] on [target], which must be the file the record names, opened for writing.
      * No save of that file may be in flight (see the class notes); saves of other files may.
+     * [path] is where [target] is now, where the platform knows: another place than the record's can be another file.
      */
-    public fun recover(record: JournalRecord, target: TargetFile): Outcome {
+    public fun recover(record: JournalRecord, target: TargetFile, path: String? = null): Outcome {
         // A killed process leaves its last record readable before it is on storage: forced, and its
         // file listed durably, before anything is done on its word. Otherwise a power loss during
         // this recovery could take the record, and with it the only way back, from under the track.
@@ -71,7 +72,7 @@ public class TagRecovery(
             return Outcome.STUCK
         }
         return when (record.state) {
-            JournalState.PATCH_PREPARED, JournalState.ROLLING_BACK -> rollBackPatch(record, target, known = null)
+            JournalState.PATCH_PREPARED, JournalState.ROLLING_BACK -> rollBackPatch(record, target, known = null, path)
             JournalState.REPLACE_PREPARED, JournalState.REPLACING ->
                 if (record.atomic) finishAtomic(record, target) else finishCopyOver(record, target)
             else -> Outcome.COMPLETED
@@ -124,7 +125,12 @@ public class TagRecovery(
         }
     }
 
-    internal fun rollBackPatch(record: JournalRecord, target: TargetFile, known: PatchBackup?): Outcome = try {
+    internal fun rollBackPatch(
+        record: JournalRecord,
+        target: TargetFile,
+        known: PatchBackup?,
+        path: String? = null,
+    ): Outcome = try {
         target.force() // What is read next must be what storage holds (see the class notes).
         val backup = known
             ?: directory.open(record.patchName)?.use { file -> FileOps.readAll(file)?.let(PatchBackup::decode) }
@@ -136,7 +142,10 @@ public class TagRecovery(
             // Every state our own patch or roll-back leaves passes explains(). Only the writer's
             // in-process roll-back ([known] given) skips it: it undoes what it has just written.
             known == null && !backup.explains(target) ->
-                close(record, JournalState.ABANDONED, Outcome.FOREIGN)
+                // Somewhere else than the file this save was writing: the key can name another song now (a media
+                // database rebuilt, its numbers given out again), and what repairs the interrupted file stays.
+                if (path != null && record.path != null && path != record.path) Outcome.STUCK
+                else close(record, JournalState.ABANDONED, Outcome.FOREIGN)
             else -> {
                 backup.restore(target)
                 if (backup.matches(target)) close(record, JournalState.ROLLED_BACK, Outcome.ROLLED_BACK) else Outcome.STUCK

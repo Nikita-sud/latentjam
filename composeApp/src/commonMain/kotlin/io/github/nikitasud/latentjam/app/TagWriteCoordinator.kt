@@ -914,12 +914,12 @@ internal class TagWriteCoordinator<C>(
 
     private suspend fun attempt(request: TagWriteRequest, key: String): Attempt<C> {
         // A file that is missing is reported MISSING, and its record stays open (see the class notes).
-        if (request.kind == TagWriteKind.RECOVER) return withOpened(key) { file, _, _ -> recoverKey(key, file) }
+        if (request.kind == TagWriteKind.RECOVER) return withOpened(key) { file, _, path -> recoverKey(key, file, path) }
         val first = withOpened(key) { file, free, path -> saved(key, backend.writer.write(key, file, request.edits, free, path)) }
         if (first !is Attempt.Done || first.result.status != FileWriteStatus.RECOVERY_PENDING) return first
         // An earlier save of this file was interrupted: finish or undo it, then save again on a fresh handle
         // (after an atomic replace the old handle points at the replaced file).
-        val recovered = withOpened(key) { file, _, _ -> recoverKey(key, file) }
+        val recovered = withOpened(key) { file, _, path -> recoverKey(key, file, path) }
         if (recovered !is Attempt.Done || recovered.result.status == FileWriteStatus.RECOVERY_PENDING) return first
         // Told now: the save that follows reports only itself, and one that fits in place moves nothing.
         if (recovered.result.movesAudio) announceRewritten(key)
@@ -977,10 +977,10 @@ internal class TagWriteCoordinator<C>(
      * Finishes [key]'s interrupted saves, and only [key]'s: other files of the batch may be mid-save,
      * so nothing here sweeps (see the class notes).
      */
-    private fun recoverKey(key: String, file: TargetFile): FileWriteResult {
+    private fun recoverKey(key: String, file: TargetFile, path: String?): FileWriteResult {
         val records = backend.recovery.pending().filter { it.target == key }
         if (records.isEmpty()) return FileWriteResult(key, FileWriteStatus.UNCHANGED)
-        val outcomes = records.map { backend.recovery.recover(it, file) }
+        val outcomes = records.map { backend.recovery.recover(it, file, path) }
         val status = when {
             TagRecovery.Outcome.STUCK in outcomes -> FileWriteStatus.RECOVERY_PENDING
             TagRecovery.Outcome.FOREIGN in outcomes -> FileWriteStatus.FOREIGN

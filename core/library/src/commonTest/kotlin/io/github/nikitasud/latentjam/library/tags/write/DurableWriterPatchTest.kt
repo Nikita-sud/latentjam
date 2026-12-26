@@ -153,6 +153,26 @@ internal class DurableWriterPatchTest {
     }
 
     @Test
+    fun whatRepairsAnInterruptedPatchStaysWhenItsKeyNamesAnotherSong() {
+        val case = WriteFixtures.inPlace.first()
+        val files = setUp(case).apply { crashAtTrackWrite = 1 }
+        runCatching { writer(files).write(track, files.track(track), case.edits, null, path = "/Music/Song.mp3") }
+        files.powerLoss(keep = Long.MAX_VALUE)
+        // The media database was rebuilt, and its numbers were given out again.
+        val other = WriteFixtures.rewrites[1].original
+        files.put(track, other)
+        val kept = files.storeNames()
+        val recovery = TagRecovery(files.directory)
+        fun recovered(path: String?) = recovery.recover(recovery.pending().single(), files.track(track), path)
+
+        assertEquals(TagRecovery.Outcome.STUCK, recovered("/Music/Other.mp3"))
+        assertContentEquals(other, files.trackBytes(track))
+        assertEquals(kept, files.storeNames())
+        // The very file, changed by another app.
+        assertEquals(TagRecovery.Outcome.FOREIGN, recovered("/Music/Song.mp3"))
+    }
+
+    @Test
     fun powerLossDuringTheWritersOwnRollBackIsFinishedByRecovery() {
         val case = WriteFixtures.inPlace.first()
         val plan = assertIs<WritePlan.InPlacePatch>(WriteFixtures.plan(case))
