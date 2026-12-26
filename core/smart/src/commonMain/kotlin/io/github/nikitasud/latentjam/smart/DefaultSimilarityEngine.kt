@@ -868,10 +868,17 @@ internal class DefaultSimilarityEngine(
     }
 
     /** Only the rows' places are looked up under the lock, some at a time; a stored row is never written again. */
-    override suspend fun storedAudioRows(ids: Collection<TrackId>): Map<TrackId, StoredVectorRow> {
-        val rows = HashMap<TrackId, StoredVectorRow>(ids.size * 2)
-        for (part in ids.chunked(ROWS_PER_HOLD)) {
-            mutex.withLock { for (id in part) index.storedRow(id)?.let { rows[id] = it } }
+    override suspend fun storedAudioRows(tracks: Collection<TrackDescriptor>): Map<TrackId, StoredVectorRow> {
+        val rows = HashMap<TrackId, StoredVectorRow>(tracks.size * 2)
+        for (part in tracks.chunked(ROWS_PER_HOLD)) {
+            mutex.withLock {
+                for (track in part) {
+                    val row = index.storedRow(track.id) ?: continue
+                    val ofThisFile = audioVectorIdentities.matches(track.id, track.audioVectorIdentity()) ||
+                        legacyUris(track).any { audioVectorIdentities.matches(track.id, track.audioVectorIdentity(it)) }
+                    if (ofThisFile) rows[track.id] = row
+                }
+            }
         }
         return rows
     }

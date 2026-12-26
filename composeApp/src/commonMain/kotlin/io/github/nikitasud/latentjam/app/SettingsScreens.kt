@@ -2492,7 +2492,7 @@ private fun DuplicatesSettings(
             var compared = DuplicateScanCoverage()
             val computed = withContext(Dispatchers.Default) {
                 // Indexing may still be running; tracks without a vector sit this scan out, and the page says so.
-                val vectors = AppGraph.engine.storedAudioRows(tracks.map { it.id })
+                val vectors = AppGraph.engine.storedAudioRows(tracks)
                 compared = DuplicateScanCoverage(tracks = tracks.size, analysed = vectors.size)
                 val byId = tracks.associateById()
                 val durations = tracks.associate { track -> track.id to track.durationMs }

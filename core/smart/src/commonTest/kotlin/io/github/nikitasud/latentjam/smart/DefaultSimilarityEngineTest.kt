@@ -352,13 +352,24 @@ internal class DefaultSimilarityEngineTest {
         harness.engine.indexLibrary(listOf(seed, near, far))
         val copied = listOf(seed, near, far).associate { it.id to assertNotNull(harness.engine.embedding(it.id)) }
 
-        val rows = harness.engine.storedAudioRows(listOf(seed.id, near.id, far.id, TrackId("not indexed")))
+        val rows = harness.engine.storedAudioRows(listOf(seed, near, far, far.copy(id = TrackId("not indexed"))))
         harness.index.upsert(near.id, floatArrayOf(0f, 0f, 1f))
         harness.index.remove(far.id)
         harness.engine.clearAnalysis()
 
         assertEquals(copied.keys, rows.keys)
         for ((id, vector) in copied) assertContentEquals(vector, rows.getValue(id).toFloatArray())
+    }
+
+    @Test
+    fun theSoundOfAFileReplacedSinceIsNotReadAsItsOwn() = runTest {
+        val harness = Harness()
+        harness.registerTriangle()
+        harness.engine.initialize()
+        harness.engine.indexLibrary(listOf(seed, near, far))
+        // The same track with another file under it, before the next sync has dropped what was analysed.
+        val replaced = near.copy(sourceRevision = "another recording")
+        assertEquals(setOf(seed.id, far.id), harness.engine.storedAudioRows(listOf(seed, replaced, far)).keys)
     }
 
     // ---------------------------------------------------------------- initialize

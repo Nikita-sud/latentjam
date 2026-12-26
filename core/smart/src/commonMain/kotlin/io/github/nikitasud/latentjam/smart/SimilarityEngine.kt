@@ -245,12 +245,13 @@ public interface SimilarityEngine {
         AudioRows(ids.mapNotNull { id -> embedding(id)?.let { id to it } }.toMap(), ids.mapNotNull { id -> energy(id)?.let { id to it } }.toMap())
 
     /**
-     * The stored audio vectors of [ids], to be read in place instead of copied out: what [embedding] would copy, for a
+     * The stored audio vectors of [tracks], to be read in place instead of copied out: what [embedding] would copy, for a
      * caller that goes through a whole library (the duplicate finder). A row keeps reading the same floats whatever
-     * becomes of its track afterwards, on any thread and without the engine. Tracks not indexed are absent.
+     * becomes of its track afterwards, on any thread and without the engine. Tracks not indexed are absent, and so are
+     * those whose file has been replaced since: what is stored is the sound of another recording until the next sync.
      */
-    public suspend fun storedAudioRows(ids: Collection<TrackId>): Map<TrackId, StoredVectorRow> =
-        ids.mapNotNull { id -> embedding(id)?.let { id to ArrayVectorRow(it) } }.toMap()
+    public suspend fun storedAudioRows(tracks: Collection<TrackDescriptor>): Map<TrackId, StoredVectorRow> =
+        tracks.mapNotNull { track -> embedding(track.id)?.let { track.id to ArrayVectorRow(it) } }.toMap()
 
     /**
      * Computes e for every indexed track that lacks it (the restored library's one-time backfill, and new rows after
