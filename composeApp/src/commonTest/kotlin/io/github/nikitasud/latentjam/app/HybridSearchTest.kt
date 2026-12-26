@@ -224,8 +224,15 @@ class HybridSearchTest {
         }
         assertEquals(listOf(stephen.id), found("step"))
         assertEquals(listOf(stephen.id), found("antip"))
-        // No name here is written with a "p" at its start but the one after the hyphen.
-        assertEquals(listOf(stephen.id), found("p"))
+        assertEquals(setOf(song.id, stephen.id), found("p").toSet())
+        val names = mapOf(
+            "\u201CAlphaville\u201D" to "alphaville", "Song\u2013Alphaville" to "alphaville", "\u3010Phonk\u3011 Night" to "phonk",
+            "Metamorphosis" to "morphosis",
+        )
+        for ((name, typed) in names) for (length in 1..typed.length) {
+            val named = track("named", name)
+            assertEquals(listOf(named.id), hybridSearch(listOf(named), typed.take(length), emptyList()).map { it.id }, "$name: ${typed.take(length)}")
+        }
     }
 
     @Test

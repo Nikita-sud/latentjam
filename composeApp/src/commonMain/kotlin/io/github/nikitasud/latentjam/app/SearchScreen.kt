@@ -1056,7 +1056,7 @@ private fun lexicalRanking(
         }
         // The better of the two readings.
         val found = if (joined != null && spaced != null) minOf(joined, spaced) else joined ?: spaced
-        (found ?: document.unfinishedPhRank(queryTokens))?.let { rank ->
+        (found ?: document.unfinishedPhRank(normalizedNeedle, queryTokens))?.let { rank ->
             val stat = stats[document.track.id]
             RankedTrack(
                 track = document.track,
@@ -1207,9 +1207,9 @@ private fun SearchDocument.phraseRank(query: SpacedQuery): Int? {
  * The rank of a query typed up to the "p" of a "ph". The fold makes one "f" of that pair, so "alp" on the way to
  * "alphaville" began no word of the index, and the song that "al" and "alph" find was gone for one letter in between.
  * As with an unfinished phrase the weakest match there is, and only where the name itself is written with a "ph":
- * "step" is no beginning of "Stefani".
+ * "step" is no beginning of "Stefani". Letters inside a word count as they do for any query: "morp" of "Metamorphosis".
  */
-private fun SearchDocument.unfinishedPhRank(queryTokens: List<String>): Int? {
+private fun SearchDocument.unfinishedPhRank(normalizedNeedle: String, queryTokens: List<String>): Int? {
     val last = queryTokens.lastOrNull()?.takeIf { it.endsWith('p') } ?: return null
     val folded = last.dropLast(1) + "f"
     fun begins(field: Int, word: String) =
@@ -1217,19 +1217,38 @@ private fun SearchDocument.unfinishedPhRank(queryTokens: List<String>): Int? {
     // A genre does not take part in a query of several words, as in [lexicalRank].
     val searched = if (queryTokens.size == 1) fields.indices else 0..2
     val written = listOf(track.title, track.artist, track.album, track.genre)
-    if (searched.none { begins(it, folded) && written[it]?.let { name -> hasWordWrittenWith(name, last) } == true }) return null
+    val foldedNeedle = normalizedNeedle.dropLast(1) + "f"
+    if (fields.indices.any { field ->
+            fields[field]?.contains(foldedNeedle) == true &&
+                written[field]?.let { name -> writtenReadings(name).any { normalizedNeedle in it } } == true
+        }
+    ) {
+        return UNFINISHED_PHRASE_RANK
+    }
+    if (searched.none { field ->
+            begins(field, folded) &&
+                written[field]?.let { name -> writtenReadings(name).any { it.startsWith(last) || " $last" in it } } == true
+        }
+    ) {
+        return null
+    }
     val others = queryTokens.dropLast(1)
     if (!others.indices.all { at -> searched.any { begins(it, others[at]) } || (others[at] == "and" && spokenAnd(queryTokens, at)) }) return null
     return UNFINISHED_PHRASE_RANK
 }
 
-/** Whether a word of [name] begins with [start], its "ph" left as it is: folded letter by letter, no pair is made one. */
-private fun hasWordWrittenWith(name: String, start: String): Boolean {
-    fun read(separates: (Char) -> Boolean) = buildString {
-        for (letter in name) if (separates(letter)) append(' ') else append(SearchFold.fold(letter.toString()))
+/** [name] in both readings of the index, its "ph" left as it is: folded letter by letter, no pair is made one. */
+private fun writtenReadings(name: String): List<String> {
+    fun read(joiners: String) = buildString {
+        for (letter in name) {
+            if (letter in joiners) append(' ')
+            for (folded in SearchFold.fold(letter.toString())) {
+                if (folded.isLetterOrDigit() || folded.isCombiningMark()) append(folded)
+                else if (isNotEmpty() && last() != ' ') append(' ')
+            }
+        }
     }
-    return listOf(read { it.isWhitespace() }, read { it.isWhitespace() || it in SEARCH_JOINERS })
-        .any { text -> text.startsWith(start) || text.contains(" $start") }
+    return if (name.any { it in SEARCH_JOINERS }) listOf(read(""), read(SEARCH_JOINERS)) else listOf(read(""))
 }
 
 private fun minOfNotNull(first: Int?, second: Int?): Int? =
