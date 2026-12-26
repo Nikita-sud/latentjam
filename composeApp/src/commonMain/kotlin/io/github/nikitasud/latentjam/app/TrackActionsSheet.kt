@@ -449,6 +449,10 @@ internal fun SelectionRemovalSheet(
     val scope = rememberCoroutineScope()
     val reduceMotion = rememberReduceMotion()
     var dismissalInFlight by remember { mutableStateOf(false) }
+    // The choice empties the selection while the sheet slides away: it leaves as it was, not as "0 tracks".
+    val latest = remember { arrayOf(count to canDeleteFromDevice) }
+    if (!dismissalInFlight) latest[0] = count to canDeleteFromDevice
+    val (shownCount, offersDelete) = latest[0]
 
     fun dismissThen(action: () -> Unit) {
         if (dismissalInFlight) return
@@ -482,7 +486,7 @@ internal fun SelectionRemovalSheet(
     ) {
         Column(modifier = Modifier.navigationBarsPadding()) {
             Text(
-                text = pluralStringResource(Res.plurals.count_tracks, count, count),
+                text = pluralStringResource(Res.plurals.count_tracks, shownCount, shownCount),
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
             )
@@ -490,7 +494,7 @@ internal fun SelectionRemovalSheet(
                 icon = Icons.Outlined.VisibilityOff,
                 label = stringResource(Res.string.action_remove_from_latentjam),
             ) { dismissWhile(onHide) }
-            if (canDeleteFromDevice) {
+            if (offersDelete) {
                 AppDivider(Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
                 SheetAction(
                     icon = Icons.Outlined.DeleteOutline,
