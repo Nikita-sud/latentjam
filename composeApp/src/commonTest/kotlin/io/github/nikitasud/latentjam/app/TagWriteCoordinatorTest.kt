@@ -326,6 +326,48 @@ internal class TagWriteCoordinatorTest {
     }
 
     @Test
+    fun whatWasWrittenIsKnownWithTheRevisionItHadBeforeWhoeverAsks() = runTest {
+        val backend = TestTagWriteBackend(TagWriteStrategy.SYSTEM_WRITE_REQUEST)
+        listOf("a", "b").forEach { backend.files.put(it, testMp3()) }
+        val first = Harness(backend, this)
+        val origins = mapOf("a" to TagSaveOrigin(TrackId("1\n|"), "before"), "b" to TagSaveOrigin(TrackId("2"), null))
+        assertNotNull(first.coordinator.enqueue(listOf("a", "b"), TagEdits(title = "New"), origins))
+        runCurrent()
+        var asked: List<AudioCarryOver>? = null
+        backgroundScope.launch { asked = first.coordinator.carryOvers() }
+        runCurrent()
+        assertEquals(emptyList(), asked)
+        // The process dies under the question; the next one still knows what the files were.
+        first.coordinator.promptLaunched(first.coordinator.prompt.value!!.requestId)
+        val next = first.recreate()
+        runCurrent()
+        next.coordinator.onHostResumed()
+        runCurrent()
+        next.approvePrompt()
+        runCurrent()
+        fun expected() = listOf(
+            AudioCarryOver(TrackId("1\n|"), "before", backend.files.bytes("a").size.toLong()),
+            AudioCarryOver(TrackId("2"), null, backend.files.bytes("b").size.toLong()),
+        )
+        // Finished, and no screen has taken it.
+        assertNotNull(next.coordinator.completed.value)
+        backgroundScope.launch { asked = next.coordinator.carryOvers() }
+        runCurrent()
+        assertEquals(expected(), asked)
+        // Handed out with no editor left: the report says the same, whatever the library holds by now.
+        next.deliver()
+        val report = next.coordinator.unclaimed.value.single()
+        backgroundScope.launch { asked = next.coordinator.carryOvers() }
+        runCurrent()
+        assertEquals(expected(), asked)
+        val reread = listOf(TrackDescriptor(TrackId("1\n|"), audioUri = "a", sourceRevision = "after"))
+        assertEquals(expected(), audioCarryOversOf(reread, TagSaveResult.of(report, false)) { it.audioUri })
+        next.coordinator.acknowledge(report)
+        runCurrent()
+        assertTrue(backend.stashNames().isEmpty())
+    }
+
+    @Test
     fun aSaveInterruptedByProcessDeathIsRecoveredThenRedone() = runTest {
         val backend = TestTagWriteBackend(TagWriteStrategy.NO_CONSENT)
         backend.files.put("a", testMp3())

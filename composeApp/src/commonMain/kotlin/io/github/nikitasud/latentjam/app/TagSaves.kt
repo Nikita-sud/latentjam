@@ -108,6 +108,7 @@ internal data class TagSaveEntry(
     val newLength: Long? = null,
     val problem: TagProblem? = null,
     val changedBeforeRestart: Boolean = false,
+    val origin: TagSaveOrigin? = null,
 ) {
     val saved: Boolean get() = problem == null
 }
@@ -150,6 +151,7 @@ internal data class TagSaveResult(
                     newLength = result.newLength,
                     problem = tagProblemOf(result.status, result.refusal, readOnlyIsMusicLibrary),
                     changedBeforeRestart = result.key in report.changedBeforeRestart,
+                    origin = report.origins[result.key],
                 )
             },
             cover = report.cover,
@@ -209,7 +211,9 @@ internal class TagSaver(
                 },
             )
             else -> {
-                val id = access.coordinator.enqueue(keys, edits)
+                val origins = HashMap<String, TagSaveOrigin>()
+                for (track in tracks) access.keyOf(track)?.let { origins.getOrPut(it) { TagSaveOrigin(track.id, track.sourceRevision) } }
+                val id = access.coordinator.enqueue(keys, edits, origins)
                 if (id == null) {
                     finish(keys.map { TagSaveEntry(it, FileWriteStatus.FAILED, problem = TagProblem.FAILED) })
                 } else {

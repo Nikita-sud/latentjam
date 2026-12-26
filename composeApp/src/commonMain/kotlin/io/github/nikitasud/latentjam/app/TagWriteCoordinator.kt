@@ -12,6 +12,8 @@ import io.github.nikitasud.latentjam.library.tags.write.JournalRecord
 import io.github.nikitasud.latentjam.library.tags.write.TagRecovery
 import io.github.nikitasud.latentjam.library.tags.write.TargetFile
 import io.github.nikitasud.latentjam.library.tags.write.WriteResult
+import io.github.nikitasud.latentjam.smart.AudioCarryOver
+import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -139,6 +141,8 @@ internal data class TagWriteRequest(
     val persisted: Boolean = true,
     /** Computed once, when the keys are first named; a copy carries it. The checkpoint checks the key file against it. */
     val keysCrc: Long = tagWriteKeysCrc(keys),
+    /** By key, kept in a file of the backend's; empty where none was given, or it was lost. */
+    val origins: Map<String, TagSaveOrigin> = emptyMap(),
 ) {
     val remaining: List<String>
         get() {
@@ -305,13 +309,13 @@ internal class TagWriteCoordinator<C>(
      * queued by an earlier request (a recovery the user just accepted, say) waits its turn behind
      * it: one request runs at a time, so two saves of one file never overlap.
      */
-    fun enqueue(keys: List<String>, edits: TagEdits): Long? {
+    fun enqueue(keys: List<String>, edits: TagEdits, origins: Map<String, TagSaveOrigin> = emptyMap()): Long? {
         val distinct = keys.filter { it.isNotBlank() }.distinct()
         if (distinct.isEmpty()) return null
         val id = freshId()
-        requests = requests + TagWriteRequest(id, TagWriteKind.EDIT, distinct, edits, persisted = !checkpoints)
+        requests = requests + TagWriteRequest(id, TagWriteKind.EDIT, distinct, edits, persisted = !checkpoints, origins = origins)
         checkpoint()
-        persist(id, distinct, edits)
+        persist(id, distinct, edits, origins)
         return id
     }
 
@@ -323,7 +327,7 @@ internal class TagWriteCoordinator<C>(
         val id = freshId()
         requests = requests + TagWriteRequest(id, TagWriteKind.RECOVER, targets, TagEdits(), persisted = !checkpoints)
         checkpoint()
-        persist(id, targets, TagEdits())
+        persist(id, targets, TagEdits(), emptyMap())
         return id
     }
 
@@ -459,7 +463,7 @@ internal class TagWriteCoordinator<C>(
     fun deliver(id: Long) {
         val first = requests.firstOrNull() ?: return
         if (first.id != id || first.stage != TagWriteStage.COMPLETE) return
-        val report = TagWriteReport(first.kind, first.results, first.id, first.edits.cover, first.changedBeforeRestart)
+        val report = TagWriteReport(first.kind, first.results, first.id, first.edits.cover, first.changedBeforeRestart, first.origins)
         requests = requests.drop(1)
         mutableCompleted.value = null
         checkpoint()
@@ -487,6 +491,28 @@ internal class TagWriteCoordinator<C>(
         resume()
     }
 
+    /**
+     * What the saves here have written so far, for whoever is about to compare SMART's analyses with the library: a
+     * file read again with its new revision has its analysis dropped unless it is known to be a tag save's. The report
+     * says it too late where the screen that started the save is gone, as the next one reads the library first.
+     */
+    suspend fun carryOvers(): List<AudioCarryOver> {
+        restoredSignal.await()
+        return withContext(scope.coroutineContext.minusKey(Job)) {
+            val carried = LinkedHashMap<TrackId, AudioCarryOver>()
+            fun note(results: List<FileWriteResult>, origins: Map<String, TagSaveOrigin>) {
+                for (result in results) {
+                    if (result.status != FileWriteStatus.SAVED) continue
+                    val origin = origins[result.key] ?: continue
+                    carried[origin.id] = AudioCarryOver(origin.id, origin.revision, result.newLength ?: continue)
+                }
+            }
+            for (report in mutableUnclaimed.value) note(report.results, report.origins)
+            for (request in requests) note(request.results, request.origins)
+            carried.values.toList()
+        }
+    }
+
     /** Activity results arrive before the host resumes; none after a recreation means the dialog is gone. */
     fun onHostResumed() {
         if (restoring) {
@@ -507,9 +533,10 @@ internal class TagWriteCoordinator<C>(
     }
 
     /**
-     * The screen that launched [id]'s prompt was closed for good with the question open: nobody is left to answer it.
-     * This coordinator outlives the screen (music plays on), and the request, waiting for ever, would hold up every
-     * later save. The next screen asks again.
+     * The screen that launched [id]'s prompt is gone with the question open. Made anew by the system, it brings the
+     * answer along; closed for good, nobody is left to answer, and as this coordinator outlives the screen (music
+     * plays on), the request would wait for ever and hold up every later save. So the next screen that resumes without
+     * an answer asks again ([onHostResumed]).
      */
     fun onPromptLost(id: Long) {
         if (restoring) {
@@ -571,6 +598,7 @@ internal class TagWriteCoordinator<C>(
                         val cover = if (entry.replacesCover) unstash(coverName(entry.id)) else null
                         val texts = if (entry.textsInFile) unstash(textName(entry.id)) else null
                         entry.toRequest(loadKeys(entry.id), cover, texts)
+                            ?.let { it.copy(origins = decodeOrigins(it.keys, unstash(originsName(it.id)))) }
                     }
                 }
                 loadedIds = loaded.mapTo(HashSet()) { it.id }
@@ -626,7 +654,7 @@ internal class TagWriteCoordinator<C>(
      * Saves the keys (and cover, and long texts) on [io] before any checkpoint names the request; then it may run.
      * Without checkpoints there is nothing to save, and it may run at once.
      */
-    private fun persist(id: Long, keys: List<String>, edits: TagEdits) {
+    private fun persist(id: Long, keys: List<String>, edits: TagEdits, origins: Map<String, TagSaveOrigin>) {
         if (!checkpoints) {
             resume()
             return
@@ -637,6 +665,7 @@ internal class TagWriteCoordinator<C>(
                     // If this fails the request still runs, but does not survive a restart.
                     safely { backend.saveKeys(id, keys) }
                     (edits.cover as? CoverEdit.Replace)?.let { safely { backend.stash(coverName(id), it.bytes) } }
+                    if (origins.isNotEmpty()) safely { backend.stash(originsName(id), encodeOrigins(keys, origins)) }
                     val texts = edits.texts()
                     if (outgrowsSavedState(texts)) safely { backend.stash(textName(id), encodeTexts(texts)) }
                 }
@@ -1038,8 +1067,28 @@ internal fun coverName(id: Long): String = "cover-$id"
 
 private fun textName(id: Long): String = "text-$id"
 
-/** The backend's stashed files a request with [edits] needs: its cover's bytes, and its texts when they are long. */
+private fun originsName(id: Long): String = "origins-$id"
+
+/** Two strings a key, in the order of [keys]: its track and the revision; a key of no known track has an empty one. */
+private fun encodeOrigins(keys: List<String>, origins: Map<String, TagSaveOrigin>): ByteArray =
+    encodeTagWriteKeys(keys.flatMap { key -> origins[key].let { listOf(it?.id?.value.orEmpty(), encodeText(it?.revision)) } })
+
+/** None when the file is lost or is not one: the songs are then analysed once more, and nothing else. */
+private fun decodeOrigins(keys: List<String>, bytes: ByteArray?): Map<String, TagSaveOrigin> = try {
+    val values = bytes?.let(::decodeTagWriteKeys).orEmpty()
+    if (values.size != keys.size * 2) emptyMap() else buildMap {
+        keys.forEachIndexed { index, key ->
+            val id = values[index * 2]
+            if (id.isNotEmpty()) put(key, TagSaveOrigin(TrackId(id), decodeText(values[index * 2 + 1])))
+        }
+    }
+} catch (_: IllegalStateException) {
+    emptyMap()
+}
+
+/** The backend's stashed files a request with [edits] may have: its origins, its cover's bytes, and its texts when they are long. */
 private fun stashNamesOf(id: Long, edits: TagEdits): List<String> = listOfNotNull(
+    originsName(id),
     coverName(id).takeIf { edits.cover is CoverEdit.Replace },
     textName(id).takeIf { outgrowsSavedState(edits.texts()) },
 )

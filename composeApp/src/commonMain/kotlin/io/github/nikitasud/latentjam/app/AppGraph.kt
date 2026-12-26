@@ -505,6 +505,10 @@ object AppGraph {
     internal val settingsOrNull: AppSettings?
         get() = koinApp?.koin?.getOrNull()
 
+    /** What the tag saves still queued, running or not yet reported have written so far ([TagWriteCoordinator.carryOvers]). */
+    @kotlin.concurrent.Volatile
+    internal var heldTagSaves: suspend () -> List<io.github.nikitasud.latentjam.smart.AudioCarryOver> = { emptyList() }
+
     /** Verified tag edits whose songs keep their audio analysis at the next index sync (spec §6.5). */
     internal val audioCarryOvers: AudioCarryOverStore by lazy {
         AudioCarryOverStore(settings::readAudioCarryOversPayload, settings::writeAudioCarryOversPayload)
@@ -725,6 +729,7 @@ object AppGraph {
                 // renames across updates; the loudness cache kept such URLs as they were, so their roots let the sync
                 // below keep those rows instead of analysing the library again.
                 engine.rememberLegacyContainerRoots(keepLegacyContainerRoots())
+                audioCarryOvers.add(heldTagSaves())
                 val carryOvers = audioCarryOvers.pending()
                 if (carryOvers.isNotEmpty()) {
                     audioCarryOvers.settle(carryOvers, engine.carryOverAudio(tracks, carryOvers))

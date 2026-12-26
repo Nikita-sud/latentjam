@@ -6,6 +6,7 @@ package io.github.nikitasud.latentjam.app
 
 import io.github.nikitasud.latentjam.library.tags.CoverEdit
 import io.github.nikitasud.latentjam.library.tags.TagRefusal
+import io.github.nikitasud.latentjam.smart.TrackId
 
 /**
  * What became of one file in a save.
@@ -80,4 +81,11 @@ internal data class TagWriteReport(
     val id: Long = 0,
     val cover: CoverEdit = CoverEdit.Keep,
     val changedBeforeRestart: Set<String> = emptySet(),
+    val origins: Map<String, TagSaveOrigin> = emptyMap(),
 )
+
+/**
+ * The track a file was, and the revision it had, when its save was asked for: what SMART's analysis of it is kept
+ * under. The library cannot tell afterwards, once it has read the written file.
+ */
+internal data class TagSaveOrigin(val id: TrackId, val revision: String?)

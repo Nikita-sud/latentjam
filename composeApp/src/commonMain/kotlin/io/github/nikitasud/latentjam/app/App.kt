@@ -679,6 +679,7 @@ private fun AppShell(
 
         LaunchedEffect(tagAccess?.coordinator) {
             val coordinator = tagAccess?.coordinator ?: return@LaunchedEffect
+            AppGraph.heldTagSaves = coordinator::carryOvers
             coordinator.rescanRevision.collect { revision ->
                 if (revision == 0L) return@collect
                 try {
@@ -4694,8 +4695,8 @@ private fun AppShell(
             val reports = unclaimedTagReports
             reports.forEach(access.coordinator::acknowledge)
             val results = reports.map { it to TagSaveResult.of(it, access.readOnlyIsMusicLibrary) }
-            // Resolved before the reload: the library still holds each file's pre-edit revision,
-            // which SMART's carry-overs are keyed by.
+            // For the covers. The revision each file had before its save, which SMART's carry-overs are keyed by,
+            // is in the report: this library may have been read after the files were written.
             val held = tracks.orEmpty()
             val edits = results
                 .filter { (report, _) -> report.kind == TagWriteKind.EDIT }

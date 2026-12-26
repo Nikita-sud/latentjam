@@ -94,17 +94,20 @@ internal class AudioCarryOverStore(
     }
 }
 
-/** What a finished save lets SMART keep: every file written, with its new length, keyed by its track. */
+/**
+ * What a finished save lets SMART keep: every file written, with its new length, keyed by its track. The save's own
+ * note of that track goes before [tracks], which may be read after the file was written, or not hold a hidden song.
+ */
 internal fun audioCarryOversOf(
     tracks: List<TrackDescriptor>,
     result: TagSaveResult,
     keyOf: (TrackDescriptor) -> String?,
 ): List<AudioCarryOver> {
-    val written = result.entries
-        .filter { it.status == FileWriteStatus.SAVED && it.newLength != null }
-        .associateBy { it.key }
-    return tracks.mapNotNull { track ->
-        val entry = keyOf(track)?.let(written::get) ?: return@mapNotNull null
-        AudioCarryOver(track.id, track.sourceRevision, entry.newLength!!)
+    val written = result.entries.filter { it.status == FileWriteStatus.SAVED && it.newLength != null }
+    val held = HashMap<String, TrackDescriptor>()
+    if (written.any { it.origin == null }) for (track in tracks) keyOf(track)?.let { held.getOrPut(it) { track } }
+    return written.mapNotNull { entry ->
+        val origin = entry.origin ?: held[entry.key]?.let { TagSaveOrigin(it.id, it.sourceRevision) } ?: return@mapNotNull null
+        AudioCarryOver(origin.id, origin.revision, entry.newLength!!)
     }
 }
