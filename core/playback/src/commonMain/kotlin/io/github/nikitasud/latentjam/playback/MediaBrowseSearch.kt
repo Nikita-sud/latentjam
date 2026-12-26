@@ -32,18 +32,20 @@ internal fun rankMediaSearch(
     if (needle.isEmpty()) return emptyList()
     // How the "&" of a name may stand in this request: as "and", as the word of another language where the request
     // has it, or left out. Only an "&" is read so: the name "And One" is not the song "One".
+    // And an "&" of the request, where the tag joins the names in some other way: "Calvin Harris, Dua Lipa".
+    val withoutSign = if (signsOnly || '&' !in query) null else normalizedSearchText(query, and = "")
     val spokenAnds = listOf("and", "") + needle.split(' ').filter(SpokenAnds::contains)
     return tracks
         .distinctBy { it.id }
         .mapIndexedNotNull { index, track ->
-            val rank = when {
+            fun rank(needle: String) = when {
                 signsOnly -> mediaSearchRank(track, needle, ::plainSearchText)
                 track.namesWithAnd() -> spokenAnds.mapNotNull { and ->
                     mediaSearchRank(track, needle) { normalizedSearchText(it, and) }
                 }.minOrNull()
                 else -> mediaSearchRank(track, needle) { normalizedSearchText(it) }
             }
-            rank?.let { RankedTrack(track, it, index) }
+            (rank(needle) ?: withoutSign?.let(::rank))?.let { RankedTrack(track, it, index) }
         }
         .sortedWith(compareBy<RankedTrack>({ it.rank }, { it.inputIndex }))
         .map(RankedTrack::track)

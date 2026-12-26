@@ -179,6 +179,16 @@ internal class MediaBrowseSearchTest {
     }
 
     @Test
+    fun anAmpersandOfTheRequestFindsNamesJoinedInAnotherWay() {
+        val kiss = track("1", title = "One Kiss", artist = "Calvin Harris, Dua Lipa")
+        val dupla = track("2", title = "Propaganda", artist = "Jorge e Mateus")
+        val all = listOf(kiss, dupla)
+        assertEquals(listOf(kiss), rankMediaSearch(all, "One Kiss Calvin Harris & Dua Lipa"))
+        assertEquals(listOf(dupla), rankMediaSearch(all, "Jorge & Mateus"))
+        assertEquals(emptyList(), rankMediaSearch(all, "Jorge & Marrone"))
+    }
+
+    @Test
     fun aNameMadeOnlyOfSignsIsStillFoundByTypingIt() {
         val band = track("1", title = "Myth Takes", artist = "!!!")
         val plus = track("2", title = "Perfect", artist = "Ed Sheeran", album = "+")
