@@ -1133,6 +1133,7 @@ internal class EncodedResults {
         val index = HashMap<String, Int>(keys.size * 2).also { map -> keys.forEachIndexed { i, key -> map[key] = i } }
         val text = StringBuilder()
         var count = 0
+        var lastIndex = -1
         var last: FileWriteResult? = null
     }
 
@@ -1152,8 +1153,10 @@ internal class EncodedResults {
             entry = Entry(request.keys).also { entries[request.id] = it }
         }
         for (i in entry.count until results.size) {
-            if (entry.text.isNotEmpty()) entry.text.append(',')
-            encodeResult(entry.text, entry.index.getValue(results[i].key), results[i])
+            if (entry.text.isEmpty()) entry.text.append(PACKED_RESULTS)
+            val index = entry.index.getValue(results[i].key)
+            packResult(entry.text, index, follows = index == entry.lastIndex + 1, results[i])
+            entry.lastIndex = index
         }
         entry.count = results.size
         entry.last = results.lastOrNull()
@@ -1161,13 +1164,62 @@ internal class EncodedResults {
     }
 }
 
-/** `<index><status code>[<new length>][!<refusal>]`, e.g. `12S17436` or `3R!TRUNCATED`. */
-private fun encodeResult(into: StringBuilder, index: Int, result: FileWriteResult) {
-    into.append(index).append(result.status.code)
-    result.newLength?.let { into.append(it) }
-    result.refusal?.let { into.append('!').append(it.name) }
+/** Opens the results of a request as [packResult] writes them. */
+private const val PACKED_RESULTS = '#'
+
+private const val PACKED_INDEX = 1 shl 8
+private const val PACKED_REFUSAL = 1 shl 9
+private const val PACKED_LENGTH_SHIFT = 10
+
+/**
+ * One result in a few characters: Android ends an app whose saved state passes about 500 KB when it leaves the
+ * screen, and written out as text the results of a batch of 18,000 files came to that. Here a saved file up to
+ * 256 MB takes three characters.
+ *
+ * The head holds the status code, whether an index follows (not where it is the last one plus one), whether a refusal
+ * does, and how many characters the new length takes. Numbers are 14 bits a character, the lowest first, from 0x100 up.
+ */
+private fun packResult(into: StringBuilder, index: Int, follows: Boolean, result: FileWriteResult) {
+    val length = StringBuilder()
+    result.newLength?.let { value ->
+        var left = value
+        do {
+            length.append((0x100 + (left and 0x3FFF).toInt()).toChar())
+            left = left ushr 14
+        } while (left != 0L)
+    }
+    var head = result.status.code.code or (length.length shl PACKED_LENGTH_SHIFT)
+    if (!follows) head = head or PACKED_INDEX
+    if (result.refusal != null) head = head or PACKED_REFUSAL
+    into.append(head.toChar())
+    if (!follows) into.append((0x100 + (index and 0x3FFF)).toChar()).append((0x100 + (index ushr 14)).toChar())
+    into.append(length)
+    result.refusal?.let { into.append(it.name.length.toChar()).append(it.name) }
 }
 
+private fun unpackResults(text: String, keys: List<String>): List<FileWriteResult> = buildList {
+    var at = 1
+    var index = -1
+    fun number(characters: Int): Long {
+        var value = 0L
+        for (i in 0 until characters) value = value or ((text[at + i].code - 0x100).toLong() shl (14 * i))
+        at += characters
+        return value
+    }
+    while (at < text.length) {
+        val head = text[at++].code
+        index = if (head and PACKED_INDEX != 0) number(2).toInt() else index + 1
+        val lengthCharacters = head shr PACKED_LENGTH_SHIFT
+        val newLength = if (lengthCharacters == 0) null else number(lengthCharacters)
+        val refusal = if (head and PACKED_REFUSAL == 0) null else {
+            val characters = text[at++].code
+            TagRefusal.valueOf(text.substring(at, at + characters)).also { at += characters }
+        }
+        add(FileWriteResult(keys[index], STATUS_BY_CODE.getValue((head and 0xFF).toChar()), refusal, newLength))
+    }
+}
+
+/** A result as releases to 0.9.9 wrote it: `<index><status code>[<new length>][!<refusal>]`, e.g. `12S17436` or `3R!TRUNCATED`. */
 private fun decodeResult(entry: String, keys: List<String>): FileWriteResult {
     val codeAt = entry.indexOfFirst { !it.isDigit() }
     check(codeAt > 0) { "no index in $entry" }
@@ -1268,7 +1320,11 @@ internal class SavedTagWrite(
     fun toRequest(keys: List<String>?, coverBytes: ByteArray?, textBytes: ByteArray? = null): TagWriteRequest? {
         if (keys == null || keys.size != keyCount || tagWriteKeysCrc(keys) != keysCrc) return null
         return try {
-            val results = if (results.isEmpty()) emptyList() else results.split(',').map { decodeResult(it, keys) }
+            val results = when {
+                results.isEmpty() -> emptyList()
+                results[0] == PACKED_RESULTS -> unpackResults(results, keys)
+                else -> results.split(',').map { decodeResult(it, keys) }
+            }
             check(results.mapTo(HashSet()) { it.key }.size == results.size)
             val cover = when {
                 coverCode == "k" -> CoverEdit.Keep

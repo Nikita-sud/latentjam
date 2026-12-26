@@ -696,6 +696,42 @@ internal class TagWriteCoordinatorTest {
     }
 
     @Test
+    fun aCheckpointOfAWholeLibraryFitsTheSavedState() {
+        val keys = List(30_000) { "content://media/external/audio/media/${1_000_000 + it}" }
+        fun request(order: List<Int>) = TagWriteRequest(
+            id = 1,
+            kind = TagWriteKind.EDIT,
+            keys = keys,
+            edits = TagEdits(title = "New"),
+            stage = TagWriteStage.WRITING,
+            results = order.map { i ->
+                when {
+                    i % 1_000 == 0 -> FileWriteResult(keys[i], FileWriteStatus.REFUSED, refusal = TagRefusal.ID3_MALFORMED_FRAMES)
+                    i % 1_000 == 1 -> FileWriteResult(keys[i], FileWriteStatus.UNCHANGED)
+                    i % 1_000 == 2 -> FileWriteResult(keys[i], FileWriteStatus.SAVED, newLength = 0)
+                    i % 1_000 == 3 -> FileWriteResult(keys[i], FileWriteStatus.SAVED, newLength = 5L shl 40)
+                    else -> FileWriteResult(keys[i], FileWriteStatus.SAVED, newLength = 40_000_000L + i)
+                }
+            },
+        )
+        val inOrder = request(keys.indices.toList())
+        val saved = encodeTagWriteRequests(listOf(inOrder))
+        // Two bytes a character in a Bundle, of which about 500,000 bytes may leave the app.
+        assertTrue(saved.sumOf { it.length } < 100_000, "checkpoint of ${saved.sumOf { it.length }} chars")
+        assertEquals(listOf(inOrder), decodeTagWriteRequests(saved, { null }, { keys }))
+        val backwards = request(keys.indices.reversed().toList())
+        assertEquals(listOf(backwards), decodeTagWriteRequests(encodeTagWriteRequests(listOf(backwards)), { null }, { keys }))
+        // As 0.9.9 left it.
+        val old = saved.dropLast(1) + "2S17436,0R!ID3_MALFORMED_FRAMES,1U"
+        assertEquals(
+            listOf(FileWriteResult(keys[2], FileWriteStatus.SAVED, newLength = 17_436),
+                FileWriteResult(keys[0], FileWriteStatus.REFUSED, refusal = TagRefusal.ID3_MALFORMED_FRAMES),
+                FileWriteResult(keys[1], FileWriteStatus.UNCHANGED)),
+            decodeTagWriteRequests(old, { null }, { keys }).single().results,
+        )
+    }
+
+    @Test
     fun theCheckpointOfARunningBatchIsKeptUpAsFilesFinish() = runTest {
         val backend = TestTagWriteBackend(TagWriteStrategy.NO_CONSENT)
         val keys = List(10_000) { "gone-$it" }
