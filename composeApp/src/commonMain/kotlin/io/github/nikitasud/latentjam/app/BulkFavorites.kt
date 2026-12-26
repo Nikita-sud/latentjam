@@ -55,6 +55,7 @@ import io.github.nikitasud.latentjam.library.AutoPlaylist
 import io.github.nikitasud.latentjam.library.AutoPlaylistKind
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
+import io.github.nikitasud.latentjam.smart.associateById
 import kotlinx.coroutines.CancellationException
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
@@ -195,7 +196,7 @@ internal fun CollectionSelection.followingFavorites(
 ): CollectionSelection? {
     if (routeId != FAVORITES_ROUTE_ID) return null
     if (byPlays && hearted.size == tracks.size && hearted.mapTo(HashSet()) { it.id } == tracks.mapTo(HashSet()) { it.id }) {
-        return null
+        return withFreshTracks(hearted.associateById()).takeIf { it.tracks != tracks }
     }
     val followed = inOrder(
         copy(

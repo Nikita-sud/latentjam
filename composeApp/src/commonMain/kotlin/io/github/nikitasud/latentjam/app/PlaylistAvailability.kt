@@ -16,6 +16,7 @@ import io.github.nikitasud.latentjam.library.PlaylistTrackChange
 import io.github.nikitasud.latentjam.library.Playlists
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
+import io.github.nikitasud.latentjam.smart.associateById
 import kotlinx.coroutines.CancellationException
 
 /** The entries of playlist [playlistId] that are not on this device, as last asked. */
@@ -32,13 +33,14 @@ internal fun Map<TrackId, TrackDescriptor>.withShadowed(shadowed: List<TrackDesc
     if (shadowed.isNullOrEmpty()) this else shadowed.associateBy { it.id } + this
 
 /**
- * This open page without the tracks [library] no longer shows; null when nothing is left to be a page of. A playlist
- * and Favorites keep the songs a listed copy stands in for, as they do when opened.
+ * This open page without the tracks [library] no longer shows, and with the others as they are now: a song whose file
+ * was moved keeps its id under another address, and the page plays what it holds. Null when nothing is left to be a
+ * page of. A playlist and Favorites keep the songs a listed copy stands in for, as they do when opened.
  */
 internal fun CollectionSelection.stillShownIn(library: AutomaticIndexingRequest): CollectionSelection? {
-    val visible = library.tracks.mapTo(HashSet(library.tracks.size * 2)) { it.id }
-    if (playlistId != null || routeId == FAVORITES_ROUTE_ID) library.shadowed.mapTo(visible) { it.id }
-    return filterTracksForCollection { it.id in visible }
+    val listed = library.tracks.associateById()
+    val visible = if (playlistId != null || routeId == FAVORITES_ROUTE_ID) listed.withShadowed(library.shadowed) else listed
+    return filterTracksForCollection { it.id in visible }?.withFreshTracks(visible)
 }
 
 /** What the open playlist's page says about its entries that are not on this device. */

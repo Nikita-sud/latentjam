@@ -209,6 +209,23 @@ class PlaylistAvailabilityTest {
     }
 
     @Test
+    fun anOpenPageFollowsASongWhoseFileWasMoved() {
+        val before = TrackDescriptor(TrackId("1"), title = "Song", audioUri = "content://10", artworkUri = "content://10")
+        val after = before.copy(audioUri = "content://20", artworkUri = "content://20")
+        val other = TrackDescriptor(TrackId("2"), title = "Other")
+        val page = CollectionSelection(
+            title = "Album", subtitle = "", artworkUri = "content://10", tracks = listOf(before, other),
+            sections = listOf(CollectionSection("Disc 1", listOf(before)), CollectionSection("Disc 2", listOf(other))), routeId = "album:x",
+        )
+        val shown = page.stillShownIn(AutomaticIndexingRequest(listOf(after, other), true))
+        assertEquals(listOf(after, other), shown?.tracks)
+        assertEquals(listOf(after), shown?.sections?.first()?.tracks)
+        assertEquals("content://20", shown?.artworkUri)
+        // Nothing changed: the page is the same, and is not shown anew.
+        assertEquals(page, page.stillShownIn(AutomaticIndexingRequest(listOf(before, other), true)))
+    }
+
+    @Test
     fun aLibraryRefreshKeepsTheShadowedSongOnAnOpenPlaylistAndFavoritesOnly() {
         val page = CollectionSelection(title = "Mix", subtitle = "", artworkUri = null, tracks = listOf(music))
         assertEquals(listOf(music), page.copy(playlistId = "p").stillShownIn(shadowing)?.tracks)

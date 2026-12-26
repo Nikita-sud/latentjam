@@ -218,6 +218,12 @@ internal class BulkFavoritesTest {
             routeId = FAVORITES_ROUTE_ID,
         )
 
+        val moved = b.copy(audioUri = "content://elsewhere")
+        assertEquals(
+            page.tracks.map { if (it.id == b.id) moved else it },
+            page.followingFavorites(listOf(c, moved, a), byPlays = true)?.tracks,
+            "a moved file is followed in the same order",
+        )
         assertNull(page.followingFavorites(listOf(c, b, a), byPlays = true, inOrder = reSorted))
         assertEquals(listOf(c, b, a), page.followingFavorites(listOf(c, b, a), inOrder = reSorted)?.tracks)
         assertEquals(listOf(b, a), page.followingFavorites(listOf(a, b), byPlays = true, inOrder = reSorted)?.tracks)
