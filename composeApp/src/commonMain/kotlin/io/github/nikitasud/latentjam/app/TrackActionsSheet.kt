@@ -484,7 +484,7 @@ internal fun SelectionRemovalSheet(
         sheetState = sheetState,
         sheetGesturesEnabled = !dismissalInFlight,
     ) {
-        Column(modifier = Modifier.navigationBarsPadding()) {
+        Column(modifier = Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding()) {
             Text(
                 text = pluralStringResource(Res.plurals.count_tracks, shownCount, shownCount),
                 style = MaterialTheme.typography.titleMedium,

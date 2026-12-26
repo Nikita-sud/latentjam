@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -317,7 +319,7 @@ internal fun M3uImportTargetSheet(
         sheetState = sheetState,
         sheetGesturesEnabled = !dismissalInFlight,
     ) {
-        Column(modifier = Modifier.navigationBarsPadding().padding(bottom = 8.dp)) {
+        Column(modifier = Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 8.dp)) {
             Text(
                 text = if (offer.isSingleFile) {
                     offer.name ?: stringResource(Res.string.playlist_imported_name)
