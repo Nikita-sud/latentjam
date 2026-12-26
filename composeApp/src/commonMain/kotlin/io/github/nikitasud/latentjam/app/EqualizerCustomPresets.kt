@@ -221,7 +221,7 @@ private fun PresetNameDialog(
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var name by rememberSaveable { mutableStateOf(initialName) }
+    var name by rememberSaveable { mutableStateOf(initialName.withinNameLimit()) }
     val judged = verdict(name)
     val focusRequester = remember { FocusRequester() }
     AppAlertDialog(

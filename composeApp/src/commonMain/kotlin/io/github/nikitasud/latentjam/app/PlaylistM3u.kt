@@ -182,12 +182,13 @@ private fun String.absolutePathSegments(): List<String>? {
     return segments
 }
 
-/** The `#PLAYLIST:` name, when the file carries one. */
+/** The `#PLAYLIST:` name, when the file carries one; no longer than a name typed in the app. */
 internal fun parseM3uName(text: String): String? = text.withoutBom().lineSequence()
     .map { it.trim() }
     .firstOrNull { it.startsWith("#PLAYLIST:", ignoreCase = true) }
     ?.substringAfter(':')
     ?.trim()
+    ?.withinNameLimit()
     ?.ifEmpty { null }
 
 /** Parses extended or plain M3U text into entries; comment lines it does not know are skipped. */

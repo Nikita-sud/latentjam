@@ -18,6 +18,12 @@ internal class PlaylistM3uImportNameTest {
     )
 
     @Test
+    fun aNameThatRunsOnForEverIsCutAsATypedOneIs() = runTest {
+        val imported = readPlaylist("Damaged.m3u8", "#EXTM3U\n#PLAYLIST:" + "a".repeat(300_000) + "\n")
+        assertEquals("a".repeat(MAX_NAME_INPUT), imported.name)
+    }
+
+    @Test
     fun embeddedNameWinsOverTheSelectedFileName() = runTest {
         val imported = readPlaylist("Other file.m3u8", "\uFEFF#EXTM3U\n#PLAYLIST:  Road trip  \n")
 

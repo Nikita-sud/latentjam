@@ -561,7 +561,9 @@ internal fun PlaylistNameDialog(
     busy: Boolean = false,
     errorMessage: String? = null,
 ) {
-    var name by rememberSaveable(initialName) { mutableStateOf(initialName) }
+    // Cut as what is typed is: a playlist file or a backup can bring a name too long for the saved state.
+    val start = remember(initialName) { initialName.withinNameLimit() }
+    var name by rememberSaveable(start) { mutableStateOf(start) }
     val focusRequester = remember { FocusRequester() }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
