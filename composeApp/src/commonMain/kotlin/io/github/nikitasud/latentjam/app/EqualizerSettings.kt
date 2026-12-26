@@ -442,9 +442,11 @@ internal fun BandCurve(response: EqualizerFrequencyResponse, enabled: Boolean) {
     SideEffect { held = scaleTarget }
     val scale by animateFloatAsState(scaleTarget, tween(SCALE_GLIDE_MS), label = "equalizer scale")
     val description = stringResource(Res.string.equalizer_response)
+    // "+12" in one line at the largest text sizes too.
+    val scaleWidth = with(LocalDensity.current) { maxOf(40.dp, MaterialTheme.typography.labelSmall.fontSize.toDp() * 2.1f) }
     TimeDirection {
         Row(Modifier.fillMaxWidth().height(144.dp)) {
-            Column(Modifier.width(40.dp).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+            Column(Modifier.width(scaleWidth).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
                 val scaleStyle = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Ltr)
                 Text("+${scaleTarget.roundToInt()}", style = scaleStyle, color = labelColor)
                 Text(stringResource(Res.string.equalizer_preamp_value, "0"), style = scaleStyle, color = labelColor)
@@ -471,7 +473,7 @@ internal fun BandCurve(response: EqualizerFrequencyResponse, enabled: Boolean) {
                 drawPath(path, accent, style = Stroke(2.dp.toPx()))
             }
         }
-        Row(Modifier.fillMaxWidth().padding(start = 40.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(Modifier.fillMaxWidth().padding(start = scaleWidth), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("${response.points.first().frequencyHz.roundToInt()} Hz", style = MaterialTheme.typography.labelSmall, color = labelColor)
             Text("${kilohertzLabel(response.points.last().frequencyHz.roundToInt().toFloat())} kHz", style = MaterialTheme.typography.labelSmall, color = labelColor)
         }
