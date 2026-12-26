@@ -165,6 +165,20 @@ internal class MediaBrowseSearchTest {
     }
 
     @Test
+    fun aNameIsNotTakenForASongAndAWordOfItsArtist() {
+        val love = track("1", title = "Who Do You Love", artist = "The Doors")
+        val baba = track("2", title = "Baba O'Riley", artist = "The Who")
+        val fine = track("3", title = "One Fine Day", artist = "Kool and the Gang")
+        val military = track("4", title = "Military Fashion Show", artist = "And One")
+        val wall = track("5", title = "Wall of Death", artist = "The Band")
+        val brick = track("6", title = "Hey You", artist = "Pink Floyd", album = "The Wall")
+        val all = listOf(love, baba, fine, military, wall, brick)
+        assertEquals(baba, rankMediaSearch(all, "The Who").first())
+        assertEquals(military, rankMediaSearch(all, "And One").first())
+        assertEquals(brick, rankMediaSearch(all, "The Wall").first())
+    }
+
+    @Test
     fun aNameMadeOnlyOfSignsIsStillFoundByTypingIt() {
         val band = track("1", title = "Myth Takes", artist = "!!!")
         val plus = track("2", title = "Perfect", artist = "Ed Sheeran", album = "+")

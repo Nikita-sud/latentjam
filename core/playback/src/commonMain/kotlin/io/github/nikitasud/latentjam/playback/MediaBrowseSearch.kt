@@ -70,19 +70,20 @@ private fun mediaSearchRank(track: TrackDescriptor, needle: String, normalize: (
         title == needle -> 0
         artist.isNotEmpty() && title.isNotEmpty() &&
             ("$artist $title" == needle || "$title $artist" == needle || "$title by $artist" == needle) -> 1
-        songWithArtist(needle, title, artist) -> 2
         // Before a title that only begins with or holds the letters: "Queen" is not "Dancing Queen", nor "Yes" "Yesterday".
-        artist == needle -> 3
-        title.startsWith(needle) -> 4
-        needle in title -> 5
-        artist.startsWith(needle) -> 6
-        needle in artist -> 7
-        album == needle -> 8
-        album.startsWith(needle) -> 9
-        needle in album -> 10
-        genre == needle -> 11
-        genre.startsWith(needle) -> 12
-        needle in genre -> 13
+        artist == needle -> 2
+        title.startsWith(needle) -> 3
+        needle in title -> 4
+        artist.startsWith(needle) -> 5
+        needle in artist -> 6
+        album == needle -> 7
+        album.startsWith(needle) -> 8
+        needle in album -> 9
+        genre == needle -> 10
+        genre.startsWith(needle) -> 11
+        needle in genre -> 12
+        // After every field that holds the whole phrase: "The Who" is that band, not "Who Do You Love" by The Doors.
+        songWithArtist(needle, title, artist) -> 13
         // A request that names two things at once, "Abbey Road The Beatles" or "Heroes by David Bowie": no one
         // field holds the phrase, but every word of it is a word of the title, the artist or the album.
         spansFields(needle, title, artist, album) -> 14
