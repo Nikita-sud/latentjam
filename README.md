@@ -11,6 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/Nikita-sud/latentjam/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/Nikita-sud/latentjam?style=flat-square&color=2E7D32"></a>
+  <a href="https://play.google.com/store/apps/details?id=io.github.nikitasud.latentjam.kmp"><img alt="Google Play" src="https://img.shields.io/badge/Google%20Play-install-01875F?style=flat-square&logo=googleplay&logoColor=white"></a>
   <a href="https://f-droid.org/packages/io.github.nikitasud.latentjam.kmp/"><img alt="F-Droid" src="https://img.shields.io/f-droid/v/io.github.nikitasud.latentjam.kmp?style=flat-square&color=1976D2&logo=fdroid&logoColor=white"></a>
   <a href="https://github.com/Nikita-sud/latentjam/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/Nikita-sud/latentjam/total?style=flat-square&color=00695C&label=downloads"></a>
   <a href="https://github.com/Nikita-sud/latentjam/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/Nikita-sud/latentjam?style=flat-square&color=F9A825"></a>
@@ -23,19 +24,13 @@
 </p>
 
 <p align="center">
+  <b><a href="https://play.google.com/store/apps/details?id=io.github.nikitasud.latentjam.kmp">Google Play</a></b> ·
   <b><a href="https://github.com/Nikita-sud/latentjam/releases/latest">Android APK</a></b> ·
   <b><a href="https://f-droid.org/packages/io.github.nikitasud.latentjam.kmp/">F-Droid</a></b> ·
   <b><a href="#install">iPhone (sideload, not on the App Store)</a></b> ·
   <b><a href="https://github.com/Nikita-sud/latentjam/releases/tag/desktop-v0.1.0-alpha.1">Desktop (alpha)</a></b><br>
   <sub>No account · no analytics · no ads · no internet permission on Android · <a href="#support">Support</a> · <a href="PRIVACY.md">Privacy</a> · <a href="#install">Install guide</a></sub>
 </p>
-
-> [!IMPORTANT]
-> **Help LatentJam get onto Google Play.** Google needs at least 12 people in a closed test for 14 days
-> in a row before the app can go public. Joining takes a minute:
-> [join the testers group](https://groups.google.com/g/latentjam-test), then tap "Become a tester" on
-> the [test page](https://play.google.com/apps/testing/io.github.nikitasud.latentjam.kmp) and install.
-> Step-by-step and fixes for "not found": [issue #30](https://github.com/Nikita-sud/latentjam/issues/30).
 
 ---
 
@@ -67,11 +62,15 @@ leaves it.
 > better once the first background analysis has finished. Found a bug?
 > [Open an issue](https://github.com/Nikita-sud/latentjam/issues).
 
-**Which one?** On Android, take the arm64 APK: it is always the newest version and the smaller
-download. Use F-Droid if you already do (it updates the app for you), but it can be a release
-behind, so the newest features may not have arrived there yet. On iPhone, sideload the IPA.
+**Which one?** On Android, Google Play is the easiest: it picks the right build for your phone and
+updates the app for you. F-Droid updates it too, but can be a release behind. The APK from the
+Releases page needs no store, and you update it yourself. On iPhone, sideload the IPA.
 On a computer, there is a first alpha for macOS, Windows and Linux (last item below).
 
+- **[Google Play](https://play.google.com/store/apps/details?id=io.github.nikitasud.latentjam.kmp)** —
+  install it like any other app. Requires **Android 7.0+**. If you already have the GitHub or F-Droid
+  version, export your data and uninstall it first (see *Switching* below): the Play version is
+  signed with a different key and can't install over it.
 - **Android APK** — from the [Releases page](https://github.com/Nikita-sud/latentjam/releases/latest),
   download `LatentJam-vX.Y.Z-arm64.apk` (about 37 MB; fits almost any phone from the last decade).
   Old 32-bit phones need the `armv7` APK (about 44 MB). Open it on the phone, allow installing
@@ -79,15 +78,6 @@ On a computer, there is a first alpha for macOS, Windows and Linux (last item be
 - **[F-Droid](https://f-droid.org/packages/io.github.nikitasud.latentjam.kmp/)** builds LatentJam
   from this source on its own schedule, so it can trail the newest release here; it builds one APK
   per processor type.
-- **Google Play (closed test)** — join the [LatentJam testers group](https://groups.google.com/g/latentjam-test),
-  then open the [test link](https://play.google.com/apps/testing/io.github.nikitasud.latentjam.kmp) on your
-  phone and install [from Google Play](https://play.google.com/store/apps/details?id=io.github.nikitasud.latentjam.kmp).
-  Please stay in the test for at least 14 days: Google requires 12 testers for two weeks before the
-  app can be published there. If the Play page says "not found", use the same Google account for the
-  group and the Play Store, and give it a few hours after opting in. The Play version is signed with
-  a different key, so a GitHub or F-Droid copy has to be uninstalled first: export your data with
-  Settings → Local backup before that and import it in the Play version (see *Switching* below).
-  Details in [issue #30](https://github.com/Nikita-sud/latentjam/issues/30).
 - **iPhone IPA** — not on the App Store or TestFlight. The IPA (about 42 MB) is **unsigned**: install
   it with AltStore Classic, SideStore or Sideloadly, which re-sign it with your Apple ID; with a free
   Apple ID the install must be refreshed every 7 days. Requires **iOS 15.1+**. To get new versions in
@@ -114,7 +104,7 @@ library: it first asks Android to index music it has not indexed yet, on the pho
 If songs are still missing, look for a hidden `.nomedia` file in their folder, which tells Android
 to skip it. Settings → Library → Music sources picks which folders appear.
 
-**Updating:** F-Droid updates the app for you. Otherwise install the new APK over the old one (your
+**Updating:** Google Play and F-Droid update the app for you. Otherwise install the new APK over the old one (your
 library, history and settings stay), or sideload the new IPA (with the source above, AltStore
 Classic and SideStore show it as an update). The app never goes online, so it can't
 announce new versions: watch this repository for releases (Watch → Custom → Releases).
