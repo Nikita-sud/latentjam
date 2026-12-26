@@ -189,6 +189,16 @@ internal class MediaBrowseSearchTest {
     }
 
     @Test
+    fun anAmpersandOfTheRequestIsNotFoundInsideWords() {
+        val body = track("1", title = "Your Body", artist = "Christina Aguilera", genre = "Pop")
+        val kiss = track("2", title = "Kiss Me", artist = "Sixpence")
+        val soul = track("3", title = "Crazy", artist = "Someone", genre = "R&B")
+        val all = listOf(body, kiss, soul)
+        assertEquals(listOf(soul), rankMediaSearch(all, "R&B"))
+        assertEquals(emptyList(), rankMediaSearch(all, "S&M"))
+    }
+
+    @Test
     fun aNameMadeOnlyOfSignsIsStillFoundByTypingIt() {
         val band = track("1", title = "Myth Takes", artist = "!!!")
         val plus = track("2", title = "Perfect", artist = "Ed Sheeran", album = "+")

@@ -32,20 +32,21 @@ internal fun rankMediaSearch(
     if (needle.isEmpty()) return emptyList()
     // How the "&" of a name may stand in this request: as "and", as the word of another language where the request
     // has it, or left out. Only an "&" is read so: the name "And One" is not the song "One".
-    // And an "&" of the request, where the tag joins the names in some other way: "Calvin Harris, Dua Lipa".
+    // And an "&" of the request, where the tag joins the names in some other way: "Calvin Harris, Dua Lipa". By whole
+    // words alone: "R&B" without its sign is in "Your Body".
     val withoutSign = if (signsOnly || '&' !in query) null else normalizedSearchText(query, and = "")
     val spokenAnds = listOf("and", "") + needle.split(' ').filter(SpokenAnds::contains)
     return tracks
         .distinctBy { it.id }
         .mapIndexedNotNull { index, track ->
-            fun rank(needle: String) = when {
+            val rank = when {
                 signsOnly -> mediaSearchRank(track, needle, ::plainSearchText)
                 track.namesWithAnd() -> spokenAnds.mapNotNull { and ->
                     mediaSearchRank(track, needle) { normalizedSearchText(it, and) }
                 }.minOrNull()
                 else -> mediaSearchRank(track, needle) { normalizedSearchText(it) }
             }
-            (rank(needle) ?: withoutSign?.let(::rank))?.let { RankedTrack(track, it, index) }
+            (rank ?: withoutSign?.let { mediaSearchRankByWords(track, it) })?.let { RankedTrack(track, it, index) }
         }
         .sortedWith(compareBy<RankedTrack>({ it.rank }, { it.inputIndex }))
         .map(RankedTrack::track)
@@ -89,6 +90,17 @@ private fun mediaSearchRank(track: TrackDescriptor, needle: String, normalize: (
         // A request that names two things at once, "Abbey Road The Beatles" or "Heroes by David Bowie": no one
         // field holds the phrase, but every word of it is a word of the title, the artist or the album.
         spansFields(needle, title, artist, album) -> 14
+        else -> null
+    }
+}
+
+/** The rank of a [track] whose fields have every word of [needle] between them, or null. */
+private fun mediaSearchRankByWords(track: TrackDescriptor, needle: String): Int? {
+    val title = normalizedSearchText(track.title)
+    val artist = normalizedSearchText(track.artist)
+    return when {
+        songWithArtist(needle, title, artist) -> 13
+        spansFields(needle, title, artist, normalizedSearchText(track.album)) -> 14
         else -> null
     }
 }
