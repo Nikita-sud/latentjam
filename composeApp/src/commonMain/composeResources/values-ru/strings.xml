@@ -137,7 +137,7 @@
     </plurals>
 
     <string name="map_headline_worlds">Карта делит %1$s на %2$s. Коснитесь любой, чтобы услышать, что внутри.</string>
-    <string name="map_headline_worlds_partial">Карта делит %1$d из %2$s на %3$s. Коснитесь любой, чтобы услышать, что внутри.</string>
+    <string name="map_headline_worlds_partial">На карте %2$s, из них в областях: %1$d (%3$s). Коснитесь любой области, чтобы услышать, что внутри.</string>
     <string name="map_headline_plays">В областях карты половина прослушиваний приходится на %1$s — %2$d\u0025 треков.</string>
     <string name="map_headline_never_played">В областях карты %2$s; не слушали: %1$d. Область «%3$s» не прослушана на %4$d\u0025.</string>
     <string name="map_headline_skips">Чаще всего вы бросаете треки здесь: «%1$s» — %2$d\u0025 запусков.</string>
