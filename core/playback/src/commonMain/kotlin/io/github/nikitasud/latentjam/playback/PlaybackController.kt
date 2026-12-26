@@ -119,7 +119,7 @@ public const val PREVIOUS_RESTART_THRESHOLD_MS: Long = 3_000L
  *   restore, one from outside the app, and the one SMART builds or leaves when it is switched on or off). Rows added,
  *   removed, moved or shuffled leave it the same, however few of the first rows remain.
  * @property cameBackByItself The music plays because the system gave the sound back after a call or Siri, not because
- *   somebody pressed Play: true until it stops again. A player that keeps showing Pause meanwhile never says it.
+ *   somebody pressed Play: true until it stops again, or until it turns out that a press was behind it. A player that keeps showing Pause meanwhile never says it.
  */
 public data class NowPlaying(
     public val track: TrackDescriptor? = null,

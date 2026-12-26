@@ -79,7 +79,8 @@ public class SleepTimerController(
         }
         replace { timer ->
             val deadline = elapsedMillis() + minutes.toLong() * MILLIS_PER_MINUTE
-            var resting = false
+            // Nobody has pressed Play since the music last stopped.
+            var unasked = false
             while (true) {
                 val remainingMs = deadline - elapsedMillis()
                 if (remainingMs <= 0L) break
@@ -93,7 +94,9 @@ public class SleepTimerController(
                 val startedAgain = withTimeoutOrNull(minOf(remainingMs, COUNTDOWN_REFRESH_MS)) {
                     playback.state.first { now ->
                         val rests = !now.isPlaying && !now.showPauseButton
-                        (resting && !rests && !now.cameBackByItself).also { resting = rests }
+                        val asked = unasked && !rests && !now.cameBackByItself
+                        unasked = rests || now.cameBackByItself
+                        asked
                     }
                 } != null
                 if (startedAgain && elapsedMillis() >= deadline) {

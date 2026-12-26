@@ -57,6 +57,26 @@ class SleepTimerTest {
     }
 
     @Test
+    fun `a Play first taken for the return after a call goes on as well`() = runTest {
+        val playing = NowPlaying(track = TrackDescriptor(TrackId("one")), isPlaying = true)
+        val playback = FakePlayback(playing)
+        var slept = 0L
+        val timer = SleepTimerController(playback, backgroundScope) { testScheduler.currentTime + slept }
+        timer.startCountdown(15)
+        advanceTimeBy(5_000)
+        playback.mutableState.value = playing.copy(isPlaying = false, showPauseButton = false)
+        advanceTimeBy(1_000)
+        slept = 8 * 3_600_000L
+        // One press of an AirPod: the system gives the sound back, and the press itself follows.
+        playback.mutableState.value = playing.copy(cameBackByItself = true)
+        advanceTimeBy(100)
+        playback.mutableState.value = playing
+        advanceTimeBy(20_000)
+        assertEquals(0, playback.pauseCalls)
+        assertEquals(SleepTimerState.Off, timer.state.value)
+    }
+
+    @Test
     fun `a pause and a Play before the time is over leave the countdown going`() = runTest {
         val playing = NowPlaying(track = TrackDescriptor(TrackId("one")), isPlaying = true)
         val playback = FakePlayback(playing)

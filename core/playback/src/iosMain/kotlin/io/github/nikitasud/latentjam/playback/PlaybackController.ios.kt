@@ -809,8 +809,8 @@ internal class IosPlaybackController(
     /** See [NowPlaying.cameBackByItself]; [pushState] takes it back once the music stops. */
     private var cameBackByItself = false
 
-    /** Apple's player was silenced by the system and nothing has happened to it since. */
-    private var libraryInterrupted = false
+    /** When the system silenced Apple's player ([uptimeSeconds]), while nothing has happened to it since. */
+    private var libraryInterruptedAt: Double? = null
 
     /**
      * A recovery of the file player between its re-cue and its restart ([recoverFileOutput]); while it waits, the
@@ -2469,8 +2469,9 @@ internal class IosPlaybackController(
             // important: deferring into another coroutine lets a user play request replace the
             // queue before an old Stopped event reads these mutable fields.
             if (activeBackend == PlaybackBackend.MEDIA_LIBRARY) {
-                val afterInterruption = libraryInterrupted
-                libraryInterrupted = mediaPlayer.playbackState == MPMusicPlaybackState.MPMusicPlaybackStateInterrupted
+                val interruptedAt = libraryInterruptedAt
+                libraryInterruptedAt = uptimeSeconds()
+                    .takeIf { mediaPlayer.playbackState == MPMusicPlaybackState.MPMusicPlaybackStateInterrupted }
                 when (mediaPlayer.playbackState) {
                     MPMusicPlaybackState.MPMusicPlaybackStatePlaying -> {
                         // A Playing state that arrives after the start was called off belongs to the
@@ -2481,8 +2482,12 @@ internal class IosPlaybackController(
                             // A start that did happen ends the failed-recovery chain: a row that
                             // refused earlier gets its chance again in a later pass.
                             mediaStartRefusedIds.clear()
-                            // Nobody asked for this start: Apple's player goes on after a call.
-                            cameBackByItself = afterInterruption && mediaPlayerStartRequestedAt == null
+                            // Nobody asked for this start since the call: Apple's player goes on after it. A start
+                            // asked for earlier may still stand unconfirmed.
+                            if (!playing) {
+                                cameBackByItself = interruptedAt != null &&
+                                    (mediaPlayerStartRequestedAt ?: 0.0) <= interruptedAt
+                            }
                             mediaPlayerStartRequestedAt = null
                             playing = true
                             // Now it sounds, on the output in use at this moment. That may no longer be the
@@ -2681,10 +2686,17 @@ internal class IosPlaybackController(
         updateCrossfadeLoop()
     }
 
+    /** The second delivery of a press that came as the end of an interruption: the listener started this music. */
+    private fun notByItself() {
+        if (!cameBackByItself || !systemJustChangedTransport()) return
+        cameBackByItself = false
+        pushState()
+    }
+
     private fun wireRemoteCommands() {
         val center = MPRemoteCommandCenter.sharedCommandCenter()
         center.playCommand.addTargetWithHandler { _ ->
-            mainScope.launch { if (!playing) togglePlayPause() }
+            mainScope.launch { if (!playing) togglePlayPause() else notByItself() }
             MPRemoteCommandHandlerStatusSuccess
         }
         center.pauseCommand.addTargetWithHandler { _ ->
@@ -2698,7 +2710,7 @@ internal class IosPlaybackController(
         center.togglePlayPauseCommand.addTargetWithHandler { _ ->
             // A headphone press reaches us twice — once as an interruption, once
             // here. Undoing the interruption's work would make the button dead.
-            mainScope.launch { if (!systemJustChangedTransport()) togglePlayPause() }
+            mainScope.launch { if (!systemJustChangedTransport()) togglePlayPause() else notByItself() }
             MPRemoteCommandHandlerStatusSuccess
         }
         center.nextTrackCommand.addTargetWithHandler { _ ->
