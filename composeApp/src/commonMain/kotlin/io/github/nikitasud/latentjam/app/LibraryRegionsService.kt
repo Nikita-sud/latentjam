@@ -172,7 +172,9 @@ internal object LibraryRegionsService {
             }.let { named ->
                 if (!identityOn) named
                 else withContext(AppGraph.mapLayoutDispatcher) {
-                    RegionIdentityKeeper.rediscover(engine, loaded, loadedIds, coverage.source, named, identityContext, isActive = { isActive })
+                    RegionIdentityKeeper.rediscover(engine, loaded, loadedIds, coverage.source, named, identityContext,
+                        // As a region is named after one: [LibraryWorlds.namedAfterGroups] trims them.
+                        playlistNames = playlistGroups.mapTo(HashSet()) { (name, _) -> name.trim() }, isActive = { isActive })
                 } ?: named
             }
             libraryWorlds.worldLibraryIds = loadedIds

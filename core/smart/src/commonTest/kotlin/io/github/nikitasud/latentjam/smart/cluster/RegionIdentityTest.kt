@@ -79,6 +79,25 @@ class RegionIdentityTest {
     }
 
     @Test
+    fun aRegionNamedAfterAPlaylistThatIsGoneTakesItsNewName() = runTest {
+        val a = (0 until 6).map { track("a$it", 0, 0.05f * it) }
+        val b = (0 until 6).map { track("b$it", 1, 0.05f * it) }
+        val settled = (a + b).map { it.id }.toSet()
+        fun playlist(name: String, tracks: List<TrackDescriptor>) = LibraryWorld(name, tracks, LibraryWorldNameSource.PLAYLIST)
+        val old = RegionIdentity.initial(listOf(playlist("Gym", a), playlist("Sleep", b)), rowOf)
+        // "Gym" was renamed; "Sleep" is still there, though its region would be named by its genre today.
+        val fresh = listOf(playlist("Running", a), world("Ambient", b))
+        val out = RegionIdentity.rediscover(old, fresh, settled, rowOf, delta = 0.05f, playlistNames = setOf("Running", "Sleep"))
+        assertEquals(listOf("Running", "Sleep"), out.map { it.world.name })
+        assertEquals(listOf(0, 1), out.map { it.id })
+        assertEquals(listOf(0, 1), out.map { it.colour })
+        // Deleted: named by what it holds.
+        val deleted = RegionIdentity.rediscover(out, listOf(world("Rock", a), world("Ambient", b)), settled, rowOf, delta = 0.05f, playlistNames = setOf("Sleep"))
+        assertEquals(listOf("Rock", "Sleep"), deleted.map { it.world.name })
+        assertEquals(LibraryWorldNameSource.GENRE, deleted[0].world.nameSource)
+    }
+
+    @Test
     fun settledTrackMovesOnlyWhenClearlyBetter() = runTest {
         val a = (0 until 6).map { track("a$it", 0, 0.02f * it) }
         val b = (0 until 6).map { track("b$it", 1, 0.02f * it) }

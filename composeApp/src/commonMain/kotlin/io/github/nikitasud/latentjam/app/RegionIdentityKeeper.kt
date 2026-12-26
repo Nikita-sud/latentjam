@@ -81,6 +81,7 @@ internal object RegionIdentityKeeper {
         source: LibraryVectorSource,
         named: List<LibraryWorld>,
         context: String,
+        playlistNames: Set<String>,
         isActive: () -> Boolean,
     ): List<LibraryWorld>? {
         val rows = engine.libraryMixRows(loadedIds) ?: return null
@@ -100,7 +101,7 @@ internal object RegionIdentityKeeper {
                 // Same vector and not changed since the last rediscovery: settled, whatever its tags did.
                 if (previous.hashes[j] == hashes[i] && !previous.pending[j]) settled += id
             }
-            RegionIdentity.rediscover(previous.regions, named, settled, rows, RegionIdentity.DELTA, isActive = isActive, nextId = previous.nextId)
+            RegionIdentity.rediscover(previous.regions, named, settled, rows, RegionIdentity.DELTA, isActive = isActive, nextId = previous.nextId, playlistNames = playlistNames)
         }
         val nextId = maxOf(previous?.nextId ?: 0, RegionIdentity.nextId(regions))
         keep(RegionIdentitySnapshot(version, rows.trackIds, hashes, BooleanArray(rows.size), regions, nextId, context, tags))

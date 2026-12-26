@@ -78,7 +78,9 @@ public object RegionIdentity {
      * The regions after a full rediscovery ([worlds], today's discovery of the current library).
      *
      * 1. Each world is matched to the old region it shares most settled members with, greedily and one to
-     *    one, largest overlap first. A matched world keeps that region's id, colour and name.
+     *    one, largest overlap first. A matched world keeps that region's id, colour and name. A name taken
+     *    from a playlist is kept only while a playlist is called that ([playlistNames]; null when not known):
+     *    renamed or deleted, the region takes the name its world has now.
      * 2. A settled track (present and unchanged since the last rebuild) stays in its old region unless the
      *    world it falls in now is matched to another region (or to none) and its cosine to that world's
      *    centroid beats its cosine to its old region's centroid by more than [delta].
@@ -98,6 +100,7 @@ public object RegionIdentity {
         isActive: () -> Boolean = { true },
         /** The first id a new region may take: above every id ever given, so a vanished region's id is never reused. */
         nextId: Int = nextId(previous),
+        playlistNames: Set<String>? = null,
     ): List<IdentityRegion> {
         val oldOf = HashMap<TrackId, Int>()
         for (r in previous) for (t in r.world.tracks) oldOf[t.id] = r.id
@@ -191,7 +194,11 @@ public object RegionIdentity {
 
         var newId = maxOf(nextId, nextId(previous))
         val shownOf = HashMap<Int, LibraryWorld>()
-        for ((w, id) in matchOf) shownOf[id] = byId.getValue(id).world
+        for ((w, id) in matchOf) {
+            val old = byId.getValue(id).world
+            val nameGone = playlistNames != null && old.nameSource == LibraryWorldNameSource.PLAYLIST && old.name !in playlistNames
+            shownOf[id] = if (nameGone) worlds[w] else old
+        }
         val finalIds = ArrayList<Int>()
         val finalWorlds = ArrayList<LibraryWorld>()
         val colours = ArrayList<Int>()
