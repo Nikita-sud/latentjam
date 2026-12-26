@@ -418,8 +418,11 @@ internal class MediaStoreMusicLibrary(
         return synchronized(scanLock) {
             val granted = mayReadAudio()
             var durable = true
-            mediaStoreLibraryScan(granted = granted, durable = { durable }) {
-                val tracks = queryRawTracks() ?: return@mediaStoreLibraryScan null
+            var whole = true
+            mediaStoreLibraryScan(granted = granted, durable = { durable && whole }) {
+                val read = readWhole(::musicRowIds, ::queryRawTracks) ?: return@mediaStoreLibraryScan null
+                val tracks = read.tracks
+                whole = read.whole
                 val version = providerVersion()
                 val rowIds = rowIds(current = version, recorded = recordedProviderVersion())
                 val resolved = try {
@@ -427,7 +430,7 @@ internal class MediaStoreMusicLibrary(
                     identities.resolve(
                         tracks,
                         allAudioIds = if (probe) audioRowIds()?.mapTo(HashSet(), TrackId::value) else null,
-                        storageAvailable = probe && !storageMayBeMissing(),
+                        storageAvailable = probe && whole && !storageMayBeMissing(),
                         rowIds = rowIds,
                         cancellationCheck = { job.ensureActive() },
                     )
@@ -454,7 +457,7 @@ internal class MediaStoreMusicLibrary(
                 // version that cannot be kept is checked again. And not before what is kept beside the registry is on
                 // storage too: after a restart the evidence of the songs that lost their numbers in this scan is taken
                 // up only by a scan that judges those numbers again.
-                val saved = durable && granted && identities.evidenceSaved()
+                val saved = durable && whole && granted && identities.evidenceSaved()
                 if (version != null && recordsProviderVersion(rowIds, saved, ::storageMayBeMissing)) {
                     runCatching { providerVersionFile.atomicReplaceText(version) }
                 }
@@ -463,6 +466,20 @@ internal class MediaStoreMusicLibrary(
                 coverOverrides.apply(withAlbumArtVersions(resolved))
             }
         }
+    }
+
+    /** The row ids of every song, in order, for [readWhole]; null when MediaStore cannot be asked. */
+    private fun musicRowIds(): LongArray? = context.contentResolver.query(
+        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+        arrayOf(MediaStore.Audio.Media._ID),
+        MUSIC_SELECTION,
+        null,
+        null,
+    )?.use { cursor ->
+        val ids = LongArray(cursor.count)
+        var count = 0
+        while (count < ids.size && cursor.moveToNext()) ids[count++] = cursor.getLong(0)
+        ids.copyOf(count).apply { sort() }
     }
 
     private fun queryRawTracks(): List<TrackDescriptor>? {
@@ -908,6 +925,45 @@ private class ChannelSource(private val channel: FileChannel) : RandomAccessSour
         return buffer.array()
     }
 }
+
+/** The songs one scan read; [whole] is false where songs that are there may be missing from [tracks]. */
+internal class RowsRead(val tracks: List<TrackDescriptor>, val whole: Boolean)
+
+/**
+ * Reads every song's row with [rows], and again where one was passed over. Null when [rows] could not be read.
+ *
+ * MediaStore hands a long list over in parts, and each further part is asked for by its place in the list as it is
+ * then. With songs added in between (the system still indexing a large copy) places move: some rows come twice, and
+ * as many others, songs that were there all along, never come, with no error. Taken for a complete scan, such a read
+ * put those songs out of the library and the queue and had their analysis deleted.
+ *
+ * What shows it is a row whose id [ids] (ascending) gives both before and after the read. A song added or deleted
+ * meanwhile is no such row: the next scan shows it, as ever, so that a scan during a long copy still ends.
+ */
+internal fun readWhole(
+    ids: () -> LongArray?,
+    rows: () -> List<TrackDescriptor>?,
+    attempts: Int = MAX_ROW_READS,
+): RowsRead? {
+    var before = ids()
+    var left = attempts
+    while (true) {
+        val tracks = rows() ?: return null
+        val after = ids()
+        val whole = before != null && after != null && holdsAll(tracks, before, after)
+        // Ids that could not be asked for prove nothing, and reading again would not change that.
+        if (whole || before == null || after == null || --left <= 0) return RowsRead(tracks, whole)
+        before = after
+    }
+}
+
+/** Whether [tracks] hold every id that is in both [before] and [after]. */
+private fun holdsAll(tracks: List<TrackDescriptor>, before: LongArray, after: LongArray): Boolean {
+    val read = LongArray(tracks.size) { tracks[it].id.value.toLong() }.apply { sort() }
+    return before.all { read.binarySearch(it) >= 0 || after.binarySearch(it) < 0 }
+}
+
+private const val MAX_ROW_READS = 3
 
 /** The permission that lets an app read audio other apps made: its own from Android 13, all shared storage before. */
 internal fun audioReadPermission(sdk: Int): String =
