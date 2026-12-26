@@ -102,7 +102,13 @@ internal suspend fun importM3uFiles(
         }.also { paths = it }
     }
     return documents.map { document ->
-        importM3u(document.text, library, document.displayName, document.ansi, pathsOnce)
+        try {
+            importM3u(document.text, library, document.displayName, document.ansi, pathsOnce)
+        } catch (failure: Throwable) {
+            // A file too large to be matched here is one that could not be imported, not the end of the app.
+            if (!failure.isOutOfMemory()) throw failure
+            M3uImport(name = null, entryCount = 0, matchedEntryCount = 0, tracks = emptyList())
+        }
     }
 }
 

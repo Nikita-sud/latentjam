@@ -191,6 +191,9 @@ internal fun parseM3uName(text: String): String? = text.withoutBom().lineSequenc
     ?.withinNameLimit()
     ?.ifEmpty { null }
 
+/** Far past what a phone or a computer allows a path (4,096 bytes on Android), percent signs included. */
+internal const val MAX_M3U_PATH_CHARS = 32 * 1024
+
 /** Parses extended or plain M3U text into entries; comment lines it does not know are skipped. */
 internal fun parseM3u(text: String): List<M3uEntry> {
     val entries = mutableListOf<M3uEntry>()
@@ -231,7 +234,8 @@ internal fun parseM3u(text: String): List<M3uEntry> {
                 // Fail the whole parse rather than returning a plausible-looking truncated list.
                 if (entries.size == MAX_M3U_ENTRIES) return emptyList()
                 entries += M3uEntry(
-                    path = line,
+                    // Longer than any path is no file's, and taken apart into its folders it would fill the memory.
+                    path = line.take(MAX_M3U_PATH_CHARS),
                     artist = pendingArtist,
                     title = pendingTitle,
                     durationSeconds = pendingDuration,

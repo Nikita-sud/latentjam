@@ -23,6 +23,17 @@ internal class PlaylistM3uImportOfferTest {
     private val nothingFound = M3uImport("Elsewhere", entryCount = 4, matchedEntryCount = 0, tracks = emptyList())
 
     @Test
+    fun aFileThatFillsTheMemoryIsOneThatCouldNotBeImported() = runTest {
+        // As Android's own is named: common code tells it by that ([isOutOfMemory]).
+        class OutOfMemoryError : Error()
+        val document = ImportedLocalDocument(text = "a.mp3", displayName = "a.m3u")
+        val imports = importM3uFiles(listOf(document), emptyList()) { throw OutOfMemoryError() }
+        assertEquals(listOf(0), imports.map { it.entryCount })
+        // A row of a hundred thousand folders is held to a length a path can have.
+        assertEquals(MAX_M3U_PATH_CHARS, parseM3u("a/".repeat(100_000) + "b.mp3").single().path.length)
+    }
+
+    @Test
     fun oneFileKeepsItsOwnNameAndWording() {
         val offer = M3uImportOffer(rock)
 
