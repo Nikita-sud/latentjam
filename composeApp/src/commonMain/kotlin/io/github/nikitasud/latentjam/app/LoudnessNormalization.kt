@@ -11,7 +11,9 @@ import io.github.nikitasud.latentjam.playback.IntegratedLoudness
 import io.github.nikitasud.latentjam.playback.SoundSpan
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import io.github.nikitasud.latentjam.smart.AudioCarryOver
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
+import io.github.nikitasud.latentjam.smart.TrackId
 import io.github.nikitasud.latentjam.smart.ContainerPaths
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -184,19 +186,20 @@ internal fun relocatedLoudnessIdentity(identity: String): String {
 }
 
 /** Same id is not same audio: use every descriptor field that identifies the decoded bytes. */
-internal fun TrackDescriptor.loudnessAudioIdentity(): String = buildString {
-    append(LOUDNESS_IDENTITY_PREFIX)
-    listOf(ContainerPaths.relative(audioUri), durationMs?.toString(), sourceRevision).forEach { field ->
-        append('|')
-        if (field == null) {
-            append("-1:")
-        } else {
-            append(field.length)
-            append(':')
-            append(field)
-        }
-    }
-}
+internal fun TrackDescriptor.loudnessAudioIdentity(): String =
+    LOUDNESS_IDENTITY_PREFIX + identityField(ContainerPaths.relative(audioUri)) + identityField(durationMs?.toString()) +
+        identityField(sourceRevision)
+
+private fun identityField(value: String?): String = if (value == null) "|-1:" else "|${value.length}:$value"
+
+/**
+ * Whether [identity] is of this file before the tag saves [save] tells of, which leave the sound as it was. The length
+ * in time is not compared: another tag can change what the system makes of it.
+ */
+private fun TrackDescriptor.isAsBefore(save: AudioCarryOver, identity: String): Boolean =
+    sizeBytes == save.newLength &&
+        identity.startsWith(LOUDNESS_IDENTITY_PREFIX + identityField(ContainerPaths.relative(audioUri)) + "|") &&
+        save.revisions.any { identity.endsWith(identityField(it)) }
 
 internal enum class NormalizationPhase { OFF, WAITING, MEASURING, READY, UNAVAILABLE }
 
@@ -222,6 +225,8 @@ internal class LoudnessNormalizer(
     private val onStatus: (NormalizationStatus) -> Unit = {},
     /** Fade entries are on (experimental): a row measured before track endings were is measured again. */
     private val fadeEntries: Boolean = false,
+    /** The app's own tag saves of a song: they change its file and not its sound. */
+    private val tagSaveOf: suspend (TrackId) -> AudioCarryOver? = { null },
 ) {
 
     private val measured = MutableStateFlow<Map<String, StoredTrackLoudness>>(emptyMap())
@@ -305,7 +310,12 @@ internal class LoudnessNormalizer(
         val audioIdentity = track.loudnessAudioIdentity()
         val attemptIdentity = track.loudnessAttempt()
         val existing = measured.value[id]
-        val current = existing?.takeIf { it.audioIdentity == audioIdentity }
+        val current = existing?.takeIf { it.audioIdentity == audioIdentity } ?: existing?.let { row ->
+            // A new title on the playing song took its level away until the whole file was measured again.
+            tagSaveOf(track.id)?.takeIf { track.isAsBefore(it, row.audioIdentity) }
+                ?.let { row.copy(audioIdentity = audioIdentity) }
+                ?.also { publish(measured.value + (id to it)) }
+        }
         val wantsFade = wantsSound && fadeEntries
         if (current != null && (current.monoAsPlayed || !wantsLoudness) &&
             (current.soundMeasured || !wantsSound) && (current.fadeMeasured || !wantsFade)

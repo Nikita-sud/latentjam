@@ -15,6 +15,8 @@ import io.github.nikitasud.latentjam.playback.PlaybackController
 import io.github.nikitasud.latentjam.playback.RepeatMode
 import io.github.nikitasud.latentjam.playback.ShuffleMode
 import io.github.nikitasud.latentjam.playback.SoundSpan
+import io.github.nikitasud.latentjam.smart.AudioCarryOver
+import io.github.nikitasud.latentjam.smart.AudioCarryOverResult
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlin.math.abs
@@ -210,6 +212,47 @@ internal class LoudnessNormalizationTest {
         playback.nowPlaying.value = NowPlaying(track = track)
         runCurrent()
         assertEquals(1, scans)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun aTagSaveOfThePlayingSongKeepsItsLevelAndAnotherRecordingDoesNot() = runTest {
+        val settings = ThrowingSettings()
+        val before = audioTrack("song", "revision-1").copy(sizeBytes = 5_000)
+        val loud = IntegratedLoudness(-8f, -2f, SoundSpan(0, 118_000))
+        settings.storedLoudness = encodeTrackLoudness(mapOf("song" to StoredTrackLoudness(loud, before.loudnessAudioIdentity())))
+        val playback = FakePlayback()
+        var scans = 0
+        val meter = object : TrackLoudnessMeter {
+            override suspend fun measure(track: TrackDescriptor): IntegratedLoudness? {
+                scans++
+                return CompletableDeferred<IntegratedLoudness?>().await()
+            }
+        }
+        val saves = AudioCarryOverStore(read = { null }, write = {})
+        LoudnessNormalizer(settings, playback, meter, tagSaveOf = saves::saveOf).start(backgroundScope)
+        runCurrent()
+        playback.nowPlaying.value = NowPlaying(track = before)
+        runCurrent()
+
+        // Two saves, the library read again after the second only; the index is done with them before that.
+        val first = AudioCarryOver(before.id, "revision-1", 5_100)
+        val second = AudioCarryOver(before.id, "revision-1", 5_200)
+        saves.add(listOf(SavedAudio(first, 5_000)))
+        saves.add(listOf(SavedAudio(second, 5_000)))
+        saves.settle(saves.pending(), AudioCarryOverResult(setOf(before.id), setOf(before.id)), setOf(before.id)) { false }
+        val saved = before.copy(sourceRevision = "revision-3", sizeBytes = 5_200, durationMs = 120_020)
+        playback.nowPlaying.value = NowPlaying(track = saved)
+        runCurrent()
+        assertEquals(0, scans)
+        assertEquals(mapOf("song" to loud.normalizationVolume()), playback.volumeUpdates.last())
+        assertEquals(saved.loudnessAudioIdentity(), decodeTrackLoudness(settings.attemptedLoudness.orEmpty()).getValue("song").audioIdentity)
+
+        // Another recording put in its place by something else.
+        playback.nowPlaying.value = NowPlaying(track = saved.copy(sourceRevision = "revision-4", sizeBytes = 9_000))
+        runCurrent()
+        assertEquals(1, scans)
+        assertEquals(emptyMap(), playback.volumeUpdates.last())
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)

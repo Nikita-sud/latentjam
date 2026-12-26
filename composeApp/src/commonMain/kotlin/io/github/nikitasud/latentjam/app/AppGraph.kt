@@ -331,6 +331,10 @@ object AppGraph {
                     meter = koin.get(),
                     onStatus = { normalizationStatus.value = it },
                     fadeEntries = FADE_ENTRIES_ON && boundaryFadeControlsAvailable,
+                    tagSaveOf = { id ->
+                        audioCarryOvers.add(heldTagSaves())
+                        audioCarryOvers.saveOf(id)
+                    },
                 )
                 appScope.launch(Dispatchers.Default) {
                     // Before the normalizer rewrites the cache container-relative: keep the roots its old entries name.

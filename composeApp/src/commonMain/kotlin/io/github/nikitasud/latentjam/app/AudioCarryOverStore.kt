@@ -31,28 +31,37 @@ internal class AudioCarryOverStore(
     private val mutex = Mutex()
     private var entries: LinkedHashMap<TrackId, Entry>? = null
 
+    /** What the saves of this run did to each song, also once the index sync is done with them: see [saveOf]. */
+    private val thisRun = HashMap<TrackId, AudioCarryOver>()
+
     suspend fun add(saves: List<SavedAudio>) {
         if (saves.isEmpty()) return
         mutex.withLock {
             val map = loaded()
             for (saved in saves) {
-                val waiting = map[saved.carry.trackId]
+                val id = saved.carry.trackId
+                thisRun[id] = goingOn(saved, thisRun[id] ?: map[id]?.carry)
+                val waiting = map[id]
                 if (waiting != null && waiting.last == saved) continue
-                // It began with the file the older one wrote, or before the library had read that file. The analysis is
-                // under the revision before both, or under one between them if it was made or carried over since.
-                val goesOn = waiting != null &&
-                    (saved.startLength == waiting.carry.newLength || saved.carry.oldRevision in waiting.carry.revisions)
-                val carry = if (goesOn) {
-                    val revisions = (saved.carry.revisions + waiting.carry.revisions).distinct().take(MAX_REVISIONS)
-                    saved.carry.copy(oldRevision = revisions.first(), earlier = revisions.drop(1))
-                } else {
-                    saved.carry
-                }
-                map[carry.trackId] = Entry(carry, 0, saved)
+                map[id] = Entry(goingOn(saved, waiting?.carry), 0, saved)
             }
             save(map)
         }
     }
+
+    /**
+     * [saved] after [older], a save of the same song. It went on from it if it began with the file that one wrote, or
+     * before the library had read that file: what was kept is then under the revision before both, or under one
+     * between them if it was made or carried over since.
+     */
+    private fun goingOn(saved: SavedAudio, older: AudioCarryOver?): AudioCarryOver {
+        if (older == null || (saved.startLength != older.newLength && saved.carry.oldRevision !in older.revisions)) return saved.carry
+        val revisions = (saved.carry.revisions + older.revisions).distinct().take(MAX_REVISIONS)
+        return saved.carry.copy(oldRevision = revisions.first(), earlier = revisions.drop(1))
+    }
+
+    /** The tag saves of [id] known in this run, for what else is kept by the file's revision and only its sound decides. */
+    suspend fun saveOf(id: TrackId): AudioCarryOver? = mutex.withLock { thisRun[id] ?: loaded()[id]?.carry }
 
     suspend fun pending(): List<AudioCarryOver> = mutex.withLock { loaded().values.map { it.carry } }
 
