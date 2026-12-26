@@ -103,7 +103,9 @@ class RegionIdentityTest {
         val two = RegionIdentity.initial(listOf(playlist("Gym", a), world("Ambient", b + more)), rowOf)
         val one = RegionIdentity.rediscover(two, listOf(world("Mixed", a + b + more)), (a + b + more).map { it.id }.toSet(), rowOf, delta = 2f, playlistNames = emptySet())
         assertEquals(listOf(LibraryWorldNameSource.GENERIC, LibraryWorldNameSource.GENRE), one.map { it.world.nameSource })
-        assertEquals(listOf(LibraryWorlds.GENERIC_NAME, "Ambient"), one.map { it.world.name })
+        // Once a world of its own is found again, it takes that one's name; whether playlists could be read is no matter.
+        val again = RegionIdentity.rediscover(one, listOf(world("Techno", a), world("Drone", b + more)), (a + b + more).map { it.id }.toSet(), rowOf, delta = 2f)
+        assertEquals(listOf("Techno", "Ambient"), again.map { it.world.name })
     }
 
     @Test

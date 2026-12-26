@@ -30,6 +30,13 @@ public class IdentityRegion(
  * row are held beside the library; [isActive] is polled once per [LibraryVectorRows.CHUNK_ROWS] rows.
  */
 public object RegionIdentity {
+    /**
+     * The stored name of a region that lost its playlist's and waits for a world of its own to name it. Never shown: the
+     * app has its own text for [LibraryWorldNameSource.GENERIC], as for a region that was found without a name, which
+     * keeps that.
+     */
+    internal const val NAME_LOST: String = "Unnamed mix"
+
     /** How much closer (cosine to the centroids) a settled track's new region must be before it moves; set by the piece-4 pilot. */
     public const val DELTA: Float = 0.2f
 
@@ -81,7 +88,7 @@ public object RegionIdentity {
      *    one, largest overlap first. A matched world keeps that region's id, colour and name. A name taken
      *    from a playlist is kept only while a playlist is called that ([playlistNames]; null when not known):
      *    renamed or deleted, the region takes the name its world has now, or, where none is matched to it,
-     *    the neutral one.
+     *    the neutral one until a world is.
      * 2. A settled track (present and unchanged since the last rebuild) stays in its old region unless the
      *    world it falls in now is matched to another region (or to none) and its cosine to that world's
      *    centroid beats its cosine to its old region's centroid by more than [delta].
@@ -201,13 +208,17 @@ public object RegionIdentity {
         for ((id, tracks) in members) {
             val old = byId[id] ?: continue
             finalIds += id; colours += old.colour
-            val nameGone = playlistNames != null && old.world.nameSource == LibraryWorldNameSource.PLAYLIST &&
-                old.world.name !in playlistNames
+            val nameGone = when (old.world.nameSource) {
+                LibraryWorldNameSource.PLAYLIST -> playlistNames != null && old.world.name !in playlistNames
+                // Lost earlier, with no world to name it then.
+                LibraryWorldNameSource.GENERIC -> old.world.name == NAME_LOST
+                else -> false
+            }
             val now = when {
                 !nameGone -> old.world
                 // The world these tracks are in stands for another region, whose name need not be true of them.
                 else -> worldMatching[id] ?: old.world.copy(
-                    name = LibraryWorlds.GENERIC_NAME,
+                    name = NAME_LOST,
                     nameSource = LibraryWorldNameSource.GENERIC,
                     semanticTitle = null,
                     blendFamilies = emptySet(),
