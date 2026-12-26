@@ -360,7 +360,15 @@ internal class IosPlaybackController(
             queue.getOrNull(it)?.id == join.incomingId && queue.getOrNull(queueIndex)?.id == join.outgoingId
         }
         when (seamAdoption(known, incomingIndex != null, generationAsExpected = true)) {
-            SeamAdoption.RELOAD -> advance(StartCause.AUTO_ADVANCE)
+            SeamAdoption.RELOAD -> {
+                val rowsAhead = playbackQueueTraversal(queue.size, queueIndex + 1, direction = 1, wrap = repeat == RepeatMode.ALL)
+                advance(StartCause.AUTO_ADVANCE)
+                // Nothing was loaded in its place: the engine holds the queued track, which is no row any more.
+                if (rowsAhead.isEmpty() && queueIndex in queue.indices) {
+                    restorePreviousPlayback(queueIndex, 0L, wasPlaying = false)
+                    pushState()
+                }
+            }
             SeamAdoption.ADOPT -> {
                 // Next, Previous and a seek that wait for their fade were asked of the track that has now ended.
                 if (changeFades.pending && repeat != RepeatMode.ONE) autoAdvancedDuringChange = true
