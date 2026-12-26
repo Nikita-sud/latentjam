@@ -366,9 +366,10 @@ internal fun CollectionDetailScreen(
     LaunchedEffect(selection.routeId) {
         // A return from Now Playing restores both values; only a different route starts at
         // its hero, rather than resetting the saved position when this screen re-enters.
-        if (scrollRouteId != selection.routeId) {
+        val route = savedRoute(selection.routeId)
+        if (scrollRouteId != route) {
             listState.scrollToItem(0)
-            scrollRouteId = selection.routeId
+            scrollRouteId = route
         }
     }
     var optionsOpen by remember(selection.routeId) { mutableStateOf(false) }
@@ -1250,3 +1251,7 @@ private fun SelectionTopActions(commands: SelectionCommands) {
 }
 
 private const val FOLDER_ROUTE_PREFIX = "folder:"
+
+/** [routeId] as the saved state holds it: it carries whole tags, and one that runs on for ever overflowed that state. */
+internal fun savedRoute(routeId: String): String =
+    if (routeId.length <= MAX_NAME_INPUT) routeId else routeId.take(MAX_NAME_INPUT) + "#${routeId.length}:${routeId.hashCode()}"
