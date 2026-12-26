@@ -9,7 +9,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** User-visible sleep-timer state. The countdown value is intentionally minute-granular. */
 public sealed interface SleepTimerState {
@@ -64,7 +64,14 @@ public class SleepTimerController(
     private var heldBy = NO_HOLD
     private var newestHold = NO_HOLD
 
-    /** Stops playback after [minutes] of real time, by [elapsedMillis], paused or not. Non-positive values cancel the timer. */
+    /**
+     * Stops playback after [minutes] of real time, by [elapsedMillis], paused or not. Non-positive values cancel the
+     * timer.
+     *
+     * The wait between two looks at the clock stands still while the device sleeps, which it does once the music is
+     * paused. The first the timer hears of its time being over may then be the listener pressing Play the next
+     * morning: that ends it, and the music goes on. Music that comes back by itself after a call is still stopped.
+     */
     public fun startCountdown(minutes: Int) {
         if (minutes <= 0) {
             cancel()
@@ -72,6 +79,7 @@ public class SleepTimerController(
         }
         replace { timer ->
             val deadline = elapsedMillis() + minutes.toLong() * MILLIS_PER_MINUTE
+            var resting = false
             while (true) {
                 val remainingMs = deadline - elapsedMillis()
                 if (remainingMs <= 0L) break
@@ -82,7 +90,16 @@ public class SleepTimerController(
                             MILLIS_PER_MINUTE).toInt(),
                     ),
                 )
-                delay(minOf(remainingMs, COUNTDOWN_REFRESH_MS))
+                val startedAgain = withTimeoutOrNull(minOf(remainingMs, COUNTDOWN_REFRESH_MS)) {
+                    playback.state.first { now ->
+                        val rests = !now.isPlaying && !now.showPauseButton && !now.returnsByItself
+                        (resting && !rests && !now.returnsByItself).also { resting = rests }
+                    }
+                } != null
+                if (startedAgain && elapsedMillis() >= deadline) {
+                    show(timer, SleepTimerState.Off)
+                    return@replace
+                }
             }
             playback.pause()
             show(timer, SleepTimerState.Off)

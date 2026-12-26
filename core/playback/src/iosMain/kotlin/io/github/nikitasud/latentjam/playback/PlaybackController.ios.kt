@@ -1064,6 +1064,7 @@ internal class IosPlaybackController(
             ) {
                 mediaPlayer.pause()
             }
+            tellNoReturn()
             return@withContext
         }
         fadeOutAndPause()
@@ -2374,13 +2375,17 @@ internal class IosPlaybackController(
                 audioSessionActive = false
                 if (playing || transportFade.pausePending) pauseFromSystem(deactivateSession = false)
             } else {
-                if (!interruption.ended(shouldResume)) return@launch
+                if (!interruption.ended(shouldResume)) {
+                    tellNoReturn()
+                    return@launch
+                }
                 // Headphones that went away during the call: the music stays paused instead of coming out of the
                 // speaker. A headset may take a moment to return from the call, so the route gets some time first.
                 var looks = 0
                 while (resumesOnPhoneSpeaker(playingRoute, currentOutputPorts())) {
                     if (++looks > INTERRUPTION_ROUTE_LOOKS) {
                         interruption.callOff()
+                        tellNoReturn()
                         return@launch
                     }
                     delay(INTERRUPTION_ROUTE_LOOK_MS)
@@ -2930,6 +2935,11 @@ internal class IosPlaybackController(
         return audioEngine.durationMs()
     }
 
+    /** The music was to come back after a call and is not any more: see [NowPlaying.returnsByItself]. */
+    private fun tellNoReturn() {
+        if (mutableState.value.returnsByItself) pushState()
+    }
+
     private fun pushState() {
         // Reading the position is how the engine notices a gapless seam: from then on it reports the next file's
         // clock, while the row moves on in a later turn of the main queue ([onGaplessSeam], which publishes).
@@ -2966,6 +2976,8 @@ internal class IosPlaybackController(
                 endedItemGeneration == playbackItemGeneration,
             awaitsSavedQueue = awaitingRestore.awaitsSavedQueue(playing),
             queueId = queueId,
+            returnsByItself = interruption.pending || (activeBackend == PlaybackBackend.MEDIA_LIBRARY &&
+                mediaPlayer.playbackState == MPMusicPlaybackState.MPMusicPlaybackStateInterrupted),
         )
         publishNowPlayingInfo(track)
     }

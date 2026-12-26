@@ -35,6 +35,44 @@ class SleepTimerTest {
     }
 
     @Test
+    fun `a countdown that ran out while the device slept lets the next Play go on`() = runTest {
+        for (byItself in listOf(false, true)) {
+            val playing = NowPlaying(track = TrackDescriptor(TrackId("one")), isPlaying = true)
+            val playback = FakePlayback(playing)
+            var slept = 0L
+            val timer = SleepTimerController(playback, backgroundScope) { testScheduler.currentTime + slept }
+            timer.startCountdown(15)
+            advanceTimeBy(5_000)
+            // Paused by hand, or silenced by a call; then the clock goes on and the timer's wait does not.
+            playback.mutableState.value = playing.copy(isPlaying = false, showPauseButton = false, returnsByItself = byItself)
+            advanceTimeBy(1_000)
+            slept = 8 * 3_600_000L
+            playback.mutableState.value = playing
+            advanceTimeBy(20_000)
+            runCurrent()
+            assertEquals(if (byItself) 1 else 0, playback.pauseCalls)
+            assertEquals(SleepTimerState.Off, timer.state.value)
+        }
+    }
+
+    @Test
+    fun `a pause and a Play before the time is over leave the countdown going`() = runTest {
+        val playing = NowPlaying(track = TrackDescriptor(TrackId("one")), isPlaying = true)
+        val playback = FakePlayback(playing)
+        val timer = SleepTimerController(playback, backgroundScope) { testScheduler.currentTime }
+        timer.startCountdown(1)
+        advanceTimeBy(20_000)
+        playback.mutableState.value = playing.copy(isPlaying = false, showPauseButton = false)
+        advanceTimeBy(20_000)
+        playback.mutableState.value = playing
+        advanceTimeBy(19_000)
+        assertEquals(0, playback.pauseCalls)
+        advanceTimeBy(1_001)
+        assertEquals(1, playback.pauseCalls)
+        assertEquals(SleepTimerState.Off, timer.state.value)
+    }
+
+    @Test
     fun `replacing countdown prevents old timer firing`() = runTest {
         val playback = FakePlayback()
         val timer = SleepTimerController(playback, backgroundScope) { testScheduler.currentTime }
