@@ -2290,6 +2290,28 @@ internal class DefaultSimilarityEngineTest {
     }
 
     @Test
+    fun aVectorUnderAnyOfTheSavesThatWentOnFromOneAnotherIsKept() = runTest {
+        val between = beforeEdit.copy(sourceRevision = "android-mediastore-v1:11:22:30", sizeBytes = 11)
+        val both = AudioCarryOver(edited, between.sourceRevision, 12, earlier = listOf(beforeEdit.sourceRevision))
+        for (analysed in listOf(beforeEdit, between)) {
+            val engine = engine(FakeEmbeddingBackend(mutableMapOf(edited to floatArrayOf(1f, 0f, 0f))), FakeIndexStore())
+            engine.initialize()
+            engine.indexLibrary(listOf(analysed))
+            // The library has read the first save only: nothing is settled, and the vector is not lost to the sync.
+            assertEquals(emptySet(), engine.carryOverAudio(listOf(between), listOf(both)).settled)
+            assertEquals(0, engine.synchronizeLibrary(listOf(between)))
+            val result = engine.carryOverAudio(listOf(afterEdit), listOf(both))
+            assertEquals(AudioCarryOverResult(setOf(edited), setOf(edited)), result)
+            assertEquals(0, engine.synchronizeLibrary(listOf(afterEdit)))
+        }
+        // Straight from the analysis to the last save.
+        val engine = engine(FakeEmbeddingBackend(mutableMapOf(edited to floatArrayOf(1f, 0f, 0f))), FakeIndexStore())
+        engine.initialize()
+        engine.indexLibrary(listOf(beforeEdit))
+        assertEquals(setOf(edited), engine.carryOverAudio(listOf(afterEdit), listOf(both)).applied)
+    }
+
+    @Test
     fun aCarryOverWaitsWhileItsTrackStillShowsTheOldRevision() = runTest {
         val engine = engine(FakeEmbeddingBackend(mutableMapOf(edited to floatArrayOf(1f, 0f, 0f))), FakeIndexStore())
         engine.initialize()

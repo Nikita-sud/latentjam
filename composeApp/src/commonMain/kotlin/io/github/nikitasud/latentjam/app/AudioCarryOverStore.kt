@@ -38,9 +38,16 @@ internal class AudioCarryOverStore(
             for (saved in saves) {
                 val waiting = map[saved.carry.trackId]
                 if (waiting != null && waiting.last == saved) continue
-                // No sync has used the older one yet: the analysis is still named by the revision before both.
-                val goesOn = waiting != null && saved.startLength == waiting.carry.newLength
-                val carry = if (goesOn) saved.carry.copy(oldRevision = waiting.carry.oldRevision) else saved.carry
+                // It began with the file the older one wrote, or before the library had read that file. The analysis is
+                // under the revision before both, or under one between them if it was made or carried over since.
+                val goesOn = waiting != null &&
+                    (saved.startLength == waiting.carry.newLength || saved.carry.oldRevision in waiting.carry.revisions)
+                val carry = if (goesOn) {
+                    val revisions = (saved.carry.revisions + waiting.carry.revisions).distinct().take(MAX_REVISIONS)
+                    saved.carry.copy(oldRevision = revisions.first(), earlier = revisions.drop(1))
+                } else {
+                    saved.carry
+                }
                 map[carry.trackId] = Entry(carry, 0, saved)
             }
             save(map)
@@ -81,16 +88,19 @@ internal class AudioCarryOverStore(
         val map = LinkedHashMap<TrackId, Entry>()
         read()?.lineSequence()?.forEach { line ->
             val parts = line.split('|')
-            if (parts.size != 5 || parts[0] != FORMAT) return@forEach
+            if (parts.size !in 5..6 || parts[0] != FORMAT) return@forEach
             val id = parts[1].unhex() ?: return@forEach
-            val revision = when {
-                parts[2] == NULL -> null
-                parts[2].startsWith(VALUE) -> parts[2].removePrefix(VALUE).unhex() ?: return@forEach
-                else -> return@forEach
+            // A sixth part only where saves went on from one another; a build before it reads that line as none.
+            val revisions = (listOf(parts[2]) + parts.getOrNull(5)?.split(',').orEmpty()).map { saved ->
+                when {
+                    saved == NULL -> null
+                    saved.startsWith(VALUE) -> saved.removePrefix(VALUE).unhex() ?: return@forEach
+                    else -> return@forEach
+                }
             }
             val length = parts[3].toLongOrNull() ?: return@forEach
             val waits = parts[4].toIntOrNull() ?: return@forEach
-            map[TrackId(id)] = Entry(AudioCarryOver(TrackId(id), revision, length), waits)
+            map[TrackId(id)] = Entry(AudioCarryOver(TrackId(id), revisions.first(), length, revisions.drop(1)), waits)
         }
         entries = map
         return map
@@ -101,9 +111,9 @@ internal class AudioCarryOverStore(
         try {
             write(
                 map.values.joinToString("\n") { entry ->
-                    val revision = entry.carry.oldRevision?.let { VALUE + it.hex() } ?: NULL
-                    listOf(FORMAT, entry.carry.trackId.value.hex(), revision, entry.carry.newLength, entry.waits)
-                        .joinToString("|")
+                    val revisions = entry.carry.revisions.map { revision -> revision?.let { VALUE + it.hex() } ?: NULL }
+                    val line = listOf(FORMAT, entry.carry.trackId.value.hex(), revisions.first(), entry.carry.newLength, entry.waits)
+                    (if (revisions.size > 1) line + revisions.drop(1).joinToString(",") else line).joinToString("|")
                 },
             )
         } catch (_: Exception) {
@@ -116,5 +126,6 @@ internal class AudioCarryOverStore(
         const val NULL = "n"
         const val VALUE = "s"
         const val MAX_WAITS = 3
+        const val MAX_REVISIONS = 16
     }
 }

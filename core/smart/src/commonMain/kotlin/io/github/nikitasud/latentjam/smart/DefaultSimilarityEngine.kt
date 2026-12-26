@@ -579,15 +579,19 @@ internal class DefaultSimilarityEngine(
             val settled = HashSet<TrackId>()
             for (carry in carryOvers) {
                 val track = byId[carry.trackId] ?: continue
-                if (track.sourceRevision == carry.oldRevision) continue
-                settled += carry.trackId
-                // The identity the vector was made under, had the file kept its old revision.
-                val previous = track.copy(sourceRevision = carry.oldRevision)
-                // Recorded container-relative, or (a build before 0.9.4) with the absolute URL: see legacyUris.
-                val unchanged = carry.trackId in index &&
-                    (sequenceOf(previous.audioVectorIdentity()) + legacyUris(track).map { previous.audioVectorIdentity(it) })
-                        .any { audioVectorIdentities.matches(carry.trackId, it) }
-                if (unchanged && track.sizeBytes == carry.newLength) {
+                // The last write is not read yet. The library may show one of the saves before it, though, and the
+                // vector be under another: all of them are the same audio.
+                val awaited = track.sourceRevision in carry.revisions
+                if (!awaited) settled += carry.trackId
+                val unchanged = carry.trackId in index && carry.revisions.any { revision ->
+                    // The identity the vector was made under, had the file kept that revision.
+                    val previous = track.copy(sourceRevision = revision)
+                    // Recorded container-relative, or (a build before 0.9.4) with the absolute URL: see legacyUris.
+                    revision != track.sourceRevision &&
+                        (sequenceOf(previous.audioVectorIdentity()) + legacyUris(track).map { previous.audioVectorIdentity(it) })
+                            .any { audioVectorIdentities.matches(carry.trackId, it) }
+                }
+                if (unchanged && (awaited || track.sizeBytes == carry.newLength)) {
                     rekeyAudioVector(track)
                     applied += carry.trackId
                 }

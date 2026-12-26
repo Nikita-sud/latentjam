@@ -66,12 +66,16 @@ internal class AudioCarryOverStoreTest {
         val store = store()
         store.add(listOf(SavedAudio(a, startLength = 5)))
         val second = SavedAudio(AudioCarryOver(a.trackId, "rev|2", 30), startLength = a.newLength)
-        val both = AudioCarryOver(a.trackId, a.oldRevision, 30)
+        val both = AudioCarryOver(a.trackId, "rev|2", 30, earlier = listOf(a.oldRevision))
         store.add(listOf(second))
         assertEquals(listOf(both), store.pending())
         // Named again as it is delivered: nothing new.
         store.add(listOf(second))
         assertEquals(listOf(both), store.pending())
+        assertEquals(listOf(both), store().pending())
+        // Asked for before the library had read what the second wrote.
+        store.add(listOf(SavedAudio(AudioCarryOver(a.trackId, "rev|2", 35), startLength = a.newLength)))
+        assertEquals(listOf(both.copy(newLength = 35)), store.pending())
         // A file that was something else by then: only what the save itself knows.
         val third = AudioCarryOver(a.trackId, "rev|3", 40)
         store.add(listOf(SavedAudio(third, startLength = 31)))
