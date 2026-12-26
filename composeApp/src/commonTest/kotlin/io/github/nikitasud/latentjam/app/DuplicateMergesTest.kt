@@ -184,6 +184,19 @@ internal class DuplicateMergesTest {
     }
 
     @Test
+    fun aBigFolderMovedDoesNotPushOutWhatTheListenerMerged() {
+        val before = DuplicateMerges.remember(null, merged("copy" to "kept"))
+        // The kept song moved with the rest, and it was the first of them.
+        val moved = listOf("kept" to "kept2") + List(DuplicateMerges.MAX_MERGES + 50) { "old$it" to "new$it" }
+        val after = DuplicateMerges.decode(DuplicateMerges.rememberSuperseded(before, merged(*moved.toTypedArray())))
+        assertEquals(DuplicateMerges.MAX_MERGES, after.size)
+        assertEquals(id("kept2"), after.survivorOf(id("copy")))
+        assertTrue(after.mergedInto(id("copy"), id("kept2")))
+        val last = DuplicateMerges.MAX_MERGES + 49
+        assertEquals(id("new$last"), after.survivorOf(id("old$last")))
+    }
+
+    @Test
     fun aDamagedPayloadReadsAsEmpty() {
         for (damaged in listOf("", "garbage", "m1|zz|61", "m1|61", "m1|61|62|63", "m2|61|62", "m1||", "m1|6|62")) {
             assertTrue(DuplicateMerges.decode(damaged).isEmpty(), damaged)

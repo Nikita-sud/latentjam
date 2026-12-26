@@ -113,7 +113,7 @@ internal object DuplicateMerges {
     /** The first line of what [tellApartIn] has been over. A release that does not know it drops it when it writes. */
     private const val TOLD_APART = "k1|"
 
-    /** The most merges kept; past it the oldest leave first. */
+    /** The most lines kept; past it the oldest leave first, see [bounded]. */
     const val MAX_MERGES = 2_000
     private const val MAX_PAYLOAD_CHARS = 262_144
 
@@ -379,7 +379,25 @@ internal object DuplicateMerges {
         return merges
     }
 
-    private fun encode(merges: Map<TrackId, DuplicateLead>, toldApart: Boolean): String {
+    /**
+     * [merges] within [MAX_MERGES]. Past it the songs that only have another id now leave first, the oldest first: a
+     * big folder moved, or a media database made anew, brings thousands of them at once, and they pushed out what
+     * the listener had merged. Those a merge leads through stay with it.
+     */
+    private fun bounded(merges: Map<TrackId, DuplicateLead>): Map<TrackId, DuplicateLead> {
+        var over = merges.size - MAX_MERGES
+        if (over <= 0) return merges
+        val needed = HashSet<TrackId>()
+        for ((copy, lead) in merges) {
+            if (lead.sameSong) continue
+            var current: TrackId? = copy
+            while (current != null && needed.add(current)) current = merges[current]?.survivor
+        }
+        return merges.filterKeys { it in needed || over-- <= 0 }
+    }
+
+    private fun encode(all: Map<TrackId, DuplicateLead>, toldApart: Boolean): String {
+        val merges = bounded(all)
         val kept = ArrayDeque<String>()
         var characters = if (toldApart) TOLD_APART.length + 1 else 0
         for ((copy, lead) in merges.entries.reversed()) {
