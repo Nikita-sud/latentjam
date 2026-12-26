@@ -51,6 +51,15 @@ class ForYouCurrentTracksTest {
         assertEquals(page, page.withCurrentTracks(emptyMap()))
     }
 
+    @Test fun `a mix opened for its actions leaves out the songs that are gone and is closed when none is left`() {
+        val card = page.sections[1].cards.single()
+        val left = card.withoutMissing(listOf(old[3], old[0]).associateById())
+        assertEquals(listOf(old[3], old[0]), left?.collection?.tracks)
+        assertEquals("mix:4", left?.impressionKey)
+        assertEquals(null, card.withoutMissing(emptyMap()))
+        assertEquals(page.sections[0].cards[0], page.sections[0].cards[0].withoutMissing(emptyMap()))
+    }
+
     @Test fun `a region opens with the current cover of its central track`() {
         val region = LibraryWorld("Rock", old)
         assertEquals("new/1", region.currentCover(listOf(track("1", cover = "new")).associateById()))

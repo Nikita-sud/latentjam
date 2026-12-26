@@ -26,6 +26,16 @@ internal fun ForYouCard.withCurrentTracks(byId: Map<TrackId, TrackDescriptor>): 
     collection = collection?.let { group -> group.copy(tracks = group.tracks.map { byId[it.id] ?: it }) },
 )
 
+/**
+ * The card without the songs of its collection that left the library since it was built, for a page opened from it: that
+ * page lists and counts them. Null when none is left.
+ */
+internal fun ForYouCard.withoutMissing(byId: Map<TrackId, TrackDescriptor>): ForYouCard? {
+    val group = collection ?: return this
+    val left = group.tracks.filter { it.id in byId }
+    return if (left.isEmpty()) null else copy(collection = group.copy(tracks = left))
+}
+
 /** The cover of a Map region: its central track's, as the library has it now. */
 internal fun LibraryWorld.currentCover(byId: Map<TrackId, TrackDescriptor>): String? =
     (byId[representative.id] ?: representative).artworkUri

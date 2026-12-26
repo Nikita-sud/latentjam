@@ -4019,7 +4019,8 @@ private fun AppShell(
         if (sheets.artistChoices.isNotEmpty()) {
             ArtistChooserSheet(
                 artists = sheets.artistChoices,
-                onSelect = { showArtist(it) },
+                // The library may have been read again since the chooser was raised.
+                onSelect = { chosen -> catalog?.artists?.firstOrNull { it.name == chosen.name }?.let(::showArtist) },
                 onDismiss = { sheets.artistChoices = emptyList() },
             )
         }
@@ -4408,7 +4409,7 @@ private fun AppShell(
             )
         }
 
-        sheets.worldTarget?.withCurrentTracks(tracksById)?.let { target ->
+        sheets.worldTarget?.withCurrentTracks(tracksById)?.withoutMissing(tracksById)?.let { target ->
             val world = target.collection
             WorldActionsSheet(
                 card = target,
