@@ -11,6 +11,7 @@ import io.github.nikitasud.latentjam.smart.TrackId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class HybridSearchTest {
 
@@ -208,6 +209,24 @@ class HybridSearchTest {
         genre = genre,
         year = year,
     )
+
+    @Test
+    fun `a name with ph is found at every letter typed`() {
+        val song = track("song", "Forever Young", "Alphaville")
+        val stephen = track("stephen", "Hello", "Anti-Phon & Stephen")
+        val others = listOf(track("stefani", "Cool", "Gwen Stefani"), track("foo", "Everlong", "Foo Fighters"))
+        val library = others + song + stephen
+        fun found(query: String) = hybridSearch(library, query, emptyList()).map { it.id }
+        for (length in 1.."alphaville".length) {
+            val query = "Alphaville".take(length)
+            assertTrue(song.id in found(query), query)
+            assertTrue(song.id in found("forever $query"), "forever $query")
+        }
+        assertEquals(listOf(stephen.id), found("step"))
+        assertEquals(listOf(stephen.id), found("antip"))
+        // No name here is written with a "p" at its start but the one after the hyphen.
+        assertEquals(listOf(stephen.id), found("p"))
+    }
 
     @Test
     fun `artist and title terms can match across fields in either order`() {

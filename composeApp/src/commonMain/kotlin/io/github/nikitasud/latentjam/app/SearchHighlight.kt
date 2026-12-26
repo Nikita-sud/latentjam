@@ -81,5 +81,16 @@ internal fun searchHighlightRanges(text: String, query: String): List<IntRange> 
         if (first >= 0) ranges.add(first..last)
         from = end
     }
+    // Typed up to the "p" of a "ph" ("alp" of "Alphaville"), which is one "f" here: the search finds it, and what is
+    // typed so far is marked, without the "h".
+    if (ranges.isEmpty() && foldedQuery.endsWith('p')) {
+        val unfinished = foldedQuery.dropLast(1) + "f"
+        var at = collapsed.indexOf(unfinished)
+        while (at >= 0) {
+            val end = at + unfinished.length
+            if (pairTail[end - 1] >= 0) ranges.add(owner[at]..owner[end - 1])
+            at = collapsed.indexOf(unfinished, startIndex = end)
+        }
+    }
     return ranges
 }

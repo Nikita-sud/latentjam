@@ -1055,7 +1055,8 @@ private fun lexicalRanking(
             if (phrase != null && words != null) minOf(phrase, words) else phrase ?: words
         }
         // The better of the two readings.
-        (if (joined != null && spaced != null) minOf(joined, spaced) else joined ?: spaced)?.let { rank ->
+        val found = if (joined != null && spaced != null) minOf(joined, spaced) else joined ?: spaced
+        (found ?: document.unfinishedPhRank(queryTokens))?.let { rank ->
             val stat = stats[document.track.id]
             RankedTrack(
                 track = document.track,
@@ -1200,6 +1201,35 @@ private fun SearchDocument.phraseRank(query: SpacedQuery): Int? {
         if (best == null || rank < best) best = rank
     }
     return best ?: UNFINISHED_PHRASE_RANK.takeIf { unfinished }
+}
+
+/**
+ * The rank of a query typed up to the "p" of a "ph". The fold makes one "f" of that pair, so "alp" on the way to
+ * "alphaville" began no word of the index, and the song that "al" and "alph" find was gone for one letter in between.
+ * As with an unfinished phrase the weakest match there is, and only where the name itself is written with a "ph":
+ * "step" is no beginning of "Stefani".
+ */
+private fun SearchDocument.unfinishedPhRank(queryTokens: List<String>): Int? {
+    val last = queryTokens.lastOrNull()?.takeIf { it.endsWith('p') } ?: return null
+    val folded = last.dropLast(1) + "f"
+    fun begins(field: Int, word: String) =
+        fieldTokens[field].any { it.startsWith(word) } || spacedTokens[field].any { it.startsWith(word) }
+    // A genre does not take part in a query of several words, as in [lexicalRank].
+    val searched = if (queryTokens.size == 1) fields.indices else 0..2
+    val written = listOf(track.title, track.artist, track.album, track.genre)
+    if (searched.none { begins(it, folded) && written[it]?.let { name -> hasWordWrittenWith(name, last) } == true }) return null
+    val others = queryTokens.dropLast(1)
+    if (!others.indices.all { at -> searched.any { begins(it, others[at]) } || (others[at] == "and" && spokenAnd(queryTokens, at)) }) return null
+    return UNFINISHED_PHRASE_RANK
+}
+
+/** Whether a word of [name] begins with [start], its "ph" left as it is: folded letter by letter, no pair is made one. */
+private fun hasWordWrittenWith(name: String, start: String): Boolean {
+    fun read(separates: (Char) -> Boolean) = buildString {
+        for (letter in name) if (separates(letter)) append(' ') else append(SearchFold.fold(letter.toString()))
+    }
+    return listOf(read { it.isWhitespace() }, read { it.isWhitespace() || it in SEARCH_JOINERS })
+        .any { text -> text.startsWith(start) || text.contains(" $start") }
 }
 
 private fun minOfNotNull(first: Int?, second: Int?): Int? =

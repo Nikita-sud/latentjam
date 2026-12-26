@@ -42,6 +42,12 @@ class SearchHighlightTest {
     }
 
     @Test
+    fun `a query typed up to the p of a ph is marked`() {
+        assertEquals(listOf("Alp"), highlighted("Alphaville", "alp"))
+        assertEquals(emptyList(), highlighted("Gwen Stefani", "step"))
+    }
+
+    @Test
     fun `text that does not match stays plain`() {
         assertEquals(emptyList(), highlighted("Phonk", "folk"))
         assertEquals(emptyList(), highlighted("Phonk", ""))
