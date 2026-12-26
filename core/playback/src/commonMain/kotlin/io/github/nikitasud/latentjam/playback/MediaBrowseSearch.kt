@@ -27,18 +27,33 @@ internal fun rankMediaSearch(
 ): List<TrackDescriptor> {
     // A request made only of signs ("!!!", "+", "?") folds to nothing: it is compared as written, lower-cased,
     // which is how it found the artist or the album of that name before the fold.
-    val folded = normalizedSearchText(query)
-    val normalize: (String?) -> String = if (folded.isEmpty()) ::plainSearchText else ::normalizedSearchText
-    val needle = if (folded.isEmpty()) plainSearchText(query) else folded
+    val signsOnly = normalizedSearchText(query, and = "").isEmpty()
+    val needle = if (signsOnly) plainSearchText(query) else normalizedSearchText(query)
     if (needle.isEmpty()) return emptyList()
+    // How the "&" of a name may stand in this request: as "and", as the word of another language where the request
+    // has it, or left out. Only an "&" is read so: the name "And One" is not the song "One".
+    val spokenAnds = listOf("and", "") + needle.split(' ').filter(SpokenAnds::contains)
     return tracks
         .distinctBy { it.id }
         .mapIndexedNotNull { index, track ->
-            mediaSearchRank(track, needle, normalize)?.let { rank -> RankedTrack(track, rank, index) }
+            val rank = when {
+                signsOnly -> mediaSearchRank(track, needle, ::plainSearchText)
+                track.namesWithAnd() -> spokenAnds.mapNotNull { and ->
+                    mediaSearchRank(track, needle) { normalizedSearchText(it, and) }
+                }.minOrNull()
+                else -> mediaSearchRank(track, needle) { normalizedSearchText(it) }
+            }
+            rank?.let { RankedTrack(track, it, index) }
         }
         .sortedWith(compareBy<RankedTrack>({ it.rank }, { it.inputIndex }))
         .map(RankedTrack::track)
 }
+
+private fun TrackDescriptor.namesWithAnd(): Boolean =
+    listOf(title, artist, album, genre).any { it != null && '&' in it }
+
+/** "And" as the languages the app speaks say it, in the form the fold gives. */
+private val SpokenAnds = setOf("e", "y", "et", "und", "en", "i", "ve", "dan", "si", "og", "och", "ja", "a", "va")
 
 private data class RankedTrack(
     val track: TrackDescriptor,
@@ -85,15 +100,15 @@ private fun spansFields(needle: String, vararg fields: String): Boolean {
 /**
  * Text as the two sides of a search are compared: folded like the in-app search ([SearchFold]: no accents, Cyrillic
  * as Latin, no punctuation), so that a spoken or plainly typed "bjork" reaches Björk and "kino" reaches Кино. A
- * hyphen, a slash and an underscore part words first, as a voice says them: "anti hero", "ac dc".
+ * hyphen, a slash and an underscore part words first, as a voice says them: "anti hero", "ac dc". An "&", which the
+ * fold would delete, is read as [and].
  */
-private fun normalizedSearchText(value: String?): String = value
+private fun normalizedSearchText(value: String?, and: String = "and"): String = value
     ?.replace(MediaSearchJoiners, " ")
+    ?.replace("&", " $and ")
     ?.let(SearchFold::fold)
     ?.split(MediaSearchWhitespace)
     ?.filter(String::isNotEmpty)
-    // The fold deletes "&", and a voice says it: "Simon & Garfunkel" is asked for as "Simon and Garfunkel".
-    ?.let { words -> words.filter { it != "and" }.ifEmpty { words } }
     ?.joinToString(" ")
     .orEmpty()
 

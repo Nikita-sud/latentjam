@@ -120,7 +120,7 @@ internal class MediaBrowseSearchTest {
             assertEquals(listOf(boxer), rankMediaSearch(all, request), request)
         }
         assertEquals(listOf(spelled), rankMediaSearch(all, "Florence & the Machine"))
-        assertEquals(listOf(and), rankMediaSearch(all, "and"))
+        assertEquals(and, rankMediaSearch(all, "and").first())
     }
 
     @Test
@@ -129,6 +129,21 @@ internal class MediaBrowseSearchTest {
         val rhapsody = track("2", title = "Bohemian Rhapsody", artist = "Queen")
         val titled = track("3", title = "Queen", artist = "Perfume Genius")
         assertEquals(listOf(titled, rhapsody, dancing), rankMediaSearch(listOf(dancing, rhapsody, titled), "Queen"))
+    }
+
+    @Test
+    fun anAmpersandIsFoundInTheWordOfAnotherLanguageAndNoWordOfANameIsDropped() {
+        val dupla = track("1", title = "Propaganda", artist = "Jorge & Mateus")
+        val ich = track("2", title = "Stark", artist = "Ich & Ich")
+        val one = track("3", title = "One", artist = "U2")
+        val andOne = track("4", title = "Military Fashion Show", artist = "And One")
+        val all = listOf(dupla, ich, one, andOne)
+        assertEquals(listOf(dupla), rankMediaSearch(all, "Jorge e Mateus"))
+        assertEquals(listOf(dupla), rankMediaSearch(all, "Propaganda Jorge e Mateus"))
+        assertEquals(listOf(ich), rankMediaSearch(all, "Ich und Ich"))
+        assertEquals(listOf(andOne), rankMediaSearch(all, "And One"))
+        assertEquals(emptyList(), rankMediaSearch(all, "Jorge o Mateus"))
+        assertEquals(listOf(dupla, ich), rankMediaSearch(all, "&"))
     }
 
     @Test
