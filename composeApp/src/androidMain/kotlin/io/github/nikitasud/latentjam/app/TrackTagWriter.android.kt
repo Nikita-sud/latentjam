@@ -141,7 +141,7 @@ internal class TagWriteViewModel(context: Context, handle: SavedStateHandle) : V
     /** The request this Activity's prompt is open for: only its launchers hear the answer. */
     var asking: Long? = null
 
-    /** Not on a recreation: the answer then reaches the next Activity, which has this same model. */
+    /** After a rotation this model is kept; it ends when the Activity is closed, and when the system takes it down. */
     override fun onCleared() {
         AndroidTagWrites.detach(this)
         asking?.let(coordinator::onPromptLost)

@@ -13,6 +13,7 @@ import io.github.nikitasud.latentjam.library.tags.write.DurableWriter
 import io.github.nikitasud.latentjam.library.tags.write.JournalState
 import io.github.nikitasud.latentjam.library.tags.write.TargetFile
 import io.github.nikitasud.latentjam.library.tags.write.WriteResult
+import io.github.nikitasud.latentjam.smart.AudioCarryOver
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.CompletableDeferred
@@ -280,7 +281,13 @@ internal class TagWriteCoordinatorTest {
         harness.coordinator.onPromptLost(asked + 1)
         runCurrent()
         assertNull(harness.coordinator.prompt.value)
+        harness.coordinator.onHostResumed()
+        runCurrent()
+        assertNull(harness.coordinator.prompt.value)
         harness.coordinator.onPromptLost(asked)
+        runCurrent()
+        assertNull(harness.coordinator.prompt.value)
+        harness.coordinator.onHostResumed()
         runCurrent()
         repeat(2) {
             harness.approvePrompt()
@@ -290,10 +297,32 @@ internal class TagWriteCoordinatorTest {
         }
         assertEquals(listOf(FileWriteStatus.SAVED, FileWriteStatus.SAVED), harness.reports.map { it.results.single().status })
         assertContentEquals(testMp3("New"), backend.files.bytes("a"))
-        // Its answer came, or it was never asked: nothing to ask again.
+        // Its answer came: nothing to ask again.
         harness.coordinator.onPromptLost(asked)
+        harness.coordinator.onHostResumed()
         runCurrent()
         assertNull(harness.coordinator.prompt.value)
+    }
+
+    @Test
+    fun anAnswerThatReachesTheScreenMadeAnewIsTaken() = runTest {
+        // "Don't keep activities": the screen under the system's question is taken down and made again.
+        val backend = TestTagWriteBackend(TagWriteStrategy.SYSTEM_WRITE_REQUEST)
+        backend.files.put("a", testMp3())
+        val harness = Harness(backend, this)
+        harness.enqueue(listOf("a"), TagEdits(title = "New"))
+        runCurrent()
+        val asked = harness.coordinator.prompt.value!!.requestId
+        assertTrue(harness.coordinator.promptLaunched(asked))
+        harness.coordinator.onPromptLost(asked)
+        runCurrent()
+        backend.granted += backend.consentBatches.last()
+        harness.coordinator.answer(WriteAnswer.APPROVED)
+        harness.coordinator.onHostResumed()
+        runCurrent()
+        harness.deliver()
+        assertEquals(FileWriteStatus.SAVED, harness.reports.single().results.single().status)
+        assertEquals(1, backend.consentBatches.size)
     }
 
     @Test

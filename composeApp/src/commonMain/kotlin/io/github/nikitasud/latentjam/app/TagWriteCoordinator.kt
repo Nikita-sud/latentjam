@@ -495,7 +495,15 @@ internal class TagWriteCoordinator<C>(
         }
         val first = requests.firstOrNull() ?: return
         if (first.id != restoredWait) return
-        askAgain(first)
+        restoredWait = null
+        if (first.stage !in WAITING) return
+        update(first.copy(
+            stage = TagWriteStage.READY,
+            consented = false,
+            batch = emptyList(),
+            permissionRequested = first.permissionRequested && first.stage != TagWriteStage.WAIT_PERMISSION,
+        ))
+        resume()
     }
 
     /**
@@ -509,19 +517,7 @@ internal class TagWriteCoordinator<C>(
             return
         }
         val first = requests.firstOrNull() ?: return
-        if (first.id == id) askAgain(first)
-    }
-
-    private fun askAgain(first: TagWriteRequest) {
-        restoredWait = null
-        if (first.stage !in WAITING) return
-        update(first.copy(
-            stage = TagWriteStage.READY,
-            consented = false,
-            batch = emptyList(),
-            permissionRequested = first.permissionRequested && first.stage != TagWriteStage.WAIT_PERMISSION,
-        ))
-        resume()
+        if (first.id == id && first.stage in WAITING) restoredWait = id
     }
 
     /** Called immediately before a prompt is launched, with no suspension between saving and launching. */
