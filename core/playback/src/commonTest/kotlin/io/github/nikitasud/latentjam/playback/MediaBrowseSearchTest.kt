@@ -104,6 +104,13 @@ internal class MediaBrowseSearchTest {
     }
 
     @Test
+    fun aSongAskedForWithItsArtistIsNotAnotherOneOfTheAlbumNamedAfterIt() {
+        val beauty = track("1", title = "Beauty and the Beast", artist = "David Bowie", album = "\"Heroes\"")
+        val heroes = track("2", title = "Heroes", artist = "David Bowie", album = "\"Heroes\"")
+        assertEquals(listOf(heroes, beauty), rankMediaSearch(listOf(beauty, heroes), "Heroes by David Bowie"))
+    }
+
+    @Test
     fun aNameMadeOnlyOfSignsIsStillFoundByTypingIt() {
         val band = track("1", title = "Myth Takes", artist = "!!!")
         val plus = track("2", title = "Perfect", artist = "Ed Sheeran", album = "+")

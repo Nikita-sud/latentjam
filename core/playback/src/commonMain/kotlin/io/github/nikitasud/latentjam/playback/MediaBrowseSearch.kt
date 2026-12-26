@@ -54,7 +54,7 @@ private fun mediaSearchRank(track: TrackDescriptor, needle: String, normalize: (
     return when {
         title == needle -> 0
         artist.isNotEmpty() && title.isNotEmpty() &&
-            ("$artist $title" == needle || "$title $artist" == needle) -> 1
+            ("$artist $title" == needle || "$title $artist" == needle || "$title by $artist" == needle) -> 1
         title.startsWith(needle) -> 2
         needle in title -> 3
         artist == needle -> 4
