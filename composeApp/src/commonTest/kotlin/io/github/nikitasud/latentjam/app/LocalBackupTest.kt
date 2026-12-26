@@ -32,6 +32,10 @@ import io.github.nikitasud.latentjam.library.SupersededTrack
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -99,6 +103,36 @@ internal class LocalBackupTest {
         }
         assertEquals(1, device.history.stats().getValue(kept.id).plays)
         assertNull(device.history.stats()[copy.id])
+    }
+
+    @Test
+    fun aBackupMadeWhileCopiesAreMergedHoldsTheStateOfOneMoment() = runTest {
+        val copy = track("copy", "Song", "Band", "Album", 200_000)
+        val kept = track("kept", "Song", "Band", "Album Remastered", 200_000)
+        val device = fixture(listOf(copy, kept))
+        device.playlists.replaceAll(listOf(Playlist("p", "Mix", listOf("copy"))))
+        val group = describeDuplicateGroup(listOf(kept, copy), emptyMap(), emptySet(), emptyMap())
+        var merge: kotlinx.coroutines.Job? = null
+        // The merge is started when the backup has read the playlists, and gets all the time it needs, if it may run.
+        val playlists = object : io.github.nikitasud.latentjam.library.Playlists by device.playlists {
+            override suspend fun all(): List<Playlist> = device.playlists.all().also {
+                merge = launch {
+                    mergeDuplicatesToTheEnd(
+                        listOf(group to group.copy(kept.id)!!), false, device.playlists, device.favorites, device.history,
+                        onHideTracks = { copies -> copies.forEach { device.library.hide(it.id) } },
+                        onDeleteTracks = {}, onDataChanged = {}, mayKeepOnly = { _, _ -> true },
+                    )
+                }
+                withContext(Dispatchers.Default) { withTimeoutOrNull(500) { merge?.join() } }
+            }
+        }
+        val made = LocalBackupService(
+            device.settings, playlists, device.history, device.searches, device.library, device.exclusions, device.favorites,
+        ).capture()
+        merge?.join()
+        assertEquals(setOf(copy.id), device.library.hiddenTrackIds())
+        val rows = made.playlists.single().trackReferenceIds
+        assertTrue(rows.none { it in made.hiddenTrackReferenceIds }, "$rows are hidden: ${made.hiddenTrackReferenceIds}")
     }
 
     @Test

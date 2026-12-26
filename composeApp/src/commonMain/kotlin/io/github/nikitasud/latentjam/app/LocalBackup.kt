@@ -1491,9 +1491,12 @@ internal class LocalBackupService(
     /**
      * What a backup made now holds. Folding the library and the listening log into it is CPU work, and so is applying
      * one ([restore]): a caller on the main thread moves both to the default dispatcher. Every store read inside moves
-     * to the store's own IO dispatcher.
+     * to the store's own IO dispatcher. Not while a restore or a duplicate merge is at work, which may outlive its
+     * page: the stores are read one after another, and the backup would hold some from before it and some from after.
      */
-    suspend fun capture(): LocalBackupSnapshot {
+    suspend fun capture(): LocalBackupSnapshot = ListenMoves.gate.withLock { captureLocked() }
+
+    private suspend fun captureLocked(): LocalBackupSnapshot {
         val storedPlaylists = playlists.all()
         val recentEvents = history.recentEvents(LocalBackupCodec.MAX_HISTORY_EVENTS + 1)
         require(recentEvents.size <= LocalBackupCodec.MAX_HISTORY_EVENTS) { "Listening history is too large to export" }
