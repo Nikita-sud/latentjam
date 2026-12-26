@@ -124,6 +124,14 @@ internal class MediaBrowseSearchTest {
     }
 
     @Test
+    fun anArtistAskedForByNameIsNotAnotherOnesSongWithTheWordInIt() {
+        val dancing = track("1", title = "Dancing Queen", artist = "ABBA")
+        val rhapsody = track("2", title = "Bohemian Rhapsody", artist = "Queen")
+        val titled = track("3", title = "Queen", artist = "Perfume Genius")
+        assertEquals(listOf(titled, rhapsody, dancing), rankMediaSearch(listOf(dancing, rhapsody, titled), "Queen"))
+    }
+
+    @Test
     fun aNameMadeOnlyOfSignsIsStillFoundByTypingIt() {
         val band = track("1", title = "Myth Takes", artist = "!!!")
         val plus = track("2", title = "Perfect", artist = "Ed Sheeran", album = "+")

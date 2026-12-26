@@ -55,9 +55,10 @@ private fun mediaSearchRank(track: TrackDescriptor, needle: String, normalize: (
         title == needle -> 0
         artist.isNotEmpty() && title.isNotEmpty() &&
             ("$artist $title" == needle || "$title $artist" == needle || "$title by $artist" == needle) -> 1
-        title.startsWith(needle) -> 2
-        needle in title -> 3
-        artist == needle -> 4
+        // Before a title that only begins with or holds the letters: "Queen" is not "Dancing Queen", nor "Yes" "Yesterday".
+        artist == needle -> 2
+        title.startsWith(needle) -> 3
+        needle in title -> 4
         artist.startsWith(needle) -> 5
         needle in artist -> 6
         album == needle -> 7
