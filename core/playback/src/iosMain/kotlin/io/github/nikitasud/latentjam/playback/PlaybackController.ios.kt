@@ -386,32 +386,30 @@ internal class IosPlaybackController(
         }
     }
 
-    /** The engine is on a track that is not to play after all: the end of the current row is acted on as [onItemEnded] would. */
+    /**
+     * The engine is on a track that is not to play after all. The current row is put back and its last frame played
+     * once more: the end it then reports takes the usual way on, by what repeat, SMART, the sleep timer and a pause
+     * say by then. The audio session is held throughout, or another app's music would come on in between.
+     */
     private fun replaceQueuedTrack() {
-        val rowsAhead = playbackQueueTraversal(queue.size, queueIndex + 1, direction = 1, wrap = repeat == RepeatMode.ALL).isNotEmpty()
         val wasPlaying = playing
-        when (seamReplacement(repeat == RepeatMode.ONE, rowsAhead)) {
-            SeamReplacement.NEXT -> advance(StartCause.AUTO_ADVANCE)
-            SeamReplacement.REPEAT -> {
-                restorePreviousPlayback(queueIndex, 0L, wasPlaying)
-                if (playing) beginStart(StartCause.REPEAT)
-                pushState()
+        if (loadCurrentItem(autoPlay = false, holdsSession = wasPlaying) != RowLoad.LOADED) {
+            // Its file has gone meanwhile.
+            val wrap = repeat == RepeatMode.ALL
+            if (loadPlayableFrom(queueIndex + 1, direction = 1, autoPlay = wasPlaying, wrap = wrap)) beginStart(StartCause.AUTO_ADVANCE)
+        } else {
+            audioEngine.seekTo(audioEngine.durationMs() ?: 0L, resume = false)
+            if (wasPlaying) {
+                playing = playActiveBackend()
+                if (!playing) deactivateAudioSession()
+            } else {
+                // It ended under a pause's fade: remembered, as [onItemEnded] does, for the next Play.
+                endedItemGeneration = playbackItemGeneration
             }
-            SeamReplacement.WAIT -> {
-                advance(StartCause.AUTO_ADVANCE)
-                // Nothing was loaded in its place: the engine holds the queued track, which is no row any more.
-                if (queueIndex !in queue.indices || !restorePreviousPlayback(queueIndex, 0L, wasPlaying = false)) return
-                pushState()
-                val parked = playbackItemGeneration
-                if (wasPlaying) mainScope.launch {
-                    appendSmartNextIfNeeded()
-                    // A Play, a pick or a removal made meanwhile has the last word.
-                    if (playing || playbackItemGeneration != parked || queueIndex >= queue.lastIndex) return@launch
-                    playing = true
-                    advance(StartCause.AUTO_ADVANCE)
-                }
-            }
+            updateTicker()
+            invalidateNowPlayingInfo()
         }
+        pushState()
     }
 
     private fun updateCrossfadeLoop() {
@@ -1832,7 +1830,7 @@ internal class IosPlaybackController(
      * Points the player at [queueIndex], re-scoping the end-of-item observer to
      * the new item as it goes. Anything but [RowLoad.LOADED] when the entry cannot be opened, with why.
      */
-    private fun loadCurrentItem(autoPlay: Boolean): RowLoad {
+    private fun loadCurrentItem(autoPlay: Boolean, holdsSession: Boolean = false): RowLoad {
         pendingAdvance.invalidate()
         // Whatever loads next stops the node, and what was queued on it with it.
         gaplessJoin = null
@@ -1858,7 +1856,7 @@ internal class IosPlaybackController(
             loadMediaLibraryItem(track, autoPlay)
         } else {
             val url = track.audioUri?.let { NSURL.URLWithString(it) }
-            val file = if (url != null) loadFileItem(url, autoPlay) else RowLoad.UNREADABLE
+            val file = if (url != null) loadFileItem(url, autoPlay, holdsSession) else RowLoad.UNREADABLE
             // A Music-library song the file graph cannot open plays through Apple's player instead; an output that
             // would not start is no reason to try that one, which needs the same output.
             if (file == RowLoad.LOADED || file == RowLoad.NO_OUTPUT || !isMediaLibraryItem) file
@@ -1868,8 +1866,8 @@ internal class IosPlaybackController(
         return loaded
     }
 
-    /** Loads a file after silencing MediaPlayer; [IosAudioEngine] clears itself on failure. */
-    private fun loadFileItem(url: NSURL, autoPlay: Boolean): RowLoad {
+    /** Loads a file after silencing MediaPlayer; [IosAudioEngine] clears itself on failure. [holdsSession]: it is started at once. */
+    private fun loadFileItem(url: NSURL, autoPlay: Boolean, holdsSession: Boolean): RowLoad {
         val itemGeneration = ++playbackItemGeneration
         val notesOutput = fileStartNotesOutput(appPlaying = playing, filePlaying = activeBackend == PlaybackBackend.FILE)
         mediaItemStarted = false
@@ -1891,7 +1889,7 @@ internal class IosPlaybackController(
             // The ticker runs on from a Music-library song and does not note it then ([updateTicker]).
             if (notesOutput) playingRoute = currentOutputPorts()
         }
-        if (!autoPlay) deactivateAudioSession()
+        if (!autoPlay && !holdsSession) deactivateAudioSession()
         updateTicker()
         invalidateNowPlayingInfo()
         return RowLoad.LOADED
