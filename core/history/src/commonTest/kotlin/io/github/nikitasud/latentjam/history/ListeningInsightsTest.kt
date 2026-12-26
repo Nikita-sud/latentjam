@@ -440,6 +440,28 @@ internal class ListeningInsightsTest {
     }
 
     @Test
+    fun aLongListenCountsInEveryHourItWentOnThrough() {
+        val hour = 60 * minute
+        fun long(start: Long, listened: Long, from: Long = 0, origin: ListenOrigin? = null) = ListenEvent(
+            trackId = TrackId("a-one-1"), startedAtMs = start, playedMs = from + listened, trackDurationMs = 6 * hour,
+            completed = false, skipped = false, listenedMs = listened, origin = origin,
+        )
+        val night = period(listOf(long(dayAt(1, hourOfDay = 23, minuteOffset = 30), 6 * hour)), sinceDays = 7)
+        assertEquals(30 * minute, night.listenedMsByHour[23])
+        for (h in 0..4) assertEquals(hour, night.listenedMsByHour[h], "hour $h")
+        assertEquals(30 * minute, night.listenedMsByHour[5])
+        assertEquals(6 * hour, night.listenedMsByHour.sum())
+        // Paused and gone on with hours later: one listen, heard at both times.
+        val twice = period(listOf(
+            long(dayAt(1, hourOfDay = 8), 30 * minute),
+            long(dayAt(1, hourOfDay = 13, minuteOffset = 30), 30 * minute, from = 30 * minute, origin = ListenOrigin()),
+        ), sinceDays = 7)
+        assertEquals(30 * minute, twice.listenedMsByHour[8])
+        assertEquals(30 * minute, twice.listenedMsByHour[13])
+        assertEquals(hour, twice.listenedMsByHour.sum())
+    }
+
+    @Test
     fun anAlbumIsCountedAsTheLibraryFilesIt() {
         // One album, two credits on its tracks and no album artist: by itself the log would count two albums.
         val plays = (0 until 3).map { play("a-one-$it", dayAt(1, minuteOffset = it * 4L)) } +

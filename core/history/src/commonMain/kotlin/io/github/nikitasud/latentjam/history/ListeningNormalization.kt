@@ -19,6 +19,7 @@ import io.github.nikitasud.latentjam.smart.text.nameKey
  *   previous end) are at most [SESSION_GAP_MS] and that no [breaksBefore] interrupts. Ids rise with time.
  * @property breaksBefore True where the event starts well before the previous one ended: a clock jump,
  *   or two devices' logs merged from a backup. No session or step crosses it.
+ * @property halves The start and the time heard of each part of a joined listen, by its index in [events].
  * @property logStartMs Start of the first valid event at or after [ListeningNormalization.PLAUSIBLE_START_MS], or of
  *   an imported one at or after [ListeningNormalization.PLAUSIBLE_IMPORT_START_MS] (of the first event when none is),
  *   or null for an empty log.
@@ -28,6 +29,7 @@ public class NormalizedHistory internal constructor(
     public val sessionIds: IntArray,
     public val breaksBefore: BooleanArray,
     public val logStartMs: Long?,
+    internal val halves: Map<Int, List<Pair<Long, Long>>> = emptyMap(),
 ) {
     public val size: Int get() = events.size
 
@@ -111,6 +113,7 @@ public object ListeningNormalization {
         val breaks = BooleanArray(input.size)
         val ends = LongArray(input.size)
         val sessionIds = IntArray(input.size)
+        val halves = HashMap<Int, MutableList<Pair<Long, Long>>>()
         var session = 0
         var lastEnd = Long.MIN_VALUE
 
@@ -121,6 +124,8 @@ public object ListeningNormalization {
                 event.startedAtMs < lastEnd - OVERLAP_TOLERANCE_MS
             // 3. A resumed half joins the listen it continues.
             if (previous != null && !overlap && continuesListen(previous, lastEnd, event)) {
+                halves.getOrPut(joined.lastIndex) { mutableListOf(previous.startedAtMs to (previous.listenedMs ?: 0)) } +=
+                    event.startedAtMs to (event.listenedMs ?: 0)
                 joined[joined.lastIndex] = join(previous, event)
                 lastEnd = event.startedAtMs + (event.listenedMs ?: 0)
                 ends[joined.lastIndex] = lastEnd
@@ -166,6 +171,7 @@ public object ListeningNormalization {
             sessionIds = if (joined.size == input.size) sessionIds else sessionIds.copyOf(joined.size),
             breaksBefore = if (joined.size == input.size) breaks else breaks.copyOf(joined.size),
             logStartMs = logStartOf(joined),
+            halves = halves,
         )
     }
 

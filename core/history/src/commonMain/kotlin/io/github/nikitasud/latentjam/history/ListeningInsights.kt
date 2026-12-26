@@ -486,6 +486,29 @@ public object ListeningInsights {
         )
     }
 
+    /**
+     * Adds a listen of [listenedMs] from [startMs] to the [hours] it went on through: a recording of six hours begun at
+     * 23:00 was listened to at night. In steps to the next quarter of an hour, where the hours of every time zone turn.
+     */
+    private fun addByHour(hours: LongArray, startMs: Long, listenedMs: Long, startHour: Int, timePointOf: (Long) -> LocalTimePoint) {
+        var at = startMs
+        var left = listenedMs.coerceAtLeast(0)
+        var hour = startHour
+        var steps = 0
+        while (left > 0) {
+            // Past a week a length is a mistake in the log, and is not walked through.
+            val part = if (++steps > MAX_HOUR_STEPS) left else minOf(left, QUARTER_HOUR_MS - at.mod(QUARTER_HOUR_MS))
+            if (hour in 0..23) hours[hour] = saturatingDurationAdd(hours[hour], part)
+            left -= part
+            if (left == 0L) return
+            at += part
+            hour = timePointOf(at).hourOfDay
+        }
+    }
+
+    private const val QUARTER_HOUR_MS = 15L * 60 * 1000
+    private const val MAX_HOUR_STEPS = 7 * 24 * 4
+
     public fun period(
         history: NormalizedHistory,
         catalog: (TrackId) -> TrackDescriptor?,
@@ -562,8 +585,10 @@ public object ListeningInsights {
             if (sessionStarts[session] == Long.MAX_VALUE) sessionStarts[session] = event.startedAtMs
             val listened = event.effectiveListenedMs.coerceAtLeast(0)
             sessionListened[session] = saturatingDurationAdd(sessionListened[session], listened)
-            if (inPeriod && point.hourOfDay in 0..23) {
-                hours[point.hourOfDay] = saturatingDurationAdd(hours[point.hourOfDay], listened)
+            if (inPeriod) {
+                val halves = history.halves[index]
+                if (halves == null) addByHour(hours, event.startedAtMs, listened, point.hourOfDay, timePointOf)
+                else for ((start, heard) in halves) addByHour(hours, start, heard, timePointOf(start).hourOfDay, timePointOf)
             }
             // Bars measure listening time, skipped starts included, like the daily chart.
             if (inPeriod && scale != ActivityScale.DAY) {
