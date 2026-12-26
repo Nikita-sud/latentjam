@@ -91,6 +91,8 @@ private fun normalizedSearchText(value: String?): String = value
     ?.let(SearchFold::fold)
     ?.split(MediaSearchWhitespace)
     ?.filter(String::isNotEmpty)
+    // The fold deletes "&", and a voice says it: "Simon & Garfunkel" is asked for as "Simon and Garfunkel".
+    ?.let { words -> words.filter { it != "and" }.ifEmpty { words } }
     ?.joinToString(" ")
     .orEmpty()
 

@@ -111,6 +111,19 @@ internal class MediaBrowseSearchTest {
     }
 
     @Test
+    fun aNameWrittenWithAnAmpersandIsFoundWhenItIsSaid() {
+        val boxer = track("1", title = "The Boxer", artist = "Simon & Garfunkel")
+        val spelled = track("2", title = "Hello", artist = "Florence and the Machine")
+        val and = track("3", title = "And", artist = "Adele")
+        val all = listOf(boxer, spelled, and)
+        for (request in listOf("Simon and Garfunkel", "Simon & Garfunkel", "simon garfunkel", "The Boxer by Simon and Garfunkel")) {
+            assertEquals(listOf(boxer), rankMediaSearch(all, request), request)
+        }
+        assertEquals(listOf(spelled), rankMediaSearch(all, "Florence & the Machine"))
+        assertEquals(listOf(and), rankMediaSearch(all, "and"))
+    }
+
+    @Test
     fun aNameMadeOnlyOfSignsIsStillFoundByTypingIt() {
         val band = track("1", title = "Myth Takes", artist = "!!!")
         val plus = track("2", title = "Perfect", artist = "Ed Sheeran", album = "+")
