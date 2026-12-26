@@ -497,6 +497,8 @@ private fun EqualizerBandSlider(label: String, description: String, value: Float
     var dragging by remember { mutableStateOf(false) }
     val currentChange by rememberUpdatedState(onChange)
     val currentValue by rememberUpdatedState(value)
+    // The gesture is dropped without a word when its band is switched off or gets another range under the finger.
+    LaunchedEffect(enabled, range) { dragging = false }
     LaunchedEffect(value, dragging) { if (!dragging) display = value }
     val accent = MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else 0.3f)
     val track = MaterialTheme.colorScheme.surfaceVariant
