@@ -173,7 +173,8 @@ private fun SortPillFrame(
         ) {
             TextButton(onClick = onLabelClick, enabled = enabled,
                 contentPadding = PaddingValues(start = 14.dp, end = 12.dp),
-                modifier = Modifier.heightIn(min = 48.dp)
+                // The arrow has its room first: a long name took all of it, and the direction could not be seen or changed.
+                modifier = Modifier.weight(1f, fill = false).heightIn(min = 48.dp)
                     .then(testTagPrefix?.let { Modifier.testTag(it) } ?: Modifier),
             ) {
                 // Read before the field: "Sort by, Date added, button" says what the menu it opens chooses.
@@ -181,6 +182,7 @@ private fun SortPillFrame(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                 Text(label, style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(start = 8.dp))
             }
             if (direction != null) {
