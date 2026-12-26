@@ -80,7 +80,8 @@ public object RegionIdentity {
      * 1. Each world is matched to the old region it shares most settled members with, greedily and one to
      *    one, largest overlap first. A matched world keeps that region's id, colour and name. A name taken
      *    from a playlist is kept only while a playlist is called that ([playlistNames]; null when not known):
-     *    renamed or deleted, the region takes the name its world has now.
+     *    renamed or deleted, the region takes the name its world has now, or, where none is matched to it,
+     *    that of the world most of its tracks are in.
      * 2. A settled track (present and unchanged since the last rebuild) stays in its old region unless the
      *    world it falls in now is matched to another region (or to none) and its cosine to that world's
      *    centroid beats its cosine to its old region's centroid by more than [delta].
@@ -193,19 +194,18 @@ public object RegionIdentity {
         }
 
         var newId = maxOf(nextId, nextId(previous))
-        val shownOf = HashMap<Int, LibraryWorld>()
-        for ((w, id) in matchOf) {
-            val old = byId.getValue(id).world
-            val nameGone = playlistNames != null && old.nameSource == LibraryWorldNameSource.PLAYLIST && old.name !in playlistNames
-            shownOf[id] = if (nameGone) worlds[w] else old
-        }
+        val worldMatching = matchOf.entries.associate { (w, id) -> id to worlds[w] }
         val finalIds = ArrayList<Int>()
         val finalWorlds = ArrayList<LibraryWorld>()
         val colours = ArrayList<Int>()
         for ((id, tracks) in members) {
             val old = byId[id] ?: continue
             finalIds += id; colours += old.colour
-            finalWorlds += (shownOf[id] ?: old.world).copy(tracks = tracks)
+            val nameGone = playlistNames != null && old.world.nameSource == LibraryWorldNameSource.PLAYLIST &&
+                old.world.name !in playlistNames
+            val now = if (!nameGone) null else worldMatching[id] ?: tracks.mapNotNull { worldOf[it.id] }
+                .groupingBy { it }.eachCount().maxByOrNull { it.value }?.let { worlds[it.key] }
+            finalWorlds += (now ?: old.world).copy(tracks = tracks)
         }
         worlds.forEachIndexed { w, world ->
             val rest = leftovers[w] ?: return@forEachIndexed

@@ -1254,8 +1254,8 @@ private fun AppShell(
 
         // Library clustering serves these pages only. Starting playback or browsing
         // Tracks must not allocate a vector space or run discovery for an unopened/hidden page.
-        LaunchedEffect(tracks, playlistPresentationIdentity, includeNoveltyMixes, forYouPageActive, mapPageActive) {
-            if (!forYouPageActive && !mapPageActive) return@LaunchedEffect
+        LaunchedEffect(tracks, playlistPresentationIdentity, playlistsState.playlistsLoaded, includeNoveltyMixes, forYouPageActive, mapPageActive) {
+            if (!forYouPageActive && !mapPageActive || !playlistsState.playlistsLoaded) return@LaunchedEffect
             val loaded = tracks ?: return@LaunchedEffect
             val loadedIds = loaded.idList()
             // Observe the readiness tier, not a boolean OR. Metadata becomes ready first; when
@@ -1276,6 +1276,7 @@ private fun AppShell(
                             includeNoveltyMixes = includeNoveltyMixes,
                             metadataReady = metadataReady,
                             audioReady = audioReady,
+                            playlistsKnown = { playlistsState.completePlaylists != null },
                         )
                     } catch (cancelled: CancellationException) {
                         throw cancelled

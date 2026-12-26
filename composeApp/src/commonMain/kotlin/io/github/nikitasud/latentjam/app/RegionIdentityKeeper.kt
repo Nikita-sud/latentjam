@@ -81,7 +81,7 @@ internal object RegionIdentityKeeper {
         source: LibraryVectorSource,
         named: List<LibraryWorld>,
         context: String,
-        playlistNames: Set<String>,
+        playlistNames: Set<String>?,
         isActive: () -> Boolean,
     ): List<LibraryWorld>? {
         val rows = engine.libraryMixRows(loadedIds) ?: return null

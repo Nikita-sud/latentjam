@@ -95,6 +95,14 @@ class RegionIdentityTest {
         val deleted = RegionIdentity.rediscover(out, listOf(world("Rock", a), world("Ambient", b)), settled, rowOf, delta = 0.05f, playlistNames = setOf("Sleep"))
         assertEquals(listOf("Rock", "Sleep"), deleted.map { it.world.name })
         assertEquals(LibraryWorldNameSource.GENRE, deleted[0].world.nameSource)
+        // The playlists could not be read: nothing is known to be gone.
+        val unread = RegionIdentity.rediscover(out, listOf(world("Rock", a), world("Ambient", b)), settled, rowOf, delta = 0.05f)
+        assertEquals(listOf("Running", "Sleep"), unread.map { it.world.name })
+        // Both regions fall into one world now, which only the larger is matched to.
+        val more = (6 until 9).map { track("b$it", 1, 0.05f * it) }
+        val two = RegionIdentity.initial(listOf(playlist("Gym", a), world("Ambient", b + more)), rowOf)
+        val one = RegionIdentity.rediscover(two, listOf(world("Mixed", a + b + more)), (a + b + more).map { it.id }.toSet(), rowOf, delta = 2f, playlistNames = emptySet())
+        assertEquals(listOf("Mixed", "Ambient"), one.map { it.world.name })
     }
 
     @Test

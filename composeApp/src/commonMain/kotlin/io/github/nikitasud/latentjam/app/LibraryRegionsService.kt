@@ -37,6 +37,8 @@ internal object LibraryRegionsService {
         metadataReady: Boolean,
         audioReady: Boolean,
         rebuild: Boolean = false,
+        /** False where the playlists could not be read: [playlistGroups] is empty then, and no region loses its name for it. */
+        playlistsKnown: () -> Boolean = { true },
     ) {
         val libraryWorlds = state
         val loadedIds = loaded.map(TrackDescriptor::id)
@@ -174,7 +176,7 @@ internal object LibraryRegionsService {
                 else withContext(AppGraph.mapLayoutDispatcher) {
                     RegionIdentityKeeper.rediscover(engine, loaded, loadedIds, coverage.source, named, identityContext,
                         // As a region is named after one: [LibraryWorlds.namedAfterGroups] trims them.
-                        playlistNames = playlistGroups.mapTo(HashSet()) { (name, _) -> name.trim() }, isActive = { isActive })
+                        playlistNames = if (playlistsKnown()) playlistGroups.mapTo(HashSet()) { (name, _) -> name.trim() } else null, isActive = { isActive })
                 } ?: named
             }
             libraryWorlds.worldLibraryIds = loadedIds
