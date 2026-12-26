@@ -11,6 +11,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -128,8 +129,9 @@ internal fun EqualizerSettings(equalizer: EqualizerController, settings: AppSett
                 ToneCard {
                     EqualizerPresetChooser(state, equalizer, settings, lastPresetName, { lastPresetName = it }) { equalizerPresetLabel(it) }
                     response?.let { curve ->
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(stringResource(Res.string.equalizer_response), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                        // The rate goes to a line of its own where the two do not fit beside each other.
+                        FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
+                            Text(stringResource(Res.string.equalizer_response), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(end = 12.dp))
                             val rate = kilohertzLabel(curve.sampleRateHz.toFloat())
                             Text(
                                 if (processing.sampleRateHz == null) stringResource(Res.string.equalizer_response_preview, rate) else "$rate kHz",

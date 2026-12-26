@@ -1073,14 +1073,15 @@ private fun NewAndFamiliarCard(
         val familiarShare = insights.familiarPlays.toFloat() / plays
         val familiarText = percent(familiarShare)
         val newText = formatPercent(100 - percentValue(familiarShare))
-        Row(
+        // The second goes to a line of its own where the two do not fit beside each other.
+        FlowRow(
             modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) { },
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
                 "${stringResource(Res.string.stats_familiar)} $familiarText",
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.padding(end = 12.dp),
             )
             Text(
                 "${stringResource(Res.string.stats_new_tracks)} $newText",
@@ -1383,11 +1384,11 @@ private fun PatternsCard(habits: HabitInsights, tracksById: Map<TrackId, TrackDe
                 modifier = Modifier.semantics(mergeDescendants = true) { },
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(
                         stringResource(Res.string.stats_same_artist_picks),
                         style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.padding(end = 12.dp),
                     )
                     Text(
                         stringResource(Res.string.stats_of_100_picks, per100),
