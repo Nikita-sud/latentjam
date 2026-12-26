@@ -35,6 +35,9 @@ internal class CrossfadeCoordinator(
     private val handler = Handler(player.applicationLooper)
     private var pausesAtItemEnd = false
     private var seam: Seam? = null
+
+    /** The output rate [seam]'s opening was asked for at. */
+    private var openingRate = 0
     private var capture: CrossfadeIntroCapture? = null
 
     /** Seams whose opening could not be decoded; not retried until the queue moves on. */
@@ -152,6 +155,8 @@ internal class CrossfadeCoordinator(
                 settings.seamLog("seam ${seam?.outgoingId} -> ${seam?.incomingId}: withdrawn while sounding, for $wanted")
             }
             withdraw()
+        } else if (seam != null && openingAtAnotherRate(settings.outputRate, openingRate, settings.plan, settings.mixing)) {
+            withdraw()
         }
         if (wanted == null || seam != null || wanted in failed) return
         val durationMs = player.duration.takeIf { it != C.TIME_UNSET } ?: 0L
@@ -234,13 +239,14 @@ internal class CrossfadeCoordinator(
     ) {
         seam = target
         settings.preparingFor = target.outgoingId
+        openingRate = settings.outputRate
         val anchored = anchors != SeamAnchors(outgoingMs, 0L)
         val trailMs = anchors.trailMs(outgoingMs)
         val leadMs = anchors.incomingStartMs
         val lengthMs = introCaptureMs(fadeMs + leadMs + trailMs)
         val scratch = IntroScratch.get(context)
         val slot = scratch.freeSlot(sounding = settings.soundingSlot)
-        val pending = CrossfadeIntroCapture(context, next, lengthMs, scratch, slot, settings.outputRate) { intro ->
+        val pending = CrossfadeIntroCapture(context, next, lengthMs, scratch, slot, openingRate) { intro ->
             capture = null
             if (seam != target) return@CrossfadeIntroCapture
             settings.preparingFor = null
@@ -309,6 +315,17 @@ internal class CrossfadeCoordinator(
         /** A restart that already landed within this of the heard point is left as it is. */
         const val RESUME_SLACK_MS = 500L
     }
+}
+
+/**
+ * Whether the opening asked for at [askedAt] (0: at its own rate) cannot be mixed into a track playing at [playingAt],
+ * and is to be decoded again. A track started by hand is known here before its output is set up, so an opening close
+ * behind it can be asked for at the rate of the track before. One already sounding is left alone.
+ */
+internal fun openingAtAnotherRate(playingAt: Int, askedAt: Int, plan: OverlapPlan?, mixing: OverlapPlan?): Boolean = when {
+    playingAt <= 0 || playingAt == askedAt -> false
+    plan == null -> true
+    else -> plan.sampleRate != playingAt && plan !== mixing
 }
 
 /**

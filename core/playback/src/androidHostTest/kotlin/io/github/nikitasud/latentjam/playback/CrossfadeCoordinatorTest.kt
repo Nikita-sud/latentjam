@@ -72,4 +72,20 @@ internal class CrossfadeCoordinatorTest {
 
         assertEquals(listOf(true), pausesAtItemEnd)
     }
+
+    @Test
+    fun anOpeningDecodedForTheRateOfTheTrackBeforeIsDecodedAgain() {
+        fun plan(rate: Int) = OverlapPlan("a", "b", 6_000_000, rate, 2, java.nio.ByteBuffer.allocate(0), 0)
+        // Asked for before the track's own output was set up: still being decoded, then ready.
+        assertEquals(true, openingAtAnotherRate(playingAt = 44_100, askedAt = 48_000, plan = null, mixing = null))
+        assertEquals(true, openingAtAnotherRate(playingAt = 44_100, askedAt = 48_000, plan = plan(48_000), mixing = null))
+        // After a launch, at its own rate: right or wrong as that turns out.
+        assertEquals(true, openingAtAnotherRate(playingAt = 48_000, askedAt = 0, plan = plan(44_100), mixing = null))
+        assertEquals(false, openingAtAnotherRate(playingAt = 44_100, askedAt = 0, plan = plan(44_100), mixing = null))
+
+        assertEquals(false, openingAtAnotherRate(playingAt = 44_100, askedAt = 44_100, plan = null, mixing = null))
+        assertEquals(false, openingAtAnotherRate(playingAt = 0, askedAt = 0, plan = null, mixing = null))
+        val sounding = plan(48_000)
+        assertEquals(false, openingAtAnotherRate(playingAt = 44_100, askedAt = 48_000, plan = sounding, mixing = sounding))
+    }
 }
