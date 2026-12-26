@@ -95,6 +95,7 @@
     <string name="snack_track_deleted">Трек удалён</string>
     <string name="snack_track_delete_denied">Для удаления этих треков нужен доступ к файлам.</string>
     <string name="snack_track_delete_failed">Не удалось удалить файл</string>
+    <string name="snack_tracks_deleted">Удалено: %1$d</string>
     <string name="snack_track_delete_summary">Удалено: %1$d. Нет доступа: %2$d. Ошибок: %3$d. Отменено: %4$d.</string>
 
     <!-- =========================================================== for you -->

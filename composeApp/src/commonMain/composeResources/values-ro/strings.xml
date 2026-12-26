@@ -94,6 +94,7 @@
     <string name="snack_track_deleted">Piesă ștearsă</string>
     <string name="snack_track_delete_denied">Pentru a șterge aceste piese este necesar accesul la fișiere.</string>
     <string name="snack_track_delete_failed">Fișierul nu a putut fi șters</string>
+    <string name="snack_tracks_deleted">Șterse: %1$d</string>
     <string name="snack_track_delete_summary">Șterse: %1$d. Acces refuzat: %2$d. Eșuate: %3$d. Anulate: %4$d.</string>
 
     <!-- =========================================================== for you -->

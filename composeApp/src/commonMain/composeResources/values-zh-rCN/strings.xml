@@ -85,6 +85,7 @@
     <string name="snack_track_deleted">已删除歌曲</string>
     <string name="snack_track_delete_denied">删除这些曲目需要文件访问权限。</string>
     <string name="snack_track_delete_failed">无法删除该文件</string>
+    <string name="snack_tracks_deleted">已删除：%1$d</string>
     <string name="snack_track_delete_summary">已删除：%1$d。访问被拒绝：%2$d。失败：%3$d。已取消：%4$d。</string>
 
     <!-- =========================================================== for you -->

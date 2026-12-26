@@ -101,6 +101,7 @@
     <string name="snack_track_deleted">Трек видалено</string>
     <string name="snack_track_delete_denied">Для видалення цих треків потрібен доступ до файлів.</string>
     <string name="snack_track_delete_failed">Не вдалося видалити файл</string>
+    <string name="snack_tracks_deleted">Видалено: %1$d</string>
     <string name="snack_track_delete_summary">Видалено: %1$d. Немає доступу: %2$d. Помилок: %3$d. Скасовано: %4$d.</string>
 
     <!-- =========================================================== for you -->

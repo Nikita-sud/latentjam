@@ -109,6 +109,7 @@
     <string name="snack_track_deleted">Música eliminada</string>
     <string name="snack_track_delete_denied">É preciso acesso aos ficheiros para eliminar estas faixas.</string>
     <string name="snack_track_delete_failed">Não foi possível eliminar o ficheiro</string>
+    <string name="snack_tracks_deleted">Eliminados: %1$d</string>
     <string name="snack_track_delete_summary">Eliminados: %1$d. Acesso negado: %2$d. Falhas: %3$d. Cancelados: %4$d.</string>
 
     <!-- =========================================================== for you -->

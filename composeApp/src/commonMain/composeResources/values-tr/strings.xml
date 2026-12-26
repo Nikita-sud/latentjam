@@ -89,6 +89,7 @@
     <string name="snack_track_deleted">Parça silindi</string>
     <string name="snack_track_delete_denied">Bu parçaları silmek için dosya erişimi gerekiyor.</string>
     <string name="snack_track_delete_failed">Dosya silinemedi</string>
+    <string name="snack_tracks_deleted">Silinen: %1$d</string>
     <string name="snack_track_delete_summary">Silinen: %1$d. Erişim reddedilen: %2$d. Başarısız: %3$d. İptal edilen: %4$d.</string>
 
     <!-- =========================================================== for you -->

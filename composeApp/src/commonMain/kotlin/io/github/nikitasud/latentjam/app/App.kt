@@ -161,6 +161,7 @@ import io.github.nikitasud.latentjam.app.generated.resources.snack_track_delete_
 import io.github.nikitasud.latentjam.app.generated.resources.snack_track_delete_failed
 import io.github.nikitasud.latentjam.app.generated.resources.snack_track_delete_summary
 import io.github.nikitasud.latentjam.app.generated.resources.snack_track_deleted
+import io.github.nikitasud.latentjam.app.generated.resources.snack_tracks_deleted
 import io.github.nikitasud.latentjam.app.generated.resources.snack_track_excluded_from_smart
 import io.github.nikitasud.latentjam.app.generated.resources.snack_track_included_in_smart
 import io.github.nikitasud.latentjam.app.generated.resources.snack_removed_from_latentjam
@@ -1891,6 +1892,7 @@ private fun AppShell(
                     )
                     report.denied > 0 -> getString(Res.string.snack_track_delete_denied)
                     report.failed > 0 -> getString(Res.string.snack_track_delete_failed)
+                    report.deleted > 1 -> getString(Res.string.snack_tracks_deleted, report.deleted)
                     else -> getString(Res.string.snack_track_deleted)
                 }
                 message?.let { snackbar.showSnackbar(it) }

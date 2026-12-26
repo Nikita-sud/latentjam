@@ -102,6 +102,7 @@
     <string name="snack_track_deleted">Track deleted</string>
     <string name="snack_track_delete_denied">File access is needed to delete these tracks.</string>
     <string name="snack_track_delete_failed">Could not delete the file</string>
+    <string name="snack_tracks_deleted">Deleted: %1$d</string>
     <string name="snack_track_delete_summary">Deleted: %1$d. Access denied: %2$d. Failed: %3$d. Cancelled: %4$d.</string>
 
     <!-- =========================================================== for you -->

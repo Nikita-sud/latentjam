@@ -91,6 +91,7 @@
     <string name="snack_track_deleted">Lagu dihapus</string>
     <string name="snack_track_delete_denied">Akses berkas diperlukan untuk menghapus lagu-lagu ini.</string>
     <string name="snack_track_delete_failed">Berkas tidak dapat dihapus</string>
+    <string name="snack_tracks_deleted">Dihapus: %1$d</string>
     <string name="snack_track_delete_summary">Dihapus: %1$d. Akses ditolak: %2$d. Gagal: %3$d. Dibatalkan: %4$d.</string>
 
     <!-- =========================================================== for you -->

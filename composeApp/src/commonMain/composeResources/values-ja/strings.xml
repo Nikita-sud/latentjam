@@ -85,6 +85,7 @@
     <string name="snack_track_deleted">曲を削除しました</string>
     <string name="snack_track_delete_denied">これらの曲を削除するにはファイルへのアクセスが必要です。</string>
     <string name="snack_track_delete_failed">ファイルを削除できませんでした</string>
+    <string name="snack_tracks_deleted">削除：%1$d</string>
     <string name="snack_track_delete_summary">削除：%1$d。アクセス拒否：%2$d。失敗：%3$d。キャンセル：%4$d。</string>
 
     <!-- =========================================================== for you -->

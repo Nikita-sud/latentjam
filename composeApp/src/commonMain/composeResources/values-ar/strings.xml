@@ -113,6 +113,7 @@
     <string name="snack_track_deleted">تم حذف المقطع</string>
     <string name="snack_track_delete_denied">يلزم الوصول إلى الملفات لحذف هذه المقاطع.</string>
     <string name="snack_track_delete_failed">تعذّر حذف الملف</string>
+    <string name="snack_tracks_deleted">تم الحذف: %1$d</string>
     <string name="snack_track_delete_summary">تم الحذف: %1$d. رُفض الوصول: %2$d. فشل: %3$d. أُلغي: %4$d.</string>
 
     <!-- =========================================================== for you -->

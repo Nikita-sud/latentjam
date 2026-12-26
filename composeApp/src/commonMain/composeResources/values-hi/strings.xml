@@ -89,6 +89,7 @@
     <string name="snack_track_deleted">गाना मिटाया गया</string>
     <string name="snack_track_delete_denied">इन गानों को हटाने के लिए फ़ाइल एक्सेस चाहिए।</string>
     <string name="snack_track_delete_failed">फ़ाइल हटाई नहीं जा सकी</string>
+    <string name="snack_tracks_deleted">मिटाए गए: %1$d</string>
     <string name="snack_track_delete_summary">मिटाए गए: %1$d। एक्सेस अस्वीकृत: %2$d। विफल: %3$d। रद्द: %4$d।</string>
 
     <!-- =========================================================== for you -->

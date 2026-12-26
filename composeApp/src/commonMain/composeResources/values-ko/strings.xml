@@ -85,6 +85,7 @@
     <string name="snack_track_deleted">곡을 삭제했습니다</string>
     <string name="snack_track_delete_denied">이 곡들을 삭제하려면 파일 접근 권한이 필요합니다.</string>
     <string name="snack_track_delete_failed">파일을 삭제할 수 없습니다</string>
+    <string name="snack_tracks_deleted">삭제: %1$d</string>
     <string name="snack_track_delete_summary">삭제: %1$d. 접근 거부: %2$d. 실패: %3$d. 취소: %4$d.</string>
 
     <!-- =========================================================== for you -->

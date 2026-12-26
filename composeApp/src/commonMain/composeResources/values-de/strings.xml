@@ -99,6 +99,7 @@
     <string name="snack_track_deleted">Titel gelöscht</string>
     <string name="snack_track_delete_denied">Zum Löschen dieser Titel ist Dateizugriff erforderlich.</string>
     <string name="snack_track_delete_failed">Die Datei konnte nicht gelöscht werden</string>
+    <string name="snack_tracks_deleted">Gelöscht: %1$d</string>
     <string name="snack_track_delete_summary">Gelöscht: %1$d. Zugriff verweigert: %2$d. Fehlgeschlagen: %3$d. Abgebrochen: %4$d.</string>
 
     <!-- =========================================================== for you -->

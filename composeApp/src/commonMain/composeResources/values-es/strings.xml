@@ -96,6 +96,7 @@
     <string name="snack_track_deleted">Canción eliminada</string>
     <string name="snack_track_delete_denied">Se necesita acceso a los archivos para borrar estas pistas.</string>
     <string name="snack_track_delete_failed">No se pudo borrar el archivo</string>
+    <string name="snack_tracks_deleted">Eliminados: %1$d</string>
     <string name="snack_track_delete_summary">Eliminados: %1$d. Acceso denegado: %2$d. Errores: %3$d. Cancelados: %4$d.</string>
 
     <!-- =========================================================== for you -->

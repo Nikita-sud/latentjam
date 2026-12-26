@@ -101,6 +101,7 @@
     <string name="snack_track_deleted">השיר נמחק</string>
     <string name="snack_track_delete_denied">נדרשת גישה לקבצים כדי למחוק את השירים האלה.</string>
     <string name="snack_track_delete_failed">לא ניתן למחוק את הקובץ</string>
+    <string name="snack_tracks_deleted">נמחקו: %1$d</string>
     <string name="snack_track_delete_summary">נמחקו: %1$d. הגישה נדחתה: %2$d. נכשלו: %3$d. בוטלו: %4$d.</string>
 
     <!-- =========================================================== for you -->

@@ -101,6 +101,7 @@
     <string name="snack_track_deleted">Utwór usunięty</string>
     <string name="snack_track_delete_denied">Do usunięcia tych utworów potrzebny jest dostęp do plików.</string>
     <string name="snack_track_delete_failed">Nie udało się usunąć pliku</string>
+    <string name="snack_tracks_deleted">Usunięto: %1$d</string>
     <string name="snack_track_delete_summary">Usunięto: %1$d. Odmowa dostępu: %2$d. Błędy: %3$d. Anulowano: %4$d.</string>
 
     <!-- =========================================================== for you -->

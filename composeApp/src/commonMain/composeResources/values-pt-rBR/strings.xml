@@ -96,6 +96,7 @@
     <string name="snack_track_deleted">Música excluída</string>
     <string name="snack_track_delete_denied">É preciso acesso aos arquivos para excluir estas faixas.</string>
     <string name="snack_track_delete_failed">Não foi possível excluir o arquivo</string>
+    <string name="snack_tracks_deleted">Excluídos: %1$d</string>
     <string name="snack_track_delete_summary">Excluídos: %1$d. Acesso negado: %2$d. Falhas: %3$d. Cancelados: %4$d.</string>
 
     <!-- =========================================================== for you -->

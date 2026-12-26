@@ -101,6 +101,7 @@
     <string name="snack_track_deleted">Morceau supprimé</string>
     <string name="snack_track_delete_denied">L’accès aux fichiers est nécessaire pour supprimer ces titres.</string>
     <string name="snack_track_delete_failed">Impossible de supprimer le fichier</string>
+    <string name="snack_tracks_deleted">Supprimés : %1$d</string>
     <string name="snack_track_delete_summary">Supprimés : %1$d. Accès refusé : %2$d. Échecs : %3$d. Annulés : %4$d.</string>
 
     <!-- =========================================================== for you -->
