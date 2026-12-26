@@ -4,9 +4,7 @@
  */
 package io.github.nikitasud.latentjam.app
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateMapOf
 import io.github.nikitasud.latentjam.library.FolderNode
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
@@ -19,13 +17,28 @@ import io.github.nikitasud.latentjam.smart.TrackId
  */
 internal object RootSelectAll {
     /**
-     * The folder the Folders tree shows, told by the tree while it is composed; null in the list view. Kept here
-     * because the tree's place is the page's own, and the bar that holds "Select all" is the app shell's.
+     * The folder the Folders tree shows in each window (its lifecycle owner), told by the tree while it is composed;
+     * none in the list view. Kept here because the tree's place is the page's own, and the bar that holds "Select
+     * all" is the app shell's. By window, as a file opened from elsewhere may bring a second one, and "Select all"
+     * in the first took the folder open there, or the whole library once it was closed.
      */
-    var treeFolder: FolderNode? by mutableStateOf(null)
+    private val treeFolders = mutableStateMapOf<Any, FolderNode>()
 
-    fun tracks(tab: StartPage, songs: List<TrackDescriptor>, albumTabTracks: List<TrackDescriptor>): List<TrackDescriptor> =
-        selectAllTracks(tab, songs, albumTabTracks, if (tab == StartPage.FOLDERS) treeFolder?.allTracks() else null)
+    fun show(window: Any, folder: FolderNode) {
+        treeFolders[window] = folder
+    }
+
+    fun leave(window: Any, folder: FolderNode) {
+        if (treeFolders[window] === folder) treeFolders.remove(window)
+    }
+
+    fun tracks(
+        window: Any,
+        tab: StartPage,
+        songs: List<TrackDescriptor>,
+        albumTabTracks: List<TrackDescriptor>,
+    ): List<TrackDescriptor> =
+        selectAllTracks(tab, songs, albumTabTracks, if (tab == StartPage.FOLDERS) treeFolders[window]?.allTracks() else null)
 }
 
 /** The tracks "Select all" selects on [tab]: see [RootSelectAll]. */

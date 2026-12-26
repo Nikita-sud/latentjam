@@ -4,6 +4,7 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import io.github.nikitasud.latentjam.library.FolderTree
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlin.test.Test
@@ -41,6 +42,22 @@ internal class RootSelectAllTest {
         assertEquals(songs, selectAllTracks(StartPage.FOLDERS, songs, albumTab, treeFolder = null))
         assertEquals(songs, selectAllTracks(StartPage.TRACKS, songs, albumTab, treeFolder = rock))
         assertEquals(songs, selectAllTracks(StartPage.ARTISTS, songs, albumTab, treeFolder = null))
+    }
+
+    @Test
+    fun selectAllTakesTheFolderOfItsOwnWindow() {
+        fun folder(vararg tracks: TrackDescriptor) = FolderTree.build(tracks.toList(), compareBy { it.id.value }).root
+        val rock = folder(inAlbumA, alsoInAlbumA)
+        val jazz = folder(inAlbumB)
+        val first = Any()
+        val second = Any()
+        RootSelectAll.show(first, rock)
+        RootSelectAll.show(second, jazz)
+        assertEquals(rock.allTracks(), RootSelectAll.tracks(first, StartPage.FOLDERS, songs, albumTab))
+        RootSelectAll.leave(second, jazz)
+        assertEquals(rock.allTracks(), RootSelectAll.tracks(first, StartPage.FOLDERS, songs, albumTab))
+        assertEquals(songs, RootSelectAll.tracks(second, StartPage.FOLDERS, songs, albumTab))
+        RootSelectAll.leave(first, rock)
     }
 
     @Test

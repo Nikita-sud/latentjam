@@ -4,6 +4,7 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.nikitasud.latentjam.history.PickSurface
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
@@ -488,9 +489,10 @@ private fun FolderTreeBrowser(
     val shown = tree ?: return
     val current = shown.nearest(placeKey)
     // For the app bar's "Select all", which covers this folder and not the library (RootSelectAll).
-    DisposableEffect(current) {
-        RootSelectAll.treeFolder = current
-        onDispose { if (RootSelectAll.treeFolder === current) RootSelectAll.treeFolder = null }
+    val window = LocalLifecycleOwner.current
+    DisposableEffect(window, current) {
+        RootSelectAll.show(window, current)
+        onDispose { RootSelectAll.leave(window, current) }
     }
     val trail = remember(shown, current) { shown.trail(current) }
     val parent = trail.getOrNull(trail.size - 2)

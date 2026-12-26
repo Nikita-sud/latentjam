@@ -2520,7 +2520,7 @@ private fun AppShell(
                                         count = selectedTrackIds.size,
                                         allSelected = selectionMode && allSelected(
                                             selectedTrackIds,
-                                            RootSelectAll.tracks(selectedTab, catalog?.songs.orEmpty(), albumTabTracks),
+                                            RootSelectAll.tracks(LocalLifecycleOwner.current, selectedTab, catalog?.songs.orEmpty(), albumTabTracks),
                                         ),
                                         commands = selectionCommands,
                                     ),
@@ -2538,6 +2538,7 @@ private fun AppShell(
                                         ),
                                 ) {
                                 if (bar.selecting) {
+                                    val window = LocalLifecycleOwner.current
                                     SelectionTopAppBar(
                                         count = bar.count,
                                         allSelected = bar.allSelected,
@@ -2546,7 +2547,7 @@ private fun AppShell(
                                         onToggleAll = {
                                             updateTrackSelection(toggledAll(
                                                 selectedTrackIds,
-                                                RootSelectAll.tracks(selectedTab, catalog?.songs.orEmpty(), albumTabTracks),
+                                                RootSelectAll.tracks(window, selectedTab, catalog?.songs.orEmpty(), albumTabTracks),
                                             ))
                                         },
                                     )
