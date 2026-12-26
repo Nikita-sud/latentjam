@@ -636,8 +636,8 @@ private fun AppShell(
         /**
          * Everything finished saves change outside the files (spec §6.5). [edits] pairs each edit's
          * tracks, as the library held them before the save, with its result; [results] are all the
-         * saves, recoveries included. First SMART's carry-overs, before the reload that would
-         * otherwise start a sync without them. Then the saved covers, which the library must know of
+         * saves, recoveries included. SMART's carry-overs are not among it: the coordinator stores
+         * them as it delivers a save ([TagWriteCoordinator.onSaved]). First the saved covers, which the library must know of
          * before it reloads: Android's covers are per album, and only a recorded one is the song's
          * own; and the kept ones, so the reload need not re-read those files. Then one library
          * reload, unless no file changed and no recorded cover changed what it shows. Then the queue
@@ -645,7 +645,7 @@ private fun AppShell(
          * no cover is to be recorded; else the job.
          *
          * On the app's scope, not this composition's: an Activity recreated within the second this
-         * takes (a rotation) would otherwise cancel it, leaving the carry-overs and covers unstored
+         * takes (a rotation) would otherwise cancel it, leaving the covers unstored
          * and the queue on the old descriptors. Those are process-wide, so they finish whatever happens
          * to this composition. The library and the open page are this composition's; a new one
          * loads its own library at start, after the save, and opens no page from before.
@@ -658,9 +658,6 @@ private fun AppShell(
             val followUp = TagSaveFollowUp(edits, results, access::keyOf, library.recordsCovers)
             if (!followUp.needed) return null
             return AppGraph.appScope.launch(Dispatchers.Main) {
-                for ((saved, result) in edits) {
-                    AppGraph.audioCarryOvers.add(audioCarryOversOf(saved, result, access::keyOf))
-                }
                 var recorded = false
                 for ((ids, cover) in followUp.covers) {
                     if (library.coverSaved(ids, cover)) recorded = true
@@ -4689,14 +4686,12 @@ private fun AppShell(
         LaunchedEffect(unclaimedTagReports, tagEditorOpen, libraryLoaded) {
             val access = tagAccess ?: return@LaunchedEffect
             // An open editor claims its own report; the others wait until it closes. And until the
-            // library has loaded: the carry-overs are resolved from it, and a report restored at a
-            // cold start arrives before it.
+            // library has loaded: the covers are recorded by it, and a report restored at a cold
+            // start arrives before it.
             if (tagEditorOpen || unclaimedTagReports.isEmpty() || !libraryLoaded) return@LaunchedEffect
             val reports = unclaimedTagReports
             reports.forEach(access.coordinator::acknowledge)
             val results = reports.map { it to TagSaveResult.of(it, access.readOnlyIsMusicLibrary) }
-            // For the covers. The revision each file had before its save, which SMART's carry-overs are keyed by,
-            // is in the report: this library may have been read after the files were written.
             val held = tracks.orEmpty()
             val edits = results
                 .filter { (report, _) -> report.kind == TagWriteKind.EDIT }

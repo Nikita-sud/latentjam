@@ -81,7 +81,6 @@ internal data class TagWriteReport(
     val id: Long = 0,
     val cover: CoverEdit = CoverEdit.Keep,
     val changedBeforeRestart: Set<String> = emptySet(),
-    val origins: Map<String, TagSaveOrigin> = emptyMap(),
 )
 
 /**

@@ -14,7 +14,7 @@ import kotlinx.coroutines.sync.withLock
 /**
  * Carry-overs waiting for the index sync that applies them (spec §6.5), kept across restarts: the
  * sync may come at the next launch. One per track; a newer save of the track replaces the older.
- * A carry-over whose rescan has not landed after [MAX_WAITS] syncs is dropped. The worst case is
+ * A carry-over whose rescan has not landed after [MAX_WAITS] syncs that listed the song is dropped. The worst case is
  * one re-analysis, never a vector kept for audio that changed.
  */
 internal class AudioCarryOverStore(
@@ -37,11 +37,24 @@ internal class AudioCarryOverStore(
 
     suspend fun pending(): List<AudioCarryOver> = mutex.withLock { loaded().values.map { it.carry } }
 
-    /** Records what a sync did with [offered]; a carry-over replaced by a newer save meanwhile is left alone. */
-    suspend fun settle(offered: List<AudioCarryOver>, result: AudioCarryOverResult) = mutex.withLock {
+    /**
+     * Records what a sync did with [offered]; a carry-over replaced by a newer save meanwhile is left alone. A song
+     * the sync's library did not list ([listed]: hidden, its source off) keeps its analysis as it is, and so its
+     * carry-over too, with no wait counted; until it is [gone] from the device.
+     */
+    suspend fun settle(
+        offered: List<AudioCarryOver>,
+        result: AudioCarryOverResult,
+        listed: Set<TrackId>,
+        gone: (TrackId) -> Boolean,
+    ) = mutex.withLock {
         val map = loaded()
         for (carry in offered) {
             val entry = map[carry.trackId]?.takeIf { it.carry == carry } ?: continue
+            if (carry.trackId !in listed) {
+                if (gone(carry.trackId)) map.remove(carry.trackId)
+                continue
+            }
             if (carry.trackId in result.settled || entry.waits + 1 >= MAX_WAITS) {
                 map.remove(carry.trackId)
             } else {
@@ -91,23 +104,5 @@ internal class AudioCarryOverStore(
         const val NULL = "n"
         const val VALUE = "s"
         const val MAX_WAITS = 3
-    }
-}
-
-/**
- * What a finished save lets SMART keep: every file written, with its new length, keyed by its track. The save's own
- * note of that track goes before [tracks], which may be read after the file was written, or not hold a hidden song.
- */
-internal fun audioCarryOversOf(
-    tracks: List<TrackDescriptor>,
-    result: TagSaveResult,
-    keyOf: (TrackDescriptor) -> String?,
-): List<AudioCarryOver> {
-    val written = result.entries.filter { it.status == FileWriteStatus.SAVED && it.newLength != null }
-    val held = HashMap<String, TrackDescriptor>()
-    if (written.any { it.origin == null }) for (track in tracks) keyOf(track)?.let { held.getOrPut(it) { track } }
-    return written.mapNotNull { entry ->
-        val origin = entry.origin ?: held[entry.key]?.let { TagSaveOrigin(it.id, it.sourceRevision) } ?: return@mapNotNull null
-        AudioCarryOver(origin.id, origin.revision, entry.newLength!!)
     }
 }

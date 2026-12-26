@@ -108,7 +108,6 @@ internal data class TagSaveEntry(
     val newLength: Long? = null,
     val problem: TagProblem? = null,
     val changedBeforeRestart: Boolean = false,
-    val origin: TagSaveOrigin? = null,
 ) {
     val saved: Boolean get() = problem == null
 }
@@ -151,7 +150,6 @@ internal data class TagSaveResult(
                     newLength = result.newLength,
                     problem = tagProblemOf(result.status, result.refusal, readOnlyIsMusicLibrary),
                     changedBeforeRestart = result.key in report.changedBeforeRestart,
-                    origin = report.origins[result.key],
                 )
             },
             cover = report.cover,

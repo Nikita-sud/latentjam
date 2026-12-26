@@ -505,7 +505,7 @@ object AppGraph {
     internal val settingsOrNull: AppSettings?
         get() = koinApp?.koin?.getOrNull()
 
-    /** What the tag saves still queued, running or not yet reported have written so far ([TagWriteCoordinator.carryOvers]). */
+    /** What the tag saves still queued, running or not yet delivered have written so far ([TagWriteCoordinator.carryOvers]). */
     @kotlin.concurrent.Volatile
     internal var heldTagSaves: suspend () -> List<io.github.nikitasud.latentjam.smart.AudioCarryOver> = { emptyList() }
 
@@ -732,7 +732,10 @@ object AppGraph {
                 audioCarryOvers.add(heldTagSaves())
                 val carryOvers = audioCarryOvers.pending()
                 if (carryOvers.isNotEmpty()) {
-                    audioCarryOvers.settle(carryOvers, engine.carryOverAudio(tracks, carryOvers))
+                    val listed = tracks.mapTo(HashSet(tracks.size * 2)) { it.id }
+                    audioCarryOvers.settle(carryOvers, engine.carryOverAudio(tracks, carryOvers), listed) {
+                        librarySnapshotAuthoritative && it !in notShown
+                    }
                 }
                 engine.synchronizeLibrary(
                     library = tracks,

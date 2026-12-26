@@ -53,6 +53,9 @@ internal class TagWriteCoordinatorTest {
         /** The files the coordinator said were written anew, in the order it said so. */
         val rewritten = ArrayList<String>()
 
+        /** What SMART was told it may keep, in the order it was told. */
+        val carried = ArrayList<AudioCarryOver>()
+
         // A child of the test's background scope, so a recreation cancels this owner and not the test.
         val scope = CoroutineScope(
             test.backgroundScope.coroutineContext + Job(test.backgroundScope.coroutineContext[Job]) +
@@ -61,7 +64,7 @@ internal class TagWriteCoordinatorTest {
         val coordinator = TagWriteCoordinator(backend, scope, StandardTestDispatcher(test.testScheduler), restored, {
             if (failSave(it)) throw IllegalStateException("the checkpoint could not be written")
             saved = it
-        }, checkpoints = checkpoints, onRewritten = { rewritten += it })
+        }, checkpoints = checkpoints, onRewritten = { rewritten += it }, onSaved = { carried += it })
         val reports = ArrayList<TagWriteReport>()
 
         fun enqueue(keys: List<String>, edits: TagEdits): Long {
@@ -354,17 +357,38 @@ internal class TagWriteCoordinatorTest {
         backgroundScope.launch { asked = next.coordinator.carryOvers() }
         runCurrent()
         assertEquals(expected(), asked)
-        // Handed out with no editor left: the report says the same, whatever the library holds by now.
+        // Handed out with no editor left: said at once, not when somebody takes the report.
         next.deliver()
-        val report = next.coordinator.unclaimed.value.single()
-        backgroundScope.launch { asked = next.coordinator.carryOvers() }
-        runCurrent()
-        assertEquals(expected(), asked)
-        val reread = listOf(TrackDescriptor(TrackId("1\n|"), audioUri = "a", sourceRevision = "after"))
-        assertEquals(expected(), audioCarryOversOf(reread, TagSaveResult.of(report, false)) { it.audioUri })
-        next.coordinator.acknowledge(report)
+        assertNotNull(next.coordinator.unclaimed.value.single())
+        assertEquals(expected(), next.carried)
         runCurrent()
         assertTrue(backend.stashNames().isEmpty())
+    }
+
+    @Test
+    fun ofTwoSavesOfOneFileTheNewerIsNamedLastWhoeverTakesTheirReports() = runTest {
+        val backend = TestTagWriteBackend(TagWriteStrategy.NO_CONSENT)
+        backend.files.put("a", testMp3())
+        val harness = Harness(backend, this)
+        val origins = mapOf("a" to TagSaveOrigin(TrackId("1"), "before"))
+        // The first has no screen any more; the second has its editor.
+        val first = assertNotNull(harness.coordinator.enqueue(listOf("a"), TagEdits(title = "New"), origins))
+        val long = "Long ".repeat(400)
+        val second = assertNotNull(harness.coordinator.enqueue(listOf("a"), TagEdits(title = long), origins))
+        harness.coordinator.listen(second) { harness.reports += it }
+        runCurrent()
+        harness.deliver()
+        runCurrent()
+        val shorter = backend.files.bytes("a").size.toLong()
+        if (harness.coordinator.completed.value != null) harness.deliver()
+        runCurrent()
+        assertEquals(first, harness.coordinator.unclaimed.value.single().id)
+        assertEquals(second, harness.reports.single().id)
+        assertEquals(backend.files.bytes("a").size.toLong(), harness.carried.last().newLength)
+        assertEquals(2, harness.carried.size)
+        assertTrue(harness.carried.first().newLength <= shorter)
+        harness.coordinator.acknowledge(harness.coordinator.unclaimed.value.single())
+        assertEquals(2, harness.carried.size)
     }
 
     @Test

@@ -183,16 +183,13 @@ private fun TrackInfoSheetContent(
         baselineDraft.forget()
     }
 
-    // The track's revision when Save was tapped, kept across recreation (see onSaved).
-    var tappedRevision by rememberSaveable(track.id.value) { mutableStateOf<String?>(null) }
-    var revisionTapped by rememberSaveable(track.id.value) { mutableStateOf(false) }
     val saver = rememberTagSaver { result ->
         val entry = result.entries.singleOrNull()
         when {
             entry == null -> failure = if (result.lost) TagProblem.LOST else TagProblem.FAILED
             entry.saved -> {
                 forgetEdit()
-                onSaved(if (revisionTapped) track.asSavedFrom(tappedRevision) else track, result)
+                onSaved(track, result)
                 onDismiss()
             }
             // The user closed the system's permission dialog. They know they did.
@@ -526,8 +523,6 @@ private fun TrackInfoSheetContent(
                             focus.clearFocus()
                             keyboard?.hide()
                             failure = null
-                            tappedRevision = track.sourceRevision
-                            revisionTapped = true
                             starting = true
                             scope.launch {
                                 try {

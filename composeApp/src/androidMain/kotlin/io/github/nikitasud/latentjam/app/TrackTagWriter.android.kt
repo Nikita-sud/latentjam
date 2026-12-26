@@ -108,6 +108,7 @@ internal object AndroidTagWrites {
             save = checkpoints::save,
             // A file's key here is the address the player opens it by.
             onRewritten = { key -> AppGraph.appScope.launch { AppGraph.playback.rereadFiles(setOf(key)) } },
+            onSaved = { saved -> AppGraph.appScope.launch(Dispatchers.Main) { AppGraph.audioCarryOvers.add(saved) } },
         )
         coordinator = created
         // Eagerly but off the main thread. A save that comes first prepares the store itself.

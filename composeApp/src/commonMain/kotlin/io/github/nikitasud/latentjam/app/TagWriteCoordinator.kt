@@ -209,6 +209,12 @@ internal class TagWriteCoordinator<C>(
      * request and with no screen needed, so a player that has the file open can read it again.
      */
     private val onRewritten: (key: String) -> Unit = {},
+    /**
+     * What SMART may keep of a finished request's files, called as the request is delivered, whoever takes its report
+     * and however late: requests are delivered in the order they were written, so of two saves of one file the newer
+     * is always named last.
+     */
+    private val onSaved: (List<AudioCarryOver>) -> Unit = {},
 ) {
     /** The restored checkpoint; its keys and covers are read on [io] before anything runs. */
     private val saved = parseTagWriteCheckpoint(restored)
@@ -463,7 +469,7 @@ internal class TagWriteCoordinator<C>(
     fun deliver(id: Long) {
         val first = requests.firstOrNull() ?: return
         if (first.id != id || first.stage != TagWriteStage.COMPLETE) return
-        val report = TagWriteReport(first.kind, first.results, first.id, first.edits.cover, first.changedBeforeRestart, first.origins)
+        val report = TagWriteReport(first.kind, first.results, first.id, first.edits.cover, first.changedBeforeRestart)
         requests = requests.drop(1)
         mutableCompleted.value = null
         checkpoint()
@@ -486,31 +492,29 @@ internal class TagWriteCoordinator<C>(
                 tried.mapTo(HashSet()) { it.key } +
                 tried.filter { it.status == FileWriteStatus.MISSING }.map { it.key }
         }
+        carryOversOf(first).takeIf { it.isNotEmpty() }?.let { carried -> safely { onSaved(carried) } }
         val listener = listeners.remove(id)
         if (listener != null) listener(report) else mutableUnclaimed.value = mutableUnclaimed.value + report
         resume()
     }
 
     /**
-     * What the saves here have written so far, for whoever is about to compare SMART's analyses with the library: a
+     * What the saves not yet delivered ([onSaved]) have written so far, for whoever is about to compare SMART's analyses with the library: a
      * file read again with its new revision has its analysis dropped unless it is known to be a tag save's. The report
      * says it too late where the screen that started the save is gone, as the next one reads the library first.
      */
     suspend fun carryOvers(): List<AudioCarryOver> {
         restoredSignal.await()
         return withContext(scope.coroutineContext.minusKey(Job)) {
-            val carried = LinkedHashMap<TrackId, AudioCarryOver>()
-            fun note(results: List<FileWriteResult>, origins: Map<String, TagSaveOrigin>) {
-                for (result in results) {
-                    if (result.status != FileWriteStatus.SAVED) continue
-                    val origin = origins[result.key] ?: continue
-                    carried[origin.id] = AudioCarryOver(origin.id, origin.revision, result.newLength ?: continue)
-                }
-            }
-            for (report in mutableUnclaimed.value) note(report.results, report.origins)
-            for (request in requests) note(request.results, request.origins)
-            carried.values.toList()
+            requests.flatMap(::carryOversOf)
         }
+    }
+
+    private fun carryOversOf(request: TagWriteRequest): List<AudioCarryOver> = request.results.mapNotNull { result ->
+        val origin = request.origins[result.key]
+        val length = result.newLength
+        if (result.status != FileWriteStatus.SAVED || origin == null || length == null) return@mapNotNull null
+        AudioCarryOver(origin.id, origin.revision, length)
     }
 
     /** Activity results arrive before the host resumes; none after a recreation means the dialog is gone. */

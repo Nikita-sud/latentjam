@@ -130,6 +130,7 @@ private object IosTagWrites {
             Dispatchers.IO,
             restored = readCheckpoint(state),
             save = { saved -> writeCheckpoint(state, saved) },
+            onSaved = { saved -> AppGraph.appScope.launch(Dispatchers.Main) { AppGraph.audioCarryOvers.add(saved) } },
         ).also { keepRunningInBackground(it, scope) }
     }
 }
