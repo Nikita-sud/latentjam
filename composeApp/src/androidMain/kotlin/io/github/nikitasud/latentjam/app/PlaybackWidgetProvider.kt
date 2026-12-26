@@ -30,6 +30,7 @@ import android.view.View
 import android.widget.RemoteViews
 import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.LayoutDirection
 import io.github.nikitasud.latentjam.app.shared.R
 import io.github.nikitasud.latentjam.playback.MediaBrowseRegistry
 import io.github.nikitasud.latentjam.playback.PlaybackController
@@ -529,7 +530,9 @@ private fun buildViews(
         views.setTextViewText(
             R.id.widget_next_title,
             snapshot.nextTitle?.takeIf(String::isNotBlank)?.let { title ->
-                "${context.getString(R.string.widget_next_up)} · $title"
+                val rtl = context.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+                "${context.getString(R.string.widget_next_up)} · " +
+                    bidiWrap(title, if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr)
             } ?: context.getString(R.string.widget_next_up),
         )
         // During a phone call the transport still means to play, so the button stays, but nothing advances.
