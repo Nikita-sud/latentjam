@@ -100,6 +100,31 @@ internal class DuplicateMergeActionTest {
     }
 
     @Test
+    fun whatACopyGotWhileItWasMergedGoesToTheKeptTrackToo() = runTest {
+        val keep = track("1")
+        val other = track("2")
+        val playlists = DefaultPlaylists(PlaylistMemory())
+        val mix = playlists.create("Mix", emptyList())
+        val favorites = DefaultFavorites(FavoritesMemory())
+        val history = historyOf(listen("2", 1_000))
+        performDuplicateMerge(
+            listOf(selection(keep, other)), false, playlists, favorites, history,
+            // The copy plays on: its play ends, and the player's heart and "Add to playlist" are pressed.
+            onHideTracks = {
+                history.record(listen("2", 2_000))
+                favorites.replace(listOf(other.id))
+                playlists.replaceTracksIfUnchanged(mix.id, emptyList(), listOf(other.id))
+            },
+            onDeleteTracks = { error("must not delete") },
+            onDataChanged = {},
+            mayKeepOnly = { _, _ -> true },
+        )
+        assertEquals(listOf(listen("1", 1_000), listen("1", 2_000)), history.allEvents())
+        assertEquals(listOf(keep.id), favorites.all())
+        assertEquals(listOf(keep.id.value), playlists.all().single().trackIds)
+    }
+
+    @Test
     fun nativeRequestFailureIsReportedAfterPublishingSafeReferences() = runTest {
         val keep = track("1")
         val other = track("2")

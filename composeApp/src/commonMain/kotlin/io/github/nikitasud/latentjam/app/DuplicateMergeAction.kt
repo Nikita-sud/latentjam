@@ -132,6 +132,26 @@ internal suspend fun performDuplicateMerge(
         withContext(NonCancellable) {
             // Best effort: the references are moved whatever becomes of remembering where from.
             if (merged.isNotEmpty()) runCatching { onCopiesMerged(merged.distinct()) }
+            if (failure == null) {
+                // A copy that plays on got its play, a heart or a playlist row under its own id until just now, when
+                // where it went was remembered. Best effort as well: what the merge promised is done.
+                for ((group, survivor) in standing) runCatching {
+                    mergeDuplicateGroup(
+                        group = group.copies.map { it.track },
+                        survivor = survivor.track,
+                        playlists = playlists,
+                        favorites = favorites,
+                        history = listensLater,
+                        favoriteTimes = favoriteTimes,
+                        onHideTrack = {},
+                    )
+                }
+                runCatching {
+                    withContext(Dispatchers.Default) {
+                        listensMoved += history.moveListens(listensDue.asReversed().associate { (copy, kept) -> copy.id to kept })
+                    }
+                }
+            }
             if (failure != null && !hiding && losers.isNotEmpty()) {
                 runCatching { onCopiesStay(losers.mapTo(HashSet()) { it.id }) }
             }
