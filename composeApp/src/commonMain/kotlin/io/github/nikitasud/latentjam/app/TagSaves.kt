@@ -210,7 +210,7 @@ internal class TagSaver(
             )
             else -> {
                 val origins = HashMap<String, TagSaveOrigin>()
-                for (track in tracks) access.keyOf(track)?.let { origins.getOrPut(it) { TagSaveOrigin(track.id, track.sourceRevision) } }
+                for (track in tracks) access.keyOf(track)?.let { origins.getOrPut(it) { TagSaveOrigin(track.id, track.sourceRevision, track.sizeBytes) } }
                 val id = access.coordinator.enqueue(keys, edits, origins)
                 if (id == null) {
                     finish(keys.map { TagSaveEntry(it, FileWriteStatus.FAILED, problem = TagProblem.FAILED) })

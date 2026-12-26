@@ -214,7 +214,7 @@ internal class TagWriteCoordinator<C>(
      * and however late: requests are delivered in the order they were written, so of two saves of one file the newer
      * is always named last.
      */
-    private val onSaved: (List<AudioCarryOver>) -> Unit = {},
+    private val onSaved: (List<SavedAudio>) -> Unit = {},
 ) {
     /** The restored checkpoint; its keys and covers are read on [io] before anything runs. */
     private val saved = parseTagWriteCheckpoint(restored)
@@ -503,18 +503,18 @@ internal class TagWriteCoordinator<C>(
      * file read again with its new revision has its analysis dropped unless it is known to be a tag save's. The report
      * says it too late where the screen that started the save is gone, as the next one reads the library first.
      */
-    suspend fun carryOvers(): List<AudioCarryOver> {
+    suspend fun carryOvers(): List<SavedAudio> {
         restoredSignal.await()
         return withContext(scope.coroutineContext.minusKey(Job)) {
             requests.flatMap(::carryOversOf)
         }
     }
 
-    private fun carryOversOf(request: TagWriteRequest): List<AudioCarryOver> = request.results.mapNotNull { result ->
+    private fun carryOversOf(request: TagWriteRequest): List<SavedAudio> = request.results.mapNotNull { result ->
         val origin = request.origins[result.key]
         val length = result.newLength
         if (result.status != FileWriteStatus.SAVED || origin == null || length == null) return@mapNotNull null
-        AudioCarryOver(origin.id, origin.revision, length)
+        SavedAudio(AudioCarryOver(origin.id, origin.revision, length), origin.length)
     }
 
     /** Activity results arrive before the host resumes; none after a recreation means the dialog is gone. */
@@ -1073,17 +1073,17 @@ private fun textName(id: Long): String = "text-$id"
 
 private fun originsName(id: Long): String = "origins-$id"
 
-/** Two strings a key, in the order of [keys]: its track and the revision; a key of no known track has an empty one. */
+/** Three strings a key, in the order of [keys]: its track, the revision and the length; a key of no known track has an empty one. */
 private fun encodeOrigins(keys: List<String>, origins: Map<String, TagSaveOrigin>): ByteArray =
-    encodeTagWriteKeys(keys.flatMap { key -> origins[key].let { listOf(it?.id?.value.orEmpty(), encodeText(it?.revision)) } })
+    encodeTagWriteKeys(keys.flatMap { key -> origins[key].let { listOf(it?.id?.value.orEmpty(), encodeText(it?.revision), it?.length?.toString().orEmpty()) } })
 
 /** None when the file is lost or is not one: the songs are then analysed once more, and nothing else. */
 private fun decodeOrigins(keys: List<String>, bytes: ByteArray?): Map<String, TagSaveOrigin> = try {
     val values = bytes?.let(::decodeTagWriteKeys).orEmpty()
-    if (values.size != keys.size * 2) emptyMap() else buildMap {
+    if (values.size != keys.size * 3) emptyMap() else buildMap {
         keys.forEachIndexed { index, key ->
-            val id = values[index * 2]
-            if (id.isNotEmpty()) put(key, TagSaveOrigin(TrackId(id), decodeText(values[index * 2 + 1])))
+            val id = values[index * 3]
+            if (id.isNotEmpty()) put(key, TagSaveOrigin(TrackId(id), decodeText(values[index * 3 + 1]), values[index * 3 + 2].toLongOrNull()))
         }
     }
 } catch (_: IllegalStateException) {

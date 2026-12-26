@@ -11,9 +11,13 @@ import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+/** A finished tag save of one file; [startLength]: how long the file was as the library knew it when the save was asked for. */
+internal data class SavedAudio(val carry: AudioCarryOver, val startLength: Long? = null)
+
 /**
  * Carry-overs waiting for the index sync that applies them (spec §6.5), kept across restarts: the
- * sync may come at the next launch. One per track; a newer save of the track replaces the older.
+ * sync may come at the next launch. One per track; a newer save of the track replaces the older, or goes on from
+ * it where it began with the file the older one wrote.
  * A carry-over whose rescan has not landed after [MAX_WAITS] syncs that listed the song is dropped. The worst case is
  * one re-analysis, never a vector kept for audio that changed.
  */
@@ -21,16 +25,24 @@ internal class AudioCarryOverStore(
     private val read: () -> String?,
     private val write: (String) -> Unit,
 ) {
-    private class Entry(val carry: AudioCarryOver, val waits: Int)
+    /** [last]: the save it was made of, which may be named again; not kept across restarts. */
+    private class Entry(val carry: AudioCarryOver, val waits: Int, val last: SavedAudio? = null)
 
     private val mutex = Mutex()
     private var entries: LinkedHashMap<TrackId, Entry>? = null
 
-    suspend fun add(carryOvers: List<AudioCarryOver>) {
-        if (carryOvers.isEmpty()) return
+    suspend fun add(saves: List<SavedAudio>) {
+        if (saves.isEmpty()) return
         mutex.withLock {
             val map = loaded()
-            carryOvers.forEach { map[it.trackId] = Entry(it, 0) }
+            for (saved in saves) {
+                val waiting = map[saved.carry.trackId]
+                if (waiting != null && waiting.last == saved) continue
+                // No sync has used the older one yet: the analysis is still named by the revision before both.
+                val goesOn = waiting != null && saved.startLength == waiting.carry.newLength
+                val carry = if (goesOn) saved.carry.copy(oldRevision = waiting.carry.oldRevision) else saved.carry
+                map[carry.trackId] = Entry(carry, 0, saved)
+            }
             save(map)
         }
     }
@@ -58,7 +70,7 @@ internal class AudioCarryOverStore(
             if (carry.trackId in result.settled || entry.waits + 1 >= MAX_WAITS) {
                 map.remove(carry.trackId)
             } else {
-                map[carry.trackId] = Entry(carry, entry.waits + 1)
+                map[carry.trackId] = Entry(carry, entry.waits + 1, entry.last)
             }
         }
         save(map)

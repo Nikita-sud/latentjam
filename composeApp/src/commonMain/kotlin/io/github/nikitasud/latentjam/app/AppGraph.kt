@@ -507,7 +507,7 @@ object AppGraph {
 
     /** What the tag saves still queued, running or not yet delivered have written so far ([TagWriteCoordinator.carryOvers]). */
     @kotlin.concurrent.Volatile
-    internal var heldTagSaves: suspend () -> List<io.github.nikitasud.latentjam.smart.AudioCarryOver> = { emptyList() }
+    internal var heldTagSaves: suspend () -> List<SavedAudio> = { emptyList() }
 
     /** Verified tag edits whose songs keep their audio analysis at the next index sync (spec §6.5). */
     internal val audioCarryOvers: AudioCarryOverStore by lazy {

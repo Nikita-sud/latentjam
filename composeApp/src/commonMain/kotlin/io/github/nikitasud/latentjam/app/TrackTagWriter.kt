@@ -84,7 +84,7 @@ internal data class TagWriteReport(
 )
 
 /**
- * The track a file was, and the revision it had, when its save was asked for: what SMART's analysis of it is kept
+ * The track a file was, and the revision and length it had, when its save was asked for: what SMART's analysis of it is kept
  * under. The library cannot tell afterwards, once it has read the written file.
  */
-internal data class TagSaveOrigin(val id: TrackId, val revision: String?)
+internal data class TagSaveOrigin(val id: TrackId, val revision: String?, val length: Long? = null)

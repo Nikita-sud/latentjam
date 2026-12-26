@@ -54,7 +54,7 @@ internal class TagWriteCoordinatorTest {
         val rewritten = ArrayList<String>()
 
         /** What SMART was told it may keep, in the order it was told. */
-        val carried = ArrayList<AudioCarryOver>()
+        val carried = ArrayList<SavedAudio>()
 
         // A child of the test's background scope, so a recreation cancels this owner and not the test.
         val scope = CoroutineScope(
@@ -333,10 +333,10 @@ internal class TagWriteCoordinatorTest {
         val backend = TestTagWriteBackend(TagWriteStrategy.SYSTEM_WRITE_REQUEST)
         listOf("a", "b").forEach { backend.files.put(it, testMp3()) }
         val first = Harness(backend, this)
-        val origins = mapOf("a" to TagSaveOrigin(TrackId("1\n|"), "before"), "b" to TagSaveOrigin(TrackId("2"), null))
+        val origins = mapOf("a" to TagSaveOrigin(TrackId("1\n|"), "before", 7), "b" to TagSaveOrigin(TrackId("2"), null))
         assertNotNull(first.coordinator.enqueue(listOf("a", "b"), TagEdits(title = "New"), origins))
         runCurrent()
-        var asked: List<AudioCarryOver>? = null
+        var asked: List<SavedAudio>? = null
         backgroundScope.launch { asked = first.coordinator.carryOvers() }
         runCurrent()
         assertEquals(emptyList(), asked)
@@ -349,8 +349,8 @@ internal class TagWriteCoordinatorTest {
         next.approvePrompt()
         runCurrent()
         fun expected() = listOf(
-            AudioCarryOver(TrackId("1\n|"), "before", backend.files.bytes("a").size.toLong()),
-            AudioCarryOver(TrackId("2"), null, backend.files.bytes("b").size.toLong()),
+            SavedAudio(AudioCarryOver(TrackId("1\n|"), "before", backend.files.bytes("a").size.toLong()), 7),
+            SavedAudio(AudioCarryOver(TrackId("2"), null, backend.files.bytes("b").size.toLong())),
         )
         // Finished, and no screen has taken it.
         assertNotNull(next.coordinator.completed.value)
@@ -384,9 +384,9 @@ internal class TagWriteCoordinatorTest {
         runCurrent()
         assertEquals(first, harness.coordinator.unclaimed.value.single().id)
         assertEquals(second, harness.reports.single().id)
-        assertEquals(backend.files.bytes("a").size.toLong(), harness.carried.last().newLength)
+        assertEquals(backend.files.bytes("a").size.toLong(), harness.carried.last().carry.newLength)
         assertEquals(2, harness.carried.size)
-        assertTrue(harness.carried.first().newLength <= shorter)
+        assertTrue(harness.carried.first().carry.newLength <= shorter)
         harness.coordinator.acknowledge(harness.coordinator.unclaimed.value.single())
         assertEquals(2, harness.carried.size)
     }
