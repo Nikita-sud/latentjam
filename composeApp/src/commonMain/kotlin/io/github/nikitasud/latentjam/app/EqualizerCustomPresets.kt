@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -61,7 +62,7 @@ internal fun EqualizerPresetChooser(
     val playing = CustomEqualizerPresets.playing(saved, state, lastName)
     // A saved name must not read as a built-in preset's: two chips with one label could not be told apart.
     val builtInNames = state.presets.map { builtInLabel(it) }
-    var dialog by remember { mutableStateOf<PresetDialog?>(null) }
+    var dialog by rememberSaveable(stateSaver = PresetDialogSaver) { mutableStateOf(null) }
 
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(Res.string.equalizer_presets), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
@@ -207,11 +208,34 @@ private fun defaultPresetName(saved: List<CustomEqualizerPreset>): String {
         .first { CustomEqualizerPresets.indexOfName(saved, it) < 0 }
 }
 
-private sealed interface PresetDialog {
+internal sealed interface PresetDialog {
     data object Save : PresetDialog
     data class Rename(val name: String) : PresetDialog
     data class Delete(val name: String) : PresetDialog
 }
+
+/**
+ * The open dialog comes back with a rebuilt screen, as the name typed in it does. Without it that name waited for the
+ * next dialog, and stood there in place of the preset's own.
+ */
+internal val PresetDialogSaver: Saver<PresetDialog?, List<String>> = Saver(
+    save = { shown ->
+        when (shown) {
+            null -> emptyList()
+            PresetDialog.Save -> listOf("save")
+            is PresetDialog.Rename -> listOf("rename", shown.name)
+            is PresetDialog.Delete -> listOf("delete", shown.name)
+        }
+    },
+    restore = { saved ->
+        when (saved.firstOrNull()) {
+            "save" -> PresetDialog.Save
+            "rename" -> PresetDialog.Rename(saved[1])
+            "delete" -> PresetDialog.Delete(saved[1])
+            else -> null
+        }
+    },
+)
 
 @Composable
 private fun PresetNameDialog(
