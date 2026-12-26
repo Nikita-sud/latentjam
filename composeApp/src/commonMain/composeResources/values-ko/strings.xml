@@ -90,7 +90,7 @@
 
     <!-- =========================================================== for you -->
     <string name="foryou_empty">몇 곡만 들어 보면 다시 듣고 싶은 것들이 이 페이지에 쌓입니다.</string>
-    <string name="foryou_section_continue">아직 못 들은 곡</string>
+    <string name="foryou_section_continue">듣다 만 곡</string>
     <string name="foryou_section_worth_revisiting">오랫동안 듣지 않은 곡</string>
     <string name="foryou_section_worlds">나만의 믹스</string>
     <string name="foryou_mix_discovery">발견 믹스</string>
@@ -469,7 +469,7 @@
     <string name="foryou_mix_instrumental">연주곡</string>
     <string name="intelligence_how_it_works">SMART는 이 기기에서 사운드 지문을 비교한 다음 음악적 유사성과 감상 기록을 결합합니다. 계정이나 인터넷 연결 없이 작동합니다.</string>
     <string name="privacy_local_body">라이브러리, 감상 기록 및 SMART 데이터는 이 기기에만 저장됩니다. LatentJam에는 계정이 없으며 이러한 데이터를 서버로 보내지 않습니다.</string>
-    <string name="privacy_save_history_body">맞춤 추천과 SMART 추천을 위해 재생 및 건너뛰기 기록을 이 기기에 저장합니다.</string>
+    <string name="privacy_save_history_body">추천과 SMART 추천을 위해 재생 및 건너뛰기 기록을 이 기기에 저장합니다.</string>
     <string name="privacy_remember_searches_body">검색창이 비어 있을 때 표시하도록 검색어를 이 기기에 저장합니다.</string>
     <string name="privacy_disable_history_body">새로운 감상 활동 저장을 중지합니다. 이 기기에 이미 저장된 기록은 어떻게 할까요?</string>
     <string name="privacy_disable_searches_body">새로운 검색 저장을 중지합니다. 이 기기에 이미 저장된 검색은 어떻게 할까요?</string>

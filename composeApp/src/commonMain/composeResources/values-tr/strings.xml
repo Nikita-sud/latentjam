@@ -489,7 +489,7 @@
     <string name="foryou_mix_instrumental">Enstrümantal</string>
     <string name="intelligence_how_it_works">SMART bu cihazdaki ses parmak izlerini karşılaştırır, ardından müzikal benzerliği dinleme geçmişinle birleştirir. Hesap veya internet bağlantısı olmadan çalışır.</string>
     <string name="privacy_local_body">Kitaplığın, dinleme geçmişin ve SMART verilerin bu cihazda kalır. LatentJam hesap kullanmaz ve bu verileri bir sunucuya göndermez.</string>
-    <string name="privacy_save_history_body">Çalma ve atlamaları Sizin İçin ve SMART önerileri için bu cihazda saklayın.</string>
+    <string name="privacy_save_history_body">Çalma ve atlamaları Sana özel ve SMART önerileri için bu cihazda saklayın.</string>
     <string name="privacy_remember_searches_body">Arama alanı boşken göstermek için aramaları bu cihazda saklayın.</string>
     <string name="privacy_disable_history_body">Yeni dinleme etkinliği kaydedilmesin. Bu cihazda zaten bulunan geçmişe ne yapılsın?</string>
     <string name="privacy_disable_searches_body">Yeni aramalar kaydedilmesin. Bu cihazda zaten bulunan aramalara ne yapılsın?</string>
@@ -960,7 +960,7 @@
     <string name="normalization_waiting">Ses düzeyini ölçmek için bir parça çalın.</string>
     <string name="normalization_measuring">Bu parça ölçülüyor…</string>
     <string name="normalization_unavailable">Bu parça ölçülemedi. Özgün ses düzeyi kullanılıyor.</string>
-    <string name="normalization_unchanged">Bu parçanın sesi kısılmamalı. Düşük sesli parçalar yükseltilmez.</string>
+    <string name="normalization_unchanged">Bu parçanın sesini kısmaya gerek yok. Düşük sesli parçalar yükseltilmez.</string>
     <string name="normalization_reduced">Bu parçanın ses düzeyi %1$s dB azaltılıyor.</string>
     <string name="equalizer_response">Frekans yanıtı</string>
     <string name="equalizer_response_preview">%1$s kHz önizleme</string>

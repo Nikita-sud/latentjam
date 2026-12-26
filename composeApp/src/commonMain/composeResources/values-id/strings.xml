@@ -475,7 +475,7 @@
     <string name="foryou_mix_instrumental">Musik instrumental</string>
     <string name="intelligence_how_it_works">SMART membandingkan sidik suara di perangkat ini, lalu menggabungkan kemiripan musik dengan riwayat dengar Anda. Fitur ini bekerja tanpa akun atau koneksi internet.</string>
     <string name="privacy_local_body">Pustaka, riwayat dengar, dan data SMART Anda tetap berada di perangkat ini. LatentJam tidak memakai akun dan tidak mengirim data tersebut ke server.</string>
-    <string name="privacy_save_history_body">Simpan pemutaran dan lompatan di perangkat ini untuk Untuk Anda dan rekomendasi SMART.</string>
+    <string name="privacy_save_history_body">Simpan pemutaran dan lompatan di perangkat ini untuk Untuk kamu dan rekomendasi SMART.</string>
     <string name="privacy_remember_searches_body">Simpan pencarian di perangkat ini agar ditampilkan saat kolom pencarian kosong.</string>
     <string name="privacy_disable_history_body">Berhenti menyimpan aktivitas mendengarkan baru. Apa yang harus dilakukan dengan riwayat yang sudah ada di perangkat ini?</string>
     <string name="privacy_disable_searches_body">Berhenti menyimpan pencarian baru. Apa yang harus dilakukan dengan pencarian yang sudah ada di perangkat ini?</string>
@@ -811,10 +811,10 @@
         <item quantity="other">Muncul setelah %1$d pemutaran dalam periode ini</item>
     </plurals>
     <string name="stats_when_you_listen">Kapan Anda mendengarkan</string>
-    <string name="stats_night">Malam</string>
+    <string name="stats_night">Dini hari</string>
     <string name="stats_morning">Pagi</string>
     <string name="stats_afternoon">Siang</string>
-    <string name="stats_evening">Sore</string>
+    <string name="stats_evening">Malam</string>
     <string name="stats_daypart_peak">Paling banyak: %1$s, %2$s</string>
     <string name="stats_typical_session">Sesi biasa</string>
     <string name="stats_longest_session">Sesi terpanjang</string>
