@@ -8,6 +8,7 @@ import io.github.nikitasud.latentjam.smart.associateById
 import io.github.nikitasud.latentjam.history.ListenEvent
 import io.github.nikitasud.latentjam.history.localTimePoint
 import io.github.nikitasud.latentjam.history.TrackStats
+import io.github.nikitasud.latentjam.library.LibraryCatalog
 import io.github.nikitasud.latentjam.library.Playlist
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
@@ -116,7 +117,7 @@ data class ForYouCollection(
     /** Stable owner when this offer represents a user-created playlist. */
     val playlistId: String? = null,
     /**
-     * The card's own identity — `collection:<playlist id>`, `collection:<album>|<album artist>` or
+     * The card's own identity — `collection:<playlist id>`, `collection:<the Albums tab's key>` or
      * `mix:<representative track id>` — under which its impressions are recorded. Never the cover's
      * track id: showing a collection or a mix is not an offer of its cover track.
      */
@@ -625,7 +626,7 @@ object ForYouBuilder {
 
         // Groups first, so the tracks they absorb never also appear as singles below them.
         val claimed = HashSet<TrackId>()
-        val groups = collapseToCollections(dormant, playlists, claimed, byId.size)
+        val groups = collapseToCollections(dormant, playlists, claimed, byId.values.toList())
         val singleCards = capPerArtist(dormant.filterNot { it.id in claimed }, limit = Int.MAX_VALUE)
             .map { track ->
                 ForYouCard(track, caption = ForYouCaption.PlayedBefore(statOf[track.id]?.listens ?: 0))
@@ -672,10 +673,11 @@ object ForYouBuilder {
         dormant: List<TrackDescriptor>,
         playlists: List<Playlist>,
         claimed: MutableSet<TrackId>,
-        librarySize: Int,
+        library: List<TrackDescriptor>,
     ): List<ForYouCard> {
         val out = mutableListOf<ForYouCard>()
         val dormantById = dormant.associateById()
+        val librarySize = library.size
 
         for (playlist in playlists) {
             // A catch-all playlist ("All music" imported from an M3U) is not a unit of taste: it
@@ -705,11 +707,12 @@ object ForYouBuilder {
             )
         }
 
-        // An album is its title AND its artist: two artists' "Greatest Hits" are two albums.
+        // The albums of the Albums tab: two artists' "Greatest Hits" are two, two spellings of one title are one.
+        val albumOf = LibraryCatalog.albumKeys(library)
         dormant
             .filterNot { it.id in claimed }
-            .filter { !it.album.isNullOrBlank() }
-            .groupBy { it.album!! to (it.albumArtist?.trim()?.lowercase() ?: primaryArtistKey(it)) }
+            .filter { it.id in albumOf }
+            .groupBy { albumOf.getValue(it.id) }
             .filterValues { it.size >= COLLAPSE_MIN }
             .forEach { (album, members) ->
                 members.forEach { claimed.add(it.id) }
@@ -718,9 +721,9 @@ object ForYouBuilder {
                         track = members.first(),
                         caption = ForYouCaption.TrackCount(members.size),
                         collection = ForYouCollection(
-                            album.first,
+                            members.first().album.orEmpty(),
                             members,
-                            key = "collection:${album.first}|${album.second}",
+                            key = "collection:$album",
                         ),
                     ),
                 )

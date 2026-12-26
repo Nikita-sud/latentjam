@@ -1120,8 +1120,23 @@ class ForYouBuilderTest {
                 (bait.id to stats(plays = 50, last = now - 200 * day)),
         )
         val row = result.sections.first { it.kind == ForYouSectionKind.WORTH_REVISITING }
-        val keys = row.cards.mapNotNull { it.collection?.key }.sorted()
-        assertEquals(listOf("collection:Greatest Hits|a", "collection:Greatest Hits|b"), keys)
+        val albums = row.cards.mapNotNull { it.collection }
+        assertEquals(setOf(a.map { it.id }.toSet(), b.map { it.id }.toSet()), albums.map { c -> c.tracks.map { it.id }.toSet() }.toSet())
+        assertEquals(2, albums.map { it.key }.toSet().size)
+    }
+
+    @Test
+    fun `an album spelled two ways is offered as the one the Albums tab shows`() {
+        val album = (1..4).map { track("a$it", artist = "A", album = if (it < 3) "Abbey Road" else "Abbey road") }
+        val bait = track("bait", artist = "Z")
+        val all = album + bait
+        val result = page(
+            library = all,
+            stats = all.associate { it.id to stats(plays = 6, last = now - 200 * day) } +
+                (bait.id to stats(plays = 50, last = now - 200 * day)),
+        )
+        val offered = result.sections.first { it.kind == ForYouSectionKind.WORTH_REVISITING }.cards.mapNotNull { it.collection }
+        assertEquals(listOf(album.map { it.id }.toSet()), offered.map { c -> c.tracks.map { it.id }.toSet() })
     }
 
     @Test
