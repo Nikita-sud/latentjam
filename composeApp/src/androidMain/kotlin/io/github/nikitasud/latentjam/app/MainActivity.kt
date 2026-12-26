@@ -15,6 +15,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.core.app.ActivityCompat
@@ -449,7 +451,8 @@ private fun AudioPermissionGate(
             Column(
                 // Clear of the bars: the window is edge to edge, and in landscape the text ran under the
                 // navigation buttons at the side.
-                modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
+                // It scrolls where large text on a phone held sideways is taller than the screen, and is centred else.
+                modifier = Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
