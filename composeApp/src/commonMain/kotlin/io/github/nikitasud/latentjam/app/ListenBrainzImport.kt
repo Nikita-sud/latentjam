@@ -584,6 +584,7 @@ internal class ListenBrainzImporter(
         source: () -> ExportByteSource,
         onProgress: (Long) -> Unit,
     ): ListenBrainzImportReport {
+        val mark = ListenMoves.mark
         val matcher = ListenBrainzMatcher(library.allKnownTracks(), hidden = library.hiddenTrackIds())
         if (matcher.tracks.isEmpty()) throw ListenBrainzLibraryEmptyException()
         // Only a copy that is hidden, and only into a track the library has: a copy shown again is itself.
@@ -620,7 +621,9 @@ internal class ListenBrainzImporter(
         var overLimit = matched.trimmed.toInt()
         if (candidates.isNotEmpty()) {
             history.merge(imported = emptyList(), maxEvents = maxHistoryEvents) { existing, _ ->
-                val fold = fold(existing, candidates, matcher.tracks, matcher.groups, summary.minutePrecision, writtenAs)
+                val fold = fold(existing, candidates, matcher.tracks, matcher.groups, summary.minutePrecision, writtenAs) {
+                    ListenMoves.since(mark, it)
+                }
                 imported = fold.added.size
                 songs = fold.songs
                 alreadyPresent = matched.duplicates.toInt() + fold.alreadyPresent
@@ -653,9 +656,19 @@ internal class ListenBrainzImporter(
         minutePrecision: Boolean,
         /** [mergedCopyRedirects]: a listen already stored under a merged-away copy stands beside its kept track's. */
         writtenAs: IntArray? = null,
+        /** Where the listens of a track have gone since [tracks] was read: its copy was merged, its file replaced. */
+        nowUnder: (TrackId) -> TrackId = { it },
     ): Fold {
         val indexById = HashMap<String, Int>(tracks.size * 2)
         tracks.forEachIndexed { index, track -> indexById[track.id.value] = index }
+        // Their earlier listens stand there too, under a track that was the library's already or is new to it.
+        val joined = HashMap<Int, MutableSet<Int>>()
+        tracks.forEachIndexed { index, track ->
+            val now = nowUnder(track.id)
+            if (now == track.id) return@forEachIndexed
+            val there = indexById.getOrPut(now.value) { index }
+            if (groups[there] != groups[index]) joined.getOrPut(there) { HashSet() }.add(groups[index])
+        }
         // Per song (its copies grouped): every start (exact duplicates) and the starts of plays
         // recorded in the app.
         val allStarts = HashMap<Int, PackedLongs>()
@@ -666,7 +679,8 @@ internal class ListenBrainzImporter(
             // A stored listen of a merged-away copy stands in its own group, where a row that fits a shown track of
             // the same name finds it, and in the kept track's, where a redirected row does.
             val kept = writtenAs?.get(own) ?: own
-            for (index in if (groups[kept] == groups[own]) intArrayOf(groups[own]) else intArrayOf(groups[own], groups[kept])) {
+            val beside = if (groups[kept] == groups[own]) listOf(groups[own]) else listOf(groups[own], groups[kept])
+            for (index in joined[own]?.let { (beside + it).distinct() } ?: beside) {
                 allStarts.getOrPut(index) { PackedLongs() }.add(event.startedAtMs)
                 if (!event.isImported) inAppStarts.getOrPut(index) { PackedLongs() }.add(event.startedAtMs)
                 else importedStarts.getOrPut(index) { PackedLongs() }.add(event.startedAtMs)
@@ -710,7 +724,7 @@ internal class ListenBrainzImporter(
             val track = tracks[index]
             val duration = track.durationMs?.takeIf { it > 0 }
             ListenEvent(
-                trackId = track.id,
+                trackId = nowUnder(track.id),
                 startedAtMs = unpackSeconds(packed) * 1000,
                 playedMs = duration ?: 0L,
                 trackDurationMs = duration,

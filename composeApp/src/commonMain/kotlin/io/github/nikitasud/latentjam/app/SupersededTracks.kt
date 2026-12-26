@@ -24,6 +24,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -238,6 +239,7 @@ internal suspend fun ListeningHistory.moveListens(moves: Map<TrackId, TrackId>):
         }
     }
     if (leaving.isEmpty()) return 0
+    ListenMoves.note(leaving)
     var moved = 0
     merge(imported = emptyList(), maxEvents = Int.MAX_VALUE) { existing, _ ->
         // Counted afresh on every call: an implementation may run this more than once.
@@ -245,6 +247,28 @@ internal suspend fun ListeningHistory.moveListens(moves: Map<TrackId, TrackId>):
         if (moved == 0) existing else existing.map { event -> leaving[event.trackId]?.let { event.copy(trackId = it) } ?: event }
     }
     return moved
+}
+
+/**
+ * Where listens went while this process runs, for an import or a restore that is under way: it asked where each track
+ * stands when it began, and what it writes under a track merged away since would stay there. Noted before the log is
+ * rewritten, and asked while the log is held: a listen written before the move goes with it, a later one is told.
+ */
+internal object ListenMoves {
+    private val moves = MutableStateFlow<List<Map<TrackId, TrackId>>>(emptyList())
+
+    /** The moves so far, for [since]. */
+    val mark: Int get() = moves.value.size
+
+    fun note(leaving: Map<TrackId, TrackId>) = moves.update { it + leaving }
+
+    /** The track that has the listens [id] had at [mark]. */
+    fun since(mark: Int, id: TrackId): TrackId {
+        val all = moves.value
+        var at = id
+        for (index in mark until all.size) at = all[index][at] ?: at
+        return at
+    }
 }
 
 /** [DuplicateMerges.tellApartIn] with what [library] knows; a failure leaves it to the next scan or restore. */

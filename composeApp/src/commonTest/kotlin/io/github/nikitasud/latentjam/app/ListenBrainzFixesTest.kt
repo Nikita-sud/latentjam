@@ -284,6 +284,40 @@ class ListenBrainzFixesTest {
     }
 
     @Test
+    fun listensImportedWhileTheirCopyIsMergedAwayGoToTheKeptTrack() = runTest {
+        val copy = TrackId("copy")
+        val kept = TrackId("kept")
+        val copies = listOf(
+            track("copy", "Band", "Song", durationMs = 200_000L),
+            track("kept", "Band", "Song (Album Version)", durationMs = 200_000L),
+        )
+        val history = DefaultListeningHistory(MemoryHistoryStore())
+        history.record(
+            io.github.nikitasud.latentjam.history.ListenEvent(
+                copy, 1_700_000_000_000L, playedMs = 200_000L, trackDurationMs = 200_000L, completed = true, skipped = false,
+            ),
+        )
+        // The importer has read the songs, and the file is still to be read: the listener merges the two.
+        val library = object : MusicLibrary by FakeLibrary(copies) {
+            override suspend fun hiddenTrackIds(): Set<TrackId> {
+                history.moveListens(mapOf(copy to kept))
+                return emptySet()
+            }
+        }
+        val importer = ListenBrainzImporter(history, library, now = { now })
+        val export = listOf(
+            ListenBrainzTestExports.listen(1_700_000_000, "Band", "Song"),
+            ListenBrainzTestExports.listen(1_700_050_000, "Band", "Song"),
+        ).joinToString("\n").encodeToByteArray()
+
+        val report = importer.import(source = { ListenBrainzTestExports.input(export, chunk = 4096) })
+
+        assertEquals(1, report.imported)
+        assertEquals(1, report.alreadyPresent)
+        assertEquals(listOf(kept, kept), history.allEvents().map { it.trackId })
+    }
+
+    @Test
     fun aListenAnEarlierBuildWroteUnderTheMergedAwayCopyIsNotAddedAgainUnderTheKeptTrack() = runTest {
         val merged = TrackId("mp3")
         val kept = TrackId("flac")

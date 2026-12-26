@@ -1588,6 +1588,7 @@ internal class LocalBackupService(
         chosenSections: LocalBackupSections,
     ): LocalBackupRestoreReport {
         LocalBackupCodec.validate(snapshot)
+        val mark = ListenMoves.mark
         val unproven = if (mode == LocalBackupRestoreMode.REPLACE && !snapshot.complete) {
             unprovenSections(snapshot, chosenSections)
         } else {
@@ -1645,9 +1646,10 @@ internal class LocalBackupService(
         tellMergesApart(library, settings)
         val merges = DuplicateMerges.read(settings)
         val hiddenHere = namedTracks(snapshot.hiddenTrackReferenceIds, keptOutHere, merges)
-        val survivorOf = mergedCopySurvivors(
+        val survivorAtStart = mergedCopySurvivors(
             merges, modeOf(LocalBackupSection.HIDDEN_TRACKS), sections, currentTracks, hiddenHere,
         )
+        val survivorOf = { id: TrackId -> ListenMoves.since(mark, survivorAtStart(id)) }
         // The id each playlist of the backup has here once the playlists are restored.
         val placed = HashMap<String, String>()
         val completed = linkedSetOf<LocalBackupSection>()
@@ -1717,8 +1719,16 @@ internal class LocalBackupService(
                     LocalBackupRestoreMode.MERGE -> history.merge(
                         imported = imported,
                         maxEvents = LocalBackupCodec.MAX_HISTORY_EVENTS,
-                        combine = ::mergeHistoryLog,
-                    )
+                    ) { existing, restored ->
+                        // Asked again under the log's lock: a merge can come between the list above and this.
+                        mergeHistoryLog(
+                            existing,
+                            restored.map { event ->
+                                val now = ListenMoves.since(mark, event.trackId)
+                                if (now == event.trackId) event else event.copy(trackId = now)
+                            },
+                        )
+                    }
                 }
                 completed += LocalBackupSection.LISTENING_HISTORY
             }
