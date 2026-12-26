@@ -1482,7 +1482,9 @@ public class PlaybackService : MediaLibraryService() {
                 dismissed = intent.getBooleanExtra(MediaNotification.NOTIFICATION_DISMISSED_EVENT_KEY, false),
                 sdkInt = Build.VERSION.SDK_INT,
             )
-            if (promotes && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) enterForegroundForPlay()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (promotes) enterForegroundForPlay() else answerForegroundStart()
+            }
         }
         return super.onStartCommand(intent, flags, startId)
     }
@@ -1506,15 +1508,7 @@ public class PlaybackService : MediaLibraryService() {
         }.getOrNull()
         val notification = posted ?: placeholderNotification(manager)
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    MEDIA_NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-                )
-            } else {
-                startForeground(MEDIA_NOTIFICATION_ID, notification)
-            }
+            startMediaForeground(notification)
         } catch (refused: Exception) {
             // ForegroundServiceStartNotAllowedException and its relatives: Media3 carries on as
             // before this change.
@@ -1525,6 +1519,37 @@ public class PlaybackService : MediaLibraryService() {
             promotionPending = true
             mainHandler.removeCallbacks(promotionWatch)
             mainHandler.postDelayed(promotionWatch, PROMOTION_WATCH_MS)
+        }
+    }
+
+    /**
+     * Enters the foreground and leaves it at once, for a start that plays nothing. Any app may start this exported
+     * service with `startForegroundService`, and one that does not enter the foreground then is ended by Android some
+     * seconds later, with the listener in the app. The intent does not say how it was sent, so every such start is
+     * answered; a card that is up stays as it is. Not while Media3 or a play press holds the foreground: that is the
+     * answer.
+     */
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun answerForegroundStart() {
+        if (promotionPending || isPlaybackOngoing()) return
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        val posted = runCatching {
+            manager.activeNotifications.firstOrNull { it.id == MEDIA_NOTIFICATION_ID }?.notification
+        }.getOrNull()
+        try {
+            startMediaForeground(posted ?: placeholderNotification(manager))
+            stopForeground(if (posted == null) STOP_FOREGROUND_REMOVE else STOP_FOREGROUND_DETACH)
+        } catch (_: Exception) {
+            // An ordinary start from the background, which may not enter the foreground and need not.
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun startMediaForeground(notification: Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(MEDIA_NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        } else {
+            startForeground(MEDIA_NOTIFICATION_ID, notification)
         }
     }
 
