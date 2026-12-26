@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
@@ -503,8 +504,10 @@ private fun EqualizerBandSlider(label: String, description: String, value: Float
     val accent = MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else 0.3f)
     val track = MaterialTheme.colorScheme.surfaceVariant
     val valueText = formatEqualizerDb(display)
+    // Room for "−10,5" at the largest text sizes too: it has no place to break and lost its last figure.
+    val width = with(LocalDensity.current) { maxOf(52.dp, MaterialTheme.typography.labelSmall.fontSize.toDp() * 2.9f) }
     Column(
-        Modifier.width(52.dp).fillMaxHeight().semantics(mergeDescendants = true) {
+        Modifier.width(width).fillMaxHeight().semantics(mergeDescendants = true) {
             contentDescription = description
             stateDescription = valueText
             progressBarRangeInfo = ProgressBarRangeInfo(display, range)
