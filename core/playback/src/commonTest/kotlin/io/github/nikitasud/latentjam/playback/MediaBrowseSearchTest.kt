@@ -147,6 +147,24 @@ internal class MediaBrowseSearchTest {
     }
 
     @Test
+    fun aSongAskedForWithItsArtistIsFoundWhereTheTagsSayMore() {
+        fun bowie(id: String, title: String) = track(id, title = "$title - 2017 Remaster", artist = "David Bowie", album = "Heroes (2017 Remaster)")
+        val beauty = bowie("1", "Beauty and the Beast")
+        val heroes = bowie("2", "Heroes")
+        val baby = track("3", title = "Baby Be Mine", artist = "Michael Jackson", album = "Thriller")
+        val thriller = track("4", title = "Thriller", artist = "Michael Jackson feat. Vincent Price", album = "Thriller")
+        val all = listOf(baby, beauty, heroes, thriller)
+        for (request in listOf("Heroes by David Bowie", "Heroes David Bowie", "David Bowie Heroes")) {
+            assertEquals(listOf(heroes, beauty), rankMediaSearch(all, request), request)
+        }
+        assertEquals(listOf(thriller, baby), rankMediaSearch(all, "Thriller by Michael Jackson"))
+        // The artist alone puts no song forward for a word of the name.
+        val help = track("5", title = "Help!", artist = "The Beatles")
+        val word = track("6", title = "The Word", artist = "The Beatles")
+        assertEquals(listOf(help, word), rankMediaSearch(listOf(help, word), "The Beatles"))
+    }
+
+    @Test
     fun aNameMadeOnlyOfSignsIsStillFoundByTypingIt() {
         val band = track("1", title = "Myth Takes", artist = "!!!")
         val plus = track("2", title = "Perfect", artist = "Ed Sheeran", album = "+")

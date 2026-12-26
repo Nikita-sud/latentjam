@@ -70,22 +70,45 @@ private fun mediaSearchRank(track: TrackDescriptor, needle: String, normalize: (
         title == needle -> 0
         artist.isNotEmpty() && title.isNotEmpty() &&
             ("$artist $title" == needle || "$title $artist" == needle || "$title by $artist" == needle) -> 1
+        songWithArtist(needle, title, artist) -> 2
         // Before a title that only begins with or holds the letters: "Queen" is not "Dancing Queen", nor "Yes" "Yesterday".
-        artist == needle -> 2
-        title.startsWith(needle) -> 3
-        needle in title -> 4
-        artist.startsWith(needle) -> 5
-        needle in artist -> 6
-        album == needle -> 7
-        album.startsWith(needle) -> 8
-        needle in album -> 9
-        genre == needle -> 10
-        genre.startsWith(needle) -> 11
-        needle in genre -> 12
+        artist == needle -> 3
+        title.startsWith(needle) -> 4
+        needle in title -> 5
+        artist.startsWith(needle) -> 6
+        needle in artist -> 7
+        album == needle -> 8
+        album.startsWith(needle) -> 9
+        needle in album -> 10
+        genre == needle -> 11
+        genre.startsWith(needle) -> 12
+        needle in genre -> 13
         // A request that names two things at once, "Abbey Road The Beatles" or "Heroes by David Bowie": no one
         // field holds the phrase, but every word of it is a word of the title, the artist or the album.
-        spansFields(needle, title, artist, album) -> 13
+        spansFields(needle, title, artist, album) -> 14
         else -> null
+    }
+}
+
+/**
+ * Whether [needle] is the beginning of [title] and words of [artist], in either order: a tag often says more than the
+ * request ("Heroes - 2017 Remaster", "Michael Jackson feat. Vincent Price"), and without this every song of the album
+ * "Heroes" answered "Heroes by David Bowie" alike. A request for the artist alone is none.
+ */
+private fun songWithArtist(needle: String, title: String, artist: String): Boolean {
+    val words = needle.split(' ')
+    if (words.size < 2 || title.isEmpty() || artist.isEmpty()) return false
+    val artistWords = artist.split(' ').toHashSet()
+    if (words.all(artistWords::contains)) return false
+    fun begins(part: List<String>): Boolean {
+        val said = part.joinToString(" ")
+        return title == said || title.startsWith("$said ")
+    }
+    return (1 until words.size).any { at ->
+        val first = words.subList(0, at)
+        val rest = words.subList(at, words.size)
+        val named = if (rest.size > 1 && rest[0] == "by") rest.drop(1) else rest
+        (named.all(artistWords::contains) && begins(first)) || (first.all(artistWords::contains) && begins(rest))
     }
 }
 
