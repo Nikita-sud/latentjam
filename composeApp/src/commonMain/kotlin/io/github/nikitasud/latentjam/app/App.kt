@@ -212,6 +212,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
@@ -1765,7 +1766,14 @@ private fun AppShell(
                     }
                 }
             },
-            onImportResult = { result -> scope.launch { offerM3uImport(result) } },
+            // The page is made anew where the phone's language changed under the picker, and its library is not read yet:
+            // nothing matched, and a good file was called unreadable. Not for ever, as a first scan can fail.
+            onImportResult = { result ->
+                scope.launch {
+                    withTimeoutOrNull(60_000L) { snapshotFlow { catalog != null && catalogSource === tracks }.first { it } }
+                    offerM3uImport(result)
+                }
+            },
         )
         // An M3U opened from a file manager arrives already read and takes the same offer: nothing
         // is created until the listener chooses in the sheet. It waits for the library, which the
