@@ -26,7 +26,7 @@ class ForYouCurrentTracksTest {
             ForYouSection(ForYouSectionKind.NEVER_PLAYED, listOf(ForYouCard(old[1]), ForYouCard(old[2], resumeAtMs = 7))),
             ForYouSection(
                 ForYouSectionKind.WORLDS,
-                listOf(ForYouCard(old[3], collection = ForYouCollection("Mix", listOf(old[3], old[1], old[0]), key = "mix:4"))),
+                listOf(ForYouCard(old[3], ForYouCaption.TrackCount(3), collection = ForYouCollection("Mix", listOf(old[3], old[1], old[0]), key = "mix:4"))),
             ),
         ),
     )
@@ -44,24 +44,25 @@ class ForYouCurrentTracksTest {
         assertEquals("mix:4", mix.impressionKey)
     }
 
-    @Test fun `a track the library no longer has stays on the page as it was`() {
-        val shown = page.withCurrentTracks(listOf(track("1", cover = "new")).associateById())
-        assertEquals("new/1", shown.hero?.track?.artworkUri)
-        assertEquals(page.sections[0], shown.sections[0])
-        assertEquals(page, page.withCurrentTracks(emptyMap()))
-    }
+    @Test fun `a song that left the library leaves the page and what is left stays in its order`() {
+        fun shown(vararg left: Int) = page.withCurrentTracks(left.map { old[it] }.associateById())
 
-    @Test fun `a mix opened for its actions leaves out the songs that are gone and is closed when none is left`() {
-        val card = page.sections[1].cards.single()
-        val left = card.withoutMissing(listOf(old[3], old[0]).associateById())
-        assertEquals(listOf(old[3], old[0]), left?.collection?.tracks)
-        assertEquals("mix:4", left?.impressionKey)
-        assertEquals(old[3], left?.track)
-        val withoutCover = card.withoutMissing(listOf(old[0], old[1]).associateById())
-        assertEquals(old[1], withoutCover?.track)
-        assertEquals(listOf(old[1], old[0]), withoutCover?.collection?.tracks)
-        assertEquals(null, card.withoutMissing(emptyMap()))
-        assertEquals(page.sections[0].cards[0], page.sections[0].cards[0].withoutMissing(emptyMap()))
+        // The hero's song is gone: the page has no hero. The mix goes on without it.
+        val withoutHero = shown(1, 2, 3)
+        assertEquals(null, withoutHero.hero)
+        assertEquals(page.sections[0], withoutHero.sections[0])
+        assertEquals(listOf(old[3], old[1]), withoutHero.sections[1].cards.single().collection?.tracks)
+        // The song of the first card is gone, and so is its card.
+        assertEquals(listOf(page.sections[0].cards[1]), shown(0, 2, 3).sections[0].cards)
+        // The cover of the mix is gone: the first song left stands for it, and starts SMART.
+        val mix = shown(0, 1, 2).sections[1].cards.single()
+        assertEquals(old[1], mix.track)
+        assertEquals(listOf(old[1], old[0]), mix.collection?.tracks)
+        assertEquals("mix:4", mix.impressionKey)
+        assertEquals(ForYouCaption.TrackCount(2), mix.caption)
+        // A row with nothing left is gone; without any library the page stays as it was built.
+        assertEquals(listOf(ForYouSectionKind.NEVER_PLAYED), shown(2).sections.map { it.kind })
+        assertEquals(page, page.withCurrentTracks(emptyMap()))
     }
 
     @Test fun `a region opens with the current cover of its central track`() {

@@ -12,33 +12,29 @@ import io.github.nikitasud.latentjam.smart.cluster.LibraryWorld
 
 /**
  * The page with the library's current descriptor of each track. A page and the worlds behind its mixes hold tracks by
- * value and are built again only when what they are chosen from changes, which an edited cover is not. What is on the
- * page and in what order stays; a track [byId] does not know stays as it was built.
+ * value and are built again only when what they are chosen from changes, which an edited cover is not, and some time
+ * after it. What is on the page and in what order stays; a song that left the library leaves the page at once, as
+ * nothing could play it. With no library at all ([byId] is empty) the page is as it was built.
  */
-internal fun ForYouPage.withCurrentTracks(byId: Map<TrackId, TrackDescriptor>): ForYouPage = copy(
-    hero = hero?.let { it.copy(track = byId[it.track.id] ?: it.track) },
-    sections = sections.map { section -> section.copy(cards = section.cards.map { it.withCurrentTracks(byId) }) },
-)
-
-/** As [ForYouPage.withCurrentTracks], for one card and the collection or mix it stands for. */
-internal fun ForYouCard.withCurrentTracks(byId: Map<TrackId, TrackDescriptor>): ForYouCard = copy(
-    track = byId[track.id] ?: track,
-    collection = collection?.let { group -> group.copy(tracks = group.tracks.map { byId[it.id] ?: it }) },
+internal fun ForYouPage.withCurrentTracks(byId: Map<TrackId, TrackDescriptor>): ForYouPage = if (byId.isEmpty()) this else copy(
+    hero = hero?.let { hero -> byId[hero.track.id]?.let { hero.copy(track = it) } },
+    sections = sections.map { section -> section.copy(cards = section.cards.mapNotNull { it.withCurrentTracks(byId) }) }
+        .filter { it.cards.isNotEmpty() },
 )
 
 /**
- * The card without the songs of its collection that left the library since it was built, for a page opened from it: that
- * page lists and counts them. A cover song that is gone gives its place to the first one left, which SMART then starts
- * from. Null when none is left.
+ * As [ForYouPage.withCurrentTracks], for one card and the collection or mix it stands for; null when nothing of it is
+ * left. A cover song that is gone gives its place to the first one left.
  */
-internal fun ForYouCard.withoutMissing(byId: Map<TrackId, TrackDescriptor>): ForYouCard? {
-    val left = (collection ?: return this).withoutMissing(byId) ?: return null
-    return copy(track = byId[track.id] ?: left.tracks.first(), collection = left)
+internal fun ForYouCard.withCurrentTracks(byId: Map<TrackId, TrackDescriptor>): ForYouCard? {
+    val group = collection ?: return byId[track.id]?.let { copy(track = it) }
+    val left = group.tracks.mapNotNull { byId[it.id] }
+    return copy(
+        track = byId[track.id] ?: left.firstOrNull() ?: return null,
+        caption = if (caption is ForYouCaption.TrackCount) ForYouCaption.TrackCount(left.size) else caption,
+        collection = group.copy(tracks = left),
+    ).takeIf { left.isNotEmpty() }
 }
-
-/** The collection as the library has its songs now, for what plays or opens it; null when none is left. */
-internal fun ForYouCollection.withoutMissing(byId: Map<TrackId, TrackDescriptor>): ForYouCollection? =
-    tracks.mapNotNull { byId[it.id] }.takeIf { it.isNotEmpty() }?.let { copy(tracks = it) }
 
 /** The cover of a Map region: its central track's, as the library has it now. */
 internal fun LibraryWorld.currentCover(byId: Map<TrackId, TrackDescriptor>): String? =

@@ -2757,8 +2757,7 @@ private fun AppShell(
                                                     )
                                                 }
                                             },
-                                            onPlayCollection = play@{ offered ->
-                                                val collection = offered.withoutMissing(tracksById) ?: return@play
+                                            onPlayCollection = { collection ->
                                                 AppGraph.queueSource.value =
                                                     QueueSource(QueueSourceKind.FOR_YOU, name = collection.title)
                                                 forYouPage.playbackLauncher.launch(scope) { isCurrent ->
@@ -2786,8 +2785,7 @@ private fun AppShell(
                                                 openCollection(build = {
                                                     val playlist = playlistsState.playlists
                                                         .firstOrNull { it.id == collection.playlistId }
-                                                    val resolved = playlist?.let(::tracksOf)
-                                                        ?: collection.withoutMissing(tracksById)?.tracks.orEmpty()
+                                                    val resolved = playlist?.let(::tracksOf) ?: collection.tracks
                                                     CollectionSelection(
                                                         title = playlist?.name ?: collection.title,
                                                         subtitle = trackCountLabel(resolved.size),
@@ -4414,7 +4412,7 @@ private fun AppShell(
             )
         }
 
-        sheets.worldTarget?.withCurrentTracks(tracksById)?.withoutMissing(tracksById)?.let { target ->
+        sheets.worldTarget?.withCurrentTracks(tracksById)?.let { target ->
             val world = target.collection
             WorldActionsSheet(
                 card = target,
