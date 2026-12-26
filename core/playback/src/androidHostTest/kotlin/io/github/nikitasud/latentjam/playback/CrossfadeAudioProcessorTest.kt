@@ -152,6 +152,21 @@ internal class CrossfadeAudioProcessorTest {
     }
 
     @Test
+    fun aLoudnessMeasuredJustBeforeTheJoinGoesOnWithoutAStep() {
+        settings.fadeMs = 2_000
+        val a = stream("a", 10_000)
+        settings.plan = plan("a", "b", overlapMs = 2_000, frames = 4_000, samples = { 10_000 })
+        reposition(a, atMs = 5_000)
+        feed({ 0 }, 5_000, 9_900)
+        settings.trackGains = mapOf("b" to 0.4f)
+        val end = feed({ 0 }, 9_900, 10_000)
+        join(stream("b", 20_000))
+        val heard = end + feed({ 10_000 }, 0, 5_000)
+        assertTrue(heard.zipWithNext().all { (x, y) -> abs(x - y) < 100 }, "a step at the join")
+        assertEquals(4_000, heard.last())
+    }
+
+    @Test
     fun aShortenedSeamAlsoShortensTheOutgoingFallbackFade() {
         settings.fadeMs = 12_000
         val a = stream("a", 180_000)

@@ -325,6 +325,8 @@ internal class CrossfadeAudioProcessor(
                     next.incomingFrames = mix.overlapFrames
                     next.incomingFrom = mix.plan.incomingStartFrame.toLong()
                     next.joinedFrame = mix.nextIntroFrame.toLong()
+                    // A loudness still on its way goes on from where it is heard.
+                    next.rampFrom = mix.loudness.takeUnless { it.isNaN() }
                 } else if (decision.resumed != null) {
                     // The overlap was let go (its plan withdrawn) after some of the opening was heard, and the player
                     // still moved on to that track: it carries on from the frame heard last instead of playing the
@@ -568,7 +570,9 @@ internal class CrossfadeAudioProcessor(
                     else -> overlapOutGain(progress)
                 }
                 if (incomingGain.isNaN()) incomingGain = settings.gainOf(activeMix.plan.incomingId)
-                val introTarget = if (activeMix.cancelled) 0f else overlapInGain(progress) * incomingGain
+                activeMix.loudness =
+                    if (activeMix.loudness.isNaN()) incomingGain else slew(activeMix.loudness, incomingGain, introStep)
+                val introTarget = if (activeMix.cancelled) 0f else overlapInGain(progress) * activeMix.loudness
                 // Never faster than a cancel falls: a mix begun late comes in over that time from
                 // where its curve has got to, and a loudness measured meanwhile is no step either.
                 activeMix.introGain = slew(activeMix.introGain, introTarget, introStep)
@@ -827,6 +831,9 @@ internal class CrossfadeAudioProcessor(
 
     private class Mix(val plan: OverlapPlan, val startFrame: Long, val overlapFrames: Long) {
         var introGain = 0f
+
+        /** The incoming track's loudness as it is heard: one measured while it sounds is reached by degrees. */
+        var loudness = Float.NaN
         var nextIntroFrame = 0
 
         /** The opening's frame after the last one sounded, also while a let-go fades it out. */
