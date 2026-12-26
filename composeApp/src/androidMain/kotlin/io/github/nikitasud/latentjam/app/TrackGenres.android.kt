@@ -6,6 +6,7 @@ package io.github.nikitasud.latentjam.app
 
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import io.github.nikitasud.latentjam.library.isOtherSize
 import io.github.nikitasud.latentjam.library.tags.EmbeddedTagFacts
 import io.github.nikitasud.latentjam.library.tags.GenreTags
 import io.github.nikitasud.latentjam.library.tags.RandomAccessSource
@@ -28,7 +29,7 @@ internal actual suspend fun readEmbeddedFacts(track: TrackDescriptor): EmbeddedT
             // stream had to load the whole tag (covers included, up to 8 MB) for every song.
             AndroidAppContext.value.contentResolver.openFileDescriptor(uri, "r")?.let { descriptor ->
                 ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
-                    TagFacts.embedded(FileChannelSource(input.channel))
+                    embeddedFactsOf(track, input.channel)
                 }
             }
         } catch (cancelled: CancellationException) {
@@ -37,6 +38,15 @@ internal actual suspend fun readEmbeddedFacts(track: TrackDescriptor): EmbeddedT
             null
         }
     }
+
+/**
+ * Null where the file is not as large as [track]'s row says: while the media database is rebuilt a row's number can
+ * open another song, and below Android 11 nothing would have what was read from it read again.
+ */
+internal fun embeddedFactsOf(track: TrackDescriptor, channel: FileChannel): EmbeddedTagFacts? {
+    val source = FileChannelSource(channel)
+    return if (isOtherSize(track, source.length)) null else TagFacts.embedded(source)
+}
 
 internal actual fun ownCoverOnly(artworkUri: String, revision: String?): String =
     MediaStoreArtwork.ownCoverOnly(artworkUri, revision)

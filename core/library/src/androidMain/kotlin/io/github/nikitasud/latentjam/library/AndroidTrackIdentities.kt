@@ -1912,7 +1912,7 @@ internal const val SCAN_MARK_READS = 32
 internal const val SUPERSEDING_WINDOW_MS = 30L * 24 * 60 * 60 * 1000
 
 /** Whether a file of [bytes] bytes is not as large as [track]'s revision says; false when either names no size. */
-internal fun isOtherSize(track: TrackDescriptor, bytes: Long): Boolean =
+public fun isOtherSize(track: TrackDescriptor, bytes: Long): Boolean =
     bytes > 0 && Revision.of(track.sourceRevision.orEmpty()).bytes.let { it != null && it != bytes }
 
 /** What a scan knows of whether MediaStore's row ids still name the files they named when the registry was saved. */
