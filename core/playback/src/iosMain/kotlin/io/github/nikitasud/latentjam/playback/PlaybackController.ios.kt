@@ -570,8 +570,10 @@ internal class IosPlaybackController(
 
     /** Drops the overlap at once, with everything it left: for a seek or a new track, which restart anyway. */
     private fun cancelOverlap() {
+        // One let go a moment ago still sounds on its deck, though it is no overlap any more.
+        val sounding = overlap != null || releaseStartedAtMs >= 0L
         dropOutCurve()
-        if (overlap == null) return
+        if (!sounding) return
         overlap = null
         audioEngine.cancelOverlap()
     }
@@ -2547,6 +2549,7 @@ internal class IosPlaybackController(
                     audioEngine.seekTo(audioEngine.durationMs() ?: 0L, resume = false)
                 } else if (audioEngine.durationMs()?.let { audioEngine.positionMs() >= it } == true) {
                     // Played out with nothing after it: the engine starts it over, which is a start of its own.
+                    cancelOverlap()
                     joinedByOverlap = false
                     settledRiseMs = START_UNSETTLED
                 }
