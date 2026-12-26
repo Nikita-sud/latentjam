@@ -129,6 +129,17 @@ class MainActivityManifestTest {
     }
 
     /**
+     * Android 12 and later remember the receiver of 0.9.9 by name across the update and send a Play press there. It
+     * has to stay, out of other apps' reach, and without the filter by which Media3 looks for its one receiver.
+     */
+    @Test
+    fun theMediaButtonReceiverOfEarlierVersionsIsStillThereForTheSystemAlone() {
+        val earlier = components("receiver").single { it.getAttributeNS(ANDROID, "name") == "androidx.media3.session.MediaButtonReceiver" }
+        assertEquals("false", earlier.getAttributeNS(ANDROID, "exported"))
+        assertTrue(!earlier.hasIntentFilter())
+    }
+
+    /**
      * The widget receivers are reached through the app's own broadcasts, and the action receiver
      * accepts explicit-only commands; none of them may become visible to other apps.
      */

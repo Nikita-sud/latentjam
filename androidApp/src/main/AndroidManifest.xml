@@ -156,6 +156,14 @@
             </intent-filter>
         </receiver>
 
+        <!-- The name up to 0.9.9. Android 12 and later keep it across the update for a Play pressed
+             while the app is not running. The system reaches it unexported, other apps do not, and
+             with no filter Media3 does not take it for a second receiver. -->
+        <receiver
+            android:name="androidx.media3.session.MediaButtonReceiver"
+            android:exported="false"
+            tools:ignore="MissingClass" />
+
         <!-- Pulse Strip: compact, live metadata and transport controls. This keeps the original
              provider class so existing widgets upgrade in place instead of disappearing. -->
         <receiver
