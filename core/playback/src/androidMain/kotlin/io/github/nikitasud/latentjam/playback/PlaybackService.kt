@@ -4,6 +4,7 @@
  */
 package io.github.nikitasud.latentjam.playback
 
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -1531,7 +1532,7 @@ public class PlaybackService : MediaLibraryService() {
      */
     @RequiresApi(Build.VERSION_CODES.O)
     private fun answerForegroundStart() {
-        if (promotionPending || isPlaybackOngoing()) return
+        if (promotionPending || inForeground()) return
         val manager = getSystemService(NotificationManager::class.java) ?: return
         val posted = runCatching {
             manager.activeNotifications.firstOrNull { it.id == MEDIA_NOTIFICATION_ID }?.notification
@@ -1543,6 +1544,16 @@ public class PlaybackService : MediaLibraryService() {
             // An ordinary start from the background, which may not enter the foreground and need not.
         }
     }
+
+    /**
+     * Whether this service is in the foreground now. Asked of the system, which answers for an app's own services:
+     * Media3's `isPlaybackOngoing` says only that it has been once, and stays so after the foreground is given back.
+     */
+    @Suppress("DEPRECATION")
+    private fun inForeground(): Boolean = runCatching {
+        getSystemService(ActivityManager::class.java)?.getRunningServices(Int.MAX_VALUE)
+            ?.any { it.service.className == javaClass.name && it.foreground }
+    }.getOrNull() == true
 
     @RequiresApi(Build.VERSION_CODES.O)
     private fun startMediaForeground(notification: Notification) {
