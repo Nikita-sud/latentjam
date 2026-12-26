@@ -19,8 +19,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.core.app.ActivityCompat
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.DEFAULT_ARGS_KEY
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewmodel.CreationExtras
+import androidx.lifecycle.viewmodel.MutableCreationExtras
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.compose.foundation.layout.Arrangement
@@ -85,6 +88,15 @@ class MainActivity : ComponentActivity() {
         }
         ViewModelProvider(this, factory)[AndroidExternalAudioOpener::class.java]
     }
+
+    /**
+     * Without the extras of the intent that opened this activity. A saved-state handle takes them as its first state,
+     * so whoever starts the app (this activity is exported) could name songs for the deletion queue under its own
+     * key, which Android 9 and older carried out unasked; and an ordinary extra called "operation" ended the app.
+     * What an intent may ask for is read from the intent, in [onCreate] and [onNewIntent].
+     */
+    override val defaultViewModelCreationExtras: CreationExtras
+        get() = MutableCreationExtras(super.defaultViewModelCreationExtras).apply { set(DEFAULT_ARGS_KEY, Bundle()) }
 
     private var audioPermissionGranted by mutableStateOf(false)
     private var audioPermissionGateDismissed by mutableStateOf(false)
