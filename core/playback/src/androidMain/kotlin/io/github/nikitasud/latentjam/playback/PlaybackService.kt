@@ -11,6 +11,7 @@ import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -1340,6 +1341,18 @@ public class PlaybackService : MediaLibraryService() {
         job.invokeOnCompletion { if (!result.isDone) result.cancel(false) }
         return result
     }
+
+    /** The buttons carry their names as finished text, which does not follow a new language by itself. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val languages = newConfig.locales.toLanguageTags()
+        if (languages == buttonLanguages) return
+        buttonLanguages = languages
+        refreshMediaButtons()
+    }
+
+    /** The languages the names of the media buttons were last made in, once a change of them was seen. */
+    private var buttonLanguages: String? = null
 
     private fun refreshMediaButtons() {
         val player = playbackPlayer ?: return
