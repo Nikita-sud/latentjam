@@ -1580,7 +1580,9 @@ internal class LocalBackupService(
         snapshot: LocalBackupSnapshot,
         mode: LocalBackupRestoreMode,
         sections: LocalBackupSections = LocalBackupSections(),
-    ): LocalBackupRestoreReport = restoreMutex.withLock { restoreLocked(snapshot, mode, sections) }
+    ): LocalBackupRestoreReport = restoreMutex.withLock {
+        ListenMoves.gate.withLock { restoreLocked(snapshot, mode, sections) }
+    }
 
     private suspend fun restoreLocked(
         snapshot: LocalBackupSnapshot,
@@ -1709,10 +1711,10 @@ internal class LocalBackupService(
                     resolved[event.trackReferenceId]?.let { trackId -> event.toListenEvent(survivorOf(trackId)) }
                 }
                 historyApplied = when (modeOf(LocalBackupSection.LISTENING_HISTORY)) {
-                    LocalBackupRestoreMode.REPLACE -> {
-                        history.replace(imported)
-                        imported.size
-                    }
+                    LocalBackupRestoreMode.REPLACE -> history.merge(
+                        imported = imported,
+                        maxEvents = Int.MAX_VALUE,
+                    ) { _, restored -> restored.movedSince(mark) }
                     // One locked read-fold-write: music keeps playing behind the settings screen, and
                     // a listen recorded while this restore runs is part of the log the merge writes.
                     // Like recentSearchesApplied below, the count describes the log that was written.
@@ -1720,14 +1722,8 @@ internal class LocalBackupService(
                         imported = imported,
                         maxEvents = LocalBackupCodec.MAX_HISTORY_EVENTS,
                     ) { existing, restored ->
-                        // Asked again under the log's lock: a merge can come between the list above and this.
-                        mergeHistoryLog(
-                            existing,
-                            restored.map { event ->
-                                val now = ListenMoves.since(mark, event.trackId)
-                                if (now == event.trackId) event else event.copy(trackId = now)
-                            },
-                        )
+                        // Both, or a listen whose move is noted and not made yet would stand here twice.
+                        mergeHistoryLog(existing.movedSince(mark), restored.movedSince(mark))
                     }
                 }
                 completed += LocalBackupSection.LISTENING_HISTORY
@@ -2528,3 +2524,9 @@ private fun formatError(message: String): Nothing = throw LocalBackupFormatExcep
  */
 internal fun SortChoice<SongSort>.inBackupForm(): SortChoice<SongSort> =
     if (sort == SongSort.MODIFIED) SortChoice(SongSort.RECENT, direction) else this
+
+/** Each listen under the track that has it now: asked under the log's lock, as a merge can come before it. */
+private fun List<ListenEvent>.movedSince(mark: Int): List<ListenEvent> = map { event ->
+    val now = ListenMoves.since(mark, event.trackId)
+    if (now == event.trackId) event else event.copy(trackId = now)
+}

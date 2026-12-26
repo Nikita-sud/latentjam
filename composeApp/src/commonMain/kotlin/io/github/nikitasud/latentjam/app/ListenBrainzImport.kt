@@ -584,11 +584,16 @@ internal class ListenBrainzImporter(
         source: () -> ExportByteSource,
         onProgress: (Long) -> Unit,
     ): ListenBrainzImportReport {
-        val mark = ListenMoves.mark
-        val matcher = ListenBrainzMatcher(library.allKnownTracks(), hidden = library.hiddenTrackIds())
+        val mark: Int
+        val matcher: ListenBrainzMatcher
+        val writtenAs: IntArray?
+        ListenMoves.gate.withLock {
+            mark = ListenMoves.mark
+            matcher = ListenBrainzMatcher(library.allKnownTracks(), hidden = library.hiddenTrackIds())
+            // Only a copy that is hidden, and only into a track the library has: a copy shown again is itself.
+            writtenAs = mergedCopyRedirects(matcher.tracks, library.hiddenTrackIds(), mergedInto)
+        }
         if (matcher.tracks.isEmpty()) throw ListenBrainzLibraryEmptyException()
-        // Only a copy that is hidden, and only into a track the library has: a copy shown again is itself.
-        val writtenAs = mergedCopyRedirects(matcher.tracks, library.hiddenTrackIds(), mergedInto)
         val job = coroutineContext[Job]
         val latestSecond = (now() + FUTURE_TOLERANCE_MS) / 1000
         val matched = PackedListens(maxHistoryEvents)

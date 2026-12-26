@@ -15,6 +15,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal fun duplicateCopiesToRemove(
@@ -176,11 +177,13 @@ internal suspend fun mergeDuplicatesToTheEnd(
     var leftAlone = emptyList<DuplicateGroup>()
     var toDelete: List<TrackDescriptor>? = null
     runToTheEnd {
-        leftAlone = performDuplicateMerge(
-            merges, deleteFiles, playlists, favorites, history, onHideTracks,
-            onDeleteTracks = { toDelete = it },
-            onDataChanged, onListensMoved, onCopiesMerged, favoriteTimes, mayKeepOnly, onCopiesStay,
-        )
+        ListenMoves.gate.withLock {
+            leftAlone = performDuplicateMerge(
+                merges, deleteFiles, playlists, favorites, history, onHideTracks,
+                onDeleteTracks = { toDelete = it },
+                onDataChanged, onListensMoved, onCopiesMerged, favoriteTimes, mayKeepOnly, onCopiesStay,
+            )
+        }
         if (!page.isActive) toDelete?.let { copies -> runCatching { onCopiesStay(copies.mapTo(HashSet()) { it.id }) } }
     }
     currentCoroutineContext().ensureActive()

@@ -102,6 +102,38 @@ internal class LocalBackupTest {
     }
 
     @Test
+    fun aMergeOfCopiesDuringARestoreLeavesEveryListenOnceUnderTheSurvivor() = runTest {
+        val copy = track("copy", "Song", "Band", "Album", 200_000)
+        val kept = track("kept", "Song", "Band", "Album Remastered", 200_000)
+        for (mode in LocalBackupRestoreMode.entries) for (rewritten in listOf(false, true)) {
+            val device = fixture(listOf(copy, kept))
+            device.history.record(event(copy.id, 1_000))
+            val backup = device.service.exportEncoded()
+            val move = mapOf(copy.id to kept.id)
+            // As the restore goes to write the listens: the move is only noted, or has been made.
+            val history = object : ListeningHistory by device.history {
+                private suspend fun moved() {
+                    if (rewritten) device.history.moveListens(move) else ListenMoves.note(move)
+                }
+                override suspend fun replace(events: List<ListenEvent>) { moved(); device.history.replace(events) }
+                override suspend fun merge(
+                    imported: List<ListenEvent>,
+                    maxEvents: Int,
+                    combine: (existing: List<ListenEvent>, imported: List<ListenEvent>) -> List<ListenEvent>,
+                ): Int {
+                    moved()
+                    return device.history.merge(imported, maxEvents, combine)
+                }
+            }
+            LocalBackupService(
+                device.settings, device.playlists, history, device.searches, device.library, device.exclusions, device.favorites,
+            ).importEncoded(backup, mode)
+            if (!rewritten) device.history.moveListens(move)
+            assertEquals(listOf(event(kept.id, 1_000)), device.history.allEvents(), "$mode, rewritten $rewritten")
+        }
+    }
+
+    @Test
     fun aBackupFromBeforeAMergeLeavesNoListenWithAHiddenCopyThatHasAnotherIdNow() = runTest {
         val copy = track("copy", "Song", "Band", "Album", 200_000)
         val kept = track("kept", "Song", "Band", "Album Remastered", 200_000)

@@ -255,6 +255,12 @@ internal suspend fun ListeningHistory.moveListens(moves: Map<TrackId, TrackId>):
  * rewritten, and asked while the log is held: a listen written before the move goes with it, a later one is told.
  */
 internal object ListenMoves {
+    /**
+     * Held by a duplicate merge, by a restore, and by an import while it asks where the listens of each track belong:
+     * a merge moves the listens first and records where they went last, and whoever asks in between is told neither.
+     */
+    val gate = Mutex()
+
     private val moves = MutableStateFlow<List<Map<TrackId, TrackId>>>(emptyList())
 
     /** The moves so far, for [since]. */
