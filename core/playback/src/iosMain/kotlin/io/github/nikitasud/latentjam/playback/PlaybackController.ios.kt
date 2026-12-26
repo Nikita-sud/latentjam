@@ -432,7 +432,7 @@ internal class IosPlaybackController(
         // At or past its end the track is over, whatever reports that end next (a drained overlap
         // posts it on the main queue): cueing or late-starting the following track now would start
         // it part-way in, ahead of the advance that plays it from its start.
-        val ended = durationMs > 0L && positionMs >= durationMs
+        val ended = trackOver(positionMs, durationMs)
         if (overlap == null && !ended && outgoingCurveMs <= 0L && fadeMs > 0L && !finishingTrack && durationMs > 0L && edges.fadeOut && next != null &&
             anchors.outgoingEndMs - positionMs <= reachMs + OVERLAP_CUE_AHEAD_MS
         ) {

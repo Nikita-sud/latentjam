@@ -61,6 +61,18 @@ internal class CrossfadeTest {
     }
 
     @Test
+    fun aTrackCuedAtItsLastFrameIsOver() {
+        // As the iPhone engine counts: a length and a place in frames, each read in whole milliseconds.
+        for (rate in listOf(44_100L, 48_000L)) for (frames in 10_000_000L..10_000_200L) {
+            val durationMs = frames * 1000 / rate
+            val cued = minOf(durationMs * rate / 1000, frames - 1)
+            assertTrue(trackOver(cued * 1000 / rate, durationMs), "$frames frames at $rate Hz")
+        }
+        assertFalse(trackOver(9_990, 10_000))
+        assertFalse(trackOver(0, 0))
+    }
+
+    @Test
     fun aGainMeasuredWhileItsTrackSoundsIsReachedOverTheRamp() {
         val glide = GainGlide()
         assertEquals(1f, glide.at(1f, nowMs = 1_000))

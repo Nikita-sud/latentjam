@@ -132,6 +132,12 @@ internal fun startRiseMs(settledMs: Long, fadeMs: Long, edges: FadeEdges): Long 
     else -> 0L
 }
 
+/**
+ * Whether a track is over at [positionMs]. Its last frame counts: a track cued there reads as 1 ms short of its
+ * length, both being rounded down from frames, and a transition begun there would start the next track part-way in.
+ */
+internal fun trackOver(positionMs: Long, durationMs: Long): Boolean = durationMs > 0L && positionMs >= durationMs - 2L
+
 /** A track's loudness gain as it is heard: the first one at once, a later one over [NORMALIZATION_RAMP_MS]. */
 internal class GainGlide {
     private var from = Float.NaN
