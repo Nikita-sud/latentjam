@@ -156,6 +156,8 @@ internal class CrossfadeCoordinator(
             }
             withdraw()
         } else if (seam != null && openingAtAnotherRate(settings.outputRate, openingRate, settings.plan, settings.mixing)) {
+            // Also one that did not decode at that rate: at this one it may fit the capture's bound.
+            seam?.let { failed -= it }
             withdraw()
         }
         if (wanted == null || seam != null || wanted in failed) return
