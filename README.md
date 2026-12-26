@@ -28,7 +28,7 @@
   <b><a href="https://github.com/Nikita-sud/latentjam/releases/latest">Android APK</a></b> ·
   <b><a href="https://f-droid.org/packages/io.github.nikitasud.latentjam.kmp/">F-Droid</a></b> ·
   <b><a href="#install">iPhone (sideload, not on the App Store)</a></b> ·
-  <b><a href="https://github.com/Nikita-sud/latentjam/releases/tag/desktop-v0.1.0-alpha.1">Desktop (alpha)</a></b><br>
+  <b><a href="https://github.com/Nikita-sud/latentjam/releases/tag/desktop-v0.1.0-alpha.2">Desktop (alpha)</a></b><br>
   <sub>No account · no analytics · no ads · no internet permission on Android · <a href="#support">Support</a> · <a href="PRIVACY.md">Privacy</a> · <a href="#install">Install guide</a></sub>
 </p>
 
@@ -65,7 +65,7 @@ leaves it.
 **Which one?** On Android, Google Play is the easiest: it picks the right build for your phone and
 updates the app for you. F-Droid updates it too, but can be a release behind. The APK from the
 Releases page needs no store, and you update it yourself. On iPhone, sideload the IPA.
-On a computer, there is a first alpha for macOS, Windows and Linux (last item below).
+On a computer, there is an early alpha for macOS, Windows and Linux (last item below).
 
 - **[Google Play](https://play.google.com/store/apps/details?id=io.github.nikitasud.latentjam.kmp)** —
   install it like any other app. Requires **Android 7.0+**. If you already have the GitHub or F-Droid
@@ -88,9 +88,9 @@ On a computer, there is a first alpha for macOS, Windows and Linux (last item be
   you import through the Files app and from songs downloaded to your Music library. Protected Apple
   Music downloads play and are searchable but can't be analysed by sound, so SMART, the map and the
   mixes work best with imported files or DRM-free purchases.
-- **Desktop (alpha)** — a first alpha for **macOS** (Apple silicon, macOS 14.2+), **Windows** (x64 and
+- **Desktop (alpha)** — an early alpha for **macOS** (Apple silicon, macOS 14.2+), **Windows** (x64 and
   arm64) and **Linux** (x86-64) is on its own
-  [release page](https://github.com/Nikita-sud/latentjam/releases/tag/desktop-v0.1.0-alpha.1). It is a separate
+  [release page](https://github.com/Nikita-sud/latentjam/releases/tag/desktop-v0.1.0-alpha.2). It is a separate
   application written in Rust that plays the music files on your computer and builds SMART queues
   from them; its source is on the
   [`feat/desktop-linux`](https://github.com/Nikita-sud/latentjam/tree/feat/desktop-linux/desktop) branch,
