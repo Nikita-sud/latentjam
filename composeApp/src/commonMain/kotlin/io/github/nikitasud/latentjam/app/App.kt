@@ -3922,29 +3922,35 @@ private fun AppShell(
                 coverUri = (currentTrack ?: lastMiniPresentation.track)?.artworkUri,
                 mini = { live, thumbnailAlpha ->
                     (currentTrack ?: lastMiniPresentation.track)?.let { current ->
-                        MiniPlayerPill(
-                            height = miniPlayerHeight,
-                            track = current,
-                            accent = if (currentTrack != null) {
-                                // Covered by the full player, the pill takes the accent as it is
-                                // without following its fade; uncovering it composes it afresh.
-                                if (live) accent.value else Snapshot.withoutReadObservation { accent.value }
-                            } else {
-                                lastMiniPresentation.accent
-                            },
-                            isPlaying = if (currentTrack != null) {
-                                showPauseButton
-                            } else {
-                                lastMiniPresentation.isPlaying
-                            },
-                            playback = playback,
-                            artworkAlpha = thumbnailAlpha,
-                            live = live,
-                            onTogglePlayPause = { scope.launch { playback.togglePlayPause() } },
-                            onPrevious = { scope.launch { playback.previous() } },
-                            onNext = { scope.launch { playback.next() } },
-                            onOpen = { showNowPlaying = true },
-                        )
+                        // Settings covers the pill too: a keyboard must not start the music unseen.
+                        Box(
+                            modifier = Modifier.inactiveDuringTransition(settingsOverlayActive),
+                            propagateMinConstraints = true,
+                        ) {
+                            MiniPlayerPill(
+                                height = miniPlayerHeight,
+                                track = current,
+                                accent = if (currentTrack != null) {
+                                    // Covered by the full player, the pill takes the accent as it is
+                                    // without following its fade; uncovering it composes it afresh.
+                                    if (live) accent.value else Snapshot.withoutReadObservation { accent.value }
+                                } else {
+                                    lastMiniPresentation.accent
+                                },
+                                isPlaying = if (currentTrack != null) {
+                                    showPauseButton
+                                } else {
+                                    lastMiniPresentation.isPlaying
+                                },
+                                playback = playback,
+                                artworkAlpha = thumbnailAlpha,
+                                live = live,
+                                onTogglePlayPause = { scope.launch { playback.togglePlayPause() } },
+                                onPrevious = { scope.launch { playback.previous() } },
+                                onNext = { scope.launch { playback.next() } },
+                                onOpen = { showNowPlaying = true },
+                            )
+                        }
                     }
                 },
                 full = { revealed, artworkModifier, onCollapseDrag, onCollapseRelease, onCollapseAbandon ->
