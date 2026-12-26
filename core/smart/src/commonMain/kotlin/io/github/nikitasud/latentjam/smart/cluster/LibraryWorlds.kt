@@ -179,6 +179,9 @@ public object LibraryWorlds {
     public const val TARGET_TRACKS_PER_MIX: Int = 60
     public const val MAX_MIXES: Int = 16
 
+    /** The name of a world nothing describes ([LibraryWorldNameSource.GENERIC]); the app shows its own text for it. */
+    public const val GENERIC_NAME: String = "Discovery mix"
+
     /**
      * How much of a world must lie inside one named group before the group may name it.
      * Measured on the same real library: 0.6 named 2 of 17 worlds, 0.45 named 3, 0.35 named 5
@@ -851,7 +854,7 @@ public object LibraryWorlds {
         }
 
         return WorldName(
-            text = "Discovery mix",
+            text = GENERIC_NAME,
             source = LibraryWorldNameSource.GENERIC,
             tracks = tracks,
         )

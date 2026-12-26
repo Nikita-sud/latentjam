@@ -81,7 +81,7 @@ public object RegionIdentity {
      *    one, largest overlap first. A matched world keeps that region's id, colour and name. A name taken
      *    from a playlist is kept only while a playlist is called that ([playlistNames]; null when not known):
      *    renamed or deleted, the region takes the name its world has now, or, where none is matched to it,
-     *    that of the world most of its tracks are in.
+     *    the neutral one.
      * 2. A settled track (present and unchanged since the last rebuild) stays in its old region unless the
      *    world it falls in now is matched to another region (or to none) and its cosine to that world's
      *    centroid beats its cosine to its old region's centroid by more than [delta].
@@ -203,9 +203,17 @@ public object RegionIdentity {
             finalIds += id; colours += old.colour
             val nameGone = playlistNames != null && old.world.nameSource == LibraryWorldNameSource.PLAYLIST &&
                 old.world.name !in playlistNames
-            val now = if (!nameGone) null else worldMatching[id] ?: tracks.mapNotNull { worldOf[it.id] }
-                .groupingBy { it }.eachCount().maxByOrNull { it.value }?.let { worlds[it.key] }
-            finalWorlds += (now ?: old.world).copy(tracks = tracks)
+            val now = when {
+                !nameGone -> old.world
+                // The world these tracks are in stands for another region, whose name need not be true of them.
+                else -> worldMatching[id] ?: old.world.copy(
+                    name = LibraryWorlds.GENERIC_NAME,
+                    nameSource = LibraryWorldNameSource.GENERIC,
+                    semanticTitle = null,
+                    blendFamilies = emptySet(),
+                )
+            }
+            finalWorlds += now.copy(tracks = tracks)
         }
         worlds.forEachIndexed { w, world ->
             val rest = leftovers[w] ?: return@forEachIndexed

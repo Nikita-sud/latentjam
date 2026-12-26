@@ -102,7 +102,8 @@ class RegionIdentityTest {
         val more = (6 until 9).map { track("b$it", 1, 0.05f * it) }
         val two = RegionIdentity.initial(listOf(playlist("Gym", a), world("Ambient", b + more)), rowOf)
         val one = RegionIdentity.rediscover(two, listOf(world("Mixed", a + b + more)), (a + b + more).map { it.id }.toSet(), rowOf, delta = 2f, playlistNames = emptySet())
-        assertEquals(listOf("Mixed", "Ambient"), one.map { it.world.name })
+        assertEquals(listOf(LibraryWorldNameSource.GENERIC, LibraryWorldNameSource.GENRE), one.map { it.world.nameSource })
+        assertEquals(listOf(LibraryWorlds.GENERIC_NAME, "Ambient"), one.map { it.world.name })
     }
 
     @Test
