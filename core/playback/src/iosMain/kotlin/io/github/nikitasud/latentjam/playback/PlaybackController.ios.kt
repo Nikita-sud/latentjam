@@ -235,6 +235,9 @@ internal class IosPlaybackController(
         val holdsOutgoing: Boolean = false,
     ) {
         var started = false
+
+        /** The incoming track's loudness: measured while it already sounds, it is reached without a step. */
+        val loudness = GainGlide()
     }
 
     /** The sleep timer's "end of track" is armed: no overlap, the track fades out on its own. */
@@ -519,7 +522,7 @@ internal class IosPlaybackController(
         )
         var incoming = 0f
         if (active != null) {
-            val incomingGain = trackVolumes[active.incoming.id.value] ?: 1f
+            val incomingGain = incomingLoudness(active)
             incoming = incomingGain * overlapInGain((audioEngine.standbyPositionMs() - active.leadMs).toFloat() / active.overlapMs)
             lastIncomingGain = incoming
         } else if (releaseStartedAtMs >= 0L) {
@@ -533,6 +536,9 @@ internal class IosPlaybackController(
         }
         audioEngine.setDeckGains(current, incoming)
     }
+
+    private fun incomingLoudness(active: IosOverlap): Float =
+        active.loudness.at(trackVolumes[active.incoming.id.value] ?: 1f, transportTimeMs())
 
     /**
      * The row playback moves on to by itself, when it may overlap. Never the track itself: a track
@@ -626,7 +632,9 @@ internal class IosPlaybackController(
         dropOutCurve()
         failedOverlaps.clear()
         beginStart(cause)
-        updateNormalizationGain(snap = true)
+        // From where it is heard: a gain still on its way goes on, one that has arrived is simply its own.
+        normalizationGain = incomingLoudness(active)
+        updateNormalizationGain(snap = false)
         updateTicker()
         invalidateNowPlayingInfo()
         pushState()

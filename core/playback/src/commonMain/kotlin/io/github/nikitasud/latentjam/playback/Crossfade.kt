@@ -132,6 +132,25 @@ internal fun startRiseMs(settledMs: Long, fadeMs: Long, edges: FadeEdges): Long 
     else -> 0L
 }
 
+/** A track's loudness gain as it is heard: the first one at once, a later one over [NORMALIZATION_RAMP_MS]. */
+internal class GainGlide {
+    private var from = Float.NaN
+    private var target = Float.NaN
+    private var sinceMs = 0L
+
+    fun at(gain: Float, nowMs: Long): Float {
+        if (target.isNaN()) {
+            from = gain
+            target = gain
+        } else if (gain != target) {
+            from = normalizationRampVolume(from, target, nowMs - sinceMs)
+            target = gain
+            sinceMs = nowMs
+        }
+        return normalizationRampVolume(from, target, nowMs - sinceMs)
+    }
+}
+
 /** dB-linear interpolation avoids a newly measured track dropping several dB in one audio buffer. */
 internal fun normalizationRampVolume(
     from: Float,

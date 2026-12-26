@@ -569,10 +569,9 @@ internal class CrossfadeAudioProcessor(
                 }
                 if (incomingGain.isNaN()) incomingGain = settings.gainOf(activeMix.plan.incomingId)
                 val introTarget = if (activeMix.cancelled) 0f else overlapInGain(progress) * incomingGain
-                // Rising never faster than a cancel falls: a mix begun late comes in over that
-                // time from where its curve has got to, not as a step.
-                val rising = introTarget > activeMix.introGain
-                activeMix.introGain = slew(activeMix.introGain, introTarget, if (activeMix.cancelled || rising) introStep else 1f)
+                // Never faster than a cancel falls: a mix begun late comes in over that time from
+                // where its curve has got to, and a loudness measured meanwhile is no step either.
+                activeMix.introGain = slew(activeMix.introGain, introTarget, introStep)
                 val candidate = (index - activeMix.startFrame).toInt() + activeMix.plan.incomingStartFrame
                 if (candidate < activeMix.plan.frames) {
                     if (activeMix.introGain > 0f) {

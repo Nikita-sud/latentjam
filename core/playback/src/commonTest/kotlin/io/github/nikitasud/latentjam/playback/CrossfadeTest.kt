@@ -60,6 +60,18 @@ internal class CrossfadeTest {
         assertEquals(1f, normalizationRampVolume(0.25f, 1f, elapsedMs = 400))
     }
 
+    @Test
+    fun aGainMeasuredWhileItsTrackSoundsIsReachedOverTheRamp() {
+        val glide = GainGlide()
+        assertEquals(1f, glide.at(1f, nowMs = 1_000))
+        assertEquals(1f, glide.at(0.25f, nowMs = 5_000))
+        assertEquals(0.5f, glide.at(0.25f, nowMs = 5_200))
+        // Changed again on the way: on from what is heard.
+        assertEquals(0.5f, glide.at(1f, nowMs = 5_200))
+        assertEquals(1f, glide.at(1f, nowMs = 5_600))
+        assertEquals(0.3f, GainGlide().at(0.3f, nowMs = 0))
+    }
+
     private fun track(id: String, number: Int?, disc: Int? = null, album: String? = "Live at the Paradiso", artist: String? = "Band", albumArtist: String? = null) =
         TrackDescriptor(TrackId(id), album = album, artist = artist, albumArtist = albumArtist, trackNumber = number, discNumber = disc)
 
