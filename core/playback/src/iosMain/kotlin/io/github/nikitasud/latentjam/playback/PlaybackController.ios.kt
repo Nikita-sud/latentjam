@@ -367,6 +367,8 @@ internal class IosPlaybackController(
                 incomingRiseMs = 0L
                 incomingRiseFromMs = 0L
                 joinedByOverlap = false
+                // A let-go overlap's out-curve ends with the track it was the end of.
+                dropOutCurve()
                 // It sounds already, also under a pause's fade: how it begins is settled here.
                 settledRiseMs = startRiseMs(START_UNSETTLED, crossfadeMs, currentFadeEdges())
                 failedOverlaps.clear()
@@ -553,11 +555,16 @@ internal class IosPlaybackController(
         return FadeEdges(!continuesAlbum(previous, current), !continuesAlbum(current, next))
     }
 
-    /** Drops the overlap at once, with everything it left: for a seek or a new track, which restart anyway. */
-    private fun cancelOverlap() {
+    /** Nothing of an overlap let go is left for the track that sounds next. */
+    private fun dropOutCurve() {
         releaseStartedAtMs = -1L
         outgoingCurveMs = 0L
         outgoingCurveEndMs = -1L
+    }
+
+    /** Drops the overlap at once, with everything it left: for a seek or a new track, which restart anyway. */
+    private fun cancelOverlap() {
+        dropOutCurve()
         if (overlap == null) return
         overlap = null
         audioEngine.cancelOverlap()
@@ -616,9 +623,7 @@ internal class IosPlaybackController(
         incomingRiseFromMs = active.leadMs
         joinedByOverlap = true
         settledRiseMs = 0L
-        outgoingCurveMs = 0L
-        outgoingCurveEndMs = -1L
-        releaseStartedAtMs = -1L
+        dropOutCurve()
         failedOverlaps.clear()
         beginStart(cause)
         updateNormalizationGain(snap = true)
