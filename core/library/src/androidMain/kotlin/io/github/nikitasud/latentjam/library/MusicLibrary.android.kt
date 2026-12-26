@@ -939,6 +939,10 @@ internal class RowsRead(val tracks: List<TrackDescriptor>, val whole: Boolean)
  *
  * What shows it is a row whose id [ids] (ascending) gives both before and after the read. A song added or deleted
  * meanwhile is no such row: the next scan shows it, as ever, so that a scan during a long copy still ends.
+ *
+ * A song one read passed over is taken from the reads before it, so that a long copy, which disturbs every one, does
+ * not put it off the screen either. With songs deleted in between, the list is shorter than the count it began with
+ * and the cursor throws: that is a disturbed read as well, and only the last one's error is the scan's.
  */
 internal fun readWhole(
     ids: () -> LongArray?,
@@ -946,20 +950,45 @@ internal fun readWhole(
     attempts: Int = MAX_ROW_READS,
 ): RowsRead? {
     var before = ids()
+    var kept: List<TrackDescriptor>? = null
     var left = attempts
     while (true) {
-        val tracks = rows() ?: return null
+        left--
+        val read = try {
+            rows() ?: return null
+        } catch (disturbed: IllegalStateException) {
+            if (left <= 0 && kept == null) throw disturbed
+            null
+        }
         val after = ids()
-        val whole = before != null && after != null && holdsAll(tracks, before, after)
+        val tracks = when {
+            read == null -> kept
+            kept == null || after == null -> read
+            else -> withPassedOver(read, kept, after)
+        }
+        val whole = tracks != null && before != null && after != null && holdsAll(tracks, before, after)
         // Ids that could not be asked for prove nothing, and reading again would not change that.
-        if (whole || before == null || after == null || --left <= 0) return RowsRead(tracks, whole)
+        if (tracks != null && (whole || before == null || after == null || left <= 0)) return RowsRead(tracks, whole)
+        kept = tracks
         before = after
     }
 }
 
+/** [read] and the songs only [earlier] holds that are still there ([after]), by title as MediaStore gives them. */
+private fun withPassedOver(read: List<TrackDescriptor>, earlier: List<TrackDescriptor>, after: LongArray): List<TrackDescriptor> {
+    val held = read.idsAscending()
+    val missed = earlier.filter { track ->
+        val id = track.id.value.toLong()
+        held.binarySearch(id) < 0 && after.binarySearch(id) >= 0
+    }
+    return if (missed.isEmpty()) read else (read + missed).sortedBy { it.title.orEmpty().lowercase() }
+}
+
+private fun List<TrackDescriptor>.idsAscending(): LongArray = LongArray(size) { this[it].id.value.toLong() }.apply { sort() }
+
 /** Whether [tracks] hold every id that is in both [before] and [after]. */
 private fun holdsAll(tracks: List<TrackDescriptor>, before: LongArray, after: LongArray): Boolean {
-    val read = LongArray(tracks.size) { tracks[it].id.value.toLong() }.apply { sort() }
+    val read = tracks.idsAscending()
     return before.all { read.binarySearch(it) >= 0 || after.binarySearch(it) < 0 }
 }
 

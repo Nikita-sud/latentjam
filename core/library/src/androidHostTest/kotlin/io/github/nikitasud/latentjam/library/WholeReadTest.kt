@@ -6,6 +6,7 @@ package io.github.nikitasud.latentjam.library
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -52,10 +53,32 @@ internal class WholeReadTest {
 
     @Test
     fun aReadThatIsDisturbedEveryTimeIsNotWhole() {
+        // The last song is passed over in every read.
         val store = Store((1..10).toList())
         repeat(9) { n -> store.between += { store.songs = listOf(100 + n) + store.songs } }
         assertFalse(readWhole(store::ids, store::rows)!!.whole)
         assertEquals(3, store.reads)
+    }
+
+    @Test
+    fun aSongOneReadPassedOverIsTakenFromAnother() {
+        fun row(id: Int) = identityRow(id.toString(), "$id.mp3", 200, 1_000).copy(title = "Song $id")
+        val reads = ArrayDeque(listOf(listOf(1, 2, 4, 9), listOf(1, 3, 4)))
+        val ids = ArrayDeque(listOf(longArrayOf(1, 2, 3, 4, 9), longArrayOf(1, 2, 3, 4, 9), longArrayOf(1, 2, 3, 4)))
+        val read = readWhole(ids::removeFirst, { reads.removeFirst().map(::row) })!!
+        assertTrue(read.whole)
+        // In title order, and without the one that was deleted since.
+        assertEquals(listOf("1", "2", "3", "4"), read.tracks.map { it.id.value })
+    }
+
+    @Test
+    fun aReadThatBreaksOffBecauseSongsWereDeletedIsDoneAgain() {
+        val store = Store((1..10).toList())
+        var broken = 1
+        val rows = { if (broken-- > 0) error("Couldn't read row 4500 from CursorWindow") else store.rows() }
+        assertTrue(readWhole(store::ids, rows)!!.whole)
+        broken = 3
+        assertFailsWith<IllegalStateException> { readWhole(store::ids, rows) }
     }
 
     @Test
