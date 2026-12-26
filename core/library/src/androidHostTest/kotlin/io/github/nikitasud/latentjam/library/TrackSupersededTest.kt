@@ -469,6 +469,17 @@ internal class TrackSupersededTest {
         assertEquals(setOf(pair("10", "30"), pair("20", "30")), f.registry.superseded().toSet())
     }
 
+    @Test fun aPairTheAppWasToldOfIsStillKnownAndNoOther() {
+        val f = bothSeen()
+        f.scan(track("20"))
+        assertEquals(emptyList(), f.registry.followed())
+        f.forget("10")
+        assertEquals(listOf("10" to "20"), f.registry.followed().map { it.gone.value to it.successor.value })
+        // The track that went is in the library again: the pair ended.
+        f.scan(track("10"), track("20"))
+        assertEquals(emptyList(), f.registry.followed())
+    }
+
     @Test fun aRowThatIsBackInAnyAudioRowEndsThePairToo() {
         // Back as a row that is not music, or in the system's trash: not a row of the scan, and yet a file that is
         // there. What was kept for it is not moved while it is.

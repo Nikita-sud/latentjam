@@ -1642,6 +1642,7 @@ internal class LocalBackupService(
             resolved = confirmed
             keptOutHere = confirmed
         }
+        tellMergesApart(library, settings)
         val merges = DuplicateMerges.read(settings)
         val hiddenHere = namedTracks(snapshot.hiddenTrackReferenceIds, keptOutHere, merges)
         val survivorOf = mergedCopySurvivors(

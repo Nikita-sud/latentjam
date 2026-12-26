@@ -202,6 +202,12 @@ public interface MusicLibrary {
      */
     public suspend fun forgetSuperseded(tracks: Collection<SupersededTrack>) {}
 
+    /**
+     * The tracks [supersededTracks] reported and that were acted on or left alone ([forgetSuperseded]), each with the
+     * track that took its place then; null when that cannot be read now. The default knows of none.
+     */
+    public suspend fun followedTracks(): List<SupersededTrack>? = emptyList()
+
     /** This source can retain an app ID while recovering a moved file under a new playback URI. */
     public val preservesRelocatedTrackIds: Boolean get() = false
 

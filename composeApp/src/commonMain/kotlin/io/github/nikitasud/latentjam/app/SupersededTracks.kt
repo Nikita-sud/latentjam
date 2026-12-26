@@ -247,6 +247,17 @@ internal suspend fun ListeningHistory.moveListens(moves: Map<TrackId, TrackId>):
     return moved
 }
 
+/** [DuplicateMerges.tellApartIn] with what [library] knows; a failure leaves it to the next scan or restore. */
+internal suspend fun tellMergesApart(library: MusicLibrary, settings: AppSettings) {
+    try {
+        DuplicateMerges.tellApartIn(settings, library::followedTracks, library::hiddenTrackIds)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (problem: Exception) {
+        println("Library: could not tell followed songs from merged ones: $problem")
+    }
+}
+
 /**
  * Runs [SupersededTracks.settle] after every scan of the library that changed it or found a pair, under the
  * condition the identity pass runs under, and then shows the playlists as the store holds them: they are read once at launch and after the
@@ -283,6 +294,7 @@ internal fun SupersededTracksEffect(
         val shown by lazy { request?.tracks.orEmpty().mapTo(HashSet()) { it.id } }
         // Off the main thread: a library numbered anew by the system can have thousands of pairs at once.
         withContext(Dispatchers.Default) {
+            tellMergesApart(library, AppGraph.settings)
             superseded.settle(authoritative = request?.librarySnapshotAuthoritative == true, shown = { it in shown })
         }
     }

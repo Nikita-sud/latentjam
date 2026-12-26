@@ -134,6 +134,14 @@ internal class MediaStoreMusicLibrary(
         }
     }
 
+    override suspend fun followedTracks(): List<SupersededTrack>? = withContext(Dispatchers.IO) {
+        try {
+            identities.followed()
+        } catch (_: java.io.IOException) {
+            null
+        }
+    }
+
     override suspend fun stillSuperseded(tracks: Collection<SupersededTrack>): List<SupersededTrack> =
         withContext(Dispatchers.IO) {
             try {

@@ -1074,6 +1074,13 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
         return reported
     }
 
+    /** The pairs that stand and that the app was told of, each with the track that took the place of the one that went. */
+    @Synchronized
+    fun followed(): List<SupersededTrack> {
+        load()
+        return standing(supersedings).filterValues { it.told }.map { (gone, pair) -> SupersededTrack(TrackId(gone), TrackId(pair.successor)) }
+    }
+
     /** Those of [tracks] that [superseded] would report as they are, without a look at all the other pairs. */
     @Synchronized
     fun stillSuperseded(tracks: Collection<SupersededTrack>): List<SupersededTrack> {

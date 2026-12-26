@@ -4,6 +4,7 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import io.github.nikitasud.latentjam.library.SupersededTrack
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.test.runTest
@@ -64,7 +65,31 @@ internal class DuplicateMergesTest {
         assertFalse(DuplicateMerges.decode(beside).mergedInto(id("old"), id("new")))
         assertTrue(DuplicateMerges.decode(beside).mergedInto(id("a"), id("b")))
         // Release 0.9.9 reads the lines it knows and skips any other.
-        assertEquals("s1|${hex("old")}|${hex("new")}\nm1|${hex("a")}|${hex("b")}", beside)
+        assertEquals("k1|\ns1|${hex("old")}|${hex("new")}\nm1|${hex("a")}|${hex("b")}", beside)
+    }
+
+    @Test
+    fun whatAnEarlierReleaseWroteForAFollowedSongIsToldFromAMergeOnce() = runTest {
+        val settings = MergeSettings()
+        fun line(copy: String, kept: String) = "m1|${hex(copy)}|${hex(kept)}"
+        // "old" was followed to "new", and from there to "newer"; "a" was merged into "b"; "h" was merged and is hidden.
+        val stored = listOf(line("old", "new"), line("a", "b"), line("h", "k")).joinToString("\n")
+        settings.writeDuplicateMergesPayload(stored)
+        val followed = listOf(
+            SupersededTrack(id("old"), id("new")), SupersededTrack(id("new"), id("newer")),
+            SupersededTrack(id("a"), id("other")), SupersededTrack(id("h"), id("k")),
+        )
+        DuplicateMerges.tellApartIn(settings, { null }) { emptySet() }
+        assertEquals(stored, settings.readDuplicateMergesPayload())
+        DuplicateMerges.tellApartIn(settings, { followed }) { setOf(id("h")) }
+        val map = DuplicateMerges.read(settings)
+        assertFalse(map.mergedInto(id("old"), id("new")))
+        assertTrue(map.mergedInto(id("a"), id("b")))
+        assertTrue(map.mergedInto(id("h"), id("k")))
+        // Once: a merge made from now on is one, whatever became of its files.
+        DuplicateMerges.rememberIn(settings, merged("x" to "y"))
+        DuplicateMerges.tellApartIn(settings, { listOf(SupersededTrack(id("x"), id("y"))) }) { emptySet() }
+        assertTrue(DuplicateMerges.read(settings).mergedInto(id("x"), id("y")))
     }
 
     @Test

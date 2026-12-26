@@ -28,6 +28,7 @@ import io.github.nikitasud.latentjam.library.PlaylistSort
 import io.github.nikitasud.latentjam.library.PlaylistStore
 import io.github.nikitasud.latentjam.library.SongSort
 import io.github.nikitasud.latentjam.library.SongSortDirection
+import io.github.nikitasud.latentjam.library.SupersededTrack
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -223,6 +224,26 @@ internal class LocalBackupTest {
             device.service.importEncoded(backup, mode)
             assertEquals(setOf(TrackId("105")), device.library.hiddenTrackIds(), "$mode")
             assertEquals(setOf(TrackId("106")), device.exclusions.load().trackIds, "$mode")
+        }
+    }
+
+    @Test
+    fun aSongAnEarlierReleaseFollowedToAnotherIdIsOutOfSmartAgainAfterAReplace() = runTest {
+        val excluded = track("6", "Excluded", "Band", "Album", 150_000)
+        val other = track("7", "Else", "Band", "Album", 100_000)
+        val before = fixture(listOf(excluded, other))
+        before.exclusions.excludeTrack(excluded.id)
+        before.favorites.replace(listOf(other.id))
+        val backup = before.service.exportEncoded()
+
+        for (known in listOf(true, false)) {
+            val device = fixture(listOf(excluded.copy(id = TrackId("106")), other))
+            device.exclusions.excludeTrack(TrackId("106"))
+            // As releases 0.9.7 to 0.9.9 wrote it: "6" and "106" in hex.
+            device.settings.writeDuplicateMergesPayload("m1|36|313036")
+            if (known) device.library.followed = listOf(SupersededTrack(excluded.id, TrackId("106")))
+            device.service.importEncoded(backup, LocalBackupRestoreMode.REPLACE)
+            assertEquals(if (known) setOf(TrackId("106")) else emptySet(), device.exclusions.load().trackIds, "$known")
         }
     }
 
@@ -3013,6 +3034,8 @@ internal class LocalBackupTest {
             it.id in visibleTrackIds && it.id !in hidden
         }
         override suspend fun allKnownTracks(): List<TrackDescriptor> = allTracks
+        var followed = emptyList<SupersededTrack>()
+        override suspend fun followedTracks(): List<SupersededTrack>? = followed
         var shadowed = emptyList<TrackDescriptor>()
         override suspend fun shadowedTracks(): List<TrackDescriptor> = shadowed
         override suspend fun hide(trackId: TrackId) { hidden += trackId }

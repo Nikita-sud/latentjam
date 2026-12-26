@@ -4,6 +4,7 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import io.github.nikitasud.latentjam.library.SupersededTrack
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.CancellationException
@@ -99,7 +100,7 @@ internal class DuplicateMergeMap internal constructor(private val leads: Map<Tra
  *
  * A song whose file has another id now ([SupersededTracks]) is followed by the same record, under a mark of its own
  * ([supersededIn]): no two songs were merged there, and a restore must not take it for that. Release 0.9.9 skips
- * those lines. A line without the mark is a merge, also one an earlier build wrote for such a song.
+ * those lines. Releases 0.9.7 to 0.9.9 wrote such a song down as a merge: [tellApartIn] sorts those lines out once.
  *
  * Hex-encoded lines, bounded like [DuplicateDismissals]; both decoding and encoding enforce the
  * bounds. Device-local and not part of a backup: the ids are this device's, and a restore finds its
@@ -108,6 +109,9 @@ internal class DuplicateMergeMap internal constructor(private val leads: Map<Tra
 internal object DuplicateMerges {
     private const val PREFIX = "m1|"
     private const val SAME_SONG_PREFIX = "s1|"
+
+    /** The first line of what [tellApartIn] has been over. A release that does not know it drops it when it writes. */
+    private const val TOLD_APART = "k1|"
 
     /** The most merges kept; past it the oldest leave first. */
     const val MAX_MERGES = 2_000
@@ -139,7 +143,7 @@ internal object DuplicateMerges {
             if (DuplicateMergeMap(merges).survivorOf(survivor) == copy) merges.remove(survivor)
             merges[copy] = DuplicateLead(survivor)
         }
-        return encode(merges)
+        return encode(merges, isToldApart(payload))
     }
 
     /**
@@ -165,13 +169,13 @@ internal object DuplicateMerges {
             if (before != null && !before.sameSong && successor in hidden && successor !in merges) merges[successor] = before
             merges[gone] = DuplicateLead(successor, sameSong = true)
         }
-        return encode(merges)
+        return encode(merges, isToldApart(payload))
     }
 
     /** [payload] without the merges of the copies in [shown]; [payload] itself when it holds none of them. */
     fun forget(payload: String?, shown: Set<TrackId>): String {
         val merges = readMerges(payload)
-        return if (merges.keys.removeAll(shown)) encode(merges) else payload.orEmpty()
+        return if (merges.keys.removeAll(shown)) encode(merges, isToldApart(payload)) else payload.orEmpty()
     }
 
     /**
@@ -182,9 +186,48 @@ internal object DuplicateMerges {
         val merges = readMerges(payload)
         val map = DuplicateMergeMap(LinkedHashMap(merges))
         return if (merges.keys.removeAll { copy -> map.survivorOf(copy).let { it in deleted && map.mergedInto(copy, it) } }) {
-            encode(merges)
+            encode(merges, isToldApart(payload))
         } else {
             payload.orEmpty()
+        }
+    }
+
+    /** Whether every line of [payload] says which of the two it is; one with no line in it has none that does not. */
+    private fun isToldApart(payload: String?): Boolean =
+        payload.isNullOrEmpty() || payload == TOLD_APART || payload.startsWith(TOLD_APART + "\n")
+
+    /**
+     * [payload] with the merges that were none marked for what they are: [followed] names the tracks whose place
+     * another track of the same song took, each with that one.
+     */
+    fun tellApart(payload: String?, followed: Map<TrackId, TrackId>): String {
+        val merges = readMerges(payload)
+        for ((copy, lead) in merges.entries.toList()) {
+            // As far as the song was followed: it can have moved on since the line was written.
+            val places = generateSequence(followed[copy]) { followed[it] }.take(followed.size)
+            if (lead.survivor in places) merges[copy] = lead.copy(sameSong = true)
+        }
+        return encode(merges, toldApart = true)
+    }
+
+    /**
+     * Sorts out, once, the lines releases 0.9.7 to 0.9.9 left: they wrote a song whose file has another id now as if it
+     * had been merged, and a restore then took "not in SMART" off it as off a merged copy. [followed] asks the library
+     * which songs it followed; null, when it cannot say, leaves this to the next time. A copy the library hides
+     * ([hidden]) was merged by the listener whatever became of its file.
+     */
+    suspend fun tellApartIn(
+        settings: AppSettings,
+        followed: suspend () -> Collection<SupersededTrack>?,
+        hidden: suspend () -> Set<TrackId>,
+    ) {
+        if (isToldApart(settings.readDuplicateMergesPayload())) return
+        updateLock.withLock {
+            val payload = settings.readDuplicateMergesPayload()
+            if (isToldApart(payload)) return
+            val songs = followed() ?: return
+            val kept = if (songs.isEmpty()) emptySet() else hidden()
+            store(settings, tellApart(payload, songs.filter { it.gone !in kept }.associate { it.gone to it.successor }))
         }
     }
 
@@ -336,9 +379,9 @@ internal object DuplicateMerges {
         return merges
     }
 
-    private fun encode(merges: Map<TrackId, DuplicateLead>): String {
+    private fun encode(merges: Map<TrackId, DuplicateLead>, toldApart: Boolean): String {
         val kept = ArrayDeque<String>()
-        var characters = 0
+        var characters = if (toldApart) TOLD_APART.length + 1 else 0
         for ((copy, lead) in merges.entries.reversed()) {
             if (kept.size >= MAX_MERGES) break
             val line = (if (lead.sameSong) SAME_SONG_PREFIX else PREFIX) + copy.value.toHex() + "|" + lead.survivor.value.toHex()
@@ -347,6 +390,7 @@ internal object DuplicateMerges {
             kept.addFirst(line)
             characters += needed
         }
+        if (toldApart && kept.isNotEmpty()) kept.addFirst(TOLD_APART)
         return kept.joinToString("\n")
     }
 
