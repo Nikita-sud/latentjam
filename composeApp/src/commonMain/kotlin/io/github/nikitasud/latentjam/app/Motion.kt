@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -97,10 +98,21 @@ internal fun chromeNavigationSpec(reduceMotion: Boolean, opening: Boolean): Fini
 
 /**
  * A hardware keyboard or D-pad must not move focus into content that cannot be seen or touched:
- * entering the group is refused, so Tab and the arrows skip over it.
+ * entering the group is refused, so Tab and the arrows skip over it. Focus that is in the group already is not
+ * asked and stays: [ReleaseFocusWhile] takes it out.
  */
 internal fun Modifier.unfocusable(): Modifier =
     focusProperties { onEnter = { cancelFocusChange() } }.focusGroup()
+
+/**
+ * Takes the focus from the control that opened a page as the page comes up ([covered]): opened with Enter, it kept
+ * the focus under the page, and the next Enter pressed it again unseen.
+ */
+@Composable
+internal fun ReleaseFocusWhile(covered: Boolean) {
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(covered) { if (covered) focusManager.clearFocus(force = true) }
+}
 
 /** Standard enter for content that arrives in place (sections, pages, results). */
 @Composable

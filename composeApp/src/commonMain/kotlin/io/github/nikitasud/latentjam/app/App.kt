@@ -2227,6 +2227,8 @@ private fun AppShell(
             }
         }
 
+        ReleaseFocusWhile(settingsOverlayActive)
+
         // Opaque floor under the whole shell: during the morph the animating
         // content is smaller than the window, and without this the platform
         // window background shows through as a flash.
@@ -2517,7 +2519,7 @@ private fun AppShell(
                                     -20.dp.toPx() * direction * collectionOpenProgress.value
                             }
                             .then(if (collectionOverlayActive || searchOverlayActive) {
-                                Modifier.clearAndSetSemantics { }
+                                Modifier.unfocusable().clearAndSetSemantics { }
                             } else {
                                 Modifier
                             }),
@@ -3590,6 +3592,7 @@ private fun AppShell(
                     // Drilling into a collection slides forward; backing out releases the same
                     // way. AnimatedContent keeps the outgoing screen alive for its exit frames.
                     if (collectionOverlayActive) ModalPointerBlocker()
+                    ReleaseFocusWhile(collectionOverlayActive)
                     collectionTransition.AnimatedContent(
                         // Track removal, hide/undo, and subtitle reconciliation copy this value.
                         // Route identity stays fixed so those data updates never replay a page push.
