@@ -130,9 +130,11 @@
         </LinearLayout>
     </LinearLayout>
 
+    <!-- Left to right in every language, as in the app: Previous on the left, Next on the right. -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="52dp"
+        android:layoutDirection="ltr"
         android:gravity="center"
         android:orientation="horizontal">
 

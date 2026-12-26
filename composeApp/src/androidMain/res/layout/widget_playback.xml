@@ -66,40 +66,48 @@
                 android:textSize="14sp" />
         </LinearLayout>
 
-        <ImageButton
-            android:id="@+id/widget_previous"
-            android:stateListAnimator="@animator/widget_press"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:background="@drawable/widget_icon_button"
-            android:contentDescription="@string/widget_previous"
-            android:padding="12dp"
-            android:scaleType="centerInside"
-            android:visibility="gone"
-            android:src="@drawable/ic_widget_previous_light" />
+        <!-- Left to right in every language, as in the app: Previous on the left, Next on the right. -->
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layoutDirection="ltr"
+            android:orientation="horizontal">
 
-        <ImageButton
-            android:id="@+id/widget_play_pause"
-            android:stateListAnimator="@animator/widget_press"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:layout_marginStart="3dp"
-            android:layout_marginEnd="3dp"
-            android:background="@drawable/widget_play_button"
-            android:contentDescription="@string/widget_play"
-            android:padding="11dp"
-            android:scaleType="centerInside"
-            android:src="@drawable/ic_widget_play" />
+            <ImageButton
+                android:id="@+id/widget_previous"
+                android:stateListAnimator="@animator/widget_press"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="@drawable/widget_icon_button"
+                android:contentDescription="@string/widget_previous"
+                android:padding="12dp"
+                android:scaleType="centerInside"
+                android:visibility="gone"
+                android:src="@drawable/ic_widget_previous_light" />
 
-        <ImageButton
-            android:id="@+id/widget_next"
-            android:stateListAnimator="@animator/widget_press"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:background="@drawable/widget_icon_button"
-            android:contentDescription="@string/widget_next"
-            android:padding="12dp"
-            android:scaleType="centerInside"
-            android:src="@drawable/ic_widget_next_light" />
+            <ImageButton
+                android:id="@+id/widget_play_pause"
+                android:stateListAnimator="@animator/widget_press"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginStart="3dp"
+                android:layout_marginEnd="3dp"
+                android:background="@drawable/widget_play_button"
+                android:contentDescription="@string/widget_play"
+                android:padding="11dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_widget_play" />
+
+            <ImageButton
+                android:id="@+id/widget_next"
+                android:stateListAnimator="@animator/widget_press"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="@drawable/widget_icon_button"
+                android:contentDescription="@string/widget_next"
+                android:padding="12dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_widget_next_light" />
+        </LinearLayout>
     </LinearLayout>
 </FrameLayout>
