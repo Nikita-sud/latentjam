@@ -37,6 +37,13 @@ class LyricsSearchTest {
         assertNull(document.snippet("top sing"))
     }
 
+    @Test fun aWordWithPhIsFoundAtEveryLetterTyped() {
+        val phone = assertNotNull(LyricSearchDocument.build("Hold the telephone, Stefani"))
+        for (length in 3.."telephone".length) assertNotNull(phone.snippet("telephone".take(length)), "$length letters")
+        assertNotNull(phone.snippet("the telep"))
+        assertNull(phone.snippet("step"))
+    }
+
     @Test fun aWordKeepsItsVowelSigns() {
         // Devanagari vowel signs are spacing marks: read as separators, "दिल" was indexed as two bare consonants,
         // and "दाल" (lentils) found the song about the heart.

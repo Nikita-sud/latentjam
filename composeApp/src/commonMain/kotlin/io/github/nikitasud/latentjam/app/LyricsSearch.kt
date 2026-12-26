@@ -316,7 +316,22 @@ internal class LyricSearchDocument private constructor(
     /** Match whole words, permitting the final word to be unfinished while the listener types. */
     fun snippet(query: String): String? = snippetNormalized(normalizeLyricQuery(query))
 
-    internal fun snippetNormalized(needle: String): String? {
+    internal fun snippetNormalized(needle: String): String? = snippetOf(needle) ?: unfinishedPhSnippet(needle)
+
+    /**
+     * The same for a line typed as far as the "p" of a "ph", as in a name (`unfinishedPhRank`): "telephone" is held as
+     * "telefone", so "telep" stands nowhere. Only where the word itself is written with a "ph".
+     */
+    private fun unfinishedPhSnippet(needle: String): String? {
+        if (!needle.endsWith('p')) return null
+        val last = needle.substringAfterLast(' ')
+        return snippetOf(needle.dropLast(1) + "f") { word ->
+            writtenReadings(text.substring(sourceStart(word), sourceEnd(word))).any { it.startsWith(last) }
+        }
+    }
+
+    /** [accepts] is asked about the last word of a match. */
+    private fun snippetOf(needle: String, accepts: (Int) -> Boolean = { true }): String? {
         val unspacedScript = needle.any { it in '\u3040'..'\u30ff' || it in '\u3400'..'\u9fff' || it in '\uac00'..'\ud7af' }
         if (needle.length < if (unspacedScript) 2 else 3) return null
         var from = 0
@@ -325,10 +340,10 @@ internal class LyricSearchDocument private constructor(
             if (at < 0) return null
             if (unspacedScript || at == 0 || normalized[at - 1] == ' ') {
                 val first = wordAt(at)
-                if (first >= 0) {
-                    val end = at + needle.length
-                    var last = first
-                    while (last + 1 < wordCount && normalizedStart(last + 1) < end) last++
+                val end = at + needle.length
+                var last = first
+                while (last + 1 < wordCount && normalizedStart(last + 1) < end) last++
+                if (first >= 0 && accepts(last)) {
                     val startChar = sourceStart(first) +
                         (if (unspacedScript) at - normalizedStart(first) else 0)
                             .coerceAtMost(sourceEnd(first) - sourceStart(first))

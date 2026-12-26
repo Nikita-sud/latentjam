@@ -1238,7 +1238,7 @@ private fun SearchDocument.unfinishedPhRank(normalizedNeedle: String, queryToken
 }
 
 /** [name] in both readings of the index, its "ph" left as it is: folded letter by letter, no pair is made one. */
-private fun writtenReadings(name: String): List<String> {
+internal fun writtenReadings(name: String): List<String> {
     fun read(joiners: String) = buildString {
         for (letter in name) {
             if (letter in joiners) append(' ')
