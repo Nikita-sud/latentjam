@@ -138,20 +138,28 @@ internal object AndroidTagWrites {
 internal class TagWriteViewModel(context: Context, handle: SavedStateHandle) : ViewModel() {
     val coordinator = AndroidTagWrites.attach(context, handle, this)
 
+    /** The request this Activity's prompt is open for: only its launchers hear the answer. */
+    var asking: Long? = null
+
+    /** Not on a recreation: the answer then reaches the next Activity, which has this same model. */
     override fun onCleared() {
         AndroidTagWrites.detach(this)
+        asking?.let(coordinator::onPromptLost)
     }
 }
 
 @Composable
-private fun tagWriteCoordinator(): TagWriteCoordinator<IntentSender>? {
+private fun tagWriteCoordinator(): TagWriteCoordinator<IntentSender>? = tagWriteViewModel()?.coordinator
+
+@Composable
+private fun tagWriteViewModel(): TagWriteViewModel? {
     val activity = LocalActivity.current as? ComponentActivity ?: return null
     return remember(activity) {
         val factory = viewModelFactory {
             initializer { TagWriteViewModel(activity.applicationContext, createSavedStateHandle()) }
         }
         ViewModelProvider(activity, factory)[TagWriteViewModel::class.java]
-    }.coordinator
+    }
 }
 
 @Composable
@@ -167,9 +175,11 @@ internal actual fun rememberTagWriteAccess(): TagWriteAccess? {
 @Composable
 actual fun TagWriteHost() {
     val activity = LocalActivity.current as? ComponentActivity ?: return
-    val coordinator = tagWriteCoordinator() ?: return
+    val model = tagWriteViewModel() ?: return
+    val coordinator = model.coordinator
     val scope = rememberCoroutineScope()
     val consentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        model.asking = null
         coordinator.answer(when {
             result.data?.hasExtra(ActivityResultContracts.StartIntentSenderForResult.EXTRA_SEND_INTENT_EXCEPTION) == true -> WriteAnswer.FAILED
             result.resultCode == Activity.RESULT_OK -> WriteAnswer.APPROVED
@@ -177,6 +187,7 @@ actual fun TagWriteHost() {
         })
     }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        model.asking = null
         coordinator.answer(if (granted) WriteAnswer.APPROVED else WriteAnswer.CANCELLED)
     }
     var resumed by remember(activity) { mutableStateOf(activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
@@ -197,6 +208,7 @@ actual fun TagWriteHost() {
     LaunchedEffect(prompt, resumed) {
         val pending = prompt
         if (resumed && pending != null && coordinator.promptLaunched(pending.requestId)) {
+            model.asking = pending.requestId
             try {
                 val sender = pending.consent
                 if (sender == null) permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
@@ -204,6 +216,7 @@ actual fun TagWriteHost() {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
+                model.asking = null
                 coordinator.answer(WriteAnswer.FAILED)
             }
         }

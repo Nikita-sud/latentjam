@@ -266,6 +266,37 @@ internal class TagWriteCoordinatorTest {
     }
 
     @Test
+    fun aDialogLostWithItsScreenIsAskedAgainAndHoldsUpNoLaterSave() = runTest {
+        val backend = TestTagWriteBackend(TagWriteStrategy.SYSTEM_WRITE_REQUEST)
+        listOf("a", "b").forEach { backend.files.put(it, testMp3()) }
+        val harness = Harness(backend, this)
+        harness.enqueue(listOf("a"), TagEdits(title = "New"))
+        runCurrent()
+        val asked = harness.coordinator.prompt.value!!.requestId
+        assertTrue(harness.coordinator.promptLaunched(asked))
+        harness.enqueue(listOf("b"), TagEdits(title = "Other"))
+        runCurrent()
+        // Another request's screen says nothing about this one.
+        harness.coordinator.onPromptLost(asked + 1)
+        runCurrent()
+        assertNull(harness.coordinator.prompt.value)
+        harness.coordinator.onPromptLost(asked)
+        runCurrent()
+        repeat(2) {
+            harness.approvePrompt()
+            runCurrent()
+            harness.deliver()
+            runCurrent()
+        }
+        assertEquals(listOf(FileWriteStatus.SAVED, FileWriteStatus.SAVED), harness.reports.map { it.results.single().status })
+        assertContentEquals(testMp3("New"), backend.files.bytes("a"))
+        // Its answer came, or it was never asked: nothing to ask again.
+        harness.coordinator.onPromptLost(asked)
+        runCurrent()
+        assertNull(harness.coordinator.prompt.value)
+    }
+
+    @Test
     fun aSaveInterruptedByProcessDeathIsRecoveredThenRedone() = runTest {
         val backend = TestTagWriteBackend(TagWriteStrategy.NO_CONSENT)
         backend.files.put("a", testMp3())

@@ -495,6 +495,24 @@ internal class TagWriteCoordinator<C>(
         }
         val first = requests.firstOrNull() ?: return
         if (first.id != restoredWait) return
+        askAgain(first)
+    }
+
+    /**
+     * The screen that launched [id]'s prompt was closed for good with the question open: nobody is left to answer it.
+     * This coordinator outlives the screen (music plays on), and the request, waiting for ever, would hold up every
+     * later save. The next screen asks again.
+     */
+    fun onPromptLost(id: Long) {
+        if (restoring) {
+            deferred += { onPromptLost(id) }
+            return
+        }
+        val first = requests.firstOrNull() ?: return
+        if (first.id == id) askAgain(first)
+    }
+
+    private fun askAgain(first: TagWriteRequest) {
         restoredWait = null
         if (first.stage !in WAITING) return
         update(first.copy(
