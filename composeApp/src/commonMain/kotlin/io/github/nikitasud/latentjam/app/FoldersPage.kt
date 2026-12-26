@@ -853,6 +853,7 @@ private fun FolderRow(
 ) {
     // Selecting takes the row over, as in the tree: no menu beside a check mark.
     val albumMenu = album != null && selectionState == null
+    val countUnderName = notesGoUnderNames()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -887,12 +888,21 @@ private fun FolderRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (countUnderName) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (!countUnderName) {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         if (albumMenu) {
             OverflowButton { dismiss -> AlbumMarkMenuItem(marked = album == true, onClick = { dismiss(); onToggleAlbum() }) }
         }

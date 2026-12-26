@@ -1424,6 +1424,21 @@ private fun SequenceRow(from: TrackDescriptor, to: TrackDescriptor, sessions: In
     val label = if (smartPlaced) stringResource(Res.string.stats_link_smart_placed) else null
     val detail = if (label != null) "$count, $label" else count
     val description = stringResource(Res.string.stats_link_description, fromTitle, toTitle, detail)
+    val noteUnderNames = notesGoUnderNames()
+    val note = @Composable {
+        Text(
+            text = count,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (label != null) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).clearAndSetSemantics { contentDescription = description },
         verticalAlignment = Alignment.CenterVertically,
@@ -1460,21 +1475,9 @@ private fun SequenceRow(from: TrackDescriptor, to: TrackDescriptor, sessions: In
                     modifier = Modifier.padding(start = 4.dp),
                 )
             }
+            if (noteUnderNames) note()
         }
-        Column(horizontalAlignment = Alignment.End) {
-            Text(
-                text = count,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (label != null) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+        if (!noteUnderNames) Column(horizontalAlignment = Alignment.End) { note() }
     }
 }
 
