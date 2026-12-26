@@ -24,8 +24,11 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSUUID
 import platform.UIKit.UIApplication
+import platform.UIKit.UIApplicationDidBecomeActiveNotification
 import platform.UIKit.UIBackgroundTaskInvalid
 
 /**
@@ -176,15 +179,21 @@ private fun keepRunningInBackground(coordinator: TagWriteCoordinator<Nothing>, s
             task = UIBackgroundTaskInvalid
         }
     }
-    scope.launch {
-        coordinator.active.collect { active ->
-            if (active && task == UIBackgroundTaskInvalid) {
-                task = UIApplication.sharedApplication.beginBackgroundTaskWithName("tag-save") { end() }
-            } else if (!active) {
-                end()
-            }
+    fun begin() {
+        if (task == UIBackgroundTaskInvalid) {
+            task = UIApplication.sharedApplication.beginBackgroundTaskWithName("tag-save") { end() }
         }
     }
+    scope.launch {
+        coordinator.active.collect { active -> if (active) begin() else end() }
+    }
+    // Again on every later return to the app: iOS ends a task once its time in the background is over, and a batch
+    // still going when the app was left a second time had none. Never removed: the coordinator lives with the process.
+    NSNotificationCenter.defaultCenter.addObserverForName(
+        name = UIApplicationDidBecomeActiveNotification,
+        `object` = null,
+        queue = NSOperationQueue.mainQueue,
+    ) { _ -> if (coordinator.active.value) begin() }
 }
 
 @Composable
