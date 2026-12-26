@@ -52,6 +52,24 @@ internal enum class SeamAdoption {
 internal fun seamAdoption(joinKnown: Boolean, queuedRowStillNext: Boolean, generationAsExpected: Boolean): SeamAdoption =
     if (joinKnown && queuedRowStillNext && generationAsExpected) SeamAdoption.ADOPT else SeamAdoption.RELOAD
 
+/** What takes the place of a queued track that is not to play after all, now that the engine is on it. */
+internal enum class SeamReplacement {
+    /** The track that has ended plays again: repeat-one was chosen as it ended. */
+    REPEAT,
+
+    /** The row that now follows is loaded. */
+    NEXT,
+
+    /** No row follows. The ended track is put back, and playback goes on should SMART plan one. */
+    WAIT,
+}
+
+internal fun seamReplacement(repeatOne: Boolean, rowsAhead: Boolean): SeamReplacement = when {
+    repeatOne -> SeamReplacement.REPEAT
+    rowsAhead -> SeamReplacement.NEXT
+    else -> SeamReplacement.WAIT
+}
+
 /** How long before the end of a track its successor is queued: time to open the file, little time for the queue to change. */
 internal const val GAPLESS_LEAD_MS: Long = 3_000L
 

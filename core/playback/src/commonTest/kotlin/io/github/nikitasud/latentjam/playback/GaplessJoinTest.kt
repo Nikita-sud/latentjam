@@ -78,4 +78,12 @@ class GaplessJoinTest {
         assertEquals(GAPLESS_NEAR_TICK_MS, gaplessTickMs(positionMs = 239_000L, durationMs = 240_000L))
         assertEquals(GAPLESS_IDLE_TICK_MS, gaplessTickMs(positionMs = 5_000L, durationMs = 0L))
     }
+
+    @Test
+    fun aQueuedTrackThatIsNotToPlayGivesWayAsAnOrdinaryEndWould() {
+        assertEquals(SeamReplacement.REPEAT, seamReplacement(repeatOne = true, rowsAhead = true))
+        assertEquals(SeamReplacement.REPEAT, seamReplacement(repeatOne = true, rowsAhead = false))
+        assertEquals(SeamReplacement.NEXT, seamReplacement(repeatOne = false, rowsAhead = true))
+        assertEquals(SeamReplacement.WAIT, seamReplacement(repeatOne = false, rowsAhead = false))
+    }
 }

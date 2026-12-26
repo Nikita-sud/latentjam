@@ -360,15 +360,7 @@ internal class IosPlaybackController(
             queue.getOrNull(it)?.id == join.incomingId && queue.getOrNull(queueIndex)?.id == join.outgoingId
         }
         when (seamAdoption(known, incomingIndex != null, generationAsExpected = true)) {
-            SeamAdoption.RELOAD -> {
-                val rowsAhead = playbackQueueTraversal(queue.size, queueIndex + 1, direction = 1, wrap = repeat == RepeatMode.ALL)
-                advance(StartCause.AUTO_ADVANCE)
-                // Nothing was loaded in its place: the engine holds the queued track, which is no row any more.
-                if (rowsAhead.isEmpty() && queueIndex in queue.indices) {
-                    restorePreviousPlayback(queueIndex, 0L, wasPlaying = false)
-                    pushState()
-                }
-            }
+            SeamAdoption.RELOAD -> replaceQueuedTrack()
             SeamAdoption.ADOPT -> {
                 // Next, Previous and a seek that wait for their fade were asked of the track that has now ended.
                 if (changeFades.pending && repeat != RepeatMode.ONE) autoAdvancedDuringChange = true
@@ -390,6 +382,34 @@ internal class IosPlaybackController(
                 invalidateNowPlayingInfo()
                 pushState()
                 mainScope.launch { appendSmartNextIfNeeded() }
+            }
+        }
+    }
+
+    /** The engine is on a track that is not to play after all: the end of the current row is acted on as [onItemEnded] would. */
+    private fun replaceQueuedTrack() {
+        val rowsAhead = playbackQueueTraversal(queue.size, queueIndex + 1, direction = 1, wrap = repeat == RepeatMode.ALL).isNotEmpty()
+        val wasPlaying = playing
+        when (seamReplacement(repeat == RepeatMode.ONE, rowsAhead)) {
+            SeamReplacement.NEXT -> advance(StartCause.AUTO_ADVANCE)
+            SeamReplacement.REPEAT -> {
+                restorePreviousPlayback(queueIndex, 0L, wasPlaying)
+                if (playing) beginStart(StartCause.REPEAT)
+                pushState()
+            }
+            SeamReplacement.WAIT -> {
+                advance(StartCause.AUTO_ADVANCE)
+                // Nothing was loaded in its place: the engine holds the queued track, which is no row any more.
+                if (queueIndex !in queue.indices || !restorePreviousPlayback(queueIndex, 0L, wasPlaying = false)) return
+                pushState()
+                val parked = playbackItemGeneration
+                if (wasPlaying) mainScope.launch {
+                    appendSmartNextIfNeeded()
+                    // A Play, a pick or a removal made meanwhile has the last word.
+                    if (playing || playbackItemGeneration != parked || queueIndex >= queue.lastIndex) return@launch
+                    playing = true
+                    advance(StartCause.AUTO_ADVANCE)
+                }
             }
         }
     }
