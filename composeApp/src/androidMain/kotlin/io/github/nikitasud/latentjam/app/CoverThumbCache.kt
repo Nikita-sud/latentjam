@@ -14,7 +14,7 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * List-sized covers kept on disk as small JPEGs, so a cover is extracted from its audio file once
+ * List-sized covers kept on disk as small pictures, so a cover is extracted from its audio file once
  * and every later launch reads a few kilobytes instead of parsing tags and decoding the full
  * embedded picture again. Tracks with no cover leave an empty marker, so scrolling past them does
  * not retry the provider, the embedded picture and the album fallback every time.
@@ -56,7 +56,11 @@ internal class CoverThumbCache(context: Context) {
 
     /** Stores [bitmap], decoded at [bucket] px or smaller. */
     fun write(uri: String, bucket: Int, bitmap: Bitmap) {
-        val stored = writeCoverThumb(fileFor(uri, bucket)) { bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it) }
+        // JPEG has no transparency: what was see-through at the first showing came back black. The name says .jpg
+        // either way; what a file holds is read from its first bytes.
+        @Suppress("DEPRECATION") // The lossy form of WebP under the name Android 7 to 10 know.
+        val format = if (bitmap.hasAlpha()) Bitmap.CompressFormat.WEBP else Bitmap.CompressFormat.JPEG
+        val stored = writeCoverThumb(fileFor(uri, bucket)) { bitmap.compress(format, QUALITY, it) }
         if (stored) markerFor(uri).delete()
         afterWrite()
     }
@@ -119,7 +123,7 @@ internal class CoverThumbCache(context: Context) {
         private const val OLD_DIRECTORY = "cover_thumbs"
         private val BUCKETS = listOf(128, 256, 512)
         const val MAX_CACHED_PX = 512
-        private const val JPEG_QUALITY = 90
+        private const val QUALITY = 90
         private const val MAX_BYTES = 64L * 1024 * 1024
         private const val PRUNE_EVERY = 64
         private const val TOUCH_INTERVAL_MS = 24L * 60 * 60 * 1000
