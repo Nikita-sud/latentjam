@@ -146,11 +146,11 @@
 
         <!-- Lets Bluetooth/headset and System UI media buttons restart the Media3 service after
              the app process has been reclaimed. PlaybackService supplies the saved resumption
-             media items; the receiver itself performs no library or trust decisions. -->
+             media items; the receiver performs no library or trust decisions, and drops what is no
+             readable key. Media3 finds it by its action, so there must be no second one. -->
         <receiver
-            android:name="androidx.media3.session.MediaButtonReceiver"
-            android:exported="true"
-            tools:ignore="MissingClass">
+            android:name="io.github.nikitasud.latentjam.playback.PlaybackMediaButtonReceiver"
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MEDIA_BUTTON" />
             </intent-filter>

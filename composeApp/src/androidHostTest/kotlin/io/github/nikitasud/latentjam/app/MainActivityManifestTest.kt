@@ -294,7 +294,7 @@ class MainActivityManifestTest {
             "MainActivity" to "the launcher entry point",
             "PlaybackService" to "bound by the system's media controls, Android Auto and headset buttons",
             "PlaybackTileService" to "bound by the system for the Quick Settings tile, behind BIND_QUICK_SETTINGS_TILE",
-            "MediaButtonReceiver" to "restarts playback from a media button after the process was reclaimed",
+            "PlaybackMediaButtonReceiver" to "restarts playback from a media button after the process was reclaimed",
         )
 
         val PRIVATE_WIDGET_RECEIVERS = listOf(
