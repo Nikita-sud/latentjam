@@ -283,6 +283,11 @@ internal object VorbisFields {
     private fun storedNumber(entries: List<VorbisEntry>, numberKey: String): String? =
         entries.firstOrNull { it.key == numberKey && it.value.isNotEmpty() }?.value
 
+    /** Whether [read] takes the total from its own field: one that says no number leaves it to the pair ("3/12"). */
+    private fun hasReadableTotal(entries: List<VorbisEntry>, totalKey: String): Boolean = names(totalKey)
+        .firstNotNullOfOrNull { name -> entries.firstOrNull { it.key == name && it.value.isNotEmpty() } }
+        ?.let { TrackNumbers.parse(it.value) } != null
+
     private fun numbers(
         entries: List<VorbisEntry>,
         numberKey: String,
@@ -294,7 +299,7 @@ internal object VorbisFields {
         val currentRaw = storedNumber(entries, numberKey)
         val embedded = embeddedTotal(currentRaw)
         val totals = entries.filter { it.key in names(totalKey) }
-        val hasTotalField = totals.isNotEmpty()
+        val hasTotalField = hasReadableTotal(entries, totalKey)
         // A half that already reads as the requested number ("03" for 3) is left as written.
         val sameNumber = !number.isNullOrEmpty() && entries.count { it.key == numberKey } == 1 &&
             TrackNumbers.parse(currentRaw) == TagNumbers.strict(number)
@@ -318,7 +323,7 @@ internal object VorbisFields {
         if (number == null && total == null) return entries
         val currentRaw = storedNumber(entries, numberKey)
         val embedded = embeddedTotal(currentRaw)
-        val hasTotalField = entries.any { it.key in names(totalKey) }
+        val hasTotalField = hasReadableTotal(entries, totalKey)
         var out = entries
         if (number != null) {
             out = set(out, numberKey, number)

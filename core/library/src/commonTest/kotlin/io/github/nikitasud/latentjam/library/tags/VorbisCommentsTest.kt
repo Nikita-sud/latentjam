@@ -172,6 +172,20 @@ internal class VorbisCommentsTest {
     }
 
     @Test
+    fun aNumberEditKeepsThePairsTotalBesideATotalFieldThatSaysNoNumber() {
+        for (unread in listOf("", "0", "?")) for (field in listOf("TRACKTOTAL", "TOTALTRACKS")) {
+            val before = entries("TRACKNUMBER" to "3/12", field to unread)
+            assertEquals(12, VorbisFields.read(before).trackTotal)
+            for (number in listOf("4", "")) {
+                val read = VorbisFields.read(VorbisFields.apply(before, TagEdits(trackNumber = number)))
+                assertEquals(number.toIntOrNull(), read.trackNumber, "$field=$unread")
+                assertEquals(12, read.trackTotal, "$field=$unread")
+            }
+            assertEquals(keys(before), keys(VorbisFields.apply(before, TagEdits(trackTotal = "12"))))
+        }
+    }
+
+    @Test
     fun totalEditSplitsAnEmbeddedPair() {
         val after = VorbisFields.apply(entries("TRACKNUMBER" to "3/12"), TagEdits(trackTotal = "10"))
         assertEquals(listOf("TRACKNUMBER=3", "TRACKTOTAL=10"), keys(after))
