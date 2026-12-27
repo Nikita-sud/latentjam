@@ -23,8 +23,10 @@ def project_setting(pbxproj, key):
 
 
 def plain(markdown):
-    """First paragraph of a release body, without Markdown emphasis or link targets."""
-    paragraph = markdown.replace("\r\n", "\n").strip().split("\n\n", 1)[0]
+    """First paragraph of a release body, without Markdown emphasis or link targets. A quoted block in front of it
+    is a warning for those who install the APK."""
+    paragraphs = markdown.replace("\r\n", "\n").strip().split("\n\n")
+    paragraph = next((p for p in paragraphs if not p.lstrip().startswith(">")), "")
     paragraph = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", paragraph)
     paragraph = re.sub(r"(\*\*|__|`)", "", paragraph)
     return " ".join(paragraph.split())

@@ -1,0 +1,9 @@
+<resources>
+    <string name="reinstall_title">Незабаром LatentJam потрібно буде перевстановити</string>
+    <string name="reinstall_why">LatentJam 1.0.0 на GitHub вийде з новим ключем підпису, і Android не зможе встановити його поверх цієї версії.</string>
+    <string name="reinstall_stores">Найпростіше перейти на Google Play або F-Droid: перевстановити застосунок треба один раз, а далі він оновлюватиметься звідти.</string>
+    <string name="reinstall_steps">1. Збережіть резервну копію.\n2. Видаліть LatentJam.\n3. Установіть його з Google Play, F-Droid або знову з GitHub.\n4. Імпортуйте копію в налаштуваннях.</string>
+    <string name="reinstall_after">Музика залишиться на телефоні. Аналіз пісень пройде заново.</string>
+    <string name="reinstall_backup">Зберегти копію</string>
+    <string name="reinstall_ok">Зрозуміло</string>
+</resources>

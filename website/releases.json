@@ -1,8 +1,8 @@
 {
   "phone": {
-    "version": "0.9.9",
-    "page": "https://github.com/Nikita-sud/latentjam/releases/tag/v0.9.9",
-    "date": "2026-12-20"
+    "version": "0.9.10",
+    "page": "https://github.com/Nikita-sud/latentjam/releases/tag/v0.9.10",
+    "date": "2026-12-27"
   },
   "desktop": {
     "version": "0.1.0-alpha.2",
@@ -11,16 +11,16 @@
   },
   "files": {
     "android-arm64": {
-      "url": "https://github.com/Nikita-sud/latentjam/releases/download/v0.9.9/LatentJam-v0.9.9-arm64.apk",
-      "bytes": 37547937
+      "url": "https://github.com/Nikita-sud/latentjam/releases/download/v0.9.10/LatentJam-v0.9.10-arm64.apk",
+      "bytes": 37719354
     },
     "android-armv7": {
-      "url": "https://github.com/Nikita-sud/latentjam/releases/download/v0.9.9/LatentJam-v0.9.9-armv7.apk",
-      "bytes": 45023149
+      "url": "https://github.com/Nikita-sud/latentjam/releases/download/v0.9.10/LatentJam-v0.9.10-armv7.apk",
+      "bytes": 45178182
     },
     "iphone": {
-      "url": "https://github.com/Nikita-sud/latentjam/releases/download/v0.9.9/LatentJam-v0.9.9-unsigned.ipa",
-      "bytes": 46349315
+      "url": "https://github.com/Nikita-sud/latentjam/releases/download/v0.9.10/LatentJam-v0.9.10-unsigned.ipa",
+      "bytes": 46789413
     },
     "windows-x64": {
       "url": "https://github.com/Nikita-sud/latentjam/releases/download/desktop-v0.1.0-alpha.2/LatentJam-0.1.0-alpha.2-windows-x64-setup.exe",

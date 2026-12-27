@@ -1,0 +1,9 @@
+<resources>
+    <string name="reinstall_title">LatentJam sebentar lagi perlu dipasang ulang</string>
+    <string name="reinstall_why">LatentJam 1.0.0 di GitHub akan ditandatangani dengan kunci baru, dan Android tidak dapat memasangnya di atas versi ini.</string>
+    <string name="reinstall_stores">Cara termudah adalah pindah ke Google Play atau F-Droid: cukup pasang ulang sekali, lalu pembaruan datang dari sana.</string>
+    <string name="reinstall_steps">1. Simpan cadangan.\n2. Copot pemasangan LatentJam.\n3. Pasang dari Google Play, F-Droid, atau dari GitHub lagi.\n4. Impor cadangan di Setelan.</string>
+    <string name="reinstall_after">Musik Anda tetap di ponsel. Lagu akan dianalisis ulang.</string>
+    <string name="reinstall_backup">Simpan cadangan</string>
+    <string name="reinstall_ok">Mengerti</string>
+</resources>

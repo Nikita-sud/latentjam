@@ -1,5 +1,5 @@
-Every song is analysed once more by a new, smaller sound model. SMART's queue follows the sound of the song you start with more closely.
-Search forgives typos and a wrong keyboard layout, and finds songs by how they sound.
-Favourites, playlists and listening history can stay the same across devices through a folder you sync yourself.
-For You has a Today row, and the Map is easier to read.
-Many fixes for playback, tags, backups, duplicates and lists.
+A large round of fixes. The saved queue, SMART and headset buttons hold up better when the library changes or a call comes in.
+Tags, covers and genres are read more reliably from M4A, Ogg, FLAC and MP3 files, and a damaged file can no longer be overwritten by a tag save.
+Backups are restored more completely, also on another phone.
+The duplicate finder no longer lists parts of one audiobook as copies.
+Large text, screen readers and keyboards work better.

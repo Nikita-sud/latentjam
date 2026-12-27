@@ -28,12 +28,12 @@ class IosImportedTagsTest {
     private val manager = NSFileManager.defaultManager
 
     /** The song a scan finds in a folder that holds [bytes] as [name] and nothing else; no cache is kept. */
-    private fun scanned(name: String, bytes: ByteArray): TrackDescriptor {
+    private fun scanned(name: String, bytes: ByteArray, systemReadsOggTags: Boolean = true): TrackDescriptor {
         val root = NSTemporaryDirectory() + "latentjam-tags-test-${NSUUID().UUIDString}"
         assertTrue(manager.createDirectoryAtPath(root, true, null, null))
         try {
             assertTrue(manager.createFileAtPath("$root/$name", bytes.toNSData(), null))
-            return IosMusicLibrary(caches = { null }).scan(root).single()
+            return IosMusicLibrary(caches = { null }, systemReadsOggTags = systemReadsOggTags).scan(root).single()
         } finally {
             manager.removeItemAtPath(root, null)
         }
@@ -137,6 +137,29 @@ class IosImportedTagsTest {
     fun aDateThatNamesNoYearLeavesTheYearToTheYearComment() {
         val comments = listOf("ALBUM" to "Album", "YEAR" to "1994", "DATE" to "May 1994")
         assertEquals(1994, scanned("song.opus", silentOpus(2, comments)).year)
+    }
+
+    @Test
+    fun anOpusFileHasTheSameTagsWhereTheSystemReadsNone() {
+        val comments = listOf(
+            "ALBUM" to "Album", "ALBUMARTIST" to "Band", "ARTIST" to "First", "ARTIST" to "Second", "TITLE" to "Song",
+            "GENRE" to "Rock", "DATE" to "May 1994", "YEAR" to "1994", "TRACKNUMBER" to "3/12", "DISCNUMBER" to "2",
+        )
+        for (order in listOf(comments, comments.sortedBy { it.first })) {
+            val track = scanned("file.opus", silentOpus(2, order), systemReadsOggTags = false)
+            assertEquals("Song", track.title)
+            assertEquals("First", track.artist)
+            assertEquals("Album", track.album)
+            assertEquals("Band", track.albumArtist)
+            assertEquals("Rock", track.genre)
+            assertEquals(1994, track.year)
+            assertEquals(3, track.trackNumber)
+            assertEquals(2, track.discNumber)
+        }
+        val standIn = silentOpus(2, listOf("ALBUM" to "Album", "ALBUMARTIST" to "Band"))
+        val track = scanned("file.opus", standIn, systemReadsOggTags = false)
+        assertEquals("Band", track.artist)
+        assertEquals("file", track.title)
     }
 
     @Test
