@@ -70,6 +70,12 @@ internal class RecentSmartSkipTest {
         for (start in listOf(PersonalStart.PICK, PersonalStart.QUEUED, PersonalStart.AUTO)) {
             assertEquals(0.10f, penalty(rejected, listen(start = start, skipped = false)), 0.00001f)
         }
+        // The listener pressed Next on the song before, or came back to it, and heard the suggestion.
+        for (start in listOf(PersonalStart.SKIP_NEXT, PersonalStart.SKIP_PREVIOUS, PersonalStart.REPEAT)) {
+            assertEquals(0.10f, penalty(rejected, listen(start = start, smart = true, skipped = false)), 0.00001f)
+            assertEquals(0.35f, penalty(rejected, listen(start = start, smart = true, forYou = true, skipped = false)), 0.00001f)
+            assertEquals(0.35f, penalty(rejected, listen(start = start, smart = false, skipped = false)), 0.00001f)
+        }
         assertEquals(0.35f, penalty(rejected, listen(smart = false, skipped = false)), 0.00001f)
         assertEquals(0.35f, penalty(rejected, listen(forYou = true, skipped = false)), 0.00001f)
         assertEquals(0.35f, penalty(rejected, listen(start = PersonalStart.IMPORTED, skipped = false)), 0.00001f)

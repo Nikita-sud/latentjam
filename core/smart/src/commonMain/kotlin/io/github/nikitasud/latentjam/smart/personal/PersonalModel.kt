@@ -594,6 +594,9 @@ private class PersonalBuilder(
         val affinityRef = if (device.isNotEmpty()) deviceRef else importNewest
         fun decay(at: Long, ref: Long) = 0.5.pow((ref - at).coerceAtLeast(0L).toDouble() / PersonalModel.HALF_LIFE_MS)
         fun song(l: PersonalListen) = songOfTrack.getValue(l.trackId)
+        // A row of SMART's that Next on the song before, or a way back, led to.
+        fun PersonalListen.reachedSuggestion() = smartSourced && !forYou &&
+            (start == PersonalStart.SKIP_NEXT || start == PersonalStart.SKIP_PREVIOUS || start == PersonalStart.REPEAT)
         clock = DayClock(localDay, ref)
 
         // On-device listens: sessions by end-to-start gaps, transitions within 15 minutes of the anchor's end. The walk runs
@@ -626,7 +629,7 @@ private class PersonalBuilder(
                     when {
                         l.start == PersonalStart.AUTO && l.smartSourced && !l.forYou ->
                             recentDismissal[song(l)] = l.skipped
-                        !l.skipped && (l.start == PersonalStart.PICK || l.start == PersonalStart.QUEUED) ->
+                        !l.skipped && (l.start == PersonalStart.PICK || l.start == PersonalStart.QUEUED || l.reachedSuggestion()) ->
                             recentDismissal[song(l)] = false
                     }
                 }
