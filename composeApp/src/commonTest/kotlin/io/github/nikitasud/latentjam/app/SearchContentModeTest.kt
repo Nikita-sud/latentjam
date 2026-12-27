@@ -20,9 +20,10 @@ class SearchContentModeTest {
         hasRecent: Boolean = false,
         bySound: Boolean = false,
         soundReady: Boolean = false,
+        soundStarting: Boolean = false,
     ) = searchContentMode(
         query, resultQuery, songsOnTheirWay, searchPending, lyricsPending, showProgress, hasResults, hasRecent,
-        bySound, soundReady,
+        bySound, soundReady, soundStarting,
     )
 
     @Test
@@ -32,6 +33,15 @@ class SearchContentModeTest {
         assertEquals(SearchContentMode.Loading, mode("rain", songsOnTheirWay = true, bySound = true))
         assertEquals(SearchContentMode.Loading, mode("rain", resultQuery = "", searchPending = true, bySound = true, soundReady = true))
         assertEquals(SearchContentMode.Results, mode("rain", hasResults = true, bySound = true, soundReady = true))
+    }
+
+    @Test
+    fun anAnalysisStillBeingReadIsWaitedFor() {
+        assertEquals(
+            SearchContentMode.Loading,
+            mode("rain", resultQuery = "", searchPending = true, bySound = true, soundStarting = true),
+        )
+        assertEquals(SearchContentMode.Blank, mode("", bySound = true, soundStarting = true))
     }
 
     @Test

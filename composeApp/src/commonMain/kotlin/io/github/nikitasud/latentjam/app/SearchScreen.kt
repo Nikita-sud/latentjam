@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -164,10 +165,10 @@ internal fun SearchScreen(
     val canSearchSound = smartEnabled && AppGraph.engine.supportsSoundSearch
     var preferSound by rememberSaveable { mutableStateOf(false) }
     val bySound = canSearchSound && preferSound
-    val soundReady = if (bySound) {
-        val state by AppGraph.engine.state.collectAsState()
-        ((state as? EngineState.Ready)?.indexedCount ?: 0) > 0
-    } else false
+    val engineState = if (bySound) AppGraph.engine.state.collectAsState().value else null
+    val soundReady = ((engineState as? EngineState.Ready)?.indexedCount ?: 0) > 0
+    // What was analysed is still being read: nothing can be said of it yet.
+    val soundStarting = engineState is EngineState.Uninitialized || engineState is EngineState.Initializing
     val resultsListState = rememberLazyListState()
     var resultScrollQuery by rememberSaveable { mutableStateOf<String?>(null) }
     var recent by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -245,17 +246,24 @@ internal fun SearchScreen(
         val index = searchIndex
         if (needle.isEmpty() || !soundReady || index == null) {
             results = emptyList()
-            resultQuery = if (index == null && soundReady) "" else needle
+            // Not answered: "No matches" would say otherwise in the moment the analysis is there.
+            resultQuery = ""
             isSearching = false
             return@LaunchedEffect
         }
         isSearching = true
-        delay(SEMANTIC_DEBOUNCE_MS)
-        val candidates = AppGraph.engine.soundSearch(needle, SEMANTIC_CANDIDATE_LIMIT)
-        currentCoroutineContext().ensureActive()
-        results = soundMatches(index.byId, candidates)
-        resultQuery = needle
-        isSearching = false
+        val libraryIds by lazy { library?.tracks?.idList() }
+        // An answer from the songs analysed so far is asked for once more when all of them are.
+        semanticAnswers(
+            smartOn = AppGraph.settings.smartEnabled,
+            vectorsReady = AppGraph.automaticIndexing.map { it.complete && it.trackIds == libraryIds },
+            ask = { AppGraph.engine.soundSearch(needle, SEMANTIC_CANDIDATE_LIMIT) },
+            show = { found ->
+                results = soundMatches(index.byId, found.orEmpty())
+                resultQuery = needle
+                isSearching = false
+            },
+        )
     }
 
     LaunchedEffect(bySound, searchIndex, query, semantic, semanticQuery, entityResolver, trackStats, lyricDocuments) {
@@ -458,7 +466,8 @@ internal fun SearchScreen(
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = {
                             focusManager.clearFocus()
-                            remember(query)
+                            // The searches kept are offered for names, which a description of a sound finds none of.
+                            if (!bySound) remember(query)
                         }),
                         decorationBox = { editor ->
                             Box(contentAlignment = Alignment.CenterStart) {
@@ -497,9 +506,11 @@ internal fun SearchScreen(
             }
 
             if (canSearchSound && !selectionMode) {
-                Row(
+                // One under the other where the font is so large that they do not fit side by side.
+                FlowRow(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     AppChoiceChip(
                         selected = !bySound,
@@ -545,6 +556,7 @@ internal fun SearchScreen(
                 hasRecent = recent.isNotEmpty(),
                 bySound = bySound,
                 soundReady = soundReady,
+                soundStarting = soundStarting,
             )
             // The mode is deliberately the animation key. Results can be recomputed or reordered
             // many times while somebody types; those updates stay immediate instead of repeatedly
@@ -637,7 +649,7 @@ internal fun SearchScreen(
                                     if (selectionMode) {
                                         onToggleSelection(track)
                                     } else {
-                                        remember(shown.query)
+                                        if (!shown.bySound) remember(shown.query)
                                         AppGraph.queueSource.value = QueueSource(
                                             QueueSourceKind.SEARCH,
                                             shown.query.takeIf { it.isNotEmpty() },
@@ -701,7 +713,7 @@ internal fun SearchScreen(
 
                     SearchContentMode.Blank -> CenteredHint(
                         if (shown.bySound) {
-                            stringResource(if (soundReady) Res.string.search_sound_hint else Res.string.search_sound_unavailable)
+                            stringResource(if (soundReady || soundStarting) Res.string.search_sound_hint else Res.string.search_sound_unavailable)
                         } else pluralStringResource(
                             Res.plurals.search_hint_count,
                             songs.size,
@@ -761,10 +773,12 @@ internal fun searchContentMode(
     hasRecent: Boolean,
     bySound: Boolean = false,
     soundReady: Boolean = false,
+    soundStarting: Boolean = false,
 ): SearchContentMode = when {
     // Nothing was searched: "No matches" would say it of a library not read yet.
     songsOnTheirWay && query.isNotBlank() -> SearchContentMode.Loading
     // The words and recent searches of the text search say nothing about a description of a sound.
+    bySound && query.isNotBlank() && soundStarting -> SearchContentMode.Loading
     bySound && (query.isBlank() || !soundReady) -> SearchContentMode.Blank
     bySound && searchPending && resultQuery.isBlank() -> SearchContentMode.Loading
     // Preserve the last settled answer while a replacement is calculated. Its actions
