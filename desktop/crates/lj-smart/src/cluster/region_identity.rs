@@ -35,6 +35,12 @@ use crate::TrackDescriptor;
 /// must be before it moves.
 pub const DELTA: f32 = 0.2;
 
+/// `RegionIdentity.NAME_LOST`: the stored name of a region that lost its playlist's and waits for a
+/// world of its own to name it. Never shown: the app has its own text for
+/// [`LibraryWorldNameSource::Generic`], as for a region that was found without a name, which keeps
+/// that.
+pub(crate) const NAME_LOST: &str = "Unnamed mix";
+
 /// `IdentityRegion`: one region with a stable identity; `world` is what it shows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IdentityRegion {
@@ -214,6 +220,10 @@ fn java_int_map_order(inserted: &[usize]) -> Vec<usize> {
 /// `RegionIdentity.rediscover`: the regions after a full rediscovery (`worlds`, today's discovery
 /// of the current library); see the Kotlin for the four rules. `next_id` is the first id a new
 /// region may take (the snapshot's high-water mark; `None` for [`next_id`] of `previous`).
+///
+/// A name taken from a playlist is kept only while a playlist is called that (`playlist_names`,
+/// trimmed; `None` when not known): renamed or deleted, the region takes the name its world has
+/// now, or, where none is matched to it, the neutral one until a world is.
 #[allow(clippy::too_many_arguments)]
 pub fn rediscover<'a>(
     previous: &[IdentityRegion],
@@ -224,6 +234,7 @@ pub fn rediscover<'a>(
     min_size: usize,
     work: impl Into<Work<'a>>,
     next_id_floor: Option<i32>,
+    playlist_names: Option<&HashSet<String>>,
 ) -> Result<Vec<IdentityRegion>, Cancelled> {
     let work = work.into();
     let centroids = centroids(&WorldGroups::of(worlds), rows, work)?;
@@ -237,6 +248,7 @@ pub fn rediscover<'a>(
         min_size,
         work,
         next_id_floor,
+        playlist_names,
     )
 }
 
@@ -252,6 +264,7 @@ pub(crate) fn rediscover_around(
     min_size: usize,
     work: Work<'_>,
     next_id_floor: Option<i32>,
+    playlist_names: Option<&HashSet<String>>,
 ) -> Result<Vec<IdentityRegion>, Cancelled> {
     let next_id_floor = next_id_floor.unwrap_or_else(|| next_id(previous));
     let mut old_of: HashMap<&str, i32> = HashMap::new();
@@ -442,10 +455,8 @@ pub(crate) fn rediscover_around(
     }
 
     let mut new_id = next_id_floor.max(next_id(previous));
-    let mut shown_of: HashMap<i32, &LibraryWorld> = HashMap::new();
-    for &id in match_of.values() {
-        shown_of.insert(id, &by_id[&id].world);
-    }
+    let world_matching: HashMap<i32, &LibraryWorld> =
+        match_of.iter().map(|(&w, &id)| (id, &worlds[w])).collect();
     let mut final_ids = Vec::new();
     let mut final_worlds: Vec<LibraryWorld> = Vec::new();
     let mut colours = Vec::new();
@@ -455,10 +466,23 @@ pub(crate) fn rediscover_around(
         };
         final_ids.push(*key);
         colours.push(old.colour);
-        final_worlds.push(showing(
-            shown_of.get(key).copied().unwrap_or(&old.world),
-            members.lists[key].iter().map(|&t| t.clone()).collect(),
-        ));
+        let tracks = members.lists[key].iter().map(|&t| t.clone()).collect();
+        final_worlds.push(if !name_gone(&old.world, playlist_names) {
+            showing(&old.world, tracks)
+        } else if let Some(world) = world_matching.get(key) {
+            showing(world, tracks)
+        } else {
+            // The world these tracks are in stands for another region, whose name need not be
+            // true of them.
+            LibraryWorld {
+                name: NAME_LOST.to_string(),
+                tracks,
+                name_source: LibraryWorldNameSource::Generic,
+                content: old.world.content,
+                semantic_title: None,
+                blend_families: Vec::new(),
+            }
+        });
     }
     for (w, world) in worlds.iter().enumerate() {
         let Some(rest) = leftovers.get(&w) else {
@@ -490,6 +514,29 @@ pub(crate) fn rediscover_around(
         .collect();
     out.sort_by_key(|r| r.id);
     Ok(out)
+}
+
+/// Whether `world` is named after a playlist and none is called that now; never while the
+/// playlists are not known (`None`).
+fn playlist_gone(world: &LibraryWorld, playlist_names: Option<&HashSet<String>>) -> bool {
+    world.name_source == LibraryWorldNameSource::Playlist
+        && playlist_names.is_some_and(|names| !names.contains(&world.name))
+}
+
+/// Whether a region is still named after a playlist that is gone: only a rediscovery renames it.
+pub(crate) fn any_playlist_gone(
+    regions: &[IdentityRegion],
+    playlist_names: Option<&HashSet<String>>,
+) -> bool {
+    regions
+        .iter()
+        .any(|r| playlist_gone(&r.world, playlist_names))
+}
+
+/// `nameGone`: `world`'s name is not to be kept, or was lost earlier with no world to name it then.
+fn name_gone(world: &LibraryWorld, playlist_names: Option<&HashSet<String>>) -> bool {
+    playlist_gone(world, playlist_names)
+        || (world.name_source == LibraryWorldNameSource::Generic && world.name == NAME_LOST)
 }
 
 /// `list.removeAll { t -> moveTo[t.id]?.also { moved += it to t } != null }`.

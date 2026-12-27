@@ -27,6 +27,7 @@ use super::track_clustering::{Cancelled, MIN_CLUSTER_SIZE};
 use super::work::Work;
 use super::world_naming_groups::WorldNamingGroups;
 use super::{average_linkage, map_memory_budget};
+use crate::kt::strings::trim;
 use crate::TrackDescriptor;
 
 /// `LibraryLayout.VERSION`: the Map layout's identity, part of the identity snapshot's version.
@@ -59,6 +60,15 @@ pub struct PlaylistIdentity {
     pub name: String,
     /// `trackIds`, in playlist order.
     pub track_ids: Vec<String>,
+}
+
+/// What the playlists are called, as a region is named after one
+/// ([`library_worlds::named_after_naming_groups`] trims them): for [`RegionsInput::playlist_names`].
+pub fn playlist_names(playlists: &[PlaylistIdentity]) -> HashSet<String> {
+    playlists
+        .iter()
+        .map(|p| trim(&p.name).to_string())
+        .collect()
 }
 
 /// FNV-1a 64 over UTF-16 code units, as the keeper hashes a Kotlin string; written piece by
@@ -309,6 +319,7 @@ fn keeper_join(
 
 /// `RegionIdentityKeeper.rediscover`: `named` matched to the previous regions when a snapshot of
 /// the same input version exists, fresh identities otherwise; nothing is pending afterwards.
+#[allow(clippy::too_many_arguments)]
 fn keeper_rediscover(
     library: &[TrackDescriptor],
     held: Rows<'_>,
@@ -316,6 +327,7 @@ fn keeper_rediscover(
     named: &[LibraryWorld],
     context: &str,
     previous: Option<&RegionIdentitySnapshot>,
+    playlist_names: Option<&HashSet<String>>,
     work: Work<'_>,
 ) -> Result<Option<Kept>, Cancelled> {
     let Rows { mut rows, hashes } = held;
@@ -362,6 +374,7 @@ fn keeper_rediscover(
                 MIN_CLUSTER_SIZE,
                 work,
                 Some(previous.next_id),
+                playlist_names,
             )?
         }
     };
@@ -419,6 +432,10 @@ pub struct RegionsInput<'a> {
     pub semantics: &'a SemanticsById,
     /// The listener's playlists, in their order (names a region; part of the identity context).
     pub playlists: &'a [PlaylistIdentity],
+    /// What all the playlists there are are called ([`playlist_names`]): a region named after one
+    /// that is not among them loses the name. `None` where they could not all be read: no region
+    /// loses its name for that.
+    pub playlist_names: Option<&'a HashSet<String>>,
     /// The library's albums as `LibraryCatalog.build(library).albums` lists them: title and
     /// member ids in album order.
     pub albums: &'a [(Option<String>, Vec<String>)],
@@ -469,6 +486,7 @@ pub fn refresh<'r, 'w>(
         mut space,
         semantics,
         playlists,
+        playlist_names,
         albums,
         include_novelty_mixes,
         metadata_ready,
@@ -487,12 +505,14 @@ pub fn refresh<'r, 'w>(
     );
     let mut held = None;
     let mut rows = || rows().map(|rows| Rows { rows, hashes: None });
-    // A snapshot of other inputs cannot be joined, whatever the rows are.
+    // A snapshot of other inputs cannot be joined, whatever the rows are. Nor can one with the name
+    // of a playlist that is gone: it may have been made while the playlists could not be read.
     let joinable = previous_identity.as_ref().filter(|p| {
         identity_enabled
             && !rebuild
             && p.context == context
             && p.input_version == input_version(source, space.dim())
+            && !identity::any_playlist_gone(&p.regions, playlist_names)
     });
     if let Some(previous) = joinable {
         held = rows();
@@ -549,6 +569,7 @@ pub fn refresh<'r, 'w>(
                 &named,
                 &context,
                 previous_identity.as_ref(),
+                playlist_names,
                 work,
             )? {
                 return Ok(RegionsOutput {

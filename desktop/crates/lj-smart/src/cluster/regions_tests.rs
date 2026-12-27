@@ -149,6 +149,7 @@ fn input<'a>(
         space: space(library, rows),
         semantics,
         playlists: &[],
+        playlist_names: None,
         albums: &[],
         include_novelty_mixes: false,
         metadata_ready: true,
@@ -288,6 +289,52 @@ fn identity_off_returns_the_named_discovery_and_no_snapshot() {
         .worlds
         .iter()
         .any(|w| w.name == "Late jazz" && w.name_source == LibraryWorldNameSource::Playlist));
+}
+
+/// The playlists could not be read, then they could: the first keeps the name, the second drops it
+/// though nothing else changed (the list was empty both times).
+#[test]
+fn a_playlists_name_stays_until_the_playlists_are_known_to_lack_it() {
+    let (library, m) = two_groups(8);
+    let semantics = SemanticsById::new();
+    let playlists = [PlaylistIdentity {
+        id: "p1".into(),
+        name: " Late jazz ".into(),
+        track_ids: library[..8].iter().map(|t| t.id.clone()).collect(),
+    }];
+    let run = |playlists: &[PlaylistIdentity], known: bool, previous| {
+        let names = playlist_names(playlists);
+        refresh(
+            RegionsInput {
+                playlists,
+                playlist_names: known.then_some(&names),
+                ..input(&library, &m, &semantics, previous, false)
+            },
+            &mut || Some(rows_of(&library, &m)),
+            &|| true,
+        )
+        .unwrap()
+    };
+    let named = |out: &RegionsOutput| {
+        (out.worlds.iter())
+            .any(|w| w.name == "Late jazz" && w.name_source == LibraryWorldNameSource::Playlist)
+    };
+    let first = run(&playlists, true, None);
+    assert!(named(&first));
+    // The same playlists again: joined, the name kept.
+    let same = run(&playlists, true, first.identity.clone());
+    assert_eq!(RegionsOutcome::Joined, same.outcome);
+    assert_eq!(first.worlds, same.worlds);
+
+    let unread = run(&[], false, first.identity);
+    assert!(named(&unread));
+    let gone = run(&[], true, unread.identity);
+    assert!(matches!(gone.outcome, RegionsOutcome::Discovered(_)));
+    assert!(!named(&gone));
+    assert_eq!(2, gone.worlds.len());
+    // Once is enough.
+    let after = run(&[], true, gone.identity);
+    assert_eq!(RegionsOutcome::Joined, after.outcome);
 }
 
 #[test]

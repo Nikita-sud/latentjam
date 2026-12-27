@@ -10,6 +10,7 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::OnceLock;
 
 use lj_smart::chain::engine_config::AUDIO_MODEL_VERSION;
+use lj_smart::cluster::LibraryWorldNameSource;
 use lj_smart::engine::TEXT_INDEX_VERSION;
 use lj_smart::golden::inputs::read_all;
 use lj_smart::golden::Golden;
@@ -345,7 +346,7 @@ fn for_you_alone_finds_the_regions_but_lays_nothing_out() {
     assert!(!dir.join(LAYOUT_FILE).exists());
     // The same playlists again change nothing; a new one renames (or not) without a new layout.
     let revision = service.snapshot().worlds_revision;
-    service.set_playlists(Vec::new());
+    service.set_playlists(Vec::new(), true);
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(revision, service.snapshot().worlds_revision);
     drop(service);
@@ -765,12 +766,83 @@ fn a_job_does_not_begin_with_a_newer_input_waiting() {
     assert!(w.handle(Input::Pages));
     assert!(w.take_waiting(&rx));
     w.shared.bump();
-    tx.send(Input::Playlists(Vec::new())).expect("the input");
+    tx.send(Input::Playlists(Vec::new(), true))
+        .expect("the input");
     w.step();
     assert!(w.regions_key.is_none(), "made of the old inputs");
     assert!(w.take_waiting(&rx));
     w.step();
     assert!(w.regions_key.is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Playlists that cannot be read are not playlists that are gone.
+#[test]
+fn a_region_keeps_its_playlists_name_until_the_playlists_are_read_without_it() {
+    let dir = temp_dir("playlist-name");
+    // Two groups of eight songs, each about one direction.
+    let two_groups = |dim: usize| -> Vec<StoredRow> {
+        let centres = noise_rows(2, dim, 3);
+        let mut rows = noise_rows(16, dim, 4);
+        for (i, row) in rows.iter_mut().enumerate() {
+            for (v, c) in row.vector.iter_mut().zip(&centres[i / 8].vector) {
+                *v = c + 0.1 * *v;
+            }
+        }
+        rows
+    };
+    write_rows(
+        &dir,
+        &two_groups(lj_smart::snapshot::AUDIO_DIM),
+        &two_groups(lj_smart::snapshot::TEXT_DIM),
+    );
+    let mut w = waiting_worker(&dir, &Arc::new(AtomicBool::new(true)));
+    give_tracks(&mut w, 16);
+    assert!(w.handle(Input::Analysis(complete())));
+    w.shared.for_you_active.store(true, Ordering::Release);
+    assert!(w.handle(Input::Pages));
+    w.step();
+    assert!(!w.out.worlds.is_empty(), "regions were found");
+    // A playlist of exactly the first region.
+    let playlist = PlaylistIdentity {
+        id: "p".into(),
+        name: "Gym".into(),
+        track_ids: (w.out.worlds[0].tracks.iter())
+            .map(|t| t.id.clone())
+            .collect(),
+    };
+    let named = |w: &Worker| {
+        (w.out.worlds.iter())
+            .any(|r| r.name == "Gym" && r.name_source == LibraryWorldNameSource::Playlist)
+    };
+    // The regions are found anew, so that the playlist names one.
+    w.identity = None;
+    w.identity_store.clear();
+    assert!(w.handle(Input::Playlists(vec![playlist], true)));
+    w.step();
+    assert!(named(&w));
+
+    assert!(w.handle(Input::Playlists(Vec::new(), false)));
+    w.step();
+    assert!(named(&w), "not read");
+    assert!(w.handle(Input::Playlists(Vec::new(), true)));
+    w.step();
+    assert!(!named(&w), "read, and gone");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_same_playlists_known_to_be_all_are_a_change() {
+    let dir = temp_dir("playlists-known");
+    let (service, _) = start(&dir, |_| {});
+    let epoch = || service.shared.epoch.load(Ordering::Acquire);
+    service.set_playlists(Vec::new(), false);
+    let unread = epoch();
+    service.set_playlists(Vec::new(), false);
+    assert_eq!(unread, epoch());
+    service.set_playlists(Vec::new(), true);
+    assert_ne!(unread, epoch());
+    drop(service);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

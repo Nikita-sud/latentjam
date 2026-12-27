@@ -130,6 +130,7 @@ fn rediscover_keeps_ids_colours_and_names_of_matched_worlds() {
         MIN_REGION_SIZE,
         &active,
         None,
+        None,
     )
     .unwrap();
     assert_eq!(vec![0, 1], out.iter().map(|r| r.id).collect::<Vec<_>>());
@@ -140,6 +141,123 @@ fn rediscover_keeps_ids_colours_and_names_of_matched_worlds() {
             .collect::<Vec<_>>()
     );
     assert_eq!(id_set(&a), ids(&out[0]));
+}
+
+fn of_playlist(name: &str, tracks: &[TrackDescriptor]) -> LibraryWorld {
+    world(name, tracks.to_vec()).with_source(LibraryWorldNameSource::Playlist)
+}
+
+/// `rediscover` with every track settled, and the playlists called `playlists`.
+fn found_again(
+    f: &Fixture,
+    old: &[IdentityRegion],
+    worlds: &[LibraryWorld],
+    delta: f32,
+    playlists: Option<&[&str]>,
+) -> Vec<IdentityRegion> {
+    let names: Option<HashSet<String>> =
+        playlists.map(|names| names.iter().map(|n| n.to_string()).collect());
+    let settled: HashSet<String> = f.order.iter().cloned().collect();
+    rediscover(
+        old,
+        worlds,
+        &settled,
+        &mut f.rows(),
+        delta,
+        MIN_REGION_SIZE,
+        &active,
+        None,
+        names.as_ref(),
+    )
+    .unwrap()
+}
+
+fn names(regions: &[IdentityRegion]) -> Vec<&str> {
+    regions.iter().map(|r| r.world.name.as_str()).collect()
+}
+
+/// Two regions named after playlists, "Gym" and "Sleep".
+fn gym_and_sleep(
+    f: &mut Fixture,
+) -> (
+    Vec<TrackDescriptor>,
+    Vec<TrackDescriptor>,
+    Vec<IdentityRegion>,
+) {
+    let a = f.many("a", 6, 0, 0.05);
+    let b = f.many("b", 6, 1, 0.05);
+    let worlds = [of_playlist("Gym", &a), of_playlist("Sleep", &b)];
+    let old = initial(&worlds, &mut f.rows(), &active).unwrap();
+    (a, b, old)
+}
+
+#[test]
+fn a_region_named_after_a_renamed_playlist_takes_the_new_name() {
+    let mut f = Fixture::default();
+    let (a, b, old) = gym_and_sleep(&mut f);
+    // "Gym" was renamed; "Sleep" is still there, though its region would be named by its genre
+    // today.
+    let fresh = [of_playlist("Running", &a), world("Ambient", b)];
+    let out = found_again(&f, &old, &fresh, 0.05, Some(&["Running", "Sleep"]));
+    assert_eq!(vec!["Running", "Sleep"], names(&out));
+    assert_eq!(vec![0, 1], out.iter().map(|r| r.id).collect::<Vec<_>>());
+    assert_eq!(vec![0, 1], out.iter().map(|r| r.colour).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_region_named_after_a_deleted_playlist_is_named_by_what_it_holds() {
+    let mut f = Fixture::default();
+    let (a, b, old) = gym_and_sleep(&mut f);
+    let fresh = [world("Rock", a), world("Ambient", b)];
+    let out = found_again(&f, &old, &fresh, 0.05, Some(&["Sleep"]));
+    assert_eq!(vec!["Rock", "Sleep"], names(&out));
+    assert_eq!(LibraryWorldNameSource::Genre, out[0].world.name_source);
+}
+
+#[test]
+fn regions_keep_their_playlists_names_when_the_playlists_are_not_known() {
+    let mut f = Fixture::default();
+    let (a, b, old) = gym_and_sleep(&mut f);
+    let fresh = [world("Rock", a), world("Ambient", b)];
+    let out = found_again(&f, &old, &fresh, 0.05, None);
+    assert_eq!(vec!["Gym", "Sleep"], names(&out));
+    // Nor do playlists that are all still there change anything.
+    assert_eq!(
+        out,
+        found_again(&f, &old, &fresh, 0.05, Some(&["Gym", "Sleep"]))
+    );
+}
+
+#[test]
+fn a_region_without_a_world_does_not_take_its_neighbours_name_and_is_named_by_its_own_later() {
+    let mut f = Fixture::default();
+    let a = f.many("a", 6, 0, 0.05);
+    let b = f.many("b", 9, 1, 0.05);
+    let two = [of_playlist("Gym", &a), world("Ambient", b.clone())];
+    let two = initial(&two, &mut f.rows(), &active).unwrap();
+    // Both regions fall into one world now, which only the larger is matched to.
+    let mixed = [world("Mixed", [a.clone(), b.clone()].concat())];
+    let one = found_again(&f, &two, &mixed, 2.0, Some(&[]));
+    assert_eq!(vec![NAME_LOST, "Ambient"], names(&one));
+    assert_eq!(LibraryWorldNameSource::Generic, one[0].world.name_source);
+    // Still none of its own: it waits on.
+    let waiting = found_again(&f, &one, &mixed, 2.0, None);
+    assert_eq!(vec![NAME_LOST, "Ambient"], names(&waiting));
+    // Once a world of its own is found again, it takes that one's name; whether playlists could be
+    // read is no matter.
+    let own = [world("Techno", a), world("Drone", b)];
+    let again = found_again(&f, &waiting, &own, 2.0, None);
+    assert_eq!(vec!["Techno", "Ambient"], names(&again));
+}
+
+#[test]
+fn a_region_found_without_a_name_keeps_that() {
+    let mut f = Fixture::default();
+    let a = f.many("a", 6, 0, 0.05);
+    let found = world("Discovery mix", a.clone()).with_source(LibraryWorldNameSource::Generic);
+    let old = initial(&[found], &mut f.rows(), &active).unwrap();
+    let out = found_again(&f, &old, &[world("Rock", a)], 0.05, Some(&[]));
+    assert_eq!(vec!["Discovery mix"], names(&out));
 }
 
 #[test]
@@ -176,6 +294,7 @@ fn settled_track_moves_only_when_clearly_better() {
         MIN_REGION_SIZE,
         &active,
         None,
+        None,
     )
     .unwrap();
     assert!(ids(&sticky[0]).contains("edge"));
@@ -188,6 +307,7 @@ fn settled_track_moves_only_when_clearly_better() {
         0.0,
         MIN_REGION_SIZE,
         &active,
+        None,
         None,
     )
     .unwrap();
@@ -211,6 +331,7 @@ fn unmatched_world_becomes_new_region_only_when_large_enough() {
         MIN_REGION_SIZE,
         &active,
         None,
+        None,
     )
     .unwrap();
     assert_eq!(vec![0, 1], out.iter().map(|r| r.id).collect::<Vec<_>>());
@@ -232,6 +353,7 @@ fn settled_track_left_out_of_every_world_keeps_its_region() {
         MIN_REGION_SIZE,
         &active,
         None,
+        None,
     )
     .unwrap();
     assert_eq!(id_set(&a), ids(&out[0]));
@@ -250,6 +372,7 @@ fn cancelled_rediscovery_throws() {
         0.05,
         MIN_REGION_SIZE,
         &|| false,
+        None,
         None,
     );
     assert_eq!(Err(Cancelled), result);

@@ -173,7 +173,8 @@ enum Input {
     },
     Analysis(AnalysisProgress),
     Smart(bool),
-    Playlists(Vec<PlaylistIdentity>),
+    /// The playlists, and whether they are all there are.
+    Playlists(Vec<PlaylistIdentity>, bool),
     Pages,
     Rebuild,
     Shutdown,
@@ -184,7 +185,7 @@ enum Input {
 struct Sent {
     analysis: Option<AnalysisProgress>,
     smart: Option<bool>,
-    playlists: Option<Vec<PlaylistIdentity>>,
+    playlists: Option<(Vec<PlaylistIdentity>, bool)>,
     pages: Option<(bool, bool)>,
 }
 
@@ -335,16 +336,18 @@ impl MapService {
     }
 
     /// The listener's playlists, in their order (`PlaylistPresentationIdentity`): they name
-    /// regions.
-    pub fn set_playlists(&self, playlists: Vec<PlaylistIdentity>) {
+    /// regions. `complete`: they are all there are. Where they could not (all) be read, no region
+    /// loses the name of a playlist that is not among them.
+    pub fn set_playlists(&self, playlists: Vec<PlaylistIdentity>, complete: bool) {
         let mut sent = self.sent();
-        if sent.playlists.as_ref() == Some(&playlists) {
+        let same = |(p, c): &(Vec<PlaylistIdentity>, bool)| *p == playlists && *c == complete;
+        if sent.playlists.as_ref().is_some_and(same) {
             return;
         }
-        sent.playlists = Some(playlists.clone());
+        sent.playlists = Some((playlists.clone(), complete));
         drop(sent);
         self.shared.bump();
-        self.send(Input::Playlists(playlists));
+        self.send(Input::Playlists(playlists, complete));
     }
 
     /// Which of the two pages is open (`mapPageActive`, `forYouPageActive`). Leaving the Map
@@ -449,6 +452,7 @@ struct RegionsKey {
     source: &'static str,
     fingerprint: i64,
     playlists: Vec<PlaylistIdentity>,
+    playlists_complete: bool,
     readiness: Readiness,
 }
 
@@ -570,6 +574,7 @@ struct Worker {
     analysis: Option<AnalysisProgress>,
     smart: bool,
     playlists: Vec<PlaylistIdentity>,
+    playlists_complete: bool,
     pages: (bool, bool),
     /// Bumped whenever a page opens (the effects' keys).
     visits: u64,
@@ -786,6 +791,7 @@ impl Worker {
             analysis: None,
             smart: true,
             playlists: Vec::new(),
+            playlists_complete: false,
             pages: (false, false),
             visits: 0,
             last_input: Instant::now(),
@@ -923,8 +929,9 @@ impl Worker {
                 self.smart = on;
                 self.regions_trigger += 1;
             }
-            Input::Playlists(p) => {
+            Input::Playlists(p, complete) => {
                 self.playlists = p;
+                self.playlists_complete = complete;
                 self.regions_trigger += 1;
             }
             Input::Pages => {
@@ -1183,6 +1190,7 @@ impl Worker {
             source: coverage.source().name(),
             fingerprint: coverage.fingerprint(),
             playlists: self.playlists.clone(),
+            playlists_complete: self.playlists_complete,
             readiness: ready,
         };
         if !rebuild && self.regions_key.as_ref() == Some(&key) {
@@ -1246,12 +1254,16 @@ impl Worker {
         };
         let threads = self.layout_threads();
         let now = || threads.now();
+        let playlist_names = self
+            .playlists_complete
+            .then(|| regions::playlist_names(&self.playlists));
         let out = regions::refresh(
             RegionsInput {
                 library: &lib.tracks,
                 space,
                 semantics: &semantics,
                 playlists: &self.playlists,
+                playlist_names: playlist_names.as_ref(),
                 albums: &lib.albums,
                 include_novelty_mixes: false,
                 metadata_ready: ready.metadata,

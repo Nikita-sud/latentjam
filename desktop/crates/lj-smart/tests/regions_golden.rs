@@ -379,6 +379,7 @@ fn regions_equal_the_kotlin_apps_on_the_stand_libraries() {
             identity::MIN_REGION_SIZE,
             &|| true,
             None,
+            None,
         )
         .unwrap();
         t.check(

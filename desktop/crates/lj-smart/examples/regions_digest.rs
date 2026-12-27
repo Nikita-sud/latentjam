@@ -23,7 +23,7 @@ use lj_map::kt::workers::Workers;
 use lj_smart::cluster::average_linkage::{self, DISTANCE_CUT, MAX_LIBRARY_TRACKS, MAX_TRACKS};
 use lj_smart::cluster::region_identity::{self as identity, RegionIdentitySnapshot};
 use lj_smart::cluster::regions::{
-    refresh, PlaylistIdentity, RegionsInput, RegionsOutcome, RegionsOutput,
+    playlist_names, refresh, PlaylistIdentity, RegionsInput, RegionsOutcome, RegionsOutput,
 };
 use lj_smart::cluster::{track_clustering, LibraryWorld, TrackCluster, Work};
 use lj_smart::TrackDescriptor;
@@ -303,11 +303,13 @@ fn regions(
 ) -> Option<RegionsOutput> {
     let space = space(l)?;
     let semantics = HashMap::new();
+    let names = playlist_names(&l.playlists);
     let input = RegionsInput {
         library: &l.tracks,
         space,
         semantics: &semantics,
         playlists: &l.playlists,
+        playlist_names: Some(&names),
         albums: &l.albums,
         include_novelty_mixes: false,
         metadata_ready: true,

@@ -116,7 +116,7 @@ pub type Journal = ForYouImpressions<LinesFile>;
 /// What a build reads besides the history (read on the build's thread).
 struct Inputs {
     data: PathBuf,
-    core: Arc<[lj_core::Track]>,
+    lib: Arc<Lib>,
     excluded: HashSet<String>,
     playlists: Vec<ForYouPlaylist>,
     /// The regions found for this library (`requestedWorlds`): empty while none apply.
@@ -182,12 +182,20 @@ fn build(i: Inputs) -> Result<Shown, String> {
         .shown_days_by_section(today)
         .map(|by| ForYouShownHistory::from(&by, &stats, today))
         .unwrap_or_default();
-    let library: Vec<lj_smart::TrackDescriptor> = i.core.iter().map(descriptor).collect();
+    let library: Vec<lj_smart::TrackDescriptor> = (i.lib.core.iter().zip(&i.lib.tracks))
+        .map(|(t, listed)| lj_smart::TrackDescriptor {
+            // As the Albums page shows it: a folder shown as an album gives its name.
+            album: listed.album.clone(),
+            ..descriptor(t)
+        })
+        .collect();
+    let album_keys = lj_library::catalog::album_keys(&i.lib.tracks);
     let worlds = i.worlds.clone();
     let mut o = BuildOptions::new(&hour_of, &day_of);
     o.worlds = &worlds;
     o.excluded = i.excluded;
     o.playlists = i.playlists;
+    o.album_keys = Some(album_keys.into_iter().map(|(id, k)| (id.0, k)).collect());
     o.discovery_mix_label = i.discovery_mix_label;
     o.semantic_mix_labels = i.semantic_mix_labels;
     o.include_novelty_mixes = i.include_novelty_mixes;
@@ -279,7 +287,8 @@ struct MapSent {
     /// The library (held weakly, its address is not given to a later one) and the generation
     /// the service gave it.
     library: Option<(Weak<Lib>, u64)>,
-    lists: Option<u64>,
+    /// The playlists' revision, and whether they were all there are: that can change alone.
+    lists: Option<(u64, bool)>,
 }
 
 impl MapSent {
@@ -427,8 +436,9 @@ impl App {
             self.fy.map_sent.library = Some((Arc::downgrade(&self.lib), generation));
         }
         let stores = &self.x.stores;
-        if self.fy.map_sent.lists != Some(stores.lists_revision) {
-            self.fy.map_sent.lists = Some(stores.lists_revision);
+        let lists = (stores.lists_revision, stores.playlists_complete());
+        if self.fy.map_sent.lists != Some(lists) {
+            self.fy.map_sent.lists = Some(lists);
             service.set_playlists(
                 stores
                     .playlist_list
@@ -439,6 +449,7 @@ impl App {
                         track_ids: p.track_ids.clone(),
                     })
                     .collect(),
+                lists.1,
             );
         }
         service.set_analysis(AnalysisProgress::of(&self.x.analysis));
@@ -626,7 +637,7 @@ impl App {
         }
         Inputs {
             data: self.deps.dirs.data.clone(),
-            core: self.lib.core.clone(),
+            lib: self.lib.clone(),
             excluded,
             playlists: self
                 .x

@@ -1181,6 +1181,110 @@ fn albums_of_two_artists_with_one_title_are_two_albums() {
     );
 }
 
+/// The albums offered again from `all`, filed as the Albums page files them (`folder`: where a
+/// track lies): each one's key, title and tracks.
+fn albums_offered(
+    all: &[TrackDescriptor],
+    folder: impl Fn(&str) -> Option<String>,
+) -> Vec<(String, String, HashSet<String>)> {
+    let filed: Vec<lj_library::Track> = all
+        .iter()
+        .map(|t| {
+            Arc::new(lj_library::TrackDescriptor {
+                title: t.title.clone(),
+                artist: t.artist.clone(),
+                album: t.album.clone(),
+                track_number: t.track_number,
+                folder_path: folder(&t.id),
+                ..lj_library::TrackDescriptor::new(t.id.clone())
+            })
+        })
+        .collect();
+    let keys = lj_library::catalog::album_keys(&filed);
+    // The hero takes the strongest single: the bait.
+    let mut library = all.to_vec();
+    library.push(track("bait", "Z"));
+    let mut stats = each(&library, played(6, NOW - 200 * DAY));
+    stats.insert(Arc::from("bait"), played(50, NOW - 200 * DAY));
+    let result = build_with(&library, &stats, &[], NOW, &[], &utc_day, |o| {
+        o.album_keys = Some(keys.into_iter().map(|(id, key)| (id.0, key)).collect());
+    });
+    section(&result, WorthRevisiting)
+        .unwrap()
+        .cards
+        .iter()
+        .filter_map(|c| c.collection.as_ref())
+        .map(|c| {
+            let ids = c.tracks.iter().map(|t| t.id.clone()).collect();
+            (c.key.clone(), c.title.clone(), ids)
+        })
+        .collect()
+}
+
+fn ids_of(tracks: &[TrackDescriptor]) -> HashSet<String> {
+    tracks.iter().map(|t| t.id.clone()).collect()
+}
+
+#[test]
+fn an_album_spelled_two_ways_is_offered_as_the_one_the_albums_page_shows() {
+    let album: Vec<_> = (1..=4)
+        .map(|i| {
+            let title = if i < 3 { "Abbey Road" } else { "abbey road" };
+            on_album(&format!("a{i}"), "A", title)
+        })
+        .collect();
+    let offered = albums_offered(&album, |_| None);
+    assert_eq!(offered.len(), 1, "{offered:?}");
+    let (_, title, tracks) = &offered[0];
+    assert!(title.eq_ignore_ascii_case("Abbey Road"));
+    assert_eq!(*tracks, ids_of(&album));
+}
+
+#[test]
+fn two_albums_of_one_artist_with_one_title_are_offered_apart() {
+    let numbered = |prefix: &str| -> Vec<TrackDescriptor> {
+        (1..=3)
+            .map(|i| TrackDescriptor {
+                track_number: Some(i),
+                ..on_album(&format!("{prefix}{i}"), "Weezer", "Weezer")
+            })
+            .collect()
+    };
+    let (blue, green) = (numbered("blue"), numbered("green"));
+    let all = [blue.clone(), green.clone()].concat();
+    let offered = albums_offered(&all, |id| {
+        let release = if id.starts_with("blue") {
+            "Blue"
+        } else {
+            "Green"
+        };
+        Some(format!("/music/Weezer/{release}"))
+    });
+    assert_eq!(offered.len(), 2, "{offered:?}");
+    assert_ne!(offered[0].0, offered[1].0, "each is recorded on its own");
+    for album in [&blue, &green] {
+        assert!(offered.iter().any(|(_, _, ids)| *ids == ids_of(album)));
+    }
+}
+
+/// The days an album was already shown on are found under its key again.
+#[test]
+fn an_album_written_one_way_keeps_its_cards_key() {
+    let mut all: Vec<_> = (1..=3)
+        .map(|i| on_album(&format!("a{i}"), "A", "Greatest Hits"))
+        .collect();
+    all.extend((1..=3).map(|i| on_album(&format!("b{i}"), "B", "Greatest Hits")));
+    let mut keys: Vec<String> = albums_offered(&all, |_| None)
+        .into_iter()
+        .map(|(key, _, _)| key)
+        .collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        vec!["collection:Greatest Hits|a", "collection:Greatest Hits|b"]
+    );
+}
+
 #[test]
 fn a_catch_all_playlist_is_never_offered_whole() {
     let tracks = numbered("", 30, |i| format!("Artist{i}"));

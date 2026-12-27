@@ -83,7 +83,8 @@ pub struct ForYouCollection {
     pub tracks: Vec<TrackDescriptor>,
     /// The user playlist this offer stands for.
     pub playlist_id: Option<String>,
-    /// `collection:<playlist id>`, `collection:<album>|<album artist>` or `mix:<track id>`.
+    /// `collection:<playlist id>`, `collection:<album>|<album artist>` (or the
+    /// Albums page's key where that names no one album) or `mix:<track id>`.
     pub key: String,
 }
 
@@ -283,6 +284,10 @@ pub fn adaptive_quiet_ms(stats: &Stats, now_ms: i64) -> i64 {
 pub struct BuildOptions<'a> {
     pub excluded: HashSet<String>,
     pub playlists: Vec<ForYouPlaylist>,
+    /// The album the Albums page files each track of the library under, by that album's key
+    /// (`lj_library::catalog::album_keys`): the albums offered again are those. `None` tells them
+    /// apart by title and artist as written.
+    pub album_keys: Option<HashMap<String, String>>,
     pub worlds: &'a [LibraryWorld],
     pub discovery_mix_label: String,
     pub include_novelty_mixes: bool,
@@ -308,6 +313,7 @@ impl<'a> BuildOptions<'a> {
         BuildOptions {
             excluded: HashSet::new(),
             playlists: Vec::new(),
+            album_keys: None,
             worlds: &[],
             discovery_mix_label: "Discovery mix".into(),
             include_novelty_mixes: false,
@@ -667,8 +673,14 @@ impl<'a> Ctx<'a> {
             .map(|(t, s)| (t.id.as_str(), *s))
             .collect();
         let mut claimed: HashSet<&str> = HashSet::new();
-        let groups =
-            collapse_to_collections(&dormant, &self.o.playlists, &mut claimed, self.by_id.len());
+        let groups = collapse_to_collections(
+            &dormant,
+            &self.o.playlists,
+            self.o.album_keys.as_ref(),
+            self.library,
+            &mut claimed,
+            self.by_id.len(),
+        );
         let singles_in: Vec<&'a TrackDescriptor> = dormant
             .iter()
             .copied()
@@ -1058,6 +1070,8 @@ impl<'a> Ctx<'a> {
 fn collapse_to_collections<'a>(
     dormant: &[&'a TrackDescriptor],
     playlists: &[ForYouPlaylist],
+    album_keys: Option<&HashMap<String, String>>,
+    library: &[TrackDescriptor],
     claimed: &mut HashSet<&'a str>,
     library_size: usize,
 ) -> Vec<ForYouCard> {
@@ -1098,42 +1112,45 @@ fn collapse_to_collections<'a>(
             resume_at_ms: None,
         });
     }
-    // `groupBy` keeps the order keys first appear in.
-    let mut groups: Vec<((String, String), Vec<&'a TrackDescriptor>)> = Vec::new();
-    let mut index: HashMap<(String, String), usize> = HashMap::new();
+    // The albums of the Albums page: two artists' "Greatest Hits" are two, two spellings of one
+    // title are one. `groupBy` keeps the order keys first appear in.
+    let mut groups: Vec<(String, Vec<&'a TrackDescriptor>)> = Vec::new();
+    let mut index: HashMap<String, usize> = HashMap::new();
     for t in dormant {
         if claimed.contains(t.id.as_str()) {
             continue;
         }
-        let Some(album) = t.album.as_deref().filter(|a| !lj_library::kt::is_blank(a)) else {
+        let album = match album_keys {
+            Some(keys) => keys.get(&t.id).cloned(),
+            None => written_album(t),
+        };
+        let Some(album) = album else {
             continue;
         };
-        let artist = match t.album_artist.as_deref() {
-            Some(a) => lj_library::kt::lowercase(lj_library::kt::trim(a)),
-            None => primary_artist_key(t),
-        };
-        let key = (album.to_string(), artist);
-        match index.get(&key) {
+        match index.get(&album) {
             Some(&i) => groups[i].1.push(t),
             None => {
-                index.insert(key.clone(), groups.len());
-                groups.push((key, vec![t]));
+                index.insert(album.clone(), groups.len());
+                groups.push((album, vec![t]));
             }
         }
     }
-    for ((album, artist), members) in groups {
-        if members.len() < COLLAPSE_MIN {
-            continue;
-        }
+    groups.retain(|(_, members)| members.len() >= COLLAPSE_MIN);
+    let written = match album_keys {
+        Some(keys) if !groups.is_empty() => albums_written_one_way(library, keys),
+        _ => HashMap::new(),
+    };
+    for (album, members) in groups {
         for t in &members {
             claimed.insert(t.id.as_str());
         }
+        let name = written.get(album.as_str()).unwrap_or(&album);
         out.push(ForYouCard {
             track: members[0].clone(),
             caption: Some(ForYouCaption::TrackCount(members.len())),
             collection: Some(ForYouCollection {
-                key: format!("collection:{album}|{artist}"),
-                title: album,
+                key: format!("collection:{name}"),
+                title: members[0].album.clone().unwrap_or_default(),
                 tracks: members.into_iter().cloned().collect(),
                 playlist_id: None,
             }),
@@ -1141,6 +1158,49 @@ fn collapse_to_collections<'a>(
         });
     }
     out
+}
+
+/// A track's album as its tags write it: `<album>|<album artist>`; `None` without a title.
+fn written_album(t: &TrackDescriptor) -> Option<String> {
+    let album = (t.album.as_deref()).filter(|a| !lj_library::kt::is_blank(a))?;
+    let artist = match t.album_artist.as_deref() {
+        Some(a) => lj_library::kt::lowercase(lj_library::kt::trim(a)),
+        None => primary_artist_key(t),
+    };
+    Some(format!("{album}|{artist}"))
+}
+
+/// The albums of `keys` that the whole `library` writes one way ([`written_album`]), and no other
+/// album the same way, with that name. Their cards are recorded under it, as they always were;
+/// under the album's key the days they were already shown on would be forgotten.
+fn albums_written_one_way<'k>(
+    library: &[TrackDescriptor],
+    keys: &'k HashMap<String, String>,
+) -> HashMap<&'k str, String> {
+    // `None`: several.
+    let mut name_of: HashMap<&'k str, Option<String>> = HashMap::new();
+    let mut album_of: HashMap<String, Option<&'k str>> = HashMap::new();
+    for t in library {
+        let (Some(album), Some(name)) = (keys.get(&t.id), written_album(t)) else {
+            continue;
+        };
+        let album = album.as_str();
+        let of = album_of.entry(name.clone()).or_insert(Some(album));
+        if *of != Some(album) {
+            *of = None;
+        }
+        let known = name_of.entry(album).or_insert_with(|| Some(name.clone()));
+        if known.as_ref() != Some(&name) {
+            *known = None;
+        }
+    }
+    name_of
+        .into_iter()
+        .filter_map(|(album, name)| {
+            let name = name?;
+            (album_of.get(&name) == Some(&Some(album))).then_some((album, name))
+        })
+        .collect()
 }
 
 /// `worldAffinity`: evidence-weighted satisfaction over the strongest few plays of a region.
