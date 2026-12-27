@@ -1381,13 +1381,14 @@ private fun LibrarySettings(
                     audioAccess == AppPermissionStatus.DENIED ||
                     audioAccess == AppPermissionStatus.NOT_DETERMINED
                 ) {
-                    val unasked = accessWasNotAsked(permissions.canRequestAudioAccess, audioAccess)
+                    // The app's own page asks, or after a refusal for good names the way through the system's settings.
+                    val asks = emptyLibraryOffersAccess(permissions.canRequestAudioAccess, audioAccess)
                     SettingsActionRow(
-                        title = stringResource(if (unasked) Res.string.permission_grant else Res.string.permission_open_settings),
+                        title = stringResource(if (asks) Res.string.permission_grant else Res.string.permission_open_settings),
                         subtitle = stringResource(
-                            if (unasked) Res.string.permission_audio_rationale else Res.string.permission_audio_settings_rationale,
+                            if (asks) Res.string.permission_audio_rationale else Res.string.permission_audio_settings_rationale,
                         ),
-                        onClick = if (unasked) permissions::requestAudioAccess else permissions::openAppSettings,
+                        onClick = if (asks) permissions::requestAudioAccess else permissions::openAppSettings,
                     )
                 }
             }

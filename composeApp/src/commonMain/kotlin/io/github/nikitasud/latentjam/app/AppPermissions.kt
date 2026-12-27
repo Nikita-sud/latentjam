@@ -23,20 +23,14 @@ enum class AppPermissionStatus {
 }
 
 /**
- * Whether the empty library should offer the way to grant access rather than say that no music was found: the
+ * Whether the empty library, and Settings, should offer the way to grant access rather than say that no music was
+ * found or that access is blocked: the
  * platform can ask again ([AppPermissions.canRequestAudioAccess]) and access is not there. After "Not now" on
  * Android's first page the app opened on "No music found on this device." with no button, and the system's own
  * request was never offered again although the system would still have shown it.
  */
 internal fun emptyLibraryOffersAccess(canRequest: Boolean, status: AppPermissionStatus): Boolean =
     canRequest && (status == AppPermissionStatus.DENIED || status == AppPermissionStatus.NOT_DETERMINED)
-
-/**
- * Whether access is missing only because nobody asked for it, as after "Not now" on Android's first page: nothing is
- * blocked then, and the way to it is the request, not the system's settings.
- */
-internal fun accessWasNotAsked(canRequest: Boolean, status: AppPermissionStatus): Boolean =
-    canRequest && status == AppPermissionStatus.NOT_DETERMINED
 
 /** Pure status projection shared by platform stores and covered independently of system APIs. */
 internal fun permissionStatus(
