@@ -7,6 +7,7 @@ package io.github.nikitasud.latentjam.app
 import io.github.nikitasud.latentjam.library.AlbumGroup
 import io.github.nikitasud.latentjam.library.ArtistGroup
 import io.github.nikitasud.latentjam.library.AutoPlaylistKind
+import io.github.nikitasud.latentjam.library.Playlist
 import io.github.nikitasud.latentjam.library.FolderGroup
 import io.github.nikitasud.latentjam.library.GenreGroup
 import io.github.nikitasud.latentjam.library.LibraryCatalog
@@ -197,6 +198,16 @@ internal class QueueSourceTest {
         assertEquals(album, album.afterPlaylistRename("album:gym", "Run"))
         val search = QueueSource(QueueSourceKind.SEARCH, "Gym")
         assertEquals(search, search.afterPlaylistRename("playlist-1", "Run"))
+    }
+
+    @Test
+    fun aQueueFollowsTheNameItsPlaylistGotOnAnotherDevice() {
+        val fromGym = QueueSource(QueueSourceKind.COLLECTION, "Gym", "p1")
+        val lists = listOf(Playlist("p2", "Gym", emptyList(), 0L), Playlist("p1", "Legs", emptyList(), 0L))
+        assertEquals("Legs", fromGym.following(lists).name)
+        assertEquals(fromGym, fromGym.following(lists.take(1)))
+        val album = QueueSource(QueueSourceKind.LIBRARY_GROUP, "Gym", "p1")
+        assertEquals(album, album.following(lists))
     }
 
     @Test

@@ -208,6 +208,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -1428,7 +1429,9 @@ private fun AppShell(
         }
 
         suspend fun refreshPlaylistMemberships() {
-            publishPlaylists(AppGraph.playlists.all())
+            val all = AppGraph.playlists.all()
+            publishPlaylists(all)
+            AppGraph.queueSource.update { it?.following(all) }
         }
 
         suspend fun refreshPlaylistStats() {

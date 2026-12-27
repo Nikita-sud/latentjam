@@ -11,6 +11,7 @@ import io.github.nikitasud.latentjam.app.generated.resources.tab_tracks
 import io.github.nikitasud.latentjam.library.AlbumGroup
 import io.github.nikitasud.latentjam.library.ArtistGroup
 import io.github.nikitasud.latentjam.library.AutoPlaylistKind
+import io.github.nikitasud.latentjam.library.Playlist
 import io.github.nikitasud.latentjam.library.FolderGroup
 import io.github.nikitasud.latentjam.library.FolderNode
 import io.github.nikitasud.latentjam.library.FolderTree
@@ -78,6 +79,10 @@ internal fun ResumePlayback.savedQueueSource(rememberSearches: Boolean): QueueSo
  */
 internal fun QueueSource.afterPlaylistRename(playlistId: String, name: String): QueueSource =
     if (kind == QueueSourceKind.COLLECTION && reference == playlistId && this.name != name) copy(name = name) else this
+
+/** This source as [playlists] name it now, whichever way its playlist was renamed: here or on another device. */
+internal fun QueueSource.following(playlists: List<Playlist>): QueueSource =
+    playlists.firstOrNull { it.id == reference }?.let { afterPlaylistRename(it.id, it.name) } ?: this
 
 /** Persist the collection's identity at playback time, before the browsing surface disappears. */
 internal fun CollectionSelection.queueSource(): QueueSource = when {
