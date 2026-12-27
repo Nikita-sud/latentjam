@@ -105,6 +105,8 @@ internal class IosMusicLibrary(
     private val appSupport: () -> String? = { IosPaths.appSupport() },
     /** Stands in for the Music.app half in a test, since a simulator has no Music library; null reads the real one. */
     private val deviceSongs: (() -> List<TrackDescriptor>)? = null,
+    /** False stands in a test for an iOS that plays an Ogg file and gives none of its tags. */
+    private val systemReadsOggTags: Boolean = true,
 ) : MusicLibrary {
 
     /** One read of the Music.app half at a time: it pauses between slices, and a second caller takes its result. */
@@ -760,13 +762,15 @@ internal class IosMusicLibrary(
         coverNotWritten -= relativePath
         val url = fileUrl(absolutePath)
         val asset = AVURLAsset(url, null)
+        val isOgg = relativePath.substringAfterLast('.', "").lowercase() in OGG_EXTENSIONS
+        val asksSystem = systemReadsOggTags || !isOgg
 
         var title: String? = null
         var artist: String? = null
         var album: String? = null
         var created: String? = null
         var artwork: NSData? = null
-        asset.commonMetadata.forEach { raw ->
+        (if (asksSystem) asset.commonMetadata else emptyList<Any?>()).forEach { raw ->
             val item = raw as? AVMetadataItem ?: return@forEach
             when (item.commonKey) {
                 AVMetadataCommonKeyTitle -> title = item.stringValue
@@ -780,7 +784,12 @@ internal class IosMusicLibrary(
         // does not include it in commonMetadata. Its dataValue is the raw JPEG/PNG payload, so a
         // second pass over the complete metadata list recovers FLAC/OGG covers without a decoder.
         // Fetched once: each read of `metadata` crosses into AVFoundation and brings back a new list.
-        val metadata = asset.metadata
+        val metadata = if (asksSystem) asset.metadata else emptyList<Any?>()
+        // An older iOS (the simulator of GitHub's macOS 15 machines) plays an Ogg file and gives none of its tags: what
+        // the system leaves out is read from the file itself.
+        val comments by lazy {
+            if (isOgg) withFile(absolutePath) { GenreTags.embeddedComments(it) }.orEmpty() else emptyList()
+        }
         if (artwork == null) {
             metadata.forEach { raw ->
                 val item = raw as? AVMetadataItem ?: return@forEach
@@ -797,24 +806,26 @@ internal class IosMusicLibrary(
             // MediaStore does on Android too, so the platforms agree.
             title = title.knownOrNull()
                 ?: metadata.rawString("TITLE")
+                ?: comments.text("TITLE")
                 ?: relativePath.substringAfterLast('/').substringBeforeLast('.'),
-            artist = artist.knownOrNull() ?: metadata.rawString("ARTIST", "ALBUMARTIST"),
-            album = album.knownOrNull() ?: metadata.rawString("ALBUM"),
-            genre = (metadata.firstString(GENRE_IDENTIFIERS) ?: metadata.rawString("GENRE"))
+            artist = artist.knownOrNull() ?: metadata.rawString("ARTIST", "ALBUMARTIST")
+                ?: comments.text("ARTIST", "ALBUMARTIST"),
+            album = album.knownOrNull() ?: metadata.rawString("ALBUM") ?: comments.text("ALBUM"),
+            genre = (metadata.firstString(GENRE_IDENTIFIERS) ?: metadata.rawString("GENRE") ?: comments.text("GENRE"))
                 ?.let(::cleanGenre)
                 ?: metadata.rawString("TCO")?.let(::oldTagGenre)
                 ?: metadata.iTunesNumericGenre(),
             // An indefinite or unreadable CMTime comes back NaN rather than throwing.
             durationMs = seconds.takeIf { !it.isNaN() && it > 0 }?.times(1000)?.toLong(),
-            year = (metadata.firstString(YEAR_IDENTIFIERS) ?: metadata.rawYear() ?: created)
+            year = (metadata.firstString(YEAR_IDENTIFIERS) ?: metadata.rawYear() ?: created ?: comments.year())
                 ?.let(::parseYear),
-            trackNumber = TrackNumbers.parse(metadata.rawString("TRACKNUMBER", "TRCK", "TRK"))
+            trackNumber = TrackNumbers.parse(metadata.rawString("TRACKNUMBER", "TRCK", "TRK") ?: comments.text("TRACKNUMBER"))
                 ?: metadata.iTunesPairNumber("trkn"),
-            discNumber = TrackNumbers.parse(metadata.rawString("DISCNUMBER", "TPOS", "TPA"))
+            discNumber = TrackNumbers.parse(metadata.rawString("DISCNUMBER", "TPOS", "TPA") ?: comments.text("DISCNUMBER"))
                 ?: metadata.iTunesPairNumber("disk"),
             albumArtist = metadata.rawString(
                 "ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST", "ALBUM%20ARTIST", "TPE2", "TP2", "aART",
-            ),
+            ) ?: comments.text("ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST"),
             coverFile = artwork?.let { cacheArtwork(it, onNotWritten = { coverNotWritten += relativePath }) },
         )
     }
@@ -896,6 +907,16 @@ internal class IosMusicLibrary(
         }
         return found
     }
+
+    /** [rawString] for comments read from the file itself: the first value of the first of [names] that has one. */
+    private fun List<Pair<String, String>>.text(vararg names: String): String? =
+        names.firstNotNullOfOrNull { name ->
+            firstNotNullOfOrNull { (key, value) -> value.takeIf { key.equals(name, ignoreCase = true) }.knownOrNull() }
+        }
+
+    /** [rawYear] for comments read from the file itself. */
+    private fun List<Pair<String, String>>.year(): String? =
+        YEAR_NAMES.firstNotNullOfOrNull { name -> text(name)?.takeIf { parseYear(it) != null } }
 
     /**
      * The genre of an ID3v2.2 tag, a bare number by its name. A newer tag's number gets its name later, when the
