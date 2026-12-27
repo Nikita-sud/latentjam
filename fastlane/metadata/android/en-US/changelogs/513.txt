@@ -1,0 +1,5 @@
+A large round of fixes. The saved queue, SMART and headset buttons hold up better when the library changes or a call comes in.
+Tags, covers and genres are read more reliably from M4A, Ogg, FLAC and MP3 files, and a damaged file can no longer be overwritten by a tag save.
+Backups are restored more completely, also on another phone.
+The duplicate finder no longer lists parts of one audiobook as copies.
+Large text, screen readers and keyboards work better.
