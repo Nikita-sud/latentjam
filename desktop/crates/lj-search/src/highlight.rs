@@ -89,6 +89,21 @@ pub fn search_highlight_ranges(text: &str, query: &str) -> Vec<RangeInclusive<us
         ranges.push(first..=last);
         from = end;
     }
+    // Typed up to the "p" of a "ph" ("alp" of "Alphaville"), which is one "f" here: the search
+    // finds it, and what is typed so far is marked, without the "h".
+    if ranges.is_empty() && folded_query.last() == Some(&p) {
+        let mut unfinished = folded_query;
+        unfinished.pop();
+        unfinished.push(f);
+        let mut from = 0;
+        while let Some(at) = index_of(&collapsed, &unfinished, from) {
+            let end = at + unfinished.len();
+            if pair_tail[end - 1].is_some() {
+                ranges.push(owner[at]..=owner[end - 1]);
+            }
+            from = end;
+        }
+    }
     ranges
 }
 

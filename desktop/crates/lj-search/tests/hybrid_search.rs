@@ -751,3 +751,41 @@ fn the_ph_digraph_highlights_as_one_unit() {
     );
     assert_eq!(search_highlight_ranges("Fonk!", "phonk"), vec![0..=3]);
 }
+
+#[test]
+fn a_name_with_ph_is_found_at_every_letter_typed() {
+    let library = [
+        track("stefani", "Cool").artist("Gwen Stefani"),
+        track("foo", "Everlong").artist("Foo Fighters"),
+        track("song", "Forever Young").artist("Alphaville"),
+        track("stephen", "Hello").artist("Anti-Phon & Stephen"),
+    ];
+    let found = |query: &str| hybrid(&library, query, &[]);
+    let has_song = |query: &str| found(query).contains(&"song".to_owned());
+    for length in 1..="Alphaville".len() {
+        let typed = &"Alphaville"[..length];
+        assert!(has_song(typed), "{typed}");
+        let both = format!("forever {typed}");
+        assert!(has_song(&both), "{both}");
+    }
+    assert_eq!(found("step"), ["stephen"]);
+    assert_eq!(found("antip"), ["stephen"]);
+    let mut both = found("p");
+    both.sort();
+    assert_eq!(both, ["song", "stephen"]);
+    for (name, typed) in [
+        ("\u{201C}Alphaville\u{201D}", "alphaville"),
+        ("Song\u{2013}Alphaville", "alphaville"),
+        ("\u{3010}Phonk\u{3011} Night", "phonk"),
+        ("Metamorphosis", "morphosis"),
+    ] {
+        for length in 1..=typed.len() {
+            let typed = &typed[..length];
+            assert_eq!(
+                hybrid(&[track("named", name)], typed, &[]),
+                ["named"],
+                "{name}: {typed}"
+            );
+        }
+    }
+}

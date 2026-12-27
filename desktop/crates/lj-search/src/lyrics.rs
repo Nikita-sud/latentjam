@@ -11,12 +11,15 @@
 //! unit.
 
 use std::borrow::Borrow;
+use std::cell::OnceCell;
 use std::collections::HashMap;
 
 use lj_library::kt;
 
 use crate::rank::Cancelled;
-use crate::text::{is_combining_mark, is_word_mark, len16, normalize_search_text};
+use crate::text::{
+    is_combining_mark, is_word_mark, len16, normalize_search_text, written_readings,
+};
 
 /// Malformed embedded tags must not keep megabytes per track in the index (`MAX_TEXT_CHARS`).
 pub const MAX_TEXT_CHARS: usize = 64 * 1024;
@@ -125,6 +128,28 @@ impl LyricSearchDocument {
     }
 
     pub(crate) fn snippet_normalized(&self, needle: &str) -> Option<String> {
+        self.snippet_of(needle, &|_| true)
+            .or_else(|| self.unfinished_ph_snippet(needle))
+    }
+
+    /// The same for a line typed as far as the "p" of a "ph", as in a name
+    /// (`unfinishedPhSnippet`): "telephone" is held as "telefone", so "telep" stands nowhere. Only
+    /// where the word itself is written with a "ph".
+    fn unfinished_ph_snippet(&self, needle: &str) -> Option<String> {
+        let begun = needle.strip_suffix('p')?;
+        let last = needle.rsplit(' ').next().unwrap_or(needle);
+        let units: OnceCell<Vec<u16>> = OnceCell::new();
+        self.snippet_of(&format!("{begun}f"), &|word| {
+            let text = units.get_or_init(|| self.text.encode_utf16().collect());
+            let written = &text[self.source_start(word)..self.source_end(word)];
+            written_readings(&String::from_utf16_lossy(written))
+                .iter()
+                .any(|reading| reading.starts_with(last))
+        })
+    }
+
+    /// `accepts` is asked about the last word of a match.
+    fn snippet_of(&self, needle: &str, accepts: &dyn Fn(usize) -> bool) -> Option<String> {
         let unspaced_script = needle.chars().any(|c| {
             ('\u{3040}'..='\u{30ff}').contains(&c)
                 || ('\u{3400}'..='\u{9fff}').contains(&c)
@@ -138,12 +163,15 @@ impl LyricSearchDocument {
         while from < normalized.len() {
             let at = from + normalized[from..].find(needle)?;
             if unspaced_script || at == 0 || normalized.as_bytes()[at - 1] == b' ' {
-                if let Some(first) = self.word_at(at) {
-                    let end = at + needle.len();
+                let end = at + needle.len();
+                let found = self.word_at(at).map(|first| {
                     let mut last = first;
                     while last + 1 < self.word_count() && self.normalized_start(last + 1) < end {
                         last += 1;
                     }
+                    (first, last)
+                });
+                if let Some((first, last)) = found.filter(|&(_, last)| accepts(last)) {
                     let text: Vec<u16> = self.text.encode_utf16().collect();
                     let into_word = if unspaced_script {
                         normalized[self.normalized_start(first)..at].chars().count()

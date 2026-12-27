@@ -67,3 +67,10 @@ fn a_range_turns_into_the_bytes_of_the_same_characters() {
     // Half of the note's pair is no character boundary.
     assert_eq!(utf16_range_to_bytes(text, &(4..=4)), None);
 }
+
+#[test]
+fn a_query_typed_up_to_the_p_of_a_ph_is_marked() {
+    assert_eq!(highlighted("Alphaville", "alp"), ["Alp"]);
+    assert_eq!(highlighted("Phonk p-honk", "p"), ["P", "p"]);
+    assert!(highlighted("Gwen Stefani", "step").is_empty());
+}

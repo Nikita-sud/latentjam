@@ -20,7 +20,9 @@ use crate::affinity::affinity;
 use crate::gate::{self, ScoredTrack};
 use crate::index::{Document, SearchIndex};
 use crate::lyrics::{search_lyrics, LyricSearchDocument};
-use crate::text::{len16, normalize_search_text, search_tokens, spaced_search_text};
+use crate::text::{
+    len16, normalize_search_text, search_tokens, spaced_search_text, written_readings,
+};
 use crate::years::SearchYears;
 use crate::{Listens, SearchTrack, SEARCH_RESULT_LIMIT, SEMANTIC_RESULT_LIMIT};
 
@@ -452,6 +454,7 @@ fn lexical_ranking(
 ) -> Result<Vec<Ranked>, Cancelled> {
     let query_tokens = search_tokens(normalized_needle);
     let spaced_query = spaced_needle.map(SpacedQuery::new);
+    let unfinished_ph = UnfinishedPh::new(normalized_needle, &query_tokens);
     let mut out: Vec<Ranked> = Vec::new();
     for (position, document) in index.documents.iter().enumerate() {
         if position % CANCELLATION_CHECK_INTERVAL == 0 {
@@ -465,7 +468,11 @@ fn lexical_ranking(
             )
         });
         // The better of the two readings.
-        if let Some(rank) = min_of_not_null(joined, spaced) {
+        let rank = min_of_not_null(joined, spaced).or_else(|| {
+            let query = unfinished_ph.as_ref()?;
+            unfinished_ph_rank(document, &index.songs[position], query, &query_tokens)
+        });
+        if let Some(rank) = rank {
             out.push(Ranked {
                 position,
                 rank,
@@ -621,6 +628,82 @@ fn phrase_rank(document: &Document, query: &SpacedQuery) -> Option<i32> {
         best = min_of_not_null(best, Some(rank));
     }
     best.or(unfinished.then_some(UNFINISHED_PHRASE_RANK))
+}
+
+/// A query typed up to the "p" of a "ph", with what every document is asked about it made once.
+struct UnfinishedPh<'a> {
+    needle: &'a str,
+    /// The needle with the pair it may become: "alf" for "alp".
+    folded_needle: String,
+    last: &'a str,
+    folded_last: String,
+    /// The last word behind a space.
+    last_inside: String,
+}
+
+impl<'a> UnfinishedPh<'a> {
+    fn new(needle: &'a str, query_tokens: &[&'a str]) -> Option<UnfinishedPh<'a>> {
+        let last = *query_tokens.last()?;
+        Some(UnfinishedPh {
+            needle,
+            folded_needle: format!("{}f", needle.strip_suffix('p')?),
+            last,
+            folded_last: format!("{}f", last.strip_suffix('p')?),
+            last_inside: format!(" {last}"),
+        })
+    }
+}
+
+/// `SearchDocument.unfinishedPhRank`: the fold makes one "f" of a "ph", so "alp" on the way to
+/// "alphaville" began no word of the index, and the song that "al" and "alph" find was gone for one
+/// letter in between. As with an unfinished phrase the weakest match there is, and only where the
+/// name itself is written with a "ph": "step" is no beginning of "Stefani". Letters inside a word
+/// count as they do for any query: "morp" of "Metamorphosis".
+fn unfinished_ph_rank(
+    document: &Document,
+    track: &SearchTrack,
+    query: &UnfinishedPh<'_>,
+    query_tokens: &[&str],
+) -> Option<i32> {
+    let written = [&track.title, &track.artist, &track.album, &track.genre];
+    let written_with = |field: usize, test: &dyn Fn(&str) -> bool| {
+        written[field]
+            .as_deref()
+            .is_some_and(|name| written_readings(name).iter().any(|text| test(text)))
+    };
+    let whole = (0..written.len()).any(|field| {
+        document
+            .field(field)
+            .is_some_and(|f| f.contains(&query.folded_needle))
+            && written_with(field, &|text| text.contains(query.needle))
+    });
+    if whole {
+        return Some(UNFINISHED_PHRASE_RANK);
+    }
+    let begins = |field: usize, word: &str| {
+        document.tokens(field).iter().any(|t| t.starts_with(word))
+            || document
+                .spaced_tokens(field)
+                .iter()
+                .any(|t| t.starts_with(word))
+    };
+    // A genre does not take part in a query of several words, as in [`lexical_rank`].
+    let searched = if query_tokens.len() == 1 { 0..4 } else { 0..3 };
+    let last_held = searched.clone().any(|field| {
+        begins(field, &query.folded_last)
+            && written_with(field, &|text| {
+                text.starts_with(query.last) || text.contains(&query.last_inside)
+            })
+    });
+    if !last_held {
+        return None;
+    }
+    let others = &query_tokens[..query_tokens.len() - 1];
+    let all_held = others.iter().enumerate().all(|(at, word)| {
+        searched.clone().any(|field| begins(field, word))
+            || (*word == "and" && spoken_and(document, query_tokens, at))
+    });
+    all_held.then_some(UNFINISHED_PHRASE_RANK)
 }
 
 /// `SearchDocument.spokenAnd`: whether the "and" at `at` is the ampersand of a name, read beside

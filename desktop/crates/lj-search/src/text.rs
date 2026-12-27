@@ -97,6 +97,43 @@ pub fn spaced_search_text(
     (!spaced.is_empty() && spaced != normalized).then_some(spaced)
 }
 
+/// `writtenReadings`: `name` in both readings of the index, its "ph" left as it is: folded letter
+/// by letter, no pair is made one.
+pub(crate) fn written_readings(name: &str) -> Vec<String> {
+    let read = |joiners: &[char]| {
+        let mut out = String::with_capacity(name.len());
+        let add = |c: char, out: &mut String| {
+            if kt::is_letter_or_digit(c) || is_combining_mark(c) {
+                out.push(c);
+            } else if !out.is_empty() && !out.ends_with(' ') {
+                out.push(' ');
+            }
+        };
+        let mut utf8 = [0u8; 4];
+        for letter in name.chars() {
+            if joiners.contains(&letter) {
+                out.push(' ');
+            }
+            if letter.is_ascii() {
+                // What the fold makes of it, without a text for each letter: punctuation goes.
+                if letter.is_ascii_alphanumeric() || kt::is_whitespace(letter) {
+                    add(letter.to_ascii_lowercase(), &mut out);
+                }
+            } else {
+                for folded in search_fold::fold(letter.encode_utf8(&mut utf8)).chars() {
+                    add(folded, &mut out);
+                }
+            }
+        }
+        out
+    };
+    if name.contains(SEARCH_JOINERS) {
+        vec![read(&[]), read(SEARCH_JOINERS)]
+    } else {
+        vec![read(&[])]
+    }
+}
+
 /// The length of a text in UTF-16 units (Kotlin's `String.length`).
 pub fn len16(s: &str) -> usize {
     if s.is_ascii() {

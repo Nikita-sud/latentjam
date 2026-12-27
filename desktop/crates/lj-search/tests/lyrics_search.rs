@@ -448,6 +448,43 @@ fn an_entry_cached_by_the_old_lyrics_reader_is_read_again() {
     }
 }
 
+/// The tags inside WAV and AIFF files were not read before; other songs are not read again.
+#[test]
+fn a_wav_file_cached_without_lyrics_is_read_again_once() {
+    let songs = [
+        lyrics_track_at("wave", "/m/one.WAV", "1"),
+        lyrics_track_at("mp3", "/m/two.mp3", "1"),
+    ];
+    let line = |id: &str, path: &str| {
+        let revision = b64(&format!("{path}\u{0}1\u{0}read4"));
+        format!("{}\t{revision}\t\t\n", b64(id))
+    };
+    let mut storage = MemoryStorage {
+        payload: Some(format!(
+            "lyrics-v2\n{}{}",
+            line("wave", "/m/one.WAV"),
+            line("mp3", "/m/two.mp3")
+        )),
+        ..MemoryStorage::default()
+    };
+    let mut reads = Vec::new();
+    for _ in 0..2 {
+        load(
+            &mut LyricsSearchCache::new(),
+            &songs,
+            &mut storage,
+            |t| {
+                reads.push(t.id.clone());
+                text("silver moon")
+            },
+            "",
+            |_| {},
+        )
+        .unwrap();
+    }
+    assert_eq!(reads, ["wave"]);
+}
+
 #[test]
 fn failed_read_is_retried_instead_of_cached_as_missing() {
     let mut cache = LyricsSearchCache::new();
@@ -765,4 +802,15 @@ fn an_index_that_cannot_be_written_leaves_nothing_behind() {
     assert!(written.is_err());
     assert!(!dir.join("lyrics-search-v1.tmp").exists());
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_word_with_ph_is_found_at_every_letter_typed() {
+    let phone = LyricSearchDocument::build("Hold the telephone, Stefani").unwrap();
+    for length in 3..="telephone".len() {
+        let typed = &"telephone"[..length];
+        assert!(phone.snippet(typed).is_some(), "{typed}");
+    }
+    assert!(phone.snippet("the telep").is_some());
+    assert_eq!(phone.snippet("step"), None);
 }
