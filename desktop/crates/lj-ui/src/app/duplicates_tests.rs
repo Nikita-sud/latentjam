@@ -2990,3 +2990,97 @@ fn no_song_is_called_unique_before_it_was_compared() {
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Only there so that a broken run ends.
+const NEVER: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Whether another thread (the player's, the window's) can have the data folder's lock now.
+fn data_lock_is_free() -> bool {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        drop(lj_backup::device::lock_data());
+        let _ = tx.send(());
+    });
+    rx.recv_timeout(NEVER).is_ok()
+}
+
+/// Two merged copies the library shows again, in the data folder of `root`: the tracks, and
+/// the ids of the copies.
+fn two_shown_again(root: &Path) -> (Vec<Track>, [String; 2]) {
+    let tracks = tracks(root);
+    let ids = [tracks[0].id.0.clone(), tracks[1].id.0.clone()];
+    let merged = ids.clone().map(|id| (id, "kept".to_owned()));
+    records::remember_merges(&root.join("data"), &merged).unwrap();
+    (tracks, ids)
+}
+
+/// A drive that does not answer holds up no listen and no heart, and the next library reads leave
+/// its files alone: no thread is added to the one that waits.
+#[test]
+fn a_merged_copy_on_a_drive_that_does_not_answer_holds_up_nothing() {
+    let root = scratch("record-dead-drive");
+    let data = root.join("data");
+    let (tracks, ids) = two_shown_again(&root);
+    let looking = Looking::default();
+    let (mut told, looks) = (Vec::new(), std::cell::Cell::new(0));
+    let free = std::cell::Cell::new(true);
+    check_record(
+        &data,
+        &tracks,
+        &looking,
+        &|_| {
+            looks.set(looks.get() + 1);
+            free.set(free.get() && data_lock_is_free());
+            if free.get() {
+                // The library read again meanwhile.
+                let mut again = 0;
+                let look = |_: &Path| panic!("looked at twice");
+                check_record(&data, &tracks, &looking, &look, &mut |merges| {
+                    again += 1;
+                    assert_eq!(merges.copies().count(), 2);
+                });
+                assert_eq!(again, 1, "the window has the record all the same");
+            }
+            true
+        },
+        &mut |merges| told.push(merges.copies().count()),
+    );
+    assert!(free.get(), "the lock was held through a look");
+    assert!(looks.get() >= 2);
+    // Told before the looks, and after them: both are tracks of their own again.
+    assert_eq!((told.first(), told.last()), (Some(&2), Some(&0)));
+    assert!(looking.ids().is_empty());
+    let left = records::merges(&data);
+    assert_eq!(ids.each_ref().map(|id| left.survivor(id)), ids);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A copy whose file is not there stays merged; so does one whose file was seen just before a
+/// merge moved it to the Trash.
+#[test]
+fn a_look_from_before_a_merge_forgets_no_merge() {
+    let root = scratch("record-merge-between");
+    let data = root.join("data");
+    let (tracks, ids) = two_shown_again(&root);
+    let merged_again = std::cell::Cell::new(false);
+    let first = &tracks[0].path;
+    check_record(
+        &data,
+        &tracks,
+        &Looking::default(),
+        &|p| {
+            if p != first || merged_again.get() {
+                return false;
+            }
+            merged_again.set(true);
+            let _data = lj_backup::device::lock_data();
+            lj_backup::device::files_changed();
+            true
+        },
+        &mut |_| {},
+    );
+    assert!(merged_again.get());
+    let left = records::merges(&data);
+    assert_eq!(ids.each_ref().map(|id| left.survivor(id)), ["kept", "kept"]);
+    let _ = std::fs::remove_dir_all(&root);
+}

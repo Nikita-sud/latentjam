@@ -24,7 +24,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use iced::Task;
 use lj_backup::dismissals::Exclusions;
@@ -125,6 +125,8 @@ pub struct DupState {
     /// Where each merged copy went, as the record says: read with the library (so at the start,
     /// and after a restore) and after a merge or its undo.
     pub merges: Arc<MergeMap>,
+    /// The merged copies whose files are being looked at after a library read.
+    looking: Looking,
     cancel: Option<Arc<AtomicBool>>,
 }
 
@@ -1309,6 +1311,108 @@ fn undo_job(
     ok && report.kept_lists == 0
 }
 
+/// The merged copies whose files a check of the record is looking at now, by id; every clone is the
+/// same. A look on a drive that does not answer never ends, and each library read makes a check:
+/// one leaves out what another is looking at, so no more threads wait than there are such copies.
+#[derive(Clone, Default)]
+struct Looking(Arc<Mutex<HashSet<String>>>);
+
+impl Looking {
+    fn ids(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Those of `ids` no one else is looking at, taken until the answer is dropped.
+    fn take(&self, ids: HashSet<String>) -> Taken<'_> {
+        let mut looking = self.ids();
+        let ids = (ids.into_iter())
+            .filter(|id| looking.insert(id.clone()))
+            .collect();
+        Taken { looking: self, ids }
+    }
+}
+
+struct Taken<'a> {
+    looking: &'a Looking,
+    ids: HashSet<String>,
+}
+
+impl Drop for Taken<'_> {
+    fn drop(&mut self) {
+        let mut looking = self.looking.ids();
+        for id in &self.ids {
+            looking.remove(id);
+        }
+    }
+}
+
+/// After a library read: a merged copy the library (`shown`) shows again, with its file there, is
+/// a track of its own again, and its merge is forgotten. Its file must be there: the library read
+/// again right after a merge moved the copy's file to the Trash is built from the scan from before
+/// it, which still lists the file; so is one whose drive is away. `tell` is given the record as it
+/// is, before any file is looked at, and once more when that may have changed it.
+///
+/// Which copies are hidden is read here, under the data folder's lock, not taken from the window:
+/// a merge (or the start's finish of one) may hide a copy and remember where it went between now
+/// and then, and the window's list from before would show that copy as brought back and forget it.
+/// Under the lock the file is as the last merge left it, and none hides a copy until the check is
+/// done; a copy the library listed before the merge hid it is hidden on disk, so it stays merged.
+///
+/// The files are looked at (`is_there`) without the lock, which the player's next listen and the
+/// window's next heart wait for: a drive may never answer. When a merge, an undo or a restore
+/// changed the files meanwhile, what the looks saw no longer counts and it is all asked again.
+fn check_record(
+    dir: &Path,
+    shown: &[lj_core::Track],
+    looking: &Looking,
+    is_there: &dyn Fn(&Path) -> bool,
+    tell: &mut dyn FnMut(MergeMap),
+) {
+    let paths: HashMap<&str, &Path> = shown
+        .iter()
+        .map(|t| (t.id.0.as_str(), t.path.as_path()))
+        .collect();
+    // The copies whose files were seen there, and the generation of the files before the looks.
+    let mut seen: Option<(u64, Vec<String>)> = None;
+    loop {
+        let (generation, copies) = {
+            let _data = lock_for_merge(None);
+            let generation = lj_backup::device::restore_generation();
+            let hidden = match HiddenTracks::in_dir(dir).load() {
+                Ok(hidden) => hidden,
+                Err(e) => {
+                    eprintln!("[duplicates] hidden tracks not read, no merge forgotten: {e}");
+                    return tell(records::merges(dir));
+                }
+            };
+            if let Some((_, there)) = seen.take().filter(|(then, _)| *then == generation) {
+                let there = &mut there.iter().map(String::as_str);
+                if let Err(e) = records::forget_shown_in(dir, there, &hidden) {
+                    eprintln!("[duplicates] merge record not updated: {e}");
+                }
+                return tell(records::merges(dir));
+            }
+            tell(records::merges(dir));
+            match records::shown_again(dir, &mut paths.keys().copied(), &hidden) {
+                Ok(copies) => (generation, copies),
+                Err(e) => {
+                    eprintln!("[duplicates] merge record not updated: {e}");
+                    return;
+                }
+            }
+        };
+        let taken = looking.take(copies);
+        let there: Vec<String> = (taken.ids.iter())
+            .filter(|id| paths.get(id.as_str()).is_some_and(|p| is_there(p)))
+            .cloned()
+            .collect();
+        if there.is_empty() {
+            return;
+        }
+        seen = Some((generation, there));
+    }
+}
+
 impl App {
     fn history_for_duplicates(&self) -> Arc<ListeningHistory<FileHistoryStore>> {
         self.deps.player.shared_history().unwrap_or_else(|| {
@@ -1476,52 +1580,15 @@ impl App {
         // forget where each went: the record waits until they read.
         if self.x.stores.hidden_known && dir.join(lj_backup::merges::DUPLICATE_MERGES_FILE).exists()
         {
-            // A merged copy the library shows again, with its file there, is a track of its own
-            // again. Its file must be there: the library read again right after a merge moved
-            // the copy's file to the Trash is built from the scan from before it, which still
-            // lists the file; so is one whose drive is away.
-            //
-            // Which copies are hidden is read on the thread, under the lock, not taken from the
-            // window now: a merge (or the start's finish of one) may hide a copy and remember
-            // where it went between now and then, and the window's list from before would show
-            // that copy as brought back and forget it. Under the lock the file is as the last
-            // merge left it, and none hides a copy until the check is done; a copy the library
-            // listed before the merge hid it is hidden on disk, so it stays merged.
             let shown = Arc::clone(&self.lib.core);
-            tasks.push(run_blocking(
-                move || {
-                    let paths: HashMap<&str, &Path> = shown
-                        .iter()
-                        .map(|t| (t.id.0.as_str(), t.path.as_path()))
-                        .collect();
-                    let gone = |ids: &[String]| -> HashSet<String> {
-                        ids.iter()
-                            .filter(|id| !paths.get(id.as_str()).is_some_and(|p| p.is_file()))
-                            .cloned()
-                            .collect()
-                    };
-                    let _data = lock_for_merge(None);
-                    let hidden = match HiddenTracks::in_dir(&dir).load() {
-                        Ok(hidden) => hidden,
-                        Err(e) => {
-                            eprintln!(
-                                "[duplicates] hidden tracks not read, no merge forgotten: {e}"
-                            );
-                            return Arc::new(records::merges(&dir));
-                        }
-                    };
-                    if let Err(e) = records::forget_shown_in(
-                        &dir,
-                        &mut shown.iter().map(|t| t.id.0.as_str()),
-                        &hidden,
-                        &gone,
-                    ) {
-                        eprintln!("[duplicates] merge record not updated: {e}");
-                    }
-                    Arc::new(records::merges(&dir))
-                },
-                |merges| dp(Dp::RecordChecked(merges)),
-            ));
+            let looking = self.dups.looking.clone();
+            let (tx, rx) = iced::futures::channel::mpsc::unbounded();
+            std::thread::spawn(move || {
+                check_record(&dir, &shown, &looking, &|p| p.is_file(), &mut |merges| {
+                    let _ = tx.unbounded_send(dp(Dp::RecordChecked(Arc::new(merges))));
+                });
+            });
+            tasks.push(Task::run(rx, |m| m));
         }
         if self.dups.asked && !self.dups.busy && self.settings.smart_enabled {
             tasks.push(self.start_duplicate_scan());

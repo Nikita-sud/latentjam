@@ -170,15 +170,14 @@ fn a_merge_is_forgotten_when_its_copy_is_shown_again() {
         ],
     )
     .unwrap();
-    let proven_gone = |ids: &[String]| -> HashSet<String> {
-        ids.iter().filter(|id| *id == "gone").cloned().collect()
-    };
     let shown = |tracks: &[&TrackDescriptor]| {
         records::forget_shown_in(
             device.path(),
-            &mut tracks.iter().map(|t| t.id.0.as_str()),
+            // The window looked at the files: that of "gone" is not there.
+            &mut (tracks.iter())
+                .map(|t| t.id.0.as_str())
+                .filter(|id| *id != "gone"),
             &device.hidden_ids(),
-            &proven_gone,
         )
         .unwrap();
     };
