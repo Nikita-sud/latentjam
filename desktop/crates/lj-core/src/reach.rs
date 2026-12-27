@@ -71,7 +71,7 @@ pub struct ScanReach {
 }
 
 /// How many leading names of `path` lead to the folder of a drive, where the system puts them
-/// (`volume_depth` of the playlists' paths is the same).
+/// (as `volume_depth` of the playlists' paths).
 fn names_to_drive(path: &str) -> usize {
     if cfg!(windows) {
         return 0;
@@ -90,19 +90,38 @@ fn names_to_drive(path: &str) -> usize {
 }
 
 /// Whether `dir` is where another file system begins than the one of the folder it is in.
+#[cfg(unix)]
 fn is_mount(dir: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt as _;
-        let device = |path: &Path| std::fs::metadata(path).ok().map(|m| m.dev());
-        dir.parent()
-            .is_some_and(|parent| device(dir) != device(parent))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = dir;
-        false
-    }
+    use std::os::unix::fs::MetadataExt as _;
+    begins_file_system(
+        dir,
+        |path| std::fs::metadata(path).ok().map(|m| m.dev()),
+        |path| path.canonicalize().ok(),
+    )
+}
+
+#[cfg(not(unix))]
+fn is_mount(_: &Path) -> bool {
+    false
+}
+
+/// [`is_mount`], told each folder's `device` and where it `leads`.
+#[cfg(unix)]
+fn begins_file_system(
+    dir: &Path,
+    device: impl Fn(&Path) -> Option<u64>,
+    leads: impl Fn(&Path) -> Option<PathBuf>,
+) -> bool {
+    // The system's own folders may be links (`/media` to `/run/media`), and lead to another file
+    // system with no drive beginning there.
+    let real = if dir.components().count() == 2 {
+        leads(dir)
+    } else {
+        None
+    };
+    let dir = real.as_deref().unwrap_or(dir);
+    dir.parent()
+        .is_some_and(|parent| device(dir) != device(parent))
 }
 
 /// The key prefix every path under `dir` starts with: its key and a separator.
@@ -362,6 +381,32 @@ impl ScanReach {
 #[cfg(all(test, not(windows)))]
 mod tests {
     use super::*;
+
+    /// `/media` that is a link to `/run/media` lies in another file system than `/`, and still
+    /// no drive begins there.
+    #[test]
+    fn a_link_to_where_drives_are_is_no_drive() {
+        let device = |path: &Path| match path.to_str().unwrap() {
+            "/" => Some(1),
+            "/media" | "/run" | "/run/media" | "/media/me" => Some(2),
+            "/mnt" | "/media/me/one" => Some(3),
+            _ => None,
+        };
+        let leads = |path: &Path| match path.to_str().unwrap() {
+            "/media" => Some(PathBuf::from("/run/media")),
+            _ => Some(path.to_owned()),
+        };
+        let mount = |path: &str| begins_file_system(Path::new(path), device, leads);
+        assert!(!mount("/media"));
+        assert!(!mount("/media/me"));
+        assert!(mount("/media/me/one"));
+        assert!(mount("/mnt"));
+        // As the folders of this computer are.
+        assert!(!is_mount(Path::new("/")));
+        assert!(!is_mount(
+            &std::env::temp_dir().join("no such folder/at all")
+        ));
+    }
 
     /// With the folder above the drives in the list, a drive taken out leaves no folder behind:
     /// its songs are away, not deleted.
