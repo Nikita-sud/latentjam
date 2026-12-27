@@ -65,6 +65,15 @@ class LastFmCsvTest {
     }
 
     @Test
+    fun theTrackThatWasPlayingMayBeNamedOnEveryPage() {
+        val (rows, summary) = read(
+            "Now,,Playing,\nA,B,C,03 Nov 2026 15:29\nNow,,Playing,\nA,B,D,03 Nov 2026 15:20\nA,B,Lost,\nNow,,Playing,\n",
+        )
+        assertEquals(listOf("C", "D"), rows.map { it.title })
+        assertEquals(1, summary.unreadable)
+    }
+
+    @Test
     fun theOlderFilesWithoutTheCommaOrQuotesAndWithCrlf() {
         val (rows, summary) = read("Myrkur,,Hævnen,23 Feb 2016 17:55\r\nSaltillo,,Remember Me?,22 Feb 2016 18:08\r\n")
         assertEquals(0, summary.unreadable)

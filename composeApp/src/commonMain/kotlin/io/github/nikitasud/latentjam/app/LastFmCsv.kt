@@ -79,8 +79,10 @@ internal object LastFmCsvReader {
         val records = Records(bytes)
         var layout: Layout? = null
         var first = true
-        // Whether a row, not the header, came before: only the first can be the track that was playing.
+        // Whether a row, not the header, came before: the first can be the track that was playing. Last.fm names it at the
+        // top of every page of the history, and an exporter that reads page by page writes it as often.
         var rowsBefore = false
+        var playing: Scrobble? = null
         while (true) {
             val fields = records.next() ?: return
             if (fields === Records.TOO_LONG) {
@@ -101,7 +103,10 @@ internal object LastFmCsvReader {
                 row == null -> onUnreadable()
                 // The track playing when the file was saved comes first: no listen yet. Further down a row without its
                 // date is a listen that cannot be read.
-                row.date.isEmpty() && row.seconds == null -> if (!firstRow) onUnreadable()
+                row.date.isEmpty() && row.seconds == null -> {
+                    if (firstRow) playing = row
+                    if (playing?.let { it.artist == row.artist && it.title == row.title } != true) onUnreadable()
+                }
                 else -> {
                     val seconds = row.seconds ?: dateSeconds(row.date)
                     if (seconds == null || seconds < SCROBBLING_BEGAN_SECONDS) {
