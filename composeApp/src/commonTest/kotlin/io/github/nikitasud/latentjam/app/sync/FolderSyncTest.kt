@@ -465,6 +465,35 @@ class FolderSyncTest {
         assertEquals(listOf("X"), b.lists()["Gym"])
     }
 
+    @Test
+    fun aReplacingRestoreCutShortRemovesNothingElsewhere() = runTest {
+        val a = device("phone", 1, "X", "Y")
+        val b = device("tablet", 2, "X", "Y")
+        a.heart("X")
+        a.newList("Gym", "X", "Y")
+        a.newList("Run", "X")
+        b.listen("Y", clock.next())
+        settle(a, b)
+        a.lock.withLock { a.sync.replacingLocked() }
+        a.favorites.replace(listOf(TrackId(a.id("Y"))))
+        a.playlists.replaceAll(a.playlists.all().filter { it.name == "Gym" }.map { it.copy(trackIds = it.trackIds.take(1)) })
+        a.history.replace(emptyList())
+        // The process ends before the restore can say that it is done.
+        a.start()
+        settle(a, b)
+        for (device in listOf(a, b)) {
+            assertEquals(setOf("X", "Y"), device.hearts().toSet())
+            assertEquals(mapOf("Gym" to listOf("X", "Y"), "Run" to listOf("X")), device.lists())
+            assertEquals(1, device.listens().size)
+        }
+        // What is taken out afterwards is the listener's own doing again.
+        clock.next()
+        a.favorites.toggle(TrackId(a.id("X")))
+        a.sync.noteEdits()
+        settle(a, b)
+        assertEquals(listOf("Y"), b.hearts())
+    }
+
     private suspend fun TestDevice.imported(title: String, atMs: Long) {
         val song = songs.getValue(id(title))
         history.record(

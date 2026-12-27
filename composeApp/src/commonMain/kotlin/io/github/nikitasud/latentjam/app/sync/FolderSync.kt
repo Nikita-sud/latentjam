@@ -98,6 +98,9 @@ internal class FolderSync(
     /** The state was just read from its file, and what it says of its last writing may not be so. */
     private var justLoaded = false
 
+    /** What a replacing restore changed is in the state, though perhaps not in its file yet. */
+    private var replacementNoted = false
+
     /** The stores were compared since the process began. */
     private var compared = false
 
@@ -145,6 +148,22 @@ internal class FolderSync(
     }
 
     /**
+     * A restore is about to replace the stores, with [lock] held by the caller. Written down before it begins: should the
+     * process end on the way, what is missing afterwards would count as taken out by the listener, on every device. So
+     * this fails, and the restore with it, where it cannot be written.
+     */
+    suspend fun replacingLocked() {
+        if (loaded().first) return
+        book.replacing = true
+        try {
+            saveBook()
+        } catch (problem: Throwable) {
+            state = null
+            throw problem
+        }
+    }
+
+    /**
      * The stores were replaced by a restore: what the backup did not have was not taken out by the listener. With
      * [lock] held by the caller, after the restore.
      */
@@ -153,11 +172,9 @@ internal class FolderSync(
         if (state.first) return@guarded
         val view = view()
         describeNew(state, view)
-        takeEdits(state, view, countRemovals = false)
+        book.replacing = true
+        takeEdits(state, view)
         save(state)
-        // The other devices' listens are perhaps not in the log any more: their files are read again.
-        book.taken.keys.removeAll { SyncNames.deviceAndMonth(it) != null }
-        saveBook()
     }
 
     /**
@@ -271,6 +288,7 @@ internal class FolderSync(
     private suspend fun loaded(): SyncState = state ?: run {
         book = SyncBook.of(files.read(BOOK))
         justLoaded = true
+        replacementNoted = false
         savedHash = ""
         nameless.clear()
         val lines = files.read(STATE)
@@ -288,6 +306,13 @@ internal class FolderSync(
 
     private suspend fun save(state: SyncState) {
         saveIfNew(state)
+        if (replacementNoted) {
+            // The other devices' listens are perhaps not in the log any more: their files are read again.
+            book.taken.keys.removeAll { SyncNames.deviceAndMonth(it) != null }
+            book.replacing = false
+            saveBook()
+            replacementNoted = false
+        }
         // Not before: a comparison that was not kept is made once more, by the same rules.
         if (!justLoaded) compared = true
     }
@@ -344,7 +369,7 @@ internal class FolderSync(
 
     private suspend fun view(): StoreView = StoreView(favorites.all().map { it.value }, playlists.all())
 
-    private suspend fun takeEdits(state: SyncState, view: StoreView, countRemovals: Boolean = true) {
+    private suspend fun takeEdits(state: SyncState, view: StoreView) {
         val at = when {
             resuming && !state.first -> state.comparedAtMs + 1
             // When something was hearted or put into a playlist is kept only while the history is. The order is enough.
@@ -355,7 +380,7 @@ internal class FolderSync(
         val from = state.clock
         val wasFirst = state.first
         state.takeEdits(
-            known, at, countRemovals = countRemovals, emptyIsLoss = !compared, certain = !justLoaded, missing = library::missing,
+            known, at, countRemovals = !book.replacing, emptyIsLoss = !compared, certain = !justLoaded, missing = library::missing,
             heartTimes = if (state.first && savesHistory()) favoriteTimes?.all().orEmpty().mapKeys { it.key.value } else emptyMap(),
         )
         // What that takes away is in the stores until the next pass, and is no new decision of the listener's till then.
@@ -365,6 +390,7 @@ internal class FolderSync(
         }
         resuming = false
         justLoaded = false
+        replacementNoted = book.replacing
     }
 
     private fun rename(state: SyncState, from: String, to: String) {
@@ -562,6 +588,7 @@ internal class FolderSync(
         val matcher = matcherOf(state, here, index)
         val latest = now() + CLOCK_SLACK_MS
         val new = HashSet<Long>()
+        val twins = ListenTwins(existing, factsOf) { here[it.value]?.durationMs }
         val arriving = ArrayList<ListenEvent>()
         val done = ArrayList<() -> Unit>()
         var added = 0
@@ -591,11 +618,11 @@ internal class FolderSync(
             if (!hasRoomForHistory(existing.size + added + arriving.size)) {
                 waiting = true
                 break
-        val twins = ListenTwins(existing, factsOf) { here[it.value]?.durationMs }
             }
             try {
                 val songs = HashMap<String, Pair<SongFacts, TrackId?>>()
                 val month = ArrayList<Pair<Long, ListenEvent>>()
+                val shared = HashSet<Long>()
                 var absent = 0
                 var early = false
                 val header = readFile(folder, file) { f ->
@@ -623,7 +650,6 @@ internal class FolderSync(
                 room -= alone.size
                 done += {
                     book.taken[file.name] = SyncBook.Taken(
-                val shared = HashSet<Long>()
                         // A listen from the future (a clock that is wrong) waits until its time: the file is read at every pass.
                         header.content, if (early) -1 else file.size, file.modifiedMs, absent, libraryMark, header.deviceName, header.writtenAtMs,
                     )

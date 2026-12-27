@@ -536,6 +536,7 @@ object AppGraph {
     internal suspend fun <T> restoring(mode: LocalBackupRestoreMode, restore: suspend () -> T): T {
         folderSync.sync.noteEdits()
         return libraryEdits.withLock {
+            if (mode == LocalBackupRestoreMode.REPLACE) folderSync.sync.replacingLocked()
             try {
                 restore()
             } finally {
