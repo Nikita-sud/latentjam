@@ -222,6 +222,13 @@ internal class MediaBrowseSearchTest {
     }
 
     @Test
+    fun aSongWithAGuestIsNamedBeforeTheEditionsAlbum() {
+        val remix = track("1", title = "Intro", artist = "Rihanna", album = "Umbrella (Remixes)")
+        val song = track("2", title = "Umbrella feat. Jay-Z", artist = "Rihanna", album = "Good Girl Gone Bad")
+        assertEquals(song, rankMediaSearch(listOf(remix, song), "Umbrella by Rihanna").first())
+    }
+
+    @Test
     fun aPlusAndAnNBetweenTwoWordsAreSaidAnd() {
         val florence = track("1", title = "Dog Days Are Over", artist = "Florence + The Machine")
         val guns = track("2", title = "Patience", artist = "Guns N' Roses")
