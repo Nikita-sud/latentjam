@@ -115,6 +115,20 @@ class SearchYearsTest {
     }
 
     @Test
+    fun `a part of a decade is left out in other languages`() {
+        val eighties = years(1980, 1989)
+        listOf(
+            "пісні на початку 80-х", "наприкінці 80-х", "z początku lat 80-tych", "piosenki z końca lat 80.",
+            "canciones de principios de los años 80", "música de finales de los 80s", "chansons du début des années 80",
+            "à la fin des années 80", "musik anfang der 80er", "ende der 80er jahre", "canzoni inizio anni 80",
+            "músicas do início dos anos 80", "muziek begin jaren 80", "piese de la începutul anii 80",
+        ).forEach { assertEquals(eighties, SearchYears.parse(it), it) }
+        assertEquals(years(1980, 1989, "rock"), SearchYears.parse("rock de finales de los años 80"))
+        // Without a decade behind them the words are names.
+        assertEquals(years(1985, subject = "Love Fine"), SearchYears.parse("Love Fine 1985"))
+    }
+
+    @Test
     fun `numbers that are names are not years`() {
         listOf("50 Cent", "Adele 21", "blink-182", "10cc", "20th Century Fox", "99 Luftballons", "1985s", "3000", "80")
             .forEach { assertNull(SearchYears.parse(it), it) }

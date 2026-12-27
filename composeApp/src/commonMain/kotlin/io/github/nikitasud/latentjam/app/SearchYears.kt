@@ -65,8 +65,11 @@ internal data class SearchYears(val first: Int, val last: Int, val subject: Stri
          * counts only after a preposition: "from late 1985", but "Too Late 1985" and "До конца 2005".
          */
         private fun List<String>.withoutPartOfDecade(decade: Boolean): List<String> {
-            val word = lastOrNull()?.bare() ?: return this
-            val rest = dropLast(1)
+            // "principios de los años 80", "Anfang der 80er".
+            val named = if (decade) dropLastWhile { it.bare() in PART_LINKS } else this
+            val word = named.lastOrNull()?.bare() ?: return this
+            val rest = named.dropLast(1)
+            if (decade && word in PARTS_ELSEWHERE) return rest.dropLastWhile { it.bare() in PART_LINKS }
             val meant = word in PARTS_OF_YEARS && (decade || rest.withoutYearsPreposition().size < rest.size)
             return if (meant) rest else this
         }
@@ -132,6 +135,18 @@ internal data class SearchYears(val first: Int, val last: Int, val subject: Stri
 
         private val DECADE_LINKS = setOf("de", "los", "dos")
         private val BEFORE_YEARS = setOf("from", "of", "in", "из", "с", "в", "за", "з", "із", "у")
+        private val PART_LINKS = setOf(
+            "a", "à", "au", "en", "la", "las", "los", "de", "del", "des", "du", "der", "am", "im", "dos", "do", "no", "em",
+            "degli", "op", "van", "na", "w", "z", "на", "з", "у", "в",
+        )
+        private val PARTS_ELSEWHERE = setOf(
+            "наприкінці", "початку", "кінці", "середині",
+            "początek", "początku", "połowa", "połowy", "połowie", "koniec", "końca", "końcu",
+            "principio", "principios", "comienzos", "inicios", "mediados", "finales", "fines",
+            "début", "debut", "milieu", "fin", "anfang", "mitte", "ende", "inizio", "metà", "fine",
+            "início", "inicio", "meados", "final", "fim", "begin", "midden", "eind", "einde",
+            "începutul", "mijlocul", "sfârșitul",
+        )
         private val PARTS_OF_YEARS = setOf(
             "early", "mid", "late",
             "начало", "начала", "начале", "середина", "середины", "середине", "конец", "конца", "конце",
