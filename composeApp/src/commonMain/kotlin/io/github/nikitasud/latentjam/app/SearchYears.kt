@@ -41,7 +41,7 @@ internal data class SearchYears(val first: Int, val last: Int, val subject: Stri
                     ?.let { it to it + 9 }
                 if (range != null) {
                     val used = if (single != null) 1 else 2
-                    val before = tokens.subList(0, index)
+                    val before = tokens.subList(0, index).withoutPartOfDecade(decade = range.first != range.second)
                     val after = tokens.subList(index + used, tokens.size)
                     val rest = before + after
                     // Keep the artist qualifier and the complete name, including words like "The".
@@ -58,7 +58,19 @@ internal data class SearchYears(val first: Int, val last: Int, val subject: Stri
         private fun String.bare(): String = lowercase().trim('.', ',', '!', '?', '-')
 
         /**
-         * Without the "from the early" of "songs by Queen from the early 80s". A "The" with no such word before it may be
+         * Without the "early" of "rock from the early 90s", which the tags do not answer. Before a single year the word
+         * counts only after a preposition: "from late 1985", but "Too Late 1985".
+         */
+        private fun List<String>.withoutPartOfDecade(decade: Boolean): List<String> {
+            val word = lastOrNull()?.bare() ?: return this
+            val rest = dropLast(1)
+            val meant = word in PARTS_OF_YEARS ||
+                (word in PARTS_OF_DECADE && (decade || rest.withoutYearsPreposition().size < rest.size))
+            return if (meant) rest else this
+        }
+
+        /**
+         * Without the "from the" of "songs by Queen from the 80s". A "The" with no such word before it may be
          * the name's: "The The".
          */
         private fun List<String>.withoutYearsPreposition(): List<String> {
@@ -115,8 +127,10 @@ internal data class SearchYears(val first: Int, val last: Int, val subject: Stri
             "años", "anos", "anni", "années", "annees", "anii", "jaren", "lata", "década", "decada", "decade",
         )
 
-        private val BEFORE_YEARS = setOf("from", "of", "in", "из", "с", "в", "за", "начала", "середины", "конца")
-        private val WITH_YEARS = setOf("the", "year", "years", "early", "mid", "late", "год", "годы", "начале", "середине", "конце")
+        private val BEFORE_YEARS = setOf("from", "of", "in", "из", "с", "в", "за")
+        private val PARTS_OF_DECADE = setOf("early", "mid", "late")
+        private val PARTS_OF_YEARS = setOf("начала", "начале", "середины", "середине", "конца", "конце")
+        private val WITH_YEARS = setOf("the", "year", "years", "год", "годы")
         private val AFTER_YEARS = setOf("year", "years", "era", "года", "год", "году", "годов", "годы", "годах", "г")
 
         /** Words that only say "music from then"; alone they leave nothing to search for. */

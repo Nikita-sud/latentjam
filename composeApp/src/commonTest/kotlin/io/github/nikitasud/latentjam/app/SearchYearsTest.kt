@@ -77,6 +77,23 @@ class SearchYearsTest {
     }
 
     @Test
+    fun `a part of a decade is not looked for`() {
+        assertEquals(years(1990, 1999, "rock"), SearchYears.parse("rock from the early 90s"))
+        assertEquals(years(1980, 1989, "Queen"), SearchYears.parse("Queen late 80s"))
+        assertEquals(years(1980, 1989), SearchYears.parse("music from the early 80s"))
+        assertEquals(years(1980, 1989), SearchYears.parse("песни начала 80-х"))
+        assertEquals(years(1980, 1989), SearchYears.parse("песни в конце 80-х годов"))
+        assertEquals(years(1985), SearchYears.parse("songs from late 1985"))
+        assertEquals(years(1980, 1989, "songs by Queen"), SearchYears.parse("early 80s songs by Queen"))
+        assertEquals(years(1980, 1989, "песни от Кино"), SearchYears.parse("песни от Кино из начала 80-х"))
+        assertEquals(years(1980, 1989, "песни от Кино"), SearchYears.parse("песни от Кино начала 80-х"))
+        // Elsewhere the word belongs to a name.
+        assertEquals(years(2005, subject = "Late Night Alumni"), SearchYears.parse("Late Night Alumni 2005"))
+        assertEquals(years(1985, subject = "Too Late"), SearchYears.parse("Too Late 1985"))
+        assertEquals(years(1980, 1989, "songs by The The"), SearchYears.parse("songs by The The 80s"))
+    }
+
+    @Test
     fun `numbers that are names are not years`() {
         listOf("50 Cent", "Adele 21", "blink-182", "10cc", "20th Century Fox", "99 Luftballons", "1985s", "3000", "80")
             .forEach { assertNull(SearchYears.parse(it), it) }
