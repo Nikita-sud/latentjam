@@ -1,0 +1,34 @@
+<resources>
+    <string name="sound_mix_orchestral">موسيقى أفلام أوركسترالية</string>
+    <string name="sound_mix_dance_pop">بوب راقص</string>
+    <string name="sound_mix_acoustic">غيتارات أكوستيكية</string>
+    <string name="sound_mix_ballads">بالاد رقيق</string>
+    <string name="sound_mix_edm">طاقة إلكترونية</string>
+    <string name="sound_mix_downtempo">لاونج هادئ</string>
+    <string name="sound_mix_jazz">إيقاعات الجاز</string>
+    <string name="sound_mix_folk">ألحان شعبية</string>
+    <string name="sound_mix_dark">أجواء داكنة</string>
+    <string name="sound_mix_beats">إيقاعات وسامبلات</string>
+    <string name="sound_mix_groove">إيقاعات ناعمة</string>
+    <string name="sound_mix_dream">نغمات حالمة</string>
+    <string name="sound_mix_soaring">ألحان ملهمة</string>
+    <string name="sound_mix_piano">بيانو هادئ</string>
+    <string name="sound_mix_ambient">أجواء أمبينت</string>
+    <string name="sound_mix_synth">نبض السينث</string>
+    <string name="sound_mix_funk">إيقاعات الفانك</string>
+    <string name="sound_mix_disco">إيقاعات الديسكو</string>
+    <string name="sound_mix_rock">روك الغيتار</string>
+    <string name="sound_mix_heavy">ريفات ثقيلة</string>
+    <string name="sound_mix_rap">راب وإيقاعات</string>
+    <string name="sound_mix_trap">تراب وباس</string>
+    <string name="sound_mix_club">إيقاعات النوادي</string>
+    <string name="sound_mix_latin">إيقاعات لاتينية</string>
+    <string name="sound_mix_indie">غيتارات الإندي</string>
+    <string name="sound_mix_soul">أصوات السول</string>
+    <string name="sound_mix_bass">دروبات باس قوية</string>
+    <string name="sound_mix_breaks">إيقاعات متكسرة</string>
+    <string name="sound_mix_fast">سريع وصاخب</string>
+    <string name="sound_mix_calm">ألحان هادئة</string>
+    <string name="sound_mix_classical">وتريات الحجرة</string>
+    <string name="sound_mix_cinematic">تشويق سينمائي</string>
+</resources>

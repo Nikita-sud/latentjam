@@ -101,6 +101,8 @@
 
     <!-- =========================================================== for you -->
     <string name="foryou_empty">Ascolta qualche brano e questa pagina si riempirà di cose su cui vale la pena tornare.</string>
+    <string name="foryou_play_all">Ascolta tutto</string>
+    <string name="foryou_resume">Riprendi</string>
     <string name="foryou_section_continue">Ancora da finire</string>
     <string name="foryou_section_worth_revisiting">Non li ascolti da tempo</string>
     <string name="foryou_section_worlds">I tuoi mix</string>
@@ -132,7 +134,7 @@
     </plurals>
 
     <string name="map_headline_worlds">La mappa raccoglie %1$s in %2$s. Toccane una per ascoltare cosa contiene.</string>
-    <string name="map_headline_worlds_partial">La mappa raccoglie %1$d dei tuoi %2$s in %3$s. Toccane una per ascoltare cosa contiene.</string>
+    <string name="map_headline_worlds_partial">%2$s sulla mappa · %3$s · %1$d in gruppi</string>
     <string name="map_headline_plays">Nelle regioni della mappa, metà degli ascolti viene da %1$s: il %2$d\u0025 dei loro brani.</string>
     <string name="map_headline_never_played">Nelle regioni della mappa, %1$d su %2$s non sono mai stati ascoltati. “%3$s” è inascoltata al %4$d\u0025.</string>
     <string name="map_headline_skips">È in “%1$s” che molli più spesso — il %2$d\u0025 degli avvii.</string>
@@ -152,7 +154,8 @@
     <string name="map_empty_too_large">La tua libreria conta %1$s, più dei %2$s che la mappa può mostrare al momento.</string>
 
     <string name="map_legend_selected">regione selezionata</string>
-    <string name="map_legend_rest">resto della libreria</string>
+    <string name="map_legend_rest">altre regioni</string>
+    <string name="map_legend_outside">senza gruppo</string>
     <string name="map_dot_outside_hint">Regione più vicina: %1$s</string>
     <string name="map_legend_never">mai ascoltati</string>
     <string name="map_legend_played">ascoltati almeno una volta</string>
@@ -175,6 +178,11 @@
     <string name="cd_shuffle_smart">La riproduzione casuale SMART è attiva. Tocca per cambiare.</string>
 
     <!-- ============================================================= search -->
+    <string name="search_by_text">Per testo</string>
+    <string name="search_by_sound">Per suono</string>
+    <string name="search_sound_placeholder">Descrivi il suono o l’atmosfera</string>
+    <string name="search_sound_hint">Prova “pianoforte delicato” o “orchestra epica”</string>
+    <string name="search_sound_unavailable">La ricerca per suono richiede brani analizzati da SMART.</string>
     <string name="search_placeholder">Brano, artista o testo</string>
     <string name="cd_close_search">Chiudi la ricerca</string>
     <string name="cd_clear_query">Cancella il testo della ricerca</string>

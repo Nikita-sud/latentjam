@@ -17,6 +17,43 @@ import kotlin.time.Duration.Companion.minutes
 
 internal class SmartQueueAvailabilityTest {
     @Test
+    fun `upgrading audio never adopts equal width metadata or stale embeddings`() = runTest {
+        val library = tracks(64)
+        val old = "mnv4-960-clean-a0-fma-v1-p50q4aq"
+        val stores = mutableMapOf<String, FakeIndexStore>()
+        val audio = VersionedIndexStore("smart_index") { stores.getOrPut(it) { FakeIndexStore() } }
+        val text = FakeIndexStore()
+        audio.save(old, library.associate { track -> track.id to FloatArray(960).also { it[3] = 1f } })
+        fun newEngine() = DefaultSimilarityEngine(
+            backend = FakeEmbeddingBackend(library.mapIndexed { i, track -> track.id to vector(i) }.toMap().toMutableMap()),
+            index = InMemoryVectorIndex(AUDIO_EMBEDDING_DIM), store = audio,
+            config = SmartEngineConfig(modelVersion = AUDIO_MODEL_VERSION), dispatcher = Dispatchers.Default,
+            textEncoder = TestTextEncoder(), textIndex = InMemoryVectorIndex(TextEncoder.TEXT_DIM), textStore = text,
+        )
+        val first = newEngine()
+        first.initialize().getOrThrow()
+        first.ensureMetadataVectors(library)
+        assertEquals(library.size, first.metadataVectors().size)
+        assertEquals(library.size, first.missingFromIndexOf(library))
+        assertEquals(library.size, first.indexLibrary(library).indexed)
+        first.persistPendingAnalysis()
+        first.release()
+
+        val next = newEngine()
+        next.initialize().getOrThrow()
+        next.synchronizeLibrary(library, pruneMissing = false)
+        val id = library[1].id
+        assertEquals(0, next.missingFromIndexOf(library))
+        assertTrue(next.metadataVectors().getValue(id)[0] > 0.99f)
+        assertTrue(requireNotNull(next.embedding(id))[1] > 0.9f)
+        assertEquals(960, audio.load(old)?.get(id)?.size)
+        val queue = next.smartQueue(library.first(), library.drop(1), 12)
+        assertEquals(12, queue.toSet().size)
+        assertTrue(library.first().id !in queue)
+        next.release()
+    }
+
+    @Test
     fun `fully indexed library keeps refilling through its last remaining track`() = runTest(timeout = 20.minutes) {
         // This exhausts a real 3,000-track corpus through 250 queue plans on Dispatchers.Default;
         // virtual time cannot accelerate it. The limit is the one SmartNeverStopsTest gives the same
@@ -87,9 +124,9 @@ internal class SmartQueueAvailabilityTest {
         }
         val engine = DefaultSimilarityEngine(
             backend = FakeEmbeddingBackend(mutableMapOf(library.first().id to vector(0))),
-            index = InMemoryVectorIndex(960),
+            index = InMemoryVectorIndex(AUDIO_EMBEDDING_DIM),
             store = audioStore,
-            config = SmartEngineConfig(embeddingDim = 960, modelVersion = MODEL),
+            config = SmartEngineConfig(embeddingDim = AUDIO_EMBEDDING_DIM, modelVersion = MODEL),
             dispatcher = Dispatchers.Default,
         )
         engine.initialize()
@@ -116,8 +153,8 @@ internal class SmartQueueAvailabilityTest {
             snapshots[MODEL] = library.mapIndexed { i, track -> track.id to vector(i) }.toMap()
         }
         val engine = DefaultSimilarityEngine(
-            backend = FakeEmbeddingBackend(), index = InMemoryVectorIndex(960), store = audioStore,
-            config = SmartEngineConfig(embeddingDim = 960, modelVersion = MODEL), dispatcher = Dispatchers.Default,
+            backend = FakeEmbeddingBackend(), index = InMemoryVectorIndex(AUDIO_EMBEDDING_DIM), store = audioStore,
+            config = SmartEngineConfig(embeddingDim = AUDIO_EMBEDDING_DIM, modelVersion = MODEL), dispatcher = Dispatchers.Default,
             textEncoder = TestTextEncoder(), textIndex = InMemoryVectorIndex(384), textStore = textStore,
         )
         engine.initialize()
@@ -131,7 +168,7 @@ internal class SmartQueueAvailabilityTest {
     fun `a snapshot that runs out of memory plans from metadata and the next press from audio again`() = runTest {
         val library = tracks(64)
         val expected = harness(library).engine.smartQueue(library.first(), library.drop(1), 12)
-        val index = FailingSnapshotIndex(InMemoryVectorIndex(960))
+        val index = FailingSnapshotIndex(InMemoryVectorIndex(AUDIO_EMBEDDING_DIM))
         val harness = harness(library, index = index)
 
         index.failure = HeapExhausted()
@@ -181,7 +218,7 @@ internal class SmartQueueAvailabilityTest {
     @Test
     fun `a snapshot that fails with an exception still reaches the caller`() = runTest {
         val library = tracks(64)
-        val index = FailingSnapshotIndex(InMemoryVectorIndex(960))
+        val index = FailingSnapshotIndex(InMemoryVectorIndex(AUDIO_EMBEDDING_DIM))
         val harness = harness(library, index = index)
         index.failure = IllegalStateException("unreadable row")
         assertFailsWith<IllegalStateException> { harness.engine.smartQueue(library.first(), library.drop(1), 12) }
@@ -196,7 +233,7 @@ internal class SmartQueueAvailabilityTest {
     private suspend fun harness(
         library: List<TrackDescriptor>,
         includeText: Boolean = true,
-        index: VectorIndex = InMemoryVectorIndex(960),
+        index: VectorIndex = InMemoryVectorIndex(AUDIO_EMBEDDING_DIM),
         clock: SmartClock = SmartClock,
     ): Harness {
         val audioStore = FakeIndexStore().apply {
@@ -206,7 +243,7 @@ internal class SmartQueueAvailabilityTest {
         val textIndex = if (includeText) InMemoryVectorIndex(384) else null
         val engine = DefaultSimilarityEngine(
             backend = FakeEmbeddingBackend(), index = index, store = audioStore,
-            config = SmartEngineConfig(embeddingDim = 960, modelVersion = MODEL), dispatcher = Dispatchers.Default,
+            config = SmartEngineConfig(embeddingDim = AUDIO_EMBEDDING_DIM, modelVersion = MODEL), dispatcher = Dispatchers.Default,
             textEncoder = if (includeText) TestTextEncoder() else null,
             textIndex = textIndex,
             textStore = if (includeText) textStore else null,
@@ -253,9 +290,9 @@ internal class SmartQueueAvailabilityTest {
         )
     }
 
-    private fun vector(i: Int) = FloatArray(960).also {
-        it[i % 960] = 1f
-        it[(i * 31 + 17) % 960] += 0.3f
+    private fun vector(i: Int) = FloatArray(AUDIO_EMBEDDING_DIM).also {
+        it[i % AUDIO_EMBEDDING_DIM] = 1f
+        it[(i * 31 + 17) % AUDIO_EMBEDDING_DIM] += 0.3f
     }
 
     private companion object {

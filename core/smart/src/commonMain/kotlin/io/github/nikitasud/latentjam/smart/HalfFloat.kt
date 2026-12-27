@@ -5,7 +5,7 @@
 package io.github.nikitasud.latentjam.smart
 
 /**
- * IEEE 754 binary16 ("half"), the storage of SMART's audio vectors: a unit 960-d vector's components keep about three
+ * IEEE 754 binary16 ("half"), the storage of SMART's audio vectors: a unit 384-d vector's components keep about three
  * significant digits, which moves a cosine by ~1e-4, while the vectors take half the memory and half the file. Every
  * computation stays in float32: a half is only ever widened to the float it represents exactly.
  *

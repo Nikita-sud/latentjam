@@ -78,6 +78,42 @@ internal class MapStreamedRowsTest {
     }
 
     @Test
+    fun layoutReweightsOnlyCompleteRowsAndDoesNotAlterRegionGeometry() = runTest(timeout = limit) {
+        val engine = hybridEngine()
+        val held = assertNotNull(engine.libraryMixVectors(ids))
+        val layout = assertNotNull(engine.libraryLayoutRows(ids))
+        val regions = assertNotNull(engine.libraryMixRows(ids))
+        assertEquals(held.trackIds, layout.trackIds)
+        assertEquals(held.fingerprint, layout.fingerprint)
+        assertEquals(held.source, layout.source)
+        assertEquals(held.dim, layout.dim)
+        val position = FloatArray(layout.dim)
+        val identity = FloatArray(regions.dim)
+        fun mass(row: FloatArray, from: Int, end: Int): Double =
+            (from until end).sumOf { row[it].toDouble() * row[it] }
+        for (i in ids.indices) {
+            layout.read(i, position)
+            regions.read(i, identity)
+            val offset = i * held.dim
+            assertTrue(identity.contentEquals(held.peekRows().copyOfRange(offset, offset + held.dim)))
+            if (i == 0 || i == ids.lastIndex) {
+                // The first track lacks audio, the last lacks metadata. No scaling of the available block.
+                assertTrue(position.contentEquals(identity))
+                assertEquals(1.0, mass(position, 0, position.size), 1e-5)
+            } else {
+                assertEquals(0.45, mass(position, 0, AUDIO_DIM), 1e-5)
+                assertEquals(0.55, mass(position, AUDIO_DIM, position.size), 1e-5)
+                assertEquals(0.25, mass(identity, 0, AUDIO_DIM), 1e-5)
+                assertEquals(0.75, mass(identity, AUDIO_DIM, identity.size), 1e-5)
+            }
+        }
+        assertTrue(layout.isCurrent())
+        engine.synchronizeLibrary(tracks.drop(1))
+        assertFalse(layout.isCurrent())
+        assertFalse(layout.keepsPopulation())
+    }
+
+    @Test
     fun aPopulationChangeDuringTheReadDiscardsTheLayout() = runTest(timeout = limit) {
         val engine = hybridEngine()
         val rows = assertNotNull(engine.libraryMixRows(ids))
@@ -187,6 +223,7 @@ internal class MapStreamedRowsTest {
             return ((state ushr 33).toInt() % 2000) / 1000f - 1f
         }
         tracks.drop(withoutAudio).forEach { backend.vectors[it.id] = FloatArray(AUDIO_DIM) { next() } }
+        val metadata = InMemoryVectorIndex(TextEncoder.TEXT_DIM)
         val engine = DefaultSimilarityEngine(
             backend = backend,
             index = InMemoryVectorIndex(AUDIO_DIM),
@@ -201,12 +238,13 @@ internal class MapStreamedRowsTest {
                 }
                 override fun close() = Unit
             },
-            textIndex = InMemoryVectorIndex(TextEncoder.TEXT_DIM),
+            textIndex = metadata,
             textStore = FakeIndexStore(),
         )
         engine.initialize()
-        engine.ensureMetadataVectors(tracks.dropLast(1))
         engine.indexLibrary(tracks)
+        // indexLibrary also encodes metadata. Set up the single-modality row before the first coverage query.
+        metadata.remove(ids.last())
         return engine
     }
 

@@ -94,6 +94,8 @@
 
     <!-- =========================================================== for you -->
     <string name="foryou_empty">कुछ गाने चलाएं और यह पेज उन चीज़ों से भर जाएगा जिन पर लौटना बनता है.</string>
+    <string name="foryou_play_all">सभी चलाएँ</string>
+    <string name="foryou_resume">जारी रखें</string>
     <string name="foryou_section_continue">अब तक अधूरे</string>
     <string name="foryou_section_worth_revisiting">काफ़ी समय से नहीं सुने</string>
     <string name="foryou_section_worlds">आपके मिक्स</string>
@@ -125,7 +127,7 @@
     </plurals>
 
     <string name="map_headline_worlds">आपकी लाइब्रेरी %2$s बनाती है — कुल %1$s. किसी एक पर टैप करके सुनें कि उसमें क्या है.</string>
-    <string name="map_headline_worlds_partial">आपकी लाइब्रेरी %3$s बनाती है — कुल %2$s में से %1$d. किसी एक पर टैप करके सुनें कि उसमें क्या है.</string>
+    <string name="map_headline_worlds_partial">मैप पर %2$s · %3$s · समूहों में %1$d</string>
     <string name="map_headline_plays">मानचित्र के क्षेत्रों में आधे प्ले %1$s से आते हैं — इन क्षेत्रों के %2$d\u0025 ट्रैक.</string>
     <string name="map_headline_never_played">मानचित्र के क्षेत्रों में %2$s में से %1$d कभी नहीं चलाए गए. "%3$s" का %4$d\u0025 हिस्सा अभी नहीं सुना गया.</string>
     <string name="map_headline_skips">सबसे ज़्यादा आप "%1$s" में छोड़ देते हैं — शुरू किए गए %2$d\u0025 गानों में.</string>
@@ -145,7 +147,8 @@
     <string name="map_empty_too_large">आपकी लाइब्रेरी में %1$s हैं — जो नक्शा अभी दिखा सकता है उन %2$s से ज़्यादा.</string>
 
     <string name="map_legend_selected">चुना हुआ क्षेत्र</string>
-    <string name="map_legend_rest">बाकी लाइब्रेरी</string>
+    <string name="map_legend_rest">अन्य क्षेत्र</string>
+    <string name="map_legend_outside">समूह से बाहर</string>
     <string name="map_dot_outside_hint">निकटतम क्षेत्र: %1$s</string>
     <string name="map_legend_never">कभी नहीं चलाए</string>
     <string name="map_legend_played">कम से कम एक बार चलाए</string>
@@ -168,6 +171,11 @@
     <string name="cd_shuffle_smart">SMART शफ़ल चालू है. बदलने के लिए टैप करें.</string>
 
     <!-- ============================================================= search -->
+    <string name="search_by_text">टेक्स्ट से</string>
+    <string name="search_by_sound">ध्वनि से</string>
+    <string name="search_sound_placeholder">ध्वनि या मूड का वर्णन करें</string>
+    <string name="search_sound_hint">“पियानो की मधुर धुन” या “भव्य ऑर्केस्ट्रा” आज़माएँ</string>
+    <string name="search_sound_unavailable">ध्वनि से खोजने के लिए SMART से विश्लेषित गाने चाहिए।</string>
     <string name="search_placeholder">गीत, कलाकार या बोल</string>
     <string name="cd_close_search">खोज बंद करें</string>
     <string name="cd_clear_query">खोज का टेक्स्ट मिटाएं</string>

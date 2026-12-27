@@ -155,11 +155,45 @@ public enum class LibraryWorldContent {
 }
 
 /** Stable presentation key for semantic names; the app may localize the fallback [LibraryWorld.name]. */
-public enum class LibraryWorldSemanticTitle {
+public enum class LibraryWorldSemanticTitle(public val fromSound: Boolean = false) {
     MEME_VIRAL_AUDIO,
     SOUND_EFFECTS,
     SPOKEN_AUDIO,
     INSTRUMENTAL,
+
+    // Applied only after identity matching. Persist the underlying name, never a translated caption.
+    SOUND_ORCHESTRAL(true),
+    SOUND_DANCE_POP(true),
+    SOUND_ACOUSTIC(true),
+    SOUND_BALLADS(true),
+    SOUND_EDM(true),
+    SOUND_DOWNTEMPO(true),
+    SOUND_JAZZ(true),
+    SOUND_FOLK(true),
+    SOUND_DARK(true),
+    SOUND_BEATS(true),
+    SOUND_GROOVE(true),
+    SOUND_DREAM(true),
+    SOUND_SOARING(true),
+    SOUND_PIANO(true),
+    SOUND_AMBIENT(true),
+    SOUND_SYNTH(true),
+    SOUND_FUNK(true),
+    SOUND_DISCO(true),
+    SOUND_ROCK(true),
+    SOUND_HEAVY(true),
+    SOUND_RAP(true),
+    SOUND_TRAP(true),
+    SOUND_CLUB(true),
+    SOUND_LATIN(true),
+    SOUND_INDIE(true),
+    SOUND_SOUL(true),
+    SOUND_BASS(true),
+    SOUND_BREAKS(true),
+    SOUND_FAST(true),
+    SOUND_CALM(true),
+    SOUND_CLASSICAL(true),
+    SOUND_CINEMATIC(true),
 }
 
 /**
@@ -474,7 +508,7 @@ public object LibraryWorlds {
         }
 
         // A special route is a content category, not an embedding genre. Gather its confidently
-        // assigned members once across the 960-d music regions so a large library does not receive
+        // assigned members once across the 384-d music regions so a large library does not receive
         // several identically named "Meme & Viral Audio" cards, and so two honest two-track groups
         // can form one useful four-track category. The largest coherent subgroup leads, preserving
         // a real cluster medoid as the representative; no member is added merely to reach minSize.

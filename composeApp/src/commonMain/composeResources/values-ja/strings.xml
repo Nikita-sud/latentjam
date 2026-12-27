@@ -90,6 +90,8 @@
 
     <!-- =========================================================== for you -->
     <string name="foryou_empty">何曲か再生すると、また聴きたくなるものがここに集まります。</string>
+    <string name="foryou_play_all">すべて再生</string>
+    <string name="foryou_resume">続きから再生</string>
     <string name="foryou_section_continue">聴きかけ</string>
     <string name="foryou_section_worth_revisiting">しばらく聴いていない曲</string>
     <string name="foryou_section_worlds">あなたのミックス</string>
@@ -118,7 +120,7 @@
     </plurals>
 
     <string name="map_headline_worlds">%1$sが%2$sにまとまりました。タップすると中身を聴けます。</string>
-    <string name="map_headline_worlds_partial">%2$sのうち%1$d曲が%3$sにまとまりました。タップすると中身を聴けます。</string>
+    <string name="map_headline_worlds_partial">マップ上の%2$s · %3$s · %1$d曲がグループに所属</string>
     <string name="map_headline_plays">マップの領域内では、再生の半分が%1$s、領域内の曲の%2$d\u0025に集中しています。</string>
     <string name="map_headline_never_played">マップの領域内の%2$sのうち%1$d曲は未再生です。「%3$s」は%4$d\u0025が未再生です。</string>
     <string name="map_headline_skips">「%1$s」がいちばん途中でやめてしまう場所です。再生開始の%2$d\u0025。</string>
@@ -138,7 +140,8 @@
     <string name="map_empty_too_large">ライブラリには%1$sあり、マップが今表示できる%2$sより多くなっています。</string>
 
     <string name="map_legend_selected">選択中の地域</string>
-    <string name="map_legend_rest">ライブラリの残り</string>
+    <string name="map_legend_rest">他の地域</string>
+    <string name="map_legend_outside">グループ外</string>
     <string name="map_dot_outside_hint">最も近い領域: %1$s</string>
     <string name="map_legend_never">未再生</string>
     <string name="map_legend_played">1回以上再生</string>
@@ -161,6 +164,11 @@
     <string name="cd_shuffle_smart">SMARTシャッフルがオンです。タップすると切り替わります。</string>
 
     <!-- ============================================================= search -->
+    <string name="search_by_text">テキストで</string>
+    <string name="search_by_sound">音で</string>
+    <string name="search_sound_placeholder">音や雰囲気を言葉で入力</string>
+    <string name="search_sound_hint">「優しいピアノ」や「壮大なオーケストラ」をお試しください</string>
+    <string name="search_sound_unavailable">音で検索するには、SMART で解析済みの曲が必要です。</string>
     <string name="search_placeholder">曲名・アーティスト・歌詞</string>
     <string name="cd_close_search">検索を閉じる</string>
     <string name="cd_clear_query">検索キーワードを消去</string>

@@ -9,7 +9,7 @@ import io.github.nikitasud.latentjam.smart.cluster.LibraryVectorSpace
 /**
  * Stable output contract of the compact universal semantic head.
  *
- * The head runs over the same 960-dimensional normalized audio fingerprint already stored for
+ * The head runs over the same 384-dimensional normalized audio fingerprint already stored for
  * SMART, so classification does not decode a track twice. The first 14 values come from selected
  * and aggregated AudioSet concepts; genre values combine the calibrated FMA branch with selected
  * AudioSet families. All values are multi-label scores in `[0, 1]`, not exclusive classes.

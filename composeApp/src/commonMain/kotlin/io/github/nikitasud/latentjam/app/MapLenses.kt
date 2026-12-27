@@ -95,6 +95,13 @@ object MapLenses {
     private val rampInks = List(RAMP_STEPS, MapInk::Ramp)
     private val warmRampInks = List(RAMP_STEPS, MapInk::WarmRamp)
 
+    /** Back to front. Hollow ungrouped markers sit behind members, the active group above both. */
+    internal fun layer(lens: MapLens, dot: MapDot, selected: Int): Int = when {
+        !dot.claimed -> 0
+        lens == MapLens.WORLDS && dot.region == selected -> 2
+        else -> 1
+    }
+
     fun ink(lens: MapLens, dot: MapDot, selectedRegion: Int, maxPlays: Int): MapInk =
         // An unclaimed track is drawn on every lens but counted by none of them: the listening
         // figures each headline quotes come from LibraryListeningStats.summarize, which is keyed by

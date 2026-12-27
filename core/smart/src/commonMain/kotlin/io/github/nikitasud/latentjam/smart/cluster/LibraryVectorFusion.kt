@@ -108,6 +108,8 @@ public class LibraryVectorCoverage internal constructor(
     public val source: LibraryVectorSource,
     /** The same content fingerprint [LibraryVectorFusion.build] exposes on its vector space. */
     public val fingerprint: Long,
+    /** Width of one row in this selection, including both blocks when fused. */
+    public val dim: Int,
 ) {
     public val size: Int get() = trackIds.size
 }
@@ -457,6 +459,8 @@ public object LibraryVectorFusion {
     }
 
     private class VectorInventory(
+        val audioDim: Int,
+        val metadataDim: Int,
         val audioIds: Set<TrackId>,
         val metadataIds: Set<TrackId>,
         val audioFingerprint: Long,
@@ -504,6 +508,8 @@ public object LibraryVectorFusion {
         }.value
 
         return VectorInventory(
+            audioDim = audioDim,
+            metadataDim = metadataDim,
             audioIds = audioIds,
             metadataIds = metadataIds,
             audioFingerprint = audioFingerprint,
@@ -530,7 +536,12 @@ public object LibraryVectorFusion {
                 }
             }
         }.value and Long.MAX_VALUE
-        return LibraryVectorCoverage(trackIds, source, fingerprint)
+        val dim = when (source) {
+            LibraryVectorSource.AUDIO -> inventory.audioDim
+            LibraryVectorSource.METADATA -> inventory.metadataDim
+            LibraryVectorSource.AUDIO_AND_METADATA -> inventory.audioDim + inventory.metadataDim
+        }
+        return LibraryVectorCoverage(trackIds, source, fingerprint, dim)
     }
 
     /** A small, platform-independent FNV-1a encoder with explicit length framing. */

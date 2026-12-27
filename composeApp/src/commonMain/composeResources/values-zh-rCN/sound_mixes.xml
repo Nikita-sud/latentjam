@@ -1,0 +1,34 @@
+<resources>
+    <string name="sound_mix_orchestral">管弦配乐</string>
+    <string name="sound_mix_dance_pop">流行舞曲</string>
+    <string name="sound_mix_acoustic">原声吉他</string>
+    <string name="sound_mix_ballads">温柔情歌</string>
+    <string name="sound_mix_edm">动感电音</string>
+    <string name="sound_mix_downtempo">慢拍沙发音乐</string>
+    <string name="sound_mix_jazz">爵士律动</string>
+    <string name="sound_mix_folk">民间小调</string>
+    <string name="sound_mix_dark">暗黑音色</string>
+    <string name="sound_mix_beats">节拍与采样</string>
+    <string name="sound_mix_groove">轻柔律动</string>
+    <string name="sound_mix_dream">朦胧梦境</string>
+    <string name="sound_mix_soaring">昂扬旋律</string>
+    <string name="sound_mix_piano">静谧钢琴</string>
+    <string name="sound_mix_ambient">空灵氛围</string>
+    <string name="sound_mix_synth">合成器脉动</string>
+    <string name="sound_mix_funk">放克节奏</string>
+    <string name="sound_mix_disco">迪斯科节拍</string>
+    <string name="sound_mix_rock">吉他摇滚</string>
+    <string name="sound_mix_heavy">重型吉他乐句</string>
+    <string name="sound_mix_rap">说唱与节拍</string>
+    <string name="sound_mix_trap">Trap 低音</string>
+    <string name="sound_mix_club">舞池节拍</string>
+    <string name="sound_mix_latin">拉丁律动</string>
+    <string name="sound_mix_indie">独立吉他</string>
+    <string name="sound_mix_soul">灵魂乐人声</string>
+    <string name="sound_mix_bass">重低音爆发</string>
+    <string name="sound_mix_breaks">碎拍节奏</string>
+    <string name="sound_mix_fast">高速轰鸣</string>
+    <string name="sound_mix_calm">舒缓旋律</string>
+    <string name="sound_mix_classical">室内弦乐</string>
+    <string name="sound_mix_cinematic">悬疑配乐</string>
+</resources>

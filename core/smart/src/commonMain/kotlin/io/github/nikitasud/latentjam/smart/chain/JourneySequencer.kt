@@ -4,6 +4,7 @@
  */
 package io.github.nikitasud.latentjam.smart.chain
 
+import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
@@ -29,6 +30,9 @@ internal object JourneySequencer {
     /**
      * @param from the row playing right before [rows] when they continue a walk (the queue's last
      *   track), never one of [rows]; null keeps every window's first pick
+     * @param preserveStart protect the opening rank on a fresh playback plan. The first pass only
+     *   swaps neighbours. A second pass can improve places 6–10, keeping the first five, top-ten
+     *   membership and the destination from that first pass.
      * @param sameArtistCost what two neighbours by one artist add to the journey's cost, in standard
      *   deviations of the window's step costs ([ChainTuning.artistRunPenalty]); 0 leaves the order alone
      * @param companions the listener's marked playlists: two neighbours sharing one pay [sameArtistCost] only
@@ -42,12 +46,16 @@ internal object JourneySequencer {
         sameArtistCost: Float = 0f,
         companions: CompanionMembership? = null,
         togetherCost: Float = 0f,
+        preserveStart: Boolean = false,
     ): List<Int> =
         rows.chunked(WINDOW_SIZE).flatMapIndexed { index, window ->
             if (index == 0 && from != null) {
                 orderWindow(snapshot, listOf(from) + window, sameArtistCost, companions, togetherCost).drop(1)
             } else {
-                orderWindow(snapshot, window, sameArtistCost, companions, togetherCost)
+                orderWindow(
+                    snapshot, window, sameArtistCost, companions, togetherCost,
+                    adjacentOnly = preserveStart && index == 0 && companions == null,
+                )
             }
         }
 
@@ -57,13 +65,24 @@ internal object JourneySequencer {
         sameArtistCost: Float,
         companions: CompanionMembership?,
         togetherCost: Float,
+        adjacentOnly: Boolean = false,
     ): List<Int> {
         if (rows.size < 4) return rows
         val n = rows.size
         val costs = Array(n) { FloatArray(n) }
+        val refine = adjacentOnly && n >= 8
+        val sound = if (refine) Array(n) { FloatArray(n) } else null
+        val artists = if (refine) Array(n) { BooleanArray(n) } else null
         for (a in 0 until n) {
             for (b in 0 until a) {
                 val audio = snapshot.centeredCosine(rows[a], rows[b]).coerceIn(-1f, 1f)
+                if (sound != null && artists != null) {
+                    sound[a][b] = audio
+                    sound[b][a] = audio
+                    val shared = snapshot.tracks[rows[a]].meta.sharesArtistWith(snapshot.tracks[rows[b]].meta)
+                    artists[a][b] = shared
+                    artists[b][a] = shared
+                }
                 val semantic = snapshot.descriptorCosine(rows[a], rows[b])
                 val similarity = if (semantic == null) audio else
                     audio * (1f - SEMANTIC_WEIGHT) +
@@ -74,17 +93,20 @@ internal object JourneySequencer {
             }
         }
         if (sameArtistCost > 0f || (companions != null && togetherCost > 0f)) {
-            adjust(snapshot, rows, costs, sameArtistCost, companions, togetherCost)
+            adjust(snapshot, rows, costs, sameArtistCost, companions, togetherCost, artists)
         }
         val route = rows.indices.toMutableList()
         // Symmetric costs make a reversal's gain depend only on its two boundary edges.
         // Bound the work even for unusual inputs; equal-cost alternatives retain original order.
-        repeat(n * 2) {
+        for (pass in 0 until n * 2) {
             var gain = MIN_GAIN
             var left = -1
             var right = -1
             for (i in 1 until n - 2) {
-                for (j in i + 1 until n - 1) {
+                val last = if (adjacentOnly) i + 1 else n - 2
+                for (j in i + 1..last) {
+                    // Check original positions to prevent successive swaps from moving a pick several slots.
+                    if (adjacentOnly && (abs(route[j] - i) > 1 || abs(route[i] - j) > 1)) continue
                     val before = costs[route[i - 1]][route[i]] + costs[route[j]][route[j + 1]]
                     val after = costs[route[i - 1]][route[j]] + costs[route[i]][route[j + 1]]
                     if (before - after > gain) {
@@ -94,7 +116,7 @@ internal object JourneySequencer {
                     }
                 }
             }
-            if (left < 0) return route.map { rows[it] }
+            if (left < 0) break
             while (left < right) {
                 val previous = route[left]
                 route[left] = route[right]
@@ -102,6 +124,9 @@ internal object JourneySequencer {
                 left++
                 right--
             }
+        }
+        if (sound != null && artists != null) {
+            ProtectedTransitions.improve(route, costs, sound, artists)
         }
         return route.map { rows[it] }
     }
@@ -114,6 +139,7 @@ internal object JourneySequencer {
         weight: Float,
         companions: CompanionMembership?,
         togetherCost: Float,
+        artists: Array<BooleanArray>?,
     ) {
         val n = rows.size
         var sum = 0.0
@@ -129,7 +155,9 @@ internal object JourneySequencer {
         if (spread <= 0f) return
         for (a in 0 until n) for (b in 0 until a) {
             val together = companions?.takeIf { it.sharesGroup(rows[a], rows[b]) }?.weight(rows[a], rows[b]) ?: 0f
-            if (weight > 0f && snapshot.tracks[rows[a]].meta.sharesArtistWith(snapshot.tracks[rows[b]].meta)) {
+            val shared = weight > 0f && (artists?.get(a)?.get(b)
+                ?: snapshot.tracks[rows[a]].meta.sharesArtistWith(snapshot.tracks[rows[b]].meta))
+            if (shared) {
                 costs[a][b] += if (together == 0f) weight * spread else weight * spread * (1f - together)
             }
             if (togetherCost > 0f) costs[a][b] -= togetherCost * together * spread

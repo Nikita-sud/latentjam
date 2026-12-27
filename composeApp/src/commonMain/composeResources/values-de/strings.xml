@@ -104,6 +104,8 @@
 
     <!-- =========================================================== for you -->
     <string name="foryou_empty">Hör ein paar Titel, dann füllt sich diese Seite mit Dingen, zu denen es sich zurückzukehren lohnt.</string>
+    <string name="foryou_play_all">Alle abspielen</string>
+    <string name="foryou_resume">Fortsetzen</string>
     <string name="foryou_section_continue">Noch nicht zu Ende gehört</string>
     <string name="foryou_section_worth_revisiting">Lange nicht gehört</string>
     <string name="foryou_section_worlds">Deine Mixe</string>
@@ -135,7 +137,7 @@
     </plurals>
 
     <string name="map_headline_worlds">Die Karte fasst %1$s zu %2$s zusammen. Tippe eine an, um zu hören, was darin steckt.</string>
-    <string name="map_headline_worlds_partial">Auf der Karte: %2$s, davon %1$d in %3$s. Tippe eine Region an, um zu hören, was darin steckt.</string>
+    <string name="map_headline_worlds_partial">%2$s auf der Karte · %3$s · %1$d zugeordnet</string>
     <string name="map_headline_plays">In den Kartenregionen entfällt die Hälfte aller Wiedergaben auf %1$s — %2$d\u0025 ihrer Titel.</string>
     <string name="map_headline_never_played">Kartenregionen: %2$s, davon %1$d noch ungehört. „%3$s“ ist zu %4$d\u0025 ungehört.</string>
     <string name="map_headline_skips">Bei „%1$s“ steigst du am häufigsten aus — bei %2$d\u0025 der Starts.</string>
@@ -155,7 +157,8 @@
     <string name="map_empty_too_large">Deine Bibliothek hat %1$s — mehr als die %2$s, die die Karte gerade anzeigen kann.</string>
 
     <string name="map_legend_selected">ausgewählte Region</string>
-    <string name="map_legend_rest">restliche Bibliothek</string>
+    <string name="map_legend_rest">andere Regionen</string>
+    <string name="map_legend_outside">ohne Zuordnung</string>
     <string name="map_dot_outside_hint">Nächste Region: %1$s</string>
     <string name="map_legend_never">nie gehört</string>
     <string name="map_legend_played">mindestens einmal gehört</string>
@@ -178,6 +181,11 @@
     <string name="cd_shuffle_smart">SMART-Zufallswiedergabe ist an. Tippe, um das zu ändern.</string>
 
     <!-- ============================================================= search -->
+    <string name="search_by_text">Nach Text</string>
+    <string name="search_by_sound">Nach Klang</string>
+    <string name="search_sound_placeholder">Beschreibe Klang oder Stimmung</string>
+    <string name="search_sound_hint">Probiere „sanftes Klavier“ oder „episches Orchester“</string>
+    <string name="search_sound_unavailable">Die Klangsuche braucht Titel, die SMART analysiert hat.</string>
     <string name="search_placeholder">Titel, Interpret oder Liedtext</string>
     <string name="cd_close_search">Suche schließen</string>
     <string name="cd_clear_query">Suchtext löschen</string>

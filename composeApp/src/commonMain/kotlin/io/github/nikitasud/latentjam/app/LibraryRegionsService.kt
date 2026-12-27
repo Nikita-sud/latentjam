@@ -72,7 +72,7 @@ internal object LibraryRegionsService {
             }
             // Measured on the map lane, where a short reading may collect garbage first.
             libraryWorlds.memoryLimited = withContext(AppGraph.mapLayoutDispatcher) {
-                !mapWorkFits(4L * coverage.size * 1344 + 8L * 1024 * 1024)
+                !mapWorkFits(4L * coverage.size * coverage.dim + 8L * 1024 * 1024)
             }
             if (libraryWorlds.memoryLimited) return
             // Joining only answers a change of vectors or members. A changed playlist, novelty preference
@@ -83,8 +83,9 @@ internal object LibraryRegionsService {
                     RegionIdentityKeeper.join(engine, loaded, loadedIds, coverage.source, identityContext, isActive = { isActive })
                 }
                 if (joined != null) {
+                    val presented = withSoundNames(engine, loadedIds, coverage.fingerprint, joined)
                     libraryWorlds.worldLibraryIds = loadedIds
-                    libraryWorlds.worlds = joined
+                    libraryWorlds.worlds = presented
                     // No features were built: the key carries what the early check compares.
                     val discoveryKey = LibraryWorldDiscoveryKey(
                         trackIds = loadedIds,
@@ -120,7 +121,9 @@ internal object LibraryRegionsService {
                 discovery = discoveryKey,
                 playlistIdentity = playlistPresentationIdentity,
             )
-            if (!rebuild && worldsKey == libraryWorlds.builtWorldsKey) {
+            if (!rebuild && worldsKey == libraryWorlds.builtWorldsKey &&
+                libraryWorlds.builtWorldReadiness == (metadataReady to audioReady)
+            ) {
                 libraryWorlds.builtWorldNoveltyPreference = includeNoveltyMixes
                 libraryWorlds.builtWorldReadiness = metadataReady to audioReady
                 return
@@ -179,8 +182,11 @@ internal object LibraryRegionsService {
                         playlistNames = if (playlistsKnown()) playlistGroups.mapTo(HashSet()) { (name, _) -> name.trim() } else null, isActive = { isActive })
                 } ?: named
             }
+            val presented = if (audioReady) {
+                withSoundNames(engine, loadedIds, discoveryKey.vectorFingerprint, namedWorlds)
+            } else namedWorlds
             libraryWorlds.worldLibraryIds = loadedIds
-            libraryWorlds.worlds = namedWorlds
+            libraryWorlds.worlds = presented
             libraryWorlds.builtWorldDiscoveryKey = discoveryKey
             libraryWorlds.builtDiscoveredWorlds = discovered
             libraryWorlds.builtWorldsKey = worldsKey

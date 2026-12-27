@@ -76,10 +76,16 @@ import io.github.nikitasud.latentjam.app.generated.resources.cd_forget_search
 import io.github.nikitasud.latentjam.app.generated.resources.count_tracks
 import io.github.nikitasud.latentjam.app.generated.resources.search_hint_count
 import io.github.nikitasud.latentjam.app.generated.resources.search_no_matches
+import io.github.nikitasud.latentjam.app.generated.resources.search_by_text
+import io.github.nikitasud.latentjam.app.generated.resources.search_by_sound
+import io.github.nikitasud.latentjam.app.generated.resources.search_sound_placeholder
+import io.github.nikitasud.latentjam.app.generated.resources.search_sound_hint
+import io.github.nikitasud.latentjam.app.generated.resources.search_sound_unavailable
 import io.github.nikitasud.latentjam.app.generated.resources.search_placeholder
 import io.github.nikitasud.latentjam.app.generated.resources.search_recent_title
 import io.github.nikitasud.latentjam.history.TrackStats
 import io.github.nikitasud.latentjam.history.epochMillis
+import io.github.nikitasud.latentjam.smart.EngineState
 import io.github.nikitasud.latentjam.smart.ScoredTrack
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
@@ -154,15 +160,23 @@ internal fun SearchScreen(
         mutableStateOf(TextFieldValue(""))
     }
     val query = queryField.text
+    val smartEnabled by AppGraph.settings.smartEnabled.collectAsState()
+    val canSearchSound = smartEnabled && AppGraph.engine.supportsSoundSearch
+    var preferSound by rememberSaveable { mutableStateOf(false) }
+    val bySound = canSearchSound && preferSound
+    val soundReady = if (bySound) {
+        val state by AppGraph.engine.state.collectAsState()
+        ((state as? EngineState.Ready)?.indexedCount ?: 0) > 0
+    } else false
     val resultsListState = rememberLazyListState()
     var resultScrollQuery by rememberSaveable { mutableStateOf<String?>(null) }
     var recent by remember { mutableStateOf<List<String>>(emptyList()) }
     var semantic by remember(songs) { mutableStateOf<List<ScoredTrack>>(emptyList()) }
     var semanticQuery by remember(songs) { mutableStateOf("") }
     var searchIndex by remember(songs) { mutableStateOf<SearchIndex?>(null) }
-    var results by remember(songs) { mutableStateOf<List<TrackDescriptor>>(emptyList()) }
+    var results by remember(songs, bySound) { mutableStateOf<List<TrackDescriptor>>(emptyList()) }
     var lyricDocuments by remember(songs) { mutableStateOf<Map<TrackId, LyricSearchDocument>>(emptyMap()) }
-    var lyricSnippets by remember(songs) { mutableStateOf<Map<TrackId, String>>(emptyMap()) }
+    var lyricSnippets by remember(songs, bySound) { mutableStateOf<Map<TrackId, String>>(emptyMap()) }
     var indexingLyrics by remember(songs) { mutableStateOf(true) }
     val lyricsReader = rememberLyricsReader(reportReadFailures = true)
     val lyricsStorage = rememberLyricsSearchStorage()
@@ -188,8 +202,8 @@ internal fun SearchScreen(
         }
         indexingLyrics = false
     }
-    var resultQuery by remember(songs) { mutableStateOf("") }
-    var isSearching by remember(songs) { mutableStateOf(false) }
+    var resultQuery by remember(songs, bySound) { mutableStateOf("") }
+    var isSearching by remember(songs, bySound) { mutableStateOf(false) }
     var trackStats by remember { mutableStateOf<Map<TrackId, TrackStats>>(emptyMap()) }
     // A slower read from an older action must not replace the result of a newer record/remove/clear.
     var recentOperationRevision by remember { mutableLongStateOf(0L) }
@@ -223,7 +237,29 @@ internal fun SearchScreen(
         }
         if (loaded != null) trackStats = loaded
     }
-    LaunchedEffect(searchIndex, query, semantic, semanticQuery, entityResolver, trackStats, lyricDocuments) {
+    // Keep text ranking and audio retrieval independent. Switching modes immediately clears
+    // the previous queue, even when the field still contains the exact same query.
+    LaunchedEffect(bySound, soundReady, active, searchIndex, query) {
+        if (!bySound || !active) return@LaunchedEffect
+        val needle = query.trim()
+        val index = searchIndex
+        if (needle.isEmpty() || !soundReady || index == null) {
+            results = emptyList()
+            resultQuery = if (index == null && soundReady) "" else needle
+            isSearching = false
+            return@LaunchedEffect
+        }
+        isSearching = true
+        delay(SEMANTIC_DEBOUNCE_MS)
+        val candidates = AppGraph.engine.soundSearch(needle, SEMANTIC_CANDIDATE_LIMIT)
+        currentCoroutineContext().ensureActive()
+        results = soundMatches(index.byId, candidates)
+        resultQuery = needle
+        isSearching = false
+    }
+
+    LaunchedEffect(bySound, searchIndex, query, semantic, semanticQuery, entityResolver, trackStats, lyricDocuments) {
+        if (bySound) return@LaunchedEffect
         val needle = query.trim()
         val index = searchIndex
         if (needle.isBlank()) {
@@ -255,7 +291,7 @@ internal fun SearchScreen(
                     index = index,
                     query = needle,
                     semantic = matchingSemantic,
-                    aliasMatches = entityResolver::matches,
+                    aliasMatches = entityResolver.searchMatcher(),
                     stats = trackStats,
                     nowMs = nowMs,
                     lyrics = LyricHits { phrase -> snippetsFor(phrase).keys },
@@ -320,11 +356,11 @@ internal fun SearchScreen(
 
     // Encoder inference is local and fast, but still unnecessary on every keypress. Exact metadata
     // matches update immediately above; semantic expansion follows after the user pauses typing.
-    LaunchedEffect(songs, query) {
+    LaunchedEffect(songs, query, bySound) {
         semantic = emptyList()
         semanticQuery = ""
         val needle = query.trim()
-        if (needle.length < MIN_SEMANTIC_QUERY_CHARS) return@LaunchedEffect
+        if (bySound || needle.length < MIN_SEMANTIC_QUERY_CHARS) return@LaunchedEffect
         // Compared only once the analysis says its text vectors are ready, and not again after that.
         val libraryIds by lazy { library?.tracks?.idList() }
         semanticAnswers(
@@ -428,7 +464,7 @@ internal fun SearchScreen(
                             Box(contentAlignment = Alignment.CenterStart) {
                                 if (query.isEmpty()) {
                                     Text(
-                                        text = stringResource(Res.string.search_placeholder),
+                                        text = stringResource(if (bySound) Res.string.search_sound_placeholder else Res.string.search_placeholder),
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -460,6 +496,24 @@ internal fun SearchScreen(
             }
             }
 
+            if (canSearchSound && !selectionMode) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AppChoiceChip(
+                        selected = !bySound,
+                        onClick = { preferSound = false },
+                        label = stringResource(Res.string.search_by_text),
+                    )
+                    AppChoiceChip(
+                        selected = bySound,
+                        onClick = { preferSound = true },
+                        label = stringResource(Res.string.search_by_sound),
+                    )
+                }
+            }
+
             val trimmedQuery = query.trim()
             val searchPending = query.isNotBlank() &&
                 (isSearching || resultQuery != trimmedQuery)
@@ -468,7 +522,7 @@ internal fun SearchScreen(
                 if (!searchPending) onResultsShown(results)
             }
             var showSearchProgress by remember { mutableStateOf(false) }
-            val lyricsPending = indexingLyrics && trimmedQuery.length >= 3
+            val lyricsPending = !bySound && indexingLyrics && trimmedQuery.length >= 3
             // One wait, whatever it is for: the songs arriving under a query begin its search, and the spinner stays.
             val answerPending = searchPending || lyricsPending || (songsOnTheirWay && query.isNotBlank())
             LaunchedEffect(answerPending, trimmedQuery) {
@@ -489,12 +543,15 @@ internal fun SearchScreen(
                 showProgress = showSearchProgress,
                 hasResults = results.isNotEmpty(),
                 hasRecent = recent.isNotEmpty(),
+                bySound = bySound,
+                soundReady = soundReady,
             )
             // The mode is deliberately the animation key. Results can be recomputed or reordered
             // many times while somebody types; those updates stay immediate instead of repeatedly
             // fading the whole list. Only a meaningful content-state boundary gets motion.
             val presentation = SearchPresentation(
                 mode = contentMode,
+                bySound = bySound,
                 query = if (searchPending && resultQuery.isNotBlank()) {
                     resultQuery
                 } else {
@@ -508,10 +565,11 @@ internal fun SearchScreen(
             // modes. Returning from the player must not turn a restored query into a new search.
             // A changed/cleared query still starts from the best match; late semantic results
             // for the same query preserve the reader's position.
-            LaunchedEffect(presentation.query) {
-                if (resultScrollQuery != presentation.query) {
+            LaunchedEffect(presentation.query, bySound) {
+                val scrollKey = if (bySound) "sound/" + presentation.query else "text/" + presentation.query
+                if (resultScrollQuery != scrollKey) {
                     resultsListState.scrollToItem(0)
-                    resultScrollQuery = presentation.query
+                    resultScrollQuery = scrollKey
                 }
             }
             Box(modifier = Modifier.fillMaxWidth().weight(1f).graphicsLayer {
@@ -570,7 +628,7 @@ internal fun SearchScreen(
                                 showDuration = false,
                                 isCurrent = track.id == currentTrackId,
                                 isPlaying = currentTrackPlaying,
-                                highlightQuery = shown.query,
+                                highlightQuery = if (shown.bySound) "" else shown.query,
                                 lyricSnippet = shown.lyricSnippets[track.id],
                                 onClick = {
                                     // A pending query deliberately keeps the settled snapshot
@@ -642,7 +700,9 @@ internal fun SearchScreen(
                     )
 
                     SearchContentMode.Blank -> CenteredHint(
-                        pluralStringResource(
+                        if (shown.bySound) {
+                            stringResource(if (soundReady) Res.string.search_sound_hint else Res.string.search_sound_unavailable)
+                        } else pluralStringResource(
                             Res.plurals.search_hint_count,
                             songs.size,
                             songs.size,
@@ -670,6 +730,17 @@ internal fun SearchScreen(
     }
 }
 
+/** Only rows still present in the visible library may be played from an audio result. */
+internal fun soundMatches(
+    byId: Map<TrackId, TrackDescriptor>,
+    neighbours: List<ScoredTrack>,
+): List<TrackDescriptor> = neighbours.asSequence()
+    .filter { it.score.isFinite() }
+    .mapNotNull { byId[it.trackId] }
+    .distinctBy { it.id }
+    .take(SEMANTIC_RESULT_LIMIT)
+    .toList()
+
 internal enum class SearchContentMode {
     Blank,
     Recent,
@@ -688,9 +759,14 @@ internal fun searchContentMode(
     showProgress: Boolean,
     hasResults: Boolean,
     hasRecent: Boolean,
+    bySound: Boolean = false,
+    soundReady: Boolean = false,
 ): SearchContentMode = when {
     // Nothing was searched: "No matches" would say it of a library not read yet.
     songsOnTheirWay && query.isNotBlank() -> SearchContentMode.Loading
+    // The words and recent searches of the text search say nothing about a description of a sound.
+    bySound && (query.isBlank() || !soundReady) -> SearchContentMode.Blank
+    bySound && searchPending && resultQuery.isBlank() -> SearchContentMode.Loading
     // Preserve the last settled answer while a replacement is calculated. Its actions
     // are freshness-gated where they are drawn, and a thin progress line communicates the refresh.
     searchPending && resultQuery.isNotBlank() -> if (hasResults) SearchContentMode.Results else SearchContentMode.NoMatches
@@ -736,6 +812,7 @@ internal suspend fun semanticAnswers(
 /** Payload retained with an outgoing mode so its exit never recomposes into empty content. */
 private data class SearchPresentation(
     val mode: SearchContentMode,
+    val bySound: Boolean,
     val query: String,
     val results: List<TrackDescriptor>,
     val lyricSnippets: Map<TrackId, String>,
@@ -984,6 +1061,25 @@ private fun hybridSearch(
     // subject, and its hits pass the year filter below like any other candidate.
     val lyricHits = lyrics.matching(needle)
 
+    // Recover only after all exact and prefix readings have failed. Keep literal aliases
+    // and lyric matches ahead of any inferred spelling, and respect the active year filter.
+    val recovered = if (strong.none { yearFilter?.admits(it.track) != false }) QueryRecovery.parse(needle)?.run {
+        // Rank is field-major. A title substring can hide a literal artist match on the
+        // same track, giving the whole document a weak rank despite that literal reading.
+        for (hit in weak) {
+            if (yearFilter?.admits(hit.track) == false) continue
+            val doc = index.documents[hit.libraryOrder]
+            if (doc.fields.any { it?.startsWith(normalizedNeedle) == true } ||
+                doc.spacedFields.any { it?.startsWith(normalizedNeedle) == true }
+            ) return@run emptyList()
+        }
+        index.documents.forEachIndexed { i, doc ->
+            if (i % CANCELLATION_CHECK_INTERVAL == 0) checkCancelled()
+            if (yearFilter?.admits(doc.track) != false) consider(doc.track, doc.fields, doc.spacedFields)
+        }
+        results()
+    } else null
+
     // An alias hit is knowledge, not chance: "tsoi" resolving to Кино through the MusicBrainz
     // member index is an exact identification and belongs above typo-family and bare-substring
     // guesses — the reported failure had every Кино track buried under "Can\u2019t Stop"-grade
@@ -992,6 +1088,7 @@ private fun hybridSearch(
         strong.asSequence().map { it.track } +
             (if (namesRecording) emptySequence() else entities) +
             index.songs.asSequence().filter { it.id in lyricHits } +
+            recovered.orEmpty().asSequence() +
             (if (namesRecording) emptySequence() else weak.asSequence().map { it.track }) +
             expanded
         )
@@ -1518,7 +1615,7 @@ private const val SEARCH_PROGRESS_DELAY_MS = 140L
 // candidates to fill it, or the section always declines. 200 gives the band real headroom.
 private const val SEMANTIC_CANDIDATE_LIMIT = 200
 private const val SEMANTIC_RESULT_LIMIT = 24
-private const val SEARCH_RESULT_LIMIT = 80
+internal const val SEARCH_RESULT_LIMIT = 80
 private const val CANCELLATION_CHECK_INTERVAL = 32
 
 /** The query is kept in the saved state, which a pasted book would overflow; no title is near this long. */

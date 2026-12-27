@@ -1,0 +1,34 @@
+<resources>
+    <string name="sound_mix_orchestral">Orkestral film müzikleri</string>
+    <string name="sound_mix_dance_pop">Dans popu</string>
+    <string name="sound_mix_acoustic">Akustik gitarlar</string>
+    <string name="sound_mix_ballads">Duygusal baladlar</string>
+    <string name="sound_mix_edm">Elektronik enerji</string>
+    <string name="sound_mix_downtempo">Yavaş tempolu lounge</string>
+    <string name="sound_mix_jazz">Caz ritimleri</string>
+    <string name="sound_mix_folk">Halk ezgileri</string>
+    <string name="sound_mix_dark">Karanlık tınılar</string>
+    <string name="sound_mix_beats">Beat ve sample</string>
+    <string name="sound_mix_groove">Yumuşak ritimler</string>
+    <string name="sound_mix_dream">Düşsel tınılar</string>
+    <string name="sound_mix_soaring">İlham veren melodiler</string>
+    <string name="sound_mix_piano">Sakin piyano</string>
+    <string name="sound_mix_ambient">Uçuşan ambient melodileri</string>
+    <string name="sound_mix_synth">Synth nabzı</string>
+    <string name="sound_mix_funk">Funk ritimleri</string>
+    <string name="sound_mix_disco">Disko ritimleri</string>
+    <string name="sound_mix_rock">Gitar ağırlıklı rock</string>
+    <string name="sound_mix_heavy">Sert riffler</string>
+    <string name="sound_mix_rap">Rap ve beat</string>
+    <string name="sound_mix_trap">Trap ve bas</string>
+    <string name="sound_mix_club">Kulüp ritimleri</string>
+    <string name="sound_mix_latin">Latin ritimleri</string>
+    <string name="sound_mix_indie">Indie gitarlar</string>
+    <string name="sound_mix_soul">Soul vokalleri</string>
+    <string name="sound_mix_bass">Güçlü bas dropları</string>
+    <string name="sound_mix_breaks">Kırık ritimler</string>
+    <string name="sound_mix_fast">Hızlı ve gürültülü</string>
+    <string name="sound_mix_calm">Huzurlu melodiler</string>
+    <string name="sound_mix_classical">Oda müziğinde yaylılar</string>
+    <string name="sound_mix_cinematic">Sinematik gerilim</string>
+</resources>

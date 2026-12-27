@@ -106,6 +106,8 @@
 
     <!-- =========================================================== for you -->
     <string name="foryou_empty">Posłuchaj kilku utworów, a ta strona zapełni się rzeczami, do których warto wrócić.</string>
+    <string name="foryou_play_all">Odtwórz wszystko</string>
+    <string name="foryou_resume">Wznów</string>
     <string name="foryou_section_continue">Niedokończone</string>
     <string name="foryou_section_worth_revisiting">Dawno niesłuchane</string>
     <string name="foryou_section_worlds">Twoje miksy</string>
@@ -143,7 +145,7 @@
     </plurals>
 
     <string name="map_headline_worlds">Mapa dzieli %1$s na %2$s. Dotknij jednego, żeby usłyszeć, co w nim jest.</string>
-    <string name="map_headline_worlds_partial">Na mapie: %2$s, w tym w obszarach: %1$d (%3$s). Dotknij dowolnego obszaru, żeby usłyszeć, co w nim jest.</string>
+    <string name="map_headline_worlds_partial">Na mapie %2$s · %3$s · w grupach %1$d</string>
     <string name="map_headline_plays">Połowa odtworzeń w obszarach mapy to %1$s — %2$d\u0025 ich utworów.</string>
     <string name="map_headline_never_played">W obszarach mapy: %2$s, nigdy nieodtworzone: %1$d. Obszar „%3$s” pozostaje nieodsłuchany w %4$d\u0025.</string>
     <string name="map_headline_skips">Najczęściej rezygnujesz tutaj: „%1$s” — %2$d\u0025 rozpoczętych odtworzeń.</string>
@@ -163,7 +165,8 @@
     <string name="map_empty_too_large">Twoja biblioteka ma %1$s — więcej niż %2$s, które mapa może teraz pokazać.</string>
 
     <string name="map_legend_selected">wybrany obszar</string>
-    <string name="map_legend_rest">reszta biblioteki</string>
+    <string name="map_legend_rest">inne obszary</string>
+    <string name="map_legend_outside">poza grupami</string>
     <string name="map_dot_outside_hint">Najbliższy obszar: %1$s</string>
     <string name="map_legend_never">nigdy nieodtwarzane</string>
     <string name="map_legend_played">odtworzone co najmniej raz</string>
@@ -186,6 +189,11 @@
     <string name="cd_shuffle_smart">Odtwarzanie losowe SMART włączone. Dotknij, aby zmienić.</string>
 
     <!-- ============================================================= search -->
+    <string name="search_by_text">Po tekście</string>
+    <string name="search_by_sound">Po brzmieniu</string>
+    <string name="search_sound_placeholder">Opisz brzmienie lub nastrój</string>
+    <string name="search_sound_hint">Spróbuj „delikatny fortepian” lub „epicka orkiestra”</string>
+    <string name="search_sound_unavailable">Wyszukiwanie po brzmieniu wymaga utworów przeanalizowanych przez SMART.</string>
     <string name="search_placeholder">Utwór, wykonawca lub tekst</string>
     <string name="cd_close_search">Zamknij wyszukiwanie</string>
     <string name="cd_clear_query">Wyczyść zapytanie</string>

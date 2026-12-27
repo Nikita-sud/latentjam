@@ -41,6 +41,22 @@ class LayoutRoundTripTest {
     )
 
     @Test
+    fun `first projection after a fusion change is cold then the current projection stays warm`() = runTest {
+        val store = MemoryStore()
+        store.saveLayout(points, fingerprint = 42L)
+        // Same ids and same raw fingerprint. Only the projection recipe differs.
+        store.save("tsne-p20-pca50-v2", store.rawEntries())
+        val migrated = store.loadStoredLayout()
+        assertNull(migrated.fingerprint)
+        assertTrue(migrated.positions.isEmpty())
+        store.saveLayout(points, fingerprint = 42L)
+        val current = store.loadStoredLayout()
+        assertTrue(LibraryLayout.covers(current, ids, fingerprint = 42L))
+        assertFalse(LibraryLayout.covers(current, ids, fingerprint = 43L))
+        assertEquals(ids.toSet(), current.positions.keys)
+    }
+
+    @Test
     fun `a saved layout round-trips`() = runTest {
         val store = MemoryStore()
         val fingerprint = 0x1234_5678_9abc_defL

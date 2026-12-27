@@ -11,6 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/Nikita-sud/latentjam/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/Nikita-sud/latentjam?style=flat-square&color=2E7D32"></a>
+  <a href="https://play.google.com/store/apps/details?id=io.github.nikitasud.latentjam.kmp"><img alt="Google Play" src="https://img.shields.io/badge/Google%20Play-install-01875F?style=flat-square&logo=googleplay&logoColor=white"></a>
   <a href="https://f-droid.org/packages/io.github.nikitasud.latentjam.kmp/"><img alt="F-Droid" src="https://img.shields.io/f-droid/v/io.github.nikitasud.latentjam.kmp?style=flat-square&color=1976D2&logo=fdroid&logoColor=white"></a>
   <a href="https://github.com/Nikita-sud/latentjam/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/Nikita-sud/latentjam/total?style=flat-square&color=00695C&label=downloads"></a>
   <a href="https://github.com/Nikita-sud/latentjam/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/Nikita-sud/latentjam?style=flat-square&color=F9A825"></a>
@@ -23,19 +24,13 @@
 </p>
 
 <p align="center">
+  <b><a href="https://play.google.com/store/apps/details?id=io.github.nikitasud.latentjam.kmp">Google Play</a></b> ·
   <b><a href="https://github.com/Nikita-sud/latentjam/releases/latest">Android APK</a></b> ·
   <b><a href="https://f-droid.org/packages/io.github.nikitasud.latentjam.kmp/">F-Droid</a></b> ·
   <b><a href="#install">iPhone (sideload, not on the App Store)</a></b> ·
-  <b><a href="https://github.com/Nikita-sud/latentjam/releases/tag/desktop-v0.1.0-alpha.1">Desktop (alpha)</a></b><br>
+  <b><a href="https://github.com/Nikita-sud/latentjam/releases/tag/desktop-v0.1.0-alpha.2">Desktop (alpha)</a></b><br>
   <sub>No account · no analytics · no ads · no internet permission on Android · <a href="#support">Support</a> · <a href="PRIVACY.md">Privacy</a> · <a href="#install">Install guide</a></sub>
 </p>
-
-> [!IMPORTANT]
-> **Help LatentJam get onto Google Play.** Google needs at least 12 people in a closed test for 14 days
-> in a row before the app can go public. Joining takes a minute:
-> [join the testers group](https://groups.google.com/g/latentjam-test), then tap "Become a tester" on
-> the [test page](https://play.google.com/apps/testing/io.github.nikitasud.latentjam.kmp) and install.
-> Step-by-step and fixes for "not found": [issue #30](https://github.com/Nikita-sud/latentjam/issues/30).
 
 ---
 
@@ -67,11 +62,15 @@ leaves it.
 > better once the first background analysis has finished. Found a bug?
 > [Open an issue](https://github.com/Nikita-sud/latentjam/issues).
 
-**Which one?** On Android, take the arm64 APK: it is always the newest version and the smaller
-download. Use F-Droid if you already do (it updates the app for you), but it can be a release
-behind, so the newest features may not have arrived there yet. On iPhone, sideload the IPA.
-On a computer, there is a first alpha for macOS, Windows and Linux (last item below).
+**Which one?** On Android, Google Play is the easiest: it picks the right build for your phone and
+updates the app for you. F-Droid updates it too, but can be a release behind. The APK from the
+Releases page needs no store, and you update it yourself. On iPhone, sideload the IPA.
+On a computer, there is an early alpha for macOS, Windows and Linux (last item below).
 
+- **[Google Play](https://play.google.com/store/apps/details?id=io.github.nikitasud.latentjam.kmp)** —
+  install it like any other app. Requires **Android 7.0+**. If you already have the GitHub or F-Droid
+  version, export your data and uninstall it first (see *Switching* below): the Play version is
+  signed with a different key and can't install over it.
 - **Android APK** — from the [Releases page](https://github.com/Nikita-sud/latentjam/releases/latest),
   download `LatentJam-vX.Y.Z-arm64.apk` (about 37 MB; fits almost any phone from the last decade).
   Old 32-bit phones need the `armv7` APK (about 44 MB). Open it on the phone, allow installing
@@ -79,15 +78,6 @@ On a computer, there is a first alpha for macOS, Windows and Linux (last item be
 - **[F-Droid](https://f-droid.org/packages/io.github.nikitasud.latentjam.kmp/)** builds LatentJam
   from this source on its own schedule, so it can trail the newest release here; it builds one APK
   per processor type.
-- **Google Play (closed test)** — join the [LatentJam testers group](https://groups.google.com/g/latentjam-test),
-  then open the [test link](https://play.google.com/apps/testing/io.github.nikitasud.latentjam.kmp) on your
-  phone and install [from Google Play](https://play.google.com/store/apps/details?id=io.github.nikitasud.latentjam.kmp).
-  Please stay in the test for at least 14 days: Google requires 12 testers for two weeks before the
-  app can be published there. If the Play page says "not found", use the same Google account for the
-  group and the Play Store, and give it a few hours after opting in. The Play version is signed with
-  a different key, so a GitHub or F-Droid copy has to be uninstalled first: export your data with
-  Settings → Local backup before that and import it in the Play version (see *Switching* below).
-  Details in [issue #30](https://github.com/Nikita-sud/latentjam/issues/30).
 - **iPhone IPA** — not on the App Store or TestFlight. The IPA (about 42 MB) is **unsigned**: install
   it with AltStore Classic, SideStore or Sideloadly, which re-sign it with your Apple ID; with a free
   Apple ID the install must be refreshed every 7 days. Requires **iOS 15.1+**. To get new versions in
@@ -98,9 +88,9 @@ On a computer, there is a first alpha for macOS, Windows and Linux (last item be
   you import through the Files app and from songs downloaded to your Music library. Protected Apple
   Music downloads play and are searchable but can't be analysed by sound, so SMART, the map and the
   mixes work best with imported files or DRM-free purchases.
-- **Desktop (alpha)** — a first alpha for **macOS** (Apple silicon, macOS 14.2+), **Windows** (x64 and
+- **Desktop (alpha)** — an early alpha for **macOS** (Apple silicon, macOS 14.2+), **Windows** (x64 and
   arm64) and **Linux** (x86-64) is on its own
-  [release page](https://github.com/Nikita-sud/latentjam/releases/tag/desktop-v0.1.0-alpha.1). It is a separate
+  [release page](https://github.com/Nikita-sud/latentjam/releases/tag/desktop-v0.1.0-alpha.2). It is a separate
   application written in Rust that plays the music files on your computer and builds SMART queues
   from them; its source is on the
   [`feat/desktop-linux`](https://github.com/Nikita-sud/latentjam/tree/feat/desktop-linux/desktop) branch,
@@ -114,7 +104,7 @@ library: it first asks Android to index music it has not indexed yet, on the pho
 If songs are still missing, look for a hidden `.nomedia` file in their folder, which tells Android
 to skip it. Settings → Library → Music sources picks which folders appear.
 
-**Updating:** F-Droid updates the app for you. Otherwise install the new APK over the old one (your
+**Updating:** Google Play and F-Droid update the app for you. Otherwise install the new APK over the old one (your
 library, history and settings stay), or sideload the new IPA (with the source above, AltStore
 Classic and SideStore show it as an update). The app never goes online, so it can't
 announce new versions: watch this repository for releases (Watch → Custom → Releases).
@@ -203,7 +193,7 @@ it is computed on the device:
 
 | Signal | Dimensions | Where it comes from |
 |---|---:|---|
-| **Audio embedding** | 960 | A pruned MobileNetV4-Conv-M encoder over the raw waveform, its 4-bit weights run by LatentJam's own ONNX Runtime operator |
+| **Audio embedding** | 384 | S384-C MobileNetV4 on raw waveforms, with quantization-aware training and LatentJam's ONNX Runtime operator for 4-bit projections |
 | **Metadata embedding** | 384 | A 4 MB text encoder trained to reproduce MiniLM's sentence vectors (with search phrases in twenty languages), over trusted `genre; artist; original year; language` tags |
 | **Artist knowledge** | 384 | What an offline teacher wrote about the 350k MusicBrainz and Wikidata artists the name index knows (its 190k confident answers are kept, about 20 bytes each); a small adapter guesses it for the rest |
 
@@ -365,7 +355,8 @@ LatentJam builds on:
 
 - **[ONNX Runtime](https://onnxruntime.ai/)** — on-device inference on both platforms
 - **[MobileNetV4](https://arxiv.org/abs/2404.10518)** — the audio encoder's architecture
-- **[EfficientAT](https://github.com/fschmid56/EfficientAT)** — the audio teacher, and part of the genre head's weights (MIT)
+- **[EfficientAT](https://github.com/fschmid56/EfficientAT)** — the MN10 teacher for audio and semantic scores
+- **[PE-AV Large](https://huggingface.co/facebook/pe-av-large)** and **[CLAP2-L](https://huggingface.co/laion/clap2-large-audioxl-s1B)** — additional teachers for S384-C
 - **[MiniLM](https://arxiv.org/abs/2002.10957)** — the teacher behind the text embeddings and the knowledge pack
 - **[MusicBrainz](https://musicbrainz.org/)** and **[Wikidata](https://www.wikidata.org/)** — the CC0 artist data behind smart search and the knowledge pack
 - **[DeepSeek](https://www.deepseek.com/)** — the offline teacher whose artist descriptions the knowledge pack distills
@@ -378,10 +369,11 @@ LatentJam builds on:
 Bundled models under `androidApp/src/main/assets/ml/` (mirrored in `iosApp/iosApp/ml/`) are covered
 by permissive licences documented in [LICENSE-MODEL.txt](androidApp/src/main/assets/ml/LICENSE-MODEL.txt).
 
-**One caveat, from that same file:** two of its sections record that the rights review a public
-release requires has not been passed — `mnv4_audio.onnx` (the audio encoder's distillation data) and
-`universal_semantic_head.onnx` (the source audio of its FMA-derived branch and of the playlist
-libraries its 4-bit matrices were fine-tuned on). The Apache-2.0 grant in that file stands, but anyone repackaging the bundle should read it first: it
-states each case in full, with the required third-party attributions.
+The 2,994,310-byte S384-C encoder uses 4-bit projection blocks of 32 weights and INT8
+weights for the other convolutions. Its separate FP32 head, retained from the first S384-C
+preview, maps 384 audio features to 27 routing scores learned from open training records, MN10 targets and FMA
+genre tags. The [recording credits](androidApp/src/main/assets/ml/training-credits.tsv)
+list sources and licences. Those sources retain their own terms. The original training
+corpora of the teachers have not been independently cleared in full.
 
 <p align="center"><sub>Everything runs on your device. Your taste stays there.</sub></p>

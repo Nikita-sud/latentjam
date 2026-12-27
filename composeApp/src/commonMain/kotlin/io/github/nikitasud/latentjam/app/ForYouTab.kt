@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,6 +34,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -72,6 +75,9 @@ import io.github.nikitasud.latentjam.app.generated.resources.foryou_section_dayp
 import io.github.nikitasud.latentjam.app.generated.resources.foryou_section_daypart_morning
 import io.github.nikitasud.latentjam.app.generated.resources.foryou_section_daypart_night
 import io.github.nikitasud.latentjam.app.generated.resources.foryou_section_on_a_roll
+import io.github.nikitasud.latentjam.app.generated.resources.foryou_play_all
+import io.github.nikitasud.latentjam.app.generated.resources.foryou_resume
+import io.github.nikitasud.latentjam.app.generated.resources.stats_today
 import io.github.nikitasud.latentjam.app.generated.resources.foryou_empty
 import io.github.nikitasud.latentjam.app.generated.resources.foryou_kicker_never_played
 import io.github.nikitasud.latentjam.app.generated.resources.foryou_kicker_played_times
@@ -89,6 +95,8 @@ import io.github.nikitasud.latentjam.history.epochMillis
 import io.github.nikitasud.latentjam.history.localTimePoint
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -140,6 +148,8 @@ fun ForYouTab(
     onCardShown: (ForYouImpression) -> Unit = {},
     /** The page's unit of change; injectable so a replay can pin a day the way a timezone is pinned. */
     epochDay: () -> Long = { localTimePoint(epochMillis()).epochDay },
+    currentTrackId: TrackId? = null,
+    isPlaying: Boolean = false,
 ) {
     val reduceMotion = rememberReduceMotion()
     val listState = rememberLazyListState()
@@ -177,6 +187,25 @@ fun ForYouTab(
                 state = listState,
                 contentPadding = contentPadding,
             ) {
+                if (page.today.isNotEmpty()) {
+                    item(key = "today-header") {
+                        TodayHeading { onPlay(page.today, 0) }
+                    }
+                    itemsIndexed(page.today, key = { _, track -> todayKey(track.id) }) { index, track ->
+                        ObserveTopTrack(
+                            track.id, todayKey(track.id), "today", listState, reported, shown, day,
+                        )
+                        TrackRow(
+                            track = track,
+                            isCurrent = track.id == currentTrackId,
+                            isPlaying = isPlaying,
+                            onClick = { onPlay(page.today, index) },
+                            onLongClick = { onTrackMenu(track) },
+                            onMenu = { onTrackMenu(track) },
+                            modifier = if (reduceMotion) Modifier else Modifier.animateItem(),
+                        )
+                    }
+                }
                 page.hero?.let { hero ->
                     item(key = HERO_ITEM_KEY) {
                         Box(
@@ -190,12 +219,16 @@ fun ForYouTab(
                                 ),
                             ),
                         ) {
-                            // The hero is an offer like any other, and the one most likely to be
-                            // seen: it is the only card on the opening screen that needs no scroll.
-                            // It is reported here rather than from the builder's offer list, which
-                            // never contained it, and only once the layout has actually placed it.
-                            ObserveHeroCard(hero, listState, reported, shown, day)
-                            HeroCard(hero, accent = accent, onPlay = { onPlayHero(hero) })
+                            val resume = hero.resumeAtMs
+                            ObserveTopTrack(
+                                hero.track.id, HERO_ITEM_KEY, if (resume != null) "continue" else HERO_SECTION,
+                                listState, reported, shown, day,
+                            )
+                            if (resume != null) {
+                                ResumeAction(hero.track, resume, accent) { onPlayHero(hero) }
+                            } else {
+                                HeroCard(hero, accent = accent, onPlay = { onPlayHero(hero) })
+                            }
                         }
                     }
                 }
@@ -312,7 +345,7 @@ fun ForYouTab(
     }
 }
 
-/** The hero is the column's first item; its presence in the layout is the whole visibility test. */
+private fun todayKey(id: TrackId) = "today:" + id.value
 private const val HERO_ITEM_KEY = "hero"
 
 /** Section identifier recorded for the hero card; the others come from the section's own kind. */
@@ -334,32 +367,31 @@ private fun ForYouSectionKind.impressionSection(): String = when (this) {
     ForYouSectionKind.WORLDS -> "worlds"
 }
 
-/**
- * Reports the hero once the column has actually put it on screen.
- *
- * Read through a snapshot rather than once on entry: a page built before the first layout pass has
- * no visible items yet, and an offer that is silently dropped is exactly the defect this records
- * against.
- */
+/** A precomposed item, a sliver during scrolling or a row under the mini player is not a view. */
 @Composable
-private fun ObserveHeroCard(
-    hero: ForYouHero,
+private fun ObserveTopTrack(
+    id: TrackId,
+    key: String,
+    section: String,
     listState: LazyListState,
     reported: MutableSet<ForYouImpression>,
     onShown: State<(ForYouImpression) -> Unit>,
     epochDay: State<() -> Long>,
 ) {
-    LaunchedEffect(hero.track.id, listState) {
-        snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == HERO_ITEM_KEY } }
-            .collect { onScreen ->
-                if (!onScreen) return@collect
-                val impression = ForYouImpression(
-                    trackId = hero.track.id,
-                    section = HERO_SECTION,
-                    epochDay = epochDay.value(),
-                )
+    LaunchedEffect(id, key, section, listState) {
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            val item = layout.visibleItemsInfo.firstOrNull { it.key == key } ?: return@snapshotFlow false
+            val start = maxOf(item.offset, layout.viewportStartOffset + layout.beforeContentPadding)
+            val end = minOf(item.offset + item.size, layout.viewportEndOffset - layout.afterContentPadding)
+            item.size > 0 && (end - start) * 2 >= item.size
+        }.collectLatest { visible ->
+            if (visible) {
+                delay(700)
+                val impression = ForYouImpression(id, section, epochDay.value())
                 if (reported.add(impression)) onShown.value(impression)
             }
+        }
     }
 }
 
@@ -688,6 +720,81 @@ private fun ForYouCardItem(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth(),
         )
+    }
+}
+
+@Composable
+private fun TodayHeading(onPlayAll: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = stringResource(Res.string.stats_today),
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f).asHeading(),
+        )
+        Button(
+            onClick = onPlayAll,
+            colors = ButtonDefaults.buttonColors(containerColor = controlInk(), contentColor = onControlInk()),
+            contentPadding = PaddingValues(start = 10.dp, end = 16.dp),
+        ) {
+            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
+            Text(
+                text = stringResource(Res.string.foryou_play_all),
+                modifier = Modifier.padding(start = 4.dp),
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ResumeAction(
+    track: TrackDescriptor,
+    position: Long,
+    accent: (() -> TrackAccent)?,
+    onResume: () -> Unit,
+) {
+    val ink = accent?.invoke()?.let { browseAccentInk(it) } ?: MaterialTheme.colorScheme.primary
+    val duration = track.durationMs?.takeIf { it > position }
+    val time = formatDuration(position) + (duration?.let { " / " + formatDuration(it) } ?: "")
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(18.dp.corner()))
+            .background(ink.copy(alpha = 0.10f))
+            .clickable(onClick = onResume)
+            .padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Artwork(uri = track.artworkUri, size = 44.dp, cornerRadius = 10.dp)
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(Res.string.foryou_resume),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = ink,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = time,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = track.title ?: stringResource(Res.string.track_untitled),
+                style = MaterialTheme.typography.titleSmall.metadata(),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = ink)
     }
 }
 

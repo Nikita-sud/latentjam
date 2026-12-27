@@ -291,7 +291,7 @@ public actual fun smartEngineBackendModule(): Module = module {
     single<EmbeddingBackend> { IosEmbeddingBackend(config = get()) }
     // Segments of the row order (SegmentedIndexStore): a library above one file's 64 MiB envelope keeps its analysis.
     single<IndexStore> {
-        VersionedIndexStore("smart_index", replaced = listOf(AUDIO_MODEL_VERSION)) { name ->
+        VersionedIndexStore("smart_index", replaced = REPLACED_AUDIO_VERSIONS) { name ->
             // The legacy unversioned file is read as it is; only per-encoder sets are segmented.
             if (name == "smart_index.bin") {
                 IosFileIndexStore(fileName = name, half = true)
@@ -319,7 +319,7 @@ public actual fun smartEngineBackendModule(): Module = module {
         io.github.nikitasud.latentjam.smart.cluster.IosRegionIdentityStore()
     }
     single<IndexStore>(smartEnergyQualifier) {
-        VersionedIndexStore("smart_energy", replaced = listOf(energyVersion(AUDIO_MODEL_VERSION))) { name -> IosFileIndexStore(fileName = name) }
+        VersionedIndexStore("smart_energy", replaced = REPLACED_ENERGY_VERSIONS) { name -> IosFileIndexStore(fileName = name) }
     }
     single<IndexStore>(smartEngineBTextQualifier) {
         VersionedIndexStore("smart_semantic_text") { name -> IosFileIndexStore(fileName = name) }

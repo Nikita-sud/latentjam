@@ -33,7 +33,7 @@ internal class TypicalityTest {
             audio[0] = 1f
             audio[100 + row] = 0.3f
         } else {
-            audio[500 + row] = 1f
+            audio[200 + row] = 1f
         }
         val norm = sqrt(audio.fold(0f) { acc, v -> acc + v * v })
         for (i in audio.indices) audio[i] /= norm

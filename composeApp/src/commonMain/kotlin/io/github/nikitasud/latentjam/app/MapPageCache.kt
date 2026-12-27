@@ -98,19 +98,32 @@ internal class MapPageCache(private val timeSource: TimeSource = TimeSource.Mono
         val reusableGeometryPage = cachedPage?.takeIf { geometryKey == nextGeometryKey }
         val stats = readStats()
         currentCoroutineContext().ensureActive()
-        val page = MapPage(
-            dots = layout.positions.map { (id, position) ->
+        // Geometry and the dot index share the same order. Reuse the actual displayed positions
+        // when only history changes, without applying another separation pass to them.
+        val dots = if (reusableGeometryPage != null) {
+            reusableGeometryPage.dots.map { dot ->
+                val entry = stats[dot.trackId]
+                dot.copy(
+                    plays = entry?.plays ?: 0,
+                    skipRate = if (entry == null || entry.plays == 0) 0f else entry.skips.toFloat() / entry.plays,
+                    listens = entry?.listens ?: 0,
+                )
+            }
+        } else {
+            spacedMapDots(layout.positions.map { (id, position) ->
                 val entry = stats[id]
                 MapDot(
                     trackId = id,
                     x = position[0], y = position[1],
                     region = regionOf[id] ?: MapDot.NO_REGION,
                     plays = entry?.plays ?: 0,
-                    skipRate = if (entry == null || entry.plays == 0) 0f
-                        else entry.skips.toFloat() / entry.plays,
+                    skipRate = if (entry == null || entry.plays == 0) 0f else entry.skips.toFloat() / entry.plays,
                     listens = entry?.listens ?: 0,
                 )
-            },
+            })
+        }
+        val page = MapPage(
+            dots = dots,
             regionNames = regionNames,
             // Keep regions without drawable dots in the same index space as labels/actions.
             listening = LibraryListeningStats.summarize(regionOf, stats),

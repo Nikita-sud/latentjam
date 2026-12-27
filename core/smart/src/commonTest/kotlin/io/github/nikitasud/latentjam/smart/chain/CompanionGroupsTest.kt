@@ -120,7 +120,7 @@ internal class CompanionGroupsTest {
         val library = buildList {
             add(track(0, 1f, 1))
             for (row in 1 until 120) add(track(row, 0.9f - row * 0.001f, 100 + row))
-            add(track(120, 0.05f, 400))
+            add(track(120, 0.05f, 350))
         }
         val snapshot = requireNotNull(SmartSnapshot.build(library))
         val companion = setOf(TrackId("0"), TrackId("120"))
@@ -160,7 +160,7 @@ internal class CompanionGroupsTest {
         val library = buildList {
             add(track(0, 1f, 1))
             for (row in 1 until 120) add(track(row, 0.95f - row * 0.001f, 100 + row))
-            add(track(120, 0.05f, 400))
+            add(track(120, 0.05f, 350))
         }
         val snapshot = requireNotNull(SmartSnapshot.build(library))
         val superGroup = (listOf(TrackId("0")) + (100 until 120).map { TrackId(it.toString()) }).toSet()
@@ -266,7 +266,7 @@ internal class NestedCompanionGroupsTest {
             // Container-only members sit acoustically CLOSER than the tight member, so under
             // per-group rotation the container's champion would win its own quota turns.
             for (row in 1 until 40) add(track(row, 0.9f - row * 0.001f, 100 + row))
-            add(track(40, 0.05f, 400))
+            add(track(40, 0.05f, 350))
         }
         val snapshot = requireNotNull(SmartSnapshot.build(library))
         val tight = setOf(TrackId("0"), TrackId("40"))

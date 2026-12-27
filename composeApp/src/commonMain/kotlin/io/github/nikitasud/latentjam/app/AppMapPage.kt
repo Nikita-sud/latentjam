@@ -152,18 +152,18 @@ internal fun rememberMapPageModel(
                             mapPage.mapState = transientBuildState!!
                         }
                         // Streamed: rows are read from the engine per chunk, so the fused
-                        // n x dim input (54 MB at 10,000) is never held, and budgeted without it.
+                        // n x dim input (31 MB at 10,000 fused tracks) is never held, and budgeted without it.
                         // Measured once, before the rows allocate their chunk buffer: the budget
                         // already counts that chunk, so a second reading after it exists would
                         // charge it twice.
                         val streamedBytes = MapMemoryBudget.projectionStreamedBytes(
-                            coverage.size, 1344, LibraryLayout.experimentalBackend,
+                            coverage.size, coverage.dim, LibraryLayout.experimentalBackend,
                         )
                         val workBudget = mapWorkBytes(streamedBytes)
                         if (workBudget < streamedBytes) {
                             throw MapComputationUnavailable("Insufficient memory for map projection", memoryLimited = true)
                         }
-                        val rows = engine.libraryMixRows(loadedIds)
+                        val rows = engine.libraryLayoutRows(loadedIds)
                         // Vectors analysed since `coverage` was taken do not discard the run: the
                         // effect is not keyed on them, so nothing would retry it before the analysis
                         // ends. The layout is filed under `coverage.fingerprint`, which then no longer
@@ -177,7 +177,7 @@ internal fun rememberMapPageModel(
                         val computed = if (!usable) {
                             null
                         } else if (refreshOn) {
-                            val inputVersion = MapRefreshFlag.inputVersion(rows!!.source, rows.dim)
+                            val inputVersion = MapRefreshFlag.layoutInputVersion(rows!!.source, rows.dim)
                             val stored = runCatching { AppGraph.mapRefreshStateStore.load() }.getOrNull()
                             val artists = loaded.associate { it.id to it.artist }
                             val result = try {
@@ -188,7 +188,7 @@ internal fun rememberMapPageModel(
                                     )
                                 } ?: run {
                                     // A refresh consumed nothing it cannot re-read: rows are read again from the start.
-                                    val fresh = engine.libraryMixRows(loadedIds)
+                                    val fresh = engine.libraryLayoutRows(loadedIds)
                                     if (fresh == null || fresh.trackIds != coverage.trackIds || fresh.source != coverage.source) null
                                     else LibraryLayoutRefresh.build(fresh, previous.positions, inputVersion, { isActive }, workBudget)
                                 }

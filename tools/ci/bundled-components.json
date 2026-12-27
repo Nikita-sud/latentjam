@@ -76,11 +76,11 @@
     },
     "mnv4_audio.onnx": {
       "license": "Apache-2.0",
-      "provenance": "LICENSE-MODEL.txt; clean A0 student (mnv4-960-clean-a0-fma-v1-p50q4aq), distilled on CC BY / CC0 / public-domain FMA tracks; teacher's AudioSet pretraining not independently cleared"
+      "provenance": "LICENSE-MODEL.txt and training-credits.tsv. S384-C step 62500 (MN10 / PE-AV Large / CLAP2-L), then QAT against frozen C for 6000 weight and 2000 joint steps. Q4 B32, INT8, 97 activation ranges. Original teacher corpora not independently cleared."
     },
     "universal_semantic_head.onnx": {
       "license": "Apache-2.0",
-      "provenance": "LICENSE-MODEL.txt; A0-nosyn head (sha256 c9ceb0f3), fitted on clean FMA embeddings, no synthetic clips"
+      "provenance": "LICENSE-MODEL.txt and training-credits.tsv. 27 scores fitted on pre-QAT S384-C B32 using MN10 targets, FMA genres and weak effects labels. Head reused unchanged with C QAT."
     },
     "text_encoder.onnx": {
       "license": "Apache-2.0",

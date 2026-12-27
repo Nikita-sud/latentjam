@@ -94,6 +94,8 @@
 
     <!-- =========================================================== for you -->
     <string name="foryou_empty">Birkaç parça çal, bu sayfa geri dönmeye değer şeylerle dolsun.</string>
+    <string name="foryou_play_all">Tümünü çal</string>
+    <string name="foryou_resume">Devam et</string>
     <string name="foryou_section_continue">Yarım kalanlar</string>
     <string name="foryou_section_worth_revisiting">Uzun süredir dinlemediklerin</string>
     <string name="foryou_section_worlds">Mixlerin</string>
@@ -125,7 +127,7 @@
     </plurals>
 
     <string name="map_headline_worlds">%1$s %2$sye yerleşti. İçinde ne olduğunu duymak için birine dokun.</string>
-    <string name="map_headline_worlds_partial">%2$s içinden %1$d tanesi %3$sye yerleşti. İçinde ne olduğunu duymak için birine dokun.</string>
+    <string name="map_headline_worlds_partial">Haritada %2$s · %3$s · %1$d tanesi gruplarda</string>
     <string name="map_headline_plays">Haritadaki bölgelerde çalmaların yarısı %1$s kaynaklı: bu bölgelerdeki parçaların %2$d\u0025 kadarı.</string>
     <string name="map_headline_never_played">Haritadaki bölgelerde %2$s içinden %1$d tanesini hiç çalmadın. “%3$s” bölgesinin %4$d\u0025 kadarı dinlenmedi.</string>
     <string name="map_headline_skips">En çok “%1$s” bölgesinde yarıda bırakıyorsun: başlattıklarının %2$d\u0025 kadarı.</string>
@@ -145,7 +147,8 @@
     <string name="map_empty_too_large">Kitaplığında %1$s var — bu, haritanın şu anda gösterebileceği %2$s sayısından fazla.</string>
 
     <string name="map_legend_selected">seçili bölge</string>
-    <string name="map_legend_rest">kitaplığın geri kalanı</string>
+    <string name="map_legend_rest">diğer bölgeler</string>
+    <string name="map_legend_outside">grup dışında</string>
     <string name="map_dot_outside_hint">En yakın bölge: %1$s</string>
     <string name="map_legend_never">hiç çalınmadı</string>
     <string name="map_legend_played">en az bir kez çalındı</string>
@@ -168,6 +171,11 @@
     <string name="cd_shuffle_smart">SMART karışık çalma açık. Değiştirmek için dokunun.</string>
 
     <!-- ============================================================= search -->
+    <string name="search_by_text">Metne göre</string>
+    <string name="search_by_sound">Sese göre</string>
+    <string name="search_sound_placeholder">Sesi veya ruh hâlini tarif et</string>
+    <string name="search_sound_hint">“Yumuşak piyano” veya “epik orkestra” yazmayı dene</string>
+    <string name="search_sound_unavailable">Sese göre arama için SMART tarafından analiz edilmiş parçalar gerekir.</string>
     <string name="search_placeholder">Şarkı, sanatçı veya sözler</string>
     <string name="cd_close_search">Aramayı kapat</string>
     <string name="cd_clear_query">Arama metnini temizle</string>

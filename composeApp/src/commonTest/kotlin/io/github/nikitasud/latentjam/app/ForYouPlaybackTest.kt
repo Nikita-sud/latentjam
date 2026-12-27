@@ -36,6 +36,22 @@ internal class ForYouPlaybackTest {
     private val plan: suspend (TrackDescriptor) -> List<TrackId> = { continuation.map { it.id } }
 
     @Test
+    fun todayStartsAtTheTappedIndexAndKeepsAllFiveTracks() = runTest {
+        val today = row + continuation
+        for (mode in ShuffleMode.entries) {
+            for (index in listOf(0, 3)) {
+                val playback = FakePlayback(shuffleMode = mode)
+                playFromForYou(playback, today, index, today, continuation = { false }) {
+                    error("The continuation is switched off")
+                }
+                assertEquals(today, playback.state.value.queue)
+                assertEquals(index, playback.state.value.queueIndex)
+                assertEquals(today[index].id, playback.state.value.playbackStart?.trackId)
+            }
+        }
+    }
+
+    @Test
     fun aRowGetsItsContinuationAfterIt() = runTest {
         val playback = FakePlayback()
         playFromForYou(playback, row, 1, library, plan = plan)
@@ -59,6 +75,17 @@ internal class ForYouPlaybackTest {
         playFromForYou(playback, row, 0, library, continuation = { smartOn }) {
             // The listener opens Settings and switches SMART off while the planner works.
             smartOn = false
+            continuation.map { it.id }
+        }
+        assertEquals(row, playback.state.value.queue)
+        assertEquals(0, playback.appends)
+    }
+
+    @Test
+    fun switchingToSmartDuringARowPlanLeavesTheContinuationToTheController() = runTest {
+        val playback = FakePlayback()
+        playFromForYou(playback, row, 0, library) {
+            playback.setShuffleMode(ShuffleMode.SMART)
             continuation.map { it.id }
         }
         assertEquals(row, playback.state.value.queue)
@@ -135,11 +162,95 @@ internal class ForYouPlaybackTest {
         assertEquals(0, playback.appends)
     }
 
-    // A start that plans first (the hero card, SMART from a Map region or a mix).
+    // A start from a seed (the hero card, SMART from a Map region or a mix).
 
     private val seed = track("seed")
     private val other = listOf(track("o1"), track("o2"))
     private val songs = (listOf(seed) + continuation + other).associateBy { it.id }
+
+    @Test
+    fun smartStartsAtTheSeedWithTheEligibleSourceOrderAndNoExtraPlan() = runTest {
+        val playback = FakePlayback(shuffleMode = ShuffleMode.SMART)
+        val eligible = listOf(other[0], seed, other[1])
+        var marked = 0
+        val started = playPlannedFrom(
+            playback, seed, { error("No planned ids to resolve") }, resumeAtMs = 90_000L,
+            beforePlay = { marked++ }, library = { eligible },
+        ) { error("The SMART controller owns planning") }
+        assertTrue(started)
+        // FakePlayback records the input to play(), which both controllers retain as their source pool.
+        assertEquals(eligible, playback.state.value.queue)
+        assertEquals(1, playback.state.value.queueIndex)
+        assertEquals(emptyMap(), playback.lastPlanPositions)
+        assertEquals(listOf(90_000L), playback.seeks)
+        assertEquals(1, marked)
+    }
+
+    @Test
+    fun anExplicitSeedOutsideTheEligiblePoolStillStartsWithoutDroppingThePool() = runTest {
+        val playback = FakePlayback(shuffleMode = ShuffleMode.SMART)
+        playPlannedFrom(playback, seed, { songs }, library = { other }) {
+            error("The SMART controller owns planning")
+        }
+        assertEquals(listOf(seed) + other, playback.state.value.queue)
+        assertEquals(0, playback.state.value.queueIndex)
+    }
+
+    @Test
+    fun switchingToSmartWhilePlanningDiscardsBothThePlanAndItsPositions() = runTest {
+        val playback = FakePlayback()
+        val eligible = other + seed + continuation
+        playPlannedFrom(playback, seed, { songs }, library = { eligible }) {
+            playback.setShuffleMode(ShuffleMode.SMART)
+            continuation.map { it.id }
+        }
+        assertEquals(eligible, playback.state.value.queue)
+        assertEquals(other.size, playback.state.value.queueIndex)
+        assertEquals(emptyMap(), playback.lastPlanPositions)
+    }
+
+    @Test
+    fun leavingSmartWhileResolvingExclusionsStillPlansForOffAndOn() = runTest {
+        for (mode in listOf(ShuffleMode.OFF, ShuffleMode.ON)) {
+            val playback = FakePlayback(shuffleMode = ShuffleMode.SMART)
+            playPlannedFrom(playback, seed, { songs }, library = {
+                playback.setShuffleMode(mode)
+                continuation
+            }) { eligible -> eligible.map { it.id } }
+            assertEquals(listOf(seed) + continuation, playback.state.value.queue)
+            assertEquals(mapOf(TrackId("c1") to 1, TrackId("c2") to 2), playback.lastPlanPositions)
+        }
+    }
+
+    @Test
+    fun aNewPickWhileResolvingTheSmartLibraryWinsWithoutSeekingOrMarking() = runTest {
+        val playback = FakePlayback(shuffleMode = ShuffleMode.SMART)
+        val ready = CompletableDeferred<List<TrackDescriptor>>()
+        launch {
+            val started = playPlannedFrom(
+                playback, seed, { songs }, resumeAtMs = 90_000L, library = { ready.await() },
+                beforePlay = { error("A stale tap must not mark the pick") },
+            ) { error("A stale tap must not plan") }
+            assertFalse(started)
+        }
+        runCurrent()
+        playback.play(other, 1)
+        ready.complete(continuation)
+        runCurrent()
+        assertEquals(other, playback.state.value.queue)
+        assertEquals(emptyList(), playback.seeks)
+    }
+
+    @Test
+    fun anUnavailableSeedCannotSeekTheReplacementTrack() = runTest {
+        val playback = FakePlayback()
+        val started = playPlannedFrom(
+            playback, seed, { songs }, resumeAtMs = 90_000L, smart = { false },
+            withoutSmart = { playback.play(other, 0) },
+        ) { error("SMART is off") }
+        assertFalse(started)
+        assertEquals(emptyList(), playback.seeks)
+    }
 
     @Test
     fun aPlannedStartPlaysItsSeedAndThePlanWhenNothingIntervenes() = runTest {
@@ -343,7 +454,9 @@ internal class ForYouPlaybackTest {
         override suspend fun seekTo(positionMs: Long) { seeks += positionMs }
         override suspend fun playAt(queueIndex: Int) = Unit
         override suspend fun cycleShuffleMode() = ShuffleMode.OFF
-        override suspend fun setShuffleMode(mode: ShuffleMode) = Unit
+        override suspend fun setShuffleMode(mode: ShuffleMode) {
+            mutableState.value = mutableState.value.copy(shuffleMode = mode)
+        }
         override suspend fun restoreQueue(
             tracks: List<TrackDescriptor>,
             startIndex: Int,

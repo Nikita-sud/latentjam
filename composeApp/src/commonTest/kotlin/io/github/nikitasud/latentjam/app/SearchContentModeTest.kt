@@ -18,9 +18,21 @@ class SearchContentModeTest {
         showProgress: Boolean = false,
         hasResults: Boolean = false,
         hasRecent: Boolean = false,
+        bySound: Boolean = false,
+        soundReady: Boolean = false,
     ) = searchContentMode(
         query, resultQuery, songsOnTheirWay, searchPending, lyricsPending, showProgress, hasResults, hasRecent,
+        bySound, soundReady,
     )
+
+    @Test
+    fun aSearchBySoundOffersNoTextSearchesAndWaitsForTheAnalysis() {
+        assertEquals(SearchContentMode.Blank, mode("", hasRecent = true, bySound = true, soundReady = true))
+        assertEquals(SearchContentMode.Blank, mode("rain", bySound = true))
+        assertEquals(SearchContentMode.Loading, mode("rain", songsOnTheirWay = true, bySound = true))
+        assertEquals(SearchContentMode.Loading, mode("rain", resultQuery = "", searchPending = true, bySound = true, soundReady = true))
+        assertEquals(SearchContentMode.Results, mode("rain", hasResults = true, bySound = true, soundReady = true))
+    }
 
     @Test
     fun aLibraryNotReadYetIsNotSaidToHoldNoMatch() {

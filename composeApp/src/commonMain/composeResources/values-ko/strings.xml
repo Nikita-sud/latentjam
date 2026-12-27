@@ -90,6 +90,8 @@
 
     <!-- =========================================================== for you -->
     <string name="foryou_empty">몇 곡만 들어 보면 다시 듣고 싶은 것들이 이 페이지에 쌓입니다.</string>
+    <string name="foryou_play_all">전체 재생</string>
+    <string name="foryou_resume">이어서 재생</string>
     <string name="foryou_section_continue">듣다 만 곡</string>
     <string name="foryou_section_worth_revisiting">오랫동안 듣지 않은 곡</string>
     <string name="foryou_section_worlds">나만의 믹스</string>
@@ -118,7 +120,7 @@
     </plurals>
 
     <string name="map_headline_worlds">%1$s이 %2$s으로 모였습니다. 하나를 눌러 무엇이 들어 있는지 들어 보세요.</string>
-    <string name="map_headline_worlds_partial">%2$s 중 %1$d곡이 %3$s으로 모였습니다. 하나를 눌러 무엇이 들어 있는지 들어 보세요.</string>
+    <string name="map_headline_worlds_partial">지도에 %2$s · %3$s · 그룹에 포함된 곡 %1$d곡</string>
     <string name="map_headline_plays">지도 영역 내 재생의 절반은 %1$s에서 나옵니다. 영역 내 곡의 %2$d\u0025입니다.</string>
     <string name="map_headline_never_played">지도 영역 내 %2$s 중 %1$d곡은 한 번도 듣지 않았습니다. ‘%3$s’ 영역의 %4$d\u0025가 미재생 상태입니다.</string>
     <string name="map_headline_skips">‘%1$s’에서 가장 자주 중간에 그만둡니다. 재생 시작의 %2$d\u0025.</string>
@@ -138,7 +140,8 @@
     <string name="map_empty_too_large">라이브러리에 %1$s이 있어 지도가 지금 보여줄 수 있는 %2$s보다 많습니다.</string>
 
     <string name="map_legend_selected">선택한 지역</string>
-    <string name="map_legend_rest">나머지 라이브러리</string>
+    <string name="map_legend_rest">다른 지역</string>
+    <string name="map_legend_outside">그룹 미지정</string>
     <string name="map_dot_outside_hint">가장 가까운 영역: %1$s</string>
     <string name="map_legend_never">한 번도 안 들음</string>
     <string name="map_legend_played">한 번 이상 들음</string>
@@ -161,6 +164,11 @@
     <string name="cd_shuffle_smart">SMART 셔플이 켜져 있습니다. 탭하면 변경됩니다.</string>
 
     <!-- ============================================================= search -->
+    <string name="search_by_text">텍스트로</string>
+    <string name="search_by_sound">소리로</string>
+    <string name="search_sound_placeholder">소리나 분위기를 설명해 주세요</string>
+    <string name="search_sound_hint">‘잔잔한 피아노’ 또는 ‘웅장한 오케스트라’를 입력해 보세요</string>
+    <string name="search_sound_unavailable">소리로 검색하려면 SMART로 분석한 곡이 필요합니다.</string>
     <string name="search_placeholder">곡, 아티스트 또는 가사</string>
     <string name="cd_close_search">검색 닫기</string>
     <string name="cd_clear_query">검색어 지우기</string>

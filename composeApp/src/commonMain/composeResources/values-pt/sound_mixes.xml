@@ -1,0 +1,34 @@
+<resources>
+    <string name="sound_mix_orchestral">Bandas sonoras orquestrais</string>
+    <string name="sound_mix_dance_pop">Pop para dançar</string>
+    <string name="sound_mix_acoustic">Guitarras acústicas</string>
+    <string name="sound_mix_ballads">Baladas suaves</string>
+    <string name="sound_mix_edm">Energia eletrónica</string>
+    <string name="sound_mix_downtempo">Lounge em ritmo lento</string>
+    <string name="sound_mix_jazz">Ritmos de jazz</string>
+    <string name="sound_mix_folk">Melodias tradicionais</string>
+    <string name="sound_mix_dark">Sonoridades sombrias</string>
+    <string name="sound_mix_beats">Batidas e samples</string>
+    <string name="sound_mix_groove">Groove suave</string>
+    <string name="sound_mix_dream">Sons de sonho</string>
+    <string name="sound_mix_soaring">Melodias inspiradoras</string>
+    <string name="sound_mix_piano">Piano suave</string>
+    <string name="sound_mix_ambient">Ambient etéreo</string>
+    <string name="sound_mix_synth">Pulsações de sintetizador</string>
+    <string name="sound_mix_funk">Ritmos de funk</string>
+    <string name="sound_mix_disco">Ritmos disco</string>
+    <string name="sound_mix_rock">Rock de guitarras</string>
+    <string name="sound_mix_heavy">Riffs pesados</string>
+    <string name="sound_mix_rap">Rap e batidas</string>
+    <string name="sound_mix_trap">Trap e graves</string>
+    <string name="sound_mix_club">Ritmos discoteca</string>
+    <string name="sound_mix_latin">Ritmos latinos</string>
+    <string name="sound_mix_indie">Guitarras indie</string>
+    <string name="sound_mix_soul">Vozes de soul</string>
+    <string name="sound_mix_bass">Graves explosivos</string>
+    <string name="sound_mix_breaks">Ritmos quebrados</string>
+    <string name="sound_mix_fast">Rápido e potente</string>
+    <string name="sound_mix_calm">Melodias tranquilas</string>
+    <string name="sound_mix_classical">Cordas de câmara</string>
+    <string name="sound_mix_cinematic">Suspense de cinema</string>
+</resources>

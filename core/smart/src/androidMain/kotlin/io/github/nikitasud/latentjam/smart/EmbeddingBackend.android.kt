@@ -39,7 +39,7 @@ import org.koin.dsl.module
  * - Input `waveform`: `[1, 320000]` float32 — 10 s of mono audio in `[-1, 1]`
  *   at 32 kHz. The mel frontend (Conv1d STFT) is INSIDE the graph, so this
  *   backend feeds raw waveform — no DSP to keep in sync with training.
- * - Output `embedding`: `[1, 960]` float32, L2-normalized in-graph.
+ * - Output `embedding`: `[1, 384]` float32, L2-normalized in-graph.
  *
  * ### Track pooling
  * [embed] runs up to three deterministic windows (20 % / 50 % / 80 % of the
@@ -143,12 +143,14 @@ internal class OnnxEmbeddingBackend(
     override suspend fun loadSemanticModel(): Result<Unit> {
         if (semanticSession != null) return Result.success(Unit)
         return try {
-            // The head must be the one fitted on this encoder's vectors (audit 2026-10-20 #1).
-            val fittedOn = context.assets.open(SEMANTIC_VERSION_PATH).bufferedReader().use { r ->
+            // encoder= pins the runtime pairing. fitted_encoder= records where the head was trained.
+            val pairedEncoder = context.assets.open(SEMANTIC_VERSION_PATH).bufferedReader().use { r ->
                 r.readLines().firstOrNull { it.startsWith("encoder=") }?.removePrefix("encoder=")?.trim()
             }
             val encoder = context.assets.open(EMBEDDING_VERSION_PATH).bufferedReader().use { it.readLine()?.trim() }
-            check(fittedOn == encoder) { "semantic head fitted on encoder $fittedOn, the bundled encoder is $encoder" }
+            check(!encoder.isNullOrBlank() && pairedEncoder == encoder) {
+                "semantic head paired with $pairedEncoder, the bundled encoder is $encoder"
+            }
             val semanticBytes = context.assets.open(SEMANTIC_ASSET_PATH).use { it.readExactly() }
             semanticSession = createOrtSession(semanticBytes)
             Result.success(Unit)
@@ -603,7 +605,7 @@ public actual fun smartEngineBackendModule(): Module = module {
     // Segments of the row order (SegmentedIndexStore): a library above one file's 64 MiB envelope keeps its analysis.
     single<IndexStore> {
         val context = get<Context>()
-        VersionedIndexStore("smart_index") { name ->
+        VersionedIndexStore("smart_index", replaced = REPLACED_AUDIO_VERSIONS) { name ->
             // The legacy unversioned file is read as it is; only per-encoder sets are segmented.
             if (name == "smart_index.bin") {
                 FileIndexStore(context = context, fileName = name, half = true)
@@ -643,7 +645,7 @@ public actual fun smartEngineBackendModule(): Module = module {
         io.github.nikitasud.latentjam.smart.cluster.FileRegionIdentityStore(get<android.content.Context>().filesDir)
     }
     single<IndexStore>(smartEnergyQualifier) {
-        VersionedIndexStore("smart_energy") { name -> FileIndexStore(context = get(), fileName = name) }
+        VersionedIndexStore("smart_energy", replaced = REPLACED_ENERGY_VERSIONS) { name -> FileIndexStore(context = get(), fileName = name) }
     }
     single<VectorIndex>(smartEngineBTextQualifier) {
         val dim = io.github.nikitasud.latentjam.smart.text.TextEncoder.TEXT_DIM

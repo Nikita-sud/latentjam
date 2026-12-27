@@ -4,6 +4,7 @@
  */
 package io.github.nikitasud.latentjam.smart.chain
 
+import io.github.nikitasud.latentjam.smart.AUDIO_EMBEDDING_DIM
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.ln
@@ -24,17 +25,17 @@ import kotlin.math.sin
  *
  * ### Tensor contract (fixed by the research-side export; do not drift)
  * State encoder:
- * - `history_small`  `[1, 4, 961]` — the last four plays, each 960-d audio embedding plus a trailing
+ * - `history_small`  `[1, 4, 385]` — the last four plays, each 384-d audio embedding plus a trailing
  *   `played_pct` in `[0, 1]`
- * - `history_medium` `[1, 960]` — 30-day recency-weighted centroid
- * - `history_large`  `[1, 960]` — 365-day frequency-weighted centroid
+ * - `history_medium` `[1, 384]` — 30-day recency-weighted centroid
+ * - `history_large`  `[1, 384]` — 365-day frequency-weighted centroid
  * - `time_features`  `[1, 5]` — see [timeFeatures]
  * - `session_features` `[1, 5]` — see [SESSION_FEATURES_COLD]
- * - output `[1, 960]`
+ * - output `[1, 384]`
  *
  * Scorer (semantics-aware fused graph, `scoring-semtext-v1`):
- * - `state` `[1, 1344]` = `[960-d encoder state ⊕ unit-normalized session-text-centroid 384]`
- * - `candidates` `[1, 100, 1344]` = `[960-d raw audio ⊕ unit-normalized 384-d text]`, the
+ * - `state` `[1, 768]` = `[384-d encoder state ⊕ unit-normalized session-text-centroid 384]`
+ * - `candidates` `[1, 100, 768]` = `[384-d raw audio ⊕ unit-normalized 384-d text]`, the
  *   text half zero-filled where a track has no vector (a trained text-dropout path)
  * - output `[1, 100]` raw logits
  *
@@ -48,7 +49,7 @@ import kotlin.math.sin
  */
 public interface PredictorRuntime {
 
-    /** Trailing `played_pct` slot makes a history token 961 wide. */
+    /** Trailing `played_pct` slot makes a history token 385 wide. */
     public val tokenDim: Int get() = TOKEN_DIM
 
     /** Loads both graphs. Idempotent; heavy (tens of MB). */
@@ -56,7 +57,7 @@ public interface PredictorRuntime {
 
     /**
      * @param historySmall [CONTEXT_K] × [tokenDim], flattened, oldest first
-     * @return the `[960]` state vector
+     * @return the `[384]` state vector
      */
     public fun encodeState(
         historySmall: FloatArray,
@@ -67,7 +68,7 @@ public interface PredictorRuntime {
     ): FloatArray
 
     /**
-     * @param state the fused `[SCORER_INPUT_DIM]` scorer state (`960 audio ⊕ 384 text-centroid`)
+     * @param state the fused `[SCORER_INPUT_DIM]` scorer state (`384 audio ⊕ 384 text-centroid`)
      * @param candidates [POOL_SIZE] × [SCORER_INPUT_DIM], flattened; short pools are zero-padded
      * @return [POOL_SIZE] raw logits
      */
@@ -82,16 +83,16 @@ public interface PredictorRuntime {
     public companion object {
         public const val CONTEXT_K: Int = 4
 
-        /** The 960-d audio encoder embedding — history/audio tensors and the encoder output. */
-        public const val EMBEDDING_DIM: Int = 960
+        /** The 384-d audio encoder embedding — history/audio tensors and the encoder output. */
+        public const val EMBEDDING_DIM: Int = AUDIO_EMBEDDING_DIM
         public const val TOKEN_DIM: Int = EMBEDDING_DIM + 1
         public const val POOL_SIZE: Int = 100
 
         /**
          * Fused scorer input width. The state encoder and all history/audio tensors stay
-         * [EMBEDDING_DIM] (960); ONLY the semantics-aware scorer's state and candidate rows widen to
-         * `960 audio ⊕ 384 text` = 1344 (see [ScorerPacking]). Keep these two distinct — the text
-         * half is a scorer concern and must never leak into the 960-d encoder path.
+         * [EMBEDDING_DIM] (384); ONLY the semantics-aware scorer's state and candidate rows widen to
+         * `384 audio ⊕ 384 text` = 768 (see [ScorerPacking]). Keep these two distinct — the text
+         * half is a scorer concern and must never leak into the 384-d encoder path.
          */
         public const val SCORER_INPUT_DIM: Int = ScorerPacking.INPUT_DIM
 

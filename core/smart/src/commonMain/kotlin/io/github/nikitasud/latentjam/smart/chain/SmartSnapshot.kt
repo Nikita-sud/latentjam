@@ -4,6 +4,7 @@
  */
 package io.github.nikitasud.latentjam.smart.chain
 
+import io.github.nikitasud.latentjam.smart.AUDIO_EMBEDDING_DIM
 import io.github.nikitasud.latentjam.smart.ArrayVectorRow
 import io.github.nikitasud.latentjam.smart.RowStoreFactory
 import io.github.nikitasud.latentjam.smart.StoredVectorRow
@@ -186,7 +187,7 @@ internal class SmartSnapshot private constructor(
     }
 
     companion object {
-        const val AUDIO_DIM = 960
+        const val AUDIO_DIM = AUDIO_EMBEDDING_DIM
         const val TEXT_DIM = 384
         /** Descriptor width when no track carries one; the recorded research fixtures' width. */
         const val DESCRIPTOR_DIM = 768
@@ -358,7 +359,7 @@ internal class SmartSnapshot private constructor(
          * high here and get pushed down in retrieval, which stops them acting as everyone's
          * neighbour.
          *
-         * Exact all-pairs is O(N²·D) — fine to ~1k tracks (~0.5–1 s for 810×960) but quadratic
+         * Exact all-pairs is O(N²·D) — fine to ~1k tracks (previously ~0.5–1 s for 810×960) but quadratic
          * beyond. At or below [HUB_ANCHOR_SAMPLE] the reference set is the whole corpus, so the
          * result is byte-identical to the historical exact behaviour and to the parity fixtures.
          * Above it, each row is scored against a fixed seeded sample of anchors instead —
@@ -421,7 +422,7 @@ internal class SmartSnapshot private constructor(
             return pass.finish()
         }
 
-        /** Rows scored against the anchors per pass of [computeHubPenalty]: 128 × 960 floats, half a megabyte. */
+        /** Rows scored against the anchors per pass of [computeHubPenalty]: 128 × AUDIO_DIM floats, 192 KiB at width 384. */
         internal const val HUB_ROW_BLOCK = 128
 
         /**

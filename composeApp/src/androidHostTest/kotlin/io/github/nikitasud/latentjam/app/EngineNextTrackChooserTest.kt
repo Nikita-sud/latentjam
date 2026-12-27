@@ -11,6 +11,8 @@ import io.github.nikitasud.latentjam.playback.SmartChoice
 import io.github.nikitasud.latentjam.smart.SimilarityEngine
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
+import io.github.nikitasud.latentjam.smart.personal.PersonalInputs
+import io.github.nikitasud.latentjam.smart.personal.PersonalModel
 import java.lang.reflect.Proxy
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -41,6 +43,63 @@ class EngineNextTrackChooserTest {
         val chooser = EngineNextTrackChooser(planner.engine, history)
         assertEquals(a, chooser.choose(seed, emptyList(), listOf(a, removed, b))?.track)
         assertEquals(b, chooser.choose(a, listOf(seed.id), listOf(b))?.track)
+        assertEquals(1, planner.calls)
+    }
+
+    @Test
+    fun `switching habits off or on replaces the still eligible cached tail immediately`() = runTest {
+        var habits = true
+        val planner = Planner(listOf(
+            listOf(planned[0].id, planned[1].id),
+            listOf(planned[2].id, planned[3].id),
+            listOf(planned[4].id),
+        ))
+        val chooser = EngineNextTrackChooser(
+            planner.engine, history, learnFromHabits = { habits }, personalModel = { PersonalModel.EMPTY },
+        )
+        val queue = SmartQueue(chooser, planned, track("seed"))
+        assertEquals(SmartChoice(planned[0], 1), queue.topUp())
+        habits = false
+        assertEquals(SmartChoice(planned[2], 1), queue.topUp())
+        habits = true
+        assertEquals(SmartChoice(planned[4], 1), queue.topUp())
+        assertEquals(listOf(true, false, true), planner.personal.map { it != null })
+    }
+
+    @Test
+    fun `switching favourites with habits on replans without reading the disabled hearts`() = runTest {
+        var hearts = true
+        var reads = 0
+        val planner = Planner(listOf(listOf(planned[0].id, planned[1].id), listOf(planned[2].id)))
+        val chooser = EngineNextTrackChooser(
+            planner.engine, history, learnFromHabits = { true }, personalModel = { PersonalModel.EMPTY },
+            useFavourites = { hearts },
+            favourites = {
+                reads++
+                mapOf(planned[1].id to 42L)
+            },
+        )
+        val queue = SmartQueue(chooser, planned, track("seed"))
+        assertEquals(SmartChoice(planned[0], 1), queue.topUp())
+        hearts = false
+        assertEquals(SmartChoice(planned[2], 1), queue.topUp())
+        assertEquals(setOf(planned[1].id), planner.personal.first()?.hearts)
+        assertEquals(emptySet<TrackId>(), planner.personal.last()?.hearts)
+        assertEquals(1, reads)
+    }
+
+    @Test
+    fun `switching favourites with habits off leaves the current plan intact`() = runTest {
+        var hearts = true
+        val planner = Planner(listOf(listOf(planned[0].id, planned[1].id)))
+        val chooser = EngineNextTrackChooser(
+            planner.engine, history, learnFromHabits = { false }, useFavourites = { hearts },
+            personalModel = { error("Habits are off") },
+        )
+        val queue = SmartQueue(chooser, planned, track("seed"))
+        assertEquals(SmartChoice(planned[0], 1), queue.topUp())
+        hearts = false
+        assertEquals(SmartChoice(planned[1], 2), queue.topUp())
         assertEquals(1, planner.calls)
     }
 
@@ -286,6 +345,7 @@ class EngineNextTrackChooserTest {
         val methods = mutableListOf<String>()
         val seeds = mutableListOf<TrackId>()
         val precedingIds = mutableListOf<List<TrackId>>()
+        val personal = mutableListOf<PersonalInputs?>()
         val engine = Proxy.newProxyInstance(
             SimilarityEngine::class.java.classLoader, arrayOf(SimilarityEngine::class.java),
         ) { _, method, arguments ->
@@ -295,6 +355,7 @@ class EngineNextTrackChooserTest {
             if (method.name == "continueSmartQueue") {
                 @Suppress("UNCHECKED_CAST")
                 precedingIds += arguments[5] as List<TrackId>
+                personal.add(arguments[6] as PersonalInputs?)
             }
             plans[calls++]
         } as SimilarityEngine

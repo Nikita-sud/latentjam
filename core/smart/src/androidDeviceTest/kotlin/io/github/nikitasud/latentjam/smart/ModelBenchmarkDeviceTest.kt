@@ -185,7 +185,7 @@ class ModelBenchmarkDeviceTest {
                 mapOf("waveform" to tensor(env, wave, 1, 320_000))
             },
             "universal_semantic_head.onnx" to { env ->
-                mapOf("embedding" to tensor(env, unit(960) + unit(960), 2, 960))
+                mapOf("embedding" to tensor(env, unit(384) + unit(384), 2, 384))
             },
             "text_encoder.onnx" to { env ->
                 val ids = longArrayOf(2, 1500, 3000, 47, 900, 12, 44, 1201, 77, 3)
@@ -197,25 +197,25 @@ class ModelBenchmarkDeviceTest {
                 )
             },
             "predictor_state.onnx" to { env ->
-                val small = FloatArray(4 * 961)
-                for (slot in 0 until 4) { unit(960).copyInto(small, slot * 961); small[slot * 961 + 960] = 1f }
+                val small = FloatArray(4 * 385)
+                for (slot in 0 until 4) { unit(384).copyInto(small, slot * 385); small[slot * 385 + 384] = 1f }
                 mapOf(
-                    "history_small" to tensor(env, small, 1, 4, 961),
-                    "history_medium" to tensor(env, unit(960), 1, 960),
-                    "history_large" to tensor(env, unit(960), 1, 960),
+                    "history_small" to tensor(env, small, 1, 4, 385),
+                    "history_medium" to tensor(env, unit(384), 1, 384),
+                    "history_large" to tensor(env, unit(384), 1, 384),
                     "time_features" to tensor(env, floatArrayOf(0.5f, 0.8f, -0.3f, 0.9f, 0f), 1, 5),
                     "session_features" to tensor(env, floatArrayOf(1f, 0f, 2f, 0.9f, 0.9f), 1, 5),
                 )
             },
             "predictor_scorer_n100.onnx" to { env ->
-                val candidates = FloatArray(100 * 1344)
+                val candidates = FloatArray(100 * 768)
                 for (row in 0 until 100) {
-                    unit(960).copyInto(candidates, row * 1344)
-                    unit(384).copyInto(candidates, row * 1344 + 960)
+                    unit(384).copyInto(candidates, row * 768)
+                    unit(384).copyInto(candidates, row * 768 + 384)
                 }
                 mapOf(
-                    "state" to tensor(env, unit(960) + unit(384), 1, 1344),
-                    "candidates" to tensor(env, candidates, 1, 100, 1344),
+                    "state" to tensor(env, unit(384) + unit(384), 1, 768),
+                    "candidates" to tensor(env, candidates, 1, 100, 768),
                 )
             },
         )

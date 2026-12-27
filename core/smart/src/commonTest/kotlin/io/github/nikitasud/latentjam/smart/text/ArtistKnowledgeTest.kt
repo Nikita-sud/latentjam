@@ -16,6 +16,21 @@ class ArtistKnowledgeTest {
     private val entities = MusicEntityResolver { AssetBytes.of(entityIndex("alpha" to 0, "beta" to 1, "gamma" to 2)) }
 
     @Test
+    fun `a placeholder alias cannot claim the pack entry even if the resolver knows it`() {
+        val resolver = MusicEntityResolver {
+            AssetBytes.of(entityIndex("unknown artist" to 0, "various artists" to 0, "beta" to 1, "unknown" to 0))
+        }
+        val knowledge = ArtistKnowledge(resolver) { AssetBytes.of(KnowledgePackBytes.tiny()) }
+        assertEquals(listOf(0), resolver.resolve("Unknown Artist").toList())
+        assertNull(knowledge.entity("Unknown Artist", "Various Artists"))
+        assertNull(knowledge.facts("Unknown Artist"))
+        assertNull(knowledge.descriptor("Various Artists"))
+        assertEquals(ArtistFacts("en", null), knowledge.facts("Unknown Artist", primaryArtist = "Beta"))
+        assertVector(floatArrayOf(0f, half, half, 0f), knowledge.descriptor("Various Artists", primaryArtist = "Beta"))
+        assertEquals(ArtistFacts("ro", 1980), knowledge.facts("Unknown"))
+    }
+
+    @Test
     fun `a known artist gets its entity's descriptor`() {
         val knowledge = ArtistKnowledge(entities) { AssetBytes.of(KnowledgePackBytes.tiny()) }
 

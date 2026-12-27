@@ -4,6 +4,7 @@
  */
 package io.github.nikitasud.latentjam.smart.chain
 
+import io.github.nikitasud.latentjam.smart.AUDIO_EMBEDDING_DIM
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
@@ -81,7 +82,7 @@ class ScaleReviewDeviceBenchmark {
             val input = session.inputNames.first()
             val batch = FloatArray(BATCH * SmartSnapshot.AUDIO_DIM)
             fill(batch, BATCH, SmartSnapshot.AUDIO_DIM)
-            fun once() = OnnxTensor.createTensor(env, FloatBuffer.wrap(batch), longArrayOf(BATCH.toLong(), 960)).use { t ->
+            fun once() = OnnxTensor.createTensor(env, FloatBuffer.wrap(batch), longArrayOf(BATCH.toLong(), AUDIO_EMBEDDING_DIM.toLong())).use { t ->
                 session.run(mapOf(input to t)).use { }
             }
             repeat(5) { once() }
@@ -129,7 +130,7 @@ class ScaleReviewDeviceBenchmark {
             val artist = row / 8
             val style = artist % 40
             SmartTrack(
-                TrackId(row.toString()), vector(960, style, artist, 0.08f),
+                TrackId(row.toString()), vector(AUDIO_EMBEDDING_DIM, style, artist, 0.08f),
                 text = vector(384, style, artist, 0.1f), descriptor = vector(384, style, artist, 0.05f),
                 energy = 0.5f + noise() * 0.4f,
                 meta = TrackMeta("Title $row", "Artist $artist", "Album ${row / 12}", "Style $style", 1990 + style % 30),

@@ -40,10 +40,19 @@ def case(name, model, inputs, source):
 
 library = args.listener_vectors
 if library:
-    audio = np.fromfile(library/'audio.f32', dtype='<f4').reshape(-1,960)
+    expected = (REPO / 'androidApp/src/main/assets/ml/embedding_version.txt').read_text().strip()
+    version = library / 'embedding_version.txt'
+    if not version.is_file() or version.read_text().strip() != expected:
+        raise ValueError(f'Listener vectors need the matching encoder version {expected}')
+    rows = library / 'audio.f32'
+    if rows.stat().st_size % (384 * 4):
+        raise ValueError('Expected whole 384-dimensional float32 rows')
+    audio = np.fromfile(rows, dtype='<f4').reshape(-1, 384)
+    if len(audio) < 16 or not np.allclose(np.linalg.norm(audio, axis=1), 1.0, atol=0.002):
+        raise ValueError('Need at least 16 finite unit audio embeddings')
     vector_source = 'Provided library embeddings'
 else:
-    audio = unit(rng.standard_normal((128,960)))
+    audio = unit(rng.standard_normal((128, 384)))
     vector_source = 'Synthetic normalized embeddings'
 for i, n in enumerate([1,4,16]):
     case(f'semantic{i}', 'universal_semantic_head', {'embedding': audio[rng.choice(len(audio),n,False)]}, vector_source)

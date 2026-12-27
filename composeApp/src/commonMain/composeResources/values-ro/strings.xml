@@ -99,6 +99,8 @@
 
     <!-- =========================================================== for you -->
     <string name="foryou_empty">Ascultă câteva piese și pagina asta se va umple cu lucruri la care merită să revii.</string>
+    <string name="foryou_play_all">Redă tot</string>
+    <string name="foryou_resume">Reia</string>
     <string name="foryou_section_continue">Neterminate</string>
     <string name="foryou_section_worth_revisiting">Neascultate de mult</string>
     <string name="foryou_section_worlds">Mixurile tale</string>
@@ -133,7 +135,7 @@
     </plurals>
 
     <string name="map_headline_worlds">%1$s se așază în %2$s. Atinge una ca să auzi ce e în ea.</string>
-    <string name="map_headline_worlds_partial">%1$d din %2$s se așază în %3$s. Atinge una ca să auzi ce e în ea.</string>
+    <string name="map_headline_worlds_partial">Pe hartă sunt %2$s · %3$s · %1$d în grupuri</string>
     <string name="map_headline_plays">În regiunile hărții, jumătate din redări provin din %1$s — %2$d\u0025 din piesele lor.</string>
     <string name="map_headline_never_played">În regiunile hărții, nu ai ascultat niciodată %1$d din %2$s. Regiunea „%3$s” este neascultată în proporție de %4$d\u0025.</string>
     <string name="map_headline_skips">Aici renunți cel mai des: „%1$s” — %2$d\u0025 din porniri.</string>
@@ -153,7 +155,8 @@
     <string name="map_empty_too_large">Biblioteca ta are %1$s — mai mult decât %2$s pe care harta le poate afișa acum.</string>
 
     <string name="map_legend_selected">regiunea selectată</string>
-    <string name="map_legend_rest">restul bibliotecii</string>
+    <string name="map_legend_rest">alte regiuni</string>
+    <string name="map_legend_outside">fără grup</string>
     <string name="map_dot_outside_hint">Cea mai apropiată regiune: %1$s</string>
     <string name="map_legend_never">neascultate</string>
     <string name="map_legend_played">ascultate cel puțin o dată</string>
@@ -175,6 +178,11 @@
     <string name="cd_shuffle_smart">Redarea aleatorie SMART este activată. Atinge pentru a schimba.</string>
 
     <!-- ============================================================= search -->
+    <string name="search_by_text">După text</string>
+    <string name="search_by_sound">După sunet</string>
+    <string name="search_sound_placeholder">Descrie sunetul sau atmosfera</string>
+    <string name="search_sound_hint">Încearcă „pian delicat” sau „orchestră epică”</string>
+    <string name="search_sound_unavailable">Căutarea după sunet necesită piese analizate de SMART.</string>
     <string name="search_placeholder">Piesă, artist sau versuri</string>
     <string name="cd_close_search">Închide căutarea</string>
     <string name="cd_clear_query">Șterge căutarea</string>

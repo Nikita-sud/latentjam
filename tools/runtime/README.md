@@ -154,8 +154,12 @@ python tools/runtime/prepare_parity_fixtures.py \
   --audio /path/to/track.mp3
 ```
 
-`--listener-vectors` is optional; it expects `audio.f32` (960 columns).
-Without it, normalized synthetic vectors are used. Repeat `--audio` to add
+The optional `--listener-vectors` directory contains `audio.f32` with at least 16
+normalized, little-endian float32 rows of 384 columns, and the `embedding_version.txt`
+from the encoder that produced the vectors. This preview expects `s384-c62500-qat-b32-v2`
+(2,994,310-byte S384-C with quantization-aware training). Recompute A0 and previous S384-C
+PTQ vectors, including those already 384 columns wide. Omit this parameter for deterministic
+synthetic inputs. Repeat `--audio` to add
 real ten-second excerpts; these require `ffmpeg` and at least 30 seconds of
 audio. Synthetic cases cover three semantic batch sizes, text lengths
 3/12/32/48 and three waveforms. All fixture hashes are recorded.

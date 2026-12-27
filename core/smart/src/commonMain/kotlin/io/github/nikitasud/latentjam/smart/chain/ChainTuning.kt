@@ -119,6 +119,8 @@ internal data class ChainTuning(
     val personal: PersonalTerm? = null,
     /** Engine B: theme on a fixed scale, artist-free semantic text when snapshot carries it. */
     val engineB: Boolean = false,
+    /** Use joint sound and metadata evidence only for the first playback plan after a track selection. */
+    val openingAffinity: Boolean = false,
 )
 
 /**

@@ -9,6 +9,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class VersionedIndexStoreTest {
     /** Files by name, each holding one version's snapshot (a load of another version reads nothing, as on disk). */
@@ -21,6 +22,34 @@ class VersionedIndexStoreTest {
     }
 
     private fun row(x: Float) = mapOf(TrackId("t") to floatArrayOf(x))
+
+    @Test
+    fun savingAnotherEncoderPreservesAnUnmigratedLegacySnapshotForRollback() = runTest {
+        files["smart_index.bin"] = "previous" to row(1f)
+        val store = VersionedIndexStore("smart_index", store = ::file)
+        assertNull(store.load("current"))
+        store.saveSnapshot("current", StoredIndexSnapshot(row(2f)))
+        val restart = VersionedIndexStore("smart_index", store = ::file)
+        assertNotNull(restart.loadRows("previous") { _, _, _ -> })
+        restart.save("current", row(3f))
+        assertEquals("previous", files["smart_index.bin"]?.first)
+        restart.save("previous", row(1f))
+        assertNull(files["smart_index.bin"])
+    }
+
+    @Test
+    fun resetOnlyDeletesNamedVersionsEvenIfOthersWereOpened() = runTest {
+        files["smart_index.bin"] = "unrelated-legacy" to row(1f)
+        val store = VersionedIndexStore("smart_index", store = ::file)
+        store.save("previous", row(2f))
+        store.save("previous-preview", row(5f))
+        store.save("current", row(3f))
+        store.save("unrelated", row(4f))
+        store.clearAnalysisVersions("current", listOf("previous", "previous-preview"))
+        assertEquals(setOf("smart_index.bin", "smart_index.unrelated.bin"), files.keys)
+        store.clearAnalysisVersions("current", listOf("unrelated-legacy"))
+        assertEquals(setOf("smart_index.unrelated.bin"), files.keys)
+    }
 
     @Test
     fun twoEncodersKeepTheirOwnVectorsAndTheLegacyFileIsAdoptedThenRetired() = runTest {
@@ -49,6 +78,18 @@ class VersionedIndexStoreTest {
         assertEquals(setOf("smart_index.A.bin", "smart_index.C.bin"), files.keys)
         store.save("B", row(2f))
         assertEquals(setOf("smart_index.B.bin", "smart_index.C.bin"), files.keys)
+    }
+
+    @Test
+    fun theFirstSaveOfThisModelDropsWhatEveryEarlierReleaseKept() = runTest {
+        for ((base, versions) in listOf("smart_index" to REPLACED_AUDIO_VERSIONS, "smart_energy" to REPLACED_ENERGY_VERSIONS)) {
+            files.clear()
+            files["$base.bin"] = "an older encoder" to row(1f)
+            for (version in versions) files[VersionedIndexStore.fileNameFor(base, version)] = version to row(2f)
+            VersionedIndexStore(base, replaced = versions, store = ::file).save("current", row(3f))
+            assertEquals(setOf("$base.current.bin"), files.keys)
+        }
+        assertTrue(AUDIO_MODEL_VERSION !in REPLACED_AUDIO_VERSIONS && AUDIO_ENERGY_VERSION !in REPLACED_ENERGY_VERSIONS)
     }
 
     /** A store that only streams: a whole-snapshot load fails the test. [damagedAfter] rows, then damage (null). */

@@ -24,7 +24,7 @@ class HalfVectorsMeasureTest {
     @Test
     fun tenThousandSongs() = runBlocking {
         val n = 10_000
-        val dim = 960
+        val dim = AUDIO_EMBEDDING_DIM
         val random = Random(9)
         // Clustered unit vectors, as an audio encoder gives: 200 centres, each song near one.
         val centres = Array(200) { FloatArray(dim) { (random.nextDouble() * 2 - 1).toFloat() } }

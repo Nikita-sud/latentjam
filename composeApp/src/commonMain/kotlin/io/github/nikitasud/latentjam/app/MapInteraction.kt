@@ -81,3 +81,10 @@ internal suspend fun PointerInputScope.detectMapTransformGestures(
         }
     } while (event.changes.any { it.pressed })
 }
+
+/** Saved pan is a fraction of the plot. Reveal the requested dot even after returning from a zoomed tab. */
+internal fun mapFocusViewport(dot: MapDot, previousZoom: Float): MapViewport {
+    val zoom = previousZoom.coerceIn(2.75f, 6f)
+    fun center(value: Float): Float = (0.5f - value * zoom).coerceIn(1f - zoom, 0f)
+    return MapViewport(zoom, center(dot.x), center(dot.y))
+}

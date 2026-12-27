@@ -125,7 +125,7 @@ internal class SmartNeverStopsTest {
         text: FakeIndexStore = FakeIndexStore(),
     ): DefaultSimilarityEngine {
         val engine = DefaultSimilarityEngine(
-            backend = FakeEmbeddingBackend(), index = InMemoryVectorIndex(960), store = audio,
+            backend = FakeEmbeddingBackend(), index = InMemoryVectorIndex(AUDIO_EMBEDDING_DIM), store = audio,
             config = APP_LIKE, dispatcher = Dispatchers.Default,
             textEncoder = TestTextEncoder(), textIndex = InMemoryVectorIndex(384), textStore = text,
         )
@@ -170,10 +170,10 @@ internal class SmartNeverStopsTest {
         )
     }
 
-    private fun vector(i: Int) = FloatArray(960).also {
-        it[i % 960] = 1f
-        it[(i * 31 + 17) % 960] += 0.3f
-        it[(i / 40) % 960] += 0.5f
+    private fun vector(i: Int) = FloatArray(AUDIO_EMBEDDING_DIM).also {
+        it[i % AUDIO_EMBEDDING_DIM] = 1f
+        it[(i * 31 + 17) % AUDIO_EMBEDDING_DIM] += 0.3f
+        it[(i / 40) % AUDIO_EMBEDDING_DIM] += 0.5f
     }
 
     private companion object {
@@ -185,7 +185,7 @@ internal class SmartNeverStopsTest {
 
         /** What AppGraph builds, less its assets: judged scoring, artist sets, queue classes, the theme, the kept hub. */
         val APP_LIKE = SmartEngineConfig(
-            embeddingDim = 960,
+            embeddingDim = AUDIO_EMBEDDING_DIM,
             modelVersion = MODEL,
             continueAfterExhaustion = true,
             judgedScoring = true,

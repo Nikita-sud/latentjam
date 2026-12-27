@@ -81,6 +81,8 @@ class EngineNextTrackChooser(
     /** The queued prefix distinguishes a continuation from a new start at the same track. */
     private var expectedPrecedingIds: List<TrackId> = emptyList()
     private var plannedWithGroups: List<Set<TrackId>> = emptyList()
+    private var plannedWithHabits = false
+    private var plannedWithFavourites = false
 
     /** Artists of the last few continuations, so a run of them cannot become an album dump. */
     private val recentContinuationArtists = ArrayDeque<String>()
@@ -101,11 +103,15 @@ class EngineNextTrackChooser(
             // and they survive the listener's edits to the upcoming tracks (continuesSmartPlan).
             planned.clear()
         }
-        // Marking or unmarking a playlist takes effect on the NEXT hop, not after the previous
-        // plan (up to CHAIN_LENGTH tracks) has run dry — the stale plan is discarded.
+        // Check the policy before serving even one cached slot. Use the same snapshot when
+        // building the plan, since reading the history and model can suspend.
         val groups = companionGroups()
-        if (groups != plannedWithGroups) {
+        val habits = learnFromHabits()
+        val hearts = habits && useFavourites()
+        if (groups != plannedWithGroups || habits != plannedWithHabits || hearts != plannedWithFavourites) {
             plannedWithGroups = groups
+            plannedWithHabits = habits
+            plannedWithFavourites = hearts
             planned.clear()
         }
         suspend fun nextPlanned(): SmartChoice? {
@@ -133,12 +139,12 @@ class EngineNextTrackChooser(
             // after replacing the previous queue. The engine checks the preceding queued tracks
             // before carrying a walk; an unrelated seed starts fresh there.
             // "Learn from my habits" off: no personal inputs, so the chain is the shipped one (CORE).
-            val personal = personalModel?.takeIf { learnFromHabits() }?.let { build ->
+            val personal = personalModel?.takeIf { habits }?.let { build ->
                 build(library().ifEmpty { candidates + current })
             }?.let { model ->
                 PersonalInputs(
                     model = model,
-                    hearts = if (useFavourites()) favourites().keys else emptySet(),
+                    hearts = if (hearts) favourites().keys else emptySet(),
                     playlists = personalPlaylists().map { it.toSet() },
                     onPersonalChanged = { personalChanged = it },
                     artistTerm = personalArtistTerm,

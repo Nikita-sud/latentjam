@@ -616,16 +616,16 @@ internal class SmartPressFootprintTest {
         if (values == null) "null" else "${values.count { it }}/${values.size}:" + fnv { values.forEach { byte(if (it) 1 else 0) } }
 
     private companion object {
-        // Recorded on fix/low-memory-launch (10d997b1), where the engine copied every row out of both
-        // indexes and the snapshot kept those copies and the decoded descriptors for its lifetime.
+        // Independent baseline from v0.9.9 with only the snapshot, scorer and predictor widths
+        // set to 384. The fixture draws fewer audio samples. All non-audio rows remain identical.
         val RECORDED_FIRST_SNAPSHOT = """
             size=1100
             ids=20b983bccbb82217
             energy=53b4618bdf687be2
-            rawAudio=1056000:aa0581cd6e317998
-            centeredAudio=1056000:43af54e706928b34
-            hubPenalty=1100:7dbc15cd62357426
-            typicality=1100:1d61bfa0f90cb040
+            rawAudio=422400:58e66cddc372b641
+            centeredAudio=422400:96bf99a199fe29c6
+            hubPenalty=1100:3d90077f12a155a6
+            typicality=1100:18851cd038e54bae
             centeredText=422400:680ecd119088f9ee
             hasText=1056/1100:50c93651befb3c45
             rawText=422400:b0c16aec78ea6922
@@ -638,10 +638,10 @@ internal class SmartPressFootprintTest {
             size=1004
             ids=1c2f678a39cbb857
             energy=86315682949ace46
-            rawAudio=963840:c2b9a9ea55e54b1f
-            centeredAudio=963840:28cf7f3f8d0252ea
-            hubPenalty=1004:e3f3cbbdc6fc988e
-            typicality=1004:db9512c85be2b51e
+            rawAudio=385536:a936d89275312753
+            centeredAudio=385536:6ab41528ca89e053
+            hubPenalty=1004:260478b2889dd3e7
+            typicality=1004:f7fa3ae39cf17c53
             centeredText=385536:7938ef89bc340844
             hasText=964/1004:923d8d45e328dc59
             rawText=385536:fd7d97554967899
@@ -650,17 +650,12 @@ internal class SmartPressFootprintTest {
             hasDescriptor=961/1004:38536dbd15782020
         """.trimIndent()
 
-        // 0.9.4 (docs/review-0.9.4.md): the judged start changed with ChainConfig.HUB_PENALTY_BETA 1.0 → 0.25, the
-        // judged top-up with it and with the pack-language sets (TrackMeta.artistLanguages: the fixture's known
-        // artists carry pack languages). Both pieces reverted give the 0.9.3 queues back; queue hygiene, genre sets
-        // and the artist-key union do not move these queues. The plain chain's three are unchanged. Review round 2: the
-        // languages compare by script when either side has no pack language (rule K), which moved the top-up again.
         val RECORDED_QUEUES = listOf(
-            "plain 3: t1000 t0210 t0199 t0304 t0610 t0965 t0665 t0984 t0057 t0080 t0781 t0016",
-            "plain 404: t0296 t0548 t0932 t0351 t0678 t0647 t0677 t0970 t0393 t0457 t0624 t0632",
-            "plain 777: t0142 t0906 t0973 t1091 t0857 t0246 t0444 t0134 t0582 t0122 t0921 t0837",
-            "judged start: t0931 t0449 t0715 t0983 t0416 t0600 t0105 t0834 t0710 t0167 t0997 t0042",
-            "judged top-up: t0154 t0676 t0445 t0720 t0021 t0256 t0828 t0130 t0590 t0361 t0439 t0171",
+            "plain 3: t1012 t0057 t0851 t0707 t0466 t0387 t0819 t0175 t0510 t0861 t0053 t0712",
+            "plain 404: t0767 t0133 t0701 t0889 t0647 t0086 t0418 t0279 t0257 t0656 t0467 t1033",
+            "plain 777: t0895 t0170 t0722 t0420 t0039 t0947 t0487 t0157 t0298 t0693 t0587 t0859",
+            "judged start: t0931 t0459 t0749 t0608 t0982 t0451 t0109 t0470 t0005 t0382 t0846 t0825",
+            "judged top-up: t0240 t0977 t0582 t0644 t0828 t0673 t0309 t0857 t0214 t0211 t0422 t0830",
         )
 
         /** ±1/16, ±1/8 and 0 as FP16 bit patterns: exact, so the decoded floats are too. */

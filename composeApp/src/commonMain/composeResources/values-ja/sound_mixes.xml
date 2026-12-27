@@ -1,0 +1,34 @@
+<resources>
+    <string name="sound_mix_orchestral">オーケストラの劇伴</string>
+    <string name="sound_mix_dance_pop">ダンスポップ</string>
+    <string name="sound_mix_acoustic">アコースティックギター</string>
+    <string name="sound_mix_ballads">優しいバラード</string>
+    <string name="sound_mix_edm">疾走感あふれるEDM</string>
+    <string name="sound_mix_downtempo">ダウンテンポなラウンジ</string>
+    <string name="sound_mix_jazz">ジャズのグルーヴ</string>
+    <string name="sound_mix_folk">民謡の調べ</string>
+    <string name="sound_mix_dark">ダークな音色</string>
+    <string name="sound_mix_beats">ビートとサンプリング</string>
+    <string name="sound_mix_groove">心地よいグルーヴ</string>
+    <string name="sound_mix_dream">まどろみのサウンド</string>
+    <string name="sound_mix_soaring">心弾むメロディー</string>
+    <string name="sound_mix_piano">静かなピアノ</string>
+    <string name="sound_mix_ambient">浮遊感のあるアンビエント</string>
+    <string name="sound_mix_synth">シンセの鼓動</string>
+    <string name="sound_mix_funk">ファンクのリズム</string>
+    <string name="sound_mix_disco">ディスコビート</string>
+    <string name="sound_mix_rock">ギターロック</string>
+    <string name="sound_mix_heavy">重厚なリフ</string>
+    <string name="sound_mix_rap">ラップとビート</string>
+    <string name="sound_mix_trap">トラップの低音</string>
+    <string name="sound_mix_club">クラブビート</string>
+    <string name="sound_mix_latin">ラテンのリズム</string>
+    <string name="sound_mix_indie">インディーギター</string>
+    <string name="sound_mix_soul">ソウルボーカル</string>
+    <string name="sound_mix_bass">ベースドロップ</string>
+    <string name="sound_mix_breaks">ブレイクビーツ</string>
+    <string name="sound_mix_fast">速く激しく</string>
+    <string name="sound_mix_calm">穏やかなメロディー</string>
+    <string name="sound_mix_classical">弦楽アンサンブル</string>
+    <string name="sound_mix_cinematic">緊迫の映画音楽</string>
+</resources>

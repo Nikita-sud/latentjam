@@ -97,7 +97,7 @@ public final class OrtParity {
                     } catch (OrtException expected) { rejected = true; }
                     System.out.println("invalid_shape_rejected\t" + rejected);
                 }
-                try (OnnxTensor valid = OnnxTensor.createTensor(env, FloatBuffer.wrap(new float[960]), new long[]{1,960});
+                try (OnnxTensor valid = OnnxTensor.createTensor(env, FloatBuffer.wrap(new float[384]), new long[]{1,384});
                      OrtSession.Result ignored = semantic.run(Collections.singletonMap("embedding", valid))) {
                     System.out.println("recovery_after_error\ttrue");
                 }

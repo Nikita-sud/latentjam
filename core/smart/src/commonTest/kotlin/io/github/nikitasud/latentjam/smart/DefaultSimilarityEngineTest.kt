@@ -2148,6 +2148,101 @@ internal class DefaultSimilarityEngineTest {
         override fun close(): Unit = Unit
     }
 
+    @Test
+    fun `placeholder migration retains unrelated rows removes empty rows and encodes changed text just once`() = runTest {
+        val dim = SmartSnapshot.AUDIO_DIM
+        fun track(key: String, artist: String, genre: String) = TrackDescriptor(
+            id = TrackId(key), audioUri = "test://$key", title = "Track 01", artist = artist, genre = genre,
+        )
+        val kept = track("kept", "Band", "Rock")
+        val edited = track("edited", "Solo", "Unknown")
+        val blank = track("blank", "Неизвестный исполнитель", "Other")
+        val library = listOf(kept, edited, blank)
+        val audioMap = library.withIndex().associateTo(mutableMapOf()) { (i, t) ->
+            t.id to FloatArray(dim) { d -> if (d == i) 1f else 0.01f }
+        }
+        // A real disk snapshot keeps only the digest of the previous encoder input.
+        fun legacy(suffix: String, inputs: List<String>) = FakeIndexStore().apply {
+            val version = TEXT_INDEX_VERSION + suffix
+            snapshots[version] = library.associate { t ->
+                t.id to FloatArray(TextEncoder.TEXT_DIM).also { it[5] = 1f }
+            }
+            identitySnapshots[version] = library.zip(inputs).associate { (t, input) ->
+                t.id to IdentityDigests.tokenOf("text-v3$suffix|${input.length}:$input")
+            }
+        }
+        val text = legacy("", listOf("Rock; Band", "Unknown; Solo", "Other; Неизвестный исполнитель; russian"))
+        val sem = legacy("-b", listOf("Rock", "Unknown", "Other; russian"))
+        val audio = FakeIndexStore()
+        repeat(2) { pass ->
+            val encoder = FakeTextEncoder()
+            val backend = FakeEmbeddingBackend(audioMap)
+            val engine = DefaultSimilarityEngine(
+                backend = backend,
+                index = InMemoryVectorIndex(dim),
+                store = audio,
+                config = SmartEngineConfig(embeddingDim = dim, modelVersion = "tag-guard", engineB = true, artistSets = true),
+                dispatcher = Dispatchers.Default.limitedParallelism(1, "tag-guard"),
+                textEncoder = encoder,
+                textIndex = InMemoryVectorIndex(TextEncoder.TEXT_DIM),
+                textStore = text,
+                semTextStore = sem,
+            )
+            engine.initialize()
+            engine.synchronizeLibrary(library)
+            assertEquals(if (pass == 0) setOf(kept.id) else setOf(kept.id, edited.id), engine.metadataVectors().keys)
+            assertEquals(if (pass == 0) 1 else 0, engine.ensureMetadataVectors(library))
+            assertEquals(setOf(kept.id, edited.id), text.snapshots.getValue(TEXT_INDEX_VERSION).keys)
+            assertEquals(setOf(kept.id), sem.snapshots.getValue("$TEXT_INDEX_VERSION-b").keys)
+            assertEquals(1f, engine.metadataVectors().getValue(kept.id)[5])
+            engine.indexLibrary(library)
+            assertEquals(if (pass == 0) library.size else 0, backend.embedCalls)
+            assertEquals(if (pass == 0) listOf("Solo") else emptyList(), encoder.encodedMetadata)
+            val snapshot = assertNotNull(engine.smartSnapshot(emptyList()))
+            val row = snapshot.rowOf(blank.id)
+            assertFalse(assertNotNull(snapshot.hasText)[row])
+            assertEquals("en", snapshot.tracks[row].meta.language)
+        }
+    }
+
+    @Test
+    fun `a placeholder display tag preserves facts of a separately credited real primary artist`() = runTest {
+        val resolver = MusicEntityResolver {
+            AssetBytes.of(EntityIndexBytes.of("unknown artist" to intArrayOf(1), "alpha" to intArrayOf(0), entityCount = 3))
+        }
+        val dim = SmartSnapshot.AUDIO_DIM
+        val encoder = FakeTextEncoder()
+        val unknown = TrackDescriptor(id = TrackId("a"), audioUri = "test://a", artist = "Unknown Artist", genre = "Rock")
+        val credited = unknown.copy(id = TrackId("b"), audioUri = "test://b", artists = listOf("Alpha"))
+        val engine = DefaultSimilarityEngine(
+            backend = FakeEmbeddingBackend(mutableMapOf(
+                unknown.id to FloatArray(dim) { if (it == 0) 1f else 0f },
+                credited.id to FloatArray(dim) { if (it == 1) 1f else 0f },
+            )),
+            index = InMemoryVectorIndex(dim),
+            store = FakeIndexStore(),
+            config = SmartEngineConfig(embeddingDim = dim, modelVersion = "separate-credit", engineB = true, artistSets = true),
+            dispatcher = Dispatchers.Default.limitedParallelism(1, "separate-credit"),
+            textEncoder = encoder,
+            textIndex = InMemoryVectorIndex(TextEncoder.TEXT_DIM),
+            textStore = FakeIndexStore(),
+            semTextStore = FakeIndexStore(),
+            artistKnowledge = ArtistKnowledge(resolver) { AssetBytes.of(KnowledgePackBytes.tiny()) },
+        )
+        engine.initialize()
+        engine.indexLibrary(listOf(unknown, credited))
+        // No literal display artist remains, so both indexes can reuse the same encoding.
+        assertEquals(listOf("Rock", "Rock; romanian; 1980s"), encoder.encodedMetadata.sorted())
+        val snapshot = assertNotNull(engine.smartSnapshot(emptyList()))
+        val a = snapshot.rowOf(unknown.id)
+        val b = snapshot.rowOf(credited.id)
+        assertTrue(snapshot.tracks[a].meta.artistLanguages.isNullOrEmpty())
+        assertEquals(setOf("ro"), snapshot.tracks[b].meta.artistLanguages)
+        val descriptors = assertNotNull(snapshot.hasDescriptor)
+        assertFalse(descriptors[a])
+        assertTrue(descriptors[b])
+    }
+
     private class FakeTextEncoder : TextEncoder {
         val encodedMetadata = mutableListOf<String>()
         override suspend fun load(): Result<Unit> = Result.success(Unit)
@@ -2610,4 +2705,58 @@ internal class DefaultSimilarityEngineTest {
         val snapAfterEdits = assertNotNull(eng.smartSnapshot(emptyList()))
         assertNotNull(snapAfterEdits.semanticText, "tag edits, blanked tags, and new imports must keep Engine B active")
     }
+
+    @Test
+    fun `only a fresh SMART playback protects the opening order after a cache miss`() = runTest {
+        val dim = SmartSnapshot.AUDIO_DIM
+        val tracks = (0 until 72).map { i ->
+            TrackDescriptor(
+                id = TrackId("opening$i"), audioUri = "test://opening$i",
+                title = "Song $i", artist = "Artist $i", genre = if (i % 2 == 0) "Disco" else "Rock",
+            )
+        }
+        val random = kotlin.random.Random(42)
+        val audio = tracks.associateTo(mutableMapOf()) { track ->
+            track.id to FloatArray(dim) { if (it < 12) random.nextFloat() - 0.5f else 0f }
+        }
+        val engine = DefaultSimilarityEngine(
+            backend = FakeEmbeddingBackend(audio),
+            index = InMemoryVectorIndex(dim = dim),
+            store = FakeIndexStore(),
+            config = SmartEngineConfig(
+                embeddingDim = dim, modelVersion = "opening", engineB = true,
+                continueAfterExhaustion = true, judgedScoring = true,
+            ),
+            dispatcher = Dispatchers.Default.limitedParallelism(1),
+            textEncoder = FakeTextEncoder(),
+            textIndex = InMemoryVectorIndex(dim = TextEncoder.TEXT_DIM),
+            textStore = FakeIndexStore(),
+            semTextStore = FakeIndexStore(),
+        )
+        engine.initialize()
+        engine.indexLibrary(tracks)
+        assertNotNull(engine.smartSnapshot(emptyList())?.semanticText)
+        // A smooth unrestricted route can already agree with the protected one. Exercise several
+        // seeds and require a difference in the protected prefix, independent of later smoothing.
+        var distinctOpening = false
+        for (seed in tracks.take(6)) {
+            val previous = listOf(TrackId("earlier"))
+            suspend fun play(before: List<TrackId>, groups: List<Set<TrackId>> = emptyList()): List<TrackId> {
+                engine.forgetWalks()
+                return engine.continueSmartQueue(seed, tracks, 12, emptyList(), groups, precedingTrackIds = before)
+            }
+            val unrestricted = engine.smartQueue(seed, tracks, length = 12, history = emptyList())
+            val opening = play(emptyList())
+            assertEquals(12, opening.size)
+            assertEquals(unrestricted.toSet(), opening.toSet())
+            if (opening.take(5) != unrestricted.take(5)) distinctOpening = true
+            assertEquals(unrestricted, play(previous))
+            assertEquals(opening, play(emptyList(), listOf(setOf(TrackId("other1"), TrackId("other2")))))
+            val marked = listOf(setOf(seed.id, opening[2], opening[3]))
+            assertEquals(play(previous, marked), play(emptyList(), marked))
+        }
+        assertTrue(distinctOpening)
+        engine.release()
+    }
+
 }

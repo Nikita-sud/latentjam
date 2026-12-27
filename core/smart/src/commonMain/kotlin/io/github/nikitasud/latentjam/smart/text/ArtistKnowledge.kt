@@ -96,7 +96,7 @@ public class ArtistKnowledge(
         primaryArtist: String?,
         read: (IntArray, String) -> T?,
     ): T? = listOfNotNull(artist, primaryArtist?.takeIf { it != artist })
-        .filter(String::isNotBlank)
+        .filter { TrustedMetadata.artist(it) != null }
         .firstNotNullOfOrNull { name -> entities.resolve(name).takeIf(IntArray::isNotEmpty)?.let { read(it, name) } }
 }
 

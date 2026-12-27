@@ -262,11 +262,13 @@ class MapTabTest {
         val width = 800
         val height = 600
         val zoom = 2f
-        val panX = 50f
+        // Pan is constrained to [(1 - zoom) * width, 0]. A positive pan puts the tap beyond the canvas.
+        val panX = -50f
         val panY = -20f
 
         val tap = screenPosition(target, width.toFloat(), height.toFloat(), zoom, panX, panY)
 
+        assertEquals(Offset(750f, 580f), tap)
         val found = nearest(
             listOf(decoy, target),
             tap,

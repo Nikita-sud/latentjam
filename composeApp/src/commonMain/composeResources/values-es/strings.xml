@@ -101,6 +101,8 @@
 
     <!-- =========================================================== for you -->
     <string name="foryou_empty">Reproduce algunas canciones y esta página se llenará de cosas a las que merece la pena volver.</string>
+    <string name="foryou_play_all">Escuchar todo</string>
+    <string name="foryou_resume">Reanudar</string>
     <string name="foryou_section_continue">Sin terminar</string>
     <string name="foryou_section_worth_revisiting">Hace tiempo que no los escuchas</string>
     <string name="foryou_section_worlds">Tus mixes</string>
@@ -132,7 +134,7 @@
     </plurals>
 
     <string name="map_headline_worlds">El mapa agrupa %1$s en %2$s. Toca una para escuchar lo que hay dentro.</string>
-    <string name="map_headline_worlds_partial">El mapa agrupa %1$d de %2$s en %3$s. Toca una para escuchar lo que hay dentro.</string>
+    <string name="map_headline_worlds_partial">%2$s en el mapa · %3$s · %1$d en grupos</string>
     <string name="map_headline_plays">En las regiones del mapa, la mitad de las reproducciones viene de %1$s: el %2$d\u0025 de sus pistas.</string>
     <string name="map_headline_never_played">En las regiones del mapa, nunca has reproducido %1$d de %2$s. «%3$s» sigue sin escuchar en un %4$d\u0025.</string>
     <string name="map_headline_skips">Es en «%1$s» donde más abandonas: el %2$d\u0025 de las reproducciones que empiezas.</string>
@@ -152,7 +154,8 @@
     <string name="map_empty_too_large">Tu biblioteca tiene %1$s: más de %2$s que el mapa puede mostrar ahora mismo.</string>
 
     <string name="map_legend_selected">región seleccionada</string>
-    <string name="map_legend_rest">resto de la biblioteca</string>
+    <string name="map_legend_rest">otras regiones</string>
+    <string name="map_legend_outside">sin grupo</string>
     <string name="map_dot_outside_hint">Región más cercana: %1$s</string>
     <string name="map_legend_never">nunca reproducidas</string>
     <string name="map_legend_played">reproducidas al menos una vez</string>
@@ -175,6 +178,11 @@
     <string name="cd_shuffle_smart">La reproducción aleatoria SMART está activada. Toca para cambiar.</string>
 
     <!-- ============================================================= search -->
+    <string name="search_by_text">Por texto</string>
+    <string name="search_by_sound">Por sonido</string>
+    <string name="search_sound_placeholder">Describe el sonido o el ambiente</string>
+    <string name="search_sound_hint">Prueba con «piano suave» u «orquesta épica»</string>
+    <string name="search_sound_unavailable">La búsqueda por sonido requiere canciones analizadas por SMART.</string>
     <string name="search_placeholder">Canción, artista o letra</string>
     <string name="cd_close_search">Cerrar la búsqueda</string>
     <string name="cd_clear_query">Borrar el texto de búsqueda</string>

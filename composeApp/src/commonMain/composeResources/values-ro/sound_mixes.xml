@@ -1,0 +1,34 @@
+<resources>
+    <string name="sound_mix_orchestral">Coloane sonore orchestrale</string>
+    <string name="sound_mix_dance_pop">Pop de dans</string>
+    <string name="sound_mix_acoustic">Chitare acustice</string>
+    <string name="sound_mix_ballads">Balade tandre</string>
+    <string name="sound_mix_edm">Energie electronică</string>
+    <string name="sound_mix_downtempo">Lounge în ritm lent</string>
+    <string name="sound_mix_jazz">Ritmuri de jazz</string>
+    <string name="sound_mix_folk">Melodii populare</string>
+    <string name="sound_mix_dark">Sonorități întunecate</string>
+    <string name="sound_mix_beats">Beat-uri și sample-uri</string>
+    <string name="sound_mix_groove">Ritmuri line</string>
+    <string name="sound_mix_dream">Sunete de vis</string>
+    <string name="sound_mix_soaring">Melodii înălțătoare</string>
+    <string name="sound_mix_piano">Pian în surdină</string>
+    <string name="sound_mix_ambient">Ambient eteric</string>
+    <string name="sound_mix_synth">Pulsații de sintetizator</string>
+    <string name="sound_mix_funk">Ritmuri funk</string>
+    <string name="sound_mix_disco">Ritmuri disco</string>
+    <string name="sound_mix_rock">Rock cu chitare</string>
+    <string name="sound_mix_heavy">Riffuri grele</string>
+    <string name="sound_mix_rap">Rap și beat-uri</string>
+    <string name="sound_mix_trap">Trap și bas</string>
+    <string name="sound_mix_club">Ritmuri de club</string>
+    <string name="sound_mix_latin">Ritmuri latino</string>
+    <string name="sound_mix_indie">Chitare indie</string>
+    <string name="sound_mix_soul">Voci de soul</string>
+    <string name="sound_mix_bass">Bas exploziv</string>
+    <string name="sound_mix_breaks">Ritmuri frânte</string>
+    <string name="sound_mix_fast">Viteză și volum</string>
+    <string name="sound_mix_calm">Melodii liniștite</string>
+    <string name="sound_mix_classical">Coarde de cameră</string>
+    <string name="sound_mix_cinematic">Suspans de film</string>
+</resources>

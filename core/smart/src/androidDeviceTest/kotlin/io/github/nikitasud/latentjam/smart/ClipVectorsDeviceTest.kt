@@ -18,7 +18,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /**
- * Writes the analysis vector of every file in `files/clips` to `files/clips-<label>.f32` (little endian, 960 floats a
+ * Writes the analysis vector of every file in `files/clips` to `files/clips-<label>.f32` (little endian, AUDIO_EMBEDDING_DIM floats a
  * row, in name order; a failed row is all zeros) and the names to `files/clips-<label>.txt`, for the AUD-02 cluster
  * check (review_ext/aud02). Skipped without clips.
  */
@@ -29,7 +29,7 @@ class ClipVectorsDeviceTest {
         val files = File(testContext.filesDir, "clips").listFiles()?.filter { it.isFile }?.sortedBy { it.name }.orEmpty()
         assumeTrue("no clips", files.isNotEmpty())
         val label = InstrumentationRegistry.getArguments().getString("label") ?: "run"
-        val appContext = testContext.createPackageContext("io.github.nikitasud.latentjam.kmp", Context.CONTEXT_IGNORE_SECURITY)
+        val appContext = testContext.createPackageContext(deviceAppPackage(), Context.CONTEXT_IGNORE_SECURITY)
         val context = object : ContextWrapper(testContext) {
             override fun getAssets() = appContext.assets
         }
@@ -48,16 +48,16 @@ class ClipVectorsDeviceTest {
         }
         val backend = OnnxEmbeddingBackend(
             context,
-            SmartEngineConfig(embeddingDim = 960, modelLocator = "ml/mnv4_audio.onnx", modelVersion = AUDIO_MODEL_VERSION),
+            SmartEngineConfig(embeddingDim = AUDIO_EMBEDDING_DIM, modelLocator = "ml/mnv4_audio.onnx", modelVersion = AUDIO_MODEL_VERSION),
         )
         backend.loadModel().getOrThrow()
         backend.takeInferenceLock(Mutex())
         val vectors = HashMap<String, FloatArray>()
         for (chunk in tracks.chunked(8)) {
-            backend.embedEach(chunk, emptyList()) { track, result -> vectors[track.id.value] = result.getOrNull() ?: FloatArray(960) }
+            backend.embedEach(chunk, emptyList()) { track, result -> vectors[track.id.value] = result.getOrNull() ?: FloatArray(AUDIO_EMBEDDING_DIM) }
         }
         backend.close()
-        val bytes = ByteBuffer.allocate(tracks.size * 960 * 4).order(ByteOrder.LITTLE_ENDIAN)
+        val bytes = ByteBuffer.allocate(tracks.size * AUDIO_EMBEDDING_DIM * 4).order(ByteOrder.LITTLE_ENDIAN)
         for (track in tracks) for (v in vectors.getValue(track.id.value)) bytes.putFloat(v)
         File(testContext.filesDir, "clips-$label.f32").writeBytes(bytes.array())
         File(testContext.filesDir, "clips-$label.txt").writeText(tracks.joinToString("\n") { "${it.id.value}\t${it.durationMs}" })

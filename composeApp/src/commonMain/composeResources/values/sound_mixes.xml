@@ -1,0 +1,34 @@
+<resources>
+    <string name="sound_mix_orchestral">Orchestral scores</string>
+    <string name="sound_mix_dance_pop">Dancefloor pop</string>
+    <string name="sound_mix_acoustic">Acoustic guitars</string>
+    <string name="sound_mix_ballads">Tender ballads</string>
+    <string name="sound_mix_edm">Electronic rush</string>
+    <string name="sound_mix_downtempo">Downtempo lounge</string>
+    <string name="sound_mix_jazz">Jazz grooves</string>
+    <string name="sound_mix_folk">Folk melodies</string>
+    <string name="sound_mix_dark">Dark textures</string>
+    <string name="sound_mix_beats">Beats and samples</string>
+    <string name="sound_mix_groove">Smooth grooves</string>
+    <string name="sound_mix_dream">Soft and hazy</string>
+    <string name="sound_mix_soaring">Soaring melodies</string>
+    <string name="sound_mix_piano">Quiet piano</string>
+    <string name="sound_mix_ambient">Ambient drift</string>
+    <string name="sound_mix_synth">Synth pulses</string>
+    <string name="sound_mix_funk">Funk rhythms</string>
+    <string name="sound_mix_disco">Disco rhythms</string>
+    <string name="sound_mix_rock">Guitar rock</string>
+    <string name="sound_mix_heavy">Heavy riffs</string>
+    <string name="sound_mix_rap">Rap and beats</string>
+    <string name="sound_mix_trap">Trap bass</string>
+    <string name="sound_mix_club">Club rhythms</string>
+    <string name="sound_mix_latin">Latin grooves</string>
+    <string name="sound_mix_indie">Indie guitars</string>
+    <string name="sound_mix_soul">Soul vocals</string>
+    <string name="sound_mix_bass">Bass drops</string>
+    <string name="sound_mix_breaks">Broken beats</string>
+    <string name="sound_mix_fast">Fast and loud</string>
+    <string name="sound_mix_calm">Peaceful melodies</string>
+    <string name="sound_mix_classical">Chamber strings</string>
+    <string name="sound_mix_cinematic">Cinematic tension</string>
+</resources>

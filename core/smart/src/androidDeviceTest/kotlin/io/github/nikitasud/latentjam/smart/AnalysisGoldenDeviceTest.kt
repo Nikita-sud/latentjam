@@ -36,7 +36,7 @@ class AnalysisGoldenDeviceTest {
         val files = corpus.listFiles()?.filter { it.isFile && it.name != "LICENSES.tsv" }?.sortedBy { it.name }.orEmpty()
         assumeTrue("no corpus in ${corpus.path}", files.isNotEmpty())
         val label = InstrumentationRegistry.getArguments().getString("label") ?: "run"
-        val appContext = testContext.createPackageContext(APP_PACKAGE, Context.CONTEXT_IGNORE_SECURITY)
+        val appContext = testContext.createPackageContext(deviceAppPackage(), Context.CONTEXT_IGNORE_SECURITY)
         val context = object : ContextWrapper(testContext) {
             override fun getAssets() = appContext.assets
         }
@@ -65,7 +65,7 @@ class AnalysisGoldenDeviceTest {
 
         val backend = OnnxEmbeddingBackend(
             context,
-            SmartEngineConfig(embeddingDim = 960, modelLocator = "ml/mnv4_audio.onnx", modelVersion = AUDIO_MODEL_VERSION),
+            SmartEngineConfig(embeddingDim = AUDIO_EMBEDDING_DIM, modelLocator = "ml/mnv4_audio.onnx", modelVersion = AUDIO_MODEL_VERSION),
         )
         backend.loadModel().getOrThrow()
         // As the engine runs it: the backend takes the inference lock per window ("lock" = false: no lock, 0.9.3's path).
@@ -132,7 +132,6 @@ class AnalysisGoldenDeviceTest {
     }
 
     private companion object {
-        const val APP_PACKAGE = "io.github.nikitasud.latentjam.kmp"
         const val SAMPLE_RATE = 32_000
         const val WINDOW_SAMPLES = 320_000
         const val WINDOW_MS = WINDOW_SAMPLES * 1000L / SAMPLE_RATE

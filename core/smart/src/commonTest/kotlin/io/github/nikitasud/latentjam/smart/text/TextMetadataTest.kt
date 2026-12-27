@@ -11,6 +11,52 @@ import kotlin.test.assertNotNull
 class TextMetadataTest {
 
     @Test
+    fun `explicit missing credits and genres cannot add fake text language or decade to either index`() {
+        val credits = listOf(
+            "  UnKnOwN ArTiSt ", "<unknown>", "Various Artists", "Varios Artistas", "Artistes Divers",
+            "Artisti Vari", "Verschiedene Interpreten", "Разные исполнители", "Неизвестный исполнитель",
+            "Невідомий виконавець", "Unbekannter Künstler", "Artiste inconnu", "Artista desconocido",
+            "Artist necunoscut", "Artista sconosciuto", "さまざまなアーティスト", "不明なアーティスト", "여러 아티스트",
+        )
+        for (credit in credits) for (includeArtist in listOf(true, false)) {
+            assertEquals(
+                "",
+                TextEncoder.metadataString(
+                    " UnKnown ", credit, "Track 01", null, artistLanguage = "ro", artistDecade = 1980,
+                    includeArtist = includeArtist,
+                ),
+                credit,
+            )
+            assertEquals(
+                "1993; english",
+                TextEncoder.metadataString("OTHER", credit, "Трек", 1993, language = "eng", includeArtist = includeArtist),
+            )
+            assertEquals(
+                "russian",
+                TextEncoder.metadataString("<unknown>", credit, "Трек", null, includeArtist = includeArtist),
+            )
+        }
+    }
+
+    @Test
+    fun `a real name that resembles a placeholder keeps its exact vector identity`() {
+        for (artist in listOf(
+            "Unknown", "Various", "VA", "Anonymous", "Traditional", "Unknown Artist feat. Alpha",
+            "Unknown Mortal Orchestra", "Various Artists Ensemble", "Unknown Artist!", "Unknown Artist 2", "  Band  ",
+        )) {
+            assertEquals(
+                "Other; Rock; $artist; romanian; 1980s",
+                TextEncoder.metadataString("Other; Rock", artist, "Song", null, artistLanguage = "ro", artistDecade = 1980),
+            )
+        }
+        assertEquals(
+            "Unknown Pleasures; russian",
+            TextEncoder.metadataString("Unknown Pleasures", "Кино", "Song", null, includeArtist = false),
+        )
+        assertEquals("1980s", TextEncoder.metadataString(null, null, null, null, artistDecade = 1980))
+    }
+
+    @Test
     fun `genre bait in a title cannot enter the trusted text embedding`() {
         val clean = TextEncoder.metadataString("Soul", "Example Artist", "Ordinary Song", 1972)
         val bait = TextEncoder.metadataString("Soul", "Example Artist", "Hard Techno Mix", 1972)

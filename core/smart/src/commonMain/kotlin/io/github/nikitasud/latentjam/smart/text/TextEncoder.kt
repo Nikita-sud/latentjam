@@ -8,7 +8,7 @@ import org.koin.core.module.Module
 
 /**
  * Optional scorer conditioning: a 384-d sentence vector over trusted track tags, alongside the
- * 960-d audio embedding.
+ * 384-d audio embedding.
  *
  * The encoder is a three-layer, 256-wide BERT (5.2 MB as INT8) that LatentJam distilled from
  * `all-MiniLM-L6-v2` on music strings — artist names, trusted tag strings and search phrases,
@@ -34,6 +34,13 @@ public interface TextEncoder {
      *   vector for that track and fall back to audio-only rather than substituting zeros.
      */
     public fun encode(metadata: String): FloatArray?
+
+    /** Platform capability. Checking it must not initialize models or read any files. */
+    public val supportsSoundSearch: Boolean
+        get() = false
+
+    /** Unit vector in the paired audio model's space, or null if the projection is unavailable. */
+    public fun encodeAudioQuery(query: String): FloatArray? = null
 
     /** Releases native resources. Idempotent. */
     public fun close()
@@ -73,12 +80,16 @@ public interface TextEncoder {
             includeArtist: Boolean = true,
         ): String {
             val knownYear = originalYear?.takeIf { it > 0 } ?: year?.takeIf { it > 0 }
+            // An omitted credit may still have facts from a real primary artist. A literal
+            // placeholder cannot itself supply language (even via script) or a decade.
+            val credit = TrustedMetadata.artist(artist)
+            val trustFacts = credit != null || artist.isNullOrBlank()
             return listOfNotNull(
-                genre?.takeIf { it.isNotBlank() },
-                artist?.takeIf { includeArtist && it.isNotBlank() },
+                TrustedMetadata.genre(genre),
+                credit?.takeIf { includeArtist },
                 knownYear?.toString(),
-                TextLanguage.word(language, title, artist, artistLanguage),
-                artistDecade?.takeIf { knownYear == null }?.let { "${it}s" },
+                TextLanguage.word(language, title, credit, artistLanguage?.takeIf { trustFacts }),
+                artistDecade?.takeIf { trustFacts && knownYear == null }?.let { "${it}s" },
             ).joinToString("; ")
         }
     }
