@@ -26,8 +26,8 @@ use lj_playback::model::{
 use lj_playback::preamp_routes::{EqualizerPreampRoutes, PreampRouteTable};
 use lj_playback::queue_refresh::refreshed_tracks;
 use lj_playback::queue_transitions::{
-    previous_playback_queue_index, row_after_removing_current, source_queue_after_manual_inserts,
-    source_queue_after_visible_reorder, SourceQueueInsertion,
+    previous_playback_queue_index, row_after_removing_current, source_order_keeping_current,
+    source_queue_after_manual_inserts, source_queue_after_visible_reorder, SourceQueueInsertion,
 };
 use lj_playback::random::{shuffle, KotlinRandom};
 use lj_playback::session::{Place, PlaybackSession, SessionConfig};
@@ -308,6 +308,9 @@ pub struct PlayerCore {
     volumes_sent: bool,
     equalizer: EqSettings,
     source_queue: Vec<TrackDescriptor>,
+    /// The restored queue came from a list too long to save: `source_queue` stands in for it
+    /// until the library is there to take it from.
+    source_left_out: bool,
     /// The playing track when its file is gone: it plays to its end, then leaves the queue.
     gone_playing: Option<TrackId>,
     random: KotlinRandom,
@@ -491,6 +494,7 @@ impl PlayerCore {
             volumes_sent: false,
             equalizer: EqSettings::default(),
             source_queue: Vec::new(),
+            source_left_out: false,
             gone_playing: None,
             random: KotlinRandom::from_long(seed),
             library: Arc::from(Vec::new()),
@@ -730,6 +734,7 @@ impl PlayerCore {
             None => {}
         }
         self.source_queue = saved.source_tracks();
+        self.source_left_out = saved.source_left_out && self.source_queue.is_empty();
         if let Some((index, position_ms)) = saved.start() {
             self.set_source(saved.source());
             let queue = saved.tracks();
@@ -1135,6 +1140,7 @@ impl PlayerCore {
                 self.media_details_key = None;
                 // Another picture may lie beside the playing song by now, or none.
                 self.media_art_for = None;
+                self.take_source_from_library();
                 self.adopt_library_tracks();
                 self.refresh_library_tracks();
             }
@@ -1633,6 +1639,8 @@ impl PlayerCore {
         let toward = moved_toward_playhead(from_i, to_i, (index >= 0).then_some(new_index));
         self.source_queue =
             source_queue_after_visible_reorder(&self.source_queue, &queue, self.mode);
+        // The order the listener makes by hand is the source from now on.
+        self.source_left_out &= self.mode != ShuffleMode::Off;
         self.apply_queue(queue, new_index);
         if toward {
             if let Some(ledger) = self.ledger_mut() {
@@ -1771,6 +1779,27 @@ impl PlayerCore {
         if self.source_queue.len() != listed && self.queue_generation == generation {
             // Only the order shuffle off returns to held them: it is saved with the queue.
             self.queue_generation += 1;
+        }
+    }
+
+    /// The whole library, for a restored queue whose source was too long to save (the phone's
+    /// `resolveResumeSourceQueue`). Other lists that long keep the queue as it is.
+    fn take_source_from_library(&mut self) {
+        let of_all = (self.queue_source.as_ref())
+            .is_some_and(|s| s.kind == crate::source::QueueSourceKind::Tracks);
+        if !self.source_left_out || !of_all || self.library.is_empty() {
+            return;
+        }
+        self.source_left_out = false;
+        self.source_queue = self.library.iter().map(TrackDescriptor::from).collect();
+        if self.mode == ShuffleMode::Off {
+            // Switched off before the library was there: only the few rows of the queue came back.
+            let (queue, index) = self.queue_and_index();
+            let current = usize::try_from(index).ok().and_then(|i| queue.get(i));
+            if let Some(current) = current {
+                let order = source_order_keeping_current(&self.source_queue, current);
+                self.apply_queue(order.tracks, order.current_index);
+            }
         }
     }
 
@@ -2738,6 +2767,8 @@ impl PlayerCore {
     fn save_whole(&mut self, path: &Path, key: SaveKey, place: (i32, i64)) -> std::io::Result<()> {
         let queue = &self.state.queue;
         let queued: HashSet<&TrackId> = queue.iter().map(|t| &t.id).collect();
+        let source_left_out =
+            self.source_left_out || self.source_queue.len() > persist::MAX_SAVED_QUEUE;
         let saved = SavedPlayback {
             queue: if queue.len() <= persist::MAX_SAVED_QUEUE {
                 queue.iter().map(persist::SavedTrack::from).collect()
@@ -2746,7 +2777,8 @@ impl PlayerCore {
             },
             index: place.0,
             position_ms: place.1,
-            source_queue: if self.source_queue.len() <= persist::MAX_SAVED_QUEUE {
+            source_left_out,
+            source_queue: if !source_left_out {
                 self.source_queue
                     .iter()
                     .map(persist::SavedTrack::from)

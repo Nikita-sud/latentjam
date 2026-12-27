@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex};
 
 use common::*;
 use lj_player::{
-    Command, PlayerState, QueueRow, ShuffleMode, SmartAnswer, SmartPlanner, SmartRequest,
-    TrackDescriptor, TrackId,
+    Command, PlayerState, QueueRow, QueueSource, QueueSourceKind, ShuffleMode, SmartAnswer,
+    SmartPlanner, SmartRequest, TrackDescriptor, TrackId,
 };
 
 /// The planner: keeps every request for the test to answer.
@@ -1043,4 +1043,61 @@ fn a_track_smart_adds_after_the_sleep_timer_ended_the_music_stays_silent() {
     assert_eq!(s.queue.len(), 2);
     assert_eq!((s.playing, s.queue_index), (false, 0));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Started from more songs than are saved, a SMART queue still goes back to all of them after a
+/// restart, once the library is there; whether SMART is switched off by hand then or was not to
+/// be had at all.
+#[test]
+fn a_smart_queue_of_a_big_library_finds_its_way_back_after_a_restart() {
+    let dir = temp_dir("smart-big-source");
+    let real = tracks(&dir, 2, 2.0);
+    let songs: Vec<lj_core::Track> = (0..10_001)
+        .map(|i| {
+            let tags = lj_core::TagInfo {
+                title: Some(format!("t{i}")),
+                ..lj_core::TagInfo::default()
+            };
+            let mut song = lj_core::Track::from_tags(dir.join(format!("t{i}.flac")), tags, 0, 0);
+            song.id = id(&format!("t{i}"));
+            song
+        })
+        .collect();
+    let mut all: Vec<TrackDescriptor> = songs.iter().map(TrackDescriptor::from).collect();
+    all[..2].clone_from_slice(&real);
+    for smart in [true, false] {
+        let data = dir.join(format!("data-{smart}"));
+        let (mut rig, requests) = smart_rig(Some(data.clone()));
+        rig.send(Command::SetSmartQueueLength(1));
+        rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+        rig.send(Command::NextStartFrom {
+            source: Some(QueueSource::of(QueueSourceKind::Tracks)),
+            surface: None,
+        });
+        rig.send(Command::PlayTracks {
+            tracks: all.clone(),
+            index: 0,
+        });
+        rig.send(answer(&requests.only(), &all[1], 1));
+        assert_eq!(state(&mut rig).queue.len(), 2);
+        rig.send(Command::Shutdown);
+        drop(rig);
+
+        // Once more without a library in between: what was left out is not forgotten.
+        let mut rig = Rig::new(config(Some(data.clone())));
+        rig.send(Command::SetSmartAvailable(true));
+        rig.send(Command::SetVolume(0.5));
+        assert_eq!(state(&mut rig).queue.len(), 2);
+        rig.send(Command::Shutdown);
+        drop(rig);
+
+        let mut rig = Rig::new(config(Some(data)));
+        rig.send(Command::SetSmartAvailable(smart));
+        rig.send(Command::SetLibrary(songs.clone().into()));
+        rig.send(Command::SetShuffleMode(ShuffleMode::Off));
+        let s = state(&mut rig);
+        assert_eq!(s.queue.len(), 10_001, "SMART to be had: {smart}");
+        assert_eq!(s.queue[s.queue_index as usize].id, id("t0"));
+        rig.send(Command::Shutdown);
+    }
 }

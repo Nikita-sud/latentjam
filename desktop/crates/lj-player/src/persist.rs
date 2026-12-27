@@ -154,6 +154,9 @@ pub struct SavedPlayback {
     pub position_ms: i64,
     /// The queue in its own order, which shuffle off returns to (the phone's source queue).
     pub source_queue: Vec<SavedTrack>,
+    /// It was too long to save ([`MAX_SAVED_QUEUE`]), not empty (the phone's
+    /// `sourceQueuePersisted`, the other way round).
+    pub source_left_out: bool,
     /// "OFF", "ALL" or "ONE".
     pub repeat: String,
     /// Shuffle on or SMART (what files written before SMART said).
@@ -214,6 +217,7 @@ impl Default for SavedPlayback {
             index: -1,
             position_ms: 0,
             source_queue: Vec::new(),
+            source_left_out: false,
             repeat: "OFF".into(),
             shuffle: false,
             shuffle_mode: String::new(),
@@ -330,6 +334,7 @@ impl SavedPlayback {
         }
         if self.source_queue.len() > MAX_SAVED_QUEUE {
             self.source_queue.clear();
+            self.source_left_out = true;
         }
         self.queue.retain(|t| !t.id.is_empty());
         self.source_queue.retain(|t| !t.id.is_empty());

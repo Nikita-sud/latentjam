@@ -389,6 +389,7 @@ impl PlayerCore {
         let index = index.min(tracks.len() - 1);
         self.last_error = None;
         self.source_queue = tracks.clone();
+        self.source_left_out = false;
         // New rows the listener chose, even if their ids were in the queue before.
         self.smart.continuation_ids.clear();
         let plan = is_smart_plan(&tracks, index, &positions);
