@@ -234,6 +234,8 @@ internal class MediaBrowseSearchTest {
         for (said in listOf("Guns and Roses", "Guns n Roses", "guns n' roses", "Guns & Roses", "Patience Guns N\u2019 Roses")) {
             assertEquals(listOf(guns), rankMediaSearch(all, said), said)
         }
+        // Sent while it is still being typed.
+        assertEquals(listOf(guns), rankMediaSearch(all, "guns n"))
         assertEquals(listOf(salt), rankMediaSearch(all, "Salt and Pepa"))
         assertEquals(listOf(salt), rankMediaSearch(all, "Salt-N-Pepa"))
     }

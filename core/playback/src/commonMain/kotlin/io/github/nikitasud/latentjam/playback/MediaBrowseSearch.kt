@@ -55,8 +55,8 @@ internal fun rankMediaSearch(
 private fun TrackDescriptor.namesWithAnd(): Boolean =
     listOf(title, artist, album, genre).any { it != null && MediaSearchAnd.containsMatchIn(it.replace(MediaSearchJoiners, " ")) }
 
-/** "And" as the languages the app speaks say it, in the form the fold gives. */
-private val SpokenAnds = setOf("e", "y", "et", "und", "en", "i", "ve", "dan", "si", "og", "och", "ja", "a", "va")
+/** "And" as the languages the app speaks say it, in the form the fold gives, and the "n" of "Guns N' Roses". */
+private val SpokenAnds = setOf("e", "y", "et", "und", "en", "i", "ve", "dan", "si", "og", "och", "ja", "a", "va", "n")
 
 private data class RankedTrack(
     val track: TrackDescriptor,
