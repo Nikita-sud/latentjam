@@ -368,7 +368,8 @@ public class PlaybackService : MediaLibraryService() {
                     LibraryResult.RESULT_ERROR_INVALID_STATE,
                     params,
                 )
-            val count = rankMediaSearch(catalog.tracks, query).size
+            // The whole library is compared: not on the main thread, which the player and the screen share.
+            val count = withContext(Dispatchers.Default) { rankMediaSearch(catalog.tracks, query).size }
             session.notifySearchResultChanged(browser, query, count, params)
             LibraryResult.ofVoid(params)
         }
@@ -386,7 +387,7 @@ public class PlaybackService : MediaLibraryService() {
                     LibraryResult.RESULT_ERROR_INVALID_STATE,
                     params,
                 )
-            val matches = rankMediaSearch(catalog.tracks, query)
+            val matches = withContext(Dispatchers.Default) { rankMediaSearch(catalog.tracks, query) }
             val resultPage = browsePage(matches, page, pageSize)
                 ?: return@browseFuture LibraryResult.ofError(
                     LibraryResult.RESULT_ERROR_BAD_VALUE,
@@ -766,8 +767,8 @@ public class PlaybackService : MediaLibraryService() {
         return track?.takeIf { !it.audioUri.isNullOrBlank() }?.let(::playableItem)
     }
 
-    private fun resolveSearchPlayable(catalog: MediaBrowseCatalog, query: String): MediaItem? =
-        rankMediaSearch(catalog.tracks, query).firstOrNull()?.let(::playableItem)
+    private suspend fun resolveSearchPlayable(catalog: MediaBrowseCatalog, query: String): MediaItem? =
+        withContext(Dispatchers.Default) { rankMediaSearch(catalog.tracks, query).firstOrNull() }?.let(::playableItem)
 
     private fun folderItem(id: String, title: String): MediaItem = MediaItem.Builder()
         .setMediaId(id)
