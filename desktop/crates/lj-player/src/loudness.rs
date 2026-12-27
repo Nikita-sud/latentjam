@@ -330,6 +330,9 @@ struct Done {
     id: TrackId,
     identity: String,
     scan: Scan,
+    /// The song as its file is now, when that was written while it was measured: what was
+    /// measured is of neither the old file nor the new.
+    changed: Option<Seen>,
 }
 
 /// The measuring thread and the scans it is to keep going.
@@ -393,11 +396,18 @@ impl Measurer {
                     } else {
                         Scan::Dropped
                     };
+                    let now = (!matches!(scan, Scan::Dropped)).then(|| Seen::of(&job.track));
+                    let changed = now.filter(|now| now.file != job.file);
                     let done = Done {
                         attempt: job.attempt,
                         id: job.track.id,
                         identity: job.identity,
-                        scan,
+                        scan: if changed.is_some() {
+                            Scan::Dropped
+                        } else {
+                            scan
+                        },
+                        changed,
                     };
                     if report.send(News::Done(done)).is_err() {
                         return;
@@ -693,6 +703,13 @@ impl Normalizer {
                 }
             };
             self.in_flight.remove(&done.attempt);
+            if let Some(now) = done.changed {
+                for seen in [&mut self.current, &mut self.upcoming] {
+                    if seen.as_ref().is_some_and(|s| s.attempt == done.attempt) {
+                        *seen = Some(now.clone());
+                    }
+                }
+            }
             match done.scan {
                 Scan::Measured(loudness) => {
                     let stored = StoredLoudness {

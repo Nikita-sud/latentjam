@@ -422,6 +422,45 @@ fn a_song_whose_tags_were_saved_keeps_its_level() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Decoders whose first file is saved by us as soon as it is open.
+struct SavedMeanwhile(Counted, TagSaves);
+
+impl DecoderFactory for SavedMeanwhile {
+    fn open(&self, path: &Path) -> lj_core::Result<Box<dyn lj_core::Decoder>> {
+        let decoder = self.0.open(path);
+        if self.0 .0.load(std::sync::atomic::Ordering::SeqCst) == 1 {
+            let (old, new) = touch(path, 1);
+            self.1.saved("a", old, new);
+        }
+        decoder
+    }
+}
+
+/// What was read is of neither the old file nor the new: nothing of it is kept, and the song is
+/// measured once more.
+#[test]
+fn a_song_saved_while_it_is_measured_is_measured_again() {
+    let dir = scratch("saved-meanwhile");
+    let path = dir.join("loud.wav");
+    tone(&path, 2, 0.5, 2.0);
+    let t = track(&path, "a", 2.0);
+    let opened = Arc::new(SavedMeanwhile(
+        Counted(Default::default()),
+        TagSaves::in_dir(&dir),
+    ));
+    let mut n = Normalizer::new(opened.clone(), Some(&dir));
+    n.set_enabled(true);
+    n.step(Some(&t), None);
+    assert!(n.settle(Duration::from_secs(20)));
+    n.step(Some(&t), None);
+    assert_eq!(n.status().phase, NormalizationPhase::Ready);
+    assert_eq!(opened.0 .0.load(std::sync::atomic::Ordering::SeqCst), 2);
+    let text = std::fs::read_to_string(dir.join(FILE_NAME)).unwrap();
+    assert_eq!(text.lines().count(), 1);
+    assert_eq!(decode(&text)["a"].identity, audio_identity(&t));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_row_read_and_written_again_stays_as_it_is() {
     for hundredth in -7_000..=2_000 {

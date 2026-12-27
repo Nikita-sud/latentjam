@@ -680,6 +680,7 @@ impl App {
                 if let Some(p) = self.map.plot() {
                     self.map.view = p.clamp(self.map.view);
                 }
+                self.apply_focus();
                 Task::none()
             }
             Mp::Pan(dx, dy) => {
@@ -859,7 +860,8 @@ impl App {
         }
     }
 
-    /// Selects the focused track's region and brings its dot into view, once per request.
+    /// Selects the focused track's region and brings its dot into view, once per request: when the
+    /// page has the map and its size, which at the first visit comes after the map.
     fn apply_focus(&mut self) {
         if !page::map_focus_pending(self.map.focus_request, self.map.focus_applied) {
             return;
@@ -870,15 +872,16 @@ impl App {
         let Some(i) = self.map.focus_dot() else {
             return;
         };
+        let Some(p) = self.map.plot() else {
+            return;
+        };
         self.map.focus_applied = self.map.focus_request;
         let d = &m.dots[i];
         if d.claimed() {
             self.map.outside_hint = None;
             self.pick_region(d.region);
         }
-        if let Some(p) = self.map.plot() {
-            self.map.view = p.centred_on(self.map.view, d.x, d.y, FOCUS_ZOOM);
-        }
+        self.map.view = p.centred_on(self.map.view, d.x, d.y, FOCUS_ZOOM);
     }
 
     /// Region `r` is what the keys act on now, not the queue's row.

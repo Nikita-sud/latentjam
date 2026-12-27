@@ -728,6 +728,13 @@ fn the_map_page_shows_every_state_and_its_map() {
     let _ = a.update(mp(Mp::Focus(target.clone())));
     assert_eq!(a.map.focus.as_deref(), Some(&*target));
     shot(&mut r, &mut a, "show-on-map");
+    let near = a.map.view.zoom;
+    assert!(near > 1.5, "{near}");
+    // The same as the first thing asked of the map, before the page has a size.
+    let mut a = ready(&root, true, 1280.0, 800.0, &stand);
+    let _ = a.update(mp(Mp::Focus(target)));
+    settle(&mut r, &mut a);
+    assert!((a.map.view.zoom - near).abs() < 1e-3);
 
     // A small library: larger dots.
     let few = synthetic(40, 4, 3);

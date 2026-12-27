@@ -1409,13 +1409,18 @@ impl App {
 
     /// Whether the stored analysis may change under the finder although as many songs are analysed
     /// at the end as before: after a tag save a song is known again only once the analysis has
-    /// looked. Asked of the service too, whose word may still be on its way to the window.
+    /// looked, which it does later when it is held. Asked of the service too, whose word may still be on its way to the window.
     fn analysis_at_work(&self) -> bool {
         use lj_app_analysis::State;
         let at_work = |state: &State| {
             matches!(
                 state,
-                State::Syncing | State::Loading | State::Running | State::Finishing
+                State::Syncing
+                    | State::Loading
+                    | State::Running
+                    | State::Finishing
+                    | State::Paused
+                    | State::WaitingBattery
             )
         };
         at_work(&self.x.analysis.state) || at_work(&self.deps.analysis.status().state)
