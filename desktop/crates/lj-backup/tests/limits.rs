@@ -242,7 +242,8 @@ fn a_file_of_too_much_text_is_refused_before_it_fills_the_memory() {
         if i == 0 {
             "N".into()
         } else {
-            "\ts61".repeat(2_000)
+            // Few and long: many fields would be too many entries first.
+            format!("\ts{long}")
         }
     });
 }

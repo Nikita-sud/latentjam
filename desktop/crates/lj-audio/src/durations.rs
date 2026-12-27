@@ -150,9 +150,9 @@ fn id3_length(source: &dyn RandomAccessSource) -> u64 {
 }
 
 /// STREAMINFO is always the first metadata block: sample rate (20 bits), total samples (36 bits).
-/// An encoder that could not go back to write the total leaves it 0; the reader then takes it
-/// from the last frame that decodes, as it does for a song cut out of a longer file (`native`: the
-/// frames follow the metadata blocks).
+/// The reader has the length when it can be opened (`native`: the frames follow the metadata
+/// blocks): an encoder that could not go back to write the total leaves it 0, and a part of a longer
+/// file, or one whose end is missing, may keep the total of the whole.
 fn flac(source: &dyn RandomAccessSource, blocks: u64, native: bool) -> Option<u64> {
     let b = read(source, blocks, 4 + 34)?;
     if b[0] & 0x7F != 0 {
@@ -163,33 +163,14 @@ fn flac(source: &dyn RandomAccessSource, blocks: u64, native: bool) -> Option<u6
     if rate == 0 {
         return None;
     }
-    let samples = if samples > 0 && !(native && begins_late(source, blocks)) {
-        samples
+    let measured = if native || samples == 0 {
+        let reader = lj_codecs::flac::FlacReader::new(Stream::new(source));
+        reader.ok().and_then(|r| r.total_samples())
     } else {
-        let reader = lj_codecs::flac::FlacReader::new(Stream::new(source)).ok()?;
-        reader.total_samples()?
+        None
     };
+    let samples = measured.or((samples > 0).then_some(samples))?;
     Some(samples.checked_mul(1000)? / rate)
-}
-
-/// Whether the first frame after the metadata blocks is not the one numbered 0.
-fn begins_late(source: &dyn RandomAccessSource, blocks: u64) -> bool {
-    let mut pos = blocks;
-    // More blocks than any file has.
-    for _ in 0..1024 {
-        let Some(h) = read(source, pos, 5) else {
-            return false;
-        };
-        // A frame where a block should be: the last block did not say so.
-        if h[0] == 0xFF {
-            return h[4] != 0;
-        }
-        pos += 4 + u64::from(u32::from_be_bytes([0, h[1], h[2], h[3]]));
-        if h[0] & 0x80 != 0 {
-            return read(source, pos, 5).is_some_and(|f| f[4] != 0);
-        }
-    }
-    false
 }
 
 fn wav(source: &dyn RandomAccessSource) -> Option<u64> {

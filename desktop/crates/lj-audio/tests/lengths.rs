@@ -214,6 +214,15 @@ fn mp3_counted(n: u32) -> Vec<u8> {
     f
 }
 
+/// The same, its bytes counted too.
+fn mp3_with_bytes(n: u32) -> Vec<u8> {
+    let mut f = mp3_counted(n);
+    let len = f.len() as u32;
+    f[43] = 3;
+    f[48..52].copy_from_slice(&len.to_be_bytes());
+    f
+}
+
 /// `n` frames of the same kind, but of 48 kHz.
 fn mp3_48k(n: usize) -> Vec<u8> {
     let mut f = vec![0u8; 384];
@@ -288,6 +297,7 @@ fn the_library_and_the_player_agree_on_every_length() {
         ("flac tagged no total", tagged(flac(0, 0)), ROUNDING),
         ("flac joined late", flac(20, 0), ROUNDING),
         ("flac cut", flac(20, 60 * 4410), ROUNDING),
+        ("flac cut short", half(flac(0, 60 * 4410)), ROUNDING),
         ("ogg flac", ogg_flac(0, 60 * 4410), ROUNDING),
         ("ogg flac no total", ogg_flac(0, 0), ROUNDING),
         ("ogg flac joined late", ogg_flac(20, 0), ROUNDING),
@@ -393,6 +403,12 @@ fn the_library_and_the_player_agree_on_every_length() {
         ("mp3 no count", mp3(300), ESTIMATE),
         ("mp3 no count tagged", tagged(mp3(300)), ESTIMATE),
         ("mp3 counted", mp3_counted(300), ROUNDING),
+        (
+            "mp3 counted, cut short",
+            half(mp3_with_bytes(300)),
+            ROUNDING,
+        ),
+        ("mp3 file cut short", half(fixture("mp3-v0.mp3")), ROUNDING),
         (
             "mp3 counted, joined",
             [mp3_counted(300), mp3_counted(300)].concat(),

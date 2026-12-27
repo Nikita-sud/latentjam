@@ -142,7 +142,7 @@ pub struct FlacReader<R> {
     seektable: Vec<SeekPoint>,
     first_frame: u64,
     /// Total length from STREAMINFO, or found by decoding the last frame when that says nothing or
-    /// is of the longer file this one was cut out of.
+    /// is of a longer file this one is a part of.
     total: Option<u64>,
     /// The first frame's own sample number, where positions count from: not 0 in a stream joined
     /// late.
@@ -238,15 +238,19 @@ impl<R: Read + Seek> FlacReader<R> {
         };
         // A song cut out of a longer file without encoding it again keeps that file's frame
         // numbers, and may keep its total and its seek table too.
-        if first > 0 || r.total.is_none() {
-            let end = r.scan_length()?;
-            let measured = end.map(|end| end.saturating_sub(first));
-            r.total = match (r.total, measured) {
-                (Some(stated), Some(measured)) => Some(stated.min(measured)),
-                (stated, measured) => measured.or(stated),
-            };
-            r.base = first;
-        }
+        // One whose end is missing keeps the total of the whole: the last frame has the word.
+        let measured = r.scan_length()?.map(|end| end.saturating_sub(first));
+        r.total = match (r.total, measured) {
+            // Damage in the very last frame does not make the song shorter.
+            (Some(stated), Some(measured))
+                if first == 0 && measured + u64::from(info.max_block) >= stated =>
+            {
+                Some(stated)
+            }
+            (Some(stated), Some(measured)) => Some(stated.min(measured)),
+            (stated, measured) => measured.or(stated),
+        };
+        r.base = first;
         if first > 0 {
             r.seektable.clear();
         }
@@ -381,10 +385,14 @@ impl<R: Read + Seek> FlacReader<R> {
         }
     }
 
-    /// Decodes the last frames to learn the length of a stream whose STREAMINFO does not say.
+    /// Decodes the last frames to learn where the stream ends.
     fn scan_length(&mut self) -> Result<Option<u64>> {
         let len = self.src.len();
-        let mut window: u64 = 256 * 1024;
+        // Two frames of the largest size in the stream, when it says that.
+        let mut window = match self.info.max_frame {
+            0 => 256 * 1024,
+            n => 2 * u64::from(n) + 1024,
+        };
         loop {
             let start = len.saturating_sub(window).max(self.first_frame);
             self.src.seek_to(start)?;

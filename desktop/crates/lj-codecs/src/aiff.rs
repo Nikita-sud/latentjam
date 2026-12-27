@@ -173,7 +173,9 @@ pub(crate) fn parse<R: Read + Seek>(src: &mut Source<R>) -> Result<Layout> {
                 let offset = be32(&h, 0) as u64;
                 let start = body + 8 + offset;
                 // A size of zero (or past the end) comes from writers that never patched it.
-                unpatched = size < 8;
+                // Or they wrote that of no samples yet, and the whole ends where these begin.
+                let form = u64::from(be32(&head, 4));
+                unpatched = size < 8 || (size == 8 + offset && form + 8 <= start);
                 let declared = if unpatched {
                     u64::MAX
                 } else {
@@ -327,5 +329,11 @@ mod tests {
             assert_eq!(n, want, "{frames} frames, size {size}");
             assert_eq!(out[..], [1, 2, 3][..want]);
         }
+        // The size of no samples, and the whole said to end where they begin.
+        let mut early = file(0, 8);
+        let begin = early.len() as u32 - 6;
+        early[4..8].copy_from_slice(&(begin - 8).to_be_bytes());
+        let r = reader_from(Cursor::new(early)).unwrap();
+        assert_eq!(r.total_frames(), 3);
     }
 }

@@ -193,10 +193,7 @@ pub(crate) fn parse<R: Read + Seek>(src: &mut Source<R>) -> Result<Layout> {
                 let declared = if rf64 && size == u32::MAX {
                     ds64_data
                 } else if size == u32::MAX
-                    || (size == 0
-                        && (riff_size == 0
-                            || riff_size == u32::MAX
-                            || u64::from(riff_size) + 8 == body))
+                    || (size == 0 && (riff_size == u32::MAX || u64::from(riff_size) + 8 <= body))
                 {
                     // Written to a pipe, or by a program that ended before it closed the file: the
                     // size was never filled in, and the whole is said to end where the sound begins.
@@ -394,6 +391,9 @@ pub(crate) mod tests {
         ]);
         let frames = |file: Vec<u8>| reader_from(Cursor::new(file)).unwrap().total_frames();
         assert_eq!(frames([&head[..], &[1; 4_000]].concat()), 1_000);
+        let mut early = head.clone();
+        early[4..8].copy_from_slice(&8u32.to_le_bytes());
+        assert_eq!(frames([&early[..], &[1; 4_000]].concat()), 1_000);
         assert_eq!(frames(head), 0);
         // Nothing recorded, and a chunk after it: the sizes are true.
         let empty = wav(&[

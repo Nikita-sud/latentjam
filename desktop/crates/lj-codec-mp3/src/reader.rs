@@ -223,7 +223,18 @@ impl<R: Read + Seek> Mp3Reader<R> {
             gap_reset: false,
             decoded_channels: None,
         };
-        if r.is_joined(first)? {
+        if r.is_cut(first)? {
+            // The tag speaks of the whole that this is the beginning of.
+            if let Some(t) = &mut r.info.tag {
+                t.frames = None;
+                t.bytes = None;
+                t.toc = None;
+            }
+            if r.info.gapless.is_some() {
+                let raw = r.total_frames.map(|n| n * spf);
+                r.total_out = raw.map(|n| n.saturating_sub(r.skip));
+            }
+        } else if r.is_joined(first)? {
             // The tag speaks of the first part alone.
             if let Some(t) = &mut r.info.tag {
                 t.frames = None;
@@ -243,6 +254,25 @@ impl<R: Read + Seek> Mp3Reader<R> {
             r.scan_until(u64::MAX)?;
         }
         Ok(r)
+    }
+
+    /// Whether the end is missing (a download that stopped): the tag frame, at `first`, counts more
+    /// bytes than the file has, and more frames. The stream has been walked when it says so.
+    fn is_cut(&mut self, first: u64) -> Result<bool> {
+        let tag = self.info.tag.as_ref();
+        let Some((frames, bytes)) = tag.and_then(|t| t.frames.zip(t.bytes)) else {
+            return Ok(false);
+        };
+        if first + u64::from(bytes) <= self.walker.src.len() {
+            return Ok(false);
+        }
+        // The byte count may be wrong by itself.
+        self.scan_until(u64::MAX)?;
+        let cut = (self.total_frames).is_some_and(|n| n + 1 < u64::from(frames));
+        if !cut {
+            self.total_frames = None;
+        }
+        Ok(cut)
     }
 
     /// Whether these are files joined byte to byte (mixes, audiobooks): the tag frame, at `first`,
