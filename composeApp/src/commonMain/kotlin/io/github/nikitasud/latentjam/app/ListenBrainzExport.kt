@@ -213,6 +213,9 @@ internal object ListenBrainzExportReader {
             }
             if (descriptor) skipDescriptor(bytes, zip64)
         }
+        // Every ZIP ends in its central directory. One that stops before it was cut right after a file (a download that
+        // broke off): what it lacks cannot be told, so it fails as one cut inside a file does.
+        throw ListenBrainzFormatException("The ZIP breaks off before its end")
     }
 
     /** The data descriptor after an entry: optional signature, CRC, then 32- or 64-bit sizes. */

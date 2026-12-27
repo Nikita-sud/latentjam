@@ -122,6 +122,22 @@ class ListenBrainzExportReaderTest {
     }
 
     @Test
+    fun aZipCutRightAfterAFileIsNotReadAsWhole() {
+        val zip = ListenBrainzTestExports.storedZip(
+            "listens/1.jsonl" to ListenBrainzTestExports.listen(1_700_000_000, "A", "One"),
+            "listens/2.jsonl" to ListenBrainzTestExports.listen(1_700_000_100, "A", "Two"),
+        )
+        fun starts(b: Int) = zip.indices.filter { at ->
+            at + 4 <= zip.size && zip[at].toInt() == 0x50 && zip[at + 1].toInt() == 0x4b && zip[at + 2].toInt() == b
+        }
+        // At the header of the second file, and at the central directory.
+        for (cut in listOf(starts(3)[1], starts(1).first())) {
+            assertFailsWith<ListenBrainzFormatException> { read(zip.copyOf(cut)) }
+        }
+        assertEquals(listOf("One", "Two"), read(zip).first.map { it.title })
+    }
+
+    @Test
     fun picksListenEntriesByName() {
         assertTrue(ListenBrainzExportReader.isListenEntry("listens/2024/1.jsonl"))
         assertTrue(ListenBrainzExportReader.isListenEntry("someone_lb-2023-01-01.json"))
