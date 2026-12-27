@@ -106,6 +106,23 @@ internal class LocalBackupTest {
     }
 
     @Test
+    fun aHeardListenIsNotJoinedByItsImportedFormFromABackup() = runTest {
+        val song = track("song", "Song", "Band", "Album", 200_000)
+        val device = fixture(listOf(song))
+        val imported = ListenEvent(song.id, 1_600_000_030_000, 200_000, 200_000, completed = true, skipped = false)
+        val other = imported.copy(startedAtMs = 1_600_090_000_000)
+        device.history.replace(listOf(imported, other))
+        val backup = device.service.exportEncoded()
+        // A sync since then found that the listen was heard in the app on another device.
+        val heard = ListenEvent(song.id, 1_600_000_000_321, 150_000, 200_000, completed = false, skipped = false, listenedMs = 149_000)
+        device.history.replace(listOf(heard, other))
+        repeat(2) {
+            device.service.importEncoded(backup, LocalBackupRestoreMode.MERGE)
+            assertEquals(listOf(heard, other), device.history.allEvents())
+        }
+    }
+
+    @Test
     fun aBackupMadeWhileCopiesAreMergedHoldsTheStateOfOneMoment() = runTest {
         val copy = track("copy", "Song", "Band", "Album", 200_000)
         val kept = track("kept", "Song", "Band", "Album Remastered", 200_000)

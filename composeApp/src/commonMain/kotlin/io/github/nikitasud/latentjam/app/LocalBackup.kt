@@ -5,6 +5,7 @@
 package io.github.nikitasud.latentjam.app
 
 import io.github.nikitasud.latentjam.smart.associateByIdValue
+import io.github.nikitasud.latentjam.app.sync.ListenTwins
 import io.github.nikitasud.latentjam.app.sync.SongFacts
 import io.github.nikitasud.latentjam.app.sync.listenKey
 import io.github.nikitasud.latentjam.app.sync.songFacts
@@ -2365,7 +2366,7 @@ internal class LocalBackupService(
         existing: List<ListenEvent>,
         imported: List<ListenEvent>,
         tracks: List<TrackDescriptor>,
-    ): List<ListenEvent> = (existing + unknownListens(existing, imported, tracks))
+    ): List<ListenEvent> = withUnknownListens(existing, imported, tracks)
         .distinctBy { event ->
             val origin = event.origin
             if (event.isImported && event.trackId.value.isOggPath()) {
@@ -2379,10 +2380,11 @@ internal class LocalBackupService(
         .sortedBy(ListenEvent::startedAtMs)
 
     /**
-     * Those of [imported] that are not in the log as another copy's listens. Sync brings another device's listens before
-     * its backup is restored here, and either may count one for another copy of the song.
+     * [existing] with those of [imported] that are not in the log as another copy's listens. Sync brings another device's
+     * listens before its backup is restored here, and either may count one for another copy of the song. Either may also
+     * have as an imported listen what the other knows as heard in the app: see [ListenTwins].
      */
-    private fun unknownListens(existing: List<ListenEvent>, imported: List<ListenEvent>, tracks: List<TrackDescriptor>): List<ListenEvent> {
+    private fun withUnknownListens(existing: List<ListenEvent>, imported: List<ListenEvent>, tracks: List<TrackDescriptor>): List<ListenEvent> {
         val byId = tracks.associateBy { it.id }
         val facts = HashMap<TrackId, SongFacts>()
         fun key(event: ListenEvent) = listenKey(
@@ -2390,7 +2392,12 @@ internal class LocalBackupService(
             facts.getOrPut(event.trackId) { byId[event.trackId]?.let(::songFacts) ?: SongFacts(event.trackId.value, null, null, null) },
         )
         val known = existing.mapTo(HashSet(existing.size * 2), ::key)
-        return imported.filter { key(it) !in known }
+        val shared = HashSet<Long>()
+        val new = imported.filter { listen -> key(listen).let { if (it in known) false.also { _ -> shared += it } else true } }
+        val twins = ListenTwins(existing, { id -> byId[TrackId(id)]?.let(::songFacts) }) { byId[it]?.durationMs }
+        val added = twins.among(new, shared)
+        val replaced = twins.takeDropped()
+        return existing.filterNot(replaced::contains) + added
     }
 
     /**
