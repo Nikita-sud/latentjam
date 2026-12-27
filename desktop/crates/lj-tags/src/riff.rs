@@ -330,7 +330,7 @@ mod tests {
             size.to_le_bytes()
         });
         out.extend_from_slice(body);
-        if body.len() % 2 != 0 {
+        if !body.len().is_multiple_of(2) {
             out.push(0);
         }
         out
