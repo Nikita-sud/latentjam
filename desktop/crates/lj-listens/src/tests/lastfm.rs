@@ -420,3 +420,12 @@ fn only_the_first_row_without_a_date_is_the_playing_track() {
     assert_eq!(vec!["C"], titles(&rows));
     assert_eq!(1, summary.unreadable);
 }
+
+#[test]
+fn the_track_that_was_playing_may_be_named_on_every_page() {
+    let (rows, summary) = self::rows(
+        "Now,,Playing,\nA,B,C,03 Nov 2026 15:29\nNow,,Playing,\nA,B,D,03 Nov 2026 15:20\nA,B,Lost,\nNow,,Playing,\n",
+    );
+    assert_eq!(vec!["C", "D"], titles(&rows));
+    assert_eq!(1, summary.unreadable);
+}

@@ -30,6 +30,7 @@ use crate::codec::{
 };
 use crate::dismissals;
 use crate::eq_presets;
+use crate::listen_twins;
 use crate::merges::{self, MergeMap, DUPLICATE_MERGES_FILE};
 use crate::output_levels;
 use crate::resolve::{length_once_misread, Resolver};
@@ -1075,16 +1076,17 @@ impl PartialEq for Merged {
 
 impl Eq for Merged {}
 
-/// `mergeHistoryLog`: the union, a listen identified by its [`merge_key`] (of two copies the
-/// device's stays), ordered by start (stable: the device's before the file's). Those of `imported`
-/// are made one at a time, so a log brought back to its device is not held a second time.
+/// `mergeHistoryLog`: the union ([`listen_twins::union`]), a listen identified by its [`merge_key`]
+/// (of two copies the device's stays), ordered by start (stable: the device's before the file's).
 fn merge_history(
     existing: &[Arc<ListenEvent>],
     imported: impl Iterator<Item = ListenEvent>,
+    tracks: &[TrackDescriptor],
 ) -> Vec<Arc<ListenEvent>> {
-    let mut seen: HashSet<Merged> = HashSet::with_capacity(existing.len());
-    let mut out: Vec<Arc<ListenEvent>> = Vec::with_capacity(existing.len());
-    for event in existing.iter().cloned().chain(imported.map(Arc::new)) {
+    let union = listen_twins::union(existing, imported, tracks);
+    let mut seen: HashSet<Merged> = HashSet::with_capacity(union.len());
+    let mut out: Vec<Arc<ListenEvent>> = Vec::with_capacity(union.len());
+    for event in union {
         if seen.insert(Merged(Arc::clone(&event))) {
             out.push(event);
         }
@@ -1378,7 +1380,7 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
                 count
             }
             RestoreMode::Merge => history.merge(&[], MAX_HISTORY_EVENTS, |existing, _| {
-                Some(merge_history(existing, imported()))
+                Some(merge_history(existing, imported(), &current_tracks))
             })?,
         };
         let written = history.with_store(|s| std::mem::take(&mut s.written));

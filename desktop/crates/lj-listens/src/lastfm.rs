@@ -107,8 +107,11 @@ pub(crate) fn read<R: Read>(
     let mut records = Records::new(max_record_bytes);
     let mut layout: Option<Layout> = None;
     let mut first = true;
-    // Whether a row (not the header) came before: only the first one may be the playing track.
+    // Whether a row (not the header) came before: the first one may be the playing track. Last.fm
+    // names it at the top of every page of the history, and an exporter that reads page by page
+    // writes it as often.
     let mut rows_before = false;
+    let mut playing: Option<(Option<String>, Option<String>)> = None;
     while let Some(record) = records.next(bytes)? {
         let Record::Fields(fields) = record else {
             rows_before = true;
@@ -138,7 +141,10 @@ pub(crate) fn read<R: Read>(
         if row.date.is_empty() && row.seconds.is_none() {
             // The track playing when the file was saved comes first: no listen yet. Further down,
             // a row without its date is a listen that cannot be read.
-            if !first_row {
+            let named = (row.artist, row.title);
+            if first_row {
+                playing = Some(named);
+            } else if playing.as_ref() != Some(&named) {
                 on_unreadable();
             }
             continue;
