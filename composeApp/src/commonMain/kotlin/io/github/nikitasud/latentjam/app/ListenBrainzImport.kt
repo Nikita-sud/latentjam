@@ -709,7 +709,7 @@ internal class ListenBrainzImporter(
             val startMs = unpackSeconds(packed) * 1000
             val exact = sortedAll[index]?.anyWithin(startMs, 0L) == true
             val nearInApp = sortedInApp[index]?.let { starts -> starts.anyWithin(startMs, IN_APP_WINDOW_MS) } == true
-            val window = doubleScrobbleWindow(tracks[track])
+            val window = doubleScrobbleWindow(tracks[track].durationMs)
             // Cut to the minute, a repeat a whole play apart can look up to 59 s closer: within the export the window
             // shrinks by that minute, so it only joins rows that are still one play (the same minute, for most songs).
             val ownWindow = if (minutePrecision) (window - MINUTE_MS).coerceAtLeast(0L) else window
@@ -743,15 +743,6 @@ internal class ListenBrainzImporter(
             )
         }
         return Fold(added, songs.size, alreadyPresent, fresh.size - kept.size)
-    }
-
-    /**
-     * How close two imported listens of [track] may start and still be one listen submitted twice: [DOUBLE_SCROBBLE_MS],
-     * and less than the track lasts, so a back-to-back repeat (a whole play apart) stays two listens.
-     */
-    private fun doubleScrobbleWindow(track: TrackDescriptor): Long {
-        val duration = track.durationMs?.takeIf { it > 0 } ?: return DOUBLE_SCROBBLE_MS
-        return minOf(DOUBLE_SCROBBLE_MS, duration - 1)
     }
 
     /**
@@ -827,6 +818,14 @@ internal class ListenBrainzImporter(
 
         /** See [doubleScrobbleWindow]. */
         const val DOUBLE_SCROBBLE_MS: Long = 120_000L
+
+        /**
+         * How close two imported listens of a track of [durationMs] may start and still be one listen submitted twice:
+         * [DOUBLE_SCROBBLE_MS], and less than the track lasts, so a back-to-back repeat (a whole play apart) stays two
+         * listens.
+         */
+        fun doubleScrobbleWindow(durationMs: Long?): Long =
+            durationMs?.takeIf { it > 0 }?.let { minOf(DOUBLE_SCROBBLE_MS, it - 1) } ?: DOUBLE_SCROBBLE_MS
 
         private const val MINUTE_MS = 60_000L
 

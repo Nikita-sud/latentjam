@@ -4,8 +4,11 @@
  */
 package io.github.nikitasud.latentjam.app.sync
 
+import io.github.nikitasud.latentjam.app.ListenBrainzImporter
 import io.github.nikitasud.latentjam.history.ListenEvent
 import io.github.nikitasud.latentjam.history.isImported
+import io.github.nikitasud.latentjam.smart.TrackId
+import kotlin.math.abs
 
 /**
  * One number for one listen, the same on every device it gets to. Its track is not in it: ids differ between devices,
@@ -101,4 +104,85 @@ internal fun withListens(existing: List<ListenEvent>, arriving: List<ListenEvent
     }
     while (next < sorted.size) result += sorted[next++]
     return result
+}
+
+/**
+ * Finds listens that two devices hold in two forms: heard in LatentJam on one and imported on the other, which got it
+ * from a scrobbler, or imported from ListenBrainz here and from Last.fm, cut to the minute, there. The rule is the
+ * importer's ([ListenBrainzImporter]), which sees to it within one device: of an imported listen and one heard in the
+ * app within two minutes the latter stays, and of two imported ones that are too close to be two plays the more exact,
+ * then the earlier. Every device comes to the same choice.
+ *
+ * Listens that stand side by side on one device are not compared: what it holds, it holds for a reason (a repeat of a
+ * short song, cut to the minute).
+ *
+ * [existing] is the log, which this does not change: [takeDropped] says what is to go from it.
+ */
+internal class ListenTwins(
+    existing: List<ListenEvent>,
+    private val factsOf: (String) -> SongFacts?,
+    private val durationOf: (TrackId) -> Long?,
+) {
+    /** What this device holds, each list in the order of starts: the log, then what each file brought. */
+    private val held by lazy { arrayListOf(existing.sortedBy { it.startedAtMs }) }
+    private val gone = HashSet<ListenEvent>()
+    private var untold = HashSet<ListenEvent>()
+
+    private class Candidate(val event: ListenEvent, val held: Boolean) {
+        val twins = ArrayList<Candidate>(1)
+        var stays = false
+    }
+
+    /**
+     * Those of a file's new listens [arriving] that are no other form of one held here. [shared] are the keys of the
+     * file's listens that are here already.
+     */
+    fun among(arriving: List<ListenEvent>, shared: Set<Long>): List<ListenEvent> {
+        if (arriving.isEmpty()) return arriving
+        val mine = HashMap<ListenEvent, Candidate>()
+        val theirs = arrayOfNulls<Candidate>(arriving.size)
+        arriving.forEachIndexed { index, event ->
+            for (list in held) forEachNear(list, event) { other ->
+                if (other in gone || listenKey(other, factsOf(other.trackId.value)) in shared) return@forEachNear
+                val here = mine.getOrPut(other) { Candidate(other, held = true) }
+                val there = theirs[index] ?: Candidate(event, held = false).also { theirs[index] = it }
+                here.twins += there
+                there.twins += here
+            }
+        }
+        // The one that stays comes before those that go for it; of two equal ones this device's.
+        (theirs.filterNotNull() + mine.values)
+            .sortedWith(compareBy({ rank(it.event) }, { it.event.startedAtMs }, { !it.held }))
+            .forEach { candidate -> candidate.stays = candidate.twins.none { it.stays } }
+        mine.values.forEach { if (!it.stays && gone.add(it.event)) untold += it.event }
+        return arriving.filterIndexed { index, _ -> theirs[index]?.stays != false }
+            .also { alone -> if (alone.isNotEmpty()) held += alone.sortedBy { it.startedAtMs } }
+    }
+
+    /** The listens of the log, with what [among] let in, that are to be taken out since this was asked last. */
+    fun takeDropped(): Set<ListenEvent> = untold.also { if (it.isNotEmpty()) untold = HashSet() }
+
+    private fun rank(event: ListenEvent): Int = if (!event.isImported) 0 else if (event.startedAtMs % 60_000 != 0L) 1 else 2
+
+    private inline fun forEachNear(list: List<ListenEvent>, event: ListenEvent, action: (ListenEvent) -> Unit) {
+        val from = event.startedAtMs - ListenBrainzImporter.IN_APP_WINDOW_MS
+        val until = event.startedAtMs + ListenBrainzImporter.IN_APP_WINDOW_MS
+        if (list.isEmpty() || list.last().startedAtMs < from || list.first().startedAtMs > until) return
+        var low = 0
+        var high = list.size
+        while (low < high) {
+            val middle = (low + high) ushr 1
+            if (list[middle].startedAtMs < from) low = middle + 1 else high = middle
+        }
+        while (low < list.size && list[low].startedAtMs <= until) {
+            val other = list[low++]
+            if (other.trackId == event.trackId && areOne(other, event)) action(other)
+        }
+    }
+
+    private fun areOne(one: ListenEvent, other: ListenEvent): Boolean = when {
+        one.isImported && other.isImported ->
+            abs(one.startedAtMs - other.startedAtMs) <= ListenBrainzImporter.doubleScrobbleWindow(durationOf(one.trackId))
+        else -> one.isImported || other.isImported
+    }
 }

@@ -570,10 +570,13 @@ internal class FolderSync(
         var silent = 0
 
         suspend fun flush() {
-            if (arriving.isNotEmpty()) {
+            val dropped = twins.takeDropped()
+            if (arriving.isNotEmpty() || dropped.isNotEmpty()) {
                 val batch = arriving.toList()
                 onAdded()
-                history.merge(batch, Int.MAX_VALUE) { log, more -> withListens(log, more) }
+                history.merge(batch, Int.MAX_VALUE) { log, more ->
+                    withListens(log, more).let { all -> if (dropped.isEmpty()) all else all.filterNot(dropped::contains) }
+                }
                 added += batch.size
                 arriving.clear()
             }
@@ -588,6 +591,7 @@ internal class FolderSync(
             if (!hasRoomForHistory(existing.size + added + arriving.size)) {
                 waiting = true
                 break
+        val twins = ListenTwins(existing, factsOf) { here[it.value]?.durationMs }
             }
             try {
                 val songs = HashMap<String, Pair<SongFacts, TrackId?>>()
@@ -601,7 +605,9 @@ internal class FolderSync(
                             val listen = SyncFormat.listen(f)
                             val (facts, track) = songs[listen.trackId.value] ?: throw SyncFormatException("a listen of an unknown song")
                             val key = listenKey(listen, facts)
-                            if (listen.startedAtMs >= book.clearedAtMs && key !in new && keys.binarySearch(key) < 0) {
+                            if (key in new || keys.binarySearch(key) >= 0) {
+                                shared += key
+                            } else if (listen.startedAtMs >= book.clearedAtMs) {
                                 if (listen.startedAtMs > latest) early = true else if (track == null) absent++ else month += key to listen.copy(trackId = track)
                             }
                         }
@@ -612,12 +618,12 @@ internal class FolderSync(
                     continue
                 }
                 silentFiles -= file.name
-                for ((key, listen) in month) if (new.add(key)) {
-                    arriving += listen
-                    room--
-                }
+                val alone = twins.among(month.filter { new.add(it.first) }.map { it.second }, shared)
+                arriving += alone
+                room -= alone.size
                 done += {
                     book.taken[file.name] = SyncBook.Taken(
+                val shared = HashSet<Long>()
                         // A listen from the future (a clock that is wrong) waits until its time: the file is read at every pass.
                         header.content, if (early) -1 else file.size, file.modifiedMs, absent, libraryMark, header.deviceName, header.writtenAtMs,
                     )

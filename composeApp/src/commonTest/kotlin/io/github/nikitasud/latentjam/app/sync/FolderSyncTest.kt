@@ -465,6 +465,88 @@ class FolderSyncTest {
         assertEquals(listOf("X"), b.lists()["Gym"])
     }
 
+    private suspend fun TestDevice.imported(title: String, atMs: Long) {
+        val song = songs.getValue(id(title))
+        history.record(
+            io.github.nikitasud.latentjam.history.ListenEvent(
+                song.id, atMs, song.durationMs!!, song.durationMs, completed = true, skipped = false,
+            ),
+        )
+    }
+
+    @Test
+    fun aListenHeardHereAndImportedThereIsOne() = runTest {
+        for (importFirst in listOf(false, true)) {
+            val a = device("phone", 1, "X", "Y")
+            val b = device("tablet", 2, "X", "Y")
+            val heard = 1_600_000_000_321L
+            a.listen("X", heard)
+            b.imported("X", 1_600_000_030_000L)
+            // Another song at that time, and the same one later, are listens of their own.
+            b.imported("Y", 1_600_000_031_000L)
+            b.imported("X", 1_600_000_330_000L)
+            if (importFirst) settle(b, a) else settle(a, b)
+            val expected = setOf("X" to heard, "Y" to 1_600_000_031_000L, "X" to 1_600_000_330_000L)
+            assertEquals(expected, a.listens().toSet())
+            assertEquals(3, a.listens().size)
+            assertEquals(a.listens(), b.listens())
+        }
+    }
+
+    @Test
+    fun oneHistoryImportedToTheMinuteHereAndToTheSecondThereIsOne() = runTest {
+        val a = device("phone", 1, "X")
+        val b = device("tablet", 2, "X")
+        val minute = 1_600_000_020_000L
+        assertEquals(0, minute % 60_000)
+        // Heard three times in a row, 200 s each.
+        val starts = listOf(15_000L, 215_000L, 415_000L).map { minute + it }
+        starts.forEach { b.imported("X", it) }
+        starts.forEach { a.imported("X", it / 60_000 * 60_000) }
+        settle(a, b)
+        assertEquals(starts, a.listens().map { it.second })
+        assertEquals(starts, b.listens().map { it.second })
+    }
+
+    @Test
+    fun devicesAgreeOnListensHeardAndImportedInAnyMixture() = runTest {
+        for (seed in 1..60) {
+            val random = kotlin.random.Random(seed)
+            val devices = List(3) { device("d$it", it + 1, "X", "Y") }
+            val start = 1_600_000_020_000L
+            for (device in devices) for (title in listOf("X", "Y")) {
+                // One device's own listens never lie as close as two forms of one: the importer sees to it.
+                var at = start + random.nextLong(150_000)
+                repeat(8) {
+                    when (random.nextInt(3)) {
+                        0 -> device.listen(title, at)
+                        1 -> device.imported(title, at / 1_000 * 1_000)
+                        else -> device.imported(title, at / 60_000 * 60_000)
+                    }
+                    at += 200_000 + random.nextLong(250_000)
+                }
+            }
+            repeat(3) { settle(*devices.shuffled(random).toTypedArray()) }
+            val listens = devices.map { it.listens().sortedWith(compareBy({ it.first }, { it.second })) }
+            assertEquals(listens[0], listens[1], "seed $seed")
+            assertEquals(listens[0], listens[2], "seed $seed")
+        }
+    }
+
+    @Test
+    fun listensThatStandTogetherOnOneDeviceAreAllTakenOver() = runTest {
+        val a = device("phone", 1, "X")
+        val b = device("tablet", 2, "X")
+        val first = 1_600_000_020_000L
+        a.imported("X", first)
+        // A later export of the same history: a repeat cut to the minute.
+        b.imported("X", first)
+        b.imported("X", first + 120_000)
+        settle(a, b)
+        assertEquals(listOf(first, first + 120_000), a.listens().map { it.second })
+        assertEquals(a.listens(), b.listens())
+    }
+
     @Test
     fun editsMadeWhileSyncWasOffAreNotNewerThanTheOthers() = runTest {
         val a = device("phone", 1, "X")

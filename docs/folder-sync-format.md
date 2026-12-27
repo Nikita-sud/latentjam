@@ -76,4 +76,20 @@ over from others, so one listen is in several files. Two lines are one listen wh
 and skipped are equal. Listens imported from ListenBrainz or Last.fm are one when start, title and artist are equal
 (`listenKey` in `SyncListens.kt`; how an imported listen is told is `isImported` in `core/history`, `HistoryTypes.kt`).
 
+One listen can also be in two forms: heard in the app on one device and imported from a scrobbler's history on another. The
+app keeps one of them (`ListenTwins` in `SyncListens.kt`): of an imported listen and one heard in the app that start within
+two minutes the latter; of two imported ones that start within two minutes, or within less than the song's length where it
+is shorter, the one that is not on a whole minute, then the earlier. Listens that stand together in one device's file are all
+kept.
+
 A history that was cleared, or is no longer saved, has no files. That does not ask other devices to forget anything.
+
+## Known limits
+
+Songs are told by their names, so devices whose tags differ see different songs:
+
+- Two copies with different names that were merged on one device stay two songs on the others, in favourites and playlists
+  too, until they are merged there. A playlist deleted elsewhere before that device heard of the merge can come back with the
+  merged songs in it.
+- After a title, artist or album was changed on one device only, taking that song out of the favourites or a playlist there
+  does not reach the others.
