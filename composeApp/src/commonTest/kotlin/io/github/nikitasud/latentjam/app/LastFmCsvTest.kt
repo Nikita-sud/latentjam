@@ -53,6 +53,18 @@ class LastFmCsvTest {
     }
 
     @Test
+    fun onlyTheFirstRowWithoutADateIsTheTrackThatWasPlaying() {
+        val (rows, summary) = read(
+            "Now,,Playing,\nA,B,C,03 Nov 2026 15:29\nA,B,Lost,\nA,B,D,03 Nov 2026 15:20\nA,B,Also lost,\n",
+        )
+        assertEquals(listOf("C", "D"), rows.map { it.title })
+        assertEquals(2, summary.unreadable)
+        val (named, namedSummary) = read("artist,album,name,date\nNow,,Playing,\nA,B,C,03 Nov 2026 15:29\nA,B,Lost,\n")
+        assertEquals(listOf("C"), named.map { it.title })
+        assertEquals(1, namedSummary.unreadable)
+    }
+
+    @Test
     fun theOlderFilesWithoutTheCommaOrQuotesAndWithCrlf() {
         val (rows, summary) = read("Myrkur,,Hævnen,23 Feb 2016 17:55\r\nSaltillo,,Remember Me?,22 Feb 2016 18:08\r\n")
         assertEquals(0, summary.unreadable)
