@@ -217,6 +217,8 @@ internal class MediaBrowseSearchTest {
         val because = track("5", title = "Because", artist = "The Beatles", album = "Love")
         assertEquals(because, rankMediaSearch(listOf(doo, because), "Love by The Beatles").first())
         assertEquals(because, rankMediaSearch(listOf(doo, because), "The Beatles Love").first())
+        val edition = track("6", title = "Because", artist = "The Beatles", album = "Love (Remastered)")
+        assertEquals(edition, rankMediaSearch(listOf(doo, edition), "Love by The Beatles").first())
     }
 
     @Test

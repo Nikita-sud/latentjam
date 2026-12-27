@@ -81,7 +81,7 @@ private fun mediaSearchRank(track: TrackDescriptor, needle: String, normalize: (
         needle in artist -> 6
         // Before an album that is the same phrase: "Queen - Innuendo" is how some tag the album of "Innuendo".
         // By its own name, an edition apart: "AC/DC Live" is that album, not "Live Wire".
-        songWithArtist(needle, normalize(track.title?.split(MediaSearchEdition)?.first()), artist, whole = true) -> 7
+        songWithArtist(needle, normalize(withoutEdition(track.title)), artist, whole = true) -> 7
         album == needle -> 8
         album.startsWith(needle) -> 9
         needle in album -> 10
@@ -90,7 +90,7 @@ private fun mediaSearchRank(track: TrackDescriptor, needle: String, normalize: (
         needle in genre -> 13
         // "Love by The Beatles" is the album before it is "Love Me Do".
         artist.isNotEmpty() && album.isNotEmpty() &&
-            ("$artist $album" == needle || "$album $artist" == needle || "$album by $artist" == needle) -> 14
+            namesWhole(needle, artist, album, normalize(withoutEdition(track.album))) -> 14
         // After every field that holds the whole phrase: "The Who" is that band, not "Who Do You Love" by The Doors.
         songWithArtist(needle, title, artist) -> 15
         // A request that names two things at once, "Abbey Road The Beatles" or "Heroes by David Bowie": no one
@@ -99,6 +99,13 @@ private fun mediaSearchRank(track: TrackDescriptor, needle: String, normalize: (
         else -> null
     }
 }
+
+/** Whether [needle] is the album and its artist, with or without the edition its tag names. */
+private fun namesWhole(needle: String, artist: String, vararg albums: String): Boolean = albums.any {
+    it.isNotEmpty() && ("$artist $it" == needle || "$it $artist" == needle || "$it by $artist" == needle)
+}
+
+private fun withoutEdition(name: String?): String? = name?.split(MediaSearchEdition, limit = 2)?.first()
 
 private val GuestWords = listOf("feat", "ft", "featuring")
 
