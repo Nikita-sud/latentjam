@@ -9,6 +9,8 @@ import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.test.assertFalse
 
 class SoundMatchesTest {
     @Test
@@ -21,5 +23,13 @@ class SoundMatchesTest {
         ) + rows.reversed().map { ScoredTrack(it.id, 0.5f) }
         assertEquals(rows.reversed().take(24), soundMatches(rows.associateBy { it.id }, candidates))
         assertEquals(emptyList(), soundMatches(emptyMap(), candidates))
+    }
+
+    @Test
+    fun `a list cut at the limit of its own search is not counted`() {
+        assertTrue(resultsAreCut(24, bySound = true))
+        assertFalse(resultsAreCut(23, bySound = true))
+        assertFalse(resultsAreCut(24, bySound = false))
+        assertTrue(resultsAreCut(80, bySound = false))
     }
 }

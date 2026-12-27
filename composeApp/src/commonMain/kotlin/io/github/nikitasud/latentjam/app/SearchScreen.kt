@@ -616,7 +616,7 @@ internal fun SearchScreen(
                             Text(
                                 // A list cut at its limit says nothing: "80 tracks" there read as all there are,
                                 // for a query that matches thousands. The row stays, for the space it gives.
-                                text = if (shown.results.size >= SEARCH_RESULT_LIMIT) "" else pluralStringResource(
+                                text = if (resultsAreCut(shown.results.size, shown.bySound)) "" else pluralStringResource(
                                     Res.plurals.count_tracks, shown.results.size, shown.results.size,
                                 ).uppercaseForDisplay(),
                                 style = MaterialTheme.typography.labelSmall.copy(
@@ -752,6 +752,10 @@ internal fun soundMatches(
     .distinctBy { it.id }
     .take(SEMANTIC_RESULT_LIMIT)
     .toList()
+
+/** Whether [count] rows are only the first of more: each kind of search has its own limit. */
+internal fun resultsAreCut(count: Int, bySound: Boolean): Boolean =
+    count >= if (bySound) SEMANTIC_RESULT_LIMIT else SEARCH_RESULT_LIMIT
 
 internal enum class SearchContentMode {
     Blank,
