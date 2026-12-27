@@ -53,6 +53,9 @@ pub struct ScanReach {
     /// them, sorted.
     #[serde(default)]
     drives: Vec<String>,
+    /// Those of them that hold a file system of their own, sorted: what is under one is on it.
+    #[serde(default)]
+    mounts: Vec<String>,
     /// Key prefixes of the away folders whose listing failed or was cut short (or that could not
     /// be looked at), sorted: `away_dirs` less the ones that only listed nothing.
     #[serde(skip)]
@@ -83,6 +86,22 @@ fn names_to_drive(path: &str) -> usize {
         (Some("run"), Some("media")) => 4,
         (Some("mnt"), _) => 2,
         _ => 0,
+    }
+}
+
+/// Whether `dir` is where another file system begins than the one of the folder it is in.
+fn is_mount(dir: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let device = |path: &Path| std::fs::metadata(path).ok().map(|m| m.dev());
+        dir.parent()
+            .is_some_and(|parent| device(dir) != device(parent))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        false
     }
 }
 
@@ -150,18 +169,24 @@ impl ScanReach {
         let Some(above) = above else {
             return false;
         };
+        let among =
+            |list: &[String], dir: &str| list.binary_search_by(|k| k.as_str().cmp(dir)).is_ok();
         // The first separator is the one before the first name.
-        id.char_indices()
+        let dirs = id
+            .char_indices()
             .filter(|&(_, c)| c == MAIN_SEPARATOR)
             .take(depth + 1)
-            .map(|(i, _)| &id[..=i])
-            .any(|dir| {
-                dir.len() > above
-                    && self
-                        .drives
-                        .binary_search_by(|k| k.as_str().cmp(dir))
-                        .is_err()
-            })
+            .map(|(i, _)| &id[..=i]);
+        for dir in dirs {
+            if dir.len() > above && !among(&self.drives, dir) {
+                return true;
+            }
+            // Its drive is there, higher up than most (`/media/nas`).
+            if among(&self.mounts, dir) {
+                return false;
+            }
+        }
+        false
     }
 
     /// The listed folders the listener should hear are away: known tracks under them were kept
@@ -218,6 +243,8 @@ pub(crate) struct ReachBuilder {
     away_files: Vec<String>,
     /// Folders walked where drives are.
     drives: Vec<String>,
+    /// Those with a file system of their own.
+    mounts: Vec<String>,
     /// Roots whose own listing failed.
     unreadable_roots: Vec<PathBuf>,
 }
@@ -233,9 +260,16 @@ impl ReachBuilder {
         if !cfg!(windows) && dir.components().count() <= 5 {
             let prefix = dir_prefix(dir);
             if names_to_drive(&prefix) > 0 {
-                self.drives.push(prefix);
+                self.walked_near_drives(prefix, is_mount(dir));
             }
         }
+    }
+
+    fn walked_near_drives(&mut self, prefix: String, mount: bool) {
+        if mount {
+            self.mounts.push(prefix.clone());
+        }
+        self.drives.push(prefix);
     }
 
     pub(crate) fn away_dir(&mut self, dir: &Path) {
@@ -270,6 +304,8 @@ impl ReachBuilder {
         self.away_files.dedup();
         self.drives.sort_unstable();
         self.drives.dedup();
+        self.mounts.sort_unstable();
+        self.mounts.dedup();
         let (root_dirs, roots) = self.roots.into_iter().unzip();
         ScanReach {
             whole: false,
@@ -278,6 +314,7 @@ impl ReachBuilder {
             away_dirs: self.away_dirs,
             away_files: self.away_files,
             drives: self.drives,
+            mounts: self.mounts,
             unseen_dirs,
             away_folders: self.unreadable_roots,
             emptied_folders: Vec::new(),
@@ -363,6 +400,22 @@ mod tests {
             b.root(Path::new(here));
             b.walked(Path::new(here));
             assert!(b.finish().vouches_gone(&id(format!("{here}/Other/a.mp3"))));
+        }
+        // A share mounted higher than drives are: a folder deleted on it was deleted.
+        #[cfg(target_os = "linux")]
+        for (root, mount) in [
+            ("/media/nas", true),
+            ("/media", true),
+            ("/media/nas", false),
+        ] {
+            let mut b = ReachBuilder::default();
+            b.root(Path::new(root));
+            b.walked_near_drives(dir_prefix(Path::new("/media")), false);
+            b.walked_near_drives(dir_prefix(Path::new("/media/nas")), mount);
+            let r = b.finish();
+            assert_eq!(r.vouches_gone(&id("/media/nas/Album/a.mp3".into())), mount);
+            // Another one that is not mounted now, its folder gone or never listed.
+            assert!(!r.vouches_gone(&id("/media/other/Album/a.mp3".into())) || root != "/media");
         }
         // Elsewhere a folder that is gone was deleted.
         let mut b = ReachBuilder::default();

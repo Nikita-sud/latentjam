@@ -29,7 +29,7 @@ pub const FILE_NAME: &str = "tag-saves.txt";
 
 /// Past it the file is made shorter ([`TagSaves::shorten`]). It holds one edit of a very large
 /// library: the line of an ended save is some 250 bytes for a path of 100 letters, 450 where a
-/// letter takes two bytes, so 70,000 of the longer ones.
+/// letter takes two bytes, so more than 50,000 of the longer ones.
 pub const MAX_BYTES: u64 = 32 * 1024 * 1024;
 
 const BEGUN: &str = "begun-v1";
