@@ -109,6 +109,8 @@ private fun withoutEdition(name: String?): String? = name?.split(MediaSearchEdit
 
 private val GuestWords = listOf("feat", "ft", "featuring")
 
+private fun String.isWithGuest(name: String): Boolean = GuestWords.any { startsWith("$name $it ") }
+
 /** The rank of a [track] whose fields have every word of [needle] between them, or null. */
 private fun mediaSearchRankByWords(track: TrackDescriptor, needle: String): Int? {
     val title = normalizedSearchText(track.title)
@@ -124,7 +126,7 @@ private fun mediaSearchRankByWords(track: TrackDescriptor, needle: String): Int?
  * Whether [needle] is the beginning of [title] and words of [artist], in either order: a tag often says more than the
  * request ("Heroes - 2017 Remaster", "Michael Jackson feat. Vincent Price"), and without this every song of the album
  * "Heroes" answered "Heroes by David Bowie" alike. A request for the artist alone is none. With [whole] the song
- * has to be named in full, and the artist too, up to a guest: "The" is a word of The Band and names nobody.
+ * has to be named in full, and the artist too, each up to a guest: "The" is a word of The Band and names nobody.
  */
 private fun songWithArtist(needle: String, title: String, artist: String, whole: Boolean = false): Boolean {
     val words = needle.split(' ')
@@ -133,12 +135,12 @@ private fun songWithArtist(needle: String, title: String, artist: String, whole:
     if (words.all(artistWords::contains)) return false
     fun begins(part: List<String>): Boolean {
         val said = part.joinToString(" ")
-        return title == said || (!whole && title.startsWith("$said "))
+        return title == said || (if (whole) title.isWithGuest(said) else title.startsWith("$said "))
     }
     fun names(part: List<String>): Boolean {
         if (!whole) return part.all(artistWords::contains)
         val said = part.joinToString(" ")
-        return artist == said || GuestWords.any { artist.startsWith("$said $it ") }
+        return artist == said || artist.isWithGuest(said)
     }
     return (1 until words.size).any { at ->
         val first = words.subList(0, at)
