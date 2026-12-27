@@ -7,8 +7,10 @@ package io.github.nikitasud.latentjam.app
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -75,18 +77,20 @@ internal fun ReinstallNotice(hasSongs: Boolean, snackbar: SnackbarHostState, onB
                 Text(stringResource(Res.string.reinstall_stores))
                 Text(stringResource(Res.string.reinstall_steps))
                 Text(stringResource(Res.string.reinstall_after))
-                StoreButtons(snackbar)
+                // The copy comes first: uninstalling erases the playlists and the history.
+                Column {
+                    Button(
+                        onClick = {
+                            answered()
+                            onBackup()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(stringResource(Res.string.reinstall_backup)) }
+                    StoreButtons(snackbar)
+                }
             }
         },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    answered()
-                    onBackup()
-                },
-            ) { Text(stringResource(Res.string.reinstall_backup)) }
-        },
-        dismissButton = { TextButton(onClick = ::answered) { Text(stringResource(Res.string.reinstall_ok)) } },
+        confirmButton = { TextButton(onClick = ::answered) { Text(stringResource(Res.string.reinstall_ok)) } },
     )
 }
 
