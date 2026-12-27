@@ -604,10 +604,12 @@ fn work(
         let Some(path) = track.path.clone() else {
             continue;
         };
-        let before = Revision::of(&path);
+        // Told before the file is looked at in any way: its drive may never answer, and who
+        // listens counts the time from here.
         if let Some(o) = &opts.observer {
             (o.0)(TrackEvent::Started(&track.id));
         }
+        let before = Revision::of(&path);
         let _ = tx.send(Message::Started(track.id.clone()));
         // The first window follows the check above; the others check again.
         let mut first = true;
@@ -633,6 +635,7 @@ fn work(
         }));
         // Closed before anyone hears that the track is finished.
         drop(windows);
+        let after = Revision::of(&path);
         if let Some(o) = &opts.observer {
             (o.0)(TrackEvent::Finished(&track.id));
         }
@@ -647,7 +650,7 @@ fn work(
                 ))
             }
         };
-        let result = of_one_file(result, before, Revision::of(&path));
+        let result = of_one_file(result, before, after);
         if tx
             .send(Message::Finished(Box::new((track, result))))
             .is_err()

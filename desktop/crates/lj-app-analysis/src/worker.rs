@@ -673,6 +673,9 @@ impl<'a> Run<'a> {
     fn drive(&mut self, main: Option<Box<dyn Pass>>) {
         let mut applied = (false, false);
         let mut looked = Instant::now();
+        // Between two looks at a stopped pass: soon after it was stopped, then ever longer, for
+        // one whose drive never answers.
+        let mut rest = FIRST_LOOK;
         loop {
             let want = (self.controls.paused, self.controls.throttled);
             if let Some(pass) = &main {
@@ -704,14 +707,15 @@ impl<'a> Run<'a> {
             if let Some(pass) = &main {
                 self.reported.report(&pass.progress(), self.emit, false);
             }
-            let wait = if cancelled || self.first.is_some() {
+            let wait = if self.first.is_some() {
                 FIRST_LOOK
             } else {
                 REPORT_EVERY
             };
             if cancelled {
                 // What comes after the end of this job is for the next.
-                std::thread::sleep(wait);
+                std::thread::sleep(rest.min(wait));
+                rest = (rest * 2).min(REPORT_EVERY);
             } else {
                 self.controls.take(self.input, wait, self.emit);
                 self.save_asked();

@@ -55,6 +55,47 @@ fn a_file_written_while_it_was_analysed_leaves_no_result() {
     assert_eq!(of_one_file(backend.clone(), at(1, 1), at(2, 2)), backend);
 }
 
+/// Who hears that a track began and ended can hold it to a time: between the two lies every look
+/// at its file, which on a dead drive may never end.
+#[test]
+fn the_file_is_not_looked_at_before_its_start_or_after_its_end() {
+    let Some(models) = models() else { return };
+    let dir = TempDir::new("looked-at");
+    let path = dir.path().join("bad.flac");
+    let rubbish = |n: usize| [&b"fLaC\0\0\0\x22"[..], &vec![b'x'; n]].concat();
+    for at_start in [true, false] {
+        std::fs::write(&path, rubbish(100)).unwrap();
+        let track = Track {
+            id: "bad".into(),
+            path: Some(path.clone()),
+            duration_ms: Some(200_000),
+            ..Track::default()
+        };
+        let (file, other) = (path.clone(), rubbish(200));
+        let observer = Observer(Arc::new(move |e: TrackEvent<'_>| {
+            let now = match e {
+                TrackEvent::Started(_) => at_start,
+                TrackEvent::Finished(_) => !at_start,
+                _ => false,
+            };
+            if now {
+                std::fs::write(&file, &other).unwrap();
+            }
+        }));
+        let data = TempDir::new("looked-at-data");
+        let library = Arc::new(Mutex::new(Library::open_dir(data.path())));
+        let opts = Options {
+            workers: 1,
+            observer: Some(observer),
+            ..Options::default()
+        };
+        let p = Analyzer::start(library, models.clone(), vec![track], opts).wait();
+        assert_eq!(p.errors.len(), 1);
+        let error = &p.errors[0].1;
+        assert!(error.starts_with("invalid audio"), "{at_start}: {error}");
+    }
+}
+
 fn models() -> Option<Models> {
     let dir = crate::assets::models_dir();
     match Models::load(&dir) {
