@@ -126,6 +126,15 @@ internal class ListenTwins(
     /** What this device holds, each list in the order of starts: the log, then what each file brought. */
     private val held by lazy { arrayListOf(existing.sortedBy { it.startedAtMs }) }
     private val gone = HashSet<ListenEvent>()
+
+    /** The song of a track: copies of one name are one, as for the importer. */
+    private val songs = HashMap<TrackId, String>()
+    private fun songOf(track: TrackId): String = songs.getOrPut(track) {
+        val facts = factsOf(track.value)
+        val title = songName(facts?.title) ?: return@getOrPut "\u0000" + track.value
+        title + "\u0000" + songName(facts?.artist).orEmpty()
+    }
+
     private var untold = HashSet<ListenEvent>()
 
     private class Candidate(val event: ListenEvent, val held: Boolean) {
@@ -176,7 +185,7 @@ internal class ListenTwins(
         }
         while (low < list.size && list[low].startedAtMs <= until) {
             val other = list[low++]
-            if (other.trackId == event.trackId && areOne(other, event)) action(other)
+            if (areOne(other, event) && (other.trackId == event.trackId || songOf(other.trackId) == songOf(event.trackId))) action(other)
         }
     }
 

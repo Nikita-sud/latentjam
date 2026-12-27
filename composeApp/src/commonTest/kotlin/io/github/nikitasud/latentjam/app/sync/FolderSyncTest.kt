@@ -523,6 +523,20 @@ class FolderSyncTest {
     }
 
     @Test
+    fun aListenOfASecondCopyIsTheImportedOneToo() = runTest {
+        val a = device("phone", 1, "X")
+        val second = a.add("X")
+        val b = device("tablet", 2, "X")
+        val heard = 1_600_000_000_321L
+        a.history.record(a.listen("X", heard - 86_400_000).copy(trackId = TrackId(second), startedAtMs = heard))
+        b.imported("X", 1_600_000_030_000L)
+        settle(b, a)
+        settle(a, b)
+        assertEquals(listOf(heard - 86_400_000, heard), a.listens().map { it.second })
+        assertEquals(a.listens(), b.listens())
+    }
+
+    @Test
     fun oneHistoryImportedToTheMinuteHereAndToTheSecondThereIsOne() = runTest {
         val a = device("phone", 1, "X")
         val b = device("tablet", 2, "X")
