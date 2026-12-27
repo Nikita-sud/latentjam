@@ -220,6 +220,23 @@ internal class MediaBrowseSearchTest {
     }
 
     @Test
+    fun aPlusAndAnNBetweenTwoWordsAreSaidAnd() {
+        val florence = track("1", title = "Dog Days Are Over", artist = "Florence + The Machine")
+        val guns = track("2", title = "Patience", artist = "Guns N' Roses")
+        val salt = track("3", title = "Push It", artist = "Salt-N-Pepa")
+        val all = listOf(florence, guns, salt)
+        assertEquals(listOf(florence), rankMediaSearch(all, "Florence and the Machine"))
+        assertEquals(listOf(florence), rankMediaSearch(all, "Florence + The Machine"))
+        assertEquals(listOf(florence), rankMediaSearch(all, "Florence the Machine"))
+        assertEquals(listOf(florence), rankMediaSearch(all, "Dog Days Are Over by Florence and the Machine"))
+        for (said in listOf("Guns and Roses", "Guns n Roses", "guns n' roses", "Guns & Roses", "Patience Guns N\u2019 Roses")) {
+            assertEquals(listOf(guns), rankMediaSearch(all, said), said)
+        }
+        assertEquals(listOf(salt), rankMediaSearch(all, "Salt and Pepa"))
+        assertEquals(listOf(salt), rankMediaSearch(all, "Salt-N-Pepa"))
+    }
+
+    @Test
     fun aNameMadeOnlyOfSignsIsStillFoundByTypingIt() {
         val band = track("1", title = "Myth Takes", artist = "!!!")
         val plus = track("2", title = "Perfect", artist = "Ed Sheeran", album = "+")

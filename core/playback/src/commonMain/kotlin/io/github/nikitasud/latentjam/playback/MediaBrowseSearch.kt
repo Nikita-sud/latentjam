@@ -53,7 +53,7 @@ internal fun rankMediaSearch(
 }
 
 private fun TrackDescriptor.namesWithAnd(): Boolean =
-    listOf(title, artist, album, genre).any { it != null && '&' in it }
+    listOf(title, artist, album, genre).any { it != null && MediaSearchAnd.containsMatchIn(it.replace(MediaSearchJoiners, " ")) }
 
 /** "And" as the languages the app speaks say it, in the form the fold gives. */
 private val SpokenAnds = setOf("e", "y", "et", "und", "en", "i", "ve", "dan", "si", "og", "och", "ja", "a", "va")
@@ -153,11 +153,12 @@ private fun spansFields(needle: String, vararg fields: String): Boolean {
  * Text as the two sides of a search are compared: folded like the in-app search ([SearchFold]: no accents, Cyrillic
  * as Latin, no punctuation), so that a spoken or plainly typed "bjork" reaches Björk and "kino" reaches Кино. A
  * hyphen, a slash and an underscore part words first, as a voice says them: "anti hero", "ac dc". An "&", which the
- * fold would delete, is read as [and].
+ * fold would delete, is read as [and], and so are a "+" and an "n" that stand between two words: "Florence + The
+ * Machine", "Guns N' Roses", "Salt-N-Pepa".
  */
 private fun normalizedSearchText(value: String?, and: String = "and"): String = value
     ?.replace(MediaSearchJoiners, " ")
-    ?.replace("&", " $and ")
+    ?.replace(MediaSearchAnd, " $and ")
     ?.let(SearchFold::fold)
     ?.split(MediaSearchWhitespace)
     ?.filter(String::isNotEmpty)
@@ -174,6 +175,7 @@ private fun plainSearchText(value: String?): String = value
 
 /** Where the name of a song ends and its edition begins: "Heroes - 2017 Remaster", "Innuendo (Live)". */
 private val MediaSearchEdition = Regex("(?<=\\S)\\s+(?=[-(\\[\u2013\u2014])")
+private val MediaSearchAnd = Regex("&|(?<=\\s)(?:\\+|['\u2018\u2019]?[nN]['\u2018\u2019]?)(?=\\s)")
 private val MediaSearchWhitespace = Regex("\\s+")
 // With the typographic hyphens a tagger writes ("Wu\u2010Tang"), which the fold deletes like the ASCII one.
 private val MediaSearchJoiners = Regex("[-/_\u2010\u2011]")
