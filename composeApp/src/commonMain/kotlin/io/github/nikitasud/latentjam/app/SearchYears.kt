@@ -121,9 +121,9 @@ internal data class SearchYears(val first: Int, val last: Int, val subject: Stri
         private val WHITESPACE = Regex("\\s+")
         private val APOSTROPHES = setOf('\'', '’', '`')
         private val SEPARATORS = charArrayOf('\'', '’', '`', '-', '‑')
-        private val YEAR_SUFFIXES = listOf("г.", "г", "年")
+        private val YEAR_SUFFIXES = listOf("г.", "г", "年", "년")
         private val DECADE_SUFFIXES = setOf(
-            "s", "х", "x", "е", "e", "ые", "ых", "ті", "тих", "an", "li", "lı", "lu", "lü", "er", "ern", "erne", "ler", "lar", "talet", "tallet",
+            "s", "х", "x", "е", "e", "ые", "ых", "ті", "тих", "te", "tych", "an", "li", "lı", "lu", "lü", "er", "ern", "erne", "ler", "lar", "talet", "tallet",
             "年代", "년대",
         )
         private val DECADE_WORDS = setOf(
@@ -131,19 +131,20 @@ internal data class SearchYears(val first: Int, val last: Int, val subject: Stri
         )
 
         private val DECADE_LINKS = setOf("de", "los", "dos")
-        private val BEFORE_YEARS = setOf("from", "of", "in", "из", "с", "в", "за")
+        private val BEFORE_YEARS = setOf("from", "of", "in", "из", "с", "в", "за", "з", "із", "у")
         private val PARTS_OF_YEARS = setOf(
             "early", "mid", "late",
             "начало", "начала", "начале", "середина", "середины", "середине", "конец", "конца", "конце",
+            "початок", "початку", "середини", "середині", "кінець", "кінця", "кінці",
         )
 
         /** "mid-80s". */
         private val JOINED_PART = Regex("\\b(early|mid|late)-(?=['’]?\\d)", RegexOption.IGNORE_CASE)
 
         /** Chinese, Japanese and Korean put no space around the years: "80年代音乐". */
-        private val JOINED_YEARS = Regex("(\\d{4}|\\d{2})(年代|년대)|\\d{4}年")
+        private val JOINED_YEARS = Regex("(\\d{4}|\\d{2})(年代|년대)|\\d{4}[年년]")
         private val WITH_YEARS = setOf("the", "year", "years", "год", "годы")
-        private val AFTER_YEARS = setOf("year", "years", "era", "года", "год", "году", "годов", "годы", "годах", "г")
+        private val AFTER_YEARS = setOf("year", "years", "era", "года", "год", "году", "годов", "годы", "годах", "г", "року", "років", "роки")
 
         /** Words that only say "music from then"; alone they leave nothing to search for. */
         private val FILLER = setOf(
@@ -151,7 +152,7 @@ internal data class SearchYears(val first: Int, val last: Int, val subject: Stri
             "in", "year", "years", "era", "oldies", "music's",
             "музыка", "музыку", "песни", "песня", "хиты", "хит", "лучшие", "треки", "из", "с", "года", "год",
             "году", "годов", "годы", "годах", "в", "г",
-            "музика", "пісні", "хіти", "років", "роки", "рік", "з",
+            "музика", "пісні", "хіти", "років", "роки", "роках", "рік", "року", "році", "з", "із", "у",
             "musik", "lieder", "jahre", "jahren", "aus", "der", "die", "das", "den",
             "música", "musica", "canciones", "éxitos", "exitos", "de", "del", "los", "las", "la", "el",
             "músicas", "canções", "sucessos", "dos", "do", "da",

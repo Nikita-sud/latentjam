@@ -100,12 +100,16 @@ class SearchYearsTest {
             "music of the '80s", "’80s", "mid-80s", "music from the early-80s", "конец 80-х", "песни 80-тих", "пісні 80-тих",
             "hity lat 80.", "lagu 80-an", "lagu tahun 80-an", "década de 1980", "músicas da década de 80", "80'li yıllar",
             "80年代音乐", "80年代的歌", "80년대노래",
+            "hity lat 80-tych", "lata 80-te", "пісні початку 80-х", "кінець 80-х", "пісні середини 80-х років",
         ).forEach { assertEquals(eighties, SearchYears.parse(it), it) }
         assertEquals(years(1980, 1989, "rock"), SearchYears.parse("’80s rock"))
         assertEquals(years(1980, 1989, "rock"), SearchYears.parse("mid-80s rock"))
         assertEquals(years(1990, 1999, "рок"), SearchYears.parse("рок начало 90-х"))
         assertEquals(years(1985), SearchYears.parse("1985年"))
         assertEquals(years(1985), SearchYears.parse("1985年的歌曲"))
+        assertEquals(years(1985), SearchYears.parse("1985년 노래"))
+        assertEquals(years(1985), SearchYears.parse("1985년"))
+        assertEquals(years(1985), SearchYears.parse("пісні 1985 року"))
         assertEquals(years(2005, subject = "До конца"), SearchYears.parse("До конца 2005"))
         assertEquals(years(1985, subject = "песни от Кино"), SearchYears.parse("песни от Кино с начала 1985 года"))
     }
