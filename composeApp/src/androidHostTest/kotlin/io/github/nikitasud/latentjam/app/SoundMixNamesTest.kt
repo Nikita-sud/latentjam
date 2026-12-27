@@ -23,7 +23,7 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 
 class SoundMixNamesTest {
-    private val pack = File("src/commonMain/composeResources/files/sound_titles.bin").readBytes()
+    private val pack = File("src/commonMain/composeResources/files/sound_titles.ljt").readBytes()
     private val model = SoundMixNames.decode(pack)
     private val tracks = List(100) { TrackDescriptor(TrackId("track$it")) }
     private val ids = tracks.map { it.id }

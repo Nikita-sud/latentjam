@@ -9,7 +9,7 @@ License, Version 2.0 (included as LICENSE in the repository root):
   text_encoder.onnx (with text_encoder_version.txt)
   text_vocab.txt
   linear384.f16 and words.ljq (search by sound)
-  sound_titles.bin (mix names derived from words.ljq)
+  sound_titles.ljt (mix names derived from words.ljq)
   artist_knowledge.bin
   artist_adapter.bin
 

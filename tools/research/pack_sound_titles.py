@@ -15,7 +15,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 ML = ROOT / "androidApp/src/main/assets/ml"
-OUT = ROOT / "composeApp/src/commonMain/composeResources/files/sound_titles.bin"
+OUT = ROOT / "composeApp/src/commonMain/composeResources/files/sound_titles.ljt"
 MODEL = "s384-c62500-qat-b32-v2"
 # Title key, training mean, standard deviation, cues from the shared sound-search model.
 TITLES = [

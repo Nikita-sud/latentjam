@@ -32,7 +32,7 @@ internal suspend fun withSoundNames(
     ) return worlds
     return withContext(AppGraph.mapLayoutDispatcher) {
         try {
-            val model = SoundMixNames.decode(Res.readBytes("files/sound_titles.bin"))
+            val model = SoundMixNames.decode(Res.readBytes("files/sound_titles.ljt"))
             val named = model.assign(worlds, library) { engine.audioRows(it).vectors }
             // A background indexing pass can replace vectors between the bounded reads.
             if (engine.libraryMixCoverage(library)?.fingerprint == fingerprint) {
