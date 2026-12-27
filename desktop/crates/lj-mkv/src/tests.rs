@@ -162,6 +162,34 @@ fn track_fields_and_header_stripping() {
     assert_eq!(ts, (0..10).map(|i| i * 26).collect::<Vec<_>>());
 }
 
+/// A small block of 256 empty frames with a long beginning to put back before each is damaged,
+/// not 256 times as long.
+#[test]
+fn a_stripped_header_does_not_fill_the_memory() {
+    let mut t = track();
+    t.header_stripping = vec![0; 1 << 20];
+    let packet = |i: i64, data: Vec<u8>| MuxPacket {
+        ts_ns: i * 1_000_000,
+        data,
+        discard_padding_ns: 0,
+    };
+    let mut p: Vec<MuxPacket> = (0..256).map(|i| packet(i, Vec::new())).collect();
+    let mut last = t.header_stripping.clone();
+    last.push(7);
+    p.push(packet(5_000, last.clone()));
+    let o = Options {
+        lacing: Lacing::Xiph,
+        per_block: 256,
+        duration_ns: Some(5_100_000_000),
+        ..Options::default()
+    };
+    let mut d = MkvDemuxer::new(Cursor::new(mux(&t, &p, &o))).unwrap();
+    let block = d.next_block().unwrap().unwrap();
+    assert_eq!((block.frames, d.damaged()), (1, 1));
+    assert!(d.frame(0) == last.as_slice());
+    assert!(d.next_block().unwrap().is_none());
+}
+
 #[test]
 fn discard_padding_and_block_duration() {
     let mut p = packets(20, 3);

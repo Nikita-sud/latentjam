@@ -907,6 +907,14 @@ impl<R: Read + Seek> MkvDemuxer<R> {
             None => return Some(Err(())),
         };
         let prefix = &self.tracks[self.track].header_stripping;
+        // Put back before every frame, of which there may be 256 with nothing in them: together
+        // no longer than a block may be. Real ones are a few bytes.
+        let whole = (prefix.len() as u64)
+            .saturating_mul(sizes.len() as u64)
+            .saturating_add(body.len() as u64);
+        if whole > MAX_BLOCK {
+            return Some(Err(()));
+        }
         self.data.clear();
         self.frames.clear();
         let mut at = 0usize;
