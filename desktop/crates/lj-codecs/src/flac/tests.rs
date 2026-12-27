@@ -348,6 +348,11 @@ fn joined_songs_are_not_taken_for_one_cut_short() {
     joined.extend(plain_stream(20, 4096, false).0);
     let r = FlacReader::new(Cursor::new(joined)).unwrap();
     assert_eq!(r.total_samples(), Some(stated));
+    // Of three, none of the places looked at lies past the end of the last one.
+    let (first, all) = plain_stream(100, 4096, false);
+    let joined = [&first[..], &first, &plain_stream(90, 4096, false).0].concat();
+    let r = FlacReader::new(Cursor::new(joined)).unwrap();
+    assert_eq!(r.total_samples(), Some(all[0].len() as u64));
     let cut = long[..long.len() / 3].to_vec();
     let total = FlacReader::new(Cursor::new(cut)).unwrap().total_samples();
     assert!(total.is_some_and(|t| t > 0 && t < stated / 2), "{total:?}");

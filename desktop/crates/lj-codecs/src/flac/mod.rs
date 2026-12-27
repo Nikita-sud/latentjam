@@ -389,15 +389,22 @@ impl<R: Read + Seek> FlacReader<R> {
         }
     }
 
-    /// Whether a frame ends past `end`, where the last one does: files joined without encoding
-    /// them again, whose frames are counted anew in each. Looks at a few places.
+    /// Whether a frame ends past `end`, where the last one does, or comes before one that stands
+    /// ahead of it: files joined without encoding them again, whose frames are counted anew in
+    /// each. Looks at a few places.
     fn starts_again(&mut self, end: u64) -> Result<bool> {
         let sound = self.src.len() - self.first_frame;
+        let mut before = 0;
         for k in 1..8 {
             self.src.seek_to(self.first_frame + sound / 8 * k)?;
             match self.next_frame(true) {
-                Ok(Some((first, n))) if first + n as u64 > end => return Ok(true),
-                Ok(_) | Err(Error::Decode(_)) => {}
+                Ok(Some((first, n))) => {
+                    if first < before || first + n as u64 > end {
+                        return Ok(true);
+                    }
+                    before = first;
+                }
+                Ok(None) | Err(Error::Decode(_)) => {}
                 Err(e) => return Err(e),
             }
         }
