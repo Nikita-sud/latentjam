@@ -20,6 +20,7 @@ internal fun ForYouPage.withCurrentTracks(byId: Map<TrackId, TrackDescriptor>): 
     hero = hero?.let { hero -> byId[hero.track.id]?.let { hero.copy(track = it) } },
     sections = sections.map { section -> section.copy(cards = section.cards.mapNotNull { it.withCurrentTracks(byId) }) }
         .filter { it.cards.isNotEmpty() },
+    today = today.mapNotNull { byId[it.id] },
 )
 
 /**

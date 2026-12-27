@@ -65,6 +65,14 @@ class ForYouCurrentTracksTest {
         assertEquals(page, page.withCurrentTracks(emptyMap()))
     }
 
+    @Test fun `the songs of today are the library's too`() {
+        val today = page.copy(today = listOf(old[2], old[0]))
+        val edited = track("3", cover = "new", title = "Renamed")
+
+        assertEquals(listOf(edited), today.withCurrentTracks(listOf(edited).associateById()).today)
+        assertEquals(listOf(old[2], old[0]), today.withCurrentTracks(emptyMap()).today)
+    }
+
     @Test fun `a region opens with the current cover of its central track`() {
         val region = LibraryWorld("Rock", old)
         assertEquals("new/1", region.currentCover(listOf(track("1", cover = "new")).associateById()))
