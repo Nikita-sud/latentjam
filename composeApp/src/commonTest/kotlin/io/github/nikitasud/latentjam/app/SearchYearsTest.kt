@@ -54,6 +54,23 @@ class SearchYearsTest {
     }
 
     @Test
+    fun `the words between a named artist and the year go too`() {
+        for ((query, subject) in listOf(
+            "songs by Queen from the 80s" to "songs by Queen",
+            "songs by Queen of the 80s" to "songs by Queen",
+            "songs by Queen in the 1980s" to "songs by Queen",
+            "песни от Кино 80-х годов" to "песни от Кино",
+            "песни от Кино из 80-х" to "песни от Кино",
+            "80s songs by Queen" to "songs by Queen",
+            // "The" is a part of these names.
+            "songs by The Cure 80s" to "songs by The Cure",
+            "songs by The The 80s" to "songs by The The",
+        )) assertEquals(years(1980, 1989, subject), SearchYears.parse(query), query)
+        assertEquals(years(1985, subject = "songs by Queen"), SearchYears.parse("songs by Queen from 1985"))
+        assertEquals(years(1985, subject = "песни от Кино"), SearchYears.parse("песни от Кино 1985 года"))
+    }
+
+    @Test
     fun `numbers that are names are not years`() {
         listOf("50 Cent", "Adele 21", "blink-182", "10cc", "20th Century Fox", "99 Luftballons", "1985s", "3000", "80")
             .forEach { assertNull(SearchYears.parse(it), it) }

@@ -41,16 +41,26 @@ internal data class SearchYears(val first: Int, val last: Int, val subject: Stri
                     ?.let { it to it + 9 }
                 if (range != null) {
                     val used = if (single != null) 1 else 2
-                    val rest = tokens.subList(0, index) + tokens.subList(index + used, tokens.size)
+                    val before = tokens.subList(0, index)
+                    val after = tokens.subList(index + used, tokens.size)
+                    val rest = before + after
                     // Keep the artist qualifier and the complete name, including words like "The".
-                    val phrase = rest.joinToString(" ")
+                    val phrase = (before.withoutYearsPreposition() + after.dropWhile { it.bare() in AFTER_YEARS }).joinToString(" ")
                     if (QueryRecovery.hasExplicitArtistQualifier(phrase)) return SearchYears(range.first, range.second, phrase)
-                    val subject = rest.filterNot { it.lowercase().trim('.', ',', '!', '?', '-') in FILLER }
+                    val subject = rest.filterNot { it.bare() in FILLER }
                         .joinToString(" ")
                     return SearchYears(range.first, range.second, subject)
                 }
             }
             return null
+        }
+
+        private fun String.bare(): String = lowercase().trim('.', ',', '!', '?', '-')
+
+        /** Without the "from the" of "songs by Queen from the 80s"; "The" alone may be the name's: "The The". */
+        private fun List<String>.withoutYearsPreposition(): List<String> {
+            val named = if (size > 1 && last().bare() == "the" && this[size - 2].bare() in BEFORE_YEARS) dropLast(1) else this
+            return if (named.isNotEmpty() && named.last().bare() in BEFORE_YEARS) named.dropLast(1) else named
         }
 
         /** `1985`, `1985г`, `'85`. */
@@ -101,6 +111,9 @@ internal data class SearchYears(val first: Int, val last: Int, val subject: Stri
         private val DECADE_WORDS = setOf(
             "años", "anos", "anni", "années", "annees", "anii", "jaren", "lata", "década", "decada", "decade",
         )
+
+        private val BEFORE_YEARS = setOf("from", "of", "in", "из", "с", "в")
+        private val AFTER_YEARS = setOf("year", "years", "era", "года", "год", "году", "годов", "годы", "годах", "г")
 
         /** Words that only say "music from then"; alone they leave nothing to search for. */
         private val FILLER = setOf(
