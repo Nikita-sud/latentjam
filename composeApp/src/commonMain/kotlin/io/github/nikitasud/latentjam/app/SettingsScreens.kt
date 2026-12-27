@@ -4,6 +4,7 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import io.github.nikitasud.latentjam.app.generated.resources.permission_grant
 import io.github.nikitasud.latentjam.library.SongSorting
 import io.github.nikitasud.latentjam.smart.associateById
 import androidx.compose.foundation.shape.CircleShape
@@ -1380,10 +1381,13 @@ private fun LibrarySettings(
                     audioAccess == AppPermissionStatus.DENIED ||
                     audioAccess == AppPermissionStatus.NOT_DETERMINED
                 ) {
+                    val unasked = accessWasNotAsked(permissions.canRequestAudioAccess, audioAccess)
                     SettingsActionRow(
-                        title = stringResource(Res.string.permission_open_settings),
-                        subtitle = stringResource(Res.string.permission_audio_settings_rationale),
-                        onClick = permissions::openAppSettings,
+                        title = stringResource(if (unasked) Res.string.permission_grant else Res.string.permission_open_settings),
+                        subtitle = stringResource(
+                            if (unasked) Res.string.permission_audio_rationale else Res.string.permission_audio_settings_rationale,
+                        ),
+                        onClick = if (unasked) permissions::requestAudioAccess else permissions::openAppSettings,
                     )
                 }
             }

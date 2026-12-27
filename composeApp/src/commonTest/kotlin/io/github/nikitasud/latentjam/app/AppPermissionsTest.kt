@@ -86,6 +86,13 @@ class AppPermissionsTest {
     }
 
     @Test
+    fun accessNeverAskedForIsNotCalledBlocked() {
+        assertEquals(true, accessWasNotAsked(canRequest = true, status = AppPermissionStatus.NOT_DETERMINED))
+        assertEquals(false, accessWasNotAsked(canRequest = true, status = AppPermissionStatus.DENIED))
+        assertEquals(false, accessWasNotAsked(canRequest = false, status = AppPermissionStatus.NOT_DETERMINED))
+    }
+
+    @Test
     fun theEmptyLibraryOffersAccessWhereItCanBeAskedForAndIsMissing() {
         assertEquals(true, emptyLibraryOffersAccess(canRequest = true, status = AppPermissionStatus.DENIED))
         assertEquals(true, emptyLibraryOffersAccess(canRequest = true, status = AppPermissionStatus.NOT_DETERMINED))

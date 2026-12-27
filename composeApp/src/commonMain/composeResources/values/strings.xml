@@ -440,7 +440,7 @@
     <!-- ========================================================= permission -->
     <string name="permission_audio_rationale">LatentJam needs access to your music to scan the library.</string>
     <string name="permission_grant">Grant access</string>
-    <string name="permission_audio_settings_rationale">Music access is blocked. Open system settings and allow Music and audio for LatentJam.</string>
+    <string name="permission_audio_settings_rationale">Music access is blocked. Open system settings and allow LatentJam to access music and audio files.</string>
     <string name="permission_open_settings">Open settings</string>
     <string name="permission_notifications_title">Show analysis progress?</string>
     <string name="permission_notifications_rationale">SMART analyses your library on this device. Allow notifications to see progress and return to LatentJam while it works. Analysis continues if you choose Not now.</string>

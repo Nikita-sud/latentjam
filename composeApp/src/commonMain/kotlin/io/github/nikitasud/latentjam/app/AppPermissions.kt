@@ -31,6 +31,13 @@ enum class AppPermissionStatus {
 internal fun emptyLibraryOffersAccess(canRequest: Boolean, status: AppPermissionStatus): Boolean =
     canRequest && (status == AppPermissionStatus.DENIED || status == AppPermissionStatus.NOT_DETERMINED)
 
+/**
+ * Whether access is missing only because nobody asked for it, as after "Not now" on Android's first page: nothing is
+ * blocked then, and the way to it is the request, not the system's settings.
+ */
+internal fun accessWasNotAsked(canRequest: Boolean, status: AppPermissionStatus): Boolean =
+    canRequest && status == AppPermissionStatus.NOT_DETERMINED
+
 /** Pure status projection shared by platform stores and covered independently of system APIs. */
 internal fun permissionStatus(
     required: Boolean,
