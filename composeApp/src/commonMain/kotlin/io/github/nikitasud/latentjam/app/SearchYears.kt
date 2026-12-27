@@ -57,10 +57,13 @@ internal data class SearchYears(val first: Int, val last: Int, val subject: Stri
 
         private fun String.bare(): String = lowercase().trim('.', ',', '!', '?', '-')
 
-        /** Without the "from the" of "songs by Queen from the 80s"; "The" alone may be the name's: "The The". */
+        /**
+         * Without the "from the early" of "songs by Queen from the early 80s". A "The" with no such word before it may be
+         * the name's: "The The".
+         */
         private fun List<String>.withoutYearsPreposition(): List<String> {
-            val named = if (size > 1 && last().bare() == "the" && this[size - 2].bare() in BEFORE_YEARS) dropLast(1) else this
-            return if (named.isNotEmpty() && named.last().bare() in BEFORE_YEARS) named.dropLast(1) else named
+            val before = indexOfLast { it.bare() !in WITH_YEARS }
+            return if (before >= 0 && this[before].bare() in BEFORE_YEARS) subList(0, before) else this
         }
 
         /** `1985`, `1985г`, `'85`. */
@@ -112,7 +115,8 @@ internal data class SearchYears(val first: Int, val last: Int, val subject: Stri
             "años", "anos", "anni", "années", "annees", "anii", "jaren", "lata", "década", "decada", "decade",
         )
 
-        private val BEFORE_YEARS = setOf("from", "of", "in", "из", "с", "в")
+        private val BEFORE_YEARS = setOf("from", "of", "in", "из", "с", "в", "за", "начала", "середины", "конца")
+        private val WITH_YEARS = setOf("the", "year", "years", "early", "mid", "late", "год", "годы", "начале", "середине", "конце")
         private val AFTER_YEARS = setOf("year", "years", "era", "года", "год", "году", "годов", "годы", "годах", "г")
 
         /** Words that only say "music from then"; alone they leave nothing to search for. */

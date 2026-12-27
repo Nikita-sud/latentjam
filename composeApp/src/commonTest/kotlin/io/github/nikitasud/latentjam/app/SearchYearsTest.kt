@@ -62,12 +62,18 @@ class SearchYearsTest {
             "песни от Кино 80-х годов" to "песни от Кино",
             "песни от Кино из 80-х" to "песни от Кино",
             "80s songs by Queen" to "songs by Queen",
+            "songs by Queen from the early 80s" to "songs by Queen",
+            "songs by Queen in the late 80s" to "songs by Queen",
+            "песни от Кино начала 80-х" to "песни от Кино",
+            "песни от Кино в конце 80-х" to "песни от Кино",
             // "The" is a part of these names.
             "songs by The Cure 80s" to "songs by The Cure",
             "songs by The The 80s" to "songs by The The",
         )) assertEquals(years(1980, 1989, subject), SearchYears.parse(query), query)
         assertEquals(years(1985, subject = "songs by Queen"), SearchYears.parse("songs by Queen from 1985"))
+        assertEquals(years(1985, subject = "songs by Queen"), SearchYears.parse("songs by Queen in the year 1985"))
         assertEquals(years(1985, subject = "песни от Кино"), SearchYears.parse("песни от Кино 1985 года"))
+        assertEquals(years(1985, subject = "песни от Кино"), SearchYears.parse("песни от Кино за 1985 год"))
     }
 
     @Test
