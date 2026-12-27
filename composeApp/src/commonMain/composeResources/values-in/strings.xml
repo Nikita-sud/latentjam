@@ -598,7 +598,7 @@
     <string name="intelligence_exclusions_clear">Hapus semua pengecualian</string>
 
     <string name="settings_backup">Cadangan lokal</string>
-    <string name="settings_backup_body">Ekspor atau pulihkan daftar putar, favorit, preferensi, riwayat, trek tersembunyi, pengecualian SMART, dan keputusan pencari duplikat. File musik dan data model tidak disertakan.</string>
+    <string name="settings_backup_body">Ekspor atau pulihkan daftar putar, favorit, preferensi, riwayat, pencarian terbaru, trek tersembunyi, pengecualian SMART, dan keputusan pencari duplikat. File musik dan data model tidak disertakan.</string>
     <string name="backup_export">Ekspor cadangan</string>
     <string name="backup_import">Impor cadangan</string>
     <string name="backup_import_title">Pulihkan cadangan lokal</string>

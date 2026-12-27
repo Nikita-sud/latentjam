@@ -714,7 +714,7 @@
     <string name="intelligence_exclusions_clear">مسح كل الاستثناءات</string>
 
     <string name="settings_backup">نسخة احتياطية محلية</string>
-    <string name="settings_backup_body">صدّر أو استعد قوائم التشغيل والمفضلة والتفضيلات والسجل والمقاطع المخفية واستثناءات SMART وقرارات أداة البحث عن التكرارات. لا تتضمن النسخة ملفات الموسيقى أو بيانات النماذج.</string>
+    <string name="settings_backup_body">صدّر أو استعد قوائم التشغيل والمفضلة والتفضيلات والسجل وعمليات البحث الأخيرة والمقاطع المخفية واستثناءات SMART وقرارات أداة البحث عن التكرارات. لا تتضمن النسخة ملفات الموسيقى أو بيانات النماذج.</string>
     <string name="backup_export">تصدير نسخة احتياطية</string>
     <string name="backup_import">استيراد نسخة احتياطية</string>
     <string name="backup_import_title">استعادة نسخة احتياطية محلية</string>

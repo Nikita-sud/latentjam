@@ -637,7 +637,7 @@
     <string name="intelligence_exclusions_clear">ניקוי כל ההחרגות</string>
 
     <string name="settings_backup">גיבוי מקומי</string>
-    <string name="settings_backup_body">ייצוא או שחזור של פלייליסטים, מועדפים, העדפות, היסטוריה, שירים מוסתרים, החרגות SMART והחלטות מאתר הכפילויות. קובצי המוזיקה ונתוני המודלים לא נכללים.</string>
+    <string name="settings_backup_body">ייצוא או שחזור של פלייליסטים, מועדפים, העדפות, היסטוריה, חיפושים אחרונים, שירים מוסתרים, החרגות SMART והחלטות מאתר הכפילויות. קובצי המוזיקה ונתוני המודלים לא נכללים.</string>
     <string name="backup_export">ייצוא גיבוי</string>
     <string name="backup_import">ייבוא גיבוי</string>
     <string name="backup_import_title">שחזור גיבוי מקומי</string>

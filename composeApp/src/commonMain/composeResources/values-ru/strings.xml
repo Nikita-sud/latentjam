@@ -655,7 +655,7 @@
     <string name="intelligence_exclusions_clear">Очистить все исключения</string>
 
     <string name="settings_backup">Локальная резервная копия</string>
-    <string name="settings_backup_body">Экспортируйте или восстанавливайте плейлисты, любимые треки, настройки, историю, скрытые треки, исключения SMART и решения поиска дубликатов. Музыкальные файлы и данные моделей не включаются.</string>
+    <string name="settings_backup_body">Экспортируйте или восстанавливайте плейлисты, любимые треки, настройки, историю, недавние запросы, скрытые треки, исключения SMART и решения поиска дубликатов. Музыкальные файлы и данные моделей не включаются.</string>
     <string name="backup_export">Экспортировать копию</string>
     <string name="backup_import">Импортировать копию</string>
     <string name="backup_import_title">Восстановить локальную копию</string>

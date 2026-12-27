@@ -624,7 +624,7 @@
     <string name="intelligence_exclusions_clear">Alle Ausschlüsse löschen</string>
 
     <string name="settings_backup">Lokales Backup</string>
-    <string name="settings_backup_body">Exportiere oder stelle Playlists, Favoriten, Einstellungen, Verlauf, ausgeblendete Titel, SMART-Ausschlüsse und die Entscheidungen der Duplikatsuche wieder her. Musikdateien und Modelldaten sind nicht enthalten.</string>
+    <string name="settings_backup_body">Exportiere oder stelle Playlists, Favoriten, Einstellungen, Verlauf, letzte Suchanfragen, ausgeblendete Titel, SMART-Ausschlüsse und die Entscheidungen der Duplikatsuche wieder her. Musikdateien und Modelldaten sind nicht enthalten.</string>
     <string name="backup_export">Backup exportieren</string>
     <string name="backup_import">Backup importieren</string>
     <string name="backup_import_title">Lokales Backup wiederherstellen</string>

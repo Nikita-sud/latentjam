@@ -614,7 +614,7 @@
     <string name="intelligence_exclusions_clear">Tüm hariç tutmaları temizle</string>
 
     <string name="settings_backup">Yerel yedek</string>
-    <string name="settings_backup_body">Çalma listelerini, favorileri, tercihleri, geçmişi, gizli parçaları, SMART hariç tutmalarını ve kopya bulucu kararlarını dışa aktarın veya geri yükleyin. Müzik dosyaları ve model verileri dahil değildir.</string>
+    <string name="settings_backup_body">Çalma listelerini, favorileri, tercihleri, geçmişi, son aramaları, gizli parçaları, SMART hariç tutmalarını ve kopya bulucu kararlarını dışa aktarın veya geri yükleyin. Müzik dosyaları ve model verileri dahil değildir.</string>
     <string name="backup_export">Yedeği dışa aktar</string>
     <string name="backup_import">Yedeği içe aktar</string>
     <string name="backup_import_title">Yerel yedeği geri yükle</string>

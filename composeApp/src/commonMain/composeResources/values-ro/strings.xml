@@ -628,7 +628,7 @@
     <string name="intelligence_exclusions_clear">Șterge toate excluderile</string>
 
     <string name="settings_backup">Copie de rezervă locală</string>
-    <string name="settings_backup_body">Exportă sau restabilește playlisturi, favorite, preferințe, istoric, piese ascunse, excluderi SMART și deciziile căutării de dubluri. Fișierele muzicale și datele modelelor nu sunt incluse.</string>
+    <string name="settings_backup_body">Exportă sau restabilește playlisturi, favorite, preferințe, istoric, căutări recente, piese ascunse, excluderi SMART și deciziile căutării de dubluri. Fișierele muzicale și datele modelelor nu sunt incluse.</string>
     <string name="backup_export">Exportă copia</string>
     <string name="backup_import">Importă copia</string>
     <string name="backup_import_title">Restabilește copia locală</string>

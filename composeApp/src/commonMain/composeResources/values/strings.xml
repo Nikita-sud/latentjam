@@ -690,7 +690,7 @@
     <string name="intelligence_exclusions_clear">Clear all exclusions</string>
 
     <string name="settings_backup">Local backup</string>
-    <string name="settings_backup_body">Export or restore playlists, favorites, preferences, history, hidden tracks, SMART exclusions and duplicate finder decisions. Music files and model data are not included.</string>
+    <string name="settings_backup_body">Export or restore playlists, favorites, preferences, history, recent searches, hidden tracks, SMART exclusions and duplicate finder decisions. Music files and model data are not included.</string>
     <string name="backup_export">Export backup</string>
     <string name="backup_import">Import backup</string>
     <string name="backup_import_title">Restore local backup</string>

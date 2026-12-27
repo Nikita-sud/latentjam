@@ -664,7 +664,7 @@
     <string name="intelligence_exclusions_clear">Wyczyść wszystkie wykluczenia</string>
 
     <string name="settings_backup">Lokalna kopia zapasowa</string>
-    <string name="settings_backup_body">Eksportuj lub przywracaj playlisty, ulubione, preferencje, historię, ukryte utwory, wykluczenia SMART i decyzje wyszukiwarki duplikatów. Pliki muzyczne i dane modeli nie są uwzględniane.</string>
+    <string name="settings_backup_body">Eksportuj lub przywracaj playlisty, ulubione, preferencje, historię, ostatnie wyszukiwania, ukryte utwory, wykluczenia SMART i decyzje wyszukiwarki duplikatów. Pliki muzyczne i dane modeli nie są uwzględniane.</string>
     <string name="backup_export">Eksportuj kopię</string>
     <string name="backup_import">Importuj kopię</string>
     <string name="backup_import_title">Przywróć lokalną kopię</string>

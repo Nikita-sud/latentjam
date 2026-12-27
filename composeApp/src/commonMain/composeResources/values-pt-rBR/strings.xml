@@ -621,7 +621,7 @@
     <string name="intelligence_exclusions_clear">Limpar todas as exclusões</string>
 
     <string name="settings_backup">Backup local</string>
-    <string name="settings_backup_body">Exporte ou restaure playlists, favoritas, preferências, histórico, faixas ocultas, exclusões SMART e decisões do localizador de duplicatas. Arquivos de música e dados de modelos não são incluídos.</string>
+    <string name="settings_backup_body">Exporte ou restaure playlists, favoritas, preferências, histórico, pesquisas recentes, faixas ocultas, exclusões SMART e decisões do localizador de duplicatas. Arquivos de música e dados de modelos não são incluídos.</string>
     <string name="backup_export">Exportar backup</string>
     <string name="backup_import">Importar backup</string>
     <string name="backup_import_title">Restaurar backup local</string>

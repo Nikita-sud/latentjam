@@ -664,7 +664,7 @@
     <string name="intelligence_exclusions_clear">Очистити всі винятки</string>
 
     <string name="settings_backup">Локальна резервна копія</string>
-    <string name="settings_backup_body">Експортуйте або відновлюйте плейлисти, улюблені треки, налаштування, історію, приховані треки, винятки SMART і рішення пошуку дублікатів. Музичні файли й дані моделей не включаються.</string>
+    <string name="settings_backup_body">Експортуйте або відновлюйте плейлисти, улюблені треки, налаштування, історію, недавні запити, приховані треки, винятки SMART і рішення пошуку дублікатів. Музичні файли й дані моделей не включаються.</string>
     <string name="backup_export">Експортувати копію</string>
     <string name="backup_import">Імпортувати копію</string>
     <string name="backup_import_title">Відновити локальну копію</string>
