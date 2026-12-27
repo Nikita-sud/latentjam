@@ -207,6 +207,19 @@ internal class MediaBrowseSearchTest {
     }
 
     @Test
+    fun anAlbumAskedForWithItsArtistIsNotASongThatOnlyBeginsWithItsName() {
+        val wire = track("1", title = "Live Wire", artist = "AC/DC", album = "High Voltage")
+        val thunder = track("2", title = "Thunderstruck", artist = "AC/DC", album = "AC/DC Live")
+        val back = track("3", title = "Back in Black", artist = "AC/DC", album = "Live")
+        assertEquals(thunder, rankMediaSearch(listOf(wire, thunder), "AC/DC Live").first())
+        assertEquals(back, rankMediaSearch(listOf(wire, back), "Live by AC/DC").first())
+        val doo = track("4", title = "Love Me Do", artist = "The Beatles", album = "Please Please Me")
+        val because = track("5", title = "Because", artist = "The Beatles", album = "Love")
+        assertEquals(because, rankMediaSearch(listOf(doo, because), "Love by The Beatles").first())
+        assertEquals(because, rankMediaSearch(listOf(doo, because), "The Beatles Love").first())
+    }
+
+    @Test
     fun aNameMadeOnlyOfSignsIsStillFoundByTypingIt() {
         val band = track("1", title = "Myth Takes", artist = "!!!")
         val plus = track("2", title = "Perfect", artist = "Ed Sheeran", album = "+")
