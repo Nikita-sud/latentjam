@@ -154,11 +154,23 @@ public class AudioQueryProjection private constructor(
             for (i in mass.indices) mass[i] = maxOf(1.0, mass[i])
         }
 
+        /** Where [gram] stands in the sorted [keys], or -1. The library's search of an array is there on the JVM only. */
+        private fun indexOf(gram: Long): Int {
+            var low = 0
+            var high = keys.size - 1
+            while (low <= high) {
+                val middle = (low + high) ushr 1
+                val key = keys[middle]
+                if (key < gram) low = middle + 1 else if (key > gram) high = middle - 1 else return middle
+            }
+            return -1
+        }
+
         fun mix(query: String, out: FloatArray) {
             val found = DoubleArray(mass.size)
             var total = 0.0
             for (g in grams(query)) {
-                val k = keys.binarySearch(g)
+                val k = indexOf(g)
                 if (k < 0) {
                     total += 18.0
                     continue
