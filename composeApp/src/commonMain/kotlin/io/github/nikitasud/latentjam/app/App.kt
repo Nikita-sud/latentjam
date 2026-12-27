@@ -1304,6 +1304,10 @@ private fun AppShell(
         val paletteIds = remember(catalog) { catalog?.songs?.idList().orEmpty() }
         LatentPaletteUpdater(engine, paletteIds)
         PlaybackFailureNotices(playback, snackbar)
+        ReinstallNotice(hasSongs = !tracks.isNullOrEmpty(), snackbar = snackbar) {
+            settingsRoute = SETTINGS_ROUTE_BACKUP
+            showSettings = true
+        }
         var albumBrowse by remember { mutableStateOf<AlbumBrowseDerivation?>(null) }
         var songsBrowse by remember { mutableStateOf<SongsBrowseDerivation?>(null) }
         val albumSections = albumBrowse?.albumSections.orEmpty()
