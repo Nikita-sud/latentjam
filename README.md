@@ -17,7 +17,6 @@
   <a href="https://github.com/Nikita-sud/latentjam/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/Nikita-sud/latentjam?style=flat-square&color=F9A825"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/platform-Android%207%2B%20%7C%20iOS%2015.1%2B-1450A8?style=flat-square">
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache%202.0-8E24AA.svg?style=flat-square"></a>
-  <img alt="Status: beta" src="https://img.shields.io/badge/status-beta-F9A825?style=flat-square">
   <a href="https://github.com/sponsors/Nikita-sud"><img alt="Sponsor" src="https://img.shields.io/badge/sponsor-%E2%9D%A4-EA4AAA?style=flat-square&logo=githubsponsors&logoColor=white"></a>
   <a href="https://paypal.me/NichitaBulgaru"><img alt="PayPal" src="https://img.shields.io/badge/PayPal-donate-003087?style=flat-square&logo=paypal&logoColor=white"></a>
   <a href="https://ko-fi.com/latentjam"><img alt="Ko-fi" src="https://img.shields.io/badge/Ko--fi-support-FF5E5B?style=flat-square&logo=kofi&logoColor=white"></a>
@@ -57,9 +56,9 @@ leaves it.
 
 ## Install
 
-> **Beta, pre-1.0.** Screens and settings can still change between releases. Tag editing writes to
-> your real files, so back up the music you care about before a big edit. SMART gets noticeably
-> better once the first background analysis has finished. Found a bug?
+> Tag editing writes to your real files, so back up the music you care about before a big edit. SMART
+> gets noticeably better once the first background analysis has finished; 1.0.0 has a new sound model,
+> so it analyses the whole library once more after the update. Found a bug?
 > [Open an issue](https://github.com/Nikita-sud/latentjam/issues).
 
 **Which one?** On Android, Google Play is the easiest: it picks the right build for your phone and
@@ -157,8 +156,9 @@ a while at first.
   LatentJam's Imported folder). Timed lyrics follow the song, and a tap on a line seeks there.
 - 🔎 **Search that ranks like you expect** — titles first, then artist, album, genre, lyrics and
   finally what the words mean, so a query in one language can still find tags in another. Word order
-  doesn't matter (`eminem mockingbird`), years and decades narrow results (`80s`), and фонк finds
-  *phonk*, all on the phone.
+  doesn't matter (`eminem mockingbird`), years and decades narrow results (`80s`), a typo or the wrong
+  keyboard layout still finds the song, and фонк finds *phonk*, all on the phone. On Android,
+  **By sound** finds songs by a description of how they sound (`calm piano`).
 - 🗺️ **A map of your library** — songs that sound alike sit together, so your genres appear as
   islands you can tap through, and any track can show where it lives. Add it as a page under
   Settings → Pages.
@@ -172,6 +172,9 @@ a while at first.
   - A duplicate finder that recognises the same recording saved twice even when the tags differ,
     and tells you which copy to keep.
   - Local backup and restore.
+  - Playlists, favourites and listening history kept the same on several devices through a folder that
+    you sync yourself (Syncthing, a cable). It is off until you choose a folder, and the
+    [files](docs/folder-sync-format.md) are not encrypted.
 - ⚙️ **Make it yours** — in **Settings → Pages**, show, hide and reorder pages, pick the one to open
   on, and add the **Statistics** dashboard (listening time, habits, first listens, top tracks and
   artists; also under Settings → Statistics).
@@ -370,8 +373,8 @@ Bundled models under `androidApp/src/main/assets/ml/` (mirrored in `iosApp/iosAp
 by permissive licences documented in [LICENSE-MODEL.txt](androidApp/src/main/assets/ml/LICENSE-MODEL.txt).
 
 The 2,994,310-byte S384-C encoder uses 4-bit projection blocks of 32 weights and INT8
-weights for the other convolutions. Its separate FP32 head, retained from the first S384-C
-preview, maps 384 audio features to 27 routing scores learned from open training records, MN10 targets and FMA
+weights for the other convolutions. Its separate FP32 head, retained from an earlier S384-C
+export, maps 384 audio features to 27 routing scores learned from open training records, MN10 targets and FMA
 genre tags. The [recording credits](androidApp/src/main/assets/ml/training-credits.tsv)
 list sources and licences. Those sources retain their own terms. The original training
 corpora of the teachers have not been independently cleared in full.

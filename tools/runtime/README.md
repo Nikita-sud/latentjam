@@ -43,6 +43,11 @@ bash tools/runtime/ort_source_build.sh /tmp/ort "$ANDROID_HOME/ndk/28.2.13676358
 - Release APKs: arm64-v8a 36,955,416 bytes (full runtime: 53,077,360); armeabi-v7a and x86_64 unchanged.
 - F-Droid arm64-v8a (compressed native libraries, unsigned): 28,555,060 bytes.
 
+2026-12-27 result for the 1.0.0 models (S384-C encoder and head, the text encoder unchanged):
+
+- The operator list is the same, so `required-operators.config` and the runtime of 0.9.9 stay.
+- Android parity is bitwise on an API 30 emulator, 12 / 12 outputs, with error recovery.
+- Release APKs: arm64-v8a 36,881,649 bytes, armeabi-v7a 44,340,905, x86_64 58,784,191.
 
 ## Reliability upgrade gate (2026-10-14)
 
