@@ -58,7 +58,7 @@ of it.
 - `H` · song · is a favourite · stamp
 - `A` · playlist id · smaller playlist id: the first playlist was joined with the second and goes by that id now. Follow
   these until an id has no such line. The rows of the first keep their stamps and get `z` before their place. The app
-  joins two playlists of one name when their devices first meet, each made before that; a reader needs only these lines.
+  joins two living playlists of one name when neither device knew the other's yet; a reader needs only these lines.
 - `P` · playlist id · created at · name · stamp · used by SMART · stamp · deleted · stamp
 - `E` · playlist id · song · occurrence · is in the playlist · stamp · place · stamp of the place
 
@@ -93,3 +93,5 @@ Songs are told by their names, so devices whose tags differ see different songs:
   merged songs in it.
 - After a title, artist or album was changed on one device only, taking that song out of the favourites or a playlist there
   does not reach the others.
+- Devices that exchange files after a name was corrected on one of them and before it is on the other can go on counting a
+  favourite or playlist song of the old name as not on the device. Nothing is lost by it.

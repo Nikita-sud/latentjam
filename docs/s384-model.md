@@ -35,8 +35,9 @@ The first plan may change which tracks are selected. Top-ups retain the earlier 
 even on a cold walk cache.
 
 On a fresh SMART playback request with Engine B active, the first and last picks in the
-opening window stay in place. The smoothing pass can swap neighbours only when it reduces
-transition cost and leaves both within one position of the planner's original rank.
+opening window stay in place. A first smoothing pass can swap neighbours only when it reduces
+transition cost and leaves both within one position of the planner's original rank. In a window
+of eight or more, a second pass can reorder places 6 to 10 among themselves.
 This preserves the initial mix of audio, text and personal evidence. The rule does not
 apply to top-ups, manual queue generation, or plans touching a marked playlist. An empty
 walk cache alone does not imply fresh playback. Later plans still use the actual played order.
