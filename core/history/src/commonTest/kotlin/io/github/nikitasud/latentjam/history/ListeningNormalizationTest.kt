@@ -218,6 +218,19 @@ internal class ListeningNormalizationTest {
     }
 
     @Test
+    fun aHalfPausedAfterASeekBackIsStillContinued() {
+        // An hour of a mix, back ten minutes, on for two, paused; then to the end.
+        val first = event("a", 10 * day, listenedMs = 62 * minute, playedMs = 60 * minute, completed = false)
+            .copy(leftAtMs = 52 * minute)
+        val resumed = event("a", 10 * day + 72 * minute, listenedMs = 68 * minute, playedMs = 120 * minute, start = null)
+        assertEquals(1, ListeningNormalization.normalize(listOf(first, resumed), now).size)
+        assertEquals(1, ListeningNormalization.joinResumed(listOf(first, resumed)).size)
+        // From the top again: another listen.
+        val again = event("a", 10 * day + 72 * minute, listenedMs = 40 * minute, playedMs = 40 * minute, start = null)
+        assertEquals(2, ListeningNormalization.normalize(listOf(first, again), now).size)
+    }
+
+    @Test
     fun aBackwardSeekInsideTheResumedHalfBlocksTheJoin() {
         // Documented limit: replaying part of the track adds heard time without moving the furthest
         // playhead, so the resumed half no longer looks like it began where the first stopped.

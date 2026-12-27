@@ -234,7 +234,8 @@ public object ListeningNormalization {
 
     /**
      * A pause recorded while the app went to the background splits one playback into two events; the
-     * resumed half has no recorded start and begins where the first half stopped
+     * resumed half has no recorded start and begins where the first half stopped, which after a seek back is short of its
+     * furthest point
      * ([HistorySessionTracker] makes the same test). A restart from the top fails the position test
      * whether or not the first half was finished. Legacy lines carry no origin and are never joined.
      */
@@ -245,7 +246,7 @@ public object ListeningNormalization {
         if (previous.listenedMs == null) return false
         // Overlaps beyond the tolerance were already ruled out as breaks.
         if (event.startedAtMs - previousEnd > RESUME_WINDOW_MS) return false
-        return event.playedMs - listened >= previous.playedMs - RESUME_POSITION_SLACK_MS
+        return event.playedMs - listened >= previous.leavingPositionMs - RESUME_POSITION_SLACK_MS
     }
 
     internal fun join(first: ListenEvent, resumed: ListenEvent): ListenEvent {
