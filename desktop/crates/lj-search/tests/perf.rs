@@ -133,6 +133,8 @@ fn time_per_query_on_ten_thousand_tracks() {
         "golden 1985",
         "the wild",
         "xyzzy",
+        "p",
+        "philadelp",
     ];
     let reps = 15;
 
