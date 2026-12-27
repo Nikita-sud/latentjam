@@ -31,16 +31,19 @@ internal data class SearchYears(val first: Int, val last: Int, val subject: Stri
          * decades `00s` to `20s` and the years `'00` to `'29` are this century's.
          */
         fun parse(query: String): SearchYears? {
-            val tokens = query.trim().split(WHITESPACE).filter { it.isNotEmpty() }
+            val tokens = query.replace(JOINED_PART, "$1 ").replace(JOINED_YEARS, " $0 ")
+                .split(WHITESPACE).filter { it.isNotEmpty() }
             for (index in tokens.indices) {
                 val token = tokens[index].lowercase().trimEnd('.', ',', '!', '?')
                 val single = year(token)?.let { it to it } ?: decade(token)?.let { it to it + 9 }
-                val range = single ?: tokens.getOrNull(index + 1)
+                // "década de 1980", "década de los 80".
+                val number = (index + 1 until tokens.size).firstOrNull { tokens[it].lowercase() !in DECADE_LINKS }
+                val range = single ?: number?.let(tokens::get)
                     ?.takeIf { token in DECADE_WORDS }
                     ?.let { decadeNumber(it.lowercase().trimEnd('.', ',', '!', '?')) }
                     ?.let { it to it + 9 }
                 if (range != null) {
-                    val used = if (single != null) 1 else 2
+                    val used = if (single != null || number == null) 1 else number - index + 1
                     val before = tokens.subList(0, index).withoutPartOfDecade(decade = range.first != range.second)
                     val after = tokens.subList(index + used, tokens.size)
                     val rest = before + after
@@ -59,13 +62,12 @@ internal data class SearchYears(val first: Int, val last: Int, val subject: Stri
 
         /**
          * Without the "early" of "rock from the early 90s", which the tags do not answer. Before a single year the word
-         * counts only after a preposition: "from late 1985", but "Too Late 1985".
+         * counts only after a preposition: "from late 1985", but "Too Late 1985" and "До конца 2005".
          */
         private fun List<String>.withoutPartOfDecade(decade: Boolean): List<String> {
             val word = lastOrNull()?.bare() ?: return this
             val rest = dropLast(1)
-            val meant = word in PARTS_OF_YEARS ||
-                (word in PARTS_OF_DECADE && (decade || rest.withoutYearsPreposition().size < rest.size))
+            val meant = word in PARTS_OF_YEARS && (decade || rest.withoutYearsPreposition().size < rest.size)
             return if (meant) rest else this
         }
 
@@ -92,9 +94,10 @@ internal data class SearchYears(val first: Int, val last: Int, val subject: Stri
 
         /** `80s`, `1980s`, `80's`, `80-х`, `80er`, `80年代`... */
         private fun decade(token: String): Int? {
-            val digits = token.takeWhile(Char::isDigit)
+            val number = token.trimStart(*APOSTROPHES.toCharArray())
+            val digits = number.takeWhile(Char::isDigit)
             if (digits.length != 2 && digits.length != 4) return null
-            val suffix = token.substring(digits.length).trimStart(*SEPARATORS)
+            val suffix = number.substring(digits.length).trimStart(*SEPARATORS)
             if (suffix !in DECADE_SUFFIXES) return null
             return decadeNumber(digits)
         }
@@ -118,18 +121,27 @@ internal data class SearchYears(val first: Int, val last: Int, val subject: Stri
         private val WHITESPACE = Regex("\\s+")
         private val APOSTROPHES = setOf('\'', '’', '`')
         private val SEPARATORS = charArrayOf('\'', '’', '`', '-', '‑')
-        private val YEAR_SUFFIXES = listOf("г.", "г")
+        private val YEAR_SUFFIXES = listOf("г.", "г", "年")
         private val DECADE_SUFFIXES = setOf(
-            "s", "х", "x", "е", "e", "ые", "ых", "ті", "er", "ern", "erne", "ler", "lar", "talet", "tallet",
+            "s", "х", "x", "е", "e", "ые", "ых", "ті", "тих", "an", "li", "lı", "lu", "lü", "er", "ern", "erne", "ler", "lar", "talet", "tallet",
             "年代", "년대",
         )
         private val DECADE_WORDS = setOf(
-            "años", "anos", "anni", "années", "annees", "anii", "jaren", "lata", "década", "decada", "decade",
+            "años", "anos", "anni", "années", "annees", "anii", "jaren", "lata", "lat", "década", "decada", "decade",
         )
 
+        private val DECADE_LINKS = setOf("de", "los", "dos")
         private val BEFORE_YEARS = setOf("from", "of", "in", "из", "с", "в", "за")
-        private val PARTS_OF_DECADE = setOf("early", "mid", "late")
-        private val PARTS_OF_YEARS = setOf("начала", "начале", "середины", "середине", "конца", "конце")
+        private val PARTS_OF_YEARS = setOf(
+            "early", "mid", "late",
+            "начало", "начала", "начале", "середина", "середины", "середине", "конец", "конца", "конце",
+        )
+
+        /** "mid-80s". */
+        private val JOINED_PART = Regex("\\b(early|mid|late)-(?=['’]?\\d)", RegexOption.IGNORE_CASE)
+
+        /** Chinese, Japanese and Korean put no space around the years: "80年代音乐". */
+        private val JOINED_YEARS = Regex("(\\d{4}|\\d{2})(年代|년대)|\\d{4}年")
         private val WITH_YEARS = setOf("the", "year", "years", "год", "годы")
         private val AFTER_YEARS = setOf("year", "years", "era", "года", "год", "году", "годов", "годы", "годах", "г")
 
@@ -150,7 +162,7 @@ internal data class SearchYears(val first: Int, val last: Int, val subject: Stri
             "müzik", "şarkılar", "şarkıları", "yıl", "yıllar",
             "muziek", "liedjes", "uit", "van",
             "lagu", "tahun",
-            "音乐", "歌曲", "音楽", "曲", "歌", "노래", "음악", "موسيقى", "أغاني", "संगीत", "गाने",
+            "的", "的歌", "的歌曲", "的音乐", "の曲", "の歌", "の音楽", "音乐", "歌曲", "音楽", "曲", "歌", "노래", "음악", "موسيقى", "أغاني", "संगीत", "गाने",
         )
     }
 }
