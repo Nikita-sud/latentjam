@@ -45,7 +45,8 @@ use crate::strings as s;
 
 static STORE: Mutex<()> = Mutex::new(());
 
-/// The one lock every tag save, recovery and sweep of the journal's folder holds.
+/// The one lock every tag save, recovery and sweep of the journal's folder holds. Whoever holds it
+/// touches no music file but the one being saved or recovered: a drive may never answer.
 pub fn store() -> MutexGuard<'static, ()> {
     STORE.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -216,57 +217,101 @@ fn path_of(record: &JournalRecord, paths: &HashMap<String, PathBuf>) -> Option<P
         .or(kept)
 }
 
+/// What a read-only look at one waiting file found.
+#[derive(Clone, Copy, Debug, Default)]
+struct Look {
+    /// Whether the file is there (`None`: could not tell).
+    there: Option<bool>,
+    /// Every open record of it finds its track whole.
+    whole: bool,
+}
+
+/// Looks at the file at `path`, which `records` name. Waits as long as its drive does: never
+/// under [`store`].
+fn look(tr: &TagRecovery, records: &[JournalRecord], path: Option<&Path>) -> Look {
+    let whole = all_whole(tr, &records.iter().collect::<Vec<_>>(), path);
+    let there = path.and_then(|path| match std::fs::metadata(path) {
+        Ok(_) => Some(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Some(false),
+        Err(_) => None,
+    });
+    Look { there, whole }
+}
+
 /// Reads the open records (TagWriteCoordinator.kt:334 `refreshRecovery`): first the sweep of
 /// what finished saves left, when nothing is being saved, then a read-only look at each waiting
 /// file at the path its record kept, else at the library's (`paths`).
 pub fn read(recovery: &Path, sweep: bool, paths: &HashMap<String, PathBuf>) -> Read {
+    read_looking(recovery, sweep, paths, &look)
+}
+
+/// How [`read_looking`] looks at a file: [`look`], but in a test.
+type LookAt<'a> = dyn Fn(&TagRecovery, &[JournalRecord], Option<&Path>) -> Look + 'a;
+
+/// [`read`], with how a file is looked at.
+fn read_looking(
+    recovery: &Path,
+    mut sweep: bool,
+    paths: &HashMap<String, PathBuf>,
+    look: &LookAt<'_>,
+) -> Read {
     if !recovery.is_dir() {
         return Read {
             records: Some(Vec::new()),
             ..Read::default()
         };
     }
-    // Held through the looks too: a save between the journal's read and a look at the bytes
-    // would make the look a guess.
-    let _lock = store();
     let dir = FileRecoveryDirectory::new(recovery);
     let tr = TagRecovery::new(&dir, None);
-    if sweep {
-        tr.sweep();
-    }
-    let records = tr.pending().ok();
-    let mut there = HashMap::new();
-    let mut whole = HashSet::new();
-    let mut looked = HashSet::new();
-    for r in records.iter().flatten() {
-        if !looked.insert(r.target.clone()) {
-            continue;
-        }
-        let path = path_of(r, paths);
-        let same: Vec<&JournalRecord> = records
-            .iter()
-            .flatten()
-            .filter(|x| x.target == r.target)
-            .collect();
-        if all_whole(&tr, &same, path.as_deref()) {
-            whole.insert(r.target.clone());
-        }
-        if let Some(path) = path {
-            match std::fs::metadata(&path) {
-                Ok(_) => {
-                    there.insert(r.target.clone(), true);
-                }
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                    there.insert(r.target.clone(), false);
-                }
-                Err(_) => {}
+    // Each file's look, with the records it was made for.
+    let mut looks: HashMap<String, (Vec<JournalRecord>, Look)> = HashMap::new();
+    loop {
+        let records = {
+            let _lock = store();
+            if std::mem::take(&mut sweep) {
+                tr.sweep();
             }
+            tr.pending().ok()
+        };
+        let mut open: HashMap<String, Vec<JournalRecord>> = HashMap::new();
+        for r in records.iter().flatten() {
+            open.entry(r.target.clone()).or_default().push(r.clone());
+        }
+        // The files are looked at without the lock: one on a drive that does not answer must not
+        // hold up the save of another. A save or a Finish of a file between the journal's read
+        // and the look would make the look a guess, so the journal is read again after it, and a
+        // look counts only while the file's records are the ones it was made for.
+        looks.retain(|target, (seen, _)| open.get(target) == Some(seen));
+        open.retain(|target, _| !looks.contains_key(target));
+        if open.is_empty() {
+            let there = (looks.iter())
+                .filter_map(|(target, (_, l))| Some((target.clone(), l.there?)))
+                .collect();
+            let whole = (looks.into_iter())
+                .filter(|(_, (_, l))| l.whole)
+                .map(|(target, _)| target)
+                .collect();
+            return Read {
+                records,
+                there,
+                whole,
+            };
+        }
+        for (target, same) in open {
+            let path = path_of(&same[0], paths);
+            let seen = look(&tr, &same, path.as_deref());
+            looks.insert(target, (same, seen));
         }
     }
-    Read {
-        records,
-        there,
-        whole,
+}
+
+/// Returns once the drive of the file at `path` has answered, whatever it says. For a Finish or
+/// a Forget, before it takes [`store`]: a drive that does not answer then holds up only them, and
+/// no save of a file on another drive.
+fn wait_for_answer(path: &Path) {
+    // Asked before it is opened: opening a pipe would wait for its other end.
+    if std::fs::metadata(path).is_ok_and(|m| m.is_file()) {
+        let _ = std::fs::File::open(path).and_then(|mut f| io::Read::read(&mut f, &mut [0]));
     }
 }
 
@@ -354,12 +399,23 @@ pub fn finish_until(
     files: &[(String, PathBuf)],
     stop: &dyn Fn() -> bool,
 ) -> Vec<(String, Finished)> {
+    finish_looking(recovery, files, stop, &wait_for_answer)
+}
+
+/// [`finish_until`], with what each file is asked before the lock is taken.
+fn finish_looking(
+    recovery: &Path,
+    files: &[(String, PathBuf)],
+    stop: &dyn Fn() -> bool,
+    ask: &dyn Fn(&Path),
+) -> Vec<(String, Finished)> {
     let out = files
         .iter()
         .map(|(key, path)| {
             if stop() {
                 return (key.clone(), Finished::Waiting);
             }
+            ask(path);
             let _lock = store();
             (key.clone(), recover_key(recovery, key, path))
         })
@@ -396,6 +452,14 @@ pub enum Forgot {
 /// bytes, else the new file) is put beside it under a free name, forced and read back, before
 /// anything is deleted.
 pub fn forget(recovery: &Path, key: &str, path: Option<&Path>) -> Forgot {
+    forget_looking(recovery, key, path, &wait_for_answer)
+}
+
+/// [`forget`], with what the file is asked before the lock is taken.
+fn forget_looking(recovery: &Path, key: &str, path: Option<&Path>, ask: &dyn Fn(&Path)) -> Forgot {
+    if let Some(path) = path {
+        ask(path);
+    }
     let _lock = store();
     let dir = FileRecoveryDirectory::new(recovery);
     let tr = TagRecovery::new(&dir, None);
@@ -854,6 +918,10 @@ impl App {
     }
 }
 
+#[cfg(all(test, unix))]
+#[path = "interrupted_lock_tests.rs"]
+mod lock_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1223,6 +1291,24 @@ mod tests {
         for _ in 0..2 {
             assert_eq!(start(&root).as_deref(), Some(s::backup_partial()));
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The start's read of the journal has not ended (its thread waits on a drive that does not
+    /// answer): however often a read is asked for, no other thread is started for it.
+    #[test]
+    fn a_read_of_the_journal_that_does_not_end_is_not_joined_by_others() {
+        let root = scratch("one-read");
+        let (mut a, _) = App::boot(deps(&root));
+        assert!(a.interrupted.busy);
+        for _ in 0..3 {
+            assert_eq!(a.update_interrupted(Is::Refresh).units(), 0);
+        }
+        // Once it has ended, the ones asked for meanwhile are one.
+        let read = Is::Read(Arc::new(Read::default()));
+        assert!(a.update_interrupted(read).units() > 0);
+        assert!(a.interrupted.busy && !a.interrupted.again);
+        a.deps.player.shutdown();
         let _ = std::fs::remove_dir_all(&root);
     }
 
