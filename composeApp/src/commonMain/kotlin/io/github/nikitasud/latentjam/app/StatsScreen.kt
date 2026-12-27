@@ -75,7 +75,6 @@ import androidx.compose.ui.unit.sp
 import io.github.nikitasud.latentjam.app.generated.resources.Res
 import io.github.nikitasud.latentjam.app.generated.resources.action_play
 import io.github.nikitasud.latentjam.app.generated.resources.action_retry
-import io.github.nikitasud.latentjam.app.generated.resources.count_tracks
 import io.github.nikitasud.latentjam.app.generated.resources.privacy_history_listens
 import io.github.nikitasud.latentjam.app.generated.resources.stats_activity
 import io.github.nikitasud.latentjam.app.generated.resources.stats_activity_last_months
@@ -1141,7 +1140,8 @@ private fun WhenYouListenCard(insights: PeriodInsights, accentInk: Color) {
         ) {
             Column(modifier = Modifier.weight(1f).widthIn(min = 120.dp).semantics(mergeDescendants = true) { }) {
                 Metric(formatListenedTime(sessions.medianListenedMs), stringResource(Res.string.stats_typical_session))
-                StatsNote(pluralStringResource(Res.plurals.count_tracks, sessions.medianPlays, sessions.medianPlays))
+                // Listens, as counted: one song on repeat is not twenty tracks.
+                StatsNote(pluralStringResource(Res.plurals.privacy_history_listens, sessions.medianPlays, sessions.medianPlays))
             }
             Column(modifier = Modifier.weight(1f).widthIn(min = 120.dp).semantics(mergeDescendants = true) { }) {
                 Metric(formatListenedTime(sessions.longestListenedMs), stringResource(Res.string.stats_longest_session))
