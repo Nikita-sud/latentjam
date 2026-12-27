@@ -15,6 +15,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -725,16 +726,17 @@ private fun ForYouCardItem(
 
 @Composable
 private fun TodayHeading(onPlayAll: () -> Unit) {
-    Row(
+    // Where large text leaves no room for both, the button goes below instead of breaking the word.
+    FlowRow(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(
             text = stringResource(Res.string.stats_today),
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.weight(1f).asHeading(),
+            modifier = Modifier.padding(end = 12.dp).asHeading(),
         )
         Button(
             onClick = onPlayAll,
@@ -774,12 +776,17 @@ private fun ResumeAction(
     ) {
         Artwork(uri = track.artworkUri, size = 44.dp, cornerRadius = 10.dp)
         Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // The time of a long recording goes below in large text instead of breaking the word.
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                itemVerticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
                 Text(
                     text = stringResource(Res.string.foryou_resume),
                     style = MaterialTheme.typography.labelMedium,
                     color = ink,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.padding(end = 8.dp),
                 )
                 Text(
                     text = time,

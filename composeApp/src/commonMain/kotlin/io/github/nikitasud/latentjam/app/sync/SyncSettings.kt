@@ -19,6 +19,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.nikitasud.latentjam.app.DialogText
 import io.github.nikitasud.latentjam.app.AppAlertDialog
 import io.github.nikitasud.latentjam.app.AppGraph
 import io.github.nikitasud.latentjam.app.AppLinearProgress
@@ -102,7 +103,7 @@ internal fun SyncSection(snackbarHostState: SnackbarHostState) {
         AppAlertDialog(
             onDismissRequest = { turningOff = false },
             title = { Text(stringResource(Res.string.sync_turn_off)) },
-            text = { Text(stringResource(Res.string.sync_turn_off_body) + " " + stringResource(Res.string.sync_turn_off_others)) },
+            text = { DialogText(stringResource(Res.string.sync_turn_off_body) + " " + stringResource(Res.string.sync_turn_off_others)) },
             confirmButton = {
                 Column {
                     TextButton(onClick = { turnOff(removeFiles = false) }) { Text(stringResource(Res.string.sync_keep_files)) }
