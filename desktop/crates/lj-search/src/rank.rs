@@ -21,7 +21,8 @@ use crate::gate::{self, ScoredTrack};
 use crate::index::{Document, SearchIndex};
 use crate::lyrics::{search_lyrics, LyricSearchDocument};
 use crate::text::{
-    len16, normalize_search_text, search_tokens, spaced_search_text, written_readings,
+    before_each_ph, len16, normalize_search_text, search_tokens, spaced_search_text,
+    written_readings,
 };
 use crate::years::SearchYears;
 use crate::{Listens, SearchTrack, SEARCH_RESULT_LIMIT, SEMANTIC_RESULT_LIMIT};
@@ -632,24 +633,23 @@ fn phrase_rank(document: &Document, query: &SpacedQuery) -> Option<i32> {
 
 /// A query typed up to the "p" of a "ph", with what every document is asked about it made once.
 struct UnfinishedPh<'a> {
-    needle: &'a str,
-    /// The needle with the pair it may become: "alf" for "alp".
+    /// The needle without its "p", and with the pair it may become: "al" and "alf" for "alp".
+    begun: &'a str,
     folded_needle: String,
-    last: &'a str,
+    /// The same of its last word.
+    begun_last: &'a str,
     folded_last: String,
-    /// The last word behind a space.
-    last_inside: String,
 }
 
 impl<'a> UnfinishedPh<'a> {
     fn new(needle: &'a str, query_tokens: &[&'a str]) -> Option<UnfinishedPh<'a>> {
-        let last = *query_tokens.last()?;
+        let begun = needle.strip_suffix('p')?;
+        let begun_last = query_tokens.last()?.strip_suffix('p')?;
         Some(UnfinishedPh {
-            needle,
-            folded_needle: format!("{}f", needle.strip_suffix('p')?),
-            last,
-            folded_last: format!("{}f", last.strip_suffix('p')?),
-            last_inside: format!(" {last}"),
+            begun,
+            folded_needle: format!("{begun}f"),
+            begun_last,
+            folded_last: format!("{begun_last}f"),
         })
     }
 }
@@ -675,7 +675,9 @@ fn unfinished_ph_rank(
         document
             .field(field)
             .is_some_and(|f| f.contains(&query.folded_needle))
-            && written_with(field, &|text| text.contains(query.needle))
+            && written_with(field, &|text| {
+                before_each_ph(text).any(|before| before.ends_with(query.begun))
+            })
     });
     if whole {
         return Some(UNFINISHED_PHRASE_RANK);
@@ -692,7 +694,8 @@ fn unfinished_ph_rank(
     let last_held = searched.clone().any(|field| {
         begins(field, &query.folded_last)
             && written_with(field, &|text| {
-                text.starts_with(query.last) || text.contains(&query.last_inside)
+                before_each_ph(text)
+                    .any(|before| before.rsplit(' ').next() == Some(query.begun_last))
             })
     });
     if !last_held {

@@ -812,5 +812,7 @@ fn a_word_with_ph_is_found_at_every_letter_typed() {
         assert!(phone.snippet(typed).is_some(), "{typed}");
     }
     assert!(phone.snippet("the telep").is_some());
+    let streets = LyricSearchDocument::build("Streets of Philadelphia").unwrap();
+    assert!(streets.snippet("philadelp").is_some());
     assert_eq!(phone.snippet("step"), None);
 }

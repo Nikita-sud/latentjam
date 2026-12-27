@@ -97,6 +97,13 @@ pub fn spaced_search_text(
     (!spaced.is_empty() && spaced != normalized).then_some(spaced)
 }
 
+/// What stands before each "ph" of a [written reading](written_readings), its own pairs made one, as
+/// in the typed text the fold has been over: "filadel" of "philadelphia".
+pub(crate) fn before_each_ph(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.match_indices("ph")
+        .map(|(at, _)| text[..at].replace("ph", "f"))
+}
+
 /// `writtenReadings`: `name` in both readings of the index, its "ph" left as it is: folded letter
 /// by letter, no pair is made one.
 pub(crate) fn written_readings(name: &str) -> Vec<String> {

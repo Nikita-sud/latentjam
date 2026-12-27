@@ -778,6 +778,10 @@ fn a_name_with_ph_is_found_at_every_letter_typed() {
         ("Song\u{2013}Alphaville", "alphaville"),
         ("\u{3010}Phonk\u{3011} Night", "phonk"),
         ("Metamorphosis", "morphosis"),
+        ("Streets of Philadelphia", "philadelphia"),
+        ("Streets of Philadelphia", "streets of philadelphia"),
+        ("Phosphorescent", "phosphorescent"),
+        ("Sapphire", "sapphire"),
     ] {
         for length in 1..=typed.len() {
             let typed = &typed[..length];

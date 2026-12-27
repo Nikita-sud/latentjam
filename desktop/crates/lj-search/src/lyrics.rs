@@ -18,7 +18,7 @@ use lj_library::kt;
 
 use crate::rank::Cancelled;
 use crate::text::{
-    is_combining_mark, is_word_mark, len16, normalize_search_text, written_readings,
+    before_each_ph, is_combining_mark, is_word_mark, len16, normalize_search_text, written_readings,
 };
 
 /// Malformed embedded tags must not keep megabytes per track in the index (`MAX_TEXT_CHARS`).
@@ -137,14 +137,14 @@ impl LyricSearchDocument {
     /// where the word itself is written with a "ph".
     fn unfinished_ph_snippet(&self, needle: &str) -> Option<String> {
         let begun = needle.strip_suffix('p')?;
-        let last = needle.rsplit(' ').next().unwrap_or(needle);
+        let begun_last = begun.rsplit(' ').next().unwrap_or(begun);
         let units: OnceCell<Vec<u16>> = OnceCell::new();
         self.snippet_of(&format!("{begun}f"), &|word| {
             let text = units.get_or_init(|| self.text.encode_utf16().collect());
             let written = &text[self.source_start(word)..self.source_end(word)];
             written_readings(&String::from_utf16_lossy(written))
                 .iter()
-                .any(|reading| reading.starts_with(last))
+                .any(|reading| before_each_ph(reading).any(|before| before == begun_last))
         })
     }
 
