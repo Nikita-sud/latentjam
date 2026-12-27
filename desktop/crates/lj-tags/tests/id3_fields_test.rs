@@ -297,6 +297,40 @@ fn credited_artists_are_rewritten_on_artist_edit() {
     assert!(fields(&edit(&plain, artist("X; Y"))).artists.is_empty());
 }
 
+/// The library reads the user text where there is no TPE2: a cleared album artist stays cleared.
+#[test]
+fn an_album_artist_edit_takes_the_user_text_along() {
+    for name in ["ALBUM ARTIST", "AlbumArtist", "ALBUM_ARTIST"] {
+        let base = file(
+            4,
+            &[
+                TestFrame::new("TPE2", latin1_body("Band")),
+                txxx(name, "Band"),
+                txxx("MOOD", "Calm"),
+            ],
+        );
+        for (typed, held) in [("", None), ("Other", Some("Other"))] {
+            let edits = TagEdits {
+                album_artist: s(typed),
+                ..TagEdits::default()
+            };
+            let out = edit(&base, edits);
+            let texts = frames_of(&out).iter().filter(|f| f.id == "TXXX").count();
+            assert_eq!(texts, 1, "{name}: only the mood stays");
+            assert_eq!(fields(&out).album_artist.as_deref().unwrap_or(""), typed);
+            let facts = lj_tags::read_facts(&lj_tags::ByteArraySource::new(&out)).unwrap();
+            assert_eq!(facts.album_artist.as_deref(), held, "{name}");
+        }
+        // Another field's edit leaves it where it is.
+        let edits = TagEdits {
+            title: s("New"),
+            ..TagEdits::default()
+        };
+        let texts = frames_of(&edit(&base, edits));
+        assert_eq!(texts.iter().filter(|f| f.id == "TXXX").count(), 2);
+    }
+}
+
 #[test]
 fn growing_a_tag_leaves_sixteen_kibibytes_of_padding() {
     let base = file(3, &[TestFrame::new("TIT2", latin1_body("a"))]);

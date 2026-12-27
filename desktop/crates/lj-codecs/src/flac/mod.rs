@@ -247,6 +247,10 @@ impl<R: Read + Seek> FlacReader<R> {
             {
                 Some(stated)
             }
+            // The last frame of a second song behind the first says nothing of the whole.
+            (Some(stated), Some(measured)) if first == 0 && r.starts_again(measured)? => {
+                Some(stated)
+            }
             (Some(stated), Some(measured)) => Some(stated.min(measured)),
             (stated, measured) => measured.or(stated),
         };
@@ -383,6 +387,21 @@ impl<R: Read + Seek> FlacReader<R> {
                 }
             }
         }
+    }
+
+    /// Whether a frame ends past `end`, where the last one does: files joined without encoding
+    /// them again, whose frames are counted anew in each. Looks at a few places.
+    fn starts_again(&mut self, end: u64) -> Result<bool> {
+        let sound = self.src.len() - self.first_frame;
+        for k in 1..8 {
+            self.src.seek_to(self.first_frame + sound / 8 * k)?;
+            match self.next_frame(true) {
+                Ok(Some((first, n))) if first + n as u64 > end => return Ok(true),
+                Ok(_) | Err(Error::Decode(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(false)
     }
 
     /// Decodes the last frames to learn where the stream ends.

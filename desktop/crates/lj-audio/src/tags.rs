@@ -100,7 +100,8 @@ fn read_from(source: &dyn RandomAccessSource) -> io::Result<TagInfo> {
     info.original_year = facts.original_year.or(original_year);
     // Some taggers name these only in an ID3 user text (TXXX), which no field above is read from.
     if info.album_artist.as_deref().is_none_or(is_blank) {
-        info.album_artist = facts.album_artist;
+        // Several names stand in one text of the frame, as in TPE2.
+        info.album_artist = facts.album_artist.map(|a| a.replace('\0', "; "));
     }
     if info.genre.as_deref().is_none_or(is_blank) {
         info.genre = genre_tags::canonical(&facts.genres);

@@ -338,6 +338,21 @@ fn a_song_cut_out_of_a_longer_file_has_its_own_length_and_places() {
     }
 }
 
+/// A shorter song joined behind a longer one is counted from 0 again: its end is not the end of
+/// the whole. A file that is only cut short has the length it has.
+#[test]
+fn joined_songs_are_not_taken_for_one_cut_short() {
+    let (long, all) = plain_stream(60, 4096, false);
+    let stated = all[0].len() as u64;
+    let mut joined = long.clone();
+    joined.extend(plain_stream(20, 4096, false).0);
+    let r = FlacReader::new(Cursor::new(joined)).unwrap();
+    assert_eq!(r.total_samples(), Some(stated));
+    let cut = long[..long.len() / 3].to_vec();
+    let total = FlacReader::new(Cursor::new(cut)).unwrap().total_samples();
+    assert!(total.is_some_and(|t| t > 0 && t < stated / 2), "{total:?}");
+}
+
 #[test]
 fn seeks_with_and_without_seektable() {
     for seektable in [true, false] {

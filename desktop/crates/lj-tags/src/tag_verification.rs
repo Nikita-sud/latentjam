@@ -17,6 +17,9 @@ pub const LYRICS_ENTRY: &str = "lyrics:";
 /// Inventory entries that repeat the genre (ID3 `TXXX:GENRE`): any genre edit removes them.
 pub const GENRE_ENTRY: &str = "genre:";
 
+/// The same of the album artist (ID3 `TXXX:ALBUM ARTIST` and its other spellings).
+pub const ALBUM_ARTIST_ENTRY: &str = "album artist:";
+
 /// Inventory entries of the original-release date fields, pinned byte for byte except by a write
 /// that moves one: then [`TagSnapshot::original_dates`] pins their values instead.
 pub const ORIGINAL_ENTRY: &str = "original:";
@@ -175,7 +178,8 @@ pub fn expected_inventory(before: &[String], edits: &TagEdits) -> Vec<String> {
         .iter()
         .filter(|e| {
             !((normalized.lyrics.as_deref() == Some("") && e.starts_with(LYRICS_ENTRY))
-                || (normalized.genre.is_some() && e.starts_with(GENRE_ENTRY)))
+                || (normalized.genre.is_some() && e.starts_with(GENRE_ENTRY))
+                || (normalized.album_artist.is_some() && e.starts_with(ALBUM_ARTIST_ENTRY)))
         })
         .cloned()
         .collect()

@@ -22,7 +22,7 @@ use crate::tag_model::{
     TagNumbers,
 };
 use crate::tag_values::JoinedValues;
-use crate::tag_verification::{GENRE_ENTRY, LYRICS_ENTRY, ORIGINAL_ENTRY};
+use crate::tag_verification::{ALBUM_ARTIST_ENTRY, GENRE_ENTRY, LYRICS_ENTRY, ORIGINAL_ENTRY};
 use crate::track_numbers;
 use crate::write_plan::SPARE_BYTES;
 
@@ -44,6 +44,7 @@ const FRAME_PICTURE: &str = "APIC";
 const ARTISTS_DESCRIPTION: &str = "ARTISTS";
 const ARTIST_DESCRIPTION: &str = "ARTIST";
 const GENRE_DESCRIPTION: &str = "GENRE";
+const ALBUM_ARTIST_DESCRIPTIONS: [&str; 3] = ["ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST"];
 
 /// Slack left at the end of a tag this codec creates or grows.
 const PADDING: i64 = SPARE_BYTES as i64;
@@ -166,6 +167,8 @@ pub fn read_fields(prefix: &[u8], tail: &[u8]) -> Option<Id3Fields> {
                 format!("{LYRICS_ENTRY}{entry}")
             } else if is_genre_frame(version, frame) {
                 format!("{GENRE_ENTRY}{entry}")
+            } else if is_album_artist_frame(version, frame) {
+                format!("{ALBUM_ARTIST_ENTRY}{entry}")
             } else if is_original_frame(&frame.id) || original_user_text(version, frame).is_some() {
                 format!("{ORIGINAL_ENTRY}{entry}")
             } else {
@@ -389,6 +392,9 @@ fn apply_edits(version: Id3Version, frames: &[Id3RawFrame], edits: &TagEdits) ->
         &[],
         false,
     );
+    if edits.album_artist.is_some() {
+        result.retain(|f| !is_album_artist_frame(version, f));
+    }
     result = set_text(
         version,
         &result,
@@ -552,6 +558,16 @@ fn is_genre_frame(version: Id3Version, frame: &Id3RawFrame) -> bool {
     frame.id == FRAME_USER_TEXT
         && user_text_parts(version, frame)
             .is_some_and(|(description, _)| kt::equals_ignore_case(&description, GENRE_DESCRIPTION))
+}
+
+/// `TXXX:ALBUM ARTIST`, which the library reads where there is no `TPE2`; an edit of the album
+/// artist removes it, or a cleared one would come back.
+fn is_album_artist_frame(version: Id3Version, frame: &Id3RawFrame) -> bool {
+    frame.id == FRAME_USER_TEXT
+        && user_text_parts(version, frame).is_some_and(|(description, _)| {
+            (ALBUM_ARTIST_DESCRIPTIONS.iter())
+                .any(|name| kt::equals_ignore_case(&description, name))
+        })
 }
 
 fn user_text_frame(version: Id3Version, description: &str, value: &str) -> Id3RawFrame {
