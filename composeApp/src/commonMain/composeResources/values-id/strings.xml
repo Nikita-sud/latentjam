@@ -595,6 +595,9 @@
     <string name="intelligence_how_title">Cara kerja SMART</string>
     <string name="intelligence_notifications">Notifikasi analisis</string>
     <string name="intelligence_notifications_body">Tampilkan progres pengindeksan di luar LatentJam</string>
+    <string name="intelligence_notifications_allowed">Diizinkan</string>
+    <string name="intelligence_notifications_blocked">Diblokir</string>
+    <string name="intelligence_notifications_not_requested">Belum diminta</string>
     <string name="intelligence_exclusions_clear">Hapus semua pengecualian</string>
 
     <string name="settings_backup">Cadangan lokal</string>

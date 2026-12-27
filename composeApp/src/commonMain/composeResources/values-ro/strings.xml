@@ -625,6 +625,9 @@
     <string name="intelligence_how_title">Cum funcționează SMART</string>
     <string name="intelligence_notifications">Notificări de analiză</string>
     <string name="intelligence_notifications_body">Arată progresul indexării în afara LatentJam</string>
+    <string name="intelligence_notifications_allowed">Permise</string>
+    <string name="intelligence_notifications_blocked">Blocate</string>
+    <string name="intelligence_notifications_not_requested">Nesolicitate</string>
     <string name="intelligence_exclusions_clear">Șterge toate excluderile</string>
 
     <string name="settings_backup">Copie de rezervă locală</string>

@@ -589,6 +589,9 @@
     <string name="intelligence_how_title">SMART 的工作方式</string>
     <string name="intelligence_notifications">分析通知</string>
     <string name="intelligence_notifications_body">在 LatentJam 外显示索引进度</string>
+    <string name="intelligence_notifications_allowed">已允许</string>
+    <string name="intelligence_notifications_blocked">已阻止</string>
+    <string name="intelligence_notifications_not_requested">未请求</string>
     <string name="intelligence_exclusions_clear">清除所有排除项</string>
 
     <string name="settings_backup">本地备份</string>

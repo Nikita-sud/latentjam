@@ -4,6 +4,9 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import io.github.nikitasud.latentjam.app.generated.resources.intelligence_notifications_allowed
+import io.github.nikitasud.latentjam.app.generated.resources.intelligence_notifications_blocked
+import io.github.nikitasud.latentjam.app.generated.resources.intelligence_notifications_not_requested
 import io.github.nikitasud.latentjam.app.generated.resources.permission_grant
 import io.github.nikitasud.latentjam.library.SongSorting
 import io.github.nikitasud.latentjam.smart.associateById
@@ -1556,6 +1559,16 @@ private fun LibrarySettings(
     }
 }
 
+/** As [audioAccessLabel], in the words' plural form; [AppPermissionStatus.NOT_REQUIRED] shows no row. */
+@Composable
+private fun notificationsLabel(status: AppPermissionStatus): String = stringResource(
+    when (status) {
+        AppPermissionStatus.GRANTED, AppPermissionStatus.NOT_REQUIRED -> Res.string.intelligence_notifications_allowed
+        AppPermissionStatus.DENIED -> Res.string.intelligence_notifications_blocked
+        AppPermissionStatus.NOT_DETERMINED -> Res.string.intelligence_notifications_not_requested
+    },
+)
+
 @Composable
 private fun audioAccessLabel(status: AppPermissionStatus): String = stringResource(
     when (status) {
@@ -2221,7 +2234,7 @@ private fun IntelligenceSettings(
                     SettingsActionRow(
                         title = stringResource(Res.string.intelligence_notifications),
                         subtitle = stringResource(Res.string.intelligence_notifications_body) +
-                            " · " + audioAccessLabel(notificationStatus),
+                            " · " + notificationsLabel(notificationStatus),
                         onClick = permissions::openNotificationSettings,
                     )
                 }

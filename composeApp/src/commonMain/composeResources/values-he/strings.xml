@@ -639,6 +639,9 @@
     <string name="intelligence_how_title">איך SMART עובד</string>
     <string name="intelligence_notifications">התראות ניתוח</string>
     <string name="intelligence_notifications_body">הצגת התקדמות האינדוקס מחוץ ל־LatentJam</string>
+    <string name="intelligence_notifications_allowed">מותרות</string>
+    <string name="intelligence_notifications_blocked">חסומות</string>
+    <string name="intelligence_notifications_not_requested">לא התבקשו</string>
     <string name="intelligence_exclusions_clear">ניקוי כל ההחרגות</string>
 
     <string name="settings_backup">גיבוי מקומי</string>

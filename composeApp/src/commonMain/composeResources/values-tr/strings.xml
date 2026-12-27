@@ -611,6 +611,9 @@
     <string name="intelligence_how_title">SMART nasıl çalışır</string>
     <string name="intelligence_notifications">Analiz bildirimleri</string>
     <string name="intelligence_notifications_body">Dizinleme ilerlemesini LatentJam dışında göster</string>
+    <string name="intelligence_notifications_allowed">İzin verildi</string>
+    <string name="intelligence_notifications_blocked">Engellendi</string>
+    <string name="intelligence_notifications_not_requested">İstenmedi</string>
     <string name="intelligence_exclusions_clear">Tüm hariç tutmaları temizle</string>
 
     <string name="settings_backup">Yerel yedek</string>

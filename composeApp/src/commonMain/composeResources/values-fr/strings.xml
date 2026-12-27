@@ -623,6 +623,9 @@
     <string name="intelligence_how_title">Fonctionnement de SMART</string>
     <string name="intelligence_notifications">Notifications d’analyse</string>
     <string name="intelligence_notifications_body">Afficher la progression de l’indexation en dehors de LatentJam</string>
+    <string name="intelligence_notifications_allowed">Autorisées</string>
+    <string name="intelligence_notifications_blocked">Bloquées</string>
+    <string name="intelligence_notifications_not_requested">Non demandées</string>
     <string name="intelligence_exclusions_clear">Effacer toutes les exclusions</string>
 
     <string name="settings_backup">Sauvegarde locale</string>

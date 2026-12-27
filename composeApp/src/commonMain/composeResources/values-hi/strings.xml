@@ -611,6 +611,9 @@
     <string name="intelligence_how_title">SMART कैसे काम करता है</string>
     <string name="intelligence_notifications">विश्लेषण की सूचनाएँ</string>
     <string name="intelligence_notifications_body">LatentJam के बाहर इंडेक्सिंग की प्रगति दिखाएँ</string>
+    <string name="intelligence_notifications_allowed">अनुमति है</string>
+    <string name="intelligence_notifications_blocked">अवरुद्ध</string>
+    <string name="intelligence_notifications_not_requested">अनुरोध नहीं किया गया</string>
     <string name="intelligence_exclusions_clear">सभी अपवाद साफ़ करें</string>
 
     <string name="settings_backup">स्थानीय बैकअप</string>

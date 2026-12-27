@@ -661,6 +661,9 @@
     <string name="intelligence_how_title">Jak działa SMART</string>
     <string name="intelligence_notifications">Powiadomienia o analizie</string>
     <string name="intelligence_notifications_body">Pokazuj postęp indeksowania poza LatentJam</string>
+    <string name="intelligence_notifications_allowed">Dozwolone</string>
+    <string name="intelligence_notifications_blocked">Zablokowane</string>
+    <string name="intelligence_notifications_not_requested">Nie poproszono</string>
     <string name="intelligence_exclusions_clear">Wyczyść wszystkie wykluczenia</string>
 
     <string name="settings_backup">Lokalna kopia zapasowa</string>

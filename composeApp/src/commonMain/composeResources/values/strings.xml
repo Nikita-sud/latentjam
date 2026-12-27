@@ -687,6 +687,9 @@
     <string name="intelligence_how_title">How SMART works</string>
     <string name="intelligence_notifications">Analysis notifications</string>
     <string name="intelligence_notifications_body">Show indexing progress outside LatentJam</string>
+    <string name="intelligence_notifications_allowed">Allowed</string>
+    <string name="intelligence_notifications_blocked">Blocked</string>
+    <string name="intelligence_notifications_not_requested">Not requested</string>
     <string name="intelligence_exclusions_clear">Clear all exclusions</string>
 
     <string name="settings_backup">Local backup</string>

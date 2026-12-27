@@ -661,6 +661,9 @@
     <string name="intelligence_how_title">Як працює SMART</string>
     <string name="intelligence_notifications">Сповіщення про аналіз</string>
     <string name="intelligence_notifications_body">Показувати хід індексування поза LatentJam</string>
+    <string name="intelligence_notifications_allowed">Дозволено</string>
+    <string name="intelligence_notifications_blocked">Заблоковано</string>
+    <string name="intelligence_notifications_not_requested">Не запитано</string>
     <string name="intelligence_exclusions_clear">Очистити всі винятки</string>
 
     <string name="settings_backup">Локальна резервна копія</string>

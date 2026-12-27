@@ -711,6 +711,9 @@
     <string name="intelligence_how_title">كيف يعمل SMART</string>
     <string name="intelligence_notifications">إشعارات التحليل</string>
     <string name="intelligence_notifications_body">إظهار تقدم الفهرسة خارج LatentJam</string>
+    <string name="intelligence_notifications_allowed">مسموحة</string>
+    <string name="intelligence_notifications_blocked">محظورة</string>
+    <string name="intelligence_notifications_not_requested">لم تُطلب</string>
     <string name="intelligence_exclusions_clear">مسح كل الاستثناءات</string>
 
     <string name="settings_backup">نسخة احتياطية محلية</string>

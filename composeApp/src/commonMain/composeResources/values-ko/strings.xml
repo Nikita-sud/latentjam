@@ -589,6 +589,9 @@
     <string name="intelligence_how_title">SMART 작동 방식</string>
     <string name="intelligence_notifications">분석 알림</string>
     <string name="intelligence_notifications_body">LatentJam 밖에서도 색인 진행 상황 표시</string>
+    <string name="intelligence_notifications_allowed">허용됨</string>
+    <string name="intelligence_notifications_blocked">차단됨</string>
+    <string name="intelligence_notifications_not_requested">요청하지 않음</string>
     <string name="intelligence_exclusions_clear">모든 제외 지우기</string>
 
     <string name="settings_backup">로컬 백업</string>
