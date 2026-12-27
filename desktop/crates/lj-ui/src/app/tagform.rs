@@ -657,7 +657,8 @@ impl<F: TargetFile> TargetFile for Watched<F> {
     }
 }
 
-/// Reads a file's tags; a Matroska or WebM file's come refused (shown, never saved).
+/// Reads a file's tags; those of a Matroska, WebM, WAV or AIFF file come refused
+/// (shown, never saved).
 pub fn read(path: &Path) -> Result<TagSnapshot, String> {
     let src = lj_tags::FileSource::open(path).map_err(|e| {
         if lj_platform::in_use::is(&e) {

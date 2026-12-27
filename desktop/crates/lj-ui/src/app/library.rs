@@ -168,7 +168,7 @@ pub(super) fn descriptor(
     lj_library::TrackDescriptor {
         id: lj_library::TrackId(t.id.0.clone()),
         title: Some(t.title.clone()),
-        artist: (!artist.is_empty()).then_some(artist),
+        artist: name_key(Some(&artist)).is_some().then_some(artist),
         album,
         genre: t.genre.clone(),
         duration_ms: Some(t.duration_ms as i64),
@@ -188,7 +188,10 @@ pub(super) fn descriptor(
         // One credit is not a list of artists; `Lib::build_with` splits it.
         artists: match t.credit.is_none() && t.artists.len() == 1 {
             true => Vec::new(),
-            false => t.artists.clone(),
+            false => (t.artists.iter())
+                .filter(|a| name_key(Some(a.as_str())).is_some())
+                .cloned()
+                .collect(),
         },
         size_bytes: Some(t.file_size as i64),
         file_name: t.path.file_name().map(|n| n.to_string_lossy().into_owned()),
@@ -230,7 +233,11 @@ impl Lib {
             if let (true, [credit]) = (d.artists.is_empty(), &t.artists[..]) {
                 let names = split
                     .entry(credit)
-                    .or_insert_with(|| artist_credits::of(&[], Some(credit), is_known_artist));
+                    .or_insert_with(|| match name_key(Some(credit)) {
+                        Some(_) => artist_credits::of(&[], Some(credit), is_known_artist),
+                        // A tag of spaces names nobody.
+                        None => Vec::new(),
+                    });
                 d.artists = names.clone();
             }
         }
@@ -696,6 +703,23 @@ mod tests {
         assert_eq!(marked.album(0), Some("Loose Tapes"));
         assert_eq!(marked.album(1), Some("Tagged"));
         assert!(marked.tree.node(&folder_key(&a).unwrap()).is_some());
+    }
+
+    /// An artist tag of spaces is none: the song is with those that name no artist.
+    #[test]
+    fn a_blank_artist_is_no_artist() {
+        let blank = track("One", "  ", "First", 1);
+        let unseen = track("Two", "\u{200B}", "First", 2);
+        let mut listed = track("Three", "Beta", "First", 3);
+        listed.artists.push(" ".into());
+        let l = Lib::build(Arc::from(vec![blank, unseen, listed]));
+        assert_eq!((l.artist(0), l.artist(1)), ("", ""));
+        assert!(l.artists_of(0).is_empty() && l.artists_of(1).is_empty());
+        let names: Vec<_> = (l.catalog.artists.iter())
+            .map(|a| (a.name.as_deref(), a.tracks.len()))
+            .collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+        assert!(names.contains(&(Some("Beta"), 1)) && names.contains(&(None, 2)));
     }
 
     /// Android's mount points are folders like any other here.

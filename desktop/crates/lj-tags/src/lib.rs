@@ -44,6 +44,7 @@ mod ogg_comment_reader;
 pub mod ogg_pages;
 pub mod ogg_tag_codec;
 pub mod pictures;
+pub mod riff;
 pub mod sidecar_lyrics;
 pub mod tag_codec;
 pub mod tag_facts;
@@ -74,7 +75,7 @@ pub fn read_facts(source: &dyn RandomAccessSource) -> Option<EmbeddedTagFacts> {
         return Some(tag_facts::from_comments(&comments));
     }
     let reader = tag_io::Reader::new(source);
-    let facts = tag_facts::embedded(&reader);
+    let facts = riff::read_facts(&reader).unwrap_or_else(|| tag_facts::embedded(&reader));
     reader.finish(facts).ok()
 }
 
@@ -91,18 +92,23 @@ pub fn read_tags(source: &dyn RandomAccessSource) -> std::io::Result<Option<TagS
     reader.finish(Some(tags))
 }
 
-/// The file's tags as the editor shows them, else a Matroska or WebM file's, which are read only
-/// ([`matroska::read_snapshot`]: refused, so nothing offers to save them).
+/// The file's tags as the editor shows them, else those of a Matroska, WebM, WAV or AIFF file,
+/// which are read only ([`matroska::read_snapshot`], [`riff::read_snapshot`]: refused, so nothing
+/// offers to save them).
 pub fn read_tags_to_show(source: &dyn RandomAccessSource) -> std::io::Result<Option<TagSnapshot>> {
-    match tag_codec::read(source)? {
+    if let Some(t) = tag_codec::read(source)? {
+        return Ok(Some(t));
+    }
+    match matroska::read_snapshot(source)? {
         Some(t) => Ok(Some(t)),
-        None => matroska::read_snapshot(source),
+        None => riff::read_snapshot(source),
     }
 }
 
 /// The file's cover, at most `max_bytes` long (Kotlin's default is [`MAX_COVER_BYTES`]). For
-/// Matroska and WebM, which no tag codec takes, the cover attachment ([`matroska`]). A file the
-/// editor leaves alone gives its cover all the same where that can be read.
+/// Matroska and WebM, which no tag codec takes, the cover attachment ([`matroska`]), for WAV and
+/// AIFF the one of the tag inside ([`riff`]). A file the editor leaves alone gives its cover all
+/// the same where that can be read.
 pub fn read_cover(
     source: &dyn RandomAccessSource,
     max_bytes: i32,
@@ -112,10 +118,14 @@ pub fn read_cover(
     }
     let reader = tag_io::Reader::new(source);
     let refused = tag_codec::read_refused_cover(&reader, max_bytes);
-    match reader.finish(refused)? {
-        Some(c) => Ok(Some(c)),
-        None => matroska::read_cover(source, max_bytes),
+    if let Some(c) = reader.finish(refused)? {
+        return Ok(Some(c));
     }
+    if let Some(c) = matroska::read_cover(source, max_bytes)? {
+        return Ok(Some(c));
+    }
+    let inside = riff::read_cover(&reader, max_bytes);
+    reader.finish(inside)
 }
 
 /// The file's embedded lyrics.
@@ -127,6 +137,6 @@ pub fn read_lyrics(source: &dyn RandomAccessSource) -> std::io::Result<Option<Ly
         return Ok(Some(lyrics));
     }
     let reader = tag_io::Reader::new(source);
-    let lyrics = id3_reading::read_lyrics(&reader);
+    let lyrics = id3_reading::read_lyrics(&reader).or_else(|| riff::read_lyrics(&reader));
     reader.finish(lyrics)
 }

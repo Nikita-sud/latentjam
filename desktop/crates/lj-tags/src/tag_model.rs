@@ -128,6 +128,8 @@ pub enum TagFormat {
     Mp4,
     /// Matroska and WebM: read, never written (always refused, `UnsupportedFormat`).
     Matroska,
+    /// WAV and AIFF: read, never written, as above.
+    Riff,
 }
 
 /// Why a file's tags would be left alone by an editor.
@@ -222,7 +224,8 @@ pub struct OriginalDate {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TagSnapshot {
     pub format: TagFormat,
-    /// "ID3v2.3", "ID3v2.4", "none", "ID3", "FLAC", "Opus", "Vorbis" or "MP4".
+    /// "ID3v2.3", "ID3v2.4", "none", "ID3", "FLAC", "Opus", "Vorbis", "MP4", "Matroska",
+    /// "WebM", "WAV" or "AIFF".
     pub version: String,
     pub title: Option<String>,
     pub artist: Option<String>,

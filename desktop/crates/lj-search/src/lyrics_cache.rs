@@ -97,6 +97,20 @@ pub fn lyrics_identity(
 /// Bumped when reading a file's own lyrics changes what it finds, so every entry cached by the
 /// older reader is read again once (`LYRICS_READER_VERSION`).
 pub const LYRICS_READER_VERSION: &str = "read4";
+/// The same for WAV and AIFF files alone, whose tags were not read before.
+const RIFF_READER_VERSION: &str = "read5";
+const RIFF_EXTENSIONS: [&str; 4] = ["wav", "aif", "aiff", "aifc"];
+
+fn reader_version(track: &LyricsTrack) -> &'static str {
+    // The identity is the path, a NUL and the revision.
+    let path = (track.identity.rsplit_once('\u{0}')).map_or("", |(path, _)| path);
+    let extension = path.rsplit_once('.').map_or("", |(_, extension)| extension);
+    if (RIFF_EXTENSIONS.iter()).any(|e| e.eq_ignore_ascii_case(extension)) {
+        RIFF_READER_VERSION
+    } else {
+        LYRICS_READER_VERSION
+    }
+}
 
 /// How long a sidecar check of the whole library stays fresh in this process
 /// (`SIDECAR_RECHECK`).
@@ -376,7 +390,7 @@ impl LyricsSearchCache {
 /// The file's identity, the version of the reader, and `sources_revision` when anything beyond the
 /// file can supply lyrics.
 fn lyrics_revision(track: &LyricsTrack, sources_revision: &str) -> String {
-    let mut r = format!("{}\u{0}{LYRICS_READER_VERSION}", track.identity);
+    let mut r = format!("{}\u{0}{}", track.identity, reader_version(track));
     if !sources_revision.is_empty() {
         r.push('\u{0}');
         r.push_str(sources_revision);

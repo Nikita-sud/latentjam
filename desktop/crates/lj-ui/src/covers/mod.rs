@@ -344,7 +344,7 @@ enum Meta {
 
 /// The note of a file without a picture. Its number goes up whenever [`lj_tags::read_cover`] finds
 /// pictures it did not find before, so files noted by an older version are looked at once more.
-const NO_PICTURE: &str = "none 2";
+const NO_PICTURE: &str = "none 3";
 
 fn meta_path(dir: &Path, key: FileKey) -> PathBuf {
     dir.join(format!("{:016x}.meta", key.0))

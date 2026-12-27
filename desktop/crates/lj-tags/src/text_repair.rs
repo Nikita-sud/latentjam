@@ -185,6 +185,17 @@ impl TextRepair {
         std::str::from_utf8(bytes).ok().map(str::to_string)
     }
 
+    /// `bytes` as Windows-1252; the five bytes it leaves undefined become C1 controls.
+    pub fn decode_windows_1252(bytes: &[u8]) -> String {
+        let special = |byte: u8| {
+            let found = CP1252_SPECIALS.iter().find(|&&(_, b)| b == byte);
+            found.and_then(|&(c, _)| char::from_u32(u32::from(c)))
+        };
+        (bytes.iter())
+            .map(|&b| special(b).unwrap_or(char::from(b)))
+            .collect()
+    }
+
     /// [`decode_utf8_strict`](Self::decode_utf8_strict) over `bytes[from, to)`.
     pub fn decode_utf8_strict_range(bytes: &[u8], from: usize, to: usize) -> Option<String> {
         TextRepair::decode_utf8_strict(bytes.get(from..to)?)

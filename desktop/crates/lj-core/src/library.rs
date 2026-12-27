@@ -275,6 +275,14 @@ struct CacheEntry {
     /// without it whose genre holds a digit is read once more, as above.
     #[serde(default)]
     genres_named: bool,
+    /// Read by a version that reads the tags inside WAV and AIFF files; an entry of such a file
+    /// without it is read once more, as above.
+    #[serde(default)]
+    riff_read: bool,
+    /// Read by a version that takes an album artist or a genre an MP3 file names only in a user
+    /// text (TXXX); an entry of such a file without it that lacks one is read once more, as above.
+    #[serde(default)]
+    user_texts_read: bool,
     /// When the song joined the library, unless that is `mtime_ms`: a second copy of what
     /// [`added`] keeps, for when that file is lost.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -287,7 +295,7 @@ impl CacheEntry {
     }
 
     /// What the cache file holds of the read (not `added_ms`, filled in later).
-    fn state(&self) -> (u64, i64, TagInfo, [bool; 6]) {
+    fn state(&self) -> (u64, i64, TagInfo, [bool; 8]) {
         let tags = TagInfo {
             incomplete: false,
             ..self.tags.clone()
@@ -299,13 +307,19 @@ impl CacheEntry {
             self.read_anew,
             self.refused_read,
             self.genres_named,
+            self.riff_read,
+            self.user_texts_read,
         ];
         (self.size, self.mtime_ms, tags, read)
     }
 
-    /// Nothing more is to be learned from the file while it stays the same.
-    fn settled(&self) -> bool {
+    /// Nothing more is to be learned from the file at `path` while it stays the same.
+    fn settled(&self, path: &Path) -> bool {
         let tags = &self.tags;
+        let riff = has_extension(path, &["wav", "aif", "aiff", "aifc"]);
+        let lacks = |text: &Option<String>| text.as_deref().is_none_or(|t| t.trim().is_empty());
+        let partial_mp3 =
+            has_extension(path, &["mp3"]) && (lacks(&tags.album_artist) || lacks(&tags.genre));
         let named = tags.title.is_some() || !tags.artists.is_empty() || tags.album.is_some();
         let numbered =
             (tags.genre.as_deref()).is_some_and(|g| g.contains(|c: char| c.is_ascii_digit()));
@@ -313,6 +327,8 @@ impl CacheEntry {
             && self.read_anew
             && (self.genres_named || !numbered)
             && (self.refused_read || named)
+            && (self.riff_read || !riff)
+            && (self.user_texts_read || !partial_mp3)
             && (!self.failed || self.damaged)
     }
 
@@ -452,7 +468,7 @@ fn scan_until(
         match entry {
             Some(mut e) => {
                 e.key = key;
-                if e.size == f.size && e.mtime_ms == f.mtime_ms && e.settled() {
+                if e.size == f.size && e.mtime_ms == f.mtime_ms && e.settled(&f.path) {
                     entries.push(Some(e));
                 } else {
                     entries.push(None);
@@ -659,6 +675,8 @@ fn read_tags_parallel<R>(
                     read_anew: true,
                     refused_read: true,
                     genres_named: true,
+                    riff_read: true,
+                    user_texts_read: true,
                     added_ms: None,
                 };
                 out.lock().unwrap().push((i, entry));
@@ -754,9 +772,13 @@ fn is_on_disk(md: &fs::Metadata) -> bool {
 }
 
 fn has_audio_extension(path: &Path) -> bool {
+    has_extension(path, AUDIO_EXTENSIONS)
+}
+
+fn has_extension(path: &Path, extensions: &[&str]) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .map(|e| AUDIO_EXTENSIONS.iter().any(|a| a.eq_ignore_ascii_case(e)))
+        .map(|e| extensions.iter().any(|a| a.eq_ignore_ascii_case(e)))
         .unwrap_or(false)
 }
 
@@ -1201,6 +1223,54 @@ pub(crate) mod tests {
         fs::write(&file, &older).unwrap();
         assert_eq!(scan_of(folders, &cache, &reader).stats.tags_read, 1);
         assert_eq!(scan_of(folders, &cache, &reader).stats.tags_read, 0);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// A cache written when the tags inside WAV and AIFF files were not read, nor an MP3 file's
+    /// user texts: only the files that may hold more are read once more.
+    #[test]
+    fn files_whose_tags_were_passed_over_are_read_again_once() {
+        struct Tags(AtomicUsize);
+        impl TagReader for Tags {
+            fn read(&self, path: &Path) -> Result<TagInfo> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                let name = path.file_name().unwrap().to_string_lossy();
+                Ok(TagInfo {
+                    title: Some("Song".to_string()),
+                    album_artist: (!name.contains("lone")).then(|| "Band".to_string()),
+                    genre: (!name.contains("plain")).then(|| "Rock".to_string()),
+                    ..Default::default()
+                })
+            }
+        }
+        let root = temp_dir("passed-over");
+        let music = root.join("music");
+        fs::create_dir_all(&music).unwrap();
+        for name in [
+            "a.wav",
+            "b.AIF",
+            "c.aiff",
+            "d.aifc",
+            "full.mp3",
+            "lone.mp3",
+            "plain.MP3",
+            "lone.flac",
+        ] {
+            fs::write(music.join(name), b"x").unwrap();
+        }
+        let cache = root.join("cache");
+        let reader = Tags(AtomicUsize::new(0));
+        let folders = std::slice::from_ref(&music);
+        let read = || scan_of(folders, &cache, &reader).stats.tags_read;
+        assert_eq!((read(), read()), (8, 0));
+        let file = cache.join(CACHE_FILE);
+        for (flag, files) in [("riff_read", 4), ("user_texts_read", 2)] {
+            let text = fs::read_to_string(&file).unwrap();
+            let older = text.replace(&format!(",\"{flag}\":true"), "");
+            assert_ne!(older, text);
+            fs::write(&file, &older).unwrap();
+            assert_eq!((read(), read()), (files, 0), "{flag}");
+        }
         let _ = fs::remove_dir_all(root);
     }
 

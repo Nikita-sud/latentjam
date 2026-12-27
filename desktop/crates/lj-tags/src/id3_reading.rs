@@ -297,8 +297,8 @@ impl Source for Behind<'_> {
     }
 }
 
-/// `own` with what only the file behind the tag says.
-fn filled(own: TagSnapshot, inner: TagSnapshot) -> TagSnapshot {
+/// `own` with what only `inner` says: the file behind the tag, or the texts beside it.
+pub(crate) fn filled(own: TagSnapshot, inner: TagSnapshot) -> TagSnapshot {
     let (artist, artists) = if own.artist.is_none() && own.artists.is_empty() {
         (inner.artist, inner.artists)
     } else {

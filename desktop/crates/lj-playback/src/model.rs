@@ -69,7 +69,7 @@ impl From<&lj_core::Track> for TrackDescriptor {
         TrackDescriptor {
             id: track.id.clone(),
             title: Some(track.title.clone()),
-            artist: Some(track.credit_line()).filter(|a| !a.is_empty()),
+            artist: Some(track.credit_line()).filter(|a| !a.trim().is_empty()),
             album: track.album.clone(),
             album_artist: track.album_artist.clone(),
             genre: track.genre.clone(),
