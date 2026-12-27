@@ -24,6 +24,7 @@ internal class ReleaseParts(private val tracks: List<TrackDescriptor>) {
     private val facts = HashMap<TrackId, Facts>()
     private val fileNames = HashMap<Folder, Set<String>>()
     private val numberedNames = HashMap<Folder, List<NumberedName>>()
+    private val countedParts = HashMap<Folder, Set<Pair<String, List<String>>>>()
     private val byAlbumTitle by lazy { tracks.groupBy { LibraryCatalog.albumTitleKey(it) } }
     private val volumes = HashMap<String, Volume>()
 
@@ -37,7 +38,7 @@ internal class ReleaseParts(private val tracks: List<TrackDescriptor>) {
      *   the other;
      * - their albums are volumes of one series ([areInTwoVolumes]) and their titles are those of parts, not of songs;
      * - without numbers to go by, they lie in one folder and their file names differ only in a number that is not a
-     *   copy mark ([NumberedName]).
+     *   copy mark ([NumberedName]), or in a "(1)" that counts parts there ([NumberedName.countsParts]).
      */
     fun areDifferent(a: TrackId, b: TrackId): Boolean {
         val left = factsOf(a) ?: return false
@@ -49,7 +50,26 @@ internal class ReleaseParts(private val tracks: List<TrackDescriptor>) {
             if (differOnlyInPart(left, right, left.title, right.title)) return true
         }
         return samePlace != true && left.folder == right.folder &&
-            differOnlyInPart(left, right, left.file, right.file) && !differOnlyInBitrate(left, right)
+            (
+                differOnlyInPart(left, right, left.file, right.file) && !differOnlyInBitrate(left, right) ||
+                    differOnlyInCountedPart(left, right)
+                )
+    }
+
+    /** Whether the file names, in one folder, differ only in the "(1)" at their end, and it counts parts there. */
+    private fun differOnlyInCountedPart(left: Facts, right: Facts): Boolean {
+        val leftName = left.file ?: return false
+        val rightName = right.file ?: return false
+        val leftCount = leftName.counted ?: return false
+        val rightCount = rightName.counted ?: return false
+        if (leftCount.trimStart('0') == rightCount.trimStart('0') || leftName.unmarked != rightName.unmarked) return false
+        return leftName.unmarked in countedParts.getOrPut(left.folder) {
+            numberedNamesIn(left.folder).groupBy({ it.unmarked }, { it.counted }).filterValues(NumberedName::countsParts).keys
+        }
+    }
+
+    private fun numberedNamesIn(folder: Folder): List<NumberedName> = numberedNames.getOrPut(folder) {
+        byFolder[folder].orEmpty().mapNotNull { track -> track.fileName?.let { NumberedName(stemOf(it)) } }
     }
 
     /**
@@ -61,10 +81,7 @@ internal class ReleaseParts(private val tracks: List<TrackDescriptor>) {
         val rightName = right.file ?: return false
         if (!leftName.endsInBitrate || !rightName.endsInBitrate) return false
         if (leftName.differsOnlyInNumberFrom(rightName, exceptLast = true)) return false
-        val neighbours = numberedNames.getOrPut(left.folder) {
-            byFolder[left.folder].orEmpty().mapNotNull { track -> track.fileName?.let { NumberedName(stemOf(it)) } }
-        }
-        return neighbours.none { !it.endsInBitrate && it.differsOnlyInNumberFrom(leftName, exceptLast = false) }
+        return numberedNamesIn(left.folder).none { !it.endsInBitrate && it.differsOnlyInNumberFrom(leftName, exceptLast = false) }
     }
 
     /**
@@ -189,9 +206,19 @@ internal class NumberedName(name: String, copyMarks: Boolean) {
     /** Whether the name ends in a number that is a usual bitrate, with no unit to say that it is one. */
     val endsInBitrate: Boolean
 
+    /**
+     * The number of the "(1)" left out, as it is written: of a copy, or of a part ([countsParts]). Null for that of a
+     * "copy (2)" and for one too long for a part.
+     */
+    val counted: String?
+
+    /** The name without its marks of a copy. */
+    val unmarked: Pair<String, List<String>> get() = text to numbers
+
     init {
         val spelled = name.trim().lowercase()
-        val plain = if (copyMarks) withoutCopyMarks(spelled) else spelled
+        val (plain, count) = if (copyMarks) withoutCopyMarks(spelled) else spelled to null
+        counted = count?.takeIf { it.length <= MAX_PART_DIGITS }
         val words = StringBuilder(plain.length)
         val found = ArrayList<String>()
         var at = 0
@@ -231,31 +258,53 @@ internal class NumberedName(name: String, copyMarks: Boolean) {
     /** Whether [number] is one of the numbers in the name. */
     fun holds(number: Int): Boolean = number.toString() in numbers
 
-    private companion object {
-        const val MAX_PART_DIGITS = 4
+    companion object {
+        private const val MAX_PART_DIGITS = 4
+
+        /**
+         * So many files that differ only in their "(1)", with no original beside them, are parts: Windows names files
+         * so when it renames several at once. Two are as likely copies of one that has gone.
+         */
+        private const val MIN_COUNTED_PARTS = 3
+
+        /**
+         * Whether [counts], the "(1)" of all files of one name in a folder (null: a file without), count the parts of
+         * one work. No copy is called "(01)". Without such a one it takes [MIN_COUNTED_PARTS], not all of them
+         * bitrates, and no original.
+         */
+        fun countsParts(counts: List<String?>): Boolean {
+            val numbers = counts.filterNotNullTo(HashSet())
+            return numbers.any { it.startsWith('0') } ||
+                (null !in counts && numbers.size >= MIN_COUNTED_PARTS && numbers.any { it !in BITRATES })
+        }
 
         /** Stands for a number in the text; no name holds it. */
-        const val NUMBER = '\u0000'
+        private const val NUMBER = '\u0000'
 
-        val COPY_MARK = Regex("(?:\\s*\\([0-9]+\\)|[\\s_-]+copy(?:[\\s_]*[0-9]+)?)\$")
+        private val COPY_MARK = Regex("(?:\\s*\\(([0-9]+)\\)|[\\s_-]+copy(?:[\\s_]*[0-9]+)?)\$")
 
-        val RATE_UNITS = setOf("k", "kb", "kbps", "kbit", "kbits", "khz", "bit")
+        private val RATE_UNITS = setOf("k", "kb", "kbps", "kbit", "kbits", "khz", "bit")
 
-        val BITRATES = setOf("64", "96", "128", "160", "192", "224", "256", "320")
+        private val BITRATES = setOf("64", "96", "128", "160", "192", "224", "256", "320")
 
-        const val MESSAGE_COUNT = "-wa"
+        private const val MESSAGE_COUNT = "-wa"
 
-        fun isDigit(c: Char): Boolean = c in '0'..'9'
+        private fun isDigit(c: Char): Boolean = c in '0'..'9'
 
-        fun isRate(name: String, end: Int): Boolean =
+        private fun isRate(name: String, end: Int): Boolean =
             name.substring(end).trimStart(' ').takeWhile { it.isLetter() } in RATE_UNITS
 
-        fun withoutCopyMarks(name: String): String {
+        /**
+         * [name] without the marks at its end, and the number of the "(1)" nearest to what is left: "Book (3) (1)" and
+         * "Book (3) - Copy" are copies of "Book (3)", so theirs is 3.
+         */
+        private fun withoutCopyMarks(name: String): Pair<String, String?> {
             var plain = name
+            var count: String? = null
             while (true) {
-                val shorter = plain.replace(COPY_MARK, "")
-                if (shorter == plain) return plain
-                plain = shorter
+                val mark = COPY_MARK.find(plain) ?: return plain to count
+                plain = plain.substring(0, mark.range.first)
+                count = mark.groups[1]?.value
             }
         }
     }

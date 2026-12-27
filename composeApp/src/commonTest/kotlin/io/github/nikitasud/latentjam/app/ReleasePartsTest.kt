@@ -155,6 +155,37 @@ internal class ReleasePartsTest {
     }
 
     @Test
+    fun threeOrMoreCountedFilesWithoutAnOriginalAreParts() {
+        fun files(vararg paths: String) = paths.map { track(it) }.toTypedArray()
+        // What Windows makes of several files renamed at once.
+        assertApart(*files(*Array(30) { "Book/Book (${it + 1}).mp3" }))
+        assertApart(*files("Book/Book (7).mp3", "Book/Book (8).mp3", "Book/Book (9).mp3"))
+        assertApart(*files("B/Book (127).mp3", "B/Book (128).mp3", "B/Book (160).mp3"))
+        assertApart(*files("B/Book 1 (1).mp3", "B/Book 1 (2).mp3", "B/Book 1 (3).mp3"))
+        // No copy is numbered with a leading zero.
+        assertApart(*files("B/Book (01).mp3", "B/Book (02).mp3"))
+        assertCopies(*files("B/Book (01).mp3", "B/Book (1).flac"))
+        // A copy of a part is found beside the other parts.
+        for (copy in listOf("B/Book (2) (1).mp3", "B/Book (2) - Copy.mp3", "B/Book (2) copy 3.mp3", "B/Book (2).flac")) {
+            assertEquals(
+                setOf(setOf("B/Book (2).mp3", copy)),
+                groups(*files("B/Book (1).mp3", "B/Book (2).mp3", copy, "B/Book (3).mp3")),
+            )
+        }
+    }
+
+    @Test
+    fun countedCopiesStayCopies() {
+        fun copies(vararg paths: String) = assertCopies(*paths.map { track(it) }.toTypedArray())
+        copies("M/song.flac", "M/song (1).mp3", "M/song (2).mp3", "M/song (3).mp3")
+        copies("M/Song - Copy (2).mp3", "M/Song - Copy (3).mp3", "M/Song - Copy (4).mp3")
+        copies("M/Song (128).mp3", "M/Song (192).mp3", "M/Song (320).mp3")
+        copies("M/Rec (20240101).mp3", "M/Rec (20240102).mp3", "M/Rec (20240103).mp3")
+        // Names alone say nothing of files that lie apart.
+        copies("A/song (1).mp3", "B/song (2).mp3", "C/song (3).mp3")
+    }
+
+    @Test
     fun datesIdsAndBitratesAreNoPartNumbers() {
         assertCopies(track("Music/AUD-20240101-WA0001.mp3"), track("Music/AUD-20240305-WA0007.mp3"))
         assertCopies(track("Music/song 128kbps.mp3"), track("Music/song 320 kbps.mp3"))
