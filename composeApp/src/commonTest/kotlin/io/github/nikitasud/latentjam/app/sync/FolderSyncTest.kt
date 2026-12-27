@@ -786,6 +786,26 @@ class FolderSyncTest {
     }
 
     @Test
+    fun aPlayElsewhereOfACopyMergedHereCountsForTheSongThatWasKept() = runTest {
+        val a = device("phone", 1, "X", "X (Remaster)", "Y")
+        val b = device("tablet", 2, "X", "X (Remaster)", "Y")
+        settle(a, b)
+        a.aside += a.id("X (Remaster)")
+        a.merged[a.id("X (Remaster)")] = a.id("X")
+        b.listen("X (Remaster)", clock.next())
+        b.listen("Y", clock.next())
+        settle(a, b)
+        settle(a, b)
+        assertEquals(listOf("X", "Y"), a.listens().map { it.first }.sorted())
+        assertEquals(listOf("X (Remaster)", "Y"), b.listens().map { it.first }.sorted())
+        // Shown again, the copy is a song of its own.
+        a.aside.clear()
+        b.listen("X (Remaster)", clock.next())
+        settle(a, b)
+        assertEquals(listOf("X", "X (Remaster)", "Y"), a.listens().map { it.first }.sorted())
+    }
+
+    @Test
     fun aHeartTakenAwayFromTheShownCopyLeavesTheHiddenOneToo() = runTest {
         val a = device("phone", 1, "X", "X")
         val b = device("tablet", 2, "X")

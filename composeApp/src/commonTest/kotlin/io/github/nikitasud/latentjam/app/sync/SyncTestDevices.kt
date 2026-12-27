@@ -73,6 +73,9 @@ internal class TestDevice(val name: String, private val clock: TestClock, privat
 
     /** Songs that are not shown. */
     val aside = HashSet<String>()
+
+    /** Hidden copies and the songs they were merged into. */
+    val merged = HashMap<String, String>()
     val folder = TestFolder()
     val lock = Mutex()
     var clockOff = 0L
@@ -165,6 +168,7 @@ internal class TestDevice(val name: String, private val clock: TestClock, privat
                 override suspend fun songs() = songs.values.toList()
                 override suspend fun outOfSight() = OutOfSight(aside.toSet(), seconds.toSet())
                 override suspend fun missing(ids: Set<String>) = ids.filterTo(HashSet()) { it in gone }
+                override fun mergedInto(id: String, shown: (String) -> Boolean) = merged[id]?.takeIf(shown) ?: id
             },
             deviceName = name,
             lock = lock,

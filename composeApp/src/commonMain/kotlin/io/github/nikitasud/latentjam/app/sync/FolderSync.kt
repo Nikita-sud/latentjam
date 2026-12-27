@@ -9,6 +9,7 @@ import io.github.nikitasud.latentjam.history.Favorites
 import io.github.nikitasud.latentjam.history.ListenEvent
 import io.github.nikitasud.latentjam.history.ListeningHistory
 import io.github.nikitasud.latentjam.history.PrivateLineFiles
+import io.github.nikitasud.latentjam.history.isImported
 import io.github.nikitasud.latentjam.library.Playlists
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
@@ -54,6 +55,9 @@ internal interface SyncLibrary {
 
     /** Those of [ids] whose files are certainly gone, as MusicLibrary.missingTrackIds. */
     suspend fun missing(ids: Set<String>): Set<String>
+
+    /** The song a merge of duplicates put the copy [id] into, as a play of the copy here is written; [id] when none did. */
+    fun mergedInto(id: String, shown: (String) -> Boolean): String = id
 }
 
 /**
@@ -589,6 +593,13 @@ internal class FolderSync(
         val latest = now() + CLOCK_SLACK_MS
         val new = HashSet<Long>()
         val twins = ListenTwins(existing, factsOf) { here[it.value]?.durationMs }
+        val isShown = { id: String -> id in here && matcher.isShown(id) }
+        val kept = HashMap<TrackId, TrackId>()
+
+        // A play of a copy that was merged and hidden here counts for the song that was kept, as one on this device does.
+        fun keptFor(track: TrackId): TrackId = if (isShown(track.value)) track else kept.getOrPut(track) {
+            library.mergedInto(track.value, isShown).takeIf(here::containsKey)?.let(::TrackId) ?: track
+        }
         val arriving = ArrayList<ListenEvent>()
         val done = ArrayList<() -> Unit>()
         var added = 0
@@ -635,7 +646,14 @@ internal class FolderSync(
                             if (key in new || keys.binarySearch(key) >= 0) {
                                 shared += key
                             } else if (listen.startedAtMs >= book.clearedAtMs) {
-                                if (listen.startedAtMs > latest) early = true else if (track == null) absent++ else month += key to listen.copy(trackId = track)
+                                if (listen.startedAtMs > latest) {
+                                    early = true
+                                } else if (track == null) {
+                                    absent++
+                                } else {
+                                    // An imported listen is known by its song's name, and would come once more under another's.
+                                    month += key to listen.copy(trackId = if (listen.isImported) track else keptFor(track))
+                                }
                             }
                         }
                     }

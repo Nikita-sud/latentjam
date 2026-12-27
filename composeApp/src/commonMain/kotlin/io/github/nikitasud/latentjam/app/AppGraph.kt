@@ -516,6 +516,9 @@ object AppGraph {
 
                     override suspend fun missing(ids: Set<String>) =
                         library.missingTrackIds(ids.map(::TrackId)).mapTo(HashSet()) { it.value }
+
+                    override fun mergedInto(id: String, shown: (String) -> Boolean) =
+                        DuplicateMerges.read(settings).survivorOf(TrackId(id)) { shown(it.value) }.value
                 },
                 deviceName = place.deviceName,
                 lock = libraryEdits,
