@@ -116,6 +116,8 @@ public object ListeningNormalization {
         val halves = HashMap<Int, MutableList<Pair<Long, Long>>>()
         var session = 0
         var lastEnd = Long.MIN_VALUE
+        // The last listen was resumed after a pause longer than a session has: the next one begins another.
+        var brokenInside = false
 
         fun accept(event: ListenEvent) {
             val previous = joined.lastOrNull()
@@ -127,6 +129,7 @@ public object ListeningNormalization {
                 halves.getOrPut(joined.lastIndex) { mutableListOf(previous.startedAtMs to (previous.listenedMs ?: 0)) } +=
                     event.startedAtMs to (event.listenedMs ?: 0)
                 joined[joined.lastIndex] = join(previous, event)
+                if (event.startedAtMs - lastEnd > SESSION_GAP_MS) brokenInside = true
                 lastEnd = event.startedAtMs + (event.listenedMs ?: 0)
                 ends[joined.lastIndex] = lastEnd
                 return
@@ -136,8 +139,9 @@ public object ListeningNormalization {
                 // 4. The previous listen is final now: its end, capped at this start, cuts sessions.
                 // A joined listen ends where its resumed half ended, not at its start plus time heard.
                 val previousEnd = minOf(ends[position - 1], event.startedAtMs)
-                if (overlap || event.startedAtMs - previousEnd > SESSION_GAP_MS) session++
+                if (overlap || brokenInside || event.startedAtMs - previousEnd > SESSION_GAP_MS) session++
             }
+            brokenInside = false
             joined += event
             breaks[position] = overlap
             sessionIds[position] = session
